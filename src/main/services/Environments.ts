@@ -42,6 +42,7 @@ import {
 import type { Entity } from "../../shared/routes.ts"
 import { type DialTarget, unreachableMessage } from "../environments/unreachable.ts"
 import { OFFLINE_LIMIT_MS } from "../../shared/transport.ts"
+import { localAddresses } from "../network.ts"
 import { RemoteAccess } from "../remote/access.ts"
 import { type PersistenceError, persistence } from "./errors.ts"
 import { Events, WindowPush } from "./Events.ts"
@@ -98,12 +99,17 @@ const pairingSecret = (id: string) => `environment.${id}.token`
 const DEVICE_KEY_SECRET = "remote.deviceKey"
 const DEVICE_NAME_MAX = 64
 
+export const LocalAddresses = Context.Reference<() => ReadonlySet<string>>("hinacode/LocalAddresses", {
+  defaultValue: () => () => localAddresses(),
+})
+
 const GATHER_TIMEOUT = "3 seconds"
 const READY_TIMEOUT_MS = 10_000
 const PING_INTERVAL = "10 seconds"
 const SILENCE_LIMIT_MS = 25_000
 const STABLE_MS = 60_000
 const PREFER_EARLIER_HOST_MS = 1_000
+const ADDRESS_CHECK_INTERVAL = "2 seconds"
 
 const reconnectDelay = (attempt: number) => Math.min(500 * 2 ** attempt, 60_000) * (0.7 + Math.random() * 0.6)
 
@@ -168,6 +174,7 @@ interface DialHandlers {
 
 interface Link {
   readonly socket: WebSocket
+  readonly localAddress: () => string | undefined
   readonly send: (frame: ClientFrame) => void
 }
 
@@ -176,11 +183,15 @@ const binary = (raw: RawData) => (Array.isArray(raw) ? Buffer.concat(raw) : raw)
 const dial = (url: string, credentials: Credentials, handlers: DialHandlers): Link => {
   const socket = new WebSocket(url)
   let refused = false
+  let localAddress: string | undefined
   const session = clientSession({
     ...credentials,
     send: (data) => {
       if (socket.readyState === WebSocket.OPEN) socket.send(data)
     },
+  })
+  socket.on("upgrade", (response) => {
+    localAddress = response.socket.localAddress
   })
   socket.on("open", () => session.start())
   socket.on("message", (raw, isBinary) => {
@@ -207,6 +218,7 @@ const dial = (url: string, credentials: Credentials, handlers: DialHandlers): Li
   )
   return {
     socket,
+    localAddress: () => localAddress,
     send: (frame) => {
       if (socket.readyState === WebSocket.OPEN && session.handshaken()) session.send(frame)
     },

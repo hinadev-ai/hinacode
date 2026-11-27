@@ -46,11 +46,12 @@ import { MagpieProvider } from "../agents/magpie/index.ts"
 import type { AgentProvider } from "../agents/provider.ts"
 import { registerIpc } from "../ipc.ts"
 import { RemoteAccess } from "../remote/access.ts"
+import { localAddresses } from "../network.ts"
 import { unusedLoopbackPort } from "../remote/testing.ts"
 import { makeTestAppLayer } from "../testing.ts"
 import { Artifacts } from "./Artifacts.ts"
 import { ClientSettings } from "./ClientSettings.ts"
-import { Environments, type ForwardedCall } from "./Environments.ts"
+import { Environments, type ForwardedCall, LocalAddresses } from "./Environments.ts"
 import { Events, PushBroadcast, WindowPush } from "./Events.ts"
 import { Secrets } from "./Secrets.ts"
 import { Settings } from "./Settings.ts"
@@ -569,6 +570,7 @@ const scriptedCloud = async (id: string, options: ScriptedOptions) => {
   const waiting: Array<() => void> = []
   let upgrades = 0
   let dials = 0
+  let blackholed = false
   http.on("connection", () => dials++)
   http.on("upgrade", (request, socket, head) => {
     upgrades++
@@ -578,7 +580,7 @@ const scriptedCloud = async (id: string, options: ScriptedOptions) => {
       if (socket.destroyed) return
       server.handleUpgrade(request, socket, head, (ws) => server.emit("connection", ws, request))
     }
-    if (!options.holdUpgrades) return answer()
+    if (!options.holdUpgrades && !blackholed) return answer()
     held.push(socket)
     waiting.push(answer)
     // FIXME: an upgraded socket has left Node's HTTP parser, so a client hang-up only ends its half
@@ -674,6 +676,10 @@ const scriptedCloud = async (id: string, options: ScriptedOptions) => {
       version = REMOTE_PROTOCOL_VERSION
     },
     socket: () => current!.socket,
+    blackhole: () => {
+      blackholed = true
+      for (const client of server.clients) (client as unknown as { _socket: Duplex })._socket.pause()
+    },
     send: (frame: ServerFrame) => current!.socket.send(seal(current!.channel, frame)),
     stop: () => {
       http.close()
@@ -717,6 +723,7 @@ const trustedLoopbackCertificate = () => {
 describe("desktop environments over a flaky link", () => {
   let clocked: ManagedRuntime.ManagedRuntime<Environments | TestClock.TestClock, unknown>
   let tls: { readonly key: string; readonly cert: string }
+  let addresses: ReadonlySet<string> | null = null
 
   const forward = (environmentId: string, call: ForwardedCall) =>
     clocked.runPromise(Environments.use((environments) => environments.forward(environmentId, call)))
@@ -747,7 +754,10 @@ describe("desktop environments over a flaky link", () => {
     tls = trustedLoopbackCertificate()
     mkdirSync(join(dir, "clocked"))
     clocked = ManagedRuntime.make(
-      makeDesktop(join(dir, "clocked", "hinacode.sqlite")).pipe(Layer.provideMerge(TestClock.layer())),
+      makeDesktop(join(dir, "clocked", "hinacode.sqlite")).pipe(
+        Layer.provideMerge(TestClock.layer()),
+        Layer.provideMerge(Layer.succeed(LocalAddresses, () => addresses ?? localAddresses())),
+      ),
     )
   })
 
@@ -1123,6 +1133,25 @@ describe("desktop environments over a flaky link", () => {
       await remove("hung-direct")
       relay.stop()
       hung.stop()
+    }
+  })
+
+  test("switching away from the direct address's network moves the link to the relay within seconds", async () => {
+    const relay = await scriptedCloud("switched-network", { tls })
+    const direct = await pair("switched-network", { relay: relay.relay, hostKey: relay.hostKey(), autoPong: false })
+    await vi.waitFor(async () => expect(await listed("switched-network")).toMatchObject({ relay: relay.relay }))
+    try {
+      direct.blackhole()
+      const switchedAt = await testTime()
+      addresses = new Set(["192.0.2.10"])
+      await connectedTimes("switched-network", 2)
+      expect((await testTime()) - switchedAt).toBeLessThanOrEqual(5_000)
+      expect(relay.hellos).toHaveLength(1)
+    } finally {
+      addresses = null
+      await remove("switched-network")
+      relay.stop()
+      direct.stop()
     }
   })
 
