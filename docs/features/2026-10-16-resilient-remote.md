@@ -82,6 +82,7 @@ Both get the same policy:
 - **Heartbeat.** It sends `ping` every 10 s while connected and in the foreground. If no frame of any kind arrives for 25 s, it closes the socket and reconnects. The desktop keeps its protocol pings, with the same 25 s rule.
 - **Connect timeout.** If `ready` has not arrived 10 s after the socket was created, it closes the socket and retries.
 - **Backoff.** 0.5, 1, 2, 4, 8 s, capped at 10 s on the phone and 60 s on the desktop, with ±30% jitter. It retries on every close code except 4001 and 4002. The desktop skips its backoff when the user presses Reconnect and when the machine wakes from sleep.
+- **Desktop network changes.** Node has no network-change event, so the desktop reads the machine's addresses every 2 s. When they change, it drops each link whose local address is gone and skips the backoff. Switching Tailscale profiles is the common case: the link bound to the old tailnet's address is dead but silent, and without this the cloud reads offline for about 30 s before the relay takes over.
 - **Phone triggers.** NetInfo (`@react-native-community/netinfo`) reports a network change, so the phone closes the current socket and reconnects at once, since after a Wi-Fi to cellular switch the old TCP connection is dead even if it looks open. When the app returns to the foreground, a connected phone pings and reconnects if nothing answers within 5 s, and an offline phone skips its backoff.
 
 ### Phone state across a reconnect
