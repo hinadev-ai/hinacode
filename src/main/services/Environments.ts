@@ -1079,6 +1079,21 @@ const make = Effect.gen(function* () {
       { concurrency: "unbounded" },
     ).pipe(Effect.map((answers) => answers.flat()))
 
+  const currentAddresses = yield* LocalAddresses
+  let addresses = currentAddresses()
+  const followAddressChange = Effect.suspend(() => {
+    const next = currentAddresses()
+    const changed = next.size !== addresses.size || [...next].some((address) => !addresses.has(address))
+    addresses = next
+    if (!changed) return Effect.void
+    for (const { live } of clouds.values()) {
+      const local = live?.link.localAddress()
+      if (live != null && local !== undefined && !next.has(local)) live.link.socket.terminate()
+    }
+    return reconnectAll
+  })
+  yield* Effect.forkScoped(followAddressChange.pipe(Effect.repeat(Schedule.spaced(ADDRESS_CHECK_INTERVAL))))
+
   yield* Effect.forEach(yield* findAll(undefined).pipe(Effect.mapError(persistence("environments.load"))), start)
 
   return Environments.of({
