@@ -172,7 +172,7 @@ The hub accepts device calls only over the authenticated remote connection, from
 
 ## Out of scope
 
-- **Reaching the client's dev server from the hub.** A simulator on the hub resolves `localhost` to the hub, so Metro or Vite on the laptop needs the laptop's LAN or Tailscale address. A reverse tunnel needs a byte-stream channel over the remote connection, which ADR 0024 notes does not exist. It is the most likely follow-up, because React Native and Expo work depends on it.
+- **Reaching the client's dev server from the hub.** A simulator on the hub resolves `localhost` to the hub, so Metro or Vite on the laptop needs the laptop's LAN or Tailscale address. A reverse tunnel needs a byte-stream channel over the remote connection, which ADR 0024 notes does not exist. It is the most likely follow-up, because React Native and Expo work depends on it. Designed in [remote tunnels](2026-12-01-remote-tunnels.md).
 - **Cloud threads on a hub.** A thread on a paired `hinacode serve` keeps that machine's devices. Clouds do not connect to each other.
 - **Installing Xcode or the Android SDK from the client.** Both are large, interactive, and need a person at the hub, so they stay manual rows.
 - **Video streaming.** Frames stay newest-frame snapshots (ADR 0024). Slice 7 measures whether the relay keeps up.
