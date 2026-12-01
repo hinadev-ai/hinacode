@@ -11,6 +11,7 @@ import {
   WhiteboardScene,
 } from "./artifact.ts"
 import { ArtifactTheme } from "./artifactTheme.ts"
+import { GITHUB_ASSET_ID } from "./channels.ts"
 import {
   AccountLimits,
   AccountProviderId,
@@ -547,6 +548,8 @@ export const RpcMethods = {
   "relayAccount.machines": rpc(Schema.Void, Schema.Array(RelayHost)),
   "relayAccount.setShown": rpc(Schema.Struct({ id: Schema.String, enabled: Schema.Boolean }), Schema.Array(RelayHost)),
   "relayAccount.removeMachine": rpc(Schema.Struct({ id: Schema.String }), Schema.Array(RelayHost)),
+  "relay.useSelfHosted": rpc(Schema.Struct({ url: Schema.String, token: Schema.String }), Schema.Void),
+  "relay.stopSelfHosted": rpc(Schema.Void, Schema.Void),
   "appConnections.status": rpc(Schema.Void, AppConnectionsStatus),
   "appConnections.start": rpc(Schema.Void, AppConnectionsStatus),
   "appConnections.answer": rpc(Schema.Struct({ id: Schema.String, approve: Schema.Boolean }), AppConnectionsStatus),
@@ -715,6 +718,10 @@ export const RpcMethods = {
   "github.comment": rpc(Schema.Struct({ url: Schema.String, body: Schema.String }), Schema.Void),
   "github.pullRequestCandidates": rpc(Schema.Struct({ url: Schema.String }), PullRequestCandidates),
   "github.editPullRequest": rpc(Schema.Struct({ url: Schema.String, edit: PullRequestEdit }), Schema.Void),
+  "github.assetUrl": rpc(
+    Schema.Struct({ id: Schema.String.check(Schema.isPattern(GITHUB_ASSET_ID)) }),
+    Schema.NullOr(Schema.String),
+  ),
   "github.fileContent": rpc(
     Schema.Struct({ url: Schema.String, ref: GitRefName, path: RepositoryPath }),
     Schema.NullOr(Schema.String),
@@ -1010,6 +1017,8 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "relayAccount.machines": "read",
   "relayAccount.setShown": "mutation",
   "relayAccount.removeMachine": "mutation",
+  "relay.useSelfHosted": "mutation",
+  "relay.stopSelfHosted": "mutation",
   "appConnections.status": "read",
   "appConnections.start": "mutation",
   "appConnections.answer": "mutation",
@@ -1086,6 +1095,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "github.comment": "mutation",
   "github.pullRequestCandidates": "read",
   "github.editPullRequest": "mutation",
+  "github.assetUrl": "read",
   "github.fileContent": "read",
   "github.reviewComment": "mutation",
   "pullRequestGuides.get": "read",
@@ -1204,6 +1214,8 @@ export const desktopOnlyMethods: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "relayAccount.machines",
   "relayAccount.setShown",
   "relayAccount.removeMachine",
+  "relay.useSelfHosted",
+  "relay.stopSelfHosted",
   "appConnections.status",
   "appConnections.start",
   "appConnections.answer",
