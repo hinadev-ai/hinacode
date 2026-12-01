@@ -37,6 +37,8 @@ import type {
   PullRequestReviewer,
   PullRequestStatus,
   ReviewLineComment,
+  ReviewSubmission,
+  ReviewVerdict,
   ReviewerState,
   ReviewStatus,
   OpenPullRequest,
@@ -150,6 +152,19 @@ const editPullRequestArgs = (url: string, { field, add, remove }: PullRequestEdi
   url,
   ...add.map((value) => `${EDIT_FLAGS[field].add}=${csvField(value)}`),
   ...remove.map((value) => `${EDIT_FLAGS[field].remove}=${csvField(value)}`),
+]
+
+const REVIEW_FLAG = {
+  approve: "--approve",
+  requestChanges: "--request-changes",
+} satisfies Record<ReviewVerdict, string>
+
+const reviewArgs = (url: string, { verdict, body }: ReviewSubmission) => [
+  "pr",
+  "review",
+  url,
+  REVIEW_FLAG[verdict],
+  ...(body.trim() === "" ? [] : ["--body", body]),
 ]
 
 const reviewCommentArgs = (url: string, comment: ReviewLineComment) => {
@@ -770,6 +785,7 @@ export class GitHub extends Context.Service<
     readonly installed: Effect.Effect<boolean>
     readonly auth: Effect.Effect<GitHubAuth, CommandError | GitHubRateLimitedError | Schema.SchemaError>
     readonly token: Effect.Effect<string, GitHubError>
+    readonly assetUrl: (id: string) => Effect.Effect<string | null, GitHubError>
     readonly run: (cwd: string, args: ReadonlyArray<string>) => Effect.Effect<string, GitHubError>
     readonly pullRequest: (
       url: string,
@@ -801,6 +817,10 @@ export class GitHub extends Context.Service<
     readonly reviewComment: (
       url: string,
       comment: ReviewLineComment,
+    ) => Effect.Effect<void, GitHubError | PullRequestUrlInvalidError>
+    readonly review: (
+      url: string,
+      review: ReviewSubmission,
     ) => Effect.Effect<void, GitHubError | PullRequestUrlInvalidError>
     readonly branchPullRequest: (
       cwd: string,
@@ -844,6 +864,7 @@ const FINISHED_PULL_REQUEST_TTL = "1 hour"
 const FRESH_READ_WINDOW = "10 seconds"
 const MERGEABLE_RECHECK = "2 seconds"
 const MERGEABLE_RECHECKS = 5
+const ASSET_TIMEOUT_MS = 15_000
 
 const make = Effect.gen(function* () {
   const exec = makeExec(yield* ChildProcessSpawner.ChildProcessSpawner)
@@ -1198,12 +1219,35 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => null),
     )
 
+  const token = ghUnpaused(homedir(), ["auth", "token", "--hostname", "github.com"]).pipe(
+    Effect.map((stdout) => stdout.trim()),
+  )
+
+  const assetUrl = (id: string) =>
+    Effect.gen(function* () {
+      const authorization = `Bearer ${yield* token}`
+      const response = yield* Effect.tryPromise({
+        try: (signal) =>
+          fetch(`https://github.com/user-attachments/assets/${id}`, {
+            headers: { authorization },
+            redirect: "manual",
+            signal: AbortSignal.any([signal, AbortSignal.timeout(ASSET_TIMEOUT_MS)]),
+          }),
+        catch: () => new GitHubApiError({ detail: "Cannot reach GitHub for this image" }),
+      })
+      yield* Effect.promise(() => response.body?.cancel() ?? Promise.resolve())
+      if (response.status === 404) return null
+      const signed = URL.parse(response.headers.get("location") ?? "")
+      if (signed?.protocol !== "https:")
+        return yield* new GitHubApiError({ detail: `GitHub answered HTTP ${response.status} for this image` })
+      return signed.href
+    })
+
   return GitHub.of({
     installed: Effect.promise(() => findBinary("gh")).pipe(Effect.map((path) => path !== undefined)),
     auth,
-    token: ghUnpaused(homedir(), ["auth", "token", "--hostname", "github.com"]).pipe(
-      Effect.map((stdout) => stdout.trim()),
-    ),
+    token,
+    assetUrl,
     run: gh,
     pullRequest: (raw) => Effect.map(read(raw), toPullRequest),
     issue: (raw) => {
@@ -1253,6 +1297,7 @@ const make = Effect.gen(function* () {
       }),
     editPullRequest: (raw, edit) => ghWrite(raw, (url) => editPullRequestArgs(url, edit)),
     reviewComment: (raw, comment) => ghWrite(raw, (url) => reviewCommentArgs(url, comment)),
+    review: (raw, review) => ghWrite(raw, (url) => reviewArgs(url, review)),
     branchPullRequest,
     pullRequestHead: (cwd, selector) =>
       gh(cwd, ["pr", "view", selector, "--json", "url,number,headRefName,baseRefName,isCrossRepository"]).pipe(

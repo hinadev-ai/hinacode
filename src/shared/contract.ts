@@ -11,6 +11,7 @@ import {
   WhiteboardScene,
 } from "./artifact.ts"
 import { ArtifactTheme } from "./artifactTheme.ts"
+import { GITHUB_ASSET_ID } from "./channels.ts"
 import {
   AccountLimits,
   AccountProviderId,
@@ -39,6 +40,7 @@ import {
 import {
   LineComment,
   ReviewLineComment,
+  ReviewSubmission,
   AccessMode,
   CheckoutState,
   SetupNotice,
@@ -114,6 +116,8 @@ import {
   UpdateStatus,
   ThreadStatus,
   ThreadVm,
+  VmScreenChunk,
+  VmScreenOffset,
   VmControl,
   VmDesktopUrl,
   VmHostStatus,
@@ -549,6 +553,8 @@ export const RpcMethods = {
   "relayAccount.machines": rpc(Schema.Void, Schema.Array(RelayHost)),
   "relayAccount.setShown": rpc(Schema.Struct({ id: Schema.String, enabled: Schema.Boolean }), Schema.Array(RelayHost)),
   "relayAccount.removeMachine": rpc(Schema.Struct({ id: Schema.String }), Schema.Array(RelayHost)),
+  "relay.useSelfHosted": rpc(Schema.Struct({ url: Schema.String, token: Schema.String }), Schema.Void),
+  "relay.stopSelfHosted": rpc(Schema.Void, Schema.Void),
   "appConnections.status": rpc(Schema.Void, AppConnectionsStatus),
   "appConnections.start": rpc(Schema.Void, AppConnectionsStatus),
   "appConnections.answer": rpc(Schema.Struct({ id: Schema.String, approve: Schema.Boolean }), AppConnectionsStatus),
@@ -717,11 +723,16 @@ export const RpcMethods = {
   "github.comment": rpc(Schema.Struct({ url: Schema.String, body: Schema.String }), Schema.Void),
   "github.pullRequestCandidates": rpc(Schema.Struct({ url: Schema.String }), PullRequestCandidates),
   "github.editPullRequest": rpc(Schema.Struct({ url: Schema.String, edit: PullRequestEdit }), Schema.Void),
+  "github.assetUrl": rpc(
+    Schema.Struct({ id: Schema.String.check(Schema.isPattern(GITHUB_ASSET_ID)) }),
+    Schema.NullOr(Schema.String),
+  ),
   "github.fileContent": rpc(
     Schema.Struct({ url: Schema.String, ref: GitRefName, path: RepositoryPath }),
     Schema.NullOr(Schema.String),
   ),
   "github.reviewComment": rpc(Schema.Struct({ url: Schema.String, comment: ReviewLineComment }), Schema.Void),
+  "github.review": rpc(Schema.Struct({ url: Schema.String, review: ReviewSubmission }), Schema.Void),
   "pullRequestGuides.get": rpc(Schema.Struct({ url: Schema.String }), PullRequestGuideState),
   "pullRequestGuides.retry": rpc(Schema.Struct({ url: Schema.String }), Schema.Void),
   "linear.issues": rpc(Schema.Void, Schema.Array(LinearIssue)),
@@ -763,7 +774,8 @@ export const RpcMethods = {
   "vm.host": rpc(Schema.Void, VmHostStatus),
   "vm.desktop.url": rpc(Schema.Struct({ threadId: Schema.String }), VmDesktopUrl),
   "vm.screen.open": rpc(Schema.Struct({ threadId: Schema.String, streamId: Schema.String }), Schema.Void),
-  "vm.screen.send": rpc(Schema.Struct({ streamId: Schema.String, data: Schema.Uint8Array }), Schema.Void),
+  "vm.screen.read": rpc(Schema.Struct({ streamId: Schema.String, offset: VmScreenOffset }), VmScreenChunk),
+  "vm.screen.send": rpc(Schema.Struct({ streamId: Schema.String, data: Schema.Uint8ArrayFromBase64 }), Schema.Void),
   "vm.screen.close": rpc(Schema.Struct({ streamId: Schema.String }), Schema.Void),
   "vm.files.drop": rpc(
     Schema.Struct({ threadId: Schema.String, paths: Schema.Array(Schema.String) }),
@@ -1020,6 +1032,8 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "relayAccount.machines": "read",
   "relayAccount.setShown": "mutation",
   "relayAccount.removeMachine": "mutation",
+  "relay.useSelfHosted": "mutation",
+  "relay.stopSelfHosted": "mutation",
   "appConnections.status": "read",
   "appConnections.start": "mutation",
   "appConnections.answer": "mutation",
@@ -1096,8 +1110,10 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "github.comment": "mutation",
   "github.pullRequestCandidates": "read",
   "github.editPullRequest": "mutation",
+  "github.assetUrl": "read",
   "github.fileContent": "read",
   "github.reviewComment": "mutation",
+  "github.review": "mutation",
   "pullRequestGuides.get": "read",
   "pullRequestGuides.retry": "mutation",
   "github.repository": "read",
@@ -1122,6 +1138,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "vm.host": "read",
   "vm.desktop.url": "read",
   "vm.screen.open": "mutation",
+  "vm.screen.read": "read",
   "vm.screen.send": "mutation",
   "vm.screen.close": "mutation",
   "vm.files.drop": "mutation",
@@ -1194,7 +1211,6 @@ export const desktopOnlyMethods: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "notifications.permission",
   "notifications.askPermission",
   "fs.watch",
-  "vm.screen.open",
   "vm.files.drop",
   "remote.pairing",
   "remote.resetPairing",
@@ -1217,6 +1233,8 @@ export const desktopOnlyMethods: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "relayAccount.machines",
   "relayAccount.setShown",
   "relayAccount.removeMachine",
+  "relay.useSelfHosted",
+  "relay.stopSelfHosted",
   "appConnections.status",
   "appConnections.start",
   "appConnections.answer",
@@ -1230,8 +1248,6 @@ export const machineOnlyMethods: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
 ])
 export const desktopOnlyPushes: ReadonlySet<PushEvent["type"]> = new Set<PushEvent["type"]>([
   "remote.devices.changed",
-  "vm.screen.data",
-  "vm.screen.closed",
   "fs.changed",
   "environments.changed",
   "appConnections.changed",
@@ -1344,8 +1360,6 @@ export const PushEvent = Schema.Union([
     deviceId: DeviceId,
     action: AgentAction,
   }),
-  Schema.Struct({ type: Schema.Literal("vm.screen.data"), streamId: Schema.String, data: Schema.Uint8Array }),
-  Schema.Struct({ type: Schema.Literal("vm.screen.closed"), streamId: Schema.String }),
   Schema.Struct({ type: Schema.Literal("menu.command"), command: MenuCommand }),
 ])
 export type PushEvent = typeof PushEvent.Type
