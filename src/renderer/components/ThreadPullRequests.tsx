@@ -2,6 +2,7 @@ import { RiGitClosePullRequestLine, RiGitlabFill, RiGitPullRequestLine } from "r
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import { Cause } from "effect"
 import { AsyncResult } from "effect/reactivity"
+import { toast } from "sonner"
 import { createContext, lazy, type ReactNode, Suspense, use, useId, useState, useTransition } from "react"
 import type {
   CheckRunStatus,
@@ -12,6 +13,7 @@ import type {
   PullRequestStatus,
   PullRequestWatch,
   ReviewStatus,
+  ReviewVerdict,
   Thread,
 } from "../../shared/domain.ts"
 import {
@@ -129,11 +131,15 @@ export const mergeLabel = {
   rebase: m.pr_merge_rebase,
 } satisfies Record<MergeMethod, () => string>
 
-const useCanWrite = (url: string) => {
+const useGitHubLogin = () => {
   const environment = useOpenThreadEnvironment()
-  const gitHubSignedIn =
-    AsyncResult.getOrElse(useAtomValue(gitHubAuthAtom(environment)), () => null)?.type === "signedIn"
-  return codeHostOfUrl(url) === "gitlab" || gitHubSignedIn
+  const auth = AsyncResult.getOrElse(useAtomValue(gitHubAuthAtom(environment)), () => null)
+  return auth?.type === "signedIn" ? auth.login : null
+}
+
+const useCanWrite = (url: string) => {
+  const gitHubLogin = useGitHubLogin()
+  return codeHostOfUrl(url) === "gitlab" || gitHubLogin !== null
 }
 
 function HostMark({ host }: { host: CodeHost | undefined }) {
@@ -1104,7 +1110,7 @@ function CommentsSection({ pullRequest }: { pullRequest: PullRequestDetail }) {
           ))}
         </ol>
       )}
-      <CommentComposer url={pullRequest.url} />
+      <CommentComposer pullRequest={pullRequest} />
     </Section>
   )
 }
@@ -1189,9 +1195,21 @@ export function Comment({ comment, showLocation = true }: { comment: PullRequest
   )
 }
 
-function CommentComposer({ url }: { url: string }) {
+const reviewSubmitted = {
+  approve: m.pr_submitted_approve,
+  requestChanges: m.pr_submitted_request_changes,
+} satisfies Record<ReviewVerdict, () => string>
+
+function CommentComposer({ pullRequest }: { pullRequest: PullRequestDetail }) {
+  const { url } = pullRequest
   const environment = useOpenThreadEnvironment()
   const signedIn = useCanWrite(url)
+  const gitHubLogin = useGitHubLogin()
+  const canReview =
+    codeHostOfUrl(url) !== "gitlab" &&
+    isOpen(pullRequest.status) &&
+    gitHubLogin !== null &&
+    gitHubLogin !== pullRequest.author
   const [body, setBody] = useState("")
   const [error, setError] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
@@ -1208,6 +1226,18 @@ function CommentComposer({ url }: { url: string }) {
       }
     })
 
+  const review = (verdict: ReviewVerdict) =>
+    startTransition(async () => {
+      setError(null)
+      try {
+        await callPromise("github.review", { url, review: { verdict, body } }, { environment })
+        setBody("")
+        toast.success(reviewSubmitted[verdict]())
+      } catch (cause) {
+        setError(m.pr_submit_review_failed({ message: errorMessage(cause) }))
+      }
+    })
+
   return (
     <div className="flex flex-col gap-1.5">
       <Textarea
@@ -1221,13 +1251,23 @@ function CommentComposer({ url }: { url: string }) {
         disabled={!signedIn}
         className="max-h-48 text-xs"
       />
-      <div className="flex items-center gap-2">
-        {error && (
-          <p role="alert" className="min-w-0 flex-1 text-xs wrap-anywhere text-destructive">
-            {error}
-          </p>
+      {error && (
+        <p role="alert" className="text-xs wrap-anywhere text-destructive">
+          {error}
+        </p>
+      )}
+      <div className="flex flex-wrap justify-end gap-2">
+        {canReview && (
+          <>
+            <Button size="xs" variant="outline" disabled={empty || pending} onClick={() => review("requestChanges")}>
+              {m.pr_submit_request_changes()}
+            </Button>
+            <Button size="xs" variant="outline" disabled={pending} onClick={() => review("approve")}>
+              {m.pr_submit_approve()}
+            </Button>
+          </>
         )}
-        <Button size="xs" className="ml-auto" disabled={!signedIn || empty || pending} onClick={post}>
+        <Button size="xs" disabled={!signedIn || empty || pending} onClick={post}>
           {m.pr_comment_submit()}
         </Button>
       </div>

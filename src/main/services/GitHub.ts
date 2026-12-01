@@ -37,6 +37,8 @@ import type {
   PullRequestReviewer,
   PullRequestStatus,
   ReviewLineComment,
+  ReviewSubmission,
+  ReviewVerdict,
   ReviewerState,
   ReviewStatus,
   OpenPullRequest,
@@ -150,6 +152,19 @@ const editPullRequestArgs = (url: string, { field, add, remove }: PullRequestEdi
   url,
   ...add.map((value) => `${EDIT_FLAGS[field].add}=${csvField(value)}`),
   ...remove.map((value) => `${EDIT_FLAGS[field].remove}=${csvField(value)}`),
+]
+
+const REVIEW_FLAG = {
+  approve: "--approve",
+  requestChanges: "--request-changes",
+} satisfies Record<ReviewVerdict, string>
+
+const reviewArgs = (url: string, { verdict, body }: ReviewSubmission) => [
+  "pr",
+  "review",
+  url,
+  REVIEW_FLAG[verdict],
+  ...(body.trim() === "" ? [] : ["--body", body]),
 ]
 
 const reviewCommentArgs = (url: string, comment: ReviewLineComment) => {
@@ -803,6 +818,10 @@ export class GitHub extends Context.Service<
       url: string,
       comment: ReviewLineComment,
     ) => Effect.Effect<void, GitHubError | PullRequestUrlInvalidError>
+    readonly review: (
+      url: string,
+      review: ReviewSubmission,
+    ) => Effect.Effect<void, GitHubError | PullRequestUrlInvalidError>
     readonly branchPullRequest: (
       cwd: string,
       branch: string,
@@ -1273,6 +1292,7 @@ const make = Effect.gen(function* () {
       }),
     editPullRequest: (raw, edit) => ghWrite(raw, (url) => editPullRequestArgs(url, edit)),
     reviewComment: (raw, comment) => ghWrite(raw, (url) => reviewCommentArgs(url, comment)),
+    review: (raw, review) => ghWrite(raw, (url) => reviewArgs(url, review)),
     branchPullRequest,
     pullRequestHead: (cwd, selector) =>
       gh(cwd, ["pr", "view", selector, "--json", "url,number,headRefName,baseRefName,isCrossRepository"]).pipe(

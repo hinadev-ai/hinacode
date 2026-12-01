@@ -747,6 +747,20 @@ describe("pull request reads", () => {
     }).pipe(Effect.provide(gh.layer))
   })
 
+  it.effect("an approval or a change request goes to GitHub as a review and shows on the next read", () => {
+    const gh = fakeGh(() => apiReply(graphqlPullRequest("Reviewing")))
+    return Effect.gen(function* () {
+      const github = yield* GitHub
+      yield* github.pullRequestDetail(PR_URL)
+      yield* github.review(PR_URL, { verdict: "approve", body: " " })
+      yield* github.review(PR_URL, { verdict: "requestChanges", body: "--needs a test" })
+      expect(gh.runs).toContainEqual(["pr", "review", PR_URL, "--approve"])
+      expect(gh.runs).toContainEqual(["pr", "review", PR_URL, "--request-changes", "--body", "--needs a test"])
+      yield* github.pullRequestDetail(PR_URL)
+      expect(gh.runs.filter(isRead)).toHaveLength(3)
+    }).pipe(Effect.provide(gh.layer))
+  })
+
   it.effect("a line comment goes to GitHub on the pull request's head and shows on the next read", () => {
     const gh = fakeGh(() => apiReply(graphqlPullRequest("LineComment")))
     return Effect.gen(function* () {

@@ -539,6 +539,7 @@ const handlers: Handlers = {
   "github.assetUrl": ({ id }) => GitHub.use((github) => github.assetUrl(id)),
   "github.fileContent": ({ url, ref, path }) => GitHub.use((github) => github.fileContent(url, ref, path)),
   "github.reviewComment": ({ url, comment }) => GitHub.use((github) => github.reviewComment(url, comment)),
+  "github.review": ({ url, review }) => GitHub.use((github) => github.review(url, review)),
   "linear.issues": () => Linear.use((linear) => linear.assignedIssues),
   "github.repository": ({ projectId }) =>
     Projects.use((projects) => projects.get(projectId)).pipe(
