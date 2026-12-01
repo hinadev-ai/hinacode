@@ -40,6 +40,7 @@ import {
 import {
   LineComment,
   ReviewLineComment,
+  ReviewSubmission,
   AccessMode,
   CheckoutState,
   SetupNotice,
@@ -727,6 +728,7 @@ export const RpcMethods = {
     Schema.NullOr(Schema.String),
   ),
   "github.reviewComment": rpc(Schema.Struct({ url: Schema.String, comment: ReviewLineComment }), Schema.Void),
+  "github.review": rpc(Schema.Struct({ url: Schema.String, review: ReviewSubmission }), Schema.Void),
   "pullRequestGuides.get": rpc(Schema.Struct({ url: Schema.String }), PullRequestGuideState),
   "pullRequestGuides.retry": rpc(Schema.Struct({ url: Schema.String }), Schema.Void),
   "linear.issues": rpc(Schema.Void, Schema.Array(LinearIssue)),
@@ -1098,6 +1100,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "github.assetUrl": "read",
   "github.fileContent": "read",
   "github.reviewComment": "mutation",
+  "github.review": "mutation",
   "pullRequestGuides.get": "read",
   "pullRequestGuides.retry": "mutation",
   "github.repository": "read",

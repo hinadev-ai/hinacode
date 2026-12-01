@@ -161,6 +161,7 @@ export const routes: Record<RpcMethod, Route> = {
   "github.assetUrl": named,
   "github.fileContent": named,
   "github.reviewComment": named,
+  "github.review": named,
   "vm.host": named,
   "network.addresses": named,
   "system.resources": named,

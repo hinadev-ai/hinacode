@@ -253,6 +253,13 @@ export const ReviewLineComment = Schema.Struct({
 })
 export type ReviewLineComment = typeof ReviewLineComment.Type
 
+export const ReviewSubmission = Schema.Union([
+  Schema.Struct({ verdict: Schema.Literal("approve"), body: Schema.String }),
+  Schema.Struct({ verdict: Schema.Literal("requestChanges"), body: Schema.String.check(Schema.isNonEmpty()) }),
+])
+export type ReviewSubmission = typeof ReviewSubmission.Type
+export type ReviewVerdict = ReviewSubmission["verdict"]
+
 export const LineComment = Schema.Struct({
   id: Schema.String,
   path: Schema.String,
