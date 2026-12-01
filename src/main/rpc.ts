@@ -64,7 +64,7 @@ import { SessionImports } from "./services/SessionImports.ts"
 import { Slack } from "./services/slack/Slack.ts"
 import { randomName, Threads } from "./services/Threads.ts"
 import { ThreadNaming } from "./services/ThreadNaming.ts"
-import { type ScreenOwner, TinyVm, VmError } from "./services/tinyVm/TinyVm.ts"
+import { TinyVm } from "./services/tinyVm/TinyVm.ts"
 import { Devices } from "./services/devices/Devices.ts"
 import { callHub } from "./services/devices/hub.ts"
 import { Worktrees } from "./services/Worktrees.ts"
@@ -137,7 +137,6 @@ export interface DesktopCalls {
   readonly exportArtifact: (request: ArtifactExportRequest) => Effect.Effect<string | null, HandlerError>
   readonly notificationPermission: Effect.Effect<NotificationPermission>
   readonly askNotificationPermission: (title: string, body: string) => Effect.Effect<PermissionRequestOutcome>
-  readonly screenOwner: ScreenOwner | null
 }
 
 type Handlers = {
@@ -402,6 +401,8 @@ const handlers: Handlers = {
   "relayAccount.machines": () => RelayAccount.use((account) => account.machines),
   "relayAccount.setShown": (input) => RelayAccount.use((account) => account.setShown(input)),
   "relayAccount.removeMachine": (input) => RelayAccount.use((account) => account.removeMachine(input)),
+  "relay.useSelfHosted": (input) => Relay.use((relay) => relay.useSelfHosted(input)),
+  "relay.stopSelfHosted": () => Relay.use((relay) => relay.stopSelfHosted),
   "appConnections.status": () => AppConnections.use((connections) => connections.status),
   "appConnections.start": () => AppConnections.use((connections) => connections.start),
   "appConnections.answer": (input) => AppConnections.use((connections) => connections.answer(input)),
@@ -537,8 +538,10 @@ const handlers: Handlers = {
   "github.comment": ({ url, body }) => SourceControl.use((sourceControl) => sourceControl.comment(url, body)),
   "github.pullRequestCandidates": ({ url }) => GitHub.use((github) => github.pullRequestCandidates(url)),
   "github.editPullRequest": ({ url, edit }) => GitHub.use((github) => github.editPullRequest(url, edit)),
+  "github.assetUrl": ({ id }) => GitHub.use((github) => github.assetUrl(id)),
   "github.fileContent": ({ url, ref, path }) => GitHub.use((github) => github.fileContent(url, ref, path)),
   "github.reviewComment": ({ url, comment }) => GitHub.use((github) => github.reviewComment(url, comment)),
+  "github.review": ({ url, review }) => GitHub.use((github) => github.review(url, review)),
   "linear.issues": () => Linear.use((linear) => linear.assignedIssues),
   "slack.status": () => Slack.use((slack) => slack.status),
   "slack.connect": (tokens) => Slack.use((slack) => slack.connect(tokens)),
@@ -607,12 +610,8 @@ const handlers: Handlers = {
   "vm.control": ({ threadId, control }) => TinyVm.use((vm) => vm.setControl(threadId, control)),
   "vm.host": () => TinyVm.use((vm) => vm.host),
   "vm.desktop.url": ({ threadId }) => TinyVm.use((vm) => vm.desktopUrl(threadId)).pipe(Effect.map((url) => ({ url }))),
-  "vm.screen.open": ({ threadId, streamId }, desktop) => {
-    const owner = desktop?.screenOwner
-    return owner
-      ? TinyVm.use((vm) => vm.openScreen(threadId, streamId, owner))
-      : new VmError({ message: "The VM screen is only available in the desktop window." })
-  },
+  "vm.screen.open": ({ threadId, streamId }) => TinyVm.use((vm) => vm.openScreen(threadId, streamId)),
+  "vm.screen.read": ({ streamId, offset }) => TinyVm.use((vm) => vm.readScreen(streamId, offset)),
   "vm.screen.send": ({ streamId, data }) => TinyVm.use((vm) => vm.sendScreen(streamId, data)),
   "vm.screen.close": ({ streamId }) => TinyVm.use((vm) => vm.closeScreen(streamId)),
   "vm.files.drop": ({ threadId, paths }) => TinyVm.use((vm) => vm.dropFiles(threadId, paths)),
