@@ -253,6 +253,13 @@ export const ReviewLineComment = Schema.Struct({
 })
 export type ReviewLineComment = typeof ReviewLineComment.Type
 
+export const ReviewSubmission = Schema.Union([
+  Schema.Struct({ verdict: Schema.Literal("approve"), body: Schema.String }),
+  Schema.Struct({ verdict: Schema.Literal("requestChanges"), body: Schema.String.check(Schema.isNonEmpty()) }),
+])
+export type ReviewSubmission = typeof ReviewSubmission.Type
+export type ReviewVerdict = ReviewSubmission["verdict"]
+
 export const LineComment = Schema.Struct({
   id: Schema.String,
   path: Schema.String,
@@ -793,6 +800,19 @@ const eachProvider = <A>(value: A): Record<ProviderId, A> => ({
 
 export const DEFAULT_BRANCH_NAMING_INSTRUCTIONS = "Start with hinacode/."
 
+export const RELAY_AUTHORITY = /[a-z0-9-]+(\.[a-z0-9-]+)+(:\d{1,5})?/i
+
+const WHOLE_RELAY_AUTHORITY = new RegExp(`^${RELAY_AUTHORITY.source}$`, "i")
+
+export const isSelfHostedRelayUrl = (text: string) => {
+  const url = URL.parse(text)
+  return url !== null && url.protocol === "https:" && url.origin === text && WHOLE_RELAY_AUTHORITY.test(url.host)
+}
+
+export const SelfHostedRelayUrl = Schema.String.check(
+  Schema.makeFilter((text) => isSelfHostedRelayUrl(text) || "an https:// relay with a dotted host name"),
+)
+
 export const Settings = Schema.Struct({
   defaultProvider: ProviderId,
   providerEnabled: perProvider(Schema.Boolean, true),
@@ -815,6 +835,7 @@ export const Settings = Schema.Struct({
     Schema.withDecodingDefaultKey(Effect.succeed({ bindHost: "127.0.0.1", port: 48080 })),
   ),
   remote: Schema.Struct({ enabled: Schema.Boolean, bindHost: BindHost, port: ListenPort }),
+  selfHostedRelay: Schema.NullOr(SelfHostedRelayUrl),
   textGenerationModel: Schema.String,
   branchNamingInstructions: Schema.String.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(DEFAULT_BRANCH_NAMING_INSTRUCTIONS)),
@@ -881,6 +902,7 @@ export const defaultSettings: Settings = {
     tinyVmSetupScript: "",
   },
   worktreeRoot: null,
+  selfHostedRelay: null,
   actions: [],
   magpieEndpoint: null,
 }
@@ -981,6 +1003,14 @@ export const ThreadVm = Schema.Union([
   Schema.Struct({ status: Schema.Literal("failed"), message: Schema.String }),
 ])
 export type ThreadVm = typeof ThreadVm.Type
+
+export const VmScreenOffset = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+
+export const VmScreenChunk = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("open"), data: Schema.Uint8ArrayFromBase64 }),
+  Schema.Struct({ status: Schema.Literal("closed") }),
+])
+export type VmScreenChunk = typeof VmScreenChunk.Type
 
 export const VmTemplate = Schema.Struct({
   name: Schema.String,

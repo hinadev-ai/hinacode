@@ -108,6 +108,8 @@ export const routes: Record<RpcMethod, Route> = {
   "relayAccount.machines": client,
   "relayAccount.setShown": client,
   "relayAccount.removeMachine": client,
+  "relay.useSelfHosted": client,
+  "relay.stopSelfHosted": client,
   "appConnections.status": client,
   "appConnections.start": client,
   "appConnections.answer": client,
@@ -156,8 +158,10 @@ export const routes: Record<RpcMethod, Route> = {
   "github.comment": named,
   "github.pullRequestCandidates": named,
   "github.editPullRequest": named,
+  "github.assetUrl": named,
   "github.fileContent": named,
   "github.reviewComment": named,
+  "github.review": named,
   "vm.host": named,
   "network.addresses": named,
   "system.resources": named,
@@ -285,6 +289,7 @@ export const routes: Record<RpcMethod, Route> = {
 
   "artifacts.file": owner("artifact", "id"),
 
+  "vm.screen.read": owner("stream", "streamId"),
   "vm.screen.send": owner("stream", "streamId"),
   "vm.screen.close": owner("stream", "streamId"),
 }
