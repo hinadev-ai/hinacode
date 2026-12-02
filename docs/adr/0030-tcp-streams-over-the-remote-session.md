@@ -1,4 +1,4 @@
-# 0029. TCP streams over the remote session
+# 0030. TCP streams over the remote session
 
 Status: Proposed
 Date: 2026-12-01
@@ -10,7 +10,7 @@ A simulator on a device hub needs the laptop's dev server, and an agent on a pai
 The options:
 
 - **Tailscale or SSH reverse forwards.** No code, but they need network setup on each machine and do not work over the relay. Corporate VPN clients often block subnet routing.
-- **A second WebSocket per stream.** It keeps bulk bytes off the rpc socket, but every stream then needs its own authentication and its own Noise handshake ([ADR 0027](0027-end-to-end-encryption-with-a-pinned-host-key.md)), and the relay must accept a new kind of connection.
+- **A second WebSocket per stream.** It keeps bulk bytes off the rpc socket, but every stream then needs its own authentication and its own Noise handshake ([ADR 0027](0027-end-to-end-encryption-with-a-pinned-host-key.md)). The relay would carry it as one more `/remote` connection, so the cost is the extra handshakes, not relay changes.
 - **Stream frames on the existing session.** One connection, one authentication, one encryption, and it works wherever the session works.
 
 ## Decision

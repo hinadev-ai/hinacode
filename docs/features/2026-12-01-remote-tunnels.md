@@ -10,7 +10,7 @@ Two setups break because a paired machine cannot reach the desktop's network.
 - **Dev servers on the device hub.** A thread on the laptop runs its simulators on a [device hub](2026-11-13-device-hub.md). The app on the hub's simulator asks `localhost:8081` for its JavaScript and reaches the hub, not the laptop where Metro or Vite runs. Today the developer either clones the code onto the hub or edits the app to use the laptop's Tailscale address. Neither works over the relay.
 - **VPN-only hosts from a remote thread.** The developer's VPN runs on their own computer. An agent on a home server or a cloud VM cannot reach `jira.corp`, an internal npm registry or a staging API, so it fails or asks the developer to run the command by hand.
 
-Both need the same thing: a TCP connection that starts on the paired machine and leaves through the desktop. The remote session carries only rpc today ([ADR 0029](../adr/0029-tcp-streams-over-the-remote-session.md)).
+Both need the same thing: a TCP connection that starts on the paired machine and leaves through the desktop. The remote session carries only rpc today ([ADR 0030](../adr/0030-tcp-streams-over-the-remote-session.md)).
 
 ## User flow
 
@@ -52,7 +52,7 @@ Anything else closes with an error. A compromised paired machine therefore reach
 
 ### Dev server forwarding
 
-- While a local thread has a device attached on a hub, the desktop reads `Ports.list` for that thread every 2 seconds and sends the hub `devices.forwards { client, ports }`. The hub keeps one loopback listener per port for that client and closes listeners for ports that left the set.
+- While any local thread has a device attached on a hub, the desktop reads `Ports.list` for each such thread every 2 seconds and sends the hub `devices.forwards { client, ports }` with the union of their ports. A port leaves the set only when no attached thread still serves it. The hub keeps one loopback listener per port for that client and closes listeners for ports that left the set.
 - Each accepted socket becomes a `stream.open { kind: "port" }` on the session that sent `devices.forwards`. The listeners belong to that session and close with it, and the desktop sends the set again after it reconnects.
 - On Android, attaching an emulator runs `adb reverse tcp:<port> tcp:<port>` for each forwarded port. iOS simulators share the Mac's network and need nothing.
 - `deviceInstructions` drops the sentence that `localhost` on a device means the hub, and says forwarded ports reach this machine instead.
