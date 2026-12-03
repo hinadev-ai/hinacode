@@ -136,7 +136,7 @@ const makeStore = Effect.gen(function* () {
       sql
         .batch([
           sql`
-            UPDATE device SET key = NULL
+            DELETE FROM device
             WHERE key = ${key} AND credential_hash != ${credentialHash}
               AND user_id = (SELECT user_id FROM device WHERE credential_hash = ${credentialHash})
           `,

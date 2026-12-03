@@ -816,14 +816,14 @@ describe("the devices a machine admits", () => {
     expect((await call("DELETE", `/v1/host/devices/${PHONE_KEY}`, { bearer: bobsPhone })).status).toBe(401)
   })
 
-  it("moves a key to the device that registers it last", async () => {
+  it("signs out the earlier sign-in that held a key when the device registers it again", async () => {
     const machine = await linkMachine()
     const before = await signIn("alice-session", "before-reinstall")
     const after = await signIn("alice-session", "after-reinstall")
     await registerKey(before, LAPTOP_KEY)
     expect((await registerKey(after, LAPTOP_KEY)).status).toBe(204)
     expect(await devicesSeenBy(machine)).toEqual([{ key: LAPTOP_KEY, name: "after-reinstall" }])
-    expect((await hostsSeenBy(before)).status).toBe(200)
+    expect((await hostsSeenBy(before)).status).toBe(401)
   })
 
   it("never takes a key from another account", async () => {
