@@ -41,3 +41,6 @@ export const privateAddresses = (interfaces: Interfaces = networkInterfaces()): 
 
 export const tailscaleAddress = (interfaces: Interfaces = networkInterfaces()): string | null =>
   networkAddresses(interfaces).find((a) => isTailscaleHost(a.address))?.address ?? null
+
+export const localAddresses = (interfaces: Interfaces = networkInterfaces()): ReadonlySet<string> =>
+  new Set(Object.values(interfaces).flatMap((nets) => (nets ?? []).map((net) => net.address)))
