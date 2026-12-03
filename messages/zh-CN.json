@@ -2917,6 +2917,8 @@
   ],
   "turn_changes_kept": "已保留这一轮之后又有改动的 {files}。",
   "transcript_scroll_to_latest": "滚动到最新消息",
+  "transcript_turns": "回合",
+  "transcript_turn_untitled": "未命名的回合",
   "tool_kind_skill": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],

@@ -2871,6 +2871,8 @@
   "turn_changes_undone": "已復原 {count} 個檔案的變更",
   "turn_changes_kept": "已保留這一輪之後又有變更的 {files}。",
   "transcript_scroll_to_latest": "捲動到最新訊息",
+  "transcript_turns": "回合",
+  "transcript_turn_untitled": "未命名的回合",
   "tool_kind_skill": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],

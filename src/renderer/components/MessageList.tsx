@@ -37,6 +37,7 @@ import { MessageActions } from "./MessageActions.tsx"
 import { MessagePartView, PartMessage, SkillLabels, ToolGroup, useFindDisclosure } from "./MessagePart.tsx"
 import { PostedQuestionsCard } from "./QuestionCard.tsx"
 import { TurnChanges } from "./TurnChanges.tsx"
+import { TurnNavigator } from "./TurnNavigator.tsx"
 import { ArrowDownIcon } from "@hinacode/icons"
 import { Button } from "./ui/button.tsx"
 import { FaviconOrigins, PullRequestReference, WebLink } from "./WebLink.tsx"
@@ -88,13 +89,13 @@ export function MessageList({
   const transcript = { providerLabel, showElapsedTime, commands, turnChanges }
   const ownRef = useRef<LegendListRef>(null)
   const ref = listRef ?? ownRef
-  const { listProps, anchored, atEnd, jumpToLatest } = useFollowLatest(ref, messages)
+  const { listProps, anchored, atEnd, jumpToLatest, release } = useFollowLatest(ref, messages)
   const skillLabels = skillLabelsOf(commands)
   return (
     <TranscriptContext value={transcript}>
       <SkillLabels value={skillLabels}>
         <LastMessageContext value={messages.at(-1)?.id}>
-          <div className="relative flex min-h-0 flex-1 flex-col">
+          <div className="@container relative flex min-h-0 flex-1 flex-col">
             <LegendList
               ref={ref}
               data={messages}
@@ -110,6 +111,7 @@ export function MessageList({
               ListFooterComponent={endSpacer}
               className="min-h-0 flex-1 scroll-fade scrollbar-gutter-stable"
             />
+            <TurnNavigator listRef={ref} messages={messages} onNavigate={release} />
             <Button
               variant="outline"
               size="icon"
