@@ -132,6 +132,27 @@ const makeStore = Effect.gen(function* () {
       sql`DELETE FROM device WHERE credential_hash = ${credentialHash} RETURNING id`.pipe(
         Effect.map((rows) => rows.length > 0),
       ),
+    setDeviceKey: (credentialHash: string, key: string) =>
+      sql
+        .batch([
+          sql`
+            UPDATE device SET key = NULL
+            WHERE key = ${key} AND credential_hash != ${credentialHash}
+              AND user_id = (SELECT user_id FROM device WHERE credential_hash = ${credentialHash})
+          `,
+          sql`UPDATE device SET key = ${key} WHERE credential_hash = ${credentialHash} RETURNING id`,
+        ])
+        .pipe(Effect.map(([, updated]) => updated.length > 0)),
+    keyedDevicesOfUser: SqlSchema.findAll({
+      Request: Schema.String,
+      Result: Schema.Struct({ key: Schema.String, name: Schema.String }),
+      execute: (userId) =>
+        sql`SELECT key, name FROM device WHERE user_id = ${userId} AND key IS NOT NULL ORDER BY created_at, id`,
+    }),
+    deleteDeviceOfUser: (userId: string, key: string) =>
+      sql`DELETE FROM device WHERE user_id = ${userId} AND key = ${key} RETURNING id`.pipe(
+        Effect.map((rows) => rows.length > 0),
+      ),
     deleteDevicesOfUser: (userId: string) =>
       sql.batch([
         sql`DELETE FROM device WHERE user_id = ${userId}`,

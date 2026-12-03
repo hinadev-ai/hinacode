@@ -747,6 +747,100 @@ describe("signing out", () => {
   })
 })
 
+const LAPTOP_KEY = `${"l".repeat(42)}A`
+const PHONE_KEY = `${"p".repeat(42)}A`
+
+const registerKey = (credential: string | undefined, key: unknown) =>
+  call("PUT", "/v1/device/key", { bearer: credential, body: { key } })
+
+const devicesSeenBy = async (machineCredential: string) => {
+  const response = await call("GET", "/v1/host/devices", { bearer: machineCredential })
+  expect(response.status).toBe(200)
+  expect(response.headers.get("Cache-Control")).toBe("no-store")
+  return ((await response.json()) as { devices: unknown[] }).devices
+}
+
+describe("the devices a machine admits", () => {
+  it("registers a signed-in device's key", async () => {
+    const laptop = await signIn("alice-session", "laptop")
+    expect((await registerKey(laptop, LAPTOP_KEY)).status).toBe(204)
+    expect(await env.DB.prepare("SELECT key FROM device").first("key")).toBe(LAPTOP_KEY)
+  })
+
+  it("lets the web app register its key across origins", async () => {
+    const response = await app.request(
+      "https://relay.test/v1/device/key",
+      { method: "OPTIONS", headers: { Origin: "https://code.test", "Access-Control-Request-Method": "PUT" } },
+      env,
+    )
+    expect(response.headers.get("Access-Control-Allow-Methods")).toContain("PUT")
+  })
+
+  it("refuses a malformed key or an unknown credential", async () => {
+    const laptop = await signIn("alice-session")
+    for (const key of ["", "l".repeat(43), `${"l".repeat(42)}B`, `${"l".repeat(43)}A`, 42, null]) {
+      expect((await registerKey(laptop, key)).status, JSON.stringify(key)).toBe(400)
+    }
+    expect((await registerKey(undefined, LAPTOP_KEY)).status).toBe(401)
+    expect((await registerKey("guess", LAPTOP_KEY)).status).toBe(401)
+  })
+
+  it("lists only the owner's devices that registered a key", async () => {
+    const machine = await linkMachine()
+    await registerKey(await signIn("alice-session", "laptop"), LAPTOP_KEY)
+    await signIn("alice-session", "keyless")
+    await registerKey(await signIn("bob-session", "bobs-phone"), PHONE_KEY)
+    expect(await devicesSeenBy(machine)).toEqual([{ key: LAPTOP_KEY, name: "laptop" }])
+  })
+
+  it("lists devices only for a machine credential", async () => {
+    const laptop = await signIn("alice-session")
+    expect((await call("GET", "/v1/host/devices", { bearer: laptop })).status).toBe(401)
+    expect((await call("GET", "/v1/host/devices", { bearer: "alice-session" })).status).toBe(401)
+    expect((await call("GET", "/v1/host/devices")).status).toBe(401)
+  })
+
+  it("lets a machine sign out its owner's device and no one else's", async () => {
+    const machine = await linkMachine()
+    const laptop = await signIn("alice-session", "laptop")
+    await registerKey(laptop, LAPTOP_KEY)
+    const bobsPhone = await signIn("bob-session", "phone")
+    await registerKey(bobsPhone, PHONE_KEY)
+    const signOut = (key: string) => call("DELETE", `/v1/host/devices/${key}`, { bearer: machine })
+
+    expect((await signOut(PHONE_KEY)).status).toBe(404)
+    expect((await hostsSeenBy(bobsPhone)).status).toBe(200)
+    expect((await signOut(LAPTOP_KEY)).status).toBe(204)
+    expect((await hostsSeenBy(laptop)).status).toBe(401)
+    expect((await signOut(LAPTOP_KEY)).status).toBe(404)
+    expect((await call("DELETE", `/v1/host/devices/${PHONE_KEY}`, { bearer: bobsPhone })).status).toBe(401)
+  })
+
+  it("moves a key to the device that registers it last", async () => {
+    const machine = await linkMachine()
+    const before = await signIn("alice-session", "before-reinstall")
+    const after = await signIn("alice-session", "after-reinstall")
+    await registerKey(before, LAPTOP_KEY)
+    expect((await registerKey(after, LAPTOP_KEY)).status).toBe(204)
+    expect(await devicesSeenBy(machine)).toEqual([{ key: LAPTOP_KEY, name: "after-reinstall" }])
+    expect((await hostsSeenBy(before)).status).toBe(200)
+  })
+
+  it("never takes a key from another account", async () => {
+    const machine = await linkMachine()
+    await registerKey(await signIn("alice-session", "laptop"), LAPTOP_KEY)
+    expect((await registerKey(await signIn("bob-session", "copycat"), LAPTOP_KEY)).status).toBe(204)
+    expect(await devicesSeenBy(machine)).toEqual([{ key: LAPTOP_KEY, name: "laptop" }])
+  })
+
+  it("leaves a held key alone when the credential is unknown", async () => {
+    const machine = await linkMachine()
+    await registerKey(await signIn("alice-session", "laptop"), LAPTOP_KEY)
+    expect((await registerKey("guess", LAPTOP_KEY)).status).toBe(401)
+    expect(await devicesSeenBy(machine)).toEqual([{ key: LAPTOP_KEY, name: "laptop" }])
+  })
+})
+
 const base64Url = (bytes: Uint8Array) =>
   btoa(String.fromCharCode(...bytes))
     .replace(/\+/g, "-")
