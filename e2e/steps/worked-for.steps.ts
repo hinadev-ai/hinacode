@@ -49,24 +49,6 @@ Given(
   },
 )
 
-Given(
-  "the thread {string} has a running response with {int} steps",
-  async ({ app, threadIds }, title: string, count: number) => {
-    const threadId = threadIds.get(title)
-    if (!threadId) throw new Error(`Thread ${title} was not seeded`)
-    await seedResponse(app, {
-      id: randomUUID(),
-      threadId,
-      role: "assistant",
-      parts: Array.from({ length: count }, (_, index) => ({ type: "text", text: `Step ${index}` })),
-      createdAt: "2026-10-12T00:00:00.000Z",
-      completedAt: null,
-      usage: null,
-      forkPoint: null,
-    })
-  },
-)
-
 async function seedResponse(app: HinacodeApp, response: Message) {
   const db = new DatabaseSync(app.dbPath)
   try {
@@ -88,19 +70,12 @@ async function seedResponse(app: HinacodeApp, response: Message) {
   await app.reload()
 }
 
-Then("the response folds {string} above {string}", async ({ app }, folded: string, latest: string) => {
-  const toggle = responseArticle(app.page).getByRole("button", { name: folded, exact: true })
+Then("the running response shows {string} with its activity hidden", async ({ app }, latest: string) => {
+  const toggle = responseArticle(app.page).getByRole("button", { name: /^Working for / })
   await expect(toggle).toHaveAttribute("aria-expanded", "false")
   await expect(responseArticle(app.page).getByText(latest, { exact: true })).toBeVisible()
-  await expect(responseArticle(app.page).getByText("Step 0", { exact: true })).toHaveCount(0)
-})
-
-When("I unfold {string}", async ({ app }, folded: string) => {
-  await responseArticle(app.page).getByRole("button", { name: folded, exact: true }).click()
-})
-
-Then("the response shows {string}", async ({ app }, text: string) => {
-  await expect(responseArticle(app.page).getByText(text, { exact: true })).toBeVisible()
+  await expect(responseArticle(app.page).getByRole("button", { name: /pwd/ })).toHaveCount(0)
+  await expect(responseArticle(app.page).getByText(progress, { exact: true })).toHaveCount(0)
 })
 
 Then("the worked-for row shows {string} without a collapse control", async ({ app }, duration: string) => {

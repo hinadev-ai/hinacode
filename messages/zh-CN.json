@@ -845,18 +845,9 @@
   "project_clone_progress": "克隆进度",
   "message_writing": "正在生成…",
   "message_worked_for": "用时 {duration}",
+  "message_working_for": "工作中 {duration}",
   "message_show_activity": "显示工具活动",
   "message_hide_activity": "隐藏工具活动",
-  "message_earlier_activity": [
-    {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "更早的 {count} 个步骤",
-        "countPlural=other": "更早的 {count} 个步骤"
-      }
-    }
-  ],
   "message_copy": "复制消息",
   "message_fork": "从此处分支为新对话",
   "sidebar_pull_request": "打开拉取请求 {number}",

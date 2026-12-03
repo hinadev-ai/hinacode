@@ -1,5 +1,5 @@
 Feature: Worked for
-  Completed responses show elapsed time and fold their tool activity and progress notes behind it, keeping the answer visible.
+  Responses fold their tool activity and progress notes behind one row, Working for while they run and Worked for once they finish, keeping the answer visible.
 
   Background:
     Given a project "demo" for my repository
@@ -18,21 +18,18 @@ Feature: Worked for
     Then the worked-for row shows "8:05" with its activity hidden
     And the finished answer stays visible
 
-  Scenario: Activity stays visible until the response completes
+  Scenario: A running response folds its activity behind its latest step
     Given the thread "Timed response" has a running response that took 485 seconds
     When I open the thread "Timed response" from the sidebar
-    Then the response progress and tool are visible
+    Then the running response shows "Bash pwd" with its activity hidden
     And the response has no worked-for row
+    When I toggle the worked-for row with "Enter"
+    Then the response progress and tool are visible
     When the timed response completes
+    Then the response progress and tool are visible
+    When I toggle the worked-for row with "Enter"
     Then the worked-for row shows "8:05" with its activity hidden
     And the finished answer stays visible
-
-  Scenario: A long running response folds all but its latest steps
-    Given the thread "Timed response" has a running response with 53 steps
-    When I open the thread "Timed response" from the sidebar
-    Then the response folds "3 earlier steps" above "Step 3"
-    When I unfold "3 earlier steps"
-    Then the response shows "Step 0"
 
   Scenario: Activity revealed by Find stays available after closing Find
     Given the thread "Timed response" has a finished response that took 485 seconds

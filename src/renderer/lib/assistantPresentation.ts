@@ -1,7 +1,8 @@
-import { collapsedParts } from "../../shared/activityFold.ts"
+import { collapsedParts, isActivity } from "../../shared/activityFold.ts"
 import type { Message, MessagePart } from "../../shared/domain.ts"
 import { isOwnPart } from "../../shared/compactTranscript.ts"
-import { groupToolCalls, type TranscriptBlock } from "./toolCall.ts"
+import { m } from "../paraglide/messages.js"
+import { describeCommand, describeToolCall, groupToolCalls, type TranscriptBlock } from "./toolCall.ts"
 
 export interface IndexedMessagePart {
   readonly part: MessagePart
@@ -10,6 +11,7 @@ export interface IndexedMessagePart {
 
 export type AssistantPresentation =
   | { readonly kind: "inline"; readonly parts: ReadonlyArray<IndexedMessagePart> }
+  | { readonly kind: "running"; readonly startedAt: string; readonly parts: ReadonlyArray<IndexedMessagePart> }
   | {
       readonly kind: "completed"
       readonly durationMs: number
@@ -20,22 +22,70 @@ export function assistantPresentation(message: Message, showElapsedTime = true):
   const parts = message.parts.flatMap((part, index) => (isOwnPart(part) ? [{ part, index }] : []))
   if (
     message.role === "user" ||
-    message.completedAt === null ||
     !showElapsedTime ||
     parts.every(({ part }) => part.type === "agent_switch" || part.type === "session_import")
   )
     return { kind: "inline", parts }
+  if (message.completedAt === null) {
+    return Number.isNaN(Date.parse(message.createdAt))
+      ? { kind: "inline", parts }
+      : { kind: "running", startedAt: message.createdAt, parts }
+  }
   const durationMs = Date.parse(message.completedAt) - Date.parse(message.createdAt)
   if (!(durationMs >= 0)) return { kind: "inline", parts }
   return { kind: "completed", durationMs, parts }
 }
 
-const INLINE_TAIL_PARTS = 50
+function runningParts(parts: ReadonlyArray<IndexedMessagePart>) {
+  const lastActivity = parts.findLastIndex(({ part }) => isActivity(part))
+  return parts.filter(({ part }, position) => !isActivity(part) && !(part.type === "text" && position < lastActivity))
+}
 
 export function foldedParts(presentation: AssistantPresentation): ReadonlyArray<IndexedMessagePart> {
-  return presentation.kind === "completed"
-    ? collapsedParts(presentation.parts)
-    : presentation.parts.slice(-INLINE_TAIL_PARTS)
+  switch (presentation.kind) {
+    case "inline":
+      return presentation.parts
+    case "running":
+      return runningParts(presentation.parts)
+    case "completed":
+      return collapsedParts(presentation.parts)
+  }
+}
+
+export interface Activity {
+  readonly name: string
+  readonly detail: string
+}
+
+const firstLine = (text: string) =>
+  text
+    .split("\n")
+    .map((line) => line.trim())
+    .find((line) => line !== "") ?? ""
+
+function activityOf(part: MessagePart): Activity | undefined {
+  switch (part.type) {
+    case "tool_call":
+      return { name: describeToolCall(part).name, detail: firstLine(describeCommand(part)) }
+    case "reasoning":
+      return { name: "", detail: m.message_thinking() }
+    case "file_change":
+      return { name: "", detail: part.path }
+    case "text": {
+      const detail = firstLine(part.text)
+      return detail === "" ? undefined : { name: "", detail }
+    }
+    default:
+      return undefined
+  }
+}
+
+export function latestActivity(parts: ReadonlyArray<IndexedMessagePart>): Activity | undefined {
+  for (const { part } of parts.toReversed()) {
+    const activity = activityOf(part)
+    if (activity !== undefined) return activity
+  }
+  return undefined
 }
 
 export function presentationBlocks(parts: ReadonlyArray<IndexedMessagePart>): Array<TranscriptBlock> {

@@ -90,10 +90,10 @@ Feature: Streaming Markdown
     Then the Markdown table has a row "answer" with value "4"
     And the completed Markdown exactly matches its full snapshot
 
-  Scenario: Tools reveal finished text while approvals leave trailing text incomplete
+  Scenario: Tools fold finished text while approvals leave trailing text incomplete
     When the agent requests a tool and approval behind queued text
-    Then the approval first appears with finished text and Writing for the trailing text
-    And the transcript keeps text on both sides of the tool and reasoning
+    Then the approval first appears with the activity folded and Writing for the trailing text
+    And the activity keeps text on both sides of the tool and reasoning
     When the tool and approval finish
     Then the tool result is inspectable and the approval disappears
 
