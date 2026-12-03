@@ -142,7 +142,7 @@ export class Relay extends Context.Service<
     }) => Effect.Effect<{ readonly name: string | null; readonly email: string | null }, RelayError>
     readonly lists: (deviceKey: string) => Effect.Effect<boolean>
     readonly syncDevices: Effect.Effect<void>
-    readonly removeDevice: (deviceKey: string) => Effect.Effect<void, PersistenceError>
+    readonly removeDevice: (deviceKey: string) => Effect.Effect<void, PersistenceError | RelayError>
   }
 >()("hinacode/Relay") {}
 
@@ -283,10 +283,7 @@ const make = ({
     const signOutDevice = (deviceKey: string) =>
       Effect.flatMap(requireSecret(CREDENTIAL_SECRET, "This machine's relay sign-in is gone."), (credential) =>
         service.signOutDeviceKey(credential, deviceKey),
-      ).pipe(
-        Effect.catch((failure) => Effect.logWarning("Cannot sign the device out of the relay", failure.message)),
-        Effect.andThen(forgetListedKeys),
-      )
+      ).pipe(Effect.ensuring(forgetListedKeys))
 
     const removeDevice = (deviceKey: string) =>
       Effect.gen(function* () {
@@ -544,6 +541,7 @@ const make = ({
         Effect.gen(function* () {
           selfHostedRelay = url
           yield* settings.set({ selfHostedRelay: url })
+          if (url !== null) yield* Effect.andThen(forgetListedKeys, access.dropUnlisted(new Set()))
           yield* apply
         }),
       )

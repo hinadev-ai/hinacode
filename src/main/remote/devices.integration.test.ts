@@ -81,6 +81,7 @@ const MACHINE_CREDENTIAL = "machine-credential"
 const relayService = {
   listed: [] as Array<string>,
   listFails: false,
+  signOutFails: false,
   calls: [] as Array<string>,
 }
 
@@ -93,7 +94,8 @@ const relayFetch: Fetch = async (url, init) => {
     if (relayService.listFails) return json({ error: "down" }, 503)
     return json({ devices: relayService.listed.map((key) => ({ key, name: "signed-in device" })) })
   }
-  if (call.startsWith("DELETE /v1/host/devices/")) return new Response(null, { status: 204 })
+  if (call.startsWith("DELETE /v1/host/devices/"))
+    return relayService.signOutFails ? json({ error: "down" }, 503) : new Response(null, { status: 204 })
   if (call === "PUT /v1/tunnel") return json({ hostname: "machine.relay.test", connectorToken: "connector" })
   if (call === "PUT /v1/host/pairing") return new Response(null, { status: 204 })
   return json({ error: `No route for ${call}` }, 404)
@@ -388,6 +390,7 @@ test("resetting pairing closes every session, and the old host key no longer com
 describe("a device signed in to the relay", () => {
   afterEach(async () => {
     relayService.listFails = false
+    relayService.signOutFails = false
     await relayListsOnly()
   })
 
@@ -460,5 +463,13 @@ describe("a device signed in to the relay", () => {
     result(await invoke("remote.devices.remove", { key: keyOf(paired) }))
     expect((await phone.closed()).code).toBe(CLOSE_UNAUTHORIZED)
     expect(relayService.calls).toStrictEqual([`DELETE /v1/host/devices/${encodeURIComponent(keyOf(phone))}`])
+  })
+
+  test("stays when the relay cannot sign it out, so removing it never lets it straight back in", async () => {
+    const phone = await signedIn("unreachable relay phone")
+    relayService.signOutFails = true
+    expect(await invoke("remote.devices.remove", { key: keyOf(phone) })).toMatchObject({ error: { tag: "RelayError" } })
+    expect(await sourceOf(phone)).toBe("relay")
+    phone.socket.close()
   })
 })
