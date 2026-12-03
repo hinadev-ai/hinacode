@@ -17,7 +17,9 @@ import { radius } from "@/constants/theme"
 import { useProjectServer, useThreadFilter } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
+import { useConnection } from "@/lib/connection"
 import { errorText } from "@/lib/error-text"
+import { homeStatus } from "@/lib/home-status"
 import { openThread } from "@/lib/navigation"
 import type { HomeTab } from "@/lib/preferences"
 import { createThread } from "@/lib/start-thread"
@@ -71,6 +73,7 @@ export function HomeContent({
   const loadStatus = useThreads((state) => state.status)
   const loadError = useThreads((state) => state.error)
   const hasProjects = useThreads((state) => state.projects.length > 0)
+  const connection = useConnection((state) => state.status)
   const [query, setQuery] = useState("")
   const [searchShown, setSearchShown] = useState(true)
   const [searchHeight, setSearchHeight] = useState<number>()
@@ -86,14 +89,13 @@ export function HomeContent({
     return () => subscription.remove()
   }, [query])
 
-  const loading = loadStatus === "loading" && !hasProjects
-  const noProjects = loadStatus === "ready" && !hasProjects
-  const status = loading ? (
+  const shown = homeStatus(loadStatus, hasProjects, connection)
+  const status = shown === "loading" ? (
     <Reveal style={styles.loading}>
       <Spinner size={20} color={theme.textMuted} />
       <Text style={{ color: theme.textMuted }}>{copy("mobile_home_loading")}</Text>
     </Reveal>
-  ) : noProjects ? (
+  ) : shown === "noProjects" ? (
     <EmptyState
       icon="FolderAdd"
       title={copy("mobile_home_no_projects")}
