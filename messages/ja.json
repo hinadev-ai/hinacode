@@ -356,7 +356,7 @@
   "command_palette_commands": "すべてのコマンドを表示",
   "palette_label": "コマンドパレット",
   "palette_search_label": "検索",
-  "palette_placeholder": "スレッド、プロジェクト、ファイルを検索（> でコマンド検索、% でテキスト検索、+ で新規スレッド）",
+  "palette_placeholder": "検索、または > でコマンド、% でテキスト、+ で新規スレッド",
   "palette_commands_placeholder": "コマンドを検索",
   "palette_search_placeholder": "メッセージ本文や開いているスレッド内のファイルを検索",
   "palette_new_thread_placeholder": "新しいスレッドのプロジェクトを選択",
