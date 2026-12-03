@@ -421,6 +421,7 @@ interface Cloud {
   protocol: number | null
   live: Live | null
   wake: Deferred.Deferred<void> | null
+  networkChanged: boolean
   answerHost: ((accepted: boolean) => Effect.Effect<void, PersistenceError>) | null
   readonly outbox: Map<number, Pending>
   readonly remembered: Map<RpcMethod, { readonly payload: string; readonly result: unknown }>
@@ -802,6 +803,11 @@ const make = Effect.gen(function* () {
           if (end.connectedMs >= STABLE_MS) attempt = 0
         }
         round = "both"
+        if (cloud.networkChanged) {
+          cloud.networkChanged = false
+          attempt = 0
+          continue
+        }
         const wake = yield* Deferred.make<void>()
         cloud.wake = wake
         const woken = yield* Effect.race(
@@ -839,6 +845,7 @@ const make = Effect.gen(function* () {
         protocol: null,
         live: null,
         wake: null,
+        networkChanged: false,
         answerHost: null,
         outbox: new Map(),
         remembered: new Map(),
@@ -1086,9 +1093,11 @@ const make = Effect.gen(function* () {
     const changed = next.size !== addresses.size || [...next].some((address) => !addresses.has(address))
     addresses = next
     if (!changed) return Effect.void
-    for (const { live } of clouds.values()) {
-      const local = live?.link.localAddress()
-      if (live != null && local !== undefined && !next.has(local)) live.link.socket.terminate()
+    for (const cloud of clouds.values()) {
+      const local = cloud.live?.link.localAddress()
+      if (cloud.live == null || local === undefined || next.has(local)) continue
+      cloud.networkChanged = true
+      cloud.live.link.socket.terminate()
     }
     return reconnectAll
   })
