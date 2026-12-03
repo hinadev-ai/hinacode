@@ -2853,7 +2853,41 @@
   "pr_files_none_match": "沒有符合的檔案。",
   "pr_review_comment_placeholder": "留言",
   "pr_review_comment_thread": "加入對話串",
-  "pr_review_comment_github": "留言到 GitHub",
+  "pr_review_add_to_review": "加入審查",
+  "pr_submit_review": "送出審查",
+  "pr_submitted_comment": "你已送出審查",
+  "pr_review_pending_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} 則待送出的留言",
+        "countPlural=other": "{count} 則待送出的留言"
+      }
+    }
+  ],
+  "pr_review_discard": "捨棄",
+  "pr_review_discard_title": "要捨棄待送出的審查嗎？",
+  "pr_review_discard_description": "待送出的留言會從 GitHub 刪除，無法復原。",
+  "pr_review_discard_failed": "無法捨棄審查：{message}",
+  "pr_comment_pending": "待送出",
+  "pr_comment_delete_draft": "刪除待送出的留言",
+  "pr_thread_label": "{location} 的審查對話",
+  "pr_thread_resolved": "已解決",
+  "pr_thread_comment_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} 則留言",
+        "countPlural=other": "{count} 則留言"
+      }
+    }
+  ],
+  "pr_thread_resolve": "標記為已解決",
+  "pr_thread_unresolve": "取消解決",
+  "pr_thread_reply": "回覆",
+  "pr_thread_reply_placeholder": "撰寫回覆",
   "pr_review_comment_added": "已加入對話串的訊息",
   "pr_file_preview": "預覽",
   "pr_file_show_diff": "顯示差異",

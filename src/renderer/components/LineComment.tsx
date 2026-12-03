@@ -1,6 +1,7 @@
 import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState, useTransition } from "react"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { lineRange } from "../lib/lineComments.ts"
+import { cn } from "../lib/utils.ts"
 import { m } from "../paraglide/messages.js"
 import type { LineComment } from "../stores/drafts.ts"
 import { Button } from "./ui/button.tsx"
@@ -20,6 +21,7 @@ interface LineCommentFormProps {
   readonly onSubmit: (body: string) => void | Promise<void>
   readonly alternate?: { readonly label: string; readonly onSubmit: (body: string) => Promise<void> }
   readonly onCancel: () => void
+  readonly className?: string
 }
 
 export function LineCommentForm({
@@ -32,6 +34,7 @@ export function LineCommentForm({
   onSubmit,
   alternate,
   onCancel,
+  className,
 }: LineCommentFormProps) {
   const [body, setBody] = useState(initialBody)
   const [error, setError] = useState<string | null>(null)
@@ -76,7 +79,10 @@ export function LineCommentForm({
   return (
     <form
       onSubmit={submit}
-      className="m-2 flex max-w-xl flex-col gap-2 rounded-[17px] border border-border bg-background p-2 font-sans"
+      className={cn(
+        "m-2 flex max-w-xl flex-col gap-2 rounded-[17px] border border-border bg-background p-2 font-sans",
+        className,
+      )}
     >
       <Textarea
         ref={textareaRef}

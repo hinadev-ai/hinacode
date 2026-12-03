@@ -2881,7 +2881,41 @@
   "pr_files_none_match": "没有匹配的文件。",
   "pr_review_comment_placeholder": "发表评论",
   "pr_review_comment_thread": "加入对话",
-  "pr_review_comment_github": "评论到 GitHub",
+  "pr_review_add_to_review": "加入审查",
+  "pr_submit_review": "提交审查",
+  "pr_submitted_comment": "你已提交审查",
+  "pr_review_pending_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} 条待提交的评论",
+        "countPlural=other": "{count} 条待提交的评论"
+      }
+    }
+  ],
+  "pr_review_discard": "放弃",
+  "pr_review_discard_title": "要放弃待提交的审查吗？",
+  "pr_review_discard_description": "待提交的评论会从 GitHub 删除，无法恢复。",
+  "pr_review_discard_failed": "无法放弃审查：{message}",
+  "pr_comment_pending": "待提交",
+  "pr_comment_delete_draft": "删除待提交的评论",
+  "pr_thread_label": "{location} 的审查对话",
+  "pr_thread_resolved": "已解决",
+  "pr_thread_comment_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} 条评论",
+        "countPlural=other": "{count} 条评论"
+      }
+    }
+  ],
+  "pr_thread_resolve": "标记为已解决",
+  "pr_thread_unresolve": "取消解决",
+  "pr_thread_reply": "回复",
+  "pr_thread_reply_placeholder": "撰写回复",
   "pr_review_comment_added": "已加入对话的消息",
   "pr_file_preview": "预览",
   "pr_file_show_diff": "显示差异",

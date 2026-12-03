@@ -7,10 +7,10 @@ import type {
   GuideCategory,
   GuideFileNote,
   GuideLineNote,
-  PullRequestComment,
   PullRequestFile,
   PullRequestGuideState,
   PullRequestStatus,
+  ReviewThread,
 } from "../../shared/domain.ts"
 import { useOpenThreadEnvironment } from "../lib/environments.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
@@ -59,12 +59,12 @@ import { Markdown } from "./Markdown.tsx"
 import { FilePreview, previewKind } from "./PullRequestFilePreview.tsx"
 import {
   annotationSide,
-  commentsOnLines,
+  threadsOnLines,
   type LineSelection,
   lineSelection,
   PullRequestReviewContext,
   ReviewCommentForm,
-  ReviewCommentThread,
+  ReviewThreads,
 } from "./PullRequestReview.tsx"
 import { Button } from "./ui/button.tsx"
 import { Checkbox } from "./ui/checkbox.tsx"
@@ -133,7 +133,7 @@ export function PullRequestCode({ url, view }: { url: string; view: PullRequestC
               head={pullRequest.head}
               baseRef={pullRequest.baseRef}
               status={pullRequest.status}
-              comments={pullRequest.comments}
+              threads={pullRequest.reviewThreads}
               view={view}
             />
           ),
@@ -156,11 +156,11 @@ interface ChangedFilesProps {
   readonly head: string
   readonly baseRef: string
   readonly status: PullRequestStatus
-  readonly comments: ReadonlyArray<PullRequestComment>
+  readonly threads: ReadonlyArray<ReviewThread>
   readonly view: PullRequestCodeView
 }
 
-function ChangedFiles({ environment, url, head, baseRef, status, comments, view }: ChangedFilesProps) {
+function ChangedFiles({ environment, url, head, baseRef, status, threads, view }: ChangedFilesProps) {
   const diff = useAtomValue(pullRequestFilesAtom(environment, url, head))
 
   return AsyncResult.builder(diff)
@@ -174,7 +174,7 @@ function ChangedFiles({ environment, url, head, baseRef, status, comments, view 
               url={url}
               head={head}
               baseRef={baseRef}
-              comments={comments}
+              threads={threads}
               files={files}
             />
           ) : (
@@ -208,14 +208,14 @@ function ReviewedFiles({
   url,
   head,
   baseRef,
-  comments,
+  threads,
   files,
 }: {
   environment: EnvironmentId
   url: string
   head: string
   baseRef: string
-  comments: ReadonlyArray<PullRequestComment>
+  threads: ReadonlyArray<ReviewThread>
   files: ReadonlyArray<PullRequestFile>
 }) {
   const viewed = new Set(useViewedPaths(url, head))
@@ -244,7 +244,7 @@ function ReviewedFiles({
     })
 
   return (
-    <PullRequestReviewContext value={{ environment, url, head, baseRef, threadId, comments }}>
+    <PullRequestReviewContext value={{ environment, url, head, baseRef, threadId, threads }}>
       <div className="@container flex flex-col gap-2">
         <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
           <span>{m.pr_code_summary({ count: files.length })}</span>
@@ -326,7 +326,7 @@ interface FileReview {
 
 type RowAnnotation =
   | { readonly kind: "notes"; readonly notes: ReadonlyArray<GuideLineNote> }
-  | { readonly kind: "github"; readonly comments: ReadonlyArray<PullRequestComment> }
+  | { readonly kind: "github"; readonly threads: ReadonlyArray<ReviewThread> }
   | { readonly kind: "draft"; readonly selection: LineSelection }
 
 export function PullRequestFileRow({
@@ -356,10 +356,10 @@ export function PullRequestFileRow({
       lineNumber,
       metadata: { kind: "notes" as const, notes: metadata },
     })),
-    ...(reviewing ? commentsOnLines(reviewing.comments, file.path) : []).map(({ side, lineNumber, comments }) => ({
+    ...(reviewing ? threadsOnLines(reviewing.threads, file.path) : []).map(({ side, lineNumber, threads }) => ({
       side,
       lineNumber,
-      metadata: { kind: "github" as const, comments },
+      metadata: { kind: "github" as const, threads },
     })),
     ...(draft
       ? [
@@ -429,7 +429,8 @@ export function PullRequestFileRow({
       selectedLines={draft && { start: draft.startLine, end: draft.endLine, side: annotationSide(draft.side) }}
       onCommentLines={reviewing ? (range) => startTransition(() => setDraft(lineSelection(range))) : undefined}
       renderAnnotation={({ metadata }) => {
-        if (metadata.kind === "github") return <ReviewCommentThread comments={metadata.comments} />
+        if (metadata.kind === "github")
+          return reviewing && <ReviewThreads review={reviewing} threads={metadata.threads} />
         if (metadata.kind === "draft")
           return (
             reviewing && (

@@ -240,12 +240,24 @@ export const PullRequestComment = Schema.Struct({
   location: Schema.NullOr(
     Schema.Struct({ path: Schema.String, line: Schema.NullOr(Schema.Number), side: Schema.optional(DiffSide) }),
   ),
+  pending: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
 })
 export type PullRequestComment = typeof PullRequestComment.Type
 
+export const ReviewThread = Schema.Struct({
+  id: Schema.String,
+  path: Schema.String,
+  line: Schema.NullOr(Schema.Number),
+  side: DiffSide,
+  resolved: Schema.Boolean,
+  canReply: Schema.Boolean,
+  canToggleResolved: Schema.Boolean,
+  comments: Schema.Array(PullRequestComment),
+})
+export type ReviewThread = typeof ReviewThread.Type
+
 export const ReviewLineComment = Schema.Struct({
   body: Schema.String.check(Schema.isNonEmpty()),
-  commit: Schema.String,
   path: Schema.String,
   side: DiffSide,
   startLine: Schema.Int,
@@ -254,6 +266,7 @@ export const ReviewLineComment = Schema.Struct({
 export type ReviewLineComment = typeof ReviewLineComment.Type
 
 export const ReviewSubmission = Schema.Union([
+  Schema.Struct({ verdict: Schema.Literal("comment"), body: Schema.String }),
   Schema.Struct({ verdict: Schema.Literal("approve"), body: Schema.String }),
   Schema.Struct({ verdict: Schema.Literal("requestChanges"), body: Schema.String.check(Schema.isNonEmpty()) }),
 ])
@@ -304,6 +317,7 @@ export const PullRequestDetail = Schema.Struct({
   checkRuns: Schema.Array(CheckRun),
   changedFiles: Schema.Number.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
   comments: Schema.Array(PullRequestComment).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  reviewThreads: Schema.Array(ReviewThread).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   labels: Schema.Array(PullRequestLabel).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   assignees: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   reviewers: Schema.Array(PullRequestReviewer).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),

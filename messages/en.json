@@ -2908,7 +2908,41 @@
   "pr_files_none_match": "No files match.",
   "pr_review_comment_placeholder": "Leave a comment",
   "pr_review_comment_thread": "Add to thread",
-  "pr_review_comment_github": "Comment on GitHub",
+  "pr_review_add_to_review": "Add to review",
+  "pr_submit_review": "Submit review",
+  "pr_submitted_comment": "You submitted your review",
+  "pr_review_pending_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} pending comment",
+        "countPlural=other": "{count} pending comments"
+      }
+    }
+  ],
+  "pr_review_discard": "Discard",
+  "pr_review_discard_title": "Discard your pending review?",
+  "pr_review_discard_description": "Your pending comments are deleted from GitHub. This cannot be undone.",
+  "pr_review_discard_failed": "Could not discard the review: {message}",
+  "pr_comment_pending": "Pending",
+  "pr_comment_delete_draft": "Delete pending comment",
+  "pr_thread_label": "Review thread on {location}",
+  "pr_thread_resolved": "Resolved",
+  "pr_thread_comment_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} comment",
+        "countPlural=other": "{count} comments"
+      }
+    }
+  ],
+  "pr_thread_resolve": "Resolve",
+  "pr_thread_unresolve": "Unresolve",
+  "pr_thread_reply": "Reply",
+  "pr_thread_reply_placeholder": "Write a reply",
   "pr_review_comment_added": "Added to the thread's message",
   "pr_file_preview": "Preview",
   "pr_file_show_diff": "Show diff",

@@ -25,6 +25,7 @@ const detail = (overrides: Partial<PullRequestDetail> = {}): PullRequestDetail =
   assignees: [],
   reviewers: [],
   comments: [],
+  reviewThreads: [],
   checkRuns: [],
   ...overrides,
 })
@@ -55,6 +56,7 @@ const comment = (id: string, overrides: Partial<PullRequestComment> = {}): PullR
   createdAt: "2026-10-28T00:00:00Z",
   url: `https://github.com/o/r/pull/7#issuecomment-${id}`,
   location: null,
+  pending: false,
   ...overrides,
 })
 

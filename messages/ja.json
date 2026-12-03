@@ -2835,7 +2835,41 @@
   "pr_files_none_match": "一致するファイルはありません。",
   "pr_review_comment_placeholder": "コメントを書く",
   "pr_review_comment_thread": "スレッドに追加",
-  "pr_review_comment_github": "GitHub にコメント",
+  "pr_review_add_to_review": "レビューに追加",
+  "pr_submit_review": "レビューを送信",
+  "pr_submitted_comment": "レビューを送信しました",
+  "pr_review_pending_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "保留中のコメント {count} 件",
+        "countPlural=other": "保留中のコメント {count} 件"
+      }
+    }
+  ],
+  "pr_review_discard": "破棄",
+  "pr_review_discard_title": "保留中のレビューを破棄しますか？",
+  "pr_review_discard_description": "保留中のコメントは GitHub から削除され、元に戻せません。",
+  "pr_review_discard_failed": "レビューを破棄できませんでした：{message}",
+  "pr_comment_pending": "保留中",
+  "pr_comment_delete_draft": "保留中のコメントを削除",
+  "pr_thread_label": "{location} のレビュースレッド",
+  "pr_thread_resolved": "解決済み",
+  "pr_thread_comment_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "コメント {count} 件",
+        "countPlural=other": "コメント {count} 件"
+      }
+    }
+  ],
+  "pr_thread_resolve": "解決済みにする",
+  "pr_thread_unresolve": "未解決に戻す",
+  "pr_thread_reply": "返信",
+  "pr_thread_reply_placeholder": "返信を書く",
   "pr_review_comment_added": "スレッドのメッセージに追加しました",
   "pr_file_preview": "プレビュー",
   "pr_file_show_diff": "差分を表示",

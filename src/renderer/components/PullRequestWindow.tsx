@@ -150,7 +150,7 @@ function FilesChanged({
                 head: pullRequest.head,
                 baseRef: pullRequest.baseRef,
                 threadId,
-                comments: pullRequest.comments,
+                threads: pullRequest.reviewThreads,
               }}
             >
               <ReviewWorkspace pullRequest={pullRequest} files={loaded} />

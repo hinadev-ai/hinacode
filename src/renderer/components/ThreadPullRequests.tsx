@@ -86,6 +86,7 @@ import {
   type IconComponent,
   MinusCircleIcon,
   MoreIcon,
+  TrashIcon,
   UnlinkIcon,
 } from "@hinacode/icons"
 import { Textarea } from "./ui/textarea.tsx"
@@ -1150,7 +1151,15 @@ function FoldedMarkdown({
   )
 }
 
-export function Comment({ comment, showLocation = true }: { comment: PullRequestComment; showLocation?: boolean }) {
+export function Comment({
+  comment,
+  showLocation = true,
+  onDelete,
+}: {
+  comment: PullRequestComment
+  showLocation?: boolean
+  onDelete?: () => void
+}) {
   const now = useNow()
   const locale = getLocale()
   const { location } = comment
@@ -1171,6 +1180,11 @@ export function Comment({ comment, showLocation = true }: { comment: PullRequest
             {m.pr_comment_bot()}
           </Badge>
         )}
+        {comment.pending && (
+          <Badge variant="outline" className="h-4 px-1.5 text-[0.625rem]">
+            {m.pr_comment_pending()}
+          </Badge>
+        )}
         <a
           href={comment.url}
           target="_blank"
@@ -1184,6 +1198,18 @@ export function Comment({ comment, showLocation = true }: { comment: PullRequest
             {formatRelativeTime(comment.createdAt, now, locale)}
           </time>
         </a>
+        {onDelete && (
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            className="ms-auto"
+            aria-label={m.pr_comment_delete_draft()}
+            title={m.pr_comment_delete_draft()}
+            onClick={onDelete}
+          >
+            <TrashIcon aria-hidden />
+          </Button>
+        )}
       </header>
       {where && (
         <p className="truncate font-mono text-xs text-muted-foreground" title={where}>
@@ -1196,6 +1222,7 @@ export function Comment({ comment, showLocation = true }: { comment: PullRequest
 }
 
 const reviewSubmitted = {
+  comment: m.pr_submitted_comment,
   approve: m.pr_submitted_approve,
   requestChanges: m.pr_submitted_request_changes,
 } satisfies Record<ReviewVerdict, () => string>
@@ -1212,8 +1239,10 @@ function CommentComposer({ pullRequest }: { pullRequest: PullRequestDetail }) {
     gitHubLogin !== pullRequest.author
   const [body, setBody] = useState("")
   const [error, setError] = useState<string | null>(null)
+  const [discarding, setDiscarding] = useState(false)
   const [pending, startTransition] = useTransition()
   const empty = body.trim() === ""
+  const drafts = pullRequest.reviewThreads.flatMap((thread) => thread.comments).filter((comment) => comment.pending)
 
   const post = () =>
     startTransition(async () => {
@@ -1238,13 +1267,27 @@ function CommentComposer({ pullRequest }: { pullRequest: PullRequestDetail }) {
       }
     })
 
+  const discard = () =>
+    startTransition(async () => {
+      setError(null)
+      try {
+        await callPromise("github.discardReview", { url }, { environment })
+      } catch (cause) {
+        setError(m.pr_review_discard_failed({ message: errorMessage(cause) }))
+      }
+      setDiscarding(false)
+    })
+
+  const submit = () => (drafts.length > 0 ? review("comment") : post())
+
   return (
     <div className="flex flex-col gap-1.5">
       <Textarea
         value={body}
         onChange={(event) => setBody(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !empty && !pending) post()
+          if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && (!empty || drafts.length > 0) && !pending)
+            submit()
         }}
         placeholder={m.pr_comment_placeholder({ host: codeHostName(codeHostOfUrl(url)) })}
         aria-label={m.pr_comment_placeholder({ host: codeHostName(codeHostOfUrl(url)) })}
@@ -1256,7 +1299,22 @@ function CommentComposer({ pullRequest }: { pullRequest: PullRequestDetail }) {
           {error}
         </p>
       )}
-      <div className="flex flex-wrap justify-end gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {drafts.length > 0 && (
+          <>
+            <span className="me-auto text-xs text-muted-foreground tabular-nums">
+              {m.pr_review_pending_count({ count: drafts.length })}
+            </span>
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={pending}
+              onClick={() => startTransition(() => setDiscarding(true))}
+            >
+              {m.pr_review_discard()}
+            </Button>
+          </>
+        )}
         {canReview && (
           <>
             <Button size="xs" variant="outline" disabled={empty || pending} onClick={() => review("requestChanges")}>
@@ -1267,10 +1325,30 @@ function CommentComposer({ pullRequest }: { pullRequest: PullRequestDetail }) {
             </Button>
           </>
         )}
-        <Button size="xs" disabled={!signedIn || empty || pending} onClick={post}>
-          {m.pr_comment_submit()}
-        </Button>
+        {drafts.length > 0 ? (
+          <Button size="xs" disabled={!signedIn || pending} onClick={() => review("comment")}>
+            {m.pr_submit_review()}
+          </Button>
+        ) : (
+          <Button size="xs" disabled={!signedIn || empty || pending} onClick={post}>
+            {m.pr_comment_submit()}
+          </Button>
+        )}
       </div>
+      <AlertDialog open={discarding} onOpenChange={(open) => !pending && setDiscarding(open)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{m.pr_review_discard_title()}</AlertDialogTitle>
+            <AlertDialogDescription>{m.pr_review_discard_description()}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={pending}>{m.comment_cancel()}</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" disabled={pending} onClick={discard}>
+              {m.pr_review_discard()}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }
