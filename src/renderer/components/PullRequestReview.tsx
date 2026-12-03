@@ -129,10 +129,11 @@ export function ReviewThreads({
 
 function ReviewThreadCard({ review, thread }: { review: PullRequestReview; thread: ReviewThread }) {
   const { environment, url } = review
-  const [expanded, setExpanded] = useState(!thread.resolved)
+  const [showResolved, setShowResolved] = useState(false)
   const [replying, setReplying] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, startTransition] = useTransition()
+  const expanded = !thread.resolved || showResolved
 
   const run = (write: () => Promise<void>) =>
     startTransition(async () => {
@@ -170,7 +171,7 @@ function ReviewThreadCard({ review, thread }: { review: PullRequestReview; threa
         <button
           type="button"
           aria-expanded={expanded}
-          onClick={() => startTransition(() => setExpanded(!expanded))}
+          onClick={() => startTransition(() => setShowResolved(!showResolved))}
           className="-m-1 flex items-center gap-1.5 rounded-md p-1 text-left text-xs text-muted-foreground outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ChevronRightIcon
