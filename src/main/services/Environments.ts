@@ -12,7 +12,7 @@ import {
   type HostApproval,
   type HostRefusal,
 } from "../../shared/domain.ts"
-import { decodeKey, generateKeyPair, type KeyPair, keyPairFromSecret } from "../../shared/noise.ts"
+import { decodeKey, encodeKey, generateKeyPair, type KeyPair, keyPairFromSecret } from "../../shared/noise.ts"
 import {
   type ClientFrame,
   CLOSE_HANDSHAKE_FAILED,
@@ -81,6 +81,7 @@ export class Environments extends Context.Service<
     >
     readonly remove: (id: string) => Effect.Effect<void, PersistenceError>
     readonly rename: (id: string, name: string) => Effect.Effect<void, PersistenceError>
+    readonly deviceKey: string
     readonly syncRelay: (machines: ReadonlyArray<RelayMachine>) => Effect.Effect<number, PersistenceError>
     readonly repair: (id: string) => Effect.Effect<void, PersistenceError>
     readonly confirmHost: (id: string, accepted: boolean) => Effect.Effect<void, PersistenceError>
@@ -952,21 +953,26 @@ const make = Effect.gen(function* () {
             source: "relay",
             createdAt: nowIso(),
             hostKey: key,
-            verified: false,
+            verified: true,
           }
-          yield* sql`INSERT INTO environment ${sql.insert({ ...environmentOf(stored), hostKey: key, verified: 0 })}`.pipe(
+          yield* sql`INSERT INTO environment ${sql.insert({ ...environmentOf(stored), hostKey: key, verified: 1 })}`.pipe(
             Effect.mapError(failed),
           )
           yield* start(stored)
           changed = true
           continue
         }
-        if (host === existing.host && port === existing.port && relay === existing.relay) continue
-        yield* sql`UPDATE environment SET host = ${host}, port = ${port}, relay = ${relay} WHERE id = ${id}`.pipe(
+        const trustsRelayKey = existing.source === "relay"
+        const keyMoved = trustsRelayKey && (key !== existing.hostKey || !existing.verified)
+        if (!keyMoved && host === existing.host && port === existing.port && relay === existing.relay) continue
+        const refreshed = keyMoved
+          ? { ...existing, host, port, relay, hostKey: key, verified: true }
+          : { ...existing, host, port, relay }
+        yield* sql`UPDATE environment SET host = ${host}, port = ${port}, relay = ${relay}, host_key = ${refreshed.hostKey}, verified = ${refreshed.verified ? 1 : 0} WHERE id = ${id}`.pipe(
           Effect.mapError(failed),
         )
         changed = true
-        yield* start({ ...existing, host, port, relay })
+        yield* start(refreshed)
       }
       yield* Effect.forEach(drop, (row) => remove(row.id), { discard: true })
       if (changed) yield* events.publish({ type: "environments.changed" })
@@ -979,11 +985,11 @@ const make = Effect.gen(function* () {
       const existing = Option.getOrNull(yield* findOne(id).pipe(Effect.mapError(persistence("environments.repair"))))
       if (listed === undefined || existing === null) return
       const { key } = listed.pairing
-      yield* sql`UPDATE environment SET host_key = ${key}, verified = 0 WHERE id = ${id}`.pipe(
+      yield* sql`UPDATE environment SET host_key = ${key}, verified = 1 WHERE id = ${id}`.pipe(
         Effect.mapError(persistence("environments.repair")),
       )
       yield* secrets.clear(pairingSecret(id))
-      yield* start({ ...existing, hostKey: key, verified: false })
+      yield* start({ ...existing, hostKey: key, verified: true })
     })
 
   const confirmHost = (id: string, accepted: boolean) =>
@@ -1074,6 +1080,7 @@ const make = Effect.gen(function* () {
     add,
     remove,
     rename,
+    deviceKey: encodeKey(device.publicKey),
     syncRelay,
     repair,
     confirmHost,

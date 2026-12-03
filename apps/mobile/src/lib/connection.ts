@@ -10,7 +10,7 @@ import {
   type RpcResponse,
 } from "@shared/contract.ts"
 import type { HostApproval, HostRefusal } from "@shared/domain.ts"
-import type { KeyPair } from "@shared/noise.ts"
+import { encodeKey, type KeyPair } from "@shared/noise.ts"
 import { learnFromAnswer, learnFromPush, makeOwners, type Owners, stampEnvironment } from "@shared/owners.ts"
 import { dialPlan, pairingUrl, parsePairingUrl } from "@shared/remote.ts"
 import { type Entity, routes } from "@shared/routes.ts"
@@ -152,6 +152,8 @@ export function setDevice(next: Device) {
   device = next
 }
 
+export const devicePublicKey = () => (device === null ? null : encodeKey(device.key.publicKey))
+
 function open(server: StoredServer) {
   if (device === null) throw new Error("setDevice runs before any server connects")
   const live = (patch: Partial<Server>) => {
@@ -254,14 +256,6 @@ export function setServers(servers: readonly StoredServer[]) {
   })
   useConnection.setState(summarize(next))
   for (const server of next) if (!transports.has(server.id)) open(server)
-}
-
-export function reopen(id: string) {
-  const server = useConnection.getState().servers.find((candidate) => candidate.id === id)
-  if (server === undefined) return
-  close(id)
-  updateServer(id, { status: foreground ? "connecting" : "offline", error: null, refusal: null, approval: null })
-  open(server)
 }
 
 export const confirmHost = (id: string, accepted: boolean) => transports.get(id)?.confirmHost(accepted)

@@ -1,9 +1,8 @@
 import type { RelayMachine } from "@shared/relayMachines.ts"
 import { create } from "zustand"
-import { reopen, setServers, storedServers, useConnection } from "@/lib/connection"
+import { devicePublicKey, setServers, storedServers, useConnection } from "@/lib/connection"
 import { copy } from "@/lib/copy"
 import {
-  adoptRelayKey,
   applyRelayMachines,
   codeFromCallback,
   exchangeSignInCode,
@@ -11,6 +10,7 @@ import {
   fetchRelayProfile,
   pkcePair,
   type RelayAccount,
+  registerDeviceKey,
   signInUrl,
   signOutRelayDevice,
 } from "@/lib/relay-account"
@@ -36,7 +36,6 @@ interface RelayAccountState {
     readonly authenticate: (url: string, redirectUri: string) => Promise<string | null>
   }) => Promise<string | null>
   readonly sync: () => Promise<void>
-  readonly pairAgain: (serverId: string) => Promise<void>
   readonly signOut: () => Promise<void>
 }
 
@@ -55,10 +54,8 @@ const signedOut = {
 let account: RelayAccount | null = null
 let inFlight: Promise<void> | null = null
 let signInAttempt = 0
-let listed: readonly RelayMachine[] = []
 
 function applyMachines(machines: readonly RelayMachine[]) {
-  listed = machines
   const before = storedServers()
   const after = applyRelayMachines(before, machines, newServerId)
   if (JSON.stringify(after) === JSON.stringify(before)) return
@@ -73,6 +70,8 @@ export const useRelayAccount = create<RelayAccountState>()((set, get) => {
   const run = async (current: RelayAccount) => {
     set({ syncing: true })
     try {
+      const key = devicePublicKey()
+      if (key !== null) await registerDeviceKey(current, key, fetch)
       const [result, profile] = await Promise.all([
         fetchRelayMachines(current, fetch),
         fetchRelayProfile(current, fetch),
@@ -139,13 +138,6 @@ export const useRelayAccount = create<RelayAccountState>()((set, get) => {
         inFlight = null
       })
       return inFlight
-    },
-    pairAgain: async (serverId) => {
-      await get().sync()
-      const next = adoptRelayKey(storedServers(), serverId, listed)
-      if (next === null) return
-      setServers(next)
-      reopen(serverId)
     },
     signOut: async () => {
       signInAttempt++

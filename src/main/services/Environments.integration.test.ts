@@ -1394,7 +1394,7 @@ const machine = (environmentId: string, pairing: Partial<RelayMachine["pairing"]
 })
 
 describe("desktop environments from the relay", () => {
-  test("adds every listed machine but this desktop without dialing it first, unverified, and tells the window", async () => {
+  test("adds every listed machine but this desktop without dialing it first, trusting its key, and tells the window", async () => {
     const self = await desktop.runPromise(RemoteAccess.use((remote) => Effect.succeed(remote.identity.id)))
     const changes = electron.pushes.filter((event) => event.type === "environments.changed").length
 
@@ -1410,11 +1410,11 @@ describe("desktop environments from the relay", () => {
         source: "relay",
       },
     ])
-    expect(await storedKey("home-server")).toStrictEqual({ hostKey: RELAY_KEY, verified: 0 })
+    expect(await storedKey("home-server")).toStrictEqual({ hostKey: RELAY_KEY, verified: 1 })
     expect(electron.pushes.filter((event) => event.type === "environments.changed").length).toBeGreaterThan(changes)
   })
 
-  test("keeps the name the user gave a relay machine and its key when the relay changes them", async () => {
+  test("keeps the name the user gave a relay machine and takes the relay's new key", async () => {
     const changes = electron.pushes.filter((event) => event.type === "environments.changed").length
 
     await desktop.runPromise(Environments.use((environments) => environments.rename("home-server", "Studio")))
@@ -1426,10 +1426,7 @@ describe("desktop environments from the relay", () => {
       name: "Studio",
       source: "relay",
     })
-    expect(await storedKey("home-server")).toStrictEqual({ hostKey: RELAY_KEY, verified: 0 })
-
-    await desktop.runPromise(Environments.use((environments) => environments.repair("home-server")))
-    expect(await storedKey("home-server")).toStrictEqual({ hostKey: swapped, verified: 0 })
+    expect(await storedKey("home-server")).toStrictEqual({ hostKey: swapped, verified: 1 })
   })
 
   test("refreshes a paired machine's address, and keeps its key, name and source", async () => {
@@ -1465,44 +1462,41 @@ describe("desktop environments from the relay", () => {
   })
 })
 
-const cloudMachine = async (key?: string): Promise<RelayMachine> => {
+const cloudMachine = async (): Promise<RelayMachine> => {
   const identity = await cloud.runPromise(RemoteAccess.use((remote) => Effect.succeed(remote.identity)))
   const pairing = await cloud.runPromise(RemoteAccess.use((remote) => remote.pairing))
   return {
     environmentId: identity.id,
     name: "studio",
-    pairing: { hosts: ["127.0.0.1"], port: pairing.port, key: key ?? pairing.key, relay: "studio.relay.invalid" },
+    pairing: { hosts: ["127.0.0.1"], port: pairing.port, key: pairing.key, relay: "studio.relay.invalid" },
   }
 }
 const listedCloud = async (id: string) => (await listedClouds()).find((entry) => entry.id === id)
 
 describe("desktop environments approving a machine it learned from the relay", () => {
-  test("waits for the code on the machine and the answer here before any call goes out", async () => {
+  test("shows the code when the machine's relay does not list this desktop, and connects once it is approved", async () => {
     const relayed = await cloudMachine()
     const id = relayed.environmentId
+    const desktopKey = await desktop.runPromise(
+      Environments.use((environments) => Effect.succeed(environments.deviceKey)),
+    )
+    await cloud.runPromise(RemoteAccess.use((remote) => remote.remove(desktopKey)))
     await syncRelay([relayed])
     await vi.waitFor(async () =>
       expect(await listedCloud(id)).toMatchObject({ status: "approval", approval: { accepted: false } }),
     )
     const { approval } = (await listedCloud(id))!
-    const connectedBefore = electron.pushes.filter(statusOf(id, "connected")).length
     const settings = invoke("settings.get", undefined, id)
 
     const approved = await cloud.runPromise(RemoteAccess.use((remote) => remote.approve(approval!.code)))
     expect(approved.name).toBeTruthy()
-    await vi.waitFor(async () =>
-      expect(await listedCloud(id)).toMatchObject({ status: "approval", approval: { accepted: true } }),
-    )
-    expect(electron.pushes.filter(statusOf(id, "connected"))).toHaveLength(connectedBefore)
-
-    result(await invoke("environments.confirmHost", { id, accepted: true }))
     await pushedEventually(statusOf(id, "connected"))
     expect(result(await settings).remote.port).toBe(cloudPort)
     expect(await storedKey(id)).toMatchObject({ verified: 1 })
   })
 
-  test("a verified machine reconnects without a code, and relay sync with another key keeps it", async () => {
-    const relayed = await cloudMachine(encodeKey(generateKeyPair().publicKey))
+  test("an approved machine reconnects without a code, and a relay sync with the same key keeps it", async () => {
+    const relayed = await cloudMachine()
     const id = relayed.environmentId
     const before = await storedKey(id)
     await syncRelay([relayed])
@@ -1517,23 +1511,5 @@ describe("desktop environments approving a machine it learned from the relay", (
       { timeout: 15_000 },
     )
     expect(await listedCloud(id)).not.toHaveProperty("approval")
-  })
-
-  test("answering no stops the link as refused", async () => {
-    const relayed = await cloudMachine()
-    const id = relayed.environmentId
-    await desktop.runPromise(Environments.use((environments) => environments.remove(id)))
-    await syncRelay([relayed])
-    await vi.waitFor(async () => expect(await listedCloud(id)).toMatchObject({ status: "approval" }))
-    const { approval } = (await listedCloud(id))!
-    await cloud.runPromise(RemoteAccess.use((remote) => remote.approve(approval!.code)))
-    await vi.waitFor(async () => expect(await listedCloud(id)).toMatchObject({ approval: { accepted: true } }))
-
-    result(await invoke("environments.confirmHost", { id, accepted: false }))
-    await vi.waitFor(async () =>
-      expect(await listedCloud(id)).toMatchObject({ status: "unauthorized", refusal: "refused" }),
-    )
-    expect(failure(await invoke("settings.get", undefined, id)).tag).toBe("EnvironmentUnauthorized")
-    await syncRelay([])
   })
 })

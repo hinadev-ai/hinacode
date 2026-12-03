@@ -7,7 +7,6 @@ import type { StoredServer } from "@/lib/stored-target"
 
 const connection = vi.hoisted(() => ({ store: null as unknown }))
 const saved = vi.hoisted((): unknown[] => [])
-const reopened = vi.hoisted((): string[] => [])
 vi.mock("@/lib/connection", () => {
   const useConnection = create<{ servers: readonly Server[] }>()(() => ({ servers: [] }))
   connection.store = useConnection
@@ -16,7 +15,7 @@ vi.mock("@/lib/connection", () => {
     storedServers: () => useConnection.getState().servers,
     setServers: (servers: readonly StoredServer[]) =>
       useConnection.setState({ servers: servers.map((server) => ({ ...server, status: "connecting" }) as Server) }),
-    reopen: (id: string) => void reopened.push(id),
+    devicePublicKey: () => "phone-key",
   }
 })
 vi.mock("@/lib/storage", () => ({
@@ -42,6 +41,7 @@ const RESET_KEY = encodeKey(generateKeyPair().publicKey)
 let key: string
 let syncs: number
 let exchanged: unknown[]
+let asked: string[]
 
 const machine = () => ({
   environmentId: "env-a",
@@ -55,6 +55,8 @@ const refuse = () =>
   }))
 
 const relay = (machines: () => Response) => async (url: string, init?: RequestInit) => {
+  asked.push(`${init?.method ?? "GET"} ${new URL(url).pathname}${init?.body === undefined ? "" : ` ${init.body}`}`)
+  if (url.endsWith("/v1/device/key")) return new Response(null, { status: 204 })
   if (url.endsWith("/v1/sign-in-codes/exchange")) {
     exchanged.push(JSON.parse(String(init?.body)))
     return new Response(JSON.stringify({ credential: "device" }), { status: 200 })
@@ -71,8 +73,8 @@ beforeEach(async () => {
   vi.useFakeTimers()
   key = FIRST_KEY
   syncs = 0
-  reopened.length = 0
   exchanged = []
+  asked = []
   saved.length = 0
   vi.stubGlobal("fetch", relay(() => new Response(JSON.stringify({ machines: [machine()] }), { status: 200 })))
 })
@@ -166,23 +168,18 @@ describe("while signed in", () => {
     syncs = 0
   })
 
-  it("keeps the pinned key and the link when the relay lists another key", async () => {
+  it("registers this device's key before it lists the machines", async () => {
+    asked = []
+    await useRelayAccount.getState().sync()
+    expect(asked.slice(0, 2)).toEqual(['PUT /v1/device/key {"key":"phone-key"}', "GET /v1/machines"])
+  })
+
+  it("trusts the relay's current key when the relay lists another one", async () => {
+    expect(useConnection.getState().servers[0]).toMatchObject({ key: FIRST_KEY, verified: true })
     key = RESET_KEY
     refuse()
     await useRelayAccount.getState().sync()
-    await vi.advanceTimersByTimeAsync(60_000)
     expect(syncs).toBe(1)
-    expect(useConnection.getState().servers[0]).toMatchObject({ key: FIRST_KEY, status: "unauthorized" })
-    expect(reopened).toEqual([])
-  })
-
-  it("pairs a refused server again with the relay's current key, unverified", async () => {
-    key = RESET_KEY
-    refuse()
-    const [server] = useConnection.getState().servers
-    await useRelayAccount.getState().pairAgain(server!.id)
-    expect(syncs).toBe(1)
-    expect(useConnection.getState().servers[0]).toMatchObject({ key: RESET_KEY, verified: false, secret: null })
-    expect(reopened).toEqual([server!.id])
+    expect(useConnection.getState().servers[0]).toMatchObject({ key: RESET_KEY, verified: true, status: "connecting" })
   })
 })
