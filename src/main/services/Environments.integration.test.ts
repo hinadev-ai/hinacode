@@ -1155,6 +1155,56 @@ describe("desktop environments over a flaky link", () => {
     }
   })
 
+  test("a network change skips the backoff that earlier failures built up", async () => {
+    const relay = await scriptedCloud("backed-off", { tls })
+    const first = await pair("backed-off", { hostKey: relay.hostKey() })
+    const { port } = first
+    first.stop()
+    await pushedEventually(statusOf("backed-off", "offline"))
+    const refusing = await scriptedCloud("backed-off", { port, answeredUpgrades: 0, hostKey: relay.hostKey() })
+    await vi.waitFor(
+      async () => {
+        await adjust("1 second")
+        expect(refusing.upgrades()).toBeGreaterThanOrEqual(5)
+      },
+      { timeout: 10_000 },
+    )
+    refusing.stop()
+    const direct = await scriptedCloud("backed-off", {
+      port,
+      relay: relay.relay,
+      hostKey: relay.hostKey(),
+      autoPong: false,
+    })
+    try {
+      await vi.waitFor(
+        async () => {
+          await adjust("1 second")
+          expect(electron.pushes.filter(statusOf("backed-off", "connected"))).toHaveLength(2)
+        },
+        { timeout: 10_000 },
+      )
+      await vi.waitFor(async () => expect(await listed("backed-off")).toMatchObject({ relay: relay.relay }))
+      direct.blackhole()
+      const switchedAt = await testTime()
+      addresses = new Set(["192.0.2.10"])
+      await vi.waitFor(
+        async () => {
+          await adjust("500 millis")
+          expect(electron.pushes.filter(statusOf("backed-off", "connected"))).toHaveLength(3)
+        },
+        { timeout: 10_000 },
+      )
+      expect((await testTime()) - switchedAt).toBeLessThanOrEqual(5_000)
+      expect(relay.hellos).toHaveLength(1)
+    } finally {
+      addresses = null
+      await remove("backed-off")
+      relay.stop()
+      direct.stop()
+    }
+  })
+
   test("a ready that names no relay keeps the relay it arrived through", async () => {
     const relay = await scriptedCloud("quiet-relay", { tls, silentRelay: true })
     await pairThenLoseDirect("quiet-relay", relay)
