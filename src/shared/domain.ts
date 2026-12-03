@@ -1276,6 +1276,7 @@ export const RemoteDevice = Schema.Struct({
   name: Schema.String,
   createdAt: Schema.Number,
   lastSeenAt: Schema.NullOr(Schema.Number),
+  source: EntrySource,
   connected: Schema.Boolean,
 })
 export type RemoteDevice = typeof RemoteDevice.Type

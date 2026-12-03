@@ -40,7 +40,14 @@ let relayOf: Record<string, RelayStatus> = {}
 let saved: Array<{ machine: string; remote: unknown }> = []
 let deviceCalls: Array<{ method: string; payload: unknown }> = []
 
-const PIXEL = { key: "pixel-key", name: "Pixel", createdAt: 1_763_000_000_000, lastSeenAt: null, connected: true }
+const PIXEL = {
+  key: "pixel-key",
+  name: "Pixel",
+  createdAt: 1_763_000_000_000,
+  lastSeenAt: null,
+  source: "pairing",
+  connected: true,
+}
 
 const THIS_MACHINE = "this machine"
 

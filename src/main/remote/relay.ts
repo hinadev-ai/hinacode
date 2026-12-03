@@ -46,6 +46,7 @@ const FIRST_RETRY_MS = 1000
 const LAST_RETRY_MS = 60_000
 const HEALTHY_MS = 60_000
 const PUBLISH_EVERY = Duration.minutes(10)
+const DEVICES_LISTED_FOR = Duration.seconds(5)
 const READY_EVERY = Duration.seconds(30)
 const READY_TIMEOUT = Duration.seconds(5)
 const NOT_READY_BEFORE_RESTART = 6
@@ -139,6 +140,9 @@ export class Relay extends Context.Service<
       readonly code: string
       readonly codeVerifier: string
     }) => Effect.Effect<{ readonly name: string | null; readonly email: string | null }, RelayError>
+    readonly lists: (deviceKey: string) => Effect.Effect<boolean>
+    readonly syncDevices: Effect.Effect<void>
+    readonly removeDevice: (deviceKey: string) => Effect.Effect<void, PersistenceError>
   }
 >()("hinacode/Relay") {}
 
@@ -243,6 +247,55 @@ const make = ({
     }).pipe(Effect.catch((failure) => Effect.logWarning("Cannot publish this machine's pairing", failure.message)))
 
     const republish = Effect.asVoid(FiberHandle.run(publisher, publishPairing))
+
+    const signedInDevices = Effect.gen(function* () {
+      if (tunnel === null || selfHostedRelay !== null) return Option.none()
+      const credential = yield* secrets.get(CREDENTIAL_SECRET)
+      if (Option.isNone(credential)) return Option.none()
+      const devices = yield* service.listDevices(credential.value)
+      return Option.some(new Set(devices.map(({ key }) => key)))
+    })
+
+    const [listedKeys, forgetListedKeys] = yield* Effect.cachedInvalidateWithTTL(
+      signedInDevices.pipe(
+        Effect.map(Option.getOrElse(() => new Set<string>())),
+        Effect.catch((failure) =>
+          Effect.as(Effect.logWarning("Cannot list the relay's signed-in devices", failure.message), new Set<string>()),
+        ),
+      ),
+      DEVICES_LISTED_FOR,
+    )
+
+    const lists = (deviceKey: string) =>
+      Effect.gen(function* () {
+        if ((yield* listedKeys).has(deviceKey)) return true
+        yield* forgetListedKeys
+        return (yield* listedKeys).has(deviceKey)
+      })
+
+    const syncDevices = Effect.gen(function* () {
+      yield* forgetListedKeys
+      const listed = yield* signedInDevices
+      if (Option.isNone(listed)) return
+      yield* access.dropUnlisted(listed.value)
+    }).pipe(Effect.catch((failure) => Effect.logWarning("Cannot sync the relay's signed-in devices", failure.message)))
+
+    const signOutDevice = (deviceKey: string) =>
+      Effect.flatMap(requireSecret(CREDENTIAL_SECRET, "This machine's relay sign-in is gone."), (credential) =>
+        service.signOutDeviceKey(credential, deviceKey),
+      ).pipe(
+        Effect.catch((failure) => Effect.logWarning("Cannot sign the device out of the relay", failure.message)),
+        Effect.andThen(forgetListedKeys),
+      )
+
+    const removeDevice = (deviceKey: string) =>
+      Effect.gen(function* () {
+        const { devices } = yield* access.devices
+        if (devices.some((device) => device.key === deviceKey && device.source === "relay")) {
+          yield* signOutDevice(deviceKey)
+        }
+        yield* access.remove(deviceKey)
+      })
 
     const transportChosenByUser = process.env.TUNNEL_TRANSPORT_PROTOCOL !== undefined
     let quicFailures: ReadonlyArray<number> = []
@@ -460,6 +513,7 @@ const make = ({
         yield* secrets.clear(CREDENTIAL_SECRET)
         yield* secrets.clear(CONNECTOR_TOKEN_SECRET)
         tunnel = null
+        yield* access.dropUnlisted(new Set())
         yield* apply
       }),
     )
@@ -476,8 +530,12 @@ const make = ({
       }),
       Effect.forkScoped,
     )
-    yield* Stream.merge(access.resets, Stream.drop(Stream.tick(PUBLISH_EVERY), 1)).pipe(
+    yield* access.resets.pipe(
       Stream.runForEach(() => lock.withPermit(republish)),
+      Effect.forkScoped,
+    )
+    yield* Stream.drop(Stream.tick(PUBLISH_EVERY), 1).pipe(
+      Stream.runForEach(() => Effect.andThen(lock.withPermit(republish), syncDevices)),
       Effect.forkScoped,
     )
 
@@ -526,6 +584,9 @@ const make = ({
             error instanceof RelayError ? error : new RelayError({ message: error.message }),
           ),
         ),
+      lists,
+      syncDevices,
+      removeDevice,
     })
   })
 

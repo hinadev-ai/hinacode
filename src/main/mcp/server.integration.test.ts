@@ -196,7 +196,7 @@ const stubs = Layer.mergeAll(
   Layer.succeed(PiProvider, fakeProvider("pi")),
   Layer.succeed(Events, { publish: (event) => Effect.sync(() => void pushes.push(event)) }),
   Layer.succeed(PushBroadcast, { subscribe: () => Effect.void }),
-  Layer.mock(Environments, { list: Effect.succeed({ clouds: [] }), owner: () => undefined }),
+  Layer.mock(Environments, { list: Effect.succeed({ clouds: [] }), owner: () => undefined, deviceKey: "" }),
   Layer.succeed(
     Peers,
     Peers.of({

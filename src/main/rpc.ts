@@ -672,7 +672,7 @@ const handlers: Handlers = {
   "remote.resetPairing": () => RemoteAccess.use((remote) => remote.resetPairing),
   "remote.devices": () => RemoteAccess.use((remote) => remote.devices),
   "remote.devices.approve": ({ code }) => RemoteAccess.use((remote) => remote.approve(code)),
-  "remote.devices.remove": ({ key }) => RemoteAccess.use((remote) => remote.remove(key)),
+  "remote.devices.remove": ({ key }) => Relay.use((relay) => relay.removeDevice(key)),
 }
 
 export const RpcCall = Schema.Struct({

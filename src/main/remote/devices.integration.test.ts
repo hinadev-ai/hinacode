@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { NodeServices } from "@effect/platform-node"
 import { Effect, Layer, ManagedRuntime, Stream } from "effect"
-import { afterAll, beforeAll, expect, test, vi } from "vitest"
+import { SqlClient } from "effect/sql"
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest"
 import { unlistedModel } from "../../shared/agent.ts"
 import type { PushEvent, RpcEnvelope, RpcMethod, RpcRequestEncoded } from "../../shared/contract.ts"
 import { encodeKey } from "../../shared/noise.ts"
@@ -32,6 +33,8 @@ import { makeTestAppLayer } from "../testing.ts"
 import { RemoteAccess } from "./access.ts"
 import * as CliSocket from "./cliSocket.ts"
 import { cliSocketPath } from "./cliSocketPath.ts"
+import { CREDENTIAL_SECRET, Relay } from "./relay.ts"
+import type { Fetch } from "./relayService.ts"
 import { type RemoteClient, remoteClient, unusedLoopbackPort } from "./testing.ts"
 
 vi.mock("electron", () => ({
@@ -72,22 +75,62 @@ const providers = Layer.mergeAll(
 
 const pushes: Array<typeof PushEvent.Encoded> = []
 
+const RELAY_SERVICE = "https://relay.test"
+const MACHINE_CREDENTIAL = "machine-credential"
+
+const relayService = {
+  listed: [] as Array<string>,
+  listFails: false,
+  calls: [] as Array<string>,
+}
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+
+const relayFetch: Fetch = async (url, init) => {
+  const call = `${init.method} ${url.pathname}`
+  relayService.calls.push(call)
+  if (call === "GET /v1/host/devices") {
+    if (relayService.listFails) return json({ error: "down" }, 503)
+    return json({ devices: relayService.listed.map((key) => ({ key, name: "signed-in device" })) })
+  }
+  if (call.startsWith("DELETE /v1/host/devices/")) return new Response(null, { status: 204 })
+  if (call === "PUT /v1/tunnel") return json({ hostname: "machine.relay.test", connectorToken: "connector" })
+  if (call === "PUT /v1/host/pairing") return new Response(null, { status: 204 })
+  return json({ error: `No route for ${call}` }, 404)
+}
+
+const idleCloudflared = (dir: string) => {
+  const path = join(dir, "cloudflared")
+  writeFileSync(path, "#!/bin/sh\nexec sleep 3600\n")
+  chmodSync(path, 0o755)
+  return path
+}
+
 const makeMachine = (dataDir: string) => {
   const events = makeEventsLayer((event) => void pushes.push(event))
+  const relay = { serviceUrl: RELAY_SERVICE, fetch: relayFetch, cloudflared: idleCloudflared(dataDir) }
   return ManagedRuntime.make(
     CliSocket.layer(dataDir).pipe(
-      Layer.provideMerge(makeTestAppLayer(join(dataDir, "hinacode.sqlite"), { providers, events })),
+      Layer.provideMerge(makeTestAppLayer(join(dataDir, "hinacode.sqlite"), { providers, events, relay })),
       Layer.provide(events),
     ),
   )
 }
 
-const seedLegacyToken = (database: string) =>
+const seedMachine = (database: string) =>
   Effect.runPromise(
-    SecretsModule.Secrets.use((secrets) => secrets.set("remote.token", LEGACY_TOKEN)).pipe(
+    Effect.gen(function* () {
+      const secrets = yield* SecretsModule.Secrets
+      yield* secrets.set("remote.token", LEGACY_TOKEN)
+      yield* secrets.set(CREDENTIAL_SECRET, MACHINE_CREDENTIAL)
+      const sql = yield* SqlClient.SqlClient
+      const tunnel = JSON.stringify({ hostname: "machine.relay.test", origin: "http://127.0.0.1:1" })
+      yield* sql`INSERT INTO setting (key, value) VALUES ('relay.tunnel', ${tunnel})`
+    }).pipe(
       Effect.provide(
         SecretsModule.layer.pipe(
-          Layer.provide(Layer.mergeAll(Db.layer(database), SecretsModule.noKeyring, NodeServices.layer)),
+          Layer.provideMerge(Db.layer(database)),
+          Layer.provide(Layer.mergeAll(SecretsModule.noKeyring, NodeServices.layer)),
         ),
       ),
     ),
@@ -110,6 +153,22 @@ const devices = () => machine.runPromise(RemoteAccess.use((access) => access.dev
 
 const keyOf = (client: RemoteClient) => encodeKey(client.device.publicKey)
 
+const relayListsOnly = async (...keys: Array<string>) => {
+  relayService.listed = keys
+  await machine.runPromise(Relay.use((relay) => relay.syncDevices))
+}
+
+const signedIn = async (name: string) => {
+  const client = remoteClient(port, (await pairing()).key)
+  await relayListsOnly(...relayService.listed, keyOf(client))
+  await client.hello({ name })
+  await client.ready()
+  return client
+}
+
+const sourceOf = async (client: RemoteClient) =>
+  (await devices()).devices.find((device) => device.key === keyOf(client))?.source
+
 const enrolled = async (name = "phone") => {
   const { key, secret } = await pairing()
   const client = remoteClient(port, key)
@@ -129,7 +188,7 @@ const waiting = async (name = "laptop", options: { verify?: boolean; client?: Re
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "kk-remote-devices-"))
   mkdirSync(join(dir, "machine"), { mode: 0o700 })
-  await seedLegacyToken(join(dir, "machine", "hinacode.sqlite"))
+  await seedMachine(join(dir, "machine", "hinacode.sqlite"))
   port = await unusedLoopbackPort()
   machine = makeMachine(join(dir, "machine"))
   await machine.runPromise(
@@ -324,4 +383,82 @@ test("resetting pairing closes every session, and the old host key no longer com
   const stale = remoteClient(port, key, { device: phone.device })
   await expect(stale.handshake()).rejects.toThrow()
   expect((await stale.closed()).code).toBe(CLOSE_HANDSHAKE_FAILED)
+})
+
+describe("a device signed in to the relay", () => {
+  afterEach(async () => {
+    relayService.listFails = false
+    await relayListsOnly()
+  })
+
+  test("connects without a code and is stored as coming from the relay", async () => {
+    const phone = await signedIn("signed-in phone")
+    expect(await sourceOf(phone)).toBe("relay")
+    expect(result(await phone.call("projects.list", undefined))).toBeInstanceOf(Array)
+    expect(pushes).toContainEqual({ type: "remote.devices.changed", reason: "enrolled", name: "signed-in phone" })
+    phone.socket.close()
+  })
+
+  test("connects when it signs in just after the machine last asked the relay", async () => {
+    const stranger = remoteClient(port, (await pairing()).key)
+    await stranger.hello({ name: "stranger" })
+    await stranger.pending()
+
+    const phone = remoteClient(port, (await pairing()).key)
+    relayService.listed = [keyOf(phone)]
+    await phone.hello({ name: "just signed in" })
+    await phone.ready()
+    expect(await sourceOf(phone)).toBe("relay")
+    stranger.socket.close()
+    phone.socket.close()
+  })
+
+  test("still waits for a code when it asks to verify the machine", async () => {
+    const client = remoteClient(port, (await pairing()).key)
+    await relayListsOnly(keyOf(client))
+    const { code } = await waiting("verifying phone", { verify: true, client })
+    result(await invoke("remote.devices.approve", { code }))
+    await client.ready()
+    expect(await sourceOf(client)).toBe("pairing")
+    client.socket.close()
+  })
+
+  test("waits for a code when the relay cannot be asked", async () => {
+    const client = remoteClient(port, (await pairing()).key)
+    relayService.listFails = true
+    await relayListsOnly(keyOf(client))
+    const { code } = await waiting("offline relay", { client })
+    result(await invoke("remote.devices.approve", { code }))
+    await client.ready()
+    expect(await sourceOf(client)).toBe("pairing")
+    client.socket.close()
+  })
+
+  test("is dropped with its session once the relay stops listing it, and a paired device stays", async () => {
+    const paired = await enrolled("paired tablet")
+    const phone = await signedIn("signed-out phone")
+
+    relayService.listFails = true
+    await relayListsOnly()
+    expect(await sourceOf(phone)).toBe("relay")
+
+    relayService.listFails = false
+    await relayListsOnly()
+    expect((await phone.closed()).code).toBe(CLOSE_UNAUTHORIZED)
+    expect(await sourceOf(phone)).toBeUndefined()
+    expect(await sourceOf(paired)).toBe("pairing")
+    expect(result(await paired.call("projects.list", undefined))).toBeInstanceOf(Array)
+    paired.socket.close()
+  })
+
+  test("is signed out of the relay when the machine removes it", async () => {
+    const phone = await signedIn("removed phone")
+    const paired = await enrolled("removed tablet")
+    relayService.calls = []
+
+    result(await invoke("remote.devices.remove", { key: keyOf(phone) }))
+    result(await invoke("remote.devices.remove", { key: keyOf(paired) }))
+    expect((await phone.closed()).code).toBe(CLOSE_UNAUTHORIZED)
+    expect(relayService.calls).toStrictEqual([`DELETE /v1/host/devices/${encodeURIComponent(keyOf(phone))}`])
+  })
 })
