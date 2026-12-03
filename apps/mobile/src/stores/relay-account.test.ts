@@ -16,6 +16,7 @@ vi.mock("@/lib/connection", () => {
     setServers: (servers: readonly StoredServer[]) =>
       useConnection.setState({ servers: servers.map((server) => ({ ...server, status: "connecting" }) as Server) }),
     devicePublicKey: () => "phone-key",
+    retryRefusedRelayServers: () => {},
   }
 })
 vi.mock("@/lib/storage", () => ({

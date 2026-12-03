@@ -553,6 +553,20 @@ describe("servers", () => {
     expect(FakeSocket.all.at(-1)).toBe(socket)
   })
 
+  it("reconnects a saved relay machine without the code once the relay vouches for it", () => {
+    const saved = { ...server("c", 1003), verified: false, source: "relay" as const }
+    setServers([saved])
+    const before = socketOf(1003)
+    before.handshake()
+    expect(before.sent[0]).toMatchObject({ verify: true })
+
+    setServers([{ ...saved, verified: true }])
+    const after = socketOf(1003)
+    expect(after).not.toBe(before)
+    after.handshake()
+    expect(after.sent[0]).not.toHaveProperty("verify")
+  })
+
   it("never dials a pairing saved before encryption", () => {
     setServers([{ ...server("c", 1003), key: null }])
     expect(FakeSocket.all.filter((socket) => socket.url.includes(":1003/"))).toEqual([])

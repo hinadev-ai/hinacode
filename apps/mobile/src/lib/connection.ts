@@ -126,7 +126,7 @@ export function onRemembered(listener: (serverId: string, answers: RememberedAns
 }
 
 const sameTarget = (a: StoredServer, b: StoredServer) =>
-  a.port === b.port && a.key === b.key && (b.secret === null || b.secret === a.secret) && (b.verified || !a.verified)
+  a.port === b.port && a.key === b.key && (b.secret === null || b.secret === a.secret) && a.verified === b.verified
 
 const sameDials = (a: StoredServer, b: StoredServer) => a.relay === b.relay && a.hosts.join(" ") === b.hosts.join(" ")
 
@@ -256,6 +256,15 @@ export function setServers(servers: readonly StoredServer[]) {
   })
   useConnection.setState(summarize(next))
   for (const server of next) if (!transports.has(server.id)) open(server)
+}
+
+export function retryRefusedRelayServers() {
+  for (const server of useConnection.getState().servers) {
+    if (server.source !== "relay" || server.status !== "unauthorized") continue
+    close(server.id)
+    updateServer(server.id, { status: foreground ? "connecting" : "offline", error: null, refusal: null, approval: null })
+    open(server)
+  }
 }
 
 export const confirmHost = (id: string, accepted: boolean) => transports.get(id)?.confirmHost(accepted)

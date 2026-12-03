@@ -1,6 +1,6 @@
 import type { RelayMachine } from "@shared/relayMachines.ts"
 import { create } from "zustand"
-import { devicePublicKey, setServers, storedServers, useConnection } from "@/lib/connection"
+import { devicePublicKey, retryRefusedRelayServers, setServers, storedServers, useConnection } from "@/lib/connection"
 import { copy } from "@/lib/copy"
 import {
   applyRelayMachines,
@@ -81,6 +81,7 @@ export const useRelayAccount = create<RelayAccountState>()((set, get) => {
       switch (result._tag) {
         case "machines":
           applyMachines(result.machines)
+          retryRefusedRelayServers()
           set({
             syncedAt: new Date().toISOString(),
             machines: result.machines.length,
