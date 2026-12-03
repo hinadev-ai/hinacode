@@ -36,6 +36,8 @@ import { loadAllPullRequestsAtom, usePullRequests } from "../stores/pullRequests
 import { SIDEBAR_BOUNDS, SIDEBAR_DEFAULT_WIDTH } from "../lib/panelSize.ts"
 import { startThread } from "../lib/startThread.ts"
 import { useNow } from "../lib/useNow.ts"
+import { type DayBucket, groupByDay } from "../lib/dayGroups.ts"
+import { getLocale } from "../paraglide/runtime.js"
 import { m } from "../paraglide/messages.js"
 import { useKeymap } from "../keybindings/useKeybindings.ts"
 import { NEW_THREAD_PREFIX, usePalette } from "../palette/usePalette.ts"
@@ -588,11 +590,17 @@ function InboxList({ query }: { query: Query }) {
                 }
               />
             ),
-            threads: ready,
+            threads: [],
+            empty: ready.length > 0 ? undefined : query === "" ? m.sidebar_nothing_ready() : m.sidebar_no_matches(),
+          },
+          ...groupByDay(ready, lastActivity, now).map((day) => ({
+            key: `${READY_GROUP}-${day.key}`,
+            group: `${READY_GROUP}-${day.key}`,
+            heading: <DayHeading label={dayLabel(day.bucket, now)} />,
+            threads: day.items,
             showActivity,
             flat: true,
-            empty: query === "" ? m.sidebar_nothing_ready() : m.sidebar_no_matches(),
-          },
+          })),
         ]}
       />
       {snoozed.length > 0 && (
@@ -603,6 +611,39 @@ function InboxList({ query }: { query: Query }) {
       )}
     </>
   )
+}
+
+const monthFormats = new Map<string, Intl.DateTimeFormat>()
+
+function monthFormat(locale: string, withYear: boolean) {
+  const key = `${locale} ${withYear}`
+  let format = monthFormats.get(key)
+  if (!format) {
+    format = new Intl.DateTimeFormat(locale, withYear ? { month: "long", year: "numeric" } : { month: "long" })
+    monthFormats.set(key, format)
+  }
+  return format
+}
+
+function dayLabel(bucket: DayBucket, now: number) {
+  switch (bucket.kind) {
+    case "today":
+      return m.sidebar_day_today()
+    case "yesterday":
+      return m.sidebar_day_yesterday()
+    case "week":
+      return m.sidebar_day_previous_week()
+    case "month":
+      return m.sidebar_day_previous_month()
+    case "older":
+      return monthFormat(getLocale(), bucket.year !== new Date(now).getFullYear()).format(
+        new Date(bucket.year, bucket.month),
+      )
+  }
+}
+
+function DayHeading({ label }: { label: string }) {
+  return <h3 className="mx-2 px-2.5 pt-2 pb-0.5 text-xs text-sidebar-meta">{label}</h3>
 }
 
 const isFullList = (query: Query) => query === ""
