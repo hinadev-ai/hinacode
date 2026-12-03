@@ -44,6 +44,8 @@ describe("Claude account probe", () => {
   const cases = [
     [{}, { type: "signedOut" }],
     [{ apiKeySource: "env", tokenSource: "secret" }, { type: "apiKey" }],
+    [{ tokenSource: "ANTHROPIC_AUTH_TOKEN", apiProvider: "firstParty" }, { type: "apiKey" }],
+    [{ tokenSource: "none", apiProvider: "firstParty" }, { type: "signedOut" }],
     [
       { apiProvider: "firstParty", email: "dev@example.com", subscriptionType: "Claude Max", organization: "Example" },
       { type: "subscription", email: "dev@example.com", plan: "Claude Max", organization: "Example" },
