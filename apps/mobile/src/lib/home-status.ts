@@ -1,14 +1,14 @@
 import type { ConnectionStatus } from "./connection"
 
-export type HomeStatus = "loading" | "noProjects" | null
+export type HomeStatus = "connecting" | "loading" | "noProjects" | null
 
 export const homeStatus = (
   load: "loading" | "ready" | "error",
   hasProjects: boolean,
-  _connection: ConnectionStatus,
+  connection: ConnectionStatus,
 ): HomeStatus => {
   if (hasProjects) return null
-  if (load === "loading") return "loading"
   if (load === "ready") return "noProjects"
-  return null
+  if (load === "error") return null
+  return connection === "connecting" || connection === "offline" ? "connecting" : "loading"
 }

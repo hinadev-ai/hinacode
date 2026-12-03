@@ -90,7 +90,21 @@ export function HomeContent({
   }, [query])
 
   const shown = homeStatus(loadStatus, hasProjects, connection)
-  const status = shown === "loading" ? (
+  const status = shown === "connecting" ? (
+    <EmptyState
+      icon="Computer"
+      title={copy("mobile_home_connecting")}
+      hint={copy("mobile_home_connecting_hint")}
+      action={
+        <Button
+          testID="connection-settings-button"
+          label={copy("mobile_home_connection_settings")}
+          icon="Settings"
+          onPress={() => router.navigate("/settings")}
+        />
+      }
+    />
+  ) : shown === "loading" ? (
     <Reveal style={styles.loading}>
       <Spinner size={20} color={theme.textMuted} />
       <Text style={{ color: theme.textMuted }}>{copy("mobile_home_loading")}</Text>
