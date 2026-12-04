@@ -2,7 +2,8 @@ import { Schema } from "effect"
 import { expect, onTestFinished, test } from "vitest"
 import { page } from "vitest/browser"
 import { render } from "vitest-browser-react"
-import type { Artifact } from "../../../shared/artifact.ts"
+import type { Artifact, ArtifactRecord } from "../../../shared/artifact.ts"
+import { injectDataClient } from "../../../shared/artifactData.ts"
 import { type HinacodeBridge, type PushEvent, RpcMethods } from "../../../shared/contract.ts"
 import { defaultClientSettings, type Environments, type Thread } from "../../../shared/domain.ts"
 import "../../index.css"
@@ -44,6 +45,16 @@ const environments: Environments = {
 }
 
 const deleted: Array<{ payload: unknown; environment: string | undefined }> = []
+const dataCalls: Array<{ method: string; payload: unknown; environment: string | undefined }> = []
+let storedRecords: ReadonlyArray<ArtifactRecord> = []
+
+const vote = (choice: string): ArtifactRecord => ({
+  collection: "votes",
+  key: "developer",
+  version: 1,
+  value: { choice },
+  updatedAt: "2026-12-04T00:00:00.000Z",
+})
 const createdWhiteboards: Array<unknown> = []
 
 const emptyWhiteboard: Artifact = {
@@ -73,6 +84,15 @@ const bridge: HinacodeBridge = {
     }
     if (method === "artifacts.readWhiteboard") return { result: { version: 1, revision: 1, scene: { elements: [] } } }
     if (method === "artifacts.feedback") return { result: { comments: [] } }
+    if (method === "artifacts.readData") {
+      dataCalls.push({ method, payload, environment })
+      return { result: storedRecords }
+    }
+    if (method === "artifacts.writeData") {
+      dataCalls.push({ method, payload, environment })
+      const { value } = payload as { value: { choice: string } }
+      return { result: { type: "written", record: vote(value.choice) } }
+    }
     if (method === "environments.list") return { result: environments }
     if (method === "clientSettings.get")
       return { result: Schema.encodeSync(RpcMethods["clientSettings.get"].response)(defaultClientSettings) }
@@ -179,4 +199,73 @@ test("creates an empty whiteboard from the New menu and opens it", async () => {
 
   await expect.poll(() => useArtifacts.getState().selected[thread.id]).toBe("board")
   expect(createdWhiteboards).toEqual([{ threadId: thread.id, title: "Untitled whiteboard" }])
+})
+
+const openFrameWithPage = async (script: string) => {
+  useArtifacts.getState().select(thread.id, "newer")
+  await render(<ArtifactsView thread={thread} />)
+  await expect.element(page.getByTitle("Release notes")).toHaveAttribute("src", expect.stringMatching(/theme=/))
+  const frame = page.getByTitle("Release notes").element() as HTMLIFrameElement
+  const fromPage: Array<{ test: string; [field: string]: unknown }> = []
+  const listener = (event: MessageEvent) => {
+    if (event.source === frame.contentWindow && typeof event.data?.test === "string") fromPage.push(event.data)
+  }
+  window.addEventListener("message", listener)
+  onTestFinished(() => window.removeEventListener("message", listener))
+  frame.srcdoc = injectDataClient(`<!doctype html><script type="module">${script}</script>`)
+  return { frame, fromPage }
+}
+
+test("saves the page's data on the artifact it rendered and ignores other frames", async () => {
+  dataCalls.length = 0
+  const stranger = document.createElement("iframe")
+  document.body.append(stranger)
+  onTestFinished(() => stranger.remove())
+  window.dispatchEvent(
+    new MessageEvent("message", {
+      source: stranger.contentWindow,
+      data: { type: "hinacode-artifact-data", request: 1, op: "set", collection: "votes", key: "stranger", value: {} },
+    }),
+  )
+
+  const { fromPage } = await openFrameWithPage(`
+    const saved = await window.hinacode.data.set("votes", "developer", { choice: "b" })
+    parent.postMessage({ test: "saved", saved }, "*")
+  `)
+
+  await expect
+    .poll(() => fromPage.find((message) => message.test === "saved"))
+    .toEqual({
+      test: "saved",
+      saved: vote("b"),
+    })
+  expect(dataCalls).toEqual([
+    {
+      method: "artifacts.writeData",
+      payload: { id: "newer", collection: "votes", key: "developer", value: { choice: "b" } },
+      environment: "cloud-1",
+    },
+  ])
+})
+
+test("reads a subscribed collection again when this artifact's data changes", async () => {
+  storedRecords = []
+  const { frame, fromPage } = await openFrameWithPage(`
+    addEventListener("message", (event) => {
+      if (event.data?.test === "barrier") parent.postMessage({ test: "barrier" }, "*")
+      if (event.data?.changed === true) parent.postMessage({ test: "changed" }, "*")
+    })
+    window.hinacode.data.subscribe("votes", (records) => parent.postMessage({ test: "records", records }, "*"))
+  `)
+  const delivered = () => fromPage.filter((message) => message.test === "records").map((message) => message.records)
+  await expect.poll(delivered).toEqual([[]])
+
+  for (const listener of listeners) listener({ type: "artifact.data", id: "older" })
+  frame.contentWindow?.postMessage({ test: "barrier" }, "*")
+  await expect.poll(() => fromPage.map((message) => message.test)).toContain("barrier")
+  expect(fromPage.map((message) => message.test)).not.toContain("changed")
+
+  storedRecords = [vote("c")]
+  for (const listener of listeners) listener({ type: "artifact.data", id: "newer" })
+  await expect.poll(delivered).toEqual([[], [vote("c")]])
 })
