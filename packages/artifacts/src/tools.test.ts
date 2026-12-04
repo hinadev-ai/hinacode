@@ -386,3 +386,57 @@ test("summarizes a scene the developer saved with bound text and arrow bindings"
   ).toBe(['box rectangle "Queue" at 11,20 100x50', "line arrow: box -> ?", "free freedraw"].join("\n"))
   expect(describeScene([])).toBe("The whiteboard is empty.")
 })
+
+test("writes records and reads them back through the data tools", async () => {
+  const store = openTemporaryStore()
+  const { id } = await store.publish({ title: "Poll", files: [{ path: "index.html", content: "<p>poll</p>" }] })
+  const { read_artifact_data, write_artifact_data } = artifactTools
+  const write = (input: unknown) => write_artifact_data.handle(store, write_artifact_data.input.parse(input), {})
+  const read = (input: unknown) => read_artifact_data.handle(store, read_artifact_data.input.parse(input), {})
+
+  expect(await read({ id })).toMatch(/no records/i)
+  expect(await write({ id, collection: "votes", key: "developer", value: { choice: "b" } })).toMatch(
+    /votes\/developer.*version 1/,
+  )
+  await write({ id, collection: "status", key: "decision", value: { text: "Open" } })
+
+  expect(JSON.parse(await read({ id, collection: "votes" }))).toEqual([
+    { collection: "votes", key: "developer", version: 1, value: { choice: "b" }, updatedAt: expect.any(String) },
+  ])
+  expect(JSON.parse(await read({ id }))).toHaveLength(2)
+  expect(await write({ id, collection: "votes", key: "developer", remove: true })).toMatch(/votes\/developer/)
+  expect(JSON.parse(await read({ id }))).toMatchObject([{ collection: "status", key: "decision" }])
+})
+
+test("asks for exactly one of value and remove", () => {
+  const { write_artifact_data } = artifactTools
+  const base = { id: "aaaaaaaaaaaa", collection: "votes", key: "developer" }
+
+  expect(write_artifact_data.input.safeParse(base).success).toBe(false)
+  expect(write_artifact_data.input.safeParse({ ...base, value: { a: 1 }, remove: true }).success).toBe(false)
+  expect(write_artifact_data.input.safeParse({ ...base, value: { a: 1 } }).success).toBe(true)
+  expect(write_artifact_data.input.safeParse({ ...base, remove: true }).success).toBe(true)
+})
+
+test("explains a data conflict with the current record and version", async () => {
+  const store = openTemporaryStore()
+  const { id } = await store.publish({ title: "Poll", files: [{ path: "index.html", content: "<p>poll</p>" }] })
+  await store.writeData(id, { collection: "tally", key: "b", value: { count: 4 } })
+  await store.writeData(id, { collection: "tally", key: "b", value: { count: 5 } })
+  const { write_artifact_data } = artifactTools
+
+  await expect(
+    write_artifact_data.handle(
+      store,
+      write_artifact_data.input.parse({ id, collection: "tally", key: "b", value: { count: 5 }, ifVersion: 1 }),
+      {},
+    ),
+  ).rejects.toThrow(/tally\/b is at version 2[\s\S]*write again with ifVersion 2[\s\S]*"count": 5/)
+  await expect(
+    write_artifact_data.handle(
+      store,
+      write_artifact_data.input.parse({ id, collection: "tally", key: "c", value: { count: 1 }, ifVersion: 3 }),
+      {},
+    ),
+  ).rejects.toThrow(/tally\/c does not exist[\s\S]*ifVersion 0/)
+})
