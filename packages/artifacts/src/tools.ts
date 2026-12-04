@@ -441,8 +441,6 @@ export const artifactTools = {
         ...(collection === undefined ? {} : { collection }),
         ...(key === undefined ? {} : { key }),
       })
-      if (records.length === 0)
-        return `Artifact ${id} has no records${collection === undefined ? "" : ` in ${collection}`}.`
       return JSON.stringify(records, null, 2)
     },
   }),

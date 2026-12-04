@@ -249,7 +249,7 @@ describe("poll scenario", () => {
     Effect.gen(function* () {
       const played = yield* playPoll(
         pollSteps("poll-1", () => {}),
-        { read_artifact_data: "Artifact poll-1 has no records in votes." },
+        { read_artifact_data: "[]" },
       )
       expect(played.calls[1]?.input).toEqual({
         id: "poll-1",

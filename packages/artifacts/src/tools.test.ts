@@ -394,7 +394,7 @@ test("writes records and reads them back through the data tools", async () => {
   const write = (input: unknown) => write_artifact_data.handle(store, write_artifact_data.input.parse(input), {})
   const read = (input: unknown) => read_artifact_data.handle(store, read_artifact_data.input.parse(input), {})
 
-  expect(await read({ id })).toMatch(/no records/i)
+  expect(await read({ id })).toBe("[]")
   expect(await write({ id, collection: "votes", key: "developer", value: { choice: "b" } })).toMatch(
     /votes\/developer.*version 1/,
   )
