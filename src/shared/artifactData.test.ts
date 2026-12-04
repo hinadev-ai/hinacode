@@ -48,6 +48,28 @@ describe("decodeDataRequest", () => {
     expect(decodeDataRequest({ ...set, value: { text: "x".repeat(128 * 1024) } })).toBeUndefined()
   })
 
+  test("refuses a small message that expands past the limit without serializing all of it", () => {
+    let visits = 0
+    let shared: Record<string, unknown> = {
+      get leaf() {
+        visits += 1
+        return 1
+      },
+    }
+    for (let depth = 0; depth < 24; depth++) shared = { a: shared, b: shared }
+
+    expect(decodeDataRequest({ ...set, value: shared })).toBeUndefined()
+    expect(visits).toBeLessThan(128 * 1024)
+  })
+
+  test("keeps a value's own __proto__ key as data", () => {
+    const value: unknown = JSON.parse('{"__proto__":{"choice":"b"},"normal":true}')
+    const decoded = decodeDataRequest({ ...set, value })
+    expect(JSON.stringify(decoded && "value" in decoded ? decoded.value : null)).toBe(
+      '{"__proto__":{"choice":"b"},"normal":true}',
+    )
+  })
+
   test("refuses a missing, empty or over-long collection or key", () => {
     const { collection: _collection, ...withoutCollection } = set
     const { key: _key, ...withoutKey } = set
@@ -101,9 +123,10 @@ type Detached = {
 
 const detachedData = () => {
   const script = /<script id="hinacode-data">([\s\S]*)<\/script>/.exec(injectDataClient(""))?.[1] ?? ""
-  const page: { window?: unknown; parent?: unknown; hinacode?: { data: Detached } } = {}
+  const page: { window?: unknown; parent?: unknown; TextEncoder?: unknown; hinacode?: { data: Detached } } = {}
   page.window = page
   page.parent = page
+  page.TextEncoder = TextEncoder
   runInNewContext(script, page)
   if (page.hinacode === undefined) throw new Error("The client did not define window.hinacode.")
   return page.hinacode.data
@@ -130,5 +153,40 @@ describe("the data client outside a frame", () => {
     expect(await data.list("votes")).toEqual([])
     await expect.poll(() => seen.at(-1)).toEqual([])
     expect(seen.some((records) => records.length === 1)).toBe(true)
+  })
+
+  test("settles when a subscriber saves the value it was given", async () => {
+    const data = detachedData()
+    let calls = 0
+    data.subscribe("votes", () => {
+      calls += 1
+      void data.set("votes", "developer", { choice: "b" })
+    })
+    const settle = async () => {
+      for (let turn = 0; turn < 200; turn++) await Promise.resolve()
+      return calls
+    }
+
+    const afterFirstRound = await settle()
+    expect(await settle()).toBe(afterFirstRound)
+    expect(await data.get("votes", "developer")).toMatchObject({ version: 1 })
+  })
+
+  test("refuses what the store refuses", async () => {
+    const data = detachedData()
+    const refusal = (call: Promise<unknown>) =>
+      call.then(
+        () => "saved",
+        (error: Error) => error.message,
+      )
+
+    expect(await refusal(data.set("votes", "", { choice: "b" }))).toMatch(/1 to 128 characters/)
+    expect(await refusal(data.set("v".repeat(129), "developer", { choice: "b" }))).toMatch(/1 to 128 characters/)
+    expect(await refusal(data.remove("votes", ""))).toMatch(/1 to 128 characters/)
+    expect(await refusal(data.get("votes", ""))).toMatch(/1 to 128 characters/)
+    expect(await refusal(data.set("votes", "developer", ["b"]))).toMatch(/JSON object/)
+    expect(await refusal(data.set("votes", "developer", "b"))).toMatch(/JSON object/)
+    expect(await refusal(data.set("votes", "developer", { text: "x".repeat(64 * 1024) }))).toMatch(/64 KB/)
+    expect(await data.list("votes")).toEqual([])
   })
 })

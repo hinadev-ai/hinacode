@@ -66,7 +66,7 @@ store.writeData(id, write): Promise<ArtifactRecord | null>
 
 Two tools join `artifactTools`:
 
-- `read_artifact_data({ id, collection?, key? })` returns the matching records as JSON. Without a collection it returns all of them.
+- `read_artifact_data({ id, collection?, key? })` returns the matching records as a JSON array, `[]` when there are none. Without a collection it returns all of them.
 - `write_artifact_data({ id, collection, key, value?, remove?, ifVersion? })` takes exactly one of `value` and `remove: true`. The schema is flat with a refinement, like `publish_artifact`'s `content` and `sourcePath`, because harnesses convert `anyOf` in their own ways. A conflict fails with the current record and its version, so the agent can merge and write again.
 
 The operation set is what the poll needs, plus two:
@@ -104,7 +104,7 @@ await data.set("tally", "b", { count: 4 }, { ifVersion: 3 })
 - `get` answers with a record or `null`. `set` answers with the saved record.
 - A failed call rejects with an `Error`. A conflict's error has `current`, the stored record or `null`.
 - A read that fails inside `subscribe` is logged with `console.error`, so it shows in the panel's problem strip.
-- The script sends values through `JSON.stringify` first, so a `BigInt` or a cycle fails inside the page with a clear message.
+- The script checks names and values before it sends them, so a `BigInt`, a cycle, an empty key or a value over 64 KB fails inside the page with a clear message, in a frame and outside one.
 
 The script talks to its parent with `postMessage`. The page never gets an origin, `rpc` or the artifact's id.
 
@@ -124,7 +124,7 @@ type DataChanged = { type: "hinacode-artifact-data"; changed: true }
 
 `ArtifactFrame` in the renderer is the other end. It answers a request with `artifacts.readData` or `artifacts.writeData`, routed to the machine that owns the artifact, so a cloud's page saves on the cloud.
 
-The publish check's hidden window, an exported HTML file and a PDF render load the page outside a frame, with no parent to ask. There the script keeps the same API over an empty in-memory store. A page then renders its empty state instead of throwing, so the publish check does not report an error the developer will never see, and an exported page still responds to clicks.
+The publish check's hidden window, an exported HTML file and a PDF render load the page outside a frame, with no parent to ask. There the script keeps the same API over an empty in-memory store, with the same name and value limits but no 1 MB cap. A page then renders its empty state instead of throwing, so the publish check does not report an error the developer will never see, and an exported page still responds to clicks.
 
 ### Live updates
 
@@ -135,7 +135,7 @@ There is one path, and it is the file.
 3. `ArtifactFrame` gets the event and posts `DataChanged` into its frame.
 4. The script reads each subscribed collection again and calls back.
 
-The event carries no records. A subscriber reads again, so an event that arrives late or twice cannot show stale data. The page that wrote gets the event too and reads its own write back, which is what keeps two open views of one artifact the same.
+The event carries no records. A subscriber reads again, so an event that arrives late or twice cannot show stale data. The page that wrote gets the event too and reads its own write back, which is what keeps two open views of one artifact the same. The script does not refresh by itself after a write. A write that changed nothing fires no event, so a subscriber that saves what it was given stops there.
 
 A page's write does not wake the agent. A vote is not a message, and a turn per click would be noise. The agent reads the data when the developer asks it to act.
 
@@ -153,7 +153,7 @@ The bridge is a new boundary. The frame is still treated as hostile.
 
 - **The host names the artifact.** A request has no artifact id. `ArtifactFrame` uses the id of the artifact it rendered, so a page reaches its own data and nothing else. A field such as `id` in a message is dropped by the decoder.
 - **Only the frame's own window is heard.** A message counts only when `event.source` is the frame's `contentWindow`, the rule the problem reporter follows. A frame nested inside the page, another artifact and the app's own windows are ignored.
-- **Every message is plain JSON of bounded size before it is decoded.** `postMessage` can carry cycles, `BigInt`, `Map` and typed arrays. The host serializes the message with `JSON.stringify`, refuses one that throws or passes 128 KB, parses it back and only then decodes it with a schema in `src/shared/artifactData.ts`. Nothing the schema did not name goes to rpc.
+- **Every message is plain JSON of bounded size before it is decoded.** `postMessage` can carry cycles, `BigInt`, `Map`, typed arrays and one object referenced many times, which a few hundred bytes can turn into gigabytes of JSON. The host serializes the message with `JSON.stringify` under a budget of 128 KB that every key and value spends, so it stops as soon as the budget is gone. It refuses a message that throws or runs out, parses the text back and only then decodes it with a schema in `src/shared/artifactData.ts`. Nothing the schema did not name goes to rpc.
 - **A refused request is answered, with fixed text.** A message that carries the bridge's tag and a request number but fails decoding gets one fixed error, so a page with a wrong key rejects instead of waiting forever. A message without the tag gets nothing.
 - **The page sees only errors written for it.** The store's own messages, such as a broken limit, reach the page. Any other failure becomes "Artifact data is unavailable.", so a path or a database error from the main process never enters the frame.
 - **rpc and the store decode again.** `artifacts.writeData` has a contract schema, and the store validates with zod and enforces the limits, because the CLI and other harnesses reach it without the renderer.

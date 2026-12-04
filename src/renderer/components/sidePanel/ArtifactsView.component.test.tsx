@@ -86,6 +86,9 @@ const bridge: HinacodeBridge = {
     if (method === "artifacts.feedback") return { result: { comments: [] } }
     if (method === "artifacts.readData") {
       dataCalls.push({ method, payload, environment })
+      if ((payload as { collection?: string }).collection === "broken") {
+        return { error: { tag: "SqlError", message: "disk failure at /home/someone/.hinacode" } }
+      }
       return { result: storedRecords }
     }
     if (method === "artifacts.writeData") {
@@ -280,15 +283,57 @@ test("rejects a call the host refuses instead of leaving it pending", async () =
   expect(dataCalls.map((call) => (call.payload as { key: string }).key)).toEqual(["full", "broken"])
 })
 
+test("answers a request it cannot decode with a fixed refusal", async () => {
+  dataCalls.length = 0
+  const { fromPage } = await openFrameWithPage(`
+    addEventListener("message", (event) => {
+      if (event.data?.reply === 9001) parent.postMessage({ test: "reply", reply: event.data }, "*")
+    })
+    parent.postMessage(
+      { type: "hinacode-artifact-data", request: 9001, op: "set", collection: "votes", key: "", value: {}, id: "older" },
+      "*",
+    )
+  `)
+
+  await expect
+    .poll(() => fromPage.find((message) => message.test === "reply")?.reply)
+    .toEqual({
+      type: "hinacode-artifact-data",
+      reply: 9001,
+      ok: false,
+      error: expect.stringMatching(/refused the request/),
+    })
+  expect(dataCalls).toEqual([])
+})
+
+test("does not read again after a write that no event followed", async () => {
+  dataCalls.length = 0
+  storedRecords = []
+  const { frame, fromPage } = await openFrameWithPage(`
+    addEventListener("message", (event) => {
+      if (event.data?.test === "barrier") parent.postMessage({ test: "barrier" }, "*")
+    })
+    window.hinacode.data.subscribe("votes", async () => {
+      await window.hinacode.data.set("votes", "developer", { choice: "b" })
+      parent.postMessage({ test: "saved" }, "*")
+    })
+  `)
+  await expect.poll(() => fromPage.map((message) => message.test)).toContain("saved")
+  frame.contentWindow?.postMessage({ test: "barrier" }, "*")
+  await expect.poll(() => fromPage.map((message) => message.test)).toContain("barrier")
+
+  expect(dataCalls.map((call) => call.method)).toEqual(["artifacts.readData", "artifacts.writeData"])
+})
+
 test("logs a subscription that cannot be read", async () => {
   const { fromPage } = await openFrameWithPage(`
     console.error = (...parts) => parent.postMessage({ test: "logged", text: parts.join(" ") }, "*")
-    window.hinacode.data.subscribe("", () => parent.postMessage({ test: "records" }, "*"))
+    window.hinacode.data.subscribe("broken", () => parent.postMessage({ test: "records" }, "*"))
   `)
 
   await expect
     .poll(() => fromPage.find((message) => message.test === "logged")?.text)
-    .toEqual(expect.stringMatching(/hinacode\.data/))
+    .toBe('hinacode.data could not read "broken": Artifact data is unavailable.')
   expect(fromPage.map((message) => message.test)).not.toContain("records")
 })
 

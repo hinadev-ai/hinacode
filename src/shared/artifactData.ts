@@ -4,6 +4,7 @@ import { insertAtHeadStart } from "./artifactTheme.ts"
 
 const DATA_TYPE = "hinacode-artifact-data"
 const MAX_NAME_LENGTH = 128
+const MAX_VALUE_KILOBYTES = 64
 const MAX_MESSAGE_BYTES = 128 * 1024
 
 const Name = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(MAX_NAME_LENGTH))
@@ -39,8 +40,13 @@ export type DataRequest = typeof DataRequest.Type
 const decodeRequest = Schema.decodeUnknownOption(DataRequest)
 
 const jsonText = (data: unknown) => {
+  let budget = MAX_MESSAGE_BYTES
   try {
-    return JSON.stringify(data)
+    return JSON.stringify(data, (key, value: unknown) => {
+      budget -= key.length + (typeof value === "string" ? value.length : 1)
+      if (budget < 0) throw new RangeError("The message is too large.")
+      return value
+    })
   } catch {
     return undefined
   }
@@ -57,7 +63,7 @@ const decodeAddress = Schema.decodeUnknownOption(Schema.Struct(Tag))
 export const refusedDataRequest = (data: unknown) =>
   Option.getOrUndefined(Option.map(decodeAddress(data), (address) => address.request))
 
-export const DATA_REFUSAL = `hinacode.data refused the request. A collection and a key are 1 to ${MAX_NAME_LENGTH} characters, and a value is a JSON object of at most 64 KB.`
+export const DATA_REFUSAL = `hinacode.data refused the request. A collection and a key are 1 to ${MAX_NAME_LENGTH} characters, and a value is a JSON object of at most ${MAX_VALUE_KILOBYTES} KB.`
 
 export const dataReply = (request: number, result: ReadonlyArray<ArtifactRecord> | ArtifactRecord | null) => ({
   type: DATA_TYPE,
@@ -78,6 +84,12 @@ export const dataChanged = () => ({ type: DATA_TYPE, changed: true })
 
 const CLIENT = `(() => {
   const TYPE = "${DATA_TYPE}"
+  const named = (name, what) => {
+    if (typeof name !== "string" || name.length < 1 || name.length > ${MAX_NAME_LENGTH}) {
+      throw new Error("hinacode.data: a " + what + " is 1 to ${MAX_NAME_LENGTH} characters.")
+    }
+    return name
+  }
   const plain = (value) => {
     let text
     try {
@@ -85,9 +97,16 @@ const CLIENT = `(() => {
     } catch (error) {
       throw new Error("hinacode.data can only save JSON: " + error.message)
     }
-    if (text === undefined) throw new Error("hinacode.data can only save JSON objects.")
-    return JSON.parse(text)
+    const parsed = text === undefined ? undefined : JSON.parse(text)
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      throw new Error('hinacode.data: a value is a JSON object, such as {"choice":"b"}.')
+    }
+    if (new TextEncoder().encode(text).length > ${MAX_VALUE_KILOBYTES} * 1024) {
+      throw new Error("hinacode.data: a value holds at most ${MAX_VALUE_KILOBYTES} KB.")
+    }
+    return parsed
   }
+  const copy = (value) => JSON.parse(JSON.stringify(value))
   const failure = (message, current) => Object.assign(new Error(message), current === undefined ? {} : { current })
   const same = (a, b) => {
     if (a === b) return true
@@ -100,19 +119,35 @@ const CLIENT = `(() => {
     (request.collection === undefined || record.collection === request.collection) &&
     (request.key === undefined || record.key === request.key)
 
+  const subscriptions = new Set()
+  const refresh = (subscription) => {
+    const read = (subscription.read += 1)
+    send({ op: "read", collection: subscription.collection }).then(
+      (records) => {
+        if (subscriptions.has(subscription) && subscription.read === read) subscription.callback(records)
+      },
+      (error) => console.error("hinacode.data could not read " + JSON.stringify(subscription.collection) + ": " + error.message),
+    )
+  }
+  const refreshAll = () => subscriptions.forEach(refresh)
+
   const inMemory = () => {
     let records = []
+    const replace = (next) => {
+      records = next
+      refreshAll()
+    }
     return async (request) => {
-      if (request.op === "read") return plain(records.filter(matches(request)))
+      if (request.op === "read") return copy(records.filter(matches(request)))
       const current = records.find(matches(request)) || null
       if (request.ifVersion !== undefined && request.ifVersion !== (current ? current.version : 0)) {
-        throw failure("The record changed since that version.", current && plain(current))
+        throw failure("The record changed since that version.", current && copy(current))
       }
       if (request.op === "remove") {
-        records = records.filter((record) => record !== current)
+        if (current !== null) replace(records.filter((record) => record !== current))
         return null
       }
-      if (current !== null && same(current.value, request.value)) return plain(current)
+      if (current !== null && same(current.value, request.value)) return copy(current)
       const record = {
         collection: request.collection,
         key: request.key,
@@ -120,13 +155,10 @@ const CLIENT = `(() => {
         value: request.value,
         updatedAt: new Date().toISOString(),
       }
-      records = current === null ? [...records, record] : records.map((each) => (each === current ? record : each))
-      return plain(record)
+      replace(current === null ? [...records, record] : records.map((each) => (each === current ? record : each)))
+      return copy(record)
     }
   }
-
-  const subscriptions = new Set()
-  let refreshAll = () => {}
 
   const throughParent = () => {
     let last = 0
@@ -152,38 +184,29 @@ const CLIENT = `(() => {
 
   const send = window.parent === window ? inMemory() : throughParent()
 
-  const refresh = (subscription) => {
-    const read = (subscription.read += 1)
-    send({ op: "read", collection: subscription.collection }).then(
-      (records) => {
-        if (subscriptions.has(subscription) && subscription.read === read) subscription.callback(records)
-      },
-      (error) => console.error("hinacode.data could not read " + JSON.stringify(subscription.collection) + ": " + error.message),
-    )
-  }
-  refreshAll = () => subscriptions.forEach(refresh)
-
   const withVersion = (options) =>
     options !== undefined && options.ifVersion !== undefined ? { ifVersion: options.ifVersion } : {}
 
-  const write = async (request) => {
-    const result = await send(request)
-    refreshAll()
-    return result
-  }
-
   const data = {
     subscribe(collection, callback) {
-      const subscription = { collection, callback, read: 0 }
+      const subscription = { collection: named(collection, "collection"), callback, read: 0 }
       subscriptions.add(subscription)
       refresh(subscription)
       return () => subscriptions.delete(subscription)
     },
-    get: async (collection, key) => (await send({ op: "read", collection, key }))[0] || null,
-    list: async (collection) => send(collection === undefined ? { op: "read" } : { op: "read", collection }),
+    get: async (collection, key) =>
+      (await send({ op: "read", collection: named(collection, "collection"), key: named(key, "key") }))[0] || null,
+    list: async (collection) => send({ op: "read", collection: named(collection, "collection") }),
     set: async (collection, key, value, options) =>
-      write({ op: "set", collection, key, value: plain(value), ...withVersion(options) }),
-    remove: async (collection, key, options) => write({ op: "remove", collection, key, ...withVersion(options) }),
+      send({
+        op: "set",
+        collection: named(collection, "collection"),
+        key: named(key, "key"),
+        value: plain(value),
+        ...withVersion(options),
+      }),
+    remove: async (collection, key, options) =>
+      send({ op: "remove", collection: named(collection, "collection"), key: named(key, "key"), ...withVersion(options) }),
   }
   window.hinacode = { data }
 })()`
@@ -195,7 +218,7 @@ export const ARTIFACT_DATA_GUIDE = `To keep what the developer enters, use windo
 - data.subscribe(collection, (records) => ...) calls back with the collection's records now and after every change, whoever made it, and returns a function that stops it. Render from it.
 - await data.set(collection, key, value) saves a whole value and answers the record. Pass { ifVersion } as a fourth argument to write only when the record is at that version, 0 for absent; a mismatch rejects with an Error whose current is the stored record.
 - await data.get(collection, key) answers a record or null, await data.list(collection) the records, await data.remove(collection, key) deletes one.
-A record is { collection, key, version, value, updatedAt }. A collection and a key are 1 to ${MAX_NAME_LENGTH} characters, a value is a JSON object of at most 64 KB, and an artifact holds at most 1 MB.
+A record is { collection, key, version, value, updatedAt }. A collection and a key are 1 to ${MAX_NAME_LENGTH} characters, a value is a JSON object of at most ${MAX_VALUE_KILOBYTES} KB, and an artifact holds at most 1 MB.
 <script type="module">
 const { data } = window.hinacode
 data.subscribe("votes", (records) => render(records))
