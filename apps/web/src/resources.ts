@@ -93,14 +93,15 @@ const resolveResource = async (
   const type = file.headers.get("content-type") ?? "application/octet-stream"
   const framed = destination === "iframe" && type.startsWith("text/html")
   const html = framed ? await inlineLinkedFiles(bridge, desktop, await file.text()) : null
-  const theme = parseArtifactTheme(desktop.searchParams.get("theme"))
-  const page = html === null ? null : prepareArtifactHtml(html, theme)
+  const artifact = desktop.protocol === "hinacode-artifact:"
+  const page =
+    html !== null && artifact ? prepareArtifactHtml(html, parseArtifactTheme(desktop.searchParams.get("theme"))) : html
   return {
     status: 200,
     headers: {
       "content-type": type,
       ...SANDBOX,
-      ...(desktop.protocol === "hinacode-artifact:" ? ARTIFACT_HEADERS : {}),
+      ...(artifact ? ARTIFACT_HEADERS : {}),
     },
     body: page === null ? await file.arrayBuffer() : new TextEncoder().encode(page).buffer,
   }
