@@ -13,6 +13,15 @@ export {
 } from "./artifact.ts"
 export { CHART_GUIDE } from "./chartGuide.ts"
 export {
+  type ArtifactData,
+  type ArtifactRecord,
+  type DataFilter,
+  type DataWrite,
+  MAX_DATA_BYTES,
+  MAX_DATA_NAME_LENGTH,
+  MAX_DATA_VALUE_BYTES,
+} from "./data.ts"
+export {
   type ArtifactComment,
   type ArtifactFeedback,
   type CommentAnchor,
@@ -23,6 +32,7 @@ export {
 export { ARTIFACT_HEADERS, handleArtifactRequest } from "./http.ts"
 export {
   ArtifactConflictError,
+  ArtifactDataConflictError,
   type ArtifactStore,
   ArtifactError,
   type CommentInput,

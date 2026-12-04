@@ -82,6 +82,7 @@ const detailFor = (url: string, overrides: Partial<PullRequestDetail> = {}): Pul
   url,
   number: 7,
   title: "Fix the thing",
+  viewerReview: null,
   status: "open",
   checks: "pending",
   review: null,

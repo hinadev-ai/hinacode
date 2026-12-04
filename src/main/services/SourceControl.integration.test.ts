@@ -39,6 +39,7 @@ const githubAnswer = (url: string): PullRequest => ({
   url,
   number: 1,
   title: "from gh",
+  viewerReview: null,
   status: "open",
   checks: null,
   review: null,

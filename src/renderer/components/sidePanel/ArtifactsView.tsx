@@ -49,6 +49,7 @@ import { SkeletonList } from "../ui/skeleton.tsx"
 import { liveDocument, liveDocumentKey } from "../documentEditor/liveDocuments.ts"
 import { Section, ViewBody } from "./Section.tsx"
 import { ArtifactKindIcon } from "./ArtifactKindIcon.tsx"
+import { useArtifactData } from "./artifactDataBridge.ts"
 import { resourceUrl, servedSandbox } from "../../lib/resourceUrl.ts"
 import { inBrowser } from "../../lib/runtime.ts"
 
@@ -299,6 +300,7 @@ function ArtifactFrame({ threadId, artifact, theme }: { threadId: string; artifa
   const frame = useRef<HTMLIFrameElement>(null)
   const [loaded, setLoaded] = useState(false)
   const [problems, setProblems] = useState<ReadonlyArray<string>>([])
+  useArtifactData(frame, artifact)
   useEffect(() => {
     const listener = (event: MessageEvent) => {
       if (event.source === null || event.source !== frame.current?.contentWindow) return

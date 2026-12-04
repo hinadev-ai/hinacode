@@ -503,6 +503,45 @@ layer(testLayer)("artifact tools", (it) => {
     }),
   )
 
+  it.effect("a thread writes artifact data and reads it back", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpCredentials
+      const { a } = yield* Seeded
+      const connection = yield* mcp.connectionFor(a)
+      const published = yield* callAs(connection, "publish_artifact", {
+        title: "Poll",
+        files: [{ path: "index.html", content: "<p>poll</p>" }],
+      })
+      const id = /^Published artifact ([a-z0-9-]+) version 1:/.exec(published.text)?.[1]
+
+      const written = yield* callAs(connection, "write_artifact_data", {
+        id,
+        collection: "status",
+        key: "decision",
+        value: { text: "Going with b." },
+      })
+      expect(written).toMatchObject({ isError: false, text: expect.stringMatching(/status\/decision.*version 1/) })
+      const read = yield* callAs(connection, "read_artifact_data", { id, collection: "status" })
+      expect(JSON.parse(read.text)).toEqual([
+        {
+          collection: "status",
+          key: "decision",
+          version: 1,
+          value: { text: "Going with b." },
+          updatedAt: expect.any(String),
+        },
+      ])
+      const both = yield* callAs(connection, "write_artifact_data", {
+        id,
+        collection: "status",
+        key: "decision",
+        value: {},
+        remove: true,
+      })
+      expect(both.isError).toBe(true)
+    }),
+  )
+
   it.effect("auto_open opens the published artifact beside the caller's thread, and only then", () =>
     Effect.gen(function* () {
       const mcp = yield* McpCredentials

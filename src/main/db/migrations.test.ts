@@ -29,6 +29,11 @@ describe("migrations", () => {
     expect(files.filter((file) => !/^\d{4}_[a-z0-9_]+\.ts$/.test(file))).toEqual([])
   })
 
+  it("are all registered in migrator.ts", () => {
+    const migrator = readFileSync(join(import.meta.dirname, "migrator.ts"), "utf8")
+    expect(files.filter((file) => !migrator.includes(`"./migrations/${file}"`))).toEqual([])
+  })
+
   it("never reuse an id, and never use id 3, which a removed migration recorded in old databases", () => {
     const ids = files.map(idOf)
     expect(ids).not.toContain(3)
