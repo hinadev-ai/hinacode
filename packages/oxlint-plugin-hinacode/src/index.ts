@@ -3,6 +3,7 @@ import { noAsyncOnClick } from "./noAsyncOnClick.ts"
 import { noComments } from "./noComments.ts"
 import { noHardcodedCopy } from "./noHardcodedCopy.ts"
 import { allergicToSparklingIcon } from "./allergicToSparklingIcon.ts"
+import { mergeClassNameProp } from "./mergeClassNameProp.ts"
 import { noManualMemo } from "./noManualMemo.ts"
 import { noPromiseStateInEffect } from "./noPromiseStateInEffect.ts"
 import { noResponsivePaddingOnScroller } from "./noResponsivePaddingOnScroller.ts"
@@ -18,6 +19,7 @@ export default definePlugin({
     "no-comments": noComments,
     "no-hardcoded-copy": noHardcodedCopy,
     "allergic-to-sparkling-icon": allergicToSparklingIcon,
+    "merge-classname-prop": mergeClassNameProp,
     "no-manual-memo": noManualMemo,
     "no-promise-state-in-effect": noPromiseStateInEffect,
     "no-responsive-padding-on-scroller": noResponsivePaddingOnScroller,

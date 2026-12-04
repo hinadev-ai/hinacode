@@ -137,6 +137,7 @@
       "files": ["src/renderer/**"],
       "rules": {
         "hinacode/no-viewport-breakpoint": "error",
+        "hinacode/merge-classname-prop": "error",
         "hinacode/no-hardcoded-copy": "error"
       }
     },

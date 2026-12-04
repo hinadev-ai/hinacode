@@ -320,7 +320,7 @@ function SectionHeading({
   className?: string
 }) {
   return (
-    <div className={`mx-2 flex h-7 items-center gap-1.5 px-2.5 ${className}`}>
+    <div className={cn("mx-2 flex h-7 items-center gap-1.5 px-2.5", className)}>
       <h2 className={`text-xs ${emphasized ? "font-semibold text-sidebar-title" : "font-medium text-sidebar-meta"}`}>
         {title}
       </h2>
