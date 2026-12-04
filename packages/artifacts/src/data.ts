@@ -9,9 +9,10 @@ const nameMessage = `A collection and a key are each 1 to ${MAX_DATA_NAME_LENGTH
 
 const DataNameSchema = z.string().min(1, nameMessage).max(MAX_DATA_NAME_LENGTH, nameMessage)
 
-const DataValueSchema = z.record(z.string(), z.unknown(), {
-  error: 'A value is a JSON object, such as {"choice":"b"}.',
-})
+const DataValueSchema = z.custom<Record<string, unknown>>(
+  (value) => typeof value === "object" && value !== null && !Array.isArray(value),
+  'A value is a JSON object, such as {"choice":"b"}.',
+)
 
 export const ArtifactRecordSchema = z.object({
   collection: DataNameSchema,

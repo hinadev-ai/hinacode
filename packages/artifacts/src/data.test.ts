@@ -215,6 +215,19 @@ describe("artifact data", () => {
     )
   })
 
+  test("stores a value's own __proto__ key as data", async () => {
+    const store = openTemporaryStore()
+    const { id } = await publishPage(store)
+    const value = (choice: string): Record<string, unknown> =>
+      JSON.parse(`{"__proto__":{"choice":"${choice}"},"normal":true}`)
+
+    await store.writeData(id, { collection: "votes", key: "developer", value: value("b") })
+    const changed = await store.writeData(id, { collection: "votes", key: "developer", value: value("c") })
+
+    expect(changed?.version).toBe(2)
+    expect(JSON.stringify((await store.readData(id))[0]?.value)).toBe('{"__proto__":{"choice":"c"},"normal":true}')
+  })
+
   test("refuses a data file it cannot read instead of overwriting it", async () => {
     const store = openTemporaryStore()
     const { id } = await publishPage(store)
