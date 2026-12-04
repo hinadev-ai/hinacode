@@ -223,7 +223,7 @@ Then("the transcript keeps text on both sides of the tool and reasoning", async 
   await expect(rendered).toContainText("Check the result.")
   expect(await rendered.evaluate((node) => Array.from(node.children, (child) => child.textContent))).toEqual([
     "Before tool.",
-    "ReadREADME.mdRunning",
+    "ReadingREADME.mdRunning",
     "After tool.",
     "Thinking…Check the result.",
     "Writing…",
