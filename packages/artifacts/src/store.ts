@@ -631,9 +631,14 @@ export const openArtifactStore = (root: string, options: { now?: () => Date } = 
       if (isMissingFile(error)) return emptyData()
       throw error
     }
-    const parsed = ArtifactDataSchema.safeParse(JSON.parse(text))
-    if (!parsed.success) throw new ArtifactError(`The data of artifact ${id} cannot be read.`)
-    return parsed.data
+    const unreadable = new ArtifactError(`The data of artifact ${id} cannot be read.`)
+    try {
+      const parsed = ArtifactDataSchema.safeParse(JSON.parse(text))
+      if (parsed.success) return parsed.data
+    } catch (cause) {
+      unreadable.cause = cause
+    }
+    throw unreadable
   }
 
   const readData = async (id: string, filter?: DataFilter) => {

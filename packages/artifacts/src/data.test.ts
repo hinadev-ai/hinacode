@@ -1,6 +1,6 @@
 import { fork } from "node:child_process"
 import { once } from "node:events"
-import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, onTestFinished, test } from "vitest"
@@ -213,6 +213,19 @@ describe("artifact data", () => {
     await expect(store.writeData("aaaaaaaaaaaa", { collection: "a", key: "b", value: {} })).rejects.toThrow(
       /No artifact has the id "aaaaaaaaaaaa"/,
     )
+  })
+
+  test("refuses a data file it cannot read instead of overwriting it", async () => {
+    const store = openTemporaryStore()
+    const { id } = await publishPage(store)
+    for (const broken of ["{ not json", '{"records":[{"collection":"votes"}]}']) {
+      writeFileSync(dataFile(store, id), broken)
+
+      await expect(store.readData(id)).rejects.toThrow(ArtifactError)
+      await expect(store.writeData(id, { collection: "votes", key: "a", value: {} })).rejects.toThrow(
+        `The data of artifact ${id} cannot be read.`,
+      )
+    }
   })
 
   test("keeps every record when independent processes write at once", async () => {
