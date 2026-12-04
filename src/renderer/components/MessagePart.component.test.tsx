@@ -106,6 +106,15 @@ test("shows the thinking inside an opened tool group", async () => {
   await expect.element(page.getByRole("button", { name: /Thinking/ })).toBeVisible()
 })
 
+test("captions a working group with what runs now, in the present tense", async () => {
+  const parts = [read("1"), read("2", "running")]
+  const { rerender } = await render(<ToolGroup messageId="m" index={0} parts={parts} />)
+  await expect.element(page.getByRole("button", { name: /^Reading 2\.ts/ })).toBeVisible()
+
+  await rerender(<ToolGroup messageId="m" index={0} parts={[read("1"), read("2")]} />)
+  await expect.element(page.getByRole("button", { name: /^Read 2 files/ })).toBeVisible()
+})
+
 test("says a call failed in words, not only with an icon", async () => {
   await renderCommand("claude", read("missing", "error"))
   const row = await page.getByRole("button", { name: /Read/ }).element()

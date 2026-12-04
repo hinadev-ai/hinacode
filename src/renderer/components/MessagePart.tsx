@@ -30,7 +30,6 @@ import { useOpenSubagent } from "../lib/subagents.ts"
 import { callPromise } from "../lib/rpc.ts"
 import {
   type ActivityPart,
-  describeCommand,
   describeToolCall,
   summarizeActivities,
   toolOutputImages,
@@ -57,6 +56,7 @@ import { HighlightedCode } from "./HighlightedCode.tsx"
 import { Markdown } from "./Markdown.tsx"
 import { ProviderIcon, providerLabel, SubagentProviderIcon } from "./ProviderIcon.tsx"
 import { StatusIndicator, useThreadRowState } from "./SidebarThreadList.tsx"
+import { ShimmerText } from "./ShimmerText.tsx"
 import { SubagentStatusIcon } from "./ThreadAgents.tsx"
 import { Button } from "./ui/button.tsx"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible.tsx"
@@ -356,6 +356,7 @@ export function ToolGroup({
   const calls = parts.filter((part) => part.type === "tool_call")
   const count = parts.length
   const running = calls.findLast((call) => call.status === "running")
+  const skillLabels = use(SkillLabels)
   const failed = calls.filter((call) => call.status === "error").length
   const reveal = useUi((state) => state.findReveal)
   const revealHere =
@@ -389,11 +390,10 @@ export function ToolGroup({
     <Collapsible open={open} onOpenChange={setOpen} className="my-2">
       <CollapsibleTrigger className={disclosureTrigger}>
         <Icon aria-hidden className="size-4 shrink-0" />
-        <span className="min-w-0 shrink truncate tabular-nums">{summarizeActivities(calls)}</span>
-        {running && (
-          <span className="min-w-0 truncate">
-            <Highlighted text={describeCommand(running)} />
-          </span>
+        {running ? (
+          <LiveCaption label={toolRowLabel(running, skillLabels)} />
+        ) : (
+          <span className="min-w-0 shrink truncate tabular-nums">{summarizeActivities(calls)}</span>
         )}
         {failed > 0 && (
           <span className="flex shrink-0 items-center gap-1 text-destructive tabular-nums">
@@ -407,6 +407,11 @@ export function ToolGroup({
       <CollapsibleContent className="mt-1">{rows}</CollapsibleContent>
     </Collapsible>
   )
+}
+
+function LiveCaption({ label }: { label: ToolRowLabel }) {
+  const caption = [label.verb, label.target].filter((text) => text !== "").join(" ")
+  return <ShimmerText as="span" text={caption} className="min-w-0 truncate before:truncate" />
 }
 
 function ToolRow({ call, reveal }: { call: ToolCall; reveal: FindRevealRequest | null }) {
