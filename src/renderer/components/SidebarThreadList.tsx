@@ -222,7 +222,7 @@ export function SidebarThreadList({
           setTimeout(() => setDragging(false), DROP_ANIMATION_MS)
         }}
       >
-        <ul className={`flex flex-col gap-1 ${className}`}>
+        <ul className={cn("flex flex-col gap-1", className)}>
           {threads.length === 0 && showEmptyHint && (
             <li className="px-1.5 py-1 text-xs text-muted-foreground">{m.sidebar_no_threads()}</li>
           )}
@@ -301,7 +301,7 @@ export function TurnList({ sections, className }: { sections: ReadonlyArray<Turn
   const focusFirstRow = () => firstRowRef.current
   return (
     <DragDropProvider>
-      <ul className={`flex flex-col gap-1 ${className}`}>
+      <ul className={cn("flex flex-col gap-1", className)}>
         <SidebarRowPresence
           placements={sections.flatMap((section) => placementsOf(section.key, entriesOf(section)))}
           still={filtering}
@@ -374,7 +374,7 @@ interface DraftRowsProps {
 
 export function DraftRows({ drafts, className }: DraftRowsProps) {
   return (
-    <ul className={`flex flex-col gap-1 ${className}`}>
+    <ul className={cn("flex flex-col gap-1", className)}>
       {drafts.map(({ thread, title }) => (
         <DraftRow key={thread.id} thread={thread} title={title} project={null} />
       ))}
@@ -1053,7 +1053,7 @@ export function StatusIndicator({ state }: { state: RowState }): ReactNode {
   if (!status) return null
   const { label, Icon, className } = status
   return (
-    <span title={label()} className={`relative flex shrink-0 items-center ${className}`}>
+    <span title={label()} className={cn("relative flex shrink-0 items-center", className)}>
       <Icon aria-hidden className="size-3.5" />
       <span className="sr-only">{label()}</span>
     </span>

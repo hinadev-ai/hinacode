@@ -124,6 +124,7 @@ function FilesChanged({
           </span>
           <h1 className="min-w-0 truncate font-medium">{pullRequest.title}</h1>
           <span className="shrink-0 font-mono text-xs text-muted-foreground">#{pullRequest.number}</span>
+          {/* oxlint-disable-next-line hinacode/no-viewport-breakpoint */}
           <span className="hidden min-w-0 truncate font-mono text-xs text-muted-foreground md:block">
             {m.pr_branches_into({ base: pullRequest.baseRef, head: pullRequest.headRef })}
           </span>

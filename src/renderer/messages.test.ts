@@ -36,3 +36,11 @@ describe.each(Locale.literals.filter((locale) => locale !== "en"))("messages/%s.
     expect(mismatched).toEqual([])
   })
 })
+
+test.each(Locale.literals)("messages/%s.json names the product HinaCode", (locale) => {
+  const messages = catalog(locale)
+  const misnamed = Object.keys(messages).filter((key) =>
+    /\b(Hinacode|HINACODE|Hina ?code|HinaCODE|kkcode)\b/.test(JSON.stringify(messages[key])),
+  )
+  expect(misnamed).toEqual([])
+})

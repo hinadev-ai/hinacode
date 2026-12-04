@@ -31,8 +31,11 @@ Register the plugin in `.oxlintrc.json` and turn on the rules you want:
 | `no-wall-clock-in-test`             | Timers, `Date.now()` and `new Date()`. Turn it on in an `overrides` entry for your test files.                                                                                                                                      |
 | `no-responsive-padding-on-scroller` | Size-conditional padding such as `md:px-4` or `@md:pe-8` on a scroll container, which moves the content and the scrollbar as the space changes.                                                                                     |
 | `stable-scrollbar-gutter`           | A scroll container without a `scrollbar-gutter-*` class, whose scrollbar shifts the layout when it appears.                                                                                                                         |
+| `merge-classname-prop`              | A component that appends its `className` prop to its own classes with a template string or `+`, so a caller's `h-6` and the component's `h-7` both land and the stylesheet order picks one. Merge them with `cn()`.                 |
 | `allergic-to-sparkling-icon`        | `Sparkle`, `Sparkles` and `Sparkling` icons imported from `react-icons`.                                                                                                                                                            |
 | `no-comments`                       | Comments other than tool directives and `FIXME:` workarounds.                                                                                                                                                                       |
+| `no-hardcoded-copy`                 | JSX text and `aria-label`, `title`, `placeholder` and `alt` strings, which belong in a message catalog. Text inside `code`, `kbd`, `pre` and `samp` and single code-like tokens (paths, URLs) pass.                                 |
+| `no-viewport-breakpoint`            | Viewport variants such as `md:block` or `max-lg:hidden`. Components in resizable panels should follow their container with `@md:`.                                                                                                  |
 
 ## Develop
 
