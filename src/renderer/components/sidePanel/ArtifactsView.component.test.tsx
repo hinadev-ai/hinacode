@@ -90,7 +90,9 @@ const bridge: HinacodeBridge = {
     }
     if (method === "artifacts.writeData") {
       dataCalls.push({ method, payload, environment })
-      const { value } = payload as { value: { choice: string } }
+      const { key, value } = payload as { key: string; value: { choice: string } }
+      if (key === "broken") return { error: { tag: "SqlError", message: "disk failure at /home/someone/.hinacode" } }
+      if (key === "full") return { error: { tag: "ArtifactDataError", message: "It holds at most 1048576 bytes." } }
       return { result: { type: "written", record: vote(value.choice) } }
     }
     if (method === "environments.list") return { result: environments }
@@ -221,17 +223,24 @@ test("saves the page's data on the artifact it rendered and ignores other frames
   const stranger = document.createElement("iframe")
   document.body.append(stranger)
   onTestFinished(() => stranger.remove())
+
+  const { frame, fromPage } = await openFrameWithPage(`
+    addEventListener("message", async (event) => {
+      if (event.data?.test !== "vote") return
+      const saved = await window.hinacode.data.set("votes", "developer", { choice: "b" })
+      parent.postMessage({ test: "saved", saved }, "*")
+    })
+    parent.postMessage({ test: "ready" }, "*")
+  `)
+  await expect.poll(() => fromPage.map((message) => message.test)).toContain("ready")
+
   window.dispatchEvent(
     new MessageEvent("message", {
       source: stranger.contentWindow,
       data: { type: "hinacode-artifact-data", request: 1, op: "set", collection: "votes", key: "stranger", value: {} },
     }),
   )
-
-  const { fromPage } = await openFrameWithPage(`
-    const saved = await window.hinacode.data.set("votes", "developer", { choice: "b" })
-    parent.postMessage({ test: "saved", saved }, "*")
-  `)
+  frame.contentWindow?.postMessage({ test: "vote" }, "*")
 
   await expect
     .poll(() => fromPage.find((message) => message.test === "saved"))
@@ -246,6 +255,41 @@ test("saves the page's data on the artifact it rendered and ignores other frames
       environment: "cloud-1",
     },
   ])
+})
+
+test("rejects a call the host refuses instead of leaving it pending", async () => {
+  dataCalls.length = 0
+  const { fromPage } = await openFrameWithPage(`
+    const outcome = (call) => call.then(() => "saved", (error) => error.message)
+    parent.postMessage({
+      test: "outcomes",
+      emptyKey: await outcome(window.hinacode.data.set("votes", "", { choice: "b" })),
+      full: await outcome(window.hinacode.data.set("votes", "full", { choice: "b" })),
+      broken: await outcome(window.hinacode.data.set("votes", "broken", { choice: "b" })),
+    }, "*")
+  `)
+
+  await expect
+    .poll(() => fromPage.find((message) => message.test === "outcomes"))
+    .toEqual({
+      test: "outcomes",
+      emptyKey: expect.stringMatching(/1 to 128 characters/),
+      full: "It holds at most 1048576 bytes.",
+      broken: "Artifact data is unavailable.",
+    })
+  expect(dataCalls.map((call) => (call.payload as { key: string }).key)).toEqual(["full", "broken"])
+})
+
+test("logs a subscription that cannot be read", async () => {
+  const { fromPage } = await openFrameWithPage(`
+    console.error = (...parts) => parent.postMessage({ test: "logged", text: parts.join(" ") }, "*")
+    window.hinacode.data.subscribe("", () => parent.postMessage({ test: "records" }, "*"))
+  `)
+
+  await expect
+    .poll(() => fromPage.find((message) => message.test === "logged")?.text)
+    .toEqual(expect.stringMatching(/hinacode\.data/))
+  expect(fromPage.map((message) => message.test)).not.toContain("records")
 })
 
 test("reads a subscribed collection again when this artifact's data changes", async () => {

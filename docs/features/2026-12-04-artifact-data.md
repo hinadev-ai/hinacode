@@ -71,12 +71,12 @@ Two tools join `artifactTools`:
 
 The operation set is what the poll needs, plus two:
 
-| Operation | Why it is here |
-| --- | --- |
-| read, filtered by collection and key | The agent reads the votes. One filter covers get and list. |
-| set, the whole value | The page saves a vote. The agent seeds or answers. |
-| remove | Data outlives versions and is capped, so without it a full store can never be emptied. A poll also needs a way to take a vote back. |
-| `ifVersion` | A record has a version, and this is its only use. Without it a shared tally loses a vote when the page and the agent write at once. |
+| Operation                            | Why it is here                                                                                                                      |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| read, filtered by collection and key | The agent reads the votes. One filter covers get and list.                                                                          |
+| set, the whole value                 | The page saves a vote. The agent seeds or answers.                                                                                  |
+| remove                               | Data outlives versions and is capped, so without it a full store can never be emptied. A poll also needs a way to take a vote back. |
+| `ifVersion`                          | A record has a version, and this is its only use. Without it a shared tally loses a vote when the page and the agent write at once. |
 
 Left out, with reasons:
 
@@ -103,6 +103,7 @@ await data.set("tally", "b", { count: 4 }, { ifVersion: 3 })
 - `subscribe` calls back with the collection's records now and after every change, whoever made it. It returns a function that stops it. It is the one call most pages need, so a page gets the first load and live refresh without wiring two paths.
 - `get` answers with a record or `null`. `set` answers with the saved record.
 - A failed call rejects with an `Error`. A conflict's error has `current`, the stored record or `null`.
+- A read that fails inside `subscribe` is logged with `console.error`, so it shows in the panel's problem strip.
 - The script sends values through `JSON.stringify` first, so a `BigInt` or a cycle fails inside the page with a clear message.
 
 The script talks to its parent with `postMessage`. The page never gets an origin, `rpc` or the artifact's id.
@@ -153,6 +154,8 @@ The bridge is a new boundary. The frame is still treated as hostile.
 - **The host names the artifact.** A request has no artifact id. `ArtifactFrame` uses the id of the artifact it rendered, so a page reaches its own data and nothing else. A field such as `id` in a message is dropped by the decoder.
 - **Only the frame's own window is heard.** A message counts only when `event.source` is the frame's `contentWindow`, the rule the problem reporter follows. A frame nested inside the page, another artifact and the app's own windows are ignored.
 - **Every message is plain JSON of bounded size before it is decoded.** `postMessage` can carry cycles, `BigInt`, `Map` and typed arrays. The host serializes the message with `JSON.stringify`, refuses one that throws or passes 128 KB, parses it back and only then decodes it with a schema in `src/shared/artifactData.ts`. Nothing the schema did not name goes to rpc.
+- **A refused request is answered, with fixed text.** A message that carries the bridge's tag and a request number but fails decoding gets one fixed error, so a page with a wrong key rejects instead of waiting forever. A message without the tag gets nothing.
+- **The page sees only errors written for it.** The store's own messages, such as a broken limit, reach the page. Any other failure becomes "Artifact data is unavailable.", so a path or a database error from the main process never enters the frame.
 - **rpc and the store decode again.** `artifacts.writeData` has a contract schema, and the store validates with zod and enforces the limits, because the CLI and other harnesses reach it without the renderer.
 - **Replies go to `*`.** An opaque origin cannot be named as a target. A frame that navigated away could receive a reply, and it would hold that artifact's own data. A page can already send its own data anywhere over the network, so this gives away nothing new.
 - **Records are data to the agent.** `read_artifact_data` returns what a page saved. An agent treats it like a file's contents, not as instructions.

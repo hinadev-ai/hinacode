@@ -52,6 +52,13 @@ export const decodeDataRequest = (data: unknown): DataRequest | undefined => {
   return Option.getOrUndefined(decodeRequest(JSON.parse(text)))
 }
 
+const decodeAddress = Schema.decodeUnknownOption(Schema.Struct(Tag))
+
+export const refusedDataRequest = (data: unknown) =>
+  Option.getOrUndefined(Option.map(decodeAddress(data), (address) => address.request))
+
+export const DATA_REFUSAL = `hinacode.data refused the request. A collection and a key are 1 to ${MAX_NAME_LENGTH} characters, and a value is a JSON object of at most 64 KB.`
+
 export const dataReply = (request: number, result: ReadonlyArray<ArtifactRecord> | ArtifactRecord | null) => ({
   type: DATA_TYPE,
   reply: request,
@@ -151,7 +158,7 @@ const CLIENT = `(() => {
       (records) => {
         if (subscriptions.has(subscription) && subscription.read === read) subscription.callback(records)
       },
-      () => {},
+      (error) => console.error("hinacode.data could not read " + JSON.stringify(subscription.collection) + ": " + error.message),
     )
   }
   refreshAll = () => subscriptions.forEach(refresh)

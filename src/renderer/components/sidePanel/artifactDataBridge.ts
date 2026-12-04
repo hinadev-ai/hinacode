@@ -1,13 +1,20 @@
 import { type RefObject, useEffect } from "react"
 import type { Artifact } from "../../../shared/artifact.ts"
 import {
+  DATA_REFUSAL,
   dataChanged,
   dataFailure,
   dataReply,
   type DataRequest,
   decodeDataRequest,
+  refusedDataRequest,
 } from "../../../shared/artifactData.ts"
-import { callPromise, onPushEvent } from "../../lib/rpc.ts"
+import { callPromise, onPushEvent, RpcError } from "../../lib/rpc.ts"
+
+const errorsForThePage = new Set(["ArtifactDataError", "NotFoundError"])
+
+const failureText = (error: unknown) =>
+  error instanceof RpcError && errorsForThePage.has(error.tag) ? error.message : "Artifact data is unavailable."
 
 const answer = async ({ id, environmentId }: Artifact, { type: _type, request, ...call }: DataRequest) => {
   const options = { environment: environmentId }
@@ -37,7 +44,7 @@ const answer = async ({ id, environmentId }: Artifact, { type: _type, request, .
         )
     }
   } catch (error) {
-    return dataFailure(request, error instanceof Error ? error.message : String(error))
+    return dataFailure(request, failureText(error))
   }
 }
 
@@ -47,7 +54,9 @@ export function useArtifactData(frame: RefObject<HTMLIFrameElement | null>, arti
       const page = frame.current?.contentWindow
       if (event.source === null || event.source !== page) return
       const request = decodeDataRequest(event.data)
-      if (request !== undefined) void answer(artifact, request).then((reply) => page.postMessage(reply, "*"))
+      if (request !== undefined) return void answer(artifact, request).then((reply) => page.postMessage(reply, "*"))
+      const refused = refusedDataRequest(event.data)
+      if (refused !== undefined) page.postMessage(dataFailure(refused, DATA_REFUSAL), "*")
     }
     window.addEventListener("message", listener)
     const stop = onPushEvent((event) => {

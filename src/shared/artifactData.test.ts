@@ -1,6 +1,6 @@
 import { runInNewContext } from "node:vm"
 import { describe, expect, test } from "vitest"
-import { decodeDataRequest, injectDataClient } from "./artifactData.ts"
+import { decodeDataRequest, injectDataClient, refusedDataRequest } from "./artifactData.ts"
 
 const request = { type: "hinacode-artifact-data", request: 1 }
 const set = { ...request, op: "set", collection: "votes", key: "developer", value: { choice: "b" } }
@@ -70,6 +70,24 @@ describe("decodeDataRequest", () => {
     for (const ifVersion of [-1, 1.5, "1", null]) {
       expect(decodeDataRequest({ ...set, ifVersion }), String(ifVersion)).toBeUndefined()
     }
+  })
+})
+
+describe("refusedDataRequest", () => {
+  test("names the request of a message that is addressed to the bridge", () => {
+    expect(refusedDataRequest({ ...set, key: "" })).toBe(1)
+    expect(refusedDataRequest({ ...set, request: 7, value: { text: "x".repeat(128 * 1024) } })).toBe(7)
+    const cycle: Record<string, unknown> = { ...set }
+    cycle.value = { self: cycle }
+    expect(refusedDataRequest(cycle)).toBe(1)
+  })
+
+  test("stays silent for anything else", () => {
+    expect(refusedDataRequest({ ...set, type: "hinacode-artifact-problem" })).toBeUndefined()
+    expect(refusedDataRequest({ ...set, request: "1" })).toBeUndefined()
+    expect(refusedDataRequest({ ...set, request: 1n })).toBeUndefined()
+    expect(refusedDataRequest(null)).toBeUndefined()
+    expect(refusedDataRequest("hinacode-artifact-data")).toBeUndefined()
   })
 })
 
