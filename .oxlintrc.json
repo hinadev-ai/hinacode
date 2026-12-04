@@ -52,6 +52,10 @@
             "message": "No Lucide icons. Use react-icons/ri (Remix)."
           },
           {
+            "group": ["@radix-ui/*", "radix-ui"],
+            "message": "shadcn components here are built on @base-ui/react. Add them with the base-nova style."
+          },
+          {
             "group": ["@remixicon/*"],
             "message": "Use the HinaCode icons in @hinacode/icons, or react-icons/ri."
           }
@@ -130,6 +134,13 @@
       }
     },
     {
+      "files": ["src/renderer/**"],
+      "rules": {
+        "hinacode/no-viewport-breakpoint": "error",
+        "hinacode/no-hardcoded-copy": "error"
+      }
+    },
+    {
       "files": ["src/main/**", "src/preload/**", "src/shared/**"],
       "rules": {
         "react/rules-of-hooks": "off"
@@ -153,7 +164,8 @@
     {
       "files": ["**/*.test.ts", "**/*.test.tsx", "src/**/fakeAppServer.mjs", "e2e/**", "apps/web/e2e/**"],
       "rules": {
-        "hinacode/no-wall-clock-in-test": "error"
+        "hinacode/no-wall-clock-in-test": "error",
+        "hinacode/no-hardcoded-copy": "off"
       }
     },
     {

@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils"
 import { ghostButton, paper } from "./surfaces"
 import { PlusIcon } from "@hinacode/icons"
 import { SendGlyph, type SendGlyphMode } from "../../icons/SendGlyph.tsx"
+import { m } from "../../../paraglide/messages.js"
 
 export function Composer({ className, ...props }: ComponentProps<"div">) {
   return <div data-slot="composer" className={cn("relative w-full max-w-lg", className)} {...props} />
@@ -42,7 +43,7 @@ export function ComposerAttachButton({ className, ...props }: Omit<ComponentProp
   return (
     <button
       type="button"
-      aria-label="Add attachment"
+      aria-label={m.attachment_add()}
       data-slot="composer-attach"
       disabled={!props.onClick}
       className={cn(ghostButton, "size-8 disabled:pointer-events-none disabled:opacity-30", className)}

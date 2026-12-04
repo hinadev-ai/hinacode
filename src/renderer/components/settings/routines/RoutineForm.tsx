@@ -230,6 +230,7 @@ function RoutineForm({ state, projects, onDone }: RoutineFormProps) {
         </div>
       </div>
       {error && <FieldError>{error}</FieldError>}
+      {/* oxlint-disable-next-line hinacode/no-viewport-breakpoint */}
       <DialogFooter className="sm:items-center">
         <Label className="me-auto font-normal">
           <Switch checked={draft.enabled} onCheckedChange={(enabled) => patch({ enabled })} />

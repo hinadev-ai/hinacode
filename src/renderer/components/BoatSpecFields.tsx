@@ -183,6 +183,7 @@ export function BoatSpecFields({
           rows={3}
           value={spec.setupScript}
           onChange={(event) => patch({ setupScript: event.target.value })}
+          // oxlint-disable-next-line hinacode/no-hardcoded-copy
           placeholder={"#!/bin/bash\nnpm install"}
           spellCheck={false}
           className="font-mono text-xs"
