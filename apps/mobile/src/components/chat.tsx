@@ -6,6 +6,7 @@ import {
   type Message,
   type MessagePart,
   publishesArtifact,
+  type QueuedMessage,
   spawnsSubagent,
   type Thread,
 } from "@shared/domain.ts"
@@ -28,7 +29,15 @@ import { HIT, mono, radius } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
 import { motion } from "@/lib/motion"
-import { ApprovalCard, QuestionCard, UsageLimitCallout, VmHandOverCard } from "@/components/request-cards"
+import { call } from "@/lib/connection"
+import {
+  ApprovalCard,
+  InterruptedCallout,
+  QuestionCard,
+  UsageLimitCallout,
+  useAction,
+  VmHandOverCard,
+} from "@/components/request-cards"
 import { handOverRequest, useThreadVm } from "@/lib/vm"
 import { loadHistoryAtom, useMessages } from "@/stores/messages"
 import { loadSubagentsAtom } from "@/stores/subagents"
@@ -62,6 +71,7 @@ export function Chat({ thread, active }: { thread: Thread; active: boolean }) {
   const handOver = handOverRequest(useThreadVm(thread.id))
   const hasRequests =
     handOver !== undefined ||
+    thread.status === "interrupted" ||
     thread.usageLimit !== null ||
     (history?.status === "ready" && history.approvals.length + history.questions.length > 0)
 
@@ -126,6 +136,7 @@ export function Chat({ thread, active }: { thread: Thread; active: boolean }) {
             contentContainerStyle={styles.requestList}
           >
             {handOver !== undefined && <VmHandOverCard threadId={thread.id} request={handOver} />}
+            {thread.status === "interrupted" && <InterruptedCallout key={thread.id} thread={thread} />}
             {thread.usageLimit !== null && (
               <UsageLimitCallout key={thread.id} thread={thread} limit={thread.usageLimit} />
             )}
@@ -140,8 +151,60 @@ export function Chat({ thread, active }: { thread: Thread; active: boolean }) {
           </ScrollView>
         )}
         <ActivityTray thread={thread} messages={messages} />
+        <QueueList thread={thread} />
         <Composer thread={thread} />
       </View>
+    </View>
+  )
+}
+
+function QueueList({ thread }: { thread: Thread }) {
+  const theme = useTheme()
+  if (thread.queue.length === 0) return null
+  return (
+    <View
+      testID="queue"
+      accessibilityLabel={copy("mobile_chat_queue_title")}
+      style={[styles.queue, { borderColor: theme.border, backgroundColor: theme.card }]}
+    >
+      <Text style={[styles.queueTitle, { color: theme.textMuted }]}>
+        {copy("mobile_chat_queue_title")} · {thread.queue.length}
+      </Text>
+      {thread.queue.map((message) => (
+        <QueuedRow key={message.id} threadId={thread.id} message={message} />
+      ))}
+    </View>
+  )
+}
+
+function QueuedRow({ threadId, message }: { threadId: string; message: QueuedMessage }) {
+  const theme = useTheme()
+  const { busy, error, run } = useAction()
+  const summary =
+    message.text.trim() || copy("mobile_chat_queue_attachments", { count: String(message.attachments.length) })
+  return (
+    <View style={styles.queuedRow}>
+      <View style={styles.queuedText}>
+        <Text numberOfLines={2} style={[styles.queued, { color: theme.text }]}>
+          {summary}
+        </Text>
+        {error !== null && <Text style={[styles.cardNote, { color: theme.danger }]}>{error}</Text>}
+      </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={copy("mobile_chat_queue_remove", { message: summary })}
+        aria-disabled={busy}
+        disabled={busy}
+        hitSlop={QUEUE_REMOVE_SLOP}
+        onPress={() => void run(() => call("threads.unqueue", { threadId, id: message.id }))}
+        style={({ pressed }) => [styles.queueRemove, pressed && { backgroundColor: theme.surface }]}
+      >
+        {busy ? (
+          <ActivityIndicator size="small" color={theme.textMuted} />
+        ) : (
+          <Icon name="Close" size={16} color={theme.textMuted} />
+        )}
+      </Pressable>
     </View>
   )
 }
@@ -376,6 +439,8 @@ function Reasoning({ text }: { text: string }) {
 
 const WORKED_FOR_HEIGHT = 28
 const WORKED_FOR_SLOP = { top: (HIT - WORKED_FOR_HEIGHT) / 2, bottom: (HIT - WORKED_FOR_HEIGHT) / 2 }
+const QUEUE_REMOVE_SIZE = 32
+const QUEUE_REMOVE_SLOP = (HIT - QUEUE_REMOVE_SIZE) / 2
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
@@ -386,6 +451,27 @@ const styles = StyleSheet.create({
   requests: { flexGrow: 0, flexShrink: 1 },
   requestList: { paddingHorizontal: 12, paddingBottom: 8, gap: 8 },
   earlier: { paddingVertical: 12 },
+  queue: {
+    marginHorizontal: 12,
+    marginBottom: 8,
+    borderWidth: 1,
+    borderRadius: radius.lg,
+    paddingVertical: 8,
+    paddingStart: CARD_PADDING,
+    paddingEnd: 6,
+    gap: 4,
+  },
+  queueTitle: { fontSize: 12, fontWeight: "600" },
+  queuedRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  queuedText: { flex: 1, gap: 2 },
+  queued: { fontSize: 14, lineHeight: 19 },
+  queueRemove: {
+    width: QUEUE_REMOVE_SIZE,
+    height: QUEUE_REMOVE_SIZE,
+    borderRadius: radius.full,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   empty: { textAlign: "center", padding: 24, fontSize: 15 },
   user: {
     alignSelf: "flex-end",
