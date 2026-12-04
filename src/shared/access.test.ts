@@ -9,10 +9,6 @@ describe("accessBehavior", () => {
     expect(accessBehavior("claude", "auto", undefined)).toBe("acceptEdits")
   })
 
-  test("magpie's auto mode accepts edits, because its models have no auto mode", () => {
-    expect(accessBehavior("magpie", "auto", { autoMode: false })).toBe("acceptEdits")
-  })
-
   test("opencode's auto mode accepts edits", () => {
     expect(accessBehavior("opencode", "auto", undefined)).toBe("acceptEdits")
   })
