@@ -33,6 +33,8 @@ Register the plugin in `.oxlintrc.json` and turn on the rules you want:
 | `stable-scrollbar-gutter`           | A scroll container without a `scrollbar-gutter-*` class, whose scrollbar shifts the layout when it appears.                                                                                                                         |
 | `allergic-to-sparkling-icon`        | `Sparkle`, `Sparkles` and `Sparkling` icons imported from `react-icons`.                                                                                                                                                            |
 | `no-comments`                       | Comments other than tool directives and `FIXME:` workarounds.                                                                                                                                                                       |
+| `no-hardcoded-copy`                 | JSX text and `aria-label`, `title`, `placeholder` and `alt` strings, which belong in a message catalog. Text inside `code`, `kbd`, `pre` and `samp` and single code-like tokens (paths, URLs) pass.                                 |
+| `no-viewport-breakpoint`            | Viewport variants such as `md:block` or `max-lg:hidden`. Components in resizable panels should follow their container with `@md:`.                                                                                                  |
 
 ## Develop
 
