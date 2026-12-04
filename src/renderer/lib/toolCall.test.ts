@@ -1,11 +1,12 @@
 import { describe, expect, test } from "@effect/vitest"
 import type { MessagePart } from "../../shared/domain.ts"
 import {
-  countToolKinds,
+  countActivities,
   describeCommand,
   describeToolCall,
   groupToolCalls,
   skillsUsed,
+  summarizeActivities,
   toolOutputImages,
 } from "./toolCall.ts"
 
@@ -76,16 +77,40 @@ describe("groupToolCalls", () => {
   })
 })
 
-describe("countToolKinds", () => {
-  test("counts calls per kind in summary order and skips kinds that never ran", () => {
-    const calls = [read("r1"), bash("a"), read("r2"), { ...read("w"), name: "WebFetch" }] as Array<
-      Extract<MessagePart, { type: "tool_call" }>
-    >
-    expect(countToolKinds(calls)).toStrictEqual([
-      { kind: "command", count: 1 },
-      { kind: "read", count: 2 },
-      { kind: "other", count: 1 },
-    ])
+describe("summarizeActivities", () => {
+  test("counts the files read or edited, not the calls that touched them", () => {
+    const calls = [
+      call("Read", { file_path: "a.ts" }),
+      call("Read", { file_path: "a.ts" }),
+      call("Read", { file_path: "b.ts" }),
+      call("Edit", { file_path: "a.ts" }),
+      call("MultiEdit", { file_path: "a.ts" }),
+    ]
+    expect(summarizeActivities(calls)).toBe("Edited 1 file and read 2 files")
+  })
+
+  test("counts each file of a Codex patch, once across patches", () => {
+    expect(summarizeActivities([codexPatch("a.ts", "b.ts"), codexPatch("b.ts", "c.ts")])).toBe("Edited 3 files")
+  })
+
+  test("calls a Write a write, since it may replace a file that existed", () => {
+    expect(summarizeActivities([call("Write", { file_path: "a.json", content: "{}" })])).toBe("Wrote 1 file")
+  })
+
+  test("leads with changes, then commands, and folds the rest past four into a count of calls", () => {
+    const calls = [
+      call("Grep", { pattern: "x" }),
+      call("Bash", { command: "ls" }),
+      call("Bash", { command: "pwd" }),
+      call("Bash", { command: "pnpm test" }),
+      call("WebSearch", { query: "x25519" }),
+      call("mcp__linear__get_issue", { id: "1" }),
+      call("Edit", { file_path: "a.ts" }),
+      call("mcp__linear__create_issue", { title: "Follow up" }),
+    ]
+    expect(summarizeActivities(calls)).toBe("Edited 1 file, ran 3 commands, searched once, and 3 more tools")
+    expect(summarizeActivities(calls.slice(0, 4).toReversed())).toBe("Ran 3 commands and searched once")
+    expect(summarizeActivities([calls[5]!, calls[1]!])).toBe("Ran 1 command and used linear")
   })
 })
 
@@ -102,6 +127,8 @@ describe("describeCommand", () => {
 const call = (name: string, input: unknown) =>
   ({ type: "tool_call", callId: name, name, input, status: "done" }) as Extract<MessagePart, { type: "tool_call" }>
 const codex = (command: string) => call("Bash", { command: `/usr/bin/zsh -lc '${command}'` })
+const codexPatch = (...paths: Array<string>) =>
+  call("Edit", { path: paths.join(", "), changes: paths.map((path) => ({ path, kind: "update" })) })
 
 describe("skillsUsed", () => {
   test("reads the skill from Claude's Skill tool and Muse's read_skill tool", () => {
@@ -129,10 +156,24 @@ describe("skillsUsed", () => {
       codex("cat skills/b/SKILL.md skills/c/SKILL.md"),
       call("Bash", { command: "ls" }),
     ]
-    expect(countToolKinds(calls)).toStrictEqual([
-      { kind: "command", count: 1 },
-      { kind: "skill", count: 3 },
+    expect(countActivities(calls)).toStrictEqual([
+      { category: "skill", server: "", count: 3, calls: 2 },
+      { category: "command", server: "", count: 1, calls: 1 },
     ])
+  })
+})
+
+test("names another server's MCP tool by server and tool, with its title instead of raw arguments", () => {
+  expect(describeToolCall({ name: "mcp__linear__create_issue", input: { title: "Follow up", teamId: "t1" } })).toEqual({
+    name: "linear/create_issue",
+    summary: "Follow up",
+  })
+})
+
+test("prefers an MCP tool's command or path over whichever string comes first", () => {
+  expect(describeToolCall({ name: "mcp__terminal__exec", input: { cwd: "/repo", command: "pnpm test" } })).toEqual({
+    name: "terminal/exec",
+    summary: "pnpm test",
   })
 })
 

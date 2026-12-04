@@ -20,26 +20,24 @@ import {
   publishesArtifact,
   spawnsSubagent,
   type Thread,
-  type ToolCallStatus,
 } from "../../shared/domain.ts"
 import { ansiSegments } from "../lib/ansi.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
-import { commandFindText, type FindRevealRequest } from "../lib/find.ts"
+import { type FindRevealRequest } from "../lib/find.ts"
 import { statusOfCall } from "../../shared/subagents.ts"
 import { ownToolName } from "../../shared/toolNames.ts"
 import { useOpenSubagent } from "../lib/subagents.ts"
 import { callPromise } from "../lib/rpc.ts"
 import {
   type ActivityPart,
-  conjunctionFormat,
-  countToolKinds,
   describeCommand,
   describeToolCall,
+  summarizeActivities,
   toolOutputImages,
   type SkillLabels as SkillLabelMap,
   skillsUsed,
-  skillUseText,
-  type ToolKind,
+  toolRowLabel,
+  type ToolRowLabel,
 } from "../lib/toolCall.ts"
 import { decodeUnicodeEscapes } from "../lib/unicodeEscapes.ts"
 import { cn } from "../lib/utils.ts"
@@ -65,7 +63,6 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collap
 import {
   BrainIcon,
   ChatNewIcon,
-  CheckIcon,
   CheckCircleIcon,
   ChevronRightIcon,
   CollapseIcon,
@@ -179,17 +176,7 @@ export function formatOutput(output: unknown): string {
   return JSON.stringify(output, null, 2)
 }
 
-const statusIcon = {
-  running: <SpinnerIcon aria-hidden className="size-3.5 animate-spin motion-reduce:animate-none" />,
-  done: <CheckIcon aria-hidden className="size-3.5" />,
-  error: <WarningIcon aria-hidden className="size-3.5 text-destructive" />,
-} satisfies Record<ToolCallStatus, ReactNode>
-
-const statusLabel = {
-  running: m.tool_status_running,
-  done: m.tool_status_done,
-  error: m.tool_status_error,
-} satisfies Record<ToolCallStatus, () => string>
+const runningIcon = <SpinnerIcon aria-hidden className="size-3.5 animate-spin motion-reduce:animate-none" />
 
 export const SubagentLinks = createContext(true)
 
@@ -267,7 +254,7 @@ function SubagentCallPart({ part }: { part: Extract<MessagePart, { type: "tool_c
   const model = useThreads((state) => state.byId[threadId]?.model ?? "")
   const subagent = useSubagentByCallId(threadId, part.callId)
   const open = useOpenSubagent(threadId)
-  const { name, summary } = describeToolCall(part)
+  const { verb, target } = toolRowLabel(part, use(SkillLabels))
 
   return (
     <button type="button" onClick={() => open(part.callId)} className={`my-2 ${disclosureTrigger}`}>
@@ -277,10 +264,10 @@ function SubagentCallPart({ part }: { part: Extract<MessagePart, { type: "tool_c
         <ToolsIcon aria-hidden className="size-4 shrink-0" />
       )}
       <span className="shrink-0">
-        <Highlighted text={name} />
+        <Highlighted text={verb} />
       </span>
-      <span className="min-w-0 truncate" title={summary}>
-        <Highlighted text={summary} />
+      <span className="min-w-0 truncate" title={target}>
+        <Highlighted text={target} />
       </span>
       <SubagentStatusIcon status={subagent?.status ?? statusOfCall[part.status]} className="size-3.5" />
       <ChevronRightIcon aria-hidden className="size-3.5 shrink-0" />
@@ -319,7 +306,7 @@ function ThreadCallPart({ part }: { part: ToolCall }) {
       <span className="min-w-0 flex-1 truncate text-sm">
         <Highlighted text={typeof title === "string" ? title : ""} />
       </span>
-      {part.status === "running" && statusIcon.running}
+      {part.status === "running" && runningIcon}
     </div>
   )
 }
@@ -355,23 +342,6 @@ export function useFindDisclosure(request: FindRevealRequest | null) {
     if (id !== null) setOpen(true)
   }
   return [open, setOpen] as const
-}
-
-const toolKindLabel = {
-  command: m.tool_kind_command,
-  read: m.tool_kind_read,
-  edit: m.tool_kind_edit,
-  search: m.tool_kind_search,
-  skill: m.tool_kind_skill,
-  other: m.tool_kind_other,
-} satisfies Record<ToolKind, (inputs: { count: number }) => string>
-
-function summarizeTools(calls: ReadonlyArray<ToolCall>): string {
-  const locale = getLocale()
-  const summary = conjunctionFormat(locale).format(
-    countToolKinds(calls).map(({ kind, count }) => toolKindLabel[kind]({ count })),
-  )
-  return summary.charAt(0).toLocaleUpperCase(locale) + summary.slice(1)
 }
 
 export function ToolGroup({
@@ -419,7 +389,7 @@ export function ToolGroup({
     <Collapsible open={open} onOpenChange={setOpen} className="my-2">
       <CollapsibleTrigger className={disclosureTrigger}>
         <Icon aria-hidden className="size-4 shrink-0" />
-        <span className="min-w-0 shrink truncate tabular-nums">{summarizeTools(calls)}</span>
+        <span className="min-w-0 shrink truncate tabular-nums">{summarizeActivities(calls)}</span>
         {running && (
           <span className="min-w-0 truncate">
             <Highlighted text={describeCommand(running)} />
@@ -431,7 +401,7 @@ export function ToolGroup({
             {m.tool_commands_failed({ count: failed })}
           </span>
         )}
-        {running && <span className="shrink-0">{statusIcon.running}</span>}
+        {running && <span className="shrink-0">{runningIcon}</span>}
         <Chevron />
       </CollapsibleTrigger>
       <CollapsibleContent className="mt-1">{rows}</CollapsibleContent>
@@ -450,17 +420,11 @@ function ToolRow({ call, reveal }: { call: ToolCall; reveal: FindRevealRequest |
       <div className="@container flex items-center gap-1">
         <CollapsibleTrigger className={cn(disclosureTrigger, "min-w-0 flex-1")}>
           <Icon aria-hidden className="size-4 shrink-0" />
-          {skills !== null ? (
-            <SkillLabel skills={skills} truncate={truncate} />
-          ) : call.name === "Bash" ? (
-            <CommandLabel call={call} truncate={truncate} />
-          ) : (
-            <ToolLabel call={call} truncate={truncate} />
-          )}
-          {call.status !== "done" && (
-            <span className="shrink-0" title={statusLabel[call.status]()}>
-              {statusIcon[call.status]}
-              <span className="sr-only">{statusLabel[call.status]()}</span>
+          <RowLabel label={toolRowLabel(call, use(SkillLabels))} truncate={truncate} />
+          {call.status === "running" && (
+            <span className="shrink-0" title={m.tool_status_running()}>
+              {runningIcon}
+              <span className="sr-only">{m.tool_status_running()}</span>
             </span>
           )}
           <Chevron />
@@ -510,41 +474,23 @@ function MoveToBackgroundButton({ callId }: { callId: string }) {
   )
 }
 
-function SkillLabel({ skills, truncate }: { skills: ReadonlyArray<string>; truncate: string }) {
-  const text = skillUseText(skills, use(SkillLabels))
-  return (
-    <span className={cn("min-w-0", truncate)} title={text}>
-      <Highlighted text={text} />
-    </span>
-  )
-}
-
-function CommandLabel({ call, truncate }: { call: ToolCall; truncate: string }) {
-  const { distinctLabel, command } = commandFindText(call)
+function RowLabel({ label, truncate }: { label: ToolRowLabel; truncate: string }) {
+  const { verb, target, code, failure } = label
   return (
     <>
-      {distinctLabel !== null && (
-        <span className={cn("max-w-3/4 min-w-0 shrink-0", truncate)} title={distinctLabel}>
-          <Highlighted text={distinctLabel} />
+      <span className={cn("min-w-0", target !== "" && "max-w-3/4 shrink-0", truncate)} title={verb}>
+        <Highlighted text={verb} />
+      </span>
+      {target !== "" && (
+        <span className={cn("min-w-0", code && "font-mono", truncate)} title={target}>
+          <Highlighted text={target} />
         </span>
       )}
-      <span className={cn("min-w-0", truncate)} title={command}>
-        <Highlighted text={command} />
-      </span>
-    </>
-  )
-}
-
-function ToolLabel({ call, truncate }: { call: ToolCall; truncate: string }) {
-  const { name, summary } = describeToolCall(call)
-  return (
-    <>
-      <span className="shrink-0">
-        <Highlighted text={name} />
-      </span>
-      <span className={cn("min-w-0", truncate)} title={summary}>
-        <Highlighted text={summary} />
-      </span>
+      {failure !== null && (
+        <span className="shrink-0 text-destructive">
+          <Highlighted text={failure} />
+        </span>
+      )}
     </>
   )
 }
@@ -710,7 +656,7 @@ function CompactionLabel({ compaction }: { compaction: Compaction }) {
     case "running":
       return (
         <span className="flex items-center gap-1.5">
-          {statusIcon.running}
+          {runningIcon}
           {m.compaction_running()}
         </span>
       )
