@@ -94,9 +94,9 @@ describe("summarizeActivities", () => {
   })
 
   test("treats a tool named like an object method as any other tool", () => {
-    const named = (name: string) => summarizeActivities([call(name, {})]).replace(name, "<tool>")
-    expect(named("toString")).toBe(named("frobnicate"))
-    expect(named("constructor")).toBe(named("frobnicate"))
+    const unknown = summarizeActivities([call("frobnicate", {})])
+    expect(summarizeActivities([call("toString", {})])).toBe(unknown.replace("frobnicate", "toString"))
+    expect(summarizeActivities([call("constructor", {})])).toBe(unknown.replace("frobnicate", "constructor"))
   })
 
   test("calls a Write a write, since it may replace a file that existed", () => {

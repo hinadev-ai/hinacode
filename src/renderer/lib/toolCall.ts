@@ -280,19 +280,21 @@ const summaryTier = {
   other: 4,
 } satisfies Record<ActivityCategory, number>
 
-const toolCategories: Record<string, ActivityCategory> = {
-  Bash: "command",
-  Read: "read",
-  Write: "write",
-  Edit: "edit",
-  MultiEdit: "edit",
-  NotebookEdit: "edit",
-  Glob: "search",
-  Grep: "search",
-  WebSearch: "web_search",
-  WebFetch: "web_fetch",
-  ToolSearch: "tool_search",
-}
+const toolCategories = new Map<string, ActivityCategory>(
+  Object.entries({
+    Bash: "command",
+    Read: "read",
+    Write: "write",
+    Edit: "edit",
+    MultiEdit: "edit",
+    NotebookEdit: "edit",
+    Glob: "search",
+    Grep: "search",
+    WebSearch: "web_search",
+    WebFetch: "web_fetch",
+    ToolSearch: "tool_search",
+  }),
+)
 
 export interface Activity {
   readonly category: ActivityCategory
@@ -354,7 +356,7 @@ export function activityOf(call: ToolCall): Activity {
       ? "plan"
       : spawnsSubagent(call)
         ? "agent"
-        : (toolCategories[call.name] ?? "other")
+        : (toolCategories.get(call.name) ?? "other")
   return { category, target: targetOf(category, call) }
 }
 
