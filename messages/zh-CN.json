@@ -188,6 +188,8 @@
   "tool_own_document_chart_guide": "读取图表指南",
   "tool_own_list_artifacts": "列出成品",
   "tool_own_read_artifact": "读取成品",
+  "tool_own_read_artifact_data": "读取成品数据",
+  "tool_own_write_artifact_data": "更新成品数据",
   "tool_own_run_agent": "运行智能体",
   "tool_own_wait_agent": "等待智能体",
   "tool_own_vm_screenshot": "VM 截图",

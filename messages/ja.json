@@ -197,6 +197,8 @@
   "tool_own_document_chart_guide": "グラフのガイドを読む",
   "tool_own_list_artifacts": "アーティファクトを一覧表示",
   "tool_own_read_artifact": "アーティファクトを読む",
+  "tool_own_read_artifact_data": "アーティファクトのデータを読む",
+  "tool_own_write_artifact_data": "アーティファクトのデータを更新",
   "tool_own_run_agent": "エージェントを実行",
   "tool_own_wait_agent": "エージェントを待機",
   "tool_own_vm_screenshot": "VM のスクリーンショット",

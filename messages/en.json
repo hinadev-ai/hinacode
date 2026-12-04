@@ -197,6 +197,8 @@
   "tool_own_document_chart_guide": "Read chart guide",
   "tool_own_list_artifacts": "List artifacts",
   "tool_own_read_artifact": "Read artifact",
+  "tool_own_read_artifact_data": "Read artifact data",
+  "tool_own_write_artifact_data": "Update artifact data",
   "tool_own_run_agent": "Run agent",
   "tool_own_wait_agent": "Wait for agent",
   "tool_own_vm_screenshot": "VM screenshot",
