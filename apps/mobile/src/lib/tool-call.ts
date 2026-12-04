@@ -33,6 +33,8 @@ const ownTools = [
   "document_chart_guide",
   "list_artifacts",
   "read_artifact",
+  "read_artifact_data",
+  "write_artifact_data",
   "run_agent",
   "wait_agent",
   "vm_screenshot",
@@ -94,6 +96,8 @@ const toolIcons: Record<string, IconName> = {
   publish_whiteboard: "Layout",
   list_artifacts: "Layout",
   read_artifact: "Layout",
+  read_artifact_data: "Layout",
+  write_artifact_data: "Layout",
   publish_document: "FileText",
 }
 

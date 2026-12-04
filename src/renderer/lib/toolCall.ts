@@ -45,6 +45,8 @@ const ownToolLabels = new Map<string, () => string>([
   ["document_chart_guide", m.tool_own_document_chart_guide],
   ["list_artifacts", m.tool_own_list_artifacts],
   ["read_artifact", m.tool_own_read_artifact],
+  ["read_artifact_data", m.tool_own_read_artifact_data],
+  ["write_artifact_data", m.tool_own_write_artifact_data],
   ["run_agent", m.tool_own_run_agent],
   ["wait_agent", m.tool_own_wait_agent],
   ["vm_screenshot", m.tool_own_vm_screenshot],

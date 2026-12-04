@@ -197,6 +197,8 @@
   "tool_own_document_chart_guide": "讀取圖表指南",
   "tool_own_list_artifacts": "列出成品",
   "tool_own_read_artifact": "讀取成品",
+  "tool_own_read_artifact_data": "讀取成品資料",
+  "tool_own_write_artifact_data": "更新成品資料",
   "tool_own_run_agent": "執行代理",
   "tool_own_wait_agent": "等待代理",
   "tool_own_vm_screenshot": "VM 截圖",
