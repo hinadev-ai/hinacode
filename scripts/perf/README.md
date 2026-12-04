@@ -572,7 +572,7 @@ not measured battery savings. Physical power acceptance remains pending.
 ## Measure streaming Markdown
 
 Use an instance you launched with `scripts/instance/launch.sh`, with a main inspector as well as renderer CDP.
-`launch.sh` does not expose a main-inspector option. Start once with the skill to prepare Xvfb and the
+`launch.sh` does not expose a main-inspector option. Start once with `launch.sh` to prepare Xvfb and the
 profile, then stop that instance and restart with the equivalent command below. Pick unused ports and
 a fresh `/tmp/kk-` profile. Run from this checkout's root.
 

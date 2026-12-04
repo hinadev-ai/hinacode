@@ -52,4 +52,4 @@ No rpc method, table or main-process code changes. The filter is a view preferen
 ## Verification
 
 - `src/shared/environmentFilter.test.ts` and `src/renderer/lib/sidebarFilter.test.ts` cover the model, the fallbacks and the order of the two filters. The phone's preference decoding and list filtering have tests under `apps/mobile/src/lib`.
-- In the real app, pair a `hinacode serve` cloud as `.agents/skills/verify-hinacode/features/remote.md` describes, add projects on both machines, then pick the cloud, search, pick a local project while the cloud is picked, turn on `Hide offline environments` and stop the cloud, restart the desktop, and start the cloud again.
+- In the real app, pair a `hinacode serve` cloud as `docs/operations/cloud.md` describes, add projects on both machines, then pick the cloud, search, pick a local project while the cloud is picked, turn on `Hide offline environments` and stop the cloud, restart the desktop, and start the cloud again.
