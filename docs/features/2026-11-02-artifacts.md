@@ -26,6 +26,7 @@ On disk, one directory per artifact:
 ```
 <root>/<id>/artifact.json    the manifest, written last by rename
 <root>/<id>/<version>/...    the files of that version
+<root>/<id>/data.json        a page's records, kept across versions (see artifact data)
 ```
 
 ```ts
@@ -137,7 +138,7 @@ An artifact has a `kind`. Everything above describes a `page`. A `document` is M
 - Publishing to a URL, comments and access control. Sharing means connected machines only.
 - The phone app. See [artifacts on the phone](2026-11-12-mobile-artifacts.md).
 - Version history in the UI. The store keeps one previous version for readers in flight, not for browsing.
-- Runtime capabilities such as storage shared between viewers.
+- Storage for pages, which [artifact data](2026-12-04-artifact-data.md) covers.
 
 ## Verification
 
