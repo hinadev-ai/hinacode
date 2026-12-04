@@ -555,7 +555,7 @@ const graphqlPullRequest = (title: string, state = "OPEN") => ({
           ],
         },
         latestOpinionatedReviews: {
-          nodes: [{ state: "APPROVED", author: { login: "approver" } }],
+          nodes: [{ state: "APPROVED", author: { login: "approver" }, viewerDidAuthor: false }],
         },
         latestReviews: {
           nodes: [
@@ -704,6 +704,19 @@ describe("pull request reads", () => {
       expect(yield* viewerReviewOf({ state: "COMMENTED" }, null)).toBeNull()
       expect(yield* viewerReviewOf({ state: "PENDING" }, null)).toBeNull()
     })
+  })
+
+  it.effect("keeps the viewer's requested changes after they leave a comment-only review", () => {
+    const reply = graphqlPullRequest("Viewer")
+    reply.data.pr0.pullRequest.viewerLatestReview = { state: "COMMENTED" }
+    reply.data.pr0.pullRequest.latestOpinionatedReviews = {
+      nodes: [{ state: "CHANGES_REQUESTED", author: { login: "octocat" }, viewerDidAuthor: true }],
+    }
+    const gh = fakeGh(() => apiReply(reply))
+    return GitHub.use((github) => github.pullRequest(PR_URL)).pipe(
+      Effect.map((pullRequest) => expect(pullRequest.viewerReview).toBe("changesRequested")),
+      Effect.provide(gh.layer),
+    )
   })
 
   it.effect("reads labels, assignees, and reviewers who are asked or have reviewed, but not the author", () => {
