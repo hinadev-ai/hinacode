@@ -44,8 +44,8 @@ type DataWrite = { collection: string; key: string; ifVersion?: number } & (
 
 - They are called records, not documents, because a document is already a kind of artifact here.
 - `version` starts at 1 and grows by one with every write that changes the record. A removed record is gone, and a later write starts at 1 again.
-- `ifVersion` makes a write conditional: it goes through only when the record is at that version, and `0` means the record must not exist. One rule covers both compare-and-swap and create-if-absent. A mismatch is a conflict that carries the current record.
-- A write whose value equals the stored one changes nothing: no new version, no file write, no event. So a page that saves inside its own change callback settles instead of looping.
+- A write with `ifVersion` goes through only when the record is at that version, and `0` means the record must not exist. One rule covers both compare-and-swap and create-if-absent. A mismatch is a conflict that carries the current record.
+- A write whose value equals the stored one changes nothing. The version stays, the file is not written and no event fires. So a page that saves inside its own change callback settles instead of looping.
 - Removing a record that does not exist succeeds.
 - The persisted form is the list, not nested maps keyed by collection and key. A collection or key named `__proto__` or `constructor` is then just a string that is compared, never a property that is looked up.
 
@@ -124,7 +124,7 @@ type DataChanged = { type: "hinacode-artifact-data"; changed: true }
 
 `ArtifactFrame` in the renderer is the other end. It answers a request with `artifacts.readData` or `artifacts.writeData`, routed to the machine that owns the artifact, so a cloud's page saves on the cloud.
 
-Outside a frame there is no parent to ask: the publish check's hidden window, an exported HTML file and a PDF render. There the script keeps the same API over an empty in-memory store. A page then renders its empty state instead of throwing, so the publish check does not report an error the developer will never see, and an exported page still responds to clicks.
+The publish check's hidden window, an exported HTML file and a PDF render load the page outside a frame, with no parent to ask. There the script keeps the same API over an empty in-memory store. A page then renders its empty state instead of throwing, so the publish check does not report an error the developer will never see, and an exported page still responds to clicks.
 
 ### Live updates
 
