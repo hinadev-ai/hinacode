@@ -93,6 +93,12 @@ describe("summarizeActivities", () => {
     expect(summarizeActivities([codexPatch("a.ts", "b.ts"), codexPatch("b.ts", "c.ts")])).toBe("Edited 3 files")
   })
 
+  test("treats a tool named like an object method as any other tool", () => {
+    const named = (name: string) => summarizeActivities([call(name, {})]).replace(name, "<tool>")
+    expect(named("toString")).toBe(named("frobnicate"))
+    expect(named("constructor")).toBe(named("frobnicate"))
+  })
+
   test("calls a Write a write, since it may replace a file that existed", () => {
     expect(summarizeActivities([call("Write", { file_path: "a.json", content: "{}" })])).toBe("Wrote 1 file")
   })
