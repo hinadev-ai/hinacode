@@ -202,7 +202,7 @@ HINACODE_USER_DATA=/tmp/hinacode-test DISPLAY=:99 pnpm exec electron --no-sandbo
 
 ## 架構
 
-HinaCode 是一個 Electron 應用程式。主行程執行代理，React 渲染行程透過單一 `rpc` 通道與它通訊，所有持久化資料都存放在一個 SQLite 檔案中。同一個主行程也能以 `hinacode serve` 無介面執行。圖解請參閱 [docs/arch.md](docs/arch.md)，背後的決策請參閱 [docs/adr/](docs/adr/)。
+HinaCode 是一個 Electron 應用程式。主行程執行代理，React 渲染行程透過單一 `rpc` 通道與它通訊，所有持久化資料都存放在一個 SQLite 檔案中。同一個主行程也能以 `hinacode serve` 無介面執行。背後的決策請參閱 [docs/adr/](docs/adr/)。
 
 ---
 

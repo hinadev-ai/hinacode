@@ -203,7 +203,7 @@ To verify in the real app, `scripts/instance/launch.sh` starts an isolated insta
 
 ## Architecture
 
-HinaCode is an Electron app. The main process runs the agents, the React renderer talks to it over one `rpc` channel, and everything durable lives in one SQLite file. The same main process runs headless as `hinacode serve`. See [docs/arch.md](docs/arch.md) for diagrams and [docs/adr/](docs/adr/) for the decisions behind them.
+HinaCode is an Electron app. The main process runs the agents, the React renderer talks to it over one `rpc` channel, and everything durable lives in one SQLite file. The same main process runs headless as `hinacode serve`. See [docs/adr/](docs/adr/) for the decisions behind it.
 
 ---
 

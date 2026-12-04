@@ -1,6 +1,5 @@
 ------------------------------ MODULE ThreadLifecycle ------------------------------
-(* One thread's place in the Inbox: Draft, Working, Ready, Snoozed, Settled, Archived, Deleted, the chart in
-   docs/arch.md. The phase is derived from the row, as the sidebar does with selectSnoozedThreads in
+(* One thread's place in the Inbox: Draft, Working, Ready, Snoozed, Settled, Archived, Deleted. The phase is derived from the row, as the sidebar does with selectSnoozedThreads in
    src/renderer/stores/threads.ts and inboxGroup in src/shared/threadStatus.ts. The actors are the developer, the
    agent and the sweep in src/main/services/Settle.ts. Each of the sweep's passes is one step here, and
    SettleRelease.tla models them step by step against sends, wakes and AgentRunner.release. *)
