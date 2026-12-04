@@ -1,7 +1,7 @@
 # Perf harness
 
 Measures the renderer and main process of a running hinacode instance over CDP. Start an isolated
-instance first (see `.agents/skills/verify-hinacode`), then:
+instance first with `scripts/instance/launch.sh`, then:
 
 ```sh
 node scripts/perf/seed.ts <user-data-dir> <repo>            # project + threads of 5 to 200 turns
@@ -51,7 +51,7 @@ same data, main process and machine state. It runs under `CPU_THROTTLE=4` unless
 this machine closer to a low-end laptop.
 
 ```sh
-S=.agents/skills/verify-hinacode/scripts
+S=scripts/instance
 HINACODE_MOCK_CLAUDE=stream $S/launch.sh 9473 /tmp/kk-perf-ab
 $S/seed-repo.sh /tmp/kk-perf-ab/repo && node scripts/perf/seed.ts /tmp/kk-perf-ab /tmp/kk-perf-ab/repo
 HINACODE_KEEP_NAMES=1 pnpm build && cp -r out .context/perf/before-out   # on the base commit
@@ -136,7 +136,7 @@ presses Enter, and records push events and DOM changes against the keydown. Each
 `.context/perf/first-response/<label>.jsonl`.
 
 ```sh
-S=.agents/skills/verify-hinacode/scripts
+S=scripts/instance
 $S/launch.sh 9481 /tmp/kk-ffr && $S/seed-repo.sh /tmp/kk-ffr/repo
 $S/rpc.ts 9481 projects.create '{"name":"demo","rootPath":"/tmp/kk-ffr/repo","setupScript":null}'
 node scripts/perf/first-response.ts suite 9481 before <projectId> 5 claude,codex
@@ -281,7 +281,7 @@ references the harness. A Debug build loads React's development renderer, so it 
 times out waiting for the app.
 
 ```sh
-S=.agents/skills/verify-hinacode/scripts
+S=scripts/instance
 PORT=9305 DATA=/tmp/kk-perf-mobile UDID=<simulator udid> PERF=8105
 HINACODE_MOCK_CLAUDE=stream $S/launch.sh $PORT $DATA
 $S/seed-repo.sh $DATA/repo && node scripts/perf/seed.ts $DATA $DATA/repo --list
@@ -571,14 +571,14 @@ not measured battery savings. Physical power acceptance remains pending.
 
 ## Measure streaming Markdown
 
-Use an instance you launched through `verify-hinacode`, with a main inspector as well as renderer CDP.
+Use an instance you launched with `scripts/instance/launch.sh`, with a main inspector as well as renderer CDP.
 `launch.sh` does not expose a main-inspector option. Start once with the skill to prepare Xvfb and the
 profile, then stop that instance and restart with the equivalent command below. Pick unused ports and
 a fresh `/tmp/kk-` profile. Run from this checkout's root.
 
 ```sh
 set -euo pipefail
-S=.agents/skills/verify-hinacode/scripts
+S=scripts/instance
 PORT=9362
 MAIN_PORT=19362
 DATA=/tmp/kk-perf-stream

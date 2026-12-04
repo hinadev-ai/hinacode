@@ -172,7 +172,7 @@ Effect 程式碼使用 `@effect/vitest` 測試：`it.effect` 在測試時鐘下�
 
 需要原生指標擷取、捲動或視窗焦點的場景帶有 `@desktop` 標記。它們會在平行場景完成後以單一 worker 執行，因為不同的應用程式設定檔仍然共用桌面的焦點和輸入。可用 `pnpm test:e2e --project desktop --no-deps -g 'Resizable'` 執行選定的桌面場景。
 
-測試從不等待實際時鐘計時器；oxlint 會拒絕測試檔案中的 `setTimeout`、`setInterval` 和 `timers` 模組。改為等待事物本身：push 事件、服務發布到的 `PubSub`、檔案變更、Playwright 定位器斷言，或針對會休眠的程式碼使用 `TestClock.adjust`。`.agents/skills/verify-hinacode` 中的驗證技能承接 e2e 無法覆蓋的部分：真實的代理回合、透過 `gh` 存取 GitHub，以及原生對話框。
+測試從不等待實際時鐘計時器；oxlint 會拒絕測試檔案中的 `setTimeout`、`setInterval` 和 `timers` 模組。改為等待事物本身：push 事件、服務發布到的 `PubSub`、檔案變更、Playwright 定位器斷言，或針對會休眠的程式碼使用 `TestClock.adjust`。`scripts/instance/` 承接 e2e 無法覆蓋的部分：真實的代理回合、透過 `gh` 存取 GitHub，以及原生對話框。
 
 </details>
 
@@ -194,7 +194,7 @@ Xvfb :99 -screen 0 1600x1000x24 &
 HINACODE_USER_DATA=/tmp/hinacode-test DISPLAY=:99 pnpm exec electron --no-sandbox --disable-gpu --remote-debugging-port=9222 out/main/index.js
 ```
 
-要在真實應用程式中驗證，請使用 `verify-hinacode` 技能（`.agents/skills/verify-hinacode/`），它會透過 Xvfb 和 CDP 啟動隔離的執行個體，並以截圖驅動它。若要用最壞情況的資料對 UI 做壓力測試（超長名稱、RTL 文字、缺少檔案、超大清單），請改用 `scripts/break-ui/launch.sh` 啟動。參閱 `scripts/break-ui/README.md`。
+要在真實應用程式中驗證，`scripts/instance/launch.sh` 會透過 Xvfb 和 CDP 啟動隔離的執行個體，`rpc.ts` 與 `mcp-call.ts` 驅動它，`cleanup.sh` 停止它。若要用最壞情況的資料對 UI 做壓力測試（超長名稱、RTL 文字、缺少檔案、超大清單），請改用 `scripts/break-ui/launch.sh` 啟動。參閱 `scripts/break-ui/README.md`。
 
 </details>
 

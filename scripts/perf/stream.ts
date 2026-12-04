@@ -60,7 +60,7 @@ const stats = (values: number[]) => {
     over50: values.filter((value) => value > 50).length,
   }
 }
-const doctor = execFileSync(join(root, ".agents/skills/verify-hinacode/scripts/doctor.sh"), [rendererPort, data], {
+const doctor = execFileSync(join(root, "scripts/instance/doctor.sh"), [rendererPort, data], {
   cwd: root,
   encoding: "utf8",
 })
