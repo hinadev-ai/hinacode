@@ -13,6 +13,7 @@ import type {
   PullRequestStatus,
   PullRequestWatch,
   ReviewStatus,
+  ViewerReview,
   ReviewVerdict,
   Thread,
 } from "../../shared/domain.ts"
@@ -77,16 +78,19 @@ import {
 import { SkeletonList } from "./ui/skeleton.tsx"
 import { Tabs, TabsList, TabsTrigger } from "./ui/tabs.tsx"
 import {
+  CheckCircleIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   ExternalIcon,
   EyeFillIcon,
   EyeIcon,
   FileDiffIcon,
+  HourglassIcon,
   type IconComponent,
   MinusCircleIcon,
   MoreIcon,
   UnlinkIcon,
+  XCircleIcon,
 } from "@hinacode/icons"
 import { Textarea } from "./ui/textarea.tsx"
 
@@ -113,6 +117,12 @@ export const reviewLabel = {
   changesRequested: m.pr_review_changes_requested,
   reviewRequired: m.pr_review_required,
 } satisfies Record<ReviewStatus, () => string>
+
+const viewerReviewIndicator = {
+  requested: { Icon: HourglassIcon, className: "text-attention", label: m.pr_viewer_review_requested },
+  approved: { Icon: CheckCircleIcon, className: "text-success", label: m.pr_viewer_approved },
+  changesRequested: { Icon: XCircleIcon, className: "text-destructive", label: m.pr_viewer_changes_requested },
+} satisfies Record<ViewerReview, { Icon: IconComponent; className: string; label: () => string }>
 
 export const checksIndicator = {
   passing: { ...toIcon(sharedChecksIndicator.passing), label: m.pr_checks_passing },
@@ -378,6 +388,7 @@ function LinkedPullRequestRow({ url, children }: { url: string; children: ReactN
         {pullRequest && (
           <span className="col-start-2 overflow-hidden">
             <span className="flex min-w-0 items-center gap-2.5 pt-1 text-muted-foreground">
+              {pullRequest.viewerReview && <ViewerReviewBadge review={pullRequest.viewerReview} />}
               <span className="flex shrink-0 items-center gap-1.5">
                 <Avatar login={pullRequest.author} host={host} />
                 {pullRequest.author}
@@ -428,6 +439,18 @@ function GitHubAuthHint() {
     case "signedIn":
       return null
   }
+}
+
+function ViewerReviewBadge({ review }: { review: ViewerReview }) {
+  const { Icon, className, label } = viewerReviewIndicator[review]
+  return (
+    <span
+      className={cn("flex shrink-0 items-center gap-1 rounded-full bg-current/10 px-2 py-0.5 font-medium", className)}
+    >
+      <Icon aria-hidden className="size-3.5" />
+      {label()}
+    </span>
+  )
 }
 
 export function ChecksIndicator({ checks, className }: { checks: ChecksStatus; className?: string }) {
@@ -596,14 +619,17 @@ function PullRequestHeader({
           <span className="min-w-0 truncate font-mono" title={`${pullRequest.baseRef} ← ${pullRequest.headRef}`}>
             {m.pr_branches_into({ base: pullRequest.baseRef, head: pullRequest.headRef })}
           </span>
-          <span
-            className={cn(
-              "ms-auto flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 font-medium capitalize",
-              statusIndicator[pullRequest.status].className,
-            )}
-          >
-            <StatusIcon status={pullRequest.status} />
-            {pullRequestStatusLabel[pullRequest.status]()}
+          <span className="ms-auto flex shrink-0 items-center gap-1">
+            {pullRequest.viewerReview && <ViewerReviewBadge review={pullRequest.viewerReview} />}
+            <span
+              className={cn(
+                "flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 font-medium capitalize",
+                statusIndicator[pullRequest.status].className,
+              )}
+            >
+              <StatusIcon status={pullRequest.status} />
+              {pullRequestStatusLabel[pullRequest.status]()}
+            </span>
           </span>
           <MoreMenu
             threadId={threadId}

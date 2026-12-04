@@ -7,6 +7,7 @@ const detail = (overrides: Partial<PullRequestDetail> = {}): PullRequestDetail =
   url: "https://github.com/o/r/pull/7",
   number: 7,
   title: "Fix the thing",
+  viewerReview: null,
   status: "open",
   checks: "pending",
   review: null,
