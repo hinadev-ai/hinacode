@@ -87,6 +87,39 @@ export const WhiteboardSaveResult = Schema.Union([
 ])
 export type WhiteboardSaveResult = typeof WhiteboardSaveResult.Type
 
+export const ArtifactRecord = Schema.Struct({
+  collection: Schema.String,
+  key: Schema.String,
+  version: Schema.Number,
+  value: Schema.Record(Schema.String, Schema.Unknown),
+  updatedAt: Schema.String,
+})
+export type ArtifactRecord = typeof ArtifactRecord.Type
+
+export const DataReadRequest = Schema.Struct({
+  id: Schema.String,
+  collection: Schema.optionalKey(Schema.String),
+  key: Schema.optionalKey(Schema.String),
+})
+export type DataReadRequest = typeof DataReadRequest.Type
+
+export const DataWriteRequest = Schema.Struct({
+  id: Schema.String,
+  collection: Schema.String,
+  key: Schema.String,
+  value: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  remove: Schema.optionalKey(Schema.Literal(true)),
+  ifVersion: Schema.optionalKey(Schema.Number),
+})
+export type DataWriteRequest = typeof DataWriteRequest.Type
+
+export const DataWriteResult = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("written"), record: ArtifactRecord }),
+  Schema.Struct({ type: Schema.Literal("removed") }),
+  Schema.Struct({ type: Schema.Literal("conflict"), current: Schema.NullOr(ArtifactRecord) }),
+])
+export type DataWriteResult = typeof DataWriteResult.Type
+
 export const CommentAuthor = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("developer") }),
   Schema.Struct({ kind: Schema.Literal("agent"), threadId: Schema.optionalKey(Schema.String) }),
