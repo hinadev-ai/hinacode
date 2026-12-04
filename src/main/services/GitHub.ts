@@ -40,6 +40,7 @@ import type {
   ReviewSubmission,
   ReviewVerdict,
   ReviewerState,
+  ViewerReview,
   ReviewStatus,
   OpenPullRequest,
   PullRequestMatch,
@@ -272,6 +273,7 @@ const PullRequestFields = Schema.Struct({
   additions: Schema.Number,
   deletions: Schema.Number,
   mergedAt: Schema.optional(Schema.NullOr(Schema.String)),
+  viewerReview: Schema.optional(Schema.NullOr(Schema.Literals(["requested", "approved", "changesRequested"]))),
 })
 const PullRequestJson = Schema.fromJsonString(PullRequestFields)
 
@@ -294,6 +296,7 @@ type PullRequestDetailFields = typeof PullRequestDetailFields.Type
 // FIXME: `gh pr view` hides GitHub's rate limit headers, so this asks `gh api graphql` instead
 const PULL_REQUEST_FRAGMENTS = `fragment PullRequestFields on PullRequest {
   id url number title state isDraft reviewDecision mergeable
+  viewerLatestReviewRequest { asCodeOwner }
   author { login }
   headRefName baseRefName headRefOid createdAt additions deletions changedFiles body mergedAt
   commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
@@ -310,7 +313,7 @@ const PULL_REQUEST_FRAGMENTS = `fragment PullRequestFields on PullRequest {
   labels(first: 50) { nodes { name color } }
   assignees(first: 50) { nodes { login } }
   reviewRequests(first: 50) { nodes { requestedReviewer { ... on Actor { login } ... on Team { combinedSlug } } } }
-  latestOpinionatedReviews(first: 50) { nodes { state author { login } } }
+  latestOpinionatedReviews(first: 50) { nodes { state viewerDidAuthor author { login } } }
   latestReviews(first: 50) { nodes { state author { login } } }
 }
 
@@ -371,6 +374,10 @@ const GraphQLReviews = Schema.Struct({
   nodes: Schema.Array(Schema.Struct({ state: Schema.String, author: GraphQLAuthor })),
 })
 
+const GraphQLOpinionatedReviews = Schema.Struct({
+  nodes: Schema.Array(Schema.Struct({ state: Schema.String, viewerDidAuthor: Schema.Boolean, author: GraphQLAuthor })),
+})
+
 const GraphQLPullRequest = Schema.Struct({
   ...PullRequestDetailFields.mapFields(
     Struct.omit([
@@ -383,6 +390,7 @@ const GraphQLPullRequest = Schema.Struct({
       "reviewers",
       "pendingReviewId",
       "reviewThreads",
+      "viewerReview",
     ]),
   ).fields,
   labels: Schema.Struct({ nodes: Schema.Array(PullRequestLabel) }),
@@ -396,9 +404,10 @@ const GraphQLPullRequest = Schema.Struct({
       }),
     ),
   }),
-  latestOpinionatedReviews: GraphQLReviews,
+  latestOpinionatedReviews: GraphQLOpinionatedReviews,
   latestReviews: GraphQLReviews,
   reviewDecision: Schema.NullOr(Schema.String),
+  viewerLatestReviewRequest: Schema.NullOr(Schema.Struct({ asCodeOwner: Schema.Boolean })),
   author: GraphQLAuthor,
   comments: Schema.Struct({ nodes: Schema.Array(GraphQLComment) }),
   reviews: Schema.Struct({ nodes: Schema.Array(GraphQLComment) }),
@@ -573,6 +582,11 @@ const toReviewers = (
   ]
 }
 
+const VIEWER_VERDICT: Partial<Record<string, ViewerReview>> = {
+  APPROVED: "approved",
+  CHANGES_REQUESTED: "changesRequested",
+}
+
 const fromGraphQL = ({
   commits,
   reviewDecision,
@@ -586,12 +600,17 @@ const fromGraphQL = ({
   reviewRequests,
   latestOpinionatedReviews,
   latestReviews,
+  viewerLatestReviewRequest,
   ...fields
 }: typeof GraphQLPullRequest.Type): PullRequestDetailFields => {
   const threads = reviewThreads.nodes.map(toReviewThread)
   return {
     ...fields,
     reviewDecision: reviewDecision ?? "",
+    viewerReview:
+      viewerLatestReviewRequest === null
+        ? (VIEWER_VERDICT[latestOpinionatedReviews.nodes.find((review) => review.viewerDidAuthor)?.state ?? ""] ?? null)
+        : "requested",
     author: author ?? { login: "ghost" },
     statusCheckRollup: (commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? []).map(toRollupEntry),
     pendingReviewId: pendingReviews.nodes[0]?.id ?? null,
@@ -649,6 +668,7 @@ export const toPullRequest = (json: typeof PullRequestJson.Type): PullRequest =>
     additions: json.additions,
     deletions: json.deletions,
     mergedAt: json.mergedAt ?? null,
+    viewerReview: json.viewerReview ?? null,
   }
 }
 

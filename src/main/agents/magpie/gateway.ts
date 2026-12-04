@@ -147,7 +147,7 @@ export const magpieModelInfo = (model: GatewayModel): ModelInfo => ({
   efforts: claudeEfforts(model),
   defaultEffort: null,
   fastMode: hasFastMode(model),
-  autoMode: false,
+  autoMode: true,
 })
 
 const sourceOf = (model: ModelInfo) => model.id.split("/")[0]

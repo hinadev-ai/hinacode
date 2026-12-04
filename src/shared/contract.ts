@@ -3,7 +3,11 @@ import {
   Artifact,
   ArtifactExportRequest,
   ArtifactFeedback,
+  ArtifactRecord,
   CommentAnchor,
+  DataReadRequest,
+  DataWriteRequest,
+  DataWriteResult,
   DocumentContent,
   DocumentSaveResult,
   WhiteboardContent,
@@ -862,6 +866,8 @@ export const RpcMethods = {
     WhiteboardSaveResult,
   ),
   "artifacts.feedback": rpc(Schema.Struct({ id: Schema.String }), ArtifactFeedback),
+  "artifacts.readData": rpc(DataReadRequest, Schema.Array(ArtifactRecord)),
+  "artifacts.writeData": rpc(DataWriteRequest, DataWriteResult),
   "artifacts.comment": rpc(
     Schema.Struct({
       id: Schema.String,
@@ -1159,6 +1165,8 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "artifacts.readWhiteboard": "read",
   "artifacts.saveWhiteboard": "mutation",
   "artifacts.feedback": "read",
+  "artifacts.readData": "read",
+  "artifacts.writeData": "mutation",
   "artifacts.comment": "mutation",
   "artifacts.resolveComment": "mutation",
   "artifacts.rename": "mutation",
@@ -1331,6 +1339,7 @@ export const PushEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("artifact.updated"), artifact: Artifact }),
   Schema.Struct({ type: Schema.Literal("artifact.removed"), id: Schema.String }),
   Schema.Struct({ type: Schema.Literal("artifact.feedback"), id: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("artifact.data"), id: Schema.String }),
   Schema.Struct({ type: Schema.Literal("artifact.opened"), threadId: Schema.String, id: Schema.String }),
   Schema.Struct({
     type: Schema.Literal("terminal.data"),

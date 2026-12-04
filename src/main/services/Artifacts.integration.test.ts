@@ -66,6 +66,53 @@ describe("Artifacts", () => {
     }),
   )
 
+  it.live("saves artifact data, pushes artifact.data and answers a stale write with the current record", () =>
+    Effect.gen(function* () {
+      const root = mkdtempSync(join(tmpdir(), "kk-artifacts-"))
+      const { id } = yield* Effect.promise(() => openArtifactStore(root).publish(page("Poll", "<p>poll</p>")))
+
+      const [written, pushed, stale, read, removed, missing, invalid] = yield* withArtifacts(root, (pushes) =>
+        Artifacts.use((artifacts) =>
+          Effect.gen(function* () {
+            return [
+              yield* artifacts.writeData({ id, collection: "votes", key: "developer", value: { choice: "b" } }),
+              yield* Queue.take(pushes),
+              yield* artifacts.writeData({
+                id,
+                collection: "votes",
+                key: "developer",
+                value: { choice: "c" },
+                ifVersion: 0,
+              }),
+              yield* artifacts.readData({ id, collection: "votes" }),
+              yield* artifacts.writeData({ id, collection: "votes", key: "developer", remove: true }),
+              yield* Effect.flip(artifacts.readData({ id: "gone" })),
+              yield* Effect.flip(artifacts.writeData({ id, collection: "", key: "a", value: {} })),
+            ] as const
+          }),
+        ),
+      )
+
+      const record = {
+        collection: "votes",
+        key: "developer",
+        version: 1,
+        value: { choice: "b" },
+        updatedAt: expect.any(String),
+      }
+      expect(written).toEqual({ type: "written", record })
+      expect(pushed).toEqual({ type: "artifact.data", id })
+      expect(stale).toEqual({ type: "conflict", current: record })
+      expect(read).toEqual([record])
+      expect(removed).toEqual({ type: "removed" })
+      expect(missing._tag).toBe("NotFoundError")
+      expect(invalid).toMatchObject({
+        _tag: "ArtifactDataError",
+        message: expect.stringMatching(/1 to 128 characters/),
+      })
+    }),
+  )
+
   it.live("saves the developer's whiteboard and answers a stale save with the current scene", () =>
     Effect.gen(function* () {
       const root = mkdtempSync(join(tmpdir(), "kk-artifacts-"))

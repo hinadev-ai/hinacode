@@ -13,6 +13,7 @@ const pullRequestOf = (url: string): PullRequest => {
     url,
     number,
     title: `Change ${number}`,
+    viewerReview: null,
     status: "open",
     checks: null,
     review: null,

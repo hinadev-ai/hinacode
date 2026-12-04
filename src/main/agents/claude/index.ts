@@ -225,6 +225,7 @@ const AccountInfoSchema = Schema.Struct({
   organization: Schema.optionalKey(Schema.String),
   subscriptionType: Schema.optionalKey(Schema.String),
   apiKeySource: Schema.optionalKey(Schema.String),
+  tokenSource: Schema.optionalKey(Schema.String),
   apiProvider: Schema.optionalKey(
     Schema.Literals([
       "firstParty",
@@ -251,7 +252,8 @@ const toAccount = (info: AccountInfo): AgentAccount => {
       organization: info.organization ?? null,
     }
   }
-  return info.apiKeySource === undefined ? { type: "signedOut" } : { type: "apiKey" }
+  const hasToken = info.tokenSource !== undefined && info.tokenSource !== "none"
+  return info.apiKeySource === undefined && !hasToken ? { type: "signedOut" } : { type: "apiKey" }
 }
 
 const commandsKey = (cwd: string, home: AccountHome | null) => JSON.stringify({ cwd, home })

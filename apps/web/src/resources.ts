@@ -1,6 +1,6 @@
 import type { HinacodeBridge, RpcMethod } from "../../../src/shared/contract.ts"
-import { injectProblemReporter } from "../../../src/shared/artifactProblems.ts"
-import { injectArtifactTheme, parseArtifactTheme } from "../../../src/shared/artifactTheme.ts"
+import { prepareArtifactHtml } from "../../../src/shared/artifactHtml.ts"
+import { parseArtifactTheme } from "../../../src/shared/artifactTheme.ts"
 import { desktopResourceUrl } from "../../../src/shared/channels.ts"
 
 const SANDBOX = { "content-security-policy": "sandbox allow-scripts", "x-content-type-options": "nosniff" }
@@ -93,14 +93,15 @@ const resolveResource = async (
   const type = file.headers.get("content-type") ?? "application/octet-stream"
   const framed = destination === "iframe" && type.startsWith("text/html")
   const html = framed ? await inlineLinkedFiles(bridge, desktop, await file.text()) : null
-  const theme = parseArtifactTheme(desktop.searchParams.get("theme"))
-  const page = html !== null && theme !== undefined ? injectArtifactTheme(injectProblemReporter(html), theme) : html
+  const artifact = desktop.protocol === "hinacode-artifact:"
+  const page =
+    html !== null && artifact ? prepareArtifactHtml(html, parseArtifactTheme(desktop.searchParams.get("theme"))) : html
   return {
     status: 200,
     headers: {
       "content-type": type,
       ...SANDBOX,
-      ...(desktop.protocol === "hinacode-artifact:" ? ARTIFACT_HEADERS : {}),
+      ...(artifact ? ARTIFACT_HEADERS : {}),
     },
     body: page === null ? await file.arrayBuffer() : new TextEncoder().encode(page).buffer,
   }

@@ -4,7 +4,6 @@ What the code can't show: why a feature looks the way it does, which decisions a
 
 | Path                        | What goes in it                                                    | File name                    |
 | --------------------------- | ------------------------------------------------------------------ | ---------------------------- |
-| `arch.md`                   | How the codebase fits together, with mermaid diagrams              |                              |
 | `roadmap.md`                | What we focus on next, and the principles behind it                |                              |
 | `agent-providers.md`        | What each agent backend supports, and the checklist for adding one |                              |
 | `muse-integration-guide.md` | How hinacode drives Muse Code over MSP, and how to test it         |                              |

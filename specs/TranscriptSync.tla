@@ -1,7 +1,6 @@
 ---------------------------- MODULE TranscriptSync ----------------------------
 (* How the renderer keeps one thread's transcript in sync with main: a `threads.transcript` snapshot plus
-   pushes numbered per thread, over a channel that can lose pushes (docs/arch.md "Renderer sync: snapshot
-   plus pushes"). *)
+   pushes numbered per thread, over a channel that can lose pushes. *)
 EXTENDS Naturals, Sequences
 
 CONSTANTS

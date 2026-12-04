@@ -15,6 +15,7 @@ const pullRequest: PullRequest = {
   url: existing,
   number: 7,
   title: "Change 7",
+  viewerReview: null,
   status: "open",
   checks: null,
   review: null,

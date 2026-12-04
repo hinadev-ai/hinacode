@@ -16,7 +16,7 @@ describe("magpieModelInfo", () => {
       efforts: ["high", "max"],
       defaultEffort: null,
       fastMode: false,
-      autoMode: false,
+      autoMode: true,
     })
   })
 

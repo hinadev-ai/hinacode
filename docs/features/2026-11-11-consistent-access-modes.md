@@ -10,7 +10,7 @@ A developer who picks Full access expects the agent to run without asking. Each 
 ## User flow
 
 1. The developer opens the model picker (`Alt+M` steps through the modes).
-2. The three access toggles name what the mode does on this agent and model. On Claude without auto mode, and on magpie and opencode, the middle toggle reads Accept edits. On Muse the toggles read Ask me, Auto-review and Unrestricted. The phone shows the same labels and hints.
+2. The three access toggles name what the mode does on this agent and model. On Claude without auto mode, and on opencode and pi, the middle toggle reads Accept edits. Every magpie model runs Claude Code's auto mode, which works through the gateway on any model it routes to. On Muse the toggles read Ask me, Auto-review and Unrestricted. The phone shows the same labels and hints.
 3. With Full access, no approval card appears, including in wake turns and sub-agents.
 4. When Claude Code's settings set `disableBypassPermissionsMode`, a Full access turn fails with that reason and asks the developer to pick Auto or Supervised.
 5. A thread an agent starts with `create_thread` runs in the calling thread's mode, on this machine or another.

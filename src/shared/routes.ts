@@ -78,6 +78,8 @@ export const routes: Record<RpcMethod, Route> = {
   "artifacts.readWhiteboard": owner("artifact", "id"),
   "artifacts.saveWhiteboard": owner("artifact", "id"),
   "artifacts.feedback": owner("artifact", "id"),
+  "artifacts.readData": owner("artifact", "id"),
+  "artifacts.writeData": owner("artifact", "id"),
   "artifacts.comment": owner("artifact", "id"),
   "artifacts.resolveComment": owner("artifact", "id"),
   "artifacts.rename": owner("artifact", "id"),

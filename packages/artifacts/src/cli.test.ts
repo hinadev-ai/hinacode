@@ -30,6 +30,8 @@ test("the stdio MCP server publishes into $HINACODE_ARTIFACTS", async () => {
     "publish_document",
     "publish_whiteboard",
     "read_artifact",
+    "read_artifact_data",
+    "write_artifact_data",
   ])
 
   await client.callTool({

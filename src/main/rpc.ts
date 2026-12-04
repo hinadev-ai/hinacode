@@ -645,6 +645,8 @@ const handlers: Handlers = {
   "artifacts.readWhiteboard": ({ id }) => Artifacts.use((artifacts) => artifacts.readWhiteboard(id)),
   "artifacts.saveWhiteboard": (input) => Artifacts.use((artifacts) => artifacts.saveWhiteboard(input)),
   "artifacts.feedback": ({ id }) => ArtifactFeedback.use((feedback) => feedback.feedback(id)),
+  "artifacts.readData": (input) => Artifacts.use((artifacts) => artifacts.readData(input)),
+  "artifacts.writeData": (input) => Artifacts.use((artifacts) => artifacts.writeData(input)),
   "artifacts.comment": (input) => ArtifactFeedback.use((feedback) => feedback.comment(input)),
   "artifacts.resolveComment": (input) => ArtifactFeedback.use((feedback) => feedback.resolveComment(input)),
   "artifacts.rename": ({ id, title }) => Artifacts.use((artifacts) => artifacts.rename(id, title)),
