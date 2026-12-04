@@ -210,6 +210,7 @@ export const toPullRequest = ({ url, mergeRequest, approvals, diffs }: MergeRequ
   url,
   number: mergeRequest.iid,
   title: mergeRequest.title,
+  viewerReview: null,
   status: mergeRequestStatus(mergeRequest),
   checks: pipelineChecks(mergeRequest.head_pipeline?.status),
   review: reviewOf(mergeRequest, approvals),

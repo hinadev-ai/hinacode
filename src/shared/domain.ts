@@ -185,6 +185,9 @@ export type ReviewStatus = typeof ReviewStatus.Type
 export const Mergeable = Schema.Literals(["mergeable", "conflicting", "unknown"])
 export type Mergeable = typeof Mergeable.Type
 
+export const ViewerReview = Schema.Literals(["requested", "approved", "changesRequested"])
+export type ViewerReview = typeof ViewerReview.Type
+
 export const PullRequest = Schema.Struct({
   url: Schema.String,
   number: Schema.Number,
@@ -199,6 +202,7 @@ export const PullRequest = Schema.Struct({
   additions: Schema.Number,
   deletions: Schema.Number,
   mergedAt: Schema.optional(Schema.NullOr(Schema.String)),
+  viewerReview: Schema.NullOr(ViewerReview).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
 })
 export type PullRequest = typeof PullRequest.Type
 

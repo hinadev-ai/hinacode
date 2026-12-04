@@ -98,6 +98,7 @@ describe("older cloud responses", () => {
       url: "https://github.com/a/b/pull/1",
       number: 1,
       title: "Fix",
+      viewerReview: null,
       status: "open",
       checks: null,
       review: null,

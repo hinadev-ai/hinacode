@@ -68,6 +68,7 @@ describe("toPullRequest", () => {
       additions: 31,
       deletions: 6,
       mergedAt: "2026-11-06T02:14:57.439Z",
+      viewerReview: null,
     })
   })
 

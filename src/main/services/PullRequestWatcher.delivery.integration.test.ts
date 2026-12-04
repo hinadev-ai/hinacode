@@ -176,6 +176,7 @@ const testLayer = watcherLayer.pipe(
             url,
             number: 7,
             title: "Fix the thing",
+            viewerReview: null,
             status: "open",
             checks: "failing",
             review: null,

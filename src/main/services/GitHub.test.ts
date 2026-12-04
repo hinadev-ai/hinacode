@@ -462,6 +462,8 @@ const graphqlPullRequest = (title: string, state = "OPEN") => ({
         isDraft: false,
         reviewDecision: null,
         mergeable: "MERGEABLE",
+        viewerLatestReview: null as { state: string } | null,
+        viewerLatestReviewRequest: null as { asCodeOwner: boolean } | null,
         author: { login: "octocat" },
         headRefName: "feat/x",
         baseRefName: "main",
@@ -680,6 +682,28 @@ describe("pull request reads", () => {
         { id: "IC_2", author: "octocat", authorKind: "you", location: null },
       ])
     }).pipe(Effect.provide(gh.layer))
+  })
+
+  it.effect("tells whether the viewer is asked to review, approved or requested changes", () => {
+    const viewerReviewOf = (review: { state: string } | null, request: { asCodeOwner: boolean } | null) => {
+      const reply = graphqlPullRequest("Viewer")
+      reply.data.pr0.pullRequest.viewerLatestReview = review
+      reply.data.pr0.pullRequest.viewerLatestReviewRequest = request
+      const gh = fakeGh(() => apiReply(reply))
+      return GitHub.use((github) => github.pullRequest(PR_URL)).pipe(
+        Effect.map((pullRequest) => pullRequest.viewerReview),
+        Effect.provide(gh.layer),
+      )
+    }
+    return Effect.gen(function* () {
+      expect(yield* viewerReviewOf(null, null)).toBeNull()
+      expect(yield* viewerReviewOf(null, { asCodeOwner: false })).toBe("requested")
+      expect(yield* viewerReviewOf({ state: "APPROVED" }, null)).toBe("approved")
+      expect(yield* viewerReviewOf({ state: "CHANGES_REQUESTED" }, null)).toBe("changesRequested")
+      expect(yield* viewerReviewOf({ state: "APPROVED" }, { asCodeOwner: true })).toBe("requested")
+      expect(yield* viewerReviewOf({ state: "COMMENTED" }, null)).toBeNull()
+      expect(yield* viewerReviewOf({ state: "PENDING" }, null)).toBeNull()
+    })
   })
 
   it.effect("reads labels, assignees, and reviewers who are asked or have reviewed, but not the author", () => {
