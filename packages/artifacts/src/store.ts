@@ -15,6 +15,16 @@ import {
   WHITEBOARD_ENTRY,
 } from "./artifact.ts"
 import {
+  applyDataWrite,
+  type ArtifactData,
+  ArtifactDataSchema,
+  type ArtifactRecord,
+  type DataFilter,
+  type DataWrite,
+  emptyData,
+  filterData,
+} from "./data.ts"
+import {
   type ArtifactComment,
   type ArtifactFeedback,
   ArtifactFeedbackSchema,
@@ -45,6 +55,19 @@ export class ArtifactConflictError extends ArtifactError {
   readonly current: Artifact
   constructor(current: Artifact) {
     super(`Artifact ${current.id} is at version ${current.version}.`)
+    this.current = current
+  }
+}
+
+export class ArtifactDataConflictError extends ArtifactError {
+  override name = "ArtifactDataConflictError"
+  readonly current: ArtifactRecord | null
+  constructor(current: ArtifactRecord | null) {
+    super(
+      current === null
+        ? "The record does not exist."
+        : `The record ${current.collection}/${current.key} is at version ${current.version}.`,
+    )
     this.current = current
   }
 }
@@ -133,6 +156,8 @@ export type ArtifactStore = {
   comment(id: string, input: CommentInput): Promise<{ feedback: ArtifactFeedback; comment: ArtifactComment }>
   resolveComment(id: string, comment: string, resolved: boolean): Promise<ArtifactFeedback>
   markDelivered(id: string, message: string): Promise<ArtifactFeedback>
+  readData(id: string, filter?: DataFilter): Promise<ArtifactRecord[]>
+  writeData(id: string, write: DataWrite): Promise<ArtifactRecord | null>
 }
 
 const ID_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz"
@@ -145,6 +170,8 @@ const newId = () => randomText(12)
 const shortId = (prefix: "c" | "m") => `${prefix}_${randomText(6)}`
 
 const FEEDBACK_FILE = "feedback.json"
+
+const DATA_FILE = "data.json"
 
 const decodeFiles = (files: FileInput[]) => {
   if (files.length === 0) throw new ArtifactError("An artifact needs at least one file, such as index.html.")
@@ -588,6 +615,51 @@ export const openArtifactStore = (root: string, options: { now?: () => Date } = 
       return { feedback, result: feedback }
     })
 
+  const dataOwner = async (id: string) => {
+    const artifact = await get(id)
+    if (artifact === null) throw unknown(id)
+    if (artifact.kind !== "page") {
+      throw new ArtifactError(`Artifact ${id} is a ${artifact.kind}. Only a page holds data.`)
+    }
+  }
+
+  const loadData = async (id: string): Promise<ArtifactData> => {
+    let text: string
+    try {
+      text = await readFile(join(root, id, DATA_FILE), "utf8")
+    } catch (error) {
+      if (isMissingFile(error)) return emptyData()
+      throw error
+    }
+    const parsed = ArtifactDataSchema.safeParse(JSON.parse(text))
+    if (!parsed.success) throw new ArtifactError(`The data of artifact ${id} cannot be read.`)
+    return parsed.data
+  }
+
+  const readData = async (id: string, filter?: DataFilter) => {
+    await dataOwner(id)
+    return filterData(await loadData(id), filter)
+  }
+
+  const writeData = async (id: string, write: DataWrite) => {
+    if (!isArtifactId(id)) throw unknown(id)
+    return withLock(id, async (assertLocked) => {
+      await dataOwner(id)
+      const outcome = applyDataWrite(await loadData(id), write, now().toISOString())
+      switch (outcome.type) {
+        case "invalid":
+          throw new ArtifactError(outcome.message)
+        case "conflict":
+          throw new ArtifactDataConflictError(outcome.current)
+        case "unchanged":
+          return outcome.record
+        case "changed":
+          await writeJson(id, DATA_FILE, outcome.data, assertLocked)
+          return outcome.record
+      }
+    })
+  }
+
   return {
     root,
     publish,
@@ -601,5 +673,7 @@ export const openArtifactStore = (root: string, options: { now?: () => Date } = 
     comment,
     resolveComment,
     markDelivered,
+    readData,
+    writeData,
   }
 }
