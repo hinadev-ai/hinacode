@@ -184,6 +184,7 @@ jobs:
         with:
           go-version-file: relayd/go.mod
           cache-dependency-path: relayd/go.sum
+      - run: git fetch --depth=1 origin main
       - run: pnpm test --shard ${{ matrix.shard }}/3
 
   relayd:
