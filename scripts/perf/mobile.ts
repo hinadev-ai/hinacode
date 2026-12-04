@@ -183,14 +183,7 @@ async function measure(runLabel: string) {
   mkdirSync(resultsDir, { recursive: true })
 
   const rpc = (method: string, payload?: unknown) =>
-    JSON.parse(
-      run("node", [
-        join(root, ".agents/skills/verify-hinacode/scripts/rpc.ts"),
-        String(cdp),
-        method,
-        JSON.stringify(payload),
-      ]),
-    )
+    JSON.parse(run("node", [join(root, "scripts/instance/rpc.ts"), String(cdp), method, JSON.stringify(payload)]))
   const pairing = rpc("remote.pairing") as { port: number }
   const target = { ...pairing, port: Number(env("PERF_REMOTE_PORT", String(pairing.port))) }
   device.connect([port, target.port])

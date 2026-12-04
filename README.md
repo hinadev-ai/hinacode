@@ -173,7 +173,7 @@ Remote Browser tabs and their integration tests need Chrome or Chromium on the h
 
 Scenarios that depend on native pointer capture, scrolling, or window focus carry `@desktop`. They run with one worker after the parallel scenarios finish, because separate app profiles still share the desktop's focus and input. Run selected desktop scenarios with `pnpm test:e2e --project desktop --no-deps -g 'Resizable'`.
 
-Tests never wait on wall-clock timers; oxlint rejects `setTimeout`, `setInterval`, and the `timers` modules in test files. Wait on the thing itself instead: a push event, a `PubSub` the service publishes to, a file change, a Playwright locator assertion, or `TestClock.adjust` for code that sleeps. The verification skill in `.agents/skills/verify-hinacode` picks up where e2e stops: real agent turns, GitHub through `gh`, and native dialogs.
+Tests never wait on wall-clock timers; oxlint rejects `setTimeout`, `setInterval`, and the `timers` modules in test files. Wait on the thing itself instead: a push event, a `PubSub` the service publishes to, a file change, a Playwright locator assertion, or `TestClock.adjust` for code that sleeps. The verification skill in `scripts/instance/` picks up where e2e stops: real agent turns, GitHub through `gh`, and native dialogs.
 
 </details>
 
@@ -195,7 +195,7 @@ Xvfb :99 -screen 0 1600x1000x24 &
 HINACODE_USER_DATA=/tmp/hinacode-test DISPLAY=:99 pnpm exec electron --no-sandbox --disable-gpu --remote-debugging-port=9222 out/main/index.js
 ```
 
-To verify in the real app, use the `verify-hinacode` skill (`.agents/skills/verify-hinacode/`), which launches an isolated instance over Xvfb and CDP and drives it with screenshots. To stress-test the UI with worst-case data (long names, RTL text, missing files, huge lists), start with `scripts/break-ui/launch.sh` instead. See `scripts/break-ui/README.md`.
+To verify in the real app, `scripts/instance/launch.sh` starts an isolated instance over Xvfb and CDP, `rpc.ts` and `mcp-call.ts` drive it, and `cleanup.sh` stops it. To stress-test the UI with worst-case data (long names, RTL text, missing files, huge lists), start with `scripts/break-ui/launch.sh` instead. See `scripts/break-ui/README.md`.
 
 </details>
 
@@ -203,7 +203,7 @@ To verify in the real app, use the `verify-hinacode` skill (`.agents/skills/veri
 
 ## Architecture
 
-HinaCode is an Electron app. The main process runs the agents, the React renderer talks to it over one `rpc` channel, and everything durable lives in one SQLite file. The same main process runs headless as `hinacode serve`. See [docs/arch.md](docs/arch.md) for diagrams and [docs/adr/](docs/adr/) for the decisions behind them.
+HinaCode is an Electron app. The main process runs the agents, the React renderer talks to it over one `rpc` channel, and everything durable lives in one SQLite file. The same main process runs headless as `hinacode serve`. See [docs/adr/](docs/adr/) for the decisions behind it.
 
 ---
 

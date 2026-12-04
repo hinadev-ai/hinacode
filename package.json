@@ -35,7 +35,6 @@
     "typecheck": "pnpm paraglide && tsrs --noEmit -p tsconfig.node.json && tsrs --noEmit -p tsconfig.web.json && tsrs --noEmit -p tsconfig.web-test.json && tsrs --noEmit -p tsconfig.e2e.json && tsrs --noEmit -p tsconfig.scripts.json",
     "lint": "oxlint",
     "check:specs": "node scripts/tlc.ts",
-    "chart:thread": "node scripts/thread-chart.ts",
     "resource-monitor": "tools/resource-monitor/bin/resource-monitor",
     "format": "oxfmt",
     "test": "vitest run",

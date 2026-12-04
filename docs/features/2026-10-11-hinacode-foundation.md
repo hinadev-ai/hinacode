@@ -24,7 +24,7 @@ hinacode is a local desktop app that puts both agents into one sidebar. Each thr
 
 ## Design
 
-The system map is in [`../arch.md`](../arch.md), and decisions that are costly to reverse are in [`../adr/`](../adr/). In short:
+Decisions that are costly to reverse are in [`../adr/`](../adr/). In short:
 
 - **One process does the work.** The Electron main process runs one Effect runtime with every service, both agent adapters, the MCP server and the automation servers ([ADR 0001](../adr/0001-single-process-electron.md), [0002](../adr/0002-effect-in-main.md)). The renderer is a view over a schema-typed `rpc` channel plus an `event` push channel ([0004](../adr/0004-typed-rpc-and-push-channels.md)).
 - **SQLite** through built-in `node:sqlite`, with no ORM and no native rebuild ([0003](../adr/0003-node-sqlite-no-orm.md)).
@@ -73,4 +73,4 @@ The system map is in [`../arch.md`](../arch.md), and decisions that are costly t
 
 ## Verification
 
-Each feature has a recipe in `.agents/skills/verify-hinacode/features/`. Pure logic (folding, pollers, templates, signatures, parsers) has unit tests. Worktrees, the MCP server, ports and the Codex adapter run against real git repos, real SQLite, real HTTP and a fake app-server.
+Pure logic (folding, pollers, templates, signatures, parsers) has unit tests. Worktrees, the MCP server, ports and the Codex adapter run against real git repos, real SQLite, real HTTP and a fake app-server.

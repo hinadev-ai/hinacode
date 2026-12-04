@@ -9,7 +9,7 @@ if (!cdp || !threadId) {
   console.error("usage: seed-documents.ts <cdp-port> <thread-id>")
   process.exit(2)
 }
-const rpcScript = join(dirname(fileURLToPath(import.meta.url)), "../../.agents/skills/verify-hinacode/scripts/rpc.ts")
+const rpcScript = join(dirname(fileURLToPath(import.meta.url)), "../instance/rpc.ts")
 const rpc = (method: string, payload: unknown) =>
   JSON.parse(execFileSync("node", [rpcScript, cdp, method, JSON.stringify(payload)], { encoding: "utf8" }))
 
