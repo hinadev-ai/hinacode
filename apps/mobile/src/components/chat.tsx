@@ -170,9 +170,11 @@ function QueueList({ thread }: { thread: Thread }) {
       <Text style={[styles.queueTitle, { color: theme.textMuted }]}>
         {copy("mobile_chat_queue_title")} · {thread.queue.length}
       </Text>
-      {thread.queue.map((message) => (
-        <QueuedRow key={message.id} threadId={thread.id} message={message} />
-      ))}
+      <ScrollView style={styles.queueRows} contentContainerStyle={styles.queueRowList}>
+        {thread.queue.map((message) => (
+          <QueuedRow key={message.id} threadId={thread.id} message={message} />
+        ))}
+      </ScrollView>
     </View>
   )
 }
@@ -441,6 +443,7 @@ const WORKED_FOR_HEIGHT = 28
 const WORKED_FOR_SLOP = { top: (HIT - WORKED_FOR_HEIGHT) / 2, bottom: (HIT - WORKED_FOR_HEIGHT) / 2 }
 const QUEUE_REMOVE_SIZE = 32
 const QUEUE_REMOVE_SLOP = (HIT - QUEUE_REMOVE_SIZE) / 2
+const QUEUE_MAX_HEIGHT = 168
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
@@ -462,6 +465,8 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   queueTitle: { fontSize: 12, fontWeight: "600" },
+  queueRows: { flexGrow: 0, maxHeight: QUEUE_MAX_HEIGHT },
+  queueRowList: { gap: 4 },
   queuedRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   queuedText: { flex: 1, gap: 2 },
   queued: { fontSize: 14, lineHeight: 19 },
