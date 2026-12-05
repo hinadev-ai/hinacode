@@ -8,7 +8,7 @@ import { HIT } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
 
-const ROW_HEIGHT = 24
+const ROW_HEIGHT = 16
 const BAR_HEIGHT = 3
 const BAR_WIDTH = 12
 const ACTIVE_BAR_WIDTH = 20

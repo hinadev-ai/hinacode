@@ -51,7 +51,7 @@ export function TurnNavigator({
   return (
     <nav
       aria-label={m.transcript_turns()}
-      className="group/turns absolute top-[calc((100%-var(--dock-height,0px))/2)] left-1 z-10 max-h-[calc(100%-var(--dock-height,0px)-2rem)] -translate-y-1/2 scrollbar-none scrollbar-gutter-auto overflow-y-auto overscroll-contain rounded-xl border border-transparent p-0.5 hover:border-border hover:bg-popover hover:shadow-md has-focus-visible:border-border has-focus-visible:bg-popover has-focus-visible:shadow-md"
+      className="group/turns absolute top-[calc((100%-var(--dock-height,0px))/2)] left-1 z-10 max-h-[min(31.25rem,calc(100%-var(--dock-height,0px)-2rem))] -translate-y-1/2 scrollbar-none scrollbar-gutter-auto overflow-y-auto overscroll-contain rounded-xl border border-transparent p-0.5 hover:border-border hover:bg-popover hover:shadow-md has-focus-visible:border-border has-focus-visible:bg-popover has-focus-visible:shadow-md"
     >
       <ol className="flex flex-col">
         {turns.map((turn) => {
@@ -64,7 +64,7 @@ export function TurnNavigator({
                 aria-current={active ? "location" : undefined}
                 title={turn.title ?? m.transcript_turn_untitled()}
                 onClick={() => scrollTo(turn)}
-                className="group/turn flex h-6 w-full items-center gap-2 rounded-md px-1 text-start outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                className="group/turn flex h-4 w-full items-center gap-2 rounded-md px-1 text-start outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <span aria-hidden className="flex w-5 shrink-0">
                   <span
