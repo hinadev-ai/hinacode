@@ -44,6 +44,15 @@
   }
 }
 
+/* The turn rail floats 2.5rem wide at the transcript's inline start. A row pads its start by however much the rail
+   would overlap it, measured from the gutter left beside the column once clear-overview has slid it. */
+@utility clear-turn-rail {
+  padding-inline-start: max(--spacing(4), 2.5rem - max(0px, (100cqw - var(--container-3xl)) / 2));
+  @variant beside-overview {
+    padding-inline-start: max(--spacing(4), 2.5rem - (100cqw - var(--container-3xl) - 18.5rem));
+  }
+}
+
 /* Touch screens fire :hover on tap and leave it stuck, so hover styles only apply to a real pointer. The outer parentheses let `not-hover:` negate the whole query. */
 @custom-variant hover {
   @media ((hover: hover) and (pointer: fine)) {

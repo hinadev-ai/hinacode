@@ -37,7 +37,7 @@ import { MessageActions } from "./MessageActions.tsx"
 import { MessagePartView, PartMessage, SkillLabels, ToolGroup, useFindDisclosure } from "./MessagePart.tsx"
 import { PostedQuestionsCard } from "./QuestionCard.tsx"
 import { TurnChanges } from "./TurnChanges.tsx"
-import { TurnNavigator } from "./TurnNavigator.tsx"
+import { TurnNavigator, turnsOf } from "./TurnNavigator.tsx"
 import { ArrowDownIcon } from "@hinacode/icons"
 import { Button } from "./ui/button.tsx"
 import { FaviconOrigins, PullRequestReference, WebLink } from "./WebLink.tsx"
@@ -91,11 +91,16 @@ export function MessageList({
   const ref = listRef ?? ownRef
   const { listProps, anchored, atEnd, jumpToLatest, release } = useFollowLatest(ref, messages)
   const skillLabels = skillLabelsOf(commands)
+  const turns = turnsOf(messages)
+  const showsTurnRail = turns.length > 1
   return (
     <TranscriptContext value={transcript}>
       <SkillLabels value={skillLabels}>
         <LastMessageContext value={messages.at(-1)?.id}>
-          <div className="@container relative flex min-h-0 flex-1 flex-col">
+          <div
+            data-turn-rail={showsTurnRail ? "" : undefined}
+            className="@container relative flex min-h-0 flex-1 flex-col"
+          >
             <LegendList
               ref={ref}
               data={messages}
@@ -111,7 +116,7 @@ export function MessageList({
               ListFooterComponent={endSpacer}
               className="min-h-0 flex-1 scroll-fade scrollbar-gutter-stable"
             />
-            <TurnNavigator listRef={ref} messages={messages} onNavigate={release} />
+            {showsTurnRail && <TurnNavigator listRef={ref} turns={turns} onNavigate={release} />}
             <Button
               variant="outline"
               size="icon"
@@ -221,7 +226,7 @@ function MessageBody({ message }: { message: Message }) {
       <article
         aria-label={m.message_you()}
         data-message-id={message.id}
-        className="group/message mx-auto flex w-full max-w-3xl clear-overview flex-col items-end gap-1.5 px-4 py-2"
+        className="group/message mx-auto flex w-full max-w-3xl clear-overview flex-col items-end gap-1.5 px-4 py-2 in-data-turn-rail:clear-turn-rail"
       >
         {attachments.length > 0 && (
           <div className="flex max-w-[85%] flex-wrap justify-end gap-2">
@@ -265,7 +270,7 @@ function AssistantBody({ message, showElapsedTime }: { message: Message; showEla
     <article
       aria-busy={streaming}
       data-message-id={message.id}
-      className="group/message mx-auto w-full max-w-3xl clear-overview px-4 py-2 text-sm leading-(--leading-message)"
+      className="group/message mx-auto w-full max-w-3xl clear-overview px-4 py-2 text-sm leading-(--leading-message) in-data-turn-rail:clear-turn-rail"
     >
       {presentation.kind === "completed" ? (
         <WorkedFor

@@ -7,7 +7,7 @@ import { m } from "../paraglide/messages.js"
 const TURN_TOP_OFFSET = 24
 const ACTIVE_LINE = 64
 
-interface Turn {
+export interface Turn {
   readonly id: string
   readonly index: number
   readonly title: string
@@ -19,7 +19,7 @@ const titleOf = (message: Message) =>
     .map((line) => line.trim())
     .find((line) => line !== "") ?? m.transcript_turn_untitled()
 
-const turnsOf = (messages: ReadonlyArray<Message>): ReadonlyArray<Turn> =>
+export const turnsOf = (messages: ReadonlyArray<Message>): ReadonlyArray<Turn> =>
   messages.flatMap((message, index) =>
     message.role === "user" ? [{ id: message.id, index, title: titleOf(message) }] : [],
   )
@@ -45,16 +45,14 @@ function useActiveTurn(listRef: RefObject<LegendListRef | null>, turns: Readonly
 
 export function TurnNavigator({
   listRef,
-  messages,
+  turns,
   onNavigate,
 }: {
   listRef: RefObject<LegendListRef | null>
-  messages: ReadonlyArray<Message>
+  turns: ReadonlyArray<Turn>
   onNavigate: () => void
 }) {
-  const turns = turnsOf(messages)
   const activeId = useActiveTurn(listRef, turns)
-  if (turns.length < 2) return null
   const scrollTo = (turn: Turn) => {
     onNavigate()
     void listRef.current?.scrollToIndex({ index: turn.index, viewOffset: TURN_TOP_OFFSET, animated: true })
@@ -62,7 +60,7 @@ export function TurnNavigator({
   return (
     <nav
       aria-label={m.transcript_turns()}
-      className="group/turns absolute top-3 left-2 z-10 hidden max-h-[calc(100%-var(--dock-height,0px)-2rem)] scrollbar-none scrollbar-gutter-auto overflow-y-auto overscroll-contain rounded-xl border border-transparent p-1 focus-within:border-border focus-within:bg-popover focus-within:shadow-md hover:border-border hover:bg-popover hover:shadow-md @[52rem]:block"
+      className="group/turns absolute top-3 left-1 z-10 max-h-[calc(100%-var(--dock-height,0px)-2rem)] scrollbar-none scrollbar-gutter-auto overflow-y-auto overscroll-contain rounded-xl border border-transparent p-0.5 focus-within:border-border focus-within:bg-popover focus-within:shadow-md hover:border-border hover:bg-popover hover:shadow-md"
     >
       <ol className="flex flex-col">
         {turns.map((turn) => {
