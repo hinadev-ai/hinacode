@@ -10,9 +10,19 @@ import {
   type Thread,
 } from "@shared/domain.ts"
 import { isOwnPart } from "@shared/compactTranscript.ts"
+import { type Turn, turnsOf } from "@shared/turns.ts"
 import { useFocusEffect } from "expo-router"
-import { useState } from "react"
-import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
+import { startTransition, useRef, useState } from "react"
+import {
+  ActivityIndicator,
+  FlatList,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type ListViewToken,
+} from "react-native"
 import { ArtifactCard } from "@/components/artifact-card"
 import { Composer } from "@/components/composer"
 import { liquidGlass } from "@/components/glass"
@@ -21,6 +31,7 @@ import { Markdown } from "@/components/markdown"
 import { FadeIn, Pulse, Rotate } from "@/components/motion"
 import { ActivityTray } from "@/components/activity-tray"
 import { SubagentCall } from "@/components/subagents"
+import { TURN_RAIL_CLEARANCE, TurnRail } from "@/components/turn-rail"
 import { FileChangeRow, ToolCallRow } from "@/components/tool-call"
 import { Button, Notice } from "@/components/ui"
 import { rise } from "@/constants/motion"
@@ -36,6 +47,8 @@ import { useThreadRoot } from "@/stores/threads"
 
 const CARD_PADDING = 12
 const TRANSCRIPT_PADDING = 16
+const JUMP_ATTEMPTS = 8
+const JUMP_RETRY_MS = 50
 
 type CopyKey = Parameters<typeof copy>[0]
 
@@ -59,6 +72,25 @@ export function Chat({ thread, active }: { thread: Thread; active: boolean }) {
   const newestFirst = messages === undefined ? [] : [...messages].reverse()
   const arrivedAfterOpening = (newestFirstIndex: number) => newestFirst.length - 1 - newestFirstIndex > openedAt
   const [dockHeight, setDockHeight] = useState(0)
+  const turns = turnsOf(messages ?? [])
+  const [topVisibleId, setTopVisibleId] = useState<string>()
+  const [trackTopVisible] = useState(
+    () =>
+      ({ viewableItems }: { viewableItems: ListViewToken[] }) =>
+        startTransition(() => setTopVisibleId(viewableItems.at(-1)?.key)),
+  )
+  const topVisibleAt = messages?.findIndex((message) => message.id === topVisibleId) ?? -1
+  const activeTurn =
+    topVisibleAt === -1 ? turns.at(-1) : (turns.findLast((turn) => turn.index <= topVisibleAt) ?? turns[0])
+  const railShown = activeTurn !== undefined && turns.length > 1
+  const transcript = useRef<FlatList<Message>>(null)
+  const jumpAttempts = useRef(0)
+  const scrollToTop = (index: number, animated: boolean) =>
+    transcript.current?.scrollToIndex({ index, viewPosition: 1, viewOffset: -TRANSCRIPT_PADDING, animated })
+  const jumpTo = (turn: Turn) => {
+    jumpAttempts.current = 0
+    scrollToTop(newestFirst.length - 1 - turn.index, true)
+  }
   const handOver = handOverRequest(useThreadVm(thread.id))
   const hasRequests =
     handOver !== undefined ||
@@ -77,42 +109,64 @@ export function Chat({ thread, active }: { thread: Thread; active: boolean }) {
           <ActivityIndicator color={theme.textMuted} accessibilityLabel={copy("mobile_chat_loading")} />
         </View>
       ) : (
-        <FlatList
-          testID="transcript"
-          accessibilityLabel={copy("mobile_chat_transcript")}
-          style={styles.flex}
-          inverted
-          data={newestFirst}
-          keyExtractor={(message) => message.id}
-          renderItem={({ item, index }) => (
-            <motion.View
-              initial={arrivedAfterOpening(index) && risesInFlippedCell}
-              animate={rise.animate}
-            >
-              <MessageView message={item} root={root} />
-            </motion.View>
+        <View style={styles.flex}>
+          <FlatList
+            ref={transcript}
+            testID="transcript"
+            accessibilityLabel={copy("mobile_chat_transcript")}
+            style={styles.flex}
+            inverted
+            data={newestFirst}
+            keyExtractor={(message) => message.id}
+            renderItem={({ item, index }) => (
+              <motion.View
+                initial={arrivedAfterOpening(index) && risesInFlippedCell}
+                animate={rise.animate}
+              >
+                <MessageView message={item} root={root} />
+              </motion.View>
+            )}
+            initialNumToRender={4}
+            maxToRenderPerBatch={2}
+            windowSize={9}
+            contentContainerStyle={[
+              styles.transcript,
+              liquidGlass && { paddingTop: dockHeight + 16 },
+              railShown && styles.clearsRail,
+            ]}
+            onViewableItemsChanged={trackTopVisible}
+            onScrollToIndexFailed={({ index, averageItemLength }) => {
+              if (jumpAttempts.current >= JUMP_ATTEMPTS) return
+              jumpAttempts.current += 1
+              transcript.current?.scrollToOffset({ offset: averageItemLength * index, animated: false })
+              setTimeout(() => scrollToTop(index, false), JUMP_RETRY_MS)
+            }}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            onEndReached={() => void useMessages.getState().loadEarlier(thread.id)}
+            onEndReachedThreshold={1}
+            ListFooterComponent={
+              history.loadingEarlier ? (
+                <ActivityIndicator
+                  style={styles.earlier}
+                  color={theme.textMuted}
+                  accessibilityLabel={copy("mobile_chat_loading")}
+                />
+              ) : undefined
+            }
+            ListEmptyComponent={
+              <Text style={[styles.empty, { color: theme.textMuted }]}>{copy("mobile_chat_empty")}</Text>
+            }
+          />
+          {railShown && (
+            <TurnRail
+              turns={turns}
+              activeId={activeTurn.id}
+              bottomInset={liquidGlass ? dockHeight : 0}
+              onJump={jumpTo}
+            />
           )}
-          initialNumToRender={4}
-          maxToRenderPerBatch={2}
-          windowSize={9}
-          contentContainerStyle={[styles.transcript, liquidGlass && { paddingTop: dockHeight + 16 }]}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-          onEndReached={() => void useMessages.getState().loadEarlier(thread.id)}
-          onEndReachedThreshold={1}
-          ListFooterComponent={
-            history.loadingEarlier ? (
-              <ActivityIndicator
-                style={styles.earlier}
-                color={theme.textMuted}
-                accessibilityLabel={copy("mobile_chat_loading")}
-              />
-            ) : undefined
-          }
-          ListEmptyComponent={
-            <Text style={[styles.empty, { color: theme.textMuted }]}>{copy("mobile_chat_empty")}</Text>
-          }
-        />
+        </View>
       )}
       <View
         style={liquidGlass ? styles.dockStack : styles.dock}
@@ -381,6 +435,7 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   centered: { flex: 1, justifyContent: "center", alignItems: "center", padding: 20, gap: 12 },
   transcript: { padding: TRANSCRIPT_PADDING, gap: 12 },
+  clearsRail: { paddingStart: TURN_RAIL_CLEARANCE },
   dock: { flexShrink: 1 },
   dockStack: { position: "absolute", left: 0, right: 0, bottom: 0, maxHeight: "100%" },
   requests: { flexGrow: 0, flexShrink: 1 },
