@@ -200,6 +200,7 @@ describe("toPullRequestDetail", () => {
         createdAt: "2026-11-08T11:00:00.000Z",
         url: `${OPEN_URL}#note_2002`,
         location: { path: ".gitlab-ci.yml", line: 443, side: "RIGHT" },
+        pending: false,
       },
       {
         id: "2003",
@@ -209,6 +210,7 @@ describe("toPullRequestDetail", () => {
         createdAt: "2026-11-08T11:05:00.000Z",
         url: `${OPEN_URL}#note_2003`,
         location: { path: ".gitlab-ci.yml", line: 440, side: "LEFT" },
+        pending: false,
       },
       {
         id: "2004",
@@ -218,6 +220,7 @@ describe("toPullRequestDetail", () => {
         createdAt: "2026-11-08T12:00:00.000Z",
         url: `${OPEN_URL}#note_2004`,
         location: null,
+        pending: false,
       },
       {
         id: "2005",
@@ -227,6 +230,7 @@ describe("toPullRequestDetail", () => {
         createdAt: "2026-11-08T12:30:00.000Z",
         url: `${OPEN_URL}#note_2005`,
         location: null,
+        pending: false,
       },
     ])
   })

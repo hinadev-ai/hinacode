@@ -510,6 +510,7 @@ const withPreparingThread = async (
                       assignees: [],
                       reviewers: [],
                       comments: [],
+                      reviewThreads: [],
                       checkRuns: [{ name: "CI / test", status: "failing", url: "https://ci.example/test" }],
                     }),
                 }),

@@ -540,6 +540,13 @@ const handlers: Handlers = {
   "github.fileContent": ({ url, ref, path }) => GitHub.use((github) => github.fileContent(url, ref, path)),
   "github.reviewComment": ({ url, comment }) => GitHub.use((github) => github.reviewComment(url, comment)),
   "github.review": ({ url, review }) => GitHub.use((github) => github.review(url, review)),
+  "github.discardReview": ({ url }) => GitHub.use((github) => github.discardReview(url)),
+  "github.deleteReviewComment": ({ url, commentId }) =>
+    GitHub.use((github) => github.deleteReviewComment(url, commentId)),
+  "github.replyToReviewThread": ({ url, threadId, body }) =>
+    GitHub.use((github) => github.replyToReviewThread(url, threadId, body)),
+  "github.resolveReviewThread": ({ url, threadId, resolved }) =>
+    GitHub.use((github) => github.resolveReviewThread(url, threadId, resolved)),
   "linear.issues": () => Linear.use((linear) => linear.assignedIssues),
   "github.repository": ({ projectId }) =>
     Projects.use((projects) => projects.get(projectId)).pipe(
