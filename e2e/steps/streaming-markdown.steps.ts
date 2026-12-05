@@ -15,7 +15,6 @@ interface Stream {
   seq: number
   text: string
   firstBoundary?: Awaited<ReturnType<typeof firstBoundaryText>>
-  firstToolBoundary?: Awaited<ReturnType<typeof firstBoundaryText>>
   readingPosition?: number
 }
 
@@ -174,7 +173,6 @@ Then("the completed Markdown exactly matches its full snapshot", async ({ app })
 
 When("the agent requests a tool and approval behind queued text", async ({ app }) => {
   const stream = streamOf(app)
-  stream.firstToolBoundary = await firstBoundaryText(app.page, 'article [title="Running"]')
   stream.firstBoundary = await firstBoundaryText(app.page, '[aria-labelledby="approval-stream-approval"]')
   await app.pushEvents([
     eventPush(stream, { type: "text_delta", text: "Before tool." }),
@@ -202,32 +200,33 @@ When("the agent requests a tool and approval behind queued text", async ({ app }
   ])
 })
 
-Then("the approval first appears with finished text and Writing for the trailing text", async ({ app }) => {
+Then("the approval first appears with the activity folded and Writing for the trailing text", async ({ app }) => {
   const stream = streamOf(app)
-  if (!stream.firstBoundary || !stream.firstToolBoundary) throw new Error("boundary observations were not armed")
-  expect(await stream.firstToolBoundary()).toContain("Before tool.")
+  if (!stream.firstBoundary) throw new Error("boundary observation was not armed")
   const text = await stream.firstBoundary()
-  expect(text).toContain("Before tool.")
-  expect(text).toContain("After tool.")
-  expect(text).not.toContain("Before approval.")
+  expect(text).toContain("Working for")
+  expect(text).toContain("Thinking…")
   expect(text).toContain("Writing…")
+  expect(text).not.toContain("Before tool.")
+  expect(text).not.toContain("Before approval.")
   await expect(app.page.getByRole("region", { name: "Claude Code needs your approval" })).toBeVisible()
   await expect(app.page.getByRole("button", { name: "Allow", exact: true })).toBeEnabled()
 })
 
-Then("the transcript keeps text on both sides of the tool and reasoning", async ({ app }) => {
+Then("the activity keeps text on both sides of the tool and reasoning", async ({ app }) => {
   const rendered = article(app.page)
-  await expect(rendered.locator(":scope > div > p")).toHaveText(["Before tool.", "After tool."])
-  await expect(rendered.getByRole("button", { name: /Read.*README\.md.*Running/ })).toBeVisible()
-  await rendered.getByRole("button", { name: "Thinking…", exact: true }).click()
-  await expect(rendered).toContainText("Check the result.")
-  expect(await rendered.evaluate((node) => Array.from(node.children, (child) => child.textContent))).toEqual([
+  await rendered.getByRole("button", { name: /^Working for / }).click()
+  const activity = rendered.locator('[data-slot="collapsible-content"] > div').first()
+  await expect(activity.getByRole("button", { name: /Read.*README\.md.*Running/ })).toBeVisible()
+  await activity.getByRole("button", { name: "Thinking…", exact: true }).click()
+  await expect(activity).toContainText("Check the result.")
+  expect(await activity.evaluate((node) => Array.from(node.children, (child) => child.textContent))).toEqual([
     "Before tool.",
     "ReadREADME.mdRunning",
     "After tool.",
     "Thinking…Check the result.",
-    "Writing…",
   ])
+  await expect(rendered.locator(":scope > .text-shimmer")).toHaveText("Writing…")
 })
 
 When("the tool and approval finish", async ({ app }) => {
@@ -248,7 +247,7 @@ When("the tool and approval finish", async ({ app }) => {
 Then("the tool result is inspectable and the approval disappears", async ({ app }) => {
   const rendered = article(app.page)
   await expect(app.page.getByRole("button", { name: "Allow", exact: true })).toHaveCount(0)
-  await rendered.getByRole("button", { name: /^Worked for / }).click()
+  await expect(rendered.getByRole("button", { name: /^Worked for / })).toHaveAttribute("aria-expanded", "true")
   await rendered.getByRole("button", { name: /^Read\s*README\.md$/ }).click()
   await expect(rendered.getByRole("heading", { name: "Output", exact: true })).toBeVisible()
   await expect(rendered.locator("pre").last()).toHaveText("Repository instructions")
@@ -299,6 +298,9 @@ When("I type, scroll and resize while the agent streams many Markdown blocks", a
     eventPush(stream, { type: "text_delta", text: initial }),
     eventPush(stream, { type: "reasoning_delta", text: "Continue the reply." }),
   ])
+  await article(app.page)
+    .getByRole("button", { name: /^Working for / })
+    .click()
   await expect(article(app.page)).toContainText("Paragraph 79:")
   const viewport = scrollContainer(app.page)
   await expect.poll(() => viewport.evaluate((node) => node.scrollHeight - node.clientHeight)).toBeGreaterThan(500)

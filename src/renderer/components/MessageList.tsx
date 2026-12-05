@@ -17,6 +17,7 @@ import {
   assistantPresentation,
   foldedParts,
   type IndexedMessagePart,
+  latestActivity,
   presentationBlocks,
 } from "../lib/assistantPresentation.ts"
 import { useFollowLatest } from "../lib/followLatest.ts"
@@ -36,11 +37,11 @@ import { MentionThread } from "./MentionThread.ts"
 import { MessageActions } from "./MessageActions.tsx"
 import { MessagePartView, PartMessage, SkillLabels, ToolGroup, useFindDisclosure } from "./MessagePart.tsx"
 import { PostedQuestionsCard } from "./QuestionCard.tsx"
+import { RunActivity } from "./RunActivity.tsx"
 import { TurnChanges } from "./TurnChanges.tsx"
 import { ArrowDownIcon } from "@hinacode/icons"
 import { Button } from "./ui/button.tsx"
 import { FaviconOrigins, PullRequestReference, WebLink } from "./WebLink.tsx"
-import { EarlierActivity, WorkedFor } from "./WorkedFor.tsx"
 
 const keyExtractor = (message: Message) => message.id
 const ESTIMATED_MESSAGE_SIZE = 500
@@ -257,27 +258,28 @@ function AssistantBody({ message, showElapsedTime }: { message: Message; showEla
   if (!streaming && parts.length === 0) return null
   const last = parts.at(-1)
   const writingIndex = streaming && last?.part.type === "text" ? last.index : undefined
-  const foldedCount = parts.length - folded.length
-  const shownParts = activityShown ? parts : folded
+  const shown = new Set(folded)
+  const hidden = parts.filter((part) => !shown.has(part))
   return (
     <article
       aria-busy={streaming}
       data-message-id={message.id}
       className="group/message mx-auto w-full max-w-3xl clear-overview px-4 py-2 text-sm leading-(--leading-message)"
     >
-      {presentation.kind === "completed" ? (
-        <WorkedFor
-          durationMs={presentation.durationMs}
-          expanded={activityShown}
-          onExpandedChange={foldedCount > 0 ? setActivityShown : undefined}
-        />
-      ) : (
-        foldedCount > 0 && (
-          <EarlierActivity count={foldedCount} expanded={activityShown} onExpandedChange={setActivityShown} />
-        )
+      {presentation.kind !== "inline" && (
+        <RunActivity
+          status={presentation}
+          latest={presentation.kind === "running" ? latestActivity(hidden) : undefined}
+          open={activityShown}
+          onOpenChange={hidden.length > 0 ? setActivityShown : undefined}
+        >
+          <PartMessage value={message}>
+            <AssistantParts message={message} parts={hidden} />
+          </PartMessage>
+        </RunActivity>
       )}
       <PartMessage value={message}>
-        <AssistantParts message={message} parts={shownParts} writingIndex={writingIndex} />
+        <AssistantParts message={message} parts={folded} writingIndex={writingIndex} />
       </PartMessage>
       {streaming && (parts.length === 0 || writingIndex !== undefined) && (
         <ShimmerText

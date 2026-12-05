@@ -1,6 +1,6 @@
 import { expect, test } from "@effect/vitest"
 import type { Message, MessagePart } from "../../shared/domain.ts"
-import { assistantPresentation } from "./assistantPresentation.ts"
+import { assistantPresentation, foldedParts, latestActivity } from "./assistantPresentation.ts"
 
 const message = (
   parts: ReadonlyArray<MessagePart>,
@@ -42,19 +42,45 @@ test("completed responses retain activity and the answer in their original order
   })
 })
 
-test("running responses keep activity inline and retain original indices after filtering subagent calls", () => {
+test("running responses track their start and retain original indices after filtering subagent calls", () => {
   const parts: ReadonlyArray<MessagePart> = [
     { ...tool, callId: "nested", parentCallId: "agent" },
     tool,
     { type: "text", text: "Still writing." },
   ]
   expect(assistantPresentation(message(parts, null))).toEqual({
-    kind: "inline",
+    kind: "running",
+    startedAt: "2026-10-12T00:00:00.000Z",
     parts: [
       { part: tool, index: 1 },
       { part: parts[2], index: 2 },
     ],
   })
+})
+
+test("a running response folds its activity and keeps the text it is writing", () => {
+  const writing: MessagePart = { type: "text", text: "Still writing." }
+  const parts: ReadonlyArray<MessagePart> = [{ type: "text", text: "Checking." }, tool, writing]
+  const presentation = assistantPresentation(message(parts, null))
+  expect(foldedParts(presentation)).toEqual([{ part: writing, index: 2 }])
+})
+
+const indexed = (parts: ReadonlyArray<MessagePart>) => parts.map((part, index) => ({ part, index }))
+
+test("a running response folds the narration before its running tool", () => {
+  const running: MessagePart = { ...tool, status: "running", output: undefined }
+  const presentation = assistantPresentation(message([{ type: "text", text: "Checking." }, running], null))
+  expect(foldedParts(presentation)).toEqual([])
+})
+
+test("the latest activity names the newest folded step", () => {
+  expect(latestActivity(indexed([{ type: "text", text: "\nChecking the repository.\nMore." }]))).toEqual({
+    name: "",
+    detail: "Checking the repository.",
+  })
+  expect(latestActivity(indexed([{ type: "text", text: "Checking." }, tool]))).toEqual({ name: "Bash", detail: "pwd" })
+  expect(latestActivity(indexed([tool, { type: "reasoning", text: "" }]))).toEqual({ name: "", detail: "Thinking…" })
+  expect(latestActivity([])).toBeUndefined()
 })
 
 test("questions retain their original position before a tool", () => {
@@ -86,6 +112,7 @@ test("text-only and tool-only completions keep their parts alongside the duratio
 test("synthetic subagent transcripts and user messages keep their inline presentation", () => {
   const response = message([tool])
   expect(assistantPresentation(response, false)).toEqual({ kind: "inline", parts: [{ part: tool, index: 0 }] })
+  expect(assistantPresentation(message([tool], null), false).kind).toBe("inline")
   expect(assistantPresentation({ ...response, role: "user" }).kind).toBe("inline")
 })
 
