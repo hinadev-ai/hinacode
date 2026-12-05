@@ -8,7 +8,7 @@ import { type Dial, dialPlan, relayWebSocketUrl } from "../../../src/shared/remo
 import { RpcError, Transport, type TransportMessages } from "../../../src/shared/transport.ts"
 import type { RelayAccount } from "./account.ts"
 import { makeBrowserAnswers } from "./browser.ts"
-import { deviceKey, pinKey, pinnedKey, unpinKey } from "./keys.ts"
+import { deviceKey } from "./keys.ts"
 import { type MachineLink, makeRoute, waitsForDeveloper } from "./route.ts"
 
 const encodePush = Schema.encodeSync(PushEvent)
@@ -46,17 +46,15 @@ export const connectMachines = ({
 
   const connect = (machine: RelayMachine) => {
     const id = machine.environmentId
-    const pinned = pinnedKey(id)
-    const hostKey = pinned ?? machine.pairing.key
     statuses.set(id, "connecting")
     const changed = () => emit({ type: "environment.status", id, status: statuses.get(id) ?? "offline" })
     const transport = new Transport({
       dials: dialsFor(machine.pairing, secure),
-      hostKey,
+      hostKey: machine.pairing.key,
       device,
       name: m.web_device_name(),
       secret: null,
-      verified: pinned !== null,
+      verified: true,
       messages: messages(machine.name),
       compact: false,
       isMutation: (method) => mutations.has(method),
@@ -77,7 +75,7 @@ export const connectMachines = ({
         else approvals.set(id, approval)
         changed()
       },
-      onVerified: () => pinKey(id, hostKey),
+      onVerified: () => {},
     })
     const link: MachineLink = {
       id,
@@ -104,10 +102,7 @@ export const connectMachines = ({
       refusalOf: (id) => refusals.get(id),
       reconnect: (id) => connections.get(id)?.transport.reconnectNow(),
       confirmHost: (id, accepted) => connections.get(id)?.transport.confirmHost(accepted),
-      repair: (id) => {
-        unpinKey(id)
-        location.reload()
-      },
+      repair: () => location.reload(),
       emit,
       signedOut,
     }),

@@ -38,6 +38,7 @@ import { PushBroadcast } from "../services/Events.ts"
 import { Settings } from "../services/Settings.ts"
 import { advertisedHosts, type Hello, RemoteAccess, relayHostname, type Waiting } from "./access.ts"
 import { type Hub, Peers } from "./peers.ts"
+import { Relay } from "./relay.ts"
 import {
   describeError,
   listenWebSockets,
@@ -125,6 +126,7 @@ const make = Effect.gen(function* () {
   const broadcast = yield* PushBroadcast
   const settings = yield* Settings
   const peers = yield* Peers
+  const relay = yield* Relay
   const runFork = Effect.runForkWith(yield* Effect.context<never>())
 
   let current = (yield* settings.get).remote
@@ -140,9 +142,9 @@ const make = Effect.gen(function* () {
   const countConnected = () => runFork(access.report({ connected: sessions.count() }))
 
   const forwardToApps = (request: IncomingMessage, response: ServerResponse) => {
-    const relay = relayHostname(Effect.runSync(access.status).relay)
+    const relayHost = relayHostname(Effect.runSync(access.status).relay)
     const port = apps.port()
-    if (relay === null || port === null || hostnameOf(request.headers.host) !== relay.toLowerCase()) {
+    if (relayHost === null || port === null || hostnameOf(request.headers.host) !== relayHost.toLowerCase()) {
       return void response.writeHead(404).end()
     }
     forward(port, request, response)
@@ -186,8 +188,8 @@ const make = Effect.gen(function* () {
     const ready = ({ cipher, channel, key }: Secured, compactEvents: boolean) => {
       if (!isOpen()) return
       if (approvalDeadline !== null) runFork(Fiber.interrupt(approvalDeadline))
-      const relay = relayHostname(Effect.runSync(access.status).relay) ?? undefined
-      sessions.attach(channel, { compactEvents, relay, hosts: advertisedHosts(current.bindHost) })
+      const relayHost = relayHostname(Effect.runSync(access.status).relay) ?? undefined
+      sessions.attach(channel, { compactEvents, relay: relayHost, hosts: advertisedHosts(current.bindHost) })
       const disconnect = access.connect(key, close)
       phase = { step: "ready", cipher, channel, key, hub: null, disconnect }
       countConnected()
@@ -222,7 +224,7 @@ const make = Effect.gen(function* () {
       }
       phase = { ...introduced, step: "deciding" }
       runFork(
-        access.admit(introduced.hello).pipe(
+        access.admit(introduced.hello, relay.lists).pipe(
           Effect.match({
             onFailure: () => close(CLOSE_INTERNAL_ERROR, "could not check this device"),
             onSuccess: (decision) => {

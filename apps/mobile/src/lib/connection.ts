@@ -10,7 +10,7 @@ import {
   type RpcResponse,
 } from "@shared/contract.ts"
 import type { HostApproval, HostRefusal } from "@shared/domain.ts"
-import type { KeyPair } from "@shared/noise.ts"
+import { encodeKey, type KeyPair } from "@shared/noise.ts"
 import { learnFromAnswer, learnFromPush, makeOwners, type Owners, stampEnvironment } from "@shared/owners.ts"
 import { dialPlan, pairingUrl, parsePairingUrl } from "@shared/remote.ts"
 import { type Entity, routes } from "@shared/routes.ts"
@@ -126,7 +126,7 @@ export function onRemembered(listener: (serverId: string, answers: RememberedAns
 }
 
 const sameTarget = (a: StoredServer, b: StoredServer) =>
-  a.port === b.port && a.key === b.key && (b.secret === null || b.secret === a.secret) && (b.verified || !a.verified)
+  a.port === b.port && a.key === b.key && (b.secret === null || b.secret === a.secret) && a.verified === b.verified
 
 const sameDials = (a: StoredServer, b: StoredServer) => a.relay === b.relay && a.hosts.join(" ") === b.hosts.join(" ")
 
@@ -151,6 +151,8 @@ let device: Device | null = null
 export function setDevice(next: Device) {
   device = next
 }
+
+export const devicePublicKey = () => (device === null ? null : encodeKey(device.key.publicKey))
 
 function open(server: StoredServer) {
   if (device === null) throw new Error("setDevice runs before any server connects")
@@ -256,12 +258,13 @@ export function setServers(servers: readonly StoredServer[]) {
   for (const server of next) if (!transports.has(server.id)) open(server)
 }
 
-export function reopen(id: string) {
-  const server = useConnection.getState().servers.find((candidate) => candidate.id === id)
-  if (server === undefined) return
-  close(id)
-  updateServer(id, { status: foreground ? "connecting" : "offline", error: null, refusal: null, approval: null })
-  open(server)
+export function retryRefusedRelayServers() {
+  for (const server of useConnection.getState().servers) {
+    if (server.source !== "relay" || server.status !== "unauthorized") continue
+    close(server.id)
+    updateServer(server.id, { status: foreground ? "connecting" : "offline", error: null, refusal: null, approval: null })
+    open(server)
+  }
 }
 
 export const confirmHost = (id: string, accepted: boolean) => transports.get(id)?.confirmHost(accepted)

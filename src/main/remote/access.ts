@@ -13,6 +13,7 @@ import {
   type RemoteStatus,
 } from "../../shared/domain.ts"
 import { encodeKey, generateKeyPair, type KeyPair, keyPairFromSecret } from "../../shared/noise.ts"
+import { EntrySource } from "../../shared/relayMachines.ts"
 import { clientProof, serverProof } from "../../shared/proof.ts"
 import { CLOSE_UNAUTHORIZED, type LegacyAuth, normalizeApprovalCode } from "../../shared/remote.ts"
 import { privateAddresses } from "../network.ts"
@@ -77,12 +78,16 @@ export class RemoteAccess extends Context.Service<
     readonly resetPairing: Effect.Effect<RemotePairing, PersistenceError>
     readonly resets: Stream.Stream<void>
     readonly answerLegacy: (challenge: string, auth: LegacyAuth) => { readonly proof?: string } | null
-    readonly admit: (hello: Hello) => Effect.Effect<"ready" | "pending", PersistenceError>
+    readonly admit: (
+      hello: Hello,
+      relayLists: (key: string) => Effect.Effect<boolean>,
+    ) => Effect.Effect<"ready" | "pending", PersistenceError>
     readonly wait: (request: WaitingRequest) => Waiting
     readonly connect: (key: string, close: (code: number, reason: string) => void) => () => void
     readonly devices: Effect.Effect<RemoteDevices, PersistenceError>
     readonly approve: (code: string) => Effect.Effect<RemoteDevice, NoWaitingDeviceError | PersistenceError>
     readonly remove: (key: string) => Effect.Effect<void, PersistenceError>
+    readonly dropUnlisted: (listed: ReadonlySet<string>) => Effect.Effect<void, PersistenceError>
   }
 >()("hinacode/RemoteAccess") {}
 
@@ -108,6 +113,7 @@ const DeviceRow = Schema.Struct({
   name: Schema.String,
   createdAt: Schema.Number,
   lastSeenAt: Schema.NullOr(Schema.Number),
+  source: EntrySource,
 })
 type DeviceRow = typeof DeviceRow.Type
 
@@ -138,12 +144,13 @@ const make = Effect.gen(function* () {
   const findDevice = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: DeviceRow,
-    execute: (key) => sql`SELECT key, name, created_at, last_seen_at FROM remote_device WHERE key = ${key}`,
+    execute: (key) => sql`SELECT key, name, created_at, last_seen_at, source FROM remote_device WHERE key = ${key}`,
   })
   const findDevices = SqlSchema.findAll({
     Request: Schema.Void,
     Result: DeviceRow,
-    execute: () => sql`SELECT key, name, created_at, last_seen_at FROM remote_device ORDER BY created_at, rowid`,
+    execute: () =>
+      sql`SELECT key, name, created_at, last_seen_at, source FROM remote_device ORDER BY created_at, rowid`,
   })
 
   const changed = (reason: RemoteDevicesChange, name?: string) =>
@@ -151,13 +158,14 @@ const make = Effect.gen(function* () {
 
   const withConnected = (row: DeviceRow): RemoteDevice => ({ ...row, connected: live.has(row.key) })
 
-  const trust = (key: string, name: string) =>
+  const trust = (key: string, name: string, source: EntrySource) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis
       const [row] = yield* sql<DeviceRow>`
-        INSERT INTO remote_device (key, name, created_at, last_seen_at) VALUES (${key}, ${name}, ${now}, ${now})
+        INSERT INTO remote_device (key, name, created_at, last_seen_at, source)
+        VALUES (${key}, ${name}, ${now}, ${now}, ${source})
         ON CONFLICT (key) DO UPDATE SET last_seen_at = excluded.last_seen_at
-        RETURNING key, name, created_at, last_seen_at
+        RETURNING key, name, created_at, last_seen_at, source
       `
       return row!
     }).pipe(Effect.mapError(persistence("remote.trust")))
@@ -194,7 +202,7 @@ const make = Effect.gen(function* () {
     }
   }
 
-  const admit = (hello: Hello) =>
+  const admit = (hello: Hello, relayLists: (key: string) => Effect.Effect<boolean>) =>
     Effect.gen(function* () {
       if (hello.verify === true) return "pending" as const
       const trusted = yield* findDevice(hello.key).pipe(Effect.mapError(persistence("remote.admit")))
@@ -202,9 +210,10 @@ const make = Effect.gen(function* () {
         yield* touch(hello.key)
         return "ready" as const
       }
-      if (hello.secret === undefined || !sameSecret(secret, hello.secret)) return "pending" as const
-      yield* replaceSecret()
-      yield* trust(hello.key, hello.name)
+      const pairs = hello.secret !== undefined && sameSecret(secret, hello.secret)
+      if (pairs) yield* replaceSecret()
+      else if (!(yield* relayLists(hello.key))) return "pending" as const
+      yield* trust(hello.key, hello.name, pairs ? "pairing" : "relay")
       yield* changed("enrolled", hello.name)
       return "ready" as const
     })
@@ -248,20 +257,36 @@ const make = Effect.gen(function* () {
       const request = pending.find((candidate) => code !== null && candidate.code === code)
       if (request === undefined) return yield* new NoWaitingDeviceError({ code: typed })
       leave(request)
-      const row = yield* trust(request.key, request.name)
+      const row = yield* trust(request.key, request.name, "pairing")
       request.admit()
       yield* changed("approved", row.name)
       return withConnected(row)
     })
 
-  const remove = (key: string) =>
+  const forget = (key: string) =>
     Effect.gen(function* () {
       const [row] = yield* sql<{ name: string }>`DELETE FROM remote_device WHERE key = ${key} RETURNING name`.pipe(
         Effect.mapError(persistence("remote.remove")),
       )
       closeDevice(key, "device removed")
+      return row?.name
+    })
+
+  const remove = (key: string) =>
+    Effect.gen(function* () {
+      const name = yield* forget(key)
       yield* replaceSecret()
-      yield* changed("removed", row?.name)
+      yield* changed("removed", name)
+    })
+
+  const dropUnlisted = (listed: ReadonlySet<string>) =>
+    Effect.gen(function* () {
+      const rows = yield* findDevices(undefined).pipe(Effect.mapError(persistence("remote.dropUnlisted")))
+      const dropped = rows.filter((row) => row.source === "relay" && !listed.has(row.key))
+      for (const row of dropped) {
+        yield* forget(row.key)
+        yield* changed("removed", row.name)
+      }
     })
 
   const resetPairing = Effect.gen(function* () {
@@ -296,6 +321,7 @@ const make = Effect.gen(function* () {
     devices,
     approve,
     remove,
+    dropUnlisted,
   })
 })
 
