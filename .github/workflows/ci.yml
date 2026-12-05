@@ -343,9 +343,9 @@ jobs:
   resource-monitor-macos:
     name: resource monitor (macos)
     needs: changes
-    # Fork pull requests skip macOS, where a minute costs twenty Linux ones.
+    # Fork pull requests skip macOS, which runs on a self-hosted machine that must not run untrusted code.
     if: needs.changes.outputs.resource-monitor == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: blacksmith-6vcpu-macos-latest
+    runs-on: [self-hosted, macOS, ARM64]
     defaults:
       run:
         working-directory: tools/resource-monitor
