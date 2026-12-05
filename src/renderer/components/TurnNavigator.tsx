@@ -1,28 +1,11 @@
 import type { LegendListRef } from "@legendapp/list/react"
 import { cn } from "cn"
 import { type RefObject, useEffect, useState } from "react"
-import type { Message } from "../../shared/domain.ts"
+import type { Turn } from "../../shared/turns.ts"
 import { m } from "../paraglide/messages.js"
 
 const TURN_TOP_OFFSET = 24
 const ACTIVE_LINE = 64
-
-export interface Turn {
-  readonly id: string
-  readonly index: number
-  readonly title: string
-}
-
-const titleOf = (message: Message) =>
-  message.parts
-    .flatMap((part) => (part.type === "text" ? part.text.split("\n") : []))
-    .map((line) => line.trim())
-    .find((line) => line !== "") ?? m.transcript_turn_untitled()
-
-export const turnsOf = (messages: ReadonlyArray<Message>): ReadonlyArray<Turn> =>
-  messages.flatMap((message, index) =>
-    message.role === "user" ? [{ id: message.id, index, title: titleOf(message) }] : [],
-  )
 
 function useActiveTurn(listRef: RefObject<LegendListRef | null>, turns: ReadonlyArray<Turn>) {
   const [activeId, setActiveId] = useState(turns.at(-1)?.id)
@@ -43,6 +26,14 @@ function useActiveTurn(listRef: RefObject<LegendListRef | null>, turns: Readonly
   return activeId
 }
 
+const keepInRail = (item: HTMLElement | null) => {
+  const rail = item?.closest("nav")
+  if (!item || !rail) return
+  const bottom = item.offsetTop + item.offsetHeight
+  if (item.offsetTop < rail.scrollTop) rail.scrollTop = item.offsetTop
+  else if (bottom > rail.scrollTop + rail.clientHeight) rail.scrollTop = bottom - rail.clientHeight
+}
+
 export function TurnNavigator({
   listRef,
   turns,
@@ -60,7 +51,7 @@ export function TurnNavigator({
   return (
     <nav
       aria-label={m.transcript_turns()}
-      className="group/turns absolute top-3 left-1 z-10 max-h-[calc(100%-var(--dock-height,0px)-2rem)] scrollbar-none scrollbar-gutter-auto overflow-y-auto overscroll-contain rounded-xl border border-transparent p-0.5 focus-within:border-border focus-within:bg-popover focus-within:shadow-md hover:border-border hover:bg-popover hover:shadow-md"
+      className="group/turns absolute top-[calc((100%-var(--dock-height,0px))/2)] left-1 z-10 max-h-[calc(100%-var(--dock-height,0px)-2rem)] -translate-y-1/2 scrollbar-none scrollbar-gutter-auto overflow-y-auto overscroll-contain rounded-xl border border-transparent p-0.5 hover:border-border hover:bg-popover hover:shadow-md has-focus-visible:border-border has-focus-visible:bg-popover has-focus-visible:shadow-md"
     >
       <ol className="flex flex-col">
         {turns.map((turn) => {
@@ -69,8 +60,9 @@ export function TurnNavigator({
             <li key={turn.id}>
               <button
                 type="button"
+                ref={active ? keepInRail : undefined}
                 aria-current={active ? "location" : undefined}
-                title={turn.title}
+                title={turn.title ?? m.transcript_turn_untitled()}
                 onClick={() => scrollTo(turn)}
                 className="group/turn flex h-6 w-full items-center gap-2 rounded-md px-1 text-start outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
               >
@@ -85,11 +77,11 @@ export function TurnNavigator({
                 <span
                   dir="auto"
                   className={cn(
-                    "hidden max-w-64 min-w-0 truncate pe-1 text-xs group-focus-within/turns:block group-hover/turns:block",
+                    "hidden max-w-64 min-w-0 truncate pe-1 text-2xs group-hover/turns:block group-has-focus-visible/turns:block",
                     active ? "text-foreground" : "text-muted-foreground",
                   )}
                 >
-                  {turn.title}
+                  {turn.title ?? m.transcript_turn_untitled()}
                 </span>
               </button>
             </li>
