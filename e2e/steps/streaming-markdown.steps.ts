@@ -222,7 +222,7 @@ Then("the activity keeps text on both sides of the tool and reasoning", async ({
   await expect(activity).toContainText("Check the result.")
   expect(await activity.evaluate((node) => Array.from(node.children, (child) => child.textContent))).toEqual([
     "Before tool.",
-    "ReadREADME.mdRunning",
+    "ReadingREADME.mdRunning",
     "After tool.",
     "Thinking…Check the result.",
   ])

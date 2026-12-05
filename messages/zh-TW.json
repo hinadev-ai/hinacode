@@ -158,7 +158,6 @@
   "context_menu_paste": "貼上",
   "context_menu_select_all": "全選",
   "tool_status_running": "執行中",
-  "tool_status_done": "完成",
   "tool_status_error": "失敗",
   "tool_input": "輸入",
   "tool_output": "輸出",
@@ -1304,6 +1303,90 @@
       }
     }
   ],
+  "tool_kind_write": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "寫入了 {count} 個檔案",
+        "countPlural=other": "寫入了 {count} 個檔案"
+      }
+    }
+  ],
+  "tool_kind_web_search": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "搜尋了網路 {count} 次",
+        "countPlural=other": "搜尋了網路 {count} 次"
+      }
+    }
+  ],
+  "tool_kind_web_fetch": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "讀取了 {count} 個網頁",
+        "countPlural=other": "讀取了 {count} 個網頁"
+      }
+    }
+  ],
+  "tool_kind_agent": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "執行了 {count} 個代理",
+        "countPlural=other": "執行了 {count} 個代理"
+      }
+    }
+  ],
+  "tool_kind_plan": "更新了計畫",
+  "tool_kind_tool_search": "載入了工具",
+  "tool_kind_artifact": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "發布了 {count} 個成品",
+        "countPlural=other": "發布了 {count} 個成品"
+      }
+    }
+  ],
+  "tool_kind_mcp": "使用了 {server}",
+  "tool_kind_more": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "另外 {count} 個工具",
+        "countPlural=other": "另外 {count} 個工具"
+      }
+    }
+  ],
+  "tool_verb_command_running": "正在執行",
+  "tool_verb_command_done": "已執行",
+  "tool_verb_read_running": "正在讀取",
+  "tool_verb_read_done": "已讀取",
+  "tool_verb_write_running": "正在寫入",
+  "tool_verb_write_done": "已寫入",
+  "tool_verb_edit_running": "正在編輯",
+  "tool_verb_edit_done": "已編輯",
+  "tool_verb_search_running": "正在搜尋",
+  "tool_verb_search_done": "已搜尋",
+  "tool_verb_web_search_running": "正在搜尋網路",
+  "tool_verb_web_search_done": "已搜尋網路",
+  "tool_verb_web_fetch_running": "正在讀取網頁",
+  "tool_verb_web_fetch_done": "已讀取網頁",
+  "tool_verb_agent": "代理",
+  "tool_verb_plan_running": "正在更新計畫",
+  "tool_verb_plan_done": "已更新計畫",
+  "tool_verb_tool_search_running": "正在載入工具",
+  "tool_verb_tool_search_done": "已載入工具",
+  "tool_verb_artifact_running": "正在發布",
+  "tool_verb_artifact_done": "已發布",
   "tool_commands_failed": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
