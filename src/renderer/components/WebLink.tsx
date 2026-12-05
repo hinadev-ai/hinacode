@@ -37,7 +37,7 @@ function FetchedFavicon({ origin }: { origin: string }) {
       alt=""
       loading="lazy"
       draggable={false}
-      className="block size-full rounded-sm p-[calc(1em/12)] select-none"
+      className="block size-full rounded-sm p-[calc(1em/12)] select-none dark:bg-white"
     />
   ) : (
     placeholder
