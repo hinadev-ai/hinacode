@@ -302,6 +302,35 @@ export function UsageLimitCallout({ thread, limit }: { thread: Thread; limit: Us
   )
 }
 
+export function InterruptedCallout({ thread, header }: { thread: Thread; header?: ReactNode }) {
+  const theme = useTheme()
+  const { busy, error, run } = useAction()
+  return (
+    <Ticket testID="interrupted" accessibilityRole="summary" ageBar={false} header={header}>
+      <View style={styles.cardHeading}>
+        <Icon name="StopCircle" size={16} color={theme.attention} />
+        <Text
+          accessibilityRole="header"
+          {...subheading}
+          style={[styles.headLabel, styles.shrink, { color: theme.attention }]}
+        >
+          {copy("mobile_chat_interrupted_title")}
+        </Text>
+      </View>
+      <Button
+        testID="interrupted-continue"
+        label={copy("mobile_chat_interrupted_continue")}
+        icon="Play"
+        variant="primary"
+        busy={busy}
+        onPress={() => void run(() => call("threads.continue", { threadId: thread.id }))}
+        style={styles.pillButton}
+      />
+      {error !== null && <Text style={{ color: theme.danger }}>{error}</Text>}
+    </Ticket>
+  )
+}
+
 export function QuestionCard({
   request,
   header,

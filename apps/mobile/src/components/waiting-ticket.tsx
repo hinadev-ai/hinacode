@@ -5,7 +5,7 @@ import { useState } from "react"
 import { Pressable, StyleSheet, Text, View } from "react-native"
 import { Icon } from "@/components/icon"
 import { Spinner } from "@/components/motion"
-import { ApprovalCard, QuestionCard } from "@/components/request-cards"
+import { ApprovalCard, InterruptedCallout, QuestionCard } from "@/components/request-cards"
 import { mono, radius, subheading } from "@/constants/theme"
 import { useNow } from "@/hooks/use-now"
 import { useTheme } from "@/hooks/use-theme"
@@ -56,6 +56,12 @@ function WaitingTicket({ thread }: { thread: Thread }) {
   const requests = openRequests(history)
   const first = requests[0]
   const header = <TicketHeader thread={thread} />
+  if (first === undefined && thread.status === "interrupted")
+    return (
+      <View testID="waiting-ticket" style={styles.ticket}>
+        <InterruptedCallout thread={thread} header={header} />
+      </View>
+    )
   if (first === undefined)
     return (
       <View testID="waiting-ticket" style={[styles.bare, { borderColor: theme.border, backgroundColor: theme.card }]}>
