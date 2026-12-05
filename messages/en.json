@@ -1873,6 +1873,9 @@
   "mobile_thread_loading": "Loading thread",
   "mobile_chat_you": "You",
   "mobile_chat_transcript": "Transcript",
+  "mobile_chat_turns": "Turns",
+  "mobile_chat_turn_untitled": "Untitled turn",
+  "mobile_chat_turn_position": "Turn {index} of {count}",
   "mobile_chat_loading": "Loading transcript",
   "mobile_chat_retry": "Retry",
   "mobile_chat_empty": "Send a prompt to start this thread.",
@@ -2952,6 +2955,8 @@
   ],
   "turn_changes_kept": "Kept {files}, which changed after the turn.",
   "transcript_scroll_to_latest": "Scroll to latest message",
+  "transcript_turns": "Turns",
+  "transcript_turn_untitled": "Untitled turn",
   "tool_kind_skill": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],

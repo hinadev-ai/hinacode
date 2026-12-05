@@ -1864,6 +1864,9 @@
   "mobile_thread_loading": "正在加载对话",
   "mobile_chat_you": "你",
   "mobile_chat_transcript": "对话记录",
+  "mobile_chat_turns": "回合",
+  "mobile_chat_turn_untitled": "未命名的回合",
+  "mobile_chat_turn_position": "第 {index} 个回合，共 {count} 个",
   "mobile_chat_loading": "正在加载对话记录",
   "mobile_chat_retry": "重试",
   "mobile_chat_empty": "发送一条提示词即可开始这个对话。",
@@ -2925,6 +2928,8 @@
   ],
   "turn_changes_kept": "已保留这一轮之后又有改动的 {files}。",
   "transcript_scroll_to_latest": "滚动到最新消息",
+  "transcript_turns": "回合",
+  "transcript_turn_untitled": "未命名的回合",
   "tool_kind_skill": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
