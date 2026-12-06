@@ -838,16 +838,16 @@
       content: none;
     }
 
-    & :where(ul.contains-task-list) {
-      @apply list-none ps-0;
-    }
-
     & :where(ul ul) {
       @apply list-[circle];
     }
 
     & :where(ul ul ul) {
       @apply list-[square];
+    }
+
+    & :where(ul.contains-task-list) {
+      @apply list-none ps-0;
     }
 
     & :where(ol ol) {
