@@ -37,7 +37,7 @@ import { OptionRow, Section, Sheet, sheetStyles } from "@/components/sheet"
 import { ProviderMark, Toggle } from "@/components/ui"
 import { WorkspaceChip } from "@/components/workspace-picker"
 import { cssEase, ease, PRESSED_SCALE, pressSpring } from "@/constants/motion"
-import { HIT, mono, ProviderColors, radius } from "@/constants/theme"
+import { BAR_TEXT_MAX_SCALE, HIT, mono, ProviderColors, radius } from "@/constants/theme"
 import { useNow } from "@/hooks/use-now"
 import { useThreadServer } from "@/hooks/use-server"
 import { useScheme, useTheme } from "@/hooks/use-theme"
@@ -645,7 +645,11 @@ function SettingsChip({ thread, onError }: { thread: Thread; onError: OnError })
         ]}
       >
         <ProviderMark provider={thread.provider} size={14} />
-        <Text numberOfLines={1} style={[styles.chipLabel, { color: theme.text }]}>
+        <Text
+          numberOfLines={1}
+          maxFontSizeMultiplier={BAR_TEXT_MAX_SCALE}
+          style={[styles.chipLabel, { color: theme.text }]}
+        >
           {modelLabel}
           {effortText !== null && <Text style={{ color: theme.textMuted }}>{` · ${effortText}`}</Text>}
         </Text>

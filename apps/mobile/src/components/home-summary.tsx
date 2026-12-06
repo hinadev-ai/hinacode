@@ -3,6 +3,7 @@ import { RunningRail } from "@/components/running-rail"
 import { WaitingSection } from "@/components/waiting-ticket"
 import { useNow } from "@/hooks/use-now"
 import { useThreadFilter } from "@/hooks/use-server"
+import { BAR_TEXT_MAX_SCALE } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
 import { homeSummary, threadsWithRequests } from "@/lib/home-summary"
@@ -55,7 +56,7 @@ function DaySummary({ waiting, running, done }: { waiting: number; running: numb
           ]}
         >
           <Text style={[styles.number, { color: item.color }]}>{item.count}</Text>
-          <Text numberOfLines={1} style={[styles.label, { color: theme.textMuted }]}>
+          <Text numberOfLines={2} maxFontSizeMultiplier={BAR_TEXT_MAX_SCALE} style={[styles.label, { color: theme.textMuted }]}>
             {item.label}
           </Text>
         </View>
