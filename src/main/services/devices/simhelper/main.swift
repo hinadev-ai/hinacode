@@ -266,7 +266,7 @@ let touchPhases: [String: UInt64] = ["down": 0, "move": 1, "up": 2]
 
 /// The setter returns BOOL and takes a scalar keyboard type, so it needs a typed objc_msgSend.
 func setHardwareKeyboard(_ enabled: Bool) {
-  typealias SetHardwareKeyboard = @convention(c) (AnyObject, Selector, Bool, UInt8, UnsafeMutablePointer<NSError?>?) -> Bool
+  typealias SetHardwareKeyboard = @convention(c) (AnyObject, Selector, Bool, UInt8, AutoreleasingUnsafeMutablePointer<NSError?>?) -> Bool
   let selector = NSSelectorFromString("setHardwareKeyboardEnabled:keyboardType:error:")
   guard device.responds(to: selector), let imp = device.method(for: selector) else {
     FileHandle.standardError.write("this Xcode cannot switch the hardware keyboard\n".data(using: .utf8)!)

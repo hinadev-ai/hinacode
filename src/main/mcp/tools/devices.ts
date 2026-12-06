@@ -273,14 +273,15 @@ const KEY_CODES: Record<Exclude<DeviceKey, "selectAll">, string> = {
 
 const keyCommand = (phase: "down" | "up", code: string): DeviceCommand => ({ kind: "key", phase, code })
 
-const keySteps = (key: DeviceKey, repeat: number, platform: DevicePlatform): AgentSteps => {
-  if (key !== "selectAll") {
-    const code = KEY_CODES[key]
-    return {
-      steps: Array.from({ length: repeat }, () => [keyCommand("down", code), keyCommand("up", code)]),
-      gapMs: KEY_GAP_MS,
-    }
+const keySteps = (key: Exclude<DeviceKey, "selectAll">, repeat: number): AgentSteps => {
+  const code = KEY_CODES[key]
+  return {
+    steps: Array.from({ length: repeat }, () => [keyCommand("down", code), keyCommand("up", code)]),
+    gapMs: KEY_GAP_MS,
   }
+}
+
+const selectAllSteps = (platform: DevicePlatform): AgentSteps => {
   const modifier = platform === "ios" ? "MetaLeft" : "ControlLeft"
   return {
     steps: [
@@ -500,12 +501,22 @@ export const deviceToolsLayer = DeviceTools.toLayer(
       device_key: ({ device, key, repeat = 1, show = "screenshot" }) =>
         McpTool.CallingThread.use((threadId) =>
           Effect.gen(function* () {
-            const target = (yield* agentDevices.look(threadId, device)).device
+            if (key === "selectAll") {
+              const target = (yield* agentDevices.look(threadId, device)).device.id
+              return yield* actAndShow(
+                threadId,
+                target,
+                { kind: "key", key, repeat: 1 },
+                selectAllSteps(devicePlatformOf(target)),
+                show,
+                "Pressed selectAll",
+              )
+            }
             return yield* actAndShow(
               threadId,
-              target.id,
+              device,
               { kind: "key", key, repeat },
-              keySteps(key, repeat, devicePlatformOf(target.id)),
+              keySteps(key, repeat),
               show,
               `Pressed ${key}${repeat > 1 ? ` ${repeat} times` : ""}`,
             )
