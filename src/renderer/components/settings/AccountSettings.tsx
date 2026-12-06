@@ -188,11 +188,11 @@ function AccountRow({ account }: { account: AgentProfile }) {
         </AccountActions>
       </div>
       <div className="flex min-w-0 flex-col gap-1 pb-1 pl-31">
-        <p className="font-mono text-xs break-all text-muted-foreground">{account.configDir}</p>
+        <p className="font-mono text-xs wrap-anywhere text-muted-foreground">{account.configDir}</p>
         {signedOut && (
           <div className="flex min-w-0 flex-col items-start gap-1 text-xs">
             <span className="text-muted-foreground">{m.settings_account_sign_in_terminal()}</span>
-            <code className="max-w-full rounded-md bg-muted px-2 py-1 font-mono break-all select-all">
+            <code className="max-w-full rounded-md bg-muted px-2 py-1 font-mono wrap-anywhere select-all">
               {loginCommand(account.provider, { dir: account.configDir, binary: account.binary })}
             </code>
             <Button variant="ghost" size="xs" className="-ml-2" onClick={refreshStatus}>

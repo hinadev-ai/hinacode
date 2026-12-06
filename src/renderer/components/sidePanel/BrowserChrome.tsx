@@ -151,7 +151,7 @@ export function LoadFailure({ failure, onRetry }: { failure: Failure; onRetry: (
     >
       <WarningIcon aria-hidden className="size-6 text-muted-foreground" />
       <div className="flex flex-col gap-1">
-        <p className="text-sm font-medium break-all">{m.browser_load_failed({ url: failure.url })}</p>
+        <p className="text-sm font-medium wrap-anywhere">{m.browser_load_failed({ url: failure.url })}</p>
         <p className="font-mono text-xs text-muted-foreground">{failure.description}</p>
       </div>
       <Button variant="outline" size="sm" onClick={onRetry}>

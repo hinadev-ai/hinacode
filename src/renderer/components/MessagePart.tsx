@@ -696,7 +696,7 @@ function SignedOutPart({ message, loginCommand }: { message: string; loginComman
         <>
           <p className="text-sm">{m.message_signed_out_hint()}</p>
           <div className="flex min-w-0 items-center gap-1 rounded-md bg-muted py-1 ps-3 pe-1">
-            <code className="min-w-0 flex-1 font-mono text-xs break-all select-all">{loginCommand}</code>
+            <code className="min-w-0 flex-1 font-mono text-xs wrap-anywhere select-all">{loginCommand}</code>
             <CopyButton value={loginCommand} label={m.message_copy_login_command()} />
           </div>
         </>
