@@ -23,15 +23,17 @@ const statusIcon: Record<TodoStatus, { readonly icon: IconComponent; readonly cl
   cancelled: { icon: XCircleIcon, className: "text-muted-foreground" },
 }
 
-function TodoIcon({ status, className }: { status: TodoStatus; className?: string }) {
-  const { icon: Icon, className: statusClassName } = statusIcon[status]
+const pausedIcon = { icon: CircleIcon, className: "" }
+
+function TodoIcon({ status, busy, className }: { status: TodoStatus; busy: boolean; className?: string }) {
+  const { icon: Icon, className: statusClassName } = status === "in_progress" && !busy ? pausedIcon : statusIcon[status]
   return <Icon aria-hidden className={cn("size-3.5 shrink-0", statusClassName, className)} />
 }
 
-export function TodoRow({ todo }: { todo: Todo }) {
+export function TodoRow({ todo, busy = false }: { todo: Todo; busy?: boolean }) {
   return (
     <li className="flex min-w-0 items-start gap-1.5">
-      <TodoIcon status={todo.status} className="mt-px" />
+      <TodoIcon status={todo.status} busy={busy} className="mt-px" />
       <span
         className={cn(
           "min-w-0",
@@ -67,7 +69,7 @@ export function TodoActivity({ thread }: { thread: Thread }) {
         </span>
         {!expanded && current && (
           <span className="flex min-w-0 items-center gap-1.5">
-            <TodoIcon status={current.status} />
+            <TodoIcon status={current.status} busy={busy} />
             <span className="truncate">{current.text}</span>
           </span>
         )}
@@ -85,7 +87,7 @@ export function TodoActivity({ thread }: { thread: Thread }) {
           className="flex max-h-[20cqh] scrollbar-gutter-stable flex-col gap-1 overflow-y-auto px-1 pt-1 pb-1.5 text-xs"
         >
           {todos.map((todo, index) => (
-            <TodoRow key={`${index}-${todo.text}`} todo={todo} />
+            <TodoRow key={`${index}-${todo.text}`} todo={todo} busy={busy} />
           ))}
         </ul>
       )}
