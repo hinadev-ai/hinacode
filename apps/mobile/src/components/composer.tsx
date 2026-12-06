@@ -261,36 +261,38 @@ export function Composer({ thread }: { thread: Thread }) {
           <DraftImages images={images} onRemove={(id) => useDrafts.getState().removeImage(thread.id, id)} />
         )}
         {compact && <AttachButton staging={staging} onPress={() => void attachImages()} />}
-        <ComposerInput
-          ref={inputRef}
-          testID="composer-input"
-          accessibilityLabel={copy("mobile_composer_message")}
-          value={text}
-          commands={commands}
-          known={known}
-          selection={placedCaret && { start: placedCaret.start, end: placedCaret.start }}
-          onChangeText={(typed) => {
-            const next = keepSkillWhole(text, typed, commands)
-            const position = caretAfterEdit(text, next)
-            // FIXME: The native input leaves the caret where a whole-skill deletion happened, so it is put back explicitly.
-            setPlacedCaret(next === typed ? undefined : { start: position })
-            setCaret(position)
-            useDrafts.getState().setText(thread.id, next)
-          }}
-          onChangeSelection={(selection) => {
-            setCaret(selection.end)
-            if (selection.end !== placedCaret?.start) setPlacedCaret(undefined)
-          }}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          onPasteImages={(pasted) => void stageImages(pasted)}
-          placeholder={
-            busy
-              ? copy(steers ? "mobile_composer_steer_placeholder" : "mobile_composer_queue_placeholder")
-              : copy("mobile_composer_placeholder")
-          }
-          style={[styles.input, compact && styles.compactInput]}
-        />
+        <View style={compact && styles.compactInput}>
+          <ComposerInput
+            ref={inputRef}
+            testID="composer-input"
+            accessibilityLabel={copy("mobile_composer_message")}
+            value={text}
+            commands={commands}
+            known={known}
+            selection={placedCaret && { start: placedCaret.start, end: placedCaret.start }}
+            onChangeText={(typed) => {
+              const next = keepSkillWhole(text, typed, commands)
+              const position = caretAfterEdit(text, next)
+              // FIXME: The native input leaves the caret where a whole-skill deletion happened, so it is put back explicitly.
+              setPlacedCaret(next === typed ? undefined : { start: position })
+              setCaret(position)
+              useDrafts.getState().setText(thread.id, next)
+            }}
+            onChangeSelection={(selection) => {
+              setCaret(selection.end)
+              if (selection.end !== placedCaret?.start) setPlacedCaret(undefined)
+            }}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            onPasteImages={(pasted) => void stageImages(pasted)}
+            placeholder={
+              busy
+                ? copy(steers ? "mobile_composer_steer_placeholder" : "mobile_composer_queue_placeholder")
+                : copy("mobile_composer_placeholder")
+            }
+            style={styles.input}
+          />
+        </View>
         {compact ? (
           <SendButton
             busy={busy}
