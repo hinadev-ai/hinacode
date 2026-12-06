@@ -77,7 +77,7 @@ execFileSync(
   ],
   { stdio: "ignore" },
 )
-const env: Record<string, string> = { ...process.env, HINACODE_USER_DATA: data }
+const env: Record<string, string> = { ...process.env, HINACODE_USER_DATA: data, HINACODE_SKIP_AGENT_UPDATES: "1" }
 delete env.ELECTRON_RUN_AS_NODE
 delete env.ELECTRON_RENDERER_URL
 const startedAt = performance.now()
