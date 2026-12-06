@@ -35,6 +35,7 @@ import { AccountLimitNotice } from "./AccountSwitch.tsx"
 import { WorktreePreparation } from "./WorktreePreparation.tsx"
 import { Badge } from "./ui/badge.tsx"
 import { Button } from "./ui/button.tsx"
+import { projectName } from "../lib/projectName.ts"
 
 const FIND_DEBOUNCE_MS = 100
 
@@ -142,8 +143,8 @@ function ThreadBreadcrumb({ thread, agent }: { thread: Thread; agent: string | u
           <span className="sr-only">{providerLabel[thread.provider]()}</span>
         </li>
         {project && (
-          <li dir="auto" className="max-w-48 shrink-0 truncate text-muted-foreground" title={project.name}>
-            {project.name}
+          <li dir="auto" className="max-w-48 shrink-0 truncate text-muted-foreground" title={projectName(project)}>
+            {projectName(project)}
           </li>
         )}
         <li className="flex min-w-0 items-center gap-1.5">

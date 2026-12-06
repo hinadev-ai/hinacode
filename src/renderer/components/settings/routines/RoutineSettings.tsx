@@ -38,6 +38,7 @@ import { settingsGroupClass, SettingsPageAction, SettingsSection, settingsSurfac
 import { RoutineDetails } from "./RoutineDetails.tsx"
 import { RoutineDialog, type RoutineDialogState } from "./RoutineForm.tsx"
 import { describeCron } from "./schedule.ts"
+import { projectNameOf } from "../../../lib/projectName.ts"
 
 const localTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone
 
@@ -195,7 +196,7 @@ function RoutineList({ projects, onEdit }: RoutineListProps) {
                       routine={routine}
                       environment={environment}
                       machine={machine}
-                      projectName={projects.find((project) => project.id === routine.projectId)?.name ?? ""}
+                      projectName={projectNameOf(projects, routine.projectId) ?? ""}
                       onEdit={() => onEdit(routine)}
                     />
                   ))}

@@ -83,6 +83,7 @@ import {
   ShieldUserIcon,
   UnlockIcon,
 } from "@hinacode/icons"
+import { projectName } from "../lib/projectName.ts"
 
 interface ControlProps {
   readonly thread: Thread
@@ -895,7 +896,7 @@ export function ThreadProjectSwitch({ thread }: { thread: Thread }) {
     .map((project) => ({ projectId: project.id, label: project.name }))
   return (
     <>
-      <ContextSwitch thread={thread} label={current?.name ?? ""} options={options}>
+      <ContextSwitch thread={thread} label={current ? projectName(current) : ""} options={options}>
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => startTransition(() => setAdding(true))}>
           {m.project_add_existing()}

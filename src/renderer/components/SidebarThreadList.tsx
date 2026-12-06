@@ -109,6 +109,7 @@ import {
   WarningIcon,
   XCircleIcon,
 } from "@hinacode/icons"
+import { projectNameOf } from "../lib/projectName.ts"
 
 type DragDropPlugins = NonNullable<ComponentProps<typeof DragDropProvider>["plugins"]>
 
@@ -1064,7 +1065,7 @@ function useThreadMeta(thread: Thread, showProject: boolean) {
   const links = usePullRequests((state) => state.byThreadId[thread.id]) ?? noLinks
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
   return {
-    project: showProject ? (projects.find((project) => project.id === thread.projectId)?.name ?? null) : null,
+    project: showProject ? (projectNameOf(projects, thread.projectId) ?? null) : null,
     links,
     provider: thread.provider,
     model: thread.model,
