@@ -46,7 +46,7 @@ import { useThreadRoot } from "@/stores/threads"
 const CARD_PADDING = 12
 const TRANSCRIPT_PADDING = 16
 const JUMP_RETRY_MS = 50
-const JUMP_ATTEMPTS = 20
+const JUMP_ATTEMPTS = 60
 
 type CopyKey = Parameters<typeof copy>[0]
 
@@ -165,8 +165,8 @@ export function Chat({ thread, active, ref }: { thread: Thread; active: boolean;
           onScrollBeginDrag={() => {
             jump.current = null
           }}
-          onScrollToIndexFailed={({ index, averageItemLength }) =>
-            transcript.current?.scrollToOffset({ offset: averageItemLength * index, animated: false })
+          onScrollToIndexFailed={({ highestMeasuredFrameIndex }) =>
+            transcript.current?.scrollToIndex({ index: highestMeasuredFrameIndex, viewPosition: 1, animated: false })
           }
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
