@@ -18,7 +18,6 @@ import {
   devicePlatformOf,
   DeviceUrl,
   INSTALL_CHUNK_BYTES,
-  threadDeviceId,
   type InstallKind,
 } from "../../../shared/device.ts"
 import { RemoteAccess } from "../../remote/access.ts"
@@ -309,14 +308,15 @@ const selectAllSteps = (platform: DevicePlatform): AgentSteps => {
 const normalized = (text: string) => text.trim().toLowerCase()
 
 const elementMatches = (elements: ReadonlyArray<DeviceElement>, wanted: string) => {
+  const loose = normalized(wanted)
+  if (loose === "") return []
   const exact = elements.filter(({ label, identifier }) => label === wanted || identifier === wanted)
   if (exact.length > 0) return exact
-  const loose = normalized(wanted)
   const same = elements.filter(
     ({ label, identifier }) => normalized(label) === loose || normalized(identifier) === loose,
   )
   if (same.length > 0) return same
-  return elements.filter(({ label }) => loose !== "" && normalized(label).includes(loose))
+  return elements.filter(({ label }) => normalized(label).includes(loose))
 }
 
 const elementCenter = (elements: ReadonlyArray<DeviceElement>, wanted: string) => {
@@ -618,9 +618,9 @@ export const deviceToolsLayer = DeviceTools.toLayer(
         McpTool.CallingThread.use((threadId) =>
           Effect.gen(function* () {
             const created = yield* agentDevices.create(threadId, locale)
-            const id = threadDeviceId(created)
-            if (id === null) return yield* Effect.fail(toolError("The simulator could not be created."))
-            return yield* screen(threadId, id, `Created in ${locale}:`)
+            if (created.phase === "failed") return yield* Effect.fail(toolError(created.message))
+            if (created.phase !== "ready") return yield* Effect.fail(toolError("The simulator is not ready yet."))
+            return yield* screen(threadId, created.device.id, `Created in ${locale}:`)
           }),
         ),
       device_describe_ui: ({ device }) =>

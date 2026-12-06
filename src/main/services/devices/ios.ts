@@ -128,9 +128,11 @@ const TEXT_SUBSTITUTIONS = [
 
 // FIXME: the first boot rewrites com.apple.Preferences, so these only stick when written after it
 const turnOffTextSubstitutions = async (udid: string) => {
-  for (const key of TEXT_SUBSTITUTIONS) {
-    await simctl(["spawn", udid, "defaults", "write", "com.apple.Preferences", key, "-bool", "NO"])
-  }
+  await Promise.all(
+    TEXT_SUBSTITUTIONS.map((key) =>
+      simctl(["spawn", udid, "defaults", "write", "com.apple.Preferences", key, "-bool", "NO"]),
+    ),
+  )
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
