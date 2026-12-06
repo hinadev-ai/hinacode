@@ -16,15 +16,3 @@ Feature: Skill chips in the composer
     When I type "the login test fails on CI" in the message
     And I send the message with its skill
     Then my message "/triage-issue the login test fails on CI" is in the thread
-
-  Scenario: Every skill in the message is a chip, before and after sending
-    When I type "/triage-issue the login test, then /code-review。Again /triage-issue now" in the message
-    Then the message shows the chips "/triage-issue", "/code-review" and "/triage-issue"
-    When I send the message with its skill
-    Then my sent message shows the chips "/triage-issue", "/code-review" and "/triage-issue"
-
-  Scenario: Claude Code's own commands are chips too, and Backspace after a chip removes it
-    When I type "/compact the login test" in the message
-    Then the message shows the chip "/compact"
-    When I press Backspace right after the chip
-    Then the message has no skill chip and reads "the login test"

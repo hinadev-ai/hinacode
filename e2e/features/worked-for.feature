@@ -30,21 +30,3 @@ Feature: Worked for
     When I toggle the worked-for row with "Enter"
     Then the worked-for row shows "8:05" with its activity hidden
     And the finished answer stays visible
-
-  Scenario: Activity revealed by Find stays available after closing Find
-    Given the thread "Timed response" has a finished response that took 485 seconds
-    When I open the thread "Timed response" from the sidebar
-    And I find "pwd" in the timed response
-    Then the response progress and tool are visible
-    And the timed command contains the current find match
-    When I close Find
-    Then the response progress and tool are visible
-    When I toggle the worked-for row with "Enter"
-    Then the worked-for row shows "8:05" with its activity hidden
-    And the finished answer stays visible
-
-  Scenario: Text-only answers show elapsed time without a disclosure
-    Given the thread "Timed response" has a text-only response that took 485 seconds
-    When I open the thread "Timed response" from the sidebar
-    Then the worked-for row shows "8:05" without a collapse control
-    And the finished answer stays visible

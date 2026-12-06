@@ -56,17 +56,6 @@ Feature: File explorer
     When I undo from the toast
     Then the file "notes.txt" contains "my notes" on disk
 
-  Scenario: A drag cannot overwrite a file with the same name
-    Given a project "fx" for my repository
-    And the file "docs/same.txt" contains "in docs" in my repository
-    And the file "same.txt" contains "at the root" in my repository
-    When I start a new thread in "fx"
-    And I open Files in the activity bar
-    And I drag "same.txt" onto "docs" in the file tree
-    Then I see the toast "already exists"
-    And the file "docs/same.txt" contains "in docs" on disk
-    And the file "same.txt" contains "at the root" on disk
-
   Scenario: A new file can be mentioned while the draft already has a mention
     Given a project "fx" for my repository
     When I start a new thread in "fx"

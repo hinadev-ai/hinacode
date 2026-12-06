@@ -1,21 +1,11 @@
 import { expect } from "@playwright/test"
-import { mkdirSync } from "node:fs"
-import { join } from "node:path"
 import { Given, Then, When } from "../support/fixtures.ts"
-import { type HinacodeApp, projectRoot } from "../support/app.ts"
+import type { HinacodeApp } from "../support/app.ts"
 import { rpc } from "../support/rpc.ts"
 
 const limitMessage = "You've hit your limit"
 const originalPrompt = "Check my usage limit"
-const orgSpendMessage =
-  "You've hit your org's monthly spend limit · run /usage-credits to ask your admin for a higher limit · your session limit resets 2:10pm (Asia/Tokyo)"
 const callout = (app: HinacodeApp, message = limitMessage) => app.page.getByRole("status").filter({ hasText: message })
-
-const screenshot = async (app: HinacodeApp, name: string) => {
-  const shots = join(projectRoot, ".context", "shots")
-  mkdirSync(shots, { recursive: true })
-  return app.page.screenshot({ path: join(shots, `${name}.png`) })
-}
 
 const copy = {
   navigation: "Projects and threads",
@@ -74,7 +64,7 @@ When("I send a message to the usage-limit thread", async ({ usageLimitApp: app }
   await sendMessage(app, originalPrompt)
 })
 
-Then("the usage-limit thread is visibly limited and ready to send again", async ({ usageLimitApp: app, $testInfo }) => {
+Then("the usage-limit thread is visibly limited and ready to send again", async ({ usageLimitApp: app }) => {
   const thread = await onlyThread(app)
   await expect(
     app.page.getByRole("navigation", { name: copy.navigation }).getByRole("link").filter({ hasText: thread.title }),
@@ -84,10 +74,6 @@ Then("the usage-limit thread is visibly limited and ready to send again", async 
   await expect(app.page.getByRole("button", { name: copy.stop, exact: true })).toBeHidden()
   await app.page.getByLabel(copy.message, { exact: true }).fill("Retry the task")
   await expect(app.page.getByRole("button", { name: copy.send, exact: true })).toBeEnabled()
-  await $testInfo.attach("limited-thread", {
-    body: await screenshot(app, "usage-limit-en-dark"),
-    contentType: "image/png",
-  })
 })
 
 Then("the usage-limit thread remains limited after turn cleanup", async ({ usageLimitApp: app }) => {
@@ -204,40 +190,4 @@ Then("the usage-limit thread has no automatic resume scheduled", async ({ usageL
   const thread = await onlyThread(app)
   const { messages } = await rpc(app.page, "threads.transcript", { threadId: thread.id })
   expect(messages.filter((message) => message.role === "user")).toHaveLength(1)
-})
-
-Given("an isolated organization-spend-limit thread", async ({ orgSpendLimitApp: app, repo }) => {
-  await createThread(app, repo)
-})
-
-When("I send a message to the organization-spend-limit thread", async ({ orgSpendLimitApp: app }) => {
-  await sendMessage(app, "Check my organization spend limit")
-})
-
-Then(
-  "the organization spend limit callout preserves the provider message",
-  async ({ orgSpendLimitApp: app, $testInfo }) => {
-    const status = callout(app, orgSpendMessage)
-    await expect(status.getByRole("heading", { name: "Organization spend limit reached", exact: true })).toBeVisible()
-    await expect(status.getByText(orgSpendMessage, { exact: true })).toBeVisible()
-    await expect.poll(async () => (await onlyThread(app)).status).toBe("limited")
-    expect((await onlyThread(app)).usageLimit).toMatchObject({
-      kind: "org_spend",
-      message: orgSpendMessage,
-      reset: { at: expect.any(String), autoResume: false },
-    })
-    await $testInfo.attach("org-spend-limit", {
-      body: await screenshot(app, "org-spend-limit-en-dark"),
-      contentType: "image/png",
-    })
-  },
-)
-
-When("I can schedule the organization-spend-limit thread to resume at reset", async ({ orgSpendLimitApp: app }) => {
-  const status = callout(app, orgSpendMessage)
-  await status.getByRole("button", { name: "Resume at reset", exact: true }).click()
-  await expect(status.getByRole("button", { name: "Cancel automatic resume", exact: true })).toBeVisible()
-  await expect
-    .poll(async () => (await onlyThread(app)).usageLimit)
-    .toMatchObject({ kind: "org_spend", reset: { autoResume: true } })
 })

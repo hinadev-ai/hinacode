@@ -79,6 +79,16 @@ test.describe("the web app is a client of remote machines", () => {
     const violations = recordPolicyViolations(page)
 
     await openSignedIn(page, web)
+    await page.getByRole("button", { name: "Add project", exact: true }).first().click()
+    const where = page
+      .getByRole("dialog", { name: "Add project", exact: true })
+      .getByRole("combobox", { name: "Where", exact: true })
+    await expect(where).toHaveText(web.machine.name)
+    await where.click()
+    await expect(page.getByRole("option")).toHaveText([web.machine.name])
+    await page.getByRole("option", { name: web.machine.name, exact: true }).click()
+    await expectNoLocalMachineControls(page)
+    await page.keyboard.press("Escape")
     await addProject(page, repo, project)
     await startThread(page, web, project)
     await sendMessage(page, "Show me some Markdown")
@@ -92,24 +102,6 @@ test.describe("the web app is a client of remote machines", () => {
     expect(textFrames).toEqual([])
     expect(localLoads).toEqual([])
     expect(violations).toEqual([])
-  })
-
-  test("it offers no local machine and no local files", async ({ page, web, repo, uniqueName }) => {
-    const project = uniqueName("local")
-    await openSignedIn(page, web)
-    await expectNoLocalMachineControls(page)
-    await page.getByRole("button", { name: "Add project", exact: true }).first().click()
-    const dialog = page.getByRole("dialog", { name: "Add project", exact: true })
-    const where = dialog.getByRole("combobox", { name: "Where", exact: true })
-    await expect(where).toHaveText(web.machine.name)
-    await where.click()
-    await expect(page.getByRole("option")).toHaveText([web.machine.name])
-    await page.getByRole("option", { name: web.machine.name, exact: true }).click()
-    await expectNoLocalMachineControls(page)
-    await page.keyboard.press("Escape")
-    await addProject(page, repo, project)
-    await startThread(page, web, project)
-    await expectNoLocalMachineControls(page)
   })
 
   test("it keeps its own settings in the browser", async ({ page, web }) => {
