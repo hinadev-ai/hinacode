@@ -48,7 +48,6 @@ import type { Appearance, Preferences } from "@/lib/preferences"
 import { rpcFamily } from "@/lib/remote"
 import { modelsLoadAtom, modelsOn, modelsSheetAtom, useModels } from "@/stores/models"
 import { usePreferences } from "@/stores/preferences"
-import { useRelayAccount } from "@/stores/relay-account"
 
 export default function SettingsScreen() {
   const theme = useTheme()
@@ -600,14 +599,6 @@ function ServerDetails({
           icon="Refresh"
           label={copy("mobile_settings_server_reconnect")}
           onPress={() => reconnectNow(server.id)}
-        />
-      )}
-      {server.status === "unauthorized" && server.source === "relay" && (
-        <Button
-          icon="Refresh"
-          variant="primary"
-          label={copy("mobile_settings_server_pair_again")}
-          onPress={() => void useRelayAccount.getState().pairAgain(server.id)}
         />
       )}
       {server.status === "unauthorized" && server.source === "pairing" && (

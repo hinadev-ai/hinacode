@@ -3,7 +3,6 @@ import { encodeKey, generateKeyPair } from "@shared/noise.ts"
 import type { RelayMachine } from "@shared/relayMachines.ts"
 import { copy } from "@/lib/copy"
 import {
-  adoptRelayKey,
   applyRelayMachines,
   codeFromCallback,
   exchangeSignInCode,
@@ -41,7 +40,7 @@ const machine = (overrides: Partial<RelayMachine> = {}): RelayMachine => ({
 })
 
 describe("applyRelayMachines", () => {
-  it("adds a machine it has not seen as an unverified relay server with the relay's key", () => {
+  it("adds a machine it has not seen as a verified relay server with the relay's key", () => {
     expect(applyRelayMachines([], [machine()], newId)).toEqual([
       {
         id: "new",
@@ -52,7 +51,7 @@ describe("applyRelayMachines", () => {
         relay: "studio.relay.example.com",
         key: RELAY_KEY,
         secret: null,
-        verified: false,
+        verified: true,
         source: "relay",
       },
     ])
@@ -63,9 +62,10 @@ describe("applyRelayMachines", () => {
     expect(applyRelayMachines([paired], [machine()], newId)).toEqual([server({ hosts: ["100.64.0.2"], port: 47822 })])
   })
 
-  it("never fills in a key for a pairing saved before encryption", () => {
-    const [refreshed] = applyRelayMachines([server({ key: null, source: "relay" })], [machine()], newId)
-    expect(refreshed).toMatchObject({ key: null })
+  it("gives a relay server the relay's current key and trusts it", () => {
+    const stale = server({ source: "relay", secret: "left-over", verified: false })
+    const [refreshed] = applyRelayMachines([stale], [machine()], newId)
+    expect(refreshed).toMatchObject({ key: RELAY_KEY, secret: null, verified: true })
   })
 
   it("keeps the name of a relay server when the relay renames it", () => {
@@ -82,19 +82,6 @@ describe("applyRelayMachines", () => {
   it("drops a relay server the list no longer has", () => {
     const servers = [server({ source: "relay" }), server({ id: "b", environmentId: "env-b", relay: null })]
     expect(applyRelayMachines(servers, [], newId).map((entry) => entry.id)).toEqual(["b"])
-  })
-})
-
-describe("adoptRelayKey", () => {
-  it("pairs a refused server again with the relay's current key, unverified", () => {
-    const refused = server({ source: "relay", secret: "left-over" })
-    expect(adoptRelayKey([refused], "a", [machine()])).toEqual([
-      server({ source: "relay", key: RELAY_KEY, secret: null, verified: false }),
-    ])
-  })
-
-  it("changes nothing when the relay no longer lists the machine", () => {
-    expect(adoptRelayKey([server({ source: "relay" })], "a", [])).toBeNull()
   })
 })
 

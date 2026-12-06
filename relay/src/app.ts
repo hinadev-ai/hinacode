@@ -49,13 +49,15 @@ const SignInCodeExchange = Schema.Struct({
   codeVerifier: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._~-]{43,128}$/)),
 })
 const Tunnel = Schema.Struct({ origin: Schema.String.check(Schema.isPattern(/^http:\/\/[^/?#\s]+:\d{1,5}$/)) })
+const PublicKey = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/))
 const Pairing = Schema.Struct({
   hosts: Schema.NonEmptyArray(
     Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(255), Schema.isPattern(/^[^\s/?#@[\]\\]+$/)),
   ).check(Schema.isMaxLength(16)),
   port: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 })),
-  key: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/)),
+  key: PublicKey,
 })
+const DeviceKey = Schema.Struct({ key: PublicKey })
 const StoredPairing = Schema.fromJsonString(Pairing)
 const HostChange = Schema.Struct({ enabled: Schema.Boolean })
 
@@ -143,10 +145,11 @@ export const makeApp = (deps: Deps) => {
   }
 
   app.use("/v1/*", (c, next) =>
-    cors({ origin: c.env.WEB_ORIGINS.split(","), allowMethods: ["GET", "POST", "PATCH", "DELETE"], maxAge: 600 })(
-      c,
-      next,
-    ),
+    cors({
+      origin: c.env.WEB_ORIGINS.split(","),
+      allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
+      maxAge: 600,
+    })(c, next),
   )
 
   app.onError((error, c) => {
@@ -393,6 +396,22 @@ export const makeApp = (deps: Deps) => {
     return c.body(null, 204)
   })
 
+  app.get("/v1/host/devices", async (c) => {
+    const host = await machine(c)
+    if (Option.isNone(host)) return fail(c, 401, "This machine is not linked. Link it again.")
+    const devices = await runStore(c.env.DB, (store) => store.keyedDevicesOfUser(host.value.userId))
+    c.header("Cache-Control", "no-store")
+    return c.json({ devices })
+  })
+
+  app.delete("/v1/host/devices/:key", async (c) => {
+    const host = await machine(c)
+    if (Option.isNone(host)) return fail(c, 401, "This machine is not linked. Link it again.")
+    const key = c.req.param("key")
+    const deleted = await runStore(c.env.DB, (store) => store.deleteDeviceOfUser(host.value.userId, key))
+    return deleted ? c.body(null, 204) : fail(c, 404, "No device with this key is signed in to your account.")
+  })
+
   app.get("/v1/machines", async (c) => {
     const userId = await verifyUser(c)
     if (!userId) return fail(c, 401, "Sign in first.")
@@ -462,6 +481,17 @@ export const makeApp = (deps: Deps) => {
     const credentialHash = await sha256(credential)
     const deleted = await runStore(c.env.DB, (store) => store.deleteDeviceByCredential(credentialHash))
     return deleted ? c.body(null, 204) : fail(c, 401, "Sign in first.")
+  })
+
+  app.put("/v1/device/key", async (c) => {
+    const credential = bearer(c.req.raw)
+    if (!credential) return fail(c, 401, "Sign in first.")
+    const input = await body(c, DeviceKey)
+    if (Option.isNone(input))
+      return fail(c, 400, "Send key, the device's 32-byte public key as 43 base64url characters.")
+    const credentialHash = await sha256(credential)
+    const set = await runStore(c.env.DB, (store) => store.setDeviceKey(credentialHash, input.value.key))
+    return set ? c.body(null, 204) : fail(c, 401, "Sign in first.")
   })
 
   app.get("/v1/config", (c) => c.json({ clerkPublishableKey: c.env.CLERK_PUBLISHABLE_KEY }))

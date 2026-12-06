@@ -4,6 +4,7 @@ import { applyAppearance } from "@/lib/appearance.ts"
 import { m } from "@/paraglide/messages.js"
 import { useLocale } from "@/stores/locale.ts"
 import type { HostRefusal } from "../../../src/shared/domain.ts"
+import { encodeKey } from "../../../src/shared/noise.ts"
 import type { RelayMachine } from "../../../src/shared/relayMachines.ts"
 import type { TransportMessages } from "../../../src/shared/transport.ts"
 import {
@@ -15,10 +16,12 @@ import {
   type OnSignedIn,
   openSignIn,
   type RelayAccount,
+  registerDeviceKey,
   storedAccount,
   withLocalNames,
 } from "./account.ts"
 import { connectMachines } from "./bridge.ts"
+import { deviceKey } from "./keys.ts"
 import { readSettings } from "./browser.ts"
 import { Gate } from "./Gate.tsx"
 import { serveResources } from "./resources.ts"
@@ -42,6 +45,7 @@ const transportMessages = (name: string): TransportMessages => ({
 })
 
 const start = async (account: RelayAccount, machines: ReadonlyArray<RelayMachine>) => {
+  await registerDeviceKey(account, encodeKey(deviceKey().publicKey))
   const bridge = connectMachines({
     account,
     machines: withLocalNames(machines),

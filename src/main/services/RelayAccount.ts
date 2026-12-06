@@ -149,6 +149,11 @@ const make = ({ serviceUrl, fetch = globalThis.fetch }: RelayAccountOptions) =>
         Effect.catch((error) => Effect.logWarning("could not read the relay account", error)),
       )
 
+    const registerDeviceKey = (credential: string) =>
+      service
+        .registerDeviceKey(credential, environments.deviceKey)
+        .pipe(Effect.catch((error) => Effect.logWarning("could not register this device's key with the relay", error)))
+
     const receiveSignInCode = (openUrl: (url: string) => Effect.Effect<void>, codeChallenge: string) =>
       Effect.gen(function* () {
         const listener = yield* listenForSignInCode(new URL("/signed-in", serviceUrl))
@@ -212,7 +217,8 @@ const make = ({ serviceUrl, fetch = globalThis.fetch }: RelayAccountOptions) =>
         Option.match({
           onNone: () => Effect.succeed<RelayAccountStatus>(signedOut),
           onSome: (credential) =>
-            service.machines(credential).pipe(
+            registerDeviceKey(credential).pipe(
+              Effect.andThen(service.machines(credential)),
               Effect.tap(() => refreshProfile(credential)),
               Effect.flatMap(({ machines }) => apply(machines)),
             ),

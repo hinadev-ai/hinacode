@@ -8,6 +8,7 @@ const device = (key: string, name: string): RemoteDevice => ({
   name,
   createdAt: 0,
   lastSeenAt: null,
+  source: "pairing",
   connected: false,
 })
 
