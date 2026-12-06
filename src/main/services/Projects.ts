@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { homedir } from "node:os"
 import { extname, isAbsolute, join, resolve, sep } from "node:path"
 import { Cache, Context, Deferred, Effect, FileSystem, Layer, Option, Schema } from "effect"
+import type { PlatformError } from "effect/PlatformError"
 import { SqlClient, SqlError, SqlSchema } from "effect/sql"
 import { Project, ProjectAction } from "../../shared/domain.ts"
 import { type GitHubRepository, parseGitHubRepository, type RepositoryVisibility } from "../../shared/github.ts"
@@ -14,6 +15,7 @@ import {
   ProjectOriginTakenError,
   ProjectPathTakenError,
   ProjectInWslError,
+  ProjectRootDeniedError,
   ProjectRootInvalidError,
   persistence,
 } from "./errors.ts"
@@ -45,7 +47,9 @@ interface UpdateProject {
   readonly actions?: ReadonlyArray<ProjectAction> | undefined
 }
 
-type WriteError = PersistenceError | ProjectPathTakenError | ProjectRootInvalidError | ProjectInWslError
+type RootError = ProjectRootInvalidError | ProjectRootDeniedError
+
+type WriteError = PersistenceError | ProjectPathTakenError | RootError | ProjectInWslError
 
 export class Projects extends Context.Service<
   Projects,
@@ -62,7 +66,7 @@ export class Projects extends Context.Service<
     readonly cancelClone: (cloneId: string) => Effect.Effect<void>
     readonly update: (input: UpdateProject) => Effect.Effect<Project, WriteError | NotFoundError>
     readonly remove: (id: string) => Effect.Effect<void, PersistenceError>
-    readonly ensureChats: (rootPath: string) => Effect.Effect<Project, PersistenceError | ProjectRootInvalidError>
+    readonly ensureChats: (rootPath: string) => Effect.Effect<Project, PersistenceError | RootError>
     readonly icon: (id: string) => Effect.Effect<string | null, PersistenceError | NotFoundError>
   }
 >()("hinacode/Projects") {}
@@ -78,6 +82,13 @@ const resolveRoot = (rootPath: string) => {
     ? Effect.succeed(resolve(expanded))
     : Effect.fail(new ProjectRootInvalidError({ rootPath }))
 }
+
+const rootError =
+  (rootPath: string) =>
+  ({ reason }: PlatformError): RootError =>
+    reason._tag === "PermissionDenied"
+      ? new ProjectRootDeniedError({ rootPath })
+      : new ProjectRootInvalidError({ rootPath })
 
 const succeeds = <E>(effect: Effect.Effect<unknown, E>) =>
   effect.pipe(
@@ -153,14 +164,14 @@ const make = Effect.gen(function* () {
         (info) => info.type === "Directory",
         () => new ProjectRootInvalidError({ rootPath }),
       ),
-      Effect.catchTag("PlatformError", () => Effect.fail(new ProjectRootInvalidError({ rootPath }))),
+      Effect.catchTag("PlatformError", (error) => Effect.fail(rootError(rootPath)(error))),
     )
 
   const makeDirectory = (rootPath: string) =>
     Effect.gen(function* () {
       if (yield* fs.exists(rootPath)) return yield* ensureDirectory(rootPath)
       yield* fs.makeDirectory(rootPath, { recursive: true })
-    }).pipe(Effect.catchTag("PlatformError", () => Effect.fail(new ProjectRootInvalidError({ rootPath }))))
+    }).pipe(Effect.catchTag("PlatformError", (error) => Effect.fail(rootError(rootPath)(error))))
 
   const insert = (input: CreateProject) =>
     Effect.gen(function* () {
@@ -232,9 +243,7 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       if (yield* holdsClone(rootPath, repository)) return
       yield* makeDirectory(rootPath)
-      const entries = yield* fs
-        .readDirectory(rootPath)
-        .pipe(Effect.mapError(() => new ProjectRootInvalidError({ rootPath })))
+      const entries = yield* fs.readDirectory(rootPath).pipe(Effect.mapError(rootError(rootPath)))
       if (entries.length > 0) return yield* new ProjectFolderNotEmptyError({ rootPath })
       yield* github.clone(repository, rootPath, (progress) =>
         events.publish({ type: "project.cloneProgress", cloneId, progress }),
