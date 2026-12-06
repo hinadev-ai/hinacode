@@ -154,6 +154,7 @@ export function Composer({ thread }: { thread: Thread }) {
     artifacts: new Set<string>(),
   }
   const hasDraft = text.trim() !== "" || images.length > 0
+  const compact = !focused && !hasDraft && !staging
 
   useAtomMount(modelsLoadAtom(server, thread.provider))
   useAtomSubscribe(modelsLoadAtom(server, thread.provider), reportFailure(setError))
@@ -246,6 +247,7 @@ export function Composer({ thread }: { thread: Thread }) {
       <View
         style={[
           styles.bar,
+          compact && styles.compactBar,
           {
             backgroundColor: liquidGlass ? "transparent" : theme.background,
             borderColor: focused ? theme.primary : theme.border,
@@ -258,6 +260,7 @@ export function Composer({ thread }: { thread: Thread }) {
         {images.length > 0 && (
           <DraftImages images={images} onRemove={(id) => useDrafts.getState().removeImage(thread.id, id)} />
         )}
+        {compact && <AttachButton staging={staging} onPress={() => void attachImages()} />}
         <ComposerInput
           ref={inputRef}
           testID="composer-input"
@@ -286,23 +289,33 @@ export function Composer({ thread }: { thread: Thread }) {
               ? copy(steers ? "mobile_composer_steer_placeholder" : "mobile_composer_queue_placeholder")
               : copy("mobile_composer_placeholder")
           }
-          style={styles.input}
+          style={[styles.input, compact && styles.compactInput]}
         />
-        <View style={styles.toolbar}>
-          <View style={styles.chips}>
-            <AttachButton staging={staging} onPress={() => void attachImages()} />
-            <SettingsChip thread={thread} onError={setError} />
+        {compact ? (
+          <SendButton
+            busy={busy}
+            steers={steers}
+            hasDraft={false}
+            onSend={() => void send()}
+            onStop={() => void stop()}
+          />
+        ) : (
+          <View style={styles.toolbar}>
+            <View style={styles.chips}>
+              <AttachButton staging={staging} onPress={() => void attachImages()} />
+              <SettingsChip thread={thread} onError={setError} />
+            </View>
+            <View style={styles.chips}>
+              <SendButton
+                busy={busy}
+                steers={steers}
+                hasDraft={hasDraft && !staging}
+                onSend={() => void send()}
+                onStop={() => void stop()}
+              />
+            </View>
           </View>
-          <View style={styles.chips}>
-            <SendButton
-              busy={busy}
-              steers={steers}
-              hasDraft={hasDraft && !staging}
-              onSend={() => void send()}
-              onStop={() => void stop()}
-            />
-          </View>
-        </View>
+        )}
       </View>
       {error !== null && (
         <Text accessibilityRole="alert" numberOfLines={3} style={[styles.error, { color: theme.danger }]}>
@@ -815,6 +828,8 @@ function ToggleRow({
 const styles = StyleSheet.create({
   composer: { paddingHorizontal: 12, paddingBottom: 12, paddingTop: 4, gap: 6 },
   bar: { borderRadius: COMPOSER_RADIUS, borderWidth: StyleSheet.hairlineWidth, padding: 10, paddingTop: 12, gap: 10 },
+  compactBar: { flexDirection: "row", alignItems: "center", padding: 8, paddingTop: 8 },
+  compactInput: { flex: 1 },
   raised: { boxShadow: "0 4px 16px rgba(0, 0, 0, 0.06)" },
   barGlass: { borderRadius: COMPOSER_RADIUS, overflow: "hidden" },
   input: {
