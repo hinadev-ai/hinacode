@@ -216,6 +216,7 @@
   "tool_own_device_key": "在设备上按键",
   "tool_own_device_keyboard": "切换设备键盘",
   "tool_own_device_clipboard": "设备剪贴板",
+  "tool_own_device_create": "创建设备模拟器",
   "tool_output_show_full": "显示完整输出（{size}）",
   "tool_output_load_failed": "无法加载完整输出：{message}",
   "file_change_label": "已更改",

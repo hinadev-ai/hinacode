@@ -59,6 +59,7 @@ const ownTools = [
   "device_key",
   "device_keyboard",
   "device_clipboard",
+  "device_create",
 ] as const
 
 type OwnTool = (typeof ownTools)[number]

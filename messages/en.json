@@ -225,6 +225,7 @@
   "tool_own_device_key": "Press key on device",
   "tool_own_device_keyboard": "Toggle device keyboard",
   "tool_own_device_clipboard": "Device clipboard",
+  "tool_own_device_create": "Create device simulator",
   "tool_output_show_full": "Show full output ({size})",
   "tool_output_load_failed": "Could not load the full output: {message}",
   "file_change_label": "Changed",

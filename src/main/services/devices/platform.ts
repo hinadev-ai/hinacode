@@ -6,6 +6,7 @@ import type {
   DeviceElement,
   DeviceFrame,
   DeviceId,
+  DeviceLocale,
   DeviceScreen,
   PlatformSupport,
   PrepareStep,
@@ -50,6 +51,7 @@ export interface DevicePlatformDriver {
   readonly create: (
     name: string,
     model: SimulatorModelId | null,
+    locale: DeviceLocale | null,
     onStep: (step: PrepareStep) => void,
     onCreated: (id: DeviceId) => Promise<void>,
   ) => Promise<DeviceId>

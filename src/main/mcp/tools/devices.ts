@@ -13,10 +13,12 @@ import {
   type DeviceCommand,
   type DeviceElement,
   DeviceKey,
+  DeviceLocale,
   type DevicePlatform,
   devicePlatformOf,
   DeviceUrl,
   INSTALL_CHUNK_BYTES,
+  threadDeviceId,
   type InstallKind,
 } from "../../../shared/device.ts"
 import { RemoteAccess } from "../../remote/access.ts"
@@ -158,6 +160,15 @@ export const DeviceTools = Toolkit.make(
       show: Show,
     }),
   }),
+  McpTool.make("device_create", {
+    description:
+      "Create a new slim iOS simulator for this thread and attach it, with a language and region of your choice, a US keyboard layout, and auto-capitalization, autocorrect and predictions off, so typing gives the same result on any Mac. The simulator that other device tools create when the thread has none gets the same setup in en-US. Returns a screenshot.",
+    parameters: Schema.Struct({
+      locale: Schema.optionalKey(
+        DeviceLocale.annotate({ description: "A language and region such as ja-JP or zh-Hant-TW. Defaults to en-US." }),
+      ),
+    }),
+  }),
   McpTool.make("device_describe_ui", {
     description: `List the accessibility elements on screen, one per line with role, label, identifier, value and frame in points. Cheaper than a screenshot for finding what to tap. ${STARTS}`,
     parameters: Schema.Struct({ device: Target }),
@@ -295,11 +306,35 @@ const selectAllSteps = (platform: DevicePlatform): AgentSteps => {
   }
 }
 
+const normalized = (text: string) => text.trim().toLowerCase()
+
+const elementMatches = (elements: ReadonlyArray<DeviceElement>, wanted: string) => {
+  const exact = elements.filter(({ label, identifier }) => label === wanted || identifier === wanted)
+  if (exact.length > 0) return exact
+  const loose = normalized(wanted)
+  const same = elements.filter(
+    ({ label, identifier }) => normalized(label) === loose || normalized(identifier) === loose,
+  )
+  if (same.length > 0) return same
+  return elements.filter(({ label }) => loose !== "" && normalized(label).includes(loose))
+}
+
 const elementCenter = (elements: ReadonlyArray<DeviceElement>, wanted: string) => {
-  const matches = elements.filter(({ label, identifier }) => label === wanted || identifier === wanted)
-  const [smallest] = matches.toSorted((a, b) => a.frame.width * a.frame.height - b.frame.width * b.frame.height)
+  const [smallest] = elementMatches(elements, wanted).toSorted(
+    (a, b) => a.frame.width * a.frame.height - b.frame.width * b.frame.height,
+  )
   if (!smallest) return null
   return { x: smallest.frame.x + smallest.frame.width / 2, y: smallest.frame.y + smallest.frame.height / 2 }
+}
+
+const MISSING_ELEMENT_HINT =
+  "Web content in Safari and in web views is not in the accessibility tree, so tap it by x and y from a screenshot."
+
+const missingElement = (elements: ReadonlyArray<DeviceElement>, wanted: string) => {
+  const labels = [...new Set(elements.map(({ label }) => label).filter((label) => label !== ""))].slice(0, 10)
+  const known =
+    labels.length > 0 ? ` Labels on screen include ${labels.map((label) => JSON.stringify(label)).join(", ")}.` : ""
+  return `No element on screen has the label or identifier ${JSON.stringify(wanted)}.${known} ${MISSING_ELEMENT_HINT}`
 }
 
 export const deviceToolsLayer = DeviceTools.toLayer(
@@ -349,6 +384,11 @@ export const deviceToolsLayer = DeviceTools.toLayer(
           () => devices.logs(input),
         )
       },
+      create: (threadId: string, locale: string) =>
+        local(
+          (hub) => callHub(hub, "device.create", { threadId, locale }),
+          () => devices.create(threadId, undefined, undefined, locale),
+        ),
       clipboard: (threadId: string, device: string | undefined, text: string | undefined) => {
         const input = { threadId, ...targetOf(device), ...(text === undefined ? {} : { text }) }
         return local(
@@ -383,7 +423,8 @@ export const deviceToolsLayer = DeviceTools.toLayer(
         const { frame } = look
         const data = Buffer.from(frame.data, "base64")
         const size = `${Math.round(look.screen.width)}×${Math.round(look.screen.height)} points`
-        const about = `${caption} ${look.device.name} (${look.device.id}), ${look.device.osVersion}, screen ${size}${frame.orientation === "landscape" ? " (landscape)" : ""}.`
+        const pointsPerPixel = look.screen.width / frame.width
+        const about = `${caption} ${look.device.name} (${look.device.id}), ${look.device.osVersion}, screen ${size}${frame.orientation === "landscape" ? " (landscape)" : ""}. The image is ${frame.width}×${frame.height} px: multiply a position read off it by ${pointsPerPixel.toFixed(3)} to get points for device_tap and device_swipe.`
         const blocks: Array<McpSchema.ContentBlock> = [{ type: "text", text: about }]
         if (save) {
           const { path } = yield* attachments.stage(threadId, {
@@ -433,11 +474,10 @@ export const deviceToolsLayer = DeviceTools.toLayer(
     const tapPoint = (threadId: string, device: string | undefined, element?: string, x?: number, y?: number) =>
       Effect.gen(function* () {
         if (element !== undefined && x === undefined && y === undefined) {
-          const center = elementCenter(yield* agentDevices.describe(threadId, device), element)
+          const elements = yield* agentDevices.describe(threadId, device)
+          const center = elementCenter(elements, element)
           if (center) return { ...center, what: JSON.stringify(element) }
-          return yield* Effect.fail(
-            toolError(`No element on screen has the label or identifier ${JSON.stringify(element)}.`),
-          )
+          return yield* Effect.fail(toolError(missingElement(elements, element)))
         }
         if (element === undefined && x !== undefined && y !== undefined) return { x, y, what: `${x}, ${y}` }
         return yield* Effect.fail(toolError("Pass either element, or both x and y."))
@@ -573,6 +613,15 @@ export const deviceToolsLayer = DeviceTools.toLayer(
             show,
             `Opened ${url}`,
           ),
+        ),
+      device_create: ({ locale = "en-US" }) =>
+        McpTool.CallingThread.use((threadId) =>
+          Effect.gen(function* () {
+            const created = yield* agentDevices.create(threadId, locale)
+            const id = threadDeviceId(created)
+            if (id === null) return yield* Effect.fail(toolError("The simulator could not be created."))
+            return yield* screen(threadId, id, `Created in ${locale}:`)
+          }),
         ),
       device_describe_ui: ({ device }) =>
         McpTool.CallingThread.use((threadId) => Effect.map(agentDevices.describe(threadId, device), describeLines)),
