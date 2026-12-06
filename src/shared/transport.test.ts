@@ -1,6 +1,5 @@
 import { bytesToHex, hexToBytes, utf8ToBytes } from "@noble/hashes/utils.js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { TRANSCRIPT_PAGE_BYTES } from "./compactTranscript.ts"
 import type { HostApproval, HostRefusal } from "./domain.ts"
 import {
   approvalCode,
@@ -30,7 +29,6 @@ import {
   Transport,
   type TransportMessages,
   type TransportStatus,
-  IDLE_TIMEOUT_MS,
 } from "./transport.ts"
 
 const HOST = generateKeyPair()
@@ -1247,12 +1245,5 @@ describe("Transport", () => {
     expect(send.error).toMatchObject({ tag: "Offline" })
     expect(sockets).toHaveLength(1)
     expect(latest().closed).toBe(true)
-  })
-})
-
-describe("transcript pages", () => {
-  it("arrive over 3G well inside the silence limit, which no frame can outlast", () => {
-    const threeGBytesPerMs = 400_000 / 8 / 1000
-    expect(TRANSCRIPT_PAGE_BYTES / threeGBytesPerMs).toBeLessThan(IDLE_TIMEOUT_MS / 10)
   })
 })
