@@ -380,7 +380,8 @@ export function PullRequestFileRow({
       mark={pullRequestFileMark[file.status]}
       added={file.additions}
       removed={file.deletions}
-      patch={file.binary ? undefined : file.patch}
+      patch={file.patch}
+      binary={file.binary}
       open={open}
       onToggle={review ? review.onToggle : () => setOwnOpen(!ownOpen)}
       badge={critical && <CriticalMark />}
