@@ -55,6 +55,7 @@ export const routes: Record<RpcMethod, Route> = {
   "device.describe": threadDevice,
   "device.launch": threadDevice,
   "device.logs": threadDevice,
+  "device.clipboard": threadDevice,
   "device.install.begin": threadDevice,
   "device.install.path": threadDevice,
   "device.install.chunk": threadDevice,

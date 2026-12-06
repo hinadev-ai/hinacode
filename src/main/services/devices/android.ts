@@ -93,6 +93,7 @@ interface EmulatorController extends grpc.Client {
   readonly getPhysicalModel: Unary<{ target: "ROTATION" }, { value: { data: ReadonlyArray<number> } | null }>
   readonly setPhysicalModel: Unary<{ target: "ROTATION"; value: { data: ReadonlyArray<number> } }, object>
   readonly setClipboard: Unary<{ text: string }, object>
+  readonly getClipboard: Unary<object, { text: string }>
   readonly streamAudio: (request: AudioFormat, metadata: grpc.Metadata) => grpc.ClientReadableStream<AudioPacket>
 }
 
@@ -561,6 +562,14 @@ export const makeAndroidDriver = (options: { sdkRoot?: string } = {}): DevicePla
         }
         case "posture":
           throw new DeviceError("Postures are only for foldable iOS simulators.")
+        case "softwareKeyboard": {
+          if (command.shown) throw new DeviceError("Showing the on-screen keyboard is not supported on Android.")
+          const ime = await shell(emulator, "dumpsys", "input_method")
+          if (/\bmInputShown=true\b/.test(ime)) {
+            await shell(emulator, "input", "keyevent", String(BUTTON_KEYCODES.back))
+          }
+          return
+        }
       }
     }
 
@@ -733,6 +742,13 @@ export const makeAndroidDriver = (options: { sdkRoot?: string } = {}): DevicePla
     return lastLines(await adb(emulator, ["logcat", "-d", ...since, `--pid=${pid}`]))
   }
 
+  const clipboard: DevicePlatformDriver["clipboard"] = async (id, text) =>
+    withController(await runningEmulator(id), async ({ client, unary }) => {
+      if (text === null) return (await unary(client.getClipboard, {})).text
+      await unary(client.setClipboard, { text })
+      return null
+    })
+
   const audio: DevicePlatformDriver["audio"] = async (id, onPcm) => {
     const emulator = await runningEmulator(id)
     const command = await run("ps", ["-o", "command=", "-p", String(emulator.pid)]).catch(() => "")
@@ -771,6 +787,7 @@ export const makeAndroidDriver = (options: { sdkRoot?: string } = {}): DevicePla
     setup,
     install,
     logs,
+    clipboard,
     audio,
   }
 }

@@ -106,6 +106,9 @@ export class Devices extends Context.Service<
     readonly setup: (requirement: Requirement) => Effect.Effect<DeviceHost, DevicesError>
     readonly checks: () => Effect.Effect<ReadonlyArray<DeviceCheck>, DevicesError>
     readonly logs: (input: RpcRequest<"device.logs">) => Effect.Effect<RpcResponse<"device.logs">, DevicesError>
+    readonly clipboard: (
+      input: RpcRequest<"device.clipboard">,
+    ) => Effect.Effect<RpcResponse<"device.clipboard">, DevicesError>
     readonly install: (
       input: RpcRequest<"device.install.path">,
     ) => Effect.Effect<RpcResponse<"device.install.path">, DevicesError>
@@ -1117,6 +1120,12 @@ const make = (options: DevicesOptions) =>
           const { state } = await chosen(threadId, device, client)
           const text = await driverOf(state.device.id).logs(state.device.id, app ?? null, sinceSeconds)
           return { device: state.device.name, text }
+        }),
+      clipboard: ({ threadId, device, text, client }) =>
+        attempt(async () => {
+          const { state } = await chosen(threadId, device, client)
+          const read = await driverOf(state.device.id).clipboard(state.device.id, text ?? null)
+          return { device: state.device.name, text: read }
         }),
       install: ({ threadId, device, path, client }) =>
         attempt(async () => installOn(await installTarget(threadId, device, await installKindOf(path), client), path)),
