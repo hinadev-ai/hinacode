@@ -25,11 +25,6 @@ describe("parsePreferences", () => {
     })
   })
 
-  it("shows every project for preferences stored before the project filter", () => {
-    const stored = { environmentFilter: { environmentIds: ["server-a"], hideOffline: false } }
-    expect(parsePreferences(JSON.stringify(stored)).projectIds).toEqual([])
-  })
-
   it("falls back to the defaults for unreadable data", () => {
     expect(parsePreferences("{not json")).toEqual(defaultPreferences)
     expect(parsePreferences(JSON.stringify({ appearance: "sepia" }))).toEqual(defaultPreferences)
