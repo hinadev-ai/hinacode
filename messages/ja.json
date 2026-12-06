@@ -225,6 +225,7 @@
   "tool_own_device_key": "デバイスでキーを押す",
   "tool_own_device_keyboard": "デバイスのキーボードを切り替え",
   "tool_own_device_clipboard": "デバイスのクリップボード",
+  "tool_own_device_create": "デバイスのシミュレータを作成",
   "tool_output_show_full": "出力をすべて表示（{size}）",
   "tool_output_load_failed": "出力全体を読み込めませんでした：{message}",
   "file_change_label": "変更",

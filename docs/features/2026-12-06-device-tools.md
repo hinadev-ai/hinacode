@@ -1,6 +1,6 @@
 # Device tools across machines
 
-Status: Building
+Status: Shipped
 Date: 2026-12-06
 
 ## Problem
@@ -29,7 +29,7 @@ Remote build, from the Linux thread:
 
 Text input:
 
-1. The agent taps a field and calls `device_set_text` with the text. The field's contents are replaced with it, whatever the keyboard layout.
+1. The agent taps a field and calls `device_type`. The simulators HinaCode creates for agents have a US keyboard layout with auto-capitalization and autocorrect off, so the text arrives as typed on any Mac.
 2. It calls `device_key` with `return`, `delete`, `selectAll`, `tab`, an arrow or `escape` for keys that have no character.
 3. `device_clipboard` reads the clipboard, or writes it when `text` is passed.
 
@@ -47,35 +47,42 @@ Trust boundary: a paired machine can already run threads and terminals on the hu
 
 `wait_for_thread` already finds remote threads through `peers.ask("threads.list")`. For a remote thread it polls that list every three seconds until the thread is not busy or is `awaiting_approval`, with the same four minute limit, then reads it like `read_thread`. Local threads keep the in-process check, which also counts queued messages.
 
-### 3, 4. Set text, press keys, clipboard
+### 3, 4. Press keys, clipboard
 
 New tools:
 
 ```ts
-device_set_text: { device?, text: string, show? }  // replaces the focused field's text
 device_key: { device?, key: "return" | "delete" | "forwardDelete" | "tab" | "escape" | "up" | "down" | "left" | "right" | "selectAll", repeat?: 1..50, show? }
-device_clipboard: { device?, text?: string }        // reads it, or writes `text`
+device_clipboard: { device?, text?: string }   // reads it, or writes `text`
 ```
 
-`device_set_text` writes the text to the device pasteboard, then presses select all and paste as keyboard shortcuts. Shortcuts use key positions and modifiers, not the layout's characters, so the text arrives intact. The new `DeviceCommand` kinds are `pasteboard` and `shortcut`. `device_type` stays for typing that apps must see as key presses.
+`device_key` sends the existing `key` commands, which are key positions, so the layout does not change them. Select all is Cmd+A on iOS and Ctrl+A on Android.
 
-`simctl pbcopy` and `pbpaste` need a UTF-8 `LANG`, or they fail on non-ASCII text and leave the pasteboard empty. The driver sets it. Android uses `cmd clipboard` where the OS has it.
+Setting a field's text directly is not possible on the iOS 27 simulator without XCTest. The plan was to write the pasteboard and press select all and paste. Cmd+A works, but the guest ignores Cmd+V from the simulator's HID keyboard, with or without a hardware keyboard attached, and the edit menu that holds Paste is not in the accessibility tree. So the garbled text is fixed at its cause instead, in section 7: the slim simulator inherited the host Mac's Zhuyin layout and its text substitutions.
+
+`simctl pbcopy` and `pbpaste` need a UTF-8 `LANG`, or they fail on non-ASCII text. The driver sets it. Android uses the emulator's gRPC clipboard.
 
 ### 5. Long press
 
 `device_tap` gains `durationMs`, 0 to 10000. The touch stays down that long before it lifts.
 
-### 6. Dismiss the keyboard
+### 6. Hide the keyboard
 
-`device_key` with `escape` asks the focused responder to resign on iOS when the hardware keyboard is attached. Where that does not hide it, `device_button` gains `hideKeyboard`, which on iOS taps the keyboard's dismiss key found in the accessibility tree and on Android sends `KEYCODE_BACK` only while the IME is shown.
+`device_keyboard` with `shown: false` calls CoreSimulator's `setHardwareKeyboardEnabled:keyboardType:error:` through simhelper, the same switch as Simulator's Connect Hardware Keyboard. The on-screen keyboard goes away, the field keeps focus, and typing still works. `shown: true` brings it back. On Android, hiding sends `KEYCODE_BACK` only while the input method is shown, and showing is not supported.
 
-### 7. Language and keyboards at creation
+### 7. Language and keyboard at creation
 
-`device.create` takes an optional `locale` (BCP 47, such as `ja-JP`) and `keyboards` (iOS keyboard ids such as `ja_JP-Kana@sw=Kana`). After `simctl create` and before the first boot, the driver writes `AppleLanguages`, `AppleLocale` and `AppleKeyboards` into the simulator's global preferences. The thread MCP tools get a `device_create` tool with the same options, for when the agent needs a specific setup.
+`device.create` takes an optional `locale` (such as `ja-JP` or `zh-Hant-TW`), and the new tool `device_create` passes it. The simulator that agent tools create when a thread has none gets `en-US`. Simulators created from the Devices tab keep the host's settings, because a person typing through the tab may want the host's layout.
+
+With a locale, the driver writes `AppleLanguages`, `AppleLocale` and a US-layout `AppleKeyboards` into the simulator's global preferences before its first boot, and turns off auto-capitalization, autocorrect, spelling, predictions, smart quotes, smart dashes and the double-space period through `simctl spawn defaults write` after it. The first boot rewrites `com.apple.Preferences`, so those keys only stick when written afterwards.
+
+Known gap: typing two spaces still gives a period on iOS 27.2 even with `KeyboardPeriodShortcut` off and after a reboot.
 
 ### 8. Tap by element
 
-Matching tries, in order, an exact label or identifier, the same ignoring case and surrounding whitespace, then a label that contains the text. When several match, the smallest frame wins, as today. When nothing matches, the error lists up to ten nearby labels, so the agent can retry without a separate `device_describe_ui`.
+Matching tries, in order, an exact label or identifier, the same ignoring case and surrounding whitespace, then a label that contains the text. When several match, the smallest frame wins, as before. When nothing matches, the error lists up to ten labels on screen.
+
+Safari and web view content cannot be fixed this way: AXe's tree stops at the web view and holds none of the page's elements. The error says so and points at coordinates, which section 9 makes reliable.
 
 ### 9. Screenshot scale
 
@@ -83,11 +90,13 @@ Every screenshot result states the image size and the factor to convert, such as
 
 ### 10. One-tap approve
 
-The Devices tab shows a banner when a device waits for approval, with the device name and code and an Approve button that calls `remote.devices.approve`. Settings keeps its list.
+Not built. The pairing design deliberately never shows pending devices with an Approve button. The developer types the code the device shows, so a careless tap cannot admit a request the developer did not start ([relay end-to-end encryption](2026-11-25-relay-e2ee.md)). A one-tap button would undo that.
 
 ### 11. Android from the Devices tab
 
-Designed in its own document: `docs/features/2026-12-06-android-from-devices-tab.md`.
+Not reproduced. On a Mac with the Android SDK, the Devices tab lists existing emulators and attaches them, and its setup checklist installs a system image and creates an emulator when there is none. Attaching one from a paired machine through the hub booted it and streamed it, and the device tools worked on it.
+
+The gap that remains is on the agent side. No tool attaches an existing device, and `device_create` makes only iOS simulators, so an agent gets Android only when the developer attaches it first. A follow-up `device_attach` tool, which lists the hub's devices and attaches one by name, would close it.
 
 ## Out of scope
 
@@ -96,4 +105,4 @@ Designed in its own document: `docs/features/2026-12-06-android-from-devices-tab
 
 ## Verification
 
-Each tool is driven for real on a slim simulator created for this work, through an isolated HinaCode build. Integration tests cover the routing of `device.install.path` and the remote wait.
+Each tool was driven for real on iOS 27.2 simulators created for this work, through two isolated `hinacode serve` instances on one Mac, one paired to the other as its device hub. Integration tests cover the routing of `device.install.path` and the remote wait.

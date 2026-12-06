@@ -127,6 +127,9 @@ export const DeviceUrl = Schema.String.check(
 
 export const DeviceApp = Schema.String.check(Schema.isMaxLength(300))
 
+export const DeviceLocale = Schema.String.check(Schema.isPattern(/^[a-z]{2,3}(-[A-Z][a-z]{3})?(-[A-Z]{2})?$/))
+export type DeviceLocale = typeof DeviceLocale.Type
+
 export const DeviceKey = Schema.Literals([
   "return",
   "delete",

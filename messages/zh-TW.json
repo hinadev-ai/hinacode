@@ -225,6 +225,7 @@
   "tool_own_device_key": "在裝置上按鍵",
   "tool_own_device_keyboard": "切換裝置鍵盤",
   "tool_own_device_clipboard": "裝置剪貼簿",
+  "tool_own_device_create": "建立裝置模擬器",
   "tool_output_show_full": "顯示完整輸出（{size}）",
   "tool_output_load_failed": "無法載入完整輸出：{message}",
   "file_change_label": "已變更",

@@ -149,6 +149,7 @@ import {
   DeviceClient,
   DeviceCommand,
   DeviceElement,
+  DeviceLocale,
   DeviceTarget,
   InstallKind,
   MAX_INSTALL_BYTES,
@@ -210,6 +211,7 @@ export const RpcMethods = {
     Schema.Struct({
       threadId: Schema.String,
       model: Schema.optional(SimulatorModelId),
+      locale: Schema.optionalKey(DeviceLocale),
       client: Schema.optionalKey(DeviceClient),
     }),
     ThreadDevice,

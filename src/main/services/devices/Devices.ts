@@ -21,6 +21,7 @@ import {
   type DeviceFrame,
   type DeviceHost,
   type DeviceId,
+  type DeviceLocale,
   type DevicePlatform,
   type InstallKind,
   type PickedDeviceElement,
@@ -63,6 +64,7 @@ export class Devices extends Context.Service<
       threadId: string,
       model?: SimulatorModelId,
       client?: DeviceClient,
+      locale?: DeviceLocale,
     ) => Effect.Effect<ThreadDevice, DevicesError>
     readonly detach: (threadId: string, deviceId: DeviceId | null) => Effect.Effect<void, DevicesError>
     readonly delete: (threadId: string, deviceId: DeviceId) => Effect.Effect<void, DevicesError>
@@ -143,6 +145,7 @@ interface Upload {
 }
 
 const UPLOAD_IDLE_MS = 60_000
+const AGENT_LOCALE: DeviceLocale = "en-US"
 const platformOfKind: Record<InstallKind, DevicePlatform> = { app: "ios", apk: "android" }
 const execFileAsync = promisify(execFile)
 
@@ -523,7 +526,12 @@ const make = (options: DevicesOptions) =>
       return name
     }
 
-    const createFor = async (threadId: string, model: SimulatorModelId | null, client: DeviceClient | null) => {
+    const createFor = async (
+      threadId: string,
+      model: SimulatorModelId | null,
+      locale: DeviceLocale | null,
+      client: DeviceClient | null,
+    ) => {
       const running = preparing.get(keyOf(threadId, NEW))
       if (running) return running
       const name = await nameFor(threadId)
@@ -531,7 +539,7 @@ const make = (options: DevicesOptions) =>
         onStep("creating")
         let created: DeviceId | null = null
         try {
-          return await options.drivers.ios.create(name, model, onStep, async (deviceId) => {
+          return await options.drivers.ios.create(name, model, locale, onStep, async (deviceId) => {
             created = deviceId
             await writeRow(threadId, { deviceId, owned: true }, client)
           })
@@ -579,7 +587,7 @@ const make = (options: DevicesOptions) =>
         if (device !== undefined) {
           throw new DevicesError({ message: "No device is attached to this thread. Leave out `device` to create one." })
         }
-        const created = await settle(threadId, await createFor(threadId, null, client ?? null))
+        const created = await settle(threadId, await createFor(threadId, null, AGENT_LOCALE, client ?? null))
         return { state: created, live: connect(created.device.id) }
       }
       const wanted = device?.trim().toLowerCase()
@@ -1018,10 +1026,10 @@ const make = (options: DevicesOptions) =>
             else attaching.set(deviceId, count)
           }
         }),
-      create: (threadId, model, client) =>
+      create: (threadId, model, client, locale) =>
         attempt(async () => {
           if (current(threadId, NEW)?.phase === "failed") removeState(threadId, NEW)
-          return createFor(threadId, model ?? null, client ?? null)
+          return createFor(threadId, model ?? null, locale ?? null, client ?? null)
         }),
       detach: (threadId, deviceId) => attempt(() => detachNow(threadId, deviceId)),
       delete: (threadId, deviceId) =>

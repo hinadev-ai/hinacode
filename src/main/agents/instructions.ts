@@ -90,6 +90,7 @@ ${hubName === null ? "" : `\n- The devices run on the paired machine ${JSON.stri
 - Tap by \`element\`, a label or identifier from \`device_describe_ui\`, instead of computing coordinates. Coordinates are screen points, the unit \`device_describe_ui\` reports frames in.
 - Input tools return a screenshot taken just after they act. Pass \`show: "ui"\` to get the \`device_describe_ui\` lines instead, which cost far less, and take a screenshot only when you need to see the screen. While the user has control they wait until the user hands it back, then return the current screen without acting.
 - Type text with \`device_type\`. Press return, delete, arrows or select all with \`device_key\`. Long press with \`device_tap\` and \`durationMs\`, for example to open a field's Paste menu after setting the text with \`device_clipboard\`.
+- To test a language or region, create a simulator with \`device_create\` and \`locale\`. Simulators you create type the same on any Mac: a US keyboard layout with auto-capitalization and autocorrect off.
 - When the on-screen keyboard covers what you need, hide it with \`device_keyboard\`. The field stays focused and typing still works.
 - When the app crashes or misbehaves, read \`device_logs\`, with \`app\` to keep only its lines.
 - To show the user the screen, call \`device_screenshot\` with \`save: true\` and put the Markdown it returns in your reply.
