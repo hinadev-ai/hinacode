@@ -1,6 +1,6 @@
 import type { ApprovalDecision, ApprovalRequest, Question, QuestionAnswers, QuestionRequest } from "@shared/agent.ts"
 import type { Thread } from "@shared/domain.ts"
-import type { UsageLimit } from "@shared/limits.ts"
+import { resetHasPassed, type UsageLimit } from "@shared/limits.ts"
 import { router } from "expo-router"
 import { type ReactNode, useState } from "react"
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native"
@@ -253,11 +253,18 @@ export function VmHandOverCard({ threadId, request }: { threadId: string; reques
   )
 }
 
+const resumeLabel = (autoResume: boolean, hasReset: boolean) => {
+  if (autoResume) return "mobile_chat_usage_limit_cancel_resume"
+  return hasReset ? "mobile_chat_usage_limit_try_again" : "mobile_chat_usage_limit_resume"
+}
+
 export function UsageLimitCallout({ thread, limit }: { thread: Thread; limit: UsageLimit }) {
   const theme = useTheme()
   const { busy, error, run } = useAction()
+  const now = useNow()
   const { reset } = limit
   const resetTime = reset === null ? null : formatResetTime(reset.at)
+  const hasReset = reset !== null && resetHasPassed(reset.at, now)
   const setAutoResume = (enabled: boolean) =>
     void run(async () => useThreads.getState().upsert(await call("threads.resumeAtReset", { id: thread.id, enabled })))
   return (
@@ -281,7 +288,7 @@ export function UsageLimitCallout({ thread, limit }: { thread: Thread; limit: Us
       {reset !== null && resetTime !== null && (
         <>
           <Text style={[styles.cardNote, { color: theme.textMuted }]}>
-            {copy("mobile_chat_usage_limit_reset", { time: resetTime })}
+            {copy(hasReset ? "mobile_chat_usage_limit_was_reset" : "mobile_chat_usage_limit_reset", { time: resetTime })}
           </Text>
           {reset.autoResume && (
             <Text style={[styles.cardNote, { color: theme.attention }]}>{copy("mobile_chat_usage_limit_scheduled")}</Text>
@@ -289,7 +296,7 @@ export function UsageLimitCallout({ thread, limit }: { thread: Thread; limit: Us
           <View style={styles.actions}>
             <Button
               testID="usage-limit-resume"
-              label={copy(reset.autoResume ? "mobile_chat_usage_limit_cancel_resume" : "mobile_chat_usage_limit_resume")}
+              label={copy(resumeLabel(reset.autoResume, hasReset))}
               busy={busy}
               onPress={() => setAutoResume(!reset.autoResume)}
               style={styles.pillButton}
