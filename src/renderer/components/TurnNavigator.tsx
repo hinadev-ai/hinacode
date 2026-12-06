@@ -157,7 +157,7 @@ export function TurnNavigator({
       ref={forwardWheel}
       aria-label={m.transcript_turns()}
       style={{ "--turn-gaps": last } as CSSProperties}
-      className="absolute top-[calc((100%-var(--dock-height,0px))/2)] left-1 z-10 h-[min(calc(var(--turn-gaps)*0.75rem),31.25rem,calc(100%-var(--dock-height,0px)-2rem))] w-9 -translate-y-1/2"
+      className="absolute top-[calc((100%-var(--dock-height,0px))/2)] left-1 z-10 h-[min(calc(var(--turn-gaps)*0.625rem),31.25rem,calc(100%-var(--dock-height,0px)-2rem))] w-8 -translate-y-1/2"
     >
       <button
         type="button"
@@ -180,7 +180,7 @@ export function TurnNavigator({
             aria-hidden
             style={{ top: topOf(position) }}
             className={cn(
-              "pointer-events-none absolute left-1 h-0.75 w-7 origin-left -translate-y-1/2 rounded-full transition-[scale,background-color] duration-150 ease-out motion-reduce:transition-none",
+              "pointer-events-none absolute left-1 h-0.5 w-6 origin-left -translate-y-1/2 rounded-full transition-[scale,background-color] duration-150 ease-out motion-reduce:transition-none",
               scaleFor(distance),
               distance === 0 ? "bg-foreground" : inView ? "bg-foreground/60" : "bg-muted-foreground/30",
             )}
@@ -191,7 +191,7 @@ export function TurnNavigator({
         <span
           aria-hidden
           style={{ top: topOf(pointed) }}
-          className="pointer-events-none absolute left-10 w-72 -translate-y-1/2 rounded-lg border border-border bg-popover px-2.5 py-2 shadow-md"
+          className="pointer-events-none absolute left-9 w-72 -translate-y-1/2 rounded-lg border border-border bg-popover px-2.5 py-2 shadow-md"
         >
           <span dir="auto" className="block truncate text-xs font-medium text-popover-foreground">
             {titleOf(previewed)}
