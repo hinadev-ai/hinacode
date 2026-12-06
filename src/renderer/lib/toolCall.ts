@@ -1,8 +1,8 @@
 import { Schema } from "effect"
-import { type AgentCommand, outputBlocks } from "../../shared/agent.ts"
-import { TOOL_SUMMARY_KEYS } from "../../shared/compactTranscript.ts"
+import { type AgentCommand, isPublishArtifactTool, outputBlocks, toolArgument } from "../../shared/agent.ts"
+import { TOOL_SUMMARY_KEYS, toolSummary } from "../../shared/compactTranscript.ts"
 import { Attachment, type MessagePart, rendersAsCard, spawnsSubagent } from "../../shared/domain.ts"
-import { type Todo, todosInCall } from "../../shared/todos.ts"
+import { isTodoTool, type Todo, todosInCall } from "../../shared/todos.ts"
 import { ownToolName, unwrapShell } from "../../shared/toolNames.ts"
 import { m } from "../paraglide/messages.js"
 import { getLocale } from "../paraglide/runtime.js"
@@ -87,6 +87,13 @@ function summarizeOwnInput(input: unknown): string {
   return Object.values(input).find((value): value is string => typeof value === "string") ?? ""
 }
 
+function summarizeMcpInput(input: unknown): string {
+  const known = toolSummary(input)
+  return known === null ? summarizeOwnInput(input) || summarizeInput(input) : known.line
+}
+
+const CLAUDE_MCP_TOOL = /^mcp__(.+?)__(.+)$/
+
 const todoLabels = new Map<string, () => string>([
   ["TodoWrite", m.tool_todos_update],
   ["write_todos", m.tool_todos_update],
@@ -115,11 +122,13 @@ export function describeToolCall(part: { readonly name: string; readonly input: 
     const args: unknown = Reflect.get(input, "arguments")
     const label = server === "hinacode" ? ownToolLabels.get(tool) : undefined
     return label === undefined
-      ? { name: `${server}/${tool}`, summary: summarizeInput(args) }
+      ? { name: `${server}/${tool}`, summary: summarizeMcpInput(args) }
       : { name: label(), summary: summarizeOwnInput(args) }
   }
   const label = ownToolLabels.get(ownToolName(part.name))
   if (label !== undefined) return { name: label(), summary: summarizeOwnInput(input) }
+  const mcp = CLAUDE_MCP_TOOL.exec(part.name)
+  if (mcp !== null) return { name: `${mcp[1]}/${mcp[2]}`, summary: summarizeMcpInput(input) }
   const summary = summarizeInput(input)
   return { name: part.name, summary: part.name === "Bash" ? unwrapShell(summary) : summary }
 }
@@ -214,34 +223,231 @@ export function conjunctionFormat(locale: string) {
   return format
 }
 
-export function skillUseText(skills: ReadonlyArray<string>, labels: SkillLabels): string {
+function skillUseText(skills: ReadonlyArray<string>, labels: SkillLabels): string {
   const names = skills.map((skill) => `"${labels.get(skill) ?? skill.slice(skill.indexOf(":") + 1)}"`)
   return m.tool_skill_used({ count: skills.length, skills: conjunctionFormat(getLocale()).format(names) })
 }
 
-export type ToolKind = "command" | "read" | "edit" | "search" | "skill" | "other"
-
-const toolKinds: Record<string, ToolKind> = {
-  Bash: "command",
-  Read: "read",
-  Edit: "edit",
-  MultiEdit: "edit",
-  Write: "edit",
-  NotebookEdit: "edit",
-  Glob: "search",
-  Grep: "search",
+interface ActivityMessages {
+  readonly summary: (bucket: { readonly count: number; readonly server: string }) => string
+  readonly verb: { readonly running: () => string; readonly done: () => string } | null
 }
 
-export function countToolKinds(calls: ReadonlyArray<ToolCall>): Array<{ kind: ToolKind; count: number }> {
-  const counts = new Map<ToolKind, number>(
-    (["command", "read", "edit", "search", "skill", "other"] as const).map((kind) => [kind, 0]),
-  )
-  for (const call of calls) {
-    const skills = skillsUsed(call)
-    const kind = skills === null ? (toolKinds[call.name] ?? "other") : "skill"
-    counts.set(kind, (counts.get(kind) ?? 0) + (skills?.length ?? 1))
+const activities = {
+  command: {
+    summary: m.tool_kind_command,
+    verb: { running: m.tool_verb_command_running, done: m.tool_verb_command_done },
+  },
+  read: { summary: m.tool_kind_read, verb: { running: m.tool_verb_read_running, done: m.tool_verb_read_done } },
+  write: { summary: m.tool_kind_write, verb: { running: m.tool_verb_write_running, done: m.tool_verb_write_done } },
+  edit: { summary: m.tool_kind_edit, verb: { running: m.tool_verb_edit_running, done: m.tool_verb_edit_done } },
+  search: { summary: m.tool_kind_search, verb: { running: m.tool_verb_search_running, done: m.tool_verb_search_done } },
+  web_search: {
+    summary: m.tool_kind_web_search,
+    verb: { running: m.tool_verb_web_search_running, done: m.tool_verb_web_search_done },
+  },
+  web_fetch: {
+    summary: m.tool_kind_web_fetch,
+    verb: { running: m.tool_verb_web_fetch_running, done: m.tool_verb_web_fetch_done },
+  },
+  agent: { summary: m.tool_kind_agent, verb: { running: m.tool_verb_agent, done: m.tool_verb_agent } },
+  skill: { summary: m.tool_kind_skill, verb: null },
+  plan: { summary: m.tool_kind_plan, verb: { running: m.tool_verb_plan_running, done: m.tool_verb_plan_done } },
+  tool_search: {
+    summary: m.tool_kind_tool_search,
+    verb: { running: m.tool_verb_tool_search_running, done: m.tool_verb_tool_search_done },
+  },
+  artifact: {
+    summary: m.tool_kind_artifact,
+    verb: { running: m.tool_verb_artifact_running, done: m.tool_verb_artifact_done },
+  },
+  mcp: { summary: m.tool_kind_mcp, verb: null },
+  other: { summary: m.tool_kind_other, verb: null },
+} satisfies Record<string, ActivityMessages>
+
+export type ActivityCategory = keyof typeof activities
+
+const activityOrder = Object.keys(activities) as Array<ActivityCategory>
+
+const summaryTier = {
+  write: 1,
+  edit: 1,
+  artifact: 1,
+  command: 2,
+  agent: 2,
+  skill: 2,
+  read: 3,
+  search: 3,
+  web_search: 3,
+  web_fetch: 3,
+  plan: 4,
+  tool_search: 4,
+  mcp: 4,
+  other: 4,
+} satisfies Record<ActivityCategory, number>
+
+const toolCategories = new Map<string, ActivityCategory>(
+  Object.entries({
+    Bash: "command",
+    Read: "read",
+    Write: "write",
+    Edit: "edit",
+    MultiEdit: "edit",
+    NotebookEdit: "edit",
+    Glob: "search",
+    Grep: "search",
+    WebSearch: "web_search",
+    WebFetch: "web_fetch",
+    ToolSearch: "tool_search",
+  }),
+)
+
+export interface Activity {
+  readonly category: ActivityCategory
+  readonly target: string | null
+  readonly server?: string
+}
+
+const MCP_TOOL_NAME = /^mcp__(.+?)__/
+
+function mcpServer(call: ToolCall): string | null {
+  if (textField(call.input, "type") === "mcpToolCall") return textField(call.input, "server") ?? null
+  return MCP_TOOL_NAME.exec(call.name)?.[1] ?? null
+}
+
+function pageOf(url: string): string {
+  if (!URL.canParse(url)) return url
+  const { host, pathname } = new URL(url)
+  return host + pathname.replace(/\/$/, "")
+}
+
+function targetOf(category: ActivityCategory, call: ToolCall): string | null {
+  const { input } = call
+  switch (category) {
+    case "command":
+      return describeCommand(call)
+    case "read":
+    case "write":
+    case "edit":
+      return textField(input, "file_path") ?? textField(input, "notebook_path") ?? textField(input, "path") ?? null
+    case "search":
+      return textField(input, "pattern") ?? null
+    case "web_search":
+      return textField(input, "query") ?? null
+    case "web_fetch": {
+      const url = textField(input, "url")
+      return url === undefined ? null : pageOf(url)
+    }
+    case "agent":
+      return textField(input, "description") ?? describeToolCall(call).summary
+    case "artifact": {
+      const title = toolArgument(input, "title")
+      return typeof title === "string" ? title : null
+    }
+    default:
+      return describeToolCall(call).summary
   }
-  return [...counts].flatMap(([kind, count]) => (count > 0 ? [{ kind, count }] : []))
+}
+
+export function activityOf(call: ToolCall): Activity {
+  const skills = skillsUsed(call)
+  if (skills !== null) return { category: "skill", target: skills.join(", ") }
+  const server = mcpServer(call)
+  if (server !== null && server !== "hinacode") {
+    return { category: "mcp", target: describeToolCall(call).summary, server }
+  }
+  const category: ActivityCategory = isPublishArtifactTool(call.name)
+    ? "artifact"
+    : isTodoTool(call.name)
+      ? "plan"
+      : spawnsSubagent(call)
+        ? "agent"
+        : (toolCategories.get(call.name) ?? "other")
+  return { category, target: targetOf(category, call) }
+}
+
+function pathsTouched(call: ToolCall, target: string | null): Array<string> {
+  const changes: unknown =
+    typeof call.input === "object" && call.input !== null ? Reflect.get(call.input, "changes") : null
+  const changedPaths = Array.isArray(changes) ? changes.flatMap((change) => textField(change, "path") ?? []) : []
+  return changedPaths.length > 0 ? changedPaths : [target ?? call.callId]
+}
+
+const countsDistinctPaths = new Set<ActivityCategory>(["read", "write", "edit"])
+
+export interface ActivityCount {
+  readonly category: ActivityCategory
+  readonly server: string
+  readonly count: number
+  readonly calls: number
+}
+
+export function countActivities(calls: ReadonlyArray<ToolCall>): Array<ActivityCount> {
+  const buckets = new Map<
+    string,
+    { category: ActivityCategory; server: string; count: number; calls: number; paths: Set<string> }
+  >()
+  for (const call of calls) {
+    const { category, target, server = "" } = activityOf(call)
+    const key = `${category}/${server}`
+    const bucket = buckets.get(key) ?? { category, server, count: 0, calls: 0, paths: new Set<string>() }
+    buckets.set(key, bucket)
+    bucket.calls += 1
+    if (countsDistinctPaths.has(category)) {
+      for (const path of pathsTouched(call, target)) bucket.paths.add(path)
+      bucket.count = bucket.paths.size
+    } else {
+      bucket.count += skillsUsed(call)?.length ?? 1
+    }
+  }
+  return [...buckets.values()]
+    .map(({ paths: _paths, ...bucket }) => bucket)
+    .toSorted(
+      (a, b) =>
+        summaryTier[a.category] - summaryTier[b.category] ||
+        b.count - a.count ||
+        activityOrder.indexOf(a.category) - activityOrder.indexOf(b.category),
+    )
+}
+
+const MAX_SUMMARY_PHRASES = 4
+
+export function summarizeActivities(calls: ReadonlyArray<ToolCall>): string {
+  const buckets = countActivities(calls)
+  const shown = buckets.length > MAX_SUMMARY_PHRASES ? buckets.slice(0, MAX_SUMMARY_PHRASES - 1) : buckets
+  const hiddenCalls = buckets.slice(shown.length).reduce((sum, bucket) => sum + bucket.calls, 0)
+  const phrases = shown.map((bucket) => activities[bucket.category].summary(bucket))
+  if (hiddenCalls > 0) phrases.push(m.tool_kind_more({ count: hiddenCalls }))
+  const locale = getLocale()
+  const summary = conjunctionFormat(locale).format(phrases)
+  return summary.charAt(0).toLocaleUpperCase(locale) + summary.slice(1)
+}
+
+export interface ToolRowLabel {
+  readonly verb: string
+  readonly target: string
+  readonly code: boolean
+  readonly failure: string | null
+}
+
+export function toolRowLabel(call: ToolCall, skillLabels: SkillLabels): ToolRowLabel {
+  const tense = call.status === "running" ? "running" : "done"
+  const failure = call.status === "error" ? m.tool_status_error() : null
+  const skills = skillsUsed(call)
+  if (skills !== null) return { verb: skillUseText(skills, skillLabels), target: "", code: false, failure }
+  const { category, target } = activityOf(call)
+  if (category === "command") {
+    const command = describeToolCall(call).summary
+    const description = describeCommand(call)
+    const verb = description === command ? activities.command.verb[tense]() : description
+    return { verb, target: command, code: true, failure }
+  }
+  const verb = activities[category].verb
+  if (verb === null) {
+    const { name, summary } = describeToolCall(call)
+    return { verb: name, target: summary, code: false, failure }
+  }
+  return { verb: verb[tense](), target: target ?? "", code: category === "search", failure }
 }
 
 export function describeCommand(call: ToolCall): string {
