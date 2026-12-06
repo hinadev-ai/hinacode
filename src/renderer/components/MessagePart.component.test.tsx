@@ -78,8 +78,8 @@ test("offers no move for an agent that cannot do it", async () => {
 })
 
 const thinking = { type: "reasoning", text: "Check the login handler first." } as const
-const read = (callId: string) =>
-  ({ type: "tool_call", callId, name: "Read", input: { file_path: "a.ts" }, status: "done" }) as const
+const read = (callId: string, status: "running" | "done" | "error" = "done") =>
+  ({ type: "tool_call", callId, name: "Read", input: { file_path: `${callId}.ts` }, status }) as const
 
 test("keeps the thinking next to a lone tool call", async () => {
   await render(<ToolGroup messageId="m" index={0} parts={[thinking, read("1")]} />)
@@ -91,6 +91,21 @@ test("shows the thinking inside an opened tool group", async () => {
   await render(<ToolGroup messageId="m" index={0} parts={[thinking, read("1"), read("2")]} />)
   await page.getByRole("button", { name: /Read 2 files/ }).click()
   await expect.element(page.getByRole("button", { name: /Thinking/ })).toBeVisible()
+})
+
+test("captions a working group with what runs now, in the present tense", async () => {
+  const parts = [read("1"), read("2", "running")]
+  const { rerender } = await render(<ToolGroup messageId="m" index={0} parts={parts} />)
+  await expect.element(page.getByRole("button", { name: /^Reading 2\.ts/ })).toBeVisible()
+
+  await rerender(<ToolGroup messageId="m" index={0} parts={[read("1"), read("2")]} />)
+  await expect.element(page.getByRole("button", { name: /^Read 2 files/ })).toBeVisible()
+})
+
+test("says a call failed in words, not only with an icon", async () => {
+  await renderCommand("claude", read("missing", "error"))
+  const row = await page.getByRole("button", { name: /Read/ }).element()
+  expect(row.textContent).toMatch(/Read.*missing\.ts.*Failed/)
 })
 
 test("shows a TodoWrite call as a checklist, not its raw JSON", async () => {
@@ -107,7 +122,7 @@ test("shows a TodoWrite call as a checklist, not its raw JSON", async () => {
     output: "Todos have been modified successfully.",
     status: "done",
   })
-  const row = page.getByRole("button", { name: /Update tasks/ })
+  const row = page.getByRole("button", { name: /Updated the plan/ })
   await expect.poll(() => row.element().textContent).toContain("1 of 2 done")
   await row.click()
   await expect.element(page.getByText("Open a pull request")).toBeVisible()

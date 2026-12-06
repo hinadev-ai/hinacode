@@ -57,7 +57,7 @@ test("searches what the collapsed transcript shows and skips what sits behind a 
     ]),
   ]
   expect(findMatches(messages, "migrate")).toEqual([
-    { messageId: "m1", partIndex: 1, offset: 5 },
+    { messageId: "m1", partIndex: 1, offset: 9 },
     { messageId: "m1", partIndex: 2, offset: 7 },
   ])
 })
@@ -105,7 +105,7 @@ test("follows the original order of questions, progress, and the final answer", 
   ])
 })
 
-test("searches every call folded into a run, by its command or by its tool name and summary", () => {
+test("searches every call folded into a run, by the verb and target its row shows", () => {
   const bash: MessagePart = {
     type: "tool_call",
     callId: "c",
@@ -121,7 +121,7 @@ test("searches every call folded into a run, by its command or by its tool name 
     status: "done",
   }
   expect(findMatches([message("m", [bash, read])], "a.ts")).toEqual([
-    { messageId: "m", partIndex: 0, offset: 4 },
+    { messageId: "m", partIndex: 0, offset: 8 },
     { messageId: "m", partIndex: 1, offset: 5 },
   ])
 })

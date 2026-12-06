@@ -149,7 +149,6 @@
   "context_menu_paste": "粘贴",
   "context_menu_select_all": "全选",
   "tool_status_running": "运行中",
-  "tool_status_done": "完成",
   "tool_status_error": "失败",
   "tool_input": "输入",
   "tool_output": "输出",
@@ -1326,6 +1325,90 @@
       }
     }
   ],
+  "tool_kind_write": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "写入了 {count} 个文件",
+        "countPlural=other": "写入了 {count} 个文件"
+      }
+    }
+  ],
+  "tool_kind_web_search": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "搜索了网络 {count} 次",
+        "countPlural=other": "搜索了网络 {count} 次"
+      }
+    }
+  ],
+  "tool_kind_web_fetch": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "读取了 {count} 个网页",
+        "countPlural=other": "读取了 {count} 个网页"
+      }
+    }
+  ],
+  "tool_kind_agent": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "运行了 {count} 个智能体",
+        "countPlural=other": "运行了 {count} 个智能体"
+      }
+    }
+  ],
+  "tool_kind_plan": "更新了计划",
+  "tool_kind_tool_search": "加载了工具",
+  "tool_kind_artifact": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "发布了 {count} 个成品",
+        "countPlural=other": "发布了 {count} 个成品"
+      }
+    }
+  ],
+  "tool_kind_mcp": "使用了 {server}",
+  "tool_kind_more": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "另外 {count} 个工具",
+        "countPlural=other": "另外 {count} 个工具"
+      }
+    }
+  ],
+  "tool_verb_command_running": "正在运行",
+  "tool_verb_command_done": "已运行",
+  "tool_verb_read_running": "正在读取",
+  "tool_verb_read_done": "已读取",
+  "tool_verb_write_running": "正在写入",
+  "tool_verb_write_done": "已写入",
+  "tool_verb_edit_running": "正在编辑",
+  "tool_verb_edit_done": "已编辑",
+  "tool_verb_search_running": "正在搜索",
+  "tool_verb_search_done": "已搜索",
+  "tool_verb_web_search_running": "正在搜索网络",
+  "tool_verb_web_search_done": "已搜索网络",
+  "tool_verb_web_fetch_running": "正在读取网页",
+  "tool_verb_web_fetch_done": "已读取网页",
+  "tool_verb_agent": "智能体",
+  "tool_verb_plan_running": "正在更新计划",
+  "tool_verb_plan_done": "已更新计划",
+  "tool_verb_tool_search_running": "正在加载工具",
+  "tool_verb_tool_search_done": "已加载工具",
+  "tool_verb_artifact_running": "正在发布",
+  "tool_verb_artifact_done": "已发布",
   "tool_commands_failed": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],

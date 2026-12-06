@@ -158,7 +158,6 @@
   "context_menu_paste": "Paste",
   "context_menu_select_all": "Select all",
   "tool_status_running": "Running",
-  "tool_status_done": "Done",
   "tool_status_error": "Failed",
   "tool_input": "Input",
   "tool_output": "Output",
@@ -1335,6 +1334,90 @@
       }
     }
   ],
+  "tool_kind_write": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "wrote {count} file",
+        "countPlural=other": "wrote {count} files"
+      }
+    }
+  ],
+  "tool_kind_web_search": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "searched the web",
+        "countPlural=other": "searched the web {count} times"
+      }
+    }
+  ],
+  "tool_kind_web_fetch": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "read {count} page",
+        "countPlural=other": "read {count} pages"
+      }
+    }
+  ],
+  "tool_kind_agent": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "ran {count} agent",
+        "countPlural=other": "ran {count} agents"
+      }
+    }
+  ],
+  "tool_kind_plan": "updated the plan",
+  "tool_kind_tool_search": "loaded tools",
+  "tool_kind_artifact": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "published {count} artifact",
+        "countPlural=other": "published {count} artifacts"
+      }
+    }
+  ],
+  "tool_kind_mcp": "used {server}",
+  "tool_kind_more": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} more tool",
+        "countPlural=other": "{count} more tools"
+      }
+    }
+  ],
+  "tool_verb_command_running": "Running",
+  "tool_verb_command_done": "Ran",
+  "tool_verb_read_running": "Reading",
+  "tool_verb_read_done": "Read",
+  "tool_verb_write_running": "Writing",
+  "tool_verb_write_done": "Wrote",
+  "tool_verb_edit_running": "Editing",
+  "tool_verb_edit_done": "Edited",
+  "tool_verb_search_running": "Searching",
+  "tool_verb_search_done": "Searched",
+  "tool_verb_web_search_running": "Searching the web",
+  "tool_verb_web_search_done": "Searched the web",
+  "tool_verb_web_fetch_running": "Reading",
+  "tool_verb_web_fetch_done": "Read",
+  "tool_verb_agent": "Agent",
+  "tool_verb_plan_running": "Updating the plan",
+  "tool_verb_plan_done": "Updated the plan",
+  "tool_verb_tool_search_running": "Loading tools",
+  "tool_verb_tool_search_done": "Loaded tools",
+  "tool_verb_artifact_running": "Publishing",
+  "tool_verb_artifact_done": "Published",
   "tool_commands_failed": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
