@@ -62,6 +62,9 @@ devices.set(LANDSCAPE_DEVICE, { ...devices.get(USERS_DEVICE)!, id: LANDSCAPE_DEV
 devices.set(RACE_DEVICE, { ...devices.get(USERS_DEVICE)!, id: RACE_DEVICE, name: "Race fixture" })
 const SOUND_DEVICE: DeviceId = "ios:99999999-9999-9999-9999-999999999999"
 devices.set(SOUND_DEVICE, { ...devices.get(USERS_DEVICE)!, id: SOUND_DEVICE, name: "Loud iPhone" })
+const REBOOTED_DEVICE: DeviceId = "ios:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+devices.set(REBOOTED_DEVICE, { ...devices.get(USERS_DEVICE)!, id: REBOOTED_DEVICE, name: "Rebooted iPhone" })
+const endLink = new Map<DeviceId, (reason: string) => void>()
 
 const sound = { play: (_pcm: Buffer) => {}, producers: 0, closed: 0 }
 const SECOND_OF_PCM = 48_000 * 2 * 2
@@ -122,7 +125,7 @@ const ios: DevicePlatformDriver = {
     return Promise.resolve({
       screen: { width: 1, height: 2, scale: 2 },
       send: (commands) => Promise.resolve(void sent.push(...commands.map((command) => ({ deviceId: id, command })))),
-      ended: new Promise<string>(() => {}),
+      ended: new Promise<string>((resolve) => endLink.set(id, resolve)),
       close: () => Promise.resolve(),
     })
   },
@@ -436,6 +439,21 @@ describe("Devices", () => {
         expect(yield* service.act(threadId, undefined, tap, tapping)).toBe("done")
         expect(sent).toEqual([{ deviceId: REMEMBERED_DEVICE, command: touch }])
         expect(devices.has(CREATED_DEVICE)).toBe(created)
+      }),
+    )
+
+    it.effect("reconnects on the next agent call after the simulator's helper exits", () =>
+      Effect.gen(function* () {
+        const service = yield* Devices
+        const { threadId } = yield* seedThread({ rootPath: "/tmp/kk-devices-rebooted" })
+        yield* service.attach(threadId, REBOOTED_DEVICE)
+        endLink.get(REBOOTED_DEVICE)?.("the simulator's HID service went away")
+        while ((yield* service.get(threadId))[0]?.phase !== "failed") yield* Effect.yieldNow
+        sent.length = 0
+
+        expect(yield* service.act(threadId, undefined, tap, tapping)).toBe("done")
+        expect(sent).toEqual([{ deviceId: REBOOTED_DEVICE, command: touch }])
+        expect((yield* service.get(threadId))[0]?.phase).toBe("ready")
       }),
     )
 
