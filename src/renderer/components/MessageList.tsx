@@ -117,7 +117,7 @@ export function MessageList({
               ListFooterComponent={endSpacer}
               className="min-h-0 flex-1 scroll-fade scrollbar-gutter-stable"
             />
-            {showsTurnRail && <TurnNavigator listRef={ref} turns={turns} onNavigate={release} />}
+            {showsTurnRail && <TurnNavigator listRef={ref} messages={messages} turns={turns} onNavigate={release} />}
             <Button
               variant="outline"
               size="icon"

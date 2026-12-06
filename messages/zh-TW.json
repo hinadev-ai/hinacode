@@ -2876,6 +2876,7 @@
   "transcript_scroll_to_latest": "捲動到最新訊息",
   "transcript_turns": "回合",
   "transcript_turn_untitled": "未命名的回合",
+  "transcript_turn_jump": "跳到回合：{title}",
   "tool_kind_skill": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
