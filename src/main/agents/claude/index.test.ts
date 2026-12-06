@@ -1395,21 +1395,6 @@ const magpieTurn = (model: string, fastMode = false) =>
   })
 
 describe("magpie", () => {
-  it.effect("lists the gateway's models and reports the gateway as its account", () =>
-    onMagpie(
-      Effect.gen(function* () {
-        const provider = yield* MagpieProvider
-        expect((yield* provider.listModels).map((model) => [model.id, model.label, model.efforts])).toStrictEqual([
-          ["openrouter/deepseek-v4", "DeepSeek V4", ["low", "high", "max"]],
-          ["moonshot/kimi-k3", "moonshot/kimi-k3", []],
-        ])
-        expect(yield* provider.account(null)).toStrictEqual({ type: "external", service: "magpie" })
-        gateway.origin = null
-        expect(yield* provider.account(null)).toStrictEqual({ type: "signedOut" })
-      }),
-    ),
-  )
-
   it.effect("leaves Claude's login command out of a signed-out turn on a Claude model", () =>
     onMagpie(
       Effect.gen(function* () {

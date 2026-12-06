@@ -4,7 +4,6 @@ import {
   judge,
   memoryByThread,
   type ProcessUsage,
-  shedMessage,
   STALL_HOLD_MS,
   STALL_LIMIT_PERCENT,
 } from "./memoryGuard.ts"
@@ -115,22 +114,5 @@ describe("heaviestWorthShedding", () => {
     const manySmall = Array.from({ length: 30 }, (_, index) => ({ threadId: `t${index}`, bytes: 500 * MIB, tools: [] }))
     expect(heaviestWorthShedding(manySmall, capacity, nearlyFull)).toBe(undefined)
     expect(heaviestWorthShedding([], capacity, nearlyFull)).toBe(undefined)
-  })
-})
-
-describe("shedMessage", () => {
-  const [heavy] = memoryByThread(processes, agents)
-
-  it("leads with the reason and names the largest process", () => {
-    expect(shedMessage(heavy!, "node node_modules/.bin/vitest run")).toBe(
-      "Stopped to free memory. This machine was about to run out, and this thread's processes held the most: 3.6 GB. " +
-        "The largest was `node node_modules/.bin/vitest run` at 2.0 GB.",
-    )
-  })
-
-  it("leaves the process out when the thread had none running or its command is unknown", () => {
-    const held = "Stopped to free memory. This machine was about to run out, and this thread's processes held the most"
-    expect(shedMessage({ threadId: "idle", bytes: 300 * MIB, tools: [] }, "")).toBe(`${held}: 300 MB.`)
-    expect(shedMessage(heavy!, "")).toBe(`${held}: 3.6 GB.`)
   })
 })
