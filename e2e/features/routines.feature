@@ -7,11 +7,9 @@ Feature: Routines
     And I open settings
     And I create a routine named "standup" in "demo" that runs every day at "09:30"
 
-  Scenario: A new routine shows its schedule and next run
+  Scenario: A new routine shows its schedule and next run, until it is disabled
     Then the routine "standup" runs "Every day at 9:30 AM"
     And the routine "standup" has a next run
-
-  Scenario: A disabled routine has no next run
     When I disable the routine "standup"
     Then the routine "standup" has no next run
 

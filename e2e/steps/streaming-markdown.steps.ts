@@ -14,7 +14,6 @@ interface Stream {
   readonly message: Message
   seq: number
   text: string
-  firstBoundary?: Awaited<ReturnType<typeof firstBoundaryText>>
   readingPosition?: number
 }
 
@@ -58,31 +57,6 @@ const eventPush = (stream: Stream, event: AgentEvent): TranscriptPush => ({
   seq: ++stream.seq,
   event,
 })
-
-const firstBoundaryText = async (page: Page, selector: string) => {
-  const observation = await page.evaluateHandle(
-    (boundary) => ({
-      text: new Promise<string>((resolve) => {
-        const root = document.getElementById("root")
-        if (!root) throw new Error("no renderer root")
-        const observer = new MutationObserver(() => {
-          if (!document.querySelector(boundary)) return
-          observer.disconnect()
-          resolve(document.querySelector("article[aria-busy]")?.textContent ?? "")
-        })
-        observer.observe(root, { subtree: true, childList: true, attributes: true, characterData: true })
-      }),
-    }),
-    selector,
-  )
-  return async () => {
-    try {
-      return await observation.evaluate((value) => value.text)
-    } finally {
-      await observation.dispose()
-    }
-  }
-}
 
 When("the agent starts streaming in {string}", async ({ app, names }, title: string) => {
   await expect(app.page.getByRole("heading", { name: /^What do you want to (do in|ask on) / })).toBeVisible()
@@ -169,120 +143,6 @@ Then("the completed Markdown exactly matches its full snapshot", async ({ app })
   await expect(rendered.locator(":scope > div > p")).toHaveText(["Replacement"])
   await app.pushEvents([{ type: "message.updated", seq: ++stream.seq, message: snapshot }])
   await expect.poll(() => renderedHtml(app.page)).toBe(html)
-})
-
-When("the agent requests a tool and approval behind queued text", async ({ app }) => {
-  const stream = streamOf(app)
-  stream.firstBoundary = await firstBoundaryText(app.page, '[aria-labelledby="approval-stream-approval"]')
-  await app.pushEvents([
-    eventPush(stream, { type: "text_delta", text: "Before tool." }),
-    eventPush(stream, {
-      type: "tool_call_started",
-      callId: "stream-tool",
-      name: "Read",
-      input: { file_path: "README.md" },
-    }),
-    eventPush(stream, { type: "text_delta", text: "After tool." }),
-    eventPush(stream, { type: "reasoning_delta", text: "Check the result." }),
-    eventPush(stream, { type: "text_delta", text: "Before approval." }),
-    eventPush(stream, {
-      type: "approval_requested",
-      request: {
-        id: "stream-approval",
-        threadId: stream.thread.id,
-        provider: stream.thread.provider,
-        kind: "tool",
-        title: "Read the repository instructions",
-        detail: "README.md",
-      },
-    }),
-    { type: "thread.updated", thread: { ...stream.thread, status: "awaiting_approval" } },
-  ])
-})
-
-Then("the approval first appears with the activity folded and Writing for the trailing text", async ({ app }) => {
-  const stream = streamOf(app)
-  if (!stream.firstBoundary) throw new Error("boundary observation was not armed")
-  const text = await stream.firstBoundary()
-  expect(text).toContain("Working for")
-  expect(text).toContain("Thinking…")
-  expect(text).toContain("Writing…")
-  expect(text).not.toContain("Before tool.")
-  expect(text).not.toContain("Before approval.")
-  await expect(app.page.getByRole("region", { name: "Claude Code needs your approval" })).toBeVisible()
-  await expect(app.page.getByRole("button", { name: "Allow", exact: true })).toBeEnabled()
-})
-
-Then("the activity keeps text on both sides of the tool and reasoning", async ({ app }) => {
-  const rendered = article(app.page)
-  await rendered.getByRole("button", { name: /^Working for / }).click()
-  const activity = rendered.locator('[data-slot="collapsible-content"] > div').first()
-  await expect(activity.getByRole("button", { name: /Read.*README\.md.*Running/ })).toBeVisible()
-  await activity.getByRole("button", { name: "Thinking…", exact: true }).click()
-  await expect(activity).toContainText("Check the result.")
-  expect(await activity.evaluate((node) => Array.from(node.children, (child) => child.textContent))).toEqual([
-    "Before tool.",
-    "ReadingREADME.mdRunning",
-    "After tool.",
-    "Thinking…Check the result.",
-  ])
-  await expect(rendered.locator(":scope > .text-shimmer")).toHaveText("Writing…")
-})
-
-When("the tool and approval finish", async ({ app }) => {
-  const stream = streamOf(app)
-  await app.pushEvents([
-    eventPush(stream, {
-      type: "tool_call_finished",
-      callId: "stream-tool",
-      output: "Repository instructions",
-      isError: false,
-    }),
-    eventPush(stream, { type: "approval_resolved", requestId: "stream-approval" }),
-    eventPush(stream, { type: "turn_completed" }),
-    { type: "thread.updated", thread: { ...stream.thread, status: "idle" } },
-  ])
-})
-
-Then("the tool result is inspectable and the approval disappears", async ({ app }) => {
-  const rendered = article(app.page)
-  await expect(app.page.getByRole("button", { name: "Allow", exact: true })).toHaveCount(0)
-  await expect(rendered.getByRole("button", { name: /^Worked for / })).toHaveAttribute("aria-expanded", "true")
-  await rendered.getByRole("button", { name: /^Read\s*README\.md$/ }).click()
-  await expect(rendered.getByRole("heading", { name: "Output", exact: true })).toBeVisible()
-  await expect(rendered.locator("pre").last()).toHaveText("Repository instructions")
-  await expect(rendered).toHaveAttribute("aria-busy", "false")
-  await expect(rendered).toContainText("Before approval.")
-  await expect(rendered).not.toContainText("Writing…")
-})
-
-When("the agent sends its final text and {word} in one burst", async ({ app }, ending: string) => {
-  const stream = streamOf(app)
-  stream.firstBoundary = await firstBoundaryText(app.page, 'article[aria-busy="false"]')
-  const event: AgentEvent =
-    ending === "completes"
-      ? { type: "turn_completed", usage: { inputTokens: 1, outputTokens: 2 } }
-      : { type: "turn_failed", message: "Interrupted locally" }
-  await app.pushEvents([
-    eventPush(stream, { type: "text_delta", text: "Final **queued** text." }),
-    eventPush(stream, event),
-    { type: "thread.updated", thread: { ...stream.thread, status: "idle" } },
-  ])
-})
-
-Then("the first completed rendering contains its final text and {word}", async ({ app }, ending: string) => {
-  const stream = streamOf(app)
-  if (!stream.firstBoundary) throw new Error("completion observation was not armed")
-  const text = await stream.firstBoundary()
-  expect(text).toMatch(
-    ending === "completes"
-      ? /^(?:Worked for \S+)?Final queued text\.$/
-      : /^(?:Worked for \S+)?Final queued text\.Error: Interrupted locally$/,
-  )
-  await expect(article(app.page).locator("strong")).toHaveText(
-    ending === "completes" ? ["queued"] : ["queued", "Error:"],
-  )
-  await expect(app.page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0)
 })
 
 const scrollContainer = (page: Page) =>

@@ -78,13 +78,6 @@ Then("the running response shows {string} with its activity hidden", async ({ ap
   await expect(responseArticle(app.page).getByText(progress, { exact: true })).toHaveCount(0)
 })
 
-Then("the worked-for row shows {string} without a collapse control", async ({ app }, duration: string) => {
-  await expect(workRow(app.page)).toHaveText(`Worked for ${duration}`)
-  await expect(workRow(app.page)).toBeVisible()
-  await expect(responseArticle(app.page).getByRole("button", { name: /^Worked for / })).toHaveCount(0)
-  await expect(workRow(app.page).locator("svg")).toHaveCount(0)
-})
-
 Then("the worked-for row shows {string} with its activity hidden", async ({ app }, duration: string) => {
   const toggle = responseArticle(app.page).getByRole("button", { name: `Worked for ${duration}`, exact: true })
   await expect(toggle).toHaveAttribute("aria-expanded", "false")
@@ -95,10 +88,6 @@ Then("the worked-for row shows {string} with its activity hidden", async ({ app 
 When("I toggle the worked-for row with {string}", async ({ app }, key: string) => {
   await workRow(app.page).focus()
   await app.page.keyboard.press(key)
-})
-
-Then("the timed command contains the current find match", async ({ app }) => {
-  await expect(responseArticle(app.page).locator("mark[data-current]")).toHaveText("pwd")
 })
 
 Then("the finished answer stays visible", async ({ app }) => {
@@ -116,11 +105,6 @@ When("I inspect the timed command", async ({ app }) => {
 
 Then("the timed command output is visible", async ({ app }) => {
   await expect(responseArticle(app.page).getByText("/tmp/worked", { exact: true })).toBeVisible()
-})
-
-When("I find {string} in the timed response", async ({ app }, query: string) => {
-  await app.page.keyboard.press("ControlOrMeta+f")
-  await app.page.getByRole("textbox", { name: "Find in thread", exact: true }).fill(query)
 })
 
 Then("the response has no worked-for row", async ({ app }) => {

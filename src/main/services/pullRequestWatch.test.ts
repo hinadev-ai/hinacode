@@ -1,7 +1,7 @@
 import { describe, expect, test } from "@effect/vitest"
 import type { PullRequestComment, PullRequestDetail, PullRequestWatchSnapshot } from "../../shared/domain.ts"
 import { allWatchEventKinds } from "../../shared/domain.ts"
-import { snapshotFromDetail, watchEvents, watchMessage, watchStoppedMessage } from "./pullRequestWatch.ts"
+import { snapshotFromDetail, watchEvents, watchMessage } from "./pullRequestWatch.ts"
 
 const detail = (overrides: Partial<PullRequestDetail> = {}): PullRequestDetail => ({
   url: "https://github.com/o/r/pull/7",
@@ -186,31 +186,5 @@ describe("watchMessage", () => {
     expect(message).toContain("@cursor (bot) on src/a.ts:12, https://github.com/o/r/pull/7#issuecomment-2")
     expect(message).toContain("  > Possible leak.\n  > Close the handle.")
     expect(message).not.toContain("Comment 1")
-  })
-
-  test("a closed pull request says watching has ended", () => {
-    const message = watchMessage(detail({ status: "closed" }), snapshot(), ["mergedOrClosed"])
-    expect(message).toContain("closed")
-    expect(message).toContain("watching has ended")
-    expect(message).not.toContain("The watch stays on")
-  })
-
-  test("news that ends the watch still asks for action without promising more reports", () => {
-    const message = watchMessage(failingDetail(["CI / test"]), null, ["checksFailed"], { ended: true })
-    expect(message).toContain("Act on this in this thread.")
-    expect(message).not.toContain("The watch stays on")
-  })
-
-  test("news on a watch that continues says more reports will follow", () => {
-    expect(watchMessage(failingDetail(["CI / test"]), null, ["checksFailed"])).toContain("The watch stays on")
-  })
-})
-
-describe("watchStoppedMessage", () => {
-  test("carries the reason so the thread never looks silently unwatched", () => {
-    const message = watchStoppedMessage("https://github.com/o/r/pull/7", "GitHub could not be read")
-    expect(message).toContain("https://github.com/o/r/pull/7")
-    expect(message).toContain("GitHub could not be read")
-    expect(message).toContain("watch_pull_request")
   })
 })

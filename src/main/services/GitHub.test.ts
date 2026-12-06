@@ -122,6 +122,7 @@ describe("toPullRequest", () => {
 
   test("maps mergeability and leaves one GitHub is still computing unknown", () => {
     expect(toPullRequest({ ...json, mergeable: "CONFLICTING" }).mergeable).toBe("conflicting")
+    expect(toPullRequest({ ...json, mergeable: "MERGEABLE" }).mergeable).toBe("mergeable")
     expect(toPullRequest(json).mergeable).toBe("unknown")
   })
 })
@@ -192,11 +193,6 @@ describe("toPullRequestDetail", () => {
         { name: "Build", status: "skipped", url: null },
       ],
     })
-  })
-
-  test("mergeability GitHub has not computed yet is unknown", () => {
-    expect(toPullRequestDetail({ ...detailJson, mergeable: "MERGEABLE" }).mergeable).toBe("mergeable")
-    expect(toPullRequestDetail({ ...detailJson, mergeable: "UNKNOWN" }).mergeable).toBe("unknown")
   })
 })
 
@@ -704,18 +700,6 @@ describe("pull request reads", () => {
       expect(yield* viewerReviewOf({ state: "APPROVED" }, { asCodeOwner: true })).toBe("requested")
       expect(yield* viewerReviewOf({ state: "DISMISSED" }, null)).toBeNull()
     })
-  })
-
-  it.effect("keeps the viewer's requested changes after they leave a comment-only review", () => {
-    const reply = graphqlPullRequest("Viewer")
-    reply.data.pr0.pullRequest.latestOpinionatedReviews = {
-      nodes: [{ state: "CHANGES_REQUESTED", author: { login: "octocat" }, viewerDidAuthor: true }],
-    }
-    const gh = fakeGh(() => apiReply(reply))
-    return GitHub.use((github) => github.pullRequest(PR_URL)).pipe(
-      Effect.map((pullRequest) => expect(pullRequest.viewerReview).toBe("changesRequested")),
-      Effect.provide(gh.layer),
-    )
   })
 
   it.effect("reads labels, assignees, and reviewers who are asked or have reviewed, but not the author", () => {

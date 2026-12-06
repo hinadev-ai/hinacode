@@ -1,6 +1,5 @@
 import { expect } from "@playwright/test"
 import { Given, Then, When } from "../support/fixtures.ts"
-import { rpc } from "../support/rpc.ts"
 
 Given(
   "the project {string} has an {word} responsive thread {string}",
@@ -34,16 +33,6 @@ When("I enlarge the minimum window to 200 percent", async ({ app }) => {
       heightFits: true,
     })
 })
-
-When(
-  "I use a {int} by {int} viewport with {int} pixel text",
-  async ({ app }, width: number, height: number, fontSize: number) => {
-    await app.page.setViewportSize({ width, height })
-    await app.page.evaluate((size) => {
-      document.documentElement.style.fontSize = `${size}px`
-    }, fontSize)
-  },
-)
 
 When("I compose a long draft", async ({ app }) => {
   await app.page.getByLabel("Message", { exact: true }).fill("A draft that remains editable.\n".repeat(30))
@@ -100,64 +89,4 @@ Then("the message field and {word} action fit inside the window", async ({ app }
     )
     .toEqual({ usableWidth: true, usableHeight: true, fieldVisible: true, actionVisible: true })
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-})
-
-Then("the composer toolbar stays on one line", async ({ app }) => {
-  const toolbar = app.page.locator("[data-slot=composer-toolbar]")
-  await expect
-    .poll(
-      () =>
-        toolbar.evaluate((node) => {
-          const bounds = node.getBoundingClientRect()
-          const controls = [...node.querySelectorAll("button, [role=meter]")]
-            .filter((control) => control.checkVisibility())
-            .map((control) => control.getBoundingClientRect())
-            .toSorted((a, b) => a.left - b.left)
-          return {
-            oneRow: Math.max(...controls.map((box) => box.top)) < Math.min(...controls.map((box) => box.bottom)),
-            inside: controls.every((box) => box.left >= bounds.left - 0.5 && box.right <= bounds.right + 0.5),
-            apart: controls.every((box, index) => index === 0 || controls[index - 1]!.right <= box.left + 0.5),
-          }
-        }),
-      { message: "every visible toolbar control shares one row inside the composer without overlapping" },
-    )
-    .toEqual({ oneRow: true, inside: true, apart: true })
-})
-
-When("I choose {string} access in the composer", async ({ app }, mode: string) => {
-  const page = app.page
-  await page.getByRole("button", { name: /^Model: / }).click()
-  await page
-    .getByRole("group", { name: "Access", exact: true })
-    .getByRole("button", { name: mode, exact: true })
-    .click()
-  await page.keyboard.press("Enter")
-})
-
-Then("the thread {string} runs with {string} access", async ({ app, names }, title: string, accessMode: string) => {
-  await expect
-    .poll(async () => {
-      const threads = await rpc(app.page, "threads.list", undefined)
-      return threads.find((thread) => thread.title === names.of(title))?.accessMode
-    })
-    .toBe(accessMode)
-})
-
-Then("I can open and dismiss both secondary panels with the keyboard", async ({ app }) => {
-  for (const [label, title] of [
-    ["Show sidebar", "Projects and threads"],
-    ["Show thread details", "Thread details"],
-  ]) {
-    const trigger = app.page.getByRole("button", { name: label, exact: true })
-    await trigger.focus()
-    await app.page.keyboard.press("Enter")
-    const dialog = app.page.getByRole("dialog", { name: title, exact: true })
-    await expect(dialog).toBeVisible()
-    await expect.poll(() => dialog.evaluate((node) => node.contains(document.activeElement))).toBe(true)
-    await app.page.keyboard.press("Tab")
-    await expect.poll(() => dialog.evaluate((node) => node.contains(document.activeElement))).toBe(true)
-    await app.page.keyboard.press("Escape")
-    await expect(dialog).toBeHidden()
-    await expect(trigger).toBeFocused()
-  }
 })

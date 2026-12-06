@@ -1,6 +1,6 @@
 import { expect, it } from "vitest"
 import type { AgentEvent } from "./agent.ts"
-import { openChecks, outcomeOf, pullRequestAttention, rowState } from "./threadStatus.ts"
+import { inboxGroup, openChecks, outcomeOf, pullRequestAttention, rowState } from "./threadStatus.ts"
 
 it("shows an unopened result only on an idle thread", () => {
   expect(rowState("idle", false, "completed", undefined)).toBe("unseen_completed")
@@ -55,4 +55,14 @@ it("shows checks only while the pull request is open or a draft", () => {
   expect(openChecks({ status: "draft", checks: "pending" })).toBe("pending")
   expect(openChecks({ status: "merged", checks: "failing" })).toBeNull()
   expect(openChecks(undefined)).toBeNull()
+})
+
+it("groups a thread in the inbox by whether it settled, unless it is archived or working", () => {
+  const settledAt = "2026-11-03T00:00:00.000Z"
+  expect(inboxGroup("archived", null)).toBe("archived")
+  expect(inboxGroup("running", settledAt)).toBe("ready")
+  expect(inboxGroup("background", settledAt)).toBe("ready")
+  expect(inboxGroup("idle", null)).toBe("ready")
+  expect(inboxGroup("idle", settledAt)).toBe("settled")
+  expect(inboxGroup("pr_conflicting", settledAt)).toBe("settled")
 })

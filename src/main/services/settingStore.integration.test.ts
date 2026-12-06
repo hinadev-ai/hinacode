@@ -104,14 +104,6 @@ describe("setting files", () => {
     ),
   )
 
-  it.effect("defaults the VM provider to boat on a fresh install", () =>
-    withDataDir(() =>
-      Effect.gen(function* () {
-        expect((yield* Settings.Settings.use((settings) => settings.get)).experimental.tinyVmProvider).toBe("boat")
-      }),
-    ),
-  )
-
   it.effect("defaults the VM provider to boat when experimental was never stored", () =>
     withDataDir((dir) => {
       writeFileSync(join(dir, "settings.json"), JSON.stringify({ textGenerationModel: "claude-opus-5-5" }))

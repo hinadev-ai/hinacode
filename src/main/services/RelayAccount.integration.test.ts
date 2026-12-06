@@ -258,6 +258,7 @@ describe("RelayAccount", () => {
         })
         expect(yield* storedCredential).toBe(CREDENTIAL)
         expect(yield* listed).toStrictEqual([{ id: "home-server", source: "relay" }])
+        expect(yield* account.use((relayAccount) => relayAccount.machines)).toStrictEqual([homeServerHost])
       }),
     )
   })
@@ -459,18 +460,6 @@ describe("RelayAccount", () => {
         expect(relay.calls).toContain("DELETE /v1/device")
         expect(yield* storedCredential).toBeNull()
         expect(yield* listed).toStrictEqual([])
-      }),
-    )
-  })
-
-  it.live("lists every machine linked to the relay", () => {
-    const relay = standInRelay()
-    return withAccount(
-      relay,
-      Effect.gen(function* () {
-        yield* signIn(relay)
-
-        expect(yield* account.use((relayAccount) => relayAccount.machines)).toStrictEqual([homeServerHost])
       }),
     )
   })

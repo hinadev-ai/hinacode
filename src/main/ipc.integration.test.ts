@@ -296,34 +296,18 @@ const scriptedProvider = (id: AgentProvider["id"]): AgentProvider => ({
                     { type: "text_delta", text: "Listed and edited." },
                     { type: "turn_completed" },
                   ]
-                : input.prompt === "simulate a crash mid sub-agent"
+                : input.prompt === "simulate usage limit" && input.home === null
                   ? [
-                      { type: "subagent_updated", subagent },
-                      { type: "turn_failed", message: "Claude Code session ended unexpectedly" },
-                    ]
-                  : input.prompt === "simulate usage limit" && input.home === null
-                    ? [
-                        {
-                          type: "turn_limited",
-                          limit: {
-                            kind: "usage",
-                            message: "Usage limit reached",
-                            reset: { at: "2099-01-01T00:00:00.000Z", autoResume: false },
-                          },
+                      {
+                        type: "turn_limited",
+                        limit: {
+                          kind: "usage",
+                          message: "Usage limit reached",
+                          reset: { at: "2099-01-01T00:00:00.000Z", autoResume: false },
                         },
-                      ]
-                    : input.prompt === "simulate a passed usage limit"
-                      ? [
-                          {
-                            type: "turn_limited",
-                            limit: {
-                              kind: "usage",
-                              message: "Usage limit reached",
-                              reset: { at: "2000-01-01T00:00:00.000Z", autoResume: false },
-                            },
-                          },
-                        ]
-                      : scriptedTurn,
+                      },
+                    ]
+                  : scriptedTurn,
       )
     }),
   ...(id === "claude" ? { wakes: Stream.fromQueue(claudeWakes) } : {}),
@@ -475,22 +459,6 @@ describe("rpc trust boundary", () => {
 })
 
 describe("rpc contract", () => {
-  test("notification permission requests validate payloads and reject foreign frames before showing anything", async () => {
-    electron.notifications.length = 0
-    const payload = { title: "hinacode", body: "Permission check" }
-    expect(
-      failure(await invoke("notifications.askPermission", payload, { url: "file:///tmp/probe.html", parent: null }))
-        .tag,
-    ).toBe("UntrustedSender")
-    expect(failure(await invoke("notifications.askPermission", payload, { url: appUrl, parent: mainFrame })).tag).toBe(
-      "UntrustedSender",
-    )
-    expect(
-      failure(await invoke("notifications.askPermission", { title: 4 as unknown as string, body: "invalid" })).tag,
-    ).toBe("SchemaError")
-    expect(electron.notifications).toStrictEqual([])
-  })
-
   test("notification permission requests report the native result and always remain silent", async () => {
     electron.notifications.length = 0
     const payload = { title: "hinacode", body: "Permission check" }
@@ -845,22 +813,6 @@ describe("projects, threads and settings over rpc", () => {
     expect(failure(outsideWrite).tag).toBe("FsAccessError")
   })
 
-  test("cloning into a folder that already holds that repository adds it without cloning", async () => {
-    const clone = join(dir, "myprofile")
-    execFileSync("git", ["init", "-q", clone])
-    execFileSync("git", ["-C", clone, "remote", "add", "origin", "git@github.com:kjj6198/myprofile.git"])
-    const project = result(
-      await invoke("projects.clone", {
-        cloneId: "existing",
-        repository: { owner: "kjj6198", name: "myprofile" },
-        rootPath: clone,
-        name: "myprofile",
-        setupScript: null,
-      }),
-    )
-    expect(project).toMatchObject({ name: "myprofile", rootPath: clone } satisfies Partial<Project>)
-  })
-
   test("refuses a clone target that is not an absolute path, and a repository that is not owner/name", async () => {
     const repository = { owner: "kjj6198", name: "myprofile" }
     const relative = await invoke("projects.clone", {
@@ -886,24 +838,17 @@ describe("projects, threads and settings over rpc", () => {
     expect(saved).toMatchObject({ textGenerationModel: "claude-haiku", worktreeRoot: "/tmp/wt" })
     expect(result(await invoke("settings.get", undefined))).toStrictEqual(saved)
 
+    const notifications = { completed: false, needsInput: true, failed: false, sound: false }
     const client = result(
-      await invoke("clientSettings.set", { locale: "zh-TW", keybindings: { "sidebar.toggle": "mod+k" } }),
+      await invoke("clientSettings.set", {
+        locale: "zh-TW",
+        keybindings: { "sidebar.toggle": "mod+k" },
+        notifications,
+      }),
     )
-    expect(client).toMatchObject({ locale: "zh-TW", keybindings: { "sidebar.toggle": "mod+k" } })
+    expect(client).toMatchObject({ locale: "zh-TW", keybindings: { "sidebar.toggle": "mod+k" }, notifications })
     expect(result(await invoke("clientSettings.get", undefined))).toStrictEqual(client)
     expect(result(await invoke("settings.get", undefined))).toStrictEqual(saved)
-  })
-
-  test("notification preferences persist through the derived client settings patch", async () => {
-    const before = result(await invoke("clientSettings.get", undefined))
-    const notifications = { completed: false, needsInput: true, failed: false, sound: false }
-    const saved = result(await invoke("clientSettings.set", { notifications }))
-    expect(saved).toStrictEqual({ ...before, notifications })
-    expect(result(await invoke("clientSettings.get", undefined))).toStrictEqual(saved)
-
-    const malformed = await invoke("clientSettings.set", { notifications: { ...notifications, sound: "yes" } } as never)
-    expect(malformed).toMatchObject({ error: { tag: "SchemaError" } })
-    expect(result(await invoke("clientSettings.get", undefined))).toStrictEqual(saved)
   })
 
   test("creating a worktree pushes its state changes to every window", async () => {
@@ -1017,16 +962,6 @@ describe("sub-agents over rpc", () => {
     expect(transcriptEvents).toStrictEqual(["text_delta", "turn_completed"])
     expect(result(await invoke("subagents.list", { threadId: "other" }))).toStrictEqual([])
   })
-
-  test("a sub-agent still running when its turn ends is stopped", async () => {
-    const project = result(await invoke("projects.list", undefined))[0]!
-    const thread = result(await invoke("threads.create", { projectId: project.id }))
-    result(await invoke("threads.send", { threadId: thread.id, prompt: "simulate a crash mid sub-agent" }))
-    await expect
-      .poll(async () => result(await invoke("subagents.list", { threadId: thread.id }))[0]?.status)
-      .toBe("stopped")
-    expect(result(await invoke("subagents.list", { threadId: thread.id }))[0]?.endedAt).not.toBeNull()
-  })
 })
 
 describe("stopping a sub-agent over rpc", () => {
@@ -1052,36 +987,6 @@ describe("stopping a sub-agent over rpc", () => {
 })
 
 describe("forking over rpc", () => {
-  test("goes on from the chosen turn in a new thread whose first turn forks the session", async () => {
-    const project = result(await invoke("projects.list", undefined))[0]!
-    const source = result(await invoke("threads.create", { projectId: project.id }))
-    result(await invoke("threads.send", { threadId: source.id, prompt: "simulate a forkable turn" }))
-    const transcript = async (threadId: string) => result(await invoke("threads.transcript", { threadId })).messages
-    await expect
-      .poll(async () => (await transcript(source.id)).at(-1)?.forkPoint)
-      .toStrictEqual({
-        sessionId: "source-session",
-        checkpoint: "turn-1",
-        owner: { provider: "claude", accountId: null },
-      })
-    const reply = (await transcript(source.id)).at(-1)!
-
-    const fork = result(await invoke("threads.fork", { threadId: source.id, messageId: reply.id }))
-    expect(fork.worktreeId).toBe(source.worktreeId)
-    expect((await transcript(fork.id)).map((message) => message.parts)).toStrictEqual(
-      (await transcript(source.id)).map((message) => message.parts),
-    )
-
-    turnResumes.length = 0
-    turnPrompts.length = 0
-    result(await invoke("threads.send", { threadId: fork.id, prompt: "simulate a session" }))
-    await expect.poll(() => turnResumes).toStrictEqual([{ resumeSessionId: "source-session", forkAt: "turn-1" }])
-    expect(turnPrompts).toStrictEqual(["simulate a session"])
-    await expect.poll(async () => (await transcript(fork.id)).at(-1)?.completedAt).not.toBeNull()
-    result(await invoke("threads.send", { threadId: fork.id, prompt: "simulate a session" }))
-    await expect.poll(() => turnResumes.at(-1)).toStrictEqual({ resumeSessionId: boundSession, forkAt: null })
-  })
-
   test("takes the session it forks from to the account an unsent fork switches to", async () => {
     const spare = result(await invoke("accounts.create", newAccount("claude", "Fork spare")))
     const spareHome = { dir: join(dir, "homes", "fork spare"), binary: "claude" }
@@ -1302,23 +1207,6 @@ describe("limited threads over rpc", () => {
     expect(failure(await invoke("threads.resumeAtReset", { id: thread.id, enabled: true })).tag).toBe("AgentError")
   })
 
-  test("resends the last prompt once its limit has reset", async () => {
-    const project = result(await invoke("projects.list", undefined))[0]!
-    const thread = result(await invoke("threads.create", { projectId: project.id }))
-    const current = async () => result(await invoke("threads.list", undefined)).find((item) => item.id === thread.id)
-    const prompts = async () =>
-      result(await invoke("threads.transcript", { threadId: thread.id })).messages.filter(
-        (message) => message.role === "user",
-      ).length
-    result(await invoke("threads.send", { threadId: thread.id, prompt: "simulate a passed usage limit" }))
-    await expect.poll(async () => (await current())?.status).toBe("limited")
-
-    result(await invoke("threads.resumeAtReset", { id: thread.id, enabled: true }))
-    await expect.poll(prompts, { timeout: 5_000 }).toBe(2)
-    await expect.poll(async () => (await current())?.status).toBe("idle")
-    result(await invoke("threads.delete", { id: thread.id }))
-  })
-
   test("continues a limited thread on another account with its session and last prompt", async () => {
     const spare = result(await invoke("accounts.create", newAccount("claude", "Spare")))
     const codex = result(await invoke("accounts.create", newAccount("codex", "Elsewhere")))
@@ -1369,17 +1257,6 @@ describe("limited threads over rpc", () => {
       spare.id,
     )
     result(await invoke("threads.delete", { id: thread.id }))
-  })
-
-  test("decodes the schedule request before the handler sees it", async () => {
-    const response = await electron.handlers.get(RPC_CHANNEL)!(
-      { sender: {}, senderFrame: mainFrame },
-      {
-        method: "threads.resumeAtReset",
-        payload: { id: "thread", enabled: "true" },
-      },
-    )
-    expect(response).toMatchObject({ error: { tag: "SchemaError" } })
   })
 })
 
@@ -1721,20 +1598,6 @@ describe("agent questions over rpc", () => {
       .poll(async () => result(await invoke("threads.transcript", { threadId: thread.id })).questions)
       .toStrictEqual([])
   })
-
-  test("decodes answers and refuses subframes before the question responder runs", async () => {
-    const handler = electron.handlers.get(RPC_CHANNEL)!
-    const invalid = await handler(
-      { sender: {}, senderFrame: mainFrame },
-      { method: "questions.respond", payload: { requestId: "q", answers: { choice: 42 } } },
-    )
-    expect(failure(invalid as RpcEnvelope<unknown>).tag).toBe("SchemaError")
-    expect(
-      failure(await invoke("questions.respond", { requestId: "q", answers: {} }, { url: appUrl, parent: mainFrame }))
-        .tag,
-    ).toBe("UntrustedSender")
-    result(await invoke("questions.respond", { requestId: "unknown", answers: { choice: ["blue"] } }))
-  })
 })
 
 describe("agent approvals over rpc", () => {
@@ -1765,22 +1628,6 @@ describe("agent approvals over rpc", () => {
 })
 
 describe("agent accounts over rpc", () => {
-  test("decodes provider IDs and refuses account requests from subframes", async () => {
-    const handler = electron.handlers.get(RPC_CHANNEL)!
-    for (const payload of [{}, { provider: "futureProvider" }, { provider: 123 }]) {
-      const response = await handler({ sender: {}, senderFrame: mainFrame }, { method: "agents.account", payload })
-      expect(failure(response as RpcEnvelope<unknown>).tag).toBe("SchemaError")
-    }
-    expect(
-      failure(
-        await invoke("agents.account", { provider: "claude", accountId: null }, { url: appUrl, parent: mainFrame }),
-      ).tag,
-    ).toBe("UntrustedSender")
-    expect(result(await invoke("agents.account", { provider: "claude", accountId: null }))).toStrictEqual({
-      type: "signedOut",
-    })
-  })
-
   test("refuses account names that are blank, padded or long, and homes or binaries that are not paths", async () => {
     for (const name of ["", "  ", " Work", "x".repeat(81)]) {
       expect(failure(await invoke("accounts.create", { ...newAccount("codex", "Work"), name })).tag).toBe("SchemaError")

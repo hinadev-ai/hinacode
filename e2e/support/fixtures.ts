@@ -28,14 +28,9 @@ export interface ChosenModel {
   label: string | null
 }
 
-export interface DetailsWidth {
-  start: number | null
-}
-
 interface TestFixtures {
   readonly usageLimitApp: HinacodeApp
   readonly automaticResumeApp: HinacodeApp
-  readonly orgSpendLimitApp: HinacodeApp
   readonly todoApp: HinacodeApp
   readonly activityApp: HinacodeApp
   readonly names: Names
@@ -46,7 +41,6 @@ interface TestFixtures {
   readonly agent: AgentState
   readonly webhook: WebhookState
   readonly chosenModel: ChosenModel
-  readonly detailsWidth: DetailsWidth
 }
 
 interface WorkerFixtures {
@@ -74,20 +68,6 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
       await provide(app)
       if (testInfo.status !== testInfo.expectedStatus) {
         await testInfo.attach("automatic-resume-screenshot", {
-          body: await app.page.screenshot(),
-          contentType: "image/png",
-        })
-      }
-    } finally {
-      await app.close()
-    }
-  },
-  orgSpendLimitApp: async ({}, provide, testInfo) => {
-    const app = await spawnApp({ mockClaude: "org-spend-limit" })
-    try {
-      await provide(app)
-      if (testInfo.status !== testInfo.expectedStatus) {
-        await testInfo.attach("org-spend-limit-screenshot", {
           body: await app.page.screenshot(),
           contentType: "image/png",
         })
@@ -170,7 +150,6 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
   agent: async ({}, provide) => provide({ connection: null, result: null }),
   webhook: async ({}, provide) => provide({ secrets: new Map(), response: null }),
   chosenModel: async ({}, provide) => provide({ label: null }),
-  detailsWidth: async ({}, provide) => provide({ start: null }),
 })
 /* oxlint-enable react/rules-of-hooks, no-empty-pattern */
 

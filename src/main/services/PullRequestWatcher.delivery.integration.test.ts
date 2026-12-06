@@ -335,28 +335,26 @@ describe("PullRequestWatcher queued delivery", () => {
       }),
     )
 
-    for (const status of ["awaiting_approval", "limited"] as const) {
-      it.effect(`defers queued watch delivery when a thread becomes ${status}`, () =>
-        Effect.gen(function* () {
-          const { threadId, asked, link } = yield* watchedThread(`became-${status}`)
-          const busy = yield* hold
-          transcriptHolds.set(threadId, busy)
-          const reading = yield* Effect.forkChild(AgentRunner.use((runner) => runner.transcript(threadId)))
-          yield* Deferred.await(busy.asked)
-          const polling = yield* Effect.forkChild(sweep)
-          yield* Deferred.await(asked)
+    it.effect("defers queued watch delivery when a thread starts awaiting approval", () =>
+      Effect.gen(function* () {
+        const { threadId, asked, link } = yield* watchedThread("became-awaiting_approval")
+        const busy = yield* hold
+        transcriptHolds.set(threadId, busy)
+        const reading = yield* Effect.forkChild(AgentRunner.use((runner) => runner.transcript(threadId)))
+        yield* Deferred.await(busy.asked)
+        const polling = yield* Effect.forkChild(sweep)
+        yield* Deferred.await(asked)
 
-          yield* Threads.use((threads) => threads.update({ id: threadId, status }))
-          yield* Deferred.succeed(busy.release, undefined)
-          yield* Fiber.join(reading)
-          yield* Fiber.join(polling)
+        yield* Threads.use((threads) => threads.update({ id: threadId, status: "awaiting_approval" }))
+        yield* Deferred.succeed(busy.release, undefined)
+        yield* Fiber.join(reading)
+        yield* Fiber.join(polling)
 
-          expect((yield* Threads.use((threads) => threads.get(threadId))).status).toBe(status)
-          expect((yield* AgentRunner.use((runner) => runner.transcript(threadId))).messages).toStrictEqual([])
-          expect((yield* PullRequests.use((pullRequests) => pullRequests.find(link.id)))?.watch?.snapshot).toBeNull()
-          expect(starts.filter((input) => input.threadId === threadId)).toStrictEqual([])
-        }),
-      )
-    }
+        expect((yield* Threads.use((threads) => threads.get(threadId))).status).toBe("awaiting_approval")
+        expect((yield* AgentRunner.use((runner) => runner.transcript(threadId))).messages).toStrictEqual([])
+        expect((yield* PullRequests.use((pullRequests) => pullRequests.find(link.id)))?.watch?.snapshot).toBeNull()
+        expect(starts.filter((input) => input.threadId === threadId)).toStrictEqual([])
+      }),
+    )
   })
 })

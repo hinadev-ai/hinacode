@@ -161,48 +161,6 @@ describe("Messages.update", () => {
   )
 })
 
-describe("Messages.toolOutput", () => {
-  it.effect("finds the output of a tool call in an open message", () =>
-    withMessages(
-      Effect.gen(function* () {
-        const messages = yield* Messages.Messages
-        const message = yield* openTurn([{ ...runningCall, status: "done", output: "done" }])
-
-        expect(
-          yield* messages.toolOutput({ threadId: message.threadId, messageId: message.id, callId: "c1" }),
-        ).toStrictEqual(Option.some("done"))
-      }),
-    ),
-  )
-
-  it.effect("reads the output from the message that holds the call", () =>
-    withMessages(
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient
-        const threadId = yield* threadWithTurn("idle", "2026-10-31T00:00:00.000Z")
-        const other = yield* threadWithTurn("idle", "2026-10-31T00:00:00.000Z")
-        const finishedCall: MessagePart = { ...runningCall, status: "done", output: "full output" }
-        yield* sql`INSERT INTO message ${sql.insert({
-          id: `${threadId}-later`,
-          threadId,
-          role: "assistant",
-          parts: JSON.stringify([{ type: "text", text: "done" }, finishedCall]),
-          createdAt: "2026-10-31T00:00:01.000Z",
-          completedAt: "2026-10-31T00:00:02.000Z",
-        })}`
-        const messages = yield* Messages.Messages
-        const toolOutput = (call: Partial<Messages.ToolCallRef>) =>
-          messages.toolOutput({ threadId, messageId: `${threadId}-later`, callId: "c1", ...call })
-
-        expect(yield* toolOutput({})).toStrictEqual(Option.some("full output"))
-        expect(yield* toolOutput({ messageId: `${threadId}-turn` })).toStrictEqual(Option.none())
-        expect(yield* toolOutput({ threadId: other })).toStrictEqual(Option.none())
-        expect(yield* toolOutput({ callId: "missing" })).toStrictEqual(Option.none())
-      }),
-    ),
-  )
-})
-
 describe("Messages.toolOutput with a repeated call id", () => {
   const callWith = (output: string): MessagePart => ({ ...runningCall, status: "done", output })
 
@@ -220,6 +178,9 @@ describe("Messages.toolOutput with a repeated call id", () => {
         expect(yield* toolOutput(first.id)).toStrictEqual(Option.some("first"))
         expect(yield* toolOutput(second.id)).toStrictEqual(Option.some("second"))
         expect(yield* toolOutput(`${first.threadId}-missing`)).toStrictEqual(Option.none())
+        expect(
+          yield* messages.toolOutput({ threadId: first.threadId, messageId: first.id, callId: "missing" }),
+        ).toStrictEqual(Option.none())
 
         yield* messages.update({ ...first, completedAt: "2026-11-03T00:00:01.000Z" }, first)
         expect(yield* toolOutput(first.id)).toStrictEqual(Option.some("first"))

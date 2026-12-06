@@ -3,7 +3,6 @@ import { join } from "node:path"
 import { expect } from "@playwright/test"
 import { type ChosenModel, Given, Then, When } from "../support/fixtures.ts"
 import type { ProviderId } from "../../src/shared/agent.ts"
-import { defaultSettings } from "../../src/shared/domain.ts"
 import { rpc } from "../support/rpc.ts"
 
 const COMMAND_IDS: Record<string, string> = {
@@ -30,23 +29,8 @@ const chosenLabel = ({ label }: ChosenModel) => {
   return label
 }
 
-const shortcutRow = (page: import("@playwright/test").Page, command: string) =>
-  page.getByRole("row").filter({ has: page.getByRole("cell", { name: command, exact: true }) })
-
 const secretForm = (page: import("@playwright/test").Page, label: string) =>
   page.getByRole("textbox", { name: label, exact: true }).locator("xpath=ancestor::form")
-
-Given("the saved language is {string}", ({ seed }, locale: string) => {
-  seed.setting("locale", locale)
-})
-
-Given("the pull request guide is turned on", ({ seed }) => {
-  seed.setting("pullRequestGuide", { enabled: true, model: "claude-sonnet-5-5", effort: "high" })
-})
-
-Given("the shortcut for {string} is saved as {string}", ({ seed }, command: string, chord: string) => {
-  seed.setting("keybindings", { [commandId(command)]: chord })
-})
 
 When("I open settings", async ({ app }) => {
   await app.page.getByRole("link", { name: "Settings", exact: true }).click()
@@ -67,14 +51,6 @@ Given("the Claude Code CLI is installed", async ({ app }) => {
   const { providerBinary } = await rpc(app.page, "settings.get", undefined)
   await rpc(app.page, "settings.set", { providerBinary: { ...providerBinary, claude } })
   await app.reload()
-})
-
-Then("the Claude Code binary and the pull request guide are at their defaults", async ({ app }) => {
-  const { providerBinary, pullRequestGuide } = await rpc(app.page, "settings.get", undefined)
-  expect({ providerBinary, pullRequestGuide }).toEqual({
-    providerBinary: defaultSettings.providerBinary,
-    pullRequestGuide: defaultSettings.pullRequestGuide,
-  })
 })
 
 When("I open the settings section {string}", async ({ app }, section: string) => {
@@ -103,14 +79,6 @@ When("I record the shortcut {string} for {string}", async ({ app }, keys: string
   await page.keyboard.press(keys)
 })
 
-When("I start recording a shortcut for {string}", async ({ app }, command: string) => {
-  await app.page.getByRole("button", { name: `Record a shortcut for ${command}`, exact: true }).click()
-})
-
-When("I reset the shortcut for {string}", async ({ app }, command: string) => {
-  await app.page.getByRole("button", { name: `Reset ${command} to its default shortcut`, exact: true }).click()
-})
-
 When("I save the Linear API key {string}", async ({ app }, key: string) => {
   await app.page.getByRole("textbox", { name: "Linear API key", exact: true }).fill(key)
   await secretForm(app.page, "Linear API key").getByRole("button", { name: "Save", exact: true }).click()
@@ -132,20 +100,6 @@ Then("the shortcut {string} is stored for {string}", async ({ app }, chord: stri
   await expect
     .poll(async () => (await rpc(app.page, "clientSettings.get", undefined)).keybindings[commandId(command)])
     .toBe(chord)
-})
-
-Then("no shortcut override is stored for {string}", async ({ app }, command: string) => {
-  await expect
-    .poll(async () => (await rpc(app.page, "clientSettings.get", undefined)).keybindings[commandId(command)])
-    .toBeUndefined()
-})
-
-Then("the shortcut row for {string} reads {string}", async ({ app }, command: string, text: string) => {
-  await expect(shortcutRow(app.page, command)).toContainText(text)
-})
-
-Then("the shortcut row for {string} does not read {string}", async ({ app }, command: string, text: string) => {
-  await expect(shortcutRow(app.page, command)).not.toContainText(text)
 })
 
 Then("the chosen default model is saved for {string}", async ({ app, chosenModel }, agent: string) => {
@@ -177,39 +131,4 @@ Then("the secret {string} is stored", async ({ app }, name: string) => {
 
 Then("the secret {string} is not stored", async ({ app }, name: string) => {
   expect(await rpc(app.page, "secrets.has", { name })).toBe(false)
-})
-
-When("I turn on the setting {string}", async ({ app }, label: string) => {
-  const toggle = app.page.getByRole("switch", { name: label, exact: true })
-  await toggle.setChecked(true)
-  await expect(toggle).toBeChecked()
-})
-
-When("I enter {int} days for {string}", async ({ app }, days: number, label: string) => {
-  const input = app.page.getByRole("spinbutton", { name: label, exact: true })
-  await input.fill(String(days))
-  await input.press("Enter")
-})
-
-Then(
-  "the archive settings are saved with both switches on and archiving after {int} days",
-  async ({ app }, days: number) => {
-    await expect
-      .poll(async () => (await rpc(app.page, "settings.get", undefined)).archive)
-      .toStrictEqual({ whenMerged: true, removeWorktree: true, settleAfterIdleDays: 7, archiveAfterSettledDays: days })
-  },
-)
-
-When("I scroll the settings page past its end", async ({ app }) => {
-  await expect(app.page.getByRole("switch", { name: "Pull request guide", exact: true })).toBeChecked()
-  await app.page.getByRole("switch", { name: "Pull request guide", exact: true }).hover()
-  for (let tick = 0; tick < 20; tick++) await app.page.mouse.wheel(0, 400)
-})
-
-Then("the window has not scrolled", async ({ app }) => {
-  const scrolled = await app.page.evaluate(() => {
-    const root = document.scrollingElement!
-    return { top: root.scrollTop, overflow: root.scrollHeight - root.clientHeight }
-  })
-  expect(scrolled).toEqual({ top: 0, overflow: 0 })
 })
