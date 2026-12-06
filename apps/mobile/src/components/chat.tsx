@@ -12,9 +12,10 @@ import {
 } from "@shared/domain.ts"
 import { isOwnPart } from "@shared/compactTranscript.ts"
 import { useFocusEffect } from "expo-router"
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import { ArtifactCard } from "@/components/artifact-card"
+import { Flash } from "@/components/flash"
 import { Composer } from "@/components/composer"
 import { liquidGlass } from "@/components/glass"
 import { Icon } from "@/components/icon"
@@ -45,12 +46,21 @@ import { useThreadRoot } from "@/stores/threads"
 
 const CARD_PADDING = 12
 const TRANSCRIPT_PADDING = 16
+const MAX_SCROLL_ATTEMPTS = 40
 
 type CopyKey = Parameters<typeof copy>[0]
 
 const risesInFlippedCell = { ...rise.initial, y: -rise.initial.y }
 
-export function Chat({ thread, active }: { thread: Thread; active: boolean }) {
+export function Chat({
+  thread,
+  active,
+  focusMessageId,
+}: {
+  thread: Thread
+  active: boolean
+  focusMessageId?: string
+}) {
   const theme = useTheme()
   const history = useMessages((state) => state.byThread[thread.id])
   const root = useThreadRoot(thread)
@@ -68,6 +78,29 @@ export function Chat({ thread, active }: { thread: Thread; active: boolean }) {
   const newestFirst = messages === undefined ? [] : [...messages].reverse()
   const arrivedAfterOpening = (newestFirstIndex: number) => newestFirst.length - 1 - newestFirstIndex > openedAt
   const [dockHeight, setDockHeight] = useState(0)
+  const focusIndex =
+    focusMessageId === undefined ? -1 : newestFirst.findIndex((message) => message.id === focusMessageId)
+  const pageBeforeFocus =
+    focusMessageId !== undefined && focusIndex === -1 && history?.status === "ready" && history.hasEarlier
+      ? messages?.[0]?.id
+      : undefined
+  const list = useRef<FlatList<Message>>(null)
+  const scrollAttempts = useRef(0)
+  const scrolledTo = useRef<string>(undefined)
+
+  useEffect(() => {
+    if (pageBeforeFocus !== undefined) void useMessages.getState().loadEarlier(thread.id)
+  }, [pageBeforeFocus, thread.id])
+
+  useEffect(() => {
+    if (focusIndex === -1 || scrolledTo.current === focusMessageId) return
+    scrolledTo.current = focusMessageId
+    const frame = requestAnimationFrame(() =>
+      list.current?.scrollToIndex({ index: focusIndex, viewPosition: 0.5, animated: false }),
+    )
+    return () => cancelAnimationFrame(frame)
+  }, [focusIndex, focusMessageId])
+
   const handOver = handOverRequest(useThreadVm(thread.id))
   const hasRequests =
     handOver !== undefined ||
@@ -88,6 +121,7 @@ export function Chat({ thread, active }: { thread: Thread; active: boolean }) {
         </View>
       ) : (
         <FlatList
+          ref={list}
           testID="transcript"
           accessibilityLabel={copy("mobile_chat_transcript")}
           style={styles.flex}
@@ -99,6 +133,7 @@ export function Chat({ thread, active }: { thread: Thread; active: boolean }) {
               initial={arrivedAfterOpening(index) && risesInFlippedCell}
               animate={rise.animate}
             >
+              {index === focusIndex && <Flash style={styles.focusFlash} />}
               <MessageView message={item} root={root} />
             </motion.View>
           )}
@@ -108,6 +143,12 @@ export function Chat({ thread, active }: { thread: Thread; active: boolean }) {
           contentContainerStyle={[styles.transcript, liquidGlass && { paddingTop: dockHeight + 16 }]}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
+          onScrollToIndexFailed={({ index, highestMeasuredFrameIndex }) => {
+            if (scrollAttempts.current >= MAX_SCROLL_ATTEMPTS) return
+            scrollAttempts.current += 1
+            list.current?.scrollToIndex({ index: highestMeasuredFrameIndex, animated: false })
+            setTimeout(() => list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: false }), 50)
+          }}
           onEndReached={() => void useMessages.getState().loadEarlier(thread.id)}
           onEndReachedThreshold={1}
           ListFooterComponent={
@@ -447,6 +488,7 @@ const QUEUE_MAX_HEIGHT = 168
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  focusFlash: { margin: -6, borderRadius: radius.lg },
   centered: { flex: 1, justifyContent: "center", alignItems: "center", padding: 20, gap: 12 },
   transcript: { padding: TRANSCRIPT_PADDING, gap: 12 },
   dock: { flexShrink: 1 },
