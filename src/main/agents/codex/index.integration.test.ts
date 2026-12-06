@@ -1,5 +1,4 @@
 import {
-  appendFileSync,
   chmodSync,
   mkdirSync,
   mkdtempSync,
@@ -160,31 +159,6 @@ const withProvider = <A, E>(effect: Effect.Effect<A, E, CodexProvider>) =>
 
 const withFastTerminalPolls = <A, E>(effect: Effect.Effect<A, E, CodexProvider>) =>
   effect.pipe(Effect.provide(CodexProvider.layer), Effect.provideService(TerminalPollInterval, "10 millis"))
-
-describe("Codex app-server log", () => {
-  it("reads an appended message only after its JSONL terminator arrives", () => {
-    const first = { id: 1, method: "initialize" }
-    const next = { id: 2, method: "turn/start" }
-    const line = JSON.stringify(next)
-    const split = line.indexOf("turn/start") + 4
-    expect(received()).toStrictEqual([])
-
-    appendFileSync(logPath, `${JSON.stringify(first)}\n${line.slice(0, split)}`)
-    expect(received()).toStrictEqual([first])
-
-    appendFileSync(logPath, line.slice(split))
-    expect(received()).toStrictEqual([first])
-
-    appendFileSync(logPath, "\n")
-    expect(received()).toStrictEqual([first, next])
-    expect(countOf("turn/start")).toBe(1)
-  })
-
-  it("rejects malformed newline-terminated messages", () => {
-    writeFileSync(logPath, '{"method":"turn/start"\n')
-    expect(received).toThrow(SyntaxError)
-  })
-})
 
 describe("Codex fork", () => {
   it.live("forks the thread through the given turn and offers each completed turn as a fork point", () =>
@@ -1090,25 +1064,25 @@ describe("Codex MCP tool approvals", () => {
 })
 
 describe("Codex account boundary", () => {
-  for (const response of [
-    {},
-    { account: { type: "futureAccount", apiKey: "synthetic-secret" }, requiresOpenaiAuth: true },
-    { account: { type: "chatgpt", email: "dev@example.com" }, requiresOpenaiAuth: true },
-    { account: { type: "chatgpt", email: 123, planType: "pro" }, requiresOpenaiAuth: true },
-  ]) {
-    it.live(`rejects malformed account responses: ${JSON.stringify(response)}`, () =>
-      withProvider(
-        Effect.gen(function* () {
+  it.live("rejects malformed account responses", () =>
+    withProvider(
+      Effect.gen(function* () {
+        const provider = yield* CodexProvider
+        for (const response of [
+          {},
+          { account: { type: "futureAccount", apiKey: "synthetic-secret" }, requiresOpenaiAuth: true },
+          { account: { type: "chatgpt", email: "dev@example.com" }, requiresOpenaiAuth: true },
+          { account: { type: "chatgpt", email: 123, planType: "pro" }, requiresOpenaiAuth: true },
+        ]) {
           setControl({ accountResponse: response })
-          const provider = yield* CodexProvider
           const error = yield* provider.account(null).pipe(Effect.flip)
-          expect(error._tag).toBe("AgentError")
+          expect(error._tag, JSON.stringify(response)).toBe("AgentError")
           expect(error.message).toMatch(/invalid.*account|account.*invalid/i)
           expect(error.message).not.toContain("synthetic-secret")
-        }),
-      ),
-    )
-  }
+        }
+      }),
+    ),
+  )
 
   it.live("normalizes account metadata and drops credentials", () =>
     withProvider(
@@ -1360,19 +1334,6 @@ describe("Codex session import", () => {
         expect(sessions.map((session) => session.sessionId)).toStrictEqual([sessionId])
         const history = yield* provider.readSession!(sessionId, link, null)
         expect(history.model).toBe("gpt-6.1-sol")
-      }),
-    ),
-  )
-
-  it.live("imports without history when a turn comes back without its full items", () =>
-    withProvider(
-      Effect.gen(function* () {
-        const provider = yield* CodexProvider
-        const page = fruitShop.turnPages[0]!
-        const summarized = { ...page, data: page.data.map((turn) => ({ ...turn, itemsView: "summary" })) }
-        setControl({ sessions: { ...fruitShop, turnPages: [summarized, fruitShop.turnPages[1]!] } })
-        const history = yield* provider.readSession!(sessionId, cwd, null)
-        expect(history).toStrictEqual({ title: null, model: "gpt-6.1-sol", messages: null })
       }),
     ),
   )

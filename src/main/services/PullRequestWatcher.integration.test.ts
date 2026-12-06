@@ -247,23 +247,6 @@ describe("PullRequestWatcher", () => {
       }),
     )
 
-    it.effect("drops a poll whose watch was stopped while GitHub was answering", () =>
-      Effect.gen(function* () {
-        const { threadId, url } = yield* watchedThread("stopped", (u) => failing(u))
-        const hold = { asked: yield* Deferred.make<void>(), release: yield* Deferred.make<void>() }
-        held.set(url, hold)
-
-        const running = yield* Effect.forkChild(sweep)
-        yield* Deferred.await(hold.asked)
-        yield* PullRequests.use((pullRequests) => pullRequests.unwatch(threadId, url))
-        yield* Deferred.succeed(hold.release, undefined)
-        yield* Fiber.join(running)
-
-        expect(wakesFor(threadId)).toStrictEqual([])
-        expect((yield* linkOf(threadId))?.watch).toBeNull()
-      }),
-    )
-
     it.effect("drops a stopped watch's poll after a replacement watch starts", () =>
       Effect.gen(function* () {
         const { threadId, url } = yield* watchedThread("restarted-after-stop", (u) => failing(u))

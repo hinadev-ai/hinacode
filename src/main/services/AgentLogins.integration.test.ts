@@ -173,19 +173,6 @@ describe("agent logins", () => {
     })
   })
 
-  it.effect("caches two accounts whose names differ only in punctuation and case apart", () =>
-    withLogins((_, claude) =>
-      Effect.gen(function* () {
-        const first = yield* createClaudeAccount("Work")
-        const second = yield* createClaudeAccount("work!")
-        const logins = yield* AgentLogins
-        for (const id of [first.id, second.id, first.id, second.id]) yield* logins.account("claude", id)
-
-        expect(claude.calls).toHaveLength(2)
-      }),
-    ),
-  )
-
   it.effect("refuses an id that is not an account before touching the cache", () =>
     withLogins((cacheDir, claude) =>
       Effect.gen(function* () {

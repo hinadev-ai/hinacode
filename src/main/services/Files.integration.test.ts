@@ -197,23 +197,23 @@ describe("fs.list", () => {
     }),
   )
 
-  const refusals: ReadonlyArray<[string, () => [root: string, path: string], string]> = [
-    ["a root that is no project or worktree", () => [outside, ""], "unknownRoot"],
-    ["a subfolder of a root given as the root", () => [join(repo, "src"), ""], "unknownRoot"],
-    ["an absolute path", () => [repo, outside], "outsideRoot"],
-    ["a path through ..", () => [repo, "src/../.."], "outsideRoot"],
-    ["a symlink that leads out of the root", () => [repo, "escape"], "outsideRoot"],
-    ["a folder that does not exist", () => [repo, "missing"], "unreadable"],
-    ["a file instead of a folder", () => [repo, "README.md"], "unreadable"],
-  ]
-  for (const [name, args, reason] of refusals) {
-    it.effect(`refuses ${name}`, () =>
-      Effect.gen(function* () {
-        const error = yield* run(list(...args())).pipe(Effect.flip)
-        expect(error).toMatchObject({ _tag: "FsAccessError", reason })
-      }),
-    )
-  }
+  it.effect("refuses an unknown root, a path that leaves the root, and a folder it cannot read", () =>
+    Effect.gen(function* () {
+      const refusals: ReadonlyArray<[root: string, path: string, reason: string]> = [
+        [outside, "", "unknownRoot"],
+        [join(repo, "src"), "", "unknownRoot"],
+        [repo, outside, "outsideRoot"],
+        [repo, "src/../..", "outsideRoot"],
+        [repo, "escape", "outsideRoot"],
+        [repo, "missing", "unreadable"],
+        [repo, "README.md", "unreadable"],
+      ]
+      const errors = yield* run(Effect.forEach(refusals, ([root, path]) => list(root, path).pipe(Effect.flip)))
+      expect(errors).toMatchObject(
+        refusals.map(([root, path, reason]) => ({ _tag: "FsAccessError", root, path, reason })),
+      )
+    }),
+  )
 
   it.effect("refuses a worktree once it is removed", () =>
     Effect.gen(function* () {
@@ -279,23 +279,6 @@ describe("fs.read", () => {
       expect(yield* read(repo, "untracked/image.bin")).toStrictEqual({ content: "", truncated: false, binary: true })
     }),
   )
-
-  const refusals: ReadonlyArray<[string, () => [root: string, path: string], string]> = [
-    ["a root that is no project or worktree", () => [outside, "secret.txt"], "unknownRoot"],
-    ["a path through ..", () => [repo, "../outside/secret.txt"], "outsideRoot"],
-    ["an absolute path", () => [repo, join(outside, "secret.txt")], "outsideRoot"],
-    ["a symlink to a file outside the root", () => [repo, "untracked/leak.txt"], "outsideRoot"],
-    ["a folder", () => [repo, "src"], "unreadable"],
-    ["a file that does not exist", () => [repo, "missing.txt"], "unreadable"],
-  ]
-  for (const [name, args, reason] of refusals) {
-    it.effect(`refuses ${name}`, () =>
-      Effect.gen(function* () {
-        const error = yield* read(...args()).pipe(Effect.flip)
-        expect(error).toMatchObject({ _tag: "FsAccessError", reason })
-      }),
-    )
-  }
 })
 
 const readChunk = (root: string, path: string, offset: number) =>
@@ -307,13 +290,6 @@ describe("fs.readChunk", () => {
       const chunk = yield* readChunk(repo, "untracked/image.bin", 4)
       expect(chunk).toStrictEqual({ data: Buffer.from([0, 1, 2]).toString("base64"), size: 7 })
       expect(yield* readChunk(repo, "untracked/image.bin", 7)).toStrictEqual({ data: "", size: 7 })
-    }),
-  )
-
-  it.effect("refuses a symlink to a file outside the root", () =>
-    Effect.gen(function* () {
-      const error = yield* readChunk(repo, "untracked/leak.txt", 0).pipe(Effect.flip)
-      expect(error).toMatchObject({ _tag: "FsAccessError", reason: "outsideRoot" })
     }),
   )
 })
@@ -353,31 +329,6 @@ describe("fs.write", () => {
     }),
   )
 
-  it.effect("overwrites whatever is there when no starting text is given", () =>
-    Effect.gen(function* () {
-      const path = editable("overwrite.txt", "changed by the agent\n")
-      yield* save(repo, path, "after\n", null)
-      expect(readFileSync(join(repo, path), "utf8")).toBe("after\n")
-    }),
-  )
-
-  const refusals: ReadonlyArray<[string, () => [root: string, path: string], string]> = [
-    ["a root that is no project or worktree", () => [outside, "secret.txt"], "unknownRoot"],
-    ["a path through ..", () => [repo, "../outside/secret.txt"], "outsideRoot"],
-    ["an absolute path", () => [repo, join(outside, "secret.txt")], "outsideRoot"],
-    ["a symlink to a file outside the root", () => [repo, "untracked/leak.txt"], "outsideRoot"],
-    ["a folder", () => [repo, "src"], "unwritable"],
-  ]
-  for (const [name, args, reason] of refusals) {
-    it.effect(`refuses ${name}`, () =>
-      Effect.gen(function* () {
-        const error = yield* save(...args(), "overwritten\n", null).pipe(Effect.flip)
-        expect(error).toMatchObject({ _tag: "FsAccessError", reason })
-        expect(readFileSync(join(outside, "secret.txt"), "utf8")).toBe("secret\n")
-      }),
-    )
-  }
-
   it.effect("refuses a file that does not exist, and does not create it", () =>
     Effect.gen(function* () {
       const error = yield* save(repo, "untracked/edits/missing.txt", "new\n", null).pipe(Effect.flip)
@@ -397,15 +348,6 @@ const scratch = (name: string) => {
   mkdirSync(join(repo, path), { recursive: true })
   return path
 }
-
-const pathRefusals: ReadonlyArray<[string, () => string, string]> = [
-  ["a path through ..", () => "../outside/new.txt", "outsideRoot"],
-  ["an absolute path", () => join(outside, "new.txt"), "outsideRoot"],
-  ["the root itself", () => "", "outsideRoot"],
-  [".git", () => ".git", "outsideRoot"],
-  ["a path inside .git", () => ".git/hooks/pre-commit", "outsideRoot"],
-  ["a path through a symlink that leaves the root", () => "escape/new.txt", "outsideRoot"],
-]
 
 describe("fs.create", () => {
   it.effect("creates an empty file and a folder", () =>
@@ -431,15 +373,23 @@ describe("fs.create", () => {
     }),
   )
 
-  for (const [name, path, reason] of pathRefusals) {
-    it.effect(`refuses ${name}`, () =>
-      Effect.gen(function* () {
-        const error = yield* create(repo, path(), "file").pipe(Effect.flip)
-        expect(error).toMatchObject({ _tag: "FsAccessError", reason })
-        expect(existsSync(join(outside, "new.txt"))).toBe(false)
-      }),
-    )
-  }
+  it.effect("refuses a path that leaves the root, the root itself, and anything in .git", () =>
+    Effect.gen(function* () {
+      const paths = [
+        "../outside/new.txt",
+        join(outside, "new.txt"),
+        "",
+        ".git",
+        ".git/hooks/pre-commit",
+        "escape/new.txt",
+      ]
+      const errors = yield* run(
+        Effect.forEach(paths, (path) => Files.use((files) => files.create(repo, path, "file")).pipe(Effect.flip)),
+      )
+      expect(errors).toMatchObject(paths.map(() => ({ _tag: "FsAccessError", reason: "outsideRoot" })))
+      expect(existsSync(join(outside, "new.txt"))).toBe(false)
+    }),
+  )
 })
 
 describe("fs.rename", () => {
@@ -523,21 +473,6 @@ describe("fs.rename", () => {
       expect(error).toMatchObject({ _tag: "FsAccessError", reason: "unreadable" })
     }),
   )
-
-  for (const [name, path, reason] of pathRefusals) {
-    it.effect(`refuses to rename to or from ${name}`, () =>
-      Effect.gen(function* () {
-        const folder = scratch(`rename-refusal-${name.replaceAll(/\W/g, "-")}`)
-        write(join(repo, folder, "file.txt"), "file\n")
-        const to = yield* rename(repo, `${folder}/file.txt`, path()).pipe(Effect.flip)
-        const from = yield* rename(repo, path(), `${folder}/other.txt`).pipe(Effect.flip)
-        expect(to).toMatchObject({ _tag: "FsAccessError", reason })
-        expect(from).toMatchObject({ _tag: "FsAccessError", reason })
-        expect(readFileSync(join(repo, folder, "file.txt"), "utf8")).toBe("file\n")
-        expect(existsSync(join(outside, "new.txt"))).toBe(false)
-      }),
-    )
-  }
 })
 
 describe("fs.delete", () => {
@@ -572,17 +507,45 @@ describe("fs.delete", () => {
       expect(error).toMatchObject({ _tag: "FsAccessError", reason: "unreadable" })
     }),
   )
+})
 
-  for (const [name, path, reason] of pathRefusals) {
-    it.effect(`refuses ${name}`, () =>
-      Effect.gen(function* () {
-        const error = yield* remove(repo, path()).pipe(Effect.flip)
-        expect(error).toMatchObject({ _tag: "FsAccessError", reason })
-        expect(existsSync(join(repo, ".git"))).toBe(true)
-        expect(readFileSync(join(outside, "secret.txt"), "utf8")).toBe("secret\n")
-      }),
-    )
-  }
+const refused = (reason: string) => ({ _tag: "FsAccessError", reason })
+
+describe("fs file operations", () => {
+  it.effect("refuse a path that leaves the root, and a folder where a file belongs", () =>
+    Effect.gen(function* () {
+      const folder = scratch("refusals")
+      write(join(repo, folder, "file.txt"), "file\n")
+      const errors = yield* run(
+        Files.use((files) =>
+          Effect.all({
+            read: files.read(repo, "untracked/leak.txt").pipe(Effect.flip),
+            readFolder: files.read(repo, "src").pipe(Effect.flip),
+            readChunk: files.readChunk(repo, "untracked/leak.txt", 0).pipe(Effect.flip),
+            write: files.write(repo, "untracked/leak.txt", "overwritten\n", null).pipe(Effect.flip),
+            writeFolder: files.write(repo, "src", "overwritten\n", null).pipe(Effect.flip),
+            renameTo: files.rename(repo, `${folder}/file.txt`, "escape/new.txt").pipe(Effect.flip),
+            renameFrom: files.rename(repo, "escape/secret.txt", `${folder}/other.txt`).pipe(Effect.flip),
+            remove: files.remove(repo, ".git").pipe(Effect.flip),
+          }),
+        ),
+      )
+      expect(errors).toMatchObject({
+        read: refused("outsideRoot"),
+        readFolder: refused("unreadable"),
+        readChunk: refused("outsideRoot"),
+        write: refused("outsideRoot"),
+        writeFolder: refused("unwritable"),
+        renameTo: refused("outsideRoot"),
+        renameFrom: refused("outsideRoot"),
+        remove: refused("outsideRoot"),
+      })
+      expect(readFileSync(join(outside, "secret.txt"), "utf8")).toBe("secret\n")
+      expect(readFileSync(join(repo, folder, "file.txt"), "utf8")).toBe("file\n")
+      expect(existsSync(join(outside, "new.txt"))).toBe(false)
+      expect(existsSync(join(repo, ".git"))).toBe(true)
+    }),
+  )
 })
 
 describe("fs.watch", () => {

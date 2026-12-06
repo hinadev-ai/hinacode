@@ -443,26 +443,6 @@ describe("Relay", () => {
     }).pipe(Effect.provide(base)),
   )
 
-  it.effect("sends a linking status that released desktops can decode", () =>
-    Effect.gen(function* () {
-      yield* remoteOn
-      const service = fakeService({ pendingClaims: 2 })
-      yield* withRelay(
-        { serviceUrl: SERVICE_URL, fetch: service.fetch, cloudflared: connects().path },
-        Effect.gen(function* () {
-          const setup = yield* Relay.use((relay) => relay.setup({ onLink: noLink })).pipe(Effect.forkChild)
-          const relay = yield* until((status) => status.state === "linking")
-          const wire = Schema.encodeSync(RemoteStatus)({ listening: true, listenError: null, connected: 0, relay })
-
-          expect(Schema.decodeUnknownSync(RemoteStatusDecodedByReleasedDesktops)(wire)).toStrictEqual({
-            relay: { state: "linking", url: LINK_URL, userCode: "WXYZ-2345" },
-          })
-          yield* Fiber.interrupt(setup)
-        }),
-      )
-    }).pipe(Effect.provide(base)),
-  )
-
   it.effect("links through the browser, claiming until the owner approves, then connects", () =>
     Effect.gen(function* () {
       yield* remoteOn
@@ -474,10 +454,16 @@ describe("Relay", () => {
           const setup = yield* Relay.use((relay) =>
             relay.setup({ onLink: (link) => Effect.sync(() => void links.push(link)) }),
           ).pipe(Effect.forkChild)
-          expect(yield* until((status) => status.state === "linking")).toStrictEqual({
-            state: "linking",
-            url: LINK_URL,
-            userCode: "WXYZ-2345",
+          const linking = yield* until((status) => status.state === "linking")
+          expect(linking).toStrictEqual({ state: "linking", url: LINK_URL, userCode: "WXYZ-2345" })
+          const wire = Schema.encodeSync(RemoteStatus)({
+            listening: true,
+            listenError: null,
+            connected: 0,
+            relay: linking,
+          })
+          expect(Schema.decodeUnknownSync(RemoteStatusDecodedByReleasedDesktops)(wire)).toStrictEqual({
+            relay: linking,
           })
           expect(service.calls[0]).toMatchObject({
             call: "POST /v1/links",

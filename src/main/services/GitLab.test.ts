@@ -321,6 +321,16 @@ const probeTwice = (replies: ReadonlyArray<GlabReply>) => {
 }
 
 describe("isGitLabHost", () => {
+  it.effect("knows gitlab.com and github.com without probing", () =>
+    Effect.gen(function* () {
+      const glab = fakeGlab(() => ({}))
+      const answers = yield* GitLab.use((gitlab) =>
+        Effect.all([gitlab.isGitLabHost("gitlab.com"), gitlab.isGitLabHost("github.com")]),
+      ).pipe(Effect.provide(glab.layer))
+      expect({ answers, probes: glab.paths.length }).toStrictEqual({ answers: [true, false], probes: 0 })
+    }),
+  )
+
   it.effect("probes again after glab could not reach the host", () =>
     Effect.gen(function* () {
       expect(yield* probeTwice([NETWORK_ERROR, { stdout: "{}" }])).toStrictEqual({ answers: [false, true], probes: 2 })

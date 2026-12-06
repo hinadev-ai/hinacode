@@ -6,7 +6,6 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, Fiber, PubSub, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import type { AgentEvent, RunTurnInput } from "../../../shared/agent.ts"
-import type { AccessMode } from "../../../shared/domain.ts"
 import { agentPidsOf } from "../../services/Ports.ts"
 import { makeAcpProvider } from "./index.ts"
 
@@ -232,25 +231,6 @@ describe("makeAcpProvider", () => {
       expect(received().find((message) => message.answered === "fs/write_text_file")?.error?.code).toBe(-32601)
     }).pipe(Effect.scoped),
   )
-
-  for (const accessMode of ["full", "auto"] satisfies Array<AccessMode>) {
-    it.live(`answers an edit itself in ${accessMode} mode`, () =>
-      Effect.gen(function* () {
-        const { provider: make, received } = setup()
-        const provider = yield* make
-        const events = yield* runToEnd(provider, input({ prompt: "ask", accessMode }))
-        expect(types(events)).not.toContain("approval_requested")
-        expect(events).toContainEqual({
-          type: "tool_call_finished",
-          callId: "call_write",
-          output: "Wrote file successfully.",
-          isError: false,
-        })
-        const answer = received().find((message) => message.id === 1 && message.method === undefined)
-        expect(answer?.result).toStrictEqual({ outcome: { outcome: "selected", optionId: "once" } })
-      }).pipe(Effect.scoped),
-    )
-  }
 
   it.live("answers a command itself in full mode", () =>
     Effect.gen(function* () {

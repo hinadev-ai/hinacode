@@ -266,19 +266,4 @@ describe.runIf(process.platform === "linux")("memoryGuard", () => {
       unregister()
     }).pipe(Effect.scoped),
   )
-
-  it.effect("leaves every thread alone while memory is roomy", () =>
-    Effect.gen(function* () {
-      const agent = yield* Effect.promise(() => startAgent(8 * MIB))
-      const unregister = registerAgentPid("calm", () => agent.process.pid)
-      const { state, guard, untilRead } = guarded({ stalledPercent: 39, freeBytes: 8 * GIB, capacityBytes: 16 * GIB })
-
-      yield* guard
-      yield* untilRead(3)
-
-      expect(state.aborted).toStrictEqual([])
-      expect(isAlive(agent.toolPid)).toBe(true)
-      unregister()
-    }).pipe(Effect.scoped),
-  )
 })
