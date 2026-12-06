@@ -93,6 +93,13 @@ const themeScript = (theme: ArtifactTheme) =>
   style.id = "hinacode-theme"
   style.textContent = ${JSON.stringify(artifactThemeStyle(theme))}
   document.documentElement.prepend(style)
+  document.addEventListener("DOMContentLoaded", () => {
+    if (document.querySelector('meta[name="viewport"]') !== null) return
+    const viewport = document.createElement("meta")
+    viewport.name = "viewport"
+    viewport.content = "width=device-width, initial-scale=1"
+    document.head.append(viewport)
+  })
 })();true;`
 
 const RELOADS_AFTER_CRASH = 2
