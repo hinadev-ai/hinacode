@@ -484,7 +484,6 @@ const ThreadRow = memo(function ThreadRow({
   const router = useRouter()
   const [menuOpen, setMenuOpen] = useState(false)
   const [mode, setMode] = useState<RowMode>("idle")
-  const [queued, setQueued] = useState<RowMode | null>(null)
   const menuTriggerRef = useRef<HTMLButtonElement>(null)
   const worktree = useActiveWorktree(thread)
   const environment = useThreadEnvironment(thread.id)
@@ -594,7 +593,7 @@ const ThreadRow = memo(function ThreadRow({
     }
   }
 
-  const queue = (next: RowMode) => () => setQueued(next)
+  const enter = (next: RowMode) => () => setMode(next)
   const closeDialog = (open: boolean) => {
     if (!open) setMode("idle")
   }
@@ -700,15 +699,7 @@ const ThreadRow = memo(function ThreadRow({
                 </Button>
               </>
             )}
-            <DropdownMenu
-              open={menuOpen}
-              onOpenChange={setMenuOpen}
-              onOpenChangeComplete={(open) => {
-                if (open || !queued) return
-                setMode(queued)
-                setQueued(null)
-              }}
-            >
+            <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
               <DropdownMenuTrigger
                 ref={menuTriggerRef}
                 render={
@@ -723,7 +714,7 @@ const ThreadRow = memo(function ThreadRow({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-44">
                 <DropdownMenuGroup>
-                  <DropdownMenuItem onClick={queue("renaming")}>
+                  <DropdownMenuItem onClick={enter("renaming")}>
                     <PencilIcon aria-hidden />
                     {m.sidebar_thread_rename()}
                   </DropdownMenuItem>
@@ -799,7 +790,7 @@ const ThreadRow = memo(function ThreadRow({
                   )}
                 </DropdownMenuGroup>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem variant="destructive" disabled={busy || isStale(cloud)} onClick={queue("delete")}>
+                <DropdownMenuItem variant="destructive" disabled={busy || isStale(cloud)} onClick={enter("delete")}>
                   <TrashIcon aria-hidden />
                   {m.sidebar_thread_delete()}
                 </DropdownMenuItem>

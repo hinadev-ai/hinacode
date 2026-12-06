@@ -229,7 +229,6 @@ function RoutineRow({ routine, environment, machine, projectName, onEdit }: Rout
   const refreshList = useAtomRefresh(routinesAtom)
   const [expanded, setExpanded] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const [queued, setQueued] = useState<"edit" | "delete" | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [pending, startUpdate] = useTransition()
   const detailsId = `routine-details-${routine.id}`
@@ -322,25 +321,18 @@ function RoutineRow({ routine, environment, machine, projectName, onEdit }: Rout
           </TooltipTrigger>
           <TooltipContent>{m.routines_run_now()}</TooltipContent>
         </Tooltip>
-        <DropdownMenu
-          onOpenChangeComplete={(open) => {
-            if (open || queued === null) return
-            setQueued(null)
-            if (queued === "edit") onEdit()
-            else setConfirmDelete(true)
-          }}
-        >
+        <DropdownMenu>
           <DropdownMenuTrigger
             render={<Button variant="ghost" size="icon-sm" aria-label={m.routines_actions({ name: routine.name })} />}
           >
             <MoreIcon aria-hidden />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-40">
-            <DropdownMenuItem onClick={() => setQueued("edit")}>
+            <DropdownMenuItem onClick={onEdit}>
               <PencilIcon aria-hidden />
               {m.routines_edit()}
             </DropdownMenuItem>
-            <DropdownMenuItem variant="destructive" onClick={() => setQueued("delete")}>
+            <DropdownMenuItem variant="destructive" onClick={() => setConfirmDelete(true)}>
               <TrashIcon aria-hidden />
               {m.routines_delete()}
             </DropdownMenuItem>

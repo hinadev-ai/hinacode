@@ -890,19 +890,10 @@ function GroupMenu({ group, open, onOpenChange }: GroupMenuProps) {
   const [state, update] = useSidebarGroups()
   const index = state.groups.findIndex((candidate) => candidate.id === group.id)
   const [renaming, setRenaming] = useState(false)
-  const [renameQueued, setRenameQueued] = useState(false)
 
   return (
     <>
-      <DropdownMenu
-        open={open}
-        onOpenChange={onOpenChange}
-        onOpenChangeComplete={(menuOpen) => {
-          if (menuOpen || !renameQueued) return
-          setRenaming(true)
-          setRenameQueued(false)
-        }}
-      >
+      <DropdownMenu open={open} onOpenChange={onOpenChange}>
         <DropdownMenuTrigger
           render={
             <Button
@@ -916,7 +907,7 @@ function GroupMenu({ group, open, onOpenChange }: GroupMenuProps) {
           <MoreIcon aria-hidden />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-48">
-          <DropdownMenuItem onClick={() => setRenameQueued(true)}>
+          <DropdownMenuItem onClick={() => setRenaming(true)}>
             <PencilIcon aria-hidden />
             {m.sidebar_group_rename()}
           </DropdownMenuItem>
