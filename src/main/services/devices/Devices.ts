@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process"
 import { createHash, type Hash, randomUUID } from "node:crypto"
 import { appendFile, mkdir, readdir, rm, stat } from "node:fs/promises"
-import { join } from "node:path"
+import { isAbsolute, join } from "node:path"
 import { promisify } from "node:util"
 import { Clock, Context, Effect, Layer, Schedule, Schema, Stream } from "effect"
 import { SqlClient } from "effect/sql"
@@ -107,10 +107,8 @@ export class Devices extends Context.Service<
     readonly checks: () => Effect.Effect<ReadonlyArray<DeviceCheck>, DevicesError>
     readonly logs: (input: RpcRequest<"device.logs">) => Effect.Effect<RpcResponse<"device.logs">, DevicesError>
     readonly install: (
-      threadId: string,
-      device: string | undefined,
-      path: string,
-    ) => Effect.Effect<RpcResponse<"device.install.end">, DevicesError>
+      input: RpcRequest<"device.install.path">,
+    ) => Effect.Effect<RpcResponse<"device.install.path">, DevicesError>
     readonly uploadBegin: (
       input: RpcRequest<"device.install.begin">,
     ) => Effect.Effect<RpcResponse<"device.install.begin">, DevicesError>
@@ -146,10 +144,11 @@ const platformOfKind: Record<InstallKind, DevicePlatform> = { app: "ios", apk: "
 const execFileAsync = promisify(execFile)
 
 const installKindOf = async (path: string): Promise<InstallKind> => {
+  if (!isAbsolute(path)) throw new DevicesError({ message: "Pass an absolute path." })
   const info = await stat(path).catch(() => null)
   if (info?.isFile() && path.endsWith(".apk")) return "apk"
   if (info?.isDirectory() && path.replace(/\/+$/, "").endsWith(".app")) return "app"
-  throw new DevicesError({ message: "Install an iOS .app directory or an Android .apk file that exists." })
+  throw new DevicesError({ message: `${path} is not an existing .app directory or .apk file.` })
 }
 
 const unpackApp = async (archive: string, into: string) => {
@@ -1119,8 +1118,8 @@ const make = (options: DevicesOptions) =>
           const text = await driverOf(state.device.id).logs(state.device.id, app ?? null, sinceSeconds)
           return { device: state.device.name, text }
         }),
-      install: (threadId, device, path) =>
-        attempt(async () => installOn(await installTarget(threadId, device, await installKindOf(path)), path)),
+      install: ({ threadId, device, path, client }) =>
+        attempt(async () => installOn(await installTarget(threadId, device, await installKindOf(path), client), path)),
       uploadBegin,
       uploadChunk,
       uploadEnd,

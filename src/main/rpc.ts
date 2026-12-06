@@ -594,6 +594,7 @@ const handlers: Handlers = {
     Devices.use((devices) => devices.launch(threadId, device, app, client)),
   "device.logs": (input) => Devices.use((devices) => devices.logs(input)),
   "device.install.begin": (input) => Devices.use((devices) => devices.uploadBegin(input)),
+  "device.install.path": (input) => Devices.use((devices) => devices.install(input)),
   "device.install.chunk": (input) => Devices.use((devices) => devices.uploadChunk(input)),
   "device.install.end": (input) => Devices.use((devices) => devices.uploadEnd(input)),
   "device.audio": (input) => Devices.use((devices) => devices.audio(input)),

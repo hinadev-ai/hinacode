@@ -319,6 +319,15 @@ export const RpcMethods = {
     }),
     Schema.Struct({ uploadId: Schema.String }),
   ),
+  "device.install.path": rpc(
+    Schema.Struct({
+      threadId: Schema.String,
+      device: Schema.optionalKey(DeviceTarget),
+      path: Schema.String.check(Schema.isMaxLength(4096)),
+      client: Schema.optionalKey(DeviceClient),
+    }),
+    Schema.Struct({ device: Schema.String, app: Schema.NullOr(Schema.String) }),
+  ),
   "device.install.chunk": rpc(
     Schema.Struct({
       threadId: Schema.String,
@@ -946,6 +955,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "device.launch": "mutation",
   "device.logs": "read",
   "device.install.begin": "mutation",
+  "device.install.path": "mutation",
   "device.install.chunk": "mutation",
   "device.install.end": "mutation",
   "device.audio": "read",

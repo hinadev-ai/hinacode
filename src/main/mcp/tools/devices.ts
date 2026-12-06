@@ -120,11 +120,12 @@ export const DeviceTools = Toolkit.make(
     parameters: Schema.Struct({ device: Target }),
   }),
   McpTool.make("device_install", {
-    description: `Install an iOS .app build or an Android .apk on the device and return its bundle id or package name. ${STARTS}`,
+    description: `Install an iOS .app build or an Android .apk on the device and return its bundle id or package name. When the devices run on another of the user's machines, the build can be on either machine, so a thread there can build it and pass you its path. ${STARTS}`,
     parameters: Schema.Struct({
       device: Target,
       path: Schema.String.check(Schema.isMaxLength(4096)).annotate({
-        description: "Absolute path on this machine to a simulator .app directory or an .apk file.",
+        description:
+          "Absolute path to a simulator .app directory or an .apk file, on this machine or on the machine that runs the devices. This machine's file wins when both have the path.",
       }),
     }),
   }),
@@ -160,13 +161,14 @@ const toolError = (message: string) => ({ message })
 const fromPromise = <A>(work: () => Promise<A>) =>
   Effect.tryPromise({ try: work, catch: (cause) => toolError(cause instanceof Error ? cause.message : String(cause)) })
 
-const installKindOf = (path: string) =>
-  fromPromise(async (): Promise<InstallKind> => {
+const localInstallKind = (path: string) =>
+  fromPromise(async (): Promise<InstallKind | "missing"> => {
     if (!isAbsolute(path)) throw new Error("Pass an absolute path.")
     const info = await stat(path).catch(() => null)
-    if (info?.isFile() && path.endsWith(".apk")) return "apk"
-    if (info?.isDirectory() && path.replace(/\/+$/, "").endsWith(".app")) return "app"
-    throw new Error(`${path} is not an existing .app directory or .apk file.`)
+    if (info === null) return "missing"
+    if (info.isFile() && path.endsWith(".apk")) return "apk"
+    if (info.isDirectory() && path.replace(/\/+$/, "").endsWith(".app")) return "app"
+    throw new Error(`${path} is not a .app directory or an .apk file.`)
   })
 
 const packedForUpload = (kind: InstallKind, path: string) =>
@@ -205,6 +207,14 @@ const uploadToHub = (hub: string, threadId: string, device: string | undefined, 
     }
     return yield* callHub(hub, "device.install.end", { threadId, uploadId, sha256: hash.digest("hex") })
   }).pipe(Effect.scoped)
+
+const installFromHubPath = (hub: string, threadId: string, device: string | undefined, path: string) =>
+  callHub(hub, "device.install.path", { threadId, ...targetOf(device), path }).pipe(
+    Effect.map((installed) => ({ ...installed, fromHub: true })),
+    Effect.mapError(({ message }) =>
+      toolError(`${path} is not on this machine, and the machine that runs the devices says: ${message}`),
+    ),
+  )
 
 const elementCenter = (elements: ReadonlyArray<DeviceElement>, wanted: string) => {
   const matches = elements.filter(({ label, identifier }) => label === wanted || identifier === wanted)
@@ -261,10 +271,22 @@ export const deviceToolsLayer = DeviceTools.toLayer(
         )
       },
       install: (threadId: string, device: string | undefined, path: string) =>
-        Effect.flatMap(installKindOf(path), (kind) =>
+        Effect.flatMap(localInstallKind(path), (kind) =>
           local(
-            (hub) => uploadToHub(hub, threadId, device, kind, path),
-            () => devices.install(threadId, device, path),
+            (hub) =>
+              kind === "missing"
+                ? installFromHubPath(hub, threadId, device, path)
+                : Effect.map(uploadToHub(hub, threadId, device, kind, path), (installed) => ({
+                    ...installed,
+                    fromHub: false,
+                  })),
+            () =>
+              kind === "missing"
+                ? Effect.fail(toolError(`${path} does not exist on this machine.`))
+                : Effect.map(devices.install({ threadId, ...targetOf(device), path }), (installed) => ({
+                    ...installed,
+                    fromHub: false,
+                  })),
           ),
         ),
     }
@@ -431,11 +453,12 @@ export const deviceToolsLayer = DeviceTools.toLayer(
         McpTool.CallingThread.use((threadId) => Effect.map(agentDevices.describe(threadId, device), describeLines)),
       device_install: ({ device, path }) =>
         McpTool.CallingThread.use((threadId) =>
-          Effect.map(agentDevices.install(threadId, device, path), (installed) =>
-            installed.app === null
-              ? `Installed it on ${installed.device}.`
-              : `Installed ${installed.app} on ${installed.device}. Launch it with device_launch.`,
-          ),
+          Effect.map(agentDevices.install(threadId, device, path), (installed) => {
+            const from = installed.fromHub ? " from the machine that runs it" : ""
+            return installed.app === null
+              ? `Installed it on ${installed.device}${from}.`
+              : `Installed ${installed.app} on ${installed.device}${from}. Launch it with device_launch.`
+          }),
         ),
       device_logs: ({ device, app, sinceSeconds = 60 }) =>
         McpTool.CallingThread.use((threadId) =>
