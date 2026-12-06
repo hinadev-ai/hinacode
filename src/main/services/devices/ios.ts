@@ -9,6 +9,7 @@ import type {
   DeviceCommand,
   DeviceElement,
   DeviceId,
+  DeviceLocale,
   DevicePosture,
   DeviceScreen,
   SimulatorModel,
@@ -52,13 +53,26 @@ const LANDSCAPE_LEFT = 3
 
 const LEFT_SHIFT = 0xe1
 
-const run = (command: string, args: ReadonlyArray<string>, timeout = 60_000): Promise<Buffer> =>
+interface RunOptions {
+  readonly input?: string
+  readonly env?: NodeJS.ProcessEnv
+}
+
+const run = (
+  command: string,
+  args: ReadonlyArray<string>,
+  timeout = 60_000,
+  { input, env }: RunOptions = {},
+): Promise<Buffer> =>
   new Promise((resolve, reject) => {
     const child = spawn(command, args, {
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "pipe"],
       timeout,
       killSignal: "SIGKILL",
+      ...(env && { env }),
     })
+    child.stdin.on("error", () => {})
+    child.stdin.end(input)
     const stdout: Array<Buffer> = []
     let stderr = ""
     child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk))
@@ -72,6 +86,54 @@ const run = (command: string, args: ReadonlyArray<string>, timeout = 60_000): Pr
   })
 
 const simctl = (args: ReadonlyArray<string>, timeout?: number) => run("xcrun", ["simctl", ...args], timeout)
+
+// FIXME: pbcopy and pbpaste mangle non-ASCII text unless the locale is UTF-8
+const utf8Env = (): NodeJS.ProcessEnv => {
+  const env: NodeJS.ProcessEnv = { ...process.env, LANG: "en_US.UTF-8" }
+  delete env["LC_ALL"]
+  delete env["LC_CTYPE"]
+  return env
+}
+
+const appleLocaleOf = (locale: DeviceLocale) => locale.replace(/-([A-Z]{2})$/, "_$1")
+
+const GLOBAL_KEYBOARDS = ["en_US@sw=QWERTY;hw=Automatic", "emoji@sw=Emoji"]
+
+const writeGlobalPreferences = async (udid: string, locale: DeviceLocale) => {
+  const dir = join(homedir(), "Library/Developer/CoreSimulator/Devices", udid, "data/Library/Preferences")
+  const plist = join(dir, ".GlobalPreferences.plist")
+  await mkdir(dir, { recursive: true })
+  if (
+    !(await access(plist).then(
+      () => true,
+      () => false,
+    ))
+  )
+    await run("plutil", ["-create", "xml1", plist])
+  await run("plutil", ["-replace", "AppleLanguages", "-json", JSON.stringify([locale]), plist])
+  await run("plutil", ["-replace", "AppleLocale", "-string", appleLocaleOf(locale), plist])
+  await run("plutil", ["-replace", "AppleKeyboards", "-json", JSON.stringify(GLOBAL_KEYBOARDS), plist])
+  await run("plutil", ["-replace", "AppleKeyboardsExpanded", "-integer", "1", plist])
+}
+
+const TEXT_SUBSTITUTIONS = [
+  "KeyboardAutocapitalization",
+  "KeyboardAutocorrection",
+  "KeyboardCheckSpelling",
+  "KeyboardPeriodShortcut",
+  "KeyboardPrediction",
+  "KeyboardSmartDashes",
+  "KeyboardSmartQuotes",
+]
+
+// FIXME: the first boot rewrites com.apple.Preferences, so these only stick when written after it
+const turnOffTextSubstitutions = async (udid: string) => {
+  await Promise.all(
+    TEXT_SUBSTITUTIONS.map((key) =>
+      simctl(["spawn", udid, "defaults", "write", "com.apple.Preferences", key, "-bool", "NO"]),
+    ),
+  )
+}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -427,7 +489,7 @@ export const makeIosDriver = (options: IosDriverOptions): DevicePlatformDriver =
           return usage === undefined ? undefined : input(`key ${usage} ${command.phase}`)
         }
         case "text": {
-          // FIXME: `simctl pbcopy` leaves the pasteboard empty on the iOS 27 runtime
+          // FIXME: the guest ignores Cmd+V from the simulator's HID keyboard, so text cannot be pasted after `simctl pbcopy`
           const strokes = keystrokesFor(command.text)
           if (!strokes) throw new DeviceError("The simulator keyboard can only type text on a US layout.")
           for (const { usage, shift } of strokes) {
@@ -452,6 +514,8 @@ export const makeIosDriver = (options: IosDriverOptions): DevicePlatformDriver =
         case "openUrl":
           await simctl(["openurl", udid, command.url])
           return
+        case "softwareKeyboard":
+          return input(`hardwareKeyboard ${command.shown ? "off" : "on"}`)
       }
     }
 
@@ -576,7 +640,7 @@ export const makeIosDriver = (options: IosDriverOptions): DevicePlatformDriver =
 
     models,
 
-    create: async (name, wanted, onStep, onCreated) => {
+    create: async (name, wanted, locale, onStep, onCreated) => {
       onStep("creating")
       const available = await models()
       const model = wanted
@@ -594,6 +658,7 @@ export const makeIosDriver = (options: IosDriverOptions): DevicePlatformDriver =
       const udid = (await simctl(["create", name, model.deviceType, model.runtime])).toString().trim()
       const id: DeviceId = `ios:${udid}`
       await onCreated(id)
+      if (locale !== null) await writeGlobalPreferences(udid, locale)
       const simslim = await findSimslim(options.simslimPath)
       if (simslim) {
         onStep("slimming")
@@ -602,6 +667,7 @@ export const makeIosDriver = (options: IosDriverOptions): DevicePlatformDriver =
         onStep("booting")
         await simctl(["bootstatus", udid, "-b"], 600_000)
       }
+      if (locale !== null) await turnOffTextSubstitutions(udid)
       return id
     },
 
@@ -655,6 +721,13 @@ export const makeIosDriver = (options: IosDriverOptions): DevicePlatformDriver =
       const filter = app === null ? [] : ["--predicate", `process == "${await executableOf(udid, app)}"`]
       const show = ["log", "show", "--last", `${sinceSeconds}s`, "--style", "compact", ...filter]
       return lastLines((await simctl(["spawn", udid, ...show])).toString())
+    },
+    clipboard: async (id, text) => {
+      const udid = udidOf(id)
+      const env = utf8Env()
+      if (text === null) return (await run("xcrun", ["simctl", "pbpaste", udid], 60_000, { env })).toString()
+      await run("xcrun", ["simctl", "pbcopy", udid], 60_000, { input: text, env })
+      return null
     },
     audio: notBuiltYet,
   }

@@ -7,7 +7,8 @@
 // portrait width and height in points u16 each, the inner screen's the same way (0 when not foldable), then a JPEG
 // already rotated to what the screen shows.
 // stdin, one command per line, fractions of the screen as shown:
-//   touch down|move|up <fx> <fy>, key <usage> down|up, consumer <usage> down|up, rotate <1-4>, hinge <degrees>
+//   touch down|move|up <fx> <fy>, key <usage> down|up, consumer <usage> down|up, rotate <1-4>, hinge <degrees>,
+//   hardwareKeyboard on|off (on hides the on-screen keyboard and keeps the focused field focused)
 import CoreImage
 import Foundation
 import IOSurface
@@ -263,6 +264,21 @@ func framebufferPoint(_ x: Double, _ y: Double) -> (Double, Double, UInt64) {
 
 let touchPhases: [String: UInt64] = ["down": 0, "move": 1, "up": 2]
 
+/// The setter returns BOOL and takes a scalar keyboard type, so it needs a typed objc_msgSend.
+func setHardwareKeyboard(_ enabled: Bool) {
+  typealias SetHardwareKeyboard = @convention(c) (AnyObject, Selector, Bool, UInt8, AutoreleasingUnsafeMutablePointer<NSError?>?) -> Bool
+  let selector = NSSelectorFromString("setHardwareKeyboardEnabled:keyboardType:error:")
+  guard device.responds(to: selector), let imp = device.method(for: selector) else {
+    FileHandle.standardError.write("this Xcode cannot switch the hardware keyboard\n".data(using: .utf8)!)
+    return
+  }
+  var error: NSError?
+  if !unsafeBitCast(imp, to: SetHardwareKeyboard.self)(device, selector, enabled, 0, &error) {
+    let reason = error?.localizedDescription ?? "unknown error"
+    FileHandle.standardError.write("cannot switch the hardware keyboard: \(reason)\n".data(using: .utf8)!)
+  }
+}
+
 func run(_ parts: [String]) -> Bool {
   switch (parts.first, parts.count) {
   case ("touch", 4):
@@ -282,6 +298,9 @@ func run(_ parts: [String]) -> Bool {
       orientation = value
       emit()
     }
+  case ("hardwareKeyboard", 2):
+    guard parts[1] == "on" || parts[1] == "off" else { return false }
+    setHardwareKeyboard(parts[1] == "on")
   case ("hinge", 2):
     guard foldable, let degrees = Double(parts[1]), (0...180).contains(degrees) else { return false }
     if vendorHID == nil { vendorHID = HID(device: device, service: HID.vendorDefined) }

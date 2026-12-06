@@ -56,6 +56,10 @@ const ownTools = [
   "device_launch",
   "device_open_url",
   "device_describe_ui",
+  "device_key",
+  "device_keyboard",
+  "device_clipboard",
+  "device_create",
 ] as const
 
 type OwnTool = (typeof ownTools)[number]

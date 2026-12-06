@@ -70,6 +70,10 @@ const ownToolLabels = new Map<string, () => string>([
   ["device_describe_ui", m.tool_own_device_describe_ui],
   ["device_install", m.tool_own_device_install],
   ["device_logs", m.tool_own_device_logs],
+  ["device_key", m.tool_own_device_key],
+  ["device_keyboard", m.tool_own_device_keyboard],
+  ["device_clipboard", m.tool_own_device_clipboard],
+  ["device_create", m.tool_own_device_create],
 ])
 
 const OWN_SUMMARY_KEYS = ["title", "url", "query"]

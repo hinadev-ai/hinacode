@@ -566,7 +566,8 @@ const handlers: Handlers = {
   "device.get": ({ threadId }) => Devices.use((devices) => devices.get(threadId)),
   "device.attach": ({ threadId, deviceId, client }) =>
     Devices.use((devices) => devices.attach(threadId, deviceId, client)),
-  "device.create": ({ threadId, model, client }) => Devices.use((devices) => devices.create(threadId, model, client)),
+  "device.create": ({ threadId, model, client, locale }) =>
+    Devices.use((devices) => devices.create(threadId, model, client, locale)),
   "device.detach": ({ threadId, deviceId }) => Devices.use((devices) => devices.detach(threadId, deviceId)),
   "device.delete": ({ threadId, deviceId }) => Devices.use((devices) => devices.delete(threadId, deviceId)),
   "device.shutdown": ({ deviceId }) => Devices.use((devices) => devices.shutdown(deviceId)),
@@ -593,7 +594,9 @@ const handlers: Handlers = {
   "device.launch": ({ threadId, device, app, client }) =>
     Devices.use((devices) => devices.launch(threadId, device, app, client)),
   "device.logs": (input) => Devices.use((devices) => devices.logs(input)),
+  "device.clipboard": (input) => Devices.use((devices) => devices.clipboard(input)),
   "device.install.begin": (input) => Devices.use((devices) => devices.uploadBegin(input)),
+  "device.install.path": (input) => Devices.use((devices) => devices.install(input)),
   "device.install.chunk": (input) => Devices.use((devices) => devices.uploadChunk(input)),
   "device.install.end": (input) => Devices.use((devices) => devices.uploadEnd(input)),
   "device.audio": (input) => Devices.use((devices) => devices.audio(input)),

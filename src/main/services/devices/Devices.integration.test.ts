@@ -74,7 +74,7 @@ const ios: DevicePlatformDriver = {
   ...unavailableDriver({ kind: "ready" }),
   list: () => Promise.resolve([...devices.values()]),
   boot: () => Promise.resolve(),
-  create: async (name, _model, _onStep, onCreated) => {
+  create: async (name, _model, _locale, _onStep, onCreated) => {
     const id = nextCreated
     nextCreated = CREATED_DEVICE
     devices.set(id, { ...devices.get(USERS_DEVICE)!, id, name })

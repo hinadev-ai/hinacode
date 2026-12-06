@@ -149,6 +149,7 @@ import {
   DeviceClient,
   DeviceCommand,
   DeviceElement,
+  DeviceLocale,
   DeviceTarget,
   InstallKind,
   MAX_INSTALL_BYTES,
@@ -210,6 +211,7 @@ export const RpcMethods = {
     Schema.Struct({
       threadId: Schema.String,
       model: Schema.optional(SimulatorModelId),
+      locale: Schema.optionalKey(DeviceLocale),
       client: Schema.optionalKey(DeviceClient),
     }),
     ThreadDevice,
@@ -309,6 +311,15 @@ export const RpcMethods = {
     }),
     Schema.Struct({ device: Schema.String, text: Schema.String }),
   ),
+  "device.clipboard": rpc(
+    Schema.Struct({
+      threadId: Schema.String,
+      device: Schema.optionalKey(DeviceTarget),
+      text: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(10_000))),
+      client: Schema.optionalKey(DeviceClient),
+    }),
+    Schema.Struct({ device: Schema.String, text: Schema.NullOr(Schema.String) }),
+  ),
   "device.install.begin": rpc(
     Schema.Struct({
       threadId: Schema.String,
@@ -318,6 +329,15 @@ export const RpcMethods = {
       client: Schema.optionalKey(DeviceClient),
     }),
     Schema.Struct({ uploadId: Schema.String }),
+  ),
+  "device.install.path": rpc(
+    Schema.Struct({
+      threadId: Schema.String,
+      device: Schema.optionalKey(DeviceTarget),
+      path: Schema.String.check(Schema.isMaxLength(4096)),
+      client: Schema.optionalKey(DeviceClient),
+    }),
+    Schema.Struct({ device: Schema.String, app: Schema.NullOr(Schema.String) }),
   ),
   "device.install.chunk": rpc(
     Schema.Struct({
@@ -945,7 +965,9 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "device.describe": "read",
   "device.launch": "mutation",
   "device.logs": "read",
+  "device.clipboard": "mutation",
   "device.install.begin": "mutation",
+  "device.install.path": "mutation",
   "device.install.chunk": "mutation",
   "device.install.end": "mutation",
   "device.audio": "read",

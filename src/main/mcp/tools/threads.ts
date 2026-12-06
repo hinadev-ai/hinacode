@@ -20,6 +20,7 @@ import {
   projectLabels,
   ReadLimit,
   readWhenIdle,
+  readWhenRemoteIdle,
   renderThread,
   SearchLimit,
   searchThreads,
@@ -86,7 +87,7 @@ export const ThreadTools = Toolkit.make(
   }),
   McpTool.make("wait_for_thread", {
     description:
-      "Wait until another thread stops working, up to four minutes, then read it as read_thread does. Use it after create_thread or send_to_thread instead of sleeping and calling read_thread in a loop. Messages queued behind its turn count as work. It also returns when the thread waits on the user for an approval, a question or a secret. If it is still working after four minutes, the result starts with `Still running.`: call wait_for_thread again. It waits only for a thread on this machine.",
+      "Wait until another thread stops working, up to four minutes, then read it as read_thread does. Use it after create_thread or send_to_thread instead of sleeping and calling read_thread in a loop. Messages queued behind its turn count as work. It also returns when the thread waits on the user for an approval, a question or a secret. If it is still working after four minutes, the result starts with `Still running.`: call wait_for_thread again. Works for a thread on another of the user's machines too.",
     parameters: Schema.Struct({
       threadId: AnyThreadId,
       limit: Schema.optionalKey(ReadLimit),
@@ -381,8 +382,15 @@ export const threadToolsLayer = ThreadTools.toLayer(
           }
           const { place } = yield* locate(targetId, "anyProject")
           if (!place.here) {
-            return yield* Effect.fail({
-              message: `Thread ${targetId} runs on ${place.machine?.name ?? "another machine"}, and wait_for_thread only waits for threads on this machine. Call read_thread to check on it.`,
+            return yield* readWhenRemoteIdle({
+              status: peers.ask("threads.list", undefined).pipe(
+                Effect.map((all) => all.find((thread) => thread.id === targetId)?.status),
+                Effect.mapError((error) => ({
+                  message: `Lost ${place.machine?.name ?? "the other machine"} while waiting: ${error.message}`,
+                })),
+              ),
+              limit: WAIT_LIMIT,
+              read: readThread(targetId, limit),
             })
           }
           return yield* readWhenIdle({

@@ -392,6 +392,21 @@ describe("devices on another machine", () => {
     }
   }, 30_000)
 
+  test("device_install hands a path missing on the thread's machine to the machine that runs the devices", async () => {
+    await setExperimental(cloud, { devices: true })
+    await setExperimental(desktop, { devices: true, devicesOn: cloudId })
+    try {
+      const path = join(dir, "built-on-the-hub", "App.app")
+      const installed = await callAs(desktop, desktopThread, "device_install", { path })
+      expect(installed).toStrictEqual({
+        isError: true,
+        text: `${path} is not on this machine, and the machine that runs the devices says: ${path} is not an existing .app directory or .apk file.`,
+      })
+    } finally {
+      await setExperimental(desktop, { devicesOn: null })
+    }
+  })
+
   test("the hub serves a client's device calls itself even when it runs its own devices elsewhere", async () => {
     await setExperimental(cloud, { devices: true, devicesOn: "a-machine-the-hub-uses" })
     await setExperimental(desktop, { devices: true, devicesOn: cloudId })
@@ -518,6 +533,13 @@ describe("thread tools across machines", () => {
     )
     expect(threads).toHaveLength(2)
     expect(threads.find((thread) => thread.id === cloudThread)).not.toHaveProperty("machine")
+  })
+
+  test("a desktop thread waits for an idle cloud thread and reads it", async () => {
+    const waited = await callAs(desktop, desktopThread, "wait_for_thread", { threadId: cloudThread })
+    expect(waited.isError).toBe(false)
+    expect(waited.text).toContain(`thread_id: ${cloudThread}`)
+    expect(waited.text).not.toContain("Still running.")
   })
 
   test("a cloud thread cannot read a desktop thread of another repository", async () => {

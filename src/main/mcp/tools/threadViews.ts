@@ -1,6 +1,6 @@
 import { Duration, Effect, Option, Schema } from "effect"
 import type { RpcResponse } from "../../../shared/contract.ts"
-import type { Machine, Message, Thread, Worktree } from "../../../shared/domain.ts"
+import type { Machine, Message, Thread, ThreadStatus, Worktree } from "../../../shared/domain.ts"
 import type { AgentRunner } from "../../services/AgentRunner.ts"
 import type { Projects } from "../../services/Projects.ts"
 import type { Search } from "../../services/Search.ts"
@@ -11,6 +11,7 @@ export const MAX_READ_LIMIT = 100
 export const DEFAULT_SEARCH_LIMIT = 20
 export const MAX_SEARCH_LIMIT = 100
 const POLL_EVERY = Duration.seconds(1)
+const REMOTE_POLL_EVERY = Duration.seconds(3)
 
 const renderPart = (part: Message["parts"][number]): string | null => {
   switch (part.type) {
@@ -142,25 +143,49 @@ export const renderThread = (input: {
   ].join("\n")
 }
 
+const readAfter = <E1, R1, E2, R2>(
+  idle: Effect.Effect<void, E1, R1>,
+  limit: Duration.Input,
+  read: Effect.Effect<string, E2, R2>,
+) =>
+  Effect.gen(function* () {
+    const done = yield* Effect.timeoutOption(idle, limit)
+    const view = yield* read
+    return Option.isSome(done) ? view : `Still running.\n\n${view}`
+  })
+
 export const readWhenIdle = <E, R>(input: {
   readonly runner: Pick<typeof AgentRunner.Service, "isBusy">
   readonly threads: Pick<typeof Threads.Service, "get">
   readonly threadId: string
   readonly limit: Duration.Input
   readonly read: Effect.Effect<string, E, R>
-}) =>
-  Effect.gen(function* () {
-    const { runner, threads, threadId } = input
-    const idle = yield* Effect.gen(function* () {
-      for (;;) {
-        if (!(yield* runner.isBusy(threadId))) return
-        if ((yield* threads.get(threadId)).status === "awaiting_approval") return
-        yield* Effect.sleep(POLL_EVERY)
-      }
-    }).pipe(Effect.timeoutOption(input.limit))
-    const view = yield* input.read
-    return Option.isSome(idle) ? view : `Still running.\n\n${view}`
+}) => {
+  const { runner, threads, threadId } = input
+  const idle = Effect.gen(function* () {
+    for (;;) {
+      if (!(yield* runner.isBusy(threadId))) return
+      if ((yield* threads.get(threadId)).status === "awaiting_approval") return
+      yield* Effect.sleep(POLL_EVERY)
+    }
   })
+  return readAfter(idle, input.limit, input.read)
+}
+
+export const readWhenRemoteIdle = <E1, R1, E2, R2>(input: {
+  readonly status: Effect.Effect<ThreadStatus | undefined, E1, R1>
+  readonly limit: Duration.Input
+  readonly read: Effect.Effect<string, E2, R2>
+}) => {
+  const idle = Effect.gen(function* () {
+    for (;;) {
+      const status = yield* input.status
+      if (status !== "running") return
+      yield* Effect.sleep(REMOTE_POLL_EVERY)
+    }
+  })
+  return readAfter(idle, input.limit, input.read)
+}
 
 export const searchThreads = (
   services: {

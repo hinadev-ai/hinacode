@@ -6,6 +6,7 @@ import type {
   DeviceElement,
   DeviceFrame,
   DeviceId,
+  DeviceLocale,
   DeviceScreen,
   PlatformSupport,
   PrepareStep,
@@ -41,6 +42,7 @@ export interface DevicePlatformDriver {
   readonly setup: (requirement: Requirement) => Promise<void>
   readonly install: (id: DeviceId, path: string) => Promise<string | null>
   readonly logs: (id: DeviceId, app: string | null, sinceSeconds: number) => Promise<string>
+  readonly clipboard: (id: DeviceId, text: string | null) => Promise<string | null>
   readonly audio: (id: DeviceId, onPcm: (pcm: Buffer) => void) => Promise<AudioLink>
   readonly support: () => Promise<PlatformSupport>
   readonly list: () => Promise<ReadonlyArray<Device>>
@@ -49,6 +51,7 @@ export interface DevicePlatformDriver {
   readonly create: (
     name: string,
     model: SimulatorModelId | null,
+    locale: DeviceLocale | null,
     onStep: (step: PrepareStep) => void,
     onCreated: (id: DeviceId) => Promise<void>,
   ) => Promise<DeviceId>

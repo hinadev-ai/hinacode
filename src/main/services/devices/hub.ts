@@ -29,7 +29,9 @@ const TAKES_CLIENT: ReadonlySet<RpcMethod> = new Set([
   "device.describe",
   "device.launch",
   "device.logs",
+  "device.clipboard",
   "device.install.begin",
+  "device.install.path",
 ])
 
 export const asHubClient = (method: RpcMethod, payload: unknown): Effect.Effect<unknown, never, RemoteAccess> =>

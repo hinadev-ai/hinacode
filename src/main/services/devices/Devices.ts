@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process"
 import { createHash, type Hash, randomUUID } from "node:crypto"
 import { appendFile, mkdir, readdir, rm, stat } from "node:fs/promises"
-import { join } from "node:path"
+import { isAbsolute, join } from "node:path"
 import { promisify } from "node:util"
 import { Clock, Context, Effect, Layer, Schedule, Schema, Stream } from "effect"
 import { SqlClient } from "effect/sql"
@@ -21,6 +21,7 @@ import {
   type DeviceFrame,
   type DeviceHost,
   type DeviceId,
+  type DeviceLocale,
   type DevicePlatform,
   type InstallKind,
   type PickedDeviceElement,
@@ -63,6 +64,7 @@ export class Devices extends Context.Service<
       threadId: string,
       model?: SimulatorModelId,
       client?: DeviceClient,
+      locale?: DeviceLocale,
     ) => Effect.Effect<ThreadDevice, DevicesError>
     readonly detach: (threadId: string, deviceId: DeviceId | null) => Effect.Effect<void, DevicesError>
     readonly delete: (threadId: string, deviceId: DeviceId) => Effect.Effect<void, DevicesError>
@@ -106,11 +108,12 @@ export class Devices extends Context.Service<
     readonly setup: (requirement: Requirement) => Effect.Effect<DeviceHost, DevicesError>
     readonly checks: () => Effect.Effect<ReadonlyArray<DeviceCheck>, DevicesError>
     readonly logs: (input: RpcRequest<"device.logs">) => Effect.Effect<RpcResponse<"device.logs">, DevicesError>
+    readonly clipboard: (
+      input: RpcRequest<"device.clipboard">,
+    ) => Effect.Effect<RpcResponse<"device.clipboard">, DevicesError>
     readonly install: (
-      threadId: string,
-      device: string | undefined,
-      path: string,
-    ) => Effect.Effect<RpcResponse<"device.install.end">, DevicesError>
+      input: RpcRequest<"device.install.path">,
+    ) => Effect.Effect<RpcResponse<"device.install.path">, DevicesError>
     readonly uploadBegin: (
       input: RpcRequest<"device.install.begin">,
     ) => Effect.Effect<RpcResponse<"device.install.begin">, DevicesError>
@@ -142,14 +145,16 @@ interface Upload {
 }
 
 const UPLOAD_IDLE_MS = 60_000
+const AGENT_LOCALE: DeviceLocale = "en-US"
 const platformOfKind: Record<InstallKind, DevicePlatform> = { app: "ios", apk: "android" }
 const execFileAsync = promisify(execFile)
 
 const installKindOf = async (path: string): Promise<InstallKind> => {
+  if (!isAbsolute(path)) throw new DevicesError({ message: "Pass an absolute path." })
   const info = await stat(path).catch(() => null)
   if (info?.isFile() && path.endsWith(".apk")) return "apk"
   if (info?.isDirectory() && path.replace(/\/+$/, "").endsWith(".app")) return "app"
-  throw new DevicesError({ message: "Install an iOS .app directory or an Android .apk file that exists." })
+  throw new DevicesError({ message: `${path} is not an existing .app directory or .apk file.` })
 }
 
 const unpackApp = async (archive: string, into: string) => {
@@ -521,7 +526,12 @@ const make = (options: DevicesOptions) =>
       return name
     }
 
-    const createFor = async (threadId: string, model: SimulatorModelId | null, client: DeviceClient | null) => {
+    const createFor = async (
+      threadId: string,
+      model: SimulatorModelId | null,
+      locale: DeviceLocale | null,
+      client: DeviceClient | null,
+    ) => {
       const running = preparing.get(keyOf(threadId, NEW))
       if (running) return running
       const name = await nameFor(threadId)
@@ -529,7 +539,7 @@ const make = (options: DevicesOptions) =>
         onStep("creating")
         let created: DeviceId | null = null
         try {
-          return await options.drivers.ios.create(name, model, onStep, async (deviceId) => {
+          return await options.drivers.ios.create(name, model, locale, onStep, async (deviceId) => {
             created = deviceId
             await writeRow(threadId, { deviceId, owned: true }, client)
           })
@@ -577,7 +587,7 @@ const make = (options: DevicesOptions) =>
         if (device !== undefined) {
           throw new DevicesError({ message: "No device is attached to this thread. Leave out `device` to create one." })
         }
-        const created = await settle(threadId, await createFor(threadId, null, client ?? null))
+        const created = await settle(threadId, await createFor(threadId, null, AGENT_LOCALE, client ?? null))
         return { state: created, live: connect(created.device.id) }
       }
       const wanted = device?.trim().toLowerCase()
@@ -1016,10 +1026,10 @@ const make = (options: DevicesOptions) =>
             else attaching.set(deviceId, count)
           }
         }),
-      create: (threadId, model, client) =>
+      create: (threadId, model, client, locale) =>
         attempt(async () => {
           if (current(threadId, NEW)?.phase === "failed") removeState(threadId, NEW)
-          return createFor(threadId, model ?? null, client ?? null)
+          return createFor(threadId, model ?? null, locale ?? null, client ?? null)
         }),
       detach: (threadId, deviceId) => attempt(() => detachNow(threadId, deviceId)),
       delete: (threadId, deviceId) =>
@@ -1119,8 +1129,14 @@ const make = (options: DevicesOptions) =>
           const text = await driverOf(state.device.id).logs(state.device.id, app ?? null, sinceSeconds)
           return { device: state.device.name, text }
         }),
-      install: (threadId, device, path) =>
-        attempt(async () => installOn(await installTarget(threadId, device, await installKindOf(path)), path)),
+      clipboard: ({ threadId, device, text, client }) =>
+        attempt(async () => {
+          const { state } = await chosen(threadId, device, client)
+          const read = await driverOf(state.device.id).clipboard(state.device.id, text ?? null)
+          return { device: state.device.name, text: read }
+        }),
+      install: ({ threadId, device, path, client }) =>
+        attempt(async () => installOn(await installTarget(threadId, device, await installKindOf(path), client), path)),
       uploadBegin,
       uploadChunk,
       uploadEnd,
