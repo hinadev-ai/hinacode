@@ -127,6 +127,20 @@ export const DeviceUrl = Schema.String.check(
 
 export const DeviceApp = Schema.String.check(Schema.isMaxLength(300))
 
+export const DeviceKey = Schema.Literals([
+  "return",
+  "delete",
+  "forwardDelete",
+  "tab",
+  "escape",
+  "up",
+  "down",
+  "left",
+  "right",
+  "selectAll",
+])
+export type DeviceKey = typeof DeviceKey.Type
+
 export const AgentAction = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("tap"), x: Fraction, y: Fraction }),
   Schema.Struct({
@@ -141,6 +155,8 @@ export const AgentAction = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("button"), button: DeviceButton }),
   Schema.Struct({ kind: Schema.Literal("launch"), app: DeviceApp }),
   Schema.Struct({ kind: Schema.Literal("openUrl"), url: DeviceUrl }),
+  Schema.Struct({ kind: Schema.Literal("key"), key: DeviceKey, repeat: Schema.Int }),
+  Schema.Struct({ kind: Schema.Literal("keyboard"), shown: Schema.Boolean }),
 ])
 export type AgentAction = typeof AgentAction.Type
 
@@ -199,6 +215,7 @@ export const DeviceCommand = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("posture"), posture: DevicePosture }),
   Schema.Struct({ kind: Schema.Literal("appearance"), mode: Schema.Literals(["light", "dark"]) }),
   Schema.Struct({ kind: Schema.Literal("openUrl"), url: DeviceUrl }),
+  Schema.Struct({ kind: Schema.Literal("softwareKeyboard"), shown: Schema.Boolean }),
 ])
 export type DeviceCommand = typeof DeviceCommand.Type
 
@@ -251,7 +268,7 @@ const Steps = Schema.Array(Schema.Array(DeviceCommand).check(Schema.isMaxLength(
 
 export const AgentInput = Schema.Struct({
   steps: Steps,
-  gapMs: Schema.optionalKey(Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 5000 }))),
+  gapMs: Schema.optionalKey(Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 10_000 }))),
   release: Schema.optionalKey(Schema.Array(DeviceCommand).check(Schema.isMaxLength(128))),
 })
 export type AgentInput = typeof AgentInput.Type

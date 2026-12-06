@@ -29,6 +29,7 @@ const TAKES_CLIENT: ReadonlySet<RpcMethod> = new Set([
   "device.describe",
   "device.launch",
   "device.logs",
+  "device.clipboard",
   "device.install.begin",
   "device.install.path",
 ])

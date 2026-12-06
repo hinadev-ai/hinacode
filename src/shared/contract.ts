@@ -309,6 +309,15 @@ export const RpcMethods = {
     }),
     Schema.Struct({ device: Schema.String, text: Schema.String }),
   ),
+  "device.clipboard": rpc(
+    Schema.Struct({
+      threadId: Schema.String,
+      device: Schema.optionalKey(DeviceTarget),
+      text: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(10_000))),
+      client: Schema.optionalKey(DeviceClient),
+    }),
+    Schema.Struct({ device: Schema.String, text: Schema.NullOr(Schema.String) }),
+  ),
   "device.install.begin": rpc(
     Schema.Struct({
       threadId: Schema.String,
@@ -954,6 +963,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "device.describe": "read",
   "device.launch": "mutation",
   "device.logs": "read",
+  "device.clipboard": "mutation",
   "device.install.begin": "mutation",
   "device.install.path": "mutation",
   "device.install.chunk": "mutation",

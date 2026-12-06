@@ -52,13 +52,26 @@ const LANDSCAPE_LEFT = 3
 
 const LEFT_SHIFT = 0xe1
 
-const run = (command: string, args: ReadonlyArray<string>, timeout = 60_000): Promise<Buffer> =>
+interface RunOptions {
+  readonly input?: string
+  readonly env?: NodeJS.ProcessEnv
+}
+
+const run = (
+  command: string,
+  args: ReadonlyArray<string>,
+  timeout = 60_000,
+  { input, env }: RunOptions = {},
+): Promise<Buffer> =>
   new Promise((resolve, reject) => {
     const child = spawn(command, args, {
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "pipe"],
       timeout,
       killSignal: "SIGKILL",
+      ...(env && { env }),
     })
+    child.stdin.on("error", () => {})
+    child.stdin.end(input)
     const stdout: Array<Buffer> = []
     let stderr = ""
     child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk))
@@ -72,6 +85,9 @@ const run = (command: string, args: ReadonlyArray<string>, timeout = 60_000): Pr
   })
 
 const simctl = (args: ReadonlyArray<string>, timeout?: number) => run("xcrun", ["simctl", ...args], timeout)
+
+// FIXME: pbcopy and pbpaste mangle non-ASCII text unless the locale is UTF-8
+const UTF8_ENV = { ...process.env, LANG: "en_US.UTF-8" }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -427,7 +443,7 @@ export const makeIosDriver = (options: IosDriverOptions): DevicePlatformDriver =
           return usage === undefined ? undefined : input(`key ${usage} ${command.phase}`)
         }
         case "text": {
-          // FIXME: `simctl pbcopy` leaves the pasteboard empty on the iOS 27 runtime
+          // FIXME: the guest ignores Cmd+V from the simulator's HID keyboard, so text cannot be pasted after `simctl pbcopy`
           const strokes = keystrokesFor(command.text)
           if (!strokes) throw new DeviceError("The simulator keyboard can only type text on a US layout.")
           for (const { usage, shift } of strokes) {
@@ -452,6 +468,8 @@ export const makeIosDriver = (options: IosDriverOptions): DevicePlatformDriver =
         case "openUrl":
           await simctl(["openurl", udid, command.url])
           return
+        case "softwareKeyboard":
+          return input(`hardwareKeyboard ${command.shown ? "off" : "on"}`)
       }
     }
 
@@ -655,6 +673,12 @@ export const makeIosDriver = (options: IosDriverOptions): DevicePlatformDriver =
       const filter = app === null ? [] : ["--predicate", `process == "${await executableOf(udid, app)}"`]
       const show = ["log", "show", "--last", `${sinceSeconds}s`, "--style", "compact", ...filter]
       return lastLines((await simctl(["spawn", udid, ...show])).toString())
+    },
+    clipboard: async (id, text) => {
+      const udid = udidOf(id)
+      if (text === null) return (await run("xcrun", ["simctl", "pbpaste", udid], 60_000, { env: UTF8_ENV })).toString()
+      await run("xcrun", ["simctl", "pbcopy", udid], 60_000, { input: text, env: UTF8_ENV })
+      return null
     },
     audio: notBuiltYet,
   }
