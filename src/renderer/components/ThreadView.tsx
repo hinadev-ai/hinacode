@@ -101,6 +101,7 @@ export function ThreadView({ thread, agent, actions, overlay }: ThreadViewProps)
         </div>
         <div
           ref={dockRef}
+          data-composer-dock
           data-centered={centered}
           data-loaded={loaded}
           className={cn(
