@@ -593,6 +593,7 @@ const handlers: Handlers = {
   "device.launch": ({ threadId, device, app, client }) =>
     Devices.use((devices) => devices.launch(threadId, device, app, client)),
   "device.logs": (input) => Devices.use((devices) => devices.logs(input)),
+  "device.clipboard": (input) => Devices.use((devices) => devices.clipboard(input)),
   "device.install.begin": (input) => Devices.use((devices) => devices.uploadBegin(input)),
   "device.install.path": (input) => Devices.use((devices) => devices.install(input)),
   "device.install.chunk": (input) => Devices.use((devices) => devices.uploadChunk(input)),

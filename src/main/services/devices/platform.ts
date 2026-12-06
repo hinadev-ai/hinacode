@@ -41,6 +41,7 @@ export interface DevicePlatformDriver {
   readonly setup: (requirement: Requirement) => Promise<void>
   readonly install: (id: DeviceId, path: string) => Promise<string | null>
   readonly logs: (id: DeviceId, app: string | null, sinceSeconds: number) => Promise<string>
+  readonly clipboard: (id: DeviceId, text: string | null) => Promise<string | null>
   readonly audio: (id: DeviceId, onPcm: (pcm: Buffer) => void) => Promise<AudioLink>
   readonly support: () => Promise<PlatformSupport>
   readonly list: () => Promise<ReadonlyArray<Device>>

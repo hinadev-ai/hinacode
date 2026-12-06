@@ -21,6 +21,7 @@ export const unavailableDriver = (support: PlatformSupport): DevicePlatformDrive
     setup: refuse,
     install: refuse,
     logs: refuse,
+    clipboard: refuse,
     audio: refuse,
   }
 }
