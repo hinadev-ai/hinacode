@@ -111,3 +111,20 @@ test("double-clicking the sash resets the width", async () => {
 
   await expect.poll(() => onReset.mock.calls.length).toBe(1)
 })
+
+test("a window resize aborts an active drag and removes its shield", async () => {
+  const { x, y } = await renderWorkspace()
+
+  await mouse("mousePressed", x, y)
+  try {
+    await mouse("mouseMoved", x - 80, y)
+    await expect.poll(() => document.querySelector("[data-workspace-shield]") !== null).toBe(true)
+
+    await page.viewport(900, 400)
+
+    await expect.poll(() => document.querySelector("[data-workspace-shield]")).toBeNull()
+    expect(layout()).toEqual({ sidebarOpen: true, sidebarWidth: 300, sidePanelOpen: true, sidePanelWidth: 300 })
+  } finally {
+    await mouse("mouseReleased", x - 80, y)
+  }
+})

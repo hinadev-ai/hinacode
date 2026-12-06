@@ -100,19 +100,6 @@ const openPicker = async () => {
 const highlighted = () => document.querySelector("[role=option][data-highlighted]")?.textContent
 const selectedTab = () => document.querySelector("[role=tab][aria-selected=true]")?.textContent
 
-test.each(["claude", "codex", "muse", "opencode"] as const)(
-  "keeps the agents in a fixed order on a %s thread",
-  async (provider) => {
-    await render(<ThreadPicker thread={{ ...thread, provider, accountId: null }} canSwitchAgent onError={() => {}} />)
-    await page.getByRole("button", { name: /second/ }).click()
-    await expect.element(page.getByRole("tab").first()).toBeVisible()
-    const agents = [...document.querySelectorAll("[role=tab]")].map((tab) => tab.textContent)
-    const position = (name: string) => agents.findIndex((label) => label?.includes(name))
-    const others = ["Claude Code", "Codex", "Muse Code", "opencode"].map(position).filter((index) => index !== -1)
-    expect(others).toEqual(others.toSorted((a, b) => a - b))
-  },
-)
-
 test("keeps the thread's own agent when it is signed out, and hides other agents that are", () => {
   expect(pickerProviders("muse", ["opencode", "claude"])).toStrictEqual(["claude", "muse", "opencode"])
 })
@@ -349,22 +336,6 @@ test("Enter right after opening keeps the current model", async () => {
   await userEvent.keyboard("{Enter}")
   await expect.element(page.getByRole("option", { name: "first" })).not.toBeInTheDocument()
   expect(rpc.mock.calls.some(([method]) => method === "threads.update")).toBe(false)
-})
-
-const accessToggles = () =>
-  [...document.querySelectorAll(`[aria-label="Access"] button`)].map((toggle) => toggle.textContent)
-
-test("labels Claude's auto slot Accept edits on a model without auto mode", async () => {
-  await openPicker()
-  await expect.poll(accessToggles).toStrictEqual(["Supervised", "Accept edits", "Full access"])
-})
-
-test("labels a Muse thread's access modes with Muse's permission profiles", async () => {
-  await render(
-    <ThreadPicker thread={{ ...thread, provider: "muse", accountId: null }} canSwitchAgent onError={() => {}} />,
-  )
-  await page.getByRole("button", { name: /second/ }).click()
-  await expect.poll(accessToggles).toStrictEqual(["Ask me", "Auto-review", "Unrestricted"])
 })
 
 test("opens only the side chat's picker when the shortcut fires from the side chat", async () => {

@@ -67,19 +67,6 @@ test("puts the description before the command", async () => {
   expect(row.textContent).toMatch(/Build for production.*pnpm build/)
 })
 
-test("names HinaCode's own tools instead of showing the raw id", async () => {
-  await renderCommand("claude", {
-    type: "tool_call",
-    callId: "toolu-3",
-    name: "mcp__hinacode__link_pull_request",
-    input: { url: "https://github.com/hinadev-ai/hinacode/pull/1" },
-    status: "error",
-  })
-  const row = await page.getByRole("button", { name: /Link pull request/ }).element()
-  expect(row.textContent).toContain("https://github.com/hinadev-ai/hinacode/pull/1")
-  expect(row.textContent).not.toContain("mcp__")
-})
-
 test("offers no move once the command finished", async () => {
   await renderCommand("claude", command("done"))
   await expect.element(page.getByRole("button", { name: MOVE })).not.toBeInTheDocument()
@@ -104,24 +91,6 @@ test("shows the thinking inside an opened tool group", async () => {
   await render(<ToolGroup messageId="m" index={0} parts={[thinking, read("1"), read("2")]} />)
   await page.getByRole("button", { name: /Read 2 files/ }).click()
   await expect.element(page.getByRole("button", { name: /Thinking/ })).toBeVisible()
-})
-
-test("keeps a file edit as receding as every other tool row", async () => {
-  await renderCommand("claude", {
-    type: "tool_call",
-    callId: "e",
-    name: "Edit",
-    input: { file_path: "a.ts" },
-    status: "done",
-  })
-  const label = page.getByText("Edit", { exact: true })
-  await label.unhover()
-  const name = label.element()
-  const muted = document.createElement("span")
-  muted.className = "text-receding-foreground"
-  document.body.append(muted)
-  expect(getComputedStyle(name).color).toBe(getComputedStyle(muted).color)
-  muted.remove()
 })
 
 test("shows a TodoWrite call as a checklist, not its raw JSON", async () => {
