@@ -1,6 +1,17 @@
 import type { Attachment } from "@shared/domain.ts"
-import { beforeEach, expect, it } from "vitest"
+import { beforeEach, expect, it, vi } from "vitest"
 import { type DraftImage, useDrafts } from "./drafts"
+
+vi.mock("@/lib/storage", () => {
+  const items = new Map<string, string>()
+  return {
+    documentStorage: {
+      getItem: (name: string) => items.get(name) ?? null,
+      setItem: (name: string, value: string) => void items.set(name, value),
+      removeItem: (name: string) => void items.delete(name),
+    },
+  }
+})
 
 const image = (id: string): DraftImage => ({
   attachment: {
