@@ -87,7 +87,12 @@ const run = (
 const simctl = (args: ReadonlyArray<string>, timeout?: number) => run("xcrun", ["simctl", ...args], timeout)
 
 // FIXME: pbcopy and pbpaste mangle non-ASCII text unless the locale is UTF-8
-const UTF8_ENV = { ...process.env, LANG: "en_US.UTF-8" }
+const utf8Env = (): NodeJS.ProcessEnv => {
+  const env: NodeJS.ProcessEnv = { ...process.env, LANG: "en_US.UTF-8" }
+  delete env["LC_ALL"]
+  delete env["LC_CTYPE"]
+  return env
+}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -676,8 +681,9 @@ export const makeIosDriver = (options: IosDriverOptions): DevicePlatformDriver =
     },
     clipboard: async (id, text) => {
       const udid = udidOf(id)
-      if (text === null) return (await run("xcrun", ["simctl", "pbpaste", udid], 60_000, { env: UTF8_ENV })).toString()
-      await run("xcrun", ["simctl", "pbcopy", udid], 60_000, { input: text, env: UTF8_ENV })
+      const env = utf8Env()
+      if (text === null) return (await run("xcrun", ["simctl", "pbpaste", udid], 60_000, { env })).toString()
+      await run("xcrun", ["simctl", "pbcopy", udid], 60_000, { input: text, env })
       return null
     },
     audio: notBuiltYet,
