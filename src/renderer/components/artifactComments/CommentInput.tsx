@@ -9,6 +9,7 @@ import type { Project, Thread } from "../../../shared/domain.ts"
 import { mentionableThreads, threadMention } from "../../../shared/mentions.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
 import { projectsAtom } from "../../lib/rpc.ts"
+import { scrollIntoViewNearest } from "../../lib/scrollIntoViewNearest.ts"
 import { m } from "../../paraglide/messages.js"
 import { useThreads } from "../../stores/threads.ts"
 import { ProviderIcon } from "../ProviderIcon.tsx"
@@ -25,8 +26,6 @@ function useMentionableThreads(threadId: string): ReadonlyArray<Thread> {
   if (thread === undefined) return []
   return mentionableThreads(thread, Object.values(byId), projects).sameMachine
 }
-
-const scrollIntoViewNearest = (option: HTMLElement | null) => option?.scrollIntoView({ block: "nearest" })
 
 export function CommentInput({
   threadId,

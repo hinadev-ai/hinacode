@@ -10,6 +10,7 @@ import {
 import type { TerminalSession } from "../../shared/domain.ts"
 import { terminalMention } from "../../shared/mentions.ts"
 import { TERMINAL_HEIGHT_BOUNDS } from "../lib/panelSize.ts"
+import { scrollIntoViewNearest } from "../lib/scrollIntoViewNearest.ts"
 import { terminalLabel } from "../lib/terminalLabel.ts"
 import { attachTerminal, focusTerminal, showTerminal, terminalSelection } from "../lib/terminalScreens.ts"
 import { m } from "../paraglide/messages.js"
@@ -116,6 +117,7 @@ function OpenDrawer({ threadId, sessions, activeId }: OpenDrawerProps) {
                 key={session.id}
                 session={session}
                 name={terminalLabel(session, index)}
+                active={session.id === activeId}
                 onClose={() => {
                   const name = terminalLabel(session, index)
                   if (session.command === null) void terminals().close(threadId, session.id)
@@ -189,10 +191,17 @@ function CloseRunningDialog({ target, onCancel, onClose }: CloseRunningDialogPro
   )
 }
 
-function SessionTab({ session, name, onClose }: { session: TerminalSession; name: string; onClose: () => void }) {
+interface SessionTabProps {
+  readonly session: TerminalSession
+  readonly name: string
+  readonly active: boolean
+  readonly onClose: () => void
+}
+
+function SessionTab({ session, name, active, onClose }: SessionTabProps) {
   const exited = session.status === "exited"
   return (
-    <div className="group/session flex items-center">
+    <div ref={active ? scrollIntoViewNearest : undefined} className="group/session flex items-center">
       <TabsTrigger value={session.id} className="h-6 flex-none gap-1.5 px-2 text-xs">
         {name}
         {session.command && (
