@@ -176,7 +176,7 @@ function RoutineForm({ state, projects, onDone }: RoutineFormProps) {
         >
           <SelectTrigger aria-label={m.routines_project_label()} className="max-w-56 shrink-0">
             <ProjectIcon projectId={draft.projectId} letterOf={project?.name} className="size-4" />
-            <SelectValue className="truncate" />
+            <SelectValue />
           </SelectTrigger>
           <SelectContent>
             {projectItems.map((item) => (
@@ -314,7 +314,7 @@ function AgentFields({ environment, providers, provider, defaultModel, model, ef
       {listed.length > 0 ? (
         <Select items={modelItems} value={model} onValueChange={(next) => typeof next === "string" && pickModel(next)}>
           <SelectTrigger size="sm" aria-label={m.thread_model_label()} className={cn(pillClass, "max-w-48")}>
-            <SelectValue className="truncate" />
+            <SelectValue />
           </SelectTrigger>
           <SelectContent>
             {modelItems.map((item) => (
