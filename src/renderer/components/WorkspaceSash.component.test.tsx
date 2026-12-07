@@ -57,6 +57,8 @@ const mouse = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number,
 async function renderWorkspace(onResetSidePanel?: () => void) {
   useUi.setState({ sidebarOpen: true, sidebarWidth: 300, sidePanelOpen: true, sidePanelWidth: 300 })
   await page.viewport(1200, 400)
+  // FIXME: page.viewport() resolves before its resize event fires, and a drag pressed before that misses the sash and is aborted
+  await new Promise(requestAnimationFrame)
   await render(<Workspace onResetSidePanel={onResetSidePanel} />)
   const sash = page.getByRole("separator", { name: "Resize side panel" }).element().getBoundingClientRect()
   return { x: sash.left + sash.width / 2, y: sash.top + sash.height / 2 }
