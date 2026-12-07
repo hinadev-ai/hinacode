@@ -16,19 +16,21 @@ A developer who reviews pull requests in HinaCode can only reach the ones linked
 ### Pull requests page
 
 1. Open it from the sidebar entry under Routines, from the command palette ("Open pull requests"), or with its keybinding when the user assigns one.
-2. The page lists open pull requests, grouped by project. A multi-repository project shows one group per child repository. Groups load one by one, so a slow host never blocks the rest.
-3. The toolbar holds a search field and four filters: involvement (All, Reviewing, Authored), drafts (All, Only drafts, Hide drafts), review (Any, Approved, Changes requested, Review required, No review) and checks (Any, Passing, Failing, Pending, No checks). A Views menu lists saved views and offers "Save current view". Views and the current filters live in `localStorage`, so they survive a restart and reopening the page.
-4. A row shows the status icon, number, title, author, branch, checks, review state, line counts, and the linked thread when one exists.
-5. Selecting a row (click, or arrow keys and Enter) opens the pull request beside the list in the same detail panel the thread uses. The row menu offers "Work on PR", which starts a worktree thread on the pull request branch through the existing `checkoutPullRequest` path, "Open linked thread" and "Open on GitHub". Refresh rereads every group from the host.
+2. The page lists open pull requests, grouped by project. A multi-repository project shows one group per child repository. Groups load one by one, so a slow host never blocks the rest. Grouping by Triage sorts every project's pull requests into Needs attention (failing checks, changes requested, or a review requested from the viewer), Ready to merge, In progress and Drafts, and labels each row with its repository when more than one is listed. Within a repository, a pull request based on another one nests under it.
+3. The toolbar holds a search field, a Filter menu and a Group by menu. The Filter menu starts with three quick filters, Needs attention, Ready and In threads, each with its count, followed by one submenu per filter: involvement (All, Reviewing, Authored), drafts (All, Only drafts, Hide drafts), review (Any, Approved, Changes requested, Review required, No review) and checks (Any, Passing, Failing, Pending, No checks). Every filter that differs from its default shows as a chip under the search field, and the chip removes it. A Views menu lists saved views and offers "Save current view". Views and the current filters live in `localStorage`, so they survive a restart and reopening the page.
+4. A row shows the status icon, number, title, author, branch (`base ← head` when the base is not the default branch), checks, review state or a Ready badge, line counts, and the linked thread with a dot while its agent runs or waits. Hovering a row without a linked thread shows "Work on PR".
+5. Selecting a row (click, arrow keys and Enter, or `j` and `k` from anywhere on the page) opens the pull request beside the list in the same detail panel the thread uses. The row menu offers "Work on PR", which starts a worktree thread on the pull request branch through the existing `checkoutPullRequest` path, "Open linked thread" and "Open on GitHub". Refresh rereads every group from the host. With nothing selected, the detail side offers the top pull request that needs attention and the top one ready to merge.
 
 ### A pull request as a tab
 
 1. Opening a pull request from a linked pull request row, a pull request link in chat (a plain click, while Cmd/Ctrl+Click keeps opening the browser), the thread overview, or the page's "Open in thread" opens it in the thread's side panel.
 2. The detail panel has four sub-tabs: Summary (description, checks, attention callouts, comments, composer), Guide, Timeline and Code. Each open pull request remembers its own sub-tab, and the Summary tab keeps its scroll position, folded sections and the unsent comment across tab and thread switches. The unsent comment also survives a reload.
-3. Timeline lists commits and conversation events, newest first.
-4. When the head moves while the panel is open, a banner reads "New commits were pushed" with "Load new commits". Until the developer loads them, Merge and the review buttons stay disabled. The merge itself also passes the head the developer saw, so the host refuses it if the head moved in the meantime.
-5. While checks run, the merge menu offers "Merge when checks pass" on GitHub and GitLab. An armed auto-merge shows a "Cancel auto-merge" action.
-6. Review threads on the Summary tab can be resolved and reopened. A resolved thread is folded, and unfolding one keeps it open across tab switches.
+3. Timeline lists commits and conversation events, newest first, filtered to All, Discussion (comments from people) or Commits. Consecutive bot comments fold into one "N automated updates" row, and excerpts skip the hidden markup bots leave in their bodies.
+4. The Checks section on Summary stays folded when every check passed, with a summary such as "20 passed", and opens by itself while one fails or runs.
+5. A pull request tab shows its status icon, number and title, plus the checks icon while checks fail or run.
+6. When the head moves while the panel is open, a banner reads "New commits were pushed" with "Load new commits". Until the developer loads them, Merge and the review buttons stay disabled. The merge itself also passes the head the developer saw, so the host refuses it if the head moved in the meantime.
+7. While checks run, the merge menu offers "Merge when checks pass" on GitHub and GitLab. An armed auto-merge shows a "Cancel auto-merge" action.
+8. Review threads on the Summary tab can be resolved and reopened. A resolved thread is folded, and unfolding one keeps it open across tab switches.
 
 Keyboard path: the page's search field takes focus on open, Tab reaches the filters and the list, arrow keys move between rows, Enter opens the selection, and Escape returns focus to the list from the detail panel.
 
@@ -68,7 +70,12 @@ PullRequestFilters = {
 SavedPullRequestView = { id: string; name: string; filters: PullRequestFilters }
 ```
 
-`filterPullRequests(items, filters)` is a pure function, so the page and its tests share one rule.
+```ts
+PullRequestGroupMode = "repository" | "triage" // persisted
+PullRequestLens = "none" | "attention" | "ready" | "threads"
+```
+
+`filterPullRequests(items, filters, { lens, linkedThreads })` and `triageBucketOf(item)` are pure functions, so the page and its tests share one rule.
 
 ### The pull request surface
 
@@ -109,7 +116,7 @@ Close, middle-click, reorder, reopen closed and persistence come with the tab mo
 
 ### Timeline
 
-`github.pullRequestTimeline({ url })` reads the last 100 commits, through GraphQL on GitHub and `glab api .../merge_requests/:iid/commits` on GitLab. The panel reads it only when the Timeline tab opens, and the watcher never does. The renderer caches it per head, so the service keeps no cache that could answer a new head with old commits. Conversation events come from `PullRequestDetail.comments`, which the panel already has. The tab merges the two by date.
+`github.pullRequestTimeline({ url })` reads the last 100 commits, through GraphQL on GitHub and `glab api .../merge_requests/:iid/commits` on GitLab. The panel reads it only when the Timeline tab opens, and the watcher never does. The renderer caches it per head, so the service keeps no cache that could answer a new head with old commits. Conversation events come from `PullRequestDetail.comments`, which the panel already has. `timelineGroups(commits, comments, filter)` in `src/shared/pullRequestTimeline.ts` merges the two by date and folds bot comments, and the desktop panel and the phone app both render its output.
 
 ### Actions
 
@@ -128,7 +135,7 @@ No new input crosses into a shell. Owner, repository and number reach gh as `-f`
 
 ## Out of scope
 
-- The phone app. `apps/mobile` reads its own atoms and has no side panel. A pull request page there is its own feature. The narrow web layout is in scope. The page stacks the list and the detail, and the detail has a back button.
+- A pull request page on the phone. `apps/mobile` has no side panel, and its overview lists linked pull requests only. This change gives the phone's pull request screen a Timeline tab, a Review sheet (Approve, Comment, Request changes, posted with the loaded head) and the merge head guard, and adds search to its overview. The narrow web layout is in scope. The page stacks the list and the detail, and the detail has a back button.
 - Stack actions, such as merging or rebasing a whole stack. The linked pull request list already shows stacks.
 - Marking files viewed on GitHub. `stores/viewedFiles.ts` keeps viewed files locally, and syncing them needs a write per file.
 - Closed and merged pull requests on the page. The page answers "what needs me now".
@@ -141,9 +148,11 @@ No new input crosses into a shell. Owner, repository and number reach gh as `-f`
 
 ## Verification
 
-- `src/renderer/lib/pullRequestFilters.test.ts` covers each filter and their combination.
+- `src/renderer/lib/pullRequestFilters.test.ts` covers each filter, their combination, the lenses and the triage buckets.
+- `src/shared/pullRequestTimeline.test.ts` covers ordering, bot folding, the three filters and excerpt cleanup.
+- `apps/mobile/src/lib/overview.test.ts` covers the overview search.
 - `GitHub.test.ts` covers the repository list read: one batched query for several repositories, the decoded list item, the cache serving a second read, and `fresh` rereading. It also covers merge with a head and with auto, and resolving a review thread.
 - `GitLab.test.ts` covers the merge request list decoder against `GitLab.fixtures.ts`.
-- `PullRequestsPage.component.test.tsx` covers grouping, filtering, saved views and the per-group error.
+- `PullRequestsPage.component.test.tsx` covers grouping, triage grouping, filtering, saved views and the per-group error. `PullRequestPanel.component.test.tsx` covers the folded checks summary and the folded bot updates.
 - `e2e/features/pull-requests.feature` opens the page from the palette, sets filters, saves a view, and reopens the page with the view intact.
-- In the real app, on an isolated instance signed in to gh, open the page, filter to Reviewing, open a pull request, switch sub-tabs, open another one and come back to find the first one's sub-tab and scroll unchanged.
+- In the real app, on an isolated instance signed in to gh, open the page, filter to Reviewing, open a pull request, switch sub-tabs, open another one and come back to find the first one's sub-tab and scroll unchanged. On the iOS simulator, open a linked pull request, switch to Timeline, and open the Review sheet.

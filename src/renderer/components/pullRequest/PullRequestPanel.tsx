@@ -9,7 +9,12 @@ import type { PullRequestDetailTab } from "../../lib/pullRequestSurface.ts"
 import { type EnvironmentId, pullRequestDetailAtom } from "../../lib/rpc.ts"
 import { useSettings } from "../../lib/settings.ts"
 import { m } from "../../paraglide/messages.js"
-import { updatePullRequestView, useDetailTab, usePullRequestView } from "../../stores/pullRequestViews.ts"
+import {
+  recordPullRequestMeta,
+  updatePullRequestView,
+  useDetailTab,
+  usePullRequestView,
+} from "../../stores/pullRequestViews.ts"
 import { PullRequestMetadata } from "../PullRequestMetadata.tsx"
 import { Button } from "../ui/button.tsx"
 import { SkeletonList } from "../ui/skeleton.tsx"
@@ -68,6 +73,10 @@ function PullRequestArticle({ pullRequest }: { pullRequest: PullRequestDetail })
   const [chosenTab, setTab] = useDetailTab(url)
   const tab = tabs.includes(chosenTab) ? chosenTab : "summary"
   const { head, stale } = useRememberedHead(pullRequest)
+
+  useEffect(() => {
+    recordPullRequestMeta([[url, { status: pullRequest.status, title: pullRequest.title, checks: pullRequest.checks }]])
+  }, [url, pullRequest.status, pullRequest.title, pullRequest.checks])
 
   return (
     <article aria-label={pullRequest.title} className="flex flex-col gap-4">

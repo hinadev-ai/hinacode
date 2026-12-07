@@ -1,6 +1,6 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import { AsyncResult } from "effect/reactivity"
-import { createContext, type ReactNode, use, useTransition } from "react"
+import { createContext, type ReactNode, use, useEffect, useTransition } from "react"
 import type { PullRequestStatus, Thread } from "../../shared/domain.ts"
 import { codeHostOfUrl, pullRequestNumberLabel, repositoryOfPullRequestUrl } from "../../shared/codeHost.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
@@ -11,6 +11,7 @@ import { cn } from "../lib/utils.ts"
 import { useOpenThreadEnvironment, useThreadEnvironment } from "../lib/environments.ts"
 import { m } from "../paraglide/messages.js"
 import { loadPullRequestsAtom, usePullRequests } from "../stores/pullRequests.ts"
+import { recordPullRequestMeta } from "../stores/pullRequestViews.ts"
 import { useUi } from "../stores/ui.ts"
 import { useWorktrees } from "../stores/worktrees.ts"
 import { LineCounts } from "./LineCounts.tsx"
@@ -204,8 +205,12 @@ function LinkedPullRequestRow({ url, children }: { url: string; children: ReactN
   const list = use(LinkedListContext)
   const environment = useOpenThreadEnvironment()
   const status = useAtomValue(pullRequestStatusAtom(environment, url))
-  if (list === null) return null
   const pullRequest = AsyncResult.isSuccess(status) ? status.value : undefined
+  useEffect(() => {
+    if (!pullRequest) return
+    recordPullRequestMeta([[url, { status: pullRequest.status, title: pullRequest.title, checks: pullRequest.checks }]])
+  }, [url, pullRequest])
+  if (list === null) return null
   const selected = list.selected === url
   const host = codeHostOfUrl(url)
 

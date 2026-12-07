@@ -7,6 +7,7 @@ import { GroupedCard, SectionHeading } from "@/components/grouped-card"
 import { Icon, type IconName } from "@/components/icon"
 import { Reveal, Spinner } from "@/components/motion"
 import { NewThreadSheet } from "@/components/new-thread-sheet"
+import { SearchField } from "@/components/search-field"
 import { Button, EmptyState, Notice } from "@/components/ui"
 import { CalloutColors, HIT, mono, type Palette, READABLE_WIDTH } from "@/constants/theme"
 import { useNow } from "@/hooks/use-now"
@@ -16,6 +17,7 @@ import { copy } from "@/lib/copy"
 import { openWebUrl } from "@/lib/open-url"
 import {
   issueDraft,
+  matchesOverviewQuery,
   type OverviewPullRequest,
   type PullRequestNeed,
   type PullRequestProgress,
@@ -55,6 +57,7 @@ export default function PullRequestsScreen() {
   const threads = useThreads((state) => state.byId)
   const [refreshing, setRefreshing] = useState(false)
   const [issue, setIssue] = useState<LinearIssue | null>(null)
+  const [query, setQuery] = useState("")
 
   const overview = pullRequestOverview(Object.values(linksByThread).flat(), threads, pullRequests, now)
   useReadOnFocus(connected, overview.urls.join("\n"))
@@ -75,6 +78,12 @@ export default function PullRequestsScreen() {
     { label: copy("mobile_overview_merged"), rows: overview.merged },
     { label: copy("mobile_overview_unknown"), rows: overview.unknown },
   ].filter((group) => group.rows.length > 0)
+  const shown = groups
+    .map((group) => ({
+      ...group,
+      rows: group.rows.filter((row) => matchesOverviewQuery(row, threads[row.threadId]?.title, query)),
+    }))
+    .filter((group) => group.rows.length > 0)
 
   return (
     <>
@@ -83,6 +92,8 @@ export default function PullRequestsScreen() {
         style={{ backgroundColor: theme.background }}
         contentContainerStyle={styles.page}
         contentInsetAdjustmentBehavior="automatic"
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -94,14 +105,28 @@ export default function PullRequestsScreen() {
       >
         <View style={styles.column}>
           {!connected && <Notice text={copy("mobile_overview_offline")} />}
+          {groups.length > 0 && (
+            <SearchField
+              testID="overview-search"
+              value={query}
+              onChange={setQuery}
+              placeholder={copy("mobile_overview_search_placeholder")}
+              clearLabel={copy("mobile_search_clear")}
+            />
+          )}
           {groups.length === 0 ? (
             <EmptyState
               icon="RiGitPullRequestLine"
               title={copy("mobile_overview_pull_requests_empty")}
               hint={copy("mobile_overview_pull_requests_empty_hint")}
             />
+          ) : shown.length === 0 ? (
+            <View style={styles.noMatch}>
+              <Text style={[styles.metaText, { color: theme.textMuted }]}>{copy("mobile_overview_none_match")}</Text>
+              <Button label={copy("mobile_search_clear")} onPress={() => setQuery("")} style={styles.retry} />
+            </View>
           ) : (
-            groups.map((group) => (
+            shown.map((group) => (
               <View key={group.label}>
                 <SectionHeading label={group.label} count={group.rows.length} />
                 <GroupedCard>
@@ -370,6 +395,7 @@ const styles = StyleSheet.create({
   progressLabel: { flexShrink: 1, fontSize: 14, fontWeight: "500" },
   loading: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingVertical: 24 },
   failed: { gap: 8 },
+  noMatch: { gap: 12, alignItems: "flex-start", paddingVertical: 16 },
   retry: { alignSelf: "flex-start" },
   issueHeader: { gap: 10, paddingHorizontal: 12, paddingBottom: 8 },
   issueTitle: { fontSize: 16, lineHeight: 22 },

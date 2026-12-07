@@ -2,8 +2,10 @@ import { expect, type Page } from "@playwright/test"
 import { Then, When } from "../support/fixtures.ts"
 
 const pageHeading = (page: Page) => page.getByRole("heading", { level: 1, name: "Pull requests", exact: true })
-const involvement = (page: Page, name: string) =>
-  page.getByRole("tablist", { name: "Involvement" }).getByRole("tab", { name, exact: true })
+const openInvolvement = async (page: Page) => {
+  await page.getByRole("button", { name: "Filter pull requests", exact: true }).click()
+  await page.getByRole("menuitem", { name: /^Involvement/ }).click()
+}
 const viewsMenu = (page: Page) => page.getByRole("button", { name: "Views", exact: true })
 
 When("I open the pull requests page from the sidebar", async ({ app }) => {
@@ -23,8 +25,9 @@ When("I open the pull requests page from the command palette", async ({ app }) =
 })
 
 When("I filter pull requests to {string}", async ({ app }, name: string) => {
-  await involvement(app.page, name).click()
-  await expect(involvement(app.page, name)).toHaveAttribute("aria-selected", "true")
+  await openInvolvement(app.page)
+  await app.page.getByRole("menuitemradio", { name, exact: true }).click()
+  await expect(app.page.getByRole("menu")).toHaveCount(0)
 })
 
 When("I save the current pull request view as {string}", async ({ app }, name: string) => {
@@ -50,5 +53,8 @@ Then("the pull request search field is focused", async ({ app }) => {
 })
 
 Then("the pull request involvement filter is {string}", async ({ app }, name: string) => {
-  await expect(involvement(app.page, name)).toHaveAttribute("aria-selected", "true")
+  await openInvolvement(app.page)
+  await expect(app.page.getByRole("menuitemradio", { name, exact: true })).toHaveAttribute("aria-checked", "true")
+  await app.page.keyboard.press("Escape")
+  await app.page.keyboard.press("Escape")
 })

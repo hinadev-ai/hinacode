@@ -6,7 +6,9 @@ import { usePanelLayout } from "../../lib/panelLayout.ts"
 import { m } from "../../paraglide/messages.js"
 import { useExplorer } from "../../stores/explorer.ts"
 import { adjacent, type PanelSurface, selectThreadTabs, usePanelTabs } from "../../stores/panelTabs.ts"
+import { usePullRequestMeta } from "../../stores/pullRequestViews.ts"
 import { type SidePanelViewId, useUi } from "../../stores/ui.ts"
+import { checksIndicator, StatusIcon } from "../pullRequest/indicators.tsx"
 import { Button } from "../ui/button.tsx"
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "../ui/context-menu.tsx"
 import {
@@ -205,6 +207,7 @@ interface TabProps {
 function Tab({ threadId, host, surface, selected, tabbable, showDetail, onClose }: TabProps) {
   const dirty = useExplorer(() => surfaceDirty(surface))
   const missing = useExplorer(() => surfaceMissing(surface))
+  const prMeta = usePullRequestMeta(surface.kind === "pull-request" ? surface.url : "")
   const ref = useRef<HTMLButtonElement>(null)
   const label = surfaceLabel(surface)
   const preview = surface.mode === "preview"
@@ -212,6 +215,7 @@ function Tab({ threadId, host, surface, selected, tabbable, showDetail, onClose 
   const status = [preview && m.viewer_tab_preview(), dirty && m.viewer_unsaved(), missing && m.viewer_tab_missing()]
     .filter(Boolean)
     .join(", ")
+  const fullTitle = prMeta ? `${label} · ${prMeta.title}` : surfaceTitle(surface)
 
   useEffect(() => {
     if (selected) ref.current?.scrollIntoView({ block: "nearest", inline: "nearest" })
@@ -221,7 +225,7 @@ function Tab({ threadId, host, surface, selected, tabbable, showDetail, onClose 
     <div
       data-surface-id={surface.id}
       className={cn(
-        "group relative flex h-7 max-w-52 min-w-0 shrink-0 items-center rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+        "group relative flex h-7 max-w-56 min-w-0 shrink-0 items-center rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground",
         selected && "bg-muted text-foreground hover:bg-muted",
       )}
     >
@@ -235,7 +239,7 @@ function Tab({ threadId, host, surface, selected, tabbable, showDetail, onClose 
         aria-describedby={status ? `${id}-status` : undefined}
         aria-keyshortcuts="Delete"
         tabIndex={tabbable ? 0 : -1}
-        title={surfaceTitle(surface)}
+        title={fullTitle}
         onClick={() => selectSurface(threadId, surface)}
         onDoubleClick={() => keep(threadId, surface)}
         onAuxClick={(event) => {
@@ -243,10 +247,31 @@ function Tab({ threadId, host, surface, selected, tabbable, showDetail, onClose 
         }}
         className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md pr-7 pl-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
       >
-        {createElement(surfaceIcon(surface), { "aria-hidden": true, className: "size-3.5 shrink-0" })}
-        <span className={cn("truncate", preview && "italic", missing && "text-muted-foreground line-through")}>
+        {surface.kind === "pull-request" ? (
+          <StatusIcon status={prMeta?.status} colored className="size-3.5 shrink-0" />
+        ) : (
+          createElement(surfaceIcon(surface), { "aria-hidden": true, className: "size-3.5 shrink-0" })
+        )}
+        <span
+          className={cn(
+            surface.kind === "pull-request" ? "shrink-0 font-mono" : "truncate",
+            preview && "italic",
+            missing && "text-muted-foreground line-through",
+          )}
+        >
           {label}
         </span>
+        {surface.kind === "pull-request" && prMeta?.title && (
+          <span aria-hidden className={cn("min-w-0 truncate text-muted-foreground", preview && "italic")}>
+            {prMeta.title}
+          </span>
+        )}
+        {surface.kind === "pull-request" &&
+          (prMeta?.checks === "failing" || prMeta?.checks === "pending") &&
+          createElement(checksIndicator[prMeta.checks].Icon, {
+            "aria-hidden": true,
+            className: cn("size-3 shrink-0", checksIndicator[prMeta.checks].className),
+          })}
         {showDetail && (
           <span className="min-w-0 shrink-2 truncate text-muted-foreground">{surfaceDetail(surface)}</span>
         )}

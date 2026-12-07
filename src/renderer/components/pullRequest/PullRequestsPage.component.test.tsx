@@ -95,7 +95,12 @@ beforeEach(async () => {
   await page.viewport(1280, 900)
   failing = new Set()
   localStorage.clear()
-  usePullRequestPage.setState({ filters: defaultPullRequestFilters, views: [] })
+  usePullRequestPage.setState({
+    filters: defaultPullRequestFilters,
+    views: [],
+    groupBy: "repository",
+    lens: "none",
+  })
 })
 
 const openPage = async () => {
@@ -137,17 +142,25 @@ test("each project gets a group, and a multi-repository project one list per rep
   await expect.element(page.getByRole("searchbox", { name: "Search pull requests" })).toHaveFocus()
 })
 
+const pickFilter = async (filter: string, option: string) => {
+  await page.getByRole("button", { name: "Filter pull requests", exact: true }).click()
+  await page.getByRole("menuitem", { name: new RegExp(`^${filter}`) }).click()
+  await page.getByRole("menuitemradio", { name: option }).click()
+}
+
+const activeFilters = () => page.getByRole("list", { name: "Active filters" })
+
 test("filters narrow the rows, and filtering everything out offers to clear them", async () => {
   await openPage()
   await expect.element(row("Bump dependencies")).toBeVisible()
 
-  await page.getByRole("tab", { name: "Authored" }).click()
+  await pickFilter("Involvement", "Authored")
   await expect.element(row("Fix login redirect")).toBeVisible()
   await expect.element(row("Bump dependencies")).not.toBeInTheDocument()
 
-  await page.getByRole("tab", { name: "All" }).click()
-  await page.getByRole("combobox", { name: "Drafts" }).click()
-  await page.getByRole("option", { name: "Only drafts" }).click()
+  await page.getByRole("button", { name: "Remove filter Involvement: Authored" }).click()
+  await pickFilter("Drafts", "Only drafts")
+  await expect.element(activeFilters()).toHaveTextContent("Drafts: Only drafts")
   await expect.element(row("Document the CLI")).toBeVisible()
   await expect.element(row("Add billing page")).not.toBeInTheDocument()
 
@@ -160,19 +173,19 @@ test("filters narrow the rows, and filtering everything out offers to clear them
 
 test("a saved view brings its filters back", async () => {
   await openPage()
-  await page.getByRole("tab", { name: "Reviewing" }).click()
+  await pickFilter("Involvement", "Reviewing")
 
   await page.getByRole("button", { name: "Views" }).click()
   await page.getByRole("menuitem", { name: "Save current view" }).click()
   await page.getByRole("textbox", { name: "Name" }).fill("Needs me")
   await page.getByRole("button", { name: "Save", exact: true }).click()
 
-  await page.getByRole("tab", { name: "All" }).click()
+  await page.getByRole("button", { name: "Remove filter Involvement: Reviewing" }).click()
   await expect.element(row("Fix login redirect")).toBeVisible()
 
   await page.getByRole("button", { name: "Views" }).click()
   await page.getByRole("menuitemradio", { name: "Needs me" }).click()
-  await expect.element(page.getByRole("tab", { name: "Reviewing" })).toHaveAttribute("aria-selected", "true")
+  await expect.element(activeFilters()).toHaveTextContent("Involvement: Reviewing")
   await expect.element(row("Fix login redirect")).not.toBeInTheDocument()
   await expect.element(row("Bump dependencies")).toBeVisible()
   expect(JSON.parse(localStorage.getItem("hinacode.pullRequestViews") ?? "[]")).toMatchObject([
@@ -193,4 +206,15 @@ test("a project that fails shows its error and Retry while the others render", a
   await projectGroup("mono").getByRole("button", { name: "Retry" }).click()
   await expect.element(row("Add billing page")).toBeVisible()
   await expect.element(projectGroup("mono").getByRole("alert")).not.toBeInTheDocument()
+})
+
+test("triage grouping organizes pull requests by urgency across projects", async () => {
+  await openPage()
+  await page.getByRole("button", { name: "Group by: Repositories" }).click()
+  await page.getByRole("menuitemradio", { name: "Triage" }).click()
+
+  const attention = page.getByRole("region", { name: /^Needs attention/ })
+  const drafts = page.getByRole("region", { name: /^Drafts/ })
+  await expect.element(attention.getByRole("button", { name: /Bump dependencies/ })).toBeVisible()
+  await expect.element(drafts.getByRole("button", { name: /Document the CLI/ })).toBeVisible()
 })
