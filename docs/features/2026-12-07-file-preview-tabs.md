@@ -62,12 +62,12 @@ type TabMode = "preview" | "kept"
 
 interface FileSurface {
   readonly kind: "file"
-  readonly id: FileSurfaceId // fileSurfaceId(root, path)
+  readonly id: string // fileSurfaceId(root, path)
   readonly mode: TabMode
   readonly root: string
   readonly path: string
   readonly view: "rendered" | "source"
-  readonly reveal: { readonly line: number; readonly request: number } | null
+  readonly revealLine: number | null
 }
 
 type PanelSurface = FileSurface // the pull request change adds `| PullRequestSurface`
@@ -82,11 +82,13 @@ interface ThreadTabs {
 - A surface is a tab. `kind` picks its host and how it is drawn. `id` is stable and unique within a thread, and opening a surface whose id is open reuses that tab.
 - File ids are `file:` followed by `JSON.stringify([root, path])`. The root is part of the id, so the same relative path in two roots, a second repository of a multi-repo project, or a remote machine's worktree never collide.
 - Every surface has `mode`. At most one tab per thread is in preview. Pull request surfaces may always be `kept`.
-- `reveal.request` grows with every open, so asking again for the line already shown scrolls again. Reveals are not persisted.
+- `revealLine` is a pending request. The viewer scrolls to it and sets it back to `null`, so asking again for the same line scrolls again. Reveals are not persisted.
 
 #### Registry
 
-`src/renderer/components/sidePanel/surfaces.ts` maps each kind to `{ host, label, title, icon, dirty }`. The strip, the narrow picker, the close confirmation and the palette read it, so they have no branch per kind. `dirty(surface)` says whether closing loses edits; files read the explorer's unsaved set.
+`surfaceHosts` in `stores/panelTabs.ts` maps each kind to its host view. Two tables beside it, `reopened` and `forgetReveal`, say what opening an open surface keeps and what a stored surface forgets. TypeScript requires an entry per kind.
+
+`src/renderer/components/sidePanel/surfaces.ts` maps each kind to `{ label, title, dirty, discard }`. The strip, the narrow picker and the close confirmation read it, so they have no branch per kind. `dirty(surface)` says whether closing loses edits, and files read the explorer's unsaved set. `discard` drops those edits when the user closes anyway.
 
 #### Operations
 
@@ -100,10 +102,12 @@ Pure functions on `ThreadTabs`, tested in `panelTabs.test.ts`, wrapped by the `u
 | `close(tabs, ids)`                        | Remove the tabs and push them on `closed`. A host whose selected tab closed selects the nearest remaining tab of its kind, right first.                                             |
 | `closeOthers`, `closeToRight`, `closeAll` | Built on `close`.                                                                                                                                                                   |
 | `reopen(tabs)`                            | Pop `closed` and open it kept.                                                                                                                                                      |
-| `update(tabs, id, patch)`                 | Change a surface's own fields, such as a file's `view`.                                                                                                                             |
-| `retarget(tabs, from, to)`                | Rename and move: replace a surface's id and fields, keeping its place.                                                                                                              |
+| `update(tabs, id, change)`                | Replace a surface through `change`, such as setting a file's `view`.                                                                                                                |
+| `retargetFiles(tabs, root, from, to)`     | A renamed or moved file or folder: its tabs take the new path and id and keep their place.                                                                                          |
+| `forgetFiles(tabs, root, path)`           | A deleted file or folder: its tabs close and leave the reopen stack.                                                                                                                |
+| `adjacent(tabs, id, step)`                | The next or previous tab in strip order, wrapping.                                                                                                                                  |
 
-Renderer helpers in `src/renderer/lib/panelTabs.ts` combine the store with the side panel: `openSurface(threadId, surface)` opens and shows the host view, `openFileTab(threadId, { root, path, line?, mode })` also reveals the file in the tree, `requestClose(threadId, ids)` asks for confirmation when a surface is dirty, and `shownSurface(threadId, host)` is the hook a host view draws from.
+Helpers in `surfaces.ts` combine the store with the side panel. `openSurface(threadId, surface)` opens a tab and shows its host view. `openFileTab(threadId, { root, path, line?, mode })` also reveals the file in the tree. `selectSurface(threadId, surface)` selects a tab and shows its host. `requestClose(threadId, ids)` closes, or asks first through the close dialog when a surface is dirty. `useShownSurface(threadId, host)` is the hook a host view draws from.
 
 #### Persistence
 
@@ -113,7 +117,7 @@ Renderer helpers in `src/renderer/lib/panelTabs.ts` combine the store with the s
 - drops repeated ids, keeping the first;
 - keeps only one preview tab, the selected one if one is selected, and turns the rest into kept tabs;
 - drops selections that point at missing tabs or at a view that does not host that kind;
-- clears every `reveal`.
+- clears every `revealLine`.
 
 A future version bump adds a step to `migrate`. Version 0 never shipped, so `migrate` has nothing to convert yet.
 
@@ -121,8 +125,8 @@ A future version bump adds a step to `migrate`. Version 0 never shipped, so `mig
 
 The pull request change needs four edits and no change to the operations:
 
-1. Add `PullRequestSurface { kind: "pull-request"; id: \`pull-request:${url}\`; mode: "kept"; url; detailTab }`to the`PanelSurface` union and its schema.
-2. Add a registry entry with `host: "pullRequests"`.
+1. Add `PullRequestSurface { kind: "pull-request", id, mode: "kept", url, detailTab }`, with `id` set to `pull-request:` followed by the URL, to the `PanelSurface` union and its schema.
+2. Add `"pull-request": "pullRequests"` to `surfaceHosts`, entries to `reopened` and `forgetReveal`, and a `surfaceKinds` entry.
 3. In the Source control view, draw `<PanelTabStrip thread={thread} host="pullRequests" />` above the selected pull request, from `useShownSurface(thread.id, "pullRequests")`.
 4. Open pull requests with `openSurface(threadId, surface)`, and change `detailTab` with `update`.
 
@@ -139,7 +143,7 @@ The pull request change needs four edits and no change to the operations:
 - `FileViewer` takes the surface instead of a path. Its rendered or source choice is the surface's `view`.
 - The first edit in a preview tab keeps it.
 - Scroll positions live in a module map keyed by thread and surface id. The viewer saves on scroll and restores once its content has a height.
-- A pending reveal scrolls its line into the middle of the view and marks it, then the viewer reports the request as handled so a later remount does not scroll again.
+- A pending `revealLine` scrolls its line into the middle of the view and marks it, then the viewer clears it so a later remount does not scroll again.
 - Unsaved edits already outlive a remount: `@pierre/diffs` keeps editor state by `editStateKey`, and the explorer keeps the base text. Discarding on close clears both.
 - A reload after `fs.changed` keeps the old content on screen while it reads, so the scroll position is not lost.
 
