@@ -613,7 +613,9 @@ const make = (options: DevicesOptions) =>
               : `This thread has more than one device, so pass \`device\` with a name or id.${known}`,
         })
       }
-      const state = await settle(threadId, only)
+      const reattached =
+        only.phase === "failed" && only.deviceId !== null ? await attachExisting(threadId, only.deviceId) : only
+      const state = await settle(threadId, reattached)
       return { state, live: connect(state.device.id) }
     }
 
