@@ -10,7 +10,7 @@ export const chipIcon = (command: Pick<AgentCommand, "builtin">) =>
   command.builtin === true ? (
     <SlashIcon aria-hidden className={chipIconClass} />
   ) : (
-    <SkillIcon className={chipIconClass} />
+    <SkillIcon aria-hidden className={chipIconClass} />
   )
 
 export const chipIconShape = (command: Pick<AgentCommand, "builtin">) =>

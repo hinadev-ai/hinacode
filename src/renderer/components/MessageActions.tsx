@@ -34,7 +34,7 @@ export function MessageActions({ message, className }: { message: Message; class
   return (
     <div
       className={cn(
-        "flex gap-0.5 text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/message:opacity-100 focus-within:opacity-100",
+        "flex gap-0.5 text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/message:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100",
         className,
       )}
     >
@@ -48,7 +48,7 @@ export function MessageActions({ message, className }: { message: Message; class
           title={m.message_fork()}
           action={fork}
         >
-          <ForkIcon />
+          <ForkIcon aria-hidden />
         </Button>
       )}
     </div>
