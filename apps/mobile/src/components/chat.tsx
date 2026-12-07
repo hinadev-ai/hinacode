@@ -12,8 +12,17 @@ import {
 } from "@shared/domain.ts"
 import { isOwnPart } from "@shared/compactTranscript.ts"
 import { useFocusEffect } from "expo-router"
-import { useState } from "react"
-import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
+import { type Ref, useImperativeHandle, useRef, useState } from "react"
+import {
+  ActivityIndicator,
+  FlatList,
+  type HostInstance,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native"
 import { ArtifactCard } from "@/components/artifact-card"
 import { Composer } from "@/components/composer"
 import { liquidGlass } from "@/components/glass"
@@ -45,12 +54,18 @@ import { useThreadRoot } from "@/stores/threads"
 
 const CARD_PADDING = 12
 const TRANSCRIPT_PADDING = 16
+const JUMP_RETRY_MS = 50
+const JUMP_ATTEMPTS = 60
 
 type CopyKey = Parameters<typeof copy>[0]
 
 const risesInFlippedCell = { ...rise.initial, y: -rise.initial.y }
 
-export function Chat({ thread, active }: { thread: Thread; active: boolean }) {
+export interface ChatHandle {
+  readonly jumpTo: (messageId: string) => void
+}
+
+export function Chat({ thread, active, ref }: { thread: Thread; active: boolean; ref?: Ref<ChatHandle> }) {
   const theme = useTheme()
   const history = useMessages((state) => state.byThread[thread.id])
   const root = useThreadRoot(thread)
@@ -68,6 +83,41 @@ export function Chat({ thread, active }: { thread: Thread; active: boolean }) {
   const newestFirst = messages === undefined ? [] : [...messages].reverse()
   const arrivedAfterOpening = (newestFirstIndex: number) => newestFirst.length - 1 - newestFirstIndex > openedAt
   const [dockHeight, setDockHeight] = useState(0)
+  const transcript = useRef<FlatList<Message>>(null)
+  const cells = useRef(new Map<string, HostInstance>())
+  const scrollOffset = useRef(0)
+  const jump = useRef<{ id: string; index: number; attempt: number } | null>(null)
+  const aimAtJump = () => {
+    const target = jump.current
+    const list = transcript.current
+    if (target === null || list === null) return
+    if (target.attempt >= JUMP_ATTEMPTS) {
+      jump.current = null
+      return
+    }
+    target.attempt += 1
+    const cell = cells.current.get(target.id)
+    if (cell === undefined) {
+      list.scrollToIndex({ index: target.index, viewPosition: 1, viewOffset: -TRANSCRIPT_PADDING, animated: false })
+    } else {
+      cell.measureInWindow((_cellX, cellTop) =>
+        list.getNativeScrollRef()?.measureInWindow((_listX, listTop) => {
+          const shift = listTop + TRANSCRIPT_PADDING - cellTop
+          if (Math.abs(shift) > 1) list.scrollToOffset({ offset: scrollOffset.current + shift, animated: false })
+        }),
+      )
+    }
+    setTimeout(aimAtJump, JUMP_RETRY_MS)
+  }
+  useImperativeHandle(ref, () => ({
+    jumpTo: (messageId) => {
+      const index = newestFirst.findIndex((message) => message.id === messageId)
+      if (index === -1) return
+      const idle = jump.current === null
+      jump.current = { id: messageId, index, attempt: 0 }
+      if (idle) aimAtJump()
+    },
+  }))
   const handOver = handOverRequest(useThreadVm(thread.id))
   const hasRequests =
     handOver !== undefined ||
@@ -88,6 +138,7 @@ export function Chat({ thread, active }: { thread: Thread; active: boolean }) {
         </View>
       ) : (
         <FlatList
+          ref={transcript}
           testID="transcript"
           accessibilityLabel={copy("mobile_chat_transcript")}
           style={styles.flex}
@@ -95,17 +146,38 @@ export function Chat({ thread, active }: { thread: Thread; active: boolean }) {
           data={newestFirst}
           keyExtractor={(message) => message.id}
           renderItem={({ item, index }) => (
-            <motion.View
-              initial={arrivedAfterOpening(index) && risesInFlippedCell}
-              animate={rise.animate}
+            <View
+              collapsable={false}
+              ref={(cell) => {
+                if (cell === null) return
+                cells.current.set(item.id, cell)
+                return () => {
+                  cells.current.delete(item.id)
+                }
+              }}
             >
-              <MessageView message={item} root={root} />
-            </motion.View>
+              <motion.View
+                initial={arrivedAfterOpening(index) && risesInFlippedCell}
+                animate={rise.animate}
+              >
+                <MessageView message={item} root={root} />
+              </motion.View>
+            </View>
           )}
           initialNumToRender={4}
           maxToRenderPerBatch={2}
           windowSize={9}
           contentContainerStyle={[styles.transcript, liquidGlass && { paddingTop: dockHeight + 16 }]}
+          scrollEventThrottle={16}
+          onScroll={(event) => {
+            scrollOffset.current = event.nativeEvent.contentOffset.y
+          }}
+          onScrollBeginDrag={() => {
+            jump.current = null
+          }}
+          onScrollToIndexFailed={({ highestMeasuredFrameIndex }) =>
+            transcript.current?.scrollToIndex({ index: highestMeasuredFrameIndex, viewPosition: 1, animated: false })
+          }
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           onEndReached={() => void useMessages.getState().loadEarlier(thread.id)}
