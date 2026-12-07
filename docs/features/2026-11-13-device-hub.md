@@ -171,10 +171,10 @@ The hub accepts device calls only over the authenticated remote connection, from
 
 ## Out of scope
 
-- **Reaching the client's dev server from the hub.** A simulator on the hub resolves `localhost` to the hub, so Metro or Vite on the laptop needs the laptop's LAN or Tailscale address. A reverse tunnel needs a byte-stream channel over the remote connection, which ADR 0024 notes does not exist. It is the most likely follow-up, because React Native and Expo work depends on it. Designed in [remote tunnels](2026-12-01-remote-tunnels.md).
+- **Reaching the client's dev server from the hub.** A simulator on the hub resolves `localhost` to the hub, so Metro or Vite on the laptop needs the laptop's LAN or Tailscale address. A reverse tunnel needs a byte-stream channel over the remote connection, which does not exist yet. It is the most likely follow-up, because React Native and Expo work depends on it. Designed in [remote tunnels](2026-12-01-remote-tunnels.md).
 - **Cloud threads on a hub.** A thread on a paired `hinacode serve` keeps that machine's devices. Clouds do not connect to each other.
 - **Installing Xcode or the Android SDK from the client.** Both are large, interactive, and need a person at the hub, so they stay manual rows.
-- **Video streaming.** Frames stay newest-frame snapshots (ADR 0024). Slice 7 measures whether the relay keeps up.
+- **Video streaming.** Frames stay newest-frame snapshots ([mobile hub](2026-10-27-mobile-hub.md)). Slice 7 measures whether the relay keeps up.
 - **Microphone input**, from the client to the device.
 - **Several hubs, or a pool with scheduling.** One hub per client machine.
 - **Physical devices.** Same reasons as the mobile hub.
@@ -187,7 +187,7 @@ The hub accepts device calls only over the authenticated remote connection, from
 4. **Agent tools over rpc.** `device.act`, `device.look`, `device.describe`, `show`, `element`, `device_logs`. Check: `mcp-call.ts` against the desktop taps a Settings row by label on the hub's simulator with `show: "ui"`.
 5. **Install.** `device_install` and the chunked upload. Check: build `apps/mobile` on the desktop, install it on the hub's simulator and emulator through the tool, launch it, screenshot.
 6. **Audio.** Probe first: a process tap on one booted simulator records a sound while a second simulator plays another, and the emulator's `streamAudio` returns PCM with `-no-audio` dropped. If the iOS probe fails, Android ships alone and this doc records why. Then `device.audio`, the worklet and the toggle. Check: play a sound in an app on the hub, hear it on the client, record the renderer's audio output and its latency.
-7. **Dogfood over the relay.** Two client threads drive two hub simulators at once while the client's memory stays flat. Measure fps, tap latency and audio gaps over the relay. If drags fall below about 15 fps, that is the trigger ADR 0024 names for an H.264 channel.
+7. **Dogfood over the relay.** Two client threads drive two hub simulators at once while the client's memory stays flat. Measure fps, tap latency and audio gaps over the relay. If drags fall below about 15 fps, add an H.264 channel.
 
 ## Verification
 

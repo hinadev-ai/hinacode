@@ -9,7 +9,7 @@ Two setups break because a paired machine cannot reach the desktop's network.
 - **Dev servers on the device hub.** A thread on the laptop runs its simulators on a [device hub](2026-11-13-device-hub.md). The app on the hub's simulator asks `localhost:8081` for its JavaScript and reaches the hub, not the laptop where Metro or Vite runs. Today the developer either clones the code onto the hub or edits the app to use the laptop's Tailscale address. Neither works over the relay.
 - **VPN-only hosts from a remote thread.** The developer's VPN runs on their own computer. An agent on a home server or a cloud VM cannot reach `jira.corp`, an internal npm registry or a staging API, so it fails or asks the developer to run the command by hand.
 
-Both need the same thing: a TCP connection that starts on the paired machine and leaves through the desktop. The remote session carries only rpc today ([ADR 0030](../adr/0030-tcp-streams-over-the-remote-session.md)).
+Both need the same thing: a TCP connection that starts on the paired machine and leaves through the desktop. The remote session carries only rpc today.
 
 ## User flow
 
@@ -30,6 +30,8 @@ Both need the same thing: a TCP connection that starts on the paired machine and
 ## Design
 
 ### Streams
+
+Tailscale or SSH reverse forwards need per-machine network setup, fail over the relay, and are often blocked by corporate VPN clients. Opening a second WebSocket per stream would keep bulk bytes off the rpc socket, but every stream would repeat authentication and the Noise handshake ([ADR 0027](../adr/0027-end-to-end-encryption-with-a-pinned-host-key.md)). Carrying stream frames on the existing session reuses one connection, authentication and encryption wherever the session works. Frames stay JSON, so stream data is base64 (a third more bytes) until a measured link needs binary frames, and streams end when the session drops.
 
 The remote protocol gains the `streams` feature and four frames, inside the existing session encryption and decoded by schema like every other frame:
 

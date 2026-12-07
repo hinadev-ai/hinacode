@@ -20,7 +20,7 @@ This is a development tool. Packaged builds do not run it.
 
 ## Design
 
-A Go binary in `tools/resource-monitor` with two commands.
+A Go binary in `tools/resource-monitor` built with `CGO_ENABLED=0`, with two commands. On macOS, Node cannot call `proc_pid_rusage` for `phys_footprint` or read another process's environment without a native addon rebuilt for each Electron ABI, and scanning processes inside main would run on the event loop it measures. Neither `gopsutil` nor `purego` needs cgo, so one Linux machine cross-compiles every OS.
 
 `watch -root <pid> -instance <id> -out <file>` samples every 5 seconds until the root process is gone, then waits 3 seconds and writes a final sample. It tracks three sets of processes:
 

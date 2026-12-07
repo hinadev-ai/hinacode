@@ -102,7 +102,7 @@ Nothing new crosses the network. Reads reuse the user's `gh` login from the home
 - **Watching a branch with no pull request.** CI on a push without a pull request has no stable URL to attach a watch to, and the create-pull-request path is one click away.
 - **Per-watch poll intervals and quiet hours.** One minute matches the cadence the pull request tab already refreshes at. A watch that needs to be slower can stop and start again.
 - **Merging on green.** The watch reports. It never merges, approves, or closes anything.
-- **A cheaper fingerprint read.** One detail read per watched pull request per minute is the cost today. If watches ever get numerous enough for that to hurt, a batched status read can gate the detail read without changing the data shape.
+- **A cheaper fingerprint read.** One detail read per watched pull request per minute is the cost today. `GitHub.ts` shares cached PR reads across windows, paired devices and sweeps (30 s while open, 10 min once merged or closed) and runs `gh api graphql --include` to read `x-ratelimit-*` headers, stretching open-PR cache freshness to 5 min below a fifth of the budget and pausing calls at zero or on `retry-after`. If watches ever get numerous enough for that to hurt, a batched status read can gate the detail read without changing the data shape.
 
 ## Verification
 

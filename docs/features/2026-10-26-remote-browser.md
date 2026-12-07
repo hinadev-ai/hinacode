@@ -32,7 +32,7 @@ New-window pages replace the current tab by adopting their existing document. Th
 
 ## Out of scope
 
-Mobile Browser UI, audio or video streaming, downloads, native file dialogs, DevTools, clipboard reads, persistent browser profiles, and agent browser tools are separate work. Remote contexts block service workers so the navigation filter sees every request. Offline PWA behavior is unavailable in this slice.
+Mobile Browser UI, audio or video streaming, downloads, native file dialogs, DevTools, clipboard reads, persistent browser profiles, and agent browser tools are separate work. A streamed canvas exposes no local page DOM to screen readers, though keyboard input, a named application region, and an Escape route remain available. Remote contexts block service workers so the navigation filter sees every request. Offline PWA behavior is unavailable in this slice.
 
 ## Checkpoints and verification
 

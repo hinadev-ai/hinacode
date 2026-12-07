@@ -26,7 +26,7 @@ Claude's desktop app puts a browser next to the conversation and lets the user c
 
 ### Browser
 
-Local threads use an Electron `<webview>` (see `docs/adr/0014-webview-for-the-in-app-browser.md`). It lives in the renderer's DOM, so it lays out with the panel and popovers draw over it. Cloud threads use a [browser on their remote host](2026-10-26-remote-browser.md).
+Local threads use an Electron `<webview>`. An `<iframe>` fails on sites that send `X-Frame-Options` or `frame-ancestors` and cannot be scripted across origins for element picking. A `WebContentsView` draws above the whole renderer DOM, hiding overlapping menus and dialogs and requiring bounds updates on every resize or animation. A `<webview>` runs in its own guest process while staying in the renderer's DOM and stacking order, so it lays out with the panel and popovers draw over it. Cloud threads use a [browser on their remote host](2026-10-26-remote-browser.md).
 
 - The page runs in its own sandboxed process in the `persist:browser` session, apart from the app's session. Logins to the dev app survive restart.
 - `will-attach-webview` strips any preload, forces `sandbox`, `contextIsolation` and no node integration, pins the partition, and refuses a `src` that is not http(s). The pure check lives in `security.ts` with a test.

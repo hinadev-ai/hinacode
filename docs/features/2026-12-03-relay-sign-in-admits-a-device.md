@@ -18,7 +18,7 @@ So the relay lists every machine, but signing in gets the developer nothing unti
 
 ## Design
 
-[ADR 0031](../adr/0031-relay-sign-in-admits-a-device.md) records the decision and what it gives up.
+[ADR 0027](../adr/0027-end-to-end-encryption-with-a-pinned-host-key.md) records the key trust model and what relay admission gives up.
 
 ### Data shape
 

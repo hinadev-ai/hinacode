@@ -15,4 +15,4 @@ Each folder has a `TEMPLATE.md`. Copy it, keep the sections that earn their plac
 
 - Write in plain, specific English. A reader should finish in five minutes.
 - When the code changes a documented behavior, update the doc in the same PR.
-- Once a feature has been removed, delete its doc. Keep ADRs and mark them `Superseded by NNNN`.
+- Once a feature or decision has been removed or replaced, update or delete its doc.

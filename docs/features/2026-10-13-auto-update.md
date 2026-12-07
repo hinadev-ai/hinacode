@@ -17,7 +17,7 @@ hinacode ships as a downloaded app, and main moves fast. Today a developer has t
 
 ## Design
 
-`electron-builder` packages a signed, notarized macOS arm64 DMG and zip, and publishes them with `latest-mac.yml` as a release of this repository (see `docs/adr/0018-releases-next-to-the-source.md`). The DMG is for the first install. The zip is what Squirrel.Mac installs.
+`electron-builder` packages a signed, notarized macOS arm64 DMG and zip, and publishes them with `latest-mac.yml` as a release of this repository. The DMG is for the first install. The zip is what Squirrel.Mac installs. The update feed URL is baked into each build, and `electron-updater` fetches assets without a token, so this repository's releases must stay public.
 
 `services/Updates.ts` wraps `electron-updater`. It only runs when `app.isPackaged`, so `pnpm dev` never checks and reports `unsupported`. It follows the updater's events into one `UpdateState`: idle, checking, up to date, downloading, ready or failed.
 

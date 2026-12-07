@@ -1,25 +1,18 @@
 # 0027. Remote sessions are end-to-end encrypted to a pinned host key
 
-Status: Accepted
-Date: 2026-11-25
-
 ## Context
 
-[ADR 0020](0020-cloudflare-tunnel-as-the-relay.md) accepted that Cloudflare terminates TLS and can read relayed frames. [ADR 0022](0022-clients-prove-the-pairing-token.md) left direct connections unencrypted on the LAN. [ADR 0021](0021-the-relay-holds-each-machines-pairing.md) put every shown machine's pairing token in D1, so the relay operator, a D1 read or one stolen device credential could open every machine. A remote session can start agents and run commands, so each of those parties held a shell on the developer's machines. All three ADRs named end-to-end encryption with a pinned host key as the next step, and developers now expect it by default rather than behind Tailscale.
+A remote session can start agents and execute commands as the developer. Without end-to-end encryption, Cloudflare terminates TLS on the relay path, plain `ws://` exposes frames on the LAN, and any bearer token stored in relay D1 turns a database read into shell access on every machine. At the same time, forcing a manual approval code on every machine after signing a phone into the relay defeats single sign-on across workstations and headless servers. Changing the wire handshake or key-trust rules breaks protocol compatibility across every installed desktop, daemon, phone, and web client.
 
 ## Decision
 
-Every remote session runs `Noise_IK_25519_ChaChaPoly_SHA256` from the client to the machine, on the relay and on direct addresses alike, and every frame after the handshake is encrypted. Trust roots in two keys: the machine's public key, pinned from the QR code or confirmed with an approval code, and each client's own key, which the machine trusts after a one-time pairing secret from the QR code or after the developer types the device's approval code on the machine. The approval code commits to a nonce from each side before either is revealed, so neither end can search for a match. The relay stores addresses and public keys, never a secret. There is no plaintext fallback: a new client never sends a plaintext frame, and a machine answers old clients only with an update message.
+- Every remote session runs `Noise_IK_25519_ChaChaPoly_SHA256` from client to machine on relay and direct addresses alike, with no plaintext fallback. We maintain a `@noble/*` implementation tested against published vectors so Node, browsers, and React Native Hermes share one cipher stack. Frames over Noise's 64 KiB message limit are encrypted whole under the session cipher states.
+- Each machine holds an X25519 host key and each client holds an X25519 device key. The relay stores addresses and public keys, never secrets. The server acts only after the first encrypted frame to prevent handshake message 1 replay.
+- QR and URL pairings pin the machine's public key and carry a one-time secret that enrolls one device key. Other unlisted devices wait for a nonce-committed approval code typed on the machine.
+- Devices signed in to the relay register their public key there. A machine linked to the same relay account admits its owner's listed device keys without a code and drops them when signed out, while clients trust the host keys their relay account hands out. See [relay sign-in admits a device](../features/2026-12-03-relay-sign-in-admits-a-device.md). Self-hosted `hinacode-relayd` has no accounts and keeps QR pairing and approval codes.
 
 ## Consequences
 
-- Cloudflare, the relay operator and the LAN see ciphertext, plus which machine is reached, when, and how large each frame is. The feature doc lists what still leaks.
-- Supersedes ADR 0021's plaintext token in D1, and the "Cloudflare can read frames" and "a direct connection is still unencrypted" consequences of ADR 0020 and ADR 0022. The relay service stays dumb: it never decrypts a frame and holds no secret that grants access.
-- A device learned through the relay needs one approval per machine: the developer types its code on the machine and confirms on the device. That is the price of not trusting the relay with access. [ADR 0031](0031-relay-sign-in-admits-a-device.md) reverses this for devices signed in to the relay.
-- The server acts on the first encrypted frame, never on handshake message 1, which anyone who recorded it can replay.
-- Every existing pairing must be redone once, because none of them carries a key and the old tokens sat in D1. Old apps get the version-mismatch message they already know.
-- Each machine keeps a list of trusted devices that the developer can review and prune. Removing one ends its sessions. Only the desktop window and the CLI can approve or remove devices, never a remote session.
-- Two operator paths stay open and are listed in the feature doc: the web app's JavaScript, which HinaCode's Cloudflare account serves, and outside apps approved on the relay page.
-- We maintain our own Noise IK implementation on `@noble/*`, held to the published test vectors, because the maintained JavaScript Noise libraries depend on libsodium or libp2p and do not run in Hermes. Frames above Noise's 64 KiB message limit are encrypted whole with the same cipher states.
-- Frames no longer compress on the wire. Revisit with compression before encryption if a measured slow link needs it.
-- Revisit if a client cannot hold a key, or if hiding which machine a client reaches becomes a requirement.
+- Cloudflare, the LAN, and read-only D1 backups see ciphertext plus connection metadata: which machine is reached, timing, and frame sizes. `perMessageDeflate` stays off because ciphertext does not compress.
+- Relay sign-in trades zero-trust in the relay operator for zero-code device enrollment. Whoever controls the relay Worker or can write its D1 could inject a device key or swap a host key on an account, and a stolen relay device credential grants access until signed out. Sign-out propagates within 10 minutes, or immediately via **Remove** on the machine.
+- Two non-Noise operator paths remain documented in [end-to-end encryption](../features/2026-11-25-relay-e2ee.md): the hosted web app's JavaScript origin and outside OAuth apps in [app connections](../features/2026-11-10-app-connections.md).
