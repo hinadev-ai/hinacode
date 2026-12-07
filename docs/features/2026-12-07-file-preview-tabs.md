@@ -22,7 +22,7 @@ Pull requests have the same shape. Several can matter to one thread, and the sid
 6. `mod+shift+t` reopens the last closed tab, up to 20 back, as a kept tab.
 7. `ctrl+pagedown` and `ctrl+pageup` select the next and previous tab. In the tab strip, Left and Right move between tabs, Home and End jump, Enter keeps the preview tab, and Shift+F10 or the context-menu key opens the menu.
 8. Each tab keeps its scroll position, its rendered or source choice for Markdown, HTML and SVG, and its unsaved edits, across tab switches, thread switches and side-panel views. Tabs and the choice survive a restart; scroll positions last for the session.
-9. When the agent edits an open file, the tab reloads in place and keeps its scroll position. When a file is renamed or moved from the tree, its tab follows. When it is deleted from the tree, its tab closes. When it disappears on disk, its title is struck through and the viewer says it no longer exists.
+9. When the agent edits an open file, the tab reloads in place and keeps its scroll position. When a file is renamed or moved from the tree, its tab follows. A file or folder holding unsaved edits cannot be renamed or moved until they are saved. When it is deleted from the tree, its tab closes and its unsaved edits are dropped, so a new file at that path starts clean. When it disappears on disk, its title is struck through and the viewer says it no longer exists.
 10. On a phone-sized window the strip becomes a menu button that names the selected tab and lists the others.
 
 ### Shortcuts
@@ -107,7 +107,7 @@ Pure functions on `ThreadTabs`, tested in `panelTabs.test.ts`, wrapped by the `u
 | `forgetFiles(tabs, root, path)`           | A deleted file or folder: its tabs close and leave the reopen stack.                                                                                                                |
 | `adjacent(tabs, id, step)`                | The next or previous tab in strip order, wrapping.                                                                                                                                  |
 
-Helpers in `surfaces.ts` combine the store with the side panel. `openSurface(threadId, surface)` opens a tab and shows its host view. `openFileTab(threadId, { root, path, line?, mode })` also reveals the file in the tree. `selectSurface(threadId, surface)` selects a tab and shows its host. `requestClose(threadId, ids)` closes, or asks first through the close dialog when a surface is dirty. `useShownSurface(threadId, host)` is the hook a host view draws from.
+Helpers in `surfaces.ts` combine the store with the side panel. `openSurface(threadId, surface)` opens a tab and shows its host view. `openFileTab(threadId, { root, path, line?, mode })` also reveals the file in the tree. `selectSurface(threadId, surface)` selects a tab and shows its host. `requestClose(threadId, ids)` closes, or asks first through the close dialog when a surface is dirty. One `CloseTabsDialog`, mounted in `AppShell` beside the other app dialogs, answers the request for any thread, so it still opens when the side panel or the thread view is not on screen. After Discard or Cancel, focus returns to the side panel when it came from there: the selected tab, else the tree, else the panel. `useShownSurface(threadId, host)` is the hook a host view draws from.
 
 #### Persistence
 
@@ -136,24 +136,25 @@ The pull request change needs four edits and no change to the operations:
 - `FileExplorer` draws the tree, and below the split handle the strip and a `FileViewer` for the shown file tab. With no file tab, the tree fills the view, as it does today with no file open.
 - The tree's click opens a preview, its double click a kept tab. Enter opens a preview. Escape in the tree or the viewer moves focus to the tree instead of closing the file; closing is the tab's job.
 - The watched set is the expanded folders plus the parent folder of every open file tab of this root. A change in such a folder reloads its listing, which is how a tab learns its file is gone without another rpc.
-- Rename, move and delete in the tree call `retarget` or `close` on every thread's tabs for that root.
+- Rename, move and delete in the tree call `retarget` or `close` on every thread's tabs for that root. Rename and move refuse an entry that holds unsaved edits. Delete discards the edits of dirty tabs inside the deleted path before closing them.
+- A folder that fails to list is recorded as empty, so a tab inside a folder deleted while collapsed shows its file as missing. Refresh, on mount, when a turn ends and from the header button, also reloads the parent folder of every open file tab.
 
 ### File viewer
 
 - `FileViewer` takes the surface instead of a path. Its rendered or source choice is the surface's `view`.
-- The first edit in a preview tab keeps it.
-- Scroll positions live in a module map keyed by thread and surface id. The viewer saves on scroll and restores once its content has a height.
+- The first edit keeps the file's tab in every thread, and opening a file with unsaved edits always opens a kept tab, so a preview never silently replaces edits.
+- Scroll positions live in a module map keyed by thread, surface id and `view`, so rendered Markdown and its source keep separate positions. The viewer saves on scroll and restores once its content has a height, and stops restoring at the user's first wheel, pointer press or key in the scroller. A finished reveal saves the position it scrolled to.
 - A pending `revealLine` scrolls its line into the middle of the view and marks it, then the viewer clears it so a later remount does not scroll again.
 - Unsaved edits already outlive a remount: `@pierre/diffs` keeps editor state by `editStateKey`, and the explorer keeps the base text. Discarding on close clears both.
 - A reload after `fs.changed` keeps the old content on screen while it reads, so the scroll position is not lost.
 
 ### Closing with `mod+w`
 
-Electron's File menu Close item takes `mod+w` before the page sees it. Its click now sends the `panelTab.close` menu command to a main window. The command closes the shown tab when focus is in the side panel, and otherwise closes the window. Pull request windows close directly.
+Electron's File menu Close item takes `mod+w` before the page sees it. Its click now sends the `panelTab.close` menu command to a main window. The command closes the shown tab when focus is in the side panel, and otherwise closes the window. A main window is one showing the app's own document without an `entry`; pull request windows and a detached DevTools window close directly. In the terminal the command does not apply, so `Ctrl+W` reaches the shell on Linux.
 
 ### Agent file links
 
-`lib/fileLinks.ts` turns a link target into `{ path, line }` relative to the thread folder, or `null`. It accepts relative paths, absolute paths inside the folder, `file://` URLs, and `:line`, `:line:column` and `#Lline` suffixes. It refuses web URLs, `..` segments and anything outside the folder, so a link can only open what the Files view could. The Markdown `a` renderer opens a tab for such links and falls back to the old link for the rest. `fs.read` still checks the path on the main side.
+`lib/fileLinks.ts` turns a link target into `{ path, line }` relative to the thread folder, or `null`. It accepts relative paths, absolute paths inside the folder, `file://` URLs, and `:line`, `:line:column` and `#Lline` suffixes. It refuses web URLs, `file://` URLs on another host, folders (a target ending in `/`), `..` segments and anything outside the folder, so a link can only open what the Files view could. The Markdown `a` renderer opens a tab for such links and falls back to the old link for the rest. `fs.read` still checks the path on the main side.
 
 ## Out of scope
 
