@@ -78,27 +78,30 @@ PullRequestDetailTab = "summary" | "guide" | "timeline" | "code"
 PullRequestSurface = { id: `pull-request:${url}`; kind: "pull-request"; url: string; detailTab: PullRequestDetailTab }
 ```
 
-The detail panel is `PullRequestPanel({ url, environment, threadId })`. It reads and writes its view state through `usePullRequestView(url)`: the sub-tab, the Summary scroll offset, unfolded resolved threads, and the head the developer last loaded. The unsent comment lives in a persisted store keyed by URL, next to the line comment drafts in `stores/drafts.ts`. `threadId` is null on the Pull requests page, which hides thread-only actions: watch, unlink and "Ask agent".
+The detail panel is `PullRequestPanel({ url, environment, threadId })`. Its sub-tab goes through `useDetailTab(url)`. The rest of its view state lives in `stores/pullRequestViews.ts`, keyed by URL: the Summary scroll offset, unfolded resolved threads, the head the developer last loaded, and the unsent comment, which is persisted. `threadId` is null on the Pull requests page, which hides thread-only actions: watch, unlink and "Ask agent".
 
 The old sub-tabs map as `info` to `summary`, `files` to `code` and `guide` to `guide`. The global `pullRequestTab` setting goes away, because a per-pull-request choice replaces it.
 
 ### Dependency on the shared panel tab model
 
-The file preview tabs thread (`feat/file-preview-tabs`, spec `docs/features/2026-12-07-file-preview-tabs.md`) owns the per-thread panel tab model. This feature does not build a tab strip. Every caller opens a pull request through one function:
+The file preview tabs change (`feat/file-preview-tabs`, section "Panel tab model" of `docs/features/2026-12-07-file-preview-tabs.md`) owns the per-thread tab model. This feature builds no tab strip. Every caller opens a pull request through one function:
 
 ```ts
 // src/renderer/lib/openPullRequest.ts
 openPullRequest(threadId: string, url: string): void
 ```
 
-Until the tab model lands, it picks the pull request in the Source control view and shows that view, as the linked pull request list does today, so one pull request shows at a time. After the rebase, it becomes one call into the tab model, and the tab model persists `detailTab` on the surface instead of `usePullRequestView`. The API this feature needs from the tab model:
+Until this branch is rebased onto the tab model, it picks the pull request in the Source control view and shows that view, so one pull request shows at a time. The sub-tab is read and written through one hook, `useDetailTab(url)`, so the rebase swaps one function.
 
-- open or focus a surface by id, with `{ kind: "pull-request", url, detailTab }`
-- update a surface's fields, for `detailTab`
-- render a surface kind through a registered component, `PullRequestPanel`
-- close, middle-click, drag and reopen closed, which are the tab model's own behaviour
+After the rebase, this feature consumes exactly this API from `src/renderer/stores/panelTabs.ts` and `src/renderer/components/sidePanel/surfaces.ts`:
 
-Anything the tab model lacks goes under Open questions, not into that branch.
+- `PullRequestSurface = { kind: "pull-request"; id: "pull-request:<url>"; mode: "kept"; url: string; detailTab: PullRequestDetailTab }`, added to the `PanelSurface` union and its schema, with `"pull-request": "pullRequests"` in `surfaceHosts` and rows in the `reopened` and `forgetReveal` tables.
+- A `surfaceKinds` entry: the label is the number (`#12` or `!12`), the title is the pull request title, and `dirty` is true while the unsent comment is non-empty.
+- `openSurface(threadId, surface)` in `openPullRequest`. `open` replaces a surface whose id is already open, so `openPullRequest` first reads the open surface and keeps its `detailTab`.
+- `usePanelTabs.getState().update(threadId, id, (surface) => ({ ...surface, detailTab }))` in `useDetailTab`.
+- `useShownSurface(thread.id, "pullRequests")` and `<PanelTabStrip thread={thread} host="pullRequests" />` in the Source control view. With no pull request tab, the view shows the linked pull request list as today.
+
+Close, middle-click, reorder, reopen closed and persistence come with the tab model. Scroll position, unfolded review threads, the loaded head and the unsent comment stay in this feature's `stores/pullRequestViews.ts`, keyed by URL, so they survive a tab being closed and reopened.
 
 ### Reading the list cheaply
 
@@ -140,9 +143,9 @@ No new input crosses into a shell. Owner, repository and number reach gh as `-f`
 
 ## Open questions
 
-- Does the tab model let a surface kind register its own title and icon? A pull request tab needs the number, the status icon, and the title as a tooltip.
-- Does reopening a closed tab restore the surface's fields? `detailTab` should come back with it.
-- Where do the Pull requests page's pull requests open when no thread is open? This slice shows them beside the list. A tab strip outside threads would need the tab model to hold surfaces that belong to no thread.
+- Should `open` keep a surface's own fields when the same id is opened again? Today it replaces them, and `openPullRequest` works around it by reading the open surface first. A file reveal wants replacement, and a pull request's `detailTab` wants to be kept.
+- Where do pull requests open from the Pull requests page when no thread is involved? This slice shows them beside the list. A tab strip outside threads would need surfaces that belong to no thread.
+- `PanelTabStrip` is still being built. This branch rebases onto `feat/file-preview-tabs` once it lands.
 
 ## Verification
 
