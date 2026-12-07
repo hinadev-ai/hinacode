@@ -1,4 +1,5 @@
 import { useAtomRefresh, useAtomSet, useAtomValue } from "@effect/atom-react"
+import { useNavigate, useSearch } from "@tanstack/react-router"
 import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
 import {
@@ -40,11 +41,13 @@ import { SkeletonList } from "../ui/skeleton.tsx"
 
 export function ModelSettings() {
   const { defaultProvider } = useSettings(useSettingsEnvironment())
-  const [selected, setSelected] = useState<ProviderId>(defaultProvider)
+  const { provider: picked } = useSearch({ strict: false })
+  const navigate = useNavigate()
+  const selected = picked ?? defaultProvider
   const detailRef = useRef<HTMLElement>(null)
 
   const select = (provider: ProviderId) => {
-    startTransition(() => setSelected(provider))
+    startTransition(() => void navigate({ to: ".", search: (previous) => ({ ...previous, provider }), replace: true }))
     detailRef.current?.scrollIntoView({ block: "nearest" })
   }
 
