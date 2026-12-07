@@ -144,6 +144,7 @@ describe("toPullRequestDetail", () => {
     labels: [],
     assignees: [],
     reviewers: [],
+    autoMerge: false,
     mergeable: "CONFLICTING",
     statusCheckRollup: [
       {
@@ -185,6 +186,7 @@ describe("toPullRequestDetail", () => {
       labels: [],
       assignees: [],
       reviewers: [],
+      autoMerge: false,
       checkRuns: [
         { name: "CI / test", status: "failing", url: "https://github.com/hinadev-ai/hinacode/actions/runs/1/job/2" },
         { name: "vercel", status: "pending", url: "https://vercel.com/hinadev-ai/hinacode/abc" },
@@ -468,6 +470,7 @@ const graphqlPullRequest = (title: string, state = "OPEN") => ({
         deletions: 0,
         changedFiles: 1,
         body: "",
+        autoMergeRequest: null as { enabledAt: string | null } | null,
         comments: {
           nodes: [
             {
@@ -503,6 +506,7 @@ const graphqlPullRequest = (title: string, state = "OPEN") => ({
         reviewThreads: {
           nodes: [
             {
+              id: "PRRT_1",
               isResolved: false,
               diffSide: "LEFT",
               comments: {
@@ -521,6 +525,7 @@ const graphqlPullRequest = (title: string, state = "OPEN") => ({
               },
             },
             {
+              id: "PRRT_2",
               isResolved: true,
               diffSide: "RIGHT",
               comments: {
@@ -665,18 +670,56 @@ describe("pull request reads", () => {
     }).pipe(Effect.provide(gh.layer))
   })
 
-  it.effect("reads conversation, review and unresolved inline comments, oldest first, with who wrote them", () => {
-    const gh = fakeGh(() => apiReply(graphqlPullRequest("Comments")))
-    return Effect.gen(function* () {
-      const { comments } = yield* (yield* GitHub).pullRequestDetail(PR_URL)
-      expect(
-        comments.map(({ id, author, authorKind, location }) => ({ id, author, authorKind, location })),
-      ).toStrictEqual([
-        { id: "PRR_1", author: "copilot-pull-request-reviewer", authorKind: "bot", location: null },
-        { id: "PRRC_1", author: "ghost", authorKind: "human", location: { path: "src/a.ts", line: 12, side: "LEFT" } },
-        { id: "IC_2", author: "octocat", authorKind: "you", location: null },
-      ])
-    }).pipe(Effect.provide(gh.layer))
+  it.effect(
+    "reads conversation, review and inline comments, oldest first, with who wrote them and their thread",
+    () => {
+      const gh = fakeGh(() => apiReply(graphqlPullRequest("Comments")))
+      return Effect.gen(function* () {
+        const { comments } = yield* (yield* GitHub).pullRequestDetail(PR_URL)
+        expect(
+          comments.map(({ id, author, authorKind, location, reviewThread }) => ({
+            id,
+            author,
+            authorKind,
+            location,
+            reviewThread,
+          })),
+        ).toStrictEqual([
+          {
+            id: "PRR_1",
+            author: "copilot-pull-request-reviewer",
+            authorKind: "bot",
+            location: null,
+            reviewThread: undefined,
+          },
+          {
+            id: "PRRC_1",
+            author: "ghost",
+            authorKind: "human",
+            location: { path: "src/a.ts", line: 12, side: "LEFT" },
+            reviewThread: { id: "PRRT_1", resolved: false },
+          },
+          {
+            id: "PRRC_2",
+            author: "reviewer",
+            authorKind: "human",
+            location: { path: "src/b.ts", line: 3, side: "RIGHT" },
+            reviewThread: { id: "PRRT_2", resolved: true },
+          },
+          { id: "IC_2", author: "octocat", authorKind: "you", location: null, reviewThread: undefined },
+        ])
+      }).pipe(Effect.provide(gh.layer))
+    },
+  )
+
+  it.effect("tells whether auto-merge is armed", () => {
+    const reply = graphqlPullRequest("Auto-merge")
+    reply.data.pr0.pullRequest.autoMergeRequest = { enabledAt: "2026-12-07T00:00:00Z" }
+    const gh = fakeGh(() => apiReply(reply))
+    return GitHub.use((github) => github.pullRequestDetail(PR_URL)).pipe(
+      Effect.map((detail) => expect(detail.autoMerge).toBe(true)),
+      Effect.provide(gh.layer),
+    )
   })
 
   it.effect("tells whether the viewer is asked to review, approved or requested changes", () => {
@@ -1037,6 +1080,204 @@ describe("pull request reads", () => {
       yield* TestClock.adjust("10 seconds")
       yield* github.pullRequestDetail(PR_URL, { fresh: true })
       expect(gh.runs.filter(isRead)).toHaveLength(3)
+    }).pipe(Effect.provide(gh.layer))
+  })
+})
+
+const listItem = (number: number, overrides: Record<string, unknown> = {}) => ({
+  url: urlOf(number),
+  number,
+  title: `#${number}`,
+  isDraft: false,
+  reviewDecision: "APPROVED",
+  viewerDidAuthor: false,
+  updatedAt: "2026-12-06T00:00:00Z",
+  viewerLatestReviewRequest: null,
+  author: { login: "octocat" },
+  headRefName: "feat/x",
+  baseRefName: "main",
+  additions: 3,
+  deletions: 1,
+  commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS" } } }] },
+  ...overrides,
+})
+
+const variable = (args: ReadonlyArray<string>, name: string) =>
+  args.flatMap((arg) => new RegExp(`^${name}(\\d+)=(.*)$`).exec(arg)?.slice(2) ?? [])
+
+const listsReply =
+  (lists: Record<string, ReadonlyArray<unknown>>) =>
+  (args: ReadonlyArray<string>): GhReply =>
+    apiReply({
+      data: Object.fromEntries(
+        variable(args, "name").map((name, index) => [`repo${index}`, { pullRequests: { nodes: lists[name] ?? [] } }]),
+      ),
+    })
+
+const repo = (name: string) => ({ owner: "o", name })
+
+describe("repository pull request lists", () => {
+  it.effect("lists of several repositories asked for together share one GraphQL request", () => {
+    const gh = fakeGh(listsReply({ r: [listItem(1)], s: [listItem(2), listItem(3)], t: [] }))
+    return Effect.gen(function* () {
+      const github = yield* GitHub
+      const lists = yield* Effect.all(
+        [repo("r"), repo("s"), repo("t")].map((repository) => github.repositoryPullRequests(repository)),
+        { concurrency: "unbounded" },
+      )
+      expect(lists.map((list) => list.map((item) => item.number))).toStrictEqual([[1], [2, 3], []])
+      expect(gh.runs.filter(isRead)).toHaveLength(1)
+      expect(variable(gh.runs[0] ?? [], "owner")).toStrictEqual(["o", "o", "o"])
+      expect(variable(gh.runs[0] ?? [], "name")).toStrictEqual(["r", "s", "t"])
+    }).pipe(Effect.provide(gh.layer))
+  })
+
+  it.effect("decodes a list item's status, checks, review and the viewer's part in it", () => {
+    const gh = fakeGh(
+      listsReply({
+        r: [
+          listItem(4, {
+            isDraft: true,
+            reviewDecision: "CHANGES_REQUESTED",
+            viewerDidAuthor: true,
+            viewerLatestReviewRequest: { asCodeOwner: false },
+            author: null,
+            commits: { nodes: [{ commit: { statusCheckRollup: { state: "FAILURE" } } }] },
+          }),
+          listItem(5, { reviewDecision: null, commits: { nodes: [{ commit: { statusCheckRollup: null } }] } }),
+        ],
+      }),
+    )
+    return Effect.gen(function* () {
+      const [draft, plain] = yield* (yield* GitHub).repositoryPullRequests(repo("r"))
+      expect(draft).toStrictEqual({
+        url: urlOf(4),
+        number: 4,
+        title: "#4",
+        status: "draft",
+        checks: "failing",
+        review: "changesRequested",
+        author: "ghost",
+        headRefName: "feat/x",
+        baseRefName: "main",
+        additions: 3,
+        deletions: 1,
+        updatedAt: "2026-12-06T00:00:00Z",
+        viewerIsAuthor: true,
+        viewerReviewRequested: true,
+      })
+      expect(plain).toMatchObject({
+        status: "open",
+        checks: null,
+        review: null,
+        viewerIsAuthor: false,
+        viewerReviewRequested: false,
+      })
+    }).pipe(Effect.provide(gh.layer))
+  })
+
+  it.effect("serves a repository with open pull requests from the cache for a minute, an empty one for ten", () => {
+    const gh = fakeGh(listsReply({ r: [listItem(1)], empty: [] }))
+    return Effect.gen(function* () {
+      const github = yield* GitHub
+      const readBoth = Effect.all([
+        github.repositoryPullRequests(repo("r")),
+        github.repositoryPullRequests(repo("empty")),
+      ])
+      yield* readBoth
+      yield* TestClock.adjust("59 seconds")
+      yield* readBoth
+      expect(gh.runs.filter(isRead)).toHaveLength(2)
+
+      yield* TestClock.adjust("1 second")
+      yield* readBoth
+      expect(gh.runs.filter(isRead)).toHaveLength(3)
+      expect(variable(gh.runs.at(-1) ?? [], "name")).toStrictEqual(["r"])
+    }).pipe(Effect.provide(gh.layer))
+  })
+
+  it.effect("a fresh read asks GitHub again", () => {
+    let title = "Before"
+    const gh = fakeGh((args) => listsReply({ r: [listItem(1, { title })] })(args))
+    return Effect.gen(function* () {
+      const github = yield* GitHub
+      yield* github.repositoryPullRequests(repo("r"))
+      title = "After"
+      expect((yield* github.repositoryPullRequests(repo("r")))[0]?.title).toBe("Before")
+      expect((yield* github.repositoryPullRequests(repo("r"), { fresh: true }))[0]?.title).toBe("After")
+      expect(gh.runs.filter(isRead)).toHaveLength(2)
+    }).pipe(Effect.provide(gh.layer))
+  })
+
+  it.effect("keeps answering with the last list while GitHub is rate limited", () => {
+    let limited = false
+    const gh = fakeGh((args) => (limited ? primaryLimitHit(3600) : listsReply({ r: [listItem(1)] })(args)))
+    return Effect.gen(function* () {
+      const github = yield* GitHub
+      yield* github.repositoryPullRequests(repo("r"))
+      limited = true
+      const list = yield* github.repositoryPullRequests(repo("r"), { fresh: true })
+      expect(list.map((item) => item.number)).toStrictEqual([1])
+    }).pipe(Effect.provide(gh.layer))
+  })
+})
+
+const isMutation = (args: ReadonlyArray<string>) => args.some((arg) => arg.startsWith("query=mutation"))
+
+const timelineCommit = (oid: string, author: unknown) => ({
+  commit: { oid, messageHeadline: oid, committedDate: "2026-12-06T00:00:00Z", url: `${PR_URL}/commits/${oid}`, author },
+})
+
+describe("pull request actions on GitHub", () => {
+  it.effect("a merge passes the head the developer saw, and can wait for checks", () => {
+    const gh = fakeGh(() => apiReply(graphqlPullRequest("Merging")))
+    return Effect.gen(function* () {
+      const github = yield* GitHub
+      yield* github.merge(PR_URL, "squash", { head: "abc", auto: true })
+      expect(gh.runs).toContainEqual(["pr", "merge", PR_URL, "--squash", "--match-head-commit", "abc", "--auto"])
+      yield* github.disableAutoMerge(PR_URL)
+      expect(gh.runs).toContainEqual(["pr", "merge", PR_URL, "--disable-auto"])
+    }).pipe(Effect.provide(gh.layer))
+  })
+
+  it.effect("resolving a review thread sends the mutation and rereads the pull request", () => {
+    const gh = fakeGh((args) => (isMutation(args) ? apiReply({ data: {} }) : apiReply(graphqlPullRequest("Threads"))))
+    return Effect.gen(function* () {
+      const github = yield* GitHub
+      yield* github.resolveReviewThread(PR_URL, "PRRT_1", true)
+      yield* github.resolveReviewThread(PR_URL, "PRRT_1", false)
+      const mutations = gh.runs.filter(isMutation)
+      expect(
+        mutations.map((args) => args.find((arg) => arg.startsWith("query="))?.match(/\{ (\w+)\(/)?.[1]),
+      ).toStrictEqual(["resolveReviewThread", "unresolveReviewThread"])
+      expect(mutations.every((args) => args.includes("threadId=PRRT_1"))).toBe(true)
+      expect(gh.runs.filter((args) => isRead(args) && !isMutation(args))).toHaveLength(2)
+    }).pipe(Effect.provide(gh.layer))
+  })
+
+  it.effect("reads a pull request's commits newest first", () => {
+    const gh = fakeGh(() =>
+      apiReply({
+        data: {
+          repository: {
+            pullRequest: {
+              commits: {
+                nodes: [
+                  timelineCommit("first", { name: "Octo Cat", user: { login: "octocat" } }),
+                  timelineCommit("second", { name: "Someone", user: null }),
+                ],
+              },
+            },
+          },
+        },
+      }),
+    )
+    return Effect.gen(function* () {
+      const { commits } = yield* (yield* GitHub).pullRequestTimeline(PR_URL)
+      expect(commits.map(({ oid, author }) => ({ oid, author }))).toStrictEqual([
+        { oid: "second", author: "Someone" },
+        { oid: "first", author: "octocat" },
+      ])
     }).pipe(Effect.provide(gh.layer))
   })
 })

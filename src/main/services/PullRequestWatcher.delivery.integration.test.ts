@@ -194,6 +194,7 @@ const testLayer = watcherLayer.pipe(
             labels: [],
             assignees: [],
             reviewers: [],
+            autoMerge: false,
             comments: [],
             checkRuns: [{ name: "CI / test", status: "failing", url: "https://ci.example/test" }],
           }),

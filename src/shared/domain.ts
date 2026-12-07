@@ -244,6 +244,7 @@ export const PullRequestComment = Schema.Struct({
   location: Schema.NullOr(
     Schema.Struct({ path: Schema.String, line: Schema.NullOr(Schema.Number), side: Schema.optional(DiffSide) }),
   ),
+  reviewThread: Schema.optionalKey(Schema.Struct({ id: Schema.String, resolved: Schema.Boolean })),
 })
 export type PullRequestComment = typeof PullRequestComment.Type
 
@@ -311,6 +312,7 @@ export const PullRequestDetail = Schema.Struct({
   labels: Schema.Array(PullRequestLabel).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   assignees: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   reviewers: Schema.Array(PullRequestReviewer).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  autoMerge: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
 })
 export type PullRequestDetail = typeof PullRequestDetail.Type
 
@@ -430,6 +432,44 @@ export const OpenPullRequest = Schema.Struct({
   isDraft: Schema.Boolean,
 })
 export type OpenPullRequest = typeof OpenPullRequest.Type
+
+export const PullRequestListItem = Schema.Struct({
+  url: Schema.String,
+  number: Schema.Int,
+  title: Schema.String,
+  status: PullRequestStatus,
+  checks: Schema.NullOr(ChecksStatus),
+  review: Schema.NullOr(ReviewStatus),
+  author: Schema.String,
+  headRefName: Schema.String,
+  baseRefName: Schema.String,
+  additions: Schema.Number,
+  deletions: Schema.Number,
+  updatedAt: Schema.String,
+  viewerIsAuthor: Schema.Boolean,
+  viewerReviewRequested: Schema.Boolean,
+})
+export type PullRequestListItem = typeof PullRequestListItem.Type
+
+export const RepositoryPullRequests = Schema.Struct({
+  repository: Schema.String,
+  folder: Schema.NullOr(Schema.String),
+  host: Schema.Literals(["github", "gitlab"]),
+  pullRequests: Schema.Array(PullRequestListItem),
+})
+export type RepositoryPullRequests = typeof RepositoryPullRequests.Type
+
+export const PullRequestCommit = Schema.Struct({
+  oid: Schema.String,
+  headline: Schema.String,
+  author: Schema.String,
+  committedAt: Schema.String,
+  url: Schema.String,
+})
+export type PullRequestCommit = typeof PullRequestCommit.Type
+
+export const PullRequestTimeline = Schema.Struct({ commits: Schema.Array(PullRequestCommit) })
+export type PullRequestTimeline = typeof PullRequestTimeline.Type
 
 export const PullRequestMatch = Schema.Struct({
   number: Schema.Int,
