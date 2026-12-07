@@ -11,6 +11,14 @@ const run = (command: MenuCommand) => (_item: unknown, window: BaseWindow | unde
   if (window instanceof BrowserWindow) window.webContents.send(EVENT_CHANNEL, event)
 }
 
+const isMainWindow = (window: BrowserWindow) =>
+  URL.parse(window.webContents.getURL())?.searchParams.has("entry") === false
+
+const closeTabOrWindow = (item: unknown, window: BaseWindow | undefined) => {
+  if (window instanceof BrowserWindow && isMainWindow(window)) run("panelTab.close")(item, window)
+  else window?.close()
+}
+
 const appMenu = (locale: Locale) => {
   const mac = process.platform === "darwin"
   const settings: MenuItemConstructorOptions = {
@@ -46,7 +54,7 @@ const appMenu = (locale: Locale) => {
         { label: m.menu_add_project({}, { locale }), click: run("project.add") },
         { type: "separator" },
         ...(mac ? [] : [settings, { type: "separator" } satisfies MenuItemConstructorOptions]),
-        { role: "close" },
+        { label: m.menu_close({}, { locale }), accelerator: "CmdOrCtrl+W", click: closeTabOrWindow },
         ...(mac ? [] : [{ role: "quit", label: "Quit HinaCode" } satisfies MenuItemConstructorOptions]),
       ],
     },
@@ -69,7 +77,7 @@ const appMenu = (locale: Locale) => {
         { role: "togglefullscreen" },
       ],
     },
-    { role: "windowMenu" },
+    mac ? { role: "windowMenu" } : { role: "windowMenu", submenu: [{ role: "minimize" }, { role: "zoom" }] },
   ])
 }
 

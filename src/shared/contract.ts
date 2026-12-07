@@ -1301,6 +1301,7 @@ export const MenuCommand = Schema.Literals([
   "sidebar.toggle",
   "sidePanel.toggle",
   "terminal.toggle",
+  "panelTab.close",
 ])
 export type MenuCommand = typeof MenuCommand.Type
 
