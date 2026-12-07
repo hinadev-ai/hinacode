@@ -91,7 +91,13 @@ test("folds a lone read with thinking behind its named file summary", async () =
 })
 
 test("renders a lone non-error Read or Edit without a collapsible trigger", async () => {
-  const edit = { type: "tool_call", callId: "e1", name: "Edit", input: { file_path: "/repo/app.ts" }, status: "done" } as const
+  const edit = {
+    type: "tool_call",
+    callId: "e1",
+    name: "Edit",
+    input: { file_path: "/repo/app.ts" },
+    status: "done",
+  } as const
   await render(
     <>
       <ActivityGroup messageId="m" parts={indexed([read("1")])} />

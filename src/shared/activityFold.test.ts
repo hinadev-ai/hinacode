@@ -10,7 +10,10 @@ import {
   shortFileName,
 } from "./toolActivity.ts"
 
-const message = (parts: ReadonlyArray<MessagePart>, completedAt: string | null = "2026-10-12T00:08:05.000Z"): Message => ({
+const message = (
+  parts: ReadonlyArray<MessagePart>,
+  completedAt: string | null = "2026-10-12T00:08:05.000Z",
+): Message => ({
   id: "response",
   threadId: "thread",
   role: "assistant",
@@ -240,20 +243,16 @@ describe("completedFold", () => {
   test("keeps published artifacts, questions, and the last text of a steered turn outside the fold", () => {
     const publish = { ...bash("p"), name: "mcp__hinacode__publish_artifact", input: { title: "Report" } }
     const steered = completedFold(
-      message([
-        { type: "text", text: "Step 1." },
-        bash("c1"),
-        publish,
-        { type: "text", text: "Step 2." },
-        bash("c2"),
-      ]),
+      message([{ type: "text", text: "Step 1." }, bash("c1"), publish, { type: "text", text: "Step 2." }, bash("c2")]),
     )
     expect(steered?.visible.map((block) => block.index)).toEqual([2, 3])
     expect(steered?.hidden.map((block) => block.type)).toEqual(["part", "activity"])
   })
 
   test("keeps sub-second completed responses folded when they have activity, and skips text-only sub-second responses", () => {
-    expect(completedFold(message([bash("c1"), { type: "text", text: "Done." }], "2026-10-12T00:00:00.500Z"))).not.toBeNull()
+    expect(
+      completedFold(message([bash("c1"), { type: "text", text: "Done." }], "2026-10-12T00:00:00.500Z")),
+    ).not.toBeNull()
     expect(completedFold(message([{ type: "text", text: "Done." }], "2026-10-12T00:00:00.500Z"))).toBeNull()
   })
 

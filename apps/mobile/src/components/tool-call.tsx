@@ -95,7 +95,7 @@ export function ActivityGroup({
     <>
       {active.kind !== "done" ? (
         <>
-          <Spinner size={14} color={theme.accent} />
+          <Spinner size={14} color={theme.primary} />
           <Pulse numberOfLines={1} text={summaryText} style={styles.label} />
         </>
       ) : (

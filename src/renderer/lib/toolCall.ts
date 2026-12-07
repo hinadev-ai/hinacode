@@ -315,9 +315,7 @@ export function summarizeActivities(parts: ReadonlyArray<ActivityPart>): string 
 
 const namedFileCategories = new Set<ActivityCategory>(["read", "write", "edit"])
 
-export function runningActivityLabel(
-  state: Exclude<ActiveActivityState, { kind: "done" }>,
-): ActivitySummaryPhrase {
+export function runningActivityLabel(state: Exclude<ActiveActivityState, { kind: "done" }>): ActivitySummaryPhrase {
   if (state.kind === "thinking") return { prefix: m.activity_thinking() }
   const { category, target, server = "" } = activityOf(state.call)
   const entry = activities[category]

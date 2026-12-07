@@ -88,7 +88,11 @@ export function activeActivityState(
     if (part.status === "running") running = part
   }
   if (running !== undefined) {
-    return { kind: "running", call: running, startedAt: running.startedAt ?? earliestStart ?? options.fallbackStartedAt }
+    return {
+      kind: "running",
+      call: running,
+      startedAt: running.startedAt ?? earliestStart ?? options.fallbackStartedAt,
+    }
   }
   if (options.streaming && options.trailing) {
     return { kind: "thinking", startedAt: earliestStart ?? options.fallbackStartedAt }

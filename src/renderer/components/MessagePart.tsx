@@ -13,6 +13,7 @@ import {
   toolArgument,
 } from "../../shared/agent.ts"
 import {
+  type Attachment,
   type Message,
   type MessagePart,
   createsThread,
@@ -30,7 +31,9 @@ import { ownToolName } from "../../shared/toolNames.ts"
 import { useOpenSubagent } from "../lib/subagents.ts"
 import { callPromise } from "../lib/rpc.ts"
 import {
+  type ActiveActivityState,
   activeActivityState,
+  type ActivityPart,
   type ActivitySummaryPhrase,
   describeToolCall,
   formatActivityDuration,
@@ -434,6 +437,124 @@ function collectGroupImages(parts: ReadonlyArray<IndexedActivityPart>) {
   return images
 }
 
+function ActivityGroupThumbnails({ images }: { images: ReadonlyArray<Attachment> }) {
+  if (images.length === 0) return null
+  return (
+    <div className="flex shrink-0 items-center gap-1.5">
+      {images.slice(0, MAX_GROUP_THUMBNAILS).map((image) => (
+        <ActivityImageThumbnail key={image.id} attachment={image} />
+      ))}
+      {images.length > MAX_GROUP_THUMBNAILS && (
+        <span className="text-xs text-muted-foreground tabular-nums">+{images.length - MAX_GROUP_THUMBNAILS}</span>
+      )}
+    </div>
+  )
+}
+
+function ActiveActivityLabel({
+  active,
+  showElapsedTime,
+}: {
+  active: Exclude<ActiveActivityState, { kind: "done" }>
+  showElapsedTime: boolean
+}) {
+  return (
+    <>
+      <WorkingDots className="me-0.5" />
+      <ShimmerText
+        as="span"
+        text={formatActivityPhrase(runningActivityLabel(active))}
+        className="min-w-0 truncate before:truncate"
+      />
+      {showElapsedTime && active.startedAt !== undefined && <RunningDuration startedAt={active.startedAt} />}
+    </>
+  )
+}
+
+function FlatActivityLabel({
+  item,
+  activityParts,
+  active,
+  revealHere,
+  showElapsedTime,
+}: {
+  item: IndexedActivityPart
+  activityParts: ReadonlyArray<ActivityPart>
+  active: ActiveActivityState
+  revealHere: FindRevealRequest | null
+  showElapsedTime: boolean
+}) {
+  const skillLabels = use(SkillLabels)
+  if (active.kind !== "done") return <ActiveActivityLabel active={active} showElapsedTime={showElapsedTime} />
+  if (revealHere !== null && item.part.type === "tool_call") {
+    return <RowLabel label={toolRowLabel(item.part, skillLabels)} truncate="wrap-anywhere" />
+  }
+  if (revealHere !== null && item.part.type === "file_change") {
+    return (
+      <span className="wrap-anywhere text-foreground">
+        <Highlighted text={item.part.path} />
+      </span>
+    )
+  }
+  return <SummaryPhrases phrases={summarizeActivityPhrases(activityParts)} />
+}
+
+function FlatActivityRow({
+  item,
+  activityParts,
+  active,
+  revealHere,
+  showElapsedTime,
+  images,
+}: {
+  item: IndexedActivityPart
+  activityParts: ReadonlyArray<ActivityPart>
+  active: ActiveActivityState
+  revealHere: FindRevealRequest | null
+  showElapsedTime: boolean
+  images: ReadonlyArray<Attachment>
+}) {
+  const filePath =
+    item.part.type === "tool_call" ? toolFilePath(item.part) : item.part.type === "file_change" ? item.part.path : null
+  return (
+    <div className="group/file my-3 flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 first:mt-0 last:mb-0">
+      <div
+        data-slot="activity-group"
+        className="flex max-w-full min-w-0 items-center gap-1.5 py-0.5 text-sm text-receding-foreground"
+      >
+        <FindPartContext value={item.index}>
+          <FlatActivityLabel
+            item={item}
+            activityParts={activityParts}
+            active={active}
+            revealHere={revealHere}
+            showElapsedTime={showElapsedTime}
+          />
+        </FindPartContext>
+        {filePath !== null && <OpenFileButton path={filePath} />}
+      </div>
+      <ActivityGroupThumbnails images={images} />
+    </div>
+  )
+}
+
+function ActivityGroupItem({ item, revealHere }: { item: IndexedActivityPart; revealHere: FindRevealRequest | null }) {
+  const { part, index } = item
+  return (
+    <li>
+      <FindPartContext value={index}>
+        {part.type === "tool_call" ? (
+          <ToolRow call={part} reveal={revealHere?.match.partIndex === index ? revealHere : null} />
+        ) : part.type === "file_change" ? (
+          <FileChangePart path={part.path} diff={part.diff} className="" />
+        ) : (
+          <ReasoningPart text={part.text} className="" />
+        )}
+      </FindPartContext>
+    </li>
+  )
+}
+
 export function ActivityGroup({
   messageId,
   parts,
@@ -460,54 +581,18 @@ export function ActivityGroup({
       ? reveal
       : null
   const [open, setOpen] = useFindDisclosure(revealHere)
-  const skillLabels = use(SkillLabels)
   const images = collectGroupImages(parts)
-  const collapsible = isCollapsibleActivityGroup(activityParts)
-  const thumbnails = images.length > 0 && (
-    <div className="flex shrink-0 items-center gap-1.5">
-      {images.slice(0, MAX_GROUP_THUMBNAILS).map((image) => (
-        <ActivityImageThumbnail key={image.id} attachment={image} />
-      ))}
-      {images.length > MAX_GROUP_THUMBNAILS && (
-        <span className="text-xs text-muted-foreground tabular-nums">+{images.length - MAX_GROUP_THUMBNAILS}</span>
-      )}
-    </div>
-  )
 
-  if (!collapsible) {
-    const only = parts[0]!
-    const onlyFilePath = only.part.type === "tool_call" ? toolFilePath(only.part) : only.part.type === "file_change" ? only.part.path : null
+  if (!isCollapsibleActivityGroup(activityParts)) {
     return (
-      <div className="group/file my-3 flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 first:mt-0 last:mb-0">
-        <div
-          data-slot="activity-group"
-          className="flex max-w-full min-w-0 items-center gap-1.5 py-0.5 text-sm text-receding-foreground"
-        >
-          <FindPartContext value={only.index}>
-            {active.kind !== "done" ? (
-              <>
-                <WorkingDots className="me-0.5" />
-                <ShimmerText
-                  as="span"
-                  text={formatActivityPhrase(runningActivityLabel(active))}
-                  className="min-w-0 truncate before:truncate"
-                />
-                {showElapsedTime && active.startedAt !== undefined && <RunningDuration startedAt={active.startedAt} />}
-              </>
-            ) : revealHere !== null && only.part.type === "tool_call" ? (
-              <RowLabel label={toolRowLabel(only.part, skillLabels)} truncate="wrap-anywhere" />
-            ) : revealHere !== null && only.part.type === "file_change" ? (
-              <span className="wrap-anywhere text-foreground">
-                <Highlighted text={only.part.path} />
-              </span>
-            ) : (
-              <SummaryPhrases phrases={summarizeActivityPhrases(activityParts)} />
-            )}
-          </FindPartContext>
-          {onlyFilePath !== null && <OpenFileButton path={onlyFilePath} />}
-        </div>
-        {thumbnails}
-      </div>
+      <FlatActivityRow
+        item={parts[0]!}
+        activityParts={activityParts}
+        active={active}
+        revealHere={revealHere}
+        showElapsedTime={showElapsedTime}
+        images={images}
+      />
     )
   }
 
@@ -520,15 +605,7 @@ export function ActivityGroup({
           className="group/trigger flex max-w-full min-w-0 items-center gap-1.5 rounded-sm py-0.5 text-left text-sm text-receding-foreground transition-colors outline-none hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
           {active.kind !== "done" ? (
-            <>
-              <WorkingDots className="me-0.5" />
-              <ShimmerText
-                as="span"
-                text={formatActivityPhrase(runningActivityLabel(active))}
-                className="min-w-0 truncate before:truncate"
-              />
-              {showElapsedTime && active.startedAt !== undefined && <RunningDuration startedAt={active.startedAt} />}
-            </>
+            <ActiveActivityLabel active={active} showElapsedTime={showElapsedTime} />
           ) : (
             <>
               <SummaryPhrases phrases={summarizeActivityPhrases(activityParts)} />
@@ -545,22 +622,16 @@ export function ActivityGroup({
             className="size-3.5 shrink-0 opacity-60 transition-[rotate,opacity] duration-200 ease-out group-hover/trigger:opacity-100 group-focus-visible/trigger:opacity-100 group-data-panel-open/trigger:rotate-90 group-data-panel-open/trigger:opacity-100 motion-reduce:transition-none"
           />
         </CollapsibleTrigger>
-        {!open && thumbnails}
+        {!open && <ActivityGroupThumbnails images={images} />}
       </div>
       <CollapsibleContent className="h-(--collapsible-panel-height) overflow-clip transition-[height] duration-200 ease-out data-ending-style:h-0 data-starting-style:h-0 motion-reduce:transition-none">
         <ul className="ms-1.5 mt-1.5 flex flex-col gap-1 border-s border-border ps-3.5">
-          {parts.map(({ part, index }) => (
-            <li key={part.type === "tool_call" ? part.callId : index}>
-              <FindPartContext value={index}>
-                {part.type === "tool_call" ? (
-                  <ToolRow call={part} reveal={revealHere?.match.partIndex === index ? revealHere : null} />
-                ) : part.type === "file_change" ? (
-                  <FileChangePart path={part.path} diff={part.diff} className="" />
-                ) : (
-                  <ReasoningPart text={part.text} className="" />
-                )}
-              </FindPartContext>
-            </li>
+          {parts.map((item) => (
+            <ActivityGroupItem
+              key={item.part.type === "tool_call" ? item.part.callId : item.index}
+              item={item}
+              revealHere={revealHere}
+            />
           ))}
         </ul>
       </CollapsibleContent>

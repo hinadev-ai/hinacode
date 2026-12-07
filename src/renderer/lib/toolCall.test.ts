@@ -116,10 +116,9 @@ describe("summarizeActivities", () => {
       call("MultiEdit", { file_path: "/repo/src/a.ts" }),
     ]
     expect(summarizeActivities(calls)).toBe("Edited a.ts, read 2 files")
-    expect(summarizeActivityPhrases([call("Bash", { command: "ls" }), call("Read", { file_path: "/assets/hinacode.webp" })])).toStrictEqual([
-      { prefix: "Ran 1 command" },
-      { prefix: "read", target: "hinacode.webp" },
-    ])
+    expect(
+      summarizeActivityPhrases([call("Bash", { command: "ls" }), call("Read", { file_path: "/assets/hinacode.webp" })]),
+    ).toStrictEqual([{ prefix: "Ran 1 command" }, { prefix: "read", target: "hinacode.webp" }])
   })
 
   test("summarizes reasoning-only groups as Thought", () => {

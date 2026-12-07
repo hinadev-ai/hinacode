@@ -307,7 +307,10 @@ function AssistantBody({ message, showElapsedTime }: { message: Message; showEla
         />
       </PartMessage>
       {streaming && parts.length === 0 && (
-        <div data-slot="activity-thinking" className="my-3 flex min-h-7 items-center gap-1.5 text-sm text-receding-foreground first:mt-0 last:mb-0">
+        <div
+          data-slot="activity-thinking"
+          className="my-3 flex min-h-7 items-center gap-1.5 text-sm text-receding-foreground first:mt-0 last:mb-0"
+        >
           <WorkingDots className="me-0.5" />
           <ShimmerText as="span" text={m.activity_thinking()} />
           {showElapsedTime && <RunningDuration startedAt={message.createdAt} />}
