@@ -2946,5 +2946,10 @@
   "mobile_whiteboard_empty": "這個白板是空的",
   "mobile_artifacts_new_document": "新增文件",
   "mobile_artifacts_create_failed": "無法建立文件：{message}",
+  "mobile_routines_title": "例行任務",
+  "mobile_routines_save": "儲存",
+  "mobile_routines_hour": "小時",
+  "mobile_routines_prompt_placeholder": "要讓代理做什麼？",
+  "mobile_routines_not_found": "這個例行任務已不存在。",
   "site_remote_shot_alt": "在 Mac mini 上執行、正在等待核准的對話串"
 }

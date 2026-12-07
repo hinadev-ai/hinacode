@@ -548,7 +548,7 @@ export function useThreadModels(thread: Thread) {
     : { models: [unlistedModel(thread.model, thread.provider), ...(listed ?? [])], current: undefined }
 }
 
-const providers: Record<ProviderId, { label: string; icon: IconName }> = {
+export const providers: Record<ProviderId, { label: string; icon: IconName }> = {
   claude: { label: copy("mobile_provider_claude"), icon: "RiClaudeFill" },
   codex: { label: copy("mobile_provider_codex"), icon: "RiOpenaiFill" },
   muse: { label: copy("mobile_provider_muse"), icon: "RiMetaFill" },
@@ -567,7 +567,7 @@ const effortLabels: Record<string, string> = {
   max: copy("mobile_composer_effort_max"),
   ultra: copy("mobile_composer_effort_ultra"),
 }
-const effortLabel = (effort: string) => effortLabels[effort] ?? effort
+export const effortLabel = (effort: string) => effortLabels[effort] ?? effort
 
 const DEFAULT_EFFORT = "default"
 
