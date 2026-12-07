@@ -1,6 +1,6 @@
 Feature: File explorer
   The Files view lists where the thread works as a tree, marks what changed and what git ignores,
-  and opens a file read-only, all from the keyboard.
+  and opens a file in a tab, all from the keyboard.
 
   Scenario: Browse the project root and open a file with the keyboard
     Given a project "fx" for my repository
@@ -12,7 +12,7 @@ Feature: File explorer
     And the file tree marks "README.md" as modified and ".env" as ignored
     When I type "rea" in the file tree and press Enter
     Then the file viewer shows "README.md" with "explorer edit"
-    When I press Escape in the file tree
+    When I press "ControlOrMeta+W"
     Then the file viewer is closed
 
   Scenario: An open file reloads after its folder is collapsed

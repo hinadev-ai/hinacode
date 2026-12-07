@@ -83,6 +83,7 @@ import {
   ShieldUserIcon,
   UnlockIcon,
 } from "@hinacode/icons"
+import { projectName } from "../lib/projectName.ts"
 
 interface ControlProps {
   readonly thread: Thread
@@ -464,7 +465,7 @@ export function ThreadPicker({ thread, canSwitchAgent, onError }: ControlProps &
           className="-mx-2 gap-1 border-b border-border px-2 pb-2"
         >
           <div className="flex items-center gap-2">
-            <TabsList className="-m-0.75 min-w-0 scrollbar-none justify-start overflow-x-auto bg-transparent p-0.75 motion-safe:scroll-smooth">
+            <TabsList className="-m-0.75 min-w-0 scrollbar-none overflow-x-auto bg-transparent p-0.75 motion-safe:scroll-smooth">
               {tabs.map((candidate) => (
                 <Tooltip key={candidate.value}>
                   <TooltipTrigger
@@ -895,7 +896,7 @@ export function ThreadProjectSwitch({ thread }: { thread: Thread }) {
     .map((project) => ({ projectId: project.id, label: project.name }))
   return (
     <>
-      <ContextSwitch thread={thread} label={current?.name ?? ""} options={options}>
+      <ContextSwitch thread={thread} label={current ? projectName(current) : ""} options={options}>
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => startTransition(() => setAdding(true))}>
           {m.project_add_existing()}

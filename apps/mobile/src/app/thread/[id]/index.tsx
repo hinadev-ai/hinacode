@@ -1,10 +1,11 @@
 import { router, Stack, useFocusEffect, useLocalSearchParams } from "expo-router"
 import { useHeaderHeight } from "expo-router/react-navigation"
-import { type ReactNode, useState } from "react"
+import { type ReactNode, useRef, useState } from "react"
 import { AppState, KeyboardAvoidingView, StyleSheet, Text, useWindowDimensions, View } from "react-native"
 import { SafeAreaView } from "react-native-safe-area-context"
 import { ArtifactList } from "@/components/artifact-list"
-import { Chat } from "@/components/chat"
+import { Chat, type ChatHandle } from "@/components/chat"
+import { ConversationOutline } from "@/components/conversation-outline"
 import { FilesPanel } from "@/components/files"
 import { isIOS } from "@/components/glass"
 import { PullRequests } from "@/components/pull-requests"
@@ -16,7 +17,7 @@ import { type ThreadTab, threadTabs } from "@/lib/thread-tabs"
 import { SidebarButton, SidebarToolbarButton } from "@/components/thread-sidebar"
 import { IconButton, Notice } from "@/components/ui"
 import { useThreadConnection, useVmScreenServed } from "@/hooks/use-server"
-import { type Palette, radius, READABLE_WIDTH } from "@/constants/theme"
+import { BAR_TEXT_MAX_SCALE, type Palette, radius, READABLE_WIDTH } from "@/constants/theme"
 import { threadStatusLabel } from "@/constants/thread-status"
 import { headerStatus } from "@/lib/header-status"
 import { useNow } from "@/hooks/use-now"
@@ -66,6 +67,13 @@ export default function ThreadScreen() {
     setTab(next)
     if (!opened.has(next)) setOpened(new Set([...opened, next]))
   }
+  const chat = useRef<ChatHandle>(null)
+  const [outlineOpen, setOutlineOpen] = useState(false)
+  const openOutline = () => setOutlineOpen(true)
+  const jumpToMessage = (messageId: string) => {
+    select("chat")
+    chat.current?.jumpTo(messageId)
+  }
 
   const title = thread?.title || copy("mobile_notify_untitled")
 
@@ -86,7 +94,12 @@ export default function ThreadScreen() {
           />
           {split && <SidebarToolbarButton />}
           {thread !== undefined && (
-            <ThreadMenu thread={thread} onOpenTerminal={() => select("terminal")} onOpenVm={openVm} />
+            <ThreadMenu
+              thread={thread}
+              onOpenTerminal={() => select("terminal")}
+              onOpenVm={openVm}
+              onOpenOutline={openOutline}
+            />
           )}
         </>
       ) : (
@@ -109,7 +122,12 @@ export default function ThreadScreen() {
           {thread === undefined ? (
             <View style={styles.headerSlot} />
           ) : (
-            <ThreadActionsButton thread={thread} onOpenTerminal={() => select("terminal")} onOpenVm={openVm} />
+            <ThreadActionsButton
+              thread={thread}
+              onOpenTerminal={() => select("terminal")}
+              onOpenVm={openVm}
+              onOpenOutline={openOutline}
+            />
           )}
         </View>
       )}
@@ -129,7 +147,7 @@ export default function ThreadScreen() {
         <KeyboardAvoidingView style={styles.flex} behavior="padding" keyboardVerticalOffset={headerHeight}>
           <View style={styles.flex}>
             <TabPanel shown={tab === "chat"} readable>
-              <Chat thread={thread} active={tab === "chat"} />
+              <Chat ref={chat} thread={thread} active={tab === "chat"} />
             </TabPanel>
             {opened.has("files") && (
               <TabPanel shown={tab === "files"} readable>
@@ -151,6 +169,14 @@ export default function ThreadScreen() {
         </KeyboardAvoidingView>
       )}
       {thread !== undefined && <ThreadControlBar tab={tab} onSelect={select} />}
+      {thread !== undefined && (
+        <ConversationOutline
+          thread={thread}
+          open={outlineOpen}
+          onClose={() => setOutlineOpen(false)}
+          onSelect={jumpToMessage}
+        />
+      )}
     </SafeAreaView>
   )
 }
@@ -173,9 +199,10 @@ interface ThreadMenuProps {
   readonly thread: Thread
   readonly onOpenTerminal: () => void
   readonly onOpenVm: (() => void) | undefined
+  readonly onOpenOutline: () => void
 }
 
-function ThreadMenu({ thread, onOpenTerminal, onOpenVm }: ThreadMenuProps) {
+function ThreadMenu({ thread, onOpenTerminal, onOpenVm, onOpenOutline }: ThreadMenuProps) {
   const state = useThreadActions(thread)
   return (
     <>
@@ -190,6 +217,9 @@ function ThreadMenu({ thread, onOpenTerminal, onOpenVm }: ThreadMenuProps) {
                 {copy("mobile_vm_title")}
               </Stack.Toolbar.MenuAction>
             )}
+            <Stack.Toolbar.MenuAction icon="list.bullet.indent" onPress={onOpenOutline}>
+              {copy("mobile_chat_outline")}
+            </Stack.Toolbar.MenuAction>
           </Stack.Toolbar.Menu>
           {state.actions.map((action) => (
             <Stack.Toolbar.MenuAction
@@ -215,7 +245,7 @@ function ThreadMenu({ thread, onOpenTerminal, onOpenVm }: ThreadMenuProps) {
 
 const leave = () => (router.canGoBack() ? router.back() : router.replace("/"))
 
-function ThreadActionsButton({ thread, onOpenTerminal, onOpenVm }: ThreadMenuProps) {
+function ThreadActionsButton({ thread, onOpenTerminal, onOpenVm, onOpenOutline }: ThreadMenuProps) {
   const theme = useTheme()
   const state = useThreadActions(thread)
   const [open, setOpen] = useState(false)
@@ -235,6 +265,7 @@ function ThreadActionsButton({ thread, onOpenTerminal, onOpenVm }: ThreadMenuPro
         state={state}
         onOpenTerminal={onOpenTerminal}
         onOpenVm={onOpenVm}
+        onOpenOutline={onOpenOutline}
       />
     </>
   )
@@ -266,13 +297,18 @@ function ThreadTitle({
   const tabLabel = threadTabs.find((item) => item.value === tab)?.label ?? ""
   return (
     <View style={[styles.titleBlock, isIOS ? { maxWidth: width - HEADER_ITEMS_WIDTH * 2 } : styles.flex]}>
-      <Text accessibilityRole="header" numberOfLines={1} style={[styles.title, { color: theme.text }]}>
+      <Text
+        accessibilityRole="header"
+        numberOfLines={1}
+        maxFontSizeMultiplier={BAR_TEXT_MAX_SCALE}
+        style={[styles.title, { color: theme.text }]}
+      >
         {title}
       </Text>
       {thread !== undefined && status !== undefined && (
         <View style={styles.subtitle}>
           <View style={[styles.dot, { backgroundColor: color }]} />
-          <Text numberOfLines={1} style={[styles.subtitleText, { color }]}>
+          <Text numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_MAX_SCALE} style={[styles.subtitleText, { color }]}>
             {copy("mobile_thread_subtitle", {
               tab: tabLabel,
               status: threadStatusLabel[status],

@@ -167,6 +167,7 @@ export const ChartColors = {
 export const mono = Platform.select({ ios: "Menlo", android: "JetBrains Mono", default: "ui-monospace, Menlo, monospace" })
 
 export const HIT = 44
+export const BAR_TEXT_MAX_SCALE = 1.3
 
 export const PILL_HEIGHT = 20
 

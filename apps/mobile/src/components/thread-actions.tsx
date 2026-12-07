@@ -4,7 +4,7 @@ import { Link, useNavigationContainerRef } from "expo-router"
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react"
 import { AccessibilityInfo, Alert, Platform, Pressable, StyleSheet, Text } from "react-native"
 import { isIOS } from "@/components/glass"
-import { Icon } from "@/components/icon"
+import { Icon, type IconName } from "@/components/icon"
 import { IconSwap, Spinner } from "@/components/motion"
 import { GroupedCard } from "@/components/grouped-card"
 import { RenameForm } from "@/components/rename-form"
@@ -239,6 +239,7 @@ export function ThreadActionsSheet({
   state,
   onOpenTerminal,
   onOpenVm,
+  onOpenOutline,
 }: {
   thread: Thread
   open: boolean
@@ -246,6 +247,7 @@ export function ThreadActionsSheet({
   state: ReturnType<typeof useThreadActions>
   onOpenTerminal?: () => void
   onOpenVm?: (() => void) | undefined
+  onOpenOutline?: () => void
 }) {
   const theme = useTheme()
   const title = thread.title || copy("mobile_home_untitled")
@@ -285,33 +287,30 @@ export function ThreadActionsSheet({
         <>
           {onOpenTerminal !== undefined && (
             <GroupedCard inset={16}>
-              <Pressable
+              <OpenRow
                 testID="thread-action-terminal"
-                accessibilityRole="button"
-                accessibilityLabel={copy("mobile_thread_tab_terminal")}
-                onPress={() => {
-                  onClose()
-                  onOpenTerminal()
-                }}
-                style={({ pressed }) => [sheetStyles.option, pressed && { backgroundColor: theme.sheetRaised }]}
-              >
-                <Text style={[styles.actionLabel, { color: theme.text }]}>{copy("mobile_thread_tab_terminal")}</Text>
-                <Icon name="Terminal" size={20} color={theme.text} />
-              </Pressable>
+                label={copy("mobile_thread_tab_terminal")}
+                icon="Terminal"
+                onClose={onClose}
+                onOpen={onOpenTerminal}
+              />
               {onOpenVm !== undefined && (
-                <Pressable
+                <OpenRow
                   testID="thread-action-vm"
-                  accessibilityRole="button"
-                  accessibilityLabel={copy("mobile_vm_title")}
-                  onPress={() => {
-                    onClose()
-                    onOpenVm()
-                  }}
-                  style={({ pressed }) => [sheetStyles.option, pressed && { backgroundColor: theme.sheetRaised }]}
-                >
-                  <Text style={[styles.actionLabel, { color: theme.text }]}>{copy("mobile_vm_title")}</Text>
-                  <Icon name="Computer" size={20} color={theme.text} />
-                </Pressable>
+                  label={copy("mobile_vm_title")}
+                  icon="Computer"
+                  onClose={onClose}
+                  onOpen={onOpenVm}
+                />
+              )}
+              {onOpenOutline !== undefined && (
+                <OpenRow
+                  testID="thread-action-outline"
+                  label={copy("mobile_chat_outline")}
+                  icon="RiListUnordered"
+                  onClose={onClose}
+                  onOpen={onOpenOutline}
+                />
               )}
             </GroupedCard>
           )}
@@ -352,6 +351,37 @@ export function ThreadActionsSheet({
       )}
       {state.error !== null && <Notice text={state.error} tone="danger" />}
     </Sheet>
+  )
+}
+
+function OpenRow({
+  testID,
+  label,
+  icon,
+  onClose,
+  onOpen,
+}: {
+  testID: string
+  label: string
+  icon: IconName
+  onClose: () => void
+  onOpen: () => void
+}) {
+  const theme = useTheme()
+  return (
+    <Pressable
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={() => {
+        onClose()
+        onOpen()
+      }}
+      style={({ pressed }) => [sheetStyles.option, pressed && { backgroundColor: theme.sheetRaised }]}
+    >
+      <Text style={[styles.actionLabel, { color: theme.text }]}>{label}</Text>
+      <Icon name={icon} size={20} color={theme.text} />
+    </Pressable>
   )
 }
 

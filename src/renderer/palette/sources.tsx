@@ -1,17 +1,18 @@
 import { ProjectIcon } from "../components/ProjectIcon.tsx"
 import { ProviderIcon } from "../components/ProviderIcon.tsx"
+import { openFileTab } from "../components/sidePanel/surfaces.ts"
 import { commands, isCommandAvailable } from "../keybindings/commands.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { callPromise } from "../lib/rpc.ts"
 import { startThread } from "../lib/startThread.ts"
 import { m } from "../paraglide/messages.js"
-import { useExplorer } from "../stores/explorer.ts"
 import { selectProjectThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
 import { useWorktrees } from "../stores/worktrees.ts"
 import { type Project, threadFolder, Thread } from "../../shared/domain.ts"
 import type { PaletteContext, PaletteItem, PaletteSource } from "./types.ts"
 import { FileTextIcon, FolderAddIcon, PlusIcon } from "@hinacode/icons"
+import { projectName } from "../lib/projectName.ts"
 
 const iconClass = "size-3.5 shrink-0 text-muted-foreground"
 
@@ -28,7 +29,7 @@ export const threadsSource: PaletteSource = {
         id: `thread:${thread.id}`,
         group: "threads",
         title: thread.title,
-        subtitle: project.name,
+        subtitle: projectName(project),
         icon: <ProviderIcon provider={thread.provider} />,
         ...cloudOf(project, ctx),
         run: () => void ctx.navigate({ to: "/thread/$threadId", params: { threadId: thread.id } }),
@@ -42,7 +43,7 @@ export const projectsSource: PaletteSource = {
     ctx.projects.map((project): PaletteItem => ({
       id: `project:${project.id}`,
       group: "projects",
-      title: m.sidebar_new_thread_in({ project: project.name }),
+      title: m.sidebar_new_thread_in({ project: projectName(project) }),
       subtitle: project.rootPath,
       icon: <PlusIcon aria-hidden className={iconClass} />,
       ...cloudOf(project, ctx),
@@ -56,7 +57,7 @@ export const newThreadSource: PaletteSource = {
     const items = ctx.projects.map((project, index): PaletteItem => ({
       id: `new-thread:${project.id}`,
       group: "projects",
-      title: project.name,
+      title: projectName(project),
       subtitle: project.rootPath,
       icon: <ProjectIcon projectId={project.id} />,
       ...cloudOf(project, ctx),
@@ -93,7 +94,7 @@ export const importSessionSource: PaletteSource = {
       .map((project): PaletteItem => ({
         id: `import-session:${project.id}`,
         group: "projects",
-        title: project.name,
+        title: projectName(project),
         subtitle: project.rootPath,
         icon: <ProjectIcon projectId={project.id} />,
         ...cloudOf(project, ctx),
@@ -114,7 +115,7 @@ export const commandsSource: PaletteSource = {
           group: "commands",
           title: command.title(),
           ...(chord ? { chord } : {}),
-          run: () => command.run(ctx),
+          run: () => command.run({ ...ctx, fromPalette: true }),
         }
       }),
 }
@@ -125,10 +126,8 @@ export const openFile = (ctx: PaletteContext, path: string) => {
   const worktree = thread.worktreeId ? useWorktrees.getState().byId[thread.worktreeId] : undefined
   const live = worktree?.status === "removed" ? undefined : worktree
   const project = ctx.projects.find((candidate) => candidate.id === thread.projectId)
-  const root = live?.path ?? (project && threadFolder(project, thread.id))
-  if (root === undefined) return
-  useExplorer.getState().open(root, path)
-  useUi.getState().showView(thread.id, "files")
+  const root = live?.path ?? (project && threadFolder(project, thread.sideOf ?? thread.id))
+  if (root !== undefined) openFileTab(thread.id, { root, path, mode: "kept" })
 }
 
 const fileItem = (ctx: PaletteContext, path: string): PaletteItem => {

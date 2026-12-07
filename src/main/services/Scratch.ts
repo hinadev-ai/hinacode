@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, relative, sep } from "node:path"
 import { Context, Effect, FileSystem, Layer } from "effect"
 import type { Thread } from "../../shared/domain.ts"
+import { isInside } from "../security.ts"
 import { type PersistenceError, persistence } from "./errors.ts"
 import { slugifyBranch } from "./branchName.ts"
 import { Secrets, threadSecretPrefix } from "./Secrets.ts"
@@ -22,6 +23,9 @@ const deleteTree = (path: string) =>
   Effect.tryPromise(() => fsWithoutAsar.promises.rm(path, { recursive: true, force: true }))
 
 const timestamp = (iso: string) => new Date(iso).toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-")
+
+export const isShareableScratchFile = (root: string, path: string) =>
+  isInside(root, path) && relative(root, path).split(sep)[1] !== SECRETS_FOLDER
 
 type FolderOwner = Pick<Thread, "id" | "title" | "createdAt">
 

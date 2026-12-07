@@ -1,7 +1,7 @@
 import { create } from "zustand"
 import type { AgentEvent, ApprovalRequest, QuestionRequest } from "@shared/agent.ts"
 import type { TranscriptPush } from "@shared/contract.ts"
-import type { Message } from "@shared/domain.ts"
+import type { Message, MessagePart } from "@shared/domain.ts"
 import { foldTranscript } from "@shared/foldEvent.ts"
 import { call } from "@/lib/connection"
 import { loaderFamily } from "@/lib/remote"
@@ -75,8 +75,7 @@ export const useMessages = create<MessagesState>()((set, get) => {
                 .filter((push) => push.seq > seq)
                 .reduce<ReadyHistory>(applyPush, {
                   ...current,
-                  messages,
-                  hasEarlier,
+                  ...withSettledEarlier(current, { messages, hasEarlier }),
                   loadingEarlier: false,
                   approvals,
                   questions,
@@ -239,6 +238,25 @@ export const useMessages = create<MessagesState>()((set, get) => {
     },
   }
 })
+
+const runs = (part: MessagePart) =>
+  (part.type === "tool_call" && part.status === "running") ||
+  (part.type === "compaction" && part.compaction.status === "running")
+
+const settled = (message: Message) => message.completedAt !== null && !message.parts.some(runs)
+
+// oxlint-disable-next-line hinacode/no-comments
+// A thread off screen or offline misses pushes, so only the loaded messages that can no longer change stay in front of the newest page.
+function withSettledEarlier(current: ReadyHistory, newest: { messages: readonly Message[]; hasEarlier: boolean }) {
+  const end = current.messages.findIndex((message) => message.id === newest.messages[0]?.id)
+  let start = end
+  while (start > 0 && settled(current.messages[start - 1]!)) start--
+  if (start === end) return newest
+  return {
+    messages: [...current.messages.slice(start, end), ...newest.messages],
+    hasEarlier: start > 0 || current.hasEarlier,
+  }
+}
 
 const readPage = (threadId: string) => call("threads.transcript", { threadId, compact: true, page: {} })
 

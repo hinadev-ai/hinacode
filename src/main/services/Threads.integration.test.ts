@@ -7,6 +7,7 @@ import { NodeFileSystem, NodeServices } from "@effect/platform-node"
 import { afterAll, describe, expect, it } from "@effect/vitest"
 import { Context, Deferred, Effect, FileSystem, Fiber, Layer } from "effect"
 import { SqlClient } from "effect/sql"
+import { TestClock } from "effect/testing"
 import * as Db from "../db/client.ts"
 import { seedThread } from "../db/testing.ts"
 import * as AgentAccounts from "./AgentAccounts.ts"
@@ -67,6 +68,20 @@ describe("Threads", () => {
       expect(settled.settledAt).not.toBeNull()
       expect(settled.pinnedAt).toBeNull()
       expect(settled.snoozedUntil).toBeNull()
+    }).pipe(Effect.provide(threadsLayer)),
+  )
+
+  it.effect("renaming keeps the last activity and the snooze", () =>
+    Effect.gen(function* () {
+      const { threadId } = yield* seedThread({ rootPath: "/rename-keeps" })
+      const snoozed = yield* Threads.use((threads) =>
+        threads.update({ id: threadId, snoozedUntil: "2099-01-01T00:00:00.000Z" }),
+      )
+      yield* TestClock.adjust("1 minute")
+      const renamed = yield* Threads.use((threads) => threads.update({ id: threadId, title: "Renamed" }))
+      expect(renamed.title).toBe("Renamed")
+      expect(renamed.updatedAt).toBe(snoozed.updatedAt)
+      expect(renamed.snoozedUntil).toBe("2099-01-01T00:00:00.000Z")
     }).pipe(Effect.provide(threadsLayer)),
   )
 

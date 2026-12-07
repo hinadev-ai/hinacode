@@ -1,7 +1,18 @@
 import { TOOL_OUTPUT_PREVIEW_CHARS } from "@shared/compactTranscript.ts"
+import type { MessagePart } from "@shared/domain.ts"
 import { describe, expect, it } from "vitest"
-import { copy } from "./copy"
-import { shownOutput } from "./tool-call"
+import { copy, formatConjunction } from "./copy"
+import { latestActivity, shownOutput, summarizeActivities, toolRowLabel } from "./tool-call"
+
+type ToolCall = Extract<MessagePart, { type: "tool_call" }>
+
+const call = (name: string, input: unknown, status: ToolCall["status"] = "done"): ToolCall => ({
+  type: "tool_call",
+  callId: name,
+  name,
+  input,
+  status,
+})
 
 describe("shownOutput", () => {
   it("strips color codes and trailing whitespace from command output", () => {
@@ -26,5 +37,81 @@ describe("shownOutput", () => {
     expect(text.length).toBeLessThanOrEqual(TOOL_OUTPUT_PREVIEW_CHARS)
     expect(text.startsWith("line ")).toBe(true)
     expect(text.endsWith("line 1999")).toBe(true)
+  })
+})
+
+describe("summarizeActivities", () => {
+  it("groups distinct file edits, commands, searches, and folds extra categories", () => {
+    const calls = [
+      call("Grep", { pattern: "mockScenarios" }),
+      call("Bash", { command: "cat a" }),
+      call("Bash", { command: "grep b" }),
+      call("WebSearch", { query: "expo" }),
+      call("mcp__linear__get_issue", { id: "1" }),
+      call("Edit", { file_path: "a.ts" }),
+      call("Edit", { file_path: "a.ts" }),
+    ]
+    expect(summarizeActivities(calls)).toBe("Edited 1 file, ran 2 commands, searched once, and 2 more tools")
+  })
+})
+
+describe("toolRowLabel", () => {
+  it("uses tense-aware verbs, code targets, and words for failures", () => {
+    expect(toolRowLabel(call("Read", { file_path: "src/app.ts" }, "running"))).toEqual({
+      verb: "Reading",
+      target: "src/app.ts",
+      code: false,
+      failure: null,
+    })
+    expect(toolRowLabel(call("Bash", { command: "pnpm test" }, "error"))).toEqual({
+      verb: "Ran",
+      target: "pnpm test",
+      code: true,
+      failure: "Failed",
+    })
+    expect(toolRowLabel(call("Skill", { skill: "create-pr" }))).toEqual({
+      verb: 'Use skill "create-pr"',
+      target: "",
+      code: false,
+      failure: null,
+    })
+  })
+})
+
+describe("latestActivity", () => {
+  it("picks the newest non-empty folded part", () => {
+    const parts: ReadonlyArray<MessagePart> = [
+      { type: "text", text: "Preparing the check." },
+      call("Bash", { command: "grep -rn foo src" }, "running"),
+    ]
+    expect(latestActivity(parts.map((part, index) => ({ part, index })))).toEqual({
+      lead: "Running",
+      detail: "grep -rn foo src",
+      code: true,
+    })
+    expect(latestActivity([{ part: { type: "reasoning", text: "step" }, index: 0 }])).toEqual({
+      lead: "",
+      detail: copy("mobile_chat_thinking"),
+      code: false,
+    })
+    expect(
+      latestActivity([
+        { part: call("Read", { file_path: "src/a.ts" }, "running"), index: 0 },
+        { part: { type: "text", text: "   \n  " }, index: 1 },
+      ]),
+    ).toEqual({
+      lead: "Reading",
+      detail: "src/a.ts",
+      code: false,
+    })
+    expect(latestActivity([])).toBeUndefined()
+  })
+})
+
+describe("formatConjunction", () => {
+  it("formats lists per locale", () => {
+    expect(formatConjunction(["A", "B", "C"], "en")).toBe("A, B, and C")
+    expect(formatConjunction(["A", "B"], "zh-TW")).toBe("A和B")
+    expect(formatConjunction(["A", "B", "C"], "ja")).toBe("A、B、C")
   })
 })

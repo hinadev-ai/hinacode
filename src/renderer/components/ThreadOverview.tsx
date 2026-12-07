@@ -67,6 +67,7 @@ import {
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu.tsx"
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
+import { projectName } from "../lib/projectName.ts"
 
 const SUBAGENT_ROWS = 5
 const PULL_REQUEST_ROWS = 10
@@ -211,7 +212,7 @@ function Environment({ thread, project, worktree }: WorkspaceProps) {
       {folder && (
         <div className={rowClassName} title={project.rootPath}>
           <ProjectIcon projectId={project.id} />
-          <span className="min-w-0 flex-1 truncate">{project.name}</span>
+          <span className="min-w-0 flex-1 truncate">{projectName(project)}</span>
         </div>
       )}
       <div className={rowClassName}>

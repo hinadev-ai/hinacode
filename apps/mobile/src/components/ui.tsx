@@ -200,14 +200,24 @@ const noticeIcon: Partial<Record<Tone, IconName>> = {
   running: "CheckCircle",
 }
 
-export function Notice({ text, tone = "neutral" }: { text: string; tone?: Tone }) {
+export function Notice({
+  text,
+  tone = "neutral",
+  numberOfLines,
+}: {
+  text: string
+  tone?: Tone
+  numberOfLines?: number
+}) {
   const theme = useTheme()
   const [fg, bg] = toneColors(theme)[tone]
   const icon = noticeIcon[tone]
   return (
     <motion.View {...fadeIn} accessibilityRole="alert" style={[styles.notice, { backgroundColor: bg }]}>
       {icon !== undefined && <Icon name={icon} size={16} color={fg} />}
-      <Text style={[styles.noticeText, { color: fg }]}>{text}</Text>
+      <Text numberOfLines={numberOfLines} style={[styles.noticeText, { color: fg }]}>
+        {text}
+      </Text>
     </motion.View>
   )
 }

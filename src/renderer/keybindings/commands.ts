@@ -14,11 +14,13 @@ import {
   usePalette,
 } from "../palette/usePalette.ts"
 import { m } from "../paraglide/messages.js"
+import { focusSidePanel, requestClose, selectSurface, surfaceHost } from "../components/sidePanel/surfaces.ts"
 import { useBrowserTabs } from "../stores/browserTabs.ts"
 import { useLocale } from "../stores/locale.ts"
+import { adjacent, selectThreadTabs, shownSurface, usePanelTabs } from "../stores/panelTabs.ts"
 import { useTerminals } from "../stores/terminals.ts"
 import { selectProjectThreads, useThreads } from "../stores/threads.ts"
-import { type SidePanelViewId, useUi } from "../stores/ui.ts"
+import { selectSidePanelView, type SidePanelViewId, useUi } from "../stores/ui.ts"
 
 export interface CommandContext {
   readonly navigate: ReturnType<typeof useNavigate>
@@ -27,6 +29,7 @@ export interface CommandContext {
   readonly projects: ReadonlyArray<Project>
   readonly updateClientSettings: (patch: RpcRequest<"clientSettings.set">) => Promise<ClientSettings>
   readonly experimental: ExperimentalSettings
+  readonly fromPalette?: boolean
 }
 
 export type KeyContext = Readonly<{ terminalFocus: boolean }>
@@ -71,6 +74,30 @@ const cycleRecentThreads = (ctx: CommandContext, step: 1 | -1) => {
 
 const showView = (ctx: CommandContext, view: SidePanelViewId) => {
   if (ctx.threadId) useUi.getState().toggleView(ctx.threadId, view, { focus: true })
+}
+
+const panelTabs = (threadId: string) => {
+  const tabs = selectThreadTabs(threadId)(usePanelTabs.getState())
+  return { tabs, shown: shownSurface(tabs, selectSidePanelView(threadId)(useUi.getState())) }
+}
+
+const closePanelTabOrWindow = (ctx: CommandContext) => {
+  if (usePanelTabs.getState().closeRequest !== null) return
+  const panel = document.activeElement?.closest<HTMLElement>("[data-side-panel]")
+  const shown = ctx.threadId !== null && (panel || ctx.fromPalette) ? panelTabs(ctx.threadId).shown : undefined
+  if (ctx.threadId === null || shown === undefined) {
+    if (!ctx.fromPalette) window.close()
+    return
+  }
+  requestClose(ctx.threadId, [shown.id])
+  if (panel && usePanelTabs.getState().closeRequest === null) requestAnimationFrame(focusSidePanel)
+}
+
+const selectAdjacentTab = (ctx: CommandContext, step: 1 | -1) => {
+  if (ctx.threadId === null) return
+  const { tabs, shown } = panelTabs(ctx.threadId)
+  const next = adjacent(tabs, shown?.id, step)
+  if (next) selectSurface(ctx.threadId, next)
 }
 
 export const commands = [
@@ -219,6 +246,46 @@ export const commands = [
       if (!ctx.threadId) return
       useUi.getState().showView(ctx.threadId, "browser")
       useBrowserTabs.getState().openTab(ctx.threadId)
+    },
+  },
+  {
+    id: "panelTab.close",
+    defaultKeys: "mod+w",
+    title: m.command_panel_tab_close,
+    run: closePanelTabOrWindow,
+    when: "!terminalFocus",
+  },
+  {
+    id: "panelTab.reopen",
+    defaultKeys: "mod+shift+t",
+    title: m.command_panel_tab_reopen,
+    run: (ctx) => {
+      if (ctx.threadId === null) return
+      const surface = usePanelTabs.getState().reopen(ctx.threadId)
+      if (surface) useUi.getState().showView(ctx.threadId, surfaceHost(surface))
+    },
+  },
+  {
+    id: "panelTab.next",
+    defaultKeys: "Control+PageDown",
+    title: m.command_panel_tab_next,
+    run: (ctx) => selectAdjacentTab(ctx, 1),
+    when: "!terminalFocus",
+  },
+  {
+    id: "panelTab.previous",
+    defaultKeys: "Control+PageUp",
+    title: m.command_panel_tab_previous,
+    run: (ctx) => selectAdjacentTab(ctx, -1),
+    when: "!terminalFocus",
+  },
+  {
+    id: "panelTab.keep",
+    defaultKeys: "",
+    title: m.command_panel_tab_keep,
+    run: (ctx) => {
+      const shown = ctx.threadId === null ? undefined : panelTabs(ctx.threadId).shown
+      if (ctx.threadId !== null && shown) usePanelTabs.getState().keep(ctx.threadId, shown.id)
     },
   },
   {
