@@ -104,6 +104,7 @@ const styles = StyleSheet.create({
   body: {
     marginStart: 6,
     marginTop: 4,
+    marginBottom: 8,
     borderStartWidth: StyleSheet.hairlineWidth,
     paddingStart: 12,
     gap: 6,
