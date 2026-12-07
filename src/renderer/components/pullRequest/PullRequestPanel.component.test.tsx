@@ -12,6 +12,8 @@ const first = "https://github.com/o/r/pull/1"
 const second = "https://github.com/o/r/pull/2"
 const guarded = "https://github.com/o/r/pull/3"
 const drafted = "https://github.com/o/r/pull/4"
+const checked = "https://github.com/o/r/pull/5"
+const noisy = "https://github.com/o/r/pull/6"
 
 const heads: Record<string, string> = { [guarded]: "aaaaaaa" }
 const posted: Array<string> = []
@@ -35,14 +37,54 @@ const detailOf = (url: string): PullRequestDetail => ({
   baseRef: "main",
   headRef: "feature",
   head: heads[url] ?? "0000000",
-  checkRuns: [],
   changedFiles: 1,
-  comments: [],
   reviewThreads: [],
   labels: [],
   assignees: [],
   reviewers: [],
   autoMerge: false,
+  checkRuns:
+    url === checked
+      ? [
+          { name: "CI / lint", status: "passing", url: null },
+          { name: "CI / test", status: "passing", url: null },
+        ]
+      : [],
+  comments:
+    url === noisy
+      ? [
+          {
+            id: "c1",
+            author: "cloudflare-workers-and-pages",
+            authorKind: "bot",
+            body: "[cloudflare-bot-data]: #eyJ2ZXJzaW9uIjoy}\nPreview ready",
+            createdAt: "2026-12-07T09:00:00.000Z",
+            url: "https://github.com/o/r/pull/6#issuecomment-1",
+            location: null,
+            pending: false,
+          },
+          {
+            id: "c2",
+            author: "github-actions",
+            authorKind: "bot",
+            body: "**React Doctor** found no new issues.",
+            createdAt: "2026-12-07T08:59:00.000Z",
+            url: "https://github.com/o/r/pull/6#issuecomment-2",
+            location: null,
+            pending: false,
+          },
+          {
+            id: "c3",
+            author: "kalan",
+            authorKind: "human",
+            body: "Ship it once mobile is checked",
+            createdAt: "2026-12-07T08:50:00.000Z",
+            url: "https://github.com/o/r/pull/6#issuecomment-3",
+            location: null,
+            pending: false,
+          },
+        ]
+      : [],
 })
 
 const bridge: HinacodeBridge = {
@@ -142,4 +184,25 @@ test("an unsent comment survives leaving the pull request, and Mod+Shift+Enter d
 
   await expect.element(composer).toHaveValue(expect.stringContaining("Looks good so far"))
   expect(posted).toStrictEqual([])
+})
+
+test("all-passing checks stay folded with a summary until expanded", async () => {
+  await renderPanels([checked])
+  await expect.element(page.getByText("2 passed")).toBeVisible()
+  await expect.element(page.getByText("CI / lint")).not.toBeInTheDocument()
+
+  await page.getByRole("button", { name: /Checks/ }).click()
+  await expect.element(page.getByText("CI / lint")).toBeVisible()
+})
+
+test("timeline folds consecutive bot updates and strips hidden metadata", async () => {
+  await renderPanels([noisy])
+  await page.getByRole("tab", { name: "Timeline" }).click()
+
+  await expect.element(page.getByText("2 automated updates")).toBeVisible()
+  await expect.element(page.getByText("Ship it once mobile is checked")).toBeVisible()
+  await expect.element(page.getByText(/cloudflare-bot-data/)).not.toBeInTheDocument()
+
+  await page.getByRole("button", { name: /2 automated updates/ }).click()
+  await expect.element(page.getByText("React Doctor found no new issues.")).toBeVisible()
 })

@@ -1,9 +1,16 @@
 import { Option, Schema } from "effect"
 import { create } from "zustand"
-import { defaultPullRequestFilters, PullRequestFilters, SavedPullRequestView } from "../lib/pullRequestFilters.ts"
+import {
+  defaultPullRequestFilters,
+  PullRequestFilters,
+  PullRequestGroupMode,
+  type PullRequestLens,
+  SavedPullRequestView,
+} from "../lib/pullRequestFilters.ts"
 
 const FILTERS_KEY = "hinacode.pullRequestFilters"
 const VIEWS_KEY = "hinacode.pullRequestViews"
+const GROUP_KEY = "hinacode.pullRequestGroupBy"
 
 const load = <A>(key: string, schema: Schema.Codec<A, unknown>, fallback: A): A => {
   const stored = localStorage.getItem(key)
@@ -18,7 +25,12 @@ const SavedViews = Schema.Array(SavedPullRequestView)
 interface PullRequestPageState {
   readonly filters: PullRequestFilters
   readonly views: ReadonlyArray<SavedPullRequestView>
+  readonly groupBy: PullRequestGroupMode
+  readonly lens: PullRequestLens
   readonly setFilters: (patch: Partial<PullRequestFilters>) => void
+  readonly setGroupBy: (groupBy: PullRequestGroupMode) => void
+  readonly toggleLens: (lens: Exclude<PullRequestLens, "none">) => void
+  readonly clearLens: () => void
   readonly saveView: (name: string) => void
   readonly applyView: (id: string) => void
   readonly deleteView: (id: string) => void
@@ -27,11 +39,19 @@ interface PullRequestPageState {
 export const usePullRequestPage = create<PullRequestPageState>()((set, get) => ({
   filters: load(FILTERS_KEY, PullRequestFilters, defaultPullRequestFilters),
   views: load(VIEWS_KEY, SavedViews, []),
+  groupBy: load(GROUP_KEY, PullRequestGroupMode, "repository"),
+  lens: "none",
   setFilters: (patch) => {
     const filters = { ...get().filters, ...patch }
     save(FILTERS_KEY, filters)
     set({ filters })
   },
+  setGroupBy: (groupBy) => {
+    save(GROUP_KEY, groupBy)
+    set({ groupBy })
+  },
+  toggleLens: (target) => set((state) => ({ lens: state.lens === target ? "none" : target })),
+  clearLens: () => set({ lens: "none" }),
   saveView: (name) => {
     const views = [...get().views, { id: crypto.randomUUID(), name, filters: get().filters }]
     save(VIEWS_KEY, views)

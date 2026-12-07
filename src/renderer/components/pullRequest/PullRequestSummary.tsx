@@ -155,50 +155,94 @@ function AskAgentButton({ prompt, label }: { prompt: string; label: string }) {
   )
 }
 
+const checkRunOrder = { failing: 0, pending: 1, passing: 2, skipped: 3 } as const
+
 function ChecksSection({ pullRequest }: { pullRequest: PullRequestDetail }) {
+  const headingId = useId()
+  const remembered = usePullRequestView(pullRequest.url, "checksExpanded")
+  const [, startTransition] = useTransition()
   if (pullRequest.checkRuns.length === 0) return null
-  const ran = pullRequest.checkRuns.filter((run) => run.status !== "skipped")
+  const ran = pullRequest.checkRuns
+    .filter((run) => run.status !== "skipped")
+    .toSorted((a, b) => checkRunOrder[a.status] - checkRunOrder[b.status])
   const skipped = pullRequest.checkRuns.length - ran.length
+  const failing = ran.filter((run) => run.status === "failing").length
+  const pending = ran.filter((run) => run.status === "pending").length
+  const passing = ran.length - failing - pending
+  const open = remembered ?? (failing > 0 || pending > 0)
+
+  const summaryParts = [
+    failing > 0 && m.pr_checks_summary_failing({ count: String(failing) }),
+    pending > 0 && m.pr_checks_summary_running({ count: String(pending) }),
+    passing > 0 && m.pr_checks_all_passed({ count: String(passing) }),
+  ]
+    .filter((part) => part !== false)
+    .join(", ")
 
   return (
-    <Section
-      id="checks"
-      title={m.pr_checks()}
-      summary={pullRequest.checks && <ChecksIndicator checks={pullRequest.checks} />}
+    <Collapsible
+      open={open}
+      onOpenChange={(next) => startTransition(() => updatePullRequestView(pullRequest.url, { checksExpanded: next }))}
+      render={<section aria-labelledby={headingId} />}
+      className="flex flex-col gap-2 rounded-lg border border-border bg-muted/25 p-2.5"
     >
-      <ul className="flex flex-col gap-0.5">
-        {ran.map((run, index) => {
-          const { Icon, className, label } = checkRunIndicator[run.status]
-          return (
-            <li
-              key={`${index}:${run.name}`}
-              className={cn(
-                "flex min-w-0 items-center gap-2 text-xs",
-                run.status === "failing" ? "text-foreground" : "text-muted-foreground",
-              )}
-            >
-              <Icon aria-label={label()} className={cn("size-3.5 shrink-0", className)} />
-              {run.url ? (
-                <a
-                  href={run.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  title={run.name}
-                  className="min-w-0 truncate rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  {run.name}
-                </a>
-              ) : (
-                <span className="min-w-0 truncate" title={run.name}>
-                  {run.name}
-                </span>
-              )}
-            </li>
-          )
-        })}
-      </ul>
-      {skipped > 0 && <p className="text-xs text-muted-foreground">{m.pr_checks_skipped_count({ count: skipped })}</p>}
-    </Section>
+      <h4 className="text-xs font-medium">
+        <CollapsibleTrigger className="group/trigger flex w-full min-w-0 items-center gap-2 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <ChevronRightIcon
+            aria-hidden
+            className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-panel-open/trigger:rotate-90 motion-reduce:transition-none"
+          />
+          {pullRequest.checks && <ChecksIndicator checks={pullRequest.checks} />}
+          <span id={headingId} className="shrink-0">
+            {m.pr_checks()}
+          </span>
+          <span className="min-w-0 flex-1 truncate font-normal text-muted-foreground tabular-nums">{summaryParts}</span>
+          {ran.length > 0 && (
+            <span aria-hidden className="flex h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-muted">
+              {failing > 0 && <span className="bg-destructive" style={{ width: `${(failing / ran.length) * 100}%` }} />}
+              {pending > 0 && <span className="bg-attention" style={{ width: `${(pending / ran.length) * 100}%` }} />}
+              {passing > 0 && <span className="bg-success" style={{ width: `${(passing / ran.length) * 100}%` }} />}
+            </span>
+          )}
+        </CollapsibleTrigger>
+      </h4>
+      <CollapsibleContent className="flex flex-col gap-1.5 pt-0.5">
+        <ul className="flex flex-col gap-1">
+          {ran.map((run, index) => {
+            const { Icon, className, label } = checkRunIndicator[run.status]
+            return (
+              <li
+                key={`${index}:${run.name}`}
+                className={cn(
+                  "flex min-w-0 items-center gap-2 text-xs",
+                  run.status === "failing" ? "font-medium text-foreground" : "text-muted-foreground",
+                )}
+              >
+                <Icon aria-label={label()} className={cn("size-3.5 shrink-0", className)} />
+                {run.url ? (
+                  <a
+                    href={run.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={run.name}
+                    className="min-w-0 truncate rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {run.name}
+                  </a>
+                ) : (
+                  <span className="min-w-0 truncate" title={run.name}>
+                    {run.name}
+                  </span>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+        {skipped > 0 && (
+          <p className="text-xs text-muted-foreground">{m.pr_checks_skipped_count({ count: skipped })}</p>
+        )}
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 

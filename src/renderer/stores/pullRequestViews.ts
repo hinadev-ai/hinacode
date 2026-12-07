@@ -1,5 +1,6 @@
 import { create } from "zustand"
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware"
+import type { ChecksStatus, PullRequestStatus } from "../../shared/domain.ts"
 import { type PullRequestDetailTab, pullRequestDetailTabs } from "../lib/pullRequestSurface.ts"
 import { windowEntry } from "../lib/windowEntry.ts"
 
@@ -9,6 +10,13 @@ export interface PullRequestView {
   readonly scrollTop: number
   readonly openThreads: ReadonlyArray<string>
   readonly loadedHead: string | null
+  readonly checksExpanded: boolean | null
+}
+
+export interface PullRequestTabMeta {
+  readonly status: PullRequestStatus
+  readonly title: string
+  readonly checks: ChecksStatus | null
 }
 
 const emptyView: PullRequestView = {
@@ -17,6 +25,7 @@ const emptyView: PullRequestView = {
   scrollTop: 0,
   openThreads: [],
   loadedHead: null,
+  checksExpanded: null,
 }
 
 const REMEMBERED_URLS = 50
@@ -25,7 +34,9 @@ const notStored: StateStorage = { getItem: () => null, setItem: () => undefined,
 
 interface PullRequestViewsState {
   readonly byUrl: Readonly<Record<string, PullRequestView>>
+  readonly metaByUrl: Readonly<Record<string, PullRequestTabMeta>>
   readonly update: (url: string, change: (view: PullRequestView) => Partial<PullRequestView>) => void
+  readonly recordMeta: (entries: ReadonlyArray<readonly [string, PullRequestTabMeta]>) => void
 }
 
 type StoredView = Pick<PullRequestView, "detailTab" | "comment">
@@ -62,14 +73,26 @@ const storedViews = (byUrl: Readonly<Record<string, PullRequestView>>): Record<s
       .map(([url, { detailTab, comment }]) => [url, { detailTab, comment }]),
   )
 
+const sameMeta = (a: PullRequestTabMeta | undefined, b: PullRequestTabMeta) =>
+  a !== undefined && a.status === b.status && a.title === b.title && a.checks === b.checks
+
 export const usePullRequestViews = create<PullRequestViewsState>()(
   persist(
     (set) => ({
       byUrl: {},
+      metaByUrl: {},
       update: (url, change) =>
         set((state) => {
           const { [url]: previous = emptyView, ...rest } = state.byUrl
           return { byUrl: { ...rest, [url]: { ...previous, ...change(previous) } } }
+        }),
+      recordMeta: (entries) =>
+        set((state) => {
+          const changed = entries.filter(([url, meta]) => !sameMeta(state.metaByUrl[url], meta))
+          if (changed.length === 0) return state
+          const next = { ...state.metaByUrl }
+          for (const [url, meta] of changed) next[url] = meta
+          return { metaByUrl: next }
         }),
     }),
     {
@@ -83,6 +106,12 @@ export const usePullRequestViews = create<PullRequestViewsState>()(
 
 export const usePullRequestView = <K extends keyof PullRequestView>(url: string, key: K): PullRequestView[K] =>
   usePullRequestViews((state) => (state.byUrl[url] ?? emptyView)[key])
+
+export const usePullRequestMeta = (url: string): PullRequestTabMeta | undefined =>
+  usePullRequestViews((state) => state.metaByUrl[url])
+
+export const recordPullRequestMeta = (entries: ReadonlyArray<readonly [string, PullRequestTabMeta]>) =>
+  usePullRequestViews.getState().recordMeta(entries)
 
 export const updatePullRequestView = (url: string, change: Partial<PullRequestView>) =>
   usePullRequestViews.getState().update(url, () => change)

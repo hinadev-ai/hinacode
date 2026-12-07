@@ -1,6 +1,13 @@
 import { describe, expect, test } from "@effect/vitest"
 import type { PullRequestListItem } from "../../shared/domain.ts"
-import { defaultPullRequestFilters, filterPullRequests, type PullRequestFilters } from "./pullRequestFilters.ts"
+import {
+  defaultPullRequestFilters,
+  filterPullRequests,
+  isReadyToMerge,
+  needsAttention,
+  type PullRequestFilters,
+  triageBucketOf,
+} from "./pullRequestFilters.ts"
 
 const item = (number: number, fields: Partial<PullRequestListItem> = {}): PullRequestListItem => ({
   url: `https://github.com/acme/app/pull/${number}`,
@@ -24,7 +31,7 @@ const items = [
   item(1, { viewerIsAuthor: true, status: "draft", checks: "passing", review: "approved" }),
   item(2, { viewerReviewRequested: true, checks: "failing", review: "changesRequested", author: "Kalan" }),
   item(3, { checks: "pending", review: "reviewRequired", title: "Fix #12 login redirect" }),
-  item(12, { headRefName: "feat/Search-Box" }),
+  item(12, { headRefName: "feat/Search-Box", checks: "passing" }),
 ]
 
 const numbersFor = (filters: Partial<PullRequestFilters>) =>
@@ -53,10 +60,13 @@ describe("filterPullRequests", () => {
   })
 
   test("checks match a state, or no checks at all", () => {
-    expect(numbersFor({ checks: "passing" })).toStrictEqual([1])
-    expect(numbersFor({ checks: "failing" })).toStrictEqual([2])
-    expect(numbersFor({ checks: "pending" })).toStrictEqual([3])
-    expect(numbersFor({ checks: "none" })).toStrictEqual([12])
+    const withUnchecked = [...items.slice(0, 3), item(12, { headRefName: "feat/Search-Box" })]
+    const queryChecks = (checks: PullRequestFilters["checks"]) =>
+      filterPullRequests(withUnchecked, { ...defaultPullRequestFilters, checks }).map((pr) => pr.number)
+    expect(queryChecks("passing")).toStrictEqual([1])
+    expect(queryChecks("failing")).toStrictEqual([2])
+    expect(queryChecks("pending")).toStrictEqual([3])
+    expect(queryChecks("none")).toStrictEqual([12])
   })
 
   test("search matches the number with or without its prefix", () => {
@@ -74,5 +84,29 @@ describe("filterPullRequests", () => {
   test("filters combine", () => {
     expect(numbersFor({ drafts: "hide", checks: "failing", query: "kalan" })).toStrictEqual([2])
     expect(numbersFor({ involvement: "authored", drafts: "hide" })).toStrictEqual([])
+  })
+
+  test("triage buckets classify attention, ready, active and draft items", () => {
+    expect(triageBucketOf(items[0]!)).toBe("drafts")
+    expect(triageBucketOf(items[1]!)).toBe("attention")
+    expect(triageBucketOf(items[2]!)).toBe("active")
+    expect(triageBucketOf(items[3]!)).toBe("ready")
+    expect(needsAttention(items[1]!)).toBe(true)
+    expect(isReadyToMerge(items[3]!)).toBe(true)
+  })
+
+  test("lenses narrow by attention, readiness and linked threads", () => {
+    const linked = new Map([[items[2]!.url, "thread-3"]])
+    expect(
+      filterPullRequests(items, defaultPullRequestFilters, { lens: "attention" }).map((p) => p.number),
+    ).toStrictEqual([2])
+    expect(filterPullRequests(items, defaultPullRequestFilters, { lens: "ready" }).map((p) => p.number)).toStrictEqual([
+      12,
+    ])
+    expect(
+      filterPullRequests(items, defaultPullRequestFilters, { lens: "threads", linkedThreads: linked }).map(
+        (p) => p.number,
+      ),
+    ).toStrictEqual([3])
   })
 })
