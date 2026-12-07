@@ -79,6 +79,13 @@ describe("handleArtifactRequest", () => {
     expect(response.headers.get("content-range")).toBe("bytes */21")
   })
 
+  test("ignores a Range header on HEAD and for units other than bytes", async () => {
+    const { id, get } = await publishedStore()
+
+    expect((await get(`/${id}/assets/app.js`, { method: "HEAD", headers: { range: "bytes=0-1" } })).status).toBe(200)
+    expect((await get(`/${id}/assets/app.js`, { headers: { range: "widgets=50-" } })).status).toBe(200)
+  })
+
   test("answers 404 for unknown artifacts, files and escapes", async () => {
     const { id, get } = await publishedStore()
     for (const path of [
