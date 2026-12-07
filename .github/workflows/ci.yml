@@ -288,6 +288,41 @@ jobs:
             e2e/playwright-report
             e2e/test-results
 
+  e2e-macos:
+    name: e2e (macos)
+    needs: changes
+    # Fork pull requests skip macOS, which runs on a self-hosted machine that must not run untrusted code.
+    if: needs.changes.outputs.desktop == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    # Only one runner has the gui label, so two e2e runs never share its screen.
+    runs-on: [self-hosted, macOS, ARM64, gui]
+    timeout-minutes: 30
+    steps:
+      - name: Check the screen is unlocked
+        run: |
+          if ioreg -n Root -d1 | grep -q '"CGSSessionScreenIsLocked"=Yes'; then
+            echo "::error::Unlock the runner's screen. Electron never reports a window as shown while it is locked."
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+      # A separate pnpm directory per job, as in build.yml.
+      - uses: pnpm/action-setup@v6
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      # FIXME: GitHub's release downloads time out with a 504 now and then, and the Electron binary comes from there
+      - run: for attempt in 1 2 3 4 5; do pnpm exec install-electron && exit 0; sleep $((attempt * 15)); done; exit 1
+      - run: pnpm test:e2e --workers 6
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-report-macos
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+
   e2e-web:
     name: e2e (web)
     needs: changes
