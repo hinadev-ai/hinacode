@@ -1893,6 +1893,7 @@
   "mobile_subagent_show_more": "すべて表示",
   "mobile_subagent_show_less": "折りたたむ",
   "mobile_chat_worked_for": "{duration} 処理しました",
+  "mobile_chat_working_for": "{duration} 処理中",
   "mobile_chat_show_activity": "ツールの実行内容を表示",
   "mobile_chat_hide_activity": "ツールの実行内容を折りたたむ",
   "mobile_chat_reasoning": "推論",

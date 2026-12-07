@@ -1992,6 +1992,7 @@
   "mobile_subagent_show_more": "Show all",
   "mobile_subagent_show_less": "Show less",
   "mobile_chat_worked_for": "Worked for {duration}",
+  "mobile_chat_working_for": "Working for {duration}",
   "mobile_chat_show_activity": "Show tool activity",
   "mobile_chat_hide_activity": "Hide tool activity",
   "mobile_chat_reasoning": "Reasoning",

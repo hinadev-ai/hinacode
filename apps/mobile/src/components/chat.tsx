@@ -1,7 +1,6 @@
 import { useAtomMount } from "@effect/atom-react"
 import type { Compaction } from "@shared/agent.ts"
-import { collapsedParts } from "@shared/activityFold.ts"
-import { formatWorkDuration } from "@shared/workDuration.ts"
+import { assistantPresentation, foldedParts, type IndexedMessagePart } from "@shared/activityFold.ts"
 import {
   type Message,
   type MessagePart,
@@ -10,7 +9,6 @@ import {
   spawnsSubagent,
   type Thread,
 } from "@shared/domain.ts"
-import { isOwnPart } from "@shared/compactTranscript.ts"
 import { useFocusEffect } from "expo-router"
 import { type Ref, useImperativeHandle, useRef, useState } from "react"
 import {
@@ -30,12 +28,14 @@ import { Icon } from "@/components/icon"
 import { Markdown } from "@/components/markdown"
 import { FadeIn, Pulse, Rotate } from "@/components/motion"
 import { ActivityTray } from "@/components/activity-tray"
+import { RunActivity } from "@/components/run-activity"
 import { SubagentCall } from "@/components/subagents"
 import { FileChangeRow, ToolCallRow } from "@/components/tool-call"
 import { Button, Notice } from "@/components/ui"
 import { rise } from "@/constants/motion"
 import { HIT, mono, radius } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
+import { latestActivity } from "@/lib/assistant-activity"
 import { copy } from "@/lib/copy"
 import { motion } from "@/lib/motion"
 import { call } from "@/lib/connection"
@@ -305,39 +305,28 @@ export function AssistantMessage({
   foldsActivity?: boolean
 }) {
   const [activityShown, setActivityShown] = useState(false)
-  const parts = message.parts.filter(isOwnPart)
-  const { completedAt } = message
-  const streaming = completedAt === null
-  const durationMs = completedAt === null ? NaN : Date.parse(completedAt) - Date.parse(message.createdAt)
-  const folded = foldsActivity && durationMs >= 0
+  const presentation = assistantPresentation(message, foldsActivity)
+  const { parts } = presentation
+  const streaming = message.completedAt === null
   if (!streaming && parts.length === 0) return null
-  const writingIndex = streaming && parts.at(-1)?.type === "text" ? parts.length - 1 : undefined
-  const collapsed = new Set(collapsedParts(parts.map((part, index) => ({ part, index }))).map(({ index }) => index))
+  const folded = foldedParts(presentation)
+  const shown = new Set(folded)
+  const hidden = parts.filter((part) => !shown.has(part))
+  const last = parts.at(-1)
+  const writingIndex = streaming && last?.part.type === "text" ? last.index : undefined
   return (
     <View aria-busy={streaming} style={styles.reply}>
-      {folded && (
-        <WorkedFor
-          durationMs={durationMs}
-          expanded={activityShown}
-          onToggle={collapsed.size < parts.length ? () => setActivityShown(!activityShown) : undefined}
-        />
+      {presentation.kind !== "inline" && (
+        <RunActivity
+          status={presentation}
+          latest={presentation.kind === "running" ? latestActivity(hidden) : undefined}
+          open={activityShown}
+          onOpenChange={hidden.length > 0 ? setActivityShown : undefined}
+        >
+          <AssistantParts parts={hidden} root={root} threadId={message.threadId} />
+        </RunActivity>
       )}
-      {parts.map((part, index) => {
-        const view =
-          part.type === "text" ? (
-            <ReplyText
-              key={index}
-              text={part.text}
-              done={index !== writingIndex}
-              root={root}
-              threadId={message.threadId}
-            />
-          ) : (
-            <PartView key={index} part={part} threadId={message.threadId} />
-          )
-        if (!folded || collapsed.has(index)) return view
-        return activityShown ? <FadeIn key={index}>{view}</FadeIn> : null
-      })}
+      <AssistantParts parts={folded} root={root} threadId={message.threadId} writingIndex={writingIndex} />
       {streaming && (parts.length === 0 || writingIndex !== undefined) && (
         <Pulse
           text={copy(writingIndex !== undefined ? "mobile_chat_writing" : "mobile_chat_thinking")}
@@ -345,6 +334,26 @@ export function AssistantMessage({
         />
       )}
     </View>
+  )
+}
+
+function AssistantParts({
+  parts,
+  root,
+  threadId,
+  writingIndex,
+}: {
+  parts: ReadonlyArray<IndexedMessagePart>
+  root: string | null
+  threadId: string
+  writingIndex?: number
+}) {
+  return parts.map(({ part, index }) =>
+    part.type === "text" ? (
+      <ReplyText key={index} text={part.text} done={index !== writingIndex} root={root} threadId={threadId} />
+    ) : (
+      <PartView key={index} part={part} threadId={threadId} />
+    ),
   )
 }
 
@@ -365,46 +374,6 @@ function ReplyText({
     <FadeIn enabled={finishedOnScreen}>
       <Markdown text={text} root={root} threadId={threadId} gutter={TRANSCRIPT_PADDING} />
     </FadeIn>
-  )
-}
-
-function WorkedFor({
-  durationMs,
-  expanded,
-  onToggle,
-}: {
-  durationMs: number
-  expanded: boolean
-  onToggle: (() => void) | undefined
-}) {
-  const theme = useTheme()
-  if (onToggle === undefined && durationMs < 1000) return null
-  const label = copy("mobile_chat_worked_for", { duration: formatWorkDuration(durationMs) })
-  const row = styles.workedFor
-  const text = (
-    <>
-      <Icon name="Clock" size={14} color={theme.textMuted} />
-      <Text numberOfLines={1} style={[styles.workedForText, { color: theme.textMuted }]}>
-        {label}
-      </Text>
-    </>
-  )
-  if (onToggle === undefined) return <View style={row}>{text}</View>
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityHint={copy(expanded ? "mobile_chat_hide_activity" : "mobile_chat_show_activity")}
-      aria-expanded={expanded}
-      hitSlop={WORKED_FOR_SLOP}
-      onPress={onToggle}
-      style={row}
-    >
-      {text}
-      <Rotate turned={expanded}>
-        <Icon name="ChevronRight" size={14} color={theme.textMuted} />
-      </Rotate>
-    </Pressable>
   )
 }
 
@@ -561,13 +530,6 @@ const styles = StyleSheet.create({
   reply: { gap: 6 },
   text: { fontSize: 15, lineHeight: 22 },
   pulse: { fontSize: 12 },
-  workedFor: {
-    minHeight: WORKED_FOR_HEIGHT,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  workedForText: { flexShrink: 1, fontSize: 13, fontVariant: ["tabular-nums"] },
   disclosure: { minHeight: WORKED_FOR_HEIGHT, flexDirection: "row", alignItems: "center", gap: 8 },
   reasoning: { fontSize: 13, lineHeight: 19 },
   card: {

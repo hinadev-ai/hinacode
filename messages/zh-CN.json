@@ -1983,6 +1983,7 @@
   "mobile_subagent_show_more": "显示全部",
   "mobile_subagent_show_less": "收起",
   "mobile_chat_worked_for": "工作了 {duration}",
+  "mobile_chat_working_for": "工作中 {duration}",
   "mobile_chat_show_activity": "显示工具活动",
   "mobile_chat_hide_activity": "隐藏工具活动",
   "mobile_chat_reasoning": "推理",

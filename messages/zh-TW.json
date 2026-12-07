@@ -1965,6 +1965,7 @@
   "mobile_subagent_show_more": "顯示全部",
   "mobile_subagent_show_less": "收合",
   "mobile_chat_worked_for": "已工作 {duration}",
+  "mobile_chat_working_for": "工作中 {duration}",
   "mobile_chat_show_activity": "顯示工具活動",
   "mobile_chat_hide_activity": "隱藏工具活動",
   "mobile_chat_reasoning": "推理",
