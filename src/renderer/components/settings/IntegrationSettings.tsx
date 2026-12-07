@@ -68,7 +68,11 @@ function SecretStorageStatus() {
             </p>
           ),
         )
-        .onError((cause) => <p className="text-sm text-destructive">{errorMessage(cause)}</p>)
+        .onError((cause) => (
+          <p className="max-h-32 scrollbar-gutter-auto overflow-y-auto text-sm wrap-anywhere text-destructive">
+            {errorMessage(cause)}
+          </p>
+        ))
         .orElse(() => null)}
     </Field>
   )

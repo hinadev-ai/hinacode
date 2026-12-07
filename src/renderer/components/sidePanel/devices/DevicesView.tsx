@@ -60,7 +60,7 @@ function HubHeader({ hub }: { hub: DeviceHub }) {
   return (
     <output
       className={cn(
-        "flex min-w-0 shrink-0 items-start gap-1.5 border-b border-border px-3 py-1.5 text-xs",
+        "flex max-h-32 min-w-0 shrink-0 scrollbar-gutter-auto items-start gap-1.5 overflow-y-auto border-b border-border px-3 py-1.5 text-xs wrap-anywhere",
         hub.offline ? "text-destructive" : "text-muted-foreground",
       )}
     >

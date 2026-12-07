@@ -165,7 +165,7 @@ export function SubagentTranscript({
         <>
           {header}
           <div role="alert" className="m-auto flex max-w-3xl clear-overview flex-col items-center gap-2 px-4">
-            <p className="text-center text-sm wrap-break-word text-destructive">
+            <p className="max-h-32 scrollbar-gutter-auto overflow-y-auto text-center text-sm wrap-anywhere text-destructive">
               {m.thread_load_failed({ message: errorMessage(Cause.squash(failure)) })}
             </p>
             <Button variant="outline" size="sm" onClick={retry}>

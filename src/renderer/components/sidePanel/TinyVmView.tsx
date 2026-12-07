@@ -29,6 +29,7 @@ import {
 } from "@hinacode/icons"
 import { withCode } from "../withCode.tsx"
 import { Link } from "@tanstack/react-router"
+import { FieldError } from "../ui/field.tsx"
 
 export const TinyVmScreen = lazy(() => import("./TinyVmScreen.tsx"))
 const BoatVmScreen = lazy(() => import("./BoatVmScreen.tsx"))
@@ -319,11 +320,7 @@ function Running({ threadId, vm }: { threadId: string; vm: RunningVm }) {
           {m.vm_stop()}
         </HoldToConfirmButton>
       </div>
-      {error && (
-        <p role="alert" className="border-b border-border px-3 py-1.5 text-xs text-destructive">
-          {error}
-        </p>
-      )}
+      {error && <FieldError className="border-b border-border px-3 py-1.5 text-xs">{error}</FieldError>}
       {vm.profile === "copy" && (
         <p className="border-b border-border px-3 py-1.5 text-xs text-muted-foreground">{m.vm_profile_copy_note()}</p>
       )}
@@ -503,9 +500,5 @@ function Failure({ title, message, retry, pending = false, onRetry }: FailurePro
 
 function ActionError({ error }: { error: string | null }) {
   if (!error) return null
-  return (
-    <p role="alert" className="max-w-80 text-xs text-destructive">
-      {error}
-    </p>
-  )
+  return <FieldError className="max-w-80 text-xs">{error}</FieldError>
 }

@@ -40,11 +40,10 @@ import {
   selectQuote,
   showHighlights,
 } from "./DocumentComments.tsx"
+import { FieldError } from "../ui/field.tsx"
 
 const loadFailed = (message: string) => (
-  <p role="alert" className="p-4 text-xs wrap-anywhere text-destructive">
-    {m.documents_load_failed({ message })}
-  </p>
+  <FieldError className="p-4 text-xs">{m.documents_load_failed({ message })}</FieldError>
 )
 
 export function DocumentView({ threadId, artifact }: { threadId: string; artifact: Artifact }) {

@@ -167,7 +167,10 @@ function FieldError({
     <div
       role="alert"
       data-slot="field-error"
-      className={cn("text-sm font-normal text-destructive", className)}
+      className={cn(
+        "max-h-40 min-w-0 scrollbar-gutter-auto overflow-y-auto text-sm font-normal wrap-anywhere text-destructive",
+        className,
+      )}
       {...props}
     >
       {content}

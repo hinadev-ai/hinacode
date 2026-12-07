@@ -31,6 +31,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "./ui/contex
 import { DropdownMenuItem } from "./ui/dropdown-menu.tsx"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs.tsx"
 import { AtIcon, ChatIcon, ChevronDownIcon, CloseIcon, CopyIcon, PlusIcon, TerminalIcon } from "@hinacode/icons"
+import { FieldError } from "./ui/field.tsx"
 
 const MIN_HEIGHT = TERMINAL_HEIGHT_BOUNDS.min
 const RESERVED_HEIGHT = 200
@@ -138,11 +139,7 @@ function OpenDrawer({ threadId, sessions, activeId }: OpenDrawerProps) {
             <ChevronDownIcon aria-hidden />
           </Button>
         </div>
-        {error && (
-          <p role="alert" className="px-3 py-2 text-xs text-destructive">
-            {m.terminal_failed({ message: error })}
-          </p>
-        )}
+        {error && <FieldError className="px-3 py-2 text-xs">{m.terminal_failed({ message: error })}</FieldError>}
         {sessions.map((session) => (
           <TabsContent key={session.id} value={session.id} keepMounted className="min-h-0 data-hidden:hidden">
             <TerminalScreen threadId={threadId} id={session.id} active={session.id === activeId} />

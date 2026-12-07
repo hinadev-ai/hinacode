@@ -480,11 +480,7 @@ function RemoveAccountDialog({ account, open, onOpenChange }: AccountDialogBaseP
             {m.account_remove_body({ target: target ?? defaultAccountName })}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
+        {error && <FieldError>{error}</FieldError>}
         <AlertDialogFooter>
           <AlertDialogCancel>{m.common_cancel()}</AlertDialogCancel>
           <AlertDialogAction variant="destructive" disabled={pending} onClick={remove}>

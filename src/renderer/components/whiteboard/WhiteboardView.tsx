@@ -31,6 +31,7 @@ import { Button } from "../ui/button.tsx"
 import { Textarea } from "../ui/textarea.tsx"
 import { anchorIds, elementsWithLabels } from "./whiteboardScene.ts"
 import { createWhiteboardSync, type SaveStatus, type WhiteboardSync } from "./whiteboardSync.ts"
+import { FieldError } from "../ui/field.tsx"
 
 const whiteboardAtom = familyOf((environment: EnvironmentId, id: string) =>
   Atom.make(call("artifacts.readWhiteboard", { id }, { environment })),
@@ -44,9 +45,7 @@ const UI_OPTIONS: Partial<UIOptions> = {
 const EXCALIDRAW_LANGUAGES: Record<string, string> = { ja: "ja-JP", "zh-TW": "zh-TW", "zh-CN": "zh-CN" }
 
 const loadFailed = (message: string) => (
-  <p role="alert" className="p-4 text-xs wrap-anywhere text-destructive">
-    {m.whiteboard_load_failed({ message })}
-  </p>
+  <FieldError className="p-4 text-xs">{m.whiteboard_load_failed({ message })}</FieldError>
 )
 
 export function WhiteboardView({ threadId, artifact }: { threadId: string; artifact: Artifact }) {

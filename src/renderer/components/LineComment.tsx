@@ -6,6 +6,7 @@ import type { LineComment } from "../stores/drafts.ts"
 import { Button } from "./ui/button.tsx"
 import { Textarea } from "./ui/textarea.tsx"
 import { ChatIcon, CloseIcon, PencilIcon, TrashIcon } from "@hinacode/icons"
+import { FieldError } from "./ui/field.tsx"
 
 const location = (comment: Pick<LineComment, "path" | "startLine" | "endLine">) =>
   `${comment.path}:${lineRange(comment)}`
@@ -88,11 +89,7 @@ export function LineCommentForm({
         rows={2}
         className="min-h-14 rounded-md text-xs"
       />
-      {error && (
-        <p role="alert" className="px-1 text-xs wrap-anywhere text-destructive">
-          {error}
-        </p>
-      )}
+      {error && <FieldError className="px-1 text-xs">{error}</FieldError>}
       <div className="flex justify-end gap-1">
         <Button type="button" variant="ghost" size="xs" onClick={onCancel}>
           {m.comment_cancel()}

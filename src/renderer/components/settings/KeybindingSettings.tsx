@@ -146,7 +146,7 @@ function KeybindingRow(props: KeybindingRowProps) {
           )}
           {chord && command.when && <span className="text-xs text-muted-foreground">{whenLabels[command.when]()}</span>}
           {conflicts.length > 0 && (
-            <p className="flex items-start gap-1 text-xs whitespace-normal text-destructive">
+            <p className="flex max-h-32 scrollbar-gutter-auto items-start gap-1 overflow-y-auto text-xs wrap-anywhere whitespace-normal text-destructive">
               <WarningIcon aria-hidden className="mt-px shrink-0" />
               {m.settings_keybindings_conflict({ commands: conflicts.map((other) => other.title()).join(", ") })}
             </p>

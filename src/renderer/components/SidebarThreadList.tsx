@@ -78,7 +78,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu.tsx"
-import { Field, FieldLabel } from "./ui/field.tsx"
+import { Field, FieldError, FieldLabel } from "./ui/field.tsx"
 import { Input } from "./ui/input.tsx"
 import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle } from "./ui/popover.tsx"
 import { snoozeThread } from "./SnoozeDialog.tsx"
@@ -251,9 +251,7 @@ export function SidebarThreadList({
         />
       )}
       {reorderError && (
-        <p role="alert" className="px-1.5 py-1 text-xs text-destructive">
-          {m.sidebar_reorder_failed({ message: reorderError })}
-        </p>
+        <FieldError className="px-1.5 py-1 text-xs">{m.sidebar_reorder_failed({ message: reorderError })}</FieldError>
       )}
     </>
   )
@@ -887,9 +885,9 @@ function RenameInput({ thread, onDone }: { thread: Thread; onDone: () => void })
         </span>
       </div>
       {error && (
-        <p id={errorId} role="alert" className="px-1 text-xs text-destructive">
+        <FieldError id={errorId} className="px-1 text-xs">
           {m.sidebar_rename_failed({ message: error })}
-        </p>
+        </FieldError>
       )}
     </div>
   )
@@ -957,11 +955,7 @@ function DeleteThreadPopover({
           </Field>
         )}
         {offline && cloud && <p className="text-muted-foreground">{m.delete_dialog_offline({ name: cloud.name })}</p>}
-        {error && (
-          <p role="alert" className="text-destructive">
-            {error}
-          </p>
-        )}
+        {error && <FieldError>{error}</FieldError>}
         <div className="flex gap-2">
           <Button variant="destructive" size="sm" disabled={isPending || offline} action={remove}>
             {m.delete_dialog_confirm()}

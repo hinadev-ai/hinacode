@@ -14,6 +14,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "./ui/alert-dialog.tsx"
+import { FieldError } from "./ui/field.tsx"
 
 export const useActiveWorktree = (thread: Thread) =>
   useWorktrees((state) => {
@@ -50,11 +51,7 @@ export function ArchiveDialog({ thread, worktree, open, onOpenChange, onArchived
           </AlertDialogDescription>
           <AlertDialogDescription>{m.archive_dialog_worktree({ path: worktree.path })}</AlertDialogDescription>
         </AlertDialogHeader>
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
+        {error && <FieldError>{error}</FieldError>}
         <AlertDialogFooter>
           <AlertDialogCancel>{m.common_cancel()}</AlertDialogCancel>
           <AlertDialogAction variant="destructive" disabled={isPending || isThreadBusy(thread.status)} action={archive}>

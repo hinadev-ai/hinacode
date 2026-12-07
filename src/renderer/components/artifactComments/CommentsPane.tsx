@@ -7,6 +7,7 @@ import { Button } from "../ui/button.tsx"
 import { ScrollArea } from "../ui/scroll-area.tsx"
 import { CommentList } from "./CommentList.tsx"
 import type { FeedbackActions } from "./feedback.ts"
+import { FieldError } from "../ui/field.tsx"
 
 export function CommentsPane({
   threadId,
@@ -67,9 +68,7 @@ export function CommentsPane({
             />
           ))
           .onError((error) => (
-            <p role="alert" className="p-3 text-xs wrap-anywhere text-destructive">
-              {m.comments_load_failed({ message: errorMessage(error) })}
-            </p>
+            <FieldError className="p-3 text-xs">{m.comments_load_failed({ message: errorMessage(error) })}</FieldError>
           ))
           .orElse(() => null)}
       </ScrollArea>

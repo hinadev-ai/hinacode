@@ -33,6 +33,7 @@ import { BrowserStart, type Device, type Failure, LoadFailure, ViewportMenu } fr
 import { browserPanelId, browserTabId } from "./BrowserTabStrip.tsx"
 import { RemoteBrowserPage } from "./RemoteBrowserPage.tsx"
 import { ArrowLeftIcon, ArrowRightIcon, CloseIcon, CursorIcon, RefreshIcon } from "@hinacode/icons"
+import { FieldError } from "../ui/field.tsx"
 
 const ALLOW_POPUPS: Record<string, string> = { allowpopups: "" }
 
@@ -298,12 +299,9 @@ function BrowserPage({ threadId, tabId, initialUrl, active }: BrowserPageProps) 
           </output>
         )}
         {pickError && !picking && (
-          <p
-            role="alert"
-            className="absolute inset-x-3 bottom-3 rounded-lg border border-destructive/40 bg-popover px-3 py-2 text-xs text-destructive shadow-md"
-          >
+          <FieldError className="absolute inset-x-3 bottom-3 rounded-lg border border-destructive/40 bg-popover px-3 py-2 text-xs shadow-md">
             {pickError}
-          </p>
+          </FieldError>
         )}
       </div>
       <p aria-live="polite" className="sr-only">

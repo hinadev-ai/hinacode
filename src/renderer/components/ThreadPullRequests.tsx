@@ -93,6 +93,7 @@ import {
   XCircleIcon,
 } from "@hinacode/icons"
 import { Textarea } from "./ui/textarea.tsx"
+import { FieldError } from "./ui/field.tsx"
 
 const PullRequestCode = lazy(() =>
   import("./PullRequestCode.tsx").then((module) => ({ default: module.PullRequestCode })),
@@ -231,7 +232,7 @@ export function ThreadPullRequests({ thread }: { thread: Thread }) {
     return AsyncResult.builder(load)
       .onError((error) => (
         <div role="alert" className="flex items-center gap-2">
-          <p className="min-w-0 flex-1 text-xs wrap-anywhere text-destructive">
+          <p className="max-h-32 min-w-0 flex-1 scrollbar-gutter-auto overflow-y-auto text-xs wrap-anywhere text-destructive">
             {m.pr_links_failed({ message: errorMessage(error) })}
           </p>
           <Button variant="outline" size="xs" onClick={reload}>
@@ -275,11 +276,7 @@ export function ThreadPullRequests({ thread }: { thread: Thread }) {
           onUnlinkFailed={(message) => startTransition(() => setUnlinkError(message))}
         />
       )}
-      {unlinkError && (
-        <p role="alert" className="text-xs text-destructive">
-          {unlinkError}
-        </p>
-      )}
+      {unlinkError && <FieldError className="text-xs">{unlinkError}</FieldError>}
       <GitHubAuthHint />
     </div>
   )
@@ -567,7 +564,7 @@ function PullRequestDetailFallback({
       </div>
       {signedIn && (
         <div role="alert" className="flex items-center gap-2">
-          <p className="min-w-0 flex-1 text-xs wrap-anywhere text-destructive">
+          <p className="max-h-32 min-w-0 flex-1 scrollbar-gutter-auto overflow-y-auto text-xs wrap-anywhere text-destructive">
             {m.pr_detail_failed({ message: errorMessage(Cause.squash(detail.cause)) })}
           </p>
           <Button variant="outline" size="xs" onClick={refresh}>
@@ -874,11 +871,7 @@ function AskAgentButton({ threadId, prompt, label }: { threadId: string; prompt:
         {label}
       </Button>
       {state.type === "sent" && <output className="text-xs text-muted-foreground">{m.pr_sent_to_agent()}</output>}
-      {state.type === "failed" && (
-        <p role="alert" className="text-xs text-destructive">
-          {state.message}
-        </p>
-      )}
+      {state.type === "failed" && <FieldError className="text-xs">{state.message}</FieldError>}
     </div>
   )
 }
@@ -981,9 +974,7 @@ function WatchButton({ threadId, url, watch }: { threadId: string; url: string; 
         {watching ? <EyeFillIcon aria-hidden /> : <EyeIcon aria-hidden />}
       </Button>
       {error && (
-        <p role="alert" className="basis-full text-end text-xs text-destructive">
-          {m.pr_watch_failed({ message: error })}
-        </p>
+        <FieldError className="basis-full text-end text-xs">{m.pr_watch_failed({ message: error })}</FieldError>
       )}
     </>
   )
@@ -1044,11 +1035,7 @@ function ConfirmDialog({
                 })}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
+        {error && <FieldError>{error}</FieldError>}
         <AlertDialogFooter>
           <AlertDialogCancel>{m.common_cancel()}</AlertDialogCancel>
           <AlertDialogAction
@@ -1277,11 +1264,7 @@ function CommentComposer({ pullRequest }: { pullRequest: PullRequestDetail }) {
         disabled={!signedIn}
         className="max-h-48 text-xs"
       />
-      {error && (
-        <p role="alert" className="text-xs wrap-anywhere text-destructive">
-          {error}
-        </p>
-      )}
+      {error && <FieldError className="text-xs">{error}</FieldError>}
       <div className="flex flex-wrap justify-end gap-2">
         {canReview && (
           <>

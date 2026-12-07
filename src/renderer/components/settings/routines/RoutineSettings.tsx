@@ -208,7 +208,9 @@ function RoutineList({ projects, onEdit }: RoutineListProps) {
     })
     .onError((cause) => (
       <div className="flex items-center gap-2">
-        <p className="text-sm text-destructive">{m.routines_load_failed({ message: errorMessage(cause) })}</p>
+        <p className="max-h-32 scrollbar-gutter-auto overflow-y-auto text-sm wrap-anywhere text-destructive">
+          {m.routines_load_failed({ message: errorMessage(cause) })}
+        </p>
         <Button variant="ghost" size="sm" onClick={refresh}>
           {m.common_retry()}
         </Button>

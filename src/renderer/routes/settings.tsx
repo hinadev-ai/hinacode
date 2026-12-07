@@ -173,7 +173,9 @@ function LoadedSettings({ environment, children }: { environment: EnvironmentId;
     .onSuccess(() => children)
     .onError((cause) => (
       <div role="alert" className="flex flex-col items-start gap-2">
-        <p className="text-sm text-destructive">{errorMessage(cause)}</p>
+        <p className="max-h-32 scrollbar-gutter-auto overflow-y-auto text-sm wrap-anywhere text-destructive">
+          {errorMessage(cause)}
+        </p>
         <Button variant="outline" size="sm" onClick={refresh}>
           {m.common_retry()}
         </Button>

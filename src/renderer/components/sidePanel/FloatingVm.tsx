@@ -19,6 +19,7 @@ import {
   useVmDrop,
 } from "./TinyVmView.tsx"
 import { FullscreenIcon, PipExitIcon } from "@hinacode/icons"
+import { FieldError } from "../ui/field.tsx"
 
 export default function FloatingVm({ threadId }: { threadId: string }) {
   const vm = useAtomValue(threadVmAtom(threadId))
@@ -62,11 +63,7 @@ function FloatingScreen({ threadId, vm }: { threadId: string; vm: RunningVm }) {
           <IconAction icon={FullscreenIcon} label={m.vm_fullscreen()} onClick={() => showVmFullscreen(threadId)} />
           <IconAction icon={PipExitIcon} label={m.vm_dock()} onClick={() => setPlacement(threadId, "panel")} />
         </div>
-        {error && (
-          <p role="alert" className="border-b border-border px-2.5 py-1 text-xs text-destructive">
-            {error}
-          </p>
-        )}
+        {error && <FieldError className="border-b border-border px-2.5 py-1 text-xs">{error}</FieldError>}
         <Suspense fallback={<ScreenFallback />}>
           <VmScreen
             key={`${vm.sandboxId}:${attempt}`}

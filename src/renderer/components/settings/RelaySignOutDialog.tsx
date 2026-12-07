@@ -14,6 +14,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "../ui/alert-dialog.tsx"
+import { FieldError } from "../ui/field.tsx"
 
 export function RelaySignOutDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const signOut = useAtomSet(signOutRelayAtom, { mode: "promise" })
@@ -36,11 +37,7 @@ export function RelaySignOutDialog({ open, onOpenChange }: { open: boolean; onOp
             {inBrowser() ? m.environment_relay_sign_out_body_web() : m.environment_relay_sign_out_body()}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
+        {error && <FieldError>{error}</FieldError>}
         <AlertDialogFooter>
           <AlertDialogCancel>{m.common_cancel()}</AlertDialogCancel>
           <AlertDialogAction variant="destructive" disabled={isPending} action={run}>

@@ -33,6 +33,7 @@ import { Button } from "./ui/button.tsx"
 import { CloseIcon, CopyIcon, FileDiffIcon } from "@hinacode/icons"
 import { resourceUrl, servedSandbox } from "../lib/resourceUrl.ts"
 import { inBrowser } from "../lib/runtime.ts"
+import { FieldError } from "./ui/field.tsx"
 import "../lib/codeThemes.ts"
 
 interface FileViewerProps {
@@ -205,9 +206,9 @@ function MarkdownPreview({ root, path }: { root: string; path: string }) {
 
   if (AsyncResult.isFailure(content)) {
     return (
-      <p role="alert" className="p-3 text-xs text-destructive">
+      <FieldError className="p-3 text-xs">
         {m.viewer_failed({ message: errorMessage(Cause.squash(content.cause)) })}
-      </p>
+      </FieldError>
     )
   }
   return (
@@ -320,9 +321,9 @@ function FileContent({
         <ViewerHeader path={path} onClose={onClose} onShowChanges={onShowChanges} onDownload={download}>
           {headerActions}
         </ViewerHeader>
-        <p role="alert" className="p-3 text-xs text-destructive">
+        <FieldError className="p-3 text-xs">
           {m.viewer_failed({ message: errorMessage(Cause.squash(content.cause)) })}
-        </p>
+        </FieldError>
       </>
     )
   }

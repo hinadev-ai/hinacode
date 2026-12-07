@@ -309,7 +309,9 @@ function PairingSection() {
         .onSuccess((value) => <PairingDetails pairing={value} />)
         .onError((cause) => (
           <div className="flex items-center gap-2">
-            <p className="text-sm text-destructive">{m.remote_pair_failed({ message: errorMessage(cause) })}</p>
+            <p className="max-h-32 scrollbar-gutter-auto overflow-y-auto text-sm wrap-anywhere text-destructive">
+              {m.remote_pair_failed({ message: errorMessage(cause) })}
+            </p>
             <Button variant="ghost" size="sm" onClick={refresh}>
               {m.common_retry()}
             </Button>
@@ -370,11 +372,7 @@ function ResetPairingButton() {
             <AlertDialogTitle>{m.remote_reset_pairing_title()}</AlertDialogTitle>
             <AlertDialogDescription>{m.remote_reset_pairing_hint()}</AlertDialogDescription>
           </AlertDialogHeader>
-          {error && (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
+          {error && <FieldError>{error}</FieldError>}
           <AlertDialogFooter>
             <AlertDialogCancel>{m.common_cancel()}</AlertDialogCancel>
             <AlertDialogAction variant="destructive" disabled={isPending} action={reset}>
@@ -530,11 +528,7 @@ function DeviceRow({ device }: { device: RemoteDevice }) {
             </AlertDialogTitle>
             <AlertDialogDescription>{m.remote_device_remove_body()}</AlertDialogDescription>
           </AlertDialogHeader>
-          {error && (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
+          {error && <FieldError>{error}</FieldError>}
           <AlertDialogFooter>
             <AlertDialogCancel>{m.common_cancel()}</AlertDialogCancel>
             <AlertDialogAction variant="destructive" disabled={isPending} action={confirmRemove}>

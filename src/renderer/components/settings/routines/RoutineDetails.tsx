@@ -212,7 +212,9 @@ function RecentRuns({ routineId }: { routineId: string }) {
         )
         .onError((cause) => (
           <div className="flex items-center gap-2">
-            <p className="text-sm text-destructive">{errorMessage(cause)}</p>
+            <p className="max-h-32 scrollbar-gutter-auto overflow-y-auto text-sm wrap-anywhere text-destructive">
+              {errorMessage(cause)}
+            </p>
             <Button variant="ghost" size="sm" onClick={refresh}>
               {m.common_retry()}
             </Button>
@@ -245,7 +247,7 @@ function RunRow({ run }: { run: RoutineRun }) {
       {run.error !== null && (
         <p
           className={cn(
-            "wrap-break-word whitespace-pre-wrap",
+            "max-h-40 scrollbar-gutter-auto overflow-y-auto wrap-anywhere whitespace-pre-wrap",
             run.status === "failed" ? "text-destructive" : "text-muted-foreground",
           )}
         >

@@ -4,6 +4,7 @@ import { toastError } from "../lib/errorMessage.ts"
 import { callPromise } from "../lib/rpc.ts"
 import { m } from "../paraglide/messages.js"
 import { Button } from "./ui/button.tsx"
+import { FieldError } from "./ui/field.tsx"
 
 const STICK_THRESHOLD = 24
 
@@ -25,9 +26,7 @@ export function WorktreeSetupLog({ worktree }: { worktree: Worktree }) {
   return (
     <div className="flex flex-col gap-2">
       {worktree.status === "failed" && (
-        <p role="alert" className="rounded-md bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
-          {m.panel_setup_failed()}
-        </p>
+        <FieldError className="rounded-md bg-destructive/10 px-2.5 py-1.5 text-xs">{m.panel_setup_failed()}</FieldError>
       )}
       {setupLog === "" ? (
         <p className="text-xs text-muted-foreground">

@@ -12,6 +12,7 @@ import { Button } from "./ui/button.tsx"
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
 import { SkeletonList } from "./ui/skeleton.tsx"
 import { XCircleIcon } from "@hinacode/icons"
+import { FieldError } from "./ui/field.tsx"
 
 export function ThreadPorts({ threadId }: { threadId: string }) {
   const environment = useThreadEnvironment(threadId)
@@ -22,7 +23,9 @@ export function ThreadPorts({ threadId }: { threadId: string }) {
 
   const failed = (message: string) => (
     <div role="alert" className="flex items-center gap-2">
-      <p className="min-w-0 flex-1 text-xs wrap-anywhere text-destructive">{m.ports_failed({ message })}</p>
+      <p className="max-h-32 min-w-0 flex-1 scrollbar-gutter-auto overflow-y-auto text-xs wrap-anywhere text-destructive">
+        {m.ports_failed({ message })}
+      </p>
       <Button variant="outline" size="xs" onClick={refresh}>
         {m.sidebar_retry()}
       </Button>
@@ -55,11 +58,7 @@ export function ThreadPorts({ threadId }: { threadId: string }) {
         )
         .onError((error) => failed(errorMessage(error)))
         .orElse(() => failed(""))}
-      {killError && (
-        <p role="alert" className="text-xs text-destructive">
-          {killError}
-        </p>
-      )}
+      {killError && <FieldError className="text-xs">{killError}</FieldError>}
     </div>
   )
 }

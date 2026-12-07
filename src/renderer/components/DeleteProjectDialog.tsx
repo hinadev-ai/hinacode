@@ -19,7 +19,7 @@ import {
   AlertDialogTitle,
 } from "./ui/alert-dialog.tsx"
 import { Checkbox } from "./ui/checkbox.tsx"
-import { Field, FieldLabel } from "./ui/field.tsx"
+import { Field, FieldError, FieldLabel } from "./ui/field.tsx"
 
 interface DeleteProjectDialogProps {
   readonly project: Project
@@ -101,11 +101,7 @@ export function DeleteProjectDialog({ project, open, onOpenChange, focusAfterDel
             <FieldLabel htmlFor={removeWorktreesId}>{m.project_delete_remove_worktrees()}</FieldLabel>
           </Field>
         )}
-        {state.error && (
-          <p role="alert" className="text-sm text-destructive">
-            {state.error}
-          </p>
-        )}
+        {state.error && <FieldError>{state.error}</FieldError>}
         <AlertDialogFooter>
           <AlertDialogCancel>{m.common_cancel()}</AlertDialogCancel>
           <AlertDialogAction variant="destructive" disabled={isPending} action={remove}>

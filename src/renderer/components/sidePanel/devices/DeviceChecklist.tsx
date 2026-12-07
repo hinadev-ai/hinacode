@@ -10,6 +10,7 @@ import { CopyButton } from "../../CopyButton.tsx"
 import { Button } from "../../ui/button.tsx"
 import { useVmAction } from "../TinyVmView.tsx"
 import { CheckIcon, CircleIcon, WarningIcon } from "@hinacode/icons"
+import { FieldError } from "../../ui/field.tsx"
 
 interface RequirementCopy {
   readonly name: () => string
@@ -110,11 +111,7 @@ function CheckRow({ check, rechecking, onSetup, onRecheck }: CheckRowProps) {
         </div>
         <p className="text-xs text-pretty text-muted-foreground">{copy.purpose()}</p>
         {!ready && check.fix === "manual" && <ManualFix copy={copy} />}
-        {error && (
-          <p role="alert" className="font-mono text-xs wrap-break-word text-destructive">
-            {error}
-          </p>
-        )}
+        {error && <FieldError className="font-mono text-xs">{error}</FieldError>}
       </div>
       {!ready && check.fix === "install" && (
         <Button

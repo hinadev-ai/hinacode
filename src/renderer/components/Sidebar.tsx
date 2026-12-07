@@ -831,7 +831,9 @@ function ProjectList({ query, onAddProject, focusAfterDelete }: ProjectListProps
     ))
     .orElse(() => (
       <div role="alert" className="flex flex-col items-start gap-2 px-3 py-2">
-        <p className="text-xs text-destructive">{m.sidebar_load_failed()}</p>
+        <p className="max-h-32 scrollbar-gutter-auto overflow-y-auto text-xs wrap-anywhere text-destructive">
+          {m.sidebar_load_failed()}
+        </p>
         <Button variant="outline" size="xs" onClick={refresh}>
           {m.sidebar_retry()}
         </Button>

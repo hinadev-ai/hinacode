@@ -15,8 +15,10 @@ export function ErrorNotice({
 }) {
   const { message, detail } = errorSummary(cause)
   return (
-    <div role="alert" className={cn("flex flex-col gap-1 text-xs", className)}>
-      <p className="wrap-anywhere text-destructive">{describe(message)}</p>
+    <div role="alert" className={cn("flex min-w-0 flex-col gap-1 text-xs", className)}>
+      <p className="max-h-32 min-w-0 scrollbar-gutter-auto overflow-y-auto wrap-anywhere text-destructive">
+        {describe(message)}
+      </p>
       {detail && (
         <Collapsible>
           <CollapsibleTrigger className="group/trigger -ml-1 flex items-center gap-1 rounded-sm px-1 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-panel-open:text-foreground">
@@ -27,7 +29,7 @@ export function ErrorNotice({
             {m.error_details()}
           </CollapsibleTrigger>
           <CollapsibleContent>
-            <pre className="mt-1 font-mono text-2xs wrap-anywhere whitespace-pre-wrap text-muted-foreground select-text">
+            <pre className="mt-1 max-h-48 scrollbar-gutter-auto overflow-y-auto font-mono text-2xs wrap-anywhere whitespace-pre-wrap text-muted-foreground select-text">
               {detail}
             </pre>
           </CollapsibleContent>

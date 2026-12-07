@@ -70,6 +70,7 @@ import { Button } from "./ui/button.tsx"
 import { Checkbox } from "./ui/checkbox.tsx"
 import { SkeletonList } from "./ui/skeleton.tsx"
 import { LineCounts } from "./LineCounts.tsx"
+import { FieldError } from "./ui/field.tsx"
 
 const categoryIcon = {
   ui: LayoutIcon,
@@ -139,9 +140,7 @@ export function PullRequestCode({ url, view }: { url: string; view: PullRequestC
           ),
         )
         .onError((error) => (
-          <p role="alert" className="text-xs wrap-anywhere text-destructive">
-            {m.pr_detail_failed({ message: errorMessage(error) })}
-          </p>
+          <FieldError className="text-xs">{m.pr_detail_failed({ message: errorMessage(error) })}</FieldError>
         ))
         .orElse(() => (
           <SkeletonList label={m.pr_detail_loading()} rows={4} rowClassName="h-4" />
@@ -186,11 +185,7 @@ function ChangedFiles({ environment, url, head, baseRef, status, comments, view 
         </>
       )
     })
-    .onError((error) => (
-      <p role="alert" className="text-xs wrap-anywhere text-destructive">
-        {m.diff_failed({ message: errorMessage(error) })}
-      </p>
-    ))
+    .onError((error) => <FieldError className="text-xs">{m.diff_failed({ message: errorMessage(error) })}</FieldError>)
     .orElse(() => <SkeletonList label={m.diff_loading()} rows={4} rowClassName="h-4" />)
 }
 
@@ -502,9 +497,7 @@ function GuideView({ environment, url, currentHead, status, files }: GuideViewPr
   if (!state) {
     return AsyncResult.builder(load)
       .onError((error) => (
-        <p role="alert" className="text-xs wrap-anywhere text-destructive">
-          {m.guide_failed({ message: errorMessage(error) })}
-        </p>
+        <FieldError className="text-xs">{m.guide_failed({ message: errorMessage(error) })}</FieldError>
       ))
       .orElse(() => <SkeletonList label={m.diff_loading()} rows={4} rowClassName="h-4" />)
   }
@@ -666,7 +659,9 @@ function RetryButton({ environment, url }: { environment: EnvironmentId; url: st
       <Button variant="outline" size="xs" disabled={pending} onClick={retry}>
         {m.common_retry()}
       </Button>
-      {error && <p className="text-xs wrap-anywhere text-destructive">{error}</p>}
+      {error && (
+        <p className="max-h-32 scrollbar-gutter-auto overflow-y-auto text-xs wrap-anywhere text-destructive">{error}</p>
+      )}
     </>
   )
 }

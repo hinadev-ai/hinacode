@@ -382,7 +382,9 @@ function ArtifactList({ threadId }: { threadId: string }) {
   const refresh = useAtomRefresh(artifactsAtom)
   const failed = (message: string) => (
     <div role="alert" className="flex items-center gap-2">
-      <p className="min-w-0 flex-1 text-xs wrap-anywhere text-destructive">{m.artifacts_failed({ message })}</p>
+      <p className="max-h-32 min-w-0 flex-1 scrollbar-gutter-auto overflow-y-auto text-xs wrap-anywhere text-destructive">
+        {m.artifacts_failed({ message })}
+      </p>
       <Button variant="outline" size="xs" onClick={refresh}>
         {m.sidebar_retry()}
       </Button>

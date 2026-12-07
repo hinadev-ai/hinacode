@@ -8,6 +8,7 @@ import { cn } from "../lib/utils.ts"
 import { m } from "../paraglide/messages.js"
 import { Markdown } from "./Markdown.tsx"
 import type { PullRequestReview } from "./PullRequestReview.tsx"
+import { FieldError } from "./ui/field.tsx"
 
 const imageTypes: Readonly<Record<string, string>> = {
   png: "image/png",
@@ -88,9 +89,7 @@ function PreviewContent({ review, side, kind }: { review: PullRequestReview; sid
       )
     })
     .onError((error) => (
-      <p role="alert" className="text-xs wrap-anywhere text-destructive">
-        {m.pr_preview_failed({ message: errorMessage(error) })}
-      </p>
+      <FieldError className="text-xs">{m.pr_preview_failed({ message: errorMessage(error) })}</FieldError>
     ))
     .orElse(() => <p className="text-xs text-muted-foreground">{m.diff_loading()}</p>)
 }

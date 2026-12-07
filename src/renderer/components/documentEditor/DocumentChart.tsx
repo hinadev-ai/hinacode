@@ -9,6 +9,7 @@ import { chartLane } from "./chartLanes.ts"
 import { CHART_LANGUAGE } from "./CodeLanguagePicker.tsx"
 import { CodeSource } from "./CodeSource.tsx"
 import { surfaceControl } from "./surfaceControl.ts"
+import { FieldError } from "../ui/field.tsx"
 
 const ChartPlot = lazy(() => import("./ChartPlot.tsx"))
 
@@ -42,9 +43,7 @@ export function ChartBlock({ node, updateAttributes }: ReactNodeViewProps) {
               </p>
             )}
             {!parsed.ok && (
-              <p role="alert" className="text-xs wrap-anywhere text-destructive">
-                {m.documents_chart_invalid({ message: parsed.message })}
-              </p>
+              <FieldError className="text-xs">{m.documents_chart_invalid({ message: parsed.message })}</FieldError>
             )}
           </div>
           <div data-print-hidden className="flex shrink-0 items-center gap-0.5">

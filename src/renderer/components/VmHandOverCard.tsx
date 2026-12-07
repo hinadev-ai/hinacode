@@ -21,6 +21,7 @@ import {
   vmScreenId,
   vmScreenKind,
 } from "./sidePanel/TinyVmView.tsx"
+import { FieldError } from "./ui/field.tsx"
 
 type ToolCall = Extract<MessagePart, { type: "tool_call" }>
 
@@ -84,11 +85,7 @@ function LiveHandOver({ threadId, vm }: { threadId: string; vm: RunningVm }) {
         <ControlButton threadId={threadId} vm={vm} pending={pending} run={run} />
         <IconAction icon={PipExitIcon} label={m.vm_dock()} onClick={() => openVmPanel(threadId)} />
       </div>
-      {error && (
-        <p role="alert" className="border-b border-border px-3 py-1 text-xs text-destructive">
-          {error}
-        </p>
-      )}
+      {error && <FieldError className="border-b border-border px-3 py-1 text-xs">{error}</FieldError>}
       <Suspense fallback={<ScreenFallback />}>
         <VmScreen
           key={`${vm.sandboxId}:${attempt}`}

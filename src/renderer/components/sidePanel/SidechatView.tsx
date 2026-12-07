@@ -19,6 +19,7 @@ import { providerLabel } from "../ProviderIcon.tsx"
 import { PendingRequests } from "../ThreadView.tsx"
 import { Button } from "../ui/button.tsx"
 import { ChatNewIcon } from "@hinacode/icons"
+import { FieldError } from "../ui/field.tsx"
 
 export function SidechatView({ thread }: { thread: Thread }) {
   const sidechat = useThreads((state) => state.sidechats[thread.id])
@@ -29,9 +30,9 @@ function OpenSidechat({ threadId }: { threadId: string }) {
   const opened = useAtomValue(sidechatAtom(threadId))
   if (!AsyncResult.isFailure(opened)) return null
   return (
-    <p role="alert" className="m-auto px-4 text-center text-sm text-destructive">
+    <FieldError className="m-auto px-4 text-center">
       {m.sidechat_open_failed({ message: errorMessage(Cause.squash(opened.cause)) })}
-    </p>
+    </FieldError>
   )
 }
 

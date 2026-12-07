@@ -155,7 +155,11 @@ function MagpieConnectionForm({ saved }: { saved: string | null }) {
         {result && (
           <p
             aria-live="polite"
-            className={result.ok ? "flex items-center gap-1.5 text-sm" : "text-sm text-destructive"}
+            className={
+              result.ok
+                ? "flex items-center gap-1.5 text-sm"
+                : "max-h-32 scrollbar-gutter-auto overflow-y-auto text-sm wrap-anywhere text-destructive"
+            }
           >
             {result.ok && <CheckCircleFillIcon aria-hidden className="size-4 text-success" />}
             {result.text}

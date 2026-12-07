@@ -281,11 +281,7 @@ function RemoveRelayMachineButton({ host }: { host: RelayHost }) {
             <AlertDialogTitle>{m.environment_relay_remove_title({ name: host.name })}</AlertDialogTitle>
             <AlertDialogDescription>{m.environment_relay_remove_body()}</AlertDialogDescription>
           </AlertDialogHeader>
-          {error && (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
+          {error && <FieldError>{error}</FieldError>}
           <AlertDialogFooter>
             <AlertDialogCancel>{m.common_cancel()}</AlertDialogCancel>
             <AlertDialogAction variant="destructive" disabled={isPending} action={run}>
@@ -562,11 +558,7 @@ function RemoveEnvironmentButton({ cloud }: { cloud: Cloud }) {
             <AlertDialogTitle>{m.environment_remove_title({ name: cloud.name })}</AlertDialogTitle>
             <AlertDialogDescription>{m.environment_remove_body()}</AlertDialogDescription>
           </AlertDialogHeader>
-          {error && (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
+          {error && <FieldError>{error}</FieldError>}
           <AlertDialogFooter>
             <AlertDialogCancel>{m.common_cancel()}</AlertDialogCancel>
             <AlertDialogAction variant="destructive" disabled={isPending} action={remove}>

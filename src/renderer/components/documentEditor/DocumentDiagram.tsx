@@ -9,11 +9,10 @@ import { Button } from "../ui/button.tsx"
 import { DIAGRAM_LANGUAGE } from "./CodeLanguagePicker.tsx"
 import { CodeSource } from "./CodeSource.tsx"
 import { surfaceControl } from "./surfaceControl.ts"
+import { FieldError } from "../ui/field.tsx"
 
 const failedInDocument: DiagramFailure = (message) => (
-  <p role="alert" className="px-4 pb-1 text-xs wrap-anywhere text-destructive">
-    {m.documents_diagram_invalid({ message })}
-  </p>
+  <FieldError className="px-4 pb-1 text-xs">{m.documents_diagram_invalid({ message })}</FieldError>
 )
 
 export function DiagramBlock({ node, updateAttributes }: ReactNodeViewProps) {

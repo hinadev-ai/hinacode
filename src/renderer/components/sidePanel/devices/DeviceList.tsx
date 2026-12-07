@@ -36,6 +36,7 @@ import { DeleteDeviceDialog } from "./DeleteDeviceDialog.tsx"
 import { DeviceChecklist } from "./DeviceChecklist.tsx"
 import { lastValue, useDeviceHub } from "./deviceHub.ts"
 import { ChevronDownIcon, PlusIcon, RefreshIcon, StopCircleIcon, TrashIcon } from "@hinacode/icons"
+import { FieldError } from "../../ui/field.tsx"
 
 const STALE_HOLDER_MS = 2 * 60 * 1000
 
@@ -124,11 +125,7 @@ export function DeviceList({ thread }: { thread: Thread }) {
         <div className="flex-1" />
         <IconAction icon={RefreshIcon} label={m.devices_refresh()} onClick={refresh} disabled={host.waiting} />
       </div>
-      {error && (
-        <p role="alert" className="border-b border-border px-3 py-1.5 text-xs text-destructive">
-          {error}
-        </p>
-      )}
+      {error && <FieldError className="border-b border-border px-3 py-1.5 text-xs">{error}</FieldError>}
       {hubOffline
         ? lastHost && sections(lastHost)
         : AsyncResult.builder(host)
@@ -136,7 +133,9 @@ export function DeviceList({ thread }: { thread: Thread }) {
             .onSuccess(sections)
             .onError((cause) => (
               <div role="alert" className="flex flex-col items-start gap-2 p-3">
-                <p className="text-xs text-destructive">{m.devices_list_failed({ message: errorMessage(cause) })}</p>
+                <p className="max-h-32 scrollbar-gutter-auto overflow-y-auto text-xs wrap-anywhere text-destructive">
+                  {m.devices_list_failed({ message: errorMessage(cause) })}
+                </p>
                 <Button variant="outline" size="xs" disabled={host.waiting} onClick={refresh}>
                   {m.common_retry()}
                 </Button>

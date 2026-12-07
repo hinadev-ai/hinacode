@@ -27,6 +27,7 @@ import { SettingsGroup, SettingsSection, settingsGroupClass } from "./SettingsSe
 import { ChatIcon, TrashIcon } from "@hinacode/icons"
 import { BranchNamingField } from "./BranchNamingField.tsx"
 import { WorktreeRootField } from "./WorktreeRootField.tsx"
+import { FieldError } from "../ui/field.tsx"
 
 type Blocker = "setup" | "turn"
 
@@ -232,11 +233,7 @@ function RemoveWorktreeDialog({ row, open, onOpenChange }: RemoveWorktreeDialogP
             <AlertDialogDescription>{m.worktree_remove_threads({ count: threads.length })}</AlertDialogDescription>
           )}
         </AlertDialogHeader>
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
+        {error && <FieldError>{error}</FieldError>}
         <AlertDialogFooter>
           <AlertDialogCancel>{m.common_cancel()}</AlertDialogCancel>
           <AlertDialogAction variant="destructive" disabled={isPending} action={remove}>

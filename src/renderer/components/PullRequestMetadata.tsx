@@ -22,6 +22,7 @@ import { Input } from "./ui/input.tsx"
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover.tsx"
 import { SkeletonList } from "./ui/skeleton.tsx"
 import { ChatIcon, CheckCircleIcon, CheckIcon, HourglassIcon, type IconComponent, XCircleIcon } from "@hinacode/icons"
+import { FieldError } from "./ui/field.tsx"
 
 const NO_WRITES = Promise.resolve()
 
@@ -144,11 +145,7 @@ function MetadataRow({ url, field, title, selected, candidates, renderOption, re
           />
         </PopoverContent>
       </Popover>
-      {error && (
-        <p role="alert" className="basis-full px-1.5 text-xs wrap-anywhere text-destructive">
-          {error}
-        </p>
-      )}
+      {error && <FieldError className="basis-full px-1.5 text-xs">{error}</FieldError>}
     </>
   )
 }
@@ -187,9 +184,9 @@ function MetadataPicker({ url, title, values, candidates, renderOption, onChange
         render={<Input className="h-7 shrink-0 text-xs" />}
       />
       {AsyncResult.isFailure(result) ? (
-        <p role="alert" className="p-1 text-xs wrap-anywhere text-destructive">
+        <FieldError className="p-1 text-xs">
           {m.pr_meta_options_failed({ message: errorMessage(Cause.squash(result.cause)) })}
-        </p>
+        </FieldError>
       ) : loaded === null ? (
         <SkeletonList label={m.pr_meta_loading()} rows={3} rowClassName="h-4" className="p-1" />
       ) : (

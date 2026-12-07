@@ -14,6 +14,7 @@ import { browserPanelId, browserTabId } from "./BrowserTabStrip.tsx"
 import { browserViewport, RemoteBrowserSession } from "./remoteBrowserSession.ts"
 import { RemoteBrowserSurface } from "./RemoteBrowserSurface.tsx"
 import { ArrowLeftIcon, ArrowRightIcon, CloseIcon, CloudIcon, CursorIcon, RefreshIcon } from "@hinacode/icons"
+import { FieldError } from "../ui/field.tsx"
 
 type Connection =
   | { readonly kind: "idle" }
@@ -263,12 +264,9 @@ export function RemoteBrowserPage({ threadId, tabId, initialUrl, active }: Remot
           </output>
         )}
         {state?.pick.kind === "failed" && (
-          <p
-            role="alert"
-            className="absolute inset-x-3 bottom-3 rounded-lg border border-destructive/40 bg-popover px-3 py-2 text-xs text-destructive shadow-md"
-          >
+          <FieldError className="absolute inset-x-3 bottom-3 rounded-lg border border-destructive/40 bg-popover px-3 py-2 text-xs shadow-md">
             {m.browser_pick_failed({ message: state.pick.message })}
-          </p>
+          </FieldError>
         )}
       </div>
       <p id={hintId} className="shrink-0 border-t border-border px-3 py-1 text-[10px] text-muted-foreground">

@@ -49,6 +49,7 @@ import {
   VolumeUpIcon,
   WarningIcon,
 } from "@hinacode/icons"
+import { FieldError } from "../../ui/field.tsx"
 
 type ReadyDevice = Extract<ThreadDevice, { phase: "ready" }>
 type Appearance = "light" | "dark"
@@ -359,11 +360,7 @@ export function DeviceReady({ threadId, device: ready, onDetach, bootedOnScreen 
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      {shownError && (
-        <p role="alert" className="border-b border-border px-3 py-1.5 text-xs text-destructive">
-          {shownError}
-        </p>
-      )}
+      {shownError && <FieldError className="border-b border-border px-3 py-1.5 text-xs">{shownError}</FieldError>}
       <div className="relative flex min-h-0 flex-1 flex-col p-3">
         <DeviceScreen
           canvasRef={canvasRef}
@@ -487,9 +484,9 @@ function OpenLink({ onOpen }: { onOpen: (url: string) => void }) {
             className="h-7 font-mono text-xs"
           />
           {invalid ? (
-            <p id={errorId} role="alert" className="text-xs text-destructive">
+            <FieldError id={errorId} className="text-xs">
               {m.devices_open_link_invalid()}
-            </p>
+            </FieldError>
           ) : (
             <PopoverDescription className="text-xs">{m.devices_open_link_hint()}</PopoverDescription>
           )}

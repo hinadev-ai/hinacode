@@ -9,6 +9,7 @@ import { useDismissedUpdates } from "../stores/dismissedUpdates.ts"
 import { ProviderIcon, providerLabel } from "./ProviderIcon.tsx"
 import { Button } from "./ui/button.tsx"
 import { ArrowDownCircleFillIcon, CloseIcon } from "@hinacode/icons"
+import { FieldError } from "./ui/field.tsx"
 
 const CHECK_EVERY_MS = 4 * 60 * 60_000
 
@@ -86,11 +87,7 @@ function AgentUpdateNotice({ update, toastId, onSettings }: AgentUpdateNoticePro
         {m.agent_update_title({ agent, version: update.latest })}
       </p>
       <p className="text-muted-foreground">{m.agent_update_body()}</p>
-      {error && (
-        <p role="alert" className="text-xs wrap-break-word text-destructive">
-          {error}
-        </p>
-      )}
+      {error && <FieldError className="text-xs">{error}</FieldError>}
       <div className="mt-2 flex justify-end gap-2">
         <Button variant="outline" size="sm" onClick={onSettings}>
           {m.agent_update_settings()}

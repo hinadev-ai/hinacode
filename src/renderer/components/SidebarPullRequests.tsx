@@ -31,6 +31,7 @@ import { Button } from "./ui/button.tsx"
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "./ui/hover-card.tsx"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select.tsx"
 import { StackIcon } from "@hinacode/icons"
+import { FieldError } from "./ui/field.tsx"
 
 const numberLabel = (pullRequest: PullRequest) =>
   pullRequestNumberLabel(codeHostOfUrl(pullRequest.url), pullRequest.number)
@@ -294,11 +295,7 @@ function MergeDialog({
             ))}
           </SelectContent>
         </Select>
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
+        {error && <FieldError>{error}</FieldError>}
         <AlertDialogFooter>
           <AlertDialogCancel>{m.common_cancel()}</AlertDialogCancel>
           <AlertDialogAction disabled={pending} onClick={confirm}>

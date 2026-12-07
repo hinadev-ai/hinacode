@@ -73,6 +73,7 @@ import {
   RefreshIcon,
   TrashIcon,
 } from "@hinacode/icons"
+import { FieldError } from "./ui/field.tsx"
 
 const ROW_HEIGHT = 24
 const INDENT = 12
@@ -461,9 +462,7 @@ export function FileExplorer({ thread, root, worktreeId }: FileExplorerProps) {
         style={tree.opened === null ? undefined : { height: treeHeight }}
       >
         {tree.error !== null ? (
-          <p role="alert" className="p-3 text-xs text-destructive">
-            {m.explorer_failed({ message: tree.error })}
-          </p>
+          <FieldError className="p-3 text-xs">{m.explorer_failed({ message: tree.error })}</FieldError>
         ) : listed === undefined ? (
           <p className="animate-reveal p-3 text-xs text-muted-foreground">{m.explorer_loading()}</p>
         ) : listed.length === 0 && tree.naming === null ? (
