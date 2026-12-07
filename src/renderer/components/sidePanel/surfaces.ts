@@ -105,7 +105,8 @@ export const useShownSurface = (threadId: string, host: SidePanelViewId) =>
 export const requestClose = (threadId: string, ids: ReadonlyArray<string>) => {
   const store = usePanelTabs.getState()
   const closing = selectThreadTabs(threadId)(store).tabs.filter((surface) => ids.includes(surface.id))
-  if (closing.some(surfaceDirty)) store.setCloseRequest({ threadId, ids })
+  const fromPanel = document.activeElement?.closest("[data-side-panel]") != null
+  if (closing.some(surfaceDirty)) store.setCloseRequest({ threadId, ids, fromPanel })
   else store.close(threadId, ids)
 }
 
@@ -116,5 +117,14 @@ export const confirmClose = () => {
   const closing = selectThreadTabs(request.threadId)(store).tabs.filter((surface) => request.ids.includes(surface.id))
   store.setCloseRequest(null)
   store.close(request.threadId, request.ids)
-  for (const surface of closing) if (surfaceDirty(surface)) specOf(surface).discard(surface)
+  for (const surface of closing) if (surfaceDirty(surface)) discardSurface(surface)
 }
+
+export const sidePanelFocusTarget = () =>
+  document.querySelector<HTMLElement>(
+    "[data-side-panel] [role=tabpanel] [role=tablist] [role=tab][aria-selected=true]",
+  ) ??
+  document.querySelector<HTMLElement>("[data-side-panel] [role=tree]") ??
+  document.querySelector<HTMLElement>("[data-side-panel] section[role=tabpanel]")
+
+export const focusSidePanel = () => sidePanelFocusTarget()?.focus()

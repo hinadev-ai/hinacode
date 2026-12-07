@@ -17,6 +17,7 @@ import {
   useState,
   useTransition,
 } from "react"
+import { flushSync } from "react-dom"
 import { RiDownload2Line } from "react-icons/ri"
 import { toast } from "sonner"
 import { useTheme } from "../lib/appearance.ts"
@@ -36,7 +37,7 @@ import { Button } from "./ui/button.tsx"
 import { CloseIcon, CopyIcon, FileDiffIcon } from "@hinacode/icons"
 import { resourceUrl, servedSandbox } from "../lib/resourceUrl.ts"
 import { inBrowser } from "../lib/runtime.ts"
-import { requestClose, surfacePanelId, surfaceTabId } from "./sidePanel/surfaces.ts"
+import { focusSidePanel, requestClose, surfacePanelId, surfaceTabId } from "./sidePanel/surfaces.ts"
 import "../lib/codeThemes.ts"
 
 interface FileViewerProps {
@@ -151,7 +152,10 @@ export function FileViewer({ threadId, surface, onEscape, onShowChanges, onDownl
 function FileBody({ threadId, surface, onShowChanges, onDownload }: FileBodyProps) {
   const { root, path } = surface
   const download = onDownload && (() => onDownload(root, path))
-  const close = () => requestClose(threadId, [surface.id])
+  const close = () => {
+    flushSync(() => requestClose(threadId, [surface.id]))
+    if (usePanelTabs.getState().closeRequest === null) focusSidePanel()
+  }
   const preview = previewOf(path)
   const rendered = preview !== null && surface.view === "rendered"
   const ignoredReveal = rendered && surface.revealLine !== null

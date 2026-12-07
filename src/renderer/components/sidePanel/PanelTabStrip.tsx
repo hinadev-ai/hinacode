@@ -19,6 +19,7 @@ import {
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu.tsx"
 import {
+  focusSidePanel,
   requestClose,
   selectSurface,
   surfaceDetail,
@@ -47,6 +48,9 @@ const openMenu = (tab: HTMLElement) => {
   const { left, bottom } = tab.getBoundingClientRect()
   tab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: left, clientY: bottom }))
 }
+
+const surfaceIdAt = (target: EventTarget) =>
+  target instanceof Element ? target.closest<HTMLElement>("[data-surface-id]")?.dataset["surfaceId"] : undefined
 
 const keep = (threadId: string, surface: PanelSurface) => usePanelTabs.getState().keep(threadId, surface.id)
 
@@ -78,7 +82,11 @@ function TabList({ threadId, host }: { threadId: string; host: SidePanelViewId }
 
   const closeKeepingFocus = (ids: ReadonlyArray<string>, refocus: boolean) => {
     flushSync(() => requestClose(threadId, ids))
-    if (refocus) focusTab(selectThreadTabs(threadId)(usePanelTabs.getState()).selected[host])
+    const state = usePanelTabs.getState()
+    if (!refocus || state.closeRequest !== null) return
+    const next = selectThreadTabs(threadId)(state).selected[host]
+    if (next === undefined) focusSidePanel()
+    else focusTab(next)
   }
 
   const stripHasFocus = () => listRef.current?.contains(document.activeElement) ?? false
@@ -90,8 +98,11 @@ function TabList({ threadId, host }: { threadId: string; host: SidePanelViewId }
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const current = tabs.find((surface) => surface.id === tabbableId)
+    const currentId = surfaceIdAt(event.target) ?? tabbableId
+    const current = tabs.find((surface) => surface.id === currentId)
     if (current === undefined) return
+    const moving = ["ArrowRight", "ArrowLeft", "Home", "End"].includes(event.key)
+    if (moving && (event.metaKey || event.ctrlKey || event.altKey)) return
     if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) openMenu(event.target as HTMLElement)
     else if (event.key === "Delete") closeKeepingFocus([current.id], true)
     else if (event.key === "Enter") keep(threadId, current)
@@ -110,6 +121,7 @@ function TabList({ threadId, host }: { threadId: string; host: SidePanelViewId }
     <div className="flex h-8 shrink-0 items-center border-b border-border px-1">
       <ContextMenu>
         <ContextMenuTrigger
+          onContextMenu={(event) => setMenuFor(surfaceIdAt(event.target) ?? null)}
           render={
             // oxlint-disable-next-line jsx-a11y/interactive-supports-focus -- in the WAI-ARIA tabs pattern the tabs take focus, not the list.
             <div
@@ -131,7 +143,6 @@ function TabList({ threadId, host }: { threadId: string; host: SidePanelViewId }
               tabbable={surface.id === tabbableId}
               showDetail={colliding.has(surfaceLabel(surface))}
               onClose={() => closeKeepingFocus([surface.id], stripHasFocus())}
-              onMenu={() => setMenuFor(surface.id)}
             />
           ))}
         </ContextMenuTrigger>
@@ -189,10 +200,9 @@ interface TabProps {
   readonly tabbable: boolean
   readonly showDetail: boolean
   readonly onClose: () => void
-  readonly onMenu: () => void
 }
 
-function Tab({ threadId, host, surface, selected, tabbable, showDetail, onClose, onMenu }: TabProps) {
+function Tab({ threadId, host, surface, selected, tabbable, showDetail, onClose }: TabProps) {
   const dirty = useExplorer(() => surfaceDirty(surface))
   const missing = useExplorer(() => surfaceMissing(surface))
   const ref = useRef<HTMLButtonElement>(null)
@@ -209,6 +219,7 @@ function Tab({ threadId, host, surface, selected, tabbable, showDetail, onClose,
 
   return (
     <div
+      data-surface-id={surface.id}
       className={cn(
         "group relative flex h-7 max-w-52 min-w-0 shrink-0 items-center rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground",
         selected && "bg-muted text-foreground hover:bg-muted",
@@ -230,7 +241,6 @@ function Tab({ threadId, host, surface, selected, tabbable, showDetail, onClose,
         onAuxClick={(event) => {
           if (event.button === 1) onClose()
         }}
-        onContextMenu={onMenu}
         className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md pr-7 pl-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
       >
         {createElement(surfaceIcon(surface), { "aria-hidden": true, className: "size-3.5 shrink-0" })}
