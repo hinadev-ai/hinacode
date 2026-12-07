@@ -14,6 +14,7 @@ import { loadAllPullRequestsAtom, usePullRequests } from "../../stores/pullReque
 import { ErrorNotice } from "../ErrorNotice.tsx"
 import { Button } from "../ui/button.tsx"
 import { SkeletonList } from "../ui/skeleton.tsx"
+import { ViewBody } from "../sidePanel/Section.tsx"
 import { PullRequestPanel } from "./PullRequestPanel.tsx"
 import { PullRequestsPageActions, PullRequestsPageFilters } from "./PullRequestsPageToolbar.tsx"
 import { PullRequestsPageRow, ROW_ATTRIBUTE } from "./PullRequestsPageRow.tsx"
@@ -117,7 +118,9 @@ function PullRequestsBody({
             </Button>
           </div>
         )}
-        <PullRequestPanel key={url} url={url} environment={environmentOf(owner)} threadId={null} />
+        <ViewBody>
+          <PullRequestPanel key={url} url={url} environment={environmentOf(owner)} threadId={null} />
+        </ViewBody>
       </div>
     )
 

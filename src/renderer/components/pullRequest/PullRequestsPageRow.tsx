@@ -59,11 +59,6 @@ export function PullRequestsPageRow({
             {pullRequest.title}
           </span>
           {pullRequest.checks && <ChecksIndicator checks={pullRequest.checks} />}
-          {host === "github" && (
-            <span className="ms-auto shrink-0">
-              <LineCounts added={pullRequest.additions} removed={pullRequest.deletions} />
-            </span>
-          )}
         </span>
         <span className="flex min-w-0 items-center gap-2.5 pt-1 text-muted-foreground">
           <span className="flex min-w-0 shrink items-center gap-1.5">
@@ -75,6 +70,11 @@ export function PullRequestsPageRow({
             <span className="truncate">{pullRequest.headRefName}</span>
           </span>
           {pullRequest.review && <span className="shrink-0">{reviewLabel[pullRequest.review]()}</span>}
+          {host === "github" && (
+            <span className="ms-auto shrink-0">
+              <LineCounts added={pullRequest.additions} removed={pullRequest.deletions} />
+            </span>
+          )}
         </span>
       </button>
       <div className="flex shrink-0 items-center gap-1 py-1.5 pe-1.5">

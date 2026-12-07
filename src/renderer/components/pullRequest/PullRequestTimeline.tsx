@@ -28,6 +28,7 @@ const newestFirst = (commits: ReadonlyArray<PullRequestCommit>, comments: Readon
 
 const firstLine = (text: string) =>
   text
+    .replaceAll(/<!--[\s\S]*?-->/g, "")
     .split("\n")
     .find((line) => line.trim() !== "")
     ?.trim() ?? ""
