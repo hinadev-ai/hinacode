@@ -6,7 +6,7 @@ import { Link, useRouter, useNavigate } from "@tanstack/react-router"
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import { AsyncResult } from "effect/reactivity"
 import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react"
-import { RiInbox2Line, RiPulseLine } from "react-icons/ri"
+import { RiGitPullRequestLine, RiInbox2Line, RiPulseLine } from "react-icons/ri"
 import { useShallow } from "zustand/react/shallow"
 import type { Project, SidebarGroup, Thread } from "../../shared/domain.ts"
 import { pickedEnvironmentIds, pickEnvironment } from "../../shared/environmentFilter.ts"
@@ -179,6 +179,10 @@ export function Sidebar({
             <Link to="/settings" search={{ page: "routines" }} className={cn(sidebarTabClass, "flex items-center")}>
               <BoltIcon aria-hidden className="shrink-0" />
               <span className="truncate">{m.settings_routines()}</span>
+            </Link>
+            <Link to="/pull-requests" className={cn(sidebarTabClass, "flex items-center")}>
+              <RiGitPullRequestLine aria-hidden className="shrink-0" />
+              <span className="truncate">{m.pr_page_title()}</span>
             </Link>
           </div>
         </div>

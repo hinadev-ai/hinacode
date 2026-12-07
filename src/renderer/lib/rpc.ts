@@ -343,6 +343,24 @@ export const pullRequestsAtom = Atom.family((projectId: string) =>
   Atom.make(call("projects.pullRequests", { id: projectId })).pipe(Atom.makeRefreshOnSignal(windowReturnSignal)),
 )
 
+export const repositoryPullRequestsAtom = Atom.family((projectId: string) =>
+  Atom.make(call("projects.repositoryPullRequests", { id: projectId })).pipe(
+    Atom.makeRefreshOnSignal(windowReturnSignal),
+  ),
+)
+
+export const refreshRepositoryPullRequestsAtom = Atom.fn((projectIds: ReadonlyArray<string>) =>
+  Effect.forEach(
+    projectIds,
+    (id) =>
+      call("projects.repositoryPullRequests", { id, fresh: true }).pipe(
+        Effect.ignore,
+        Effect.andThen(Atom.refresh(repositoryPullRequestsAtom(id))),
+      ),
+    { concurrency: "unbounded", discard: true },
+  ),
+)
+
 export const pullRequestSearchAtom = familyOf((projectId: string, query: string | null) =>
   Atom.make(query === null ? Effect.succeed([]) : call("projects.searchPullRequests", { id: projectId, query })).pipe(
     Atom.setIdleTTL("1 minute"),

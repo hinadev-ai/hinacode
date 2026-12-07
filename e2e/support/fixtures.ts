@@ -175,6 +175,8 @@ AfterScenario(async ({ app, $testInfo }) => {
     localStorage.removeItem("hinacode.sidebarProjects")
     localStorage.removeItem("hinacode.sidebarTab")
     localStorage.removeItem("hinacode.location")
+    localStorage.removeItem("hinacode.pullRequestFilters")
+    localStorage.removeItem("hinacode.pullRequestViews")
     for (const key of Object.keys(localStorage)) if (key.endsWith("Width")) localStorage.removeItem(key)
   })
   await app.setWindow({ width: 1280, height: 820, zoom: 1 })

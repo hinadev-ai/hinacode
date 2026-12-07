@@ -127,6 +127,12 @@ export const commands = [
     run: (ctx) => void ctx.navigate({ to: "/settings" }),
   },
   {
+    id: "pullRequests.open",
+    defaultKeys: "",
+    title: m.pr_page_command_open,
+    run: (ctx) => void ctx.navigate({ to: "/pull-requests" }),
+  },
+  {
     id: "resources.show",
     defaultKeys: "",
     title: m.command_resources_show,
