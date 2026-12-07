@@ -199,13 +199,14 @@ export const retargetFiles = (tabs: ThreadTabs, root: string, from: string, to: 
     if (next !== surface) renamed.set(surface.id, next.id)
     return next
   })
-  if (renamed.size === 0) return tabs
+  const closed = tabs.closed.map((surface) => movedFile(surface, root, from, to))
+  if (renamed.size === 0 && closed.every((surface, index) => surface === tabs.closed[index])) return tabs
   return {
     tabs: moved.filter((surface, index) => moved.findIndex((each) => each.id === surface.id) === index),
     selected: Object.fromEntries(
       Object.entries(tabs.selected).map(([host, id]) => [host, id === undefined ? id : (renamed.get(id) ?? id)]),
     ),
-    closed: tabs.closed.filter((surface) => movedFile(surface, root, from, to) === surface),
+    closed,
   }
 }
 
@@ -245,11 +246,12 @@ export const normalizeThreadTabs = (value: unknown): ThreadTabs => {
   const stored = value as Record<string, unknown>
   const decoded = decodeSurfaces(stored["tabs"])
   const rawSelected = typeof stored["selected"] === "object" && stored["selected"] !== null ? stored["selected"] : {}
-  const selected = Object.fromEntries(
-    Object.entries(rawSelected).filter(([host, id]) =>
-      decoded.some((surface) => surface.id === id && hostOf(surface) === host),
-    ),
-  ) as ThreadTabs["selected"]
+  const selected: Partial<Record<SidePanelViewId, string>> = {}
+  for (const surface of decoded) {
+    const host = hostOf(surface)
+    const stored = (rawSelected as Record<string, unknown>)[host]
+    if (selected[host] === undefined || surface.id === stored) selected[host] = surface.id
+  }
   const selectedIds = new Set(Object.values(selected))
   const preview =
     decoded.find((surface) => surface.mode === "preview" && selectedIds.has(surface.id)) ??
@@ -280,6 +282,7 @@ interface PanelTabsState {
   readonly closeRequest: CloseRequest | null
   readonly open: (threadId: string, surface: PanelSurface) => void
   readonly keep: (threadId: string, id: string) => void
+  readonly keepEverywhere: (id: string) => void
   readonly select: (threadId: string, id: string) => void
   readonly close: (threadId: string, ids: ReadonlyArray<string>) => void
   readonly closeOthers: (threadId: string, id: string) => void
@@ -314,6 +317,7 @@ export const usePanelTabs = create<PanelTabsState>()(
         closeRequest: null,
         open: (threadId, surface) => change(threadId, (tabs) => open(tabs, surface)),
         keep: (threadId, id) => change(threadId, (tabs) => keep(tabs, id)),
+        keepEverywhere: (id) => changeEvery((tabs) => keep(tabs, id)),
         select: (threadId, id) => change(threadId, (tabs) => select(tabs, id)),
         close: (threadId, ids) => change(threadId, (tabs) => close(tabs, ids)),
         closeOthers: (threadId, id) => change(threadId, (tabs) => closeOthers(tabs, id)),

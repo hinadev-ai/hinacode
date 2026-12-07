@@ -89,6 +89,7 @@ const focusShownTab = (panel: HTMLElement) =>
   })
 
 const closePanelTabOrWindow = (ctx: CommandContext) => {
+  if (usePanelTabs.getState().closeRequest !== null) return
   const panel = document.activeElement?.closest<HTMLElement>("[data-side-panel]")
   const shown = ctx.threadId !== null && (panel || ctx.fromPalette) ? panelTabs(ctx.threadId).shown : undefined
   if (ctx.threadId === null || shown === undefined) {

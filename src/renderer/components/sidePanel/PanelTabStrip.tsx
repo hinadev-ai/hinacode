@@ -275,7 +275,15 @@ function TabMenu({ threadId, host }: { threadId: string; host: SidePanelViewId }
     <div className="flex h-8 shrink-0 items-center gap-1 border-b border-border px-1">
       <DropdownMenu>
         <DropdownMenuTrigger
-          render={<Button variant="ghost" size="xs" className="min-w-0 flex-1 justify-start" title={m.viewer_tabs()} />}
+          render={
+            <Button
+              id={shown && surfaceTabId(threadId, shown.id)}
+              variant="ghost"
+              size="xs"
+              className="min-w-0 flex-1 justify-start"
+              title={m.viewer_tabs()}
+            />
+          }
         >
           {shown && createElement(surfaceIcon(shown), { "aria-hidden": true })}
           <span className={cn("truncate", shown?.mode === "preview" && "italic")}>{label}</span>

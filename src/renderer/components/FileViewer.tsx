@@ -561,7 +561,7 @@ function FileContent({ threadId, surface, onClose, onShowChanges, onDownload, he
             onEditChange={(event) => {
               const edited = event.file.contents !== shown
               if (edited !== (base !== undefined)) setUnsaved(root, path, edited ? shown : null)
-              if (edited && surface.mode === "preview") usePanelTabs.getState().keep(threadId, surface.id)
+              if (edited && surface.mode === "preview") usePanelTabs.getState().keepEverywhere(surface.id)
             }}
             lineAnnotations={annotations}
             selectedLines={

@@ -112,23 +112,23 @@ function ThemedSource({ media, srcSet, sizes }: { media?: string; srcSet?: strin
   )
 }
 
-const keepFileLinks = (url: string, key: string) =>
-  key === "href" && /^file:|^[\w-]+(?:\.[\w-]+)+:\d/i.test(url) ? url : defaultUrlTransform(url)
+const keepLinkTargets = (url: string, key: string) => (key === "href" ? url : defaultUrlTransform(url))
 
 function MarkdownLink({ href, children }: { href: string | undefined; children: ReactNode }) {
   const files = useTranscriptFiles()
   if (isWebUrl(href)) return <WebLink href={href}>{children}</WebLink>
+  const safeHref = href === undefined ? undefined : defaultUrlTransform(href)
   const file = files !== null && href !== undefined ? parseFileLink(href, files.folder) : null
   if (files === null || file === null) {
     return (
-      <a href={href === undefined ? undefined : defaultUrlTransform(href)} target="_blank" rel="noreferrer">
+      <a href={safeHref} target="_blank" rel="noreferrer">
         {children}
       </a>
     )
   }
   return (
     <a
-      href={href}
+      href={safeHref}
       onClick={(event) => {
         event.preventDefault()
         files.open(file)
@@ -260,7 +260,7 @@ function MarkdownSegments({ segments, remarkPlugins, rehypePlugins }: MarkdownSe
             rehypePlugins={rehypePlugins}
             remarkRehypeOptions={{ clobberPrefix: "" }}
             components={components}
-            urlTransform={keepFileLinks}
+            urlTransform={keepLinkTargets}
           >
             {segment.text}
           </ReactMarkdown>

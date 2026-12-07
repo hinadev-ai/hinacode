@@ -123,6 +123,11 @@ describe("files changing on disk", () => {
     expect(shownPath(retargetFiles(openAll(file("c"), file("src/a")), ROOT, "src", "lib"))).toBe("lib/a")
   })
 
+  test("a closed tab of a renamed file reopens at the new path", () => {
+    const tabs = retargetFiles(close(openAll(file("a"), file("b")), [idOf("a")]), ROOT, "a", "z")
+    expect(reopen(tabs).reopened).toMatchObject({ path: "z", id: idOf("z") })
+  })
+
   test("a deleted file's tab closes and cannot be reopened", () => {
     const tabs = forgetFiles(close(openAll(file("a"), file("b")), [idOf("a")]), ROOT, "a")
     expect(strip(tabs)).toStrictEqual(["b"])
@@ -151,6 +156,11 @@ describe("normalizeThreadTabs", () => {
     expect(tabs.selected).toStrictEqual({ files: idOf("b") })
     expect(tabs.tabs[1]).toMatchObject({ revealLine: null })
     expect(strip({ ...tabs, tabs: tabs.closed })).toStrictEqual(["z"])
+  })
+
+  test("a host whose stored selection is gone shows its first tab", () => {
+    const stored = JSON.parse(JSON.stringify({ tabs: [file("a"), file("b")], selected: { files: "gone" } }))
+    expect(normalizeThreadTabs(stored).selected).toStrictEqual({ files: idOf("a") })
   })
 
   test("anything that is not a stored thread becomes no tabs", () => {
