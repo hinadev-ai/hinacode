@@ -83,5 +83,9 @@
         "../../packages"
       ]
     }
-  }
+  },
+  "engines": {
+    "pnpm": ">=12.10.1"
+  },
+  "packageManager": "pnpm@12.10.1"
 }
