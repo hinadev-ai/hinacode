@@ -1,5 +1,6 @@
 import { isOwnPart } from "./compactTranscript.ts"
 import { type Message, type MessagePart, rendersAsCard } from "./domain.ts"
+import { groupToolCalls, type TranscriptBlock } from "./toolActivity.ts"
 
 export interface IndexedMessagePart {
   readonly part: MessagePart
@@ -57,4 +58,22 @@ export function foldedParts(presentation: AssistantPresentation): ReadonlyArray<
     case "completed":
       return collapsedParts(presentation.parts)
   }
+}
+
+export function presentationBlocks(parts: ReadonlyArray<IndexedMessagePart>): Array<TranscriptBlock> {
+  const blocks: Array<TranscriptBlock> = []
+  let start = 0
+  let firstIndex = 0
+  for (const [position, { index }] of parts.entries()) {
+    if (position === start) firstIndex = index
+    if (parts[position + 1]?.index === index + 1) continue
+    blocks.push(
+      ...groupToolCalls(
+        parts.slice(start, position + 1).map(({ part }) => part),
+        firstIndex,
+      ),
+    )
+    start = position + 1
+  }
+  return blocks
 }
