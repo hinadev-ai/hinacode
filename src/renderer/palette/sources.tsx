@@ -1,6 +1,6 @@
 import { ProjectIcon } from "../components/ProjectIcon.tsx"
-import { openFileTab } from "../components/sidePanel/surfaces.ts"
 import { ProviderIcon } from "../components/ProviderIcon.tsx"
+import { openFileTab } from "../components/sidePanel/surfaces.ts"
 import { commands, isCommandAvailable } from "../keybindings/commands.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { callPromise } from "../lib/rpc.ts"
@@ -125,9 +125,8 @@ export const openFile = (ctx: PaletteContext, path: string) => {
   const worktree = thread.worktreeId ? useWorktrees.getState().byId[thread.worktreeId] : undefined
   const live = worktree?.status === "removed" ? undefined : worktree
   const project = ctx.projects.find((candidate) => candidate.id === thread.projectId)
-  const root = live?.path ?? (project && threadFolder(project, thread.id))
-  if (root === undefined) return
-  openFileTab(thread.id, { root, path, mode: "kept" })
+  const root = live?.path ?? (project && threadFolder(project, thread.sideOf ?? thread.id))
+  if (root !== undefined) openFileTab(thread.id, { root, path, mode: "kept" })
 }
 
 const fileItem = (ctx: PaletteContext, path: string): PaletteItem => {
