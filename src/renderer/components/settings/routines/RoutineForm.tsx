@@ -90,7 +90,7 @@ interface RoutineDialogProps {
 export function RoutineDialog({ state, projects, onClose }: RoutineDialogProps) {
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-xl scrollbar-gutter-stable">
+      <DialogContent className="max-w-xl">
         <DialogHeader>
           <DialogTitle>
             {state.mode === "create" ? m.routines_dialog_create_title() : m.routines_dialog_edit_title()}
