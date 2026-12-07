@@ -12,7 +12,10 @@ import type {
   Opener,
   OpenerId,
   PermissionRequestOutcome,
+  OpenPullRequest,
+  Project,
   PullRequestDetail,
+  PullRequestListItem,
   Thread,
   WorkspaceChoice,
 } from "../shared/domain.ts"
@@ -38,7 +41,7 @@ import { completeDirectory } from "./services/directoryCompletion.ts"
 import { Git } from "./services/Git.ts"
 import { Favicons } from "./services/Favicons.ts"
 import { GitHub, pullRequestFiles } from "./services/GitHub.ts"
-import { SourceControl } from "./services/SourceControl.ts"
+import { type RepositoryRoot, SourceControl } from "./services/SourceControl.ts"
 import { codeHostOfUrl } from "../shared/codeHost.ts"
 import { Routines } from "./services/routines/Routines.ts"
 import { Linear } from "./services/Linear.ts"
@@ -181,6 +184,16 @@ const knownRoot = (root: string) =>
     if (!known) return yield* new UnknownRootError({ root })
     return root
   })
+
+const toOpenPullRequest = ({ number, title, headRefName, author, status }: PullRequestListItem): OpenPullRequest => ({
+  number,
+  title,
+  headRefName,
+  author,
+  isDraft: status === "draft",
+})
+
+const repositoryRoots = (project: Project): ReadonlyArray<RepositoryRoot> => [{ path: project.rootPath, folder: null }]
 
 const announceThread = (thread: Thread) => Events.use((events) => events.publish({ type: "thread.updated", thread }))
 
@@ -327,14 +340,23 @@ const handlers: Handlers = {
   "projects.branches": ({ id }) => Worktrees.use((worktrees) => worktrees.branches(id)),
   "projects.fetch": ({ id }) => Worktrees.use((worktrees) => worktrees.fetch(id)),
   "projects.pullRequests": ({ id }) =>
-    Effect.gen(function* () {
-      const { rootPath } = yield* Projects.use((projects) => projects.get(id))
-      return yield* GitHub.use((github) => github.openPullRequests(rootPath))
-    }).pipe(
+    Projects.use((projects) => projects.get(id)).pipe(
+      Effect.flatMap(({ rootPath }) =>
+        SourceControl.use((sourceControl) => sourceControl.pullRequests([{ path: rootPath, folder: null }])),
+      ),
+      Effect.map((groups) => groups.flatMap((group) => group.pullRequests).map(toOpenPullRequest)),
       Effect.catchTags({
         GitHubCliMissingError: () => Effect.succeed([]),
         GitHubSignedOutError: () => Effect.succeed([]),
+        GitLabCliMissingError: () => Effect.succeed([]),
+        GitLabSignedOutError: () => Effect.succeed([]),
       }),
+    ),
+  "projects.repositoryPullRequests": ({ id, fresh }) =>
+    Projects.use((projects) => projects.get(id)).pipe(
+      Effect.flatMap((project) =>
+        SourceControl.use((sourceControl) => sourceControl.pullRequests(repositoryRoots(project), { fresh })),
+      ),
     ),
   "projects.searchPullRequests": ({ id, query }) =>
     Effect.gen(function* () {
@@ -531,7 +553,11 @@ const handlers: Handlers = {
     GitHub.use((github) => github.pullRequestDiff(url)).pipe(Effect.flatMap(pullRequestFiles)),
   "pullRequestGuides.get": ({ url }) => PullRequestGuides.use((guides) => guides.get(url)),
   "pullRequestGuides.retry": ({ url }) => PullRequestGuides.use((guides) => guides.retry(url)),
-  "github.merge": ({ url, method }) => SourceControl.use((sourceControl) => sourceControl.merge(url, method)),
+  "github.merge": ({ url, method, head, auto }) =>
+    SourceControl.use((sourceControl) => sourceControl.merge(url, method, { head, auto })),
+  "github.disableAutoMerge": ({ url }) => SourceControl.use((sourceControl) => sourceControl.disableAutoMerge(url)),
+  "github.pullRequestTimeline": ({ url }) =>
+    SourceControl.use((sourceControl) => sourceControl.pullRequestTimeline(url)),
   "github.close": ({ url }) => SourceControl.use((sourceControl) => sourceControl.close(url)),
   "github.comment": ({ url, body }) => SourceControl.use((sourceControl) => sourceControl.comment(url, body)),
   "github.pullRequestCandidates": ({ url }) => GitHub.use((github) => github.pullRequestCandidates(url)),
@@ -539,7 +565,7 @@ const handlers: Handlers = {
   "github.assetUrl": ({ id }) => GitHub.use((github) => github.assetUrl(id)),
   "github.fileContent": ({ url, ref, path }) => GitHub.use((github) => github.fileContent(url, ref, path)),
   "github.reviewComment": ({ url, comment }) => GitHub.use((github) => github.reviewComment(url, comment)),
-  "github.review": ({ url, review }) => GitHub.use((github) => github.review(url, review)),
+  "github.review": ({ url, review, head }) => GitHub.use((github) => github.review(url, review, head)),
   "github.discardReview": ({ url }) => GitHub.use((github) => github.discardReview(url)),
   "github.deleteReviewComment": ({ url, commentId }) =>
     GitHub.use((github) => github.deleteReviewComment(url, commentId)),

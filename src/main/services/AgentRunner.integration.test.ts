@@ -509,6 +509,7 @@ const withPreparingThread = async (
                       labels: [],
                       assignees: [],
                       reviewers: [],
+                      autoMerge: false,
                       comments: [],
                       reviewThreads: [],
                       checkRuns: [{ name: "CI / test", status: "failing", url: "https://ci.example/test" }],

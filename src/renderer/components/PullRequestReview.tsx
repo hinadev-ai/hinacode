@@ -10,7 +10,7 @@ import { windowEntry } from "../lib/windowEntry.ts"
 import { m } from "../paraglide/messages.js"
 import { useDrafts } from "../stores/drafts.ts"
 import { LineCommentForm } from "./LineComment.tsx"
-import { Comment } from "./ThreadPullRequests.tsx"
+import { Comment } from "./pullRequest/Comment.tsx"
 import { Button } from "./ui/button.tsx"
 import { ChevronRightIcon } from "@hinacode/icons"
 

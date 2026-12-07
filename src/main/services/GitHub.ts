@@ -42,8 +42,10 @@ import type {
   ReviewerState,
   ViewerReview,
   ReviewStatus,
-  OpenPullRequest,
+  PullRequestCommit,
+  PullRequestListItem,
   PullRequestMatch,
+  PullRequestTimeline,
 } from "../../shared/domain.ts"
 import {
   DiffSide,
@@ -176,8 +178,8 @@ const ADD_REVIEW_THREAD = `mutation($pullRequest: ID!, $path: String!, $body: St
   addPullRequestReviewThread(input: { pullRequestId: $pullRequest, path: $path, body: $body, line: $line, side: $side, startLine: $startLine, startSide: $startSide }) { thread { id } }
 }`
 
-const ADD_REVIEW = `mutation($pullRequest: ID!, $event: PullRequestReviewEvent!, $body: String) {
-  addPullRequestReview(input: { pullRequestId: $pullRequest, event: $event, body: $body }) { pullRequestReview { id } }
+const ADD_REVIEW = `mutation($pullRequest: ID!, $event: PullRequestReviewEvent!, $body: String, $commit: GitObjectID) {
+  addPullRequestReview(input: { pullRequestId: $pullRequest, event: $event, body: $body, commitOID: $commit }) { pullRequestReview { id } }
 }`
 
 const SUBMIT_REVIEW = `mutation($review: ID!, $event: PullRequestReviewEvent!, $body: String) {
@@ -219,9 +221,10 @@ const addReviewThreadArgs = (pullRequest: string, { body, path, side, startLine,
 const submitReviewArgs = (
   { id, pendingReviewId }: Pick<PullRequestDetailFields, "id" | "pendingReviewId">,
   { verdict, body }: ReviewSubmission,
+  newReviewHead: string | undefined,
 ) =>
   pendingReviewId === null
-    ? graphQLArgs(ADD_REVIEW, { pullRequest: id, event: REVIEW_EVENT[verdict], body })
+    ? graphQLArgs(ADD_REVIEW, { pullRequest: id, event: REVIEW_EVENT[verdict], body, commit: newReviewHead })
     : graphQLArgs(SUBMIT_REVIEW, { review: pendingReviewId, event: REVIEW_EVENT[verdict], body })
 
 const AuthStatusJson = Schema.fromJsonString(
@@ -290,6 +293,7 @@ const PullRequestDetailFields = Schema.Struct({
   labels: Schema.Array(PullRequestLabel),
   assignees: Schema.Array(Schema.String),
   reviewers: Schema.Array(Reviewer),
+  autoMerge: Schema.Boolean,
 })
 type PullRequestDetailFields = typeof PullRequestDetailFields.Type
 
@@ -299,6 +303,7 @@ const PULL_REQUEST_FRAGMENTS = `fragment PullRequestFields on PullRequest {
   viewerLatestReviewRequest { asCodeOwner }
   author { login }
   headRefName baseRefName headRefOid createdAt additions deletions changedFiles body mergedAt
+  autoMergeRequest { enabledAt }
   commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
     ... on CheckRun { __typename name status conclusion detailsUrl checkSuite { workflowRun { workflow { name } } } }
     ... on StatusContext { __typename context state targetUrl }
@@ -391,8 +396,10 @@ const GraphQLPullRequest = Schema.Struct({
       "pendingReviewId",
       "reviewThreads",
       "viewerReview",
+      "autoMerge",
     ]),
   ).fields,
+  autoMergeRequest: Schema.NullOr(Schema.Struct({ enabledAt: Schema.NullOr(Schema.String) })),
   labels: Schema.Struct({ nodes: Schema.Array(PullRequestLabel) }),
   assignees: Schema.Struct({ nodes: Schema.Array(Schema.Struct({ login: Schema.String })) }),
   reviewRequests: Schema.Struct({
@@ -601,11 +608,13 @@ const fromGraphQL = ({
   latestOpinionatedReviews,
   latestReviews,
   viewerLatestReviewRequest,
+  autoMergeRequest,
   ...fields
 }: typeof GraphQLPullRequest.Type): PullRequestDetailFields => {
   const threads = reviewThreads.nodes.map(toReviewThread)
   return {
     ...fields,
+    autoMerge: autoMergeRequest !== null,
     reviewDecision: reviewDecision ?? "",
     viewerReview:
       viewerLatestReviewRequest === null
@@ -700,6 +709,7 @@ export const toPullRequestDetail = (json: PullRequestDetailFields): PullRequestD
   labels: json.labels,
   assignees: json.assignees,
   reviewers: json.reviewers,
+  autoMerge: json.autoMerge,
   checkRuns: json.statusCheckRollup
     .map(toCheckRun)
     .toSorted((a, b) => CHECK_RUN_ORDER[a.status] - CHECK_RUN_ORDER[b.status]),
@@ -843,19 +853,142 @@ const decodeCandidates = Schema.decodeUnknownEffect(
 
 const decodePullRequestHead = Schema.decodeUnknownEffect(Schema.fromJsonString(PullRequestHead))
 
-const decodeOpenPullRequests = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(
-    Schema.Array(
+const PULL_REQUEST_LIST_FRAGMENT = `fragment PullRequestListFields on PullRequest {
+  url number title isDraft reviewDecision viewerDidAuthor updatedAt
+  viewerLatestReviewRequest { asCodeOwner }
+  author { login }
+  headRefName baseRefName additions deletions
+  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+}`
+
+const OPEN_PULL_REQUESTS_PER_REPOSITORY = 50
+
+const repositoryPullRequestsQuery = (count: number) => {
+  const aliases = Array.from({ length: count }, (_, index) => index)
+  const variables = aliases.map((index) => `$owner${index}: String!, $name${index}: String!`)
+  const reads = aliases.map(
+    (index) =>
+      `  repo${index}: repository(owner: $owner${index}, name: $name${index}) { pullRequests(first: ${OPEN_PULL_REQUESTS_PER_REPOSITORY}, states: OPEN, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ...PullRequestListFields } } }`,
+  )
+  return `query RepositoryPullRequests(${variables.join(", ")}) {\n${reads.join("\n")}\n}\n\n${PULL_REQUEST_LIST_FRAGMENT}`
+}
+
+const GraphQLPullRequestListItem = Schema.Struct({
+  url: Schema.String,
+  number: Schema.Number,
+  title: Schema.String,
+  isDraft: Schema.Boolean,
+  reviewDecision: Schema.NullOr(Schema.String),
+  viewerDidAuthor: Schema.Boolean,
+  updatedAt: Schema.String,
+  viewerLatestReviewRequest: Schema.NullOr(Schema.Struct({ asCodeOwner: Schema.Boolean })),
+  author: GraphQLAuthor,
+  headRefName: Schema.String,
+  baseRefName: Schema.String,
+  additions: Schema.Number,
+  deletions: Schema.Number,
+  commits: Schema.Struct({
+    nodes: Schema.Array(
       Schema.Struct({
-        number: Schema.Int,
-        title: Schema.String,
-        headRefName: Schema.String,
-        isDraft: Schema.Boolean,
-        author: Schema.Struct({ login: Schema.String }),
+        commit: Schema.Struct({ statusCheckRollup: Schema.NullOr(Schema.Struct({ state: Schema.String })) }),
       }),
     ),
+  }),
+})
+
+const decodeRepositoriesResponse = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ data: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)) })),
+)
+const decodeRepositoryPullRequests = Schema.decodeUnknownEffect(
+  Schema.Struct({ pullRequests: Schema.Struct({ nodes: Schema.Array(GraphQLPullRequestListItem) }) }),
+)
+
+export const toPullRequestListItem = (pullRequest: typeof GraphQLPullRequestListItem.Type): PullRequestListItem => {
+  const rollup = pullRequest.commits.nodes[0]?.commit.statusCheckRollup
+  return {
+    url: pullRequest.url,
+    number: pullRequest.number,
+    title: pullRequest.title,
+    status: pullRequest.isDraft ? "draft" : "open",
+    checks: rollup ? checkOutcome({ state: rollup.state }) : null,
+    review: reviewStatus[pullRequest.reviewDecision ?? ""] ?? null,
+    author: pullRequest.author?.login ?? "ghost",
+    headRefName: pullRequest.headRefName,
+    baseRefName: pullRequest.baseRefName,
+    additions: pullRequest.additions,
+    deletions: pullRequest.deletions,
+    updatedAt: pullRequest.updatedAt,
+    viewerIsAuthor: pullRequest.viewerDidAuthor,
+    viewerReviewRequested: pullRequest.viewerLatestReviewRequest !== null,
+  }
+}
+
+class RepositoryPullRequestsRead extends Request.Class<
+  { readonly owner: string; readonly name: string },
+  ReadonlyArray<PullRequestListItem>,
+  GitHubError | Schema.SchemaError
+> {}
+
+const TIMELINE_QUERY = `query PullRequestTimeline($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { commits(last: 100) { nodes { commit {
+    oid messageHeadline committedDate url author { name user { login } }
+  } } } } }
+}`
+
+const GraphQLTimelineCommit = Schema.Struct({
+  oid: Schema.String,
+  messageHeadline: Schema.String,
+  committedDate: Schema.String,
+  url: Schema.String,
+  author: Schema.NullOr(
+    Schema.Struct({ name: Schema.NullOr(Schema.String), user: Schema.NullOr(Schema.Struct({ login: Schema.String })) }),
+  ),
+})
+
+const decodeTimelineResponse = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      data: Schema.NullOr(
+        Schema.Struct({
+          repository: Schema.NullOr(
+            Schema.Struct({
+              pullRequest: Schema.NullOr(
+                Schema.Struct({
+                  commits: Schema.Struct({ nodes: Schema.Array(Schema.Struct({ commit: GraphQLTimelineCommit })) }),
+                }),
+              ),
+            }),
+          ),
+        }),
+      ),
+    }),
   ),
 )
+
+const toPullRequestCommit = ({
+  oid,
+  messageHeadline,
+  committedDate,
+  url,
+  author,
+}: typeof GraphQLTimelineCommit.Type): PullRequestCommit => ({
+  oid,
+  headline: messageHeadline,
+  author: author?.user?.login ?? author?.name ?? "unknown",
+  committedAt: committedDate,
+  url,
+})
+
+const repositoryOfUrl = (url: string) => {
+  const [, owner = "", name = ""] = new URL(url).pathname.split("/")
+  return `${owner}/${name}`
+}
+
+const errorsAt = (errors: NonNullable<ApiErrorBody["errors"]>, alias: string) =>
+  errors
+    .filter((error) => error.path === undefined || error.path[0] === alias)
+    .map((error) => error.message)
+    .join("\n")
 
 const decodePullRequestMatches = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
@@ -870,6 +1003,11 @@ const decodePullRequestMatches = Schema.decodeUnknownEffect(
     ),
   ),
 )
+
+export interface MergeOptions {
+  readonly head?: string | undefined
+  readonly auto?: boolean | undefined
+}
 
 export class GitHub extends Context.Service<
   GitHub,
@@ -896,7 +1034,15 @@ export class GitHub extends Context.Service<
       ref: string,
       path: string,
     ) => Effect.Effect<string | null, GitHubError | PullRequestUrlInvalidError | Schema.SchemaError>
-    readonly merge: (url: string, method: MergeMethod) => Effect.Effect<void, GitHubError | PullRequestUrlInvalidError>
+    readonly merge: (
+      url: string,
+      method: MergeMethod,
+      options?: MergeOptions,
+    ) => Effect.Effect<void, GitHubError | PullRequestUrlInvalidError>
+    readonly disableAutoMerge: (url: string) => Effect.Effect<void, GitHubError | PullRequestUrlInvalidError>
+    readonly pullRequestTimeline: (
+      url: string,
+    ) => Effect.Effect<PullRequestTimeline, GitHubError | PullRequestUrlInvalidError | Schema.SchemaError>
     readonly close: (url: string) => Effect.Effect<void, GitHubError | PullRequestUrlInvalidError>
     readonly comment: (url: string, body: string) => Effect.Effect<void, GitHubError | PullRequestUrlInvalidError>
     readonly pullRequestCandidates: (
@@ -913,6 +1059,7 @@ export class GitHub extends Context.Service<
     readonly review: (
       url: string,
       review: ReviewSubmission,
+      head?: string,
     ) => Effect.Effect<void, GitHubError | PullRequestUrlInvalidError | Schema.SchemaError>
     readonly discardReview: (
       url: string,
@@ -939,9 +1086,10 @@ export class GitHub extends Context.Service<
       cwd: string,
       selector: string,
     ) => Effect.Effect<PullRequestHead, GitHubError | Schema.SchemaError>
-    readonly openPullRequests: (
-      cwd: string,
-    ) => Effect.Effect<ReadonlyArray<OpenPullRequest>, GitHubError | Schema.SchemaError>
+    readonly repositoryPullRequests: (
+      repository: GitHubRepository,
+      options?: { readonly fresh?: boolean | undefined },
+    ) => Effect.Effect<ReadonlyArray<PullRequestListItem>, GitHubError | Schema.SchemaError>
     readonly searchPullRequests: (
       repository: GitHubRepository,
       query: string,
@@ -971,6 +1119,8 @@ const OPEN_PULL_REQUEST_TTL = Duration.subtract(PULL_REQUEST_REFRESH, Duration.s
 const LOW_BUDGET_PULL_REQUEST_TTL = "5 minutes"
 const FINISHED_PULL_REQUEST_TTL = "1 hour"
 const FRESH_READ_WINDOW = "10 seconds"
+const OPEN_LIST_TTL = "1 minute"
+const EMPTY_LIST_TTL = "10 minutes"
 const MERGEABLE_RECHECK = "2 seconds"
 const MERGEABLE_RECHECKS = 5
 const DISCARD_RECHECK = "1 second"
@@ -1197,10 +1347,7 @@ const make = Effect.gen(function* () {
         (entry, index) => {
           const alias = `pr${index}`
           const pullRequest = data?.[alias]?.pullRequest
-          const detail = errors
-            .filter((error) => error.path === undefined || error.path[0] === alias)
-            .map((error) => error.message)
-            .join("\n")
+          const detail = errorsAt(errors, alias)
           const read: Effect.Effect<PullRequestDetailFields, GitHubApiError | Schema.SchemaError> =
             pullRequest === undefined || pullRequest === null
               ? Effect.fail(new GitHubApiError({ detail: detail || "GitHub did not return this pull request" }))
@@ -1301,6 +1448,94 @@ const make = Effect.gen(function* () {
     { capacity: 1000, timeToLive: (exit) => (Exit.isFailure(exit) ? 0 : ISSUE_TTL) },
   )
 
+  const fetchRepositoryPullRequests = (entries: Arr.NonEmptyArray<Request.Entry<RepositoryPullRequestsRead>>) =>
+    Effect.gen(function* () {
+      const variables = entries.flatMap(({ request }, index) => [
+        "-f",
+        `owner${index}=${request.owner}`,
+        "-f",
+        `name${index}=${request.name}`,
+      ])
+      const { body, errors } = yield* ghApi([
+        "graphql",
+        "-f",
+        `query=${repositoryPullRequestsQuery(entries.length)}`,
+        ...variables,
+      ])
+      const { data } = yield* decodeRepositoriesResponse(body)
+      yield* Effect.forEach(
+        entries,
+        (entry, index) => {
+          const alias = `repo${index}`
+          const found = data?.[alias]
+          const list: Effect.Effect<ReadonlyArray<PullRequestListItem>, GitHubApiError | Schema.SchemaError> = found ===
+            undefined || found === null
+            ? Effect.fail(
+                new GitHubApiError({ detail: errorsAt(errors, alias) || "GitHub did not return this repository" }),
+              )
+            : Effect.map(decodeRepositoryPullRequests(found), ({ pullRequests }) =>
+                pullRequests.nodes.map(toPullRequestListItem),
+              )
+          return Effect.map(Effect.exit(list), (exit) => entry.completeUnsafe(exit))
+        },
+        { discard: true },
+      )
+    })
+
+  const repositoryReads = RequestResolver.make(fetchRepositoryPullRequests).pipe(
+    RequestResolver.setDelayEffect(
+      Effect.promise(() => new Promise((resolve) => setTimeout(resolve, BATCH_WINDOW_MS))),
+    ),
+    RequestResolver.batchN(PULL_REQUESTS_PER_QUERY),
+  )
+
+  const lastLists = new Map<string, ReadonlyArray<PullRequestListItem>>()
+
+  const lists = yield* Cache.makeWith(
+    (key: string) => {
+      const [owner = "", name = ""] = key.split("/")
+      return Effect.request(new RepositoryPullRequestsRead({ owner, name }), repositoryReads).pipe(
+        Effect.tap((list) => Effect.sync(() => lastLists.set(key, list))),
+        Effect.catchTag("GitHubRateLimitedError", (error) => {
+          const last = lastLists.get(key)
+          return last === undefined ? Effect.fail(error) : Effect.succeed(last)
+        }),
+      )
+    },
+    {
+      capacity: 1000,
+      timeToLive: (exit) => {
+        if (Exit.isFailure(exit)) return 0
+        if (exit.value.length === 0) return EMPTY_LIST_TTL
+        return graphqlBudget === "ok" ? OPEN_LIST_TTL : LOW_BUDGET_PULL_REQUEST_TTL
+      },
+    },
+  )
+
+  const forgetList = (url: string) => Cache.invalidate(lists, repositoryOfUrl(url))
+
+  const timeline = (url: string) =>
+    Effect.gen(function* () {
+      const [owner = "", name = "", , number = ""] = new URL(url).pathname.slice(1).split("/")
+      const { body, errors } = yield* ghApi([
+        "graphql",
+        "-f",
+        `query=${TIMELINE_QUERY}`,
+        "-f",
+        `owner=${owner}`,
+        "-f",
+        `name=${name}`,
+        "-F",
+        `number=${number}`,
+      ])
+      const pullRequest = (yield* decodeTimelineResponse(body)).data?.repository?.pullRequest
+      if (!pullRequest) {
+        const detail = errors.map((error) => error.message).join("\n")
+        return yield* new GitHubApiError({ detail: detail || "GitHub did not return this pull request" })
+      }
+      return { commits: pullRequest.commits.nodes.map(({ commit }) => toPullRequestCommit(commit)).toReversed() }
+    })
+
   const openInRepository = (url: string) =>
     Effect.map(Cache.keys(reads), (keys) => {
       const repository = url.slice(0, url.lastIndexOf("/") + 1)
@@ -1318,7 +1553,7 @@ const make = Effect.gen(function* () {
         Effect.onExit((exit) =>
           Effect.flatMap(Exit.isSuccess(exit) ? affected(url) : Effect.succeed([url]), (urls) =>
             Effect.forEach(urls, (each) => Effect.ignore(reread(each)), { concurrency: "unbounded", discard: true }),
-          ),
+          ).pipe(Effect.andThen(forgetList(url))),
         ),
         Effect.asVoid,
       ),
@@ -1405,7 +1640,21 @@ const make = Effect.gen(function* () {
         Effect.flatMap(decodeContents),
         Effect.map(({ encoding, content }) => (encoding === "base64" ? content.replaceAll("\n", "") : null)),
       ),
-    merge: (raw, method) => ghWrite(raw, (url) => ["pr", "merge", url, `--${method}`], openInRepository),
+    merge: (raw, method, options) =>
+      ghWrite(
+        raw,
+        (url) => [
+          "pr",
+          "merge",
+          url,
+          `--${method}`,
+          ...(options?.head ? ["--match-head-commit", options.head] : []),
+          ...(options?.auto ? ["--auto"] : []),
+        ],
+        options?.auto ? undefined : openInRepository,
+      ),
+    disableAutoMerge: (raw) => ghWrite(raw, (url) => ["pr", "merge", url, "--disable-auto"]),
+    pullRequestTimeline: (raw) => Effect.flatMap(requireGitHubPullRequestUrl(raw), (url) => timeline(url)),
     close: (raw) => ghWrite(raw, (url) => ["pr", "close", url]),
     comment: (raw, body) => ghWrite(raw, (url) => ["pr", "comment", url, "--body", body]),
     pullRequestCandidates: (raw) =>
@@ -1426,8 +1675,8 @@ const make = Effect.gen(function* () {
     editPullRequest: (raw, edit) => ghWrite(raw, (url) => editPullRequestArgs(url, edit)),
     reviewComment: (raw, comment) =>
       reviewWrite(raw, (url) => Effect.map(Cache.get(reads, url), ({ id }) => addReviewThreadArgs(id, comment))),
-    review: (raw, review) =>
-      reviewWrite(raw, (url) => Effect.map(reread(url), (json) => submitReviewArgs(json, review))),
+    review: (raw, review, head) =>
+      reviewWrite(raw, (url) => Effect.map(reread(url), (json) => submitReviewArgs(json, review, head))),
     discardReview: (raw) =>
       reviewWrite(raw, (url) =>
         Effect.map(reread(url), ({ pendingReviewId }) =>
@@ -1445,20 +1694,12 @@ const make = Effect.gen(function* () {
       gh(cwd, ["pr", "view", selector, "--json", "url,number,headRefName,baseRefName,isCrossRepository"]).pipe(
         Effect.flatMap(decodePullRequestHead),
       ),
-    openPullRequests: (cwd) =>
-      gh(cwd, [
-        "pr",
-        "list",
-        "--state",
-        "open",
-        "--limit",
-        "50",
-        "--json",
-        "number,title,headRefName,isDraft,author",
-      ]).pipe(
-        Effect.flatMap(decodeOpenPullRequests),
-        Effect.map((list) => list.map(({ author, ...pullRequest }) => ({ ...pullRequest, author: author.login }))),
-      ),
+    repositoryPullRequests: ({ owner, name }, options) => {
+      const key = `${owner}/${name}`
+      return options?.fresh
+        ? Effect.andThen(Cache.invalidate(lists, key), Cache.get(lists, key))
+        : Cache.get(lists, key)
+    },
     searchPullRequests: ({ owner, name }, query) =>
       gh(homedir(), [
         "pr",
@@ -1483,7 +1724,8 @@ const make = Effect.gen(function* () {
           })),
         ),
       ),
-    createPullRequest,
+    createPullRequest: (cwd, branches) =>
+      createPullRequest(cwd, branches).pipe(Effect.tap((url) => (URL.canParse(url) ? forgetList(url) : Effect.void))),
     clone,
     createRepository,
     repository,

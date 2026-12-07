@@ -1,6 +1,6 @@
 import type { useNavigate } from "@tanstack/react-router"
 import type { Project, Thread } from "../../shared/domain.ts"
-import { emptyDraft, useDrafts } from "../stores/drafts.ts"
+import { type Draft, emptyDraft, useDrafts } from "../stores/drafts.ts"
 import { useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
 import { environmentOf } from "./environments.ts"
@@ -15,11 +15,16 @@ async function pickRememberedWorkspace(thread: Thread, project: Project) {
   useDrafts.getState().setWorkspace(thread.id, { mode: "worktree", ref })
 }
 
-export async function startThread(project: Project, navigate: ReturnType<typeof useNavigate>) {
+export async function startThread(
+  project: Project,
+  navigate: ReturnType<typeof useNavigate>,
+  workspace?: NonNullable<Draft["workspace"]>,
+) {
   try {
     const draft = await callPromise("threads.draft", { projectId: project.id })
     useThreads.getState().upsert(draft)
-    await pickRememberedWorkspace(draft, project)
+    if (workspace) useDrafts.getState().setWorkspace(draft.id, workspace)
+    else await pickRememberedWorkspace(draft, project)
     await navigate({ to: "/thread/$threadId", params: { threadId: draft.id } })
     useUi.getState().requestComposerFocus()
   } catch (cause) {

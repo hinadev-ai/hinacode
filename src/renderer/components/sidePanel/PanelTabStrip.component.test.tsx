@@ -38,7 +38,10 @@ const renderStrip = () =>
 
 const tab = (name: string) => page.getByRole("tab", { name })
 const fontStyle = (name: string) => getComputedStyle(tab(name).getByText(name).element()).fontStyle
-const openTabs = () => selectThreadTabs(thread.id)(usePanelTabs.getState()).tabs.map((surface) => surface.path)
+const openTabs = () =>
+  selectThreadTabs(thread.id)(usePanelTabs.getState()).tabs.map((surface) =>
+    surface.kind === "file" ? surface.path : surface.id,
+  )
 
 test("lists the thread's tabs and marks the shown one selected", async () => {
   await renderStrip()

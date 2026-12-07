@@ -19,26 +19,52 @@ export const FileSurface = Schema.Struct({
 })
 export type FileSurface = typeof FileSurface.Type
 
-export const PanelSurface = Schema.Union([FileSurface])
+export const PullRequestSurface = Schema.Struct({
+  kind: Schema.Literal("pull-request"),
+  id: Schema.String,
+  mode: TabMode,
+  url: Schema.String,
+})
+export type PullRequestSurface = typeof PullRequestSurface.Type
+
+export const PanelSurface = Schema.Union([FileSurface, PullRequestSurface])
 export type PanelSurface = typeof PanelSurface.Type
 export type SurfaceKind = PanelSurface["kind"]
 
 type SurfaceOf<K extends SurfaceKind> = Extract<PanelSurface, { kind: K }>
 
-export const surfaceHosts: Readonly<Record<SurfaceKind, SidePanelViewId>> = { file: "files" }
+export const surfaceHosts: Readonly<Record<SurfaceKind, SidePanelViewId>> = {
+  file: "files",
+  "pull-request": "pullRequests",
+}
 
 const reopened: { readonly [K in SurfaceKind]: (open: SurfaceOf<K>, incoming: SurfaceOf<K>) => SurfaceOf<K> } = {
   file: (open, incoming) => ({ ...open, revealLine: incoming.revealLine ?? open.revealLine }),
+  "pull-request": (open) => open,
 }
 
 const forgetReveal: { readonly [K in SurfaceKind]: (surface: SurfaceOf<K>) => SurfaceOf<K> } = {
   file: (surface) => ({ ...surface, revealLine: null }),
+  "pull-request": (surface) => surface,
 }
 
-const applyReopened = (open: PanelSurface, incoming: PanelSurface): PanelSurface =>
-  open.kind === incoming.kind ? reopened[open.kind](open, incoming) : incoming
+const reopenedOf = <S extends PanelSurface>(surface: S) =>
+  reopened[surface.kind] as unknown as (open: S, incoming: S) => S
 
-const withoutReveal = (surface: PanelSurface): PanelSurface => forgetReveal[surface.kind](surface)
+const forgetRevealOf = <S extends PanelSurface>(surface: S) =>
+  forgetReveal[surface.kind] as unknown as (surface: S) => S
+
+const applyReopened = (open: PanelSurface, incoming: PanelSurface): PanelSurface =>
+  open.kind === incoming.kind ? reopenedOf(open)(open, incoming as typeof open) : incoming
+
+const withoutReveal = (surface: PanelSurface): PanelSurface => forgetRevealOf(surface)(surface)
+
+export const pullRequestSurface = (url: string): PullRequestSurface => ({
+  kind: "pull-request",
+  id: `pull-request:${url}`,
+  mode: "kept",
+  url,
+})
 
 export const fileSurfaceId = (root: string, path: string) => `file:${JSON.stringify([root, path])}`
 

@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react"
-import { useParams } from "@tanstack/react-router"
 import { AsyncResult } from "effect/reactivity"
 import type { DiffLineAnnotation } from "@pierre/diffs"
 import { use, useId, useState, useTransition } from "react"
@@ -7,12 +6,12 @@ import type {
   GuideCategory,
   GuideFileNote,
   GuideLineNote,
+  PullRequestDetail,
   PullRequestFile,
   PullRequestGuideState,
   PullRequestStatus,
   ReviewThread,
 } from "../../shared/domain.ts"
-import { useOpenThreadEnvironment } from "../lib/environments.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import {
   diffTooLarge,
@@ -22,7 +21,7 @@ import {
   type ResolvedGroup,
   resolveGuide,
 } from "../../shared/pullRequestGuide.ts"
-import { callPromise, type EnvironmentId, pullRequestDetailAtom, pullRequestFilesAtom } from "../lib/rpc.ts"
+import { callPromise, type EnvironmentId, pullRequestFilesAtom } from "../lib/rpc.ts"
 import { cn } from "../lib/utils.ts"
 import { m } from "../paraglide/messages.js"
 import { loadPullRequestGuideAtom, usePullRequestGuides } from "../stores/pullRequestGuides.ts"
@@ -116,42 +115,38 @@ const noteKey = (note: GuideFileNote | GuideLineNote) =>
 
 type PullRequestCodeView = "files" | "guide"
 
-export function PullRequestCode({ url, view }: { url: string; view: PullRequestCodeView }) {
-  const environment = useOpenThreadEnvironment()
-  const detail = useAtomValue(pullRequestDetailAtom(environment, url))
+interface PullRequestCodeProps {
+  readonly pullRequest: PullRequestDetail
+  readonly head: string
+  readonly view: PullRequestCodeView
+  readonly environment: EnvironmentId
+  readonly threadId: string | null
+}
 
+export function PullRequestCode({ pullRequest, head, view, environment, threadId }: PullRequestCodeProps) {
   return (
     <div className="flex flex-col gap-3">
-      {AsyncResult.builder(detail)
-        .onSuccess((pullRequest) =>
-          diffTooLarge(pullRequest) ? (
-            <p className="text-xs text-muted-foreground">{m.pr_code_too_large()}</p>
-          ) : (
-            <ChangedFiles
-              environment={environment}
-              url={url}
-              head={pullRequest.head}
-              baseRef={pullRequest.baseRef}
-              status={pullRequest.status}
-              threads={pullRequest.reviewThreads}
-              view={view}
-            />
-          ),
-        )
-        .onError((error) => (
-          <p role="alert" className="text-xs wrap-anywhere text-destructive">
-            {m.pr_detail_failed({ message: errorMessage(error) })}
-          </p>
-        ))
-        .orElse(() => (
-          <SkeletonList label={m.pr_detail_loading()} rows={4} rowClassName="h-4" />
-        ))}
+      {diffTooLarge(pullRequest) ? (
+        <p className="text-xs text-muted-foreground">{m.pr_code_too_large()}</p>
+      ) : (
+        <ChangedFiles
+          environment={environment}
+          threadId={threadId}
+          url={pullRequest.url}
+          head={head}
+          baseRef={pullRequest.baseRef}
+          status={pullRequest.status}
+          threads={pullRequest.reviewThreads}
+          view={view}
+        />
+      )}
     </div>
   )
 }
 
 interface ChangedFilesProps {
   readonly environment: EnvironmentId
+  readonly threadId: string | null
   readonly url: string
   readonly head: string
   readonly baseRef: string
@@ -160,7 +155,7 @@ interface ChangedFilesProps {
   readonly view: PullRequestCodeView
 }
 
-function ChangedFiles({ environment, url, head, baseRef, status, threads, view }: ChangedFilesProps) {
+function ChangedFiles({ environment, threadId, url, head, baseRef, status, threads, view }: ChangedFilesProps) {
   const diff = useAtomValue(pullRequestFilesAtom(environment, url, head))
 
   return AsyncResult.builder(diff)
@@ -171,6 +166,7 @@ function ChangedFiles({ environment, url, head, baseRef, status, threads, view }
           {view === "files" ? (
             <ReviewedFiles
               environment={environment}
+              threadId={threadId}
               url={url}
               head={head}
               baseRef={baseRef}
@@ -205,6 +201,7 @@ const byFolder = (files: ReadonlyArray<PullRequestFile>) => {
 
 function ReviewedFiles({
   environment,
+  threadId,
   url,
   head,
   baseRef,
@@ -212,6 +209,7 @@ function ReviewedFiles({
   files,
 }: {
   environment: EnvironmentId
+  threadId: string | null
   url: string
   head: string
   baseRef: string
@@ -220,7 +218,6 @@ function ReviewedFiles({
 }) {
   const viewed = new Set(useViewedPaths(url, head))
   const setViewed = useViewedFiles((state) => state.setViewed)
-  const { threadId } = useParams({ strict: false })
   const [openPaths, setOpenPaths] = useState<ReadonlySet<string>>(() => new Set())
   const [, startTransition] = useTransition()
   const added = files.reduce((sum, file) => sum + file.additions, 0)
@@ -244,7 +241,7 @@ function ReviewedFiles({
     })
 
   return (
-    <PullRequestReviewContext value={{ environment, url, head, baseRef, threadId, threads }}>
+    <PullRequestReviewContext value={{ environment, url, head, baseRef, threadId: threadId ?? undefined, threads }}>
       <div className="@container flex flex-col gap-2">
         <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
           <span>{m.pr_code_summary({ count: files.length })}</span>

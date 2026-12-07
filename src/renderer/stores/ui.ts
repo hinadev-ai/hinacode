@@ -32,8 +32,6 @@ export type SidePanelViewId =
 const sidebarTabs = ["inbox", "threads"] as const
 export type SidebarTab = (typeof sidebarTabs)[number]
 
-export const pullRequestTabs = ["info", "files", "guide"] as const
-export type PullRequestTab = (typeof pullRequestTabs)[number]
 type VmPlacement = "panel" | "floating"
 export type ComposerPicker = "model" | "effort"
 
@@ -47,7 +45,6 @@ const SIDEBAR_PROJECTS_KEY = "hinacode.sidebarProjects"
 const SIDEBAR_ENVIRONMENTS_KEY = "hinacode.sidebarEnvironments"
 const SIDEBAR_TAB_KEY = "hinacode.sidebarTab"
 const RECENT_THREADS_KEY = "hinacode.recentThreads"
-const PULL_REQUEST_TAB_KEY = "hinacode.pullRequestTab"
 const COLLAPSED_PULL_REQUEST_SECTIONS_KEY = "hinacode.collapsedPullRequestSections"
 const VM_FLOATING_WIDTH_KEY = "hinacode.vmFloatingWidth"
 const FILE_TREE_HEIGHT_KEY = "hinacode.fileTreeHeight"
@@ -69,9 +66,6 @@ const INBOX_ACTIVITY_KEY = "hinacode.inboxActivityShown"
 const loadSidebarTab = (): SidebarTab =>
   sidebarTabs.find((tab) => tab === localStorage.getItem(SIDEBAR_TAB_KEY)) ?? "threads"
 
-const loadPullRequestTab = (): PullRequestTab =>
-  pullRequestTabs.find((tab) => tab === localStorage.getItem(PULL_REQUEST_TAB_KEY)) ?? "info"
-
 const isPullRequestSection = (value: string): value is PullRequestSection =>
   pullRequestSections.some((section) => section === value)
 
@@ -85,9 +79,6 @@ export interface UiState {
   readonly sidePanelOverlayOpen: boolean
   readonly sidebarTab: SidebarTab
   readonly inboxActivityShown: boolean
-  readonly pickedPullRequests: Readonly<Record<string, string>>
-  readonly pickPullRequest: (threadId: string, url: string) => void
-  readonly pullRequestTab: PullRequestTab
   readonly linkedPullRequestsOpen: boolean
   readonly sidebarQuery: string
   readonly sidebarProjectIds: ReadonlyArray<string>
@@ -129,7 +120,6 @@ export interface UiState {
   readonly setSidePanelOverlayOpen: (open: boolean) => void
   readonly setSidebarTab: (tab: SidebarTab) => void
   readonly setInboxActivityShown: (shown: boolean) => void
-  readonly setPullRequestTab: (tab: PullRequestTab) => void
   readonly setLinkedPullRequestsOpen: (open: boolean) => void
   readonly setSidebarQuery: (query: string) => void
   readonly setSidebarProjectIds: (ids: ReadonlyArray<string>) => void
@@ -198,10 +188,6 @@ export const useUi = create<UiState>()((set, get) => ({
   sidePanelOverlayOpen: false,
   sidebarTab: loadSidebarTab(),
   inboxActivityShown: localStorage.getItem(INBOX_ACTIVITY_KEY) === "true",
-  pickedPullRequests: {},
-  pickPullRequest: (threadId, url) =>
-    set((state) => ({ pickedPullRequests: { ...state.pickedPullRequests, [threadId]: url } })),
-  pullRequestTab: loadPullRequestTab(),
   linkedPullRequestsOpen: false,
   sidebarQuery: "",
   sidebarProjectIds: loadStrings(SIDEBAR_PROJECTS_KEY),
@@ -272,10 +258,6 @@ export const useUi = create<UiState>()((set, get) => ({
   setSidebarTab: (sidebarTab) => {
     localStorage.setItem(SIDEBAR_TAB_KEY, sidebarTab)
     set({ sidebarTab })
-  },
-  setPullRequestTab: (pullRequestTab) => {
-    localStorage.setItem(PULL_REQUEST_TAB_KEY, pullRequestTab)
-    set({ pullRequestTab })
   },
   setLinkedPullRequestsOpen: (linkedPullRequestsOpen) => set({ linkedPullRequestsOpen }),
   setSidebarQuery: (sidebarQuery) => set({ sidebarQuery }),

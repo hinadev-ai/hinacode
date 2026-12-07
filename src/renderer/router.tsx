@@ -41,10 +41,18 @@ const settingsRoute = createRoute({
   onEnter: ({ search }) => registry.refresh(settingsAtom(search.environment ?? null)),
 })
 
+const pullRequestsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/pull-requests",
+  component: lazyRouteComponent(() => import("./routes/pullRequests.tsx"), "PullRequestsRoute"),
+  validateSearch: (search: Record<string, unknown>): { url?: string } =>
+    typeof search.url === "string" ? { url: search.url } : {},
+})
+
 const LOCATION_KEY = "hinacode.location"
 
 export const router = createRouter({
-  routeTree: rootRoute.addChildren([homeRoute, threadRoute, settingsRoute]),
+  routeTree: rootRoute.addChildren([homeRoute, threadRoute, settingsRoute, pullRequestsRoute]),
   history: createMemoryHistory({ initialEntries: [localStorage.getItem(LOCATION_KEY) ?? "/"] }),
 })
 

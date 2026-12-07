@@ -25,6 +25,7 @@ const detail = (overrides: Partial<PullRequestDetail> = {}): PullRequestDetail =
   labels: [],
   assignees: [],
   reviewers: [],
+  autoMerge: false,
   comments: [],
   reviewThreads: [],
   checkRuns: [],
