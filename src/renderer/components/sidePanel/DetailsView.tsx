@@ -101,7 +101,7 @@ function RootWorkspace({ thread, canReveal }: { thread: Thread; canReveal: boole
       <p className="text-sm">{m.panel_workspace_root()}</p>
       {folder && (
         <>
-          <p className="font-mono text-xs break-all text-muted-foreground">{folder}</p>
+          <p className="font-mono text-xs wrap-anywhere text-muted-foreground">{folder}</p>
           {canReveal && <RevealButton path={folder} />}
         </>
       )}
@@ -162,7 +162,7 @@ function WorktreeWorkspace({
           </Badge>
         </span>
       </div>
-      <p className="font-mono text-xs break-all text-muted-foreground">{worktree.path}</p>
+      <p className="font-mono text-xs wrap-anywhere text-muted-foreground">{worktree.path}</p>
       {removed && <p className="text-xs text-muted-foreground">{m.panel_removed_hint()}</p>}
       {status === "missing" && <p className="text-xs text-muted-foreground">{m.panel_missing_hint()}</p>}
       {pullRequest?.status === "merged" && <p className="text-xs text-muted-foreground">{m.panel_pr_merged_hint()}</p>}

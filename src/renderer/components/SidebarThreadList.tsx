@@ -945,7 +945,7 @@ function DeleteThreadPopover({
           <PopoverTitle>{m.delete_dialog_title()}</PopoverTitle>
           <PopoverDescription>{m.delete_dialog_body({ title: thread.title })}</PopoverDescription>
           {worktree && (
-            <PopoverDescription className="break-all">
+            <PopoverDescription className="wrap-anywhere">
               {m.delete_dialog_worktree({ path: worktree.path })}
             </PopoverDescription>
           )}

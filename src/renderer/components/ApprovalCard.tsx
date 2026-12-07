@@ -81,7 +81,7 @@ function SessionScopeNote({ scope }: { scope: SessionScope }) {
   }[scope.kind]
   return (
     <p className="text-xs text-muted-foreground">
-      {label} <code className="font-mono break-all text-foreground">{scope.value}</code>
+      {label} <code className="font-mono wrap-anywhere text-foreground">{scope.value}</code>
     </p>
   )
 }
