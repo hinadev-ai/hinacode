@@ -1,12 +1,14 @@
 import { useAtomValue } from "@effect/atom-react"
+import { useParams } from "@tanstack/react-router"
 import { AsyncResult } from "effect/reactivity"
-import type { ReactNode } from "react"
+import type { MouseEvent, ReactNode } from "react"
 import type { IconType } from "react-icons"
 import { RiCheckboxCircleLine, RiGithubFill, RiProhibitedLine, RiRecordCircleLine } from "react-icons/ri"
 import type { Issue, IssueStatus, PullRequest } from "../../shared/domain.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { issueUrl, type PullRequestRef } from "../lib/pullRequestRefs.ts"
 import { useOpenThreadEnvironment } from "../lib/environments.ts"
+import { openPullRequest } from "../lib/openPullRequest.ts"
 import { type EnvironmentId, issueAtom, pullRequestStatusAtom } from "../lib/rpc.ts"
 import { cn } from "../lib/utils.ts"
 import { m } from "../paraglide/messages.js"
@@ -16,11 +18,16 @@ import {
   reviewLabel,
   StatusIcon,
   statusIndicator,
-} from "./ThreadPullRequests.tsx"
+} from "./pullRequest/indicators.tsx"
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "./ui/hover-card.tsx"
 import { WithLinkIcon } from "./LinkIcon.tsx"
 import { LineCounts } from "./LineCounts.tsx"
 import { Skeleton } from "./ui/skeleton.tsx"
+
+const pullRequestUrl = ({ owner, name, number }: PullRequestRef) => `https://github.com/${owner}/${name}/pull/${number}`
+
+const opensInBrowser = (event: MouseEvent) =>
+  event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
 
 export function PullRequestLink({
   href,
@@ -34,12 +41,19 @@ export function PullRequestLink({
   children: ReactNode
 }) {
   const environment = useOpenThreadEnvironment()
+  const { threadId } = useParams({ strict: false })
+  const openInApp = (event: MouseEvent) => {
+    if (threadId === undefined || issue || opensInBrowser(event)) return
+    event.preventDefault()
+    openPullRequest(threadId, pullRequestUrl(pullRequest))
+  }
   return (
     <HoverCard>
       <HoverCardTrigger
         href={href}
         target="_blank"
         rel="noreferrer"
+        onClick={openInApp}
         delay={300}
         className="text-primary underline underline-offset-2"
       >
@@ -87,8 +101,7 @@ export function PullRequestCard({
 }
 
 function PullRequestPreview({ reference, environment }: { reference: PullRequestRef; environment: EnvironmentId }) {
-  const { owner, name, number } = reference
-  const status = useAtomValue(pullRequestStatusAtom(environment, `https://github.com/${owner}/${name}/pull/${number}`))
+  const status = useAtomValue(pullRequestStatusAtom(environment, pullRequestUrl(reference)))
   return AsyncResult.builder(status)
     .onSuccess((details) => <PullRequestDetails pullRequest={details} />)
     .onError(() => <IssuePreview reference={reference} environment={environment} />)

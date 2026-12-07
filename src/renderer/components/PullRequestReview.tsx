@@ -40,7 +40,7 @@ export const commentsOnLines = (comments: ReadonlyArray<PullRequestComment>, pat
   const byLine = new Map<string, { side: AnnotationSide; lineNumber: number; comments: Array<PullRequestComment> }>()
   for (const comment of comments) {
     const { location } = comment
-    if (location?.path !== path || location.line === null) continue
+    if (location?.path !== path || location.line === null || comment.reviewThread?.resolved) continue
     const side = annotationSide(location.side ?? "RIGHT")
     const key = `${side}:${location.line}`
     const onLine = byLine.get(key) ?? { side, lineNumber: location.line, comments: [] }
