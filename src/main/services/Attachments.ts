@@ -5,6 +5,7 @@ import { Context, Effect, Layer, Schema, Semaphore } from "effect"
 import { SqlClient } from "effect/sql"
 import type { Attachment } from "../../shared/domain.ts"
 import { isInside } from "../security.ts"
+import { isShareableScratchFile } from "./Scratch.ts"
 
 const MAX_BYTES = 20 * 1024 * 1024
 
@@ -111,8 +112,10 @@ export const inlineSource = (path: string) =>
     return { dataUrl: `data:${mimeOf(name)};base64,${data.toString("base64")}`, name }
   })
 
-const read = (root: string) => (path: string) =>
-  isInside(root, path)
+const isImage = (path: string) => mimeOf(path).startsWith("image/")
+
+const read = (root: string, scratchRoot: string | undefined) => (path: string) =>
+  isInside(root, path) || (scratchRoot !== undefined && isImage(path) && isShareableScratchFile(scratchRoot, path))
     ? Effect.tryPromise({ try: () => readFile(path), catch: failure(`Cannot read ${basename(path)}`) }).pipe(
         Effect.map((data) => ({ dataUrl: `data:${mimeOf(path)};base64,${data.toString("base64")}` })),
       )
@@ -194,7 +197,10 @@ const removeIfEmpty = (folder: string) =>
     Effect.mapError(failure(`Cannot remove ${folder}`)),
   )
 
-export const layer = (root: string, { artifactsRoot }: { readonly artifactsRoot?: string } = {}) =>
+export const layer = (
+  root: string,
+  { artifactsRoot, scratchRoot }: { readonly artifactsRoot?: string; readonly scratchRoot?: string } = {},
+) =>
   Layer.effect(
     Attachments,
     Effect.gen(function* () {
@@ -256,6 +262,6 @@ export const layer = (root: string, { artifactsRoot }: { readonly artifactsRoot?
               bytes,
             }))
 
-      return Attachments.of({ stage: stage(root), read: read(root), copyInto, prune })
+      return Attachments.of({ stage: stage(root), read: read(root, scratchRoot), copyInto, prune })
     }),
   )

@@ -168,12 +168,13 @@ export const makeAppLayer = ({
     }),
   ).pipe(Layer.provide(settings))
   const spans = new SpanLedger(STALL_MS)
+  const scratchRoot = join(userData, "scratch")
   const chats = Layer.effectDiscard(Projects.Projects.use((projects) => projects.ensureChats(join(userData, "chats"))))
   const domain = Layer.mergeAll(
     Threads.layer.pipe(
       Layer.provideMerge(chats),
       Layer.provideMerge(
-        Scratch.layer(join(userData, "scratch"), {
+        Scratch.layer(scratchRoot, {
           privatePaths: [
             join(userData, "hinacode.sqlite*"),
             join(userData, "chromium", "**"),
@@ -190,7 +191,10 @@ export const makeAppLayer = ({
     ),
     ClientSettings.layer(userData),
     Messages.layer,
-    Attachments.layer(join(userData, "attachments"), { artifactsRoot: join(userData, "artifacts") }),
+    Attachments.layer(join(userData, "attachments"), {
+      artifactsRoot: join(userData, "artifacts"),
+      scratchRoot,
+    }),
     Artifacts.layer(join(userData, "artifacts")),
     artifactInspector,
     Search.layer,

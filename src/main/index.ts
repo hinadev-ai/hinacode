@@ -21,7 +21,6 @@ import {
   externalUrl,
   githubAssetId,
   isAllowedNavigation,
-  isInside,
   lockDownWebview,
   projectFileRequest,
 } from "./security.ts"
@@ -37,6 +36,7 @@ import { prepareArtifactHtml } from "../shared/artifactHtml.ts"
 import { parseArtifactTheme } from "../shared/artifactTheme.ts"
 import { RpcMethods } from "../shared/contract.ts"
 import * as Artifacts from "./services/Artifacts.ts"
+import * as Attachments from "./services/Attachments.ts"
 import * as ClientSettings from "./services/ClientSettings.ts"
 import * as Environments from "./services/Environments.ts"
 import * as Files from "./services/Files.ts"
@@ -93,7 +93,12 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 type AppRuntime = ManagedRuntime.ManagedRuntime<
-  GitHub.GitHub | Files.Files | Environments.Environments | ClientSettings.ClientSettings | Artifacts.Artifacts,
+  | GitHub.GitHub
+  | Files.Files
+  | Environments.Environments
+  | ClientSettings.ClientSettings
+  | Artifacts.Artifacts
+  | Attachments.Attachments,
   unknown
 >
 
@@ -125,15 +130,17 @@ const themedArtifact = async (request: Request, response: Response) => {
   return artifactResponse(new Response(html, { status: response.status, headers: { "content-type": type } }))
 }
 
-const serveAttachments = (runtime: AppRuntime, attachmentsRoot: string) =>
+const serveAttachments = (runtime: AppRuntime) =>
   protocol.handle(ATTACHMENT_PROTOCOL, async (request) => {
     const target = attachmentRequest(request.url)
     if (target === null) return new Response(null, { status: 404 })
     const { path, environment } = target
     if (environment !== null)
       return fetchFromCloud(runtime, environment, { method: "attachments.read", payload: { path } })
-    if (!isInside(attachmentsRoot, path)) return new Response(null, { status: 403 })
-    return net.fetch(pathToFileURL(path).toString())
+    const file = await runtime
+      .runPromise(Attachments.Attachments.use((attachments) => attachments.read(path)))
+      .catch(() => undefined)
+    return file === undefined ? new Response(null, { status: 403 }) : fetch(file.dataUrl)
   })
 
 const rangeOf = (request: Request): RequestInit => {
@@ -337,7 +344,7 @@ app.whenReady().then(async () => {
     runtime.runFork(Effect.flatMap(Environments.Environments, (environments) => environments.reconnectAll)),
   )
   app.dock?.setIcon(icon)
-  serveAttachments(runtime, join(dataDir, "attachments"))
+  serveAttachments(runtime)
   serveGitHubAssets(runtime)
   serveProjectFiles(runtime)
   serveArtifacts(runtime)
