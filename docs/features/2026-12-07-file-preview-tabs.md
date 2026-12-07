@@ -80,7 +80,7 @@ interface ThreadTabs {
 ```
 
 - A surface is a tab. `kind` picks its host and how it is drawn. `id` is stable and unique within a thread, and opening a surface whose id is open reuses that tab.
-- File ids are `file:` followed by `JSON.stringify([root, path])`. The root is part of the id, so the same relative path in two roots, a second repository of a multi-repo project, or a remote machine's worktree never collide.
+- File ids are `file:` followed by `JSON.stringify([root, path])`. The root is part of the id, so the same relative path in two roots or a remote machine's worktree never collide. A multi-repository thread keeps one root and puts each repository at `<root>/<name>/`, so its paths already start with the repository name and need no extra field.
 - Every surface has `mode`. At most one tab per thread is in preview. Pull request surfaces may always be `kept`.
 - `revealLine` is a pending request. The viewer scrolls to it and sets it back to `null`, so asking again for the same line scrolls again. Reveals are not persisted.
 
