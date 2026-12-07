@@ -61,7 +61,7 @@ test("the drawer can grow until the composer, capped at 60% of the thread region
     <div className="flex h-[800px] flex-col">
       <div className="relative flex-1 @container-size">
         <div data-composer-dock className="absolute inset-x-0 bottom-0 flex max-h-full flex-col">
-          <form className="h-[150px] max-h-[60cqh] shrink-0" />
+          <form data-composer-form className="h-[150px] max-h-[60cqh] shrink-0" />
         </div>
       </div>
       <TerminalDrawer threadId="thread" />

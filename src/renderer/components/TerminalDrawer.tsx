@@ -41,12 +41,13 @@ const composerRoomIn = (column: HTMLElement) => {
   const dock = column.querySelector<HTMLElement>("[data-composer-dock]")
   if (!dock) return 0
   const region = dock.parentElement!.clientHeight
-  const form = dock.querySelector("form")
+  const form = dock.querySelector<HTMLElement>("[data-composer-form]")
   const dockRoom = region - dock.offsetHeight
   if (!form) return dockRoom
   // oxlint-disable-next-line hinacode/no-comments
   // The form's max height is a share of the region (`max-h-[60cqh]`), so it shrinks before the dock fills the region
   const formShare = Number.parseFloat(getComputedStyle(form).maxHeight) / region
+  if (!Number.isFinite(formShare) || formShare <= 0) return dockRoom
   return Math.min(dockRoom, region - form.offsetHeight / formShare)
 }
 
