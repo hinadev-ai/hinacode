@@ -15,7 +15,7 @@ import {
   type Thread,
 } from "@shared/domain.ts"
 import { useFocusEffect } from "expo-router"
-import { type Ref, useImperativeHandle, useRef, useState } from "react"
+import { type Ref, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react"
 import {
   ActivityIndicator,
   FlatList,
@@ -28,6 +28,7 @@ import {
 } from "react-native"
 import { ArtifactCard } from "@/components/artifact-card"
 import { AttachmentView } from "@/components/attachment-view"
+import { Flash } from "@/components/flash"
 import { Composer } from "@/components/composer"
 import { liquidGlass } from "@/components/glass"
 import { Icon } from "@/components/icon"
@@ -62,6 +63,7 @@ const CARD_PADDING = 12
 const TRANSCRIPT_PADDING = 16
 const JUMP_RETRY_MS = 50
 const JUMP_ATTEMPTS = 60
+const FLASH_MS = 2100
 
 type CopyKey = Parameters<typeof copy>[0]
 
@@ -71,9 +73,20 @@ export interface ChatHandle {
   readonly jumpTo: (messageId: string) => void
 }
 
-export function Chat({ thread, active, ref }: { thread: Thread; active: boolean; ref?: Ref<ChatHandle> }) {
+export function Chat({
+  thread,
+  active,
+  focusMessageId,
+  ref,
+}: {
+  thread: Thread
+  active: boolean
+  focusMessageId?: string
+  ref?: Ref<ChatHandle>
+}) {
   const theme = useTheme()
   const history = useMessages((state) => state.byThread[thread.id])
+  const refreshing = useMessages((state) => state.refreshing.has(thread.id))
   const root = useThreadRoot(thread)
 
   useFocusEffect(() => {
@@ -89,23 +102,65 @@ export function Chat({ thread, active, ref }: { thread: Thread; active: boolean;
   const newestFirst = messages === undefined ? [] : [...messages].reverse()
   const arrivedAfterOpening = (newestFirstIndex: number) => newestFirst.length - 1 - newestFirstIndex > openedAt
   const [dockHeight, setDockHeight] = useState(0)
+  const [handledFocus, setHandledFocus] = useState<string>()
+  const [flashingId, setFlashingId] = useState<string>()
+  const pendingFocus = focusMessageId !== undefined && focusMessageId !== handledFocus ? focusMessageId : undefined
   const transcript = useRef<FlatList<Message>>(null)
   const cells = useRef(new Map<string, HostInstance>())
+  const committedIds = useRef<readonly string[]>([])
   const scrollOffset = useRef(0)
-  const jump = useRef<{ id: string; index: number; attempt: number } | null>(null)
+  const jump = useRef<{ id: string; attempt: number; flash: boolean } | null>(null)
+  const jumpTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    committedIds.current = messages === undefined ? [] : [...messages].reverse().map((message) => message.id)
+  }, [messages])
+
+  const stopJump = () => {
+    jump.current = null
+    if (jumpTimer.current !== null) {
+      clearTimeout(jumpTimer.current)
+      jumpTimer.current = null
+    }
+  }
+
+  const triggerFlash = (messageId: string) => {
+    setFlashingId(messageId)
+    if (flashTimer.current !== null) clearTimeout(flashTimer.current)
+    flashTimer.current = setTimeout(() => {
+      flashTimer.current = null
+      setFlashingId(undefined)
+    }, FLASH_MS)
+  }
+
   const aimAtJump = () => {
+    jumpTimer.current = null
     const target = jump.current
     const list = transcript.current
-    if (target === null || list === null) return
-    if (target.attempt >= JUMP_ATTEMPTS) {
+    if (target === null || list === null) {
+      jump.current = null
+      return
+    }
+    if (target.attempt >= JUMP_ATTEMPTS || (target.flash && useMessages.getState().refreshing.has(thread.id))) {
+      jump.current = null
+      return
+    }
+    const index = committedIds.current.indexOf(target.id)
+    if (index === -1) {
       jump.current = null
       return
     }
     target.attempt += 1
     const cell = cells.current.get(target.id)
     if (cell === undefined) {
-      list.scrollToIndex({ index: target.index, viewPosition: 1, viewOffset: -TRANSCRIPT_PADDING, animated: false })
+      list.scrollToIndex({ index, viewPosition: 1, viewOffset: -TRANSCRIPT_PADDING, animated: false })
     } else {
+      if (target.flash) {
+        target.flash = false
+        triggerFlash(target.id)
+        setHandledFocus(target.id)
+      }
       cell.measureInWindow((_cellX, cellTop) =>
         list.getNativeScrollRef()?.measureInWindow((_listX, listTop) => {
           const shift = listTop + TRANSCRIPT_PADDING - cellTop
@@ -113,15 +168,60 @@ export function Chat({ thread, active, ref }: { thread: Thread; active: boolean;
         }),
       )
     }
-    setTimeout(aimAtJump, JUMP_RETRY_MS)
+    jumpTimer.current = setTimeout(aimAtJump, JUMP_RETRY_MS)
   }
+
+  const startJump = (messageId: string, flash: boolean) => {
+    if (committedIds.current.indexOf(messageId) === -1) return
+    if (jump.current?.id === messageId) {
+      jump.current.flash = flash
+      return
+    }
+    stopJump()
+    jump.current = { id: messageId, attempt: 0, flash }
+    aimAtJump()
+  }
+
+  const focusJump = useEffectEvent(() => {
+    if (pendingFocus === undefined || useMessages.getState().refreshing.has(thread.id)) return
+    startJump(pendingFocus, true)
+  })
+
+  useEffect(
+    () => () => {
+      jump.current = null
+      if (jumpTimer.current !== null) {
+        clearTimeout(jumpTimer.current)
+        jumpTimer.current = null
+      }
+      if (flashTimer.current !== null) {
+        clearTimeout(flashTimer.current)
+        flashTimer.current = null
+      }
+    },
+    [],
+  )
+
+  const focusIndex = pendingFocus === undefined ? -1 : newestFirst.findIndex((message) => message.id === pendingFocus)
+  const pageBeforeFocus =
+    pendingFocus !== undefined && focusIndex === -1 && history?.status === "ready" && !refreshing && history.hasEarlier
+      ? messages?.[0]?.id
+      : undefined
+
+  useEffect(() => {
+    if (pageBeforeFocus === undefined || useMessages.getState().refreshing.has(thread.id)) return
+    void useMessages.getState().loadEarlier(thread.id)
+  }, [pageBeforeFocus, thread.id])
+
+  useEffect(() => {
+    if (pendingFocus === undefined || focusIndex === -1 || refreshing) return
+    focusJump()
+  }, [pendingFocus, focusIndex, refreshing])
+
   useImperativeHandle(ref, () => ({
     jumpTo: (messageId) => {
-      const index = newestFirst.findIndex((message) => message.id === messageId)
-      if (index === -1) return
-      const idle = jump.current === null
-      jump.current = { id: messageId, index, attempt: 0 }
-      if (idle) aimAtJump()
+      if (focusMessageId !== undefined) setHandledFocus(focusMessageId)
+      startJump(messageId, false)
     },
   }))
   const handOver = handOverRequest(useThreadVm(thread.id))
@@ -166,6 +266,7 @@ export function Chat({ thread, active, ref }: { thread: Thread; active: boolean;
                 initial={arrivedAfterOpening(index) && risesInFlippedCell}
                 animate={rise.animate}
               >
+                {item.id === flashingId && <Flash style={styles.focusFlash} />}
                 <MessageView message={item} root={root} />
               </motion.View>
             </View>
@@ -179,11 +280,14 @@ export function Chat({ thread, active, ref }: { thread: Thread; active: boolean;
             scrollOffset.current = event.nativeEvent.contentOffset.y
           }}
           onScrollBeginDrag={() => {
-            jump.current = null
+            stopJump()
+            if (focusMessageId !== undefined) setHandledFocus(focusMessageId)
           }}
-          onScrollToIndexFailed={({ highestMeasuredFrameIndex }) =>
-            transcript.current?.scrollToIndex({ index: highestMeasuredFrameIndex, viewPosition: 1, animated: false })
-          }
+          onScrollToIndexFailed={({ highestMeasuredFrameIndex }) => {
+            if (highestMeasuredFrameIndex >= 0 && highestMeasuredFrameIndex < committedIds.current.length) {
+              transcript.current?.scrollToIndex({ index: highestMeasuredFrameIndex, viewPosition: 1, animated: false })
+            }
+          }}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           // FIXME: On Android a tapped reply takes focus, and the ScrollView scrolls it into view by its unflipped position, which jumps an inverted list.
@@ -486,6 +590,7 @@ const QUEUE_MAX_HEIGHT = 168
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  focusFlash: { margin: -6, borderRadius: radius.lg },
   centered: { flex: 1, justifyContent: "center", alignItems: "center", padding: 20, gap: 12 },
   transcript: { padding: TRANSCRIPT_PADDING, gap: 12 },
   dock: { flexShrink: 1 },

@@ -230,7 +230,7 @@ function MessageHitRow({ hit, query }: { hit: ThreadSearchHit; query: string }) 
       testID={`message-hit-${hit.messageId}`}
       accessibilityRole="button"
       accessibilityLabel={[title, hit.snippet, time].join(", ")}
-      onPress={() => openThread(hit.threadId)}
+      onPress={() => openThread(hit.threadId, hit.messageId)}
       style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.surface }]}
     >
       <View style={styles.hitHeader}>

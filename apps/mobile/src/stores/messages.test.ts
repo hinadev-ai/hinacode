@@ -384,6 +384,18 @@ describe("earlier pages", () => {
     expect(calls.map((pending) => pending.payload)).toEqual([{ threadId: "t1", compact: true, page: { before: first } }])
   })
 
+  it.each(["resolve", "reject"] as const)("marks a thread refreshing until its reload settles (%s)", async (outcome) => {
+    await loadReady(1, ["a"])
+    expect(useMessages.getState().refreshing.has("t1")).toBe(false)
+    useMessages.getState().reload()
+    expect(useMessages.getState().refreshing.has("t1")).toBe(true)
+    const pending = calls.shift()!
+    if (outcome === "resolve") pending.resolve(snapshot(2, ["a", "b"]))
+    else pending.reject(new Error("offline"))
+    await flush()
+    expect(useMessages.getState().refreshing.has("t1")).toBe(false)
+  })
+
   it("can ask again after an earlier page fails", async () => {
     await loadReadyPage(1, [message("b")], true)
     const failing = useMessages.getState().loadEarlier("t1")
