@@ -37,7 +37,7 @@ import { OptionRow, Section, Sheet, sheetStyles } from "@/components/sheet"
 import { ProviderMark, Toggle } from "@/components/ui"
 import { WorkspaceChip } from "@/components/workspace-picker"
 import { cssEase, ease, PRESSED_SCALE, pressSpring } from "@/constants/motion"
-import { HIT, mono, ProviderColors, radius } from "@/constants/theme"
+import { BAR_TEXT_MAX_SCALE, HIT, mono, ProviderColors, radius } from "@/constants/theme"
 import { useNow } from "@/hooks/use-now"
 import { useThreadServer } from "@/hooks/use-server"
 import { useScheme, useTheme } from "@/hooks/use-theme"
@@ -563,7 +563,7 @@ export function useThreadModels(thread: Thread) {
     : { models: [unlistedModel(thread.model, thread.provider), ...(listed ?? [])], current: undefined }
 }
 
-const providers: Record<ProviderId, { label: string; icon: IconName }> = {
+export const providers: Record<ProviderId, { label: string; icon: IconName }> = {
   claude: { label: copy("mobile_provider_claude"), icon: "RiClaudeFill" },
   codex: { label: copy("mobile_provider_codex"), icon: "RiOpenaiFill" },
   muse: { label: copy("mobile_provider_muse"), icon: "RiMetaFill" },
@@ -582,7 +582,7 @@ const effortLabels: Record<string, string> = {
   max: copy("mobile_composer_effort_max"),
   ultra: copy("mobile_composer_effort_ultra"),
 }
-const effortLabel = (effort: string) => effortLabels[effort] ?? effort
+export const effortLabel = (effort: string) => effortLabels[effort] ?? effort
 
 const DEFAULT_EFFORT = "default"
 
@@ -660,7 +660,11 @@ function SettingsChip({ thread, onError }: { thread: Thread; onError: OnError })
         ]}
       >
         <ProviderMark provider={thread.provider} size={14} />
-        <Text numberOfLines={1} style={[styles.chipLabel, { color: theme.text }]}>
+        <Text
+          numberOfLines={1}
+          maxFontSizeMultiplier={BAR_TEXT_MAX_SCALE}
+          style={[styles.chipLabel, { color: theme.text }]}
+        >
           {modelLabel}
           {effortText !== null && <Text style={{ color: theme.textMuted }}>{` · ${effortText}`}</Text>}
         </Text>

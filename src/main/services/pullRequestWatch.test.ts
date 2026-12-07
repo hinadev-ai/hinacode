@@ -27,6 +27,7 @@ const detail = (overrides: Partial<PullRequestDetail> = {}): PullRequestDetail =
   reviewers: [],
   autoMerge: false,
   comments: [],
+  reviewThreads: [],
   checkRuns: [],
   ...overrides,
 })
@@ -57,6 +58,7 @@ const comment = (id: string, overrides: Partial<PullRequestComment> = {}): PullR
   createdAt: "2026-10-28T00:00:00Z",
   url: `https://github.com/o/r/pull/7#issuecomment-${id}`,
   location: null,
+  pending: false,
   ...overrides,
 })
 
@@ -138,12 +140,6 @@ describe("watchEvents", () => {
 
   test("the thread's own comments never wake it, since the agent posts as the gh account", () => {
     const next = snapshotFromDetail(commented(comment("1", { authorKind: "you" })))
-    expect(watchEvents(snapshot(), next, allWatchEventKinds)).toStrictEqual([])
-  })
-
-  test("comments in a resolved review thread never wake it", () => {
-    const reviewThread = { id: "PRRT_1", resolved: true }
-    const next = snapshotFromDetail(commented(comment("1", { reviewThread }), comment("2", { reviewThread })))
     expect(watchEvents(snapshot(), next, allWatchEventKinds)).toStrictEqual([])
   })
 

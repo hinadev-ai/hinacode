@@ -255,6 +255,16 @@ function DesktopSettings() {
         </SettingsGroup>
       )}
       <ServerPreferences key={server?.id} server={server} />
+      {server !== undefined && (
+        <SettingsGroup>
+          <SettingsRow
+            icon="Clock"
+            label={copy("mobile_routines_title")}
+            disabled={server.status !== "connected"}
+            onPress={() => router.push({ pathname: "/settings/routines", params: { server: server.id } })}
+          />
+        </SettingsGroup>
+      )}
     </>
   )
 }

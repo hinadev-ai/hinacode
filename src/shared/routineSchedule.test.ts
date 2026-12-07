@@ -1,14 +1,14 @@
 import { describe, expect, test } from "@effect/vitest"
 import {
   defaultScheduleDraft,
-  describeCron,
+  describeSchedule,
   fromCron,
   nextRuns,
   RUNS_COUNTED_PER_DAY,
   type ScheduleDraft,
   toCron,
   weekAhead,
-} from "./schedule.ts"
+} from "./routineSchedule.ts"
 
 const draft = (patch: Partial<ScheduleDraft>): ScheduleDraft => ({ ...defaultScheduleDraft, ...patch })
 
@@ -51,16 +51,19 @@ describe("fromCron", () => {
   })
 })
 
-describe("describeCron", () => {
+describe("describeSchedule", () => {
+  const plain = (summary: object) =>
+    Object.fromEntries(Object.entries(summary).map(([key, value]) => [key, String(value).replaceAll(/\s/g, " ")]))
+
   test.each([
-    ["15 * * * *", "Every hour at :15"],
-    ["5 * * * *", "Every hour at :05"],
-    ["30 9 * * *", "Every day at 9:30 AM"],
-    ["0 18 * * 1-5", "Weekdays at 6:00 PM"],
-    ["0 8 * * 1,3", "Mon, Wed at 8:00 AM"],
-    ["*/10 * * * *", "*/10 * * * *"],
-  ])("describes %s as %s", (cron, text) => {
-    expect(describeCron(cron, "en").replaceAll(/\s/g, " ")).toBe(text)
+    ["15 * * * *", { repeat: "hourly", minute: "15" }],
+    ["5 * * * *", { repeat: "hourly", minute: "05" }],
+    ["30 9 * * *", { repeat: "daily", time: "9:30 AM" }],
+    ["0 18 * * 1-5", { repeat: "weekdays", time: "6:00 PM" }],
+    ["0 8 * * 1,3", { repeat: "weekly", days: "Mon, Wed", time: "8:00 AM" }],
+    ["*/10 * * * *", { repeat: "custom", cron: "*/10 * * * *" }],
+  ])("describes %s", (cron, summary) => {
+    expect(plain(describeSchedule(cron, "en"))).toEqual(summary)
   })
 })
 

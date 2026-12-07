@@ -47,7 +47,13 @@ import type {
   PullRequestMatch,
   PullRequestTimeline,
 } from "../../shared/domain.ts"
-import { DiffSide, PullRequestComment, PullRequestLabel, PullRequestReviewer as Reviewer } from "../../shared/domain.ts"
+import {
+  DiffSide,
+  PullRequestComment,
+  PullRequestLabel,
+  PullRequestReviewer as Reviewer,
+  ReviewThread,
+} from "../../shared/domain.ts"
 import {
   type GitHubRepository,
   parseGitHubIssueUrl,
@@ -157,59 +163,69 @@ const editPullRequestArgs = (url: string, { field, add, remove }: PullRequestEdi
   ...remove.map((value) => `${EDIT_FLAGS[field].remove}=${csvField(value)}`),
 ]
 
-const REVIEW_FLAG = {
-  approve: "--approve",
-  requestChanges: "--request-changes",
-} satisfies Record<ReviewVerdict, string>
+const graphQLArgs = (query: string, variables: Record<string, string | number | undefined>) => [
+  "api",
+  "graphql",
+  "-f",
+  `query=${query}`,
+  ...Object.entries(variables).flatMap(([name, value]) => {
+    if (value === undefined) return []
+    return typeof value === "number" ? ["-F", `${name}=${value}`] : ["-f", `${name}=${value}`]
+  }),
+]
+
+const ADD_REVIEW_THREAD = `mutation($pullRequest: ID!, $path: String!, $body: String!, $line: Int!, $side: DiffSide!, $startLine: Int, $startSide: DiffSide) {
+  addPullRequestReviewThread(input: { pullRequestId: $pullRequest, path: $path, body: $body, line: $line, side: $side, startLine: $startLine, startSide: $startSide }) { thread { id } }
+}`
+
+const ADD_REVIEW = `mutation($pullRequest: ID!, $event: PullRequestReviewEvent!, $body: String, $commit: GitObjectID) {
+  addPullRequestReview(input: { pullRequestId: $pullRequest, event: $event, body: $body, commitOID: $commit }) { pullRequestReview { id } }
+}`
+
+const SUBMIT_REVIEW = `mutation($review: ID!, $event: PullRequestReviewEvent!, $body: String) {
+  submitPullRequestReview(input: { pullRequestReviewId: $review, event: $event, body: $body }) { pullRequestReview { id } }
+}`
+
+const DISCARD_REVIEW = `mutation($review: ID!) {
+  deletePullRequestReview(input: { pullRequestReviewId: $review }) { pullRequestReview { id } }
+}`
+
+const REPLY_TO_THREAD = `mutation($thread: ID!, $body: String!) {
+  addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $thread, body: $body }) { comment { id } }
+}`
+
+const RESOLVE_THREAD = `mutation($thread: ID!) { resolveReviewThread(input: { threadId: $thread }) { thread { id } } }`
+
+const UNRESOLVE_THREAD = `mutation($thread: ID!) { unresolveReviewThread(input: { threadId: $thread }) { thread { id } } }`
+
+const DELETE_REVIEW_COMMENT = `mutation($comment: ID!) {
+  deletePullRequestReviewComment(input: { id: $comment }) { pullRequestReview { id } }
+}`
 
 const REVIEW_EVENT = {
+  comment: "COMMENT",
   approve: "APPROVE",
   requestChanges: "REQUEST_CHANGES",
 } satisfies Record<ReviewVerdict, string>
 
-const reviewArgs = (url: string, { verdict, body }: ReviewSubmission, head: string | undefined) => {
-  if (head === undefined)
-    return ["pr", "review", url, REVIEW_FLAG[verdict], ...(body.trim() === "" ? [] : ["--body", body])]
-  const [, owner, repo, , number] = new URL(url).pathname.split("/")
-  return [
-    "api",
-    "--method",
-    "POST",
-    `repos/${owner}/${repo}/pulls/${number}/reviews`,
-    "-f",
-    `commit_id=${head}`,
-    "-f",
-    `event=${REVIEW_EVENT[verdict]}`,
-    "-f",
-    `body=${body}`,
-  ]
-}
+const addReviewThreadArgs = (pullRequest: string, { body, path, side, startLine, endLine }: ReviewLineComment) =>
+  graphQLArgs(ADD_REVIEW_THREAD, {
+    pullRequest,
+    path,
+    body,
+    line: endLine,
+    side,
+    ...(startLine === endLine ? {} : { startLine, startSide: side }),
+  })
 
-const reviewCommentArgs = (url: string, comment: ReviewLineComment) => {
-  const { pathname } = new URL(url)
-  const [, owner, repo, , number] = pathname.split("/")
-  const range =
-    comment.startLine === comment.endLine
-      ? []
-      : ["-F", `start_line=${comment.startLine}`, "-f", `start_side=${comment.side}`]
-  return [
-    "api",
-    "--method",
-    "POST",
-    `repos/${owner}/${repo}/pulls/${number}/comments`,
-    "-f",
-    `body=${comment.body}`,
-    "-f",
-    `commit_id=${comment.commit}`,
-    "-f",
-    `path=${comment.path}`,
-    "-F",
-    `line=${comment.endLine}`,
-    "-f",
-    `side=${comment.side}`,
-    ...range,
-  ]
-}
+const submitReviewArgs = (
+  { id, pendingReviewId }: Pick<PullRequestDetailFields, "id" | "pendingReviewId">,
+  { verdict, body }: ReviewSubmission,
+  newReviewHead: string | undefined,
+) =>
+  pendingReviewId === null
+    ? graphQLArgs(ADD_REVIEW, { pullRequest: id, event: REVIEW_EVENT[verdict], body, commit: newReviewHead })
+    : graphQLArgs(SUBMIT_REVIEW, { review: pendingReviewId, event: REVIEW_EVENT[verdict], body })
 
 const AuthStatusJson = Schema.fromJsonString(
   Schema.Struct({
@@ -266,6 +282,9 @@ const PullRequestJson = Schema.fromJsonString(PullRequestFields)
 
 const PullRequestDetailFields = Schema.Struct({
   ...PullRequestFields.fields,
+  id: Schema.String,
+  pendingReviewId: Schema.NullOr(Schema.String),
+  reviewThreads: Schema.Array(ReviewThread),
   body: Schema.String,
   headRefOid: Schema.String,
   createdAt: Schema.String,
@@ -280,7 +299,7 @@ type PullRequestDetailFields = typeof PullRequestDetailFields.Type
 
 // FIXME: `gh pr view` hides GitHub's rate limit headers, so this asks `gh api graphql` instead
 const PULL_REQUEST_FRAGMENTS = `fragment PullRequestFields on PullRequest {
-  url number title state isDraft reviewDecision mergeable
+  id url number title state isDraft reviewDecision mergeable
   viewerLatestReviewRequest { asCodeOwner }
   author { login }
   headRefName baseRefName headRefOid createdAt additions deletions changedFiles body mergedAt
@@ -291,7 +310,11 @@ const PULL_REQUEST_FRAGMENTS = `fragment PullRequestFields on PullRequest {
   } } } } } }
   comments(last: 50) { nodes { ...Comment url } }
   reviews(last: 50) { nodes { ...Comment url } }
-  reviewThreads(last: 50) { nodes { id isResolved diffSide comments(first: 20) { nodes { ...Comment url path line } } } }
+  pendingReviews: reviews(states: PENDING, first: 1) { nodes { id } }
+  reviewThreads(last: 50) { nodes {
+    id isResolved diffSide path line viewerCanReply viewerCanResolve viewerCanUnresolve
+    comments(first: 20) { nodes { ...Comment url path line state } }
+  } }
   labels(first: 50) { nodes { name color } }
   assignees(first: 50) { nodes { login } }
   reviewRequests(first: 50) { nodes { requestedReviewer { ... on Actor { login } ... on Team { combinedSlug } } } }
@@ -349,6 +372,7 @@ const GraphQLReviewComment = Schema.Struct({
   ...GraphQLComment.fields,
   path: Schema.String,
   line: Schema.NullOr(Schema.Number),
+  state: Schema.String,
 })
 
 const GraphQLReviews = Schema.Struct({
@@ -369,6 +393,8 @@ const GraphQLPullRequest = Schema.Struct({
       "labels",
       "assignees",
       "reviewers",
+      "pendingReviewId",
+      "reviewThreads",
       "viewerReview",
       "autoMerge",
     ]),
@@ -392,12 +418,18 @@ const GraphQLPullRequest = Schema.Struct({
   author: GraphQLAuthor,
   comments: Schema.Struct({ nodes: Schema.Array(GraphQLComment) }),
   reviews: Schema.Struct({ nodes: Schema.Array(GraphQLComment) }),
+  pendingReviews: Schema.Struct({ nodes: Schema.Array(Schema.Struct({ id: Schema.String })) }),
   reviewThreads: Schema.Struct({
     nodes: Schema.Array(
       Schema.Struct({
         id: Schema.String,
         isResolved: Schema.Boolean,
         diffSide: DiffSide,
+        path: Schema.String,
+        line: Schema.NullOr(Schema.Number),
+        viewerCanReply: Schema.Boolean,
+        viewerCanResolve: Schema.Boolean,
+        viewerCanUnresolve: Schema.Boolean,
         comments: Schema.Struct({ nodes: Schema.Array(GraphQLReviewComment) }),
       }),
     ),
@@ -487,6 +519,7 @@ const toRollupEntry = (check: typeof GraphQLCheck.Type): RollupEntry => {
 const toComment = (
   { id, body, createdAt, url, author, viewerDidAuthor }: typeof GraphQLComment.Type,
   location: PullRequestComment["location"] = null,
+  pending = false,
 ): PullRequestComment => ({
   id,
   author: author?.login ?? "ghost",
@@ -495,22 +528,32 @@ const toComment = (
   createdAt,
   url,
   location,
+  pending,
 })
 
-const toComments = ({
-  comments,
-  reviews,
-  reviewThreads,
-}: Pick<typeof GraphQLPullRequest.Type, "comments" | "reviews" | "reviewThreads">) =>
+type GraphQLReviewThread = (typeof GraphQLPullRequest.Type)["reviewThreads"]["nodes"][number]
+
+const toReviewThread = (thread: GraphQLReviewThread): ReviewThread => ({
+  id: thread.id,
+  path: thread.path,
+  line: thread.line,
+  side: thread.diffSide,
+  resolved: thread.isResolved,
+  canReply: thread.viewerCanReply,
+  canToggleResolved: thread.isResolved ? thread.viewerCanUnresolve : thread.viewerCanResolve,
+  comments: thread.comments.nodes.map((comment) =>
+    toComment(comment, { path: comment.path, line: comment.line, side: thread.diffSide }, comment.state === "PENDING"),
+  ),
+})
+
+const toComments = (
+  { comments, reviews }: Pick<typeof GraphQLPullRequest.Type, "comments" | "reviews">,
+  reviewThreads: ReadonlyArray<ReviewThread>,
+) =>
   [
     ...comments.nodes.map((comment) => toComment(comment)),
     ...reviews.nodes.filter((review) => review.body.trim() !== "").map((review) => toComment(review)),
-    ...reviewThreads.nodes.flatMap((thread) =>
-      thread.comments.nodes.map((comment) => ({
-        ...toComment(comment, { path: comment.path, line: comment.line, side: thread.diffSide }),
-        reviewThread: { id: thread.id, resolved: thread.isResolved },
-      })),
-    ),
+    ...reviewThreads.filter((thread) => !thread.resolved).flatMap((thread) => thread.comments),
   ].toSorted((a, b) => a.createdAt.localeCompare(b.createdAt))
 
 const REVIEWER_STATE: Partial<Record<string, ReviewerState>> = {
@@ -558,6 +601,7 @@ const fromGraphQL = ({
   comments,
   reviews,
   reviewThreads,
+  pendingReviews,
   labels,
   assignees,
   reviewRequests,
@@ -566,21 +610,26 @@ const fromGraphQL = ({
   viewerLatestReviewRequest,
   autoMergeRequest,
   ...fields
-}: typeof GraphQLPullRequest.Type): PullRequestDetailFields => ({
-  ...fields,
-  autoMerge: autoMergeRequest !== null,
-  reviewDecision: reviewDecision ?? "",
-  viewerReview:
-    viewerLatestReviewRequest === null
-      ? (VIEWER_VERDICT[latestOpinionatedReviews.nodes.find((review) => review.viewerDidAuthor)?.state ?? ""] ?? null)
-      : "requested",
-  author: author ?? { login: "ghost" },
-  statusCheckRollup: (commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? []).map(toRollupEntry),
-  comments: toComments({ comments, reviews, reviewThreads }),
-  labels: labels.nodes,
-  assignees: assignees.nodes.map(({ login }) => login),
-  reviewers: toReviewers({ reviewRequests, latestOpinionatedReviews, latestReviews }, author?.login ?? "ghost"),
-})
+}: typeof GraphQLPullRequest.Type): PullRequestDetailFields => {
+  const threads = reviewThreads.nodes.map(toReviewThread)
+  return {
+    ...fields,
+    autoMerge: autoMergeRequest !== null,
+    reviewDecision: reviewDecision ?? "",
+    viewerReview:
+      viewerLatestReviewRequest === null
+        ? (VIEWER_VERDICT[latestOpinionatedReviews.nodes.find((review) => review.viewerDidAuthor)?.state ?? ""] ?? null)
+        : "requested",
+    author: author ?? { login: "ghost" },
+    statusCheckRollup: (commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? []).map(toRollupEntry),
+    pendingReviewId: pendingReviews.nodes[0]?.id ?? null,
+    reviewThreads: threads,
+    comments: toComments({ comments, reviews }, threads),
+    labels: labels.nodes,
+    assignees: assignees.nodes.map(({ login }) => login),
+    reviewers: toReviewers({ reviewRequests, latestOpinionatedReviews, latestReviews }, author?.login ?? "ghost"),
+  }
+}
 
 const FAILED = new Set(["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"])
 
@@ -656,6 +705,7 @@ export const toPullRequestDetail = (json: PullRequestDetailFields): PullRequestD
   head: json.headRefOid,
   changedFiles: json.changedFiles,
   comments: json.comments,
+  reviewThreads: json.reviewThreads,
   labels: json.labels,
   assignees: json.assignees,
   reviewers: json.reviewers,
@@ -879,11 +929,6 @@ class RepositoryPullRequestsRead extends Request.Class<
   GitHubError | Schema.SchemaError
 > {}
 
-const reviewThreadMutation = (resolved: boolean) => {
-  const field = resolved ? "resolveReviewThread" : "unresolveReviewThread"
-  return `mutation ReviewThread($threadId: ID!) { ${field}(input: { threadId: $threadId }) { thread { id } } }`
-}
-
 const TIMELINE_QUERY = `query PullRequestTimeline($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) { commits(last: 100) { nodes { commit {
     oid messageHeadline committedDate url author { name user { login } }
@@ -995,11 +1040,6 @@ export class GitHub extends Context.Service<
       options?: MergeOptions,
     ) => Effect.Effect<void, GitHubError | PullRequestUrlInvalidError>
     readonly disableAutoMerge: (url: string) => Effect.Effect<void, GitHubError | PullRequestUrlInvalidError>
-    readonly resolveReviewThread: (
-      url: string,
-      threadId: string,
-      resolved: boolean,
-    ) => Effect.Effect<void, GitHubError | PullRequestUrlInvalidError>
     readonly pullRequestTimeline: (
       url: string,
     ) => Effect.Effect<PullRequestTimeline, GitHubError | PullRequestUrlInvalidError | Schema.SchemaError>
@@ -1015,12 +1055,29 @@ export class GitHub extends Context.Service<
     readonly reviewComment: (
       url: string,
       comment: ReviewLineComment,
-    ) => Effect.Effect<void, GitHubError | PullRequestUrlInvalidError>
+    ) => Effect.Effect<void, GitHubError | PullRequestUrlInvalidError | Schema.SchemaError>
     readonly review: (
       url: string,
       review: ReviewSubmission,
       head?: string,
-    ) => Effect.Effect<void, GitHubError | PullRequestUrlInvalidError>
+    ) => Effect.Effect<void, GitHubError | PullRequestUrlInvalidError | Schema.SchemaError>
+    readonly discardReview: (
+      url: string,
+    ) => Effect.Effect<void, GitHubError | PullRequestUrlInvalidError | Schema.SchemaError>
+    readonly deleteReviewComment: (
+      url: string,
+      commentId: string,
+    ) => Effect.Effect<void, GitHubError | PullRequestUrlInvalidError | Schema.SchemaError>
+    readonly replyToReviewThread: (
+      url: string,
+      threadId: string,
+      body: string,
+    ) => Effect.Effect<void, GitHubError | PullRequestUrlInvalidError | Schema.SchemaError>
+    readonly resolveReviewThread: (
+      url: string,
+      threadId: string,
+      resolved: boolean,
+    ) => Effect.Effect<void, GitHubError | PullRequestUrlInvalidError | Schema.SchemaError>
     readonly branchPullRequest: (
       cwd: string,
       branch: string,
@@ -1066,6 +1123,8 @@ const OPEN_LIST_TTL = "1 minute"
 const EMPTY_LIST_TTL = "10 minutes"
 const MERGEABLE_RECHECK = "2 seconds"
 const MERGEABLE_RECHECKS = 5
+const DISCARD_RECHECK = "1 second"
+const DISCARD_RECHECKS = 5
 const ASSET_TIMEOUT_MS = 15_000
 
 const make = Effect.gen(function* () {
@@ -1500,6 +1559,28 @@ const make = Effect.gen(function* () {
       ),
     )
 
+  const reviewWrite = (
+    raw: string,
+    args: (url: string) => Effect.Effect<ReadonlyArray<string> | null, GitHubError | Schema.SchemaError>,
+  ) =>
+    Effect.flatMap(requireGitHubPullRequestUrl(raw), (url) =>
+      args(url).pipe(
+        Effect.flatMap((argv) => (argv === null ? Effect.void : Effect.asVoid(gh(homedir(), argv)))),
+        Effect.onExit(() => Effect.ignore(reread(url))),
+      ),
+    )
+
+  const hasDrafts = (url: string) =>
+    lastRead.get(url)?.reviewThreads.some((thread) => thread.comments.some((comment) => comment.pending)) ?? false
+
+  const waitForDiscardedDrafts = (url: string) =>
+    Effect.gen(function* () {
+      for (let recheck = 0; recheck < DISCARD_RECHECKS && hasDrafts(url); recheck += 1) {
+        yield* Effect.sleep(DISCARD_RECHECK)
+        yield* Effect.ignore(reread(url))
+      }
+    })
+
   const repository = (cwd: string) =>
     exec("git", ["-C", cwd, "remote", "get-url", "origin"], cwd).pipe(
       Effect.map(parseGitHubRepository),
@@ -1573,17 +1654,6 @@ const make = Effect.gen(function* () {
         options?.auto ? undefined : openInRepository,
       ),
     disableAutoMerge: (raw) => ghWrite(raw, (url) => ["pr", "merge", url, "--disable-auto"]),
-    resolveReviewThread: (raw, threadId, resolved) =>
-      Effect.flatMap(requireGitHubPullRequestUrl(raw), (url) =>
-        ghApi(["graphql", "-f", `query=${reviewThreadMutation(resolved)}`, "-f", `threadId=${threadId}`]).pipe(
-          Effect.flatMap(({ errors }) =>
-            errors.length === 0
-              ? Effect.void
-              : Effect.fail(new GitHubApiError({ detail: errors.map((error) => error.message).join("\n") })),
-          ),
-          Effect.ensuring(Effect.ignore(reread(url))),
-        ),
-      ),
     pullRequestTimeline: (raw) => Effect.flatMap(requireGitHubPullRequestUrl(raw), (url) => timeline(url)),
     close: (raw) => ghWrite(raw, (url) => ["pr", "close", url]),
     comment: (raw, body) => ghWrite(raw, (url) => ["pr", "comment", url, "--body", body]),
@@ -1603,8 +1673,22 @@ const make = Effect.gen(function* () {
         return { labels: labels.nodes, users: assignableUsers.nodes.map(({ login }) => login) }
       }),
     editPullRequest: (raw, edit) => ghWrite(raw, (url) => editPullRequestArgs(url, edit)),
-    reviewComment: (raw, comment) => ghWrite(raw, (url) => reviewCommentArgs(url, comment)),
-    review: (raw, review, head) => ghWrite(raw, (url) => reviewArgs(url, review, head)),
+    reviewComment: (raw, comment) =>
+      reviewWrite(raw, (url) => Effect.map(Cache.get(reads, url), ({ id }) => addReviewThreadArgs(id, comment))),
+    review: (raw, review, head) =>
+      reviewWrite(raw, (url) => Effect.map(reread(url), (json) => submitReviewArgs(json, review, head))),
+    discardReview: (raw) =>
+      reviewWrite(raw, (url) =>
+        Effect.map(reread(url), ({ pendingReviewId }) =>
+          pendingReviewId === null ? null : graphQLArgs(DISCARD_REVIEW, { review: pendingReviewId }),
+        ),
+      ).pipe(Effect.andThen(Effect.flatMap(requireGitHubPullRequestUrl(raw), waitForDiscardedDrafts))),
+    deleteReviewComment: (raw, comment) =>
+      reviewWrite(raw, () => Effect.succeed(graphQLArgs(DELETE_REVIEW_COMMENT, { comment }))),
+    replyToReviewThread: (raw, thread, body) =>
+      reviewWrite(raw, () => Effect.succeed(graphQLArgs(REPLY_TO_THREAD, { thread, body }))),
+    resolveReviewThread: (raw, thread, resolved) =>
+      reviewWrite(raw, () => Effect.succeed(graphQLArgs(resolved ? RESOLVE_THREAD : UNRESOLVE_THREAD, { thread }))),
     branchPullRequest,
     pullRequestHead: (cwd, selector) =>
       gh(cwd, ["pr", "view", selector, "--json", "url,number,headRefName,baseRefName,isCrossRepository"]).pipe(

@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer, type Schema } from "effect"
 import { type CodeHost, parsePullRequestUrl, parseRemote, type RemoteProject } from "../../shared/codeHost.ts"
 import type {
   MergeMethod,
@@ -14,15 +14,6 @@ import * as GitLabService from "./GitLab.ts"
 import { GitLab, type GitLabError, type GitLabMergeMethodError } from "./GitLab.ts"
 
 export type SourceControlError = GitHubError | GitLabError | PullRequestUrlInvalidError
-
-export class ReviewThreadsUnsupportedError extends Schema.TaggedError<ReviewThreadsUnsupportedError>()(
-  "ReviewThreadsUnsupportedError",
-  {},
-) {
-  override get message(): string {
-    return "HinaCode resolves review threads on GitHub only. Resolve GitLab discussions on GitLab."
-  }
-}
 
 export interface RepositoryRoot {
   readonly path: string
@@ -52,11 +43,6 @@ export class SourceControl extends Context.Service<
       options?: MergeOptions,
     ) => Effect.Effect<void, SourceControlError | GitLabMergeMethodError>
     readonly disableAutoMerge: (url: string) => Effect.Effect<void, SourceControlError>
-    readonly resolveReviewThread: (
-      url: string,
-      threadId: string,
-      resolved: boolean,
-    ) => Effect.Effect<void, SourceControlError | ReviewThreadsUnsupportedError>
     readonly pullRequestTimeline: (
       url: string,
     ) => Effect.Effect<PullRequestTimeline, SourceControlError | Schema.SchemaError>
@@ -164,12 +150,6 @@ const make = Effect.gen(function* () {
         url,
         () => github.disableAutoMerge(url),
         () => gitlab.disableAutoMerge(url),
-      ),
-    resolveReviewThread: (url, threadId, resolved) =>
-      byUrl(
-        url,
-        () => github.resolveReviewThread(url, threadId, resolved),
-        () => Effect.fail(new ReviewThreadsUnsupportedError()),
       ),
     pullRequestTimeline: (url) =>
       byUrl(

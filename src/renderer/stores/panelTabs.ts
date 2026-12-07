@@ -301,6 +301,7 @@ export const normalizeThreads = (value: unknown): Readonly<Record<string, Thread
 export interface CloseRequest {
   readonly threadId: string
   readonly ids: ReadonlyArray<string>
+  readonly fromPanel: boolean
 }
 
 interface PanelTabsState {

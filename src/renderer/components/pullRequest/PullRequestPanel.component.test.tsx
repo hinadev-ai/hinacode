@@ -38,6 +38,7 @@ const detailOf = (url: string): PullRequestDetail => ({
   checkRuns: [],
   changedFiles: 1,
   comments: [],
+  reviewThreads: [],
   labels: [],
   assignees: [],
   reviewers: [],

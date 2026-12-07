@@ -140,6 +140,9 @@ describe("toPullRequestDetail", () => {
     headRefOid: "abc1234",
     createdAt: "2026-10-12T03:00:00Z",
     changedFiles: 4,
+    id: "PR_60",
+    pendingReviewId: null,
+    reviewThreads: [],
     comments: [],
     labels: [],
     assignees: [],
@@ -183,6 +186,7 @@ describe("toPullRequestDetail", () => {
       head: "abc1234",
       changedFiles: 4,
       comments: [],
+      reviewThreads: [],
       labels: [],
       assignees: [],
       reviewers: [],
@@ -449,10 +453,37 @@ describe("pullRequestFiles", () => {
 const PR_URL = "https://github.com/o/r/pull/7"
 const urlOf = (number: number) => `https://github.com/o/r/pull/${number}`
 
-const graphqlPullRequest = (title: string, state = "OPEN") => ({
+const pendingThread = {
+  id: "PRRT_3",
+  isResolved: false,
+  diffSide: "RIGHT",
+  path: "src/a.ts",
+  line: 20,
+  viewerCanReply: true,
+  viewerCanResolve: false,
+  viewerCanUnresolve: false,
+  comments: {
+    nodes: [
+      {
+        id: "PRRC_3",
+        body: "Name this after what it holds.",
+        createdAt: "2026-10-04T00:00:00Z",
+        url: "https://github.com/o/r/pull/7#discussion_r3",
+        viewerDidAuthor: true,
+        author: { __typename: "User", login: "octocat" },
+        path: "src/a.ts",
+        line: 20,
+        state: "PENDING",
+      },
+    ],
+  },
+}
+
+const graphqlPullRequest = (title: string, state = "OPEN", pendingReviewId: string | null = null) => ({
   data: {
     pr0: {
       pullRequest: {
+        id: "PR_7",
         url: PR_URL,
         number: 7,
         title,
@@ -503,12 +534,18 @@ const graphqlPullRequest = (title: string, state = "OPEN") => ({
             },
           ],
         },
+        pendingReviews: { nodes: pendingReviewId === null ? [] : [{ id: pendingReviewId }] },
         reviewThreads: {
           nodes: [
             {
               id: "PRRT_1",
               isResolved: false,
               diffSide: "LEFT",
+              path: "src/a.ts",
+              line: 12,
+              viewerCanReply: true,
+              viewerCanResolve: true,
+              viewerCanUnresolve: false,
               comments: {
                 nodes: [
                   {
@@ -520,6 +557,7 @@ const graphqlPullRequest = (title: string, state = "OPEN") => ({
                     author: null,
                     path: "src/a.ts",
                     line: 12,
+                    state: "SUBMITTED",
                   },
                 ],
               },
@@ -528,6 +566,11 @@ const graphqlPullRequest = (title: string, state = "OPEN") => ({
               id: "PRRT_2",
               isResolved: true,
               diffSide: "RIGHT",
+              path: "src/b.ts",
+              line: 3,
+              viewerCanReply: true,
+              viewerCanResolve: false,
+              viewerCanUnresolve: true,
               comments: {
                 nodes: [
                   {
@@ -539,10 +582,12 @@ const graphqlPullRequest = (title: string, state = "OPEN") => ({
                     author: { __typename: "User", login: "reviewer" },
                     path: "src/b.ts",
                     line: 3,
+                    state: "SUBMITTED",
                   },
                 ],
               },
             },
+            ...(pendingReviewId === null ? [] : [pendingThread]),
           ],
         },
         labels: { nodes: [{ name: "bug", color: "d73a4a" }] },
@@ -670,47 +715,62 @@ describe("pull request reads", () => {
     }).pipe(Effect.provide(gh.layer))
   })
 
-  it.effect(
-    "reads conversation, review and inline comments, oldest first, with who wrote them and their thread",
-    () => {
-      const gh = fakeGh(() => apiReply(graphqlPullRequest("Comments")))
-      return Effect.gen(function* () {
-        const { comments } = yield* (yield* GitHub).pullRequestDetail(PR_URL)
-        expect(
-          comments.map(({ id, author, authorKind, location, reviewThread }) => ({
-            id,
-            author,
-            authorKind,
-            location,
-            reviewThread,
-          })),
-        ).toStrictEqual([
-          {
-            id: "PRR_1",
-            author: "copilot-pull-request-reviewer",
-            authorKind: "bot",
-            location: null,
-            reviewThread: undefined,
-          },
-          {
-            id: "PRRC_1",
-            author: "ghost",
-            authorKind: "human",
-            location: { path: "src/a.ts", line: 12, side: "LEFT" },
-            reviewThread: { id: "PRRT_1", resolved: false },
-          },
-          {
-            id: "PRRC_2",
-            author: "reviewer",
-            authorKind: "human",
-            location: { path: "src/b.ts", line: 3, side: "RIGHT" },
-            reviewThread: { id: "PRRT_2", resolved: true },
-          },
-          { id: "IC_2", author: "octocat", authorKind: "you", location: null, reviewThread: undefined },
-        ])
-      }).pipe(Effect.provide(gh.layer))
-    },
-  )
+  it.effect("reads conversation, review and unresolved inline comments, oldest first, with who wrote them", () => {
+    const gh = fakeGh(() => apiReply(graphqlPullRequest("Comments", "OPEN", "PRR_pending")))
+    return Effect.gen(function* () {
+      const { comments } = yield* (yield* GitHub).pullRequestDetail(PR_URL)
+      expect(
+        comments.map(({ id, author, authorKind, location }) => ({ id, author, authorKind, location })),
+      ).toStrictEqual([
+        { id: "PRR_1", author: "copilot-pull-request-reviewer", authorKind: "bot", location: null },
+        { id: "PRRC_1", author: "ghost", authorKind: "human", location: { path: "src/a.ts", line: 12, side: "LEFT" } },
+        { id: "IC_2", author: "octocat", authorKind: "you", location: null },
+        { id: "PRRC_3", author: "octocat", authorKind: "you", location: { path: "src/a.ts", line: 20, side: "RIGHT" } },
+      ])
+    }).pipe(Effect.provide(gh.layer))
+  })
+
+  it.effect("reads review threads with who may reply or resolve them, and the viewer's pending drafts", () => {
+    const gh = fakeGh(() => apiReply(graphqlPullRequest("Threads", "OPEN", "PRR_pending")))
+    return Effect.gen(function* () {
+      const { reviewThreads } = yield* (yield* GitHub).pullRequestDetail(PR_URL)
+      expect(
+        reviewThreads.map(({ id, path, line, side, resolved, canReply, canToggleResolved, comments }) => ({
+          id,
+          at: `${side} ${path}:${line}`,
+          resolved,
+          canReply,
+          canToggleResolved,
+          pending: comments.map((comment) => comment.pending),
+        })),
+      ).toStrictEqual([
+        {
+          id: "PRRT_1",
+          at: "LEFT src/a.ts:12",
+          resolved: false,
+          canReply: true,
+          canToggleResolved: true,
+          pending: [false],
+        },
+        {
+          id: "PRRT_2",
+          at: "RIGHT src/b.ts:3",
+          resolved: true,
+          canReply: true,
+          canToggleResolved: true,
+          pending: [false],
+        },
+        {
+          id: "PRRT_3",
+          at: "RIGHT src/a.ts:20",
+          resolved: false,
+          canReply: true,
+          canToggleResolved: false,
+          pending: [true],
+        },
+      ])
+    }).pipe(Effect.provide(gh.layer))
+  })
 
   it.effect("tells whether auto-merge is armed", () => {
     const reply = graphqlPullRequest("Auto-merge")
@@ -810,76 +870,74 @@ describe("pull request reads", () => {
     }).pipe(Effect.provide(gh.layer))
   })
 
-  it.effect("an approval or a change request goes to GitHub as a review and shows on the next read", () => {
-    const gh = fakeGh(() => apiReply(graphqlPullRequest("Reviewing")))
+  it.effect("an approval with a pending review submits that review instead of starting a second one", () => {
+    const gh = fakeGh(() => apiReply(graphqlPullRequest("Pending", "OPEN", "PRR_pending")))
     return Effect.gen(function* () {
-      const github = yield* GitHub
-      yield* github.pullRequestDetail(PR_URL)
-      yield* github.review(PR_URL, { verdict: "approve", body: " " })
-      yield* github.review(PR_URL, { verdict: "requestChanges", body: "--needs a test" })
-      expect(gh.runs).toContainEqual(["pr", "review", PR_URL, "--approve"])
-      expect(gh.runs).toContainEqual(["pr", "review", PR_URL, "--request-changes", "--body", "--needs a test"])
-      yield* github.pullRequestDetail(PR_URL)
-      expect(gh.runs.filter(isRead)).toHaveLength(3)
+      yield* (yield* GitHub).review(PR_URL, { verdict: "approve", body: "" })
+      const submit = gh.runs.find((args) => args.some((arg) => arg.includes("submitPullRequestReview")))
+      expect(submit).toEqual(expect.arrayContaining(["review=PRR_pending", "event=APPROVE"]))
+      expect(gh.runs.some((args) => args[0] === "pr" && args[1] === "review")).toBe(false)
     }).pipe(Effect.provide(gh.layer))
   })
 
-  it.effect("a review given the head the developer read is pinned to that commit", () => {
+  it.effect("without a pending review, a verdict starts and submits one review on the pull request", () => {
     const gh = fakeGh(() => apiReply(graphqlPullRequest("Reviewing")))
     return Effect.gen(function* () {
-      const github = yield* GitHub
-      yield* github.review(PR_URL, { verdict: "approve", body: "" }, "abc123")
-      const [, owner, repo, , number] = new URL(PR_URL).pathname.split("/")
-      expect(gh.runs).toContainEqual([
-        "api",
-        "--method",
-        "POST",
-        `repos/${owner}/${repo}/pulls/${number}/reviews`,
-        "-f",
-        "commit_id=abc123",
-        "-f",
-        "event=APPROVE",
-        "-f",
-        "body=",
-      ])
+      yield* (yield* GitHub).review(PR_URL, { verdict: "requestChanges", body: "--needs a test" })
+      const add = gh.runs.find((args) => args.some((arg) => arg.includes("addPullRequestReview(")))
+      expect(add).toEqual(expect.arrayContaining(["pullRequest=PR_7", "event=REQUEST_CHANGES", "body=--needs a test"]))
     }).pipe(Effect.provide(gh.layer))
   })
 
-  it.effect("a line comment goes to GitHub on the pull request's head and shows on the next read", () => {
+  it.effect("a new review given the head the developer read is pinned to that commit", () => {
+    const gh = fakeGh(() => apiReply(graphqlPullRequest("Reviewing")))
+    return Effect.gen(function* () {
+      yield* (yield* GitHub).review(PR_URL, { verdict: "approve", body: "" }, "abc123")
+      const add = gh.runs.find((args) => args.some((arg) => arg.includes("addPullRequestReview(")))
+      expect(add).toEqual(expect.arrayContaining(["event=APPROVE", "commit=abc123"]))
+    }).pipe(Effect.provide(gh.layer))
+  })
+
+  it.effect("a line comment joins the viewer's pending review as a new thread", () => {
     const gh = fakeGh(() => apiReply(graphqlPullRequest("LineComment")))
     return Effect.gen(function* () {
-      const github = yield* GitHub
-      yield* github.pullRequestDetail(PR_URL)
-      yield* github.reviewComment(PR_URL, {
+      yield* (yield* GitHub).reviewComment(PR_URL, {
         body: "@here why?",
-        commit: "abc",
         path: "src/a.ts",
         side: "LEFT",
         startLine: 3,
         endLine: 5,
       })
-      expect(gh.runs).toContainEqual([
-        "api",
-        "--method",
-        "POST",
-        "repos/o/r/pulls/7/comments",
-        "-f",
-        "body=@here why?",
-        "-f",
-        "commit_id=abc",
-        "-f",
-        "path=src/a.ts",
-        "-F",
-        "line=5",
-        "-f",
-        "side=LEFT",
-        "-F",
-        "start_line=3",
-        "-f",
-        "start_side=LEFT",
-      ])
-      yield* github.pullRequestDetail(PR_URL)
-      expect(gh.runs.filter(isRead)).toHaveLength(2)
+      const add = gh.runs.find((args) => args.some((arg) => arg.includes("addPullRequestReviewThread(")))
+      expect(add).toEqual(
+        expect.arrayContaining(["pullRequest=PR_7", "body=@here why?", "line=5", "startLine=3", "startSide=LEFT"]),
+      )
+    }).pipe(Effect.provide(gh.layer))
+  })
+
+  it.effect("a discard reads again until GitHub stops returning the discarded drafts", () => {
+    let reads = 0
+    const gh = fakeGh((args) => {
+      if (!args.includes("--include")) return { stdout: "{}" }
+      reads += 1
+      return apiReply(graphqlPullRequest("Discard", "OPEN", reads <= 2 ? "PRR_pending" : null))
+    })
+    return Effect.gen(function* () {
+      const github = yield* GitHub
+      const discarding = yield* Effect.forkChild(github.discardReview(PR_URL))
+      while (reads < 2) yield* Effect.yieldNow
+      while (discarding.pollUnsafe() === undefined) yield* TestClock.adjust("1 second")
+      yield* Fiber.join(discarding)
+      const { reviewThreads } = yield* github.pullRequestDetail(PR_URL)
+      expect(reviewThreads.flatMap((thread) => thread.comments).filter((comment) => comment.pending)).toStrictEqual([])
+    }).pipe(Effect.provide(gh.layer))
+  })
+
+  it.effect("discarding when nothing is pending changes nothing on GitHub", () => {
+    const gh = fakeGh(() => apiReply(graphqlPullRequest("Discard")))
+    return Effect.gen(function* () {
+      yield* (yield* GitHub).discardReview(PR_URL)
+      expect(gh.runs.some((args) => args.some((arg) => arg.includes("deletePullRequestReview(")))).toBe(false)
     }).pipe(Effect.provide(gh.layer))
   })
 
@@ -1271,7 +1329,7 @@ describe("pull request actions on GitHub", () => {
       expect(
         mutations.map((args) => args.find((arg) => arg.startsWith("query="))?.match(/\{ (\w+)\(/)?.[1]),
       ).toStrictEqual(["resolveReviewThread", "unresolveReviewThread"])
-      expect(mutations.every((args) => args.includes("threadId=PRRT_1"))).toBe(true)
+      expect(mutations.every((args) => args.includes("thread=PRRT_1"))).toBe(true)
       expect(gh.runs.filter((args) => isRead(args) && !isMutation(args))).toHaveLength(2)
     }).pipe(Effect.provide(gh.layer))
   })

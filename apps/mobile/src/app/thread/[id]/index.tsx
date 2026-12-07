@@ -17,7 +17,7 @@ import { type ThreadTab, threadTabs } from "@/lib/thread-tabs"
 import { SidebarButton, SidebarToolbarButton } from "@/components/thread-sidebar"
 import { IconButton, Notice } from "@/components/ui"
 import { useThreadConnection, useVmScreenServed } from "@/hooks/use-server"
-import { type Palette, radius, READABLE_WIDTH } from "@/constants/theme"
+import { BAR_TEXT_MAX_SCALE, type Palette, radius, READABLE_WIDTH } from "@/constants/theme"
 import { threadStatusLabel } from "@/constants/thread-status"
 import { headerStatus } from "@/lib/header-status"
 import { useNow } from "@/hooks/use-now"
@@ -297,13 +297,18 @@ function ThreadTitle({
   const tabLabel = threadTabs.find((item) => item.value === tab)?.label ?? ""
   return (
     <View style={[styles.titleBlock, isIOS ? { maxWidth: width - HEADER_ITEMS_WIDTH * 2 } : styles.flex]}>
-      <Text accessibilityRole="header" numberOfLines={1} style={[styles.title, { color: theme.text }]}>
+      <Text
+        accessibilityRole="header"
+        numberOfLines={1}
+        maxFontSizeMultiplier={BAR_TEXT_MAX_SCALE}
+        style={[styles.title, { color: theme.text }]}
+      >
         {title}
       </Text>
       {thread !== undefined && status !== undefined && (
         <View style={styles.subtitle}>
           <View style={[styles.dot, { backgroundColor: color }]} />
-          <Text numberOfLines={1} style={[styles.subtitleText, { color }]}>
+          <Text numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_MAX_SCALE} style={[styles.subtitleText, { color }]}>
             {copy("mobile_thread_subtitle", {
               tab: tabLabel,
               status: threadStatusLabel[status],

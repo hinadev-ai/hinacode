@@ -8,6 +8,7 @@ import { getLocale } from "../../paraglide/runtime.js"
 import { Markdown } from "../Markdown.tsx"
 import { Badge } from "../ui/badge.tsx"
 import { Button } from "../ui/button.tsx"
+import { TrashIcon } from "@hinacode/icons"
 
 const LONG_TEXT = 600
 
@@ -57,7 +58,15 @@ export function RelativeTime({ at }: { at: string }) {
 export const commentLocation = ({ location }: PullRequestComment) =>
   location && `${location.path}${location.line === null ? "" : `:${location.line}`}`
 
-export function Comment({ comment, showLocation = true }: { comment: PullRequestComment; showLocation?: boolean }) {
+export function Comment({
+  comment,
+  showLocation = true,
+  onDelete,
+}: {
+  comment: PullRequestComment
+  showLocation?: boolean
+  onDelete?: () => void
+}) {
   const where = showLocation && commentLocation(comment)
 
   return (
@@ -75,6 +84,11 @@ export function Comment({ comment, showLocation = true }: { comment: PullRequest
             {m.pr_comment_bot()}
           </Badge>
         )}
+        {comment.pending && (
+          <Badge variant="outline" className="h-4 px-1.5 text-[0.625rem]">
+            {m.pr_comment_pending()}
+          </Badge>
+        )}
         <a
           href={comment.url}
           target="_blank"
@@ -83,6 +97,18 @@ export function Comment({ comment, showLocation = true }: { comment: PullRequest
         >
           <RelativeTime at={comment.createdAt} />
         </a>
+        {onDelete && (
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            className="ms-auto"
+            aria-label={m.pr_comment_delete_draft()}
+            title={m.pr_comment_delete_draft()}
+            onClick={onDelete}
+          >
+            <TrashIcon aria-hidden />
+          </Button>
+        )}
       </header>
       {where && (
         <p className="truncate font-mono text-xs text-muted-foreground" title={where}>

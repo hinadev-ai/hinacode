@@ -335,6 +335,7 @@ export const toComments = (url: string, notes: NotesJson, viewer: string | null)
       createdAt: note.created_at,
       url: `${url}#note_${note.id}`,
       location: noteLocation(note.position),
+      pending: false,
     }))
 
 export const toPullRequestDetail = (reads: MergeRequestDetailReads): PullRequestDetail => ({
@@ -346,6 +347,7 @@ export const toPullRequestDetail = (reads: MergeRequestDetailReads): PullRequest
   checkRuns: toCheckRuns(reads.jobs),
   changedFiles: reads.changedFiles,
   comments: toComments(reads.url, reads.notes, reads.viewer),
+  reviewThreads: [],
   labels: [],
   assignees: [],
   reviewers: [],

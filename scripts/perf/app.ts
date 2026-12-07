@@ -86,6 +86,7 @@ export const launch = (checkout: string, data: string, port: number, env: Record
         DISPLAY: process.env["DISPLAY_FOR_PERF"] ?? ":99",
         HINACODE_USER_DATA: data,
         HINACODE_MOCK_AGENTS: "stream",
+        HINACODE_SKIP_AGENT_UPDATES: "1",
         ...env,
       },
     },

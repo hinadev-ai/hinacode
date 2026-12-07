@@ -1,6 +1,6 @@
 import { type ReactNode, useId, useLayoutEffect, useRef, useState, useTransition } from "react"
 import { toast } from "sonner"
-import type { PullRequestComment, PullRequestDetail, ReviewVerdict } from "../../../shared/domain.ts"
+import type { PullRequestComment, PullRequestDetail, ReviewThread, ReviewVerdict } from "../../../shared/domain.ts"
 import { codeHostName, codeHostOfUrl } from "../../../shared/codeHost.ts"
 import { addressReviewPrompt, fixChecksPrompt, resolveConflictsPrompt } from "../../../shared/pullRequestPrompts.ts"
 import { isOpen } from "../../../shared/threadStatus.ts"
@@ -15,6 +15,16 @@ import {
   usePullRequestViews,
 } from "../../stores/pullRequestViews.ts"
 import { type PullRequestSection, useUi } from "../../stores/ui.ts"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "../ui/alert-dialog.tsx"
 import { Button } from "../ui/button.tsx"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx"
 import { Textarea } from "../ui/textarea.tsx"
@@ -192,49 +202,39 @@ function ChecksSection({ pullRequest }: { pullRequest: PullRequestDetail }) {
   )
 }
 
-interface CommentGroup {
-  readonly comment: PullRequestComment
-  readonly replies: Array<PullRequestComment>
-}
+type CommentEntry =
+  | { readonly kind: "comment"; readonly at: string; readonly comment: PullRequestComment }
+  | { readonly kind: "thread"; readonly at: string; readonly thread: ReviewThread }
 
-const groupThreads = (comments: ReadonlyArray<PullRequestComment>) => {
-  const groups: Array<CommentGroup> = []
-  const threads = new Map<string, CommentGroup>()
-  for (const comment of comments) {
-    const thread = comment.reviewThread && threads.get(comment.reviewThread.id)
-    if (thread) {
-      thread.replies.push(comment)
-      continue
-    }
-    const group = { comment, replies: [] }
-    groups.push(group)
-    if (comment.reviewThread) threads.set(comment.reviewThread.id, group)
-  }
-  return groups
-}
+const isConversationComment = (comment: PullRequestComment) => comment.location === null
+
+const commentEntries = ({ comments, reviewThreads }: PullRequestDetail): ReadonlyArray<CommentEntry> =>
+  [
+    ...comments
+      .filter(isConversationComment)
+      .map((comment): CommentEntry => ({ kind: "comment", at: comment.createdAt, comment })),
+    ...reviewThreads
+      .filter((thread) => thread.comments.length > 0)
+      .map((thread): CommentEntry => ({ kind: "thread", at: thread.comments[0]!.createdAt, thread })),
+  ].toSorted((a, b) => a.at.localeCompare(b.at))
 
 function CommentsSection({ pullRequest }: { pullRequest: PullRequestDetail }) {
-  const { comments } = pullRequest
+  const entries = commentEntries(pullRequest)
   return (
     <Section
       id="comments"
       title={m.pr_comments()}
-      summary={<span className="font-normal tabular-nums">{comments.length}</span>}
+      summary={<span className="font-normal tabular-nums">{entries.length}</span>}
     >
-      {comments.length === 0 ? (
+      {entries.length === 0 ? (
         <p className="text-xs text-muted-foreground">{m.pr_comments_empty()}</p>
       ) : (
         <ol className="flex flex-col gap-5">
-          {groupThreads(comments).map((group) =>
-            group.comment.reviewThread ? (
-              <ReviewThread
-                key={group.comment.id}
-                url={pullRequest.url}
-                thread={group.comment.reviewThread}
-                group={group}
-              />
+          {entries.map((entry) =>
+            entry.kind === "thread" ? (
+              <ThreadItem key={entry.thread.id} url={pullRequest.url} thread={entry.thread} />
             ) : (
-              <Comment key={group.comment.id} comment={group.comment} />
+              <Comment key={entry.comment.id} comment={entry.comment} />
             ),
           )}
         </ol>
@@ -244,24 +244,54 @@ function CommentsSection({ pullRequest }: { pullRequest: PullRequestDetail }) {
   )
 }
 
-function ReviewThread({
-  url,
-  thread,
-  group,
-}: {
-  url: string
-  thread: NonNullable<PullRequestComment["reviewThread"]>
-  group: CommentGroup
-}) {
+function ThreadItem({ url, thread }: { url: string; thread: ReviewThread }) {
+  const { environment } = usePanelScope()
   const unfolded = usePullRequestView(url, "openThreads").includes(thread.id)
-  const [, startTransition] = useTransition()
+  const [error, setError] = useState<string | null>(null)
+  const [busy, startTransition] = useTransition()
   const folded = thread.resolved && !unfolded
-  const where = commentLocation(group.comment)
-  const count = 1 + group.replies.length
+  const [first, ...replies] = thread.comments
+  const where = first && commentLocation(first)
+
+  const run = (write: () => Promise<void>, failed: (message: string) => string) =>
+    startTransition(async () => {
+      setError(null)
+      try {
+        await write()
+      } catch (cause) {
+        setError(failed(errorMessage(cause)))
+      }
+    })
+
+  const toggleResolved = () =>
+    run(
+      () =>
+        callPromise(
+          "github.resolveReviewThread",
+          { url, threadId: thread.id, resolved: !thread.resolved },
+          { environment },
+        ),
+      (message) => m.pr_thread_resolve_failed({ message }),
+    )
+
+  const deleteDraft = (commentId: string) =>
+    run(
+      () => callPromise("github.deleteReviewComment", { url, commentId }, { environment }),
+      (message) => message,
+    )
+
+  const comment = (each: PullRequestComment, showLocation: boolean) => (
+    <Comment
+      key={each.id}
+      comment={each}
+      showLocation={showLocation}
+      onDelete={each.pending && !busy ? () => deleteDraft(each.id) : undefined}
+    />
+  )
 
   return (
     <li className="flex flex-col gap-2">
-      <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+      <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
         {thread.resolved ? (
           <button
             type="button"
@@ -279,61 +309,36 @@ function ReviewThread({
                 {where}
               </span>
             )}
-            <span className="shrink-0 tabular-nums">{m.pr_thread_comments({ count })}</span>
+            <span className="shrink-0 tabular-nums">
+              {m.pr_thread_comment_count({ count: thread.comments.length })}
+            </span>
           </button>
         ) : (
           <span className="flex-1" />
         )}
-        <ResolveButton url={url} thread={thread} />
+        {thread.canToggleResolved && (
+          <Button variant="ghost" size="xs" className="ms-auto shrink-0" disabled={busy} onClick={toggleResolved}>
+            {thread.resolved ? m.pr_thread_unresolve() : m.pr_thread_resolve()}
+          </Button>
+        )}
+        {error && (
+          <p role="alert" className="basis-full text-xs wrap-anywhere text-destructive">
+            {error}
+          </p>
+        )}
       </div>
-      {!folded && (
+      {!folded && first && (
         <ol className={cn("flex flex-col gap-4", thread.resolved && "border-s ps-3")}>
-          <Comment comment={group.comment} />
-          {group.replies.map((reply) => (
-            <Comment key={reply.id} comment={reply} showLocation={false} />
-          ))}
+          {comment(first, true)}
+          {replies.map((reply) => comment(reply, false))}
         </ol>
       )}
     </li>
   )
 }
 
-function ResolveButton({ url, thread }: { url: string; thread: NonNullable<PullRequestComment["reviewThread"]> }) {
-  const { environment } = usePanelScope()
-  const gitHubLogin = useGitHubLogin()
-  const [error, setError] = useState<string | null>(null)
-  const [pending, startTransition] = useTransition()
-  if (codeHostOfUrl(url) === "gitlab" || gitHubLogin === null) return null
-
-  const toggle = () =>
-    startTransition(async () => {
-      setError(null)
-      try {
-        await callPromise(
-          "github.resolveReviewThread",
-          { url, threadId: thread.id, resolved: !thread.resolved },
-          { environment },
-        )
-      } catch (cause) {
-        setError(m.pr_thread_resolve_failed({ message: errorMessage(cause) }))
-      }
-    })
-
-  return (
-    <>
-      <Button variant="ghost" size="xs" className="ms-auto shrink-0" disabled={pending} onClick={toggle}>
-        {thread.resolved ? m.pr_thread_reopen() : m.pr_thread_resolve()}
-      </Button>
-      {error && (
-        <p role="alert" className="basis-full text-xs wrap-anywhere text-destructive">
-          {error}
-        </p>
-      )}
-    </>
-  )
-}
-
 const reviewSubmitted = {
+  comment: m.pr_submitted_comment,
   approve: m.pr_submitted_approve,
   requestChanges: m.pr_submitted_request_changes,
 } satisfies Record<ReviewVerdict, () => string>
@@ -351,8 +356,10 @@ function CommentComposer({ pullRequest }: { pullRequest: PullRequestDetail }) {
     gitHubLogin !== pullRequest.author
   const body = usePullRequestView(url, "comment")
   const [error, setError] = useState<string | null>(null)
+  const [discarding, setDiscarding] = useState(false)
   const [pending, startTransition] = useTransition()
   const empty = body.trim() === ""
+  const drafts = pullRequest.reviewThreads.flatMap((thread) => thread.comments).filter((comment) => comment.pending)
   const placeholder = m.pr_comment_placeholder({ host: codeHostName(codeHostOfUrl(url)) })
 
   const post = () =>
@@ -378,14 +385,28 @@ function CommentComposer({ pullRequest }: { pullRequest: PullRequestDetail }) {
       }
     })
 
+  const discard = () =>
+    startTransition(async () => {
+      setError(null)
+      try {
+        await callPromise("github.discardReview", { url }, { environment })
+      } catch (cause) {
+        setError(m.pr_review_discard_failed({ message: errorMessage(cause) }))
+      }
+      setDiscarding(false)
+    })
+
+  const submit = () => (drafts.length > 0 ? review("comment") : post())
+
   return (
     <div className="flex flex-col gap-1.5">
       <Textarea
         value={body}
         onChange={(event) => updatePullRequestView(url, { comment: event.target.value })}
         onKeyDown={(event) => {
-          const submit = event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey
-          if (submit && !empty && !pending) post()
+          const submitting =
+            event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey
+          if (submitting && (!empty || drafts.length > 0) && !pending) submit()
         }}
         placeholder={placeholder}
         aria-label={placeholder}
@@ -397,7 +418,22 @@ function CommentComposer({ pullRequest }: { pullRequest: PullRequestDetail }) {
           {error}
         </p>
       )}
-      <div className="flex flex-wrap justify-end gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {drafts.length > 0 && (
+          <>
+            <span className="me-auto text-xs text-muted-foreground tabular-nums">
+              {m.pr_review_pending_count({ count: drafts.length })}
+            </span>
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={pending}
+              onClick={() => startTransition(() => setDiscarding(true))}
+            >
+              {m.pr_review_discard()}
+            </Button>
+          </>
+        )}
         {canReview && (
           <>
             <Button
@@ -413,10 +449,30 @@ function CommentComposer({ pullRequest }: { pullRequest: PullRequestDetail }) {
             </Button>
           </>
         )}
-        <Button size="xs" disabled={!signedIn || empty || pending} onClick={post}>
-          {m.pr_comment_submit()}
-        </Button>
+        {drafts.length > 0 ? (
+          <Button size="xs" disabled={!signedIn || pending} onClick={() => review("comment")}>
+            {m.pr_submit_review()}
+          </Button>
+        ) : (
+          <Button size="xs" disabled={!signedIn || empty || pending} onClick={post}>
+            {m.pr_comment_submit()}
+          </Button>
+        )}
       </div>
+      <AlertDialog open={discarding} onOpenChange={(open) => !pending && setDiscarding(open)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{m.pr_review_discard_title()}</AlertDialogTitle>
+            <AlertDialogDescription>{m.pr_review_discard_description()}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={pending}>{m.comment_cancel()}</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" disabled={pending} onClick={discard}>
+              {m.pr_review_discard()}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

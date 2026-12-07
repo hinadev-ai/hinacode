@@ -14,7 +14,6 @@ import type { Thread } from "../../shared/domain.ts"
 import { PULL_REQUEST_REFRESH } from "../../shared/github.ts"
 import { msUntilNextReset } from "../../shared/planLimits.ts"
 import { pullRequestAttention } from "../../shared/threadStatus.ts"
-import { m } from "../paraglide/messages.js"
 
 export class RpcError extends Schema.TaggedError<RpcError>()("RpcError", {
   tag: Schema.String,
@@ -103,13 +102,7 @@ export const familyOf = <Args extends ReadonlyArray<unknown>, A extends object>(
   return (...args: Args) => family(JSON.stringify(args))
 }
 
-export const projectsAtom = Atom.make(
-  call("projects.list", undefined).pipe(
-    Effect.map((projects) =>
-      projects.map((project) => (project.kind === "chats" ? { ...project, name: m.sidebar_chats() } : project)),
-    ),
-  ),
-).pipe(Atom.keepAlive)
+export const projectsAtom = Atom.make(call("projects.list", undefined)).pipe(Atom.keepAlive)
 
 type InEnvironment<T> = T & { readonly environment: EnvironmentId }
 

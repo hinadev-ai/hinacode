@@ -17,6 +17,7 @@ import {
   useState,
   useTransition,
 } from "react"
+import { flushSync } from "react-dom"
 import { RiDownload2Line } from "react-icons/ri"
 import { toast } from "sonner"
 import { useTheme } from "../lib/appearance.ts"
@@ -36,7 +37,7 @@ import { Button } from "./ui/button.tsx"
 import { CloseIcon, CopyIcon, FileDiffIcon } from "@hinacode/icons"
 import { resourceUrl, servedSandbox } from "../lib/resourceUrl.ts"
 import { inBrowser } from "../lib/runtime.ts"
-import { requestClose, surfacePanelId, surfaceTabId } from "./sidePanel/surfaces.ts"
+import { focusSidePanel, requestClose, surfacePanelId, surfaceTabId } from "./sidePanel/surfaces.ts"
 import "../lib/codeThemes.ts"
 
 interface FileViewerProps {
@@ -76,20 +77,25 @@ const everyFrame = (attempt: (last: boolean) => boolean) => {
 
 const scrollTops = new Map<string, number>()
 
+const scrollKey = (threadId: string, surface: FileSurface) => JSON.stringify([threadId, surface.id, surface.view])
+
+const USER_SCROLL_EVENTS = ["wheel", "pointerdown", "keydown"] as const
+
 const self = (ref: RefObject<HTMLElement | null>) => ref.current
 const virtualizerRoot = (ref: RefObject<HTMLElement | null>) => ref.current?.firstElementChild as HTMLElement | null
 
 function useScrollMemory(
   threadId: string,
-  surfaceId: string,
+  surface: FileSurface,
   ref: RefObject<HTMLElement | null>,
   ready: boolean,
   scroller = self,
 ) {
+  const key = scrollKey(threadId, surface)
+  const surfaceId = surface.id
   useEffect(() => {
     const element = scroller(ref)
     if (!ready || !element) return
-    const key = `${threadId}\0${surfaceId}`
     const saved = scrollTops.get(key)
     const stopRestoring =
       saved === undefined || pendingReveal(threadId, surfaceId)
@@ -101,11 +107,13 @@ function useScrollMemory(
           })
     const save = () => scrollTops.set(key, element.scrollTop)
     element.addEventListener("scroll", save, { passive: true })
+    for (const type of USER_SCROLL_EVENTS) element.addEventListener(type, stopRestoring, { once: true, passive: true })
     return () => {
       stopRestoring()
       element.removeEventListener("scroll", save)
+      for (const type of USER_SCROLL_EVENTS) element.removeEventListener(type, stopRestoring)
     }
-  }, [threadId, surfaceId, ref, ready, scroller])
+  }, [threadId, surfaceId, key, ref, ready, scroller])
 }
 
 const createEditor = <EType extends "file" | "file-diff", LAnnotation, Caret>(
@@ -151,7 +159,10 @@ export function FileViewer({ threadId, surface, onEscape, onShowChanges, onDownl
 function FileBody({ threadId, surface, onShowChanges, onDownload }: FileBodyProps) {
   const { root, path } = surface
   const download = onDownload && (() => onDownload(root, path))
-  const close = () => requestClose(threadId, [surface.id])
+  const close = () => {
+    flushSync(() => requestClose(threadId, [surface.id]))
+    if (usePanelTabs.getState().closeRequest === null) focusSidePanel()
+  }
   const preview = previewOf(path)
   const rendered = preview !== null && surface.view === "rendered"
   const ignoredReveal = rendered && surface.revealLine !== null
@@ -271,7 +282,7 @@ function MarkdownPreview({ threadId, surface }: { threadId: string; surface: Fil
   const content = useAtomSuspense(contentAtom, { includeFailure: true })
   const reload = useAtomRefresh(contentAtom)
   const scrollerRef = useRef<HTMLDivElement>(null)
-  useScrollMemory(threadId, surface.id, scrollerRef, AsyncResult.isSuccess(content))
+  useScrollMemory(threadId, surface, scrollerRef, AsyncResult.isSuccess(content))
 
   useEffect(
     () =>
@@ -377,7 +388,7 @@ function FileContent({ threadId, surface, onClose, onShowChanges, onDownload, he
   const editorRef = useRef<Editor<"file", Annotation> | null>(null)
   const codeRef = useRef<HTMLDivElement>(null)
   const showsCode = AsyncResult.isSuccess(content) && !content.value.binary
-  useScrollMemory(threadId, surface.id, codeRef, showsCode, virtualizerRoot)
+  useScrollMemory(threadId, surface, codeRef, showsCode, virtualizerRoot)
   const marked = useRevealLine(threadId, surface, codeRef, showsCode)
 
   useEffect(
@@ -560,8 +571,9 @@ function FileContent({ threadId, surface, onClose, onShowChanges, onDownload, he
             }}
             onEditChange={(event) => {
               const edited = event.file.contents !== shown
-              if (edited !== (base !== undefined)) setUnsaved(root, path, edited ? shown : null)
-              if (edited && surface.mode === "preview") usePanelTabs.getState().keepEverywhere(surface.id)
+              if (edited === (base !== undefined)) return
+              setUnsaved(root, path, edited ? shown : null)
+              if (edited) usePanelTabs.getState().keepEverywhere(surface.id)
             }}
             lineAnnotations={annotations}
             selectedLines={
@@ -592,12 +604,14 @@ function FileContent({ threadId, surface, onClose, onShowChanges, onDownload, he
 function useRevealLine(threadId: string, surface: FileSurface, codeRef: RefObject<HTMLElement | null>, ready: boolean) {
   const [marked, setMarked] = useState<number | null>(null)
   const line = surface.revealLine
+  const key = scrollKey(threadId, surface)
 
   useEffect(() => {
     const scroller = virtualizerRoot(codeRef)
     if (line === null || !ready || !scroller) return
     const finish = (found: boolean) => {
       if (found) setMarked(line)
+      scrollTops.set(key, scroller.scrollTop)
       updateFile(threadId, surface.id, { revealLine: null })
       return true
     }
@@ -612,7 +626,7 @@ function useRevealLine(threadId: string, surface: FileSurface, codeRef: RefObjec
       scroller.scrollTop = (line - 1) * LINE_HEIGHT - scroller.clientHeight / 2
       return false
     })
-  }, [threadId, surface.id, codeRef, line, ready])
+  }, [threadId, surface.id, key, codeRef, line, ready])
 
   useEffect(() => {
     if (marked === null) return

@@ -1,4 +1,4 @@
-import type { Message, MessagePart } from "./domain.ts"
+import { isThreadBusy, type Message, type MessagePart, type Thread } from "./domain.ts"
 
 export type TodoStatus = "pending" | "in_progress" | "completed" | "cancelled"
 
@@ -85,9 +85,13 @@ const newerTurnStarted = (messages: ReadonlyArray<Message>) => {
   return messages.slice(lastTodoCall + 1).some((message) => message.role === "user")
 }
 
-export function visibleTodos(messages: ReadonlyArray<Message>, busy: boolean): ReadonlyArray<Todo> {
+export function visibleTodos(
+  messages: ReadonlyArray<Message>,
+  thread: Pick<Thread, "status" | "settledAt">,
+): ReadonlyArray<Todo> {
+  if (thread.status === "archived" || thread.settledAt !== null) return []
   const todos = latestTodos(messages)
-  return todos.every(isSettled) && (!busy || newerTurnStarted(messages)) ? [] : todos
+  return todos.every(isSettled) && (!isThreadBusy(thread.status) || newerTurnStarted(messages)) ? [] : todos
 }
 
 export function latestTodos(messages: ReadonlyArray<Message>): ReadonlyArray<Todo> {

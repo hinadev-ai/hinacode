@@ -5,7 +5,7 @@ import { AsyncResult } from "effect/reactivity"
 import { Suspense, useDeferredValue } from "react"
 import type { ChangesScope, Thread } from "../../shared/domain.ts"
 import { useThreadChanges } from "../lib/threadChanges.ts"
-import { lineCounts } from "../lib/patch.ts"
+import { isBinaryPatch, lineCounts } from "../lib/patch.ts"
 import { threadChangesAtom } from "../lib/rpc.ts"
 import { useThreadRoot } from "../lib/threadRoot.ts"
 import { m } from "../paraglide/messages.js"
@@ -23,6 +23,7 @@ interface FileDiff {
   readonly patch: string
   readonly added: number
   readonly removed: number
+  readonly binary: boolean
 }
 
 const splitPatch = (patch: string, paths: ReadonlyArray<string>) => {
@@ -30,7 +31,7 @@ const splitPatch = (patch: string, paths: ReadonlyArray<string>) => {
   const byPath = new Map<string, FileDiff>()
   for (const path of paths) {
     const chunk = chunks.find((candidate) => candidate.slice(0, candidate.indexOf("\n")).endsWith(` b/${path}`))
-    if (chunk !== undefined) byPath.set(path, { patch: chunk, ...lineCounts(chunk) })
+    if (chunk !== undefined) byPath.set(path, { patch: chunk, binary: isBinaryPatch(chunk), ...lineCounts(chunk) })
   }
   return byPath
 }
@@ -139,6 +140,7 @@ function ChangedFiles({ thread, scope }: { thread: Thread; scope: ChangesScope }
             added={diffs.get(file.path)?.added ?? 0}
             removed={diffs.get(file.path)?.removed ?? 0}
             patch={diffs.get(file.path)?.patch}
+            binary={diffs.get(file.path)?.binary}
             open={openPath === file.path}
             onToggle={() => setOpenPath(openPath === file.path ? null : file.path)}
             actions={

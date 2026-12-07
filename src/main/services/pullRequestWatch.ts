@@ -13,9 +13,7 @@ export const snapshotFromDetail = (detail: PullRequestDetail): PullRequestWatchS
   mergeable: detail.mergeable,
   head: detail.head,
   failingChecks: detail.checkRuns.filter((run) => run.status === "failing").map((run) => run.name),
-  comments: detail.comments
-    .filter((comment) => comment.authorKind !== "you" && comment.reviewThread?.resolved !== true)
-    .map((comment) => comment.id),
+  comments: detail.comments.filter((comment) => comment.authorKind !== "you").map((comment) => comment.id),
 })
 
 const neutral = (next: PullRequestWatchSnapshot): PullRequestWatchSnapshot => ({

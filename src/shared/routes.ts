@@ -124,7 +124,6 @@ export const routes: Record<RpcMethod, Route> = {
   "agents.updates": client,
   "agents.update": client,
   "links.favicon": client,
-
   "projects.list": all,
   "threads.list": all,
   "worktrees.list": all,
@@ -134,7 +133,6 @@ export const routes: Record<RpcMethod, Route> = {
   "limits.list": named,
   "search.threads": all,
   "artifacts.list": all,
-
   "settings.get": named,
   "settings.set": named,
   "accounts.list": named,
@@ -183,7 +181,6 @@ export const routes: Record<RpcMethod, Route> = {
   "projects.cancelClone": named,
   "ports.kill": named,
   "routines.list": all,
-
   "projects.update": project,
   "projects.delete": project,
   "projects.currentBranch": project,
@@ -200,7 +197,6 @@ export const routes: Record<RpcMethod, Route> = {
   "routines.create": owner("project", "projectId"),
   "commands.forProject": owner("project", "projectId"),
   "github.repository": owner("project", "projectId"),
-
   "threads.update": owner("thread", "id"),
   "threads.delete": owner("thread", "id"),
   "threads.resumeAtReset": owner("thread", "id"),
@@ -260,28 +256,23 @@ export const routes: Record<RpcMethod, Route> = {
   "vm.screenshot.save": thread,
   "attachments.stage": thread,
   "attachments.read": named,
-
   "worktrees.remove": owner("worktree", "id"),
   "worktrees.checkoutState": owner("worktree", "id"),
   "worktrees.stopSetup": owner("worktree", "id"),
   "worktrees.pullRequest": owner("worktree", "id"),
-
   "terminal.write": owner("terminal", "id"),
   "terminal.resize": owner("terminal", "id"),
   "terminal.close": owner("terminal", "id"),
   "terminal.attach": owner("terminal", "id"),
-
   "routines.update": owner("routine", "id"),
   "routines.delete": owner("routine", "id"),
   "routines.run": owner("routine", "id"),
   "routines.runs": owner("routine", "id"),
   "routines.webhook": owner("routine", "id"),
   "routines.rotateWebhookSecret": owner("routine", "id"),
-
   "approvals.respond": owner("request", "requestId"),
   "questions.respond": owner("request", "requestId"),
   "secrets.respond": owner("request", "requestId"),
-
   "git.log": root,
   "git.show": root,
   "fs.list": root,
@@ -294,10 +285,11 @@ export const routes: Record<RpcMethod, Route> = {
   "fs.delete": root,
   "fs.watch": root,
   "fs.completeDirectory": named,
-
   "artifacts.file": owner("artifact", "id"),
-
   "vm.screen.read": owner("stream", "streamId"),
   "vm.screen.send": owner("stream", "streamId"),
   "vm.screen.close": owner("stream", "streamId"),
+  "github.discardReview": named,
+  "github.deleteReviewComment": named,
+  "github.replyToReviewThread": named,
 }

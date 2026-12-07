@@ -1,3 +1,4 @@
+import type { StateStorage } from "zustand/middleware"
 import type { RememberedAnswers } from "./connection"
 import { DEVICE_KEY, newDeviceKey, readDeviceKey } from "./device-key"
 import { parseRelayAccount, RELAY_ACCOUNT_KEY, type RelayAccount } from "./relay-account"
@@ -55,3 +56,5 @@ export async function saveAnswers(serverId: string, answers: RememberedAnswers) 
 }
 
 export const clearAnswers = async (serverId: string) => localStorage.removeItem(answersKey(serverId))
+
+export const documentStorage: StateStorage = localStorage

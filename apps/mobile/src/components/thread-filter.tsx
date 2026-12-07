@@ -11,7 +11,7 @@ import { Icon } from "@/components/icon"
 import { PressableScale } from "@/components/motion"
 import { OptionRow, Section, Sheet } from "@/components/sheet"
 import { Button } from "@/components/ui"
-import { HIT, radius } from "@/constants/theme"
+import { BAR_TEXT_MAX_SCALE, HIT, radius } from "@/constants/theme"
 import { serverName, useShownServers } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
 import { useConnection } from "@/lib/connection"
@@ -148,7 +148,7 @@ export function ThreadFilterPill() {
         style={[styles.pill, { backgroundColor: menu.narrowed ? theme.surfaceStrong : theme.surface }]}
       >
         <View style={[styles.dot, { backgroundColor: connected ? theme.running : theme.textMuted }]} />
-        <Text numberOfLines={1} style={[styles.label, { color: theme.text }]}>
+        <Text numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_MAX_SCALE} style={[styles.label, { color: theme.text }]}>
           {menu.label}
         </Text>
         <Icon

@@ -446,6 +446,24 @@ describe("devices held on another machine", () => {
     await vi.waitFor(async () => expect(await heldDevices(cloud, thread)).toEqual([]), { timeout: 12_000 })
   }, 30_000)
 
+  test("the hub releases a thread's devices when the thread is settled", async () => {
+    await setExperimental(cloud, { devices: true })
+    await setExperimental(desktop, { devices: true, devicesOn: cloudId })
+    const thread = result(await invoke("threads.create", { projectId: desktopProject })).id
+    try {
+      await vi.waitFor(async () => {
+        await invoke("device.attach", { threadId: thread, deviceId: "android:Hub_Settled" })
+        expect(await heldDevices(cloud, thread)).toHaveLength(1)
+      })
+
+      result(await invoke("threads.settle", { threadId: thread }))
+      await vi.waitFor(async () => expect(await heldDevices(cloud, thread)).toEqual([]), { timeout: 5_000 })
+    } finally {
+      await invoke("threads.delete", { id: thread })
+      await setExperimental(desktop, { devicesOn: null })
+    }
+  }, 30_000)
+
   test("an agent hears at once that the machine chosen to run devices is gone", async () => {
     await setExperimental(desktop, { devices: true, devicesOn: "a-machine-that-was-removed" })
     expect(await callAs(desktop, desktopThread, "device_screenshot")).toStrictEqual({

@@ -1,5 +1,6 @@
 import { File, Paths } from "expo-file-system"
 import * as SecureStore from "expo-secure-store"
+import type { StateStorage } from "zustand/middleware"
 import type { RememberedAnswers } from "./connection"
 import { DEVICE_KEY, newDeviceKey, readDeviceKey } from "./device-key"
 import { parseRelayAccount, RELAY_ACCOUNT_KEY, type RelayAccount } from "./relay-account"
@@ -73,4 +74,18 @@ export function saveAnswers(serverId: string, answers: RememberedAnswers) {
 export async function clearAnswers(serverId: string) {
   const file = answersFile(serverId)
   if (file.exists) file.delete()
+}
+
+const documentFile = (name: string) => new File(Paths.document, `${encodeURIComponent(name)}.json`)
+
+export const documentStorage: StateStorage = {
+  getItem: (name) => {
+    const file = documentFile(name)
+    return file.exists ? file.textSync() : null
+  },
+  setItem: (name, value) => documentFile(name).writeSync(value),
+  removeItem: (name) => {
+    const file = documentFile(name)
+    if (file.exists) file.delete()
+  },
 }

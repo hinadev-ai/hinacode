@@ -12,6 +12,7 @@ import {
   type RoutineWorkspace,
   startingProvider,
 } from "../../../../shared/domain.ts"
+import { defaultScheduleDraft, fromCron, type ScheduleDraft, toCron } from "../../../../shared/routineSchedule.ts"
 import { environmentOf } from "../../../lib/environments.ts"
 import { errorMessage } from "../../../lib/errorMessage.ts"
 import { type EnvironmentId, modelsAtom, projectCommandsAtom, routinesAtom, callPromise } from "../../../lib/rpc.ts"
@@ -27,7 +28,6 @@ import { Input } from "../../ui/input.tsx"
 import { Label } from "../../ui/label.tsx"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../ui/select.tsx"
 import { Switch } from "../../ui/switch.tsx"
-import { defaultScheduleDraft, fromCron, type ScheduleDraft, toCron } from "./schedule.ts"
 import { SchedulePicker } from "./SchedulePicker.tsx"
 import { localTimeZone } from "./shared.tsx"
 
@@ -90,7 +90,7 @@ interface RoutineDialogProps {
 export function RoutineDialog({ state, projects, onClose }: RoutineDialogProps) {
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-xl scrollbar-gutter-stable">
+      <DialogContent className="max-w-xl">
         <DialogHeader>
           <DialogTitle>
             {state.mode === "create" ? m.routines_dialog_create_title() : m.routines_dialog_edit_title()}
@@ -176,7 +176,7 @@ function RoutineForm({ state, projects, onDone }: RoutineFormProps) {
         >
           <SelectTrigger aria-label={m.routines_project_label()} className="max-w-56 shrink-0">
             <ProjectIcon projectId={draft.projectId} letterOf={project?.name} className="size-4" />
-            <SelectValue className="truncate" />
+            <SelectValue />
           </SelectTrigger>
           <SelectContent>
             {projectItems.map((item) => (
@@ -314,7 +314,7 @@ function AgentFields({ environment, providers, provider, defaultModel, model, ef
       {listed.length > 0 ? (
         <Select items={modelItems} value={model} onValueChange={(next) => typeof next === "string" && pickModel(next)}>
           <SelectTrigger size="sm" aria-label={m.thread_model_label()} className={cn(pillClass, "max-w-48")}>
-            <SelectValue className="truncate" />
+            <SelectValue />
           </SelectTrigger>
           <SelectContent>
             {modelItems.map((item) => (

@@ -505,6 +505,7 @@
   "error_persistence": "Could not read or write the local database. Try again, and restart HinaCode if it keeps failing.",
   "error_project_path_taken": "Another project already uses this folder.",
   "error_project_root_invalid": "That path is a file or not a full path. Enter a folder path such as ~/code/app.",
+  "error_project_root_denied": "You don't have permission to use that folder. Pick a folder you can write to, such as ~/code/app.",
   "error_project_in_wsl": "This folder is inside WSL. Run npx hinacode serve --host 127.0.0.1 in WSL, add it under Settings > Connections, then add the project on that machine as ~/code/app.",
   "error_project_folder_not_empty": "That folder already has other files. Pick an empty folder or a new path.",
   "error_pull_request_url_invalid": "That is not a GitHub pull request link. Use https://github.com/owner/repo/pull/123.",
@@ -597,6 +598,7 @@
   "explorer_new_folder_name": "New folder name",
   "explorer_moved": "Moved {name} to {folder}.",
   "explorer_move_unsaved": "Save your changes to {name} before moving it.",
+  "explorer_rename_unsaved": "Save your changes to {name} before renaming it.",
   "explorer_rename": "Rename",
   "explorer_rename_label": "New name for {name}",
   "explorer_delete": "Delete…",
@@ -2012,6 +2014,7 @@
   "mobile_subagent_show_more": "Show all",
   "mobile_subagent_show_less": "Show less",
   "mobile_chat_worked_for": "Worked for {duration}",
+  "mobile_chat_working_for": "Working for {duration}",
   "mobile_chat_show_activity": "Show tool activity",
   "mobile_chat_hide_activity": "Hide tool activity",
   "mobile_chat_reasoning": "Reasoning",
@@ -2025,7 +2028,8 @@
   "mobile_chat_session_imported_unavailable": "Imported from {agent}. Earlier messages can't be shown here, but {agent} still has them.",
   "mobile_chat_signed_out_hint": "Run this command in a terminal on the computer running HinaCode, then send your message again.",
   "mobile_chat_signed_out_docs_hint": "Sign in as your model provider's documentation describes, then send your message again.",
-  "mobile_chat_attached": "Attached {name}",
+  "mobile_chat_open_image": "Open {name}",
+  "mobile_chat_attachment_gone": "File is gone",
   "mobile_chat_tool_running": "Running",
   "mobile_chat_tool_failed": "Failed",
   "mobile_chat_tool_done": "Done",
@@ -2612,7 +2616,7 @@
   "devices_shutdown_label": "Shut down {name}",
   "devices_show": "Show",
   "devices_show_label": "Show {name}",
-  "devices_owned_elsewhere": "Another thread created this simulator, and archiving that thread deletes it.",
+  "devices_owned_elsewhere": "Another thread created this simulator, and settling or archiving that thread deletes it.",
   "devices_detach_failed": "Could not detach {name}: {message}",
   "devices_delete_emulator": "Delete emulator",
   "devices_delete_body_any": "This deletes {name} from the thread's machine, with every app and all data on it. HinaCode did not create it, so make sure you no longer need it. This cannot be undone.",
@@ -3040,7 +3044,41 @@
   "pr_files_none_match": "No files match.",
   "pr_review_comment_placeholder": "Leave a comment",
   "pr_review_comment_thread": "Add to thread",
-  "pr_review_comment_github": "Comment on GitHub",
+  "pr_review_add_to_review": "Add to review",
+  "pr_submit_review": "Submit review",
+  "pr_submitted_comment": "You submitted your review",
+  "pr_review_pending_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} pending comment",
+        "countPlural=other": "{count} pending comments"
+      }
+    }
+  ],
+  "pr_review_discard": "Discard",
+  "pr_review_discard_title": "Discard your pending review?",
+  "pr_review_discard_description": "Your pending comments are deleted from GitHub. This cannot be undone.",
+  "pr_review_discard_failed": "Could not discard the review: {message}",
+  "pr_comment_pending": "Pending",
+  "pr_comment_delete_draft": "Delete pending comment",
+  "pr_thread_label": "Review thread on {location}",
+  "pr_thread_resolved": "Resolved",
+  "pr_thread_comment_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} comment",
+        "countPlural=other": "{count} comments"
+      }
+    }
+  ],
+  "pr_thread_resolve": "Resolve",
+  "pr_thread_unresolve": "Unresolve",
+  "pr_thread_reply": "Reply",
+  "pr_thread_reply_placeholder": "Write a reply",
   "pr_review_comment_added": "Added to the thread's message",
   "pr_file_preview": "Preview",
   "pr_file_show_diff": "Show diff",
@@ -3137,6 +3175,11 @@
   "mobile_whiteboard_empty": "This whiteboard is empty",
   "mobile_artifacts_new_document": "New document",
   "mobile_artifacts_create_failed": "Could not create the document: {message}",
+  "mobile_routines_title": "Routines",
+  "mobile_routines_save": "Save",
+  "mobile_routines_hour": "Hour",
+  "mobile_routines_prompt_placeholder": "What should the agent do?",
+  "mobile_routines_not_found": "This routine no longer exists.",
   "site_remote_shot_alt": "A thread running on a Mac mini, waiting for approval in the desktop app",
   "pr_page_title": "Pull requests",
   "pr_page_command_open": "Open pull requests",
@@ -3194,18 +3237,5 @@
   "pr_auto_merge_on": "Auto-merge on",
   "pr_auto_merge_cancel": "Cancel auto-merge",
   "pr_auto_merge_cancel_failed": "Could not cancel auto-merge: {message}",
-  "pr_thread_resolved": "Resolved",
-  "pr_thread_resolve": "Resolve",
-  "pr_thread_reopen": "Reopen",
-  "pr_thread_resolve_failed": "Could not update the thread: {message}",
-  "pr_thread_comments": [
-    {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} comment",
-        "countPlural=other": "{count} comments"
-      }
-    }
-  ]
+  "pr_thread_resolve_failed": "Could not update the thread: {message}"
 }

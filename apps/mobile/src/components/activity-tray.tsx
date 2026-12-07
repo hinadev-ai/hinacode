@@ -1,4 +1,4 @@
-import { isThreadBusy, type Message, type Thread } from "@shared/domain.ts"
+import type { Message, Thread } from "@shared/domain.ts"
 import { inFlight } from "@shared/subagents.ts"
 import { visibleTodos } from "@shared/todos.ts"
 import { useState } from "react"
@@ -16,7 +16,7 @@ export function ActivityTray({ thread, messages }: { thread: Thread; messages: r
   const theme = useTheme()
   const [open, setOpen] = useState<Line | null>(null)
   const subagents = inFlight(useThreadSubagents(thread.id))
-  const todos = messages === undefined ? [] : visibleTodos(messages, isThreadBusy(thread.status))
+  const todos = messages === undefined ? [] : visibleTodos(messages, thread)
   if (subagents.length === 0 && todos.length === 0) return null
   const toggle = (line: Line) => setOpen(open === line ? null : line)
 

@@ -14,7 +14,7 @@ import {
   usePalette,
 } from "../palette/usePalette.ts"
 import { m } from "../paraglide/messages.js"
-import { requestClose, selectSurface, surfaceHost } from "../components/sidePanel/surfaces.ts"
+import { focusSidePanel, requestClose, selectSurface, surfaceHost } from "../components/sidePanel/surfaces.ts"
 import { useBrowserTabs } from "../stores/browserTabs.ts"
 import { useLocale } from "../stores/locale.ts"
 import { adjacent, selectThreadTabs, shownSurface, usePanelTabs } from "../stores/panelTabs.ts"
@@ -81,13 +81,6 @@ const panelTabs = (threadId: string) => {
   return { tabs, shown: shownSurface(tabs, selectSidePanelView(threadId)(useUi.getState())) }
 }
 
-const focusShownTab = (panel: HTMLElement) =>
-  requestAnimationFrame(() => {
-    const view = panel.querySelector<HTMLElement>("[role=tabpanel]")
-    const tab = view?.querySelector<HTMLElement>("[role=tablist] [role=tab][aria-selected=true]")
-    ;(tab ?? view)?.focus()
-  })
-
 const closePanelTabOrWindow = (ctx: CommandContext) => {
   if (usePanelTabs.getState().closeRequest !== null) return
   const panel = document.activeElement?.closest<HTMLElement>("[data-side-panel]")
@@ -97,7 +90,7 @@ const closePanelTabOrWindow = (ctx: CommandContext) => {
     return
   }
   requestClose(ctx.threadId, [shown.id])
-  if (panel && usePanelTabs.getState().closeRequest === null) focusShownTab(panel)
+  if (panel && usePanelTabs.getState().closeRequest === null) requestAnimationFrame(focusSidePanel)
 }
 
 const selectAdjacentTab = (ctx: CommandContext, step: 1 | -1) => {
@@ -266,6 +259,7 @@ export const commands = [
     defaultKeys: "mod+w",
     title: m.command_panel_tab_close,
     run: closePanelTabOrWindow,
+    when: "!terminalFocus",
   },
   {
     id: "panelTab.reopen",

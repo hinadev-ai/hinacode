@@ -46,6 +46,14 @@ export class ProjectRootInvalidError extends Schema.TaggedError<ProjectRootInval
   }
 }
 
+export class ProjectRootDeniedError extends Schema.TaggedError<ProjectRootDeniedError>()("ProjectRootDeniedError", {
+  rootPath: Schema.String,
+}) {
+  override get message(): string {
+    return `Permission denied for ${this.rootPath}`
+  }
+}
+
 export class ProjectInWslError extends Schema.TaggedError<ProjectInWslError>()("ProjectInWslError", {
   rootPath: Schema.String,
 }) {

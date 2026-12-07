@@ -19,6 +19,8 @@ export default function TabsLayout() {
     <NativeTabs
       tintColor={theme.primary}
       backgroundColor={isIOS ? undefined : theme.background}
+      iconColor={isIOS ? undefined : { default: theme.textMuted, selected: theme.primary }}
+      labelStyle={isIOS ? undefined : { default: { color: theme.textMuted }, selected: { color: theme.primary } }}
       indicatorColor={theme.surface}
       labelVisibilityMode="labeled"
     >
