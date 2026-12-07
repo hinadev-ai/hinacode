@@ -1,6 +1,5 @@
 # Run a cloud as a service
 
-Status: Shipped
 Date: 2026-11-17
 
 ## Problem

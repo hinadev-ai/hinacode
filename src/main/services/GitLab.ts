@@ -1,5 +1,5 @@
 import { homedir } from "node:os"
-import { Context, Effect, Layer, Schema } from "effect"
+import { Cache, Context, Effect, Exit, Layer, Schema, Semaphore } from "effect"
 import { ChildProcessSpawner } from "effect/process"
 import type {
   CheckRun,
@@ -9,8 +9,11 @@ import type {
   MergeMethod,
   PullRequest,
   PullRequestComment,
+  PullRequestCommit,
   PullRequestDetail,
+  PullRequestListItem,
   PullRequestStatus,
+  PullRequestTimeline,
   ReviewStatus,
 } from "../../shared/domain.ts"
 import {
@@ -22,7 +25,7 @@ import {
 import { findBinary } from "../agents/binary.ts"
 import { Events } from "./Events.ts"
 import { CommandError, COMMAND_NOT_FOUND_EXIT_CODE, LONG_TIMEOUT, makeExec, type RunOptions } from "./Git.ts"
-import { CHECK_RUN_ORDER, parseApiResponse, PullRequestUrlInvalidError } from "./GitHub.ts"
+import { CHECK_RUN_ORDER, type MergeOptions, parseApiResponse, PullRequestUrlInvalidError } from "./GitHub.ts"
 
 export class GitLabCliMissingError extends Schema.TaggedError<GitLabCliMissingError>()("GitLabCliMissingError", {}) {
   override get message(): string {
@@ -67,7 +70,16 @@ export class GitLab extends Context.Service<
     readonly merge: (
       url: string,
       method: MergeMethod,
+      options?: MergeOptions,
     ) => Effect.Effect<void, GitLabError | GitLabMergeMethodError | PullRequestUrlInvalidError>
+    readonly disableAutoMerge: (url: string) => Effect.Effect<void, GitLabError | PullRequestUrlInvalidError>
+    readonly pullRequestTimeline: (
+      url: string,
+    ) => Effect.Effect<PullRequestTimeline, GitLabError | PullRequestUrlInvalidError | Schema.SchemaError>
+    readonly projectPullRequests: (
+      project: RemoteProject,
+      options?: { readonly fresh?: boolean | undefined },
+    ) => Effect.Effect<ReadonlyArray<PullRequestListItem>, GitLabError | Schema.SchemaError>
     readonly close: (url: string) => Effect.Effect<void, GitLabError | PullRequestUrlInvalidError>
     readonly comment: (url: string, body: string) => Effect.Effect<void, GitLabError | PullRequestUrlInvalidError>
     readonly branchPullRequest: (
@@ -99,8 +111,39 @@ export const MergeRequestJson = Schema.Struct({
   created_at: Schema.String,
   author: Author,
   head_pipeline: Schema.optionalKey(Schema.NullOr(Schema.Struct({ id: Schema.Number, status: Schema.String }))),
+  merge_when_pipeline_succeeds: Schema.optionalKey(Schema.Boolean),
 })
 export type MergeRequestJson = typeof MergeRequestJson.Type
+
+const PipelineStatus = Schema.optionalKey(Schema.NullOr(Schema.Struct({ status: Schema.String })))
+
+export const MergeRequestListJson = Schema.Array(
+  Schema.Struct({
+    iid: Schema.Number,
+    title: Schema.String,
+    draft: Schema.Boolean,
+    detailed_merge_status: Schema.String,
+    source_branch: Schema.String,
+    target_branch: Schema.String,
+    updated_at: Schema.String,
+    author: Author,
+    reviewers: Schema.optionalKey(Schema.Array(Schema.Struct({ username: Schema.String }))),
+    head_pipeline: PipelineStatus,
+    pipeline: PipelineStatus,
+  }),
+)
+export type MergeRequestListJson = typeof MergeRequestListJson.Type
+
+export const CommitsJson = Schema.Array(
+  Schema.Struct({
+    id: Schema.String,
+    title: Schema.String,
+    author_name: Schema.String,
+    committed_date: Schema.String,
+    web_url: Schema.String,
+  }),
+)
+export type CommitsJson = typeof CommitsJson.Type
 
 export const ApprovalsJson = Schema.Struct({
   approved: Schema.Boolean,
@@ -148,6 +191,8 @@ const decodeJobs = decodeJson(JobsJson)
 const decodeNotes = decodeJson(NotesJson)
 const decodeMergeRequestList = decodeJson(MergeRequestList)
 const decodeUser = decodeJson(User)
+const decodeMergeRequestListItems = decodeJson(MergeRequestListJson)
+const decodeCommits = decodeJson(CommitsJson)
 
 interface MergeRequestReads {
   readonly url: string
@@ -186,6 +231,45 @@ const reviewOf = ({ detailed_merge_status }: MergeRequestJson, approvals: Approv
   if (detailed_merge_status === "not_approved") return "reviewRequired"
   return null
 }
+
+const listReviewOf = (detailedMergeStatus: string): ReviewStatus | null => {
+  if (detailedMergeStatus === "requested_changes") return "changesRequested"
+  if (detailedMergeStatus === "not_approved") return "reviewRequired"
+  return null
+}
+
+export const toPullRequestListItems = (
+  project: RemoteProject,
+  list: MergeRequestListJson,
+  viewer: string | null,
+): ReadonlyArray<PullRequestListItem> =>
+  list.map((mergeRequest) => ({
+    url: gitLabMergeRequestUrl({ ...project, iid: mergeRequest.iid }),
+    number: mergeRequest.iid,
+    title: mergeRequest.title,
+    status: mergeRequest.draft ? "draft" : "open",
+    checks: pipelineChecks((mergeRequest.head_pipeline ?? mergeRequest.pipeline)?.status),
+    review: listReviewOf(mergeRequest.detailed_merge_status),
+    author: mergeRequest.author.username,
+    headRefName: mergeRequest.source_branch,
+    baseRefName: mergeRequest.target_branch,
+    // FIXME: the list API has no line counts, and reading each merge request's diffs costs a call per row
+    additions: 0,
+    deletions: 0,
+    updatedAt: mergeRequest.updated_at,
+    viewerIsAuthor: viewer !== null && mergeRequest.author.username === viewer,
+    viewerReviewRequested:
+      viewer !== null && (mergeRequest.reviewers ?? []).some((reviewer) => reviewer.username === viewer),
+  }))
+
+export const toPullRequestCommits = (commits: CommitsJson): ReadonlyArray<PullRequestCommit> =>
+  commits.map((commit) => ({
+    oid: commit.id,
+    headline: commit.title,
+    author: commit.author_name,
+    committedAt: commit.committed_date,
+    url: commit.web_url,
+  }))
 
 const STILL_CHECKING = new Set(["checking", "unchecked", "preparing"])
 
@@ -251,6 +335,7 @@ export const toComments = (url: string, notes: NotesJson, viewer: string | null)
       createdAt: note.created_at,
       url: `${url}#note_${note.id}`,
       location: noteLocation(note.position),
+      pending: false,
     }))
 
 export const toPullRequestDetail = (reads: MergeRequestDetailReads): PullRequestDetail => ({
@@ -262,9 +347,11 @@ export const toPullRequestDetail = (reads: MergeRequestDetailReads): PullRequest
   checkRuns: toCheckRuns(reads.jobs),
   changedFiles: reads.changedFiles,
   comments: toComments(reads.url, reads.notes, reads.viewer),
+  reviewThreads: [],
   labels: [],
   assignees: [],
   reviewers: [],
+  autoMerge: reads.mergeRequest.merge_when_pipeline_succeeds ?? false,
 })
 
 const GLAB_ERROR = /^glab: (?:(.*\S)\s+\()?HTTP (\d+)\)?/m
@@ -287,11 +374,16 @@ export const mergeRequestUrlIn = (output: string): string | undefined => {
 }
 
 const GLAB_TIMEOUT = "1 minute"
+const OPEN_LIST_TTL = "1 minute"
+const EMPTY_LIST_TTL = "10 minutes"
+const LIST_READS_AT_ONCE = 4
 const PROBE_TIMEOUT = "10 seconds"
 
 const projectApi = ({ path }: RemoteProject) => `projects/${encodeURIComponent(path)}`
 const mergeRequestApi = (mergeRequest: GitLabMergeRequest) =>
   `${projectApi(mergeRequest)}/merge_requests/${mergeRequest.iid}`
+
+const projectKey = ({ hostname, path }: RemoteProject) => `${hostname}/${path}`
 
 const requireMergeRequest = (raw: string): Effect.Effect<GitLabMergeRequest, PullRequestUrlInvalidError> => {
   const mergeRequest = parseGitLabMergeRequestUrl(raw.trim())
@@ -402,10 +494,49 @@ const make = Effect.gen(function* () {
       })
     })
 
+  const listReads = Semaphore.makeUnsafe(LIST_READS_AT_ONCE)
+
+  const lists = yield* Cache.makeWith(
+    (key: string) => {
+      const slash = key.indexOf("/")
+      const project = { hostname: key.slice(0, slash), path: key.slice(slash + 1) }
+      const query = new URLSearchParams({ state: "opened", order_by: "updated_at", sort: "desc", per_page: "50" })
+      return Effect.all(
+        [
+          api(project.hostname, [`${projectApi(project)}/merge_requests?${query}`]).pipe(
+            Effect.flatMap(decodeMergeRequestListItems),
+          ),
+          viewer(project.hostname),
+        ],
+        { concurrency: "unbounded" },
+      ).pipe(
+        Effect.map(([list, signedIn]) => toPullRequestListItems(project, list, signedIn)),
+        Semaphore.withPermit(listReads),
+      )
+    },
+    {
+      capacity: 1000,
+      timeToLive: (exit) => {
+        if (Exit.isFailure(exit)) return 0
+        return exit.value.length === 0 ? EMPTY_LIST_TTL : OPEN_LIST_TTL
+      },
+    },
+  )
+
+  const timeline = (url: string) =>
+    Effect.gen(function* () {
+      const mergeRequest = yield* requireMergeRequest(url)
+      const commits = yield* api(mergeRequest.hostname, [`${mergeRequestApi(mergeRequest)}/commits?per_page=100`]).pipe(
+        Effect.flatMap(decodeCommits),
+      )
+      return { commits: toPullRequestCommits(commits) }
+    })
+
   const mutate = (url: string, args: (mergeRequest: GitLabMergeRequest) => ReadonlyArray<string>) =>
     Effect.gen(function* () {
       const mergeRequest = yield* requireMergeRequest(url)
       yield* api(mergeRequest.hostname, args(mergeRequest))
+      yield* Cache.invalidate(lists, projectKey(mergeRequest))
       yield* events.publish({ type: "github.pullRequest", url: gitLabMergeRequestUrl(mergeRequest) })
     })
 
@@ -415,7 +546,7 @@ const make = Effect.gen(function* () {
     pullRequest: (url) => Effect.flatMap(requireMergeRequest(url), pullRequestOf),
     pullRequestDetail,
     refresh: (url) => events.publish({ type: "github.pullRequest", url }),
-    merge: (url, method) =>
+    merge: (url, method, options) =>
       method === "rebase"
         ? Effect.fail(new GitLabMergeMethodError())
         : mutate(url, (mergeRequest) => [
@@ -423,7 +554,23 @@ const make = Effect.gen(function* () {
             "PUT",
             `${mergeRequestApi(mergeRequest)}/merge`,
             ...(method === "squash" ? ["-f", "squash=true"] : []),
+            ...(options?.head ? ["-f", `sha=${options.head}`] : []),
+            ...(options?.auto ? ["-f", "merge_when_pipeline_succeeds=true"] : []),
           ]),
+    disableAutoMerge: (url) =>
+      mutate(url, (mergeRequest) => [
+        "-X",
+        "POST",
+        `${mergeRequestApi(mergeRequest)}/cancel_merge_when_pipeline_succeeds`,
+      ]),
+    pullRequestTimeline: (url) =>
+      Effect.flatMap(requireMergeRequest(url), (mergeRequest) => timeline(gitLabMergeRequestUrl(mergeRequest))),
+    projectPullRequests: (project, options) => {
+      const key = projectKey(project)
+      return options?.fresh
+        ? Effect.andThen(Cache.invalidate(lists, key), Cache.get(lists, key))
+        : Cache.get(lists, key)
+    },
     close: (url) =>
       mutate(url, (mergeRequest) => ["-X", "PUT", mergeRequestApi(mergeRequest), "-f", "state_event=close"]),
     comment: (url, body) =>
@@ -454,6 +601,7 @@ const make = Effect.gen(function* () {
         if (url === undefined) {
           return yield* new GitLabApiError({ detail: `glab mr create printed no merge request URL: ${output.trim()}` })
         }
+        yield* Cache.invalidate(lists, projectKey(project))
         return url
       }),
   })

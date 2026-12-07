@@ -130,7 +130,18 @@
         "tailwindcss/enforce-shorthand": "warn",
         "tailwindcss/enforce-sort-order": "warn",
         "tailwindcss/no-unnecessary-whitespace": "warn",
-        "tailwindcss/no-hardcoded-colors": "warn"
+        "tailwindcss/no-hardcoded-colors": "warn",
+        "tailwindcss/no-restricted-classes": [
+          "error",
+          {
+            "patterns": [
+              {
+                "pattern": "(^|:)break-all$",
+                "message": "it splits words mid-word even next to a space. Use wrap-anywhere, which breaks a word only when it cannot fit on a line by itself."
+              }
+            ]
+          }
+        ]
       }
     },
     {

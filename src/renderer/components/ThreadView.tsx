@@ -27,6 +27,7 @@ import { EmptyThread, MessageList } from "./MessageList.tsx"
 import { QuestionRequestCard } from "./QuestionCard.tsx"
 import { SecretRequestCard } from "./SecretRequestCard.tsx"
 import { SubagentTranscript, useSubagentLabel } from "./SubagentView.tsx"
+import { ThreadMenu, ThreadTitleInput, useThreadMenu } from "./ThreadMenu.tsx"
 import { ProviderIcon, providerLabel } from "./ProviderIcon.tsx"
 import { PutAwayCallout, putAwayOf, putAwayStates } from "./PutAwayCallout.tsx"
 import { InterruptedCallout } from "./InterruptedCallout.tsx"
@@ -35,6 +36,8 @@ import { AccountLimitNotice } from "./AccountSwitch.tsx"
 import { WorktreePreparation } from "./WorktreePreparation.tsx"
 import { Badge } from "./ui/badge.tsx"
 import { Button } from "./ui/button.tsx"
+import { projectName } from "../lib/projectName.ts"
+import { ChevronDownIcon } from "@hinacode/icons"
 
 const FIND_DEBOUNCE_MS = 100
 
@@ -101,6 +104,7 @@ export function ThreadView({ thread, agent, actions, overlay }: ThreadViewProps)
         </div>
         <div
           ref={dockRef}
+          data-composer-dock
           data-centered={centered}
           data-loaded={loaded}
           className={cn(
@@ -142,20 +146,60 @@ function ThreadBreadcrumb({ thread, agent }: { thread: Thread; agent: string | u
           <span className="sr-only">{providerLabel[thread.provider]()}</span>
         </li>
         {project && (
-          <li dir="auto" className="max-w-48 shrink-0 truncate text-muted-foreground" title={project.name}>
-            {project.name}
+          <li dir="auto" className="max-w-48 shrink-0 truncate text-muted-foreground" title={projectName(project)}>
+            {projectName(project)}
           </li>
         )}
         <li className="flex min-w-0 items-center gap-1.5">
           {project && <Separator />}
-          <h1 dir="auto" className="truncate text-base font-semibold" title={thread.title}>
-            {thread.status === "draft" ? m.thread_draft_title() : thread.title}
-          </h1>
+          {thread.status === "draft" ? (
+            <h1 dir="auto" className="truncate text-base font-semibold">
+              {m.thread_draft_title()}
+            </h1>
+          ) : (
+            <ThreadTitle thread={thread} />
+          )}
           {putAway !== null && <Badge variant="secondary">{putAwayStates[putAway].label()}</Badge>}
         </li>
         {agent !== undefined && <SubagentCrumb threadId={thread.id} callId={agent} />}
       </ol>
     </nav>
+  )
+}
+
+function ThreadTitle({ thread }: { thread: Thread }) {
+  const menu = useThreadMenu(thread, { settled: thread.settledAt !== null })
+  if (menu.mode === "renaming") {
+    return (
+      <ThreadTitleInput
+        thread={thread}
+        onDone={menu.finishRename}
+        inputClassName="-ms-1.5 h-7 min-w-48 field-sizing-content px-1.5 py-0 text-base font-semibold"
+      />
+    )
+  }
+  return (
+    <>
+      <h1 dir="auto" className="truncate text-base font-semibold" title={thread.title}>
+        {thread.title}
+      </h1>
+      <ThreadMenu
+        thread={thread}
+        menu={menu}
+        align="start"
+        deleteSide="bottom"
+        trigger={
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label={m.sidebar_thread_actions({ title: thread.title })}
+            className="-ms-1 shrink-0 text-muted-foreground"
+          />
+        }
+      >
+        <ChevronDownIcon aria-hidden />
+      </ThreadMenu>
+    </>
   )
 }
 

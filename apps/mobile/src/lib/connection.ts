@@ -367,7 +367,7 @@ async function dispatch(method: RpcMethod, payload: unknown, named: string | und
   const route = routes[method]
   const { servers } = useConnection.getState()
   if (servers.length === 0) throw offline()
-  if (route.to === "all") return gather(method, payload)
+  if (route.to === "all") return named === undefined ? gather(method, payload) : send(named, method, payload)
   if (route.to === "owner" && servers.length > 1) {
     const id = payloadId(payload, route.key)
     const known = id === undefined ? undefined : owners.owner(route.entity, id)

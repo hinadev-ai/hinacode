@@ -244,12 +244,24 @@ export const PullRequestComment = Schema.Struct({
   location: Schema.NullOr(
     Schema.Struct({ path: Schema.String, line: Schema.NullOr(Schema.Number), side: Schema.optional(DiffSide) }),
   ),
+  pending: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
 })
 export type PullRequestComment = typeof PullRequestComment.Type
 
+export const ReviewThread = Schema.Struct({
+  id: Schema.String,
+  path: Schema.String,
+  line: Schema.NullOr(Schema.Number),
+  side: DiffSide,
+  resolved: Schema.Boolean,
+  canReply: Schema.Boolean,
+  canToggleResolved: Schema.Boolean,
+  comments: Schema.Array(PullRequestComment),
+})
+export type ReviewThread = typeof ReviewThread.Type
+
 export const ReviewLineComment = Schema.Struct({
   body: Schema.String.check(Schema.isNonEmpty()),
-  commit: Schema.String,
   path: Schema.String,
   side: DiffSide,
   startLine: Schema.Int,
@@ -258,6 +270,7 @@ export const ReviewLineComment = Schema.Struct({
 export type ReviewLineComment = typeof ReviewLineComment.Type
 
 export const ReviewSubmission = Schema.Union([
+  Schema.Struct({ verdict: Schema.Literal("comment"), body: Schema.String }),
   Schema.Struct({ verdict: Schema.Literal("approve"), body: Schema.String }),
   Schema.Struct({ verdict: Schema.Literal("requestChanges"), body: Schema.String.check(Schema.isNonEmpty()) }),
 ])
@@ -308,9 +321,11 @@ export const PullRequestDetail = Schema.Struct({
   checkRuns: Schema.Array(CheckRun),
   changedFiles: Schema.Number.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
   comments: Schema.Array(PullRequestComment).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  reviewThreads: Schema.Array(ReviewThread).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   labels: Schema.Array(PullRequestLabel).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   assignees: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   reviewers: Schema.Array(PullRequestReviewer).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  autoMerge: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
 })
 export type PullRequestDetail = typeof PullRequestDetail.Type
 
@@ -431,6 +446,44 @@ export const OpenPullRequest = Schema.Struct({
 })
 export type OpenPullRequest = typeof OpenPullRequest.Type
 
+export const PullRequestListItem = Schema.Struct({
+  url: Schema.String,
+  number: Schema.Int,
+  title: Schema.String,
+  status: PullRequestStatus,
+  checks: Schema.NullOr(ChecksStatus),
+  review: Schema.NullOr(ReviewStatus),
+  author: Schema.String,
+  headRefName: Schema.String,
+  baseRefName: Schema.String,
+  additions: Schema.Number,
+  deletions: Schema.Number,
+  updatedAt: Schema.String,
+  viewerIsAuthor: Schema.Boolean,
+  viewerReviewRequested: Schema.Boolean,
+})
+export type PullRequestListItem = typeof PullRequestListItem.Type
+
+export const RepositoryPullRequests = Schema.Struct({
+  repository: Schema.String,
+  folder: Schema.NullOr(Schema.String),
+  host: Schema.Literals(["github", "gitlab"]),
+  pullRequests: Schema.Array(PullRequestListItem),
+})
+export type RepositoryPullRequests = typeof RepositoryPullRequests.Type
+
+export const PullRequestCommit = Schema.Struct({
+  oid: Schema.String,
+  headline: Schema.String,
+  author: Schema.String,
+  committedAt: Schema.String,
+  url: Schema.String,
+})
+export type PullRequestCommit = typeof PullRequestCommit.Type
+
+export const PullRequestTimeline = Schema.Struct({ commits: Schema.Array(PullRequestCommit) })
+export type PullRequestTimeline = typeof PullRequestTimeline.Type
+
 export const PullRequestMatch = Schema.Struct({
   number: Schema.Int,
   title: Schema.String,
@@ -451,6 +504,11 @@ export const ThreadStatus = Schema.Literals([
 export type ThreadStatus = typeof ThreadStatus.Type
 
 export const isThreadBusy = (status: ThreadStatus) => status === "running" || status === "awaiting_approval"
+
+export const isThreadPutAway = (thread: {
+  readonly status: ThreadStatus
+  readonly settledAt?: string | null | undefined
+}) => thread.status === "archived" || (thread.settledAt ?? null) !== null
 
 export const AccessMode = Schema.Literals(["supervised", "auto", "full"])
 export type AccessMode = typeof AccessMode.Type

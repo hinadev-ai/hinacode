@@ -11,6 +11,7 @@ import { environmentName, useCloud, useClouds, usePullRequestHref, useThreadEnvi
 import { useSettings } from "../lib/settings.ts"
 import { branchPullRequestAtom, callPromise, projectsAtom, pullRequestStatusAtom } from "../lib/rpc.ts"
 import { lineCounts } from "../lib/patch.ts"
+import { openPullRequest } from "../lib/openPullRequest.ts"
 import { useThreadChanges } from "../lib/threadChanges.ts"
 import { cn } from "../lib/utils.ts"
 import { parsePullRequestUrl, pullRequestName } from "../lib/pullRequestRefs.ts"
@@ -18,7 +19,7 @@ import { loadPullRequestsAtom, usePullRequests } from "../stores/pullRequests.ts
 import { m } from "../paraglide/messages.js"
 import { useDrafts } from "../stores/drafts.ts"
 import { type TerminalCommand, useTerminals } from "../stores/terminals.ts"
-import { type PullRequestTab, useUi } from "../stores/ui.ts"
+import { useUi } from "../stores/ui.ts"
 import { useWorktrees } from "../stores/worktrees.ts"
 import { ActionDialog, type ActionTarget } from "./ActionDialog.tsx"
 import { CloudMark } from "./CloudMark.tsx"
@@ -49,7 +50,7 @@ import {
   reviewLabel,
   StatusIcon,
   statusIndicator,
-} from "./ThreadPullRequests.tsx"
+} from "./pullRequest/indicators.tsx"
 import {
   StopSubagentButton,
   SubagentStatusIcon,
@@ -67,6 +68,7 @@ import {
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu.tsx"
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
+import { projectName } from "../lib/projectName.ts"
 
 const SUBAGENT_ROWS = 5
 const PULL_REQUEST_ROWS = 10
@@ -211,7 +213,7 @@ function Environment({ thread, project, worktree }: WorkspaceProps) {
       {folder && (
         <div className={rowClassName} title={project.rootPath}>
           <ProjectIcon projectId={project.id} />
-          <span className="min-w-0 flex-1 truncate">{project.name}</span>
+          <span className="min-w-0 flex-1 truncate">{projectName(project)}</span>
         </div>
       )}
       <div className={rowClassName}>
@@ -361,14 +363,6 @@ function PullRequests({ thread, worktree }: { thread: Thread; worktree: Worktree
   )
 }
 
-const openPullRequest = (threadId: string, url: string, tab?: PullRequestTab) => {
-  const ui = useUi.getState()
-  ui.pickPullRequest(threadId, url)
-  ui.setLinkedPullRequestsOpen(false)
-  if (tab) ui.setPullRequestTab(tab)
-  ui.showView(threadId, "pullRequests")
-}
-
 interface PullRequestRowProps {
   readonly thread: Thread
   readonly url: string
@@ -498,7 +492,7 @@ function PullRequestMenu({ thread, url, pullRequest, linked, anchor, className }
             <HostIcon aria-hidden />
           </DropdownMenuLinkItem>
         </div>
-        <DropdownMenuItem onClick={() => openPullRequest(thread.id, url, "files")}>
+        <DropdownMenuItem onClick={() => openPullRequest(thread.id, url, { detailTab: "code" })}>
           <FileDiffIcon aria-hidden />
           <span className="flex-1">{m.overview_pr_code()}</span>
           {pullRequest && <LineCounts added={pullRequest.additions} removed={pullRequest.deletions} />}

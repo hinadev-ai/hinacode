@@ -1,6 +1,5 @@
 # App connections: drive HinaCode from another app
 
-Status: Shipped
 Date: 2026-11-10
 
 ## Problem
@@ -22,7 +21,7 @@ Without a relay the section says to sign in to the relay first. Apps connected e
 
 ## Design
 
-Two MCP servers, because the caller is a different kind of thing. See [ADR 0025](../adr/0025-a-second-mcp-server-for-outside-apps.md).
+Two MCP servers, because the caller is a different kind of thing. Sharing one server with two credential kinds would force every tool to handle a caller with no thread, where one missed check hands a public caller a tool meant for a local agent.
 
 |            | Thread server                                                  | App server                        |
 | ---------- | -------------------------------------------------------------- | --------------------------------- |

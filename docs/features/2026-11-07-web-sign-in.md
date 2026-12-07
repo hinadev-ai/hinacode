@@ -1,6 +1,5 @@
 # Sign in on the web app
 
-Status: Shipped
 Date: 2026-11-07
 
 ## Problem

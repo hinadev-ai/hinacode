@@ -1,6 +1,5 @@
 # Start a thread in a worktree from a branch or a pull request
 
-Status: Shipped
 Date: 2026-10-12
 
 ## Problem

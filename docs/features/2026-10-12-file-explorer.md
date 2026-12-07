@@ -1,6 +1,5 @@
 # Activity bar and file explorer
 
-Status: Shipped
 Date: 2026-10-12
 
 ## Problem

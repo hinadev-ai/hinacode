@@ -1,6 +1,5 @@
 # Settle quiet threads and archive settled ones after a set number of days
 
-Status: Shipped
 Date: 2026-11-06
 
 ## Problem

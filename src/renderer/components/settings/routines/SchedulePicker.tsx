@@ -17,7 +17,7 @@ import {
   toCron,
   weekAhead,
   weekdayName,
-} from "./schedule.ts"
+} from "../../../../shared/routineSchedule.ts"
 
 const repeatLabel = {
   none: m.routines_repeat_none,

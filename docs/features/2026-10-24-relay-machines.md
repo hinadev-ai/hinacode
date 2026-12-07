@@ -1,6 +1,5 @@
 # Relay machines: sign in once, see every machine
 
-Status: Shipped
 Date: 2026-10-24
 
 ## Problem
@@ -19,7 +18,7 @@ Devices sync when they sign in, when they start, every five minutes on the deskt
 
 ## Design
 
-This is T3 Code's T3 Connect shape (an account that lists the machines, devices that sign in to it) without its credential minting, because the relay has one owner. See [ADR 0021](../adr/0021-the-relay-holds-each-machines-pairing.md).
+This is T3 Code's T3 Connect shape (an account that lists the machines, devices that sign in to it) without per-machine credential minting. In the first version D1 stored the machine's pairing token; since [end-to-end encryption](2026-11-25-relay-e2ee.md) ([ADR 0027](../adr/0027-end-to-end-encryption-with-a-pinned-host-key.md)) it stores only direct addresses, port and the machine's X25519 public key, never a token.
 
 ### Data shape
 
@@ -75,7 +74,7 @@ A 401 from `GET /v1/machines` (this device was signed out) keeps every entry and
 ## Out of scope
 
 - Revoking one lost device. Each device holds its own credential, but the relay page only offers **Sign out all devices**.
-- Minting short-lived credentials on each machine, as T3 Code does, so the relay never holds a pairing token. ADR 0021 says when to switch.
+- Minting short-lived credentials on each machine, as T3 Code does. [End-to-end encryption](2026-11-25-relay-e2ee.md) later removed pairing tokens from D1 in favor of host and device public keys.
 - Hiding a machine from one device only.
 - Turning a hidden machine's tunnel off.
 

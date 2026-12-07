@@ -63,6 +63,12 @@ describe("html in markdown", () => {
     expect(html).toContain("today")
   })
 
+  test("keeps an unclosed block tag in prose as text inside its paragraph", () => {
+    expect(render("Raw HTML stays text: <div>, and the sentence goes on.\n\nNext paragraph.")).toBe(
+      "<p>Raw HTML stays text: &lt;div&gt;, and the sentence goes on.</p>\n<p>Next paragraph.</p>",
+    )
+  })
+
   test("renders br inside a table cell and details around markdown", () => {
     expect(render("| a |\n| --- |\n| one<br>two |")).toContain("one<br/>two")
     const folded = render("<details><summary>7 warnings</summary>\n\n- first\n- second\n\n</details>")

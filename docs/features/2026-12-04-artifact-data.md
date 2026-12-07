@@ -1,6 +1,5 @@
 # Artifact data
 
-Status: Shipped
 Date: 2026-12-04
 
 ## Problem

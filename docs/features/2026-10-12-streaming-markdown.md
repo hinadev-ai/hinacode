@@ -1,6 +1,5 @@
 # Bound Markdown updates during streaming
 
-Status: Shipped
 Date: 2026-10-12
 
 Issue #12 reports repeated full parsing of the growing trailing text part. The current component memo reuses unchanged parts, but each new trailing string requires another ReactMarkdown parse.

@@ -1,4 +1,5 @@
-import type { RoutineRunSource, RoutineRunStatus } from "../../../../shared/domain.ts"
+import type { RoutineRunSource, RoutineRunStatus, RoutineSchedule } from "../../../../shared/domain.ts"
+import { describeSchedule, type ScheduleSummary } from "../../../../shared/routineSchedule.ts"
 import { m } from "../../../paraglide/messages.js"
 import { getLocale } from "../../../paraglide/runtime.js"
 import { Badge } from "../../ui/badge.tsx"
@@ -36,3 +37,23 @@ export const formatTime = (iso: string | Date, timeZone?: string) =>
   }).format(typeof iso === "string" ? new Date(iso) : iso)
 
 export const localTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
+
+const summaryText = (summary: ScheduleSummary) => {
+  switch (summary.repeat) {
+    case "hourly":
+      return m.routines_describe_hourly(summary)
+    case "daily":
+      return m.routines_describe_daily(summary)
+    case "weekdays":
+      return m.routines_describe_weekdays(summary)
+    case "weekly":
+      return m.routines_describe_weekly(summary)
+    case "custom":
+      return summary.cron
+  }
+}
+
+export const scheduleLabel = ({ cron, timezone }: RoutineSchedule) => {
+  const label = summaryText(describeSchedule(cron, getLocale()))
+  return timezone === localTimeZone() ? label : `${label} (${timezone})`
+}

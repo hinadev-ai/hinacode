@@ -1,4 +1,5 @@
 import { useAtomRefresh, useAtomSet, useAtomValue } from "@effect/atom-react"
+import { useNavigate, useSearch } from "@tanstack/react-router"
 import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
 import {
@@ -40,11 +41,13 @@ import { SkeletonList } from "../ui/skeleton.tsx"
 
 export function ModelSettings() {
   const { defaultProvider } = useSettings(useSettingsEnvironment())
-  const [selected, setSelected] = useState<ProviderId>(defaultProvider)
+  const { provider: picked } = useSearch({ strict: false })
+  const navigate = useNavigate()
+  const selected = picked ?? defaultProvider
   const detailRef = useRef<HTMLElement>(null)
 
   const select = (provider: ProviderId) => {
-    startTransition(() => setSelected(provider))
+    startTransition(() => void navigate({ to: ".", search: (previous) => ({ ...previous, provider }), replace: true }))
     detailRef.current?.scrollIntoView({ block: "nearest" })
   }
 
@@ -375,7 +378,7 @@ function DefaultModelField({
         onValueChange={(next) => next !== null && void onSave(next === AGENT_DEFAULT ? null : next)}
       >
         <SelectTrigger id={inputId} className="w-56 min-w-0 shrink">
-          <SelectValue className="min-w-0 truncate" />
+          <SelectValue />
         </SelectTrigger>
         <SelectContent>
           {items.map((item) => (
@@ -436,7 +439,7 @@ function DefaultEffortField({ provider, model, onError }: DefaultEffortFieldProp
         onValueChange={(next) => next !== null && void save(next === AGENT_DEFAULT ? null : next)}
       >
         <SelectTrigger id={inputId} className="w-56 min-w-0 shrink">
-          <SelectValue className="min-w-0 truncate" />
+          <SelectValue />
         </SelectTrigger>
         <SelectContent>
           {items.map((item) => (
@@ -615,7 +618,7 @@ function AutoCompactField({ provider }: { provider: ProviderId }) {
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           placeholder={m.settings_auto_compact_default()}
-          className="w-32 shrink-0 tabular-nums"
+          className="field-sizing-content w-auto min-w-32 shrink-0 tabular-nums"
         />
         <span className="text-sm whitespace-nowrap text-muted-foreground">{m.settings_auto_compact_unit()}</span>
         <Button type="submit" variant="outline" disabled={next === current || pending}>
@@ -816,7 +819,7 @@ function ModelSelect({ inputId, models, current, onSave }: ModelSelectProps) {
   return (
     <Select items={items} value={current} onValueChange={(next) => void onSave(next)}>
       <SelectTrigger id={inputId} className="w-full">
-        <SelectValue placeholder={m.settings_models_pick()} className="min-w-0 truncate" />
+        <SelectValue placeholder={m.settings_models_pick()} />
       </SelectTrigger>
       <SelectContent>
         {items.map((item) => (

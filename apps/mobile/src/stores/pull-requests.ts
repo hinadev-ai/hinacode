@@ -5,6 +5,7 @@ import type {
   PullRequestFile,
   PullRequestGuideState,
   PullRequestLink,
+  PullRequestTimeline,
 } from "@shared/domain.ts"
 import { call, onEvent, RpcError } from "@/lib/connection"
 import { copy } from "@/lib/copy"
@@ -30,6 +31,7 @@ interface PullRequestsState {
   readonly details: Readonly<Record<string, Remote<PullRequestDetail>>>
   readonly files: Readonly<Record<string, Remote<readonly PullRequestFile[]>>>
   readonly guides: Readonly<Record<string, Remote<PullRequestGuideState>>>
+  readonly timelines: Readonly<Record<string, Remote<PullRequestTimeline>>>
   readonly codeView: CodeView
   readonly load: () => Promise<void>
   readonly loadThread: (threadId: string) => Promise<void>
@@ -39,6 +41,7 @@ interface PullRequestsState {
   readonly loadDetail: (url: string, options?: { readonly force?: boolean }) => Promise<void>
   readonly loadFiles: (url: string, head: string, options?: { readonly force?: boolean }) => Promise<void>
   readonly loadGuide: (url: string, options?: { readonly force?: boolean }) => Promise<void>
+  readonly loadTimeline: (url: string, head: string, options?: { readonly force?: boolean }) => Promise<void>
   readonly setCodeView: (view: CodeView) => void
 }
 
@@ -73,7 +76,7 @@ export const usePullRequests = create<PullRequestsState>()((set, get) => {
   const inflight = { pullRequests: new Map<string, Promise<void>>(), details: new Map<string, Promise<void>>() }
   const codeReads = new Map<string, Promise<void>>()
 
-  function readCode<K extends "files" | "guides", T>(
+  function readCode<K extends "files" | "guides" | "timelines", T>(
     slot: K,
     key: string,
     force: boolean,
@@ -151,6 +154,7 @@ export const usePullRequests = create<PullRequestsState>()((set, get) => {
     details: {},
     files: {},
     guides: {},
+    timelines: {},
     codeView: "files",
     load: async () => {
       const ownPushed = new Set<string>()
@@ -213,6 +217,10 @@ export const usePullRequests = create<PullRequestsState>()((set, get) => {
       readCode("files", filesKey(url, head), options?.force === true, () => call("github.pullRequestFiles", { url })),
     loadGuide: (url, options) =>
       readCode("guides", url, options?.force === true, () => call("pullRequestGuides.get", { url })),
+    loadTimeline: (url, head, options) =>
+      readCode("timelines", filesKey(url, head), options?.force === true, () =>
+        call("github.pullRequestTimeline", { url }),
+      ),
     setCodeView: (codeView) => set({ codeView }),
   }
 })
@@ -225,3 +233,6 @@ export const loadFilesAtom = loaderFamily((url: string, head: string) => usePull
 
 export const loadGuideAtom = loaderFamily((url: string) => usePullRequests.getState().loadGuide(url))
 
+export const loadTimelineAtom = loaderFamily((url: string, head: string) =>
+  usePullRequests.getState().loadTimeline(url, head),
+)

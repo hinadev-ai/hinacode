@@ -1,6 +1,5 @@
 # Resizable panels
 
-Status: Shipped
 Date: 2026-10-12
 
 The sidebar and docked thread details panel resize by pointer or keyboard. Their widths persist in local storage, and so do the terminal drawer height, the Files tree height and the Git graph split. The details panel keeps separate normal and wide preferences, so opening a file or diff does not overwrite the width used for other views. Double-click restores the default for the current size.

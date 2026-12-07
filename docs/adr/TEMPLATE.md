@@ -1,11 +1,8 @@
 # NNNN. Decision title
 
-Status: Proposed | Accepted | Superseded by NNNN
-Date: YYYY-MM-DD
-
 ## Context
 
-The forces at play and the constraint that makes this decision necessary now.
+The forces at play and why this decision is hard to reverse.
 
 ## Decision
 

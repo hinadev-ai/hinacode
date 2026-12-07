@@ -3,6 +3,7 @@ import type { KeyboardEvent } from "react"
 import { flushSync } from "react-dom"
 import type { Thread } from "../../../shared/domain.ts"
 import { m } from "../../paraglide/messages.js"
+import { scrollIntoViewNearest } from "../../lib/scrollIntoViewNearest.ts"
 import { type BrowserTab, selectBrowserTabs, useBrowserTabs } from "../../stores/browserTabs.ts"
 import { Button } from "../ui/button.tsx"
 import { CloseIcon, GlobeIcon, PlusIcon } from "@hinacode/icons"
@@ -89,6 +90,7 @@ function Tab({ threadId, tab, selected, closable }: TabProps) {
     >
       <button
         type="button"
+        ref={selected ? scrollIntoViewNearest : undefined}
         role="tab"
         id={browserTabId(threadId, tab.id)}
         aria-selected={selected}

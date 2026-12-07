@@ -1,6 +1,5 @@
 # Fewer Keychain prompts
 
-Status: Shipped
 Date: 2026-10-16
 
 ## Problem

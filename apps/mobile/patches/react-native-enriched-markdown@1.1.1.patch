@@ -1,3 +1,73 @@
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownInternalText.kt b/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownInternalText.kt
+index 0c27211fbd6bbfe2196f9b850f294ff0beb8d90d..9f8b9f24288b926f1c2287d35385eeb2674962f6 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownInternalText.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownInternalText.kt
+@@ -14,6 +14,7 @@ import com.swmansion.enriched.markdown.spoiler.SpoilerOverlay
+ import com.swmansion.enriched.markdown.spoiler.SpoilerOverlayDrawer
+ import com.swmansion.enriched.markdown.utils.text.interaction.CheckboxTouchHelper
+ import com.swmansion.enriched.markdown.utils.text.view.LinkLongPressMovementMethod
++import com.swmansion.enriched.markdown.utils.text.view.releaseFocusAfterTap
+ import com.swmansion.enriched.markdown.utils.text.view.SelectionMenuConfig
+ import com.swmansion.enriched.markdown.utils.text.view.applySelectableState
+ import com.swmansion.enriched.markdown.utils.text.view.cancelJSTouchForCheckboxTap
+@@ -116,6 +117,7 @@ class EnrichedMarkdownInternalText
+         return true
+       }
+       val result = super.onTouchEvent(event)
++      releaseFocusAfterTap(event)
+       when (event.action) {
+         MotionEvent.ACTION_DOWN -> cancelJSTouchForLinkTap(event)
+         else -> reallowParentInterceptIfLinkReleased()
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownText.kt b/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownText.kt
+index f3bb9122d27d80746b9b8ed07ca5247f080a25d0..5c3d603da94ce8fd7237734205cf25cfad642971 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownText.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownText.kt
+@@ -36,6 +36,7 @@ import com.swmansion.enriched.markdown.utils.text.interaction.CheckboxTouchHelpe
+ import com.swmansion.enriched.markdown.utils.text.view.CodeBlockPressHost
+ import com.swmansion.enriched.markdown.utils.text.view.ImagePressHost
+ import com.swmansion.enriched.markdown.utils.text.view.LinkLongPressMovementMethod
++import com.swmansion.enriched.markdown.utils.text.view.releaseFocusAfterTap
+ import com.swmansion.enriched.markdown.utils.text.view.SelectionMenuConfig
+ import com.swmansion.enriched.markdown.utils.text.view.applySelectableState
+ import com.swmansion.enriched.markdown.utils.text.view.applySelectionColors
+@@ -592,6 +593,7 @@ class EnrichedMarkdownText
+         return true
+       }
+       val result = super.onTouchEvent(event)
++      releaseFocusAfterTap(event)
+       when (event.action) {
+         MotionEvent.ACTION_DOWN -> cancelJSTouchForLinkTap(event)
+         else -> reallowParentInterceptIfLinkReleased()
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/utils/text/view/TextViewSetup.kt b/android/src/main/java/com/swmansion/enriched/markdown/utils/text/view/TextViewSetup.kt
+index 4b2ad01589e62a7f443df66545a0d6d66d8432af..85237961c33533c8910c7420964e6d3a8e788984 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/utils/text/view/TextViewSetup.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/utils/text/view/TextViewSetup.kt
+@@ -6,7 +6,9 @@ import android.text.GetChars
+ import android.text.Spannable
+ import android.text.SpannableString
+ import android.text.SpannableStringBuilder
++import android.view.MotionEvent
+ import android.view.textclassifier.TextClassifier
++import android.widget.TextView
+ import androidx.appcompat.widget.AppCompatTextView
+ import androidx.core.view.ViewCompat
+ import com.swmansion.enriched.markdown.accessibility.AccessibleMarkdownTextView
+@@ -111,6 +113,15 @@ fun AccessibleMarkdownTextView.setupAsMarkdownTextView() {
+   ViewCompat.setAccessibilityDelegate(this, accessibilityHelper)
+ }
+ 
++/**
++ * A selectable view takes focus on every tap. A ScrollView scrolls its focused child into view
++ * when it resizes, ignoring transforms, so a focused reply in an inverted list jumps the list.
++ * Call after `super.onTouchEvent`, once a tap that dismissed a selection has collapsed it.
++ */
++fun TextView.releaseFocusAfterTap(event: MotionEvent) {
++  if (event.actionMasked == MotionEvent.ACTION_UP && !hasSelection()) clearFocus()
++}
++
+ fun AppCompatTextView.applySelectableState(selectable: Boolean) {
+   if (isTextSelectable == selectable) return
+   setTextIsSelectable(selectable)
 diff --git a/postinstall.mjs b/postinstall.mjs
 index 8ae2eee851112137c62357af3324e1352a29a3e6..b4b690b6dd3885cd05b954bfdb5265d39082fad1 100644
 --- a/postinstall.mjs

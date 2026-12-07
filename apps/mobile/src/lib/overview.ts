@@ -124,3 +124,17 @@ export function sortIssues(issues: readonly LinearIssue[]): LinearIssue[] {
 }
 
 export const issueDraft = (issue: LinearIssue) => `${issue.identifier} ${issue.title}`
+
+export function matchesOverviewQuery(row: OverviewPullRequest, threadTitle: string | undefined, query: string) {
+  const needle = query.trim().toLowerCase()
+  if (needle === "") return true
+  const { pullRequest } = row
+  return [
+    pullRequestReference(row.url),
+    threadTitle,
+    pullRequest?.title,
+    pullRequest?.author,
+    pullRequest?.headRefName,
+    pullRequest === null ? undefined : `#${pullRequest.number}`,
+  ].some((field) => field?.toLowerCase().includes(needle) === true)
+}

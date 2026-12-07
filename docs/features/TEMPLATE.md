@@ -1,6 +1,5 @@
 # Feature name
 
-Status: Draft | Building | Shipped
 Date: YYYY-MM-DD
 
 ## Problem

@@ -1,6 +1,5 @@
 # Snooze threads
 
-Status: Shipped
 Date: 2026-10-26
 
 ## Problem

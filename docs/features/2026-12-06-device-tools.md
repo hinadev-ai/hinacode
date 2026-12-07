@@ -1,6 +1,5 @@
 # Device tools across machines
 
-Status: Shipped
 Date: 2026-12-06
 
 ## Problem

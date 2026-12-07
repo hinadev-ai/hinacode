@@ -16,7 +16,8 @@ export function ActivityTray({ thread, messages }: { thread: Thread; messages: r
   const theme = useTheme()
   const [open, setOpen] = useState<Line | null>(null)
   const subagents = inFlight(useThreadSubagents(thread.id))
-  const todos = messages === undefined ? [] : visibleTodos(messages, isThreadBusy(thread.status))
+  const busy = isThreadBusy(thread.status)
+  const todos = messages === undefined ? [] : visibleTodos(messages, thread)
   if (subagents.length === 0 && todos.length === 0) return null
   const toggle = (line: Line) => setOpen(open === line ? null : line)
 
@@ -38,7 +39,7 @@ export function ActivityTray({ thread, messages }: { thread: Thread; messages: r
         <View style={[styles.divider, { backgroundColor: theme.border }]} />
       )}
       {todos.length > 0 && (
-        <TodoActivity todos={todos} expanded={open === "todos"} onToggle={() => toggle("todos")} />
+        <TodoActivity todos={todos} busy={busy} expanded={open === "todos"} onToggle={() => toggle("todos")} />
       )}
     </View>
   )

@@ -5,6 +5,7 @@ import { Events } from "./Events.ts"
 import { COMMAND_NOT_FOUND_EXIT_CODE, CommandError } from "./Git.ts"
 import {
   ApprovalsJson,
+  CommitsJson,
   DiffsJson,
   diffStat,
   GitLab,
@@ -15,12 +16,15 @@ import {
   JobsJson,
   layer,
   MergeRequestJson,
+  MergeRequestListJson,
   mergeRequestUrlIn,
   NotesJson,
   pipelineChecks,
   toCheckRuns,
   toPullRequest,
+  toPullRequestCommits,
   toPullRequestDetail,
+  toPullRequestListItems,
 } from "./GitLab.ts"
 import * as fixtures from "./GitLab.fixtures.ts"
 
@@ -200,6 +204,7 @@ describe("toPullRequestDetail", () => {
         createdAt: "2026-11-08T11:00:00.000Z",
         url: `${OPEN_URL}#note_2002`,
         location: { path: ".gitlab-ci.yml", line: 443, side: "RIGHT" },
+        pending: false,
       },
       {
         id: "2003",
@@ -209,6 +214,7 @@ describe("toPullRequestDetail", () => {
         createdAt: "2026-11-08T11:05:00.000Z",
         url: `${OPEN_URL}#note_2003`,
         location: { path: ".gitlab-ci.yml", line: 440, side: "LEFT" },
+        pending: false,
       },
       {
         id: "2004",
@@ -218,6 +224,7 @@ describe("toPullRequestDetail", () => {
         createdAt: "2026-11-08T12:00:00.000Z",
         url: `${OPEN_URL}#note_2004`,
         location: null,
+        pending: false,
       },
       {
         id: "2005",
@@ -227,6 +234,7 @@ describe("toPullRequestDetail", () => {
         createdAt: "2026-11-08T12:30:00.000Z",
         url: `${OPEN_URL}#note_2005`,
         location: null,
+        pending: false,
       },
     ])
   })
@@ -245,6 +253,75 @@ describe("toPullRequestDetail", () => {
 
 const failure = (exitCode: number, stderr: string) =>
   gitLabErrorOf("gitlab.example.com", new CommandError({ command: "glab", args: ["api"], exitCode, stderr }))
+
+const listProject = { hostname: "gitlab.com", path: "gitlab-org/cli" }
+const openList = Schema.decodeUnknownSync(MergeRequestListJson)(fixtures.openMergeRequests)
+
+const viewerFlags = (viewer: string | null) =>
+  toPullRequestListItems(listProject, openList, viewer).map(({ viewerIsAuthor, viewerReviewRequested }) => [
+    viewerIsAuthor,
+    viewerReviewRequested,
+  ])
+
+describe("toPullRequestListItems", () => {
+  test("maps each open merge request without a read per row", () => {
+    expect(toPullRequestListItems(listProject, openList, "someone")).toStrictEqual([
+      {
+        url: "https://gitlab.com/gitlab-org/cli/-/merge_requests/4659",
+        number: 4659,
+        title: "feat(minder): fetch and save the policy snapshot of a project",
+        status: "open",
+        checks: null,
+        review: "reviewRequired",
+        author: "jeanvdw",
+        headRefName: "634678-fetch-tool-call-snapshot",
+        baseRefName: "main",
+        additions: 0,
+        deletions: 0,
+        updatedAt: "2026-12-06T23:24:00.959Z",
+        viewerIsAuthor: false,
+        viewerReviewRequested: false,
+      },
+      expect.objectContaining({ number: 4658, status: "draft", review: "changesRequested" }),
+    ])
+  })
+
+  test("tells which merge requests the viewer wrote or is asked to review", () => {
+    expect(viewerFlags("jeanvdw")).toStrictEqual([
+      [true, false],
+      [false, false],
+    ])
+    expect(viewerFlags("kjamoralin")).toStrictEqual([
+      [false, false],
+      [false, true],
+    ])
+    expect(viewerFlags(null)).toStrictEqual([
+      [false, false],
+      [false, false],
+    ])
+  })
+
+  test("reads a pipeline status when the list carries one", () => {
+    const withPipeline = Schema.decodeUnknownSync(MergeRequestListJson)([
+      { ...fixtures.openMergeRequests[0], head_pipeline: { id: 1, status: "failed" } },
+    ])
+    expect(toPullRequestListItems(listProject, withPipeline, null)[0]?.checks).toBe("failing")
+  })
+})
+
+describe("toPullRequestCommits", () => {
+  test("keeps GitLab's newest-first order", () => {
+    const commits = toPullRequestCommits(Schema.decodeUnknownSync(CommitsJson)(fixtures.commits4657))
+    expect(commits.map(({ oid, headline, author }) => ({ oid: oid.slice(0, 7), headline, author }))).toStrictEqual([
+      { oid: "5e4d9bd", headline: "fix(iostreams): log invalid COLUMNS values via dbg.Debugf", author: "Anudeep" },
+      {
+        oid: "5b291d4",
+        headline: "feat(iostreams): respect COLUMNS environment variable for terminal width",
+        author: "Anudeep",
+      },
+    ])
+  })
+})
 
 describe("gitLabErrorOf", () => {
   test("reads a missing binary, a signed-out host and an API message", () => {

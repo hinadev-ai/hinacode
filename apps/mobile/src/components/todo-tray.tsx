@@ -28,19 +28,19 @@ const todoKeys = (todos: ReadonlyArray<Todo>): Array<[string, Todo]> => {
 const todoColor = (theme: Palette, status: TodoStatus) =>
   status === "completed" ? theme.textMuted : status === "in_progress" ? theme.token : theme.border
 
-function TodoIcon({ status }: { status: TodoStatus }) {
+function TodoIcon({ status, busy }: { status: TodoStatus; busy: boolean }) {
   const theme = useTheme()
-  if (status === "in_progress") return <Spinner size={14} color={theme.text} />
-  return <Icon name={statusIcon[status]} size={14} color={theme.textMuted} />
+  if (status !== "in_progress") return <Icon name={statusIcon[status]} size={14} color={theme.textMuted} />
+  return busy ? <Spinner size={14} color={theme.text} /> : <Icon name="Circle" size={14} color={theme.text} />
 }
 
-function TodoRow({ todo }: { todo: Todo }) {
+function TodoRow({ todo, busy }: { todo: Todo; busy: boolean }) {
   const theme = useTheme()
   const settled = todo.status === "completed" || todo.status === "cancelled"
   return (
     <View style={styles.row}>
       <View style={styles.rowIcon}>
-        <TodoIcon status={todo.status} />
+        <TodoIcon status={todo.status} busy={busy} />
       </View>
       <Text
         style={[
@@ -57,10 +57,12 @@ function TodoRow({ todo }: { todo: Todo }) {
 
 export function TodoActivity({
   todos,
+  busy,
   expanded,
   onToggle,
 }: {
   todos: readonly Todo[]
+  busy: boolean
   expanded: boolean
   onToggle: () => void
 }) {
@@ -84,7 +86,7 @@ export function TodoActivity({
         <Text style={[styles.progress, { color: theme.textMuted }]}>{progress}</Text>
         {current !== undefined && (
           <View style={styles.current}>
-            <TodoIcon status={current.status} />
+            <TodoIcon status={current.status} busy={busy} />
             <Text numberOfLines={1} style={[styles.currentText, { color: theme.text }]}>
               {current.text}
             </Text>
@@ -104,7 +106,7 @@ export function TodoActivity({
             contentContainerStyle={styles.list}
           >
             {todoKeys(todos).map(([key, todo]) => (
-              <TodoRow key={key} todo={todo} />
+              <TodoRow key={key} todo={todo} busy={busy} />
             ))}
           </ScrollView>
         </FadeIn>

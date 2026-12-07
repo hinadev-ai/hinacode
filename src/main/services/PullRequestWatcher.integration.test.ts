@@ -100,7 +100,9 @@ const detailFor = (url: string, overrides: Partial<PullRequestDetail> = {}): Pul
   labels: [],
   assignees: [],
   reviewers: [],
+  autoMerge: false,
   comments: [],
+  reviewThreads: [],
   checkRuns: [],
   ...overrides,
 })

@@ -1,6 +1,5 @@
 # boat.dev sandboxes as machines
 
-Status: Building
 Date: 2026-11-07
 
 ## Problem

@@ -1,6 +1,5 @@
 # Thread switcher
 
-Status: Shipped
 Date: 2026-10-26
 
 ## Problem

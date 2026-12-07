@@ -1,7 +1,11 @@
 import { useAtomMount } from "@effect/atom-react"
+import {
+  assistantPresentation,
+  foldedParts,
+  type IndexedMessagePart,
+  presentationBlocks,
+} from "@shared/activityFold.ts"
 import type { Compaction } from "@shared/agent.ts"
-import { collapsedParts } from "@shared/activityFold.ts"
-import { formatWorkDuration } from "@shared/workDuration.ts"
 import {
   type Message,
   type MessagePart,
@@ -10,20 +14,30 @@ import {
   spawnsSubagent,
   type Thread,
 } from "@shared/domain.ts"
-import { isOwnPart } from "@shared/compactTranscript.ts"
 import { useFocusEffect } from "expo-router"
-import { useEffect, useRef, useState } from "react"
-import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
+import { type Ref, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react"
+import {
+  ActivityIndicator,
+  FlatList,
+  type HostInstance,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native"
 import { ArtifactCard } from "@/components/artifact-card"
+import { AttachmentView } from "@/components/attachment-view"
 import { Flash } from "@/components/flash"
 import { Composer } from "@/components/composer"
 import { liquidGlass } from "@/components/glass"
 import { Icon } from "@/components/icon"
 import { Markdown } from "@/components/markdown"
-import { FadeIn, Pulse, Rotate } from "@/components/motion"
+import { FadeIn, Pulse } from "@/components/motion"
 import { ActivityTray } from "@/components/activity-tray"
+import { RunActivity } from "@/components/run-activity"
 import { SubagentCall } from "@/components/subagents"
-import { FileChangeRow, ToolCallRow } from "@/components/tool-call"
+import { FileChangeRow, ReasoningRow, ToolCallRow, ToolGroup } from "@/components/tool-call"
 import { Button, Notice } from "@/components/ui"
 import { rise } from "@/constants/motion"
 import { HIT, mono, radius } from "@/constants/theme"
@@ -31,6 +45,7 @@ import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
 import { motion } from "@/lib/motion"
 import { call } from "@/lib/connection"
+import { latestActivity } from "@/lib/tool-call"
 import {
   ApprovalCard,
   InterruptedCallout,
@@ -46,23 +61,39 @@ import { useThreadRoot } from "@/stores/threads"
 
 const CARD_PADDING = 12
 const TRANSCRIPT_PADDING = 16
-const MAX_SCROLL_ATTEMPTS = 40
+const JUMP_RETRY_MS = 50
+const JUMP_ATTEMPTS = 60
+const FLASH_MS = 2100
 
 type CopyKey = Parameters<typeof copy>[0]
 
 const risesInFlippedCell = { ...rise.initial, y: -rise.initial.y }
 
+const indexOfMessage = (threadId: string, messageId: string) => {
+  const current = useMessages.getState().byThread[threadId]
+  if (current?.status !== "ready") return -1
+  const forward = current.messages.findIndex((message) => message.id === messageId)
+  return forward === -1 ? -1 : current.messages.length - 1 - forward
+}
+
+export interface ChatHandle {
+  readonly jumpTo: (messageId: string) => void
+}
+
 export function Chat({
   thread,
   active,
   focusMessageId,
+  ref,
 }: {
   thread: Thread
   active: boolean
   focusMessageId?: string
+  ref?: Ref<ChatHandle>
 }) {
   const theme = useTheme()
   const history = useMessages((state) => state.byThread[thread.id])
+  const refreshing = useMessages((state) => state.refreshing.has(thread.id))
   const root = useThreadRoot(thread)
 
   useFocusEffect(() => {
@@ -78,29 +109,118 @@ export function Chat({
   const newestFirst = messages === undefined ? [] : [...messages].reverse()
   const arrivedAfterOpening = (newestFirstIndex: number) => newestFirst.length - 1 - newestFirstIndex > openedAt
   const [dockHeight, setDockHeight] = useState(0)
-  const focusIndex =
-    focusMessageId === undefined ? -1 : newestFirst.findIndex((message) => message.id === focusMessageId)
+  const [handledFocus, setHandledFocus] = useState<string>()
+  const [flashingId, setFlashingId] = useState<string>()
+  const pendingFocus = focusMessageId !== undefined && focusMessageId !== handledFocus ? focusMessageId : undefined
+  const transcript = useRef<FlatList<Message>>(null)
+  const cells = useRef(new Map<string, HostInstance>())
+  const scrollOffset = useRef(0)
+  const jump = useRef<{ id: string; attempt: number; flash: boolean } | null>(null)
+  const jumpTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const stopJump = () => {
+    jump.current = null
+    if (jumpTimer.current !== null) {
+      clearTimeout(jumpTimer.current)
+      jumpTimer.current = null
+    }
+  }
+
+  const triggerFlash = (messageId: string) => {
+    setFlashingId(messageId)
+    if (flashTimer.current !== null) clearTimeout(flashTimer.current)
+    flashTimer.current = setTimeout(() => {
+      flashTimer.current = null
+      setFlashingId(undefined)
+    }, FLASH_MS)
+  }
+
+  const aimAtJump = () => {
+    jumpTimer.current = null
+    const target = jump.current
+    const list = transcript.current
+    if (target === null || list === null) {
+      jump.current = null
+      return
+    }
+    if (target.attempt >= JUMP_ATTEMPTS) {
+      jump.current = null
+      return
+    }
+    const index = indexOfMessage(thread.id, target.id)
+    if (index === -1) {
+      jump.current = null
+      return
+    }
+    target.attempt += 1
+    const cell = cells.current.get(target.id)
+    if (cell === undefined) {
+      list.scrollToIndex({ index, viewPosition: 1, viewOffset: -TRANSCRIPT_PADDING, animated: false })
+    } else {
+      if (target.flash) {
+        target.flash = false
+        triggerFlash(target.id)
+        setHandledFocus(target.id)
+      }
+      cell.measureInWindow((_cellX, cellTop) =>
+        list.getNativeScrollRef()?.measureInWindow((_listX, listTop) => {
+          const shift = listTop + TRANSCRIPT_PADDING - cellTop
+          if (Math.abs(shift) > 1) list.scrollToOffset({ offset: scrollOffset.current + shift, animated: false })
+        }),
+      )
+    }
+    jumpTimer.current = setTimeout(aimAtJump, JUMP_RETRY_MS)
+  }
+
+  const startJump = (messageId: string, flash: boolean) => {
+    if (indexOfMessage(thread.id, messageId) === -1) return
+    if (jump.current?.id === messageId) {
+      if (flash) jump.current.flash = true
+      return
+    }
+    stopJump()
+    jump.current = { id: messageId, attempt: 0, flash }
+    aimAtJump()
+  }
+
+  const focusJump = useEffectEvent((messageId: string) => {
+    startJump(messageId, true)
+  })
+
+  useEffect(
+    () => () => {
+      jump.current = null
+      if (jumpTimer.current !== null) {
+        clearTimeout(jumpTimer.current)
+        jumpTimer.current = null
+      }
+      if (flashTimer.current !== null) {
+        clearTimeout(flashTimer.current)
+        flashTimer.current = null
+      }
+    },
+    [],
+  )
+
+  const focusIndex = pendingFocus === undefined ? -1 : newestFirst.findIndex((message) => message.id === pendingFocus)
   const pageBeforeFocus =
-    focusMessageId !== undefined && focusIndex === -1 && history?.status === "ready" && history.hasEarlier
+    pendingFocus !== undefined && focusIndex === -1 && history?.status === "ready" && !refreshing && history.hasEarlier
       ? messages?.[0]?.id
       : undefined
-  const list = useRef<FlatList<Message>>(null)
-  const scrollAttempts = useRef(0)
-  const scrolledTo = useRef<string>(undefined)
 
   useEffect(() => {
     if (pageBeforeFocus !== undefined) void useMessages.getState().loadEarlier(thread.id)
   }, [pageBeforeFocus, thread.id])
 
   useEffect(() => {
-    if (focusIndex === -1 || scrolledTo.current === focusMessageId) return
-    scrolledTo.current = focusMessageId
-    const frame = requestAnimationFrame(() =>
-      list.current?.scrollToIndex({ index: focusIndex, viewPosition: 0.5, animated: false }),
-    )
-    return () => cancelAnimationFrame(frame)
-  }, [focusIndex, focusMessageId])
+    if (pendingFocus === undefined || focusIndex === -1 || refreshing) return
+    focusJump(pendingFocus)
+  }, [pendingFocus, focusIndex, refreshing])
 
+  useImperativeHandle(ref, () => ({
+    jumpTo: (messageId) => startJump(messageId, false),
+  }))
   const handOver = handOverRequest(useThreadVm(thread.id))
   const hasRequests =
     handOver !== undefined ||
@@ -121,7 +241,7 @@ export function Chat({
         </View>
       ) : (
         <FlatList
-          ref={list}
+          ref={transcript}
           testID="transcript"
           accessibilityLabel={copy("mobile_chat_transcript")}
           style={styles.flex}
@@ -129,26 +249,48 @@ export function Chat({
           data={newestFirst}
           keyExtractor={(message) => message.id}
           renderItem={({ item, index }) => (
-            <motion.View
-              initial={arrivedAfterOpening(index) && risesInFlippedCell}
-              animate={rise.animate}
+            <View
+              collapsable={false}
+              ref={(cell) => {
+                if (cell === null) return
+                cells.current.set(item.id, cell)
+                return () => {
+                  cells.current.delete(item.id)
+                }
+              }}
             >
-              {index === focusIndex && <Flash style={styles.focusFlash} />}
-              <MessageView message={item} root={root} />
-            </motion.View>
+              <motion.View
+                initial={arrivedAfterOpening(index) && risesInFlippedCell}
+                animate={rise.animate}
+              >
+                {item.id === flashingId && <Flash style={styles.focusFlash} />}
+                <MessageView message={item} root={root} />
+              </motion.View>
+            </View>
           )}
           initialNumToRender={4}
           maxToRenderPerBatch={2}
           windowSize={9}
           contentContainerStyle={[styles.transcript, liquidGlass && { paddingTop: dockHeight + 16 }]}
+          scrollEventThrottle={16}
+          onScroll={(event) => {
+            scrollOffset.current = event.nativeEvent.contentOffset.y
+          }}
+          onScrollBeginDrag={() => {
+            stopJump()
+            if (focusMessageId !== undefined) setHandledFocus(focusMessageId)
+          }}
+          onScrollToIndexFailed={({ highestMeasuredFrameIndex }) => {
+            const current = useMessages.getState().byThread[thread.id]
+            const count = current?.status === "ready" ? current.messages.length : 0
+            if (highestMeasuredFrameIndex >= 0 && highestMeasuredFrameIndex < count) {
+              transcript.current?.scrollToIndex({ index: highestMeasuredFrameIndex, viewPosition: 1, animated: false })
+            }
+          }}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
-          onScrollToIndexFailed={({ index, highestMeasuredFrameIndex }) => {
-            if (scrollAttempts.current >= MAX_SCROLL_ATTEMPTS) return
-            scrollAttempts.current += 1
-            list.current?.scrollToIndex({ index: highestMeasuredFrameIndex, animated: false })
-            setTimeout(() => list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: false }), 50)
-          }}
+          // FIXME: On Android a tapped reply takes focus, and the ScrollView scrolls it into view by its unflipped position, which jumps an inverted list.
+          scrollsChildToFocus={false}
           onEndReached={() => void useMessages.getState().loadEarlier(thread.id)}
           onEndReachedThreshold={1}
           ListFooterComponent={
@@ -255,11 +397,31 @@ function QueuedRow({ threadId, message }: { threadId: string; message: QueuedMes
 function MessageView({ message, root }: { message: Message; root: string | null }) {
   const theme = useTheme()
   if (message.role !== "user") return <AssistantMessage message={message} root={root} />
+  const attachments = message.parts.flatMap((part) => (part.type === "attachment" ? [part.attachment] : []))
+  const bodyParts = message.parts.filter(
+    (part) => part.type !== "attachment" && (part.type !== "text" || part.text !== ""),
+  )
   return (
-    <View accessibilityLabel={copy("mobile_chat_you")} style={[styles.user, { backgroundColor: theme.surface }]}>
-      {message.parts.map((part, index) => (
-        <PartView key={index} part={part} threadId={message.threadId} />
-      ))}
+    <View accessibilityLabel={copy("mobile_chat_you")} style={styles.userGroup}>
+      {attachments.length > 0 && (
+        <View style={styles.userAttachments}>
+          {attachments.map((attachment) => (
+            <AttachmentView
+              key={attachment.id}
+              attachment={attachment}
+              threadId={message.threadId}
+              compact={attachments.length > 1}
+            />
+          ))}
+        </View>
+      )}
+      {bodyParts.length > 0 && (
+        <View style={[styles.user, { backgroundColor: theme.surface }]}>
+          {bodyParts.map((part, index) => (
+            <PartView key={index} part={part} threadId={message.threadId} />
+          ))}
+        </View>
+      )}
     </View>
   )
 }
@@ -274,39 +436,28 @@ export function AssistantMessage({
   foldsActivity?: boolean
 }) {
   const [activityShown, setActivityShown] = useState(false)
-  const parts = message.parts.filter(isOwnPart)
-  const { completedAt } = message
-  const streaming = completedAt === null
-  const durationMs = completedAt === null ? NaN : Date.parse(completedAt) - Date.parse(message.createdAt)
-  const folded = foldsActivity && durationMs >= 0
+  const presentation = assistantPresentation(message, foldsActivity)
+  const { parts } = presentation
+  const streaming = message.completedAt === null
   if (!streaming && parts.length === 0) return null
-  const writingIndex = streaming && parts.at(-1)?.type === "text" ? parts.length - 1 : undefined
-  const collapsed = new Set(collapsedParts(parts.map((part, index) => ({ part, index }))).map(({ index }) => index))
+  const folded = foldedParts(presentation)
+  const shown = new Set(folded)
+  const hidden = parts.filter((part) => !shown.has(part))
+  const last = parts.at(-1)
+  const writingIndex = streaming && last?.part.type === "text" ? last.index : undefined
   return (
     <View aria-busy={streaming} style={styles.reply}>
-      {folded && (
-        <WorkedFor
-          durationMs={durationMs}
-          expanded={activityShown}
-          onToggle={collapsed.size < parts.length ? () => setActivityShown(!activityShown) : undefined}
-        />
+      {presentation.kind !== "inline" && (
+        <RunActivity
+          status={presentation}
+          latest={presentation.kind === "running" ? latestActivity(hidden) : undefined}
+          open={activityShown}
+          onOpenChange={hidden.length > 0 ? setActivityShown : undefined}
+        >
+          <AssistantParts parts={hidden} root={root} threadId={message.threadId} />
+        </RunActivity>
       )}
-      {parts.map((part, index) => {
-        const view =
-          part.type === "text" ? (
-            <ReplyText
-              key={index}
-              text={part.text}
-              done={index !== writingIndex}
-              root={root}
-              threadId={message.threadId}
-            />
-          ) : (
-            <PartView key={index} part={part} threadId={message.threadId} />
-          )
-        if (!folded || collapsed.has(index)) return view
-        return activityShown ? <FadeIn key={index}>{view}</FadeIn> : null
-      })}
+      <AssistantParts parts={folded} root={root} threadId={message.threadId} writingIndex={writingIndex} />
       {streaming && (parts.length === 0 || writingIndex !== undefined) && (
         <Pulse
           text={copy(writingIndex !== undefined ? "mobile_chat_writing" : "mobile_chat_thinking")}
@@ -315,6 +466,31 @@ export function AssistantMessage({
       )}
     </View>
   )
+}
+
+function AssistantParts({
+  parts,
+  root,
+  threadId,
+  writingIndex,
+}: {
+  parts: ReadonlyArray<IndexedMessagePart>
+  root: string | null
+  threadId: string
+  writingIndex?: number
+}) {
+  return presentationBlocks(parts).map((block) => {
+    const { index } = block
+    if (block.type === "tools") {
+      return <ToolGroup key={index} parts={block.parts} threadId={threadId} />
+    }
+    const { part } = block
+    return part.type === "text" ? (
+      <ReplyText key={index} text={part.text} done={index !== writingIndex} root={root} threadId={threadId} />
+    ) : (
+      <PartView key={index} part={part} threadId={threadId} />
+    )
+  })
 }
 
 function ReplyText({
@@ -337,46 +513,6 @@ function ReplyText({
   )
 }
 
-function WorkedFor({
-  durationMs,
-  expanded,
-  onToggle,
-}: {
-  durationMs: number
-  expanded: boolean
-  onToggle: (() => void) | undefined
-}) {
-  const theme = useTheme()
-  if (onToggle === undefined && durationMs < 1000) return null
-  const label = copy("mobile_chat_worked_for", { duration: formatWorkDuration(durationMs) })
-  const row = styles.workedFor
-  const text = (
-    <>
-      <Icon name="Clock" size={14} color={theme.textMuted} />
-      <Text numberOfLines={1} style={[styles.workedForText, { color: theme.textMuted }]}>
-        {label}
-      </Text>
-    </>
-  )
-  if (onToggle === undefined) return <View style={row}>{text}</View>
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityHint={copy(expanded ? "mobile_chat_hide_activity" : "mobile_chat_show_activity")}
-      aria-expanded={expanded}
-      hitSlop={WORKED_FOR_SLOP}
-      onPress={onToggle}
-      style={row}
-    >
-      {text}
-      <Rotate turned={expanded}>
-        <Icon name="ChevronRight" size={14} color={theme.textMuted} />
-      </Rotate>
-    </Pressable>
-  )
-}
-
 function PartView({ part, threadId }: { part: MessagePart; threadId: string }) {
   const theme = useTheme()
   switch (part.type) {
@@ -387,7 +523,7 @@ function PartView({ part, threadId }: { part: MessagePart; threadId: string }) {
         </Text>
       )
     case "reasoning":
-      return <Reasoning text={part.text} />
+      return <ReasoningRow text={part.text} />
     case "tool_call": {
       if (spawnsSubagent(part)) return <SubagentCall part={part} threadId={threadId} />
       if (publishesArtifact(part)) return <ArtifactCard part={part} threadId={threadId} />
@@ -396,9 +532,7 @@ function PartView({ part, threadId }: { part: MessagePart; threadId: string }) {
     case "file_change":
       return <FileChangeRow path={part.path} />
     case "attachment":
-      return (
-        <Text style={{ color: theme.textMuted }}>{copy("mobile_chat_attached", { name: part.attachment.name })}</Text>
-      )
+      return <AttachmentView attachment={part.attachment} threadId={threadId} />
     case "questions":
       return <Text style={[styles.text, { color: theme.text }]}>{part.text}</Text>
     case "compaction":
@@ -449,39 +583,6 @@ const compactionCopy = {
   failed: "mobile_chat_compaction_failed",
 } as const satisfies Record<Compaction["status"], CopyKey>
 
-function Reasoning({ text }: { text: string }) {
-  const theme = useTheme()
-  const [open, setOpen] = useState(false)
-  return (
-    <View>
-      <Pressable
-        accessibilityRole="button"
-        aria-expanded={open}
-        accessibilityLabel={copy("mobile_chat_reasoning")}
-        hitSlop={WORKED_FOR_SLOP}
-        onPress={() => setOpen(!open)}
-        style={styles.disclosure}
-      >
-        <Rotate turned={open}>
-          <Icon name="ChevronRight" size={14} color={theme.textMuted} />
-        </Rotate>
-        <Text style={{ color: theme.textMuted, fontSize: 13 }}>
-          {copy(open ? "mobile_chat_hide_reasoning" : "mobile_chat_reasoning")}
-        </Text>
-      </Pressable>
-      {open && (
-        <FadeIn>
-          <Text selectable style={[styles.reasoning, { color: theme.textMuted }]}>
-            {text}
-          </Text>
-        </FadeIn>
-      )}
-    </View>
-  )
-}
-
-const WORKED_FOR_HEIGHT = 28
-const WORKED_FOR_SLOP = { top: (HIT - WORKED_FOR_HEIGHT) / 2, bottom: (HIT - WORKED_FOR_HEIGHT) / 2 }
 const QUEUE_REMOVE_SIZE = 32
 const QUEUE_REMOVE_SLOP = (HIT - QUEUE_REMOVE_SIZE) / 2
 const QUEUE_MAX_HEIGHT = 168
@@ -520,9 +621,9 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   empty: { textAlign: "center", padding: 24, fontSize: 15 },
+  userGroup: { alignSelf: "flex-end", maxWidth: "85%", alignItems: "flex-end", gap: 6 },
+  userAttachments: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "flex-end", gap: 8 },
   user: {
-    alignSelf: "flex-end",
-    maxWidth: "85%",
     gap: 6,
     borderRadius: radius.xl,
     paddingHorizontal: 16,
@@ -531,15 +632,6 @@ const styles = StyleSheet.create({
   reply: { gap: 6 },
   text: { fontSize: 15, lineHeight: 22 },
   pulse: { fontSize: 12 },
-  workedFor: {
-    minHeight: WORKED_FOR_HEIGHT,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  workedForText: { flexShrink: 1, fontSize: 13, fontVariant: ["tabular-nums"] },
-  disclosure: { minHeight: WORKED_FOR_HEIGHT, flexDirection: "row", alignItems: "center", gap: 8 },
-  reasoning: { fontSize: 13, lineHeight: 19 },
   card: {
     marginHorizontal: 12,
     marginBottom: 8,

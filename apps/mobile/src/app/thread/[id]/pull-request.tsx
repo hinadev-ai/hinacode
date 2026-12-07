@@ -15,12 +15,16 @@ import { Stack, useLocalSearchParams } from "expo-router"
 import { type ReactNode, useState } from "react"
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
+import { GitHubAvatar } from "@/components/avatar"
+import { isIOS } from "@/components/glass"
 import { Icon, type IconName } from "@/components/icon"
 import { Markdown } from "@/components/markdown"
 import { FadeIn, PressableScale, Reveal, Rotate, Spinner } from "@/components/motion"
 import { LineCounts, PullRequestCode } from "@/components/pull-request-code"
+import { ReviewSheet } from "@/components/pull-request-review"
+import { PullRequestTimeline } from "@/components/pull-request-timeline"
 import { GroupedCard } from "@/components/grouped-card"
-import { OptionRow, Sheet } from "@/components/sheet"
+import { ActionRow, OptionRow, Sheet } from "@/components/sheet"
 import { Button, IconButton, Notice, Pill, Toggle, UnderlineTabs } from "@/components/ui"
 import { HIT, mono, radius } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
@@ -34,10 +38,11 @@ import { reviewLabel, reviewTone, statusGlyph, statusLabel } from "@/lib/pull-re
 import { filesKey, loadDetailAtom, usePullRequests } from "@/stores/pull-requests"
 import { useThreads } from "@/stores/threads"
 
-type Tab = "info" | "code"
+type Tab = "info" | "timeline" | "code"
 
 const tabs = [
   { value: "info", label: copy("mobile_pr_tab_info") },
+  { value: "timeline", label: copy("mobile_pr_tab_timeline") },
   { value: "code", label: copy("mobile_pr_tab_code") },
 ] as const
 
@@ -116,7 +121,6 @@ export default function PullRequestScreen() {
               link={link}
               tab={tab}
               onTabChange={setTab}
-              onChanged={reload}
             />
           )}
         </View>
@@ -151,14 +155,12 @@ function PullRequestView({
   link,
   tab,
   onTabChange,
-  onChanged,
 }: {
   detail: PullRequestDetail
   threadId: string
   link: PullRequestLink | null
   tab: Tab
   onTabChange: (tab: Tab) => void
-  onChanged: () => Promise<void>
 }) {
   const theme = useTheme()
   const watching = (link?.watch ?? null) !== null
@@ -179,9 +181,12 @@ function PullRequestView({
         <Text numberOfLines={1} style={[styles.branches, { color: theme.textMuted }]}>
           {detail.headRef} → {detail.baseRef}
         </Text>
-        <Text style={[styles.author, { color: theme.textMuted }]}>
-          {copy("mobile_pr_author", { author: detail.author })}
-        </Text>
+        <View style={styles.authorRow}>
+          {codeHostOfUrl(detail.url) === "github" && <GitHubAvatar login={detail.author} size={20} />}
+          <Text style={[styles.author, { color: theme.textMuted }]}>
+            {copy("mobile_pr_author", { author: detail.author })}
+          </Text>
+        </View>
       </View>
       <UnderlineTabs<Tab>
         tabs={tabs}
@@ -190,11 +195,9 @@ function PullRequestView({
         accessibilityLabel={copy("mobile_pr_view_label")}
         style={[styles.tabs, { borderBottomColor: theme.border }]}
       />
-      {tab === "code" ? (
-        <PullRequestCode detail={detail} />
-      ) : (
-        <Info detail={detail} threadId={threadId} watching={watching} onChanged={onChanged} />
-      )}
+      {tab === "code" && <PullRequestCode detail={detail} />}
+      {tab === "timeline" && <PullRequestTimeline detail={detail} />}
+      {tab === "info" && <Info detail={detail} threadId={threadId} watching={watching} />}
     </>
   )
 }
@@ -203,12 +206,10 @@ function Info({
   detail,
   threadId,
   watching,
-  onChanged,
 }: {
   detail: PullRequestDetail
   threadId: string
   watching: boolean
-  onChanged: () => Promise<void>
 }) {
   const theme = useTheme()
   const conflicting = isOpen(detail) && detail.mergeable === "conflicting"
@@ -240,7 +241,6 @@ function Info({
           <Markdown text={detail.body} root={null} />
         )}
       </Block>
-      {isOpen(detail) && <CloseButton detail={detail} onChanged={onChanged} />}
     </>
   )
 }
@@ -546,6 +546,7 @@ function ActionBar({
   const theme = useTheme()
   const insets = useSafeAreaInsets()
   const [picking, setPicking] = useState(false)
+  const [reviewing, setReviewing] = useState(false)
   const [chosenMethod, setMethod] = useState<MergeMethod>("squash")
   const { methods, method } = mergeChoice(detail?.url ?? "", chosenMethod)
   const { busy, error, run } = useGitHubAction(detail?.url ?? "", onChanged)
@@ -557,8 +558,19 @@ function ActionBar({
       copy("mobile_pr_merge_title", { method: mergeLabel(picked), number: numberLabelOf(detail) }),
       copy("mobile_pr_merge_body", { head: detail.headRef, base: detail.baseRef, host: hostNameOf(detail.url) }),
       mergeLabel(picked),
-      () => void run(() => call("github.merge", { url: detail.url, method: picked })),
+      () => void run(() => call("github.merge", { url: detail.url, method: picked, head: detail.head })),
       { destructive: false },
+    )
+  }
+
+  const close = () => {
+    if (detail === null) return
+    confirmAction(
+      copy("mobile_pr_close_title", { number: numberLabelOf(detail) }),
+      copy("mobile_pr_close_body", { host: hostNameOf(detail.url) }),
+      copy("mobile_pr_close_confirm"),
+      () => void run(() => call("github.close", { url: detail.url })),
+      { destructive: true },
     )
   }
 
@@ -569,14 +581,19 @@ function ActionBar({
 
   return (
     <View pointerEvents="box-none" style={[styles.bar, { paddingBottom: 8 + insets.bottom }]}>
+      <PullRequestMenu web={web} onClosePullRequest={detail !== null && isOpen(detail) ? close : undefined} />
       {error !== null && <Notice tone="danger" text={error} />}
       <View pointerEvents="box-none" style={styles.barRow}>
-        <IconButton
-          icon="External"
-          accessibilityLabel={web.label}
-          onPress={() => openWebUrl(web.href)}
-          style={[styles.round, { backgroundColor: theme.card, borderColor: theme.border }]}
-        />
+        {detail !== null && isOpen(detail) && codeHostOfUrl(detail.url) === "github" && (
+          <IconButton
+            testID="pull-request-review"
+            icon="Chat"
+            accessibilityLabel={copy("mobile_pr_review_action")}
+            disabled={busy}
+            onPress={() => setReviewing(true)}
+            style={[styles.round, { backgroundColor: theme.card, borderColor: theme.border }]}
+          />
+        )}
         {canMerge && (
           <>
             <Button
@@ -615,32 +632,75 @@ function ActionBar({
           </GroupedCard>
         </View>
       </Sheet>
+      {detail !== null && (
+        <ReviewSheet detail={detail} open={reviewing} onClose={() => setReviewing(false)} onChanged={onChanged} />
+      )}
     </View>
   )
 }
 
-function CloseButton({ detail, onChanged }: { detail: PullRequestDetail; onChanged: () => Promise<void> }) {
-  const { busy, error, run } = useGitHubAction(detail.url, onChanged)
-  const close = () =>
-    confirmAction(
-      copy("mobile_pr_close_title", { number: numberLabelOf(detail) }),
-      copy("mobile_pr_close_body", { host: hostNameOf(detail.url) }),
-      copy("mobile_pr_close_confirm"),
-      () => void run(() => call("github.close", { url: detail.url })),
-      { destructive: true },
+function PullRequestMenu({
+  web,
+  onClosePullRequest,
+}: {
+  web: WebLink
+  onClosePullRequest: (() => void) | undefined
+}) {
+  const theme = useTheme()
+  const [open, setOpen] = useState(false)
+  if (isIOS)
+    return (
+      <Stack.Toolbar placement="right">
+        <Stack.Toolbar.Menu icon="ellipsis.circle" accessibilityLabel={copy("mobile_pr_actions")}>
+          <Stack.Toolbar.MenuAction icon="safari" onPress={() => openWebUrl(web.href)}>
+            {web.label}
+          </Stack.Toolbar.MenuAction>
+          {onClosePullRequest !== undefined && (
+            <Stack.Toolbar.MenuAction icon="xmark.circle" destructive onPress={onClosePullRequest}>
+              {copy("mobile_pr_close")}
+            </Stack.Toolbar.MenuAction>
+          )}
+        </Stack.Toolbar.Menu>
+      </Stack.Toolbar>
     )
+  const pick = (action: () => void) => () => {
+    setOpen(false)
+    action()
+  }
   return (
-    <View style={styles.section}>
-      {error !== null && <Notice tone="danger" text={error} />}
-      <Button
-        label={copy("mobile_pr_close")}
-        icon="RiGitClosePullRequestLine"
-        variant="dangerGhost"
-        busy={busy}
-        onPress={close}
-        style={styles.close}
+    <>
+      <Stack.Screen
+        options={{
+          headerRight: () => (
+            <IconButton
+              testID="pull-request-actions"
+              icon="More"
+              accessibilityLabel={copy("mobile_pr_actions")}
+              onPress={() => setOpen(true)}
+            />
+          ),
+        }}
       />
-    </View>
+      <Sheet title={copy("mobile_pr_actions")} open={open} onClose={() => setOpen(false)} fit>
+        <GroupedCard inset={16}>
+          <ActionRow
+            testID="pull-request-open-web"
+            label={web.label}
+            icon="External"
+            onPress={pick(() => openWebUrl(web.href))}
+          />
+          {onClosePullRequest !== undefined && (
+            <ActionRow
+              testID="pull-request-close"
+              label={copy("mobile_pr_close")}
+              icon="RiGitClosePullRequestLine"
+              color={theme.danger}
+              onPress={pick(onClosePullRequest)}
+            />
+          )}
+        </GroupedCard>
+      </Sheet>
+    </>
   )
 }
 
@@ -665,6 +725,7 @@ const styles = StyleSheet.create({
   title: { fontSize: 24, fontWeight: "700", lineHeight: 30 },
   branches: { fontFamily: mono, fontSize: 13 },
   author: { fontSize: 13 },
+  authorRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   section: { gap: 8 },
   start: { alignSelf: "flex-start" },
   blockTitle: { fontSize: 15, fontWeight: "600" },
@@ -684,5 +745,4 @@ const styles = StyleSheet.create({
   barRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   round: { width: HIT + 8, height: HIT + 8, borderRadius: radius.full, boxShadow: "0 2px 8px rgba(0, 0, 0, 0.08)" },
   merge: { flex: 1, minHeight: HIT + 8, borderRadius: radius.full },
-  close: { alignSelf: "flex-start", marginLeft: -12 },
 })

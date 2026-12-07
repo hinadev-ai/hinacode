@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, renameSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
-import { ARTIFACT_HEADERS } from "@hinacode/artifacts"
+import { ARTIFACT_HEADERS, fileResponse } from "@hinacode/artifacts"
 import { app, BrowserWindow, dialog, net, powerMonitor, protocol, safeStorage, session, shell } from "electron"
 import { Effect, Layer, ManagedRuntime, Option, Schema } from "effect"
 import { makeAppLayer } from "./app.ts"
@@ -21,7 +21,6 @@ import {
   externalUrl,
   githubAssetId,
   isAllowedNavigation,
-  isInside,
   lockDownWebview,
   projectFileRequest,
 } from "./security.ts"
@@ -37,6 +36,7 @@ import { prepareArtifactHtml } from "../shared/artifactHtml.ts"
 import { parseArtifactTheme } from "../shared/artifactTheme.ts"
 import { RpcMethods } from "../shared/contract.ts"
 import * as Artifacts from "./services/Artifacts.ts"
+import * as Attachments from "./services/Attachments.ts"
 import * as ClientSettings from "./services/ClientSettings.ts"
 import * as Environments from "./services/Environments.ts"
 import * as Files from "./services/Files.ts"
@@ -86,14 +86,22 @@ const shellPath = hydratePath(process.env, join(dataDir, "shell-path"))
 protocol.registerSchemesAsPrivileged([
   { scheme: ATTACHMENT_PROTOCOL, privileges: { standard: true, secure: true } },
   // FIXME: Electron needs `stream` for <video> and <audio> to seek with Range requests
+  {
+    scheme: ARTIFACT_PROTOCOL,
+    privileges: { standard: true, secure: true, corsEnabled: true, supportFetchAPI: true, stream: true },
+  },
   { scheme: GITHUB_ASSET_PROTOCOL, privileges: { standard: true, secure: true, stream: true } },
   { scheme: PROJECT_FILE_PROTOCOL, privileges: { standard: true, secure: true, stream: true } },
   { scheme: EXTERNAL_IMAGE_PROTOCOL, privileges: { standard: true, secure: true } },
-  { scheme: ARTIFACT_PROTOCOL, privileges: { standard: true, secure: true, corsEnabled: true, supportFetchAPI: true } },
 ])
 
 type AppRuntime = ManagedRuntime.ManagedRuntime<
-  GitHub.GitHub | Files.Files | Environments.Environments | ClientSettings.ClientSettings | Artifacts.Artifacts,
+  | GitHub.GitHub
+  | Files.Files
+  | Environments.Environments
+  | ClientSettings.ClientSettings
+  | Artifacts.Artifacts
+  | Attachments.Attachments,
   unknown
 >
 
@@ -117,23 +125,28 @@ const sandboxed = (response: Response) => withHeaders(response, { "content-secur
 
 const artifactResponse = (response: Response) => withHeaders(response, ARTIFACT_HEADERS)
 
-const themedArtifact = async (request: Request, response: Response) => {
-  const type = response.headers.get("content-type") ?? ""
-  if (!type.startsWith("text/html")) return artifactResponse(response)
-  const theme = parseArtifactTheme(new URL(request.url).searchParams.get("theme"))
-  const html = prepareArtifactHtml(await response.text(), theme)
-  return artifactResponse(new Response(html, { status: response.status, headers: { "content-type": type } }))
+const artifactFile = async (runtime: AppRuntime, target: { id: string; path: string }) => {
+  const cloud = await runtime.runPromise(
+    Effect.map(Environments.Environments, (environments) => environments.owner("artifact", target.id)),
+  )
+  if (cloud === undefined)
+    return runtime.runPromise(Artifacts.Artifacts.use((artifacts) => artifacts.file(target.id, target.path)))
+  const response = await fetchFromCloud(runtime, cloud, { method: "artifacts.file", payload: target })
+  if (!response.ok) return null
+  return { bytes: new Uint8Array(await response.arrayBuffer()), type: response.headers.get("content-type") ?? "" }
 }
 
-const serveAttachments = (runtime: AppRuntime, attachmentsRoot: string) =>
+const serveAttachments = (runtime: AppRuntime) =>
   protocol.handle(ATTACHMENT_PROTOCOL, async (request) => {
     const target = attachmentRequest(request.url)
     if (target === null) return new Response(null, { status: 404 })
     const { path, environment } = target
     if (environment !== null)
       return fetchFromCloud(runtime, environment, { method: "attachments.read", payload: { path } })
-    if (!isInside(attachmentsRoot, path)) return new Response(null, { status: 403 })
-    return net.fetch(pathToFileURL(path).toString())
+    const file = await runtime
+      .runPromise(Attachments.Attachments.use((attachments) => attachments.read(path)))
+      .catch(() => undefined)
+    return file === undefined ? new Response(null, { status: 403 }) : fetch(file.dataUrl)
   })
 
 const rangeOf = (request: Request): RequestInit => {
@@ -208,20 +221,12 @@ const serveProjectFiles = (runtime: AppRuntime) =>
 const serveArtifacts = (runtime: AppRuntime) =>
   protocol.handle(ARTIFACT_PROTOCOL, async (request) => {
     const target = artifactRequest(request.url)
-    if (target === null) return artifactResponse(new Response(null, { status: 404 }))
-    const cloud = await runtime.runPromise(
-      Effect.map(Environments.Environments, (environments) => environments.owner("artifact", target.id)),
-    )
-    if (cloud !== undefined)
-      return themedArtifact(
-        request,
-        await fetchFromCloud(runtime, cloud, { method: "artifacts.file", payload: target }),
-      )
-    const file = await runtime.runPromise(
-      Artifacts.Artifacts.use((artifacts) => artifacts.file(target.id, target.path)),
-    )
+    const file = target === null ? null : await artifactFile(runtime, target)
     if (file === null) return artifactResponse(new Response(null, { status: 404 }))
-    return themedArtifact(request, new Response(file.bytes, { headers: { "content-type": file.type } }))
+    if (!file.type.startsWith("text/html")) return artifactResponse(fileResponse(request, file.bytes, file.type))
+    const theme = parseArtifactTheme(new URL(request.url).searchParams.get("theme"))
+    const html = prepareArtifactHtml(new TextDecoder().decode(file.bytes), theme)
+    return artifactResponse(new Response(html, { headers: { "content-type": file.type } }))
   })
 
 const QUIT_TIMEOUT_MS = 5000
@@ -337,7 +342,7 @@ app.whenReady().then(async () => {
     runtime.runFork(Effect.flatMap(Environments.Environments, (environments) => environments.reconnectAll)),
   )
   app.dock?.setIcon(icon)
-  serveAttachments(runtime, join(dataDir, "attachments"))
+  serveAttachments(runtime)
   serveGitHubAssets(runtime)
   serveProjectFiles(runtime)
   serveArtifacts(runtime)
@@ -352,7 +357,7 @@ app.whenReady().then(async () => {
     else createWindow(runtime)
   })
   createWindow(runtime)
-  runtime.runFork(keepAppMenu)
+  runtime.runFork(keepAppMenu(appUrl))
   await runtime.context().catch((error: unknown) => {
     if (disposed) return
     cannotStart(error)

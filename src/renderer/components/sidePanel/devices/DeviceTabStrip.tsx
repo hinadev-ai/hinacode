@@ -15,6 +15,7 @@ import {
 import type { Thread } from "../../../../shared/domain.ts"
 import { errorMessage } from "../../../lib/errorMessage.ts"
 import { callPromise, threadDevicesAtom } from "../../../lib/rpc.ts"
+import { scrollIntoViewNearest } from "../../../lib/scrollIntoViewNearest.ts"
 import { m } from "../../../paraglide/messages.js"
 import {
   DEVICE_LIST_TAB,
@@ -160,6 +161,7 @@ function DeviceTab({ threadId, entry, selected, focusable, onSelect, onClose }: 
     >
       <button
         type="button"
+        ref={selected ? scrollIntoViewNearest : undefined}
         role="tab"
         id={deviceTabId(threadId, tab)}
         aria-selected={selected}

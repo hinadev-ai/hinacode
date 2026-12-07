@@ -460,4 +460,25 @@ describe("a publish call when compact", () => {
       event: { type: "tool_call_finished", callId: "c", output: "", isError: false },
     })
   })
+
+  test("keeps the skill name on Skill and read_skill calls", () => {
+    const skill: MessagePart = {
+      type: "tool_call",
+      callId: "s1",
+      name: "Skill",
+      input: { skill: "electron", args: "ignored" },
+      status: "done",
+    }
+    const readSkill: MessagePart = {
+      type: "tool_call",
+      callId: "s2",
+      name: "read_skill",
+      input: { name: "create-pr", extra: "ignored" },
+      status: "done",
+    }
+    expect(compactMessage(message([skill, readSkill])).parts).toStrictEqual([
+      { type: "tool_call", callId: "s1", name: "Skill", input: { skill: "electron" }, status: "done" },
+      { type: "tool_call", callId: "s2", name: "read_skill", input: { name: "create-pr" }, status: "done" },
+    ])
+  })
 })

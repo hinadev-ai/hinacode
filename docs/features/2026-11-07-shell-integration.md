@@ -1,6 +1,5 @@
 # Shell integration for terminals
 
-Status: Shipped
 Date: 2026-11-07
 
 ## Problem

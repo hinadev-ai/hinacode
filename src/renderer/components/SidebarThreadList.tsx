@@ -13,27 +13,22 @@ import { move } from "@dnd-kit/helpers"
 import { DragDropProvider } from "@dnd-kit/react"
 import { useSortable } from "@dnd-kit/react/sortable"
 import { useAtomValue } from "@effect/atom-react"
-import { Link, useRouter } from "@tanstack/react-router"
+import { Link } from "@tanstack/react-router"
 import { AsyncResult } from "effect/reactivity"
 import {
   type ComponentProps,
-  type KeyboardEvent,
   type ReactNode,
   type RefObject,
   memo,
   startTransition,
-  useActionState,
   useEffect,
   useEffectEvent,
-  useId,
   useRef,
   useState,
 } from "react"
 import { flushSync } from "react-dom"
 import { RiGitMergeLine } from "react-icons/ri"
 import { toast } from "sonner"
-import type { ProviderId } from "../../shared/agent.ts"
-import { pullRequestNumberLabelOfUrl } from "../../shared/codeHost.ts"
 import { isThreadBusy, type PullRequestLink, type Thread, type Worktree } from "../../shared/domain.ts"
 import { type RowState, rowEmphasis, rowState, rowStatusIndicator } from "../../shared/threadStatus.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
@@ -50,7 +45,6 @@ import {
   pullRequestAttentionAtom,
 } from "../lib/rpc.ts"
 import { type Cloud, isStale, useCloud, useThreadEnvironment } from "../lib/environments.ts"
-import { useSettings } from "../lib/settings.ts"
 import { cn } from "../lib/utils.ts"
 import { useNow } from "../lib/useNow.ts"
 import { m } from "../paraglide/messages.js"
@@ -66,42 +60,20 @@ import { useUnseen } from "../stores/unseen.ts"
 import { ProjectIcon } from "./ProjectIcon.tsx"
 import { ThreadProviderIcon } from "./ProviderIcon.tsx"
 import { SidebarPullRequests } from "./SidebarPullRequests.tsx"
-import { ArchiveDialog, useActiveWorktree } from "./ArchiveDialog.tsx"
+import { useActiveWorktree } from "./ArchiveDialog.tsx"
+import { ThreadMenu, ThreadTitleInput, useSnoozedUntil, useThreadMenu } from "./ThreadMenu.tsx"
 import { CloudMark } from "./CloudMark.tsx"
 import { Button } from "./ui/button.tsx"
-import { Checkbox } from "./ui/checkbox.tsx"
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "./ui/dropdown-menu.tsx"
-import { Field, FieldLabel } from "./ui/field.tsx"
-import { Input } from "./ui/input.tsx"
-import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle } from "./ui/popover.tsx"
-import { snoozeThread } from "./SnoozeDialog.tsx"
-import {
-  AlarmIcon,
-  ArchiveIcon,
   CheckIcon,
-  CopyIcon,
-  ForkIcon,
   EyeIcon,
-  EyeOffIcon,
   GripIcon,
   type IconComponent,
   MoreIcon,
   BranchIcon,
   CloseIcon,
-  PencilIcon,
-  PinIcon,
-  RefreshIcon,
   SnoozeIcon,
-  TrashIcon,
   UnarchiveIcon,
-  UnpinIcon,
   CheckCircleIcon,
   FeedbackIcon,
   HourglassIcon,
@@ -109,6 +81,7 @@ import {
   WarningIcon,
   XCircleIcon,
 } from "@hinacode/icons"
+import { projectNameOf } from "../lib/projectName.ts"
 
 type DragDropPlugins = NonNullable<ComponentProps<typeof DragDropProvider>["plugins"]>
 
@@ -445,17 +418,6 @@ function DraftRow({ thread, title, project }: { thread: Thread; title: string; p
   )
 }
 
-type RowMode = "idle" | "renaming" | "archive" | "delete"
-
-const forksSessions = {
-  claude: true,
-  codex: true,
-  muse: false,
-  opencode: false,
-  magpie: true,
-  pi: false,
-} satisfies Record<ProviderId, boolean>
-
 interface ThreadRowProps {
   readonly thread: Thread
   readonly nested: boolean
@@ -481,19 +443,14 @@ const ThreadRow = memo(function ThreadRow({
   focusAfterRemoval,
 }: ThreadRowProps) {
   const { ref, handleRef, isDragSource } = useSortable({ id: thread.id, index, group, disabled: !reorderable })
-  const router = useRouter()
-  const [menuOpen, setMenuOpen] = useState(false)
-  const [mode, setMode] = useState<RowMode>("idle")
-  const [queued, setQueued] = useState<RowMode | null>(null)
-  const menuTriggerRef = useRef<HTMLButtonElement>(null)
+  const menu = useThreadMenu(thread, {
+    settled: group === SETTLED_GROUP || thread.settledAt !== null,
+    focusAfterRemoval,
+  })
   const worktree = useActiveWorktree(thread)
   const environment = useThreadEnvironment(thread.id)
   const cloud = useCloud(environment)
-  const { archive: archiveSettings } = useSettings(environment)
   const busy = isThreadBusy(thread.status)
-  const archived = thread.status === "archived"
-  const settled = group === SETTLED_GROUP || thread.settledAt !== null
-  const reopenable = archived || settled
   const state = useThreadRowState(thread)
   const dimmed = showProject && rowEmphasis[state] === "resting"
   const meta = useThreadMeta(thread, showProject)
@@ -507,108 +464,12 @@ const ThreadRow = memo(function ThreadRow({
   })
   const when = drafted ? m.sidebar_thread_draft() : <ActivityTime {...meta} />
 
-  const moveOut = (updated: Thread) => {
-    flushSync(() => useThreads.getState().upsert(updated))
-    if (document.activeElement === document.body) focusAfterRemoval()?.focus({ preventScroll: true })
-  }
-  const archive = async () => {
-    try {
-      if (
-        archiveSettings.removeWorktree &&
-        worktree &&
-        (await callPromise("worktrees.checkoutState", { id: worktree.id })) === "dirty"
-      ) {
-        setMode("archive")
-        return
-      }
-      moveOutArchived(await callPromise("threads.archive", { threadId: thread.id }))
-    } catch (cause) {
-      toast.error(m.sidebar_archive_failed({ message: errorMessage(cause) }))
-    }
-  }
-  const moveOutArchived = (updated: Thread) => {
-    moveOut(updated)
-    toast(m.sidebar_thread_archived({ title: updated.title }), {
-      action: { label: m.common_undo(), onClick: () => void unarchive() },
-    })
-  }
-  const unarchive = async () => {
-    try {
-      moveOut(await callPromise("threads.unarchive", { threadId: thread.id }))
-    } catch (cause) {
-      toast.error(m.sidebar_unarchive_failed({ message: errorMessage(cause) }))
-    }
-  }
-  const settle = async () => {
-    try {
-      const updated = await callPromise("threads.settle", { threadId: thread.id })
-      moveOut(updated)
-      toast(m.sidebar_thread_settled({ title: updated.title }), {
-        action: { label: m.common_undo(), onClick: () => void unsettle() },
-      })
-    } catch (cause) {
-      toast.error(m.sidebar_settle_failed({ message: errorMessage(cause) }))
-    }
-  }
-  const unsettle = async () => {
-    try {
-      moveOut(await callPromise("threads.unsettle", { threadId: thread.id }))
-    } catch (cause) {
-      toast.error(m.sidebar_unarchive_failed({ message: errorMessage(cause) }))
-    }
-  }
-  const reopen = archived ? unarchive : unsettle
-  const fork = async () => {
-    try {
-      const forked = await callPromise("threads.fork", { threadId: thread.id })
-      useThreads.getState().upsert(forked)
-      await router.navigate({ to: "/thread/$threadId", params: { threadId: forked.id } })
-      useUi.getState().requestComposerFocus()
-    } catch (cause) {
-      toast.error(m.sidebar_fork_failed({ message: errorMessage(cause) }))
-    }
-  }
-  const regenerateTitle = async () => {
-    const toastId = toast.loading(m.sidebar_title_regenerating())
-    try {
-      useThreads.getState().upsert(await callPromise("threads.regenerateTitle", { threadId: thread.id }))
-      toast.dismiss(toastId)
-    } catch (cause) {
-      toast.error(m.sidebar_regenerate_title_failed({ message: errorMessage(cause) }), { id: toastId })
-    }
-  }
-  const pinned = thread.pinnedAt !== null
-  const togglePin = async () => {
-    try {
-      moveOut(await callPromise("threads.update", { id: thread.id, pinned: !pinned }))
-    } catch (cause) {
-      toast.error((pinned ? m.sidebar_unpin_failed : m.sidebar_pin_failed)({ message: errorMessage(cause) }))
-    }
-  }
-  const watched = meta.links.filter((link) => link.watch !== null)
-  const unwatch = async (url: string) => {
-    try {
-      await callPromise("pullRequests.unwatch", { threadId: thread.id, url })
-    } catch (cause) {
-      toast.error(m.pr_watch_failed({ message: errorMessage(cause) }))
-    }
-  }
-
-  const queue = (next: RowMode) => () => setQueued(next)
-  const closeDialog = (open: boolean) => {
-    if (!open) setMode("idle")
-  }
-  const finishRename = () => {
-    flushSync(() => setMode("idle"))
-    menuTriggerRef.current?.focus()
-  }
-
   return (
     <SidebarRow
       // FIXME: dnd-kit marks a handleless row as a button, which reads as disabled without a handle
       ref={reorderable ? ref : undefined}
       data-dragging={isDragSource}
-      data-menu-open={menuOpen || mode === "delete"}
+      data-menu-open={menu.open || menu.mode === "delete"}
       data-emphasis={rowEmphasis[state]}
       data-dimmed={dimmed}
       data-show-project={meta.project !== null}
@@ -619,8 +480,13 @@ const ThreadRow = memo(function ThreadRow({
       className={rowClassName}
     >
       {meta.project !== null && <ProjectLine project={meta.project} projectId={thread.projectId} trailing={when} />}
-      {mode === "renaming" ? (
-        <RenameInput thread={thread} onDone={finishRename} />
+      {menu.mode === "renaming" ? (
+        <ThreadTitleInput
+          thread={thread}
+          onDone={menu.finishRename}
+          className="px-2.5 pt-1.75 pb-1.5 group-data-[show-project=true]/thread:pt-1"
+          inputClassName="-ml-1.5 h-5.5 rounded-sm px-1.5 py-0 text-[0.9375rem]"
+        />
       ) : (
         <div className="grid grid-cols-1">
           <Link
@@ -631,7 +497,7 @@ const ThreadRow = memo(function ThreadRow({
             aria-description={drafted ? m.sidebar_thread_draft() : undefined}
             onContextMenu={(event) => {
               event.preventDefault()
-              setMenuOpen(true)
+              menu.setOpen(true)
             }}
             data-reorderable={reorderable}
             className={rowLinkClassName}
@@ -654,13 +520,13 @@ const ThreadRow = memo(function ThreadRow({
             )}
           </Link>
           <div data-row-actions className={rowActionsClassName}>
-            {reopenable ? (
+            {menu.reopenable ? (
               <Button
                 variant="ghost"
                 size="icon-xs"
                 aria-label={m.sidebar_thread_unarchive_label({ title: thread.title })}
                 title={m.sidebar_thread_unarchive()}
-                action={reopen}
+                action={menu.reopen}
               >
                 <UnarchiveIcon aria-hidden />
               </Button>
@@ -694,117 +560,23 @@ const ThreadRow = memo(function ThreadRow({
                   aria-label={m.sidebar_thread_settle_label({ title: thread.title })}
                   title={m.sidebar_thread_settle()}
                   disabled={busy}
-                  action={settle}
+                  action={menu.settle}
                 >
                   <CheckIcon aria-hidden className="size-4" />
                 </Button>
               </>
             )}
-            <DropdownMenu
-              open={menuOpen}
-              onOpenChange={setMenuOpen}
-              onOpenChangeComplete={(open) => {
-                if (open || !queued) return
-                setMode(queued)
-                setQueued(null)
-              }}
+            <ThreadMenu
+              thread={thread}
+              menu={menu}
+              align="end"
+              deleteSide="right"
+              trigger={
+                <Button variant="ghost" size="icon-xs" aria-label={m.sidebar_thread_actions({ title: thread.title })} />
+              }
             >
-              <DropdownMenuTrigger
-                ref={menuTriggerRef}
-                render={
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label={m.sidebar_thread_actions({ title: thread.title })}
-                  />
-                }
-              >
-                <MoreIcon aria-hidden />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-44">
-                <DropdownMenuGroup>
-                  <DropdownMenuItem onClick={queue("renaming")}>
-                    <PencilIcon aria-hidden />
-                    {m.sidebar_thread_rename()}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => void regenerateTitle()}>
-                    <RefreshIcon aria-hidden />
-                    {m.sidebar_thread_regenerate_title()}
-                  </DropdownMenuItem>
-                  {forksSessions[thread.provider] && (
-                    <DropdownMenuItem disabled={busy} onClick={() => void fork()}>
-                      <ForkIcon aria-hidden />
-                      {m.sidebar_thread_fork()}
-                    </DropdownMenuItem>
-                  )}
-                  <DropdownMenuItem onClick={() => void navigator.clipboard.writeText(thread.id)}>
-                    <CopyIcon aria-hidden />
-                    {m.sidebar_thread_copy_id()}
-                  </DropdownMenuItem>
-                </DropdownMenuGroup>
-                <DropdownMenuSeparator />
-                <DropdownMenuGroup>
-                  {!archived && (
-                    <DropdownMenuItem onClick={() => void togglePin()}>
-                      {pinned ? <UnpinIcon aria-hidden /> : <PinIcon aria-hidden />}
-                      {pinned ? m.sidebar_thread_unpin() : m.sidebar_thread_pin()}
-                    </DropdownMenuItem>
-                  )}
-                  {!reopenable && (
-                    <DropdownMenuItem onClick={() => useUi.getState().setSnoozeThreadId(thread.id)}>
-                      <SnoozeIcon aria-hidden />
-                      {m.sidebar_thread_snooze()}
-                    </DropdownMenuItem>
-                  )}
-                  {!archived && meta.snoozedUntil !== null && (
-                    <DropdownMenuItem onClick={() => void snoozeThread(thread, null)}>
-                      <AlarmIcon aria-hidden />
-                      {m.sidebar_thread_unsnooze()}
-                    </DropdownMenuItem>
-                  )}
-                  {watched.length === 0 ? (
-                    <DropdownMenuItem disabled>
-                      <EyeOffIcon aria-hidden />
-                      {m.sidebar_thread_unwatch()}
-                    </DropdownMenuItem>
-                  ) : (
-                    watched.map((link) => (
-                      <DropdownMenuItem key={link.id} onClick={() => void unwatch(link.url)}>
-                        <EyeOffIcon aria-hidden />
-                        {watched.length > 1
-                          ? m.pr_watch_stop({ name: pullRequestNumberLabelOfUrl(link.url) })
-                          : m.sidebar_thread_unwatch()}
-                      </DropdownMenuItem>
-                    ))
-                  )}
-                </DropdownMenuGroup>
-                <DropdownMenuSeparator />
-                <DropdownMenuGroup>
-                  {reopenable ? (
-                    <DropdownMenuItem onClick={() => void reopen()}>
-                      <UnarchiveIcon aria-hidden />
-                      {m.sidebar_thread_unarchive()}
-                    </DropdownMenuItem>
-                  ) : (
-                    <DropdownMenuItem disabled={busy} onClick={() => void settle()}>
-                      <CheckIcon aria-hidden />
-                      {m.sidebar_thread_settle()}
-                    </DropdownMenuItem>
-                  )}
-                  {!archived && (
-                    <DropdownMenuItem disabled={busy} onClick={() => void archive()}>
-                      <ArchiveIcon aria-hidden />
-                      {m.sidebar_thread_archive()}
-                    </DropdownMenuItem>
-                  )}
-                </DropdownMenuGroup>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem variant="destructive" disabled={busy || isStale(cloud)} onClick={queue("delete")}>
-                  <TrashIcon aria-hidden />
-                  {m.sidebar_thread_delete()}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+              <MoreIcon aria-hidden />
+            </ThreadMenu>
           </div>
         </div>
       )}
@@ -818,162 +590,9 @@ const ThreadRow = memo(function ThreadRow({
           ledger={meta.project === null ? null : { provider: meta.provider, model: meta.model, branch }}
         />
       )}
-      <DeleteThreadPopover
-        thread={thread}
-        cloud={cloud}
-        anchor={menuTriggerRef}
-        open={mode === "delete"}
-        onOpenChange={(open) => setMode(open ? "delete" : "idle")}
-        focusAfterDelete={focusAfterRemoval}
-      />
-      {worktree && (
-        <ArchiveDialog
-          thread={thread}
-          worktree={worktree}
-          open={mode === "archive"}
-          onOpenChange={closeDialog}
-          onArchived={moveOutArchived}
-        />
-      )}
     </SidebarRow>
   )
 })
-
-const focusOnMount = (input: HTMLInputElement | null) => input?.focus()
-
-function RenameInput({ thread, onDone }: { thread: Thread; onDone: () => void }) {
-  const [draft, setDraft] = useState(thread.title)
-  const [error, setError] = useState<string | null>(null)
-  const errorId = `rename-error-${thread.id}`
-
-  const commit = async () => {
-    const title = draft.trim()
-    if (title === "" || title === thread.title) return onDone()
-    try {
-      useThreads.getState().upsert(await callPromise("threads.update", { id: thread.id, title }))
-      onDone()
-    } catch (cause) {
-      setError(errorMessage(cause))
-    }
-  }
-
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter") {
-      event.preventDefault()
-      void commit()
-    }
-    if (event.key === "Escape") {
-      event.preventDefault()
-      onDone()
-    }
-  }
-
-  return (
-    <div className="flex flex-col gap-1">
-      <div className="flex items-center gap-2 px-2.5 pt-1.75 pb-1.5 group-data-[show-project=true]/thread:pt-1">
-        <span className="flex min-w-0 flex-1 flex-col">
-          <Input
-            ref={focusOnMount}
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            onFocus={(event) => event.target.select()}
-            onKeyDown={onKeyDown}
-            onBlur={() => void commit()}
-            aria-label={m.sidebar_thread_rename_label({ title: thread.title })}
-            aria-invalid={error !== null}
-            aria-describedby={error ? errorId : undefined}
-            className="-ml-1.5 h-5.5 rounded-sm px-1.5 py-0 text-[0.9375rem]"
-          />
-        </span>
-      </div>
-      {error && (
-        <p id={errorId} role="alert" className="px-1 text-xs text-destructive">
-          {m.sidebar_rename_failed({ message: error })}
-        </p>
-      )}
-    </div>
-  )
-}
-
-interface DeleteThreadPopoverProps {
-  readonly thread: Thread
-  readonly cloud: Cloud | undefined
-  readonly anchor: RefObject<HTMLElement | null>
-  readonly open: boolean
-  readonly onOpenChange: (open: boolean) => void
-  readonly focusAfterDelete: () => HTMLElement | null
-}
-
-function DeleteThreadPopover({
-  thread,
-  cloud,
-  anchor,
-  open,
-  onOpenChange,
-  focusAfterDelete,
-}: DeleteThreadPopoverProps) {
-  const worktree = useActiveWorktree(thread)
-  const router = useRouter()
-  const [removeWorktree, setRemoveWorktree] = useState(true)
-  const removeWorktreeId = useId()
-  const offline = isStale(cloud)
-
-  const [error, remove, isPending] = useActionState(async () => {
-    const failure = await callPromise("threads.delete", {
-      id: thread.id,
-      removeWorktree: worktree !== undefined && removeWorktree,
-    }).then(() => null, errorMessage)
-    if (failure !== null) return failure
-    if (router.matchRoute({ to: "/thread/$threadId", params: { threadId: thread.id } }) !== false) {
-      await router.navigate({ to: "/" })
-    }
-    useThreads.getState().remove(thread.id)
-    useDrafts.getState().discard(thread.id)
-    return null
-  }, null)
-
-  return (
-    <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverContent
-        side="right"
-        align="start"
-        anchor={anchor}
-        className="w-64"
-        finalFocus={() => (useThreads.getState().byId[thread.id] ? anchor.current : focusAfterDelete())}
-      >
-        <PopoverHeader>
-          <PopoverTitle>{m.delete_dialog_title()}</PopoverTitle>
-          <PopoverDescription>{m.delete_dialog_body({ title: thread.title })}</PopoverDescription>
-          {worktree && (
-            <PopoverDescription className="break-all">
-              {m.delete_dialog_worktree({ path: worktree.path })}
-            </PopoverDescription>
-          )}
-        </PopoverHeader>
-        {worktree && (
-          <Field orientation="horizontal">
-            <Checkbox id={removeWorktreeId} checked={removeWorktree} onCheckedChange={setRemoveWorktree} />
-            <FieldLabel htmlFor={removeWorktreeId}>{m.delete_dialog_remove_worktree()}</FieldLabel>
-          </Field>
-        )}
-        {offline && cloud && <p className="text-muted-foreground">{m.delete_dialog_offline({ name: cloud.name })}</p>}
-        {error && (
-          <p role="alert" className="text-destructive">
-            {error}
-          </p>
-        )}
-        <div className="flex gap-2">
-          <Button variant="destructive" size="sm" disabled={isPending || offline} action={remove}>
-            {m.delete_dialog_confirm()}
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
-            {m.common_cancel()}
-          </Button>
-        </div>
-      </PopoverContent>
-    </Popover>
-  )
-}
 
 const awaiting = toIcon(rowStatusIndicator.awaiting_approval)
 
@@ -1064,18 +683,13 @@ function useThreadMeta(thread: Thread, showProject: boolean) {
   const links = usePullRequests((state) => state.byThreadId[thread.id]) ?? noLinks
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
   return {
-    project: showProject ? (projects.find((project) => project.id === thread.projectId)?.name ?? null) : null,
+    project: showProject ? (projectNameOf(projects, thread.projectId) ?? null) : null,
     links,
     provider: thread.provider,
     model: thread.model,
     updatedAt: lastActivity(thread),
     snoozedUntil: useSnoozedUntil(thread),
   }
-}
-
-function useSnoozedUntil(thread: Thread) {
-  const now = useNow()
-  return thread.snoozedUntil !== null && Date.parse(thread.snoozedUntil) > now ? thread.snoozedUntil : null
 }
 
 const noLinks: ReadonlyArray<PullRequestLink> = []

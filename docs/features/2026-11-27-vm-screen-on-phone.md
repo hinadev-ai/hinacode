@@ -1,6 +1,5 @@
 # The VM screen on the phone
 
-Status: Shipped
 Date: 2026-11-27
 
 ## Problem
