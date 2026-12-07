@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react"
 import type { Artifact, WhiteboardScene } from "@shared/artifact.ts"
-import { type ArtifactTheme, artifactThemeStyle } from "@shared/artifactTheme.ts"
+import type { ArtifactTheme } from "@shared/artifactTheme.ts"
 import { Cause, Effect, Option } from "effect"
 import { AsyncResult, Atom } from "effect/reactivity"
 import { Stack, useLocalSearchParams } from "expo-router"
@@ -10,10 +10,10 @@ import { SafeAreaView } from "react-native-safe-area-context"
 import { WebView } from "react-native-webview"
 import { Failure } from "@/components/files"
 import { EmptyState, Notice } from "@/components/ui"
-import { ChartColors, type Palette } from "@/constants/theme"
+import { ChartColors, Colors, type Palette } from "@/constants/theme"
 import { useThreadConnection, useThreadServer } from "@/hooks/use-server"
 import { type Scheme, useScheme, useTheme } from "@/hooks/use-theme"
-import { type StagedPage, stagePage } from "@/lib/artifact-page"
+import { type StagedPage, stagePage, type ThemedPage, themePage } from "@/lib/artifact-page"
 import { onEvent, request, RpcError } from "@/lib/connection"
 import { copy } from "@/lib/copy"
 import { errorText } from "@/lib/error-text"
@@ -87,17 +87,18 @@ const pageTheme = (theme: Palette, scheme: Scheme): ArtifactTheme => {
   }
 }
 
-const themeScript = (theme: ArtifactTheme) =>
-  `(() => {
-  const style = document.createElement("style")
-  style.id = "hinacode-theme"
-  style.textContent = ${JSON.stringify(artifactThemeStyle(theme))}
-  document.documentElement.prepend(style)
-})();true;`
+const themedPageAtom = familyOf((page: StagedPage, scheme: Scheme, _attempt: number) =>
+  Atom.make(() =>
+    Effect.tryPromise({
+      try: () => themePage(page, pageTheme(Colors[scheme], scheme)),
+      catch: (cause) => new RpcError("StageFailed", errorText(cause)),
+    }),
+  ),
+)
 
 const RELOADS_AFTER_CRASH = 2
 
-const staysInPage = (load: LoadRequest, page: StagedPage) => {
+const staysInPage = (load: LoadRequest, page: ThemedPage) => {
   if (load.url.startsWith(page.directory)) return true
   if (/^file:/i.test(load.url)) return false
   if (!load.isTopFrame) return true
@@ -172,23 +173,34 @@ function ArtifactBody({
 function PageView({ page, title }: { page: StagedPage; title: string }) {
   const theme = useTheme()
   const scheme = useScheme()
+  const [attempt, setAttempt] = useState(0)
   const [crashes, setCrashes] = useState(0)
+  const result = useAtomValue(themedPageAtom(page, scheme, attempt))
+  const themed = Option.getOrUndefined(AsyncResult.value(result))
+  const failed = AsyncResult.isFailure(result) && !result.waiting
   const reload = () => startTransition(() => setCrashes(crashes + 1))
+  if (failed)
+    return (
+      <Failure
+        message={errorText(Cause.squash(result.cause))}
+        onRetry={() => startTransition(() => setAttempt(attempt + 1))}
+      />
+    )
+  if (themed === undefined) return <Loading />
   if (crashes > RELOADS_AFTER_CRASH)
     return <Failure message={copy("mobile_artifact_crashed")} onRetry={() => startTransition(() => setCrashes(0))} />
   return (
     <WebView
-      key={`${page.entry}:${scheme}:${crashes}`}
+      key={`${themed.entry}:${crashes}`}
       testID="artifact-page"
       accessibilityLabel={title}
-      source={{ uri: page.entry }}
+      source={{ uri: themed.entry }}
       originWhitelist={["file://*", "http://*", "https://*", "about:*", "data:*", "blob:*"]}
-      allowingReadAccessToURL={page.directory}
+      allowingReadAccessToURL={themed.directory}
       allowFileAccess
       incognito
       setSupportMultipleWindows={false}
-      injectedJavaScriptBeforeContentLoaded={themeScript(pageTheme(theme, scheme))}
-      onShouldStartLoadWithRequest={(load) => staysInPage(load, page)}
+      onShouldStartLoadWithRequest={(load) => staysInPage(load, themed)}
       onContentProcessDidTerminate={reload}
       onRenderProcessGone={reload}
       startInLoadingState

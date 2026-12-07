@@ -22,6 +22,17 @@ describe("injectArtifactTheme", () => {
     expect(html).toContain(":root{color-scheme:dark;")
     expect(html).toContain("--border:oklch(1 0 0 / 10%);")
   })
+
+  test("ignores <head> inside leading comments and scripts", () => {
+    const commented = "<!doctype html><!-- template: <head> --><html><head><title>A</title></head></html>"
+    expect(injectArtifactTheme(commented, theme)).toMatch(
+      /^<!doctype html><!-- template: <head> --><html><head><style id="hinacode-theme">.*<\/style><title>A<\/title>/,
+    )
+    const scripted = '<!doctype html><script>const s = "<head>"</script><body>A</body>'
+    expect(injectArtifactTheme(scripted, theme)).toMatch(
+      /^<!doctype html><style id="hinacode-theme">.*<\/style><script>const s = "<head>"<\/script>/,
+    )
+  })
 })
 
 describe("parseArtifactTheme", () => {
