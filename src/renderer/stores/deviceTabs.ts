@@ -21,7 +21,7 @@ const shownDeviceTab = (devices: ThreadDevices, chosen: string | undefined) => {
   const created = chosen === "new" ? devices.findLast(threadDeviceOwned) : undefined
   if (created) return deviceTabKey(created)
   const [first] = devices
-  return chosen === undefined && first ? deviceTabKey(first) : DEVICE_LIST_TAB
+  return chosen !== "new" && first ? deviceTabKey(first) : DEVICE_LIST_TAB
 }
 
 export const useShownDeviceTab = (threadId: string, devices: ThreadDevices) =>
