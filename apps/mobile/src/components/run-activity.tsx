@@ -3,18 +3,18 @@ import type { ReactNode } from "react"
 import { Pressable, StyleSheet, Text, View } from "react-native"
 import { Icon } from "@/components/icon"
 import { FadeIn, Pulse, Rotate } from "@/components/motion"
-import { HIT } from "@/constants/theme"
+import { HIT, mono } from "@/constants/theme"
 import { useNow } from "@/hooks/use-now"
 import { useTheme } from "@/hooks/use-theme"
-import type { Activity } from "@/lib/assistant-activity"
 import { copy } from "@/lib/copy"
+import type { LatestActivity } from "@/lib/tool-call"
 
 export type RunStatus =
   | { readonly kind: "running"; readonly startedAt: string }
   | { readonly kind: "completed"; readonly durationMs: number }
 
-const ROW_HEIGHT = 28
-const ROW_SLOP = { top: (HIT - ROW_HEIGHT) / 2, bottom: (HIT - ROW_HEIGHT) / 2 }
+const TRIGGER_HEIGHT = 28
+const TRIGGER_SLOP = { top: (HIT - TRIGGER_HEIGHT) / 2, bottom: (HIT - TRIGGER_HEIGHT) / 2 }
 
 export function RunActivity({
   status,
@@ -24,7 +24,7 @@ export function RunActivity({
   children,
 }: {
   status: RunStatus
-  latest: Activity | undefined
+  latest: LatestActivity | undefined
   open: boolean
   onOpenChange: ((open: boolean) => void) | undefined
   children: ReactNode
@@ -34,17 +34,18 @@ export function RunActivity({
   if (onOpenChange === undefined) {
     return (
       <View style={styles.row}>
+        <Icon name="Clock" size={14} color={theme.textMuted} />
         <RunSummary status={status} />
       </View>
     )
   }
   return (
-    <View style={styles.root}>
+    <View style={styles.container}>
       <Pressable
         accessibilityRole="button"
         accessibilityHint={copy(open ? "mobile_chat_hide_activity" : "mobile_chat_show_activity")}
         aria-expanded={open}
-        hitSlop={ROW_SLOP}
+        hitSlop={TRIGGER_SLOP}
         onPress={() => onOpenChange(!open)}
         style={styles.row}
       >
@@ -55,26 +56,21 @@ export function RunActivity({
       </Pressable>
       {!open && latest !== undefined && (
         <Text numberOfLines={1} style={[styles.latest, { color: theme.textMuted }]}>
-          {latest.name !== "" && (
-            <Text style={[styles.latestName, { color: theme.textResting }]}>
-              {latest.detail !== "" ? `${latest.name} ` : latest.name}
-            </Text>
-          )}
-          {latest.detail}
+          {latest.lead !== "" && <Text style={[styles.latestLead, { color: theme.textResting }]}>{latest.lead}</Text>}
+          {latest.lead !== "" && latest.detail !== "" && " "}
+          {latest.detail !== "" && <Text style={latest.code ? styles.latestCode : undefined}>{latest.detail}</Text>}
         </Text>
       )}
-      {open && <FadeIn style={[styles.content, { borderColor: theme.border }]}>{children}</FadeIn>}
+      {open && <FadeIn style={[styles.body, { borderStartColor: theme.border }]}>{children}</FadeIn>}
     </View>
   )
 }
-
-const elapsedSince = (startedAt: string, now: number) => Math.max(0, now - Date.parse(startedAt))
 
 function RunSummary({ status }: { status: RunStatus }) {
   const theme = useTheme()
   if (status.kind === "running") return <Working startedAt={status.startedAt} />
   return (
-    <Text numberOfLines={1} style={[styles.summary, { color: theme.textMuted }]}>
+    <Text numberOfLines={1} style={[styles.summaryText, { color: theme.textMuted }]}>
       {copy("mobile_chat_worked_for", { duration: formatWorkDuration(status.durationMs) })}
     </Text>
   )
@@ -82,30 +78,33 @@ function RunSummary({ status }: { status: RunStatus }) {
 
 function Working({ startedAt }: { startedAt: string }) {
   const now = useNow(1000)
+  const elapsed = Math.max(0, now - Date.parse(startedAt))
   return (
     <Pulse
-      text={copy("mobile_chat_working_for", { duration: formatWorkDuration(elapsedSince(startedAt, now)) })}
-      style={styles.summary}
+      numberOfLines={1}
+      text={copy("mobile_chat_working_for", { duration: formatWorkDuration(elapsed) })}
+      style={styles.summaryText}
     />
   )
 }
 
 const styles = StyleSheet.create({
-  root: { gap: 2 },
+  container: { gap: 2 },
   row: {
-    minHeight: ROW_HEIGHT,
+    minHeight: TRIGGER_HEIGHT,
     flexDirection: "row",
     alignItems: "center",
     alignSelf: "flex-start",
     gap: 6,
   },
-  summary: { flexShrink: 1, fontSize: 13, fontVariant: ["tabular-nums"] },
-  latest: { paddingStart: 20, fontSize: 12, lineHeight: 16 },
-  latestName: { fontWeight: "500" },
-  content: {
+  summaryText: { flexShrink: 1, fontSize: 13, fontVariant: ["tabular-nums"] },
+  latest: { paddingStart: 20, fontSize: 12, lineHeight: 17 },
+  latestLead: { fontWeight: "500" },
+  latestCode: { fontFamily: mono, fontSize: 11.5 },
+  body: {
     marginStart: 6,
     marginTop: 4,
-    borderStartWidth: 1,
+    borderStartWidth: StyleSheet.hairlineWidth,
     paddingStart: 12,
     gap: 6,
   },
