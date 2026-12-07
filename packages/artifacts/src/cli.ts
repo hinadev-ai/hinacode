@@ -70,7 +70,11 @@ const route = async (store: ArtifactStore, request: Request): Promise<Response> 
 }
 
 const respond = async (store: ArtifactStore, incoming: IncomingMessage, outgoing: ServerResponse) => {
-  const request = new Request(new URL(incoming.url ?? "/", "http://127.0.0.1"), { method: incoming.method })
+  const { range } = incoming.headers
+  const request = new Request(new URL(incoming.url ?? "/", "http://127.0.0.1"), {
+    method: incoming.method,
+    headers: range === undefined ? {} : { range },
+  })
   const response = await route(store, request)
   outgoing.writeHead(response.status, Object.fromEntries(response.headers))
   outgoing.end(Buffer.from(await response.arrayBuffer()))
