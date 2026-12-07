@@ -18,6 +18,10 @@ export type ThemedPage = { readonly directory: string; readonly entry: string }
 const BASE64_PREFIX = /^data:[^,]*;base64,/
 const HTML_TYPE = /^text\/html(?:\s*;|$)/i
 const UTF8_META = '<meta charset="utf-8">'
+const VIEWPORT_META = '<meta name="viewport" content="width=device-width, initial-scale=1">'
+const HAS_VIEWPORT = /<meta\b[^>]*\bname\s*=\s*["']?viewport\b/i
+
+const fitToPhone = (html: string) => (HAS_VIEWPORT.test(html) ? html : insertAtHeadStart(html, VIEWPORT_META))
 
 let stagings = 0
 let themeWrites = 0
@@ -90,7 +94,7 @@ export async function themePage(page: StagedPage, theme: ArtifactTheme): Promise
         const destination = fileIn(temp, path)
         destination.parentDirectory.create({ intermediates: true, idempotent: true })
         if (isHtml) {
-          const html = insertAtHeadStart(injectArtifactTheme(await source.text(), theme), UTF8_META)
+          const html = insertAtHeadStart(injectArtifactTheme(fitToPhone(await source.text()), theme), UTF8_META)
           await destination.write(html)
         } else {
           await source.copy(destination)

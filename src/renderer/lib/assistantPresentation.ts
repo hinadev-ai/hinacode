@@ -3,12 +3,13 @@ import {
   assistantPresentation,
   foldedParts,
   type IndexedMessagePart,
+  presentationBlocks,
 } from "../../shared/activityFold.ts"
 import type { MessagePart } from "../../shared/domain.ts"
 import { m } from "../paraglide/messages.js"
-import { describeCommand, describeToolCall, groupToolCalls, type TranscriptBlock } from "./toolCall.ts"
+import { describeCommand, describeToolCall } from "./toolCall.ts"
 
-export { type AssistantPresentation, assistantPresentation, foldedParts, type IndexedMessagePart }
+export { type AssistantPresentation, assistantPresentation, foldedParts, type IndexedMessagePart, presentationBlocks }
 
 export interface Activity {
   readonly name: string
@@ -44,22 +45,4 @@ export function latestActivity(parts: ReadonlyArray<IndexedMessagePart>): Activi
     if (activity !== undefined) return activity
   }
   return undefined
-}
-
-export function presentationBlocks(parts: ReadonlyArray<IndexedMessagePart>): Array<TranscriptBlock> {
-  const blocks: Array<TranscriptBlock> = []
-  let start = 0
-  let firstIndex = 0
-  for (const [position, { index }] of parts.entries()) {
-    if (position === start) firstIndex = index
-    if (parts[position + 1]?.index === index + 1) continue
-    blocks.push(
-      ...groupToolCalls(
-        parts.slice(start, position + 1).map(({ part }) => part),
-        firstIndex,
-      ),
-    )
-    start = position + 1
-  }
-  return blocks
 }

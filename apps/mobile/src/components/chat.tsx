@@ -1,6 +1,11 @@
 import { useAtomMount } from "@effect/atom-react"
+import {
+  assistantPresentation,
+  foldedParts,
+  type IndexedMessagePart,
+  presentationBlocks,
+} from "@shared/activityFold.ts"
 import type { Compaction } from "@shared/agent.ts"
-import { assistantPresentation, foldedParts, type IndexedMessagePart } from "@shared/activityFold.ts"
 import {
   type Message,
   type MessagePart,
@@ -27,19 +32,19 @@ import { Composer } from "@/components/composer"
 import { liquidGlass } from "@/components/glass"
 import { Icon } from "@/components/icon"
 import { Markdown } from "@/components/markdown"
-import { FadeIn, Pulse, Rotate } from "@/components/motion"
+import { FadeIn, Pulse } from "@/components/motion"
 import { ActivityTray } from "@/components/activity-tray"
 import { RunActivity } from "@/components/run-activity"
 import { SubagentCall } from "@/components/subagents"
-import { FileChangeRow, ToolCallRow } from "@/components/tool-call"
+import { FileChangeRow, ReasoningRow, ToolCallRow, ToolGroup } from "@/components/tool-call"
 import { Button, Notice } from "@/components/ui"
 import { rise } from "@/constants/motion"
 import { HIT, mono, radius } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
-import { latestActivity } from "@/lib/assistant-activity"
 import { copy } from "@/lib/copy"
 import { motion } from "@/lib/motion"
 import { call } from "@/lib/connection"
+import { latestActivity } from "@/lib/tool-call"
 import {
   ApprovalCard,
   InterruptedCallout,
@@ -371,13 +376,18 @@ function AssistantParts({
   threadId: string
   writingIndex?: number
 }) {
-  return parts.map(({ part, index }) =>
-    part.type === "text" ? (
+  return presentationBlocks(parts).map((block) => {
+    const { index } = block
+    if (block.type === "tools") {
+      return <ToolGroup key={index} parts={block.parts} threadId={threadId} />
+    }
+    const { part } = block
+    return part.type === "text" ? (
       <ReplyText key={index} text={part.text} done={index !== writingIndex} root={root} threadId={threadId} />
     ) : (
       <PartView key={index} part={part} threadId={threadId} />
-    ),
-  )
+    )
+  })
 }
 
 function ReplyText({
@@ -410,7 +420,7 @@ function PartView({ part, threadId }: { part: MessagePart; threadId: string }) {
         </Text>
       )
     case "reasoning":
-      return <Reasoning text={part.text} />
+      return <ReasoningRow text={part.text} />
     case "tool_call": {
       if (spawnsSubagent(part)) return <SubagentCall part={part} threadId={threadId} />
       if (publishesArtifact(part)) return <ArtifactCard part={part} threadId={threadId} />
@@ -470,39 +480,6 @@ const compactionCopy = {
   failed: "mobile_chat_compaction_failed",
 } as const satisfies Record<Compaction["status"], CopyKey>
 
-function Reasoning({ text }: { text: string }) {
-  const theme = useTheme()
-  const [open, setOpen] = useState(false)
-  return (
-    <View>
-      <Pressable
-        accessibilityRole="button"
-        aria-expanded={open}
-        accessibilityLabel={copy("mobile_chat_reasoning")}
-        hitSlop={WORKED_FOR_SLOP}
-        onPress={() => setOpen(!open)}
-        style={styles.disclosure}
-      >
-        <Rotate turned={open}>
-          <Icon name="ChevronRight" size={14} color={theme.textMuted} />
-        </Rotate>
-        <Text style={{ color: theme.textMuted, fontSize: 13 }}>
-          {copy(open ? "mobile_chat_hide_reasoning" : "mobile_chat_reasoning")}
-        </Text>
-      </Pressable>
-      {open && (
-        <FadeIn>
-          <Text selectable style={[styles.reasoning, { color: theme.textMuted }]}>
-            {text}
-          </Text>
-        </FadeIn>
-      )}
-    </View>
-  )
-}
-
-const WORKED_FOR_HEIGHT = 28
-const WORKED_FOR_SLOP = { top: (HIT - WORKED_FOR_HEIGHT) / 2, bottom: (HIT - WORKED_FOR_HEIGHT) / 2 }
 const QUEUE_REMOVE_SIZE = 32
 const QUEUE_REMOVE_SLOP = (HIT - QUEUE_REMOVE_SIZE) / 2
 const QUEUE_MAX_HEIGHT = 168
@@ -551,8 +528,6 @@ const styles = StyleSheet.create({
   reply: { gap: 6 },
   text: { fontSize: 15, lineHeight: 22 },
   pulse: { fontSize: 12 },
-  disclosure: { minHeight: WORKED_FOR_HEIGHT, flexDirection: "row", alignItems: "center", gap: 8 },
-  reasoning: { fontSize: 13, lineHeight: 19 },
   card: {
     marginHorizontal: 12,
     marginBottom: 8,
