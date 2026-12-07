@@ -705,7 +705,7 @@ describe("projects, threads and settings over rpc", () => {
     const project = result(await invoke("projects.list", undefined))[0]!
     const created = result(await invoke("threads.create", { projectId: project.id }))
     const thread = await runtime.runPromise(
-      Threads.Threads.use((threads) => threads.update({ id: created.id, title: "old" })).pipe(
+      Threads.Threads.use((threads) => threads.update({ id: created.id, status: "idle" })).pipe(
         Effect.provide(TestClock.layer()),
       ),
     )
