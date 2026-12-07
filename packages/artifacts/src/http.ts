@@ -18,7 +18,8 @@ export const fileResponse = (
   const headers = { "content-type": type, "accept-ranges": "bytes", ...extra }
   const header = request.method === "GET" ? request.headers.get("range") : null
   const ranges = header?.startsWith("bytes=") ? parseRange(size, header, { combine: true }) : -2
-  if (ranges === -1) return new Response(null, { status: 416, headers: { ...headers, "content-range": `bytes */${size}` } })
+  if (ranges === -1)
+    return new Response(null, { status: 416, headers: { ...headers, "content-range": `bytes */${size}` } })
   const [range] = ranges === -2 || ranges.type !== "bytes" || ranges.length !== 1 ? [] : ranges
   if (range === undefined) return new Response(bytes, { headers })
   return new Response(bytes.subarray(range.start, range.end + 1), {
