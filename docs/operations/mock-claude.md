@@ -23,7 +23,7 @@ Use the mock Claude to see any transcript state in the real app without spending
 | `/mock-compaction`      | Compaction running, done with token counts, and failed.                                                                                                                                                                                                                                          |
 | `/mock-approvals`       | Command, patch, domain and MCP tool approvals, then a question. Allow some and deny others, with or without a note, to see both results.                                                                                                                                                         |
 | `/mock-error`           | A turn that fails with an API error.                                                                                                                                                                                                                                                             |
-| `/mock-stop`            | A running command and a reply that keeps streaming until you press Stop. The turn ends as Interrupted and the command as failed.                                                                                                                                                                 |
+| `/mock-stop`            | A running command and a reply that keeps streaming until you press Stop. The turn then looks finished, with no error and no Failed status, and the command shows as failed.                                                                                                                      |
 | `/mock-usage-limit`     | The plan usage limit callout. The next attempt succeeds. `HINACODE_MOCK_RESET_MS=5000` sets a five-second reset.                                                                                                                                                                                 |
 | `/mock-org-spend-limit` | The organization spend limit callout.                                                                                                                                                                                                                                                            |
 | `/mock-todos`           | Three tasks. The next ordinary message completes them, so launch with `HINACODE_MOCK_CLAUDE=todos`.                                                                                                                                                                                              |
@@ -40,7 +40,7 @@ Use the mock Claude to see any transcript state in the real app without spending
 
 Comments and whiteboard questions reach the scenario that answers them whatever the launch scenario is.
 
-Stop ends every scenario as Interrupted, not only `/mock-stop`.
+Stop ends every scenario the same way, not only `/mock-stop`: the turn looks finished and any tool still running shows as failed.
 
 ## Adding a scenario
 

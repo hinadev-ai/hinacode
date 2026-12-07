@@ -452,6 +452,11 @@ export type ThreadStatus = typeof ThreadStatus.Type
 
 export const isThreadBusy = (status: ThreadStatus) => status === "running" || status === "awaiting_approval"
 
+export const isThreadPutAway = (thread: {
+  readonly status: ThreadStatus
+  readonly settledAt?: string | null | undefined
+}) => thread.status === "archived" || (thread.settledAt ?? null) !== null
+
 export const AccessMode = Schema.Literals(["supervised", "auto", "full"])
 export type AccessMode = typeof AccessMode.Type
 

@@ -149,14 +149,14 @@ function WorktreeItem({ row }: { row: WorktreeRow }) {
     <li className="flex items-start gap-3">
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="min-w-0 font-mono text-sm font-medium break-all">{worktree.branch}</span>
+          <span className="min-w-0 font-mono text-sm font-medium wrap-anywhere">{worktree.branch}</span>
           {badgesOf(row).map((key) => (
             <Badge key={key} variant={key === "dirty" ? "destructive" : "secondary"}>
               {badgeText[key]()}
             </Badge>
           ))}
         </div>
-        <p className="font-mono text-xs break-all text-muted-foreground">{worktree.path}</p>
+        <p className="font-mono text-xs wrap-anywhere text-muted-foreground">{worktree.path}</p>
         <p className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
           {threads.length === 0
             ? m.settings_worktree_no_threads()
@@ -214,7 +214,7 @@ function RemoveWorktreeDialog({ row, open, onOpenChange }: RemoveWorktreeDialogP
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle className="break-all">
+          <AlertDialogTitle className="wrap-anywhere">
             {m.worktree_remove_title({ branch: worktree.branch })}
           </AlertDialogTitle>
           <AlertDialogDescription className="wrap-break-word">

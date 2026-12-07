@@ -60,11 +60,13 @@ export function useFollowLatest(listRef: RefObject<LegendListRef | null>, messag
     void listRef.current?.scrollToEnd({ animated: true })
   }
 
+  const release = () => setFollowing(false)
+
   const listProps = {
     maintainScrollAtEnd: following ? { animated: true } : false,
     anchoredEndSpace:
       anchorIndex < 0 ? undefined : { anchorIndex, anchorOffset: ANCHOR_OFFSET, onReady: onAnchorReady },
     onScroll,
   }
-  return { listProps, anchored: anchorIndex >= 0, atEnd, jumpToLatest }
+  return { listProps, anchored: anchorIndex >= 0, atEnd, jumpToLatest, release }
 }

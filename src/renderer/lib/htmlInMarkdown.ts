@@ -67,26 +67,67 @@ export const mayContainEmbeddedHtml = (text: string) => text.includes("<") && em
 
 const flowParents = new Set(["root", "blockquote", "listItem", "footnoteDefinition"])
 
+const proseParents = new Set(["paragraph", "heading"])
+
+const paragraphClosingTags = new Set([
+  "blockquote",
+  "dd",
+  "details",
+  "div",
+  "dl",
+  "dt",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "hr",
+  "li",
+  "ol",
+  "p",
+  "pre",
+  "section",
+  "summary",
+  "table",
+  "ul",
+])
+
 const tagOf = (html: string) => /^<\/?([A-Za-z][A-Za-z0-9-]*)/.exec(html.trimStart())?.[1]?.toLowerCase()
 
-const guardChildren = (node: MdastNode) => {
-  if (!node.children) return
+const isClosingTag = (html: string) => html.trimStart().startsWith("</")
+
+const closedLater = (siblings: ReadonlyArray<MdastNode>, index: number, tag: string) =>
+  siblings.slice(index + 1).some((sibling) => {
+    const value = sibling.type === "html" ? (sibling.value ?? "") : ""
+    return isClosingTag(value) && tagOf(value) === tag
+  })
+
+const splitsParagraph = (siblings: ReadonlyArray<MdastNode>, index: number, tag: string) =>
+  paragraphClosingTags.has(tag) && !isClosingTag(siblings[index]?.value ?? "") && !closedLater(siblings, index, tag)
+
+const guardChildren = (node: MdastNode, inProse: boolean) => {
+  const siblings = node.children
+  if (!siblings) return
   const flow = flowParents.has(node.type)
-  node.children = node.children.flatMap((child): Array<MdastNode> => {
+  const prose = inProse || proseParents.has(node.type)
+  node.children = siblings.flatMap((child, index): Array<MdastNode> => {
     if (child.type !== "html") {
-      guardChildren(child)
+      guardChildren(child, prose)
       return [child]
     }
     const value = child.value ?? ""
     if (value.trimStart().startsWith("<!--")) return []
     const tag = tagOf(value)
-    if (tag !== undefined && renderableTags.has(tag)) return [child]
+    if (tag !== undefined && renderableTags.has(tag) && !(prose && splitsParagraph(siblings, index, tag))) {
+      return [child]
+    }
     const text = { type: "text", value }
     return [flow ? { type: "paragraph", children: [text] } : text]
   })
 }
 
-export const remarkUnknownTagsAsText = () => (tree: MdastNode) => guardChildren(tree)
+export const remarkUnknownTagsAsText = () => (tree: MdastNode) => guardChildren(tree, false)
 
 export interface ServiceBadge {
   readonly href: string

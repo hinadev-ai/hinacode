@@ -1,5 +1,14 @@
 import { cn } from "cn"
-import { createContext, isValidElement, type ComponentProps, type ReactNode, Suspense, use, useState } from "react"
+import {
+  createContext,
+  isValidElement,
+  type ComponentProps,
+  type ReactNode,
+  Suspense,
+  use,
+  useId,
+  useState,
+} from "react"
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { externalImageUrl, githubAssetUrl } from "../../shared/channels.ts"
@@ -18,6 +27,7 @@ import { remarkHeadingLevels } from "../lib/remarkHeadingLevels.ts"
 import { remarkKbd } from "../lib/remarkKbd.ts"
 import { remarkMentions } from "../lib/remarkMentions.ts"
 import { remarkPullRequests } from "../lib/remarkPullRequests.ts"
+import { rehypeScopeIds } from "../lib/rehypeScopeIds.ts"
 import { useClientSettings } from "../lib/settings.ts"
 import { useThreadRepository } from "../lib/threadRepository.ts"
 import { ThreadFolder } from "../lib/threadRoot.ts"
@@ -123,8 +133,12 @@ const components: Components = {
       sizes={typeof sizes === "string" ? sizes : undefined}
     />
   ),
-  a: ({ children, href }) =>
-    isWebUrl(href) ? (
+  a: ({ node: _node, children, href, ...props }) =>
+    href === undefined || href.startsWith("#") ? (
+      <a {...props} href={href}>
+        {children}
+      </a>
+    ) : isWebUrl(href) ? (
       <WebLink href={href}>{children}</WebLink>
     ) : (
       <a href={href} target="_blank" rel="noreferrer">
@@ -219,6 +233,7 @@ function MarkdownSegments({ segments, remarkPlugins, rehypePlugins }: MarkdownSe
             key={index}
             remarkPlugins={remarkPlugins}
             rehypePlugins={rehypePlugins}
+            remarkRehypeOptions={{ clobberPrefix: "" }}
             components={components}
           >
             {segment.text}
@@ -241,18 +256,18 @@ const loadEmbeddedHtml = () => {
 function EmbeddedMarkdownSegments({
   segments,
   remarkPlugins,
-  findPlugins,
+  rehypePlugins,
 }: {
   segments: ReadonlyArray<MarkdownSegment>
   remarkPlugins: RemarkPlugins
-  findPlugins: RehypePlugins
+  rehypePlugins: NonNullable<RehypePlugins>
 }) {
   const rehypeEmbeddedHtml = use(loadEmbeddedHtml())
   return (
     <MarkdownSegments
       segments={segments}
       remarkPlugins={remarkPlugins}
-      rehypePlugins={rehypeEmbeddedHtml === null ? findPlugins : [rehypeEmbeddedHtml, ...(findPlugins ?? [])]}
+      rehypePlugins={rehypeEmbeddedHtml === null ? rehypePlugins : [rehypeEmbeddedHtml, ...rehypePlugins]}
     />
   )
 }
@@ -268,7 +283,7 @@ export function Markdown({
 }) {
   const pattern = useFindPattern()
   const part = use(FindPartContext)
-  const findPlugins = pattern === null ? [] : [rehypeFindMarks(pattern, part)]
+  const rehypePlugins = [rehypeScopeIds(`${useId()}-`), ...(pattern === null ? [] : [rehypeFindMarks(pattern, part)])]
   const repository = useThreadRepository()
   const inTranscript = use(MentionThread) !== null
   const remarkPlugins = [
@@ -282,13 +297,13 @@ export function Markdown({
   const needsEmbeddedHtml = segments.some(
     (segment) => segment.type === "markdown" && mayContainEmbeddedHtml(segment.text),
   )
-  const plain = <MarkdownSegments segments={segments} remarkPlugins={remarkPlugins} rehypePlugins={findPlugins} />
+  const plain = <MarkdownSegments segments={segments} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} />
   return (
     <BaseUrl value={baseUrl}>
       <div className={cn("prose-hina prose max-w-none", className)}>
         {needsEmbeddedHtml ? (
           <Suspense fallback={plain}>
-            <EmbeddedMarkdownSegments segments={segments} remarkPlugins={remarkPlugins} findPlugins={findPlugins} />
+            <EmbeddedMarkdownSegments segments={segments} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} />
           </Suspense>
         ) : (
           plain

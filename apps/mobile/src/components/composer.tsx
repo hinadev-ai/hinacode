@@ -154,6 +154,7 @@ export function Composer({ thread }: { thread: Thread }) {
     artifacts: new Set<string>(),
   }
   const hasDraft = text.trim() !== "" || images.length > 0
+  const compact = !focused && !hasDraft && !staging
 
   useAtomMount(modelsLoadAtom(server, thread.provider))
   useAtomSubscribe(modelsLoadAtom(server, thread.provider), reportFailure(setError))
@@ -246,6 +247,7 @@ export function Composer({ thread }: { thread: Thread }) {
       <View
         style={[
           styles.bar,
+          compact && styles.compactBar,
           {
             backgroundColor: liquidGlass ? "transparent" : theme.background,
             borderColor: focused ? theme.primary : theme.border,
@@ -258,51 +260,64 @@ export function Composer({ thread }: { thread: Thread }) {
         {images.length > 0 && (
           <DraftImages images={images} onRemove={(id) => useDrafts.getState().removeImage(thread.id, id)} />
         )}
-        <ComposerInput
-          ref={inputRef}
-          testID="composer-input"
-          accessibilityLabel={copy("mobile_composer_message")}
-          value={text}
-          commands={commands}
-          known={known}
-          selection={placedCaret && { start: placedCaret.start, end: placedCaret.start }}
-          onChangeText={(typed) => {
-            const next = keepSkillWhole(text, typed, commands)
-            const position = caretAfterEdit(text, next)
-            // FIXME: The native input leaves the caret where a whole-skill deletion happened, so it is put back explicitly.
-            setPlacedCaret(next === typed ? undefined : { start: position })
-            setCaret(position)
-            useDrafts.getState().setText(thread.id, next)
-          }}
-          onChangeSelection={(selection) => {
-            setCaret(selection.end)
-            if (selection.end !== placedCaret?.start) setPlacedCaret(undefined)
-          }}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          onPasteImages={(pasted) => void stageImages(pasted)}
-          placeholder={
-            busy
-              ? copy(steers ? "mobile_composer_steer_placeholder" : "mobile_composer_queue_placeholder")
-              : copy("mobile_composer_placeholder")
-          }
-          style={styles.input}
-        />
-        <View style={styles.toolbar}>
-          <View style={styles.chips}>
-            <AttachButton staging={staging} onPress={() => void attachImages()} />
-            <SettingsChip thread={thread} onError={setError} />
-          </View>
-          <View style={styles.chips}>
-            <SendButton
-              busy={busy}
-              steers={steers}
-              hasDraft={hasDraft && !staging}
-              onSend={() => void send()}
-              onStop={() => void stop()}
-            />
-          </View>
+        {compact && <AttachButton staging={staging} onPress={() => void attachImages()} />}
+        <View style={compact && styles.compactInput}>
+          <ComposerInput
+            ref={inputRef}
+            testID="composer-input"
+            accessibilityLabel={copy("mobile_composer_message")}
+            value={text}
+            commands={commands}
+            known={known}
+            selection={placedCaret && { start: placedCaret.start, end: placedCaret.start }}
+            onChangeText={(typed) => {
+              const next = keepSkillWhole(text, typed, commands)
+              const position = caretAfterEdit(text, next)
+              // FIXME: The native input leaves the caret where a whole-skill deletion happened, so it is put back explicitly.
+              setPlacedCaret(next === typed ? undefined : { start: position })
+              setCaret(position)
+              useDrafts.getState().setText(thread.id, next)
+            }}
+            onChangeSelection={(selection) => {
+              setCaret(selection.end)
+              if (selection.end !== placedCaret?.start) setPlacedCaret(undefined)
+            }}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            onPasteImages={(pasted) => void stageImages(pasted)}
+            placeholder={
+              busy
+                ? copy(steers ? "mobile_composer_steer_placeholder" : "mobile_composer_queue_placeholder")
+                : copy("mobile_composer_placeholder")
+            }
+            style={styles.input}
+          />
         </View>
+        {compact ? (
+          <SendButton
+            busy={busy}
+            steers={steers}
+            hasDraft={false}
+            onSend={() => void send()}
+            onStop={() => void stop()}
+          />
+        ) : (
+          <View style={styles.toolbar}>
+            <View style={styles.chips}>
+              <AttachButton staging={staging} onPress={() => void attachImages()} />
+              <SettingsChip thread={thread} onError={setError} />
+            </View>
+            <View style={styles.chips}>
+              <SendButton
+                busy={busy}
+                steers={steers}
+                hasDraft={hasDraft && !staging}
+                onSend={() => void send()}
+                onStop={() => void stop()}
+              />
+            </View>
+          </View>
+        )}
       </View>
       {error !== null && (
         <Text accessibilityRole="alert" numberOfLines={3} style={[styles.error, { color: theme.danger }]}>
@@ -548,7 +563,7 @@ export function useThreadModels(thread: Thread) {
     : { models: [unlistedModel(thread.model, thread.provider), ...(listed ?? [])], current: undefined }
 }
 
-const providers: Record<ProviderId, { label: string; icon: IconName }> = {
+export const providers: Record<ProviderId, { label: string; icon: IconName }> = {
   claude: { label: copy("mobile_provider_claude"), icon: "RiClaudeFill" },
   codex: { label: copy("mobile_provider_codex"), icon: "RiOpenaiFill" },
   muse: { label: copy("mobile_provider_muse"), icon: "RiMetaFill" },
@@ -567,7 +582,7 @@ const effortLabels: Record<string, string> = {
   max: copy("mobile_composer_effort_max"),
   ultra: copy("mobile_composer_effort_ultra"),
 }
-const effortLabel = (effort: string) => effortLabels[effort] ?? effort
+export const effortLabel = (effort: string) => effortLabels[effort] ?? effort
 
 const DEFAULT_EFFORT = "default"
 
@@ -815,6 +830,8 @@ function ToggleRow({
 const styles = StyleSheet.create({
   composer: { paddingHorizontal: 12, paddingBottom: 12, paddingTop: 4, gap: 6 },
   bar: { borderRadius: COMPOSER_RADIUS, borderWidth: StyleSheet.hairlineWidth, padding: 10, paddingTop: 12, gap: 10 },
+  compactBar: { flexDirection: "row", alignItems: "center", padding: 8, paddingTop: 8 },
+  compactInput: { flex: 1 },
   raised: { boxShadow: "0 4px 16px rgba(0, 0, 0, 0.06)" },
   barGlass: { borderRadius: COMPOSER_RADIUS, overflow: "hidden" },
   input: {

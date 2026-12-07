@@ -9,4 +9,9 @@ describe("formatBytes", () => {
   test("keeps smaller files in megabytes", () => {
     expect(formatBytes(46 * 1024 ** 2)).toBe("46 MB")
   })
+
+  test("counts a file under a kilobyte in bytes", () => {
+    expect(formatBytes(11)).toBe("11 bytes")
+    expect(formatBytes(1)).toBe("1 byte")
+  })
 })

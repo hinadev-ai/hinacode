@@ -5,7 +5,7 @@ import { isAbsolute, join } from "node:path"
 import { promisify } from "node:util"
 import { Clock, Context, Effect, Layer, Schedule, Schema, Stream } from "effect"
 import { SqlClient } from "effect/sql"
-import type { RpcRequest, RpcResponse } from "../../../shared/contract.ts"
+import { putAwayThreadId, type RpcRequest, type RpcResponse } from "../../../shared/contract.ts"
 import {
   type AgentAction,
   type AudioChunk,
@@ -33,7 +33,7 @@ import {
   type ThreadDevice,
   type ThreadDevices,
 } from "../../../shared/device.ts"
-import { Events } from "../Events.ts"
+import { Events, PushBroadcast } from "../Events.ts"
 import { Settings } from "../Settings.ts"
 import type { AudioLink, DeviceLink, DevicePlatformDriver, Frame } from "./platform.ts"
 
@@ -213,6 +213,7 @@ const make = (options: DevicesOptions) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const events = yield* Events
+    const broadcast = yield* PushBroadcast
     const settings = yield* Settings
     const drivers: Record<DevicePlatform, DevicePlatformDriver> = options.drivers
     const scope = yield* Effect.scope
@@ -232,6 +233,8 @@ const make = (options: DevicesOptions) =>
     const waiting = new Map<string, ReadonlyArray<AgentAction>>()
     const userControl = new Map<DeviceId, string>()
     const deleting = new Set<DeviceId>()
+    const removing = new Map<DeviceId, Promise<void>>()
+    const isDeleting = (deviceId: DeviceId) => deleting.has(deviceId) || removing.has(deviceId)
     const attaching = new Map<DeviceId, number>()
     const uploads = new Map<string, Upload>()
     yield* Effect.promise(() => rm(options.uploadsDir, { recursive: true, force: true }))
@@ -556,7 +559,7 @@ const make = (options: DevicesOptions) =>
       const found = await Promise.all(missing.map((row) => findDevice(row.deviceId).catch(() => null)))
       const kept = new Set((await readRows(threadId)).map((row) => row.deviceId))
       missing.forEach((row, index) => {
-        if (!kept.has(row.deviceId) || current(threadId, row.deviceId) || deleting.has(row.deviceId)) return
+        if (!kept.has(row.deviceId) || current(threadId, row.deviceId) || isDeleting(row.deviceId)) return
         void attachExisting(threadId, row.deviceId, { device: found[index] ?? null, owned: row.owned })
       })
       return listOf(threadId)
@@ -720,11 +723,13 @@ const make = (options: DevicesOptions) =>
           ios,
           android,
           checks,
-          devices: [...iosDevices, ...androidDevices].map((device) => ({
-            ...device,
-            ownerThreadId: owners.get(device.id) ?? null,
-            holders: holders.flatMap(({ deviceId, ...holder }) => (deviceId === device.id ? [holder] : [])),
-          })),
+          devices: [...iosDevices, ...androidDevices]
+            .filter((device) => !isDeleting(device.id))
+            .map((device) => ({
+              ...device,
+              ownerThreadId: owners.get(device.id) ?? null,
+              holders: holders.flatMap(({ deviceId, ...holder }) => (deviceId === device.id ? [holder] : [])),
+            })),
           models,
         }
       })
@@ -760,21 +765,34 @@ const make = (options: DevicesOptions) =>
       if (deviceId === null) return removeState(threadId, NEW)
       const row = await readRow(threadId, deviceId)
       removeState(threadId, deviceId)
-      const stillUsed = [...states.values()].some((entries) => entries.get(deviceId)?.phase === "ready")
+      const stillUsed = [...states.values()].some((entries) => {
+        const phase = entries.get(deviceId)?.phase
+        return phase === "ready" || phase === "preparing"
+      })
       const live = links.get(deviceId)
       if (live && !stillUsed) closeLive(live)
+      const sound = sounds.get(deviceId)
+      if (sound && !stillUsed) closeSound(sound)
       if (row?.owned || remove) await removeDevice(deviceId)
       await deleteRow(threadId, deviceId)
     }
 
     const removeDevice = async (deviceId: DeviceId) => {
-      const driver = driverOf(deviceId)
-      try {
-        await driver.remove(deviceId)
-      } catch (error) {
-        const stillThere = (await driver.list()).some((device) => device.id === deviceId)
-        if (stillThere) throw error
-      }
+      const existing = removing.get(deviceId)
+      if (existing) return existing
+      const work = (async () => {
+        const driver = driverOf(deviceId)
+        try {
+          await driver.remove(deviceId)
+        } catch (error) {
+          const stillThere = (await driver.list()).some((device) => device.id === deviceId)
+          if (stillThere) throw error
+        }
+      })().finally(() => {
+        removing.delete(deviceId)
+      })
+      removing.set(deviceId, work)
+      return work
     }
 
     const releaseThread = (threadId: string) =>
@@ -976,14 +994,20 @@ const make = (options: DevicesOptions) =>
     const expireSounds = Effect.map(Clock.currentTimeMillis, (now) => {
       for (const sound of sounds.values()) if (now - sound.heardAt > AUDIO_LEASE_MS) closeSound(sound)
     })
-    const releaseArchived = sql<{ threadId: string }>`
+    const releasePutAway = sql<{ threadId: string }>`
       SELECT DISTINCT thread_device.thread_id FROM thread_device LEFT JOIN thread ON thread.id = thread_device.thread_id
-      WHERE thread_device.client_id IS NULL AND (thread.id IS NULL OR thread.status = 'archived')
+      WHERE thread_device.client_id IS NULL
+        AND (thread.id IS NULL OR thread.status = 'archived' OR thread.settled_at IS NOT NULL)
     `.pipe(
       Effect.flatMap((rows) => Effect.forEach(rows, (row) => releaseThread(row.threadId), { discard: true })),
       Effect.catchCause((cause) => Effect.logWarning("device cleanup failed", cause)),
     )
-    yield* Effect.all([expireLeases, expireSounds, releaseArchived, dropIdleUploads]).pipe(
+    yield* broadcast.subscribe((event) => {
+      if (!enabled) return
+      const threadId = putAwayThreadId(event)
+      if (threadId !== undefined) runFork(releaseThread(threadId))
+    })
+    yield* Effect.all([expireLeases, expireSounds, releasePutAway, dropIdleUploads]).pipe(
       Effect.when(Effect.sync(() => enabled)),
       Effect.schedule(Schedule.spaced(5000)),
       Effect.forkIn(scope),
@@ -1006,7 +1030,7 @@ const make = (options: DevicesOptions) =>
       get: (threadId) => attempt(() => restore(threadId)),
       attach: (threadId, deviceId, client) =>
         attempt(async () => {
-          if (deleting.has(deviceId)) throw new DevicesError({ message: "This device is being deleted." })
+          if (isDeleting(deviceId)) throw new DevicesError({ message: "This device is being deleted." })
           attaching.set(deviceId, (attaching.get(deviceId) ?? 0) + 1)
           try {
             const existing = current(threadId, deviceId)
@@ -1015,7 +1039,7 @@ const make = (options: DevicesOptions) =>
             if (owner && owner.threadId !== threadId) {
               throw new DevicesError({
                 message:
-                  "Another thread created this simulator, and archiving that thread deletes it. Create one here.",
+                  "Another thread created this simulator, and settling or archiving that thread deletes it. Create one here.",
               })
             }
             await writeRow(threadId, { deviceId, owned: false }, client ?? null)
@@ -1034,7 +1058,7 @@ const make = (options: DevicesOptions) =>
       detach: (threadId, deviceId) => attempt(() => detachNow(threadId, deviceId)),
       delete: (threadId, deviceId) =>
         attempt(async () => {
-          if (deleting.has(deviceId)) throw new DevicesError({ message: "This device is being deleted." })
+          if (isDeleting(deviceId)) throw new DevicesError({ message: "This device is being deleted." })
           if (attaching.has(deviceId))
             throw new DevicesError({ message: "This device is still attaching. Try again once it is ready." })
           deleting.add(deviceId)
@@ -1055,7 +1079,7 @@ const make = (options: DevicesOptions) =>
         }),
       shutdown: (deviceId) =>
         attempt(async () => {
-          if (deleting.has(deviceId)) throw new DevicesError({ message: "This device is being deleted." })
+          if (isDeleting(deviceId)) throw new DevicesError({ message: "This device is being deleted." })
           const live = links.get(deviceId)
           if (live) closeLive(live)
           const sound = sounds.get(deviceId)

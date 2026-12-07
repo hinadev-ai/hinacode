@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router"
 import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
 import { type FormEvent, startTransition, useState, useTransition } from "react"
-import type { Project, Routine, RoutineSchedule } from "../../../../shared/domain.ts"
+import type { Project, Routine } from "../../../../shared/domain.ts"
 import {
   type Cloud,
   environmentName,
@@ -15,7 +15,6 @@ import { errorMessage } from "../../../lib/errorMessage.ts"
 import { callPromise, type EnvironmentId, projectsAtom, routinesAtom, updateSettingsAtom } from "../../../lib/rpc.ts"
 import { useSettings } from "../../../lib/settings.ts"
 import { m } from "../../../paraglide/messages.js"
-import { getLocale } from "../../../paraglide/runtime.js"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -37,16 +36,8 @@ import { BindHostSelect } from "../BindHostSelect.tsx"
 import { settingsGroupClass, SettingsPageAction, SettingsSection, settingsSurfaceClass } from "../SettingsSection.tsx"
 import { RoutineDetails } from "./RoutineDetails.tsx"
 import { RoutineDialog, type RoutineDialogState } from "./RoutineForm.tsx"
-import { describeCron } from "./schedule.ts"
 import { projectNameOf } from "../../../lib/projectName.ts"
-
-const localTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone
-
-const scheduleLabel = ({ cron, timezone }: RoutineSchedule) => {
-  const label = describeCron(cron, getLocale())
-  return timezone === localTimezone ? label : `${label} (${timezone})`
-}
-import { formatTime, RunStatusBadge } from "./shared.tsx"
+import { formatTime, RunStatusBadge, scheduleLabel } from "./shared.tsx"
 import { ChevronDownIcon, MoreIcon, PencilIcon, PlayIcon, PlusIcon, TrashIcon } from "@hinacode/icons"
 
 const noProjects: ReadonlyArray<Project> = []
