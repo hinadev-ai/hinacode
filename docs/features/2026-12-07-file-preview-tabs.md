@@ -51,7 +51,7 @@ Other placements were weighed:
 
 - One strip above every view. It would sit above the Browser and Devices views, which already draw their own tab strips, and would put a strip in Details or Git, where nothing opens as a tab.
 - Tabs inside Files only. The pull request tabs could not share it.
-- Making tabs replace the activity bar, as T3 Code's right panel does. That reworks every view and the keyboard model for two kinds of document.
+- Making tabs replace the activity bar, so every view becomes a tab. That reworks every view and the keyboard model for two kinds of document.
 
 #### Types
 
@@ -157,7 +157,7 @@ Electron's File menu Close item takes `mod+w` before the page sees it. Its click
 
 ## Out of scope
 
-- Files outside the thread folder. `fs.read` refuses them by design (see the file explorer spec), and T3 Code's read-only outside files would need a new trust boundary.
+- Files outside the thread folder. `fs.read` refuses them by design (see the file explorer spec), and opening them read-only would need a new trust boundary.
 - Dragging tabs to reorder, and splitting the viewer. Neither is needed to browse and keep files.
 - A tab strip in the phone app. `apps/mobile` has no Files view.
 - Opening paths from plain text in replies. Only links and file change rows open tabs; guessing paths in prose opens the wrong thing too often.
