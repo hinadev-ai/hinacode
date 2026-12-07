@@ -109,6 +109,7 @@ import {
   WarningIcon,
   XCircleIcon,
 } from "@hinacode/icons"
+import { projectNameOf } from "../lib/projectName.ts"
 
 type DragDropPlugins = NonNullable<ComponentProps<typeof DragDropProvider>["plugins"]>
 
@@ -484,7 +485,6 @@ const ThreadRow = memo(function ThreadRow({
   const router = useRouter()
   const [menuOpen, setMenuOpen] = useState(false)
   const [mode, setMode] = useState<RowMode>("idle")
-  const [queued, setQueued] = useState<RowMode | null>(null)
   const menuTriggerRef = useRef<HTMLButtonElement>(null)
   const worktree = useActiveWorktree(thread)
   const environment = useThreadEnvironment(thread.id)
@@ -594,7 +594,7 @@ const ThreadRow = memo(function ThreadRow({
     }
   }
 
-  const queue = (next: RowMode) => () => setQueued(next)
+  const enter = (next: RowMode) => () => setMode(next)
   const closeDialog = (open: boolean) => {
     if (!open) setMode("idle")
   }
@@ -700,15 +700,7 @@ const ThreadRow = memo(function ThreadRow({
                 </Button>
               </>
             )}
-            <DropdownMenu
-              open={menuOpen}
-              onOpenChange={setMenuOpen}
-              onOpenChangeComplete={(open) => {
-                if (open || !queued) return
-                setMode(queued)
-                setQueued(null)
-              }}
-            >
+            <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
               <DropdownMenuTrigger
                 ref={menuTriggerRef}
                 render={
@@ -723,7 +715,7 @@ const ThreadRow = memo(function ThreadRow({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-44">
                 <DropdownMenuGroup>
-                  <DropdownMenuItem onClick={queue("renaming")}>
+                  <DropdownMenuItem onClick={enter("renaming")}>
                     <PencilIcon aria-hidden />
                     {m.sidebar_thread_rename()}
                   </DropdownMenuItem>
@@ -799,7 +791,7 @@ const ThreadRow = memo(function ThreadRow({
                   )}
                 </DropdownMenuGroup>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem variant="destructive" disabled={busy || isStale(cloud)} onClick={queue("delete")}>
+                <DropdownMenuItem variant="destructive" disabled={busy || isStale(cloud)} onClick={enter("delete")}>
                   <TrashIcon aria-hidden />
                   {m.sidebar_thread_delete()}
                 </DropdownMenuItem>
@@ -945,7 +937,7 @@ function DeleteThreadPopover({
           <PopoverTitle>{m.delete_dialog_title()}</PopoverTitle>
           <PopoverDescription>{m.delete_dialog_body({ title: thread.title })}</PopoverDescription>
           {worktree && (
-            <PopoverDescription className="break-all">
+            <PopoverDescription className="wrap-anywhere">
               {m.delete_dialog_worktree({ path: worktree.path })}
             </PopoverDescription>
           )}
@@ -1064,7 +1056,7 @@ function useThreadMeta(thread: Thread, showProject: boolean) {
   const links = usePullRequests((state) => state.byThreadId[thread.id]) ?? noLinks
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
   return {
-    project: showProject ? (projects.find((project) => project.id === thread.projectId)?.name ?? null) : null,
+    project: showProject ? (projectNameOf(projects, thread.projectId) ?? null) : null,
     links,
     provider: thread.provider,
     model: thread.model,

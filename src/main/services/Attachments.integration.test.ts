@@ -51,6 +51,26 @@ const deleteThread = (threadId: string) =>
   })
 
 describe("Attachments", () => {
+  it.effect("reads images from a thread's scratch folder but not its secrets or other files", () => {
+    const scratchRoot = mkdtempSync(join(roots, "scratch-"))
+    const folder = join(scratchRoot, "20260101-000000-thread-id")
+    mkdirSync(join(folder, "secrets"), { recursive: true })
+    for (const name of ["shot.png", "notes.txt", "secrets/token.png"]) writeFileSync(join(folder, name), "x")
+    const readable = (name: string) =>
+      Attachments.use((attachments) => attachments.read(join(folder, name))).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      )
+    return Effect.gen(function* () {
+      expect(yield* readable("shot.png")).toBe(true)
+      expect(yield* readable("notes.txt")).toBe(false)
+      expect(yield* readable("secrets/token.png")).toBe(false)
+    }).pipe(
+      Effect.provide(attachmentsLayer(mkdtempSync(join(roots, "root-")), { scratchRoot })),
+      Effect.provide(Db.layer(":memory:")),
+    )
+  })
+
   it.effect("deleting a thread deletes the files it staged", () =>
     inFreshRoot((root) =>
       Effect.gen(function* () {

@@ -16,12 +16,21 @@ const pulse = {
   dark: { "50%": { color: Colors.dark.text } },
 }
 
-export function Pulse({ text, style }: { text: string; style?: StyleProp<TextStyle> }) {
+export function Pulse({
+  text,
+  style,
+  numberOfLines,
+}: {
+  text: string
+  style?: StyleProp<TextStyle>
+  numberOfLines?: number
+}) {
   const theme = useTheme()
   const scheme = useScheme()
   const reduced = useReducedMotion()
   return (
     <Animated.Text
+      numberOfLines={numberOfLines}
       style={[
         style,
         { color: theme.textMuted },

@@ -14,7 +14,6 @@ export interface ExplorerTree {
   readonly expanded: ReadonlySet<string>
   readonly children: Readonly<Record<string, ReadonlyArray<FsEntry>>>
   readonly selected: string | null
-  readonly opened: string | null
   readonly error: string | null
   readonly unsaved: Readonly<Record<string, string>>
   readonly naming: Naming | null
@@ -24,7 +23,6 @@ export const emptyTree: ExplorerTree = {
   expanded: new Set(),
   children: {},
   selected: null,
-  opened: null,
   error: null,
   unsaved: {},
   naming: null,
@@ -64,6 +62,13 @@ export const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1)
 
 export const isWithin = (path: string, folder: string) => path === folder || path.startsWith(`${folder}/`)
 
+export const isMissing = (tree: Pick<ExplorerTree, "children">, path: string): boolean => {
+  const folder = parentOf(path)
+  const listed = tree.children[folder]
+  if (listed === undefined) return folder !== "" && isMissing(tree, folder)
+  return !listed.some((entry) => entry.path === path)
+}
+
 const moved = (path: string, from: string, to: string) => (isWithin(path, from) ? to + path.slice(from.length) : path)
 
 const withoutPaths = <A>(record: Readonly<Record<string, A>>, gone: string) =>
@@ -76,7 +81,6 @@ export const afterRename = (tree: ExplorerTree, from: string, to: string): Explo
   children: withoutPaths(tree.children, from),
   unsaved: withoutPaths(tree.unsaved, from),
   selected: tree.selected === null ? null : moved(tree.selected, from, to),
-  opened: tree.opened === null ? null : moved(tree.opened, from, to),
 })
 
 export const afterDelete = (tree: ExplorerTree, path: string): ExplorerTree => ({
@@ -85,7 +89,6 @@ export const afterDelete = (tree: ExplorerTree, path: string): ExplorerTree => (
   children: withoutPaths(tree.children, path),
   unsaved: withoutPaths(tree.unsaved, path),
   selected: tree.selected !== null && isWithin(tree.selected, path) ? parentOf(path) || null : tree.selected,
-  opened: tree.opened !== null && isWithin(tree.opened, path) ? null : tree.opened,
 })
 
 export const afterMove = (tree: ExplorerTree, from: string, to: string): ExplorerTree => {
@@ -105,8 +108,7 @@ export const canMoveInto = (source: string, folder: string) => folder !== parent
 const forget = (tree: ExplorerTree, path: string) => {
   const expanded = new Set(tree.expanded)
   expanded.delete(path)
-  const { [path]: _gone, ...children } = tree.children
-  return { expanded, children }
+  return { expanded, children: { ...tree.children, [path]: [] } }
 }
 
 interface ExplorerState {
@@ -117,7 +119,6 @@ interface ExplorerState {
   readonly collapse: (root: string, path: string) => void
   readonly collapseAll: (root: string) => void
   readonly select: (root: string, path: string | null) => void
-  readonly open: (root: string, path: string | null) => void
   readonly reveal: (root: string, path: string) => void
   readonly setUnsaved: (root: string, path: string, base: string | null) => void
   readonly startNaming: (root: string, naming: Naming | null) => void
@@ -133,6 +134,11 @@ export const useExplorer = create<ExplorerState>()((set, get) => {
       const tree = state.byRoot[root] ?? emptyTree
       return { byRoot: { ...state.byRoot, [root]: { ...tree, ...change(tree) } } }
     })
+
+  const refuseUnsaved = (root: string, path: string, message: (inputs: { name: string }) => string) => {
+    const { unsaved } = get().byRoot[root] ?? emptyTree
+    if (Object.keys(unsaved).some((edited) => isWithin(edited, path))) throw new Error(message({ name: nameOf(path) }))
+  }
 
   return {
     byRoot: {},
@@ -163,13 +169,12 @@ export const useExplorer = create<ExplorerState>()((set, get) => {
       }),
     collapseAll: (root) => update(root, () => ({ expanded: new Set() })),
     select: (root, selected) => update(root, () => ({ selected })),
-    open: (root, opened) => update(root, () => ({ opened })),
     reveal: (root, path) => {
       const folders = path
         .split("/")
         .slice(0, -1)
         .map((_, index, parts) => parts.slice(0, index + 1).join("/"))
-      update(root, (tree) => ({ expanded: new Set([...tree.expanded, ...folders]), selected: path, opened: path }))
+      update(root, (tree) => ({ expanded: new Set([...tree.expanded, ...folders]), selected: path }))
       for (const folder of folders) void get().load(root, folder)
     },
     setUnsaved: (root, path, base) =>
@@ -185,19 +190,17 @@ export const useExplorer = create<ExplorerState>()((set, get) => {
       const path = childPath(parent, name)
       await callPromise("fs.create", { root, path, kind })
       await get().load(root, parent)
-      update(root, (tree) => ({ naming: null, selected: path, opened: kind === "file" ? path : tree.opened }))
+      update(root, () => ({ naming: null, selected: path }))
     },
     rename: async (root, path, name) => {
+      refuseUnsaved(root, path, m.explorer_rename_unsaved)
       const to = childPath(parentOf(path), name)
       await callPromise("fs.rename", { root, from: path, to })
       update(root, (tree) => afterRename(tree, path, to))
       await get().refresh(root)
     },
     move: async (root, path, folder) => {
-      const { unsaved } = get().byRoot[root] ?? emptyTree
-      if (Object.keys(unsaved).some((edited) => isWithin(edited, path))) {
-        throw new Error(m.explorer_move_unsaved({ name: nameOf(path) }))
-      }
+      refuseUnsaved(root, path, m.explorer_move_unsaved)
       const to = childPath(folder, nameOf(path))
       await get().load(root, folder)
       if (get().byRoot[root]?.children[folder]?.some((sibling) => sibling.path === to)) {

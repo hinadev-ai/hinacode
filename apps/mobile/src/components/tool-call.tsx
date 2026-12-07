@@ -1,20 +1,24 @@
 import { useAtomMount } from "@effect/atom-react"
-import type { MessagePart, ToolCallStatus } from "@shared/domain.ts"
-import { useState } from "react"
+import type { ActivityPart, ToolCall } from "@shared/toolActivity.ts"
+import { startTransition, useState } from "react"
 import { Pressable, StyleSheet, Text, View } from "react-native"
 import { Icon } from "@/components/icon"
-import { FadeIn, Rotate, Spinner } from "@/components/motion"
+import { FadeIn, Pulse, Rotate, Spinner } from "@/components/motion"
 import { Button } from "@/components/ui"
-import { mono, radius } from "@/constants/theme"
+import { HIT, mono, radius } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
-import { copy } from "@/lib/copy"
-import { describeToolCall, toolIcon } from "@/lib/tool-call"
+import { copy, copyPlural } from "@/lib/copy"
+import {
+  describeToolCall,
+  summarizeActivities,
+  toolIconForCall,
+  toolRowLabel,
+  type ToolRowLabel,
+} from "@/lib/tool-call"
 import { loadToolOutputAtom, toolOutputKey, useToolOutputs } from "@/stores/tool-outputs"
 
-type ToolCall = Extract<MessagePart, { type: "tool_call" }>
-
 const ROW_HEIGHT = 26
-const ROW_SLOP = { top: 9, bottom: 9 }
+const ROW_SLOP = { top: (HIT - ROW_HEIGHT) / 2, bottom: (HIT - ROW_HEIGHT) / 2 }
 const ICON_SIZE = 14
 
 const statusLabel = {
@@ -23,33 +27,93 @@ const statusLabel = {
   done: "mobile_chat_tool_done",
 } as const
 
+const liveCaption = ({ verb, target }: ToolRowLabel) => [verb, target].filter((text) => text !== "").join(" ")
+
+export function ToolGroup({ parts, threadId }: { parts: ReadonlyArray<ActivityPart>; threadId: string }) {
+  const theme = useTheme()
+  const [open, setOpen] = useState(false)
+  const calls = parts.filter((part): part is ToolCall => part.type === "tool_call")
+  const running = calls.findLast((call) => call.status === "running")
+  const failed = calls.filter((call) => call.status === "error").length
+
+  const rows = (
+    <View style={styles.groupList}>
+      {parts.map((part, position) =>
+        part.type === "tool_call" ? (
+          <ToolCallRow key={part.callId} call={part} threadId={threadId} />
+        ) : (
+          <ReasoningRow key={position} text={part.text} />
+        ),
+      )}
+    </View>
+  )
+
+  if (calls.length === 1) return rows
+
+  const leadCall = running ?? calls[0]
+  const iconName = leadCall === undefined ? "Tools" : toolIconForCall(leadCall)
+  const summaryText = running ? liveCaption(toolRowLabel(running)) : summarizeActivities(calls)
+  const failedText = failed > 0 ? copyPlural("tool_commands_failed", failed) : null
+
+  return (
+    <View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={[summaryText, failedText].filter(Boolean).join(", ")}
+        aria-expanded={open}
+        hitSlop={ROW_SLOP}
+        onPress={() => startTransition(() => setOpen(!open))}
+        style={styles.row}
+      >
+        <Icon name={iconName} size={ICON_SIZE} color={theme.textMuted} />
+        {running ? (
+          <Pulse numberOfLines={1} text={summaryText} style={styles.label} />
+        ) : (
+          <Text numberOfLines={1} style={[styles.label, styles.tabular, { color: theme.textMuted }]}>
+            {summaryText}
+          </Text>
+        )}
+        {failedText !== null && (
+          <View style={styles.failedBadge}>
+            <Icon name="Warning" size={ICON_SIZE} color={theme.danger} />
+            <Text style={[styles.failure, styles.tabular, { color: theme.danger }]}>{failedText}</Text>
+          </View>
+        )}
+        {running && <Spinner size={14} color={theme.textMuted} />}
+        <Rotate turned={open}>
+          <Icon name="ChevronRight" size={14} color={theme.textMuted} />
+        </Rotate>
+      </Pressable>
+      {open && <FadeIn style={styles.groupBody}>{rows}</FadeIn>}
+    </View>
+  )
+}
+
 export function ToolCallRow({ call, threadId }: { call: ToolCall; threadId: string }) {
   const theme = useTheme()
   const [open, setOpen] = useState(false)
-  const { name, summary } = describeToolCall(call)
+  const label = toolRowLabel(call)
+  const { summary } = describeToolCall(call)
   const command = call.name === "Bash" && summary !== ""
   return (
     <View>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={[name, summary, copy(statusLabel[call.status])].filter((text) => text !== "").join(", ")}
+        accessibilityLabel={[label.verb, label.target, copy(statusLabel[call.status])]
+          .filter((text) => text !== "")
+          .join(", ")}
         aria-expanded={open}
         hitSlop={ROW_SLOP}
-        onPress={() => setOpen(!open)}
+        onPress={() => startTransition(() => setOpen(!open))}
         style={styles.row}
       >
-        <Icon name={toolIcon(call.name)} size={ICON_SIZE} color={theme.textMuted} />
+        <Icon name={toolIconForCall(call)} size={ICON_SIZE} color={theme.textMuted} />
         <Text numberOfLines={1} style={[styles.label, { color: theme.textMuted }]}>
-          {command ? (
-            <Text style={styles.mono}>{summary}</Text>
-          ) : (
-            <>
-              {name}
-              {summary !== "" && <Text style={styles.mono}> {summary}</Text>}
-            </>
-          )}
+          {label.verb}
+          {label.target !== "" && <Text style={label.code ? styles.mono : undefined}> {label.target}</Text>}
         </Text>
-        <StatusIcon status={call.status} />
+        {label.failure !== null && <Text style={[styles.failure, { color: theme.danger }]}>{label.failure}</Text>}
+        {call.status === "running" && <Spinner size={14} color={theme.textMuted} />}
         <Rotate turned={open}>
           <Icon name="ChevronRight" size={14} color={theme.textMuted} />
         </Rotate>
@@ -86,11 +150,36 @@ export function ToolCallRow({ call, threadId }: { call: ToolCall; threadId: stri
   )
 }
 
-function StatusIcon({ status }: { status: ToolCallStatus }) {
+export function ReasoningRow({ text }: { text: string }) {
   const theme = useTheme()
-  if (status === "running") return <Spinner size={14} color={theme.textMuted} />
-  if (status === "error") return <Icon name="Warning" size={14} color={theme.danger} />
-  return null
+  const [open, setOpen] = useState(false)
+  return (
+    <View>
+      <Pressable
+        accessibilityRole="button"
+        aria-expanded={open}
+        accessibilityLabel={copy("mobile_chat_reasoning")}
+        hitSlop={ROW_SLOP}
+        onPress={() => startTransition(() => setOpen(!open))}
+        style={styles.row}
+      >
+        <Icon name="Brain" size={ICON_SIZE} color={theme.textMuted} />
+        <Text numberOfLines={1} style={[styles.label, { color: theme.textMuted }]}>
+          {copy(open ? "mobile_chat_hide_reasoning" : "mobile_chat_reasoning")}
+        </Text>
+        <Rotate turned={open}>
+          <Icon name="ChevronRight" size={14} color={theme.textMuted} />
+        </Rotate>
+      </Pressable>
+      {open && (
+        <FadeIn style={styles.details}>
+          <Text selectable style={[styles.reasoning, { color: theme.textMuted }]}>
+            {text.trim()}
+          </Text>
+        </FadeIn>
+      )}
+    </View>
+  )
 }
 
 function InputSection({ input }: { input: unknown }) {
@@ -159,12 +248,18 @@ export function FileChangeRow({ path }: { path: string }) {
 const styles = StyleSheet.create({
   row: { minHeight: ROW_HEIGHT, flexDirection: "row", alignItems: "center", gap: 8 },
   label: { flex: 1, fontSize: 13 },
+  tabular: { fontVariant: ["tabular-nums"] },
   mono: { fontFamily: mono, fontSize: 12 },
+  failure: { fontSize: 12, fontWeight: "500" },
+  failedBadge: { flexDirection: "row", alignItems: "center", gap: 4 },
+  groupList: { gap: 4 },
+  groupBody: { marginTop: 4, paddingStart: ICON_SIZE + 8 },
   details: { marginLeft: ICON_SIZE + 8, marginBottom: 4, gap: 4 },
   heading: { fontSize: 12, fontWeight: "500" },
   block: { borderRadius: radius.sm, padding: 8 },
   code: { fontFamily: mono, fontSize: 12, lineHeight: 17 },
   commandOutput: { marginTop: 8 },
+  reasoning: { fontSize: 13, lineHeight: 19 },
   shown: { gap: 4 },
   note: { fontSize: 12 },
   failed: { flexDirection: "row", alignItems: "center", gap: 8 },

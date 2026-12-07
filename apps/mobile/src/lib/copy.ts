@@ -5,13 +5,74 @@ import zhTW from "../../../../messages/zh-TW.json"
 import { deviceLanguageTags } from "./device-locale"
 import { type CatalogLocale, resolveCatalogLocale } from "./locale"
 
-type Key = Extract<keyof typeof en, `mobile_${string}` | `tool_own_${string}` | `access_${string}` | `vm_${string}`>
+type Key = Extract<
+  keyof typeof en,
+  | `mobile_${string}`
+  | `tool_own_${string}`
+  | `tool_verb_${string}`
+  | `tool_todos_${string}`
+  | `tool_task_${string}`
+  | `access_${string}`
+  | `vm_${string}`
+  | `routines_${string}`
+  | "tool_status_error"
+  | "tool_kind_plan"
+  | "tool_kind_tool_search"
+  | "tool_kind_mcp"
+  | "composer_todos_progress"
+>
+
+type PluralKey =
+  | "tool_kind_command"
+  | "tool_kind_read"
+  | "tool_kind_write"
+  | "tool_kind_edit"
+  | "tool_kind_search"
+  | "tool_kind_web_search"
+  | "tool_kind_web_fetch"
+  | "tool_kind_agent"
+  | "tool_kind_skill"
+  | "tool_kind_artifact"
+  | "tool_kind_other"
+  | "tool_kind_more"
+  | "tool_commands_failed"
+  | "tool_skill_used"
+
+type PluralEntry = string | readonly { readonly match: Readonly<Record<string, string>> }[]
 
 const catalogs: Record<CatalogLocale, Record<Key, string>> = { en, ja, "zh-TW": zhTW, "zh-CN": zhCN }
+const pluralCatalogs: Record<CatalogLocale, Record<PluralKey, PluralEntry>> = { en, ja, "zh-TW": zhTW, "zh-CN": zhCN }
 
 export const locale = resolveCatalogLocale(deviceLanguageTags())
 
 const catalog = catalogs[locale]
+const pluralCatalog = pluralCatalogs[locale]
 
-export const copy = (key: Key, params: Readonly<Record<string, string>> = {}) =>
-  catalog[key].replace(/\{(\w+)\}/g, (placeholder, name: string) => params[name] ?? placeholder)
+const interpolate = (template: string, params: Readonly<Record<string, string>>) =>
+  template.replace(/\{(\w+)\}/g, (placeholder, name: string) => params[name] ?? placeholder)
+
+export const copy = (key: Key, params: Readonly<Record<string, string>> = {}) => interpolate(catalog[key], params)
+
+export const copyPlural = (key: PluralKey, count: number, params: Readonly<Record<string, string>> = {}) => {
+  const entry = pluralCatalog[key]
+  const match = typeof entry === "string" ? undefined : entry[0]?.match
+  const template =
+    typeof entry === "string"
+      ? entry
+      : (match?.[count === 1 ? "countPlural=one" : "countPlural=other"] ?? match?.["countPlural=other"] ?? "")
+  return interpolate(template, { count: String(count), ...params })
+}
+
+export function formatConjunction(items: ReadonlyArray<string>, targetLocale: CatalogLocale = locale): string {
+  if (items.length === 0) return ""
+  if (items.length === 1) return items[0]!
+  if (typeof Intl !== "undefined" && typeof Intl.ListFormat === "function") {
+    return new Intl.ListFormat(targetLocale, { type: "conjunction" }).format(items)
+  }
+  if (targetLocale === "ja") return items.join("、")
+  if (targetLocale === "zh-TW" || targetLocale === "zh-CN") {
+    return `${items.slice(0, -1).join("、")}和${items[items.length - 1]}`
+  }
+  if (items.length === 2) return `${items[0]} and ${items[1]}`
+  return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`
+}

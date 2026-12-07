@@ -15,14 +15,14 @@ import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "./ui/dialog.t
 import { CloseIcon, FileIcon, PencilIcon } from "@hinacode/icons"
 import { resourceUrl } from "../lib/resourceUrl.ts"
 
-const format = (value: number, unit: string) =>
-  new Intl.NumberFormat(getLocale(), { style: "unit", unit, maximumFractionDigits: 1 }).format(value)
+const format = (value: number, unit: string, unitDisplay: "short" | "long" = "short") =>
+  new Intl.NumberFormat(getLocale(), { style: "unit", unit, unitDisplay, maximumFractionDigits: 1 }).format(value)
 
 export const formatBytes = (bytes: number) => {
   if (bytes >= 1024 ** 3) return format(bytes / 1024 ** 3, "gigabyte")
   if (bytes >= 1024 ** 2) return format(bytes / 1024 ** 2, "megabyte")
   if (bytes >= 1024) return format(bytes / 1024, "kilobyte")
-  return format(bytes, "byte")
+  return format(bytes, "byte", "long")
 }
 
 export function AttachmentView({ attachment }: { attachment: Attachment }) {

@@ -56,6 +56,11 @@ function firstLineOfPublished(output: unknown) {
 function compactInput(name: string, input: unknown) {
   if (isTodoTool(name)) return input
   if (isPublishArtifactTool(name)) return compactPublishInput(name, input)
+  if (name === "Skill" || name === "read_skill") {
+    const key = name === "Skill" ? "skill" : "name"
+    const value = toolArgument(input, key)
+    if (typeof value === "string" && value !== "") return { [key]: value.split("\n", 1)[0]! }
+  }
   const summary = toolSummary(input)
   return summary === null ? {} : { [summary.key]: summary.line }
 }

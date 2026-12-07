@@ -47,6 +47,7 @@ import {
   ReviewSubmission,
   AccessMode,
   CheckoutState,
+  isThreadPutAway,
   SetupNotice,
   KeyringBackend,
   ClientSettings,
@@ -753,6 +754,16 @@ export const RpcMethods = {
   ),
   "github.reviewComment": rpc(Schema.Struct({ url: Schema.String, comment: ReviewLineComment }), Schema.Void),
   "github.review": rpc(Schema.Struct({ url: Schema.String, review: ReviewSubmission }), Schema.Void),
+  "github.discardReview": rpc(Schema.Struct({ url: Schema.String }), Schema.Void),
+  "github.deleteReviewComment": rpc(Schema.Struct({ url: Schema.String, commentId: Schema.String }), Schema.Void),
+  "github.replyToReviewThread": rpc(
+    Schema.Struct({ url: Schema.String, threadId: Schema.String, body: Schema.String.check(Schema.isNonEmpty()) }),
+    Schema.Void,
+  ),
+  "github.resolveReviewThread": rpc(
+    Schema.Struct({ url: Schema.String, threadId: Schema.String, resolved: Schema.Boolean }),
+    Schema.Void,
+  ),
   "pullRequestGuides.get": rpc(Schema.Struct({ url: Schema.String }), PullRequestGuideState),
   "pullRequestGuides.retry": rpc(Schema.Struct({ url: Schema.String }), Schema.Void),
   "linear.issues": rpc(Schema.Void, Schema.Array(LinearIssue)),
@@ -1129,6 +1140,10 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "github.fileContent": "read",
   "github.reviewComment": "mutation",
   "github.review": "mutation",
+  "github.discardReview": "mutation",
+  "github.deleteReviewComment": "mutation",
+  "github.replyToReviewThread": "mutation",
+  "github.resolveReviewThread": "mutation",
   "pullRequestGuides.get": "read",
   "pullRequestGuides.retry": "mutation",
   "github.repository": "read",
@@ -1301,6 +1316,7 @@ export const MenuCommand = Schema.Literals([
   "sidebar.toggle",
   "sidePanel.toggle",
   "terminal.toggle",
+  "panelTab.close",
 ])
 export type MenuCommand = typeof MenuCommand.Type
 
@@ -1377,6 +1393,12 @@ export const PushEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("menu.command"), command: MenuCommand }),
 ])
 export type PushEvent = typeof PushEvent.Type
+
+export const putAwayThreadId = (event: typeof PushEvent.Encoded): string | undefined => {
+  if (event.type === "thread.removed") return event.id
+  if (event.type === "thread.updated" && isThreadPutAway(event.thread)) return event.thread.id
+  return undefined
+}
 
 export interface HinacodeBridge {
   readonly rpc: <M extends RpcMethod>(

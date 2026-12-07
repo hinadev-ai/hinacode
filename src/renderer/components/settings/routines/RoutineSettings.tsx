@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router"
 import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
 import { type FormEvent, startTransition, useState, useTransition } from "react"
-import type { Project, Routine, RoutineSchedule } from "../../../../shared/domain.ts"
+import type { Project, Routine } from "../../../../shared/domain.ts"
 import {
   type Cloud,
   environmentName,
@@ -15,7 +15,6 @@ import { errorMessage } from "../../../lib/errorMessage.ts"
 import { callPromise, type EnvironmentId, projectsAtom, routinesAtom, updateSettingsAtom } from "../../../lib/rpc.ts"
 import { useSettings } from "../../../lib/settings.ts"
 import { m } from "../../../paraglide/messages.js"
-import { getLocale } from "../../../paraglide/runtime.js"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -37,15 +36,8 @@ import { BindHostSelect } from "../BindHostSelect.tsx"
 import { settingsGroupClass, SettingsPageAction, SettingsSection, settingsSurfaceClass } from "../SettingsSection.tsx"
 import { RoutineDetails } from "./RoutineDetails.tsx"
 import { RoutineDialog, type RoutineDialogState } from "./RoutineForm.tsx"
-import { describeCron } from "./schedule.ts"
-
-const localTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone
-
-const scheduleLabel = ({ cron, timezone }: RoutineSchedule) => {
-  const label = describeCron(cron, getLocale())
-  return timezone === localTimezone ? label : `${label} (${timezone})`
-}
-import { formatTime, RunStatusBadge } from "./shared.tsx"
+import { projectNameOf } from "../../../lib/projectName.ts"
+import { formatTime, RunStatusBadge, scheduleLabel } from "./shared.tsx"
 import { ChevronDownIcon, MoreIcon, PencilIcon, PlayIcon, PlusIcon, TrashIcon } from "@hinacode/icons"
 
 const noProjects: ReadonlyArray<Project> = []
@@ -195,7 +187,7 @@ function RoutineList({ projects, onEdit }: RoutineListProps) {
                       routine={routine}
                       environment={environment}
                       machine={machine}
-                      projectName={projects.find((project) => project.id === routine.projectId)?.name ?? ""}
+                      projectName={projectNameOf(projects, routine.projectId) ?? ""}
                       onEdit={() => onEdit(routine)}
                     />
                   ))}
@@ -229,7 +221,6 @@ function RoutineRow({ routine, environment, machine, projectName, onEdit }: Rout
   const refreshList = useAtomRefresh(routinesAtom)
   const [expanded, setExpanded] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const [queued, setQueued] = useState<"edit" | "delete" | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [pending, startUpdate] = useTransition()
   const detailsId = `routine-details-${routine.id}`
@@ -322,25 +313,18 @@ function RoutineRow({ routine, environment, machine, projectName, onEdit }: Rout
           </TooltipTrigger>
           <TooltipContent>{m.routines_run_now()}</TooltipContent>
         </Tooltip>
-        <DropdownMenu
-          onOpenChangeComplete={(open) => {
-            if (open || queued === null) return
-            setQueued(null)
-            if (queued === "edit") onEdit()
-            else setConfirmDelete(true)
-          }}
-        >
+        <DropdownMenu>
           <DropdownMenuTrigger
             render={<Button variant="ghost" size="icon-sm" aria-label={m.routines_actions({ name: routine.name })} />}
           >
             <MoreIcon aria-hidden />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-40">
-            <DropdownMenuItem onClick={() => setQueued("edit")}>
+            <DropdownMenuItem onClick={onEdit}>
               <PencilIcon aria-hidden />
               {m.routines_edit()}
             </DropdownMenuItem>
-            <DropdownMenuItem variant="destructive" onClick={() => setQueued("delete")}>
+            <DropdownMenuItem variant="destructive" onClick={() => setConfirmDelete(true)}>
               <TrashIcon aria-hidden />
               {m.routines_delete()}
             </DropdownMenuItem>

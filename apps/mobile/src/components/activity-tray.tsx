@@ -17,7 +17,7 @@ export function ActivityTray({ thread, messages }: { thread: Thread; messages: r
   const [open, setOpen] = useState<Line | null>(null)
   const subagents = inFlight(useThreadSubagents(thread.id))
   const busy = isThreadBusy(thread.status)
-  const todos = messages === undefined ? [] : visibleTodos(messages, busy)
+  const todos = messages === undefined ? [] : visibleTodos(messages, thread)
   if (subagents.length === 0 && todos.length === 0) return null
   const toggle = (line: Line) => setOpen(open === line ? null : line)
 

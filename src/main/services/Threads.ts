@@ -112,6 +112,7 @@ export interface UpdateThread {
 
 const arranging = new Set([
   "id",
+  "title",
   "sortIndex",
   "pinned",
   "snoozedUntil",

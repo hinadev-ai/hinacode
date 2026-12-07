@@ -21,6 +21,7 @@ const ids = () => {
 }
 
 const assistant = (id: string): Message => ({ ...message(id), role: "assistant" })
+const settled = (id: string): Message => ({ ...assistant(id), completedAt: "2026-10-16T00:01:00.000Z" })
 const tool = (status: "running" | "done" | "error") =>
   ({ type: "tool_call", callId: "tool", name: "Bash", input: {}, status }) as const
 const finished = (seq: number, output: string) => ({
@@ -294,20 +295,26 @@ describe("earlier pages", () => {
     expect(calls).toHaveLength(0)
   })
 
-  it("drops the earlier pages when a reload reads the newest page again", async () => {
-    const loading = useMessages.getState().load("t1")
-    calls.shift()!.resolve(page(["c", "d"], true))
-    await loading
+  it.each([
+    { oldest: settled("a"), kept: ["a", "b", "c", "d", "e"], hasEarlier: false },
+    { oldest: { ...settled("a"), parts: [tool("running")] }, kept: ["b", "c", "d", "e"], hasEarlier: true },
+    {
+      oldest: { ...settled("a"), parts: [{ type: "compaction", compaction: { status: "running" } } as const] },
+      kept: ["b", "c", "d", "e"],
+      hasEarlier: true,
+    },
+  ])("keeps the settled messages before the newest page a reload reads again: $kept", async ({ oldest, kept, hasEarlier }) => {
+    await loadReadyPage(1, [settled("c"), settled("d")], true)
     const earlier = useMessages.getState().loadEarlier("t1")
-    calls.shift()!.resolve(page(["a", "b"], false))
+    calls.shift()!.resolve({ ...snapshot(1, []), messages: [oldest, settled("b")], hasEarlier: false })
     await earlier
 
     useMessages.getState().reload()
     calls.shift()!.resolve(page(["d", "e"], true))
     await flush()
-    expect(ids()).toEqual(["d", "e"])
+    expect(ids()).toEqual(kept)
     const current = history()
-    expect(current?.status === "ready" && current.hasEarlier).toBe(true)
+    expect(current?.status === "ready" && current.hasEarlier).toBe(hasEarlier)
   })
 
   it("recovers a tool that finished while offline in a message before the reloaded newest page", async () => {

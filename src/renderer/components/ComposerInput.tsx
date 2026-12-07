@@ -25,14 +25,13 @@ import { inlineFormatsOfClipboard } from "../lib/clipboardMarkdown.ts"
 import { atomicBefore, composerSyntax, setComposerConfig } from "../lib/composerEditor.ts"
 import { useClientSettings } from "../lib/settings.ts"
 import { usePullRequestSearch } from "../lib/usePullRequestSearch.ts"
+import { scrollIntoViewNearest } from "../lib/scrollIntoViewNearest.ts"
 import { cn } from "../lib/utils.ts"
 import { m } from "../paraglide/messages.js"
 import { ProviderIcon } from "./ProviderIcon.tsx"
 import { ArtifactKindIcon } from "./sidePanel/ArtifactKindIcon.tsx"
 import { FileIcon, SkillIcon, SlashIcon, TerminalIcon } from "@hinacode/icons"
 import { StatusIcon } from "./ThreadPullRequests.tsx"
-
-const scrollIntoViewNearest = (option: HTMLElement | null) => option?.scrollIntoView({ block: "nearest" })
 
 export interface ComposerInputHandle {
   focus(): void
@@ -100,7 +99,6 @@ export function ComposerInput({
       selection: { anchor: completion.start + insert.length },
     })
     view.focus()
-    setDismissedAt(null)
   }
 
   const move = (step: 1 | -1) =>
@@ -165,6 +163,7 @@ export function ComposerInput({
     const { head } = update.state.selection.main
     setCaret(head)
     const next = completionAt(text, head)
+    if (next?.start !== dismissedAt) setDismissedAt(null)
     if (next?.trigger === "@" && next.start !== completion?.start) onMentionStart()
   })
   const pasted = useEffectEvent((event: ClipboardEvent) => onPaste?.(event))

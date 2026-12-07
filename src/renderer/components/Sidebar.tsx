@@ -106,6 +106,7 @@ import {
 import { ScrollArea } from "./ui/scroll-area.tsx"
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs.tsx"
+import { projectName } from "../lib/projectName.ts"
 
 export function Sidebar({
   compact,
@@ -263,7 +264,7 @@ const projectThreads = (state: Pick<ThreadsState, "byId">, projects: ReadonlyArr
     (thread) =>
       query === "" ||
       includes(thread.title, query) ||
-      projects.some((project) => project.id === thread.projectId && includes(project.name, query)),
+      projects.some((project) => project.id === thread.projectId && includes(projectName(project), query)),
   )
 
 function useMatchingThreads(select: (state: Pick<ThreadsState, "byId">) => ReadonlyArray<Thread>, query: Query) {
@@ -272,7 +273,7 @@ function useMatchingThreads(select: (state: Pick<ThreadsState, "byId">) => Reado
     useShallow((state) =>
       select(state).filter((thread) => {
         const project = projects.find((candidate) => candidate.id === thread.projectId)
-        return project !== undefined && (includes(project.name, query) || includes(thread.title, query))
+        return project !== undefined && (includes(projectName(project), query) || includes(thread.title, query))
       }),
     ),
   )
@@ -424,7 +425,7 @@ const writtenDrafts = (
       const title = titles[thread.id]
       const project = projects.find((candidate) => candidate.id === thread.projectId)
       if (title === undefined || project === undefined) return []
-      return includes(project.name, query) || includes(title, query) ? [{ thread, title }] : []
+      return includes(projectName(project), query) || includes(title, query) ? [{ thread, title }] : []
     })
     .toSorted((a, b) => b.thread.createdAt.localeCompare(a.thread.createdAt))
 
@@ -562,7 +563,7 @@ function InboxList({ query }: { query: Query }) {
                   heading: <SectionHeading title={m.sidebar_drafts()} count={drafts.length} />,
                   threads: [],
                   drafts,
-                  projectNames: new Map(projects.map((project) => [project.id, project.name])),
+                  projectNames: new Map(projects.map((project) => [project.id, projectName(project)])),
                 },
               ]),
           {
@@ -703,7 +704,7 @@ function SidebarFilterMenu() {
               onCheckedChange={(checked) => setIds(pickProjectGroup(ids, group, checked))}
             >
               <ProjectIcon projectId={group.projects[0].id} />
-              <span className="truncate">{group.projects[0].name}</span>
+              <span className="truncate">{projectName(group.projects[0])}</span>
             </DropdownMenuCheckboxItem>
           ))}
         </DropdownMenuGroup>
@@ -890,19 +891,10 @@ function GroupMenu({ group, open, onOpenChange }: GroupMenuProps) {
   const [state, update] = useSidebarGroups()
   const index = state.groups.findIndex((candidate) => candidate.id === group.id)
   const [renaming, setRenaming] = useState(false)
-  const [renameQueued, setRenameQueued] = useState(false)
 
   return (
     <>
-      <DropdownMenu
-        open={open}
-        onOpenChange={onOpenChange}
-        onOpenChangeComplete={(menuOpen) => {
-          if (menuOpen || !renameQueued) return
-          setRenaming(true)
-          setRenameQueued(false)
-        }}
-      >
+      <DropdownMenu open={open} onOpenChange={onOpenChange}>
         <DropdownMenuTrigger
           render={
             <Button
@@ -916,7 +908,7 @@ function GroupMenu({ group, open, onOpenChange }: GroupMenuProps) {
           <MoreIcon aria-hidden />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-48">
-          <DropdownMenuItem onClick={() => setRenameQueued(true)}>
+          <DropdownMenuItem onClick={() => setRenaming(true)}>
             <PencilIcon aria-hidden />
             {m.sidebar_group_rename()}
           </DropdownMenuItem>
@@ -985,7 +977,7 @@ function ProjectGroup({ group, query, nested, focusAfterDelete }: ProjectGroupPr
           <CollapsibleTrigger
             data-stale={isStale(cloud)}
             className="group/trigger flex min-w-0 flex-1 items-center gap-1.5 rounded-md p-1.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring data-[stale=true]:text-muted-foreground"
-            aria-label={m.sidebar_toggle_project({ project: first.name })}
+            aria-label={m.sidebar_toggle_project({ project: projectName(first) })}
             aria-describedby={cloud && cloudMarkId}
           >
             <ChevronRightIcon
@@ -1000,7 +992,7 @@ function ProjectGroup({ group, query, nested, focusAfterDelete }: ProjectGroupPr
               <FolderIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
             )}
             <span className="truncate font-medium" title={first.rootPath}>
-              {first.name}
+              {projectName(first)}
             </span>
           </CollapsibleTrigger>
           <NewThreadButton projects={projects} buttonRef={newThreadButtonRef} onNewThread={newThread} />
@@ -1047,7 +1039,7 @@ function NewThreadButton({ projects, buttonRef, onNewThread }: NewThreadButtonPr
       variant="ghost"
       size="icon-xs"
       className="opacity-0 group-hover/project:opacity-100 group-data-[menu-open=true]/project:opacity-100 focus:opacity-100"
-      aria-label={m.sidebar_new_thread_in({ project: project.name })}
+      aria-label={m.sidebar_new_thread_in({ project: projectName(project) })}
       onClick={() => onNewThread(project)}
     >
       <PlusIcon aria-hidden />

@@ -1,0 +1,160 @@
+import { useAtomValue } from "@effect/atom-react"
+import type { Attachment } from "@shared/domain.ts"
+import { Atom } from "effect/reactivity"
+import { startTransition, useState } from "react"
+import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from "react-native"
+import { Icon } from "@/components/icon"
+import { ImageLightbox } from "@/components/image-lightbox"
+import { radius } from "@/constants/theme"
+import { useThreadServer } from "@/hooks/use-server"
+import { useTheme } from "@/hooks/use-theme"
+import { copy, locale } from "@/lib/copy"
+import { asLoaded, familyOf, rpcFamily } from "@/lib/remote"
+
+const SINGLE_THUMB = 168
+const COMPACT_THUMB = 108
+
+const attachmentRead = rpcFamily("attachments.read")
+const attachmentImage = familyOf((path: string, server: string | null) =>
+  attachmentRead({ path }, server).pipe(Atom.setIdleTTL("5 minutes")),
+)
+
+const formatUnit = (value: number, unit: string, unitDisplay: "short" | "long" = "short") =>
+  new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay, maximumFractionDigits: 1 }).format(value)
+
+function formatBytes(bytes: number) {
+  if (bytes >= 1024 ** 3) return formatUnit(bytes / 1024 ** 3, "gigabyte")
+  if (bytes >= 1024 ** 2) return formatUnit(bytes / 1024 ** 2, "megabyte")
+  if (bytes >= 1024) return formatUnit(bytes / 1024, "kilobyte")
+  return formatUnit(bytes, "byte", "long")
+}
+
+export function AttachmentView({
+  attachment,
+  threadId,
+  compact = false,
+}: {
+  attachment: Attachment
+  threadId: string
+  compact?: boolean
+}) {
+  if (attachment.kind === "image") {
+    return <ImageAttachment attachment={attachment} threadId={threadId} compact={compact} />
+  }
+  return <FileChip attachment={attachment} />
+}
+
+function ImageAttachment({
+  attachment,
+  threadId,
+  compact,
+}: {
+  attachment: Attachment
+  threadId: string
+  compact: boolean
+}) {
+  const theme = useTheme()
+  const server = useThreadServer(threadId)
+  const loaded = asLoaded(useAtomValue(attachmentImage(attachment.path, server?.id ?? null)))
+  const [brokenPath, setBrokenPath] = useState<string | null>(null)
+  const [open, setOpen] = useState(false)
+  const broken = brokenPath === attachment.path
+  const size = compact ? COMPACT_THUMB : SINGLE_THUMB
+  const borderRadius = compact ? radius.md : radius.lg
+
+  if (loaded === null) {
+    return (
+      <View
+        accessible
+        accessibilityLabel={attachment.name}
+        style={[
+          styles.placeholder,
+          { width: size, height: size, borderRadius, borderColor: theme.border, backgroundColor: theme.surfaceStrong },
+        ]}
+      >
+        <ActivityIndicator size="small" color={theme.textMuted} />
+      </View>
+    )
+  }
+
+  if ("error" in loaded || broken) {
+    return <FileChip attachment={attachment} gone />
+  }
+
+  const { dataUrl } = loaded.value
+  return (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={copy("mobile_chat_open_image", { name: attachment.name })}
+        onPress={() => startTransition(() => setOpen(true))}
+        style={[
+          styles.thumbFrame,
+          { width: size, height: size, borderRadius, borderColor: theme.border, backgroundColor: theme.surfaceStrong },
+        ]}
+      >
+        <Image
+          source={{ uri: dataUrl }}
+          resizeMode="cover"
+          accessibilityIgnoresInvertColors
+          onError={() => setBrokenPath(attachment.path)}
+          style={styles.thumb}
+        />
+      </Pressable>
+      <ImageLightbox uri={open ? dataUrl : null} onClose={() => startTransition(() => setOpen(false))} />
+    </>
+  )
+}
+
+function FileChip({ attachment, gone = false }: { attachment: Attachment; gone?: boolean }) {
+  const theme = useTheme()
+  return (
+    <View
+      style={[
+        styles.chip,
+        {
+          borderColor: theme.border,
+          backgroundColor: gone ? "transparent" : theme.card,
+          borderStyle: gone ? "dashed" : "solid",
+        },
+      ]}
+    >
+      <Icon name={attachment.kind === "image" ? "Image" : "File"} size={18} color={theme.textMuted} />
+      <View style={styles.chipText}>
+        <Text numberOfLines={1} ellipsizeMode="middle" style={[styles.chipName, { color: gone ? theme.textMuted : theme.text }]}>
+          {attachment.name}
+        </Text>
+        <Text numberOfLines={1} style={[styles.chipMeta, { color: theme.textMuted }]}>
+          {gone ? copy("mobile_chat_attachment_gone") : formatBytes(attachment.bytes)}
+        </Text>
+      </View>
+    </View>
+  )
+}
+
+const styles = StyleSheet.create({
+  placeholder: {
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  thumbFrame: {
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
+  },
+  thumb: { width: "100%", height: "100%" },
+  chip: {
+    maxWidth: 224,
+    minHeight: 48,
+    borderWidth: 1,
+    borderRadius: radius.md,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  chipText: { flexShrink: 1, gap: 2 },
+  chipName: { fontSize: 13, fontWeight: "500" },
+  chipMeta: { fontSize: 11 },
+})

@@ -8,6 +8,7 @@ import {
 } from "../../../shared/artifact.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
 import { formatRelativeTime } from "../../lib/relativeTime.ts"
+import { scrollIntoViewNearest } from "../../lib/scrollIntoViewNearest.ts"
 import { useNow } from "../../lib/useNow.ts"
 import { m } from "../../paraglide/messages.js"
 import { getLocale } from "../../paraglide/runtime.js"
@@ -18,8 +19,6 @@ import { Badge } from "../ui/badge.tsx"
 import { Button } from "../ui/button.tsx"
 import { CommentInput } from "./CommentInput.tsx"
 import type { FeedbackActions } from "./feedback.ts"
-
-const scrollIntoViewOnMount = (element: HTMLElement | null) => element?.scrollIntoView({ block: "nearest" })
 
 export function CommentThread({
   threadId,
@@ -46,7 +45,7 @@ export function CommentThread({
   }
   return (
     <article
-      ref={focused ? scrollIntoViewOnMount : undefined}
+      ref={focused ? scrollIntoViewNearest : undefined}
       aria-label={m.comments_thread({ excerpt: comment.messages[0].body.slice(0, 60) })}
       data-focused={focused || undefined}
       className="flex flex-col gap-2.5 rounded-lg border border-border p-3 transition-colors data-focused:border-ring"
