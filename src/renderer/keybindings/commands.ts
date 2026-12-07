@@ -260,6 +260,7 @@ export const commands = [
     defaultKeys: "mod+w",
     title: m.command_panel_tab_close,
     run: closePanelTabOrWindow,
+    when: "!terminalFocus",
   },
   {
     id: "panelTab.reopen",

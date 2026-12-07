@@ -359,7 +359,7 @@ app.whenReady().then(async () => {
     else createWindow(runtime)
   })
   createWindow(runtime)
-  runtime.runFork(keepAppMenu)
+  runtime.runFork(keepAppMenu(appUrl))
   await runtime.context().catch((error: unknown) => {
     if (disposed) return
     cannotStart(error)
