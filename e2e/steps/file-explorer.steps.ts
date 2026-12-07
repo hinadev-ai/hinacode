@@ -27,12 +27,9 @@ When("I type {string} in the file tree and press Enter", async ({ app }, text: s
   await app.page.keyboard.press("Enter")
 })
 
-When("I press Escape in the file tree", async ({ app }) => {
-  await fileTree(app.page).press("Escape")
-})
-
 Then("the file viewer shows {string} with {string}", async ({ app }, path: string, text: string) => {
-  await expect(app.page.getByRole("region", { name: path, exact: true })).toContainText(text)
+  const name = path.slice(path.lastIndexOf("/") + 1)
+  await expect(app.page.getByRole("tabpanel", { name })).toContainText(text)
 })
 
 Then("the file viewer is closed", async ({ app }) => {
