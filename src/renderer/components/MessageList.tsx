@@ -13,12 +13,13 @@ import {
 import type { AgentCommand } from "../../shared/agent.ts"
 import type { Message, MessagePart } from "../../shared/domain.ts"
 import { fenceCode, highlight, isUnorderedBullet, type KnownTokens, type Segment } from "../../shared/composerSyntax.ts"
+import { formatWorkDuration } from "../../shared/workDuration.ts"
 import {
-  assistantPresentation,
-  foldedParts,
-  type IndexedMessagePart,
-  latestActivity,
-  presentationBlocks,
+  blockContainsIndex,
+  completedFold,
+  ownParts,
+  type TranscriptBlock,
+  transcriptBlocks,
 } from "../lib/assistantPresentation.ts"
 import { useFollowLatest } from "../lib/followLatest.ts"
 import { faviconOrigins, linkify } from "../lib/linkify.ts"
@@ -35,14 +36,22 @@ import { Markdown } from "./Markdown.tsx"
 import { WithMentions } from "./Mention.tsx"
 import { MentionThread } from "./MentionThread.ts"
 import { MessageActions } from "./MessageActions.tsx"
-import { MessagePartView, PartMessage, SkillLabels, ToolGroup, useFindDisclosure } from "./MessagePart.tsx"
+import {
+  ActivityGroup,
+  MessagePartView,
+  PartMessage,
+  RunningDuration,
+  SkillLabels,
+  useFindDisclosure,
+  WorkingDots,
+} from "./MessagePart.tsx"
 import { PostedQuestionsCard } from "./QuestionCard.tsx"
-import { RunActivity } from "./RunActivity.tsx"
 import { TurnChanges } from "./TurnChanges.tsx"
 import { TurnNavigator } from "./TurnNavigator.tsx"
-import { ArrowDownIcon } from "@hinacode/icons"
+import { ArrowDownIcon, ChevronRightIcon } from "@hinacode/icons"
 import { turnsOf } from "../../shared/turns.ts"
 import { Button } from "./ui/button.tsx"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible.tsx"
 import { FaviconOrigins, PullRequestReference, WebLink } from "./WebLink.tsx"
 
 const keyExtractor = (message: Message) => message.id
@@ -252,52 +261,104 @@ function MessageBody({ message }: { message: Message }) {
 }
 
 function AssistantBody({ message, showElapsedTime }: { message: Message; showElapsedTime: boolean }) {
-  const presentation = assistantPresentation(message, showElapsedTime)
-  const { parts } = presentation
-  const folded = foldedParts(presentation)
+  const parts = ownParts(message)
+  const streaming = message.completedAt === null
+  const fold = completedFold(message, showElapsedTime)
   const reveal = useUi((state) => state.findReveal)
   const revealsHidden =
+    fold !== null &&
     reveal !== null &&
     reveal.match.messageId === message.id &&
-    parts.some(({ index }) => index === reveal.match.partIndex) &&
-    !folded.some(({ index }) => index === reveal.match.partIndex)
+    blockContainsIndex(fold.hidden, reveal.match.partIndex)
   const [activityShown, setActivityShown] = useFindDisclosure(revealsHidden ? reveal : null)
-  const streaming = message.completedAt === null
   if (!streaming && parts.length === 0) return null
   const last = parts.at(-1)
   const writingIndex = streaming && last?.part.type === "text" ? last.index : undefined
-  const shown = new Set(folded)
-  const hidden = parts.filter((part) => !shown.has(part))
+  const blocks = fold === null ? transcriptBlocks(message) : fold.visible
   return (
     <article
       aria-busy={streaming}
       data-message-id={message.id}
       className="group/message mx-auto w-full max-w-3xl clear-overview px-4 py-2 text-sm leading-(--leading-message) in-data-turn-rail:clear-turn-rail"
     >
-      {presentation.kind !== "inline" && (
-        <RunActivity
-          status={presentation}
-          latest={presentation.kind === "running" ? latestActivity(hidden) : undefined}
+      {fold !== null && (
+        <WorkedFor
+          durationMs={fold.durationMs}
           open={activityShown}
-          onOpenChange={hidden.length > 0 ? setActivityShown : undefined}
+          onOpenChange={fold.hidden.length > 0 ? setActivityShown : undefined}
         >
           <PartMessage value={message}>
-            <AssistantParts message={message} parts={hidden} />
+            <AssistantParts
+              message={message}
+              blocks={fold.hidden}
+              streaming={false}
+              showElapsedTime={showElapsedTime}
+            />
           </PartMessage>
-        </RunActivity>
+        </WorkedFor>
       )}
       <PartMessage value={message}>
-        <AssistantParts message={message} parts={folded} writingIndex={writingIndex} />
-      </PartMessage>
-      {streaming && (parts.length === 0 || writingIndex !== undefined) && (
-        <ShimmerText
-          className="text-xs"
-          text={writingIndex !== undefined ? m.message_writing() : m.message_thinking()}
+        <AssistantParts
+          message={message}
+          blocks={blocks}
+          streaming={streaming}
+          showElapsedTime={showElapsedTime}
+          writingIndex={writingIndex}
         />
+      </PartMessage>
+      {streaming && parts.length === 0 && (
+        <div data-slot="activity-thinking" className="my-3 flex min-h-7 items-center gap-1.5 text-sm text-receding-foreground first:mt-0 last:mb-0">
+          <WorkingDots className="me-0.5" />
+          <ShimmerText as="span" text={m.activity_thinking()} />
+          {showElapsedTime && <RunningDuration startedAt={message.createdAt} />}
+        </div>
       )}
+      {streaming && writingIndex !== undefined && <ShimmerText className="text-xs" text={m.message_writing()} />}
       {!streaming && <LatestTurnChanges message={message} />}
       {!streaming && <MessageActions message={message} className="-ml-2" />}
     </article>
+  )
+}
+
+function WorkedFor({
+  durationMs,
+  open,
+  onOpenChange,
+  children,
+}: {
+  durationMs: number
+  open: boolean
+  onOpenChange: ((open: boolean) => void) | undefined
+  children?: ReactNode
+}) {
+  const label = m.message_worked_for({ duration: formatWorkDuration(durationMs) })
+  if (onOpenChange === undefined) {
+    return (
+      <div
+        data-slot="worked-for"
+        className="mb-2 flex min-h-7 items-center gap-1.5 text-xs text-muted-foreground tabular-nums"
+      >
+        <span>{label}</span>
+      </div>
+    )
+  }
+  return (
+    <Collapsible open={open} onOpenChange={onOpenChange} className="mb-2 flex flex-col">
+      <CollapsibleTrigger
+        data-slot="worked-for"
+        title={open ? m.message_hide_activity() : m.message_show_activity()}
+        className="group/trigger -ms-0.5 flex min-h-7 items-center gap-1.5 self-start rounded-md px-0.5 text-xs text-muted-foreground tabular-nums transition-colors outline-none hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <span>{label}</span>
+        <ChevronRightIcon
+          aria-hidden
+          className="size-3.5 shrink-0 opacity-60 transition-[rotate,opacity] duration-200 ease-out group-hover/trigger:opacity-100 group-focus-visible/trigger:opacity-100 group-data-panel-open/trigger:rotate-90 group-data-panel-open/trigger:opacity-100 motion-reduce:transition-none"
+        />
+      </CollapsibleTrigger>
+      <CollapsibleContent className="h-(--collapsible-panel-height) overflow-clip transition-[height] duration-200 ease-out data-ending-style:h-0 data-starting-style:h-0 motion-reduce:transition-none">
+        <div className="ms-1.5 mt-1 border-s border-border ps-3.5">{children}</div>
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 
@@ -309,17 +370,31 @@ function LatestTurnChanges({ message }: { message: Message }) {
 
 function AssistantParts({
   message,
-  parts,
+  blocks,
+  streaming,
+  showElapsedTime,
   writingIndex,
 }: {
   message: Message
-  parts: ReadonlyArray<IndexedMessagePart>
+  blocks: ReadonlyArray<TranscriptBlock>
+  streaming: boolean
+  showElapsedTime: boolean
   writingIndex?: number
 }) {
-  return presentationBlocks(parts).map((block) => {
+  return blocks.map((block, position) => {
     const { index } = block
-    if (block.type === "tools") {
-      return <ToolGroup key={index} messageId={message.id} index={index} parts={block.parts} />
+    if (block.type === "activity") {
+      return (
+        <ActivityGroup
+          key={index}
+          messageId={message.id}
+          parts={block.parts}
+          streaming={streaming}
+          trailing={position === blocks.length - 1 && writingIndex === undefined}
+          startedAt={message.createdAt}
+          showElapsedTime={showElapsedTime}
+        />
+      )
     }
     const { part } = block
     return (

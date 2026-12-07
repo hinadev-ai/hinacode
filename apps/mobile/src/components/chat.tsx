@@ -1,10 +1,6 @@
 import { useAtomMount } from "@effect/atom-react"
-import {
-  assistantPresentation,
-  foldedParts,
-  type IndexedMessagePart,
-  presentationBlocks,
-} from "@shared/activityFold.ts"
+import { completedFold, ownParts, type TranscriptBlock, transcriptBlocks } from "@shared/activityFold.ts"
+import { formatWorkDuration } from "@shared/workDuration.ts"
 import type { Compaction } from "@shared/agent.ts"
 import {
   type Message,
@@ -15,7 +11,7 @@ import {
   type Thread,
 } from "@shared/domain.ts"
 import { useFocusEffect } from "expo-router"
-import { type Ref, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react"
+import { type ReactNode, type Ref, useEffect, useEffectEvent, startTransition, useImperativeHandle, useRef, useState } from "react"
 import {
   ActivityIndicator,
   FlatList,
@@ -33,11 +29,10 @@ import { Composer } from "@/components/composer"
 import { liquidGlass } from "@/components/glass"
 import { Icon } from "@/components/icon"
 import { Markdown } from "@/components/markdown"
-import { FadeIn, Pulse } from "@/components/motion"
+import { FadeIn, Pulse, Rotate } from "@/components/motion"
 import { ActivityTray } from "@/components/activity-tray"
-import { RunActivity } from "@/components/run-activity"
 import { SubagentCall } from "@/components/subagents"
-import { FileChangeRow, ReasoningRow, ToolCallRow, ToolGroup } from "@/components/tool-call"
+import { ActivityGroup, FileChangeRow, ReasoningRow, ToolCallRow } from "@/components/tool-call"
 import { Button, Notice } from "@/components/ui"
 import { rise } from "@/constants/motion"
 import { HIT, mono, radius } from "@/constants/theme"
@@ -45,7 +40,6 @@ import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
 import { motion } from "@/lib/motion"
 import { call } from "@/lib/connection"
-import { latestActivity } from "@/lib/tool-call"
 import {
   ApprovalCard,
   InterruptedCallout,
@@ -427,6 +421,54 @@ function MessageView({ message, root }: { message: Message; root: string | null 
   )
 }
 
+const WORKED_FOR_HEIGHT = 28
+const WORKED_FOR_SLOP = { top: (HIT - WORKED_FOR_HEIGHT) / 2, bottom: (HIT - WORKED_FOR_HEIGHT) / 2 }
+
+function WorkedFor({
+  durationMs,
+  open,
+  onOpenChange,
+  children,
+}: {
+  durationMs: number
+  open: boolean
+  onOpenChange: ((open: boolean) => void) | undefined
+  children?: ReactNode
+}) {
+  const theme = useTheme()
+  const label = copy("mobile_chat_worked_for", { duration: formatWorkDuration(durationMs) })
+  if (onOpenChange === undefined) {
+    return (
+      <View style={styles.workedFor}>
+        <Icon name="Clock" size={14} color={theme.textMuted} />
+        <Text numberOfLines={1} style={[styles.workedForText, { color: theme.textMuted }]}>
+          {label}
+        </Text>
+      </View>
+    )
+  }
+  return (
+    <View style={styles.workedForContainer}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityHint={copy(open ? "mobile_chat_hide_activity" : "mobile_chat_show_activity")}
+        aria-expanded={open}
+        hitSlop={WORKED_FOR_SLOP}
+        onPress={() => startTransition(() => onOpenChange(!open))}
+        style={styles.workedFor}
+      >
+        <Text numberOfLines={1} style={[styles.workedForText, { color: theme.textMuted }]}>
+          {label}
+        </Text>
+        <Rotate turned={open}>
+          <Icon name="ChevronRight" size={14} color={theme.textMuted} />
+        </Rotate>
+      </Pressable>
+      {open && <FadeIn style={[styles.workedForBody, { borderStartColor: theme.border }]}>{children}</FadeIn>}
+    </View>
+  )
+}
+
 export function AssistantMessage({
   message,
   root,
@@ -437,28 +479,40 @@ export function AssistantMessage({
   foldsActivity?: boolean
 }) {
   const [activityShown, setActivityShown] = useState(false)
-  const presentation = assistantPresentation(message, foldsActivity)
-  const { parts } = presentation
+  const parts = ownParts(message)
   const streaming = message.completedAt === null
   if (!streaming && parts.length === 0) return null
-  const folded = foldedParts(presentation)
-  const shown = new Set(folded)
-  const hidden = parts.filter((part) => !shown.has(part))
   const last = parts.at(-1)
   const writingIndex = streaming && last?.part.type === "text" ? last.index : undefined
+  const fold = completedFold(message, foldsActivity)
+  const blocks = fold === null ? transcriptBlocks(message) : fold.visible
   return (
     <View aria-busy={streaming} style={styles.reply}>
-      {presentation.kind !== "inline" && (
-        <RunActivity
-          status={presentation}
-          latest={presentation.kind === "running" ? latestActivity(hidden) : undefined}
+      {fold !== null && (
+        <WorkedFor
+          durationMs={fold.durationMs}
           open={activityShown}
-          onOpenChange={hidden.length > 0 ? setActivityShown : undefined}
+          onOpenChange={fold.hidden.length > 0 ? setActivityShown : undefined}
         >
-          <AssistantParts parts={hidden} root={root} threadId={message.threadId} />
-        </RunActivity>
+          <AssistantParts
+            blocks={fold.hidden}
+            root={root}
+            threadId={message.threadId}
+            streaming={false}
+            startedAt={message.createdAt}
+            showElapsedTime={foldsActivity}
+          />
+        </WorkedFor>
       )}
-      <AssistantParts parts={folded} root={root} threadId={message.threadId} writingIndex={writingIndex} />
+      <AssistantParts
+        blocks={blocks}
+        root={root}
+        threadId={message.threadId}
+        streaming={streaming}
+        startedAt={message.createdAt}
+        showElapsedTime={foldsActivity}
+        writingIndex={writingIndex}
+      />
       {streaming && (parts.length === 0 || writingIndex !== undefined) && (
         <Pulse
           text={copy(writingIndex !== undefined ? "mobile_chat_writing" : "mobile_chat_thinking")}
@@ -470,20 +524,36 @@ export function AssistantMessage({
 }
 
 function AssistantParts({
-  parts,
+  blocks,
   root,
   threadId,
+  streaming,
+  startedAt,
+  showElapsedTime,
   writingIndex,
 }: {
-  parts: ReadonlyArray<IndexedMessagePart>
+  blocks: ReadonlyArray<TranscriptBlock>
   root: string | null
   threadId: string
+  streaming: boolean
+  startedAt: string
+  showElapsedTime: boolean
   writingIndex?: number
 }) {
-  return presentationBlocks(parts).map((block) => {
+  return blocks.map((block, position) => {
     const { index } = block
-    if (block.type === "tools") {
-      return <ToolGroup key={index} parts={block.parts} threadId={threadId} />
+    if (block.type === "activity") {
+      return (
+        <ActivityGroup
+          key={index}
+          parts={block.parts}
+          threadId={threadId}
+          streaming={streaming}
+          trailing={position === blocks.length - 1 && writingIndex === undefined}
+          startedAt={startedAt}
+          showElapsedTime={showElapsedTime}
+        />
+      )
     }
     const { part } = block
     return part.type === "text" ? (
@@ -631,6 +701,16 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   reply: { gap: 6 },
+  workedForContainer: { gap: 2 },
+  workedFor: { minHeight: WORKED_FOR_HEIGHT, flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 6 },
+  workedForText: { flexShrink: 1, fontSize: 13, fontVariant: ["tabular-nums"] },
+  workedForBody: {
+    marginStart: 6,
+    marginTop: 4,
+    borderStartWidth: StyleSheet.hairlineWidth,
+    paddingStart: 12,
+    gap: 6,
+  },
   text: { fontSize: 15, lineHeight: 22 },
   pulse: { fontSize: 12 },
   card: {

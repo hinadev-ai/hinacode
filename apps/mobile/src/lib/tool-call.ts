@@ -1,13 +1,16 @@
-import type { IndexedMessagePart } from "@shared/activityFold.ts"
 import { outputBlocks } from "@shared/agent.ts"
 import { outputPreview, toolSummary } from "@shared/compactTranscript.ts"
 import { type Todo, todosInCall } from "@shared/todos.ts"
 import {
+  type ActiveActivityState,
   type ActivityCategory,
+  type ActivityPart,
   activityOf,
   countActivities,
   describeCommand,
+  type FileChangePart,
   MAX_SUMMARY_PHRASES,
+  shortFileName,
   skillsUsed,
   type ToolCall,
 } from "@shared/toolActivity.ts"
@@ -139,76 +142,146 @@ export function describeToolCall(call: { readonly name: string; readonly input: 
 
 interface ActivityMessages {
   readonly summary: (bucket: { readonly count: number; readonly server: string }) => string
+  readonly running: (detail: { readonly server: string; readonly tool: string }) => string
   readonly verb: { readonly running: () => string; readonly done: () => string } | null
 }
 
 const activities = {
   command: {
     summary: ({ count }) => copyPlural("tool_kind_command", count),
+    running: () => copy("activity_running_command"),
     verb: { running: () => copy("tool_verb_command_running"), done: () => copy("tool_verb_command_done") },
   },
   read: {
     summary: ({ count }) => copyPlural("tool_kind_read", count),
+    running: () => copy("activity_running_read"),
     verb: { running: () => copy("tool_verb_read_running"), done: () => copy("tool_verb_read_done") },
   },
   write: {
     summary: ({ count }) => copyPlural("tool_kind_write", count),
+    running: () => copy("activity_running_write"),
     verb: { running: () => copy("tool_verb_write_running"), done: () => copy("tool_verb_write_done") },
   },
   edit: {
     summary: ({ count }) => copyPlural("tool_kind_edit", count),
+    running: () => copy("activity_running_edit"),
     verb: { running: () => copy("tool_verb_edit_running"), done: () => copy("tool_verb_edit_done") },
   },
   search: {
     summary: ({ count }) => copyPlural("tool_kind_search", count),
+    running: () => copy("activity_running_search"),
     verb: { running: () => copy("tool_verb_search_running"), done: () => copy("tool_verb_search_done") },
   },
   web_search: {
     summary: ({ count }) => copyPlural("tool_kind_web_search", count),
+    running: () => copy("activity_running_web_search"),
     verb: { running: () => copy("tool_verb_web_search_running"), done: () => copy("tool_verb_web_search_done") },
   },
   web_fetch: {
     summary: ({ count }) => copyPlural("tool_kind_web_fetch", count),
+    running: () => copy("activity_running_web_fetch"),
     verb: { running: () => copy("tool_verb_web_fetch_running"), done: () => copy("tool_verb_web_fetch_done") },
   },
   agent: {
     summary: ({ count }) => copyPlural("tool_kind_agent", count),
+    running: () => copy("activity_running_agent"),
     verb: { running: () => copy("tool_verb_agent"), done: () => copy("tool_verb_agent") },
   },
   skill: {
     summary: ({ count }) => copyPlural("tool_kind_skill", count),
+    running: () => copy("activity_running_skill"),
     verb: null,
   },
   plan: {
     summary: () => copy("tool_kind_plan"),
+    running: () => copy("activity_running_plan"),
     verb: { running: () => copy("tool_verb_plan_running"), done: () => copy("tool_verb_plan_done") },
   },
   tool_search: {
     summary: () => copy("tool_kind_tool_search"),
+    running: () => copy("activity_running_tool_search"),
     verb: { running: () => copy("tool_verb_tool_search_running"), done: () => copy("tool_verb_tool_search_done") },
   },
   artifact: {
     summary: ({ count }) => copyPlural("tool_kind_artifact", count),
+    running: () => copy("activity_running_artifact"),
     verb: { running: () => copy("tool_verb_artifact_running"), done: () => copy("tool_verb_artifact_done") },
   },
   mcp: {
     summary: ({ server }) => copy("tool_kind_mcp", { server }),
+    running: ({ server }) => copy("activity_running_mcp", { server }),
     verb: null,
   },
   other: {
     summary: ({ count }) => copyPlural("tool_kind_other", count),
+    running: ({ tool }) => copy("activity_running_other", { tool }),
     verb: null,
   },
 } satisfies Record<ActivityCategory, ActivityMessages>
 
-export function summarizeActivities(calls: ReadonlyArray<ToolCall>): string {
-  const buckets = countActivities(calls)
+export interface ActivitySummaryPhrase {
+  readonly prefix: string
+  readonly target?: string
+}
+
+const capitalizeFirst = (text: string) =>
+  text === "" ? "" : text.charAt(0).toLocaleUpperCase(locale) + text.slice(1)
+
+const lowercaseFirst = (text: string) =>
+  text === "" ? "" : text.charAt(0).toLocaleLowerCase(locale) + text.slice(1)
+
+export function summarizeActivityPhrases(parts: ReadonlyArray<ActivityPart>): Array<ActivitySummaryPhrase> {
+  const actions = parts.filter((part): part is ToolCall | FileChangePart => part.type !== "reasoning")
+  if (actions.length === 0) return [{ prefix: copy("activity_thought") }]
+  const buckets = countActivities(actions)
   const shown = buckets.length > MAX_SUMMARY_PHRASES ? buckets.slice(0, MAX_SUMMARY_PHRASES - 1) : buckets
   const hiddenCalls = buckets.slice(shown.length).reduce((sum, bucket) => sum + bucket.calls, 0)
-  const phrases = shown.map((bucket) => activities[bucket.category].summary(bucket))
-  if (hiddenCalls > 0) phrases.push(copyPlural("tool_kind_more", hiddenCalls))
-  const summary = formatConjunction(phrases, locale)
-  return summary.charAt(0).toLocaleUpperCase(locale) + summary.slice(1)
+  const phrases: Array<ActivitySummaryPhrase> = shown.map((bucket, index) => {
+    const entry = activities[bucket.category]
+    if (bucket.singleTarget !== null && entry.verb !== null) {
+      const doneVerb = entry.verb.done()
+      const prefix = index === 0 ? capitalizeFirst(doneVerb) : lowercaseFirst(doneVerb)
+      return { prefix, target: bucket.singleTarget }
+    }
+    const summary = entry.summary(bucket)
+    return { prefix: index === 0 ? capitalizeFirst(summary) : summary }
+  })
+  if (hiddenCalls > 0) phrases.push({ prefix: copyPlural("tool_kind_more", hiddenCalls) })
+  return phrases
+}
+
+export function formatActivityPhrase(phrase: ActivitySummaryPhrase): string {
+  return phrase.target === undefined ? phrase.prefix : `${phrase.prefix} ${phrase.target}`
+}
+
+export function summarizeActivities(parts: ReadonlyArray<ActivityPart>): string {
+  return summarizeActivityPhrases(parts).map(formatActivityPhrase).join(", ")
+}
+
+const namedFileCategories = new Set<ActivityCategory>(["read", "write", "edit"])
+
+export function runningActivityLabel(
+  state: Exclude<ActiveActivityState, { kind: "done" }>,
+): ActivitySummaryPhrase {
+  if (state.kind === "thinking") return { prefix: copy("activity_thinking") }
+  const { category, target, server = "" } = activityOf(state.call, () => describeToolCall(state.call).summary)
+  const entry = activities[category]
+  if (namedFileCategories.has(category) && target !== null && entry.verb !== null) {
+    const file = shortFileName(target)
+    if (file !== null) return { prefix: entry.verb.running(), target: file }
+  }
+  return { prefix: entry.running({ server, tool: describeToolCall(state.call).name }) }
+}
+
+export function formatActivityDuration(ms: number): string | null {
+  const totalSeconds = Number.isFinite(ms) ? Math.floor(ms / 1000) : 0
+  if (totalSeconds < 1) return null
+  if (totalSeconds < 60) return copy("activity_duration_seconds", { seconds: String(totalSeconds) })
+  const hours = Math.floor(totalSeconds / 3600)
+  const minutes = Math.floor((totalSeconds % 3600) / 60)
+  const seconds = totalSeconds % 60
+  if (hours > 0) return copy("activity_duration_hours", { hours: String(hours), minutes: String(minutes) })
+  return copy("activity_duration_minutes", { minutes: String(minutes), seconds: String(seconds) })
 }
 
 export interface ToolRowLabel {
@@ -241,42 +314,6 @@ export function toolRowLabel(call: ToolCall): ToolRowLabel {
     return { verb: name, target: summary, code: false, failure }
   }
   return { verb: verb[tense](), target: target ?? "", code: category === "search", failure }
-}
-
-export interface LatestActivity {
-  readonly lead: string
-  readonly detail: string
-  readonly code: boolean
-}
-
-const firstLine = (text: string) =>
-  text
-    .split("\n")
-    .map((line) => line.trim())
-    .find((line) => line !== "") ?? ""
-
-export function latestActivity(parts: ReadonlyArray<IndexedMessagePart>): LatestActivity | undefined {
-  for (let index = parts.length - 1; index >= 0; index -= 1) {
-    const part = parts[index]!.part
-    switch (part.type) {
-      case "tool_call": {
-        const label = toolRowLabel(part)
-        return { lead: label.verb, detail: firstLine(label.target), code: label.code }
-      }
-      case "reasoning":
-        return { lead: "", detail: copy("mobile_chat_thinking"), code: false }
-      case "file_change":
-        return { lead: "", detail: part.path, code: false }
-      case "text": {
-        const detail = firstLine(part.text)
-        if (detail !== "") return { lead: "", detail, code: false }
-        break
-      }
-      default:
-        break
-    }
-  }
-  return undefined
 }
 
 const toolIcons: Record<string, IconName> = {

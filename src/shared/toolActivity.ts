@@ -5,39 +5,95 @@ import { isTodoTool } from "./todos.ts"
 import { unwrapShell } from "./toolNames.ts"
 
 export type ToolCall = Extract<MessagePart, { type: "tool_call" }>
+export type ReasoningPart = Extract<MessagePart, { type: "reasoning" }>
+export type FileChangePart = Extract<MessagePart, { type: "file_change" }>
 
-export type ActivityPart = ToolCall | Extract<MessagePart, { type: "reasoning" }>
+export type ActivityPart = ToolCall | ReasoningPart | FileChangePart
+
+export interface IndexedMessagePart {
+  readonly part: MessagePart
+  readonly index: number
+}
+
+export interface IndexedActivityPart {
+  readonly part: ActivityPart
+  readonly index: number
+}
 
 export type TranscriptBlock =
   | { readonly type: "part"; readonly part: MessagePart; readonly index: number }
-  | { readonly type: "tools"; readonly parts: ReadonlyArray<ActivityPart>; readonly index: number }
+  | { readonly type: "activity"; readonly parts: ReadonlyArray<IndexedActivityPart>; readonly index: number }
 
-const isFoldable = (part: MessagePart): part is ActivityPart =>
-  part.type === "reasoning" || (part.type === "tool_call" && !spawnsSubagent(part) && !rendersAsCard(part))
+export const isFoldableActivity = (part: MessagePart): part is ActivityPart =>
+  part.type === "reasoning" ||
+  part.type === "file_change" ||
+  (part.type === "tool_call" && !spawnsSubagent(part) && !rendersAsCard(part))
 
-export function groupToolCalls(parts: ReadonlyArray<MessagePart>, startIndex = 0): Array<TranscriptBlock> {
+const hasVisibleActivity = (run: ReadonlyArray<IndexedActivityPart>) =>
+  run.some(({ part }) => part.type !== "reasoning" || part.text.trim() !== "")
+
+export function groupActivities(
+  parts: ReadonlyArray<IndexedMessagePart>,
+  options: { readonly streaming?: boolean } = {},
+): Array<TranscriptBlock> {
   const blocks: Array<TranscriptBlock> = []
-  let run: Array<ActivityPart> = []
-  const endRun = (end: number) => {
-    const start = end - run.length
-    if (run.length > 1 && run.some((part) => part.type === "tool_call")) {
-      blocks.push({ type: "tools", parts: run, index: start })
-    } else {
-      blocks.push(...run.map((part, position) => ({ type: "part" as const, part, index: start + position })))
+  let run: Array<IndexedActivityPart> = []
+  const flush = (trailing: boolean) => {
+    if (run.length > 0 && ((trailing && options.streaming === true) || hasVisibleActivity(run))) {
+      blocks.push({ type: "activity", parts: run, index: run[0]!.index })
     }
     run = []
   }
-  for (const [position, part] of parts.entries()) {
-    const index = startIndex + position
-    if (isFoldable(part)) {
-      run.push(part)
+  for (const item of parts) {
+    if (isFoldableActivity(item.part)) {
+      run.push({ part: item.part, index: item.index })
       continue
     }
-    endRun(index)
-    blocks.push({ type: "part", part, index })
+    if (item.part.type === "text" && item.part.text.trim() === "") continue
+    flush(false)
+    blocks.push({ type: "part", part: item.part, index: item.index })
   }
-  endRun(startIndex + parts.length)
+  flush(true)
   return blocks
+}
+
+export type ActiveActivityState =
+  | { readonly kind: "done" }
+  | { readonly kind: "running"; readonly call: ToolCall; readonly startedAt: string | undefined }
+  | { readonly kind: "thinking"; readonly startedAt: string | undefined }
+
+export function hasCollapsibleToolDetails(call: ToolCall): boolean {
+  if (call.status === "error") return true
+  const { category } = activityOf(call, () => "")
+  return category !== "read" && category !== "edit"
+}
+
+export function isCollapsibleActivityGroup(parts: ReadonlyArray<ActivityPart>): boolean {
+  if (parts.length !== 1) return true
+  const only = parts[0]!
+  if (only.type === "tool_call") return hasCollapsibleToolDetails(only)
+  if (only.type === "file_change") return only.diff !== ""
+  return true
+}
+
+export function activeActivityState(
+  parts: ReadonlyArray<ActivityPart>,
+  options: { readonly streaming: boolean; readonly trailing: boolean; readonly fallbackStartedAt?: string },
+): ActiveActivityState {
+  let running: ToolCall | undefined
+  let earliestStart: string | undefined
+  for (const part of parts) {
+    if (part.type !== "tool_call") continue
+    if (earliestStart === undefined && part.startedAt !== undefined) earliestStart = part.startedAt
+    if (part.status === "running") running = part
+  }
+  if (running !== undefined) {
+    return { kind: "running", call: running, startedAt: running.startedAt ?? earliestStart ?? options.fallbackStartedAt }
+  }
+  if (options.streaming && options.trailing) {
+    return { kind: "thinking", startedAt: earliestStart ?? options.fallbackStartedAt }
+  }
+  return { kind: "done" }
 }
 
 export const ACTIVITY_CATEGORIES = [
@@ -200,11 +256,20 @@ export function activityOf(call: ToolCall, fallbackSummary: () => string): Activ
   return { category, target: targetOf(category, call, fallbackSummary) }
 }
 
-function pathsTouched(call: ToolCall, target: string | null): Array<string> {
+export function shortFileName(path: string): string | null {
+  const trimmed = path.trim().replace(/[\\/]+$/, "")
+  if (trimmed === "") return null
+  const slash = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"))
+  const name = slash === -1 ? trimmed : trimmed.slice(slash + 1)
+  return name === "" ? null : name
+}
+
+function realPathsTouched(call: ToolCall, target: string | null): Array<string> {
   const changes: unknown =
     typeof call.input === "object" && call.input !== null ? Reflect.get(call.input, "changes") : null
   const changedPaths = Array.isArray(changes) ? changes.flatMap((change) => textField(change, "path") ?? []) : []
-  return changedPaths.length > 0 ? changedPaths : [target ?? call.callId]
+  if (changedPaths.length > 0) return changedPaths
+  return target !== null ? [target] : []
 }
 
 const countsDistinctPaths = new Set<ActivityCategory>(["read", "write", "edit"])
@@ -214,29 +279,57 @@ export interface ActivityCount {
   readonly server: string
   readonly count: number
   readonly calls: number
+  readonly singleTarget: string | null
 }
 
 export const MAX_SUMMARY_PHRASES = 4
 
-export function countActivities(calls: ReadonlyArray<ToolCall>): Array<ActivityCount> {
+export function countActivities(parts: ReadonlyArray<ToolCall | FileChangePart>): Array<ActivityCount> {
   const buckets = new Map<
     string,
-    { category: ActivityCategory; server: string; count: number; calls: number; paths: Set<string> }
+    {
+      category: ActivityCategory
+      server: string
+      count: number
+      calls: number
+      paths: Set<string>
+      realPaths: Set<string>
+    }
   >()
-  for (const call of calls) {
-    const { category, target, server = "" } = activityOf(call, () => "")
+  const bucketFor = (category: ActivityCategory, server: string) => {
     const key = `${category}/${server}`
-    const bucket = buckets.get(key) ?? { category, server, count: 0, calls: 0, paths: new Set<string>() }
-    buckets.set(key, bucket)
+    let bucket = buckets.get(key)
+    if (bucket === undefined) {
+      bucket = { category, server, count: 0, calls: 0, paths: new Set<string>(), realPaths: new Set<string>() }
+      buckets.set(key, bucket)
+    }
+    return bucket
+  }
+  for (const part of parts) {
+    if (part.type === "file_change") {
+      const bucket = bucketFor("edit", "")
+      bucket.calls += 1
+      bucket.paths.add(part.path)
+      bucket.realPaths.add(part.path)
+      bucket.count = bucket.paths.size
+      continue
+    }
+    const { category, target, server = "" } = activityOf(part, () => "")
+    const bucket = bucketFor(category, server)
     bucket.calls += 1
     if (countsDistinctPaths.has(category)) {
-      for (const path of pathsTouched(call, target)) bucket.paths.add(path)
+      const real = realPathsTouched(part, target)
+      for (const path of real) bucket.realPaths.add(path)
+      for (const path of real.length > 0 ? real : [part.callId]) bucket.paths.add(path)
       bucket.count = bucket.paths.size
     } else {
-      bucket.count += skillsUsed(call)?.length ?? 1
+      bucket.count += skillsUsed(part)?.length ?? 1
     }
   }
-  const result = [...buckets.values()].map(({ paths: _paths, ...bucket }) => bucket)
+  const result = [...buckets.values()].map(({ paths, realPaths, ...bucket }) => {
+    const onlyPath = paths.size === 1 && realPaths.size === 1 ? [...realPaths][0] : undefined
+    return { ...bucket, singleTarget: onlyPath === undefined ? null : shortFileName(onlyPath) }
+  })
   // oxlint-disable-next-line unicorn/no-array-sort -- the phone runs this on Hermes, which has no `toSorted`; `map` made a fresh array.
   return result.sort(
     (a, b) =>

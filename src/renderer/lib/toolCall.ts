@@ -4,6 +4,8 @@ import { TOOL_SUMMARY_KEYS, toolSummary } from "../../shared/compactTranscript.t
 import { Attachment } from "../../shared/domain.ts"
 import { type Todo, todosInCall } from "../../shared/todos.ts"
 import {
+  type ActiveActivityState,
+  activeActivityState,
   type Activity,
   type ActivityCategory,
   type ActivityCount,
@@ -11,8 +13,13 @@ import {
   activityOf as sharedActivityOf,
   countActivities,
   describeCommand as sharedDescribeCommand,
-  groupToolCalls,
+  type FileChangePart,
+  groupActivities,
+  hasCollapsibleToolDetails,
+  type IndexedActivityPart,
+  isCollapsibleActivityGroup,
   MAX_SUMMARY_PHRASES,
+  shortFileName,
   skillsUsed,
   type ToolCall,
   type TranscriptBlock,
@@ -22,13 +29,19 @@ import { m } from "../paraglide/messages.js"
 import { getLocale } from "../paraglide/runtime.js"
 
 export {
+  activeActivityState,
   countActivities,
-  groupToolCalls,
+  groupActivities,
+  hasCollapsibleToolDetails,
+  isCollapsibleActivityGroup,
   skillsUsed,
+  type ActiveActivityState,
   type Activity,
   type ActivityCategory,
   type ActivityCount,
   type ActivityPart,
+  type FileChangePart,
+  type IndexedActivityPart,
   type TranscriptBlock,
 }
 
@@ -191,54 +204,139 @@ function skillUseText(skills: ReadonlyArray<string>, labels: SkillLabels): strin
 
 interface ActivityMessages {
   readonly summary: (bucket: { readonly count: number; readonly server: string }) => string
+  readonly running: (detail: { readonly server: string; readonly tool: string }) => string
   readonly verb: { readonly running: () => string; readonly done: () => string } | null
 }
 
 const activities = {
   command: {
     summary: m.tool_kind_command,
+    running: m.activity_running_command,
     verb: { running: m.tool_verb_command_running, done: m.tool_verb_command_done },
   },
-  read: { summary: m.tool_kind_read, verb: { running: m.tool_verb_read_running, done: m.tool_verb_read_done } },
-  write: { summary: m.tool_kind_write, verb: { running: m.tool_verb_write_running, done: m.tool_verb_write_done } },
-  edit: { summary: m.tool_kind_edit, verb: { running: m.tool_verb_edit_running, done: m.tool_verb_edit_done } },
-  search: { summary: m.tool_kind_search, verb: { running: m.tool_verb_search_running, done: m.tool_verb_search_done } },
+  read: {
+    summary: m.tool_kind_read,
+    running: m.activity_running_read,
+    verb: { running: m.tool_verb_read_running, done: m.tool_verb_read_done },
+  },
+  write: {
+    summary: m.tool_kind_write,
+    running: m.activity_running_write,
+    verb: { running: m.tool_verb_write_running, done: m.tool_verb_write_done },
+  },
+  edit: {
+    summary: m.tool_kind_edit,
+    running: m.activity_running_edit,
+    verb: { running: m.tool_verb_edit_running, done: m.tool_verb_edit_done },
+  },
+  search: {
+    summary: m.tool_kind_search,
+    running: m.activity_running_search,
+    verb: { running: m.tool_verb_search_running, done: m.tool_verb_search_done },
+  },
   web_search: {
     summary: m.tool_kind_web_search,
+    running: m.activity_running_web_search,
     verb: { running: m.tool_verb_web_search_running, done: m.tool_verb_web_search_done },
   },
   web_fetch: {
     summary: m.tool_kind_web_fetch,
+    running: m.activity_running_web_fetch,
     verb: { running: m.tool_verb_web_fetch_running, done: m.tool_verb_web_fetch_done },
   },
-  agent: { summary: m.tool_kind_agent, verb: { running: m.tool_verb_agent, done: m.tool_verb_agent } },
-  skill: { summary: m.tool_kind_skill, verb: null },
-  plan: { summary: m.tool_kind_plan, verb: { running: m.tool_verb_plan_running, done: m.tool_verb_plan_done } },
+  agent: {
+    summary: m.tool_kind_agent,
+    running: m.activity_running_agent,
+    verb: { running: m.tool_verb_agent, done: m.tool_verb_agent },
+  },
+  skill: { summary: m.tool_kind_skill, running: m.activity_running_skill, verb: null },
+  plan: {
+    summary: m.tool_kind_plan,
+    running: m.activity_running_plan,
+    verb: { running: m.tool_verb_plan_running, done: m.tool_verb_plan_done },
+  },
   tool_search: {
     summary: m.tool_kind_tool_search,
+    running: m.activity_running_tool_search,
     verb: { running: m.tool_verb_tool_search_running, done: m.tool_verb_tool_search_done },
   },
   artifact: {
     summary: m.tool_kind_artifact,
+    running: m.activity_running_artifact,
     verb: { running: m.tool_verb_artifact_running, done: m.tool_verb_artifact_done },
   },
-  mcp: { summary: m.tool_kind_mcp, verb: null },
-  other: { summary: m.tool_kind_other, verb: null },
+  mcp: { summary: m.tool_kind_mcp, running: ({ server }) => m.activity_running_mcp({ server }), verb: null },
+  other: { summary: m.tool_kind_other, running: ({ tool }) => m.activity_running_other({ tool }), verb: null },
 } satisfies Record<ActivityCategory, ActivityMessages>
 
 export function activityOf(call: ToolCall): Activity {
   return sharedActivityOf(call, () => describeToolCall(call).summary)
 }
 
-export function summarizeActivities(calls: ReadonlyArray<ToolCall>): string {
-  const buckets = countActivities(calls)
+export interface ActivitySummaryPhrase {
+  readonly prefix: string
+  readonly target?: string
+}
+
+const capitalizeFirst = (text: string, locale: string) =>
+  text === "" ? "" : text.charAt(0).toLocaleUpperCase(locale) + text.slice(1)
+
+const lowercaseFirst = (text: string, locale: string) =>
+  text === "" ? "" : text.charAt(0).toLocaleLowerCase(locale) + text.slice(1)
+
+export function summarizeActivityPhrases(parts: ReadonlyArray<ActivityPart>): Array<ActivitySummaryPhrase> {
+  const actions = parts.filter((part): part is ToolCall | FileChangePart => part.type !== "reasoning")
+  if (actions.length === 0) return [{ prefix: m.activity_thought() }]
+  const buckets = countActivities(actions)
   const shown = buckets.length > MAX_SUMMARY_PHRASES ? buckets.slice(0, MAX_SUMMARY_PHRASES - 1) : buckets
   const hiddenCalls = buckets.slice(shown.length).reduce((sum, bucket) => sum + bucket.calls, 0)
-  const phrases = shown.map((bucket) => activities[bucket.category].summary(bucket))
-  if (hiddenCalls > 0) phrases.push(m.tool_kind_more({ count: hiddenCalls }))
   const locale = getLocale()
-  const summary = conjunctionFormat(locale).format(phrases)
-  return summary.charAt(0).toLocaleUpperCase(locale) + summary.slice(1)
+  const phrases: Array<ActivitySummaryPhrase> = shown.map((bucket, index) => {
+    const entry = activities[bucket.category]
+    if (bucket.singleTarget !== null && entry.verb !== null) {
+      const doneVerb = entry.verb.done()
+      const prefix = index === 0 ? capitalizeFirst(doneVerb, locale) : lowercaseFirst(doneVerb, locale)
+      return { prefix, target: bucket.singleTarget }
+    }
+    const summary = entry.summary(bucket)
+    return { prefix: index === 0 ? capitalizeFirst(summary, locale) : summary }
+  })
+  if (hiddenCalls > 0) phrases.push({ prefix: m.tool_kind_more({ count: hiddenCalls }) })
+  return phrases
+}
+
+export function formatActivityPhrase(phrase: ActivitySummaryPhrase): string {
+  return phrase.target === undefined ? phrase.prefix : `${phrase.prefix} ${phrase.target}`
+}
+
+export function summarizeActivities(parts: ReadonlyArray<ActivityPart>): string {
+  return summarizeActivityPhrases(parts).map(formatActivityPhrase).join(", ")
+}
+
+const namedFileCategories = new Set<ActivityCategory>(["read", "write", "edit"])
+
+export function runningActivityLabel(
+  state: Exclude<ActiveActivityState, { kind: "done" }>,
+): ActivitySummaryPhrase {
+  if (state.kind === "thinking") return { prefix: m.activity_thinking() }
+  const { category, target, server = "" } = activityOf(state.call)
+  const entry = activities[category]
+  if (namedFileCategories.has(category) && target !== null && entry.verb !== null) {
+    const file = shortFileName(target)
+    if (file !== null) return { prefix: entry.verb.running(), target: file }
+  }
+  return { prefix: entry.running({ server, tool: describeToolCall(state.call).name }) }
+}
+
+export function formatActivityDuration(ms: number): string | null {
+  const totalSeconds = Number.isFinite(ms) ? Math.floor(ms / 1000) : 0
+  if (totalSeconds < 1) return null
+  if (totalSeconds < 60) return m.activity_duration_seconds({ seconds: totalSeconds })
+  const hours = Math.floor(totalSeconds / 3600)
+  const minutes = Math.floor((totalSeconds % 3600) / 60)
+  const seconds = totalSeconds % 60
+  if (hours > 0) return m.activity_duration_hours({ hours, minutes })
+  return m.activity_duration_minutes({ minutes, seconds })
 }
 
 export interface ToolRowLabel {
