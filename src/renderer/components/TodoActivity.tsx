@@ -1,5 +1,5 @@
 import { useState } from "react"
-import type { Message, Thread } from "../../shared/domain.ts"
+import { isThreadBusy, type Message, type Thread } from "../../shared/domain.ts"
 import { type Todo, type TodoStatus, visibleTodos } from "../../shared/todos.ts"
 import { cn } from "../lib/utils.ts"
 import { m } from "../paraglide/messages.js"
@@ -52,8 +52,8 @@ export function TodoActivity({ thread }: { thread: Thread }) {
     const history = state.byThread[thread.id]
     return history?.status === "ready" ? history.messages : NO_MESSAGES
   })
-  const busy = thread.status === "running" || thread.status === "awaiting_approval"
-  const todos = visibleTodos(messages, busy)
+  const busy = isThreadBusy(thread.status)
+  const todos = visibleTodos(messages, thread)
   const [expanded, setExpanded] = useState(false)
 
   const done = todos.filter((todo) => todo.status === "completed").length
