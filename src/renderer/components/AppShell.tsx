@@ -1,8 +1,9 @@
 import { Outlet, useMatchRoute, useRouter } from "@tanstack/react-router"
-import { useEffect, useRef } from "react"
+import { lazy, Suspense, useEffect, useRef } from "react"
 import { useKeybindings } from "../keybindings/useKeybindings.ts"
 import { useShareArtifactTheme } from "../lib/artifactTheme.ts"
 import { usePanelLayout } from "../lib/panelLayout.ts"
+import { m } from "../paraglide/messages.js"
 import { useUi } from "../stores/ui.ts"
 import { useAgentUpdateNotices } from "./AgentUpdateNotices.tsx"
 import { useGitHubRateLimitNotices } from "./GitHubRateLimitNotices.tsx"
@@ -14,6 +15,10 @@ import { SettingsNav } from "./settings/SettingsNav.tsx"
 import { Sidebar } from "./Sidebar.tsx"
 import { ThreadSwitcher } from "./ThreadSwitcher.tsx"
 import { TitleBar } from "./TitleBar.tsx"
+
+const ShortcutsDialog = lazy(() =>
+  import("./ShortcutsDialog.tsx").then((module) => ({ default: module.ShortcutsDialog })),
+)
 
 function useMouseHistoryButtons() {
   const { history } = useRouter()
@@ -35,6 +40,7 @@ export function AppShell() {
   useShareArtifactTheme()
   const compact = usePanelLayout() === "compact"
   const sidebarOpen = useUi((state) => state.sidebarOpen)
+  const shortcutsOpen = useUi((state) => state.shortcutsOpen)
   const sidebarButtonRef = useRef<HTMLButtonElement>(null)
   const onSettings = useMatchRoute()({ to: "/settings" }) !== false
 
@@ -49,6 +55,12 @@ export function AppShell() {
 
   return (
     <div className="relative flex h-dvh flex-col overflow-clip text-foreground">
+      <a
+        href="#main-content"
+        className="pointer-events-none fixed top-2 left-2 z-50 -translate-y-24 rounded-lg bg-popover px-3 py-1.5 text-sm font-medium text-popover-foreground opacity-0 shadow-md ring-2 ring-ring transition-[opacity,translate] duration-150 ease-out outline-none focus:pointer-events-auto focus:translate-y-0 focus:opacity-100 motion-reduce:transition-none"
+      >
+        {m.skip_to_content()}
+      </a>
       {!docked && titleBar}
       <div className="flex min-h-0 flex-1">
         <div className="flex min-h-0 shrink-0 flex-col">
@@ -56,11 +68,21 @@ export function AppShell() {
           {docked && onSettings && <SettingsNav />}
           <Sidebar compact={compact} replaced={onSettings} finalFocus={sidebarButtonRef} />
         </div>
-        <main data-workspace-pane="content" className="flex min-w-0 flex-1 flex-col bg-background">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          data-workspace-pane="content"
+          className="flex min-w-0 flex-1 flex-col bg-background outline-none"
+        >
           <Outlet />
         </main>
       </div>
       <CommandPalette />
+      {shortcutsOpen && (
+        <Suspense>
+          <ShortcutsDialog />
+        </Suspense>
+      )}
       <ThreadSwitcher />
       <SnoozeDialog />
       <ImportSessionDialog />

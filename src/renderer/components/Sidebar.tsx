@@ -65,6 +65,7 @@ import {
   ChatIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  CloseIcon,
   CloudIcon,
   CloudOffIcon,
   FilterFillIcon,
@@ -155,16 +156,35 @@ export function Sidebar({
       >
         <div className="flex flex-col gap-1 px-2 pt-1">
           <div className="flex items-center gap-0.5">
-            <div className="group/search flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md ps-2.5 pe-1 text-sidebar-foreground focus-within:bg-sidebar-row-hover hover:bg-sidebar-row-hover">
+            <div className="group/search flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md ps-2.5 pe-1 text-sidebar-foreground focus-within:bg-sidebar-row-hover hover:bg-sidebar-row-hover">
               <SearchIcon aria-hidden className="size-4 shrink-0 text-sidebar-meta" />
               <input
                 type="search"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && query !== "") {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    setQuery("")
+                  }
+                }}
                 aria-label={m.sidebar_filter_label()}
                 placeholder={m.sidebar_search_placeholder()}
                 className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-sidebar-meta [&::-webkit-search-cancel-button]:hidden"
               />
+              {query !== "" && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={m.search_clear()}
+                  onClick={() => setQuery("")}
+                  className="size-5 shrink-0 animate-fade-in text-sidebar-meta hover:text-sidebar-foreground"
+                >
+                  <CloseIcon aria-hidden className="size-3" />
+                </Button>
+              )}
               <SidebarFilterMenu />
             </div>
             <ComposeButton />
@@ -246,10 +266,10 @@ export function Sidebar({
   return (
     <Dialog open={overlayOpen} onOpenChange={setOverlayOpen}>
       <DialogPortal keepMounted>
-        <DialogPrimitive.Backdrop className="fixed inset-x-0 top-titlebar bottom-0 z-50 bg-background/60" />
+        <DialogPrimitive.Backdrop className="fixed inset-x-0 top-titlebar bottom-0 z-50 bg-background/60 transition-opacity duration-200 ease-out data-ending-style:opacity-0 data-ending-style:duration-150 data-starting-style:opacity-0" />
         <DialogPrimitive.Popup
           finalFocus={finalFocus}
-          className="fixed top-titlebar bottom-0 left-0 z-50 flex w-64 max-w-full flex-col overflow-hidden border-r border-sidebar-border bg-sidebar outline-none"
+          className="fixed top-titlebar bottom-0 left-0 z-50 flex w-64 max-w-full flex-col overflow-hidden border-r border-sidebar-border bg-sidebar transition-transform duration-200 ease-drawer outline-none data-ending-style:-translate-x-full data-ending-style:duration-150 data-starting-style:-translate-x-full motion-reduce:transition-opacity motion-reduce:data-ending-style:translate-x-0 motion-reduce:data-ending-style:opacity-0 motion-reduce:data-starting-style:translate-x-0 motion-reduce:data-starting-style:opacity-0"
         >
           <DialogTitle className="sr-only">{m.sidebar_label()}</DialogTitle>
           {content}
