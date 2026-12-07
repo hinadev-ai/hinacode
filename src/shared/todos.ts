@@ -75,7 +75,7 @@ export function todosInCall(part: { readonly name: string; readonly input: unkno
 
 export const isSettled = (todo: Todo) => todo.status === "completed" || todo.status === "cancelled"
 
-const isLeadTodoCall = (part: MessagePart): part is ToolPart =>
+export const isLeadTodoCall = (part: MessagePart): part is ToolPart =>
   part.type === "tool_call" && part.parentCallId === undefined && isTodoTool(part.name)
 
 const newerTurnStarted = (messages: ReadonlyArray<Message>) => {
@@ -94,7 +94,28 @@ export function visibleTodos(
   return todos.every(isSettled) && (!isThreadBusy(thread.status) || newerTurnStarted(messages)) ? [] : todos
 }
 
+export function visibleTodosFromParts(
+  parts: ReadonlyArray<ToolPart>,
+  hasNewerUser: boolean,
+  thread: Pick<Thread, "status" | "settledAt">,
+): ReadonlyArray<Todo> {
+  if (parts.length === 0 || thread.status === "archived" || thread.settledAt !== null) return []
+  const todos = latestTodosFromParts(parts)
+  return todos.every(isSettled) && (!isThreadBusy(thread.status) || hasNewerUser) ? [] : todos
+}
+
 export function latestTodos(messages: ReadonlyArray<Message>): ReadonlyArray<Todo> {
+  const parts: Array<ToolPart> = []
+  for (const message of messages) {
+    if (message.role !== "assistant") continue
+    for (const part of message.parts) {
+      if (isLeadTodoCall(part)) parts.push(part)
+    }
+  }
+  return latestTodosFromParts(parts)
+}
+
+function latestTodosFromParts(parts: ReadonlyArray<ToolPart>): ReadonlyArray<Todo> {
   let todos: Array<Todo> = []
   let taskIds: Array<string> = []
   let nextTaskId = 1
@@ -150,11 +171,8 @@ export function latestTodos(messages: ReadonlyArray<Message>): ReadonlyArray<Tod
     }
   }
 
-  for (const message of messages) {
-    if (message.role !== "assistant") continue
-    for (const part of message.parts) {
-      if (isLeadTodoCall(part)) apply(part)
-    }
+  for (const part of parts) {
+    apply(part)
   }
   return todos
 }

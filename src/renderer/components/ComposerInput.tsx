@@ -75,13 +75,14 @@ export function ComposerInput({
   const listId = useId()
   const parentRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
+  const lastValueRef = useRef(value)
   const [attributes] = useState(() => new Compartment())
-  const [caret, setCaret] = useState(0)
+  const [caret, setCaret] = useState<number | null>(null)
   const [selected, setSelected] = useState({ start: -1, index: 0 })
   const [dismissedAt, setDismissedAt] = useState<number | null>(null)
   const { codeTheme, scheme } = useTheme(useClientSettings().appearance.theme)
 
-  const completion = completionAt(value, caret)
+  const completion = caret === null ? null : completionAt(value, caret)
   const active = completion && completion.start !== dismissedAt ? completion : null
   const pullRequests = usePullRequestSearch(projectId, active?.trigger === "#" ? active.query : null)
   const suggestions = active ? suggestionsFor(active, commands, files, threads, terminals, artifacts, pullRequests) : []
@@ -158,11 +159,15 @@ export function ComposerInput({
 
   const changed = useEffectEvent((update: ViewUpdate) => {
     const text = update.state.doc.toString()
-    if (update.docChanged && text !== value) onValueChange(text)
+    if (update.docChanged) {
+      lastValueRef.current = text
+      if (text !== value) onValueChange(text)
+    }
     if (!update.docChanged && !update.selectionSet) return
     const { head } = update.state.selection.main
-    setCaret(head)
     const next = completionAt(text, head)
+    if (next !== null) setCaret(head)
+    else if (caret !== null) setCaret(null)
     if (next?.start !== dismissedAt) setDismissedAt(null)
     if (next?.trigger === "@" && next.start !== completion?.start) onMentionStart()
   })
@@ -224,22 +229,16 @@ export function ComposerInput({
 
   useEffect(() => {
     const view = viewRef.current
-    if (view === null || view.state.doc.toString() === value) return
+    if (view === null || lastValueRef.current === value) return
+    lastValueRef.current = value
+    if (view.state.doc.toString() === value) return
     view.dispatch({
       changes: { from: 0, to: view.state.doc.length, insert: value },
       selection: { anchor: value.length },
     })
-  })
+  }, [value])
 
-  const contentAttributes: Record<string, string> = {
-    role: "combobox",
-    "aria-label": label,
-    "aria-description": placeholder,
-    "aria-autocomplete": "list",
-    "aria-expanded": String(open),
-    ...(open ? { "aria-controls": listId, "aria-activedescendant": optionId(activeIndex) } : {}),
-  }
-  const attributesKey = JSON.stringify(contentAttributes)
+  const activeOptionId = open ? optionId(activeIndex) : ""
   useEffect(() => {
     const view = viewRef.current
     if (view === null) return
@@ -253,12 +252,23 @@ export function ComposerInput({
       codeTheme,
       scheme,
     })
-  })
+  }, [commands, files, threads, terminals, artifacts, placeholder, codeTheme, scheme])
   useEffect(() => {
     viewRef.current?.dispatch({
-      effects: attributes.reconfigure(Prec.highest(EditorView.contentAttributes.of(JSON.parse(attributesKey)))),
+      effects: attributes.reconfigure(
+        Prec.highest(
+          EditorView.contentAttributes.of({
+            role: "combobox",
+            "aria-label": label,
+            "aria-description": placeholder,
+            "aria-autocomplete": "list",
+            "aria-expanded": String(open),
+            ...(open ? { "aria-controls": listId, "aria-activedescendant": activeOptionId } : {}),
+          }),
+        ),
+      ),
     })
-  }, [attributes, attributesKey])
+  }, [attributes, label, placeholder, open, listId, activeOptionId])
 
   return (
     <>
@@ -367,7 +377,7 @@ function SuggestionRow({ suggestion }: { suggestion: Suggestion }) {
   return (
     <>
       {isSkill ? (
-        <SkillIcon className="size-3.5 shrink-0 self-center text-syntax-token" />
+        <SkillIcon aria-hidden className="size-3.5 shrink-0 self-center text-syntax-token" />
       ) : (
         <SlashIcon aria-hidden className="size-3.5 shrink-0 self-center text-muted-foreground" />
       )}

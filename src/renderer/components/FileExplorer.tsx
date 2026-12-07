@@ -547,7 +547,12 @@ export function FileExplorer({ thread, root, worktreeId }: FileExplorerProps) {
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuItem
-                  onClick={() => void navigator.clipboard.writeText(selectedEntry.path).catch(toastError)}
+                  onClick={() =>
+                    void navigator.clipboard
+                      .writeText(selectedEntry.path)
+                      .then(() => toast.success(m.common_copied()))
+                      .catch(toastError)
+                  }
                 >
                   <CopyIcon aria-hidden />
                   {m.explorer_copy_path()}
@@ -619,21 +624,34 @@ function HeaderButton({
 
 interface SplitHandleProps {
   readonly height: number
-  readonly onResize: (height: number) => void
+  readonly onResize: (height: number, persist?: boolean) => void
   readonly container: RefObject<HTMLDivElement | null>
 }
 
 function SplitHandle({ height, onResize, container }: SplitHandleProps) {
   const max = () => Math.max(MIN_PANE_HEIGHT, (container.current?.clientHeight ?? 0) - MIN_PANE_HEIGHT * 2)
-  const resize = (next: number) => onResize(Math.round(Math.min(Math.max(next, MIN_PANE_HEIGHT), max())))
+  const resize = (next: number, persist = true, ceiling = max()) =>
+    onResize(Math.round(Math.min(Math.max(next, MIN_PANE_HEIGHT), ceiling)), persist)
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     const startY = event.clientY
     const startHeight = height
+    const ceiling = max()
     const handle = event.currentTarget
     handle.setPointerCapture(event.pointerId)
-    const move = (moveEvent: globalThis.PointerEvent) => resize(startHeight + moveEvent.clientY - startY)
+    let latest = startHeight
+    let frame: number | null = null
+    const flush = () => {
+      frame = null
+      resize(latest, false, ceiling)
+    }
+    const move = (moveEvent: globalThis.PointerEvent) => {
+      latest = startHeight + moveEvent.clientY - startY
+      if (frame === null) frame = requestAnimationFrame(flush)
+    }
     const stop = () => {
+      if (frame !== null) cancelAnimationFrame(frame)
+      resize(latest, true, ceiling)
       handle.removeEventListener("pointermove", move)
       handle.removeEventListener("pointerup", stop)
       handle.removeEventListener("pointercancel", stop)

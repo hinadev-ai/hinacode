@@ -103,7 +103,7 @@ export function ThreadProviderIcon({
         provider={provider}
         muted={muted}
         className={cn(
-          "-ms-1 transition-[margin] duration-150 ease-out group-hover/thread:ms-1 motion-reduce:transition-none",
+          "-ms-1 transition-transform duration-150 ease-out group-hover/thread:translate-x-2 motion-reduce:transition-none",
           className,
         )}
       />

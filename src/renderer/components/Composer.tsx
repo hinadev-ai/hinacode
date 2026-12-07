@@ -18,6 +18,7 @@ import {
   useState,
   useTransition,
 } from "react"
+import { useShallow } from "zustand/react/shallow"
 import { cn } from "../lib/utils.ts"
 import type { AgentCommand } from "../../shared/agent.ts"
 import type { RpcRequest } from "../../shared/contract.ts"
@@ -43,7 +44,7 @@ import { artifactSkillCommands } from "../lib/artifactSkills.ts"
 import { askSidechat, sidechatCommand, sidechatQuestion } from "../lib/sidechat.ts"
 import { useIsChat } from "../lib/useIsChat.ts"
 import { m } from "../paraglide/messages.js"
-import { type Draft, emptyDraft, hasContent, useDrafts } from "../stores/drafts.ts"
+import { type Draft, emptyDraft, useDrafts } from "../stores/drafts.ts"
 import { trackSend } from "../stores/sending.ts"
 import { useMessages } from "../stores/messages.ts"
 import { useTerminals } from "../stores/terminals.ts"
@@ -84,6 +85,11 @@ type StageSource = RpcRequest<"attachments.stage">["source"]
 type Delivery = "queue" | "steer"
 
 const STEER_CHORD = "Mod+Enter"
+const EMPTY_THREADS: Readonly<Record<string, Thread>> = {}
+const EMPTY_MENTIONABLE: {
+  readonly sameMachine: ReadonlyArray<Thread>
+  readonly otherMachines: ReadonlyArray<Thread>
+} = { sameMachine: [], otherMachines: [] }
 
 const composerInputModule = import("./ComposerInput.tsx")
 const ComposerInput = lazy(() => composerInputModule.then((module) => ({ default: module.ComposerInput })))
@@ -119,8 +125,18 @@ const sourceOf = async (file: File): Promise<StageSource> => {
 }
 
 export function Composer({ thread, children }: { thread: Thread; children?: ReactNode }) {
-  const draft = useDrafts((state) => state.byThreadId[thread.id] ?? emptyDraft)
-  const { text, attachments, workspace, comments } = draft
+  const { hasText, hasMention, attachments, workspace, comments } = useDrafts(
+    useShallow((state) => {
+      const draft = state.byThreadId[thread.id] ?? emptyDraft
+      return {
+        hasText: draft.text.trim() !== "",
+        hasMention: draft.text.includes("@"),
+        attachments: draft.attachments,
+        workspace: draft.workspace,
+        comments: draft.comments,
+      }
+    }),
+  )
   const isSidechat = thread.sideOf !== null
   const unstarted = useMessages((state) => {
     const history = state.byThread[thread.id]
@@ -145,12 +161,12 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     commandsFailure === null || folderMissing
       ? null
       : m.composer_commands_failed({ message: errorMessage(commandsFailure) })
-  const filesSource = text.includes("@") ? filesAtom(key) : noFilesAtom
+  const filesSource = hasMention ? filesAtom(key) : noFilesAtom
   const files = AsyncResult.getOrElse(useAtomValue(filesSource), (): ReadonlyArray<string> => [])
   const refreshFiles = useAtomRefresh(filesSource)
-  const threadsById = useThreads((state) => state.byId)
+  const threadsById = useThreads((state) => (hasMention ? state.byId : EMPTY_THREADS))
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), (): ReadonlyArray<Project> => [])
-  const mentionable = mentionableThreads(thread, Object.values(threadsById), projects)
+  const mentionable = hasMention ? mentionableThreads(thread, Object.values(threadsById), projects) : EMPTY_MENTIONABLE
   const terminalSessions = useTerminals((state) => state.byThreadId[thread.id]?.sessions)
   const terminals = mentionableTerminals(terminalSessions ?? [])
   const allArtifacts = AsyncResult.getOrElse(useAtomValue(artifactsAtom), (): ReadonlyArray<Artifact> => [])
@@ -158,7 +174,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const refreshCommands = useAtomRefresh(commandsAtom(key))
   const refreshRootBranch = useAtomRefresh(currentBranchAtom(thread.projectId))
   const busy = isThreadBusy(thread.status)
-  const hasDraft = hasContent(draft)
+  const hasDraft = hasText || attachments.length > 0 || comments.length > 0
   const canSend = hasDraft && !isSending && !isStaging
   const steers = providerInfo[thread.provider].steersRunningTurn
   const placeholder =
@@ -256,7 +272,8 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
 
   const canWarm = !busy && !isSidechat && !(choosesWorkspace && workspace !== null)
   const changeText = (next: string) => {
-    if (text === "" && next !== "" && canWarm)
+    const previous = useDrafts.getState().byThreadId[thread.id]?.text ?? ""
+    if (previous === "" && next !== "" && canWarm)
       callPromise("threads.warm", { threadId: thread.id }).catch(() => undefined)
     useDrafts.getState().setText(thread.id, next)
   }
@@ -329,25 +346,23 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
                 ))}
               </ul>
             )}
-            <Suspense fallback={<DraftPreview text={text} placeholder={placeholder} />}>
-              <ComposerInput
-                ref={inputRef}
-                aria-label={isSidechat ? m.panel_tab_sidechat() : m.thread_composer_label()}
-                placeholder={placeholder}
-                value={text}
-                onValueChange={changeText}
-                commands={commands}
-                files={files}
-                onMentionStart={refreshFiles}
-                threads={mentionable}
-                terminals={terminals}
-                artifacts={artifacts}
-                projectId={thread.projectId}
-                onEnter={(event) => send(steers ? deliveryOf(event) : "queue")}
-                onPaste={onPaste}
-                focusOnMount={focusWhenReady}
-              />
-            </Suspense>
+            <DraftComposerInput
+              threadId={thread.id}
+              inputRef={inputRef}
+              aria-label={isSidechat ? m.panel_tab_sidechat() : m.thread_composer_label()}
+              placeholder={placeholder}
+              onValueChange={changeText}
+              commands={commands}
+              files={files}
+              onMentionStart={refreshFiles}
+              threads={mentionable}
+              terminals={terminals}
+              artifacts={artifacts}
+              projectId={thread.projectId}
+              onEnter={(event) => send(steers ? deliveryOf(event) : "queue")}
+              onPaste={onPaste}
+              focusOnMount={focusWhenReady}
+            />
             <ComposerToolbar className="relative shrink-0 gap-2">
               <ComposerActions className="min-w-0 flex-1">
                 <AttachButton onClick={attach} disabled={isStaging} />
@@ -485,8 +500,68 @@ function SendButton({ mode, canSend, onStop }: { mode: SendGlyphMode; canSend: b
   return (
     <Tooltip>
       <TooltipTrigger render={button(label)} />
-      <TooltipContent>{label}</TooltipContent>
+      <TooltipContent>
+        {label}
+        <ChordKeys chord={mode === "steer" ? STEER_CHORD : "Enter"} />
+      </TooltipContent>
     </Tooltip>
+  )
+}
+
+function DraftComposerInput({
+  threadId,
+  inputRef,
+  "aria-label": label,
+  placeholder,
+  onValueChange,
+  commands,
+  files,
+  onMentionStart,
+  threads,
+  terminals,
+  artifacts,
+  projectId,
+  onEnter,
+  onPaste,
+  focusOnMount,
+}: {
+  readonly threadId: string
+  readonly inputRef: RefObject<ComposerInputHandle | null>
+  readonly "aria-label": string
+  readonly placeholder: string
+  readonly onValueChange: (value: string) => void
+  readonly commands: ReadonlyArray<AgentCommand>
+  readonly files: ReadonlyArray<string>
+  readonly onMentionStart: () => void
+  readonly threads: { readonly sameMachine: ReadonlyArray<Thread>; readonly otherMachines: ReadonlyArray<Thread> }
+  readonly terminals: ReturnType<typeof mentionableTerminals>
+  readonly artifacts: ReadonlyArray<Artifact>
+  readonly projectId: string
+  readonly onEnter: (event: KeyboardEvent) => void
+  readonly onPaste: (event: ClipboardEvent) => void
+  readonly focusOnMount: boolean
+}) {
+  const text = useDrafts((state) => state.byThreadId[threadId]?.text ?? "")
+  return (
+    <Suspense fallback={<DraftPreview text={text} placeholder={placeholder} />}>
+      <ComposerInput
+        ref={inputRef}
+        aria-label={label}
+        placeholder={placeholder}
+        value={text}
+        onValueChange={onValueChange}
+        commands={commands}
+        files={files}
+        onMentionStart={onMentionStart}
+        threads={threads}
+        terminals={terminals}
+        artifacts={artifacts}
+        projectId={projectId}
+        onEnter={onEnter}
+        onPaste={onPaste}
+        focusOnMount={focusOnMount}
+      />
+    </Suspense>
   )
 }
 

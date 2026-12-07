@@ -108,14 +108,14 @@ export function useThreadMenu(thread: Thread, { settled, focusAfterRemoval }: Th
     })
   }
   const archive = async () => {
+    const worktreeId = archiveSettings.removeWorktree ? worktree?.id : undefined
     try {
-      if (
-        archiveSettings.removeWorktree &&
-        worktree &&
-        (await callPromise("worktrees.checkoutState", { id: worktree.id })) === "dirty"
-      ) {
-        setMode("archive")
-        return
+      if (worktreeId !== undefined) {
+        const checkoutState = await callPromise("worktrees.checkoutState", { id: worktreeId })
+        if (checkoutState === "dirty") {
+          setMode("archive")
+          return
+        }
       }
       moveOutArchived(await callPromise("threads.archive", { threadId: thread.id }))
     } catch (cause) {
@@ -243,7 +243,9 @@ export function ThreadMenu({ thread, menu, trigger, children, align, deleteSide 
                 {m.sidebar_thread_fork()}
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem onClick={() => void navigator.clipboard.writeText(thread.id)}>
+            <DropdownMenuItem
+              onClick={() => void navigator.clipboard.writeText(thread.id).then(() => toast.success(m.common_copied()))}
+            >
               <CopyIcon aria-hidden />
               {m.sidebar_thread_copy_id()}
             </DropdownMenuItem>

@@ -9,6 +9,7 @@ import {
 } from "react"
 import type { TerminalSession } from "../../shared/domain.ts"
 import { terminalMention } from "../../shared/mentions.ts"
+import { useKeymap } from "../keybindings/useKeybindings.ts"
 import { TERMINAL_HEIGHT_BOUNDS } from "../lib/panelSize.ts"
 import { scrollIntoViewNearest } from "../lib/scrollIntoViewNearest.ts"
 import { terminalLabel } from "../lib/terminalLabel.ts"
@@ -27,10 +28,12 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "./ui/alert-dialog.tsx"
+import { ChordKeys } from "./ChordKeys.tsx"
 import { Button } from "./ui/button.tsx"
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "./ui/context-menu.tsx"
 import { DropdownMenuItem } from "./ui/dropdown-menu.tsx"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs.tsx"
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
 import { AtIcon, ChatIcon, ChevronDownIcon, CloseIcon, CopyIcon, PlusIcon, TerminalIcon } from "@hinacode/icons"
 
 const MIN_HEIGHT = TERMINAL_HEIGHT_BOUNDS.min
@@ -59,18 +62,28 @@ const maxHeightOf = (handle: HTMLElement) => {
 
 export function TerminalToggle({ threadId }: { threadId: string }) {
   const open = useTerminals((state) => state.byThreadId[threadId]?.open ?? false)
+  const chord = useKeymap()["terminal.toggle"]
   const label = open ? m.terminal_hide() : m.terminal_show()
   return (
-    <Button
-      variant="ghost"
-      size="icon-sm"
-      aria-label={label}
-      title={label}
-      aria-expanded={open}
-      action={() => useTerminals.getState().toggle(threadId)}
-    >
-      <TerminalIcon aria-hidden />
-    </Button>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={label}
+            aria-expanded={open}
+            action={() => useTerminals.getState().toggle(threadId)}
+          />
+        }
+      >
+        <TerminalIcon aria-hidden />
+      </TooltipTrigger>
+      <TooltipContent side="bottom">
+        {label}
+        {chord && <ChordKeys chord={chord} />}
+      </TooltipContent>
+    </Tooltip>
   )
 }
 
@@ -317,17 +330,29 @@ function ResizeHandle({ height }: { height: number }) {
     return () => observer.disconnect()
   }, [])
 
-  const resize = (next: number) =>
-    setHeight(Math.round(Math.min(maxHeightOf(ref.current!), Math.max(MIN_HEIGHT, next))))
+  const resize = (next: number, persist = true, ceiling = maxHeightOf(ref.current!)) =>
+    setHeight(Math.round(Math.min(ceiling, Math.max(MIN_HEIGHT, next))), persist)
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     event.preventDefault()
     const startY = event.clientY
     const startHeight = height
+    const ceiling = maxHeightOf(ref.current!)
     const handle = event.currentTarget
     handle.setPointerCapture(event.pointerId)
-    const move = (moved: globalThis.PointerEvent) => resize(startHeight + startY - moved.clientY)
+    let latest = startHeight
+    let frame: number | null = null
+    const flush = () => {
+      frame = null
+      resize(latest, false, ceiling)
+    }
+    const move = (moved: globalThis.PointerEvent) => {
+      latest = startHeight + startY - moved.clientY
+      if (frame === null) frame = requestAnimationFrame(flush)
+    }
     const stop = () => {
+      if (frame !== null) cancelAnimationFrame(frame)
+      resize(latest, true, ceiling)
       handle.removeEventListener("pointermove", move)
       handle.removeEventListener("pointerup", stop)
       handle.removeEventListener("pointercancel", stop)

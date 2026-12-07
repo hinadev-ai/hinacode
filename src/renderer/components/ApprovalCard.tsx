@@ -11,13 +11,11 @@ import { ShieldIcon } from "@hinacode/icons"
 export function ApprovalCard({ request, providerLabel }: { request: ApprovalRequest; providerLabel: string }) {
   const [note, setNote] = useState("")
   const [error, respond, isPending] = useActionState(async (_: string | null, decision: ApprovalDecision) => {
+    const trimmed = note.trim()
+    const payload =
+      trimmed !== "" ? { requestId: request.id, decision, note: trimmed } : { requestId: request.id, decision }
     try {
-      const trimmed = note.trim()
-      await callPromise("approvals.respond", {
-        requestId: request.id,
-        decision,
-        ...(trimmed !== "" && { note: trimmed }),
-      })
+      await callPromise("approvals.respond", payload)
       return null
     } catch (cause) {
       return errorMessage(cause)

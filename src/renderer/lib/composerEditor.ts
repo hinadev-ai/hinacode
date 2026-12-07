@@ -41,15 +41,29 @@ const withKnown = (config: ComposerConfig): Config => ({
   },
 })
 
+const sameStrings = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
+  a === b || (a.length === b.length && a.every((item, index) => item === b[index]))
+
+const sameCommands = (a: ReadonlyArray<AgentCommand>, b: ReadonlyArray<AgentCommand>) =>
+  a === b ||
+  (a.length === b.length &&
+    a.every(
+      (item, index) =>
+        item.trigger === b[index]?.trigger &&
+        item.name === b[index]?.name &&
+        item.label === b[index]?.label &&
+        item.argumentHint === b[index]?.argumentHint,
+    ))
+
 const sameConfig = (a: ComposerConfig, b: ComposerConfig) =>
   a.files === b.files &&
   a.placeholder === b.placeholder &&
   a.codeTheme === b.codeTheme &&
   a.scheme === b.scheme &&
-  a.threadIds.join("\n") === b.threadIds.join("\n") &&
-  a.terminalIds.join("\n") === b.terminalIds.join("\n") &&
-  a.artifactIds.join("\n") === b.artifactIds.join("\n") &&
-  JSON.stringify(a.commands) === JSON.stringify(b.commands)
+  sameStrings(a.threadIds, b.threadIds) &&
+  sameStrings(a.terminalIds, b.terminalIds) &&
+  sameStrings(a.artifactIds, b.artifactIds) &&
+  sameCommands(a.commands, b.commands)
 
 const setConfig = StateEffect.define<ComposerConfig>()
 const redraw = StateEffect.define<null>()

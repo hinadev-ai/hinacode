@@ -60,7 +60,7 @@ export function PullRequestsPageRow({
   const ref = workspaceRefForPullRequest(repository, pullRequest)
 
   return (
-    <li className="flex flex-col gap-0.5">
+    <li className="flex flex-col gap-0.5 [contain-intrinsic-size:auto_3.5rem] [content-visibility:auto]">
       <div
         className={cn(
           "group/row relative flex items-start gap-1 rounded-lg transition-colors hover:bg-muted/70 has-aria-current:bg-muted",

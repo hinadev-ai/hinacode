@@ -27,10 +27,16 @@ interface FileDiff {
 }
 
 const splitPatch = (patch: string, paths: ReadonlyArray<string>) => {
-  const chunks = patch.split(/^(?=diff --git )/m)
+  const chunksByPath = new Map<string, string>()
+  for (const chunk of patch.split(/^(?=diff --git )/m)) {
+    const headerEnd = chunk.indexOf("\n")
+    const header = headerEnd === -1 ? chunk : chunk.slice(0, headerEnd)
+    const marker = header.lastIndexOf(" b/")
+    if (marker !== -1) chunksByPath.set(header.slice(marker + 3), chunk)
+  }
   const byPath = new Map<string, FileDiff>()
   for (const path of paths) {
-    const chunk = chunks.find((candidate) => candidate.slice(0, candidate.indexOf("\n")).endsWith(` b/${path}`))
+    const chunk = chunksByPath.get(path)
     if (chunk !== undefined) byPath.set(path, { patch: chunk, binary: isBinaryPatch(chunk), ...lineCounts(chunk) })
   }
   return byPath
