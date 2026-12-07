@@ -180,6 +180,8 @@ export function Chat({ thread, active, ref }: { thread: Thread; active: boolean;
           }
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
+          // FIXME: On Android a tapped reply takes focus, and the ScrollView scrolls it into view by its unflipped position, which jumps an inverted list.
+          scrollsChildToFocus={false}
           onEndReached={() => void useMessages.getState().loadEarlier(thread.id)}
           onEndReachedThreshold={1}
           ListFooterComponent={
