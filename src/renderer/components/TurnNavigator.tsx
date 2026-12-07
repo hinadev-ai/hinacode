@@ -1,7 +1,15 @@
 import type { LegendListRef } from "@legendapp/list/react"
 import { cn } from "cn"
 import { Lexer, type Token } from "marked"
-import { type CSSProperties, type KeyboardEvent, type MouseEvent, type RefObject, useEffect, useState } from "react"
+import {
+  type CSSProperties,
+  type KeyboardEvent,
+  type MouseEvent,
+  type RefObject,
+  useEffect,
+  useEffectEvent,
+  useState,
+} from "react"
 import type { Message } from "../../shared/domain.ts"
 import type { Turn } from "../../shared/turns.ts"
 import { m } from "../paraglide/messages.js"
@@ -43,30 +51,41 @@ const replyOf = (messages: ReadonlyArray<Message>, turns: ReadonlyArray<Turn>, p
 const scaleFor = (distance: number | null) =>
   distance === 0 ? "scale-x-100" : distance === 1 ? "scale-x-75" : distance === 2 ? "scale-x-55" : "scale-x-45"
 
+const hasMessageRow = (nodes: NodeList) => {
+  for (const item of nodes) {
+    if (!(item instanceof HTMLElement)) continue
+    if ("messageId" in item.dataset || item.querySelector("[data-message-id]") !== null) return true
+  }
+  return false
+}
+
 function useVisibleTurns(
   listRef: RefObject<LegendListRef | null>,
   messages: ReadonlyArray<Message>,
   turns: ReadonlyArray<Turn>,
 ) {
   const [visible, setVisible] = useState<VisibleTurns>({ first: turns.length - 1, last: turns.length - 1 })
+  const latest = useEffectEvent(() => ({ messages, turns }))
   useEffect(() => {
     const node: HTMLElement | null | undefined = listRef.current?.getScrollableNode()
     if (!node) return
-    const indexById = new Map(messages.map((message, index) => [message.id, index]))
-    const turnOwning = (index: number) =>
-      Math.max(
-        0,
-        turns.findLastIndex((turn) => turn.index <= index),
-      )
+    let dockHeight = parseFloat(getComputedStyle(node).getPropertyValue("--dock-height")) || 0
     const update = () => {
+      const { messages: currentMessages, turns: currentTurns } = latest()
+      const indexById = new Map(currentMessages.map((message, index) => [message.id, index]))
       const view = node.getBoundingClientRect()
-      const bottom = view.bottom - (parseFloat(getComputedStyle(node).getPropertyValue("--dock-height")) || 0)
+      const bottom = view.bottom - dockHeight
       const onScreen = [...node.querySelectorAll<HTMLElement>("[data-message-id]")].flatMap((row) => {
         const box = row.getBoundingClientRect()
         const index = indexById.get(row.dataset["messageId"] ?? "")
         return index !== undefined && box.bottom > view.top && box.top < bottom ? [index] : []
       })
       if (onScreen.length === 0) return
+      const turnOwning = (index: number) =>
+        Math.max(
+          0,
+          currentTurns.findLastIndex((turn) => turn.index <= index),
+        )
       const first = turnOwning(Math.min(...onScreen))
       const last = turnOwning(Math.max(...onScreen))
       setVisible((current) => (current.first === first && current.last === last ? current : { first, last }))
@@ -76,15 +95,28 @@ function useVisibleTurns(
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(update)
     }
-    const rows = new MutationObserver(schedule)
+    const resize = new ResizeObserver(() => {
+      dockHeight = parseFloat(getComputedStyle(node).getPropertyValue("--dock-height")) || 0
+      schedule()
+    })
+    resize.observe(node)
+    const rows = new MutationObserver((records) => {
+      for (const record of records) {
+        if (hasMessageRow(record.addedNodes) || hasMessageRow(record.removedNodes)) {
+          schedule()
+          return
+        }
+      }
+    })
     rows.observe(node, { childList: true, subtree: true })
     node.addEventListener("scroll", schedule, { passive: true })
     return () => {
       cancelAnimationFrame(frame)
+      resize.disconnect()
       rows.disconnect()
       node.removeEventListener("scroll", schedule)
     }
-  }, [listRef, messages, turns])
+  }, [listRef])
   return visible
 }
 
@@ -190,8 +222,11 @@ export function TurnNavigator({
       {previewed && pointed !== null && (
         <span
           aria-hidden
-          style={{ top: topOf(pointed) }}
-          className="pointer-events-none absolute left-9 w-72 -translate-y-1/2 rounded-lg border border-border bg-popover px-2.5 py-2 shadow-md"
+          style={{
+            top: topOf(pointed),
+            transform: `translateY(-${(pointed / last) * 100}%)`,
+          }}
+          className="pointer-events-none absolute left-9 w-72 origin-left rounded-lg border border-border bg-popover px-2.5 py-2 shadow-md transition-[opacity,scale] duration-150 ease-out starting:opacity-0 motion-safe:starting:scale-97 motion-reduce:transition-opacity"
         >
           <span dir="auto" className="block truncate text-xs font-medium text-popover-foreground">
             {titleOf(previewed)}

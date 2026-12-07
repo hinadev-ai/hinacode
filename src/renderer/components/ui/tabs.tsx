@@ -45,7 +45,7 @@ const tabsListVariants = cva(
 )
 
 const tabsIndicatorVariants = cva(
-  "absolute top-0 left-0 transition-[translate,width,height] duration-200 ease-in-out motion-reduce:transition-none",
+  "absolute top-0 left-0 transition-[translate,width,height] duration-200 ease-out motion-reduce:transition-none",
   {
     variants: {
       variant: {

@@ -46,7 +46,8 @@ const clamp = (value: number, min: number, max: number) => Math.min(Math.max(val
 const anchorToPress = (popup: HTMLElement | null) => {
   if (popup === null || lastPress === null || performance.now() - lastPress.at > PRESS_OPENS_WITHIN_MS) return
   const { x, y } = lastPress
-  const { width, height } = popup.getBoundingClientRect()
+  const width = popup.offsetWidth
+  const height = popup.offsetHeight
   const left = clamp(x - width / 2, EDGE, innerWidth - width - EDGE)
   const top =
     y + EDGE + height + EDGE <= innerHeight ? y + EDGE : clamp(y - EDGE - height, EDGE, innerHeight - height - EDGE)

@@ -1,4 +1,5 @@
 import { type FormEvent, type MouseEvent, startTransition, useActionState, useId, useState } from "react"
+import { motion } from "motion/react"
 import type { Question, QuestionAnswers, QuestionRequest } from "../../shared/agent.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { callPromise } from "../lib/rpc.ts"
@@ -176,6 +177,7 @@ function QuestionSteps({
   disabled: boolean
   onStep: (step: number) => void
 }) {
+  const indicatorId = useId()
   return (
     <div className="flex flex-col gap-1">
       <p aria-live="polite" className="sr-only">
@@ -189,7 +191,7 @@ function QuestionSteps({
               aria-current={index === step ? "step" : undefined}
               disabled={disabled}
               onClick={() => onStep(index)}
-              className="relative flex items-center gap-1 rounded-sm py-1 text-xs font-medium text-muted-foreground transition-colors outline-none after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:rounded-full after:bg-attention after:opacity-0 after:transition-opacity hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 aria-[current=step]:text-foreground aria-[current=step]:after:opacity-100"
+              className="relative flex items-center gap-1 rounded-sm py-1 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 aria-[current=step]:text-foreground"
             >
               {question.header === "" ? index + 1 : question.header}
               {answered(question.id) && (
@@ -197,6 +199,14 @@ function QuestionSteps({
                   <CheckIcon aria-hidden className="size-3 text-success" />
                   <span className="sr-only">{m.question_step_answered()}</span>
                 </>
+              )}
+              {index === step && (
+                <motion.span
+                  aria-hidden
+                  layoutId={indicatorId}
+                  transition={{ type: "spring", duration: 0.25, bounce: 0.12 }}
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-attention"
+                />
               )}
             </button>
           </li>

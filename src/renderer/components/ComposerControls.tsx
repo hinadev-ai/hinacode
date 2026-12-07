@@ -9,6 +9,7 @@ import { useNavigate } from "@tanstack/react-router"
 import { cn } from "cn"
 import { Cause } from "effect"
 import { AsyncResult } from "effect/reactivity"
+import { motion } from "motion/react"
 import { toast } from "sonner"
 import {
   type CSSProperties,
@@ -664,6 +665,7 @@ function AccessSwitch({
   model: ModelInfo | undefined
   onChange: (accessMode: AccessMode) => void
 }) {
+  const indicatorId = useId()
   return (
     <div className="flex flex-col gap-1.5">
       <ToggleGroup
@@ -677,15 +679,24 @@ function AccessSwitch({
       >
         {AccessMode.literals.map((value) => {
           const Icon = accessModes[value].icon
+          const active = value === thread.accessMode
           return (
             <Toggle
               key={value}
               value={value}
               data-destructive={value === "full" || undefined}
-              className="flex min-w-0 items-center justify-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-pressed:bg-background data-pressed:text-foreground data-pressed:shadow-sm data-destructive:data-pressed:text-destructive"
+              className="relative flex min-w-0 items-center justify-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground transition-colors duration-150 ease-out outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-pressed:text-foreground data-destructive:data-pressed:text-destructive"
             >
-              <Icon aria-hidden className="size-3.5 shrink-0" />
-              <span className="truncate">{accessCopy(thread, value, model).label()}</span>
+              {active && (
+                <motion.span
+                  aria-hidden
+                  layoutId={indicatorId}
+                  transition={{ type: "spring", duration: 0.25, bounce: 0.12 }}
+                  className="pointer-events-none absolute inset-0 rounded-md bg-background shadow-sm"
+                />
+              )}
+              <Icon aria-hidden className="relative z-10 size-3.5 shrink-0" />
+              <span className="relative z-10 truncate">{accessCopy(thread, value, model).label()}</span>
             </Toggle>
           )
         })}
