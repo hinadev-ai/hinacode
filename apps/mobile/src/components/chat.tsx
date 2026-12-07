@@ -69,13 +69,6 @@ type CopyKey = Parameters<typeof copy>[0]
 
 const risesInFlippedCell = { ...rise.initial, y: -rise.initial.y }
 
-const indexOfMessage = (threadId: string, messageId: string) => {
-  const current = useMessages.getState().byThread[threadId]
-  if (current?.status !== "ready") return -1
-  const forward = current.messages.findIndex((message) => message.id === messageId)
-  return forward === -1 ? -1 : current.messages.length - 1 - forward
-}
-
 export interface ChatHandle {
   readonly jumpTo: (messageId: string) => void
 }
@@ -114,10 +107,15 @@ export function Chat({
   const pendingFocus = focusMessageId !== undefined && focusMessageId !== handledFocus ? focusMessageId : undefined
   const transcript = useRef<FlatList<Message>>(null)
   const cells = useRef(new Map<string, HostInstance>())
+  const committedIds = useRef<readonly string[]>([])
   const scrollOffset = useRef(0)
   const jump = useRef<{ id: string; attempt: number; flash: boolean } | null>(null)
   const jumpTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    committedIds.current = messages === undefined ? [] : [...messages].reverse().map((message) => message.id)
+  }, [messages])
 
   const stopJump = () => {
     jump.current = null
@@ -144,11 +142,11 @@ export function Chat({
       jump.current = null
       return
     }
-    if (target.attempt >= JUMP_ATTEMPTS) {
+    if (target.attempt >= JUMP_ATTEMPTS || useMessages.getState().refreshing.has(thread.id)) {
       jump.current = null
       return
     }
-    const index = indexOfMessage(thread.id, target.id)
+    const index = committedIds.current.indexOf(target.id)
     if (index === -1) {
       jump.current = null
       return
@@ -174,7 +172,7 @@ export function Chat({
   }
 
   const startJump = (messageId: string, flash: boolean) => {
-    if (indexOfMessage(thread.id, messageId) === -1) return
+    if (committedIds.current.indexOf(messageId) === -1) return
     if (jump.current?.id === messageId) {
       if (flash) jump.current.flash = true
       return
@@ -184,8 +182,9 @@ export function Chat({
     aimAtJump()
   }
 
-  const focusJump = useEffectEvent((messageId: string) => {
-    startJump(messageId, true)
+  const focusJump = useEffectEvent(() => {
+    if (pendingFocus === undefined || useMessages.getState().refreshing.has(thread.id)) return
+    startJump(pendingFocus, true)
   })
 
   useEffect(
@@ -210,16 +209,20 @@ export function Chat({
       : undefined
 
   useEffect(() => {
-    if (pageBeforeFocus !== undefined) void useMessages.getState().loadEarlier(thread.id)
+    if (pageBeforeFocus === undefined || useMessages.getState().refreshing.has(thread.id)) return
+    void useMessages.getState().loadEarlier(thread.id)
   }, [pageBeforeFocus, thread.id])
 
   useEffect(() => {
     if (pendingFocus === undefined || focusIndex === -1 || refreshing) return
-    focusJump(pendingFocus)
+    focusJump()
   }, [pendingFocus, focusIndex, refreshing])
 
   useImperativeHandle(ref, () => ({
-    jumpTo: (messageId) => startJump(messageId, false),
+    jumpTo: (messageId) => {
+      if (focusMessageId !== undefined) setHandledFocus(focusMessageId)
+      startJump(messageId, false)
+    },
   }))
   const handOver = handOverRequest(useThreadVm(thread.id))
   const hasRequests =
@@ -281,9 +284,7 @@ export function Chat({
             if (focusMessageId !== undefined) setHandledFocus(focusMessageId)
           }}
           onScrollToIndexFailed={({ highestMeasuredFrameIndex }) => {
-            const current = useMessages.getState().byThread[thread.id]
-            const count = current?.status === "ready" ? current.messages.length : 0
-            if (highestMeasuredFrameIndex >= 0 && highestMeasuredFrameIndex < count) {
+            if (highestMeasuredFrameIndex >= 0 && highestMeasuredFrameIndex < committedIds.current.length) {
               transcript.current?.scrollToIndex({ index: highestMeasuredFrameIndex, viewPosition: 1, animated: false })
             }
           }}

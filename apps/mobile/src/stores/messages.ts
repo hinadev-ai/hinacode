@@ -79,21 +79,28 @@ export const useMessages = create<MessagesState>()((set, get) => {
         if (pushesDuringReload.get(threadId) !== reload) return
         pushesDuringReload.delete(threadId)
         pushesDuringEarlier.delete(threadId)
-        setRefreshing(threadId, false)
         takePending(threadId)
-        setHistory(threadId, (current) =>
-          current?.status === "ready"
-            ? reload.pushes
-                .filter((push) => push.seq > seq)
-                .reduce<ReadyHistory>(applyPush, {
-                  ...current,
-                  ...withSettledEarlier(current, { messages, hasEarlier }),
-                  loadingEarlier: false,
-                  approvals,
-                  questions,
-                })
-            : current,
-        )
+        set((state) => {
+          const current = state.byThread[threadId]
+          const next =
+            current?.status === "ready"
+              ? reload.pushes
+                  .filter((push) => push.seq > seq)
+                  .reduce<ReadyHistory>(applyPush, {
+                    ...current,
+                    ...withSettledEarlier(current, { messages, hasEarlier }),
+                    loadingEarlier: false,
+                    approvals,
+                    questions,
+                  })
+              : current
+          const refreshing = new Set(state.refreshing)
+          refreshing.delete(threadId)
+          return {
+            refreshing,
+            byThread: next === undefined || next === current ? state.byThread : { ...state.byThread, [threadId]: next },
+          }
+        })
       },
       () => {
         if (pushesDuringReload.get(threadId) === reload) {
