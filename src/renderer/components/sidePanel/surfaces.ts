@@ -1,5 +1,6 @@
+import type { IconComponent } from "@hinacode/icons"
 import { EditStateManager } from "@pierre/diffs/edit"
-import { emptyTree, nameOf, useExplorer } from "../../stores/explorer.ts"
+import { emptyTree, isMissing, nameOf, parentOf, useExplorer } from "../../stores/explorer.ts"
 import {
   fileSurface,
   type FileSurface,
@@ -12,25 +13,33 @@ import {
   usePanelTabs,
 } from "../../stores/panelTabs.ts"
 import { type SidePanelViewId, useUi } from "../../stores/ui.ts"
+import { fileIcon } from "../fileIcon.ts"
 
 type SurfaceOf<K extends SurfaceKind> = Extract<PanelSurface, { kind: K }>
 
 interface SurfaceKindSpec<S extends PanelSurface> {
   readonly label: (surface: S) => string
   readonly title: (surface: S) => string
+  readonly detail: (surface: S) => string
+  readonly icon: (surface: S) => IconComponent
+  readonly missing: (surface: S) => boolean
   readonly dirty: (surface: S) => boolean
   readonly discard: (surface: S) => void
 }
 
 const editStateKey = (surface: FileSurface) => JSON.stringify([surface.root, surface.path])
 
-const fileUnsaved = (surface: FileSurface) =>
-  (useExplorer.getState().byRoot[surface.root] ?? emptyTree).unsaved[surface.path] !== undefined
+const treeOf = (surface: FileSurface) => useExplorer.getState().byRoot[surface.root] ?? emptyTree
+
+const fileUnsaved = (surface: FileSurface) => treeOf(surface).unsaved[surface.path] !== undefined
 
 export const surfaceKinds: { readonly [K in SurfaceKind]: SurfaceKindSpec<SurfaceOf<K>> } = {
   file: {
     label: (surface) => nameOf(surface.path),
     title: (surface) => surface.path,
+    detail: (surface) => parentOf(surface.path) || nameOf(surface.root),
+    icon: (surface) => fileIcon(nameOf(surface.path)),
+    missing: (surface) => isMissing(treeOf(surface), surface.path),
     dirty: fileUnsaved,
     discard: (surface) => {
       useExplorer.getState().setUnsaved(surface.root, surface.path, null)
@@ -44,9 +53,17 @@ const specOf = <S extends PanelSurface>(surface: S) => surfaceKinds[surface.kind
 
 export const surfaceLabel = (surface: PanelSurface) => specOf(surface).label(surface)
 export const surfaceTitle = (surface: PanelSurface) => specOf(surface).title(surface)
+export const surfaceDetail = (surface: PanelSurface) => specOf(surface).detail(surface)
+export const surfaceIcon = (surface: PanelSurface) => specOf(surface).icon(surface)
 export const surfaceDirty = (surface: PanelSurface) => specOf(surface).dirty(surface)
+export const surfaceMissing = (surface: PanelSurface) => specOf(surface).missing(surface)
 
 export const surfaceHost = (surface: PanelSurface): SidePanelViewId => surfaceHosts[surface.kind]
+
+export const surfaceTabId = (threadId: string, surfaceId: string) =>
+  `panel-tab-${encodeURIComponent(threadId)}-${encodeURIComponent(surfaceId)}`
+export const surfacePanelId = (threadId: string, host: SidePanelViewId) =>
+  `panel-tab-content-${encodeURIComponent(threadId)}-${host}`
 
 export const openSurface = (threadId: string, surface: PanelSurface) => {
   usePanelTabs.getState().open(threadId, surface)

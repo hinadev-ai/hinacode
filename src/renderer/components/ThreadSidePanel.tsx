@@ -9,6 +9,7 @@ import { selectSidePanelView, useSidePanelExpanded, useUi } from "../stores/ui.t
 import { WorkspaceSash } from "./WorkspaceSash.tsx"
 import { useThreadEnvironment } from "../lib/environments.ts"
 import { ActivityBar } from "./sidePanel/ActivityBar.tsx"
+import { CloseTabsDialog } from "./sidePanel/CloseTabsDialog.tsx"
 import { type SidePanelView, useSidePanelViews, viewById } from "./sidePanel/views.ts"
 import { Button } from "./ui/button.tsx"
 import { FullscreenExitIcon, FullscreenIcon, SidebarFillIcon } from "@hinacode/icons"
@@ -33,6 +34,7 @@ export function ThreadSidePanel({ thread, compact = false }: { thread: Thread; c
     >
       {shown && <ViewContent thread={thread} view={view} panelId={panelId} compact={compact} expanded={expanded} />}
       <ActivityBar threadId={thread.id} views={views} selected={shown ? view.id : null} panelId={panelId} />
+      <CloseTabsDialog threadId={thread.id} />
     </aside>
   )
 }
