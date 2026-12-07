@@ -18,7 +18,8 @@ const decode = (text: string) => {
 const splitTarget = (href: string) => {
   if (/^file:/i.test(href)) {
     const url = URL.parse(href)
-    return url === null ? null : { path: decode(url.pathname), anchor: url.hash.slice(1) }
+    if (url === null || (url.hostname !== "" && url.hostname !== "localhost")) return null
+    return { path: decode(url.pathname), anchor: url.hash.slice(1) }
   }
   const hash = href.indexOf("#")
   return hash === -1
@@ -36,7 +37,7 @@ export const fileInFolder = (path: string, folder: string) => {
 
 export const parseFileLink = (href: string, folder: string): FileLink | null => {
   const target = splitTarget(href)
-  if (target === null) return null
+  if (target === null || target.path.endsWith("/")) return null
   const suffix = LINE_SUFFIX.exec(target.path)
   const path = suffix === null ? target.path : target.path.slice(0, suffix.index)
   if (SCHEME.test(path)) return null

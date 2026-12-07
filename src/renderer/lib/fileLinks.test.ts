@@ -53,6 +53,20 @@ describe("parseFileLink", () => {
     expect(parseFileLink(folder, folder)).toBeNull()
   })
 
+  test("refuses folders", () => {
+    expect(parseFileLink("src/", folder)).toBeNull()
+    expect(parseFileLink("/home/me/project/src/", folder)).toBeNull()
+    expect(parseFileLink("file:///home/me/project/src/", folder)).toBeNull()
+  })
+
+  test("opens a file URL on this machine but refuses one on another host", () => {
+    expect(parseFileLink("file://localhost/home/me/project/src/a.ts", folder)).toStrictEqual({
+      path: "src/a.ts",
+      line: null,
+    })
+    expect(parseFileLink("file://server/home/me/project/src/a.ts", folder)).toBeNull()
+  })
+
   test("refuses anything that leaves the thread folder", () => {
     expect(parseFileLink("../secret.txt", folder)).toBeNull()
     expect(parseFileLink("src/../../secret.txt", folder)).toBeNull()
