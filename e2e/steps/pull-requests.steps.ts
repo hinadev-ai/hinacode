@@ -13,7 +13,10 @@ When("I open the pull requests page from the sidebar", async ({ app }) => {
 
 When("I open the pull requests page from the command palette", async ({ app }) => {
   await app.page.keyboard.press("ControlOrMeta+Shift+p")
-  await app.page.getByRole("dialog").getByRole("combobox", { name: "Search", exact: true }).pressSequentially("Open pull requests")
+  await app.page
+    .getByRole("dialog")
+    .getByRole("combobox", { name: "Search", exact: true })
+    .pressSequentially("Open pull requests")
   await expect(app.page.getByRole("option").first()).toContainText("Open pull requests")
   await app.page.keyboard.press("Enter")
   await expect(pageHeading(app.page)).toBeVisible()

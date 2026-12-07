@@ -7,15 +7,15 @@ import type {
 } from "../../shared/domain.ts"
 
 export const snapshotFromDetail = (detail: PullRequestDetail): PullRequestWatchSnapshot => ({
-    status: detail.status,
-    checks: detail.checks,
-    review: detail.review,
-    mergeable: detail.mergeable,
-    head: detail.head,
-    failingChecks: detail.checkRuns.filter((run) => run.status === "failing").map((run) => run.name),
-    comments: detail.comments
-      .filter((comment) => comment.authorKind !== "you" && comment.reviewThread?.resolved !== true)
-      .map((comment) => comment.id),
+  status: detail.status,
+  checks: detail.checks,
+  review: detail.review,
+  mergeable: detail.mergeable,
+  head: detail.head,
+  failingChecks: detail.checkRuns.filter((run) => run.status === "failing").map((run) => run.name),
+  comments: detail.comments
+    .filter((comment) => comment.authorKind !== "you" && comment.reviewThread?.resolved !== true)
+    .map((comment) => comment.id),
 })
 
 const neutral = (next: PullRequestWatchSnapshot): PullRequestWatchSnapshot => ({
