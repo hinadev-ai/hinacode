@@ -1,5 +1,6 @@
 import type { IconComponent } from "@hinacode/icons"
 import { EditStateManager } from "@pierre/diffs/edit"
+import { hasSource, previewOf } from "../../lib/filePreview.ts"
 import { emptyTree, isMissing, nameOf, parentOf, useExplorer } from "../../stores/explorer.ts"
 import {
   fileSurface,
@@ -75,7 +76,12 @@ export const openFileTab = (
   file: { readonly root: string; readonly path: string; readonly mode: TabMode; readonly line?: number | undefined },
 ) => {
   useExplorer.getState().reveal(file.root, file.path)
-  openSurface(threadId, fileSurface(file))
+  const surface = fileSurface(file)
+  openSurface(threadId, surface)
+  const preview = previewOf(file.path)
+  if (file.line !== undefined && preview !== null && hasSource(preview)) {
+    usePanelTabs.getState().update(threadId, surface.id, (open) => ({ ...open, view: "source" }))
+  }
 }
 
 export const selectSurface = (threadId: string, surface: PanelSurface) => {

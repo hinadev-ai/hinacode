@@ -29,6 +29,7 @@ export interface CommandContext {
   readonly projects: ReadonlyArray<Project>
   readonly updateClientSettings: (patch: RpcRequest<"clientSettings.set">) => Promise<ClientSettings>
   readonly experimental: ExperimentalSettings
+  readonly fromPalette?: boolean
 }
 
 export type KeyContext = Readonly<{ terminalFocus: boolean }>
@@ -89,10 +90,13 @@ const focusShownTab = (panel: HTMLElement) =>
 
 const closePanelTabOrWindow = (ctx: CommandContext) => {
   const panel = document.activeElement?.closest<HTMLElement>("[data-side-panel]")
-  const shown = ctx.threadId === null || !panel ? undefined : panelTabs(ctx.threadId).shown
-  if (ctx.threadId === null || !panel || shown === undefined) return window.close()
+  const shown = ctx.threadId !== null && (panel || ctx.fromPalette) ? panelTabs(ctx.threadId).shown : undefined
+  if (ctx.threadId === null || shown === undefined) {
+    if (!ctx.fromPalette) window.close()
+    return
+  }
   requestClose(ctx.threadId, [shown.id])
-  if (usePanelTabs.getState().closeRequest === null) focusShownTab(panel)
+  if (panel && usePanelTabs.getState().closeRequest === null) focusShownTab(panel)
 }
 
 const selectAdjacentTab = (ctx: CommandContext, step: 1 | -1) => {

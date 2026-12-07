@@ -114,7 +114,7 @@ export const commandsSource: PaletteSource = {
           group: "commands",
           title: command.title(),
           ...(chord ? { chord } : {}),
-          run: () => command.run(ctx),
+          run: () => command.run({ ...ctx, fromPalette: true }),
         }
       }),
 }
