@@ -9,9 +9,9 @@ import { isBinaryPatch, lineCounts } from "../lib/patch.ts"
 import { threadChangesAtom } from "../lib/rpc.ts"
 import { useThreadRoot } from "../lib/threadRoot.ts"
 import { m } from "../paraglide/messages.js"
-import { useExplorer } from "../stores/explorer.ts"
 import { useWorktrees } from "../stores/worktrees.ts"
 import { ErrorNotice } from "./ErrorNotice.tsx"
+import { openFileTab } from "./sidePanel/surfaces.ts"
 import { FileDiffRow, fileStatusMark } from "./FilePatch.tsx"
 import { LineCounts } from "./LineCounts.tsx"
 import { useUi } from "../stores/ui.ts"
@@ -122,10 +122,8 @@ function ChangedFiles({ thread, scope }: { thread: Thread; scope: ChangesScope }
     added += diff.added
     removed += diff.removed
   }
-  const reveal = (path: string) => {
-    if (root === undefined) return
-    useExplorer.getState().reveal(root.path, path)
-    useUi.getState().showView(thread.id, "files")
+  const openFile = (path: string) => {
+    if (root !== undefined) openFileTab(thread.id, { root: root.path, path, mode: "preview" })
   }
 
   return (
@@ -152,7 +150,7 @@ function ChangedFiles({ thread, scope }: { thread: Thread; scope: ChangesScope }
                 aria-label={m.diff_open_file({ path: file.path })}
                 title={m.diff_open_file({ path: file.path })}
                 disabled={file.status === "deleted" || root === undefined}
-                onClick={() => reveal(file.path)}
+                onClick={() => openFile(file.path)}
                 className={cn(
                   "group-hover/row:opacity-100 focus-visible:opacity-100 disabled:invisible",
                   openPath !== file.path && "opacity-0",

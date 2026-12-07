@@ -8,6 +8,7 @@ import { useAgentUpdateNotices } from "./AgentUpdateNotices.tsx"
 import { useGitHubRateLimitNotices } from "./GitHubRateLimitNotices.tsx"
 import { CommandPalette } from "./CommandPalette.tsx"
 import { ImportSessionDialog } from "./ImportSessionDialog.tsx"
+import { CloseTabsDialog } from "./sidePanel/CloseTabsDialog.tsx"
 import { SnoozeDialog } from "./SnoozeDialog.tsx"
 import { SettingsNav } from "./settings/SettingsNav.tsx"
 import { Sidebar } from "./Sidebar.tsx"
@@ -63,6 +64,7 @@ export function AppShell() {
       <ThreadSwitcher />
       <SnoozeDialog />
       <ImportSessionDialog />
+      <CloseTabsDialog />
     </div>
   )
 }

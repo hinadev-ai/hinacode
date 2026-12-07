@@ -1,11 +1,11 @@
 import { ProjectIcon } from "../components/ProjectIcon.tsx"
 import { ProviderIcon } from "../components/ProviderIcon.tsx"
+import { openFileTab } from "../components/sidePanel/surfaces.ts"
 import { commands, isCommandAvailable } from "../keybindings/commands.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { callPromise } from "../lib/rpc.ts"
 import { startThread } from "../lib/startThread.ts"
 import { m } from "../paraglide/messages.js"
-import { useExplorer } from "../stores/explorer.ts"
 import { selectProjectThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
 import { useWorktrees } from "../stores/worktrees.ts"
@@ -115,7 +115,7 @@ export const commandsSource: PaletteSource = {
           group: "commands",
           title: command.title(),
           ...(chord ? { chord } : {}),
-          run: () => command.run(ctx),
+          run: () => command.run({ ...ctx, fromPalette: true }),
         }
       }),
 }
@@ -126,10 +126,8 @@ export const openFile = (ctx: PaletteContext, path: string) => {
   const worktree = thread.worktreeId ? useWorktrees.getState().byId[thread.worktreeId] : undefined
   const live = worktree?.status === "removed" ? undefined : worktree
   const project = ctx.projects.find((candidate) => candidate.id === thread.projectId)
-  const root = live?.path ?? (project && threadFolder(project, thread.id))
-  if (root === undefined) return
-  useExplorer.getState().open(root, path)
-  useUi.getState().showView(thread.id, "files")
+  const root = live?.path ?? (project && threadFolder(project, thread.sideOf ?? thread.id))
+  if (root !== undefined) openFileTab(thread.id, { root, path, mode: "kept" })
 }
 
 const fileItem = (ctx: PaletteContext, path: string): PaletteItem => {

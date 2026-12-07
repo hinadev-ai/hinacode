@@ -1,4 +1,5 @@
 import { describe, expect, test } from "@effect/vitest"
+import { afterEach, vi } from "vitest"
 import type { FsEntry } from "../../shared/domain.ts"
 import {
   afterDelete,
@@ -9,9 +10,11 @@ import {
   emptyTree,
   type ExplorerTree,
   flattenTree,
+  isMissing,
   type Naming,
   parentOf,
   type TreeRow,
+  useExplorer,
 } from "./explorer.ts"
 
 const dir = (path: string): FsEntry => ({
@@ -96,6 +99,21 @@ describe("flattenTree", () => {
   })
 })
 
+describe("isMissing", () => {
+  test("is true when the listing of the file's folder does not hold it", () => {
+    expect(isMissing({ children }, "src/main/gone.ts")).toBe(true)
+    expect(isMissing({ children }, "src/main/app.ts")).toBe(false)
+  })
+
+  test("is true when a listed ancestor no longer holds the folder", () => {
+    expect(isMissing({ children }, "lib/util/a.ts")).toBe(true)
+  })
+
+  test("is unknown, so false, while the folder is not listed", () => {
+    expect(isMissing({ children: { "": [dir("src")] } }, "src/index.ts")).toBe(false)
+  })
+})
+
 describe("parentOf", () => {
   test("is the folder above, or the root", () => {
     expect(parentOf("src/main/app.ts")).toBe("src/main")
@@ -103,27 +121,25 @@ describe("parentOf", () => {
   })
 })
 
-const opened: ExplorerTree = {
+const listed: ExplorerTree = {
   ...emptyTree,
   expanded: new Set(["src", "src/main", "srcs"]),
   children,
   selected: "src/main/app.ts",
-  opened: "src/main/app.ts",
   unsaved: { "src/main/app.ts": "base", "README.md": "base" },
   naming: { kind: "rename", path: "src" },
 }
 
 describe("afterRename", () => {
-  test("moves the folder's expanded, selected and opened paths to the new name", () => {
-    const tree = afterRename(opened, "src", "lib")
+  test("moves the folder's expanded and selected paths to the new name", () => {
+    const tree = afterRename(listed, "src", "lib")
     expect([...tree.expanded]).toStrictEqual(["lib", "lib/main", "srcs"])
     expect(tree.selected).toBe("lib/main/app.ts")
-    expect(tree.opened).toBe("lib/main/app.ts")
     expect(tree.naming).toBeNull()
   })
 
   test("drops the listings and unsaved edits under the old name", () => {
-    const tree = afterRename(opened, "src", "lib")
+    const tree = afterRename(listed, "src", "lib")
     expect(Object.keys(tree.children)).toStrictEqual(["", "docs"])
     expect(tree.unsaved).toStrictEqual({ "README.md": "base" })
   })
@@ -131,19 +147,18 @@ describe("afterRename", () => {
 
 describe("afterMove", () => {
   test("selects the moved entry and opens the folder it landed in", () => {
-    const tree = afterMove(opened, "README.md", "docs/README.md")
+    const tree = afterMove(listed, "README.md", "docs/README.md")
     expect(tree.selected).toBe("docs/README.md")
     expect(tree.expanded.has("docs")).toBe(true)
   })
 
-  test("keeps an expanded folder expanded and its open file open at the new path", () => {
-    const tree = afterMove(opened, "src", "docs/src")
+  test("keeps an expanded folder expanded at the new path", () => {
+    const tree = afterMove(listed, "src", "docs/src")
     expect([...tree.expanded]).toStrictEqual(["docs/src", "docs/src/main", "srcs", "docs"])
-    expect(tree.opened).toBe("docs/src/main/app.ts")
   })
 
   test("does not expand the root", () => {
-    expect(afterMove(opened, "src/main/app.ts", "app.ts").expanded.has("")).toBe(false)
+    expect(afterMove(listed, "src/main/app.ts", "app.ts").expanded.has("")).toBe(false)
   })
 })
 
@@ -180,21 +195,82 @@ describe("canMoveInto", () => {
 })
 
 describe("afterDelete", () => {
-  test("closes the deleted file and selects its folder", () => {
-    const tree = afterDelete(opened, "src/main/app.ts")
-    expect(tree.opened).toBeNull()
+  test("selects the deleted file's folder", () => {
+    const tree = afterDelete(listed, "src/main/app.ts")
     expect(tree.selected).toBe("src/main")
     expect(tree.unsaved).toStrictEqual({ "README.md": "base" })
   })
 
   test("forgets everything under a deleted folder but not a sibling sharing its prefix", () => {
-    const tree = afterDelete(opened, "src")
+    const tree = afterDelete(listed, "src")
     expect([...tree.expanded]).toStrictEqual(["srcs"])
     expect(Object.keys(tree.children)).toStrictEqual(["", "docs"])
     expect(tree.selected).toBeNull()
   })
 
   test("keeps the selection outside the deleted entry", () => {
-    expect(afterDelete({ ...opened, selected: "README.md" }, "docs").selected).toBe("README.md")
+    expect(afterDelete({ ...listed, selected: "README.md" }, "docs").selected).toBe("README.md")
+  })
+})
+
+describe("explorer store", () => {
+  const ROOT = "/code/demo"
+  const calls: Array<string> = []
+
+  const serve = (handle: (method: string, payload: { path?: string }) => unknown) =>
+    vi.stubGlobal("window", {
+      hinacode: {
+        rpc: async (method: string, payload: { path?: string }) => {
+          calls.push(method)
+          try {
+            return { result: handle(method, payload) }
+          } catch (cause) {
+            return { error: { tag: "FsError", message: String(cause) } }
+          }
+        },
+      },
+    })
+
+  afterEach(() => {
+    calls.length = 0
+    useExplorer.setState({ byRoot: {} })
+    vi.unstubAllGlobals()
+  })
+
+  test("refuses to rename a file with unsaved edits and leaves it on disk", async () => {
+    serve(() => undefined)
+    useExplorer.getState().setUnsaved(ROOT, "src/a.ts", "base")
+
+    await expect(useExplorer.getState().rename(ROOT, "src/a.ts", "b.ts")).rejects.toThrow(
+      "Save your changes to a.ts before renaming it.",
+    )
+
+    expect(calls).toStrictEqual([])
+    expect(useExplorer.getState().byRoot[ROOT]?.unsaved).toStrictEqual({ "src/a.ts": "base" })
+  })
+
+  test("refuses to rename a folder holding unsaved edits", async () => {
+    serve(() => undefined)
+    useExplorer.getState().setUnsaved(ROOT, "src/main/app.ts", "base")
+
+    await expect(useExplorer.getState().rename(ROOT, "src", "lib")).rejects.toThrow(
+      "Save your changes to src before renaming it.",
+    )
+    expect(calls).toStrictEqual([])
+  })
+
+  test("a folder that no longer lists marks the files under it missing and is no longer expanded", async () => {
+    serve((_method, payload) => {
+      if (payload.path === "") return [dir("src")]
+      throw new Error("ENOENT")
+    })
+    await useExplorer.getState().load(ROOT, "")
+    useExplorer.getState().expand(ROOT, "src")
+
+    await useExplorer.getState().load(ROOT, "src")
+
+    const tree = useExplorer.getState().byRoot[ROOT]!
+    expect(isMissing(tree, "src/a.ts")).toBe(true)
+    expect(tree.expanded.has("src")).toBe(false)
   })
 })
