@@ -6,7 +6,7 @@ import { useState } from "react"
 import { Pressable, StyleSheet, Text, TextInput } from "react-native"
 import { Icon } from "@/components/icon"
 import { OptionRow, Section, Sheet } from "@/components/sheet"
-import { HIT, mono, radius } from "@/constants/theme"
+import { BAR_TEXT_MAX_SCALE, HIT, mono, radius } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
 import { request, type RpcError } from "@/lib/connection"
 import { copy } from "@/lib/copy"
@@ -113,7 +113,11 @@ export function WorkspaceChip({ thread, onError }: { thread: Thread; onError: (m
         style={({ pressed }) => [styles.chip, pressed && { backgroundColor: theme.surfaceStrong }]}
       >
         <Icon name={refIcon(ref)} size={14} color={theme.textMuted} />
-        <Text numberOfLines={1} style={[styles.chipLabel, ref !== "" && styles.mono, { color: theme.text }]}>
+        <Text
+          numberOfLines={1}
+          maxFontSizeMultiplier={BAR_TEXT_MAX_SCALE}
+          style={[styles.chipLabel, ref !== "" && styles.mono, { color: theme.text }]}
+        >
           {label}
         </Text>
         {mode === "worktree" && <Text style={[styles.chipMode, { color: theme.textMuted }]}>{copy("mobile_workspace_worktree")}</Text>}
