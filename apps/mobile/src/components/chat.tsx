@@ -142,7 +142,7 @@ export function Chat({
       jump.current = null
       return
     }
-    if (target.attempt >= JUMP_ATTEMPTS || useMessages.getState().refreshing.has(thread.id)) {
+    if (target.attempt >= JUMP_ATTEMPTS || (target.flash && useMessages.getState().refreshing.has(thread.id))) {
       jump.current = null
       return
     }
@@ -174,7 +174,7 @@ export function Chat({
   const startJump = (messageId: string, flash: boolean) => {
     if (committedIds.current.indexOf(messageId) === -1) return
     if (jump.current?.id === messageId) {
-      if (flash) jump.current.flash = true
+      jump.current.flash = flash
       return
     }
     stopJump()
