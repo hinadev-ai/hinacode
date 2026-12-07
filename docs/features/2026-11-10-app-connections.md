@@ -1,6 +1,5 @@
 # App connections: drive HinaCode from another app
 
-Status: Shipped
 Date: 2026-11-10
 
 ## Problem

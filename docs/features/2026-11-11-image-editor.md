@@ -1,6 +1,5 @@
 # Image editor for attachments
 
-Status: Shipped
 Date: 2026-11-11
 
 ## Problem

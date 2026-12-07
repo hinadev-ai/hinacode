@@ -1,6 +1,5 @@
 # Secret storage hardening
 
-Status: Building
 Date: 2026-11-25
 
 ## Problem

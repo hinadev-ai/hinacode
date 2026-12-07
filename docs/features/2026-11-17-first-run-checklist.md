@@ -1,6 +1,5 @@
 # First-run checklist
 
-Status: Building
 Date: 2026-11-17
 
 ## Problem

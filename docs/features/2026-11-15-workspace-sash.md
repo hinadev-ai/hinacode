@@ -1,6 +1,5 @@
 # Workspace sash
 
-Status: Building
 Date: 2026-11-15
 
 ## Problem

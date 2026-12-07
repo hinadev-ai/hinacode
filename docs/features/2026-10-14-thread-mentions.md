@@ -1,6 +1,5 @@
 # Mention a thread with `@`
 
-Status: Shipped
 Date: 2026-10-14
 
 ## Problem

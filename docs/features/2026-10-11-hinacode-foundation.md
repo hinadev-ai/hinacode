@@ -1,6 +1,5 @@
 # hinacode foundation
 
-Status: Shipped
 Date: 2026-10-11
 
 ## Problem

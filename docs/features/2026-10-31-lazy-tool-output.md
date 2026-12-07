@@ -1,6 +1,5 @@
 # Lazy tool output
 
-Status: Shipped
 Date: 2026-10-31
 
 ## Problem

@@ -1,6 +1,5 @@
 # Auto update
 
-Status: Shipped
 Date: 2026-10-13
 
 ## Problem

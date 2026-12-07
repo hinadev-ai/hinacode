@@ -1,6 +1,5 @@
 # Relay sign-in admits a device
 
-Status: Building
 Date: 2026-12-03
 
 ## Problem

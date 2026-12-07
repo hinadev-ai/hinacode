@@ -1,6 +1,5 @@
 # Prefer the local network over the relay
 
-Status: Shipped. [End-to-end encryption](2026-11-25-relay-e2ee.md) replaced the pairing token with a pinned host key.
 Date: 2026-10-24
 
 ## Problem
@@ -43,7 +42,7 @@ stateDiagram-v2
 
 ### Trust
 
-A direct address can belong to someone else on another network: `192.168.1.20` at a café is not your home server. A client never sends the pairing token to it: it answers the server's challenge with a proof of the token and checks the server's proof in `ready` ([ADR 0022](../adr/0022-clients-prove-the-pairing-token.md)). A stranger gets a proof it cannot reuse, and the link moves on to the relay.
+A direct address can belong to someone else on another network: `192.168.1.20` at a café is not your home server. A client never sends the pairing token to it: it answers the server's challenge with a proof of the token and checks the server's proof in `ready` ([ADR 0022](../adr/0022-clients-prove-the-pairing-token.md)). A stranger gets a proof it cannot reuse, and the link moves on to the relay. [End-to-end encryption](2026-11-25-relay-e2ee.md) later replaced the pairing token with a pinned host key.
 
 ## Out of scope
 

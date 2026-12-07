@@ -1,6 +1,5 @@
 # Command palette
 
-Status: Shipped
 Date: 2026-10-12
 
 ## Problem

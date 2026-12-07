@@ -1,6 +1,5 @@
 # In-app browser and element annotation
 
-Status: Shipped
 Date: 2026-10-13
 
 ## Problem

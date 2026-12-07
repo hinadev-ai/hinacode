@@ -1,6 +1,5 @@
 # Branch naming rules
 
-Status: Shipped
 Date: 2026-11-18
 
 ## Problem

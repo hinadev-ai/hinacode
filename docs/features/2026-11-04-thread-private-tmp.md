@@ -1,6 +1,5 @@
 # A private tmp folder per thread
 
-Status: Shipped
 Date: 2026-11-04
 
 ## Problem

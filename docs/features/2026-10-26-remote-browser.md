@@ -1,6 +1,5 @@
 # Browser on the thread's machine
 
-Status: Shipped
 Date: 2026-10-26
 
 ## Problem

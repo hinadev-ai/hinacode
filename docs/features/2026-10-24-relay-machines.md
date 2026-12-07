@@ -1,6 +1,5 @@
 # Relay machines: sign in once, see every machine
 
-Status: Shipped
 Date: 2026-10-24
 
 ## Problem

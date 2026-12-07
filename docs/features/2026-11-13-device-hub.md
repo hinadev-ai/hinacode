@@ -1,6 +1,5 @@
 # Device hub
 
-Status: Building
 Date: 2026-11-13
 
 ## Problem

@@ -1,6 +1,5 @@
 # Continue interrupted turns
 
-Status: Shipped
 Date: 2026-11-23
 
 ## Problem

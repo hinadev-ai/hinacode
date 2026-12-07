@@ -1,6 +1,5 @@
 # Worktree settings
 
-Status: Shipped
 Date: 2026-10-23
 
 ## Problem

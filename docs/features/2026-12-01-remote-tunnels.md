@@ -1,6 +1,5 @@
 # Remote tunnels
 
-Status: Draft
 Date: 2026-12-01
 
 ## Problem

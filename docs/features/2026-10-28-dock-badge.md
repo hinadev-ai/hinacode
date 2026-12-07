@@ -1,6 +1,5 @@
 # Dock badge
 
-Status: Shipped
 Date: 2026-10-28
 
 ## Problem

@@ -1,6 +1,5 @@
 # Remote files to this machine
 
-Status: Building
 Date: 2026-11-16
 
 ## Problem
