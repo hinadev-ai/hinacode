@@ -106,6 +106,12 @@ const tabFoldersOf = (tabs: ThreadTabs, root: string) => [
   ),
 ]
 
+const refreshWithTabs = async (root: string, threadId: string) => {
+  const { refresh, load } = useExplorer.getState()
+  const folders = tabFoldersOf(selectThreadTabs(threadId)(usePanelTabs.getState()), root)
+  await Promise.all([refresh(root), ...folders.map((folder) => load(root, folder))])
+}
+
 const dirtyTabsWithin = (root: string, path: string) => {
   const dirty = new Map<string, PanelSurface>()
   for (const { tabs } of Object.values(usePanelTabs.getState().threads)) {
@@ -143,7 +149,6 @@ export function FileExplorer({ thread, root, worktreeId }: FileExplorerProps) {
   const rootName = nameOf(root)
   const tree = useExplorer((state) => state.byRoot[root] ?? emptyTree)
   const load = useExplorer((state) => state.load)
-  const refresh = useExplorer((state) => state.refresh)
   const expand = useExplorer((state) => state.expand)
   const collapse = useExplorer((state) => state.collapse)
   const collapseAll = useExplorer((state) => state.collapseAll)
@@ -166,8 +171,8 @@ export function FileExplorer({ thread, root, worktreeId }: FileExplorerProps) {
   const tabFolders = usePanelTabs(useShallow((state) => tabFoldersOf(selectThreadTabs(thread.id)(state), root)))
 
   useEffect(() => {
-    void refresh(root)
-  }, [refresh, root])
+    void refreshWithTabs(root, thread.id)
+  }, [root, thread.id])
 
   useEffect(() => {
     const { children } = useExplorer.getState().byRoot[root] ?? emptyTree
@@ -196,9 +201,9 @@ export function FileExplorer({ thread, root, worktreeId }: FileExplorerProps) {
   const busy = isThreadBusy(thread.status)
   const wasBusy = useRef(busy)
   useEffect(() => {
-    if (wasBusy.current && !busy) void refresh(root)
+    if (wasBusy.current && !busy) void refreshWithTabs(root, thread.id)
     wasBusy.current = busy
-  }, [busy, refresh, root])
+  }, [busy, root, thread.id])
 
   const focusRequested = useUi((state) => state.viewFocusRequest === "files")
   const loaded = tree.children[""] !== undefined || tree.error !== null
@@ -472,7 +477,7 @@ export function FileExplorer({ thread, root, worktreeId }: FileExplorerProps) {
             icon={FolderOpenIcon}
           />
         )}
-        <HeaderButton label={m.explorer_refresh()} action={() => refresh(root)} icon={RefreshIcon} />
+        <HeaderButton label={m.explorer_refresh()} action={() => refreshWithTabs(root, thread.id)} icon={RefreshIcon} />
       </header>
       <div
         className={cn("flex min-h-0 flex-col", shownFile === undefined ? "flex-1" : "shrink-0")}

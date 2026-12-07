@@ -258,4 +258,19 @@ describe("explorer store", () => {
     )
     expect(calls).toStrictEqual([])
   })
+
+  test("a folder that no longer lists marks the files under it missing and is no longer expanded", async () => {
+    serve((_method, payload) => {
+      if (payload.path === "") return [dir("src")]
+      throw new Error("ENOENT")
+    })
+    await useExplorer.getState().load(ROOT, "")
+    useExplorer.getState().expand(ROOT, "src")
+
+    await useExplorer.getState().load(ROOT, "src")
+
+    const tree = useExplorer.getState().byRoot[ROOT]!
+    expect(isMissing(tree, "src/a.ts")).toBe(true)
+    expect(tree.expanded.has("src")).toBe(false)
+  })
 })

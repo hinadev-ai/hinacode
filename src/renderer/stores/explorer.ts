@@ -108,8 +108,7 @@ export const canMoveInto = (source: string, folder: string) => folder !== parent
 const forget = (tree: ExplorerTree, path: string) => {
   const expanded = new Set(tree.expanded)
   expanded.delete(path)
-  const { [path]: _gone, ...children } = tree.children
-  return { expanded, children }
+  return { expanded, children: { ...tree.children, [path]: [] } }
 }
 
 interface ExplorerState {
