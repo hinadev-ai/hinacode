@@ -23,6 +23,7 @@ import {
 } from "../../shared/domain.ts"
 import { ansiSegments } from "../lib/ansi.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
+import { fileInFolder } from "../lib/fileLinks.ts"
 import { type FindRevealRequest } from "../lib/find.ts"
 import { statusOfCall } from "../../shared/subagents.ts"
 import { ownToolName } from "../../shared/toolNames.ts"
@@ -58,6 +59,7 @@ import { ProviderIcon, providerLabel, SubagentProviderIcon } from "./ProviderIco
 import { StatusIndicator, useThreadRowState } from "./SidebarThreadList.tsx"
 import { ShimmerText } from "./ShimmerText.tsx"
 import { SubagentStatusIcon } from "./ThreadAgents.tsx"
+import { useTranscriptFiles } from "./transcriptFiles.ts"
 import { Button } from "./ui/button.tsx"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible.tsx"
 import {
@@ -420,9 +422,10 @@ function ToolRow({ call, reveal }: { call: ToolCall; reveal: FindRevealRequest |
   const skills = skillsUsed(call)
   const Icon = skills === null ? (toolIcons[ownToolName(call.name)] ?? ToolsIcon) : SkillIcon
   const images = toolOutputImages(call.output)
+  const filePath = toolFilePath(call)
   return (
     <Collapsible>
-      <div className="@container flex items-center gap-1">
+      <div className="group/file @container flex items-center gap-1">
         <CollapsibleTrigger className={cn(disclosureTrigger, "min-w-0 flex-1")}>
           <Icon aria-hidden className="size-4 shrink-0" />
           <RowLabel label={toolRowLabel(call, use(SkillLabels))} truncate={truncate} />
@@ -435,6 +438,7 @@ function ToolRow({ call, reveal }: { call: ToolCall; reveal: FindRevealRequest |
           <Chevron />
         </CollapsibleTrigger>
         {call.name === "Bash" && call.status === "running" && <MoveToBackgroundButton callId={call.callId} />}
+        {filePath !== null && <OpenFileButton path={filePath} />}
       </div>
       {images.length > 0 && (
         <ul className="mt-1 mb-2 flex flex-wrap gap-2 pl-6">
@@ -557,6 +561,30 @@ function ToolSection({ label, text, fullOutputButton }: { label: string; text: s
   )
 }
 
+function OpenFileButton({ path }: { path: string }) {
+  const files = useTranscriptFiles()
+  const inFolder = files === null ? null : fileInFolder(path, files.folder)
+  if (files === null || inFolder === null) return null
+  return (
+    <Button
+      variant="ghost"
+      size="icon-xs"
+      aria-label={m.diff_open_file({ path: inFolder })}
+      title={m.diff_open_file({ path: inFolder })}
+      onClick={() => files.open({ path: inFolder, line: null })}
+      className="shrink-0 text-receding-foreground opacity-0 group-hover/file:opacity-100 focus-visible:opacity-100"
+    >
+      <FileTextIcon aria-hidden />
+    </Button>
+  )
+}
+
+const toolFilePath = (call: ToolCall) => {
+  const path: unknown =
+    typeof call.input === "object" && call.input !== null ? Reflect.get(call.input, "file_path") : null
+  return typeof path === "string" ? path : null
+}
+
 function FileChangePart({ path, diff }: { path: string; diff: string }) {
   const row = (
     <>
@@ -568,13 +596,21 @@ function FileChangePart({ path, diff }: { path: string; diff: string }) {
     </>
   )
   if (diff === "")
-    return <div className="my-2 flex items-center gap-2 py-0.5 text-sm text-receding-foreground">{row}</div>
+    return (
+      <div className="group/file my-2 flex items-center gap-2 py-0.5 text-sm text-receding-foreground">
+        {row}
+        <OpenFileButton path={path} />
+      </div>
+    )
   return (
     <Collapsible className="my-2">
-      <CollapsibleTrigger className={disclosureTrigger}>
-        {row}
-        <Chevron />
-      </CollapsibleTrigger>
+      <div className="group/file flex items-center gap-1">
+        <CollapsibleTrigger className={disclosureTrigger}>
+          {row}
+          <Chevron />
+        </CollapsibleTrigger>
+        <OpenFileButton path={path} />
+      </div>
       <CollapsibleContent className="mt-1">
         <pre className="max-h-80 scrollbar-gutter-stable overflow-auto rounded-md bg-muted/50 p-2 font-mono text-xs">
           {diff}

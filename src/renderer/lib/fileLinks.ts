@@ -26,10 +26,12 @@ const splitTarget = (href: string) => {
     : { path: decode(href.slice(0, hash)), anchor: href.slice(hash + 1) }
 }
 
-const relativeTo = (path: string, folder: string) => {
-  if (!path.startsWith("/")) return path
+export const fileInFolder = (path: string, folder: string) => {
   const root = `${folder.replace(/\/+$/, "")}/`
-  return path.startsWith(root) ? path.slice(root.length) : null
+  if (path.startsWith("/") && !path.startsWith(root)) return null
+  const relative = path.startsWith("/") ? path.slice(root.length) : path
+  const segments = relative.split("/").filter((segment) => segment !== "" && segment !== ".")
+  return segments.length === 0 || segments.includes("..") ? null : segments.join("/")
 }
 
 export const parseFileLink = (href: string, folder: string): FileLink | null => {
@@ -38,10 +40,8 @@ export const parseFileLink = (href: string, folder: string): FileLink | null => 
   const suffix = LINE_SUFFIX.exec(target.path)
   const path = suffix === null ? target.path : target.path.slice(0, suffix.index)
   if (SCHEME.test(path)) return null
-  const relative = relativeTo(path, folder)
-  if (relative === null) return null
-  const segments = relative.split("/").filter((segment) => segment !== "" && segment !== ".")
-  if (segments.length === 0 || segments.includes("..")) return null
+  const inFolder = fileInFolder(path, folder)
+  if (inFolder === null) return null
   const line = suffix?.[1] ?? LINE_ANCHOR.exec(target.anchor)?.[1]
-  return { path: segments.join("/"), line: line === undefined ? null : Number(line) }
+  return { path: inFolder, line: line === undefined ? null : Number(line) }
 }

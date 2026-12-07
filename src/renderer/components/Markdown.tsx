@@ -9,11 +9,12 @@ import {
   useId,
   useState,
 } from "react"
-import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown"
+import ReactMarkdown, { type Components, defaultUrlTransform, type ExtraProps } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { externalImageUrl, githubAssetUrl } from "../../shared/channels.ts"
 import { useTheme } from "../lib/appearance.ts"
 import { useOpenThreadEnvironment } from "../lib/environments.ts"
+import { parseFileLink } from "../lib/fileLinks.ts"
 import { imageSource, imageSrcSet } from "../lib/imageSource.ts"
 import type { RehypeEmbeddedHtml } from "../lib/embeddedHtml.ts"
 import {
@@ -38,6 +39,7 @@ import { HighlightedCode } from "./HighlightedCode.tsx"
 import { Mention } from "./Mention.tsx"
 import { MentionThread } from "./MentionThread.ts"
 import { type DiagramFailure, MermaidDiagram } from "./MermaidDiagram.tsx"
+import { useTranscriptFiles } from "./transcriptFiles.ts"
 import { isWebUrl, PullRequestReference, WebLink } from "./WebLink.tsx"
 import { resourceSrcSet, resourceUrl } from "../lib/resourceUrl.ts"
 
@@ -110,6 +112,33 @@ function ThemedSource({ media, srcSet, sizes }: { media?: string; srcSet?: strin
   )
 }
 
+const keepFileLinks = (url: string, key: string) =>
+  key === "href" && /^file:|^[\w-]+(?:\.[\w-]+)+:\d/i.test(url) ? url : defaultUrlTransform(url)
+
+function MarkdownLink({ href, children }: { href: string | undefined; children: ReactNode }) {
+  const files = useTranscriptFiles()
+  if (isWebUrl(href)) return <WebLink href={href}>{children}</WebLink>
+  const file = files !== null && href !== undefined ? parseFileLink(href, files.folder) : null
+  if (files === null || file === null) {
+    return (
+      <a href={href === undefined ? undefined : defaultUrlTransform(href)} target="_blank" rel="noreferrer">
+        {children}
+      </a>
+    )
+  }
+  return (
+    <a
+      href={href}
+      onClick={(event) => {
+        event.preventDefault()
+        files.open(file)
+      }}
+    >
+      {children}
+    </a>
+  )
+}
+
 const isShortCell = (children: ReactNode) => typeof children === "string" && children.length <= 20
 
 const components: Components = {
@@ -138,12 +167,8 @@ const components: Components = {
       <a {...props} href={href}>
         {children}
       </a>
-    ) : isWebUrl(href) ? (
-      <WebLink href={href}>{children}</WebLink>
     ) : (
-      <a href={href} target="_blank" rel="noreferrer">
-        {children}
-      </a>
+      <MarkdownLink href={href}>{children}</MarkdownLink>
     ),
   input: ({ type, checked }) => (
     <input
@@ -235,6 +260,7 @@ function MarkdownSegments({ segments, remarkPlugins, rehypePlugins }: MarkdownSe
             rehypePlugins={rehypePlugins}
             remarkRehypeOptions={{ clobberPrefix: "" }}
             components={components}
+            urlTransform={keepFileLinks}
           >
             {segment.text}
           </ReactMarkdown>
