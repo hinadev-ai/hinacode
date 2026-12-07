@@ -16,7 +16,8 @@ const publishedStore = async () => {
       { path: "assets/app.js", content: "document.title = 'ok'" },
     ],
   })
-  const get = (path: string) => handleArtifactRequest(store, new Request(`http://localhost${path}`))
+  const get = (path: string, init?: RequestInit) =>
+    handleArtifactRequest(store, new Request(`http://localhost${path}`, init))
   return { id: artifact.id, get }
 }
 
@@ -56,6 +57,25 @@ describe("handleArtifactRequest", () => {
 
     expect(response.headers.get("content-type")).toBe("text/javascript; charset=utf-8")
     expect(await response.text()).toBe("document.title = 'ok'")
+  })
+
+  test("answers a Range request with only those bytes so video and audio can seek", async () => {
+    const { id, get } = await publishedStore()
+    const response = await get(`/${id}/assets/app.js`, { headers: { range: "bytes=9-13" } })
+
+    expect(response.status).toBe(206)
+    expect(response.headers.get("content-range")).toBe("bytes 9-13/21")
+    expect(response.headers.get("content-length")).toBe("5")
+    expect(response.headers.get("accept-ranges")).toBe("bytes")
+    expect(await response.text()).toBe("title")
+  })
+
+  test("answers 416 for a range past the end of the file", async () => {
+    const { id, get } = await publishedStore()
+    const response = await get(`/${id}/assets/app.js`, { headers: { range: "bytes=50-" } })
+
+    expect(response.status).toBe(416)
+    expect(response.headers.get("content-range")).toBe("bytes */21")
   })
 
   test("answers 404 for unknown artifacts, files and escapes", async () => {
