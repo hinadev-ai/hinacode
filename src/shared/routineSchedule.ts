@@ -1,6 +1,5 @@
 import { Cron, DateTime, Option } from "effect"
-import { isCronExpression, type RoutineSchedule } from "../../../../shared/domain.ts"
-import { m } from "../../../paraglide/messages.js"
+import { isCronExpression, type RoutineSchedule } from "./domain.ts"
 
 export const repeats = ["none", "hourly", "daily", "weekdays", "weekly", "custom"] as const
 export type Repeat = (typeof repeats)[number]
@@ -29,7 +28,8 @@ export function toCron(draft: ScheduleDraft): string | null {
     case "weekdays":
       return `${minute} ${hour} * * 1-5`
     case "weekly":
-      return `${minute} ${hour} * * ${[...new Set(draft.days)].toSorted((a, b) => a - b).join(",")}`
+      // oxlint-disable-next-line unicorn/no-array-sort -- the phone runs this on Hermes, which has no `toSorted`; the spread made a copy.
+      return `${minute} ${hour} * * ${[...new Set(draft.days)].sort((a, b) => a - b).join(",")}`
     case "custom":
       return draft.cron.trim()
   }
@@ -76,26 +76,34 @@ const SUNDAY_1970 = 4
 export const weekdayName = (day: number, locale: string, width: "short" | "long" = "short") =>
   new Intl.DateTimeFormat(locale, { weekday: width, timeZone: "UTC" }).format(Date.UTC(1970, 0, SUNDAY_1970 + day))
 
-export function describeCron(cron: string, locale: string): string {
+export type ScheduleSummary =
+  | { readonly repeat: "hourly"; readonly minute: string }
+  | { readonly repeat: "daily" | "weekdays"; readonly time: string }
+  | { readonly repeat: "weekly"; readonly days: string; readonly time: string }
+  | { readonly repeat: "custom"; readonly cron: string }
+
+const listDays = (days: ReadonlyArray<number>, locale: string) => {
+  const names = days.map((day) => weekdayName(day, locale))
+  // FIXME: Hermes on the phone has no Intl.ListFormat
+  return typeof Intl.ListFormat === "function"
+    ? new Intl.ListFormat(locale, { style: "narrow" }).format(names)
+    : names.join(", ")
+}
+
+export function describeSchedule(cron: string, locale: string): ScheduleSummary {
   const draft = fromCron(cron)
   const time = formatClock(draft.hour, draft.minute, locale)
   switch (draft.repeat) {
     case "none":
     case "custom":
-      return cron
+      return { repeat: "custom", cron }
     case "hourly":
-      return m.routines_describe_hourly({ minute: String(draft.minute).padStart(2, "0") })
+      return { repeat: "hourly", minute: String(draft.minute).padStart(2, "0") }
     case "daily":
-      return m.routines_describe_daily({ time })
     case "weekdays":
-      return m.routines_describe_weekdays({ time })
+      return { repeat: draft.repeat, time }
     case "weekly":
-      return m.routines_describe_weekly({
-        days: new Intl.ListFormat(locale, { style: "narrow" }).format(
-          draft.days.map((day) => weekdayName(day, locale)),
-        ),
-        time,
-      })
+      return { repeat: "weekly", days: listDays(draft.days, locale), time }
   }
 }
 

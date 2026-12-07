@@ -12,6 +12,7 @@ import {
   type RoutineWorkspace,
   startingProvider,
 } from "../../../../shared/domain.ts"
+import { defaultScheduleDraft, fromCron, type ScheduleDraft, toCron } from "../../../../shared/routineSchedule.ts"
 import { environmentOf } from "../../../lib/environments.ts"
 import { errorMessage } from "../../../lib/errorMessage.ts"
 import { type EnvironmentId, modelsAtom, projectCommandsAtom, routinesAtom, callPromise } from "../../../lib/rpc.ts"
@@ -27,7 +28,6 @@ import { Input } from "../../ui/input.tsx"
 import { Label } from "../../ui/label.tsx"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../ui/select.tsx"
 import { Switch } from "../../ui/switch.tsx"
-import { defaultScheduleDraft, fromCron, type ScheduleDraft, toCron } from "./schedule.ts"
 import { SchedulePicker } from "./SchedulePicker.tsx"
 import { localTimeZone } from "./shared.tsx"
 

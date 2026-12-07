@@ -2967,5 +2967,10 @@
   "mobile_whiteboard_empty": "このホワイトボードは空です",
   "mobile_artifacts_new_document": "新しいドキュメント",
   "mobile_artifacts_create_failed": "ドキュメントを作成できませんでした：{message}",
+  "mobile_routines_title": "ルーティン",
+  "mobile_routines_save": "保存",
+  "mobile_routines_hour": "時",
+  "mobile_routines_prompt_placeholder": "エージェントに何をさせますか？",
+  "mobile_routines_not_found": "このルーティンはもうありません。",
   "site_remote_shot_alt": "Mac mini で動き、承認を待っているスレッド"
 }

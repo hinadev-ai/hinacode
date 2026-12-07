@@ -3121,5 +3121,10 @@
   "mobile_whiteboard_empty": "This whiteboard is empty",
   "mobile_artifacts_new_document": "New document",
   "mobile_artifacts_create_failed": "Could not create the document: {message}",
+  "mobile_routines_title": "Routines",
+  "mobile_routines_save": "Save",
+  "mobile_routines_hour": "Hour",
+  "mobile_routines_prompt_placeholder": "What should the agent do?",
+  "mobile_routines_not_found": "This routine no longer exists.",
   "site_remote_shot_alt": "A thread running on a Mac mini, waiting for approval in the desktop app"
 }
