@@ -183,30 +183,39 @@ describe("visibleTodos", () => {
     role: "user",
     parts: [{ type: "text", text: "Next" }],
   } as unknown as Message
+  const running = { status: "running", settledAt: null } as const
+  const idle = { status: "idle", settledAt: null } as const
 
   it("shows a finished list until the turn that finished it ends", () => {
-    expect(visibleTodos([todoCall("completed")], true)).toHaveLength(1)
-    expect(visibleTodos([todoCall("completed")], false)).toEqual([])
+    expect(visibleTodos([todoCall("completed")], running)).toHaveLength(1)
+    expect(visibleTodos([todoCall("completed")], idle)).toEqual([])
   })
 
   it("drops a finished list once the next turn starts", () => {
-    expect(visibleTodos([todoCall("completed"), prompt], true)).toEqual([])
+    expect(visibleTodos([todoCall("completed"), prompt], running)).toEqual([])
   })
 
   it("keeps an unfinished list across turns", () => {
-    expect(visibleTodos([todoCall("in_progress"), prompt], true)).toHaveLength(1)
-    expect(visibleTodos([todoCall("in_progress")], false)).toHaveLength(1)
+    expect(visibleTodos([todoCall("in_progress"), prompt], running)).toHaveLength(1)
+    expect(visibleTodos([todoCall("in_progress")], idle)).toHaveLength(1)
+  })
+
+  it("drops an unfinished list once the thread is settled or archived", () => {
+    const settled = { status: "idle", settledAt: "2026-12-07T00:00:00.000Z" } as const
+    const archived = { status: "archived", settledAt: null } as const
+    expect(visibleTodos([todoCall("in_progress")], settled)).toEqual([])
+    expect(visibleTodos([todoCall("in_progress")], archived)).toEqual([])
   })
 
   it("shows the list a new turn writes", () => {
-    expect(visibleTodos([todoCall("completed"), prompt, todoCall("pending")], true)).toHaveLength(1)
+    expect(visibleTodos([todoCall("completed"), prompt, todoCall("pending")], running)).toHaveLength(1)
   })
 
   it("drops a finished list when only a subagent writes todos in the next turn", () => {
     const subagentTodos = message(
       tool("TodoWrite", { todos: [{ content: "Search", status: "pending" }] }, "ok", "task"),
     )
-    expect(visibleTodos([todoCall("completed"), prompt, subagentTodos], true)).toEqual([])
+    expect(visibleTodos([todoCall("completed"), prompt, subagentTodos], running)).toEqual([])
   })
 })
 
