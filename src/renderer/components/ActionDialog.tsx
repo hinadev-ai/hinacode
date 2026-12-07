@@ -11,6 +11,7 @@ import { Field, FieldError, FieldGroup, FieldLabel } from "./ui/field.tsx"
 import { Input } from "./ui/input.tsx"
 import { RadioGroup, RadioGroupItem } from "./ui/radio-group.tsx"
 import { Textarea } from "./ui/textarea.tsx"
+import { projectName } from "../lib/projectName.ts"
 
 export type ActionScope = "project" | "global"
 
@@ -137,7 +138,7 @@ function ActionForm({ project, environment, target, onSaved }: ActionFormProps) 
               defaultValue={target.scope}
               className="flex flex-wrap gap-x-6 gap-y-2"
             >
-              <ScopeOption value="project" label={project.name} />
+              <ScopeOption value="project" label={projectName(project)} />
               <ScopeOption value="global" label={m.action_scope_global()} />
             </RadioGroup>
           </Field>

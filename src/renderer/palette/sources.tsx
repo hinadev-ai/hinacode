@@ -12,6 +12,7 @@ import { useWorktrees } from "../stores/worktrees.ts"
 import { type Project, threadFolder, Thread } from "../../shared/domain.ts"
 import type { PaletteContext, PaletteItem, PaletteSource } from "./types.ts"
 import { FileTextIcon, FolderAddIcon, PlusIcon } from "@hinacode/icons"
+import { projectName } from "../lib/projectName.ts"
 
 const iconClass = "size-3.5 shrink-0 text-muted-foreground"
 
@@ -28,7 +29,7 @@ export const threadsSource: PaletteSource = {
         id: `thread:${thread.id}`,
         group: "threads",
         title: thread.title,
-        subtitle: project.name,
+        subtitle: projectName(project),
         icon: <ProviderIcon provider={thread.provider} />,
         ...cloudOf(project, ctx),
         run: () => void ctx.navigate({ to: "/thread/$threadId", params: { threadId: thread.id } }),
@@ -42,7 +43,7 @@ export const projectsSource: PaletteSource = {
     ctx.projects.map((project): PaletteItem => ({
       id: `project:${project.id}`,
       group: "projects",
-      title: m.sidebar_new_thread_in({ project: project.name }),
+      title: m.sidebar_new_thread_in({ project: projectName(project) }),
       subtitle: project.rootPath,
       icon: <PlusIcon aria-hidden className={iconClass} />,
       ...cloudOf(project, ctx),
@@ -56,7 +57,7 @@ export const newThreadSource: PaletteSource = {
     const items = ctx.projects.map((project, index): PaletteItem => ({
       id: `new-thread:${project.id}`,
       group: "projects",
-      title: project.name,
+      title: projectName(project),
       subtitle: project.rootPath,
       icon: <ProjectIcon projectId={project.id} />,
       ...cloudOf(project, ctx),
@@ -93,7 +94,7 @@ export const importSessionSource: PaletteSource = {
       .map((project): PaletteItem => ({
         id: `import-session:${project.id}`,
         group: "projects",
-        title: project.name,
+        title: projectName(project),
         subtitle: project.rootPath,
         icon: <ProjectIcon projectId={project.id} />,
         ...cloudOf(project, ctx),
