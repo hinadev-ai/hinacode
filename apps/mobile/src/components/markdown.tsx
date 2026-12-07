@@ -1,11 +1,11 @@
 import { router } from "expo-router"
-import { useState } from "react"
-import { Image, Modal, Platform, Pressable, StyleSheet, type ViewStyle } from "react-native"
+import { startTransition, useState } from "react"
+import { Platform, StyleSheet, type ViewStyle } from "react-native"
 import { EnrichedMarkdownText, type MarkdownStyle } from "react-native-enriched-markdown"
+import { ImageLightbox } from "@/components/image-lightbox"
 import { Colors, mono, type Palette, radius, SyntaxColors } from "@/constants/theme"
 import { type Scheme, useScheme } from "@/hooks/use-theme"
 import { useHostedImages } from "@/hooks/use-hosted-images"
-import { copy } from "@/lib/copy"
 import { rewriteMarkdownExtras } from "@/lib/markdown-extras"
 import { resolveFileLink } from "@/lib/markdown-paths"
 import { openWebUrl } from "@/lib/open-url"
@@ -166,35 +166,9 @@ export function Markdown({
         containerStyle={CONTAINER}
         enableTaskListItemToggle={false}
         onLinkPress={onLinkPress}
-        onImagePress={({ url }) => setOpenImage(url)}
+        onImagePress={({ url }) => startTransition(() => setOpenImage(url))}
       />
-      <Modal
-        visible={openImage !== null}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setOpenImage(null)}
-      >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={copy("mobile_image_close")}
-          onPress={() => setOpenImage(null)}
-          style={styles.backdrop}
-        >
-          {openImage !== null && (
-            <Image
-              source={{ uri: openImage }}
-              resizeMode="contain"
-              accessibilityIgnoresInvertColors
-              style={styles.fill}
-            />
-          )}
-        </Pressable>
-      </Modal>
+      <ImageLightbox uri={openImage} onClose={() => startTransition(() => setOpenImage(null))} />
     </>
   )
 }
-
-const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: "rgba(0, 0, 0, 0.92)", padding: 16 },
-  fill: { width: "100%", height: "100%" },
-})

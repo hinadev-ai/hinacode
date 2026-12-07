@@ -22,6 +22,7 @@ import {
   View,
 } from "react-native"
 import { ArtifactCard } from "@/components/artifact-card"
+import { AttachmentView } from "@/components/attachment-view"
 import { Composer } from "@/components/composer"
 import { liquidGlass } from "@/components/glass"
 import { Icon } from "@/components/icon"
@@ -286,11 +287,31 @@ function QueuedRow({ threadId, message }: { threadId: string; message: QueuedMes
 function MessageView({ message, root }: { message: Message; root: string | null }) {
   const theme = useTheme()
   if (message.role !== "user") return <AssistantMessage message={message} root={root} />
+  const attachments = message.parts.flatMap((part) => (part.type === "attachment" ? [part.attachment] : []))
+  const bodyParts = message.parts.filter(
+    (part) => part.type !== "attachment" && (part.type !== "text" || part.text !== ""),
+  )
   return (
-    <View accessibilityLabel={copy("mobile_chat_you")} style={[styles.user, { backgroundColor: theme.surface }]}>
-      {message.parts.map((part, index) => (
-        <PartView key={index} part={part} threadId={message.threadId} />
-      ))}
+    <View accessibilityLabel={copy("mobile_chat_you")} style={styles.userGroup}>
+      {attachments.length > 0 && (
+        <View style={styles.userAttachments}>
+          {attachments.map((attachment) => (
+            <AttachmentView
+              key={attachment.id}
+              attachment={attachment}
+              threadId={message.threadId}
+              compact={attachments.length > 1}
+            />
+          ))}
+        </View>
+      )}
+      {bodyParts.length > 0 && (
+        <View style={[styles.user, { backgroundColor: theme.surface }]}>
+          {bodyParts.map((part, index) => (
+            <PartView key={index} part={part} threadId={message.threadId} />
+          ))}
+        </View>
+      )}
     </View>
   )
 }
@@ -396,9 +417,7 @@ function PartView({ part, threadId }: { part: MessagePart; threadId: string }) {
     case "file_change":
       return <FileChangeRow path={part.path} />
     case "attachment":
-      return (
-        <Text style={{ color: theme.textMuted }}>{copy("mobile_chat_attached", { name: part.attachment.name })}</Text>
-      )
+      return <AttachmentView attachment={part.attachment} threadId={threadId} />
     case "questions":
       return <Text style={[styles.text, { color: theme.text }]}>{part.text}</Text>
     case "compaction":
@@ -519,9 +538,9 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   empty: { textAlign: "center", padding: 24, fontSize: 15 },
+  userGroup: { alignSelf: "flex-end", maxWidth: "85%", alignItems: "flex-end", gap: 6 },
+  userAttachments: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "flex-end", gap: 8 },
   user: {
-    alignSelf: "flex-end",
-    maxWidth: "85%",
     gap: 6,
     borderRadius: radius.xl,
     paddingHorizontal: 16,
