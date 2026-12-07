@@ -319,6 +319,35 @@ export function OptionRow({
   )
 }
 
+export function ActionRow({
+  testID,
+  label,
+  icon,
+  color,
+  onPress,
+}: {
+  testID: string
+  label: string
+  icon: IconName
+  color?: string
+  onPress: () => void
+}) {
+  const theme = useTheme()
+  const foreground = color ?? theme.text
+  return (
+    <Pressable
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      style={({ pressed }) => [sheetStyles.option, pressed && { backgroundColor: theme.sheetRaised }]}
+    >
+      <Text style={[sheetStyles.actionLabel, { color: foreground }]}>{label}</Text>
+      <Icon name={icon} size={20} color={foreground} />
+    </Pressable>
+  )
+}
+
 export const sheetStyles = StyleSheet.create({
   option: {
     minHeight: HIT + 8,
@@ -330,6 +359,7 @@ export const sheetStyles = StyleSheet.create({
   },
   optionText: { flex: 1, gap: 2 },
   optionLabel: { fontSize: 16 },
+  actionLabel: { flex: 1, fontSize: 16 },
   optionHint: { fontSize: 13 },
   mono: { fontFamily: mono, fontSize: 14 },
   round: { borderRadius: radius.full, boxShadow: "0 2px 8px rgba(0, 0, 0, 0.08)" },
