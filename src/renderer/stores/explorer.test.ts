@@ -1,4 +1,5 @@
 import { describe, expect, test } from "@effect/vitest"
+import { afterEach, vi } from "vitest"
 import type { FsEntry } from "../../shared/domain.ts"
 import {
   afterDelete,
@@ -13,6 +14,7 @@ import {
   type Naming,
   parentOf,
   type TreeRow,
+  useExplorer,
 } from "./explorer.ts"
 
 const dir = (path: string): FsEntry => ({
@@ -208,5 +210,52 @@ describe("afterDelete", () => {
 
   test("keeps the selection outside the deleted entry", () => {
     expect(afterDelete({ ...listed, selected: "README.md" }, "docs").selected).toBe("README.md")
+  })
+})
+
+describe("explorer store", () => {
+  const ROOT = "/code/demo"
+  const calls: Array<string> = []
+
+  const serve = (handle: (method: string, payload: { path?: string }) => unknown) =>
+    vi.stubGlobal("window", {
+      hinacode: {
+        rpc: async (method: string, payload: { path?: string }) => {
+          calls.push(method)
+          try {
+            return { result: handle(method, payload) }
+          } catch (cause) {
+            return { error: { tag: "FsError", message: String(cause) } }
+          }
+        },
+      },
+    })
+
+  afterEach(() => {
+    calls.length = 0
+    useExplorer.setState({ byRoot: {} })
+    vi.unstubAllGlobals()
+  })
+
+  test("refuses to rename a file with unsaved edits and leaves it on disk", async () => {
+    serve(() => undefined)
+    useExplorer.getState().setUnsaved(ROOT, "src/a.ts", "base")
+
+    await expect(useExplorer.getState().rename(ROOT, "src/a.ts", "b.ts")).rejects.toThrow(
+      "Save your changes to a.ts before renaming it.",
+    )
+
+    expect(calls).toStrictEqual([])
+    expect(useExplorer.getState().byRoot[ROOT]?.unsaved).toStrictEqual({ "src/a.ts": "base" })
+  })
+
+  test("refuses to rename a folder holding unsaved edits", async () => {
+    serve(() => undefined)
+    useExplorer.getState().setUnsaved(ROOT, "src/main/app.ts", "base")
+
+    await expect(useExplorer.getState().rename(ROOT, "src", "lib")).rejects.toThrow(
+      "Save your changes to src before renaming it.",
+    )
+    expect(calls).toStrictEqual([])
   })
 })

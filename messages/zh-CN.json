@@ -588,6 +588,7 @@
   "explorer_new_folder_name": "新文件夹名",
   "explorer_moved": "已将 {name} 移到 {folder}。",
   "explorer_move_unsaved": "移动前请先保存 {name} 的更改。",
+  "explorer_rename_unsaved": "重命名前请先保存 {name} 的更改。",
   "explorer_rename": "重命名",
   "explorer_rename_label": "{name} 的新名称",
   "explorer_delete": "删除…",

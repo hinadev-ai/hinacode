@@ -41,7 +41,14 @@ import {
   type TreeRow,
   useExplorer,
 } from "../stores/explorer.ts"
-import { fileSurface, selectThreadTabs, type TabMode, type ThreadTabs, usePanelTabs } from "../stores/panelTabs.ts"
+import {
+  fileSurface,
+  type PanelSurface,
+  selectThreadTabs,
+  type TabMode,
+  type ThreadTabs,
+  usePanelTabs,
+} from "../stores/panelTabs.ts"
 import { useUi } from "../stores/ui.ts"
 import { fileIcon } from "./fileIcon.ts"
 import { fileStatusMark } from "./FilePatch.tsx"
@@ -51,7 +58,7 @@ import { Button } from "./ui/button.tsx"
 import { OpenWithSubmenu } from "./OpenWith.tsx"
 import { DeleteEntryDialog } from "./DeleteEntryDialog.tsx"
 import { PanelTabStrip } from "./sidePanel/PanelTabStrip.tsx"
-import { openSurface, useShownSurface } from "./sidePanel/surfaces.ts"
+import { discardSurface, openSurface, surfaceDirty, useShownSurface } from "./sidePanel/surfaces.ts"
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "./ui/context-menu.tsx"
 import { DropdownMenuItem, DropdownMenuSeparator } from "./ui/dropdown-menu.tsx"
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
@@ -98,6 +105,17 @@ const tabFoldersOf = (tabs: ThreadTabs, root: string) => [
     tabs.tabs.flatMap((surface) => (surface.kind === "file" && surface.root === root ? [parentOf(surface.path)] : [])),
   ),
 ]
+
+const dirtyTabsWithin = (root: string, path: string) => {
+  const dirty = new Map<string, PanelSurface>()
+  for (const { tabs } of Object.values(usePanelTabs.getState().threads)) {
+    for (const surface of tabs) {
+      const inside = surface.kind === "file" && surface.root === root && isWithin(surface.path, path)
+      if (inside && surfaceDirty(surface)) dirty.set(surface.id, surface)
+    }
+  }
+  return [...dirty.values()]
+}
 
 const foldersDownTo = (path: string) =>
   path === "" ? [""] : ["", ...path.split("/").map((_, index, parts) => parts.slice(0, index + 1).join("/"))]
@@ -248,10 +266,14 @@ export function FileExplorer({ thread, root, worktreeId }: FileExplorerProps) {
 
   const confirmDelete = (entry: FsEntry) => {
     askToDelete(null)
+    const dirty = dirtyTabsWithin(root, entry.path)
     void useExplorer
       .getState()
       .remove(root, entry.path)
-      .then(() => usePanelTabs.getState().forgetFiles(root, entry.path), toastError)
+      .then(() => {
+        for (const surface of dirty) discardSurface(surface)
+        usePanelTabs.getState().forgetFiles(root, entry.path)
+      }, toastError)
       .then(() => treeRef.current?.focus())
   }
 

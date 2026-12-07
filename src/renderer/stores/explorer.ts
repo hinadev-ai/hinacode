@@ -136,6 +136,11 @@ export const useExplorer = create<ExplorerState>()((set, get) => {
       return { byRoot: { ...state.byRoot, [root]: { ...tree, ...change(tree) } } }
     })
 
+  const refuseUnsaved = (root: string, path: string, message: (inputs: { name: string }) => string) => {
+    const { unsaved } = get().byRoot[root] ?? emptyTree
+    if (Object.keys(unsaved).some((edited) => isWithin(edited, path))) throw new Error(message({ name: nameOf(path) }))
+  }
+
   return {
     byRoot: {},
     load: async (root, path) => {
@@ -189,16 +194,14 @@ export const useExplorer = create<ExplorerState>()((set, get) => {
       update(root, () => ({ naming: null, selected: path }))
     },
     rename: async (root, path, name) => {
+      refuseUnsaved(root, path, m.explorer_rename_unsaved)
       const to = childPath(parentOf(path), name)
       await callPromise("fs.rename", { root, from: path, to })
       update(root, (tree) => afterRename(tree, path, to))
       await get().refresh(root)
     },
     move: async (root, path, folder) => {
-      const { unsaved } = get().byRoot[root] ?? emptyTree
-      if (Object.keys(unsaved).some((edited) => isWithin(edited, path))) {
-        throw new Error(m.explorer_move_unsaved({ name: nameOf(path) }))
-      }
+      refuseUnsaved(root, path, m.explorer_move_unsaved)
       const to = childPath(folder, nameOf(path))
       await get().load(root, folder)
       if (get().byRoot[root]?.children[folder]?.some((sibling) => sibling.path === to)) {

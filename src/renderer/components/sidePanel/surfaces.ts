@@ -34,6 +34,14 @@ const treeOf = (surface: FileSurface) => useExplorer.getState().byRoot[surface.r
 
 const fileUnsaved = (surface: FileSurface) => treeOf(surface).unsaved[surface.path] !== undefined
 
+const CLEAR_RETRY_MS = 50
+const CLEAR_GIVE_UP_MS = 1000
+
+const clearEditState = (key: string, deadline: number) => {
+  if (EditStateManager.clear("file", key) || Date.now() >= deadline) return
+  setTimeout(() => clearEditState(key, deadline), CLEAR_RETRY_MS)
+}
+
 export const surfaceKinds: { readonly [K in SurfaceKind]: SurfaceKindSpec<SurfaceOf<K>> } = {
   file: {
     label: (surface) => nameOf(surface.path),
@@ -44,8 +52,8 @@ export const surfaceKinds: { readonly [K in SurfaceKind]: SurfaceKindSpec<Surfac
     dirty: fileUnsaved,
     discard: (surface) => {
       useExplorer.getState().setUnsaved(surface.root, surface.path, null)
-      // FIXME: @pierre/diffs cannot clear the state of a mounted editor, so this waits for the closed tab to unmount
-      setTimeout(() => EditStateManager.clear("file", editStateKey(surface)))
+      // FIXME: @pierre/diffs cannot clear the state of a mounted editor, so this retries until the closed tab unmounts
+      setTimeout(() => clearEditState(editStateKey(surface), Date.now() + CLEAR_GIVE_UP_MS))
     },
   },
 }
@@ -66,8 +74,10 @@ export const surfaceTabId = (threadId: string, surfaceId: string) =>
 export const surfacePanelId = (threadId: string, host: SidePanelViewId) =>
   `panel-tab-content-${encodeURIComponent(threadId)}-${host}`
 
+export const discardSurface = (surface: PanelSurface) => specOf(surface).discard(surface)
+
 export const openSurface = (threadId: string, surface: PanelSurface) => {
-  usePanelTabs.getState().open(threadId, surface)
+  usePanelTabs.getState().open(threadId, surfaceDirty(surface) ? { ...surface, mode: "kept" } : surface)
   useUi.getState().showView(threadId, surfaceHost(surface))
 }
 

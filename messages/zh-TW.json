@@ -597,6 +597,7 @@
   "explorer_new_folder_name": "新資料夾名稱",
   "explorer_moved": "已將 {name} 移到 {folder}。",
   "explorer_move_unsaved": "移動前請先儲存 {name} 的變更。",
+  "explorer_rename_unsaved": "重新命名前請先儲存 {name} 的變更。",
   "explorer_rename": "重新命名",
   "explorer_rename_label": "{name} 的新名稱",
   "explorer_delete": "刪除…",
