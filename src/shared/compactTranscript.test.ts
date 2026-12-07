@@ -62,6 +62,40 @@ describe("compactMessage", () => {
     ])
   })
 
+  test("keeps multi-file patch paths and streaming tool startedAt across compaction", () => {
+    const patch: MessagePart = {
+      type: "tool_call",
+      callId: "p1",
+      name: "Edit",
+      input: {
+        path: "a.ts, b.ts",
+        changes: [
+          { path: "a.ts", kind: "update", diff: "+1" },
+          { path: "b.ts", kind: "update", diff: "+2" },
+        ],
+      },
+      status: "done",
+      startedAt: "2026-10-18T00:02:00.000Z",
+    }
+    const streaming = compactMessage(message([patch]))
+    expect(streaming.parts[0]).toStrictEqual({
+      type: "tool_call",
+      callId: "p1",
+      name: "Edit",
+      input: { path: "a.ts, b.ts", changes: [{ path: "a.ts" }, { path: "b.ts" }] },
+      status: "done",
+      startedAt: "2026-10-18T00:02:00.000Z",
+    })
+    const completed = compactMessage({ ...message([patch]), completedAt: "2026-10-18T00:03:00.000Z" })
+    expect(completed.parts[0]).toStrictEqual({
+      type: "tool_call",
+      callId: "p1",
+      name: "Edit",
+      input: { path: "a.ts, b.ts", changes: [{ path: "a.ts" }, { path: "b.ts" }] },
+      status: "done",
+    })
+  })
+
   test("leaves out the calls a sub-agent made", () => {
     const compact = compactMessage(
       message([

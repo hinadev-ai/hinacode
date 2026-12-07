@@ -325,7 +325,7 @@ test("tool, reasoning, file and session boundaries retain part order and publish
     expect(published).toHaveLength(2)
     expect(ready().messages[0]?.parts).toStrictEqual([
       { type: "text", text: "intro" },
-      { type: "tool_call", callId: "c1", name: "shell", input: "ls", status: "running" },
+      { type: "tool_call", callId: "c1", name: "shell", input: "ls", status: "running", startedAt: expect.any(String) },
     ])
     store().receive(event(4, { type: "text_delta", text: "after" }))
     store().receive(event(5, { type: "text_delta", text: " tool" }))
@@ -352,7 +352,15 @@ test("tool, reasoning, file and session boundaries retain part order and publish
     expect(published).toHaveLength(11)
     expect(ready().messages[0]?.parts).toStrictEqual([
       { type: "text", text: "intro" },
-      { type: "tool_call", callId: "c1", name: "shell", input: "ls", status: "done", output: "files" },
+      {
+        type: "tool_call",
+        callId: "c1",
+        name: "shell",
+        input: "ls",
+        status: "done",
+        output: "files",
+        startedAt: expect.any(String),
+      },
       { type: "text", text: "after tool" },
       { type: "reasoning", text: "think more" },
       { type: "text", text: "answer" },
