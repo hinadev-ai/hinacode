@@ -34,14 +34,28 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs.tsx"
 import { AtIcon, ChatIcon, ChevronDownIcon, CloseIcon, CopyIcon, PlusIcon, TerminalIcon } from "@hinacode/icons"
 
 const MIN_HEIGHT = TERMINAL_HEIGHT_BOUNDS.min
-const RESERVED_HEIGHT = 200
 const KEYBOARD_STEP = 24
 
 const terminals = () => useTerminals.getState()
 
-const columnOf = (handle: HTMLElement | null) => handle?.parentElement?.parentElement
-const maxHeightIn = (column: HTMLElement | null | undefined) =>
-  Math.max(MIN_HEIGHT, (column?.clientHeight ?? 0) - RESERVED_HEIGHT)
+const composerRoomIn = (column: HTMLElement) => {
+  const dock = column.querySelector<HTMLElement>("[data-composer-dock]")
+  if (!dock) return 0
+  const region = dock.parentElement!.clientHeight
+  const form = dock.querySelector<HTMLElement>("[data-composer-form]")
+  const dockRoom = region - dock.offsetHeight
+  if (!form) return dockRoom
+  // oxlint-disable-next-line hinacode/no-comments
+  // The form's max height is a share of the region (`max-h-[60cqh]`), so it shrinks before the dock fills the region
+  const formShare = Number.parseFloat(getComputedStyle(form).maxHeight) / region
+  if (!Number.isFinite(formShare) || formShare <= 0) return dockRoom
+  return Math.min(dockRoom, region - form.offsetHeight / formShare)
+}
+
+const maxHeightOf = (handle: HTMLElement) => {
+  const drawer = handle.parentElement!
+  return Math.max(MIN_HEIGHT, Math.floor(drawer.offsetHeight + composerRoomIn(drawer.parentElement!)))
+}
 
 export function TerminalToggle({ threadId }: { threadId: string }) {
   const open = useTerminals((state) => state.byThreadId[threadId]?.open ?? false)
@@ -296,15 +310,15 @@ function ResizeHandle({ height }: { height: number }) {
   const [maxHeight, setMaxHeight] = useState<number>()
 
   useEffect(() => {
-    const column = columnOf(ref.current)
-    if (!column) return
-    const observer = new ResizeObserver(() => setMaxHeight(maxHeightIn(column)))
-    observer.observe(column)
+    const handle = ref.current!
+    const observer = new ResizeObserver(() => setMaxHeight(maxHeightOf(handle)))
+    observer.observe(handle.parentElement!.parentElement!)
+    observer.observe(handle.parentElement!)
     return () => observer.disconnect()
   }, [])
 
   const resize = (next: number) =>
-    setHeight(Math.round(Math.min(maxHeightIn(columnOf(ref.current)), Math.max(MIN_HEIGHT, next))))
+    setHeight(Math.round(Math.min(maxHeightOf(ref.current!), Math.max(MIN_HEIGHT, next))))
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     event.preventDefault()
