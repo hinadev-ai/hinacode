@@ -162,13 +162,28 @@ const REVIEW_FLAG = {
   requestChanges: "--request-changes",
 } satisfies Record<ReviewVerdict, string>
 
-const reviewArgs = (url: string, { verdict, body }: ReviewSubmission) => [
-  "pr",
-  "review",
-  url,
-  REVIEW_FLAG[verdict],
-  ...(body.trim() === "" ? [] : ["--body", body]),
-]
+const REVIEW_EVENT = {
+  approve: "APPROVE",
+  requestChanges: "REQUEST_CHANGES",
+} satisfies Record<ReviewVerdict, string>
+
+const reviewArgs = (url: string, { verdict, body }: ReviewSubmission, head: string | undefined) => {
+  if (head === undefined)
+    return ["pr", "review", url, REVIEW_FLAG[verdict], ...(body.trim() === "" ? [] : ["--body", body])]
+  const [, owner, repo, , number] = new URL(url).pathname.split("/")
+  return [
+    "api",
+    "--method",
+    "POST",
+    `repos/${owner}/${repo}/pulls/${number}/reviews`,
+    "-f",
+    `commit_id=${head}`,
+    "-f",
+    `event=${REVIEW_EVENT[verdict]}`,
+    "-f",
+    `body=${body}`,
+  ]
+}
 
 const reviewCommentArgs = (url: string, comment: ReviewLineComment) => {
   const { pathname } = new URL(url)
@@ -1004,6 +1019,7 @@ export class GitHub extends Context.Service<
     readonly review: (
       url: string,
       review: ReviewSubmission,
+      head?: string,
     ) => Effect.Effect<void, GitHubError | PullRequestUrlInvalidError>
     readonly branchPullRequest: (
       cwd: string,
@@ -1048,7 +1064,6 @@ const FINISHED_PULL_REQUEST_TTL = "1 hour"
 const FRESH_READ_WINDOW = "10 seconds"
 const OPEN_LIST_TTL = "1 minute"
 const EMPTY_LIST_TTL = "10 minutes"
-const TIMELINE_TTL = "1 minute"
 const MERGEABLE_RECHECK = "2 seconds"
 const MERGEABLE_RECHECKS = 5
 const ASSET_TIMEOUT_MS = 15_000
@@ -1440,30 +1455,27 @@ const make = Effect.gen(function* () {
 
   const forgetList = (url: string) => Cache.invalidate(lists, repositoryOfUrl(url))
 
-  const timelines = yield* Cache.makeWith(
-    (url: string) =>
-      Effect.gen(function* () {
-        const [owner = "", name = "", , number = ""] = new URL(url).pathname.slice(1).split("/")
-        const { body, errors } = yield* ghApi([
-          "graphql",
-          "-f",
-          `query=${TIMELINE_QUERY}`,
-          "-f",
-          `owner=${owner}`,
-          "-f",
-          `name=${name}`,
-          "-F",
-          `number=${number}`,
-        ])
-        const pullRequest = (yield* decodeTimelineResponse(body)).data?.repository?.pullRequest
-        if (!pullRequest) {
-          const detail = errors.map((error) => error.message).join("\n")
-          return yield* new GitHubApiError({ detail: detail || "GitHub did not return this pull request" })
-        }
-        return { commits: pullRequest.commits.nodes.map(({ commit }) => toPullRequestCommit(commit)).toReversed() }
-      }),
-    { capacity: 100, timeToLive: (exit) => (Exit.isFailure(exit) ? 0 : TIMELINE_TTL) },
-  )
+  const timeline = (url: string) =>
+    Effect.gen(function* () {
+      const [owner = "", name = "", , number = ""] = new URL(url).pathname.slice(1).split("/")
+      const { body, errors } = yield* ghApi([
+        "graphql",
+        "-f",
+        `query=${TIMELINE_QUERY}`,
+        "-f",
+        `owner=${owner}`,
+        "-f",
+        `name=${name}`,
+        "-F",
+        `number=${number}`,
+      ])
+      const pullRequest = (yield* decodeTimelineResponse(body)).data?.repository?.pullRequest
+      if (!pullRequest) {
+        const detail = errors.map((error) => error.message).join("\n")
+        return yield* new GitHubApiError({ detail: detail || "GitHub did not return this pull request" })
+      }
+      return { commits: pullRequest.commits.nodes.map(({ commit }) => toPullRequestCommit(commit)).toReversed() }
+    })
 
   const openInRepository = (url: string) =>
     Effect.map(Cache.keys(reads), (keys) => {
@@ -1572,7 +1584,7 @@ const make = Effect.gen(function* () {
           Effect.ensuring(Effect.ignore(reread(url))),
         ),
       ),
-    pullRequestTimeline: (raw) => Effect.flatMap(requireGitHubPullRequestUrl(raw), (url) => Cache.get(timelines, url)),
+    pullRequestTimeline: (raw) => Effect.flatMap(requireGitHubPullRequestUrl(raw), (url) => timeline(url)),
     close: (raw) => ghWrite(raw, (url) => ["pr", "close", url]),
     comment: (raw, body) => ghWrite(raw, (url) => ["pr", "comment", url, "--body", body]),
     pullRequestCandidates: (raw) =>
@@ -1592,7 +1604,7 @@ const make = Effect.gen(function* () {
       }),
     editPullRequest: (raw, edit) => ghWrite(raw, (url) => editPullRequestArgs(url, edit)),
     reviewComment: (raw, comment) => ghWrite(raw, (url) => reviewCommentArgs(url, comment)),
-    review: (raw, review) => ghWrite(raw, (url) => reviewArgs(url, review)),
+    review: (raw, review, head) => ghWrite(raw, (url) => reviewArgs(url, review, head)),
     branchPullRequest,
     pullRequestHead: (cwd, selector) =>
       gh(cwd, ["pr", "view", selector, "--json", "url,number,headRefName,baseRefName,isCrossRepository"]).pipe(
@@ -1628,7 +1640,8 @@ const make = Effect.gen(function* () {
           })),
         ),
       ),
-    createPullRequest,
+    createPullRequest: (cwd, branches) =>
+      createPullRequest(cwd, branches).pipe(Effect.tap((url) => (URL.canParse(url) ? forgetList(url) : Effect.void))),
     clone,
     createRepository,
     repository,

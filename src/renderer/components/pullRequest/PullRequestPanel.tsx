@@ -67,7 +67,7 @@ function PullRequestArticle({ pullRequest }: { pullRequest: PullRequestDetail })
   ]
   const [chosenTab, setTab] = useDetailTab(url)
   const tab = tabs.includes(chosenTab) ? chosenTab : "summary"
-  const { head } = useRememberedHead(pullRequest)
+  const { head, stale } = useRememberedHead(pullRequest)
 
   return (
     <article aria-label={pullRequest.title} className="flex flex-col gap-4">
@@ -85,7 +85,7 @@ function PullRequestArticle({ pullRequest }: { pullRequest: PullRequestDetail })
       </Tabs>
       {tab === "summary" && <PullRequestSummary pullRequest={pullRequest} />}
       {tab === "timeline" && <PullRequestTimeline pullRequest={pullRequest} />}
-      {(tab === "code" || tab === "guide") && (
+      {(tab === "code" || tab === "guide") && !stale && (
         <Suspense>
           <PullRequestCode
             pullRequest={pullRequest}

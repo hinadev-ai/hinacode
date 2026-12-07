@@ -37,14 +37,20 @@ const restoredViews = (persisted: unknown): Record<string, PullRequestView> => {
   const stored: unknown = (persisted as { byUrl?: unknown } | null)?.byUrl
   if (typeof stored !== "object" || stored === null) return {}
   return Object.fromEntries(
-    Object.entries(stored).map(([url, view]: [string, Partial<Record<keyof StoredView, unknown>>]) => [
-      url,
-      {
-        ...emptyView,
-        detailTab: isDetailTab(view.detailTab) ? view.detailTab : emptyView.detailTab,
-        comment: typeof view.comment === "string" ? view.comment : "",
-      },
-    ]),
+    Object.entries(stored).flatMap(([url, view]: [string, unknown]) => {
+      if (typeof view !== "object" || view === null) return []
+      const { detailTab, comment } = view as Partial<Record<keyof StoredView, unknown>>
+      return [
+        [
+          url,
+          {
+            ...emptyView,
+            detailTab: isDetailTab(detailTab) ? detailTab : emptyView.detailTab,
+            comment: typeof comment === "string" ? comment : "",
+          },
+        ],
+      ]
+    }),
   )
 }
 
@@ -67,7 +73,7 @@ export const usePullRequestViews = create<PullRequestViewsState>()(
         }),
     }),
     {
-      name: "hinacode.pullRequestViews",
+      name: "hinacode.pullRequestPanels",
       storage: createJSONStorage(() => (windowEntry === null ? window.localStorage : notStored)),
       partialize: (state) => ({ byUrl: storedViews(state.byUrl) }),
       merge: (persisted, current) => ({ ...current, byUrl: { ...restoredViews(persisted), ...current.byUrl } }),

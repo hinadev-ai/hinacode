@@ -343,7 +343,7 @@ function CommentComposer({ pullRequest }: { pullRequest: PullRequestDetail }) {
   const { environment } = usePanelScope()
   const signedIn = useCanWrite(url)
   const gitHubLogin = useGitHubLogin()
-  const { stale } = useLoadedHead(pullRequest)
+  const { head, stale } = useLoadedHead(pullRequest)
   const canReview =
     codeHostOfUrl(url) !== "gitlab" &&
     isOpen(pullRequest.status) &&
@@ -370,7 +370,7 @@ function CommentComposer({ pullRequest }: { pullRequest: PullRequestDetail }) {
     startTransition(async () => {
       setError(null)
       try {
-        await callPromise("github.review", { url, review: { verdict, body } }, { environment })
+        await callPromise("github.review", { url, review: { verdict, body }, head }, { environment })
         updatePullRequestView(url, { comment: "" })
         toast.success(reviewSubmitted[verdict]())
       } catch (cause) {

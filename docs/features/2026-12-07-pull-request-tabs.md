@@ -115,11 +115,11 @@ Close, middle-click, reorder, reopen closed and persistence come with the tab mo
 
 ### Timeline
 
-`github.pullRequestTimeline({ url })` reads the last 100 commits, through GraphQL on GitHub and `glab api .../merge_requests/:iid/commits` on GitLab. The panel reads it only when the Timeline tab opens, and the watcher never does. Conversation events come from `PullRequestDetail.comments`, which the panel already has. The tab merges the two by date.
+`github.pullRequestTimeline({ url })` reads the last 100 commits, through GraphQL on GitHub and `glab api .../merge_requests/:iid/commits` on GitLab. The panel reads it only when the Timeline tab opens, and the watcher never does. The renderer caches it per head, so the service keeps no cache that could answer a new head with old commits. Conversation events come from `PullRequestDetail.comments`, which the panel already has. The tab merges the two by date.
 
 ### Actions
 
-- **Head guard.** `github.merge` takes the head the developer loaded and passes `--match-head-commit` to `gh pr merge` or `--sha` to `glab mr merge`. The panel compares the live `head` with the loaded head and shows the banner described above.
+- **Head guard.** `github.merge` takes the head the developer loaded and passes `--match-head-commit` to `gh pr merge`, or `sha` to GitLab's merge API. `github.review` takes it too and posts the review through the reviews API with `commit_id`, so an approval never lands on a commit the developer did not load. The panel compares the live `head` with the loaded head, shows the banner described above, and hides the Code and Guide tabs until the new commits are loaded, because the diff read always returns the current head.
 - **Auto-merge.** `github.merge` takes `auto: true`, which adds `--auto` for gh and `--auto-merge` for glab. `github.disableAutoMerge({ url })` runs `gh pr merge --disable-auto` on GitHub. glab has no flag to cancel it, so GitLab cancels through `glab api -X POST .../cancel_merge_when_pipeline_succeeds`.
 - **Review threads.** The detail query reads each review thread's id, and `github.resolveReviewThread({ url, threadId, resolved })` runs the `resolveReviewThread` or `unresolveReviewThread` mutation. GitLab discussions are out of scope for this slice.
 - **Reviewers.** The existing labels, assignees and reviewers editor stays as it is.

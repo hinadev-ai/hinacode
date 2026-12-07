@@ -824,6 +824,27 @@ describe("pull request reads", () => {
     }).pipe(Effect.provide(gh.layer))
   })
 
+  it.effect("a review given the head the developer read is pinned to that commit", () => {
+    const gh = fakeGh(() => apiReply(graphqlPullRequest("Reviewing")))
+    return Effect.gen(function* () {
+      const github = yield* GitHub
+      yield* github.review(PR_URL, { verdict: "approve", body: "" }, "abc123")
+      const [, owner, repo, , number] = new URL(PR_URL).pathname.split("/")
+      expect(gh.runs).toContainEqual([
+        "api",
+        "--method",
+        "POST",
+        `repos/${owner}/${repo}/pulls/${number}/reviews`,
+        "-f",
+        "commit_id=abc123",
+        "-f",
+        "event=APPROVE",
+        "-f",
+        "body=",
+      ])
+    }).pipe(Effect.provide(gh.layer))
+  })
+
   it.effect("a line comment goes to GitHub on the pull request's head and shows on the next read", () => {
     const gh = fakeGh(() => apiReply(graphqlPullRequest("LineComment")))
     return Effect.gen(function* () {

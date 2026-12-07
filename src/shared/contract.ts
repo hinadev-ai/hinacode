@@ -772,7 +772,10 @@ export const RpcMethods = {
     Schema.NullOr(Schema.String),
   ),
   "github.reviewComment": rpc(Schema.Struct({ url: Schema.String, comment: ReviewLineComment }), Schema.Void),
-  "github.review": rpc(Schema.Struct({ url: Schema.String, review: ReviewSubmission }), Schema.Void),
+  "github.review": rpc(
+    Schema.Struct({ url: Schema.String, review: ReviewSubmission, head: Schema.optionalKey(Schema.String) }),
+    Schema.Void,
+  ),
   "pullRequestGuides.get": rpc(Schema.Struct({ url: Schema.String }), PullRequestGuideState),
   "pullRequestGuides.retry": rpc(Schema.Struct({ url: Schema.String }), Schema.Void),
   "linear.issues": rpc(Schema.Void, Schema.Array(LinearIssue)),

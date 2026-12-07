@@ -374,7 +374,6 @@ export const mergeRequestUrlIn = (output: string): string | undefined => {
 const GLAB_TIMEOUT = "1 minute"
 const OPEN_LIST_TTL = "1 minute"
 const EMPTY_LIST_TTL = "10 minutes"
-const TIMELINE_TTL = "1 minute"
 const LIST_READS_AT_ONCE = 4
 const PROBE_TIMEOUT = "10 seconds"
 
@@ -522,17 +521,14 @@ const make = Effect.gen(function* () {
     },
   )
 
-  const timelines = yield* Cache.makeWith(
-    (url: string) =>
-      Effect.gen(function* () {
-        const mergeRequest = yield* requireMergeRequest(url)
-        const commits = yield* api(mergeRequest.hostname, [
-          `${mergeRequestApi(mergeRequest)}/commits?per_page=100`,
-        ]).pipe(Effect.flatMap(decodeCommits))
-        return { commits: toPullRequestCommits(commits) }
-      }),
-    { capacity: 100, timeToLive: (exit) => (Exit.isFailure(exit) ? 0 : TIMELINE_TTL) },
-  )
+  const timeline = (url: string) =>
+    Effect.gen(function* () {
+      const mergeRequest = yield* requireMergeRequest(url)
+      const commits = yield* api(mergeRequest.hostname, [`${mergeRequestApi(mergeRequest)}/commits?per_page=100`]).pipe(
+        Effect.flatMap(decodeCommits),
+      )
+      return { commits: toPullRequestCommits(commits) }
+    })
 
   const mutate = (url: string, args: (mergeRequest: GitLabMergeRequest) => ReadonlyArray<string>) =>
     Effect.gen(function* () {
@@ -566,9 +562,7 @@ const make = Effect.gen(function* () {
         `${mergeRequestApi(mergeRequest)}/cancel_merge_when_pipeline_succeeds`,
       ]),
     pullRequestTimeline: (url) =>
-      Effect.flatMap(requireMergeRequest(url), (mergeRequest) =>
-        Cache.get(timelines, gitLabMergeRequestUrl(mergeRequest)),
-      ),
+      Effect.flatMap(requireMergeRequest(url), (mergeRequest) => timeline(gitLabMergeRequestUrl(mergeRequest))),
     projectPullRequests: (project, options) => {
       const key = projectKey(project)
       return options?.fresh
@@ -605,6 +599,7 @@ const make = Effect.gen(function* () {
         if (url === undefined) {
           return yield* new GitLabApiError({ detail: `glab mr create printed no merge request URL: ${output.trim()}` })
         }
+        yield* Cache.invalidate(lists, projectKey(project))
         return url
       }),
   })

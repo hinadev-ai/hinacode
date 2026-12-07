@@ -344,9 +344,21 @@ export const pullRequestsAtom = Atom.family((projectId: string) =>
 )
 
 export const repositoryPullRequestsAtom = Atom.family((projectId: string) =>
-  Atom.make(call("projects.repositoryPullRequests", { id: projectId })).pipe(
-    Atom.makeRefreshOnSignal(windowReturnSignal),
-  ),
+  Atom.make((get) => {
+    const listed = new Set<string>()
+    get.addFinalizer(
+      onPushEvent((event) => {
+        if (event.type === "github.pullRequest" && listed.has(event.url)) get.refreshSelf()
+      }),
+    )
+    return call("projects.repositoryPullRequests", { id: projectId }).pipe(
+      Effect.tap((groups) =>
+        Effect.sync(() => {
+          for (const group of groups) for (const pullRequest of group.pullRequests) listed.add(pullRequest.url)
+        }),
+      ),
+    )
+  }).pipe(Atom.makeRefreshOnSignal(windowReturnSignal)),
 )
 
 export const refreshRepositoryPullRequestsAtom = Atom.fn((projectIds: ReadonlyArray<string>) =>
