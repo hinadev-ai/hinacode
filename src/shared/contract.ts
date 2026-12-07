@@ -47,6 +47,7 @@ import {
   ReviewSubmission,
   AccessMode,
   CheckoutState,
+  isThreadPutAway,
   SetupNotice,
   KeyringBackend,
   ClientSettings,
@@ -1377,6 +1378,12 @@ export const PushEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("menu.command"), command: MenuCommand }),
 ])
 export type PushEvent = typeof PushEvent.Type
+
+export const putAwayThreadId = (event: typeof PushEvent.Encoded): string | undefined => {
+  if (event.type === "thread.removed") return event.id
+  if (event.type === "thread.updated" && isThreadPutAway(event.thread)) return event.thread.id
+  return undefined
+}
 
 export interface HinacodeBridge {
   readonly rpc: <M extends RpcMethod>(

@@ -2551,7 +2551,7 @@
   "devices_shutdown_label": "將 {name} 關機",
   "devices_show": "顯示",
   "devices_show_label": "顯示 {name}",
-  "devices_owned_elsewhere": "這台模擬器是另一個執行緒建立的，封存該執行緒時會刪除它。",
+  "devices_owned_elsewhere": "這台模擬器是另一個執行緒建立的，該執行緒收工或封存時會刪除它。",
   "devices_detach_failed": "無法中斷連接 {name}：{message}",
   "devices_delete_emulator": "刪除模擬器",
   "devices_delete_body_any": "這會從執行緒所在的機器刪除 {name}，連同裡面所有的 App 和資料。它不是 HinaCode 建立的，請確認你已不再需要它。此操作無法復原。",

@@ -2479,7 +2479,7 @@
   "devices_shutdown_label": "{name} をシャットダウン",
   "devices_show": "表示",
   "devices_show_label": "{name} を表示",
-  "devices_owned_elsewhere": "このシミュレータは別のスレッドが作成したもので、そのスレッドをアーカイブすると削除されます。",
+  "devices_owned_elsewhere": "このシミュレータは別のスレッドが作成したもので、そのスレッドを完了にするかアーカイブすると削除されます。",
   "devices_detach_failed": "{name} の接続を解除できませんでした: {message}",
   "devices_delete_emulator": "エミュレータを削除",
   "devices_delete_body_any": "スレッドのマシンから {name} を削除します。中のアプリとデータもすべて消えます。HinaCode が作成したものではないので、もう不要か確認してください。この操作は元に戻せません。",

@@ -2570,7 +2570,7 @@
   "devices_shutdown_label": "将 {name} 关机",
   "devices_show": "显示",
   "devices_show_label": "显示 {name}",
-  "devices_owned_elsewhere": "此模拟器由其他对话创建，归档该对话时会将它删除。",
+  "devices_owned_elsewhere": "此模拟器由其他对话创建，该对话收工或归档时会将它删除。",
   "devices_detach_failed": "无法断开 {name}：{message}",
   "devices_delete_emulator": "删除模拟器",
   "devices_delete_body_any": "这会将 {name} 从对话所在机器上删除，包括其中的所有应用和全部数据。它不是 HinaCode 创建的，请确认你不再需要它。此操作无法撤销。",
