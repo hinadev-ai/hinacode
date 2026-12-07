@@ -1,4 +1,6 @@
 import type { IconComponent } from "@hinacode/icons"
+import { RiGitPullRequestLine } from "react-icons/ri"
+import { pullRequestNumberLabelOfUrl, repositoryOfPullRequestUrl } from "../../../shared/codeHost.ts"
 import { EditStateManager } from "@pierre/diffs/edit"
 import { hasSource, previewOf } from "../../lib/filePreview.ts"
 import { emptyTree, isMissing, nameOf, parentOf, useExplorer } from "../../stores/explorer.ts"
@@ -47,6 +49,15 @@ export const surfaceKinds: { readonly [K in SurfaceKind]: SurfaceKindSpec<Surfac
       // FIXME: @pierre/diffs cannot clear the state of a mounted editor, so this waits for the closed tab to unmount
       setTimeout(() => EditStateManager.clear("file", editStateKey(surface)))
     },
+  },
+  "pull-request": {
+    label: (surface) => pullRequestNumberLabelOfUrl(surface.url),
+    title: (surface) => `${repositoryOfPullRequestUrl(surface.url)} ${pullRequestNumberLabelOfUrl(surface.url)}`,
+    detail: (surface) => repositoryOfPullRequestUrl(surface.url),
+    icon: () => RiGitPullRequestLine,
+    missing: () => false,
+    dirty: () => false,
+    discard: () => undefined,
   },
 }
 

@@ -79,8 +79,6 @@ export interface UiState {
   readonly sidePanelOverlayOpen: boolean
   readonly sidebarTab: SidebarTab
   readonly inboxActivityShown: boolean
-  readonly pickedPullRequests: Readonly<Record<string, string>>
-  readonly pickPullRequest: (threadId: string, url: string) => void
   readonly linkedPullRequestsOpen: boolean
   readonly sidebarQuery: string
   readonly sidebarProjectIds: ReadonlyArray<string>
@@ -190,9 +188,6 @@ export const useUi = create<UiState>()((set, get) => ({
   sidePanelOverlayOpen: false,
   sidebarTab: loadSidebarTab(),
   inboxActivityShown: localStorage.getItem(INBOX_ACTIVITY_KEY) === "true",
-  pickedPullRequests: {},
-  pickPullRequest: (threadId, url) =>
-    set((state) => ({ pickedPullRequests: { ...state.pickedPullRequests, [threadId]: url } })),
   linkedPullRequestsOpen: false,
   sidebarQuery: "",
   sidebarProjectIds: loadStrings(SIDEBAR_PROJECTS_KEY),

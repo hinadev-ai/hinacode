@@ -4,6 +4,7 @@ import { page } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import type { HinacodeBridge } from "../../shared/contract.ts"
 import "../index.css"
+import { selectThreadTabs, usePanelTabs } from "../stores/panelTabs.ts"
 import { useUi } from "../stores/ui.ts"
 import { PullRequestLink } from "./PullRequestLink.tsx"
 
@@ -38,9 +39,10 @@ test("a plain click opens the pull request in the thread, a mod-click leaves it 
   const link = page.getByRole("link", { name: "o/r#7" })
 
   await link.click({ modifiers: ["ControlOrMeta"] })
-  expect(useUi.getState().pickedPullRequests.thread).toBeUndefined()
+  const openTabs = () => selectThreadTabs("thread")(usePanelTabs.getState()).tabs.map((surface) => surface.id)
+  expect(openTabs()).toStrictEqual([])
 
   await link.click()
-  await expect.poll(() => useUi.getState().pickedPullRequests.thread).toBe(url)
+  await expect.poll(openTabs).toStrictEqual([`pull-request:${url}`])
   expect(useUi.getState().sidePanelViews.thread).toBe("pullRequests")
 })

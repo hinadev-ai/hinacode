@@ -2,7 +2,7 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import { AsyncResult } from "effect/reactivity"
 import { createContext, type ReactNode, use, useTransition } from "react"
 import type { PullRequestStatus, Thread } from "../../shared/domain.ts"
-import { codeHostOfUrl, parseGitLabMergeRequestUrl, pullRequestNumberLabel } from "../../shared/codeHost.ts"
+import { codeHostOfUrl, pullRequestNumberLabel, repositoryOfPullRequestUrl } from "../../shared/codeHost.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { openPullRequest } from "../lib/openPullRequest.ts"
 import { branchPullRequestAtom, gitHubAuthAtom, pullRequestStatusAtom, pullRequestStatusesAtom } from "../lib/rpc.ts"
@@ -26,6 +26,8 @@ import {
   ViewerReviewBadge,
 } from "./pullRequest/indicators.tsx"
 import { PullRequestPanel } from "./pullRequest/PullRequestPanel.tsx"
+import { PanelTabStrip } from "./sidePanel/PanelTabStrip.tsx"
+import { surfacePanelId, surfaceTabId, useShownSurface } from "./sidePanel/surfaces.ts"
 
 export {
   checksIndicator,
@@ -86,7 +88,7 @@ export function ThreadPullRequests({ thread }: { thread: Thread }) {
   const load = useAtomValue(loadAtom)
   const reload = useAtomRefresh(loadAtom)
   const { links, urls, branchPullRequest } = useThreadPullRequestUrls(thread)
-  const picked = useUi((state) => state.pickedPullRequests[threadId])
+  const shown = useShownSurface(threadId, "pullRequests")
   const listOpen = useUi((state) => state.linkedPullRequestsOpen)
   const [, startTransition] = useTransition()
 
@@ -105,7 +107,7 @@ export function ThreadPullRequests({ thread }: { thread: Thread }) {
       .orElse(() => <SkeletonList label={m.pr_links_loading()} rows={2} rowClassName="h-4" />)
   }
 
-  const selected = picked ?? branchPullRequest?.url ?? urls.at(-1)
+  const selected = (shown?.kind === "pull-request" ? shown.url : undefined) ?? branchPullRequest?.url ?? urls.at(-1)
   const watched = new Set(links.filter((link) => link.watch !== null).map((link) => link.url))
 
   if (selected === undefined) {
@@ -126,6 +128,17 @@ export function ThreadPullRequests({ thread }: { thread: Thread }) {
           watched={watched}
           onSelect={(url) => startTransition(() => openPullRequest(threadId, url))}
         />
+      ) : shown ? (
+        <>
+          <PanelTabStrip thread={thread} host="pullRequests" />
+          <div
+            id={surfacePanelId(threadId, "pullRequests")}
+            role="tabpanel"
+            aria-labelledby={surfaceTabId(threadId, shown.id)}
+          >
+            <PullRequestPanel key={selected} url={selected} environment={environment} threadId={threadId} />
+          </div>
+        </>
       ) : (
         <PullRequestPanel key={selected} url={selected} environment={environment} threadId={threadId} />
       )}
@@ -145,9 +158,6 @@ const LinkedListContext = createContext<LinkedList | null>(null)
 
 const flatten = (stacks: ReadonlyArray<StackNode>): ReadonlyArray<string> =>
   stacks.flatMap((stack) => [stack.url, ...flatten(stack.children)])
-
-const repositoryName = (url: string) =>
-  /github\.com\/([^/]+\/[^/]+)\/pull\//.exec(url)?.[1] ?? parseGitLabMergeRequestUrl(url)?.path ?? url
 
 const ENTRANCE_STAGGER_MS = 25
 
@@ -242,8 +252,8 @@ function LinkedPullRequestRow({ url, children }: { url: string; children: ReactN
                 <Avatar login={pullRequest.author} host={host} />
                 {pullRequest.author}
               </span>
-              <span className="min-w-0 shrink-2 truncate font-mono" title={repositoryName(url)}>
-                {repositoryName(url)}
+              <span className="min-w-0 shrink-2 truncate font-mono" title={repositoryOfPullRequestUrl(url)}>
+                {repositoryOfPullRequestUrl(url)}
               </span>
               <span
                 className="min-w-0 truncate font-mono"

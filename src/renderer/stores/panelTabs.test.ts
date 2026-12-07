@@ -12,6 +12,7 @@ import {
   normalizeThreadTabs,
   open,
   type PanelSurface,
+  pullRequestSurface,
   reopen,
   retargetFiles,
   shownSurface,
@@ -31,6 +32,17 @@ const shownPath = (tabs: ThreadTabs) => {
   return shown?.kind === "file" ? shown.path : undefined
 }
 const openAll = (...surfaces: ReadonlyArray<PanelSurface>) => surfaces.reduce(open, NO_TABS)
+
+describe("pull request tabs", () => {
+  test("open beside file tabs, show in Source control, and reopening one focuses it", () => {
+    const first = pullRequestSurface("https://github.com/o/r/pull/1")
+    const second = pullRequestSurface("https://github.com/o/r/pull/2")
+    const tabs = openAll(file("a"), first, second, first)
+    expect(strip(tabs)).toStrictEqual(["a", first.id, second.id])
+    expect(shownSurface(tabs, "pullRequests")).toStrictEqual(first)
+    expect(shownPath(tabs)).toBe("a")
+  })
+})
 
 describe("open", () => {
   test("a preview replaces the preview tab in place", () => {
