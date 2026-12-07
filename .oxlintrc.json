@@ -149,13 +149,68 @@
       "rules": {
         "hinacode/no-viewport-breakpoint": "error",
         "hinacode/merge-classname-prop": "error",
-        "hinacode/no-hardcoded-copy": "error"
+        "hinacode/no-hardcoded-copy": "error",
+        "hinacode/no-uncapped-error-text": "error"
       }
     },
     {
       "files": ["src/main/**", "src/preload/**", "src/shared/**"],
       "rules": {
         "react/rules-of-hooks": "off"
+      }
+    },
+    {
+      "files": ["src/shared/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "lucide",
+                "message": "No Lucide icons. Use react-icons/ri (Remix)."
+              },
+              {
+                "name": "react-icons/lu",
+                "message": "No Lucide icons. Use react-icons/ri (Remix)."
+              },
+              {
+                "name": "electron",
+                "message": "src/shared runs in renderer, web and mobile too. Keep only Effect Schema types and pure helpers here."
+              },
+              {
+                "name": "react",
+                "message": "src/shared holds Effect Schema types and pure helpers, not React code."
+              },
+              {
+                "name": "react-dom",
+                "message": "src/shared holds Effect Schema types and pure helpers, not React DOM code."
+              },
+              {
+                "name": "react-native",
+                "message": "src/shared holds Effect Schema types and pure helpers, not React Native code."
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["@lucide/*", "lucide-*"],
+                "message": "No Lucide icons. Use react-icons/ri (Remix)."
+              },
+              {
+                "group": ["@radix-ui/*", "radix-ui"],
+                "message": "shadcn components here are built on @base-ui/react. Add them with the base-nova style."
+              },
+              {
+                "group": ["@remixicon/*"],
+                "message": "Use the HinaCode icons in @hinacode/icons, or react-icons/ri."
+              },
+              {
+                "group": ["@/**", "**/main/**", "**/renderer/**", "**/preload/**"],
+                "message": "src/shared cannot depend on main, preload or renderer modules."
+              }
+            ]
+          }
+        ]
       }
     },
     {

@@ -7,6 +7,7 @@ import { mergeClassNameProp } from "./mergeClassNameProp.ts"
 import { noManualMemo } from "./noManualMemo.ts"
 import { noPromiseStateInEffect } from "./noPromiseStateInEffect.ts"
 import { noResponsivePaddingOnScroller } from "./noResponsivePaddingOnScroller.ts"
+import { noUncappedErrorText } from "./noUncappedErrorText.ts"
 import { noViewportBreakpoint } from "./noViewportBreakpoint.ts"
 import { noWallClockInTest } from "./noWallClockInTest.ts"
 import { preferStartTransition } from "./preferStartTransition.ts"
@@ -23,6 +24,7 @@ export default definePlugin({
     "no-manual-memo": noManualMemo,
     "no-promise-state-in-effect": noPromiseStateInEffect,
     "no-responsive-padding-on-scroller": noResponsivePaddingOnScroller,
+    "no-uncapped-error-text": noUncappedErrorText,
     "no-viewport-breakpoint": noViewportBreakpoint,
     "no-wall-clock-in-test": noWallClockInTest,
     "prefer-start-transition": preferStartTransition,
