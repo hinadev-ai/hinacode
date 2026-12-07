@@ -1,6 +1,5 @@
 # File preview tabs and the panel tab model
 
-Status: Building
 Date: 2026-12-07
 
 ## Problem

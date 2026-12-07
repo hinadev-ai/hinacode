@@ -1,6 +1,5 @@
 # Rich links in messages
 
-Status: Shipped
 Date: 2026-10-12
 
 ## Problem

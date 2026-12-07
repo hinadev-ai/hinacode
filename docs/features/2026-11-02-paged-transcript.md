@@ -1,6 +1,5 @@
 # Paged transcript on the phone
 
-Status: Shipped
 Date: 2026-11-02
 
 This draft also proposed paging on the desktop and paging in SQL. Neither was built, because the measured gain was too small. See `2026-11-03-desktop-transcript-paging.md`. What follows is the phone part, which shipped.

@@ -1,6 +1,5 @@
 # Sub-agents that outlive their turn
 
-Status: Shipped
 Date: 2026-11-04
 
 ## Problem

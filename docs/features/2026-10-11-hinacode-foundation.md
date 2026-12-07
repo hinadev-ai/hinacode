@@ -1,6 +1,5 @@
 # hinacode foundation
 
-Status: Shipped
 Date: 2026-10-11
 
 ## Problem
@@ -30,9 +29,9 @@ Decisions that are costly to reverse are in [`../adr/`](../adr/). In short:
 - **SQLite** through built-in `node:sqlite`, with no ORM and no native rebuild ([0003](../adr/0003-node-sqlite-no-orm.md)).
 - **Agents behind one interface.** Claude runs through one long-lived Agent SDK `query()` per thread. Codex runs through one shared `codex app-server` over stdio. Both emit the same `AgentEvent` union, which one pure `foldEvent` turns into messages. Nothing is event-sourced ([0005](../adr/0005-agent-event-stream-not-event-sourcing.md)).
 - **Steering** is native in both agents: Claude gets a `priority: "now"` message, Codex gets `turn/steer`. A steer held during an approval goes to Claude as `priority: "next"`, so it lands after the tool call the user allowed instead of aborting it. The assistant message splits at the steer point, so the transcript reads in the order things happened.
-- **Worktrees** live in `<parent>/.hinacode-worktrees/<project>/` with an id suffix. A branch has one live worktree, and removal is refused while it's in use ([0006](../adr/0006-worktree-ownership.md)).
-- **Built-in MCP server** on loopback, authenticated per thread ([0007](../adr/0007-per-thread-mcp-credentials.md)).
-- **Trust.** Importing a project trusts it, and there is no trust setting ([0008](../adr/0008-import-trusts-the-project.md)). Session approvals cover only what the card showed ([0009](../adr/0009-scoped-session-approvals.md)).
+- **Worktrees** live in `<parent>/.hinacode-worktrees/<project>/` with an id suffix. A branch has at most one live worktree (asking for a taken branch forks `<branch>-<5 hex>`), removal fails with `WorktreeBusyError` while setup or a turn runs or another open thread uses the checkout, and removed worktrees fall back to the project root.
+- **Built-in MCP server** on loopback, authenticated per thread ([0013](../adr/0013-agent-tools-through-mcp.md)).
+- **Trust.** Importing a project trusts it, and there is no trust setting ([0008](../adr/0008-import-trusts-the-project.md)). Session approvals cover only what the card showed: the exact Bash command, file path or WebFetch domain, and every call of the tool only when no narrower key exists.
 - **Attachments** are copied to `<dataDir>/attachments/<thread>/` (`~/.hinacode`).
   - Images go to the model: base64 for Claude (5 MB cap) and `localImage` for Codex.
   - Other files are passed by absolute path, and the agent reads them with its own tools.
@@ -54,7 +53,7 @@ Decisions that are costly to reverse are in [`../adr/`](../adr/). In short:
 - **Remote machines.** hinacode drives agents on the machine it runs on.
 - **A separate server process.** A server plus WebSocket split solves remote access, which we don't need.
 - **An integrated terminal** (xterm plus node-pty). We researched it and didn't build it. Agents run commands; the ports panel covers the "what is still running" question.
-- **Editing, branching or regenerating earlier messages.** The agent sessions own their history, so the UI can't rewrite it ([0011](../adr/0011-no-assistant-ui.md)).
+- **Editing, branching or regenerating earlier messages.** The agent sessions own their history, so the UI can't rewrite it.
 
 ## Known gaps
 

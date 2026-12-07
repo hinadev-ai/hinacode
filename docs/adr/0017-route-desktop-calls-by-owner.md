@@ -1,28 +1,18 @@
 # 0017. The desktop routes each call by who owns its ids
 
-Status: Accepted
-Date: 2026-10-15
-
 ## Context
 
-ADR 0016 pins every thread to the cloud whose project it was created in. The desktop now has to drive those clouds next to its own threads. hinacode's job is to show which agent needs a human, so a thread waiting on a cloud cannot sit behind a mode switch.
-
-There were three ways to get there:
-
-1. **An active environment.** One environment at a time, switched with a reload. It is the cheapest option, but it hides every other environment's attention.
-2. **T3 Code's approach.** Every client reference becomes an `(environmentId, id)` pair. That makes every store, atom and call site environment-aware.
-3. **Orca's approach.** A merged view plus a separate "Active Server" for some actions, which leaves two notions of "current".
+[ADR 0016](0016-cloud-daemon-and-dumb-relay.md) pins every thread to the machine where its project lives. HinaCode's job is to show which agent needs a human, so a thread waiting on a remote server cannot hide behind an "active environment" switch. Passing `environmentId` and entity `id` pairs everywhere instead makes every store, atom, and call site across desktop, phone, and web environment-aware. Changing how RPC calls address machines touches every call site and store in the codebase.
 
 ## Decision
 
-The window shows every environment at once and has no active environment. Thread, project, worktree, terminal and automation ids are UUIDs, so main routes each renderer call by which environment owns the id in its payload. It learns ownership from the answers and pushes each cloud sends.
+Clients show every connected machine at once with no active environment. Thread, project, worktree, terminal, and routine IDs are UUIDs, so the client routes each RPC call by which machine owns the ID in its payload, learned from each machine's lists and pushes.
 
-`src/shared/routes.ts` (moved from `src/main/environments/` once the phone routed by it too) gives every rpc method one of four routes: `client`, `all`, `owner` or `named`. The table is a `Record<RpcMethod, Route>`, so a new method does not compile until it picks one. Only `named` methods take an `environment` from the renderer, and the UI already asks the user for one in exactly those places: settings, adding a project, models and accounts.
+`src/shared/routes.ts` types a `Record<RpcMethod, Route>` covering `client`, `all`, `owner`, `named`, and `devices`, so a new RPC method fails typechecking until it declares a route. Only `named` methods take an explicit `environment` from the UI, in the places where the user already picks a machine: settings, adding a project, models, and accounts.
 
 ## Consequences
 
-- The renderer stays almost unaware of environments. Stores keyed by thread id keep working, because ids never collide across machines.
-- Roots are paths, not ids. A cloud project at the same path as a local one takes the `git.*` and `fs.*` calls for that path.
-- The owner index lives in memory and is rebuilt from lists at boot and on every reconnect. An id nobody has claimed belongs to this desktop.
-- Merged lists answer from a cloud's last reply while it is offline, so its projects and threads stay in the sidebar but can be stale.
-- Revisit when a thread needs to move between machines, or when the same repository on two machines should be one project. Either one turns ownership from a lookup into data the renderer must carry.
+- Client stores stay keyed by plain entity IDs because UUIDs do not collide across machines.
+- Workspace roots are filesystem paths rather than UUIDs, so a remote project at the exact same path as a local project claims `git.*` and `fs.*` calls for that path.
+- The in-memory owner index rebuilds from lists at boot and reconnect. Unclaimed IDs route to the local machine, and offline machines answer merged lists from their last cached reply.
+- Revisit if threads need to migrate between machines or if checkouts across machines share one project ID.

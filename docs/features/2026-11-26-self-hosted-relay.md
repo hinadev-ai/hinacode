@@ -1,6 +1,5 @@
 # Self-hosted relay
 
-Status: Building
 Date: 2026-11-26
 
 ## Problem

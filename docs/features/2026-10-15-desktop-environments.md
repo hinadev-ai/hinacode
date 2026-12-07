@@ -1,6 +1,5 @@
 # Desktop environments: every machine in one window
 
-Status: Shipped
 Date: 2026-10-15
 
 ## Problem

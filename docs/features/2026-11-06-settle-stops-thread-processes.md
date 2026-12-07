@@ -1,6 +1,5 @@
 # Settle stops the thread's processes
 
-Status: Shipped
 Date: 2026-11-06
 
 ## Problem

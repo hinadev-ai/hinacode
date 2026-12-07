@@ -1,6 +1,5 @@
 # New threads are drafts until their first message
 
-Status: Shipped
 Date: 2026-11-01
 
 ## Problem

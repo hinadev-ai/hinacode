@@ -1,6 +1,5 @@
 # Turn changes card and follow scroll
 
-Status: Shipped
 Date: 2026-11-01
 
 ## Problem

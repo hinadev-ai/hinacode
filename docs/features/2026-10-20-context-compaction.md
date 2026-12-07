@@ -1,6 +1,5 @@
 # Context compaction
 
-Status: Shipped
 Date: 2026-10-20
 
 ## Problem

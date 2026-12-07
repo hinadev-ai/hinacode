@@ -1,6 +1,5 @@
 # Artifacts on the phone
 
-Status: Building
 Date: 2026-11-12
 
 ## Problem

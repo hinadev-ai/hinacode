@@ -1,6 +1,5 @@
 # Switch agents mid-thread
 
-Status: Shipped
 Date: 2026-10-28
 
 ## Problem

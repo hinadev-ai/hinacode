@@ -1,6 +1,5 @@
 # Remote clouds: daemon, relay and multi-cloud clients
 
-Status: Shipped
 Date: 2026-10-14
 
 ## Problem
