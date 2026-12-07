@@ -99,7 +99,6 @@ export function ComposerInput({
       selection: { anchor: completion.start + insert.length },
     })
     view.focus()
-    setDismissedAt(null)
   }
 
   const move = (step: 1 | -1) =>
@@ -164,6 +163,7 @@ export function ComposerInput({
     const { head } = update.state.selection.main
     setCaret(head)
     const next = completionAt(text, head)
+    if (next?.start !== dismissedAt) setDismissedAt(null)
     if (next?.trigger === "@" && next.start !== completion?.start) onMentionStart()
   })
   const pasted = useEffectEvent((event: ClipboardEvent) => onPaste?.(event))
