@@ -29,6 +29,7 @@ describe("handleArtifactRequest", () => {
     expect(response.status).toBe(200)
     expect(Object.fromEntries(response.headers)).toEqual({
       "content-type": "text/html; charset=utf-8",
+      "accept-ranges": "bytes",
       "content-security-policy": "sandbox allow-scripts",
       "access-control-allow-origin": "null",
       "cache-control": "no-store",
