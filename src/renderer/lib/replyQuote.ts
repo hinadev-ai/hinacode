@@ -23,6 +23,11 @@ export interface ToolbarPosition {
   readonly placement: "above" | "below"
 }
 
+export interface ReplyQuote {
+  readonly id: string
+  readonly text: string
+}
+
 export const REPLY_QUOTE_SOURCE_ATTR = "data-reply-quote-source"
 
 const EXCLUDED_SELECTOR =
@@ -55,6 +60,15 @@ export function formatReplyQuote(text: string): string {
     }
   }
   return normalized.map((line) => `> ${line}`).join("\n")
+}
+
+export const promptWithQuotes = (text: string, quotes: ReadonlyArray<ReplyQuote>) => {
+  const typed = text.trim()
+  if (quotes.length === 0) return typed
+  const block = ["Quoted from your earlier replies:", ...quotes.map((quote) => formatReplyQuote(quote.text))].join(
+    "\n\n",
+  )
+  return typed === "" ? block : `${typed}\n\n${block}`
 }
 
 const isExcludedTextNode = (node: Text): boolean => {

@@ -856,6 +856,8 @@
   "message_fork": "從這裡分支成新的對話串",
   "message_quote": "引用",
   "message_selection_toolbar": "選取文字操作",
+  "quote_pending_label": "待傳送的引用",
+  "quote_remove": "移除引用「{text}」",
   "sidebar_pull_request": "開啟合併請求 {number}",
   "sidebar_pull_request_stack": "{count} 個連結的合併請求",
   "sidebar_pr_merge": "合併",

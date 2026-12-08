@@ -300,7 +300,7 @@ function Transcript({ thread, agent }: { thread: Thread; agent: string | undefin
           listRef={listRef}
           turnChanges
           onQuote={(text) => {
-            useDrafts.getState().appendQuote(thread.id, text)
+            useDrafts.getState().addQuote(thread.id, text)
             useUi.getState().requestComposerFocus()
           }}
         />

@@ -3,6 +3,7 @@ import { startTransition, useState, useTransition } from "react"
 import { type ScheduledMessage, type Thread, toCheckoutTarget } from "../../shared/domain.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { promptWithComments } from "../lib/lineComments.ts"
+import { promptWithQuotes } from "../lib/replyQuote.ts"
 import { listMotion } from "../lib/listMotion.ts"
 import { callPromise } from "../lib/rpc.ts"
 import { formatSnoozeTime } from "../lib/snooze.ts"
@@ -89,7 +90,7 @@ export function ScheduleButton({
     startScheduling(async () => {
       await callPromise("threads.schedule", {
         threadId: thread.id,
-        text: promptWithComments(sent.text, sent.comments),
+        text: promptWithComments(promptWithQuotes(sent.text, sent.quotes), sent.comments),
         attachments: sent.attachments,
         workspace,
         sendAt: at.toISOString(),
@@ -162,6 +163,7 @@ export function ScheduledBar({
         attachments: message.attachments,
         workspace: null,
         comments: [],
+        quotes: [],
       })
       onEdit()
     })

@@ -883,6 +883,8 @@
   "message_fork": "ここから新しいスレッドに分岐",
   "message_quote": "引用",
   "message_selection_toolbar": "選択テキストの操作",
+  "quote_pending_label": "送信待ちの引用",
+  "quote_remove": "引用「{text}」を削除",
   "sidebar_pull_request": "プルリクエスト {number} を開く",
   "sidebar_pull_request_stack": "リンクされた {count} 件のプルリクエスト",
   "sidebar_pr_merge": "マージ",

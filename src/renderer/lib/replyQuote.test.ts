@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@effect/vitest"
-import { formatReplyQuote, placeSelectionToolbar, type ReplySelection } from "./replyQuote.ts"
+import { formatReplyQuote, placeSelectionToolbar, promptWithQuotes, type ReplySelection } from "./replyQuote.ts"
 
 const makeSelection = (overrides: Partial<ReplySelection> = {}): ReplySelection => ({
   text: "quoted text",
@@ -32,6 +32,32 @@ describe("formatReplyQuote", () => {
   test("returns empty string for whitespace-only input", () => {
     expect(formatReplyQuote("")).toBe("")
     expect(formatReplyQuote("   \n\t\r\n  ")).toBe("")
+  })
+})
+
+describe("promptWithQuotes", () => {
+  test("without quotes the prompt is the text", () => {
+    expect(promptWithQuotes("hello", [])).toBe("hello")
+  })
+
+  test("quotes follow the typed reply as separate blockquotes", () => {
+    expect(
+      promptWithQuotes("can we simplify these?", [
+        { id: "a", text: "first part" },
+        { id: "b", text: "line one\nline two" },
+      ]),
+    ).toBe(
+      [
+        "can we simplify these?",
+        "",
+        "Quoted from your earlier replies:",
+        "",
+        "> first part",
+        "",
+        "> line one",
+        "> line two",
+      ].join("\n"),
+    )
   })
 })
 

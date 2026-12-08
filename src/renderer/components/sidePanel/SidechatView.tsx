@@ -59,7 +59,7 @@ function SidechatTranscript({ sidechat }: { sidechat: Thread }) {
                 messages={history.messages}
                 providerLabel={providerLabel[sidechat.provider]()}
                 onQuote={(text) => {
-                  useDrafts.getState().appendQuote(sidechat.id, text)
+                  useDrafts.getState().addQuote(sidechat.id, text)
                   useUi.getState().requestViewFocus("sidechat")
                 }}
               />
