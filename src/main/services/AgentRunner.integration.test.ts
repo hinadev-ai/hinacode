@@ -780,6 +780,20 @@ it("refuses a send whose worktree is removed before the turn is admitted", async
   })
 })
 
+it("recreates a deleted worktree folder from its branch when a message is sent", async () => {
+  await withPreparingThread(async ({ runner, worktrees, thread, release, turns }) => {
+    release()
+    const { path, branch } = await Effect.runPromise(worktrees.whenPrepared(thread.worktreeId!))
+    rmSync(path, { recursive: true, force: true })
+
+    await Effect.runPromise(runner.send(thread.id, "carry on", []))
+
+    await vi.waitFor(() => expect(turns.map((turn) => turn.input.cwd)).toStrictEqual([path]))
+    expect(execFileSync("git", ["-C", path, "branch", "--show-current"], { encoding: "utf8" }).trim()).toBe(branch)
+    await Effect.runPromise(runner.interrupt(thread.id))
+  })
+})
+
 it("carries Stop during message admission through the provider-start handoff", async () => {
   await withPreparingThread(
     async ({ runner, thread, waiting, inserting, idle, turns, release, deliver }) => {
