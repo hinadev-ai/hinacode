@@ -132,10 +132,10 @@ const makeLayer = (dbPath: string, pushes: PubSub.PubSub<PushEvent>, named: Defe
   const domain = Layer.mergeAll(
     Threads.layer.pipe(
       Layer.provideMerge(Scratch.layer(join(dirname(dbPath), "scratch"))),
-      Layer.provideMerge(Secrets.layer.pipe(Layer.provide(Secrets.noKeyring))),
       Layer.provideMerge(Terminals.layer),
       Layer.provideMerge(Worktrees.layer),
       Layer.provideMerge(Projects.layer),
+      Layer.provideMerge(Secrets.layer.pipe(Layer.provide(Secrets.noKeyring))),
       Layer.provideMerge(AgentAccounts.layer),
       Layer.provideMerge(Settings.layer(dirname(dbPath))),
     ),

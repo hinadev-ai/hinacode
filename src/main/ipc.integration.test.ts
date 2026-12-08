@@ -665,6 +665,52 @@ describe("projects, threads and settings over rpc", () => {
     expect(result(await invoke("threads.create", { projectId: project.id })).accessMode).toBe("auto")
   })
 
+  test("the first worktree send in a project remembers its repositories, later threads only on their first send", async () => {
+    const root = join(dir, "acme")
+    for (const name of ["web", "api"]) {
+      execFileSync("git", ["init", "-q", "-b", "main", join(root, name)])
+      execFileSync("git", [
+        "-C",
+        join(root, name),
+        "-c",
+        "user.email=t@t",
+        "-c",
+        "user.name=t",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "init",
+      ])
+    }
+    const project = result(await invoke("projects.create", { name: "acme", rootPath: root, setupScript: null }))
+    const lastRepositories = async () =>
+      result(await invoke("projects.list", undefined)).find((listed) => listed.id === project.id)?.lastRepositories
+    const sendInWorktree = async (threadId: string, repositories: ReadonlyArray<string>) =>
+      result(
+        await invoke("threads.send", {
+          threadId,
+          prompt: "hi",
+          workspace: { mode: "worktree", target: { _tag: "branch", ref: "" }, repositories },
+        }),
+      )
+    expect(await lastRepositories()).toBeUndefined()
+
+    const first = result(await invoke("threads.create", { projectId: project.id }))
+    await sendInWorktree(first.id, ["api"])
+    expect(await lastRepositories()).toStrictEqual(["api"])
+
+    await expect.poll(async () => (await threadOf(first.id)).status).toBe("idle")
+    result(await invoke("threads.send", { threadId: first.id, prompt: "again" }))
+    const second = result(await invoke("threads.create", { projectId: project.id }))
+    result(await invoke("threads.send", { threadId: second.id, prompt: "hi" }))
+    expect(await lastRepositories()).toStrictEqual(["api"])
+
+    const third = result(await invoke("threads.create", { projectId: project.id }))
+    await sendInWorktree(third.id, ["web", "api"])
+    expect(await lastRepositories()).toStrictEqual(["web", "api"])
+  })
+
   test("a project keeps one draft until its first message, which turns it into a listed thread", async () => {
     const project = result(await invoke("projects.list", undefined))[0]!
     const draft = result(await invoke("threads.draft", { projectId: project.id }))
@@ -897,6 +943,30 @@ describe("projects, threads and settings over rpc", () => {
     electron.pushes.length = 0
     result(await invoke("projects.delete", { id: project.id }))
     expect(pushed()).toContainEqual({ type: "thread.removed", id: thread.id })
+  })
+
+  test("a project's environment variables are write-only, and deleting the project forgets them", async () => {
+    const root = join(dir, "with-variables")
+    execFileSync("git", ["init", "-q", "-b", "main", root])
+    const project = result(await invoke("projects.create", { name: "variables", rootPath: root, setupScript: null }))
+    const id = project.id
+    result(await invoke("projects.setEnvironmentVariable", { id, name: "API_URL", value: "https://old.example" }))
+    result(await invoke("projects.setEnvironmentVariable", { id, name: "API_URL", value: "https://api.example" }))
+    result(await invoke("projects.setEnvironmentVariable", { id, name: "STRIPE_KEY", value: "sk_live_123" }))
+    result(await invoke("projects.removeEnvironmentVariable", { id, name: "API_URL" }))
+
+    const names = await invoke("projects.environmentNames", { id })
+    expect(result(names)).toStrictEqual(["STRIPE_KEY"])
+    expect(JSON.stringify(names)).not.toContain("sk_live_123")
+    const refused = failure(
+      await invoke("projects.setEnvironmentVariable", { id, name: "HINACODE_BRANCH", value: "x" }),
+    )
+    expect(refused.tag).toBe("EnvironmentVariableInvalidError")
+
+    const stored = `project.${id}.env.STRIPE_KEY`
+    expect(result(await invoke("secrets.has", { name: stored }))).toBe(true)
+    result(await invoke("projects.delete", { id }))
+    expect(result(await invoke("secrets.has", { name: stored }))).toBe(false)
   })
 
   test("settling, reopening, archiving and unarchiving a thread tell every window", async () => {

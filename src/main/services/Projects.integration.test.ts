@@ -28,6 +28,27 @@ const repoWith = (files: Record<string, string | Buffer>) => {
   return dir
 }
 
+const committedRepo = (path: string, origin?: string) => {
+  execFileSync("git", ["init", "-q", path])
+  execFileSync("git", [
+    "-C",
+    path,
+    "-c",
+    "user.name=t",
+    "-c",
+    "user.email=t@t",
+    "-c",
+    "commit.gpgsign=false",
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "init",
+  ])
+  if (origin !== undefined) execFileSync("git", ["-C", path, "remote", "add", "origin", origin])
+  return path
+}
+
 const projectsLayer = layer.pipe(
   Layer.provide(Layer.mergeAll(Git.layer, GitHub.layer.pipe(Layer.provide(noEvents)), Db.layer(":memory:"), noEvents)),
   Layer.provide(NodeServices.layer),
@@ -131,6 +152,28 @@ describe("Projects.listWithRepositories", () => {
       expect(yield* listedAt(withOrigin("https://gitlab.com/acme/web.git"))).not.toHaveProperty("repository")
     }),
   )
+
+  it.live("names the child repositories of a folder that holds several", () =>
+    Effect.gen(function* () {
+      const root = emptyDir()
+      for (const name of ["web", "api", ".hidden"]) committedRepo(join(root, name))
+      mkdirSync(join(root, "docs"))
+      writeFileSync(join(root, "notes.md"), "plan")
+
+      const project = yield* listedAt(root)
+      expect(project?.repositories).toStrictEqual(["api", "web"])
+      expect(project).not.toHaveProperty("repository")
+    }),
+  )
+
+  it.live("names no child repositories for a repository or a folder inside one", () =>
+    Effect.gen(function* () {
+      const monorepo = repoWith({ "apps/web/README.md": "web" })
+      for (const path of ["vendored", "apps/vendored"]) execFileSync("git", ["init", "-q", join(monorepo, path)])
+      expect(yield* listedAt(monorepo)).not.toHaveProperty("repositories")
+      expect(yield* listedAt(join(monorepo, "apps"))).not.toHaveProperty("repositories")
+    }),
+  )
 })
 
 const emptyDir = () => {
@@ -140,6 +183,301 @@ const emptyDir = () => {
 }
 
 const provided = <A, E>(effect: Effect.Effect<A, E, Projects>) => effect.pipe(Effect.provide(projectsLayer))
+
+const projectAt = (rootPath: string) =>
+  Projects.use((projects) => projects.create({ name: "acme", rootPath, setupScript: null }))
+
+const repositoriesOf = (projectId: string) => Projects.use((projects) => projects.repositories(projectId))
+
+const usableNames = (projectId: string) =>
+  Projects.use((projects) => projects.listWithRepositories).pipe(
+    Effect.map((all) => all.find((project) => project.id === projectId)?.repositories),
+  )
+
+const discovered = (name: string, path: string, overrides: object = {}) => ({
+  name,
+  path,
+  source: "discovered",
+  ignored: false,
+  hasCommits: true,
+  remote: null,
+  missing: false,
+  ...overrides,
+})
+
+describe("Projects.repositoryRoots", () => {
+  it.live("is the project root for a single repository", () =>
+    Effect.gen(function* () {
+      const root = repoWith({ "README.md": "web" })
+      const project = yield* projectAt(root)
+      expect(yield* Projects.use((projects) => projects.repositoryRoots(project.id))).toStrictEqual([
+        { path: root, folder: null },
+      ])
+    }).pipe(Effect.provide(projectsLayer)),
+  )
+
+  it.live("is each usable repository of a folder of repositories, named by its folder", () =>
+    Effect.gen(function* () {
+      const root = emptyDir()
+      for (const name of ["web", "api", "legacy"]) committedRepo(join(root, name))
+      execFileSync("git", ["init", "-q", join(root, "fresh")])
+      const project = yield* projectAt(root)
+      yield* Projects.use((projects) => projects.setRepositoryIgnored(project.id, "legacy", true))
+
+      expect(yield* Projects.use((projects) => projects.repositoryRoots(project.id))).toStrictEqual([
+        { path: join(root, "api"), folder: "api" },
+        { path: join(root, "web"), folder: "web" },
+      ])
+    }).pipe(Effect.provide(projectsLayer)),
+  )
+})
+
+describe("Projects.repositories", () => {
+  it.live(
+    "finds repositories among the root's children and one level below, past hidden folders and node_modules",
+    () =>
+      Effect.gen(function* () {
+        const root = emptyDir()
+        committedRepo(join(root, "web"), "git@github.com:Acme/Web.git")
+        mkdirSync(join(root, "packages"))
+        committedRepo(join(root, "packages", "ui"), "https://gitlab.com/acme/ui.git")
+        committedRepo(join(root, ".cache"))
+        mkdirSync(join(root, "node_modules"))
+        committedRepo(join(root, "node_modules", "left-pad"))
+        mkdirSync(join(root, "docs"))
+        writeFileSync(join(root, "notes.md"), "plan")
+        const project = yield* projectAt(root)
+
+        expect(yield* repositoriesOf(project.id)).toStrictEqual([
+          discovered("packages/ui", join(root, "packages", "ui")),
+          discovered("web", join(root, "web"), { remote: "acme/web" }),
+        ])
+      }).pipe(Effect.provide(projectsLayer)),
+  )
+
+  it.live("skips a folder that is a linked worktree of another repository", () =>
+    Effect.gen(function* () {
+      const root = emptyDir()
+      committedRepo(join(root, "web"))
+      execFileSync("git", [
+        "-C",
+        join(root, "web"),
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "feature",
+        join(root, "web-feature"),
+      ])
+      mkdirSync(join(root, "checkouts"))
+      execFileSync("git", [
+        "-C",
+        join(root, "web"),
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "fix",
+        join(root, "checkouts", "fix"),
+      ])
+      const project = yield* projectAt(root)
+
+      expect((yield* repositoriesOf(project.id)).map(({ name }) => name)).toStrictEqual(["web"])
+    }).pipe(Effect.provide(projectsLayer)),
+  )
+
+  it.live("lists a repository with no commits, but leaves it out of the project's usable repositories", () =>
+    Effect.gen(function* () {
+      const root = emptyDir()
+      committedRepo(join(root, "web"))
+      execFileSync("git", ["init", "-q", join(root, "api")])
+      const project = yield* projectAt(root)
+
+      expect(yield* repositoriesOf(project.id)).toStrictEqual([
+        discovered("api", join(root, "api"), { hasCommits: false }),
+        discovered("web", join(root, "web")),
+      ])
+      expect(yield* usableNames(project.id)).toStrictEqual(["web"])
+    }).pipe(Effect.provide(projectsLayer)),
+  )
+
+  it.live("finds nothing for a project rooted in a repository", () =>
+    Effect.gen(function* () {
+      const root = committedRepo(emptyDir())
+      committedRepo(join(root, "vendored"))
+      const project = yield* projectAt(root)
+
+      expect(yield* repositoriesOf(project.id)).toStrictEqual([])
+    }).pipe(Effect.provide(projectsLayer)),
+  )
+
+  it.live("lists an added folder from elsewhere on every later call", () =>
+    Effect.gen(function* () {
+      const root = emptyDir()
+      committedRepo(join(root, "web"))
+      const sdk = committedRepo(join(emptyDir(), "sdk"), "git@github.com:acme/sdk.git")
+      const project = yield* projectAt(root)
+
+      const added = yield* Projects.use((projects) => projects.addRepositoryFolder(project.id, sdk))
+
+      expect(added).toStrictEqual(discovered("sdk", sdk, { source: "added", remote: "acme/sdk" }))
+      expect(yield* repositoriesOf(project.id)).toStrictEqual([added, discovered("web", join(root, "web"))])
+      expect((yield* Projects.use((projects) => projects.get(project.id))).repositoryFolders).toStrictEqual([
+        { name: "sdk", path: sdk },
+      ])
+      expect(yield* usableNames(project.id)).toStrictEqual(["sdk", "web"])
+    }).pipe(Effect.provide(projectsLayer)),
+  )
+
+  it.live("lists an added folder that is no longer a repository as missing", () =>
+    Effect.gen(function* () {
+      const root = emptyDir()
+      committedRepo(join(root, "web"))
+      const sdk = committedRepo(join(emptyDir(), "sdk"))
+      const project = yield* projectAt(root)
+      yield* Projects.use((projects) => projects.addRepositoryFolder(project.id, sdk))
+
+      rmSync(sdk, { recursive: true })
+
+      expect(yield* repositoriesOf(project.id)).toContainEqual(
+        discovered("sdk", sdk, { source: "added", hasCommits: false, missing: true }),
+      )
+      expect(yield* usableNames(project.id)).toStrictEqual(["web"])
+    }).pipe(Effect.provide(projectsLayer)),
+  )
+
+  it.live("refuses to add a relative path, a folder that is not a repository root, or one inside the project", () =>
+    Effect.gen(function* () {
+      const root = emptyDir()
+      committedRepo(join(root, "web"))
+      const sdk = committedRepo(join(emptyDir(), "sdk"))
+      mkdirSync(join(sdk, "src"))
+      const project = yield* projectAt(root)
+      const refusal = (path: string) =>
+        Projects.use((projects) => projects.addRepositoryFolder(project.id, path)).pipe(
+          Effect.flip,
+          Effect.map((error) => (error._tag === "RepositoryFolderInvalidError" ? error.reason : error._tag)),
+        )
+
+      expect(yield* refusal("sdk")).toBe("relative")
+      expect(yield* refusal(emptyDir())).toBe("notRepository")
+      expect(yield* refusal(join(sdk, "src"))).toBe("notRepository")
+      expect(yield* refusal(join(root, "web"))).toBe("insideProject")
+      yield* Projects.use((projects) => projects.addRepositoryFolder(project.id, sdk))
+      expect(yield* refusal(sdk)).toBe("alreadyAdded")
+    }).pipe(Effect.provide(projectsLayer)),
+  )
+
+  it.live("lists a project's own repository first, then the folders added to it, and can ignore either", () =>
+    Effect.gen(function* () {
+      const root = committedRepo(join(emptyDir(), "hinacode"), "git@github.com:acme/hinacode.git")
+      committedRepo(join(root, "vendored"))
+      const sdk = committedRepo(join(emptyDir(), "sdk"))
+      const project = yield* projectAt(root)
+
+      const added = yield* Projects.use((projects) => projects.addRepositoryFolder(project.id, sdk))
+
+      expect(yield* repositoriesOf(project.id)).toStrictEqual([
+        discovered("hinacode", root, { remote: "acme/hinacode" }),
+        added,
+      ])
+      expect(yield* usableNames(project.id)).toStrictEqual(["hinacode", "sdk"])
+      yield* Projects.use((projects) => projects.setRepositoryIgnored(project.id, "hinacode", true))
+      expect(yield* usableNames(project.id)).toStrictEqual(["sdk"])
+    }).pipe(Effect.provide(projectsLayer)),
+  )
+
+  it.live("names an added folder apart from the project's own repository", () =>
+    Effect.gen(function* () {
+      const project = yield* projectAt(committedRepo(join(emptyDir(), "web")))
+
+      const added = yield* Projects.use((projects) =>
+        projects.addRepositoryFolder(project.id, committedRepo(join(emptyDir(), "web"))),
+      )
+
+      expect(added.name).toBe("web-2")
+    }).pipe(Effect.provide(projectsLayer)),
+  )
+
+  it.live("refuses to add a folder to a project rooted in a subfolder of a repository", () =>
+    Effect.gen(function* () {
+      const monorepo = committedRepo(emptyDir())
+      mkdirSync(join(monorepo, "apps"))
+      const project = yield* projectAt(join(monorepo, "apps"))
+      const sdk = committedRepo(join(emptyDir(), "sdk"))
+
+      const error = yield* Effect.flip(Projects.use((projects) => projects.addRepositoryFolder(project.id, sdk)))
+
+      expect(error._tag === "RepositoryFolderInvalidError" && error.reason).toBe("projectIsRepository")
+      expect(yield* repositoriesOf(project.id)).toStrictEqual([])
+    }).pipe(Effect.provide(projectsLayer)),
+  )
+
+  it.live("names an added folder apart from the repositories already listed", () =>
+    Effect.gen(function* () {
+      const root = emptyDir()
+      committedRepo(join(root, "web"))
+      const project = yield* projectAt(root)
+      const add = (path: string) =>
+        Projects.use((projects) => projects.addRepositoryFolder(project.id, path)).pipe(Effect.map(({ name }) => name))
+
+      expect(yield* add(committedRepo(join(emptyDir(), "web")))).toBe("web-2")
+      expect(yield* add(committedRepo(join(emptyDir(), "web")))).toBe("web-3")
+    }).pipe(Effect.provide(projectsLayer)),
+  )
+
+  it.live("keeps an ignored repository listed, but out of the project's usable repositories", () =>
+    Effect.gen(function* () {
+      const root = emptyDir()
+      for (const name of ["web", "api"]) committedRepo(join(root, name))
+      const project = yield* projectAt(root)
+      const setIgnored = (ignored: boolean) =>
+        Projects.use((projects) => projects.setRepositoryIgnored(project.id, "api", ignored))
+
+      yield* setIgnored(true)
+      expect(yield* repositoriesOf(project.id)).toContainEqual(discovered("api", join(root, "api"), { ignored: true }))
+      expect(yield* usableNames(project.id)).toStrictEqual(["web"])
+
+      yield* setIgnored(false)
+      expect(yield* usableNames(project.id)).toStrictEqual(["api", "web"])
+    }).pipe(Effect.provide(projectsLayer)),
+  )
+
+  it.live("removes an added folder from the list and leaves its files alone", () =>
+    Effect.gen(function* () {
+      const root = emptyDir()
+      committedRepo(join(root, "web"))
+      const sdk = committedRepo(join(emptyDir(), "sdk"))
+      writeFileSync(join(sdk, "README.md"), "sdk")
+      const project = yield* projectAt(root)
+      const added = yield* Projects.use((projects) => projects.addRepositoryFolder(project.id, sdk))
+
+      yield* Projects.use((projects) => projects.removeRepositoryFolder(project.id, added.name))
+
+      expect((yield* repositoriesOf(project.id)).map(({ name }) => name)).toStrictEqual(["web"])
+      expect(existsSync(join(sdk, ".git"))).toBe(true)
+      expect(existsSync(join(sdk, "README.md"))).toBe(true)
+    }).pipe(Effect.provide(projectsLayer)),
+  )
+})
+
+describe("Projects.rememberRepositories", () => {
+  it.live("keeps the last repositories picked in a project across edits", () =>
+    Effect.gen(function* () {
+      const root = emptyDir()
+      for (const name of ["web", "api"]) committedRepo(join(root, name))
+      const project = yield* projectAt(root)
+      expect(project).not.toHaveProperty("lastRepositories")
+      expect(yield* Projects.use((projects) => projects.get(project.id))).not.toHaveProperty("lastRepositories")
+
+      yield* Projects.use((projects) => projects.rememberRepositories(project.id, ["api"]))
+      yield* Projects.use((projects) => projects.update({ id: project.id, name: "renamed" }))
+
+      expect((yield* Projects.use((projects) => projects.get(project.id))).lastRepositories).toStrictEqual(["api"])
+      expect((yield* Projects.use((projects) => projects.list))[0]?.lastRepositories).toStrictEqual(["api"])
+    }).pipe(Effect.provide(projectsLayer)),
+  )
+})
 
 describe("Projects.create", () => {
   it.live("creates a folder that does not exist yet", () =>

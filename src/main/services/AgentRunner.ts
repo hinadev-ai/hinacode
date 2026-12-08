@@ -103,9 +103,10 @@ import { ThreadNaming } from "./ThreadNaming.ts"
 import { Projects } from "./Projects.ts"
 import { Threads, type UpdateThread } from "./Threads.ts"
 import { SourceControl } from "./SourceControl.ts"
-import { Worktrees } from "./Worktrees.ts"
+import { type CreateWorktreeError, Worktrees } from "./Worktrees.ts"
 import { AgentAccounts } from "./AgentAccounts.ts"
 import { type ActiveWorkspace, makeActiveWorkspace } from "./workspace.ts"
+import { makeProjectEnvironment } from "./projectEnvironment.ts"
 import { initialTurnState, step, type TurnEffect } from "./turnState.ts"
 
 const PERSIST_INTERVAL_MS = 500
@@ -146,6 +147,7 @@ type SendError =
   | PullRequestElsewhereError
   | PullRequestUrlInvalidError
   | RootBusyError
+  | CreateWorktreeError
 
 const resumeAt = (thread: Thread): Deadline => {
   const reset = thread.usageLimit?.reset
@@ -350,7 +352,10 @@ const withImagesSaved = (
   ).pipe(Effect.map((entries) => Object.fromEntries(entries)))
 }
 
-type TurnEnvironment = AgentEnvironment & { readonly unreadablePaths: ReadonlyArray<string> }
+type TurnEnvironment = AgentEnvironment & {
+  readonly unreadablePaths: ReadonlyArray<string>
+  readonly variables: Readonly<Record<string, string>>
+}
 
 const replaceLast = (messages: ReadonlyArray<Message>, message: Message) => [...messages.slice(0, -1), message]
 
@@ -374,6 +379,7 @@ const make = Effect.gen(function* () {
   const accounts = yield* AgentAccounts
   const projects = yield* Projects
   const activeWorkspace = yield* makeActiveWorkspace
+  const projectEnvironment = yield* makeProjectEnvironment
 
   const providers: Record<ProviderId, AgentProvider> = {
     claude: yield* ClaudeProvider,
@@ -597,28 +603,58 @@ const make = Effect.gen(function* () {
       }
     }).pipe(Effect.catch((error) => Effect.logWarning("thread secrets could not be written", thread.id, error)))
 
-  const readEnvironment = (thread: Thread, { cwd, rootPath }: ActiveWorkspace) =>
+  const repositoriesIn = (thread: Thread, workspace: ActiveWorkspace) =>
+    threads.checkouts(thread, workspace).pipe(
+      Effect.flatMap((checkouts) =>
+        Effect.forEach(
+          checkouts,
+          ({ name, path }) =>
+            Effect.all(
+              [gitOutput(path, ["branch", "--show-current"]), gitOutput(path, ["remote", "get-url", "origin"])],
+              { concurrency: "unbounded" },
+            ).pipe(
+              Effect.map(([branch, remote]) => ({
+                name,
+                path,
+                branch: Option.getOrNull(branch) || null,
+                remote: Option.getOrNull(remote) || null,
+              })),
+            ),
+          { concurrency: "unbounded" },
+        ),
+      ),
+    )
+
+  const readEnvironment = (thread: Thread, workspace: ActiveWorkspace) =>
     Effect.all(
       [
-        gitOutput(cwd, ["branch", "--show-current"]),
-        gitOutput(cwd, ["remote", "get-url", "origin"]),
+        gitOutput(workspace.cwd, ["branch", "--show-current"]),
+        gitOutput(workspace.cwd, ["remote", "get-url", "origin"]),
         scratch.ensure(thread),
         scratch.ensureTmp(thread.id),
         scratch.unreadableBy(thread.id),
+        projectEnvironment.values(thread.projectId),
       ],
       { concurrency: "unbounded" },
     ).pipe(
-      Effect.map(([branch, remote, scratchDirectory, tmpDirectory, unreadablePaths]): TurnEnvironment => ({
-        gitRepository: Option.isSome(branch),
-        branch: Option.getOrNull(branch) || null,
-        cwd,
-        rootPath,
-        remote: Option.getOrNull(remote) || null,
-        platform: process.platform,
-        scratchDirectory,
-        tmpDirectory,
-        unreadablePaths,
-      })),
+      Effect.flatMap(([branch, remote, scratchDirectory, tmpDirectory, unreadablePaths, variables]) =>
+        repositoriesIn(thread, workspace).pipe(
+          Effect.map((repositories): TurnEnvironment => ({
+            gitRepository: Option.isSome(branch),
+            branch: Option.getOrNull(branch) || null,
+            cwd: workspace.cwd,
+            rootPath: workspace.rootPath,
+            remote: Option.getOrNull(remote) || null,
+            platform: process.platform,
+            scratchDirectory,
+            tmpDirectory,
+            unreadablePaths,
+            repositories,
+            variables,
+            environmentVariables: Object.keys(variables),
+          })),
+        ),
+      ),
     )
 
   const sessionInput = (
@@ -648,6 +684,7 @@ const make = Effect.gen(function* () {
         mcpServer,
         instructions: yield* subagentInstructions(experimental, environment),
         unreadablePaths: environment.unreadablePaths,
+        environment: environment.variables,
       }
       return input
     })
@@ -667,11 +704,12 @@ const make = Effect.gen(function* () {
   const makeTurn = (
     thread: Thread,
     provider: AgentProvider,
-    cwd: string,
+    workspace: ActiveWorkspace,
     home: AccountHome | null,
     initial: Message,
     stop: Deferred.Deferred<void>,
   ) => {
+    const { cwd } = workspace
     let turnMessages: ReadonlyArray<Message> = [initial]
     let state = initialTurnState(thread.providerSessionId)
     let persistedAt = Date.now()
@@ -733,7 +771,7 @@ const make = Effect.gen(function* () {
       })
 
     const recordTurnEnd = threads
-      .captureWorkingTree(cwd)
+      .captureWorkingTree(thread, workspace)
       .pipe(Effect.flatMap((tree) => threads.recordTurnEnd({ threadId: thread.id, tree })))
 
     const perform = (effect: TurnEffect) => {
@@ -1137,6 +1175,7 @@ const make = Effect.gen(function* () {
           mcpServer,
           instructions,
           unreadablePaths: environment.unreadablePaths,
+          environment: environment.variables,
         })
         .pipe(
           Stream.runForEach(forward),
@@ -1265,7 +1304,7 @@ const make = Effect.gen(function* () {
             const provider = providers[thread.provider]
             const home = yield* accounts.home(thread.accountId)
             const workspace = yield* activeWorkspace(threadId)
-            const { cwd, worktreeId } = workspace
+            const { worktreeId } = workspace
             if (sentToWorktreeId !== null && worktreeId !== sentToWorktreeId) {
               return yield* new AgentError({
                 provider: "hinacode",
@@ -1273,7 +1312,7 @@ const make = Effect.gen(function* () {
               })
             }
             const [tree, environment] = yield* Effect.all(
-              [threads.captureWorkingTree(cwd), readEnvironment(thread, workspace)],
+              [threads.captureWorkingTree(thread, workspace), readEnvironment(thread, workspace)],
               {
                 concurrency: "unbounded",
               },
@@ -1301,7 +1340,12 @@ const make = Effect.gen(function* () {
             yield* publishTranscript({ type: "message.created", message: user })
             yield* publishTranscript({ type: "message.created", message: assistant })
             yield* push.publish({ type: "thread.updated", thread: running })
-            return { thread, environment, agentPrompt, turn: makeTurn(thread, provider, cwd, home, assistant, stop) }
+            return {
+              thread,
+              environment,
+              agentPrompt,
+              turn: makeTurn(thread, provider, workspace, home, assistant, stop),
+            }
           }),
         )
         if (admitted === null) return false
@@ -1718,11 +1762,11 @@ const make = Effect.gen(function* () {
           if (thread.status === "archived") return null
           if (thread.provider !== source.id || thread.providerSessionId !== sessionId) return null
           const home = yield* accounts.home(thread.accountId)
-          const { cwd } = yield* activeWorkspace(threadId)
+          const workspace = yield* activeWorkspace(threadId)
           const assistant = openAssistantMessage(threadId, yield* nowIso)
           yield* insertMessage(assistant)
           yield* updateThread({ id: threadId, status: "running" })
-          return makeTurn(thread, source, cwd, home, assistant, Deferred.makeUnsafe<void>())
+          return makeTurn(thread, source, workspace, home, assistant, Deferred.makeUnsafe<void>())
         }).pipe(worktrees.exclusive, exclusive(threadId))
         if (turn === null) return
         activeTurns.set(threadId, turn)

@@ -148,6 +148,7 @@ interface Session extends MapState, ApprovalSession {
   fastMode: boolean
   readonly autoCompactTokens: number | null
   readonly launch: Readonly<Record<string, string>>
+  readonly environment: Readonly<Record<string, string>>
   readonly settingsFile: string
   permissionMode: PermissionMode
   unconfirmedLaunchMode: PermissionMode | null
@@ -743,7 +744,12 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
               options: {
                 ...base,
                 // FIXME: session_state_changed idle is the CLI's only signal that background sub-agents are done
-                env: { ...base.env, ...tmpEnv(input.tmpDirectory), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1" },
+                env: {
+                  ...base.env,
+                  ...input.environment,
+                  ...tmpEnv(input.tmpDirectory),
+                  CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1",
+                },
                 cwd: input.cwd,
                 model: input.model,
                 ...(effort === null ? {} : { effort }),
@@ -793,6 +799,7 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
           fastMode: input.fastMode,
           autoCompactTokens: input.autoCompactTokens,
           launch,
+          environment: input.environment,
           settingsFile,
           permissionMode: mode,
           unconfirmedLaunchMode: mode,
@@ -861,6 +868,7 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
           if (
             sameContext(existing, input) &&
             sameLaunch(existing.launch, launch) &&
+            sameLaunch(existing.environment, input.environment) &&
             existing.autoCompactTokens === input.autoCompactTokens
           )
             return claim(existing)

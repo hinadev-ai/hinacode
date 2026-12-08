@@ -62,6 +62,9 @@ test("a worktree whose folder is gone shows no ports section to retry", async ()
       status: "ready",
       setupLog: "",
       createdAt: "2026-11-01T00:00:00.000Z",
+      repositories: [],
+      links: [],
+      setupEntries: [],
     },
   ])
   await render(<DetailsView thread={thread} />)

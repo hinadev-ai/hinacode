@@ -35,6 +35,7 @@ const resume = (threadId: string): RunTurnInput => ({
   mcpServer: { url: "http://127.0.0.1:1/mcp", headers: { authorization: "Bearer test" } },
   instructions: "",
   unreadablePaths: [],
+  environment: {},
 })
 
 describe("agentProviders", () => {

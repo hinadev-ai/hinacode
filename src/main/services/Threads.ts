@@ -34,6 +34,7 @@ import { parseGitHubRepository } from "../../shared/github.ts"
 import { nowIso } from "./clock.ts"
 import {
   type FolderMissingError,
+  MultiRepositoryUnsupportedError,
   NotFoundError,
   type PersistenceError,
   persistence,
@@ -52,13 +53,46 @@ import { GitHub, type GitHubError } from "./GitHub.ts"
 import { Projects } from "./Projects.ts"
 import { Scratch } from "./Scratch.ts"
 import { Secrets, threadSecretPrefix } from "./Secrets.ts"
-import { changedPaths, diffTrees, diffWorkingTree, snapshotWorkingTree } from "./workingTree.ts"
+import { isUsable } from "./childRepositories.ts"
+import {
+  changedPaths,
+  diffTrees,
+  diffWorkingTree,
+  joinChanges,
+  RepositoryTrees,
+  SingleTree,
+  snapshotWorkingTree,
+  TurnTrees,
+} from "./workingTree.ts"
 import { Settings } from "./Settings.ts"
 import { Terminals } from "./Terminals.ts"
-import { makeActiveWorkspace } from "./workspace.ts"
-import { Worktrees } from "./Worktrees.ts"
+import { type ActiveWorkspace, makeActiveWorkspace } from "./workspace.ts"
+import { type CreateWorktreeError, Worktrees } from "./Worktrees.ts"
 
 const MAX_LISTED_FILES = 50_000
+
+export interface Checkout {
+  readonly name: string
+  readonly path: string
+}
+
+type TurnFolder = Pick<ActiveWorkspace, "cwd" | "worktreeId">
+
+interface TurnPart {
+  readonly cwd: string
+  readonly prefix: string
+  readonly base: string
+  readonly end: string | null
+}
+
+interface TurnParts {
+  readonly parts: ReadonlyArray<TurnPart>
+  readonly addedRepositories: ReadonlyArray<string>
+}
+
+const NO_PARTS: TurnParts = { parts: [], addedRepositories: [] }
+
+const encodeTurnTrees = Schema.encodeSync(TurnTrees)
 
 export const randomName = () => `thread-${randomUUID().slice(0, 5)}`
 
@@ -79,7 +113,9 @@ interface CreateThread {
   readonly effort?: string | null | undefined
   readonly fastMode?: boolean | undefined
   readonly accessMode?: AccessMode | undefined
-  readonly worktree?: { readonly branch: string; readonly baseRef: string } | undefined
+  readonly worktree?:
+    | { readonly branch: string; readonly baseRef: string; readonly repositories?: ReadonlyArray<string> }
+    | undefined
   readonly createdBy?: string | undefined
   readonly parentId?: string | undefined
 }
@@ -132,19 +168,21 @@ const startsWork = (from: ThreadStatus, to: ThreadStatus) =>
 const onlyArranges = (input: UpdateThread) =>
   Object.entries(input).every(([key, value]) => arranging.has(key) || value === undefined)
 
+const unsupportedInRepositories = (mode: WorkspaceChoice["mode"], target: CheckoutTarget) => {
+  if (target._tag === "pullRequest") return "starting from a pull request"
+  return mode === "local" && target.ref.trim() !== "" ? "switching branches" : null
+}
+
 export class Threads extends Context.Service<
   Threads,
   {
     readonly list: Effect.Effect<ReadonlyArray<Thread>, PersistenceError>
     readonly onAccount: (accountId: string) => Effect.Effect<ReadonlyArray<Thread>, PersistenceError>
     readonly get: (id: string) => Effect.Effect<Thread, PersistenceError | NotFoundError>
-    readonly create: (input: CreateThread) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError>
+    readonly create: (input: CreateThread) => Effect.Effect<Thread, CreateWorktreeError>
     readonly update: (input: UpdateThread) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly writes: Effect.Effect<Stream.Stream<Thread>, never, Scope.Scope>
-    readonly fork: (
-      threadId: string,
-      messageId?: string,
-    ) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError | PlatformError.PlatformError>
+    readonly fork: (threadId: string, messageId?: string) => Effect.Effect<Thread, CreateWorktreeError>
     readonly sidechat: (threadId: string) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly sidechatOf: (threadId: string) => Effect.Effect<Option.Option<Thread>, PersistenceError>
     readonly rebaseSidechat: (
@@ -156,16 +194,14 @@ export class Threads extends Context.Service<
       id: string,
     ) => Effect.Effect<ReadonlyArray<string>, PersistenceError | NotFoundError | FolderMissingError | CommandError>
     readonly started: (id: string) => Effect.Effect<boolean, PersistenceError>
-    readonly draft: (input: DraftThread) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError>
+    readonly draft: (input: DraftThread) => Effect.Effect<Thread, CreateWorktreeError>
     readonly promoteDraft: (id: string) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly prepareWorkspace: (
       id: string,
       choice: WorkspaceChoice,
     ) => Effect.Effect<
       { readonly thread: Thread; readonly pullRequestUrl: string | null },
-      | PersistenceError
-      | NotFoundError
-      | CommandError
+      | CreateWorktreeError
       | ThreadStartedError
       | GitHubError
       | Schema.SchemaError
@@ -218,14 +254,21 @@ export class Threads extends Context.Service<
       | PlatformError.PlatformError
       | ThreadBusyError
     >
-    readonly captureWorkingTree: (cwd: string) => Effect.Effect<string | null>
+    readonly checkouts: (
+      thread: Pick<Thread, "projectId">,
+      folder: TurnFolder,
+    ) => Effect.Effect<ReadonlyArray<Checkout>, PersistenceError | NotFoundError>
+    readonly captureWorkingTree: (
+      thread: Pick<Thread, "projectId">,
+      folder: TurnFolder,
+    ) => Effect.Effect<TurnTrees | null>
     readonly recordTurnBase: (input: {
       readonly threadId: string
-      readonly tree: string | null
+      readonly tree: TurnTrees | null
     }) => Effect.Effect<void, PersistenceError>
     readonly recordTurnEnd: (input: {
       readonly threadId: string
-      readonly tree: string | null
+      readonly tree: TurnTrees | null
     }) => Effect.Effect<void, PersistenceError>
     readonly resetInterrupted: Effect.Effect<void, PersistenceError>
   }
@@ -301,7 +344,7 @@ const make = Effect.gen(function* () {
 
   const findTurnTrees = SqlSchema.findOne({
     Request: Schema.String,
-    Result: Schema.Struct({ turnBaseTree: Schema.NullOr(Schema.String), turnEndTree: Schema.NullOr(Schema.String) }),
+    Result: Schema.Struct({ turnBaseTree: Schema.NullOr(TurnTrees), turnEndTree: Schema.NullOr(TurnTrees) }),
     execute: (id) => sql`SELECT turn_base_tree, turn_end_tree FROM thread WHERE id = ${id}`,
   })
 
@@ -426,6 +469,9 @@ const make = Effect.gen(function* () {
       if (source.worktreeId === null) return null
       const worktree = yield* worktrees.get(source.worktreeId)
       if (worktree.status === "removed") return worktree.id
+      if (worktree.repositories.length > 0) {
+        return yield* new MultiRepositoryUnsupportedError({ operation: "forking a thread" })
+      }
       const workingTree = yield* snapshotWorkingTree(worktree.path).pipe(Effect.provideContext(gitContext))
       const forked = yield* worktrees.create({
         projectId: source.projectId,
@@ -695,7 +741,12 @@ const make = Effect.gen(function* () {
       return { worktree: yield* worktrees.createFromPullRequest(projectId, head), pullRequestUrl: head.url }
     })
 
-  const attachWorktree = (thread: Thread, target: CheckoutTarget) =>
+  const attachWorktree = (
+    thread: Thread,
+    target: CheckoutTarget,
+    multiRepository: boolean,
+    repositories: ReadonlyArray<string> | undefined,
+  ) =>
     Effect.gen(function* () {
       const { worktree, pullRequestUrl } =
         target._tag === "pullRequest"
@@ -704,7 +755,8 @@ const make = Effect.gen(function* () {
               worktree: yield* worktrees.create({
                 projectId: thread.projectId,
                 branch: `hinacode/${slugifyBranch(thread.title) || randomName()}`,
-                baseRef: target.ref.trim() || (yield* worktrees.currentBranch(thread.projectId)),
+                baseRef: target.ref.trim() || (multiRepository ? "" : yield* worktrees.currentBranch(thread.projectId)),
+                repositories,
               }),
               pullRequestUrl: null,
             }
@@ -715,11 +767,16 @@ const make = Effect.gen(function* () {
       return { thread: { ...thread, worktreeId: worktree.id, updatedAt }, pullRequestUrl }
     })
 
-  const prepareWorkspace = (id: string, { mode, target }: WorkspaceChoice) =>
+  const prepareWorkspace = (id: string, { mode, target, repositories }: WorkspaceChoice) =>
     Effect.gen(function* () {
       const thread = yield* get(id)
       if (thread.worktreeId !== null || (yield* started(id))) return yield* new ThreadStartedError({ id })
-      return yield* mode === "local" ? checkoutRoot(thread, target) : attachWorktree(thread, target)
+      const multiRepository = (yield* projects.repositories(thread.projectId)).length > 0
+      const unsupported = multiRepository ? unsupportedInRepositories(mode, target) : null
+      if (unsupported !== null) return yield* new MultiRepositoryUnsupportedError({ operation: unsupported })
+      return yield* mode === "local"
+        ? checkoutRoot(thread, target)
+        : attachWorktree(thread, target, multiRepository, repositories)
     })
 
   const listFiles = (id: string) =>
@@ -743,7 +800,7 @@ const make = Effect.gen(function* () {
         return worktreeId === null ? null : yield* worktrees.changes(worktreeId)
       }
       const turn = yield* lastTurn(yield* get(id))
-      return turn === null ? null : yield* turnChanges(turn)
+      return turn === null ? null : yield* turnChanges(turn.parts)
     })
 
   const lastTurn = (thread: Thread) =>
@@ -752,22 +809,38 @@ const make = Effect.gen(function* () {
         Effect.mapError(persistence("threads.lastTurn")),
       )
       if (base === null || (end === null && !isThreadBusy(thread.status))) return null
-      const { cwd } = yield* activeWorkspace(thread.id)
-      return { base, end, cwd }
+      const workspace = yield* activeWorkspace(thread.id)
+      if (workspace.worktreeRemoved) return null
+      return { end, ...(yield* turnParts(thread, workspace, base, end)) }
     })
 
-  const turnChanges = ({ base, end, cwd }: { base: string; end: string | null; cwd: string }) =>
-    (end === null ? diffWorkingTree(cwd, Effect.succeed(base)) : diffTrees(cwd, base, end)).pipe(
-      Effect.provideContext(gitContext),
-    )
-
-  const undoTurn = (id: string) =>
+  const turnParts = (thread: Thread, workspace: ActiveWorkspace, base: TurnTrees, end: TurnTrees | null) =>
     Effect.gen(function* () {
-      const thread = yield* get(id)
-      if (isThreadBusy(thread.status)) return yield* new ThreadBusyError({ id })
-      const turn = yield* lastTurn(thread)
-      if (turn === null || turn.end === null) return { undone: [], kept: [] }
-      const { base, end, cwd } = turn
+      if (base._tag === "single") {
+        if (end?._tag === "repositories") return NO_PARTS
+        return { ...NO_PARTS, parts: [{ cwd: workspace.cwd, prefix: "", base: base.tree, end: end?.tree ?? null }] }
+      }
+      if (end?._tag === "single") return NO_PARTS
+      const endTrees = end?.trees ?? null
+      const parts = (yield* checkouts(thread, workspace)).flatMap(({ name, path }): ReadonlyArray<TurnPart> => {
+        const from = base.trees[name]
+        const to = endTrees === null ? null : endTrees[name]
+        return from === undefined || to === undefined ? [] : [{ cwd: path, prefix: `${name}/`, base: from, end: to }]
+      })
+      const addedRepositories = Object.keys(endTrees ?? {}).filter((name) => !Object.hasOwn(base.trees, name))
+      return { parts, addedRepositories }
+    })
+
+  const turnChanges = (parts: ReadonlyArray<TurnPart>) =>
+    Effect.forEach(
+      parts,
+      ({ cwd, prefix, base, end }) =>
+        end === null ? diffWorkingTree(cwd, Effect.succeed(base), prefix) : diffTrees(cwd, base, end, prefix),
+      { concurrency: "unbounded" },
+    ).pipe(Effect.map(joinChanges), Effect.provideContext(gitContext))
+
+  const undoIn = ({ cwd, prefix, base, end }: TurnPart & { readonly end: string }) =>
+    Effect.gen(function* () {
       const [{ files }, changedSinceTurn] = yield* Effect.all(
         [
           diffTrees(cwd, base, end),
@@ -789,27 +862,64 @@ const make = Effect.gen(function* () {
           env: { GIT_LITERAL_PATHSPECS: "1" },
         })
       }
-      yield* recordTurnBase({ threadId: id, tree: null })
       return {
-        undone: undone.map((file) => file.path),
-        kept: files.filter((file) => changedSince.has(file.path)).map((file) => file.path),
+        undone: undone.map((file) => `${prefix}${file.path}`),
+        kept: files.filter((file) => changedSince.has(file.path)).map((file) => `${prefix}${file.path}`),
       }
     })
 
-  const captureWorkingTree = (cwd: string) =>
-    snapshotWorkingTree(cwd).pipe(
+  const undoTurn = (id: string) =>
+    Effect.gen(function* () {
+      const thread = yield* get(id)
+      if (isThreadBusy(thread.status)) return yield* new ThreadBusyError({ id })
+      const turn = yield* lastTurn(thread)
+      if (turn === null || turn.end === null) return { undone: [], kept: [] }
+      const ended = turn.parts.flatMap(({ end, ...part }) => (end === null ? [] : [{ ...part, end }]))
+      const results = yield* Effect.forEach(ended, undoIn, { concurrency: "unbounded" })
+      yield* recordTurnBase({ threadId: id, tree: null })
+      return {
+        undone: results.flatMap((result) => result.undone),
+        kept: [...results.flatMap((result) => result.kept), ...turn.addedRepositories.map((name) => `${name}/`)],
+      }
+    })
+
+  const checkouts = (thread: Pick<Thread, "projectId">, { cwd, worktreeId }: TurnFolder) =>
+    worktreeId === null
+      ? projects
+          .repositories(thread.projectId)
+          .pipe(Effect.map((repositories) => repositories.filter(isUsable).map(({ name, path }) => ({ name, path }))))
+      : worktrees
+          .get(worktreeId)
+          .pipe(Effect.map(({ repositories }) => repositories.map(({ name }) => ({ name, path: join(cwd, name) }))))
+
+  const captureWorkingTree = (thread: Pick<Thread, "projectId">, folder: TurnFolder) =>
+    Effect.gen(function* () {
+      const found = yield* checkouts(thread, folder)
+      if (found.length === 0) return SingleTree.make({ tree: yield* snapshotWorkingTree(folder.cwd) })
+      const snapshots = yield* Effect.forEach(
+        found,
+        ({ name, path }) =>
+          snapshotWorkingTree(path).pipe(
+            Effect.map((tree) => [[name, tree] as const]),
+            Effect.orElseSucceed(() => []),
+          ),
+        { concurrency: "unbounded" },
+      )
+      const trees = snapshots.flat()
+      return trees.length === 0 ? null : RepositoryTrees.make({ trees: Object.fromEntries(trees) })
+    }).pipe(
       Effect.provideContext(gitContext),
       Effect.orElseSucceed(() => null),
     )
 
   const recordTurnBase: typeof Threads.Service.recordTurnBase = ({ threadId, tree }) =>
-    sql`UPDATE thread SET turn_base_tree = ${tree}, turn_end_tree = NULL WHERE id = ${threadId}`.pipe(
+    sql`UPDATE thread SET turn_base_tree = ${tree === null ? null : encodeTurnTrees(tree)}, turn_end_tree = NULL WHERE id = ${threadId}`.pipe(
       Effect.mapError(persistence("threads.recordTurnBase")),
       Effect.asVoid,
     )
 
   const recordTurnEnd: typeof Threads.Service.recordTurnEnd = ({ threadId, tree }) =>
-    sql`UPDATE thread SET turn_end_tree = ${tree} WHERE id = ${threadId}`.pipe(
+    sql`UPDATE thread SET turn_end_tree = ${tree === null ? null : encodeTurnTrees(tree)} WHERE id = ${threadId}`.pipe(
       Effect.mapError(persistence("threads.recordTurnEnd")),
       Effect.asVoid,
     )
@@ -957,6 +1067,7 @@ const make = Effect.gen(function* () {
     listFiles,
     changes,
     undoTurn,
+    checkouts,
     captureWorkingTree,
     recordTurnBase,
     recordTurnEnd,

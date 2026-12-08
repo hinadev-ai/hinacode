@@ -29,6 +29,8 @@ const project = (id: string, kind: Project["kind"]): Project => ({
   linearReview: false,
   kind,
   actions: [],
+  repositoryFolders: [],
+  ignoredRepositories: [],
 })
 
 const thread: Thread = {

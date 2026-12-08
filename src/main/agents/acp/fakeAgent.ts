@@ -207,6 +207,13 @@ const prompt = async (message: Message) => {
     send({ method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk" } } })
   }
   if (text === "malformed") return send({ id: message.id, result: { stopReason: 42 } })
+  if (text === "env") {
+    update(sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: `${process.env["API_TOKEN"]} ${process.env["FAKE_ACP_LOG"]}` },
+    })
+    return send({ id: message.id, result: { stopReason: "end_turn" } })
+  }
   if (text === "tmp") {
     const { TMPDIR, TMP, TEMP } = process.env
     update(sessionId, {

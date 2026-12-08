@@ -13,7 +13,6 @@ import type {
   OpenerId,
   PermissionRequestOutcome,
   OpenPullRequest,
-  Project,
   PullRequestDetail,
   PullRequestListItem,
   Thread,
@@ -31,7 +30,7 @@ import { ArtifactInspector } from "./services/ArtifactInspector.ts"
 import { Artifacts } from "./services/Artifacts.ts"
 import { Attachments } from "./services/Attachments.ts"
 import { Browser } from "./services/Browser.ts"
-import { UnknownRootError } from "./services/errors.ts"
+import { NotFoundError, UnknownRootError } from "./services/errors.ts"
 import { ClientSettings } from "./services/ClientSettings.ts"
 import { BoatMachines } from "./services/boat/BoatMachines.ts"
 import { Environments } from "./services/Environments.ts"
@@ -41,7 +40,7 @@ import { completeDirectory } from "./services/directoryCompletion.ts"
 import { Git } from "./services/Git.ts"
 import { Favicons } from "./services/Favicons.ts"
 import { GitHub, pullRequestFiles } from "./services/GitHub.ts"
-import { type RepositoryRoot, SourceControl } from "./services/SourceControl.ts"
+import { SourceControl } from "./services/SourceControl.ts"
 import { codeHostOfUrl } from "../shared/codeHost.ts"
 import { Routines } from "./services/routines/Routines.ts"
 import { Linear } from "./services/Linear.ts"
@@ -53,6 +52,7 @@ import { networkAddresses } from "./network.ts"
 import { RemoteAccess } from "./remote/access.ts"
 import { Relay } from "./remote/relay.ts"
 import { Projects } from "./services/Projects.ts"
+import { makeProjectEnvironment } from "./services/projectEnvironment.ts"
 import { PullRequestGuides } from "./services/PullRequestGuides.ts"
 import { PullRequests } from "./services/PullRequests.ts"
 import { RelayAccount } from "./services/RelayAccount.ts"
@@ -164,14 +164,21 @@ const rememberNewThreadOptions = (thread: Thread) =>
     )
   })
 
-const rememberWorkspaceMode = (threadId: string, mode: WorkspaceChoice["mode"]) =>
+const rememberWorkspace = (threadId: string, workspace: WorkspaceChoice | undefined) =>
   Effect.gen(function* () {
     const thread = yield* Threads.use((threads) => threads.get(threadId))
     const project = yield* Projects.use((projects) => projects.get(thread.projectId))
     const first = thread.worktreeId === null && !(yield* Threads.use((threads) => threads.started(threadId)))
-    return first && project.kind === "folder"
-      ? Settings.use((service) => service.set({ defaultWorkspaceMode: mode })).pipe(Effect.asVoid)
-      : Effect.void
+    if (!first || project.kind !== "folder") return Effect.void
+    const mode = workspace?.mode ?? "local"
+    const repositories = mode === "worktree" ? workspace?.repositories : undefined
+    return Settings.use((service) => service.set({ defaultWorkspaceMode: mode })).pipe(
+      Effect.andThen(
+        repositories === undefined
+          ? Effect.void
+          : Projects.use((projects) => projects.rememberRepositories(project.id, repositories)),
+      ),
+    )
   })
 
 const knownRoot = (root: string) =>
@@ -193,7 +200,19 @@ const toOpenPullRequest = ({ number, title, headRefName, author, status }: PullR
   isDraft: status === "draft",
 })
 
-const repositoryRoots = (project: Project): ReadonlyArray<RepositoryRoot> => [{ path: project.rootPath, folder: null }]
+const pullRequestsFolder = (projectId: string, repository: string | undefined) =>
+  Projects.use((projects) =>
+    repository === undefined
+      ? projects.get(projectId).pipe(Effect.map(({ rootPath }) => rootPath))
+      : projects.repositories(projectId).pipe(
+          Effect.flatMap((repositories) => {
+            const found = repositories.find(({ name }) => name === repository)
+            return found === undefined
+              ? Effect.fail(new NotFoundError({ entity: "repository", id: repository }))
+              : Effect.succeed(found.path)
+          }),
+        ),
+  )
 
 const announceThread = (thread: Thread) => Events.use((events) => events.publish({ type: "thread.updated", thread }))
 
@@ -228,11 +247,11 @@ const handlers: Handlers = {
       const threads = (yield* Threads.use((service) => service.list)).filter((thread) => thread.projectId === id)
       yield* Effect.forEach(threads, (thread) => closeTerminals(thread.id))
       yield* Projects.use((projects) => projects.remove(id))
+      yield* Effect.flatMap(makeProjectEnvironment, (environment) => environment.clear(id))
       yield* Effect.forEach(threads, (thread) =>
         Events.use((events) => events.publish({ type: "thread.removed", id: thread.id })),
       )
     }),
-
   "threads.list": () => Threads.use((threads) => threads.list),
   "threads.create": ({ projectId, title, provider: chosenProvider, model, effort, accessMode, worktree, createdBy }) =>
     Effect.gen(function* () {
@@ -305,14 +324,12 @@ const handlers: Handlers = {
       ),
       Effect.asVoid,
     ),
-
   "threads.resumeAtReset": ({ id, enabled }) => AgentRunner.use((runner) => runner.resumeAtReset(id, enabled)),
   "threads.continue": ({ threadId }) => AgentRunner.use((runner) => runner.continueInterrupted(threadId)),
   "threads.switchAccount": ({ id, accountId, resend }) =>
     AgentRunner.use((runner) => runner.switchAccount(id, accountId, { resend: resend ?? false })).pipe(
       Effect.tap(rememberNewThreadOptions),
     ),
-
   "worktrees.list": () => Worktrees.use((worktrees) => worktrees.list),
   "worktrees.create": (input) => Worktrees.use((worktrees) => worktrees.create(input)),
   "worktrees.remove": ({ id, deleteBranch }) => Worktrees.use((worktrees) => worktrees.remove(id, deleteBranch)),
@@ -339,10 +356,10 @@ const handlers: Handlers = {
   "projects.defaultBranch": ({ id }) => Worktrees.use((worktrees) => worktrees.defaultBranch(id)),
   "projects.branches": ({ id }) => Worktrees.use((worktrees) => worktrees.branches(id)),
   "projects.fetch": ({ id }) => Worktrees.use((worktrees) => worktrees.fetch(id)),
-  "projects.pullRequests": ({ id }) =>
-    Projects.use((projects) => projects.get(id)).pipe(
-      Effect.flatMap(({ rootPath }) =>
-        SourceControl.use((sourceControl) => sourceControl.pullRequests([{ path: rootPath, folder: null }])),
+  "projects.pullRequests": ({ id, repository }) =>
+    pullRequestsFolder(id, repository).pipe(
+      Effect.flatMap((path) =>
+        SourceControl.use((sourceControl) => sourceControl.pullRequests([{ path, folder: null }])),
       ),
       Effect.map((groups) => groups.flatMap((group) => group.pullRequests).map(toOpenPullRequest)),
       Effect.catchTags({
@@ -353,10 +370,8 @@ const handlers: Handlers = {
       }),
     ),
   "projects.repositoryPullRequests": ({ id, fresh }) =>
-    Projects.use((projects) => projects.get(id)).pipe(
-      Effect.flatMap((project) =>
-        SourceControl.use((sourceControl) => sourceControl.pullRequests(repositoryRoots(project), { fresh })),
-      ),
+    Projects.use((projects) => projects.repositoryRoots(id)).pipe(
+      Effect.flatMap((roots) => SourceControl.use((sourceControl) => sourceControl.pullRequests(roots, { fresh }))),
     ),
   "projects.searchPullRequests": ({ id, query }) =>
     Effect.gen(function* () {
@@ -382,7 +397,6 @@ const handlers: Handlers = {
     desktop
       ? Effect.map(downloadProjectFile(root, path, desktop.downloadsFolder), (saved) => ({ path: saved }))
       : Effect.fail({ _tag: "DesktopOnly", message: "Downloads need the desktop app." }),
-
   "settings.get": () => Settings.use((settings) => settings.get),
   "settings.set": (patch) => Settings.use((settings) => settings.set(patch)),
   "clientSettings.get": () => ClientSettings.use((settings) => settings.get),
@@ -430,7 +444,6 @@ const handlers: Handlers = {
   "notifications.permission": (_, desktop) => desktop?.notificationPermission ?? Effect.succeed("unknown" as const),
   "notifications.askPermission": ({ title, body }, desktop) =>
     desktop?.askNotificationPermission(title, body) ?? Effect.succeed("noAnswer" as const),
-
   "models.list": ({ provider }) => AgentRunner.use((runner) => runner.listModels(provider)),
   "agents.account": ({ provider, accountId, refresh }) =>
     AgentLogins.use((logins) => logins.account(provider, accountId, { refresh })),
@@ -473,11 +486,9 @@ const handlers: Handlers = {
   "fs.watch": ({ root, paths }) => Files.use((files) => files.watch(root, paths)),
   "fs.completeDirectory": ({ path }) => completeDirectory(path),
   "dialog.pickFolder": (_, desktop) => desktop?.pickFolder ?? Effect.succeed(null),
-
   "updates.status": () => Updates.use((updates) => updates.status),
   "updates.check": () => Updates.use((updates) => updates.check),
   "updates.install": () => Updates.use((updates) => updates.install),
-
   "threads.transcript": ({ threadId, compact = false, page }) =>
     AgentRunner.use((runner) => runner.transcript(threadId)).pipe(
       Effect.map((transcript) => {
@@ -490,7 +501,7 @@ const handlers: Handlers = {
   "threads.toolOutput": (input) => AgentRunner.use((runner) => runner.toolOutput(input)),
   "threads.send": ({ threadId, prompt, attachments = [], workspace }) =>
     Effect.gen(function* () {
-      const remember = yield* rememberWorkspaceMode(threadId, workspace?.mode ?? "local")
+      const remember = yield* rememberWorkspace(threadId, workspace)
       if ((yield* Threads.use((threads) => threads.get(threadId))).status === "archived") {
         const thread = yield* Threads.use((threads) => threads.unarchive(threadId))
         yield* Events.use((events) => events.publish({ type: "thread.updated", thread }))
@@ -516,7 +527,6 @@ const handlers: Handlers = {
   "questions.respond": ({ requestId, answers }) =>
     AgentRunner.use((runner) => runner.respondQuestion(requestId, answers)),
   "secrets.respond": ({ requestId, value }) => AgentRunner.use((runner) => runner.respondSecret(requestId, value)),
-
   "secrets.has": ({ name }) => Secrets.use((secrets) => secrets.has(name)),
   "secrets.storage": () => Secrets.use((secrets) => Effect.succeed(secrets.backend)),
   "secrets.set": ({ name, value }) => Secrets.use((secrets) => secrets.set(name, value)),
@@ -538,7 +548,8 @@ const handlers: Handlers = {
   "pullRequests.list": ({ threadId }) => PullRequests.use((pullRequests) => pullRequests.list(threadId)),
   "pullRequests.all": () => PullRequests.use((pullRequests) => pullRequests.listAll),
   "pullRequests.unlink": ({ threadId, url }) => PullRequests.use((pullRequests) => pullRequests.unlink(threadId, url)),
-  "pullRequests.create": ({ threadId }) => PullRequests.use((pullRequests) => pullRequests.create(threadId)),
+  "pullRequests.create": ({ threadId, repository }) =>
+    PullRequests.use((pullRequests) => pullRequests.create(threadId, repository)),
   "pullRequests.watch": ({ threadId, url }) => PullRequests.use((pullRequests) => pullRequests.watch(threadId, url)),
   "pullRequests.unwatch": ({ threadId, url }) =>
     PullRequests.use((pullRequests) => pullRequests.unwatch(threadId, url)),
@@ -588,7 +599,6 @@ const handlers: Handlers = {
   "terminal.close": ({ id }) => Terminals.use((terminals) => terminals.close(id)),
   "terminal.list": ({ threadId }) => Terminals.use((terminals) => terminals.list(threadId)),
   "terminal.attach": ({ id, since }) => Terminals.use((terminals) => terminals.attach(id, since)),
-
   "devices.list": () => Devices.use((devices) => devices.list()),
   "devices.checks": ({ hub }) =>
     hub === undefined ? Devices.use((devices) => devices.checks()) : callHub(hub, "devices.checks", {}),
@@ -657,11 +667,9 @@ const handlers: Handlers = {
         }),
       )
     }),
-
   "attachments.stage": ({ threadId, source }) => Attachments.use((attachments) => attachments.stage(threadId, source)),
   "attachments.read": ({ path }) => Attachments.use((attachments) => attachments.read(path)),
   "dialog.pickFiles": (_, desktop) => desktop?.pickFiles ?? Effect.succeed([]),
-
   "routines.list": () => Routines.use((routines) => routines.list),
   "artifacts.list": () => Artifacts.use((artifacts) => artifacts.list),
   "artifacts.file": ({ id, path }) => Artifacts.use((artifacts) => artifacts.preview(id, path)),
@@ -690,7 +698,6 @@ const handlers: Handlers = {
   "routines.rotateWebhookSecret": () => Routines.use((routines) => routines.rotateWebhookSecret),
   "commands.forProject": ({ projectId, provider }) =>
     AgentRunner.use((runner) => runner.listProjectCommands(projectId, provider)),
-
   "network.addresses": () => Effect.sync(() => networkAddresses()),
   "system.resources": () =>
     Effect.gen(function* () {
@@ -711,6 +718,24 @@ const handlers: Handlers = {
   "remote.devices": () => RemoteAccess.use((remote) => remote.devices),
   "remote.devices.approve": ({ code }) => RemoteAccess.use((remote) => remote.approve(code)),
   "remote.devices.remove": ({ key }) => Relay.use((relay) => relay.removeDevice(key)),
+  "projects.repositories": ({ id }) => Projects.use((projects) => projects.repositories(id)),
+  "projects.addRepositoryFolder": ({ id, path }) => Projects.use((projects) => projects.addRepositoryFolder(id, path)),
+  "projects.removeRepositoryFolder": ({ id, name }) =>
+    Projects.use((projects) => projects.removeRepositoryFolder(id, name)),
+  "projects.setRepositoryIgnored": ({ id, name, ignored }) =>
+    Projects.use((projects) => projects.setRepositoryIgnored(id, name, ignored)),
+  "projects.environmentNames": ({ id }) =>
+    Effect.flatMap(makeProjectEnvironment, (environment) => environment.names(id)),
+  "projects.setEnvironmentVariable": ({ id, name, value }) =>
+    Effect.gen(function* () {
+      yield* Projects.use((projects) => projects.get(id))
+      const environment = yield* makeProjectEnvironment
+      yield* environment.set(id, name, value)
+    }),
+  "projects.removeEnvironmentVariable": ({ id, name }) =>
+    Effect.flatMap(makeProjectEnvironment, (environment) => environment.remove(id, name)),
+  "worktrees.pullRequests": ({ id }) => Worktrees.use((worktrees) => worktrees.pullRequests(id)),
+  "worktrees.addRepositories": ({ id, names }) => Worktrees.use((worktrees) => worktrees.addRepositories(id, names)),
 }
 
 export const RpcCall = Schema.Struct({

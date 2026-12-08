@@ -22,6 +22,7 @@ const turnInput = (prompt: string): RunTurnInput => ({
   mcpServer: { url: "http://127.0.0.1:9/mcp", headers: { authorization: "Bearer mock" } },
   instructions: "",
   unreadablePaths: [],
+  environment: {},
 })
 
 describe("mock Claude", () => {

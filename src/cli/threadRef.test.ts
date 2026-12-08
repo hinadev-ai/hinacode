@@ -42,6 +42,9 @@ const worktree = (id: string, path: string): Worktree => ({
   status: "ready",
   setupLog: "",
   createdAt: "2026-11-02T00:00:00.000Z",
+  repositories: [],
+  links: [],
+  setupEntries: [],
 })
 
 const A = "a41f0c2e-1111-4aaa-8bbb-000000000001"

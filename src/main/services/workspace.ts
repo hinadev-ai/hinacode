@@ -4,6 +4,7 @@ import { chatFolder, ProjectKind } from "../../shared/domain.ts"
 import { FolderMissingError, NotFoundError, persistence } from "./errors.ts"
 
 const workspaceFields = {
+  projectId: Schema.String,
   cwd: Schema.String,
   rootPath: Schema.String,
   worktreeId: Schema.NullOr(Schema.String),
@@ -37,7 +38,7 @@ export const makeActiveWorkspace = Effect.gen(function* () {
     Request: Schema.String,
     Result: WorkspaceRow,
     execute: (threadId) => sql`
-      SELECT COALESCE(worktree.path, project.root_path) AS cwd, project.root_path, project.kind, worktree.id AS worktree_id, worktree.base_ref, worktree.branch,
+      SELECT project.id AS project_id, COALESCE(worktree.path, project.root_path) AS cwd, project.root_path, project.kind, worktree.id AS worktree_id, worktree.base_ref, worktree.branch,
         thread.worktree_id AS assigned_worktree_id, COALESCE(thread.side_of, thread.id) AS folder_owner
       FROM thread
       JOIN project ON project.id = thread.project_id

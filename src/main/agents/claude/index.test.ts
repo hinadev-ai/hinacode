@@ -205,6 +205,7 @@ const turnInput = (overrides: Partial<RunTurnInput> = {}): RunTurnInput => ({
   mcpServer: { url: "http://127.0.0.1:1/mcp", headers: { authorization: "Bearer test" } },
   instructions: "Work in hinacode",
   unreadablePaths: [],
+  environment: {},
   ...overrides,
 })
 
@@ -297,6 +298,23 @@ describe("Claude idle sessions", () => {
         })
       }),
     ),
+  )
+
+  it.effect(
+    "spawns the CLI with the project's variables, keeps them out of its settings file, and restarts it when they change",
+    () =>
+      lifecycle(
+        Effect.gen(function* () {
+          yield* runTurn(turnInput({ environment: { API_TOKEN: "tok_123", TMPDIR: "/elsewhere" } }))
+          const first = latestCli()
+          expect(first.options.env).toMatchObject({ API_TOKEN: "tok_123", TMPDIR: threadTmp })
+          expect(readFileSync(settingsFileOf(first), "utf8")).not.toContain("tok_123")
+
+          yield* runTurn(turnInput({ environment: { API_TOKEN: "tok_456" } }))
+          expect(first.close).toHaveBeenCalled()
+          expect(latestCli().options.env).toMatchObject({ API_TOKEN: "tok_456" })
+        }),
+      ),
   )
 
   it.effect("hands the CLI its settings in a file only the user can read, and removes it with the session", () =>

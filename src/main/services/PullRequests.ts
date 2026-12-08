@@ -1,10 +1,17 @@
 import { randomUUID } from "node:crypto"
+import { join } from "node:path"
 import { Context, Effect, Layer, Schema } from "effect"
 import { SqlClient, SqlSchema } from "effect/sql"
-import { allWatchEventKinds, PullRequestLink, PullRequestWatch, type WatchEventKind } from "../../shared/domain.ts"
+import {
+  allWatchEventKinds,
+  PullRequestLink,
+  PullRequestWatch,
+  type WatchEventKind,
+  type Worktree,
+} from "../../shared/domain.ts"
 import { Events } from "./Events.ts"
 import { nowIso } from "./clock.ts"
-import { type NotFoundError, type PersistenceError, persistence } from "./errors.ts"
+import { NotFoundError, type PersistenceError, persistence, RepositoryChoiceRequiredError } from "./errors.ts"
 import { type CommandError, Git, LONG_TIMEOUT } from "./Git.ts"
 import type { PullRequestUrlInvalidError } from "./GitHub.ts"
 import { parsePullRequestUrl } from "../../shared/codeHost.ts"
@@ -22,6 +29,16 @@ const LinkRow = Schema.Struct({
   ...PullRequestLink.fields,
   watch: Schema.NullOr(Schema.fromJsonString(PullRequestWatch)),
 })
+
+const checkoutFor = (worktree: Worktree, repository: string | undefined) => {
+  if (worktree.repositories.length === 0) return Effect.succeed({ cwd: worktree.path, baseRef: worktree.baseRef })
+  const chosen = repository ?? (worktree.repositories.length === 1 ? worktree.repositories[0]?.name : undefined)
+  if (chosen === undefined) return Effect.fail(new RepositoryChoiceRequiredError())
+  const found = worktree.repositories.find(({ name }) => name === chosen)
+  return found === undefined
+    ? Effect.fail(new NotFoundError({ entity: "repository", id: chosen }))
+    : Effect.succeed({ cwd: join(worktree.path, found.name), baseRef: found.baseRef })
+}
 
 export class PullRequests extends Context.Service<
   PullRequests,
@@ -48,7 +65,16 @@ export class PullRequests extends Context.Service<
     ) => Effect.Effect<boolean, PersistenceError>
     readonly create: (
       threadId: string,
-    ) => Effect.Effect<string, PersistenceError | NotFoundError | NoBranchError | CommandError | SourceControlError>
+      repository?: string,
+    ) => Effect.Effect<
+      string,
+      | PersistenceError
+      | NotFoundError
+      | NoBranchError
+      | RepositoryChoiceRequiredError
+      | CommandError
+      | SourceControlError
+    >
   }
 >()("hinacode/PullRequests") {}
 
@@ -169,16 +195,17 @@ const make = Effect.gen(function* () {
       return true
     })
 
-  const create = (threadId: string) =>
+  const create = (threadId: string, repository?: string) =>
     Effect.gen(function* () {
       const { worktreeId } = yield* threads.get(threadId)
       if (worktreeId === null) return yield* new NoBranchError({ threadId })
       const worktree = yield* worktrees.get(worktreeId)
       if (worktree.status !== "ready") return yield* new NoBranchError({ threadId })
-      yield* git.run(worktree.path, ["push", "--set-upstream", "origin", worktree.branch], { timeout: LONG_TIMEOUT })
-      const url = yield* sourceControl.createPullRequest(worktree.path, {
+      const { cwd, baseRef } = yield* checkoutFor(worktree, repository)
+      yield* git.run(cwd, ["push", "--set-upstream", "origin", worktree.branch], { timeout: LONG_TIMEOUT })
+      const url = yield* sourceControl.createPullRequest(cwd, {
         head: worktree.branch,
-        base: worktree.baseRef.replace(/^origin\//, ""),
+        base: baseRef.replace(/^origin\//, ""),
       })
       return yield* link(threadId, url)
     })

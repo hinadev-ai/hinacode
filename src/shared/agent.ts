@@ -348,6 +348,7 @@ export interface RunTurnInput {
   readonly mcpServer: McpConnection
   readonly instructions: string
   readonly unreadablePaths: ReadonlyArray<string>
+  readonly environment: Readonly<Record<string, string>>
   readonly onOpen?: Effect.Effect<void>
 }
 

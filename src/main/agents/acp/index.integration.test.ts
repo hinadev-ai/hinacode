@@ -102,6 +102,7 @@ const input = (fields: Partial<RunTurnInput> = {}): RunTurnInput => ({
   mcpServer: { url: "http://127.0.0.1:9/mcp", headers: { authorization: "Bearer test" } },
   instructions: "You run inside HinaCode.",
   unreadablePaths: [],
+  environment: {},
   ...fields,
 })
 
@@ -531,6 +532,18 @@ describe("makeAcpProvider", () => {
         [{ headers: [{ name: "authorization", value: "Bearer test" }] }],
         [{ headers: [{ name: "authorization", value: "Bearer other" }] }],
       ])
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("runs the turn's agent with the project's variables, under the ones HinaCode sets", () =>
+    Effect.gen(function* () {
+      const { provider: make, logPath } = setup()
+      const provider = yield* make
+      const events = yield* runToEnd(
+        provider,
+        input({ prompt: "env", environment: { API_TOKEN: "tok_123", FAKE_ACP_LOG: "/elsewhere" } }),
+      )
+      expect(events).toContainEqual({ type: "text_delta", text: `tok_123 ${logPath}` })
     }).pipe(Effect.scoped),
   )
 

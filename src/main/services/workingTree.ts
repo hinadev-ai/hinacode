@@ -1,7 +1,36 @@
 import { join } from "node:path"
-import { Effect, FileSystem } from "effect"
+import { Effect, FileSystem, Schema, SchemaTransformation } from "effect"
 import type { Changes } from "../../shared/domain.ts"
 import { Git, parseRawWithPatch, RAW_WITH_PATCH_ARGS } from "./Git.ts"
+
+export const SingleTree = Schema.TaggedStruct("single", { tree: Schema.String })
+export const RepositoryTrees = Schema.TaggedStruct("repositories", {
+  trees: Schema.Record(Schema.String, Schema.String),
+})
+
+export const TurnTrees = Schema.Union([
+  Schema.fromJsonString(RepositoryTrees.fields.trees).pipe(
+    Schema.decodeTo(
+      RepositoryTrees,
+      SchemaTransformation.transform({
+        decode: (trees) => RepositoryTrees.make({ trees }),
+        encode: ({ trees }) => trees,
+      }),
+    ),
+  ),
+  Schema.String.pipe(
+    Schema.decodeTo(
+      SingleTree,
+      SchemaTransformation.transform({ decode: (tree) => SingleTree.make({ tree }), encode: ({ tree }) => tree }),
+    ),
+  ),
+])
+export type TurnTrees = typeof TurnTrees.Type
+
+export const joinChanges = (parts: ReadonlyArray<Changes>): Changes => ({
+  files: parts.flatMap((part) => part.files),
+  patch: parts.map((part) => part.patch).join(""),
+})
 
 const indexPaths = new Map<string, string>()
 
@@ -29,7 +58,7 @@ export const snapshotWorkingTree = (cwd: string) =>
     return (yield* git.run(cwd, ["write-tree"], { env })).trim()
   }).pipe(Effect.scoped)
 
-export const diffTrees = (cwd: string, from: string, to: string) =>
+export const diffTrees = (cwd: string, from: string, to: string, prefix = "") =>
   Effect.gen(function* () {
     const git = yield* Git
     const output = yield* git.run(cwd, [
@@ -39,13 +68,14 @@ export const diffTrees = (cwd: string, from: string, to: string) =>
       "--no-renames",
       "--no-color",
       "--no-ext-diff",
-      "--src-prefix=a/",
-      "--dst-prefix=b/",
+      `--src-prefix=a/${prefix}`,
+      `--dst-prefix=b/${prefix}`,
       ...RAW_WITH_PATCH_ARGS,
       from,
       to,
     ])
-    return parseRawWithPatch(output) satisfies Changes
+    const { files, patch } = parseRawWithPatch(output)
+    return { files: files.map((file) => ({ ...file, path: `${prefix}${file.path}` })), patch } satisfies Changes
   })
 
 export const changedPaths = (cwd: string, from: string, to: string) =>
@@ -55,8 +85,8 @@ export const changedPaths = (cwd: string, from: string, to: string) =>
     return output.split("\0").filter((path) => path !== "")
   })
 
-export const diffWorkingTree = <E, R>(cwd: string, base: Effect.Effect<string, E, R>) =>
+export const diffWorkingTree = <E, R>(cwd: string, base: Effect.Effect<string, E, R>, prefix = "") =>
   Effect.gen(function* () {
     const [baseTree, tree] = yield* Effect.all([base, snapshotWorkingTree(cwd)], { concurrency: "unbounded" })
-    return yield* diffTrees(cwd, baseTree, tree)
+    return yield* diffTrees(cwd, baseTree, tree, prefix)
   })
