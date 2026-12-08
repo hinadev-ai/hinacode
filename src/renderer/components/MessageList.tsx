@@ -446,11 +446,7 @@ function QuestionsPart({ message, part }: { message: Message; part: Extract<Mess
 function ReplyText({ text, done }: { text: string; done: boolean }) {
   const [finishedOnScreen] = useState(!done)
   if (!done) return null
-  return (
-    <div data-reply-quote-source="">
-      <Markdown text={text} className={finishedOnScreen ? "animate-fade-in" : undefined} />
-    </div>
-  )
+  return <Markdown text={text} quotable className={finishedOnScreen ? "animate-fade-in" : undefined} />
 }
 
 const PROJECT = "\uE000"

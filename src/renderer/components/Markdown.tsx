@@ -302,10 +302,12 @@ export function Markdown({
   text,
   baseUrl = null,
   className,
+  quotable = false,
 }: {
   text: string
   baseUrl?: string | null
   className?: string
+  quotable?: boolean
 }) {
   const pattern = useFindPattern()
   const part = use(FindPartContext)
@@ -326,7 +328,7 @@ export function Markdown({
   const plain = <MarkdownSegments segments={segments} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} />
   return (
     <BaseUrl value={baseUrl}>
-      <div className={cn("prose-hina prose max-w-none", className)}>
+      <div data-reply-quote-source={quotable ? "" : undefined} className={cn("prose-hina prose max-w-none", className)}>
         {needsEmbeddedHtml ? (
           <Suspense fallback={plain}>
             <EmbeddedMarkdownSegments segments={segments} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} />
