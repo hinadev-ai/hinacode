@@ -9,8 +9,8 @@ import {
 import { Fragment, startTransition, useState } from "react"
 import { Pressable, StyleSheet, Text, View } from "react-native"
 import { Icon } from "@/components/icon"
-import { FadeIn, Pulse, Rotate, Spinner } from "@/components/motion"
-import { Button } from "@/components/ui"
+import { Disclosure, Pulse, Rotate, Spinner } from "@/components/motion"
+import { Button, CopyButton } from "@/components/ui"
 import { HIT, mono, radius } from "@/constants/theme"
 import { useNow } from "@/hooks/use-now"
 import { useTheme } from "@/hooks/use-theme"
@@ -133,7 +133,7 @@ export function ActivityGroup({
         </Rotate>
       </Pressable>
       {open && (
-        <FadeIn style={[styles.groupBody, { borderStartColor: theme.border }]}>
+        <Disclosure style={[styles.groupBody, { borderStartColor: theme.border }]}>
           <View style={styles.groupList}>
             {parts.map(({ part, index }) =>
               part.type === "tool_call" ? (
@@ -145,7 +145,7 @@ export function ActivityGroup({
               ),
             )}
           </View>
-        </FadeIn>
+        </Disclosure>
       )}
     </View>
   )
@@ -189,12 +189,21 @@ export function ToolCallRow({ call, threadId }: { call: ToolCall; threadId: stri
         </Rotate>
       </Pressable>
       {open && (
-        <FadeIn style={styles.details}>
+        <Disclosure style={styles.details}>
           {command ? (
             <View style={[styles.block, { backgroundColor: theme.surface }]}>
-              <Text selectable style={[styles.code, { color: theme.text }]}>
-                {summary}
-              </Text>
+              <View style={styles.codeHeader}>
+                <Text selectable style={[styles.code, styles.codeFlex, { color: theme.text }]}>
+                  {summary}
+                </Text>
+                <CopyButton
+                  compact
+                  size={14}
+                  text={summary}
+                  label={copy("mobile_copy_command")}
+                  testID="tool-copy-command"
+                />
+              </View>
               {call.status !== "running" && (
                 <View style={styles.commandOutput}>
                   <ToolOutput call={call} threadId={threadId} />
@@ -214,7 +223,7 @@ export function ToolCallRow({ call, threadId }: { call: ToolCall; threadId: stri
               </View>
             </>
           )}
-        </FadeIn>
+        </Disclosure>
       )}
     </View>
   )
@@ -242,11 +251,11 @@ export function ReasoningRow({ text }: { text: string }) {
         </Rotate>
       </Pressable>
       {open && (
-        <FadeIn style={styles.details}>
+        <Disclosure style={styles.details}>
           <Text selectable style={[styles.reasoning, { color: theme.textMuted }]}>
             {text.trim()}
           </Text>
-        </FadeIn>
+        </Disclosure>
       )}
     </View>
   )
@@ -293,9 +302,22 @@ function ToolOutput({ call, threadId }: { call: ToolCall; threadId: string }) {
     )
   return (
     <View style={styles.shown}>
-      {output.truncated && (
-        <Text style={[styles.note, { color: theme.textMuted }]}>{copy("mobile_chat_tool_output_truncated")}</Text>
-      )}
+      <View style={styles.outputHeader}>
+        {output.truncated ? (
+          <Text style={[styles.note, styles.codeFlex, { color: theme.textMuted }]}>
+            {copy("mobile_chat_tool_output_truncated")}
+          </Text>
+        ) : (
+          <View style={styles.codeFlex} />
+        )}
+        <CopyButton
+          compact
+          size={14}
+          text={output.text}
+          label={copy("mobile_copy_output")}
+          testID="tool-copy-output"
+        />
+      </View>
       <Text selectable style={[styles.code, { color: theme.textMuted }]}>
         {output.text}
       </Text>
@@ -334,6 +356,9 @@ const styles = StyleSheet.create({
   details: { marginLeft: ICON_SIZE + 8, marginBottom: 4, gap: 4 },
   heading: { fontSize: 12, fontWeight: "500" },
   block: { borderRadius: radius.sm, padding: 8 },
+  codeHeader: { flexDirection: "row", alignItems: "flex-start", gap: 6 },
+  outputHeader: { flexDirection: "row", alignItems: "center", gap: 6 },
+  codeFlex: { flex: 1 },
   code: { fontFamily: mono, fontSize: 12, lineHeight: 17 },
   commandOutput: { marginTop: 8 },
   reasoning: { fontSize: 13, lineHeight: 19 },

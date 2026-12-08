@@ -3145,8 +3145,6 @@
   "mobile_copy_command": "複製指令",
   "mobile_copy_output": "複製輸出",
   "mobile_pr_copy_link": "複製拉取請求連結",
-  "mobile_overview_filter_placeholder": "篩選拉取請求與議題",
-  "mobile_overview_filter_empty": "沒有符合的項目",
   "mobile_home_show_all_hint": "顯示全部 {count} 個等待中的對話串",
   "mobile_workspace_ref_clear": "清除分支或拉取請求",
   "site_remote_shot_alt": "在 Mac mini 上執行、正在等待核准的對話串",

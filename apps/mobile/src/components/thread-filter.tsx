@@ -147,7 +147,11 @@ export function ThreadFilterPill() {
         onPress={() => setOpen(true)}
         style={[styles.pill, { backgroundColor: menu.narrowed ? theme.surfaceStrong : theme.surface }]}
       >
-        <View style={[styles.dot, { backgroundColor: connected ? theme.running : theme.textMuted }]} />
+        <View
+          importantForAccessibility="no"
+          accessibilityElementsHidden
+          style={[styles.dot, { backgroundColor: connected ? theme.running : theme.textMuted }]}
+        />
         <Text numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_MAX_SCALE} style={[styles.label, { color: theme.text }]}>
           {menu.label}
         </Text>
@@ -199,7 +203,8 @@ function ChoiceSection({ title, choices }: { title: string; choices: readonly Fi
 
 const styles = StyleSheet.create({
   pill: {
-    height: HIT,
+    minHeight: HIT,
+    paddingVertical: 6,
     maxWidth: 180,
     flexDirection: "row",
     alignItems: "center",

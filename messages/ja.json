@@ -3055,8 +3055,6 @@
   "mobile_copy_command": "コマンドをコピー",
   "mobile_copy_output": "出力をコピー",
   "mobile_pr_copy_link": "プルリクエストのリンクをコピー",
-  "mobile_overview_filter_placeholder": "プルリクエストとイシューを絞り込む",
-  "mobile_overview_filter_empty": "一致する項目はありません",
   "mobile_home_show_all_hint": "待機中の {count} 件をすべて表示",
   "mobile_workspace_ref_clear": "ブランチまたはプルリクエストをクリア",
   "site_remote_shot_alt": "Mac mini で動き、承認を待っているスレッド",

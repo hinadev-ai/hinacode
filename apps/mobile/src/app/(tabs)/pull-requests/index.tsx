@@ -1,6 +1,6 @@
 import { codeHostName, codeHostOfUrl } from "@shared/codeHost.ts"
 import type { LinearIssue } from "@shared/domain.ts"
-import { router, useFocusEffect } from "expo-router"
+import { router, useFocusEffect, useIsFocused } from "expo-router"
 import { useState } from "react"
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native"
 import { GroupedCard, SectionHeading } from "@/components/grouped-card"
@@ -10,6 +10,7 @@ import { NewThreadSheet } from "@/components/new-thread-sheet"
 import { SearchField } from "@/components/search-field"
 import { Button, EmptyState, Notice } from "@/components/ui"
 import { CalloutColors, HIT, mono, type Palette, READABLE_WIDTH } from "@/constants/theme"
+import { useActiveSource, usePullRequestsActive, useThreadsActive } from "@/hooks/use-active"
 import { useNow } from "@/hooks/use-now"
 import { useScheme, useTheme } from "@/hooks/use-theme"
 import { useConnection } from "@/lib/connection"
@@ -50,11 +51,12 @@ function useReadOnFocus(connected: boolean, urls: string) {
 
 export default function PullRequestsScreen() {
   const theme = useTheme()
-  const now = useNow()
+  const signal = useActiveSource(useIsFocused())
+  const now = useNow(30_000, { signal })
   const connected = useConnection((state) => state.status === "connected")
-  const linksByThread = usePullRequests((state) => state.linksByThread)
-  const pullRequests = usePullRequests((state) => state.pullRequests)
-  const threads = useThreads((state) => state.byId)
+  const linksByThread = usePullRequestsActive((state) => state.linksByThread, signal)
+  const pullRequests = usePullRequestsActive((state) => state.pullRequests, signal)
+  const threads = useThreadsActive((state) => state.byId, signal)
   const [refreshing, setRefreshing] = useState(false)
   const [issue, setIssue] = useState<LinearIssue | null>(null)
   const [query, setQuery] = useState("")

@@ -35,6 +35,8 @@ export function WaitingSection({ threads }: { threads: readonly Thread[] }) {
         <Pressable
           testID="waiting-show-all"
           accessibilityRole="button"
+          accessibilityLabel={copy("mobile_home_show_all")}
+          accessibilityHint={copy("mobile_home_show_all_hint", { count: String(threads.length) })}
           onPress={() => setExpanded(true)}
           style={({ pressed }) => [styles.showAll, pressed && { backgroundColor: theme.surface }]}
         >
@@ -74,6 +76,7 @@ function WaitingTicket({ thread }: { thread: Thread }) {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={copy("mobile_home_open_ticket", { title: thread.title || copy("mobile_home_untitled") })}
+            hitSlop={{ top: 6, bottom: 6 }}
             onPress={() => openThread(thread.id)}
             style={({ pressed }) => [styles.status, pressed && styles.pressed]}
           >

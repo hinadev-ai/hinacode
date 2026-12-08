@@ -14,6 +14,7 @@ import { useTheme } from "@/hooks/use-theme"
 import { call } from "@/lib/connection"
 import { copy } from "@/lib/copy"
 import { errorText } from "@/lib/error-text"
+import { notifySuccess } from "@/lib/haptics"
 import { leaveThread, openThread } from "@/lib/navigation"
 import {
   actionGroups,
@@ -106,6 +107,7 @@ export function useThreadActions(thread: Thread) {
       case "copy-id":
         return attempt(name, async () => {
           await setStringAsync(thread.id)
+          notifySuccess()
           AccessibilityInfo.announceForAccessibility(copy("mobile_thread_actions_copied"))
         })
       case "rename": {
@@ -225,7 +227,7 @@ export function ThreadActionsTarget({
         row
       )}
       {isIOS && actions.error !== null && <Notice text={actions.error} tone="danger" />}
-      <ThreadActionsSheet thread={thread} open={open} onClose={() => setOpen(false)} state={actions} />
+      {open && <ThreadActionsSheet thread={thread} open onClose={() => setOpen(false)} state={actions} />}
     </>
   )
 }

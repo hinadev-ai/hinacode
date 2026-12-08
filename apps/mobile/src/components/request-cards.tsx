@@ -5,8 +5,8 @@ import { router } from "expo-router"
 import { type ReactNode, useState } from "react"
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native"
 import { Icon } from "@/components/icon"
-import { FadeIn, PressableScale, Rotate } from "@/components/motion"
-import { Button } from "@/components/ui"
+import { Disclosure, FadeIn, PressableScale, Rotate } from "@/components/motion"
+import { Button, CopyButton } from "@/components/ui"
 import { duration, rise } from "@/constants/motion"
 import { HIT, mono, radius, subheading } from "@/constants/theme"
 import { useNow } from "@/hooks/use-now"
@@ -147,9 +147,16 @@ export function ApprovalCard({
       {block !== "" && (
         <View style={[styles.command, { backgroundColor: theme.surface }]}>
           {command && <Text style={[styles.commandText, { color: theme.textMuted }]}>$</Text>}
-          <Text selectable style={[styles.commandText, styles.shrink, { color: theme.text }]}>
+          <Text selectable style={[styles.commandText, styles.commandBody, { color: theme.text }]}>
             {block}
           </Text>
+          <CopyButton
+            compact
+            size={14}
+            text={block}
+            label={copy(command ? "mobile_copy_command" : "mobile_copy_action")}
+            testID="approval-copy-command"
+          />
         </View>
       )}
       <View style={styles.decision}>
@@ -190,7 +197,7 @@ export function ApprovalCard({
         </Rotate>
       </Pressable>
       {moreShown && (
-        <FadeIn style={styles.moreOptions}>
+        <Disclosure style={styles.moreOptions}>
           <TextInput
             accessibilityLabel={copy("mobile_chat_approval_note_label")}
             value={note}
@@ -207,9 +214,13 @@ export function ApprovalCard({
             onPress={respond("allow_for_session")}
             style={styles.pillButton}
           />
-        </FadeIn>
+        </Disclosure>
       )}
-      {error !== null && <Text style={{ color: theme.danger }}>{error}</Text>}
+      {error !== null && (
+        <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ color: theme.danger }}>
+          {error}
+        </Text>
+      )}
     </Ticket>
   )
 }
@@ -522,11 +533,13 @@ const styles = StyleSheet.create({
   shrink: { flexShrink: 1 },
   command: {
     flexDirection: "row",
+    alignItems: "flex-start",
     gap: 10,
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderRadius: CONTROL_RADIUS,
   },
+  commandBody: { flex: 1 },
   commandText: { fontFamily: mono, fontSize: 14, lineHeight: 20 },
   decision: { flexDirection: "row", alignItems: "center", gap: 10 },
   deny: {

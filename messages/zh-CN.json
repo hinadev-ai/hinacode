@@ -3182,8 +3182,6 @@
   "mobile_copy_command": "复制命令",
   "mobile_copy_output": "复制输出",
   "mobile_pr_copy_link": "复制拉取请求链接",
-  "mobile_overview_filter_placeholder": "筛选拉取请求和问题",
-  "mobile_overview_filter_empty": "没有匹配的项目",
   "mobile_home_show_all_hint": "显示全部 {count} 个等待中的对话",
   "mobile_workspace_ref_clear": "清除分支或拉取请求",
   "site_remote_shot_alt": "在 Mac mini 上运行、正在等待批准的对话",
