@@ -30,7 +30,7 @@ export function Pulse({
   const reduced = useReducedMotion()
   return (
     <Animated.Text
-      numberOfLines={numberOfLines}
+      numberOfLines={numberOfLines} accessibilityLiveRegion="polite"
       style={[
         style,
         { color: theme.textMuted },
@@ -150,6 +150,44 @@ export function Rotate({ turned, children }: { turned: boolean; children: ReactN
     <motion.View animate={{ rotate: turned ? 90 : 0 }} transition={{ duration: duration.fast }}>
       {children}
     </motion.View>
+  )
+}
+
+export function Disclosure({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  return (
+    <motion.View
+      initial={{ opacity: 0, y: -4 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: duration.fast, ease: ease.out }}
+      style={style}
+    >
+      {children}
+    </motion.View>
+  )
+}
+
+const livePulse = {
+  from: { opacity: 1, transform: [{ scale: 1 }] },
+  "50%": { opacity: 0.45, transform: [{ scale: 0.82 }] },
+  to: { opacity: 1, transform: [{ scale: 1 }] },
+}
+
+export function LiveDot({ color, size = 7 }: { color: string; size?: number }) {
+  const reduced = useReducedMotion()
+  return (
+    <Animated.View
+      importantForAccessibility="no"
+      accessibilityElementsHidden
+      style={[
+        { width: size, height: size, borderRadius: size / 2, backgroundColor: color },
+        !reduced && {
+          animationName: livePulse,
+          animationDuration: 1600,
+          animationIterationCount: "infinite",
+          animationTimingFunction: cssEase.pulse,
+        },
+      ]}
+    />
   )
 }
 
