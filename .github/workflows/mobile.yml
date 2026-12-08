@@ -1,0 +1,103 @@
+name: Mobile
+
+on:
+  pull_request:
+    paths: &paths
+      - apps/mobile/**
+      - src/shared/**
+      - packages/**
+      - messages/**
+      - pnpm-lock.yaml
+      - .github/workflows/mobile.yml
+  push:
+    branches: [main]
+    # GitHub ignores paths for tag pushes, so every release tag uploads to TestFlight.
+    tags: ["v*"]
+    paths: *paths
+  workflow_dispatch:
+
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            apps/mobile/pnpm-lock.yaml
+      # Metro bundles src/shared, which imports the root's patched Tiptap.
+      - run: pnpm install --frozen-lockfile
+        working-directory: .
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - run: CI=1 pnpm exec expo prebuild --platform android --no-install
+      - run: ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a
+        working-directory: apps/mobile/android
+
+  ios:
+    # Fork pull requests skip iOS, which runs on a self-hosted machine that must not run untrusted code.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: apps/mobile
+    env:
+      # CocoaPods on Ruby 4 crashes in String#unicode_normalize unless the locale is UTF-8.
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+      PUBLISH: ${{ github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
+    steps:
+      - uses: actions/checkout@v7
+      # A separate pnpm directory per job, as in build.yml.
+      - uses: pnpm/action-setup@v6
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: pnpm install --frozen-lockfile
+        working-directory: .
+      - run: pnpm install --frozen-lockfile
+      - run: CI=1 pnpm exec expo prebuild --platform ios
+      - if: env.PUBLISH != 'true'
+        run: >
+          xcodebuild build -workspace ios/HinaCode.xcworkspace -scheme HinaCode -configuration Release
+          -destination generic/platform=iOS -derivedDataPath ios/build CODE_SIGNING_ALLOWED=NO -quiet
+      - if: env.PUBLISH == 'true'
+        name: Upload to TestFlight
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          echo "$APPLE_API_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          auth=(-allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8"
+            -authenticationKeyID "$APPLE_API_KEY_ID" -authenticationKeyIssuerID "$APPLE_API_ISSUER")
+          xcodebuild archive -workspace ios/HinaCode.xcworkspace -scheme HinaCode -configuration Release \
+            -destination generic/platform=iOS -derivedDataPath ios/build -archivePath "$RUNNER_TEMP/HinaCode.xcarchive" -quiet "${auth[@]}"
+          # The export asks App Store Connect for the next free build number, so nothing bumps it here.
+          plutil -create xml1 "$RUNNER_TEMP/ExportOptions.plist"
+          plutil -insert method -string app-store-connect "$RUNNER_TEMP/ExportOptions.plist"
+          plutil -insert destination -string upload "$RUNNER_TEMP/ExportOptions.plist"
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/HinaCode.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export" "${auth[@]}"
