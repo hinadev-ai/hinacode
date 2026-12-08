@@ -7,7 +7,10 @@ on:
       - src/shared/**
       - packages/**
       - messages/**
+      - package.json
       - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - patches/**
       - .github/workflows/mobile.yml
   push:
     branches: [main]
@@ -16,9 +19,10 @@ on:
     paths: *paths
   workflow_dispatch:
 
+# Uploads share one group and never cancel, so a push cannot cut one short and two never pick the same build number.
 concurrency:
-  group: mobile-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && 'mobile-testflight' || format('mobile-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' && github.event_name != 'workflow_dispatch' }}
 
 permissions:
   contents: read
