@@ -158,9 +158,6 @@ When("I type, scroll and resize while the agent streams many Markdown blocks", a
     eventPush(stream, { type: "text_delta", text: initial }),
     eventPush(stream, { type: "reasoning_delta", text: "Continue the reply." }),
   ])
-  await article(app.page)
-    .getByRole("button", { name: /^Working for / })
-    .click()
   await expect(article(app.page)).toContainText("Paragraph 79:")
   const viewport = scrollContainer(app.page)
   await expect.poll(() => viewport.evaluate((node) => node.scrollHeight - node.clientHeight)).toBeGreaterThan(500)

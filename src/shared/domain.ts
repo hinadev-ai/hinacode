@@ -595,6 +595,7 @@ export const MessagePart = Schema.Union([
     output: Schema.optional(Schema.Unknown),
     fullOutputBytes: Schema.optional(Schema.Number),
     status: ToolCallStatus,
+    startedAt: Schema.optional(Timestamp),
     parentCallId: Schema.optional(Schema.String),
   }),
   Schema.Struct({ type: Schema.Literal("file_change"), path: Schema.String, diff: Schema.String }),

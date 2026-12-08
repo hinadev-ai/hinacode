@@ -5,7 +5,7 @@ import type { ProviderId } from "../../shared/agent.ts"
 import type { MessagePart } from "../../shared/domain.ts"
 import "../index.css"
 import { useThreads } from "../stores/threads.ts"
-import { MessagePartView, PartMessage, ToolGroup } from "./MessagePart.tsx"
+import { ActivityGroup, MessagePartView, PartMessage } from "./MessagePart.tsx"
 
 const MOVE = "Move to background"
 
@@ -79,26 +79,49 @@ test("offers no move for an agent that cannot do it", async () => {
 
 const thinking = { type: "reasoning", text: "Check the login handler first." } as const
 const read = (callId: string, status: "running" | "done" | "error" = "done") =>
-  ({ type: "tool_call", callId, name: "Read", input: { file_path: `${callId}.ts` }, status }) as const
+  ({ type: "tool_call", callId, name: "Read", input: { file_path: `/repo/${callId}.ts` }, status }) as const
+const indexed = <T,>(items: ReadonlyArray<T>) => items.map((part, index) => ({ part, index }))
 
-test("keeps the thinking next to a lone tool call", async () => {
-  await render(<ToolGroup messageId="m" index={0} parts={[thinking, read("1")]} />)
+test("folds a lone read with thinking behind its named file summary", async () => {
+  await render(<ActivityGroup messageId="m" parts={indexed([thinking, read("1")])} />)
+  await page.getByRole("button", { name: /^Read 1\.ts$/ }).click()
   await expect.element(page.getByRole("button", { name: /Thinking/ })).toBeVisible()
-  await expect.element(page.getByRole("button", { name: /Read/ })).toBeVisible()
+  await expect.element(page.getByText("/repo/1.ts")).toBeVisible()
+  await expect.element(page.getByRole("button", { name: /Read \/repo\/1\.ts/ })).not.toBeInTheDocument()
 })
 
-test("shows the thinking inside an opened tool group", async () => {
-  await render(<ToolGroup messageId="m" index={0} parts={[thinking, read("1"), read("2")]} />)
+test("renders a lone non-error Read or Edit without a collapsible trigger", async () => {
+  const edit = {
+    type: "tool_call",
+    callId: "e1",
+    name: "Edit",
+    input: { file_path: "/repo/app.ts" },
+    status: "done",
+  } as const
+  await render(
+    <>
+      <ActivityGroup messageId="m" parts={indexed([read("1")])} />
+      <ActivityGroup messageId="m" parts={indexed([edit])} />
+    </>,
+  )
+  await expect.element(page.getByText("1.ts")).toBeVisible()
+  await expect.element(page.getByText("app.ts")).toBeVisible()
+  await expect.element(page.getByRole("button", { name: /Read 1\.ts/ })).not.toBeInTheDocument()
+  await expect.element(page.getByRole("button", { name: /Edited app\.ts/ })).not.toBeInTheDocument()
+})
+
+test("shows the thinking inside an opened multi-file activity group", async () => {
+  await render(<ActivityGroup messageId="m" parts={indexed([thinking, read("1"), read("2")])} />)
   await page.getByRole("button", { name: /Read 2 files/ }).click()
   await expect.element(page.getByRole("button", { name: /Thinking/ })).toBeVisible()
 })
 
-test("captions a working group with what runs now, in the present tense", async () => {
-  const parts = [read("1"), read("2", "running")]
-  const { rerender } = await render(<ToolGroup messageId="m" index={0} parts={parts} />)
+test("captions a working group with what runs now and settles to its summary once done", async () => {
+  const parts = indexed([read("1"), read("2", "running")])
+  const { rerender } = await render(<ActivityGroup messageId="m" parts={parts} streaming trailing />)
   await expect.element(page.getByRole("button", { name: /^Reading 2\.ts/ })).toBeVisible()
 
-  await rerender(<ToolGroup messageId="m" index={0} parts={[read("1"), read("2")]} />)
+  await rerender(<ActivityGroup messageId="m" parts={indexed([read("1"), read("2")])} />)
   await expect.element(page.getByRole("button", { name: /^Read 2 files/ })).toBeVisible()
 })
 

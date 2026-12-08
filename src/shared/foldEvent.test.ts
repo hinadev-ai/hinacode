@@ -38,7 +38,7 @@ describe("foldEvent", () => {
       now,
     )
     expect(started.parts).toStrictEqual([
-      { type: "tool_call", callId: "c1", name: "Read", input: {}, status: "running" },
+      { type: "tool_call", callId: "c1", name: "Read", input: {}, status: "running", startedAt: now },
     ])
     const finished = foldEvent(started, { type: "tool_call_finished", callId: "c1", output: "ok", isError: false }, now)
     expect(finished.parts[0]).toMatchObject({ status: "done", output: "ok" })
@@ -65,6 +65,7 @@ describe("foldEvent", () => {
       output: "tail",
       fullOutputBytes: 9000,
       status: "done",
+      startedAt: now,
     })
   })
 
