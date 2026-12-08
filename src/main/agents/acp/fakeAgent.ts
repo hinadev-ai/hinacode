@@ -17,10 +17,12 @@ const signedInAfterFirstSession = process.env["FAKE_ACP_MODELS"] === "after-firs
 const stallAfterFirstSession = process.env["FAKE_ACP_MODELS"] === "stall-after-first-session"
 const newModelAfterFirstSession = process.env["FAKE_ACP_MODELS"] === "new-after-first-session"
 const authRequired = process.env["FAKE_ACP_AUTH"] === "required"
+const authCodeOnly = process.env["FAKE_ACP_AUTH"] === "code-only"
 const signedOutAfterFirstSession = process.env["FAKE_ACP_AUTH"] === "after-first-session"
 const silentInitialize = process.env["FAKE_ACP_SILENT_INITIALIZE"] === "1"
 const lifeline = process.env["FAKE_ACP_LIFELINE"]
 if (lifeline !== undefined) connect(lifeline).on("error", () => {})
+if (logPath !== undefined) appendFileSync(logPath, `${JSON.stringify({ startedIn: process.cwd() })}\n`)
 const exitDelay = Number(process.env["FAKE_ACP_EXIT_DELAY_MS"] ?? 0)
 if (exitDelay > 0) {
   process.on("SIGTERM", () =>
@@ -264,6 +266,7 @@ const handle = (message: Message) => {
         },
       })
     case "session/new": {
+      if (authCodeOnly) return send({ id: message.id, error: { code: -32000, message: "Sign in first" } })
       if (authRequired || (signedOutAfterFirstSession && createdSessions() > 1)) {
         return send({
           id: message.id,

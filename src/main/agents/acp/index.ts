@@ -188,11 +188,11 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
       }
     }
 
-    const startAgent = (tmpDirectory: string | null) =>
+    const startAgent = (cwd: string, tmpDirectory: string | null) =>
       Effect.gen(function* () {
         const binaryPath = config.binary ?? (yield* installedBinary(config.id, providerInfo[config.id].binary))
         const env = { ...process.env, ...config.env, ...tmpEnv(tmpDirectory) }
-        const client = yield* makeAcpClient({ binaryPath, args: config.args, env })
+        const client = yield* makeAcpClient({ binaryPath, args: config.args, cwd, env })
         const initialized = yield* call(
           client,
           "initialize",
@@ -386,7 +386,7 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
         Effect.gen(function* () {
           if (input.home !== null) return yield* agentError(`${name} runs on its CLI login only`)
           accessModes.set(input.threadId, input.accessMode)
-          const { client, capabilities } = yield* startAgent(input.tmpDirectory)
+          const { client, capabilities } = yield* startAgent(input.cwd, input.tmpDirectory)
           yield* Effect.acquireRelease(
             Effect.sync(() => registerAgentPid(input.threadId, client.pid)),
             (unregister) => Effect.sync(unregister),
@@ -449,14 +449,18 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
           if (opened === undefined || forgetSession === undefined) return Effect.void
           const { client, sessionId } = opened
           return client.exited.pipe(
-            Effect.timeoutOrElse({ duration: PROBE_EXIT_WAIT, orElse: () => Effect.void }),
-            Effect.andThen(() => forgetSession(sessionId)),
+            Effect.timeoutOption(PROBE_EXIT_WAIT),
+            Effect.flatMap((exit) =>
+              exit._tag === "Some"
+                ? forgetSession(sessionId)
+                : Effect.logWarning(`${name} kept probe session ${sessionId}: its agent did not exit`),
+            ),
             Effect.forkIn(providerScope),
             Effect.asVoid,
           )
         })
         return Effect.gen(function* () {
-          const { client } = yield* startAgent(null)
+          const { client } = yield* startAgent(cwd, null)
           yield* client.subscribe(onUpdate)
           const probe = yield* call(client, "session/new", { cwd, mcpServers: [] }, NewSessionResponse)
           opened = { client, sessionId: probe.sessionId }

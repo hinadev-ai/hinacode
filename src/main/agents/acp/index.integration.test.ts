@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, watch, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, realpathSync, watch, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -16,6 +16,7 @@ type Logged = {
   method?: string
   answered?: string
   exited?: boolean
+  startedIn?: string
   error?: { code: number }
   params?: { sessionId?: string; prompt?: Array<{ type: string; text?: string }>; [key: string]: unknown }
   result?: unknown
@@ -517,6 +518,25 @@ describe("makeAcpProvider", () => {
   it.live("tells the developer how to sign in when the agent requires it", () =>
     Effect.gen(function* () {
       const { provider: make } = setup({ FAKE_ACP_AUTH: "required" })
+      const provider = yield* make
+      const error = yield* runToEnd(provider, input()).pipe(Effect.flip)
+      expect(error).toMatchObject({ message: "opencode is not signed in", loginCommand: "fake login" })
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("starts the agent in the thread's folder", () =>
+    Effect.gen(function* () {
+      const { provider: make, received } = setup()
+      const provider = yield* make
+      const cwd = realpathSync(mkdtempSync(join(tmpdir(), "kk-acp-project-")))
+      yield* runToEnd(provider, input({ cwd }))
+      expect(received().flatMap((message) => message.startedIn ?? [])).toStrictEqual([cwd])
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("reads the auth_required error code as signed out whatever its message", () =>
+    Effect.gen(function* () {
+      const { provider: make } = setup({ FAKE_ACP_AUTH: "code-only" })
       const provider = yield* make
       const error = yield* runToEnd(provider, input()).pipe(Effect.flip)
       expect(error).toMatchObject({ message: "opencode is not signed in", loginCommand: "fake login" })
