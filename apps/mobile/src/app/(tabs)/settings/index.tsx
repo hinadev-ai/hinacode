@@ -206,6 +206,7 @@ const agents: readonly { provider: ProviderId; label: string; icon: IconName }[]
   { provider: "opencode", label: copy("mobile_settings_agent_opencode"), icon: "OpencodeMark" },
   { provider: "magpie", label: copy("mobile_settings_agent_magpie"), icon: "MagpieMark" },
   { provider: "pi", label: copy("mobile_settings_agent_pi"), icon: "PiMark" },
+  { provider: "antigravity", label: copy("mobile_settings_agent_antigravity"), icon: "AntigravityMark" },
 ]
 
 const settingsAtom = rpcFamily("settings.get")

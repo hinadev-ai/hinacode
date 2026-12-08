@@ -7,6 +7,7 @@ import { CodexProvider } from "../agents/codex/index.ts"
 import { MuseProvider } from "../agents/muse/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import { OpencodeProvider } from "../agents/opencode/index.ts"
+import { AntigravityProvider } from "../agents/antigravity/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
 import type { AgentError, AgentProvider } from "../agents/provider.ts"
 import { AgentAccounts } from "./AgentAccounts.ts"
@@ -77,6 +78,7 @@ const make = (cacheDir: string) =>
       opencode: yield* OpencodeProvider,
       magpie: yield* MagpieProvider,
       pi: yield* PiProvider,
+      antigravity: yield* AntigravityProvider,
     }
 
     yield* accounts.list.pipe(

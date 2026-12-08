@@ -105,6 +105,7 @@ export const ProviderColors = {
     opencode: "#a16207",
     magpie: Colors.light.text,
     pi: Colors.light.text,
+    antigravity: Colors.light.text,
   },
   dark: {
     claude: "#d97757",
@@ -113,6 +114,7 @@ export const ProviderColors = {
     opencode: "#eab308",
     magpie: Colors.dark.text,
     pi: Colors.dark.text,
+    antigravity: Colors.dark.text,
   },
 } as const
 
