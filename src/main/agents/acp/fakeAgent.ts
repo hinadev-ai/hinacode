@@ -21,6 +21,15 @@ const signedOutAfterFirstSession = process.env["FAKE_ACP_AUTH"] === "after-first
 const silentInitialize = process.env["FAKE_ACP_SILENT_INITIALIZE"] === "1"
 const lifeline = process.env["FAKE_ACP_LIFELINE"]
 if (lifeline !== undefined) connect(lifeline).on("error", () => {})
+const exitDelay = Number(process.env["FAKE_ACP_EXIT_DELAY_MS"] ?? 0)
+if (exitDelay > 0) {
+  process.on("SIGTERM", () =>
+    setTimeout(() => {
+      if (logPath !== undefined) appendFileSync(logPath, `${JSON.stringify({ exited: true })}\n`)
+      process.exit(0)
+    }, exitDelay),
+  )
+}
 
 const send = (message: object) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`)
 const update = (sessionId: string, body: object) =>

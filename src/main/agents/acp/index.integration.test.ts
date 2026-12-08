@@ -3,7 +3,7 @@ import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Fiber, PubSub, Stream } from "effect"
+import { Effect, Fiber, PubSub, Queue, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import type { AgentEvent, RunTurnInput } from "../../../shared/agent.ts"
 import { agentPidsOf } from "../../services/Ports.ts"
@@ -15,12 +15,13 @@ type Logged = {
   id?: number | string
   method?: string
   answered?: string
+  exited?: boolean
   error?: { code: number }
   params?: { sessionId?: string; prompt?: Array<{ type: string; text?: string }>; [key: string]: unknown }
   result?: unknown
 }
 
-const setup = (env: Record<string, string> = {}) => {
+const setup = (env: Record<string, string> = {}, forgetSession?: (sessionId: string) => Effect.Effect<void>) => {
   const logPath = join(mkdtempSync(join(tmpdir(), "kk-fake-acp-")), "log.jsonl")
   writeFileSync(logPath, "")
   const provider = makeAcpProvider({
@@ -30,6 +31,7 @@ const setup = (env: Record<string, string> = {}) => {
     env: { FAKE_ACP_LOG: logPath, ...env },
     loginCommand: "fake login",
     account: Effect.succeed({ type: "external", service: "fake" }),
+    ...(forgetSession && { forgetSession }),
   })
   const received = (): Array<Logged> =>
     readFileSync(logPath, "utf8")
@@ -65,7 +67,9 @@ const agentProcesses = Effect.acquireRelease(
         check()
         return Effect.sync(() => waiters.delete(check))
       })
-      server.listen(path, () => resume(Effect.succeed({ path, allExited, close: () => server.close() })))
+      server.listen(path, () =>
+        resume(Effect.succeed({ path, allExited, running: () => open, close: () => server.close() })),
+      )
     },
   ),
   ({ close }) => Effect.sync(close),
@@ -430,6 +434,24 @@ describe("makeAcpProvider", () => {
 
       yield* Effect.flip(provider.listModels)
       expect(probes()).toBe(2)
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("forgets the sessions its model and command probes open once their agent has exited", () =>
+    Effect.gen(function* () {
+      const forgotten = yield* Queue.unbounded<{ sessionId: string; exitedAgents: number }>()
+      const { provider: make, received } = setup({ FAKE_ACP_EXIT_DELAY_MS: "300" }, (sessionId) =>
+        Queue.offer(forgotten, {
+          sessionId,
+          exitedAgents: received().filter((message) => message.exited === true).length,
+        }).pipe(Effect.asVoid),
+      )
+      const provider = yield* make
+      yield* provider.listModels
+      expect(yield* Queue.size(forgotten)).toBe(0)
+      expect(yield* Queue.take(forgotten)).toStrictEqual({ sessionId: "ses_1", exitedAgents: 1 })
+      yield* provider.listCommands({ threadId: "t1", cwd: mkdtempSync(join(tmpdir(), "kk-acp-project-")), home: null })
+      expect(yield* Queue.take(forgotten)).toStrictEqual({ sessionId: "ses_2", exitedAgents: 2 })
     }).pipe(Effect.scoped),
   )
 

@@ -22,6 +22,7 @@ import { autoAllows, mergePermissionTool, optionFor, permissionOutcome, toApprov
 import { type AcpClient, type AcpFailure, type Incoming, makeAcpClient, type RequestId } from "./client.ts"
 import { AGENT_DEFAULT_EFFORT, effortLevels, effortSelector, modelSelector, toModelInfos } from "./models.ts"
 import {
+  AUTH_REQUIRED,
   AvailableCommandsUpdate,
   InitializeResponse,
   METHOD_NOT_FOUND,
@@ -42,12 +43,14 @@ interface AcpAgentConfig {
   readonly env: Readonly<Record<string, string>>
   readonly loginCommand: string
   readonly account: Effect.Effect<AgentAccount, AgentError>
+  readonly forgetSession?: (sessionId: string) => Effect.Effect<void>
 }
 
 const CLIENT_VERSION = "0.1.0"
 const INITIALIZE_TIMEOUT = Duration.seconds(30)
 const INTERRUPT_GRACE = Duration.seconds(5)
 const COMMANDS_WAIT = Duration.seconds(5)
+const PROBE_EXIT_WAIT = Duration.seconds(10)
 
 interface PendingPermission {
   readonly approvalId: string | null
@@ -109,7 +112,8 @@ const mcpServers = (input: RunTurnInput) => [
 ]
 
 const isAuthRequired = (failure: AcpFailure) =>
-  failure._tag === "AcpCallError" && /authentication required/i.test(`${failure.message} ${failure.detail ?? ""}`)
+  failure._tag === "AcpCallError" &&
+  (failure.code === AUTH_REQUIRED || /authentication required/i.test(`${failure.message} ${failure.detail ?? ""}`))
 
 const sessionIdOf = (params: unknown) => {
   const sessionId = typeof params === "object" && params !== null ? Reflect.get(params, "sessionId") : undefined
@@ -433,19 +437,49 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
         }),
       )
 
-    const probeModels = Effect.gen(function* () {
-      const { client } = yield* startAgent(null)
-      const probe = yield* call(client, "session/new", { cwd: homedir(), mcpServers: [] }, NewSessionResponse)
-      const selector = modelSelector(probe)
-      const efforts = new Map<string, ReadonlyArray<string>>()
-      if (selector?.via === "config") {
-        for (const { id } of toModelInfos(probe, config.id)) {
-          const selected = yield* setOption(client, probe.sessionId, selector.configId, id).pipe(Effect.option)
-          if (selected._tag === "Some") efforts.set(id, effortLevels(selected.value))
-        }
-      }
-      return toModelInfos(probe, config.id, efforts)
-    }).pipe(Effect.scoped)
+    const withProbeSession = <A>(
+      cwd: string,
+      onUpdate: (message: Incoming) => void,
+      use: (client: AcpClient, probe: NewSessionResponse) => Effect.Effect<A, AgentError, Scope.Scope>,
+    ) =>
+      Effect.suspend(() => {
+        let opened: { readonly client: AcpClient; readonly sessionId: string } | undefined
+        const forget = Effect.suspend(() => {
+          const { forgetSession } = config
+          if (opened === undefined || forgetSession === undefined) return Effect.void
+          const { client, sessionId } = opened
+          return client.exited.pipe(
+            Effect.timeoutOrElse({ duration: PROBE_EXIT_WAIT, orElse: () => Effect.void }),
+            Effect.andThen(() => forgetSession(sessionId)),
+            Effect.forkIn(providerScope),
+            Effect.asVoid,
+          )
+        })
+        return Effect.gen(function* () {
+          const { client } = yield* startAgent(null)
+          yield* client.subscribe(onUpdate)
+          const probe = yield* call(client, "session/new", { cwd, mcpServers: [] }, NewSessionResponse)
+          opened = { client, sessionId: probe.sessionId }
+          return yield* use(client, probe)
+        }).pipe(Effect.scoped, Effect.ensuring(forget))
+      })
+
+    const probeModels = withProbeSession(
+      homedir(),
+      () => undefined,
+      (client, probe) =>
+        Effect.gen(function* () {
+          const selector = modelSelector(probe)
+          const efforts = new Map<string, ReadonlyArray<string>>()
+          if (selector?.via === "config") {
+            for (const { id } of toModelInfos(probe, config.id)) {
+              const selected = yield* setOption(client, probe.sessionId, selector.configId, id).pipe(Effect.option)
+              if (selected._tag === "Some") efforts.set(id, effortLevels(selected.value))
+            }
+          }
+          return toModelInfos(probe, config.id, efforts)
+        }),
+    )
 
     const lastModels = yield* Ref.make<ReadonlyArray<ModelInfo>>([])
     const freshModels = yield* Effect.cachedWithTTL(
@@ -467,17 +501,19 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
 
     const probeCommands = (cwd: string) =>
       Effect.gen(function* () {
-        const { client } = yield* startAgent(null)
         const announced = yield* Deferred.make<ReadonlyArray<AgentCommand>>()
-        yield* client.subscribe((message) => {
-          const update = commandsOf(message)
-          if (update !== undefined) Deferred.doneUnsafe(announced, Effect.succeed(update))
-        })
-        yield* call(client, "session/new", { cwd, mcpServers: [] }, NewSessionResponse)
-        return yield* Deferred.await(announced).pipe(
-          Effect.timeoutOrElse({ duration: COMMANDS_WAIT, orElse: () => Effect.succeed([]) }),
+        return yield* withProbeSession(
+          cwd,
+          (message) => {
+            const update = commandsOf(message)
+            if (update !== undefined) Deferred.doneUnsafe(announced, Effect.succeed(update))
+          },
+          () =>
+            Deferred.await(announced).pipe(
+              Effect.timeoutOrElse({ duration: COMMANDS_WAIT, orElse: () => Effect.succeed([]) }),
+            ),
         )
-      }).pipe(Effect.scoped)
+      })
 
     const probedCommands = yield* Cache.makeWith(probeCommands, {
       capacity: 32,
