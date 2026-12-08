@@ -13,6 +13,7 @@ import { commandsAtom, completionKey, projectsAtom, repositoryAtom } from "../li
 import { ThreadRepository } from "../lib/threadRepository.ts"
 import { ThreadFolder, useThreadRoot } from "../lib/threadRoot.ts"
 import { m } from "../paraglide/messages.js"
+import { useDrafts } from "../stores/drafts.ts"
 import { useMessages } from "../stores/messages.ts"
 import { useTerminals } from "../stores/terminals.ts"
 import { useWorktrees } from "../stores/worktrees.ts"
@@ -298,6 +299,10 @@ function Transcript({ thread, agent }: { thread: Thread; agent: string | undefin
           commands={commands}
           listRef={listRef}
           turnChanges
+          onQuote={(text) => {
+            useDrafts.getState().appendQuote(thread.id, text)
+            useUi.getState().requestComposerFocus()
+          }}
         />
       )}
     </FindPatternContext>

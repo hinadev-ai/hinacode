@@ -854,6 +854,8 @@
   "message_hide_activity": "隱藏工具活動",
   "message_copy": "複製訊息",
   "message_fork": "從這裡分支成新的對話串",
+  "message_quote": "引用",
+  "message_selection_toolbar": "選取文字操作",
   "sidebar_pull_request": "開啟合併請求 {number}",
   "sidebar_pull_request_stack": "{count} 個連結的合併請求",
   "sidebar_pr_merge": "合併",

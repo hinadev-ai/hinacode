@@ -37,6 +37,7 @@ import { MentionThread } from "./MentionThread.ts"
 import { MessageActions } from "./MessageActions.tsx"
 import { MessagePartView, PartMessage, SkillLabels, ToolGroup, useFindDisclosure } from "./MessagePart.tsx"
 import { PostedQuestionsCard } from "./QuestionCard.tsx"
+import { ReplySelectionToolbar } from "./ReplySelectionToolbar.tsx"
 import { RunActivity } from "./RunActivity.tsx"
 import { TurnChanges } from "./TurnChanges.tsx"
 import { TurnNavigator } from "./TurnNavigator.tsx"
@@ -78,6 +79,7 @@ export function MessageList({
   showElapsedTime = true,
   commands = NO_COMMANDS,
   turnChanges = false,
+  onQuote,
 }: {
   messages: ReadonlyArray<Message>
   providerLabel: string
@@ -87,10 +89,12 @@ export function MessageList({
   alignItemsAtEnd?: boolean
   showElapsedTime?: boolean
   turnChanges?: boolean
+  onQuote?: (text: string) => void
 }) {
   const transcript = { providerLabel, showElapsedTime, commands, turnChanges }
   const ownRef = useRef<LegendListRef>(null)
   const ref = listRef ?? ownRef
+  const viewportRef = useRef<HTMLDivElement>(null)
   const { listProps, anchored, atEnd, jumpToLatest, release } = useFollowLatest(ref, messages)
   const skillLabels = skillLabelsOf(commands)
   const turns = turnsOf(messages)
@@ -100,6 +104,7 @@ export function MessageList({
       <SkillLabels value={skillLabels}>
         <LastMessageContext value={messages.at(-1)?.id}>
           <div
+            ref={viewportRef}
             data-turn-rail={showsTurnRail ? "" : undefined}
             className="@container relative flex min-h-0 flex-1 flex-col"
           >
@@ -118,6 +123,7 @@ export function MessageList({
               ListFooterComponent={endSpacer}
               className="min-h-0 flex-1 scroll-fade scrollbar-gutter-stable"
             />
+            {onQuote !== undefined && <ReplySelectionToolbar viewportRef={viewportRef} onQuote={onQuote} />}
             {showsTurnRail && <TurnNavigator listRef={ref} messages={messages} turns={turns} onNavigate={release} />}
             <Button
               variant="outline"
@@ -349,7 +355,11 @@ function QuestionsPart({ message, part }: { message: Message; part: Extract<Mess
 function ReplyText({ text, done }: { text: string; done: boolean }) {
   const [finishedOnScreen] = useState(!done)
   if (!done) return null
-  return <Markdown text={text} className={finishedOnScreen ? "animate-fade-in" : undefined} />
+  return (
+    <div data-reply-quote-source="">
+      <Markdown text={text} className={finishedOnScreen ? "animate-fade-in" : undefined} />
+    </div>
+  )
 }
 
 const PROJECT = "\uE000"

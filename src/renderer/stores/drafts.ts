@@ -1,6 +1,7 @@
 import { create } from "zustand"
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware"
 import type { Attachment, LineComment } from "../../shared/domain.ts"
+import { formatReplyQuote } from "../lib/replyQuote.ts"
 import { windowEntry } from "../lib/windowEntry.ts"
 
 export type { LineComment }
@@ -24,6 +25,7 @@ interface DraftsState {
   readonly setText: (threadId: string, text: string) => void
   readonly appendText: (threadId: string, text: string) => void
   readonly appendBlock: (threadId: string, block: string) => void
+  readonly appendQuote: (threadId: string, text: string) => void
   readonly appendMention: (threadId: string, path: string) => void
   readonly addAttachments: (threadId: string, attachments: ReadonlyArray<Attachment>) => void
   readonly removeAttachment: (threadId: string, attachmentId: string) => void
@@ -65,6 +67,14 @@ export const useDrafts = create<DraftsState>()(
             const before = draft.text.trimEnd()
             return { ...draft, text: `${before}${before === "" ? "" : "\n"}${block}\n` }
           }),
+        appendQuote: (threadId, text) => {
+          const quote = formatReplyQuote(text)
+          if (quote === "") return
+          update(threadId, (draft) => {
+            const before = draft.text.trimEnd()
+            return { ...draft, text: `${before}${before === "" ? "" : "\n\n"}${quote}\n\n` }
+          })
+        },
         appendMention: (threadId, path) => get().appendText(threadId, `@${path}`),
         addAttachments: (threadId, attachments) =>
           update(threadId, (draft) => ({ ...draft, attachments: [...draft.attachments, ...attachments] })),

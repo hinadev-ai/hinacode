@@ -872,6 +872,8 @@
   "message_hide_activity": "隐藏工具活动",
   "message_copy": "复制消息",
   "message_fork": "从此处分支为新对话",
+  "message_quote": "引用",
+  "message_selection_toolbar": "选中文本操作",
   "sidebar_pull_request": "打开拉取请求 {number}",
   "sidebar_pull_request_stack": "{count} 个关联的拉取请求",
   "sidebar_pr_merge": "合并",

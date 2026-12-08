@@ -51,6 +51,27 @@ describe("useDrafts", () => {
     expect(draftOf("b").text).toBe("why did this fail?\n```text\nexit 1\n```\n")
   })
 
+  test("appendQuote formats and separates quoted reply text", () => {
+    const { setText, appendQuote } = useDrafts.getState()
+    appendQuote("a", "quoted")
+    expect(draftOf("a").text).toBe("> quoted\n\n")
+
+    setText("b", "existing")
+    appendQuote("b", "quoted")
+    expect(draftOf("b").text).toBe("existing\n\n> quoted\n\n")
+
+    appendQuote("c", "first")
+    appendQuote("c", "second")
+    expect(draftOf("c").text).toBe("> first\n\n> second\n\n")
+
+    appendQuote("d", "a\n\n\n\nb")
+    expect(draftOf("d").text).toBe("> a\n> \n> b\n\n")
+
+    appendQuote("e", "   \n\t\n  ")
+    expect(draftOf("e").text).toBe("")
+    expect(useDrafts.getState().byThreadId["e"]).toBeUndefined()
+  })
+
   test("take empties the draft and returns what was in it", () => {
     const { setText, addAttachments, take } = useDrafts.getState()
     setText("a", "hello")

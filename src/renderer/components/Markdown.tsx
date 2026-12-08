@@ -360,7 +360,7 @@ function GitHubAttachment({ src }: { src: string }) {
 function CodeFigure({ label, code, children }: { label?: string; code: string; children: ReactNode }) {
   return (
     <figure className="not-prose my-4 overflow-hidden rounded-[0.25em] bg-muted">
-      <figcaption className="flex h-8 items-center justify-between pr-1 pl-[0.8em]">
+      <figcaption className="flex h-8 items-center justify-between pr-1 pl-[0.8em] select-none">
         <span className="truncate font-mono text-xs text-muted-foreground">{label}</span>
         <CopyButton value={code} label={m.markdown_copy_code()} />
       </figcaption>

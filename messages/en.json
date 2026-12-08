@@ -881,6 +881,8 @@
   "message_hide_activity": "Hide tool activity",
   "message_copy": "Copy message",
   "message_fork": "Fork into a new thread from here",
+  "message_quote": "Quote",
+  "message_selection_toolbar": "Selection actions",
   "sidebar_pull_request": "Open pull request {number}",
   "sidebar_pull_request_stack": "{count} linked pull requests",
   "sidebar_pr_merge": "Merge",
