@@ -39,10 +39,15 @@ const CLEAR_RETRY_MS = 50
 const CLEAR_GIVE_UP_MS = 1000
 
 const clearEditState = (key: string, deadline: number) => {
-  void import("@pierre/diffs/edit").then(({ EditStateManager }) => {
-    if (EditStateManager.clear("file", key) || Date.now() >= deadline) return
-    setTimeout(() => clearEditState(key, deadline), CLEAR_RETRY_MS)
-  })
+  void import("@pierre/diffs/edit")
+    .then(({ EditStateManager }) => {
+      const attempt = () => {
+        if (EditStateManager.clear("file", key) || Date.now() >= deadline) return
+        setTimeout(attempt, CLEAR_RETRY_MS)
+      }
+      attempt()
+    })
+    .catch(() => undefined)
 }
 
 export const surfaceKinds: { readonly [K in SurfaceKind]: SurfaceKindSpec<SurfaceOf<K>> } = {

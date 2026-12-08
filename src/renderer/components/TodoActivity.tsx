@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useId, useState } from "react"
 import { useShallow } from "zustand/react/shallow"
 import { isThreadBusy, type MessagePart, type Thread } from "../../shared/domain.ts"
 import { isLeadTodoCall, type Todo, type TodoStatus, visibleTodosFromParts } from "../../shared/todos.ts"
@@ -85,6 +85,7 @@ export function TodoActivity({ thread }: { thread: Thread }) {
   const todoParts = snapshot.slice(0, -1) as ReadonlyArray<ToolPart>
   const todos = visibleTodosFromParts(todoParts, hasNewerUser, thread)
   const [expanded, setExpanded] = useState(false)
+  const panelId = useId()
 
   const done = todos.filter((todo) => todo.status === "completed").length
   if (todos.length === 0) return null
@@ -93,7 +94,12 @@ export function TodoActivity({ thread }: { thread: Thread }) {
 
   return (
     <Collapsible open={expanded} onOpenChange={setExpanded}>
-      <ActivityRow label={m.composer_todos_label()} expanded={expanded} onClick={() => setExpanded((open) => !open)}>
+      <ActivityRow
+        label={m.composer_todos_label()}
+        expanded={expanded}
+        controlsId={panelId}
+        onClick={() => setExpanded((open) => !open)}
+      >
         <span className="shrink-0 text-muted-foreground tabular-nums">
           {m.composer_todos_progress({ done: String(done), total: String(todos.length) })}
         </span>
@@ -111,7 +117,7 @@ export function TodoActivity({ thread }: { thread: Thread }) {
           )}
         />
       </ActivityRow>
-      <CollapsibleContent>
+      <CollapsibleContent id={panelId}>
         <ul
           aria-label={m.composer_todos_label()}
           className="flex max-h-[20cqh] scrollbar-gutter-stable flex-col gap-1 overflow-y-auto px-1 pt-1 pb-1.5 text-xs"

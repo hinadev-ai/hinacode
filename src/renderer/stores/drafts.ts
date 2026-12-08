@@ -25,18 +25,25 @@ function debouncedStorage(backing: Storage): StateStorage {
       clearTimeout(timer)
       timer = null
     }
-    for (const [key, value] of pending) {
-      if (value === null) backing.removeItem(key)
-      else backing.setItem(key, value)
-    }
+    const entries = [...pending]
     pending.clear()
+    for (const [key, value] of entries) {
+      try {
+        if (value === null) backing.removeItem(key)
+        else backing.setItem(key, value)
+      } catch {
+        continue
+      }
+    }
   }
 
   if (typeof window !== "undefined") {
     window.addEventListener("pagehide", flush)
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden") flush()
-    })
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") flush()
+      })
+    }
   }
 
   return {

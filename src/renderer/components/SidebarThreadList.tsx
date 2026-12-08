@@ -464,10 +464,11 @@ const ThreadRow = memo(function ThreadRow({
   })
   const when = drafted ? m.sidebar_thread_draft() : <ActivityTime {...meta} />
 
+  const draggable = reorderable && menu.mode !== "renaming" && !menu.reopenable
   const rowElRef = useRef<HTMLLIElement | null>(null)
   const attachRow = (node: HTMLLIElement | null) => {
     rowElRef.current = node
-    if (!reorderable) return undefined
+    if (!draggable) return undefined
     ref(node)
     return () => ref(null)
   }
@@ -477,15 +478,16 @@ const ThreadRow = memo(function ThreadRow({
     if (!node) return
     const clearDndAttributes = () => {
       node.removeAttribute("aria-disabled")
+      node.removeAttribute("aria-describedby")
       node.removeAttribute("role")
       node.removeAttribute("tabindex")
       node.removeAttribute("aria-roledescription")
       node.removeAttribute("aria-pressed")
       node.removeAttribute("aria-grabbed")
     }
-    if (!reorderable) clearDndAttributes()
+    if (!draggable) clearDndAttributes()
     return clearDndAttributes
-  }, [reorderable])
+  }, [draggable])
 
   return (
     <SidebarRow

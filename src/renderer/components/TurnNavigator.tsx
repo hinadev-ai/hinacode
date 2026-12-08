@@ -66,14 +66,16 @@ function useVisibleTurns(
 ) {
   const [visible, setVisible] = useState<VisibleTurns>({ first: turns.length - 1, last: turns.length - 1 })
   const latest = useEffectEvent(() => ({ messages, turns }))
+  const turnCount = turns.length
   useEffect(() => {
     const node: HTMLElement | null | undefined = listRef.current?.getScrollableNode()
-    if (!node) return
-    let dockHeight = parseFloat(getComputedStyle(node).getPropertyValue("--dock-height")) || 0
+    if (!node || turnCount === 0) return
     const update = () => {
       const { messages: currentMessages, turns: currentTurns } = latest()
+      if (currentTurns.length === 0) return
       const indexById = new Map(currentMessages.map((message, index) => [message.id, index]))
       const view = node.getBoundingClientRect()
+      const dockHeight = parseFloat(getComputedStyle(node).getPropertyValue("--dock-height")) || 0
       const bottom = view.bottom - dockHeight
       const onScreen = [...node.querySelectorAll<HTMLElement>("[data-message-id]")].flatMap((row) => {
         const box = row.getBoundingClientRect()
@@ -95,11 +97,11 @@ function useVisibleTurns(
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(update)
     }
-    const resize = new ResizeObserver(() => {
-      dockHeight = parseFloat(getComputedStyle(node).getPropertyValue("--dock-height")) || 0
-      schedule()
-    })
+    const resize = new ResizeObserver(schedule)
     resize.observe(node)
+    if (node.firstElementChild) resize.observe(node.firstElementChild)
+    const dock = node.closest("[data-workspace-pane]")?.querySelector("[data-composer-form]")
+    if (dock) resize.observe(dock)
     const rows = new MutationObserver((records) => {
       for (const record of records) {
         if (hasMessageRow(record.addedNodes) || hasMessageRow(record.removedNodes)) {
@@ -116,7 +118,7 @@ function useVisibleTurns(
       rows.disconnect()
       node.removeEventListener("scroll", schedule)
     }
-  }, [listRef])
+  }, [listRef, turnCount])
   return visible
 }
 
@@ -134,9 +136,11 @@ export function TurnNavigator({
   const visible = useVisibleTurns(listRef, messages, turns)
   const [pointed, setPointed] = useState<number | null>(null)
   const last = turns.length - 1
+  if (last < 1) return null
   const previewed = pointed === null ? undefined : turns[pointed]
   const reply = pointed === null ? null : replyOf(messages, turns, pointed)
-  const topOf = (position: number) => `${(position / last) * 100}%`
+  const percentOf = (position: number) => (last > 0 ? (position / last) * 100 : 0)
+  const topOf = (position: number) => `${percentOf(position)}%`
 
   const positionAt = (event: MouseEvent<HTMLElement>) => {
     const rect = event.currentTarget.getBoundingClientRect()
@@ -224,7 +228,7 @@ export function TurnNavigator({
           aria-hidden
           style={{
             top: topOf(pointed),
-            transform: `translateY(-${(pointed / last) * 100}%)`,
+            transform: `translateY(-${percentOf(pointed)}%)`,
           }}
           className="pointer-events-none absolute left-9 w-72 origin-left rounded-lg border border-border bg-popover px-2.5 py-2 shadow-md transition-[opacity,scale] duration-150 ease-out starting:opacity-0 motion-safe:starting:scale-97 motion-reduce:transition-opacity"
         >

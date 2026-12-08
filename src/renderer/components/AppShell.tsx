@@ -40,7 +40,7 @@ export function AppShell() {
   useShareArtifactTheme()
   const compact = usePanelLayout() === "compact"
   const sidebarOpen = useUi((state) => state.sidebarOpen)
-  const shortcutsOpen = useUi((state) => state.shortcutsOpen)
+  const shortcutsMounted = useUi((state) => state.shortcutsOpenCount > 0)
   const sidebarButtonRef = useRef<HTMLButtonElement>(null)
   const onSettings = useMatchRoute()({ to: "/settings" }) !== false
 
@@ -78,7 +78,7 @@ export function AppShell() {
         </main>
       </div>
       <CommandPalette />
-      {shortcutsOpen && (
+      {shortcutsMounted && (
         <Suspense>
           <ShortcutsDialog />
         </Suspense>

@@ -3130,7 +3130,6 @@
   "transcript_streaming_pill": "応答中",
   "transcript_status_thinking": "アシスタントが思考中です",
   "transcript_status_writing": "アシスタントが記述中です",
-  "transcript_status_done": "応答が完了しました",
   "palette_hint_navigate": "移動",
   "palette_hint_select": "開く",
   "palette_mode_text": "テキスト検索",

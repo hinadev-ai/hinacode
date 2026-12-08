@@ -106,6 +106,7 @@ export interface UiState {
   readonly addProjectOpen: boolean
   readonly resourcesOpen: boolean
   readonly shortcutsOpen: boolean
+  readonly shortcutsOpenCount: number
   readonly snoozeThreadId: string | null
   readonly importSessionProjectId: string | null
   readonly addProjectEnvironment: EnvironmentId
@@ -229,6 +230,7 @@ export const useUi = create<UiState>()((set, get) => ({
   addProjectOpen: false,
   resourcesOpen: false,
   shortcutsOpen: false,
+  shortcutsOpenCount: 0,
   addProjectEnvironment: null,
   snoozeThreadId: null,
   importSessionProjectId: null,
@@ -305,7 +307,10 @@ export const useUi = create<UiState>()((set, get) => ({
   setResourcesOpen: (resourcesOpen) => set({ resourcesOpen }),
   setShortcutsOpen: (shortcutsOpen) => {
     if (shortcutsOpen) rememberOpener()
-    set({ shortcutsOpen })
+    set((state) => ({
+      shortcutsOpen,
+      shortcutsOpenCount: shortcutsOpen ? state.shortcutsOpenCount + 1 : state.shortcutsOpenCount,
+    }))
   },
   setSnoozeThreadId: (snoozeThreadId) => {
     if (snoozeThreadId !== null) rememberOpener()

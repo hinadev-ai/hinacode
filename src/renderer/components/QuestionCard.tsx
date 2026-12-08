@@ -1,5 +1,5 @@
 import { type FormEvent, type MouseEvent, startTransition, useActionState, useId, useState } from "react"
-import { motion } from "motion/react"
+import { m as Motion } from "motion/react"
 import type { Question, QuestionAnswers, QuestionRequest } from "../../shared/agent.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { callPromise } from "../lib/rpc.ts"
@@ -201,7 +201,7 @@ function QuestionSteps({
                 </>
               )}
               {index === step && (
-                <motion.span
+                <Motion.span
                   aria-hidden
                   layoutId={indicatorId}
                   transition={{ type: "spring", duration: 0.25, bounce: 0.12 }}

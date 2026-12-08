@@ -629,11 +629,14 @@ interface SplitHandleProps {
 }
 
 function SplitHandle({ height, onResize, container }: SplitHandleProps) {
+  const stopDragRef = useRef<(() => void) | null>(null)
+  useEffect(() => () => stopDragRef.current?.(), [])
   const max = () => Math.max(MIN_PANE_HEIGHT, (container.current?.clientHeight ?? 0) - MIN_PANE_HEIGHT * 2)
   const resize = (next: number, persist = true, ceiling = max()) =>
     onResize(Math.round(Math.min(Math.max(next, MIN_PANE_HEIGHT), ceiling)), persist)
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    stopDragRef.current?.()
     const startY = event.clientY
     const startHeight = height
     const ceiling = max()
@@ -641,24 +644,31 @@ function SplitHandle({ height, onResize, container }: SplitHandleProps) {
     handle.setPointerCapture(event.pointerId)
     let latest = startHeight
     let frame: number | null = null
+    let active = true
     const flush = () => {
       frame = null
-      resize(latest, false, ceiling)
+      if (active) resize(latest, false, ceiling)
     }
     const move = (moveEvent: globalThis.PointerEvent) => {
       latest = startHeight + moveEvent.clientY - startY
       if (frame === null) frame = requestAnimationFrame(flush)
     }
     const stop = () => {
+      if (!active) return
+      active = false
+      stopDragRef.current = null
       if (frame !== null) cancelAnimationFrame(frame)
       resize(latest, true, ceiling)
       handle.removeEventListener("pointermove", move)
       handle.removeEventListener("pointerup", stop)
       handle.removeEventListener("pointercancel", stop)
+      handle.removeEventListener("lostpointercapture", stop)
     }
+    stopDragRef.current = stop
     handle.addEventListener("pointermove", move)
     handle.addEventListener("pointerup", stop)
     handle.addEventListener("pointercancel", stop)
+    handle.addEventListener("lostpointercapture", stop)
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {

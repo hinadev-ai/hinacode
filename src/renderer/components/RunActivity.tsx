@@ -54,7 +54,7 @@ export function RunActivity({
           {latest.detail}
         </p>
       )}
-      <CollapsibleContent className="h-(--collapsible-panel-height) overflow-clip transition-[height] duration-200 ease-out data-ending-style:h-0 data-starting-style:h-0 motion-reduce:transition-none">
+      <CollapsibleContent>
         <div className="ms-1.5 mt-1 border-s border-border ps-3.5">{children}</div>
       </CollapsibleContent>
     </Collapsible>

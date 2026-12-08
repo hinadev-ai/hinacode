@@ -26,13 +26,51 @@ interface FileDiff {
   readonly binary: boolean
 }
 
+const unquoteGitPath = (raw: string) =>
+  raw.startsWith('"') && raw.endsWith('"')
+    ? raw
+        .slice(1, -1)
+        .replace(/\\([\\"])/g, "$1")
+        .replace(/\\t/g, "\t")
+        .replace(/\\n/g, "\n")
+    : raw
+
+const chunkPath = (chunk: string): string | null => {
+  const lines = chunk.split("\n")
+  let fromA: string | null = null
+  for (let index = 1; index < lines.length && index < 10; index++) {
+    const line = lines[index]!
+    if (line.startsWith("+++ ")) {
+      const target = unquoteGitPath(line.slice(4))
+      if (target !== "/dev/null") return target.startsWith("b/") ? target.slice(2) : target
+    } else if (line.startsWith("rename to ")) {
+      return unquoteGitPath(line.slice("rename to ".length))
+    } else if (line.startsWith("--- ")) {
+      const source = unquoteGitPath(line.slice(4))
+      if (source !== "/dev/null") fromA = source.startsWith("a/") ? source.slice(2) : source
+    } else if (line.startsWith("@@ ")) {
+      break
+    }
+  }
+  if (fromA !== null) return fromA
+  const header = lines[0] ?? ""
+  const prefix = "diff --git a/"
+  if (header.startsWith(prefix)) {
+    const rest = header.slice(prefix.length)
+    const mid = (rest.length - 3) / 2
+    if (Number.isInteger(mid) && rest.slice(mid, mid + 3) === " b/" && rest.slice(0, mid) === rest.slice(mid + 3)) {
+      return rest.slice(0, mid)
+    }
+  }
+  const marker = header.lastIndexOf(" b/")
+  return marker === -1 ? null : unquoteGitPath(header.slice(marker + 3))
+}
+
 const splitPatch = (patch: string, paths: ReadonlyArray<string>) => {
   const chunksByPath = new Map<string, string>()
   for (const chunk of patch.split(/^(?=diff --git )/m)) {
-    const headerEnd = chunk.indexOf("\n")
-    const header = headerEnd === -1 ? chunk : chunk.slice(0, headerEnd)
-    const marker = header.lastIndexOf(" b/")
-    if (marker !== -1) chunksByPath.set(header.slice(marker + 3), chunk)
+    const path = chunkPath(chunk)
+    if (path !== null) chunksByPath.set(path, chunk)
   }
   const byPath = new Map<string, FileDiff>()
   for (const path of paths) {

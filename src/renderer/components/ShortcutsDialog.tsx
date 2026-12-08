@@ -133,12 +133,13 @@ function ShortcutsBody({ onClose }: { onClose: () => void }) {
 
 export function ShortcutsDialog() {
   const open = useUi((state) => state.shortcutsOpen)
+  const openCount = useUi((state) => state.shortcutsOpenCount)
   const setOpen = useUi((state) => state.setShortcutsOpen)
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent finalFocus={returnFocus} className="max-w-lg">
-        {open && <ShortcutsBody onClose={() => setOpen(false)} />}
+        <ShortcutsBody key={openCount} onClose={() => setOpen(false)} />
       </DialogContent>
     </Dialog>
   )

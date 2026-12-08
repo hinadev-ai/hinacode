@@ -320,6 +320,7 @@ function TerminalScreen({ threadId, id, active }: { threadId: string; id: string
 function ResizeHandle({ height }: { height: number }) {
   const setHeight = useTerminals((state) => state.setHeight)
   const ref = useRef<HTMLDivElement>(null)
+  const stopDragRef = useRef<(() => void) | null>(null)
   const [maxHeight, setMaxHeight] = useState<number>()
 
   useEffect(() => {
@@ -327,7 +328,10 @@ function ResizeHandle({ height }: { height: number }) {
     const observer = new ResizeObserver(() => setMaxHeight(maxHeightOf(handle)))
     observer.observe(handle.parentElement!.parentElement!)
     observer.observe(handle.parentElement!)
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      stopDragRef.current?.()
+    }
   }, [])
 
   const resize = (next: number, persist = true, ceiling = maxHeightOf(ref.current!)) =>
@@ -335,6 +339,7 @@ function ResizeHandle({ height }: { height: number }) {
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     event.preventDefault()
+    stopDragRef.current?.()
     const startY = event.clientY
     const startHeight = height
     const ceiling = maxHeightOf(ref.current!)
@@ -342,24 +347,31 @@ function ResizeHandle({ height }: { height: number }) {
     handle.setPointerCapture(event.pointerId)
     let latest = startHeight
     let frame: number | null = null
+    let active = true
     const flush = () => {
       frame = null
-      resize(latest, false, ceiling)
+      if (active) resize(latest, false, ceiling)
     }
     const move = (moved: globalThis.PointerEvent) => {
       latest = startHeight + startY - moved.clientY
       if (frame === null) frame = requestAnimationFrame(flush)
     }
     const stop = () => {
+      if (!active) return
+      active = false
+      stopDragRef.current = null
       if (frame !== null) cancelAnimationFrame(frame)
       resize(latest, true, ceiling)
       handle.removeEventListener("pointermove", move)
       handle.removeEventListener("pointerup", stop)
       handle.removeEventListener("pointercancel", stop)
+      handle.removeEventListener("lostpointercapture", stop)
     }
+    stopDragRef.current = stop
     handle.addEventListener("pointermove", move)
     handle.addEventListener("pointerup", stop)
     handle.addEventListener("pointercancel", stop)
+    handle.addEventListener("lostpointercapture", stop)
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {

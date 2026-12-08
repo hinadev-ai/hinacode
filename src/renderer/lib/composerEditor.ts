@@ -52,7 +52,8 @@ const sameCommands = (a: ReadonlyArray<AgentCommand>, b: ReadonlyArray<AgentComm
         item.trigger === b[index]?.trigger &&
         item.name === b[index]?.name &&
         item.label === b[index]?.label &&
-        item.argumentHint === b[index]?.argumentHint,
+        item.argumentHint === b[index]?.argumentHint &&
+        item.builtin === b[index]?.builtin,
     ))
 
 const sameConfig = (a: ComposerConfig, b: ComposerConfig) =>
@@ -97,7 +98,12 @@ class ChipWidget extends WidgetType {
   }
 
   override eq(other: ChipWidget) {
-    return other.command.trigger === this.command.trigger && other.command.name === this.command.name
+    return (
+      other.command.trigger === this.command.trigger &&
+      other.command.name === this.command.name &&
+      other.command.label === this.command.label &&
+      other.command.builtin === this.command.builtin
+    )
   }
 
   toDOM() {

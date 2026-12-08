@@ -5,7 +5,7 @@ import { Effect } from "effect"
 import { AsyncResult, AtomRegistry } from "effect/reactivity"
 import { StrictMode, useEffect, useLayoutEffect } from "react"
 import { createRoot } from "react-dom/client"
-import { MotionConfig } from "motion/react"
+import { domMax, LazyMotion, MotionConfig } from "motion/react"
 import { toast } from "sonner"
 import { DockBadge } from "./components/DockBadge.tsx"
 import { ImageEditorHost } from "./components/imageEditor/ImageEditorHost.tsx"
@@ -57,14 +57,16 @@ function App() {
   }, [])
   // FIXME: Paraglide messages read the locale when called, so the tree remounts on locale change
   return (
-    <MotionConfig reducedMotion="user">
-      <TooltipProvider key={locale}>
-        <RouterProvider router={activeRouter} />
-        {windowEntry === null && <DockBadge />}
-        {windowEntry === null && <ImageEditorHost />}
-        <Toaster position="top-right" offset={{ top: "3.5rem", right: "3.5rem" }} theme={theme.scheme} />
-      </TooltipProvider>
-    </MotionConfig>
+    <LazyMotion features={domMax}>
+      <MotionConfig reducedMotion="user">
+        <TooltipProvider key={locale}>
+          <RouterProvider router={activeRouter} />
+          {windowEntry === null && <DockBadge />}
+          {windowEntry === null && <ImageEditorHost />}
+          <Toaster position="top-right" offset={{ top: "3.5rem", right: "3.5rem" }} theme={theme.scheme} />
+        </TooltipProvider>
+      </MotionConfig>
+    </LazyMotion>
   )
 }
 

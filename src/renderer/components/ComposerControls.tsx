@@ -9,7 +9,7 @@ import { useNavigate } from "@tanstack/react-router"
 import { cn } from "cn"
 import { Cause } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { motion } from "motion/react"
+import { m as Motion } from "motion/react"
 import { toast } from "sonner"
 import {
   type CSSProperties,
@@ -688,7 +688,7 @@ function AccessSwitch({
               className="relative flex min-w-0 items-center justify-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground transition-colors duration-150 ease-out outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-pressed:text-foreground data-destructive:data-pressed:text-destructive"
             >
               {active && (
-                <motion.span
+                <Motion.span
                   aria-hidden
                   layoutId={indicatorId}
                   transition={{ type: "spring", duration: 0.25, bounce: 0.12 }}
