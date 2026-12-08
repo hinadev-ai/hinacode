@@ -53,14 +53,30 @@ describe("listener settings", () => {
 })
 
 describe("enabledProviders", () => {
-  const installed = { claude: false, codex: true, muse: false, opencode: true, magpie: false, pi: false }
+  const installed = {
+    claude: false,
+    codex: true,
+    muse: false,
+    opencode: true,
+    magpie: false,
+    pi: false,
+    antigravity: false,
+  }
 
   it("leaves out an agent whose CLI is missing, whatever its switch says", () => {
     expect(enabledProviders(defaultSettings, installed)).toStrictEqual(["codex", "opencode"])
   })
 
   it("keeps every switched-on agent while the machine has not answered yet", () => {
-    expect(enabledProviders(defaultSettings)).toStrictEqual(["claude", "codex", "muse", "opencode", "magpie", "pi"])
+    expect(enabledProviders(defaultSettings)).toStrictEqual([
+      "claude",
+      "codex",
+      "muse",
+      "opencode",
+      "magpie",
+      "pi",
+      "antigravity",
+    ])
   })
 
   it("starts new threads on the first installed agent when the default one is missing", () => {

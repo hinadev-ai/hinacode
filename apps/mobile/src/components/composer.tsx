@@ -644,6 +644,7 @@ export const providers: Record<ProviderId, { label: string; icon: IconName }> = 
   opencode: { label: copy("mobile_provider_opencode"), icon: "OpencodeMark" },
   magpie: { label: copy("mobile_provider_magpie"), icon: "MagpieMark" },
   pi: { label: copy("mobile_provider_pi"), icon: "PiMark" },
+  antigravity: { label: copy("mobile_provider_antigravity"), icon: "AntigravityMark" },
 }
 
 const effortLabels: Record<string, string> = {
