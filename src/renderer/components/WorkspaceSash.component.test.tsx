@@ -105,6 +105,16 @@ test("releasing away from the last move keeps the release width", async () => {
   await expect.poll(layout).toMatchObject({ sidebarOpen: true, sidePanelWidth: 420 })
 })
 
+test("a side panel at its default width reports that width and the range the keyboard can reach", async () => {
+  useUi.setState({ sidebarOpen: true, sidebarWidth: 300, sidePanelOpen: true, sidePanelWidth: null })
+  await render(<Workspace />)
+  const sash = page.getByRole("separator", { name: "Resize side panel" })
+
+  await expect.element(sash).toHaveAttribute("aria-valuenow", "300")
+  await expect.element(sash).toHaveAttribute("aria-valuemin", "280")
+  await expect.element(sash).toHaveAttribute("aria-valuemax", "550")
+})
+
 test("double-clicking the sash resets the width", async () => {
   const onReset = vi.fn()
   await renderWorkspace(onReset)
