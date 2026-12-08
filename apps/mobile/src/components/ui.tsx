@@ -512,7 +512,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  buttonLabel: { fontSize: 15, fontWeight: "600" },
+  buttonLabel: { flexShrink: 1, fontSize: 15, fontWeight: "600" },
   iconButton: {
     width: HIT,
     height: HIT,

@@ -1,6 +1,6 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react"
 import { codeHostName, codeHostOfUrl, pullRequestNumberLabel } from "@shared/codeHost.ts"
-import type { PullRequest, PullRequestLink, Thread } from "@shared/domain.ts"
+import type { PullRequestLink, Thread } from "@shared/domain.ts"
 import { Effect } from "effect"
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity"
 import { router } from "expo-router"
@@ -25,12 +25,13 @@ import { call } from "@/lib/connection"
 import { copy } from "@/lib/copy"
 import { errorText } from "@/lib/error-text"
 import { pullRequestReference } from "@/lib/overview"
+import { pullRequestTargets } from "@/lib/pull-request-targets"
 import { familyOf, beforeFirstHandshake, registry } from "@/lib/remote"
 import { loadPullRequestAtom, usePullRequests } from "@/stores/pull-requests"
 import { useThreads } from "@/stores/threads"
 
-async function readPullRequests(threadId: string, worktreeId: string | null) {
-  const [error, branch] = await Promise.all([
+async function readPullRequests(threadId: string, worktreeId: string | null, multiRepository: boolean) {
+  const [error, branch, repositories] = await Promise.all([
     usePullRequests
       .getState()
       .loadThread(threadId)
@@ -38,41 +39,63 @@ async function readPullRequests(threadId: string, worktreeId: string | null) {
         () => null,
         (cause: unknown) => errorText(cause),
       ),
-    worktreeId === null ? null : call("worktrees.pullRequest", { id: worktreeId }).catch(() => null),
+    worktreeId === null || multiRepository
+      ? null
+      : call("worktrees.pullRequest", { id: worktreeId }).catch(() => null),
+    worktreeId === null || !multiRepository
+      ? []
+      : call("worktrees.pullRequests", { id: worktreeId }).catch(() => []),
   ])
-  return { error, branch }
+  return { error, branch, repositories }
 }
 
-const NOT_READ: { readonly error: string | null; readonly branch: PullRequest | null } = { error: null, branch: null }
+const NOT_READ: Awaited<ReturnType<typeof readPullRequests>> = { error: null, branch: null, repositories: [] }
 
-const threadPullRequestsAtom = familyOf((threadId: string, worktreeId: string | null) =>
+const threadPullRequestsAtom = familyOf((threadId: string, worktreeId: string | null, multiRepository: boolean) =>
   Atom.make((get) => {
     if (beforeFirstHandshake(get)) return Effect.never
-    return Effect.promise(() => readPullRequests(threadId, worktreeId))
+    return Effect.promise(() => readPullRequests(threadId, worktreeId, multiRepository))
   }),
 )
 
 export function PullRequests({ thread }: { thread: Thread }) {
   const theme = useTheme()
   const links = usePullRequests((state) => state.linksByThread[thread.id])
-  const worktreeId = useThreads((state) => {
-    const worktree = thread.worktreeId === null ? undefined : state.worktrees[thread.worktreeId]
-    return worktree !== undefined && worktree.status !== "removed" ? worktree.id : null
+  const worktree = useThreads((state) => {
+    const found = thread.worktreeId === null ? undefined : state.worktrees[thread.worktreeId]
+    return found !== undefined && found.status !== "removed" ? found : null
   })
-  const read = threadPullRequestsAtom(thread.id, worktreeId)
-  const { error: readError, branch: branchPullRequest } = AsyncResult.getOrElse(useAtomValue(read), () => NOT_READ)
+  const multiRepository = worktree !== null && worktree.repositories.length > 1
+  const read = threadPullRequestsAtom(thread.id, worktree?.id ?? null, multiRepository)
+  const result = useAtomValue(read)
+  const {
+    error: readError,
+    branch: branchPullRequest,
+    repositories: repositoryPullRequests,
+  } = AsyncResult.getOrElse(result, () => NOT_READ)
   const [createError, setCreateError] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
-  const [creating, setCreating] = useState(false)
+  const [creating, setCreating] = useState<string | null>(null)
   const error = createError ?? readError
 
   const linked = new Set((links ?? []).map((link) => link.url))
-  const branchUrl = branchPullRequest !== null && !linked.has(branchPullRequest.url) ? branchPullRequest.url : null
+  const branchUrls = [
+    ...new Set([
+      ...(branchPullRequest === null ? [] : [branchPullRequest.url]),
+      ...repositoryPullRequests.map(({ pullRequest }) => pullRequest.url),
+    ]),
+  ].filter((url) => !linked.has(url))
+  const openRepositories =
+    multiRepository && AsyncResult.isSuccess(result)
+      ? pullRequestTargets(worktree.repositories, [...linked], repositoryPullRequests)
+          .filter((target) => target.pullRequestUrl === null)
+          .map((target) => target.name)
+      : []
 
   const refresh = async () => {
     setRefreshing(true)
     const { loadPullRequest } = usePullRequests.getState()
-    const urls = [...linked, ...(branchUrl === null ? [] : [branchUrl])]
+    const urls = [...linked, ...branchUrls]
     setCreateError(null)
     registry.refresh(read)
     await Promise.all([
@@ -81,16 +104,32 @@ export function PullRequests({ thread }: { thread: Thread }) {
     ]).finally(() => setRefreshing(false))
   }
 
-  const create = async () => {
-    setCreating(true)
+  const create = async (repository?: string) => {
+    setCreating(repository ?? "")
     setCreateError(null)
     try {
-      await call("pullRequests.create", { threadId: thread.id })
+      await call("pullRequests.create", { threadId: thread.id, repository })
+      if (repository !== undefined) registry.refresh(read)
     } catch (cause) {
       setCreateError(errorText(cause))
     }
-    setCreating(false)
+    setCreating(null)
   }
+
+  const repositoryButtons = openRepositories.length > 0 && (
+    <View style={styles.targets}>
+      {openRepositories.map((name) => (
+        <Button
+          key={name}
+          testID={`create-pull-request-${name}`}
+          label={copy("mobile_pr_create_in", { repository: name })}
+          icon="RiGitPullRequestLine"
+          busy={creating === name}
+          onPress={() => void create(name)}
+        />
+      ))}
+    </View>
+  )
 
   const open = (url: string) => router.push({ pathname: "/thread/[id]/pull-request", params: { id: thread.id, url } })
 
@@ -109,22 +148,24 @@ export function PullRequests({ thread }: { thread: Thread }) {
             <Text style={{ color: theme.textMuted }}>{copy("mobile_pr_loading")}</Text>
           </Reveal>
         )
-      ) : links.length === 0 && branchUrl === null ? (
+      ) : links.length === 0 && branchUrls.length === 0 ? (
         <EmptyState
           icon="RiGitPullRequestLine"
           title={copy("mobile_pr_empty")}
           hint={copy("mobile_pr_empty_hint")}
           action={
-            thread.worktreeId !== null && (
-              <Button
-                testID="create-pull-request"
-                label={copy("mobile_pr_create")}
-                icon="RiGitPullRequestLine"
-                variant="primary"
-                busy={creating}
-                onPress={() => void create()}
-              />
-            )
+            multiRepository
+              ? repositoryButtons
+              : thread.worktreeId !== null && (
+                  <Button
+                    testID="create-pull-request"
+                    label={copy("mobile_pr_create")}
+                    icon="RiGitPullRequestLine"
+                    variant="primary"
+                    busy={creating !== null}
+                    onPress={() => void create()}
+                  />
+                )
           }
         />
       ) : (
@@ -134,7 +175,10 @@ export function PullRequests({ thread }: { thread: Thread }) {
             .map((link) => (
               <PullRequestCard key={link.id} url={link.url} link={link} onPress={() => open(link.url)} />
             ))}
-          {branchUrl !== null && <PullRequestCard url={branchUrl} link={null} onPress={() => open(branchUrl)} />}
+          {branchUrls.map((url) => (
+            <PullRequestCard key={url} url={url} link={null} onPress={() => open(url)} />
+          ))}
+          {repositoryButtons}
         </>
       )}
     </ScrollView>
@@ -245,6 +289,7 @@ function PullRequestCard({
 
 const styles = StyleSheet.create({
   list: { padding: 16, gap: 12, flexGrow: 1, width: "100%", maxWidth: 792, alignSelf: "center" },
+  targets: { alignSelf: "stretch", gap: 8 },
   loading: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingVertical: 24 },
   card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.xl, padding: 16, gap: 8 },
   headline: { flexDirection: "row", alignItems: "center", gap: 10 },
