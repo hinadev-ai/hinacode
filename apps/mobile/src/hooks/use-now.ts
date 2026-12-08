@@ -1,5 +1,8 @@
-import { useEffect } from "react"
-import { createStore, useStore } from "zustand"
+import { useEffect, useSyncExternalStore } from "react"
+import { createStore } from "zustand"
+import type { ActiveSignal } from "@/hooks/use-active"
+
+const noopSubscribe = () => () => {}
 
 const clocks = new Map<number, ReturnType<typeof createClock>>()
 
@@ -29,8 +32,39 @@ function clock(tickMs: number) {
   return created
 }
 
-export function useNow(tickMs = 30_000, { paused = false }: { readonly paused?: boolean } = {}) {
+export function useNow(
+  tickMs = 30_000,
+  { paused = false, signal }: { readonly paused?: boolean; readonly signal?: ActiveSignal } = {},
+) {
   const { store, watch } = clock(tickMs)
   useEffect(() => (paused ? undefined : watch()), [paused, watch])
-  return useStore(store, (state) => state.now)
+  const subscribe = paused
+    ? noopSubscribe
+    : signal === undefined
+      ? store.subscribe
+      : (onChange: () => void) => {
+          let dirty = false
+          const unsubStore = store.subscribe(() => {
+            if (signal.isActive()) {
+              dirty = false
+              onChange()
+            } else {
+              dirty = true
+            }
+          })
+          const unsubResume = signal.onResume(() => {
+            if (!dirty) return
+            dirty = false
+            onChange()
+          })
+          return () => {
+            unsubStore()
+            unsubResume()
+          }
+        }
+  return useSyncExternalStore(
+    subscribe,
+    () => store.getState().now,
+    () => store.getState().now,
+  )
 }

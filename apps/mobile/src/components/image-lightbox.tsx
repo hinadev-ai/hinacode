@@ -2,17 +2,18 @@ import { Image, Modal, Pressable, StyleSheet } from "react-native"
 import { copy } from "@/lib/copy"
 
 export function ImageLightbox({ uri, onClose }: { uri: string | null; onClose: () => void }) {
+  if (uri === null) return null
   return (
-    <Modal visible={uri !== null} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={copy("mobile_image_close")}
+        accessibilityViewIsModal
+        onAccessibilityEscape={onClose}
         onPress={onClose}
         style={styles.backdrop}
       >
-        {uri !== null && (
-          <Image source={{ uri }} resizeMode="contain" accessibilityIgnoresInvertColors style={styles.fill} />
-        )}
+        <Image source={{ uri }} resizeMode="contain" accessibilityIgnoresInvertColors style={styles.fill} />
       </Pressable>
     </Modal>
   )

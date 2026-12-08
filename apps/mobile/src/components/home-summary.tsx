@@ -1,6 +1,7 @@
 import { StyleSheet, Text, View } from "react-native"
 import { RunningRail } from "@/components/running-rail"
 import { WaitingSection } from "@/components/waiting-ticket"
+import { useActiveSignal, useMessagesActive, useThreadsActive } from "@/hooks/use-active"
 import { useNow } from "@/hooks/use-now"
 import { useThreadFilter } from "@/hooks/use-server"
 import { BAR_TEXT_MAX_SCALE } from "@/constants/theme"
@@ -8,15 +9,15 @@ import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
 import { homeSummary, threadsWithRequests } from "@/lib/home-summary"
 import { withinFilter } from "@/lib/thread-filter"
-import { useMessages } from "@/stores/messages"
-import { listedThreads, useThreads } from "@/stores/threads"
+import { listedThreads } from "@/stores/threads"
 
 export function HomeOverview() {
-  const projects = useThreads((state) => state.projects)
-  const byId = useThreads((state) => state.byId)
-  const requesting = useMessages((state) => threadsWithRequests(state.byThread))
+  const signal = useActiveSignal()
+  const projects = useThreadsActive((state) => state.projects, signal)
+  const byId = useThreadsActive((state) => state.byId, signal)
+  const requesting = useMessagesActive((state) => threadsWithRequests(state.byThread), signal)
   const filter = useThreadFilter()
-  const now = useNow()
+  const now = useNow(30_000, { signal })
   const { threads } = withinFilter(filter, projects, listedThreads(byId))
   const summary = homeSummary(threads, requesting, now)
   return (
