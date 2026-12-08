@@ -48,7 +48,7 @@ Project = {
   repositories?: ReadonlyArray<string> // usable names (not ignored, has commits); derived per call, never stored
   repositoryFolders: ReadonlyArray<{ name: string; path: string }> // added folders, this machine only
   ignoredRepositories: ReadonlyArray<string> // names
-  lastRepositories?: ReadonlyArray<string> // names picked on the last first send in Worktree mode, migration 0061
+  lastRepositories?: ReadonlyArray<string> // names picked on the last first send in Worktree mode, migration 0062
 }
 
 WorktreeRepository = { name: string; path: string; baseRef: string } // name, source repository root, and the ref this checkout forked from
@@ -70,7 +70,7 @@ WorkspaceChoice = { ...today, repositories?: ReadonlyArray<string> } // names pi
 
 ### Where repository settings live
 
-They live in the project row: two JSON columns, `repository_folders` and `ignored_repositories`, in migration 0058. A settings file in the project folder would travel with the folder. That buys nothing here:
+They live in the project row: two JSON columns, `repository_folders` and `ignored_repositories`, in migration 0059. A settings file in the project folder would travel with the folder. That buys nothing here:
 
 - The root of a multi-repository project is, by definition, not a repository. A file in it is not versioned, so it does not reach other machines or teammates.
 - Every other project setting HinaCode has, the setup script, actions and Linear review, is in the project row. Each machine has its own rows, and the environment settings picker already edits a cloud's projects.
