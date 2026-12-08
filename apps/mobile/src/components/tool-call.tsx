@@ -1,19 +1,29 @@
 import { useAtomMount } from "@effect/atom-react"
-import type { ActivityPart, ToolCall } from "@shared/toolActivity.ts"
-import { startTransition, useState } from "react"
+import {
+  activeActivityState,
+  hasCollapsibleToolDetails,
+  type IndexedActivityPart,
+  isCollapsibleActivityGroup,
+  type ToolCall,
+} from "@shared/toolActivity.ts"
+import { Fragment, startTransition, useState } from "react"
 import { Pressable, StyleSheet, Text, View } from "react-native"
 import { Icon } from "@/components/icon"
 import { FadeIn, Pulse, Rotate, Spinner } from "@/components/motion"
 import { Button } from "@/components/ui"
 import { HIT, mono, radius } from "@/constants/theme"
+import { useNow } from "@/hooks/use-now"
 import { useTheme } from "@/hooks/use-theme"
 import { copy, copyPlural } from "@/lib/copy"
 import {
+  type ActivitySummaryPhrase,
   describeToolCall,
-  summarizeActivities,
+  formatActivityDuration,
+  formatActivityPhrase,
+  runningActivityLabel,
+  summarizeActivityPhrases,
   toolIconForCall,
   toolRowLabel,
-  type ToolRowLabel,
 } from "@/lib/tool-call"
 import { loadToolOutputAtom, toolOutputKey, useToolOutputs } from "@/stores/tool-outputs"
 
@@ -27,33 +37,85 @@ const statusLabel = {
   done: "mobile_chat_tool_done",
 } as const
 
-const liveCaption = ({ verb, target }: ToolRowLabel) => [verb, target].filter((text) => text !== "").join(" ")
+function RunningDuration({ startedAt }: { startedAt: string }) {
+  const theme = useTheme()
+  const now = useNow(1000)
+  const parsed = Date.parse(startedAt)
+  if (Number.isNaN(parsed)) return null
+  const label = formatActivityDuration(Math.max(0, now - parsed))
+  if (label === null) return null
+  return <Text style={[styles.duration, styles.tabular, { color: theme.textMuted }]}>{label}</Text>
+}
 
-export function ToolGroup({ parts, threadId }: { parts: ReadonlyArray<ActivityPart>; threadId: string }) {
+function SummaryPhrases({ phrases }: { phrases: ReadonlyArray<ActivitySummaryPhrase> }) {
+  const theme = useTheme()
+  return (
+    <Text numberOfLines={1} style={[styles.label, styles.tabular, { color: theme.textMuted }]}>
+      {phrases.map((phrase, position) => (
+        <Fragment key={position}>
+          {position > 0 && ", "}
+          {phrase.prefix}
+          {phrase.target !== undefined && (
+            <>
+              {" "}
+              <Text style={{ color: theme.text }}>{phrase.target}</Text>
+            </>
+          )}
+        </Fragment>
+      ))}
+    </Text>
+  )
+}
+
+export function ActivityGroup({
+  parts,
+  threadId,
+  streaming = false,
+  trailing = false,
+  startedAt,
+  showElapsedTime = true,
+}: {
+  parts: ReadonlyArray<IndexedActivityPart>
+  threadId: string
+  streaming?: boolean
+  trailing?: boolean
+  startedAt?: string
+  showElapsedTime?: boolean
+}) {
   const theme = useTheme()
   const [open, setOpen] = useState(false)
-  const calls = parts.filter((part): part is ToolCall => part.type === "tool_call")
-  const running = calls.findLast((call) => call.status === "running")
-  const failed = calls.filter((call) => call.status === "error").length
+  const activityParts = parts.map(({ part }) => part)
+  const active = activeActivityState(activityParts, { streaming, trailing, fallbackStartedAt: startedAt })
+  const failed = activityParts.filter((part) => part.type === "tool_call" && part.status === "error").length
 
-  const rows = (
-    <View style={styles.groupList}>
-      {parts.map((part, position) =>
-        part.type === "tool_call" ? (
-          <ToolCallRow key={part.callId} call={part} threadId={threadId} />
-        ) : (
-          <ReasoningRow key={position} text={part.text} />
-        ),
+  const phrases = active.kind !== "done" ? [runningActivityLabel(active)] : summarizeActivityPhrases(activityParts)
+  const summaryText = phrases.map(formatActivityPhrase).join(", ")
+  const failedText = active.kind === "done" && failed > 0 ? copyPlural("tool_commands_failed", failed) : null
+  const labelRow = (
+    <>
+      {active.kind !== "done" ? (
+        <>
+          <Spinner size={14} color={theme.primary} />
+          <Pulse numberOfLines={1} text={summaryText} style={styles.label} />
+        </>
+      ) : (
+        <SummaryPhrases phrases={phrases} />
       )}
-    </View>
+      {active.kind !== "done" && showElapsedTime && active.startedAt !== undefined && (
+        <RunningDuration startedAt={active.startedAt} />
+      )}
+      {failedText !== null && (
+        <View style={styles.failedBadge}>
+          <Icon name="Warning" size={ICON_SIZE} color={theme.danger} />
+          <Text style={[styles.failure, styles.tabular, { color: theme.danger }]}>{failedText}</Text>
+        </View>
+      )}
+    </>
   )
 
-  if (calls.length === 1) return rows
-
-  const leadCall = running ?? calls[0]
-  const iconName = leadCall === undefined ? "Tools" : toolIconForCall(leadCall)
-  const summaryText = running ? liveCaption(toolRowLabel(running)) : summarizeActivities(calls)
-  const failedText = failed > 0 ? copyPlural("tool_commands_failed", failed) : null
+  if (!isCollapsibleActivityGroup(activityParts)) {
+    return <View style={styles.groupRow}>{labelRow}</View>
+  }
 
   return (
     <View>
@@ -63,28 +125,28 @@ export function ToolGroup({ parts, threadId }: { parts: ReadonlyArray<ActivityPa
         aria-expanded={open}
         hitSlop={ROW_SLOP}
         onPress={() => startTransition(() => setOpen(!open))}
-        style={styles.row}
+        style={styles.groupRow}
       >
-        <Icon name={iconName} size={ICON_SIZE} color={theme.textMuted} />
-        {running ? (
-          <Pulse numberOfLines={1} text={summaryText} style={styles.label} />
-        ) : (
-          <Text numberOfLines={1} style={[styles.label, styles.tabular, { color: theme.textMuted }]}>
-            {summaryText}
-          </Text>
-        )}
-        {failedText !== null && (
-          <View style={styles.failedBadge}>
-            <Icon name="Warning" size={ICON_SIZE} color={theme.danger} />
-            <Text style={[styles.failure, styles.tabular, { color: theme.danger }]}>{failedText}</Text>
-          </View>
-        )}
-        {running && <Spinner size={14} color={theme.textMuted} />}
+        {labelRow}
         <Rotate turned={open}>
           <Icon name="ChevronRight" size={14} color={theme.textMuted} />
         </Rotate>
       </Pressable>
-      {open && <FadeIn style={styles.groupBody}>{rows}</FadeIn>}
+      {open && (
+        <FadeIn style={[styles.groupBody, { borderStartColor: theme.border }]}>
+          <View style={styles.groupList}>
+            {parts.map(({ part, index }) =>
+              part.type === "tool_call" ? (
+                <ToolCallRow key={part.callId} call={part} threadId={threadId} />
+              ) : part.type === "file_change" ? (
+                <FileChangeRow key={index} path={part.path} />
+              ) : (
+                <ReasoningRow key={index} text={part.text} />
+              ),
+            )}
+          </View>
+        </FadeIn>
+      )}
     </View>
   )
 }
@@ -95,6 +157,20 @@ export function ToolCallRow({ call, threadId }: { call: ToolCall; threadId: stri
   const label = toolRowLabel(call)
   const { summary } = describeToolCall(call)
   const command = call.name === "Bash" && summary !== ""
+  const rowContent = (
+    <>
+      <Icon name={toolIconForCall(call)} size={ICON_SIZE} color={theme.textMuted} />
+      <Text numberOfLines={1} style={[styles.label, { color: theme.textMuted }]}>
+        {label.verb}
+        {label.target !== "" && <Text style={label.code ? styles.mono : undefined}> {label.target}</Text>}
+      </Text>
+      {label.failure !== null && <Text style={[styles.failure, { color: theme.danger }]}>{label.failure}</Text>}
+      {call.status === "running" && <Spinner size={14} color={theme.textMuted} />}
+    </>
+  )
+  if (!hasCollapsibleToolDetails(call)) {
+    return <View style={styles.row}>{rowContent}</View>
+  }
   return (
     <View>
       <Pressable
@@ -107,13 +183,7 @@ export function ToolCallRow({ call, threadId }: { call: ToolCall; threadId: stri
         onPress={() => startTransition(() => setOpen(!open))}
         style={styles.row}
       >
-        <Icon name={toolIconForCall(call)} size={ICON_SIZE} color={theme.textMuted} />
-        <Text numberOfLines={1} style={[styles.label, { color: theme.textMuted }]}>
-          {label.verb}
-          {label.target !== "" && <Text style={label.code ? styles.mono : undefined}> {label.target}</Text>}
-        </Text>
-        {label.failure !== null && <Text style={[styles.failure, { color: theme.danger }]}>{label.failure}</Text>}
-        {call.status === "running" && <Spinner size={14} color={theme.textMuted} />}
+        {rowContent}
         <Rotate turned={open}>
           <Icon name="ChevronRight" size={14} color={theme.textMuted} />
         </Rotate>
@@ -247,13 +317,20 @@ export function FileChangeRow({ path }: { path: string }) {
 
 const styles = StyleSheet.create({
   row: { minHeight: ROW_HEIGHT, flexDirection: "row", alignItems: "center", gap: 8 },
-  label: { flex: 1, fontSize: 13 },
+  groupRow: { minHeight: ROW_HEIGHT, flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 6 },
+  label: { flexShrink: 1, fontSize: 13 },
+  duration: { fontSize: 13 },
   tabular: { fontVariant: ["tabular-nums"] },
   mono: { fontFamily: mono, fontSize: 12 },
   failure: { fontSize: 12, fontWeight: "500" },
   failedBadge: { flexDirection: "row", alignItems: "center", gap: 4 },
   groupList: { gap: 4 },
-  groupBody: { marginTop: 4, paddingStart: ICON_SIZE + 8 },
+  groupBody: {
+    marginStart: 6,
+    marginTop: 4,
+    borderStartWidth: StyleSheet.hairlineWidth,
+    paddingStart: 12,
+  },
   details: { marginLeft: ICON_SIZE + 8, marginBottom: 4, gap: 4 },
   heading: { fontSize: 12, fontWeight: "500" },
   block: { borderRadius: radius.sm, padding: 8 },

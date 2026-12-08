@@ -1,10 +1,6 @@
 import { useAtomMount } from "@effect/atom-react"
-import {
-  assistantPresentation,
-  foldedParts,
-  type IndexedMessagePart,
-  presentationBlocks,
-} from "@shared/activityFold.ts"
+import { completedFold, ownParts, type TranscriptBlock, transcriptBlocks } from "@shared/activityFold.ts"
+import { formatWorkDuration } from "@shared/workDuration.ts"
 import type { Compaction } from "@shared/agent.ts"
 import {
   type Message,
@@ -15,7 +11,7 @@ import {
   type Thread,
 } from "@shared/domain.ts"
 import { useFocusEffect } from "expo-router"
-import { type Ref, useImperativeHandle, useRef, useState } from "react"
+import { type ReactNode, type Ref, useEffect, useEffectEvent, startTransition, useImperativeHandle, useRef, useState } from "react"
 import {
   ActivityIndicator,
   FlatList,
@@ -28,15 +24,15 @@ import {
 } from "react-native"
 import { ArtifactCard } from "@/components/artifact-card"
 import { AttachmentView } from "@/components/attachment-view"
+import { Flash } from "@/components/flash"
 import { Composer } from "@/components/composer"
 import { liquidGlass } from "@/components/glass"
 import { Icon } from "@/components/icon"
 import { Markdown } from "@/components/markdown"
-import { FadeIn, Pulse } from "@/components/motion"
+import { FadeIn, Pulse, Rotate } from "@/components/motion"
 import { ActivityTray } from "@/components/activity-tray"
-import { RunActivity } from "@/components/run-activity"
 import { SubagentCall } from "@/components/subagents"
-import { FileChangeRow, ReasoningRow, ToolCallRow, ToolGroup } from "@/components/tool-call"
+import { ActivityGroup, FileChangeRow, ReasoningRow, ToolCallRow } from "@/components/tool-call"
 import { Button, Notice } from "@/components/ui"
 import { rise } from "@/constants/motion"
 import { HIT, mono, radius } from "@/constants/theme"
@@ -44,7 +40,6 @@ import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
 import { motion } from "@/lib/motion"
 import { call } from "@/lib/connection"
-import { latestActivity } from "@/lib/tool-call"
 import {
   ApprovalCard,
   InterruptedCallout,
@@ -62,6 +57,7 @@ const CARD_PADDING = 12
 const TRANSCRIPT_PADDING = 16
 const JUMP_RETRY_MS = 50
 const JUMP_ATTEMPTS = 60
+const FLASH_MS = 2100
 
 type CopyKey = Parameters<typeof copy>[0]
 
@@ -71,9 +67,20 @@ export interface ChatHandle {
   readonly jumpTo: (messageId: string) => void
 }
 
-export function Chat({ thread, active, ref }: { thread: Thread; active: boolean; ref?: Ref<ChatHandle> }) {
+export function Chat({
+  thread,
+  active,
+  focusMessageId,
+  ref,
+}: {
+  thread: Thread
+  active: boolean
+  focusMessageId?: string
+  ref?: Ref<ChatHandle>
+}) {
   const theme = useTheme()
   const history = useMessages((state) => state.byThread[thread.id])
+  const refreshing = useMessages((state) => state.refreshing.has(thread.id))
   const root = useThreadRoot(thread)
 
   useFocusEffect(() => {
@@ -89,23 +96,65 @@ export function Chat({ thread, active, ref }: { thread: Thread; active: boolean;
   const newestFirst = messages === undefined ? [] : [...messages].reverse()
   const arrivedAfterOpening = (newestFirstIndex: number) => newestFirst.length - 1 - newestFirstIndex > openedAt
   const [dockHeight, setDockHeight] = useState(0)
+  const [handledFocus, setHandledFocus] = useState<string>()
+  const [flashingId, setFlashingId] = useState<string>()
+  const pendingFocus = focusMessageId !== undefined && focusMessageId !== handledFocus ? focusMessageId : undefined
   const transcript = useRef<FlatList<Message>>(null)
   const cells = useRef(new Map<string, HostInstance>())
+  const committedIds = useRef<readonly string[]>([])
   const scrollOffset = useRef(0)
-  const jump = useRef<{ id: string; index: number; attempt: number } | null>(null)
+  const jump = useRef<{ id: string; attempt: number; flash: boolean } | null>(null)
+  const jumpTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    committedIds.current = messages === undefined ? [] : [...messages].reverse().map((message) => message.id)
+  }, [messages])
+
+  const stopJump = () => {
+    jump.current = null
+    if (jumpTimer.current !== null) {
+      clearTimeout(jumpTimer.current)
+      jumpTimer.current = null
+    }
+  }
+
+  const triggerFlash = (messageId: string) => {
+    setFlashingId(messageId)
+    if (flashTimer.current !== null) clearTimeout(flashTimer.current)
+    flashTimer.current = setTimeout(() => {
+      flashTimer.current = null
+      setFlashingId(undefined)
+    }, FLASH_MS)
+  }
+
   const aimAtJump = () => {
+    jumpTimer.current = null
     const target = jump.current
     const list = transcript.current
-    if (target === null || list === null) return
-    if (target.attempt >= JUMP_ATTEMPTS) {
+    if (target === null || list === null) {
+      jump.current = null
+      return
+    }
+    if (target.attempt >= JUMP_ATTEMPTS || (target.flash && useMessages.getState().refreshing.has(thread.id))) {
+      jump.current = null
+      return
+    }
+    const index = committedIds.current.indexOf(target.id)
+    if (index === -1) {
       jump.current = null
       return
     }
     target.attempt += 1
     const cell = cells.current.get(target.id)
     if (cell === undefined) {
-      list.scrollToIndex({ index: target.index, viewPosition: 1, viewOffset: -TRANSCRIPT_PADDING, animated: false })
+      list.scrollToIndex({ index, viewPosition: 1, viewOffset: -TRANSCRIPT_PADDING, animated: false })
     } else {
+      if (target.flash) {
+        target.flash = false
+        triggerFlash(target.id)
+        setHandledFocus(target.id)
+      }
       cell.measureInWindow((_cellX, cellTop) =>
         list.getNativeScrollRef()?.measureInWindow((_listX, listTop) => {
           const shift = listTop + TRANSCRIPT_PADDING - cellTop
@@ -113,15 +162,60 @@ export function Chat({ thread, active, ref }: { thread: Thread; active: boolean;
         }),
       )
     }
-    setTimeout(aimAtJump, JUMP_RETRY_MS)
+    jumpTimer.current = setTimeout(aimAtJump, JUMP_RETRY_MS)
   }
+
+  const startJump = (messageId: string, flash: boolean) => {
+    if (committedIds.current.indexOf(messageId) === -1) return
+    if (jump.current?.id === messageId) {
+      jump.current.flash = flash
+      return
+    }
+    stopJump()
+    jump.current = { id: messageId, attempt: 0, flash }
+    aimAtJump()
+  }
+
+  const focusJump = useEffectEvent(() => {
+    if (pendingFocus === undefined || useMessages.getState().refreshing.has(thread.id)) return
+    startJump(pendingFocus, true)
+  })
+
+  useEffect(
+    () => () => {
+      jump.current = null
+      if (jumpTimer.current !== null) {
+        clearTimeout(jumpTimer.current)
+        jumpTimer.current = null
+      }
+      if (flashTimer.current !== null) {
+        clearTimeout(flashTimer.current)
+        flashTimer.current = null
+      }
+    },
+    [],
+  )
+
+  const focusIndex = pendingFocus === undefined ? -1 : newestFirst.findIndex((message) => message.id === pendingFocus)
+  const pageBeforeFocus =
+    pendingFocus !== undefined && focusIndex === -1 && history?.status === "ready" && !refreshing && history.hasEarlier
+      ? messages?.[0]?.id
+      : undefined
+
+  useEffect(() => {
+    if (pageBeforeFocus === undefined || useMessages.getState().refreshing.has(thread.id)) return
+    void useMessages.getState().loadEarlier(thread.id)
+  }, [pageBeforeFocus, thread.id])
+
+  useEffect(() => {
+    if (pendingFocus === undefined || focusIndex === -1 || refreshing) return
+    focusJump()
+  }, [pendingFocus, focusIndex, refreshing])
+
   useImperativeHandle(ref, () => ({
     jumpTo: (messageId) => {
-      const index = newestFirst.findIndex((message) => message.id === messageId)
-      if (index === -1) return
-      const idle = jump.current === null
-      jump.current = { id: messageId, index, attempt: 0 }
-      if (idle) aimAtJump()
+      if (focusMessageId !== undefined) setHandledFocus(focusMessageId)
+      startJump(messageId, false)
     },
   }))
   const handOver = handOverRequest(useThreadVm(thread.id))
@@ -166,6 +260,7 @@ export function Chat({ thread, active, ref }: { thread: Thread; active: boolean;
                 initial={arrivedAfterOpening(index) && risesInFlippedCell}
                 animate={rise.animate}
               >
+                {item.id === flashingId && <Flash style={styles.focusFlash} />}
                 <MessageView message={item} root={root} />
               </motion.View>
             </View>
@@ -179,11 +274,14 @@ export function Chat({ thread, active, ref }: { thread: Thread; active: boolean;
             scrollOffset.current = event.nativeEvent.contentOffset.y
           }}
           onScrollBeginDrag={() => {
-            jump.current = null
+            stopJump()
+            if (focusMessageId !== undefined) setHandledFocus(focusMessageId)
           }}
-          onScrollToIndexFailed={({ highestMeasuredFrameIndex }) =>
-            transcript.current?.scrollToIndex({ index: highestMeasuredFrameIndex, viewPosition: 1, animated: false })
-          }
+          onScrollToIndexFailed={({ highestMeasuredFrameIndex }) => {
+            if (highestMeasuredFrameIndex >= 0 && highestMeasuredFrameIndex < committedIds.current.length) {
+              transcript.current?.scrollToIndex({ index: highestMeasuredFrameIndex, viewPosition: 1, animated: false })
+            }
+          }}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           // FIXME: On Android a tapped reply takes focus, and the ScrollView scrolls it into view by its unflipped position, which jumps an inverted list.
@@ -323,6 +421,54 @@ function MessageView({ message, root }: { message: Message; root: string | null 
   )
 }
 
+const WORKED_FOR_HEIGHT = 28
+const WORKED_FOR_SLOP = { top: (HIT - WORKED_FOR_HEIGHT) / 2, bottom: (HIT - WORKED_FOR_HEIGHT) / 2 }
+
+function WorkedFor({
+  durationMs,
+  open,
+  onOpenChange,
+  children,
+}: {
+  durationMs: number
+  open: boolean
+  onOpenChange: ((open: boolean) => void) | undefined
+  children?: ReactNode
+}) {
+  const theme = useTheme()
+  const label = copy("mobile_chat_worked_for", { duration: formatWorkDuration(durationMs) })
+  if (onOpenChange === undefined) {
+    return (
+      <View style={styles.workedFor}>
+        <Icon name="Clock" size={14} color={theme.textMuted} />
+        <Text numberOfLines={1} style={[styles.workedForText, { color: theme.textMuted }]}>
+          {label}
+        </Text>
+      </View>
+    )
+  }
+  return (
+    <View style={styles.workedForContainer}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityHint={copy(open ? "mobile_chat_hide_activity" : "mobile_chat_show_activity")}
+        aria-expanded={open}
+        hitSlop={WORKED_FOR_SLOP}
+        onPress={() => startTransition(() => onOpenChange(!open))}
+        style={styles.workedFor}
+      >
+        <Text numberOfLines={1} style={[styles.workedForText, { color: theme.textMuted }]}>
+          {label}
+        </Text>
+        <Rotate turned={open}>
+          <Icon name="ChevronRight" size={14} color={theme.textMuted} />
+        </Rotate>
+      </Pressable>
+      {open && <FadeIn style={[styles.workedForBody, { borderStartColor: theme.border }]}>{children}</FadeIn>}
+    </View>
+  )
+}
+
 export function AssistantMessage({
   message,
   root,
@@ -333,28 +479,40 @@ export function AssistantMessage({
   foldsActivity?: boolean
 }) {
   const [activityShown, setActivityShown] = useState(false)
-  const presentation = assistantPresentation(message, foldsActivity)
-  const { parts } = presentation
+  const parts = ownParts(message)
   const streaming = message.completedAt === null
   if (!streaming && parts.length === 0) return null
-  const folded = foldedParts(presentation)
-  const shown = new Set(folded)
-  const hidden = parts.filter((part) => !shown.has(part))
   const last = parts.at(-1)
   const writingIndex = streaming && last?.part.type === "text" ? last.index : undefined
+  const fold = completedFold(message, foldsActivity)
+  const blocks = fold === null ? transcriptBlocks(message) : fold.visible
   return (
     <View aria-busy={streaming} style={styles.reply}>
-      {presentation.kind !== "inline" && (
-        <RunActivity
-          status={presentation}
-          latest={presentation.kind === "running" ? latestActivity(hidden) : undefined}
+      {fold !== null && (
+        <WorkedFor
+          durationMs={fold.durationMs}
           open={activityShown}
-          onOpenChange={hidden.length > 0 ? setActivityShown : undefined}
+          onOpenChange={fold.hidden.length > 0 ? setActivityShown : undefined}
         >
-          <AssistantParts parts={hidden} root={root} threadId={message.threadId} />
-        </RunActivity>
+          <AssistantParts
+            blocks={fold.hidden}
+            root={root}
+            threadId={message.threadId}
+            streaming={false}
+            startedAt={message.createdAt}
+            showElapsedTime={foldsActivity}
+          />
+        </WorkedFor>
       )}
-      <AssistantParts parts={folded} root={root} threadId={message.threadId} writingIndex={writingIndex} />
+      <AssistantParts
+        blocks={blocks}
+        root={root}
+        threadId={message.threadId}
+        streaming={streaming}
+        startedAt={message.createdAt}
+        showElapsedTime={foldsActivity}
+        writingIndex={writingIndex}
+      />
       {streaming && (parts.length === 0 || writingIndex !== undefined) && (
         <Pulse
           text={copy(writingIndex !== undefined ? "mobile_chat_writing" : "mobile_chat_thinking")}
@@ -366,20 +524,36 @@ export function AssistantMessage({
 }
 
 function AssistantParts({
-  parts,
+  blocks,
   root,
   threadId,
+  streaming,
+  startedAt,
+  showElapsedTime,
   writingIndex,
 }: {
-  parts: ReadonlyArray<IndexedMessagePart>
+  blocks: ReadonlyArray<TranscriptBlock>
   root: string | null
   threadId: string
+  streaming: boolean
+  startedAt: string
+  showElapsedTime: boolean
   writingIndex?: number
 }) {
-  return presentationBlocks(parts).map((block) => {
+  return blocks.map((block, position) => {
     const { index } = block
-    if (block.type === "tools") {
-      return <ToolGroup key={index} parts={block.parts} threadId={threadId} />
+    if (block.type === "activity") {
+      return (
+        <ActivityGroup
+          key={index}
+          parts={block.parts}
+          threadId={threadId}
+          streaming={streaming}
+          trailing={position === blocks.length - 1 && writingIndex === undefined}
+          startedAt={startedAt}
+          showElapsedTime={showElapsedTime}
+        />
+      )
     }
     const { part } = block
     return part.type === "text" ? (
@@ -486,6 +660,7 @@ const QUEUE_MAX_HEIGHT = 168
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  focusFlash: { margin: -6, borderRadius: radius.lg },
   centered: { flex: 1, justifyContent: "center", alignItems: "center", padding: 20, gap: 12 },
   transcript: { padding: TRANSCRIPT_PADDING, gap: 12 },
   dock: { flexShrink: 1 },
@@ -526,6 +701,16 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   reply: { gap: 6 },
+  workedForContainer: { gap: 2 },
+  workedFor: { minHeight: WORKED_FOR_HEIGHT, flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 6 },
+  workedForText: { flexShrink: 1, fontSize: 13, fontVariant: ["tabular-nums"] },
+  workedForBody: {
+    marginStart: 6,
+    marginTop: 4,
+    borderStartWidth: StyleSheet.hairlineWidth,
+    paddingStart: 12,
+    gap: 6,
+  },
   text: { fontSize: 15, lineHeight: 22 },
   pulse: { fontSize: 12 },
   card: {

@@ -2,7 +2,13 @@ import { TOOL_OUTPUT_PREVIEW_CHARS } from "@shared/compactTranscript.ts"
 import type { MessagePart } from "@shared/domain.ts"
 import { describe, expect, it } from "vitest"
 import { copy, formatConjunction } from "./copy"
-import { latestActivity, shownOutput, summarizeActivities, toolRowLabel } from "./tool-call"
+import {
+  formatActivityDuration,
+  runningActivityLabel,
+  shownOutput,
+  summarizeActivities,
+  toolRowLabel,
+} from "./tool-call"
 
 type ToolCall = Extract<MessagePart, { type: "tool_call" }>
 
@@ -41,7 +47,7 @@ describe("shownOutput", () => {
 })
 
 describe("summarizeActivities", () => {
-  it("groups distinct file edits, commands, searches, and folds extra categories", () => {
+  it("names a single file, counts commands and searches, and folds extra categories", () => {
     const calls = [
       call("Grep", { pattern: "mockScenarios" }),
       call("Bash", { command: "cat a" }),
@@ -51,7 +57,7 @@ describe("summarizeActivities", () => {
       call("Edit", { file_path: "a.ts" }),
       call("Edit", { file_path: "a.ts" }),
     ]
-    expect(summarizeActivities(calls)).toBe("Edited 1 file, ran 2 commands, searched once, and 2 more tools")
+    expect(summarizeActivities(calls)).toBe("Edited a.ts, ran 2 commands, searched once, 2 more tools")
   })
 })
 
@@ -78,33 +84,23 @@ describe("toolRowLabel", () => {
   })
 })
 
-describe("latestActivity", () => {
-  it("picks the newest non-empty folded part", () => {
-    const parts: ReadonlyArray<MessagePart> = [
-      { type: "text", text: "Preparing the check." },
-      call("Bash", { command: "grep -rn foo src" }, "running"),
-    ]
-    expect(latestActivity(parts.map((part, index) => ({ part, index })))).toEqual({
-      lead: "Running",
-      detail: "grep -rn foo src",
-      code: true,
-    })
-    expect(latestActivity([{ part: { type: "reasoning", text: "step" }, index: 0 }])).toEqual({
-      lead: "",
-      detail: copy("mobile_chat_thinking"),
-      code: false,
-    })
+describe("runningActivityLabel", () => {
+  it("labels running commands, named files, and thinking", () => {
     expect(
-      latestActivity([
-        { part: call("Read", { file_path: "src/a.ts" }, "running"), index: 0 },
-        { part: { type: "text", text: "   \n  " }, index: 1 },
-      ]),
-    ).toEqual({
-      lead: "Reading",
-      detail: "src/a.ts",
-      code: false,
-    })
-    expect(latestActivity([])).toBeUndefined()
+      runningActivityLabel({ kind: "running", call: call("Bash", { command: "grep -rn foo src" }, "running"), startedAt: undefined }),
+    ).toEqual({ prefix: "Running command" })
+    expect(
+      runningActivityLabel({ kind: "running", call: call("Read", { file_path: "src/a.ts" }, "running"), startedAt: undefined }),
+    ).toEqual({ prefix: "Reading", target: "a.ts" })
+    expect(runningActivityLabel({ kind: "thinking", startedAt: undefined })).toEqual({ prefix: "Thinking" })
+  })
+})
+
+describe("formatActivityDuration", () => {
+  it("omits sub-second durations and formats seconds and minutes", () => {
+    expect(formatActivityDuration(500)).toBeNull()
+    expect(formatActivityDuration(40_000)).toBe("40s")
+    expect(formatActivityDuration(75_000)).toBe("1m 15s")
   })
 })
 

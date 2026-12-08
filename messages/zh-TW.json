@@ -1284,8 +1284,8 @@
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "執行了 {count} 個指令",
-        "countPlural=other": "執行了 {count} 個指令"
+        "countPlural=one": "已執行 {count} 個指令",
+        "countPlural=other": "已執行 {count} 個指令"
       }
     }
   ],
@@ -1294,8 +1294,8 @@
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "讀取了 {count} 個檔案",
-        "countPlural=other": "讀取了 {count} 個檔案"
+        "countPlural=one": "已讀取 {count} 個檔案",
+        "countPlural=other": "已讀取 {count} 個檔案"
       }
     }
   ],
@@ -1304,8 +1304,8 @@
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "編輯了 {count} 個檔案",
-        "countPlural=other": "編輯了 {count} 個檔案"
+        "countPlural=one": "已編輯 {count} 個檔案",
+        "countPlural=other": "已編輯 {count} 個檔案"
       }
     }
   ],
@@ -1314,8 +1314,8 @@
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "搜尋了 {count} 次",
-        "countPlural=other": "搜尋了 {count} 次"
+        "countPlural=one": "已搜尋 {count} 次",
+        "countPlural=other": "已搜尋 {count} 次"
       }
     }
   ],
@@ -1324,8 +1324,8 @@
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "使用了 {count} 個工具",
-        "countPlural=other": "使用了 {count} 個工具"
+        "countPlural=one": "已使用 {count} 個工具",
+        "countPlural=other": "已使用 {count} 個工具"
       }
     }
   ],
@@ -1334,8 +1334,8 @@
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "寫入了 {count} 個檔案",
-        "countPlural=other": "寫入了 {count} 個檔案"
+        "countPlural=one": "已寫入 {count} 個檔案",
+        "countPlural=other": "已寫入 {count} 個檔案"
       }
     }
   ],
@@ -1344,8 +1344,8 @@
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "搜尋了網路 {count} 次",
-        "countPlural=other": "搜尋了網路 {count} 次"
+        "countPlural=one": "已搜尋網路 {count} 次",
+        "countPlural=other": "已搜尋網路 {count} 次"
       }
     }
   ],
@@ -1354,8 +1354,8 @@
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "讀取了 {count} 個網頁",
-        "countPlural=other": "讀取了 {count} 個網頁"
+        "countPlural=one": "已讀取 {count} 個網頁",
+        "countPlural=other": "已讀取 {count} 個網頁"
       }
     }
   ],
@@ -1364,24 +1364,24 @@
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "執行了 {count} 個代理",
-        "countPlural=other": "執行了 {count} 個代理"
+        "countPlural=one": "已執行 {count} 個代理",
+        "countPlural=other": "已執行 {count} 個代理"
       }
     }
   ],
-  "tool_kind_plan": "更新了計畫",
-  "tool_kind_tool_search": "載入了工具",
+  "tool_kind_plan": "已更新計畫",
+  "tool_kind_tool_search": "已載入工具",
   "tool_kind_artifact": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "發布了 {count} 個成品",
-        "countPlural=other": "發布了 {count} 個成品"
+        "countPlural=one": "已發布 {count} 個成品",
+        "countPlural=other": "已發布 {count} 個成品"
       }
     }
   ],
-  "tool_kind_mcp": "使用了 {server}",
+  "tool_kind_mcp": "已使用 {server}",
   "tool_kind_more": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
@@ -1413,6 +1413,25 @@
   "tool_verb_tool_search_done": "已載入工具",
   "tool_verb_artifact_running": "正在發布",
   "tool_verb_artifact_done": "已發布",
+  "activity_thought": "已思考",
+  "activity_thinking": "正在思考",
+  "activity_running_command": "正在執行 指令",
+  "activity_running_read": "正在讀取 檔案",
+  "activity_running_write": "正在寫入 檔案",
+  "activity_running_edit": "正在編輯 檔案",
+  "activity_running_search": "正在搜尋",
+  "activity_running_web_search": "正在搜尋網路",
+  "activity_running_web_fetch": "正在讀取網頁",
+  "activity_running_agent": "正在執行 代理",
+  "activity_running_skill": "正在使用 技能",
+  "activity_running_plan": "正在更新計畫",
+  "activity_running_tool_search": "正在載入工具",
+  "activity_running_artifact": "正在發布成品",
+  "activity_running_mcp": "正在使用 {server}",
+  "activity_running_other": "正在執行 {tool}",
+  "activity_duration_seconds": "{seconds} 秒",
+  "activity_duration_minutes": "{minutes} 分 {seconds} 秒",
+  "activity_duration_hours": "{hours} 小時 {minutes} 分",
   "tool_commands_failed": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
