@@ -132,6 +132,12 @@ export const commands = [
     run: () => useUi.getState().setResourcesOpen(true),
   },
   {
+    id: "shortcuts.show",
+    defaultKeys: "mod+/",
+    title: m.command_shortcuts_show,
+    run: () => useUi.getState().setShortcutsOpen(!useUi.getState().shortcutsOpen),
+  },
+  {
     id: "thread.new",
     defaultKeys: "mod+n",
     title: m.command_thread_new,

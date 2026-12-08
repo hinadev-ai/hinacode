@@ -1,4 +1,4 @@
-import { router, Stack, useFocusEffect, useLocalSearchParams } from "expo-router"
+import { router, Stack, useFocusEffect, useIsFocused, useLocalSearchParams } from "expo-router"
 import { useHeaderHeight } from "expo-router/react-navigation"
 import { type ReactNode, useRef, useState } from "react"
 import { AppState, KeyboardAvoidingView, StyleSheet, Text, useWindowDimensions, View } from "react-native"
@@ -290,7 +290,7 @@ function ThreadTitle({
   waiting: boolean
 }) {
   const theme = useTheme()
-  const now = useNow()
+  const now = useNow(30_000, { paused: !useIsFocused() })
   const { width } = useWindowDimensions()
   const status = thread === undefined ? undefined : headerStatus(thread.status, waiting)
   const color = status === undefined ? theme.textMuted : statusColor(theme, status)
@@ -307,7 +307,11 @@ function ThreadTitle({
       </Text>
       {thread !== undefined && status !== undefined && (
         <View style={styles.subtitle}>
-          <View style={[styles.dot, { backgroundColor: color }]} />
+          <View
+            importantForAccessibility="no"
+            accessibilityElementsHidden
+            style={[styles.dot, { backgroundColor: color }]}
+          />
           <Text numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_MAX_SCALE} style={[styles.subtitleText, { color }]}>
             {copy("mobile_thread_subtitle", {
               tab: tabLabel,

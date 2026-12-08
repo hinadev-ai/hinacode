@@ -97,14 +97,16 @@ export interface UiState {
   readonly setVmPlacement: (threadId: string, placement: VmPlacement) => void
   readonly setVmFloatingWidth: (width: number | null) => void
   readonly fileTreeHeight: number
-  readonly setFileTreeHeight: (height: number) => void
+  readonly setFileTreeHeight: (height: number, persist?: boolean) => void
   readonly gitGraphSplit: number
-  readonly setGitGraphSplit: (split: number) => void
+  readonly setGitGraphSplit: (split: number, persist?: boolean) => void
   readonly composerFocusRequest: number
   readonly interruptRequest: number
   readonly pickerRequest: { readonly picker: ComposerPicker; readonly inSidechat: boolean } | null
   readonly addProjectOpen: boolean
   readonly resourcesOpen: boolean
+  readonly shortcutsOpen: boolean
+  readonly shortcutsOpenCount: number
   readonly snoozeThreadId: string | null
   readonly importSessionProjectId: string | null
   readonly addProjectEnvironment: EnvironmentId
@@ -135,6 +137,7 @@ export interface UiState {
   readonly requestPicker: (picker: ComposerPicker) => void
   readonly setAddProjectOpen: (open: boolean, environment?: EnvironmentId) => void
   readonly setResourcesOpen: (open: boolean) => void
+  readonly setShortcutsOpen: (open: boolean) => void
   readonly setSnoozeThreadId: (threadId: string | null) => void
   readonly setImportSessionProjectId: (projectId: string | null) => void
   readonly openFind: (threadId: string, query?: string, messageId?: string) => void
@@ -213,13 +216,13 @@ export const useUi = create<UiState>()((set, get) => ({
     set({ vmFloatingWidth: clamped ?? VM_FLOATING_DEFAULT_WIDTH })
   },
   fileTreeHeight: loadSize(FILE_TREE_HEIGHT_KEY, FILE_TREE_HEIGHT_BOUNDS) ?? 240,
-  setFileTreeHeight: (fileTreeHeight) => {
-    saveSize(FILE_TREE_HEIGHT_KEY, fileTreeHeight)
+  setFileTreeHeight: (fileTreeHeight, persist = true) => {
+    if (persist) saveSize(FILE_TREE_HEIGHT_KEY, fileTreeHeight)
     set({ fileTreeHeight })
   },
   gitGraphSplit: loadSize(GIT_GRAPH_SPLIT_KEY, GIT_GRAPH_SPLIT_BOUNDS) ?? 55,
-  setGitGraphSplit: (gitGraphSplit) => {
-    saveSize(GIT_GRAPH_SPLIT_KEY, gitGraphSplit)
+  setGitGraphSplit: (gitGraphSplit, persist = true) => {
+    if (persist) saveSize(GIT_GRAPH_SPLIT_KEY, gitGraphSplit)
     set({ gitGraphSplit })
   },
   composerFocusRequest: 0,
@@ -227,6 +230,8 @@ export const useUi = create<UiState>()((set, get) => ({
   pickerRequest: null,
   addProjectOpen: false,
   resourcesOpen: false,
+  shortcutsOpen: false,
+  shortcutsOpenCount: 0,
   addProjectEnvironment: null,
   snoozeThreadId: null,
   importSessionProjectId: null,
@@ -302,6 +307,13 @@ export const useUi = create<UiState>()((set, get) => ({
     set({ addProjectOpen, addProjectEnvironment: environment })
   },
   setResourcesOpen: (resourcesOpen) => set({ resourcesOpen }),
+  setShortcutsOpen: (shortcutsOpen) => {
+    if (shortcutsOpen) rememberOpener()
+    set((state) => ({
+      shortcutsOpen,
+      shortcutsOpenCount: shortcutsOpen ? state.shortcutsOpenCount + 1 : state.shortcutsOpenCount,
+    }))
+  },
   setSnoozeThreadId: (snoozeThreadId) => {
     if (snoozeThreadId !== null) rememberOpener()
     set({ snoozeThreadId })

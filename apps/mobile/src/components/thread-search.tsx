@@ -4,11 +4,13 @@ import { Cause, Effect } from "effect"
 import { AsyncResult, Atom } from "effect/reactivity"
 import type { ReactNode } from "react"
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
+import Animated, { useReducedMotion } from "react-native-reanimated"
 import { GroupedCard, SectionHeading } from "@/components/grouped-card"
 import { Icon } from "@/components/icon"
-import { Reveal, Spinner } from "@/components/motion"
+import { PressableScale, Reveal, Spinner } from "@/components/motion"
 import { ThreadActionsTarget } from "@/components/thread-actions"
 import { EmptyState, Notice } from "@/components/ui"
+import { cssEase, duration } from "@/constants/motion"
 import { HIT, type Palette, radius } from "@/constants/theme"
 import { threadStatusLabel } from "@/constants/thread-status"
 import { useNow } from "@/hooks/use-now"
@@ -17,6 +19,7 @@ import { useTheme } from "@/hooks/use-theme"
 import { request, type RpcError } from "@/lib/connection"
 import { copy } from "@/lib/copy"
 import { errorText } from "@/lib/error-text"
+import { selectionTap } from "@/lib/haptics"
 import { matchParts } from "@/lib/match-parts"
 import { openThread } from "@/lib/navigation"
 import { familyOf, beforeFirstHandshake } from "@/lib/remote"
@@ -64,28 +67,54 @@ const scopes: readonly { value: SearchScope; label: string }[] = [
 
 export function ScopeChips({ value, onChange }: { value: SearchScope; onChange: (scope: SearchScope) => void }) {
   const theme = useTheme()
+  const reduced = useReducedMotion()
+  const transition = {
+    transitionDuration: reduced ? 0 : duration.fast,
+    transitionTimingFunction: cssEase.out,
+  }
   return (
     <View accessibilityRole="tablist" accessibilityLabel={copy("mobile_search_scope")} style={styles.chips}>
       {scopes.map((scope) => {
         const selected = scope.value === value
         return (
-          <Pressable
+          <PressableScale
             key={scope.value}
             testID={`search-scope-${scope.value}`}
             accessibilityRole="tab"
             accessibilityLabel={scope.label}
+            accessibilityState={{ selected }}
             aria-selected={selected}
             hitSlop={{ top: 4, bottom: 4 }}
-            onPress={() => onChange(scope.value)}
-            style={({ pressed }) => [
-              styles.chip,
-              selected
-                ? { backgroundColor: theme.text, borderColor: theme.text }
-                : { backgroundColor: pressed ? theme.surface : theme.card, borderColor: theme.border },
-            ]}
+            onPress={() => {
+              if (!selected) selectionTap()
+              onChange(scope.value)
+            }}
           >
-            <Text style={[styles.chipLabel, { color: selected ? theme.background : theme.text }]}>{scope.label}</Text>
-          </Pressable>
+            <Animated.View
+              style={[
+                styles.chip,
+                {
+                  backgroundColor: selected ? theme.text : theme.card,
+                  borderColor: selected ? theme.text : theme.border,
+                  transitionProperty: ["backgroundColor", "borderColor"],
+                  ...transition,
+                },
+              ]}
+            >
+              <Animated.Text
+                style={[
+                  styles.chipLabel,
+                  {
+                    color: selected ? theme.background : theme.text,
+                    transitionProperty: "color",
+                    ...transition,
+                  },
+                ]}
+              >
+                {scope.label}
+              </Animated.Text>
+            </Animated.View>
+          </PressableScale>
         )
       })}
     </View>
@@ -199,7 +228,11 @@ function ThreadHitRow({ thread, query }: { thread: Thread; query: string }) {
     >
       {(pressed) => (
         <View style={[styles.row, styles.threadRow, pressed && { backgroundColor: theme.surface }]}>
-          <View style={[styles.dot, { backgroundColor: dotColor(theme, thread.status) }]} />
+          <View
+            importantForAccessibility="no"
+            accessibilityElementsHidden
+            style={[styles.dot, { backgroundColor: dotColor(theme, thread.status) }]}
+          />
           <View style={styles.rowBody}>
             <Text numberOfLines={2} style={[styles.title, { color: theme.text }]}>
               <Highlighted text={title} query={query} />

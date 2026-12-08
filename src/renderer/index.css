@@ -114,6 +114,17 @@
   --animate-swipe: swipe var(--swipe-duration) linear both;
   --animate-fade-out: fade-out 600ms var(--ease-out) both;
   --animate-caption: caption 1.8s var(--ease-out) both;
+  --animate-working-dot: working-dot 1.2s ease-in-out infinite;
+
+  @keyframes working-dot {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.25;
+    }
+  }
 
   @keyframes fade-in {
     from {
@@ -1014,11 +1025,20 @@
       color-mix(in oklab, var(--foreground) 9%, transparent) 50%,
       transparent 60%
     );
-    animation: text-shimmer 2s linear infinite;
+    animation: surface-shimmer 2s linear infinite;
 
     @media (prefers-reduced-motion: reduce) {
       display: none;
     }
+  }
+}
+
+@keyframes surface-shimmer {
+  from {
+    transform: translateX(-75%);
+  }
+  to {
+    transform: translateX(0%);
   }
 }
 

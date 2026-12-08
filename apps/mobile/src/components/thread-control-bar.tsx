@@ -6,6 +6,7 @@ import { cssEase, duration } from "@/constants/motion"
 import { HIT, radius } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
+import { selectionTap } from "@/lib/haptics"
 import { barTabs, type ThreadTab } from "@/lib/thread-tabs"
 
 const BAR_PADDING = 3
@@ -56,9 +57,13 @@ export function ThreadControlBar({
                 testID={`tab-${item.value}`}
                 accessibilityRole="tab"
                 accessibilityLabel={item.label}
+                accessibilityState={{ selected }}
                 aria-selected={selected}
                 hitSlop={TAB_SLOP}
-                onPress={() => onSelect(item.value)}
+                onPress={() => {
+                  if (!selected) selectionTap()
+                  onSelect(item.value)
+                }}
                 style={styles.tab}
               >
                 <Icon name={item.icon} size={18} color={selected ? theme.text : theme.textMuted} />

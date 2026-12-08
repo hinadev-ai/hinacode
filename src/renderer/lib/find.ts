@@ -1,5 +1,5 @@
 import type { Message, MessagePart } from "../../shared/domain.ts"
-import { assistantPresentation, presentationBlocks } from "./assistantPresentation.ts"
+import { transcriptBlocks } from "./assistantPresentation.ts"
 import { type SkillLabels, toolRowLabel } from "./toolCall.ts"
 
 export interface FindMatch {
@@ -52,15 +52,13 @@ export function findMatches(
     for (const match of text.matchAll(pattern)) matches.push({ messageId, partIndex, offset: match.index })
   }
   for (const message of messages) {
-    const { parts } = assistantPresentation(message)
-    const writing = message.completedAt === null && parts.at(-1)?.part.type === "text"
-    for (const block of presentationBlocks(writing ? parts.slice(0, -1) : parts)) {
+    for (const block of transcriptBlocks(message, { excludeTrailingText: true })) {
       if (block.type === "part") {
         search(message.id, block.index, searchableText(block.part, skillLabels))
         continue
       }
-      for (const [position, part] of block.parts.entries()) {
-        search(message.id, block.index + position, searchableText(part, skillLabels))
+      for (const item of block.parts) {
+        search(message.id, item.index, searchableText(item.part, skillLabels))
       }
     }
   }

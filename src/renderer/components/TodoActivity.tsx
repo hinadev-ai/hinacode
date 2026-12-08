@@ -1,10 +1,12 @@
-import { useState } from "react"
-import { isThreadBusy, type Message, type Thread } from "../../shared/domain.ts"
-import { type Todo, type TodoStatus, visibleTodos } from "../../shared/todos.ts"
+import { useId, useState } from "react"
+import { useShallow } from "zustand/react/shallow"
+import { isThreadBusy, type MessagePart, type Thread } from "../../shared/domain.ts"
+import { isLeadTodoCall, type Todo, type TodoStatus, visibleTodosFromParts } from "../../shared/todos.ts"
 import { cn } from "../lib/utils.ts"
 import { m } from "../paraglide/messages.js"
 import { useMessages } from "../stores/messages.ts"
 import { ActivityRow } from "./ActivityRow.tsx"
+import { Collapsible, CollapsibleContent } from "./ui/collapsible.tsx"
 import {
   CheckCircleIcon,
   ChevronDownIcon,
@@ -14,7 +16,9 @@ import {
   XCircleIcon,
 } from "@hinacode/icons"
 
-const NO_MESSAGES: ReadonlyArray<Message> = []
+type ToolPart = Extract<MessagePart, { type: "tool_call" }>
+type TodoSnapshot = ReadonlyArray<ToolPart | boolean>
+const NO_TODOS: TodoSnapshot = []
 
 const statusIcon: Record<TodoStatus, { readonly icon: IconComponent; readonly className: string }> = {
   pending: { icon: CircleIcon, className: "text-muted-foreground" },
@@ -48,13 +52,40 @@ export function TodoRow({ todo, busy = false }: { todo: Todo; busy?: boolean }) 
 }
 
 export function TodoActivity({ thread }: { thread: Thread }) {
-  const messages = useMessages((state) => {
-    const history = state.byThread[thread.id]
-    return history?.status === "ready" ? history.messages : NO_MESSAGES
-  })
+  const snapshot = useMessages(
+    useShallow((state): TodoSnapshot => {
+      const history = state.byThread[thread.id]
+      if (history?.status !== "ready") return NO_TODOS
+      const parts: Array<ToolPart | boolean> = []
+      let lastTodoMessage = -1
+      for (let index = 0; index < history.messages.length; index++) {
+        const message = history.messages[index]!
+        if (message.role !== "assistant") continue
+        for (const part of message.parts) {
+          if (isLeadTodoCall(part)) {
+            parts.push(part)
+            lastTodoMessage = index
+          }
+        }
+      }
+      if (parts.length === 0) return NO_TODOS
+      let hasNewerUser = false
+      for (let index = lastTodoMessage + 1; index < history.messages.length; index++) {
+        if (history.messages[index]?.role === "user") {
+          hasNewerUser = true
+          break
+        }
+      }
+      parts.push(hasNewerUser)
+      return parts
+    }),
+  )
   const busy = isThreadBusy(thread.status)
-  const todos = visibleTodos(messages, thread)
+  const hasNewerUser = snapshot.length > 0 && snapshot.at(-1) === true
+  const todoParts = snapshot.slice(0, -1) as ReadonlyArray<ToolPart>
+  const todos = visibleTodosFromParts(todoParts, hasNewerUser, thread)
   const [expanded, setExpanded] = useState(false)
+  const panelId = useId()
 
   const done = todos.filter((todo) => todo.status === "completed").length
   if (todos.length === 0) return null
@@ -62,8 +93,13 @@ export function TodoActivity({ thread }: { thread: Thread }) {
   const current = todos.find((todo) => todo.status === "in_progress") ?? todos.find((todo) => todo.status === "pending")
 
   return (
-    <div>
-      <ActivityRow label={m.composer_todos_label()} expanded={expanded} onClick={() => setExpanded((open) => !open)}>
+    <Collapsible open={expanded} onOpenChange={setExpanded}>
+      <ActivityRow
+        label={m.composer_todos_label()}
+        expanded={expanded}
+        controlsId={panelId}
+        onClick={() => setExpanded((open) => !open)}
+      >
         <span className="shrink-0 text-muted-foreground tabular-nums">
           {m.composer_todos_progress({ done: String(done), total: String(todos.length) })}
         </span>
@@ -81,7 +117,7 @@ export function TodoActivity({ thread }: { thread: Thread }) {
           )}
         />
       </ActivityRow>
-      {expanded && (
+      <CollapsibleContent id={panelId}>
         <ul
           aria-label={m.composer_todos_label()}
           className="flex max-h-[20cqh] scrollbar-gutter-stable flex-col gap-1 overflow-y-auto px-1 pt-1 pb-1.5 text-xs"
@@ -90,7 +126,7 @@ export function TodoActivity({ thread }: { thread: Thread }) {
             <TodoRow key={`${index}-${todo.text}`} todo={todo} busy={busy} />
           ))}
         </ul>
-      )}
-    </div>
+      </CollapsibleContent>
+    </Collapsible>
   )
 }

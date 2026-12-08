@@ -289,8 +289,8 @@ function Tab({ threadId, host, surface, selected, tabbable, showDetail, onClose 
         title={m.viewer_close_tab({ name: label })}
         onClick={onClose}
         className={cn(
-          "absolute right-1 flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-background hover:text-foreground",
-          !selected && !dirty && "invisible group-hover:visible",
+          "absolute right-1 flex size-5 items-center justify-center rounded text-muted-foreground after:absolute after:-inset-1 hover:bg-background hover:text-foreground",
+          !selected && !dirty && "invisible group-hover:visible [@media(hover:none)]:visible",
         )}
       >
         {dirty && <span className="size-1.5 rounded-full bg-foreground group-hover:hidden" />}

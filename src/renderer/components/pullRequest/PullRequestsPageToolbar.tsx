@@ -1,6 +1,8 @@
 import { useAtomSet } from "@effect/atom-react"
+import { useAutoAnimate } from "@formkit/auto-animate/react"
 import { type FormEvent, type ReactNode, startTransition, useId, useState, useTransition } from "react"
 import type { PullRequestListItem } from "../../../shared/domain.ts"
+import { listMotion } from "../../lib/listMotion.ts"
 import {
   defaultPullRequestFilters,
   isReadyToMerge,
@@ -165,13 +167,14 @@ export function PullRequestsPageFilters({ stats }: { stats: PullRequestToolbarSt
   const setFilters = usePullRequestPage((state) => state.setFilters)
   const lens = usePullRequestPage((state) => state.lens)
   const searchId = useId()
+  const [chipsRef] = useAutoAnimate(listMotion)
   const active = activeFilterKeys(filters)
   const activeLens = lensOptions.find((option) => option.value === lens)
 
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-2">
-        <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-input bg-transparent px-2.5 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 dark:bg-input/30">
+        <div className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-input bg-transparent ps-2.5 pe-1.5 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 dark:bg-input/30">
           <SearchIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <label htmlFor={searchId} className="sr-only">
             {m.pr_page_search_label()}
@@ -182,15 +185,34 @@ export function PullRequestsPageFilters({ stats }: { stats: PullRequestToolbarSt
             ref={focusOnMount}
             value={filters.query}
             onChange={(event) => setFilters({ query: event.target.value })}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && filters.query !== "") {
+                event.preventDefault()
+                event.stopPropagation()
+                setFilters({ query: "" })
+              }
+            }}
             placeholder={m.pr_page_search_placeholder()}
             className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
           />
+          {filters.query !== "" && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label={m.search_clear()}
+              onClick={() => setFilters({ query: "" })}
+              className="size-5 shrink-0 animate-fade-in text-muted-foreground hover:text-foreground"
+            >
+              <CloseIcon aria-hidden className="size-3" />
+            </Button>
+          )}
         </div>
         <FilterMenu stats={stats} activeCount={active.length + (activeLens ? 1 : 0)} />
         <GroupMenu />
       </div>
       {(active.length > 0 || activeLens !== undefined) && (
-        <ul aria-label={m.pr_page_active_filters()} className="flex flex-wrap items-center gap-1.5">
+        <ul ref={chipsRef} aria-label={m.pr_page_active_filters()} className="flex flex-wrap items-center gap-1.5">
           {activeLens && (
             <ActiveFilterChip
               label={activeLens.label()}

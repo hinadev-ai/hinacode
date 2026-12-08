@@ -11,6 +11,7 @@ const finishedAnswer = "The finished answer stays visible."
 const progress = "Checking the repository."
 const responseArticle = (page: Page) => page.locator("article[aria-busy]")
 const workRow = (page: Page) => responseArticle(page).locator('[data-slot="worked-for"]')
+const activityRow = (page: Page) => responseArticle(page).locator('[data-slot="activity-group"]').first()
 
 Given(
   "the thread {string} has a {word} response that took {int} seconds",
@@ -22,23 +23,31 @@ Given(
     if (!threadId) throw new Error(`Thread ${title} was not seeded`)
     const createdAt = "2026-10-12T00:00:00.000Z"
     const completedAt = new Date(Date.parse(createdAt) + seconds * 1000).toISOString()
+    const command: Extract<MessagePart, { type: "tool_call" }> = {
+      type: "tool_call",
+      callId: "timed-command",
+      name: "Bash",
+      input: { command: "pwd" },
+      output: state === "running" ? undefined : "/tmp/worked",
+      status: state === "running" ? "running" : "done",
+      startedAt: createdAt,
+    }
     const work: ReadonlyArray<MessagePart> = [
       { type: "text", text: progress },
       { type: "reasoning", text: "Inspect the working directory first." },
-      {
-        type: "tool_call",
-        callId: "timed-command",
-        name: "Bash",
-        input: { command: "pwd" },
-        output: "/tmp/worked",
-        status: "done",
-      },
+      command,
     ]
+    const parts: ReadonlyArray<MessagePart> =
+      state === "text-only"
+        ? [{ type: "text", text: finishedAnswer }]
+        : state === "running"
+          ? work
+          : [...work, { type: "text", text: finishedAnswer }]
     const response: Message = {
       id: randomUUID(),
       threadId,
       role: "assistant",
-      parts: [...(state === "text-only" ? [] : work), { type: "text", text: finishedAnswer }],
+      parts,
       createdAt,
       completedAt: state === "running" ? null : completedAt,
       usage: null,
@@ -70,19 +79,11 @@ async function seedResponse(app: HinacodeApp, response: Message) {
   await app.reload()
 }
 
-Then("the running response shows {string} with its activity hidden", async ({ app }, latest: string) => {
-  const toggle = responseArticle(app.page).getByRole("button", { name: /^Working for / })
-  await expect(toggle).toHaveAttribute("aria-expanded", "false")
-  await expect(responseArticle(app.page).getByText(latest, { exact: true })).toBeVisible()
-  await expect(responseArticle(app.page).getByRole("button", { name: /pwd/ })).toHaveCount(0)
-  await expect(responseArticle(app.page).getByText(progress, { exact: true })).toHaveCount(0)
-})
-
 Then("the worked-for row shows {string} with its activity hidden", async ({ app }, duration: string) => {
   const toggle = responseArticle(app.page).getByRole("button", { name: `Worked for ${duration}`, exact: true })
   await expect(toggle).toHaveAttribute("aria-expanded", "false")
-  await expect(responseArticle(app.page).getByRole("button", { name: /pwd/ })).toHaveCount(0)
   await expect(responseArticle(app.page).getByText(progress, { exact: true })).toHaveCount(0)
+  await expect(responseArticle(app.page).getByRole("button", { name: /pwd/ })).toHaveCount(0)
 })
 
 When("I toggle the worked-for row with {string}", async ({ app }, key: string) => {
@@ -94,8 +95,38 @@ Then("the finished answer stays visible", async ({ app }) => {
   await expect(responseArticle(app.page).getByText(finishedAnswer, { exact: true })).toBeVisible()
 })
 
-Then("the response progress and tool are visible", async ({ app }) => {
+Then("the response has no worked-for row", async ({ app }) => {
+  await expect(workRow(app.page)).toHaveCount(0)
+})
+
+Then("the running activity group shows {string} with its details hidden", async ({ app }, label: string) => {
+  const toggle = activityRow(app.page)
+  await expect(toggle).toHaveAttribute("aria-expanded", "false")
+  await expect(toggle).toContainText(label)
+  await expect(responseArticle(app.page).getByRole("button", { name: /pwd/ })).toHaveCount(0)
+})
+
+Then("the activity group shows {string} with its details hidden", async ({ app }, label: string) => {
+  const toggle = responseArticle(app.page).getByRole("button", { name: label, exact: true })
+  await expect(toggle).toHaveAttribute("aria-expanded", "false")
+  await expect(responseArticle(app.page).getByRole("button", { name: /pwd/ })).toHaveCount(0)
+})
+
+When("I toggle the activity group with {string}", async ({ app }, key: string) => {
+  await activityRow(app.page).focus()
+  await app.page.keyboard.press(key)
+})
+
+Then("the progress reply stays visible", async ({ app }) => {
   await expect(responseArticle(app.page).getByText(progress, { exact: true })).toBeVisible()
+})
+
+Then("the progress reply and finished answer stay visible", async ({ app }) => {
+  await expect(responseArticle(app.page).getByText(progress, { exact: true })).toBeVisible()
+  await expect(responseArticle(app.page).getByText(finishedAnswer, { exact: true })).toBeVisible()
+})
+
+Then("the timed command row is visible", async ({ app }) => {
   await expect(responseArticle(app.page).getByRole("button", { name: /pwd/ })).toBeVisible()
 })
 
@@ -107,14 +138,16 @@ Then("the timed command output is visible", async ({ app }) => {
   await expect(responseArticle(app.page).getByText("/tmp/worked", { exact: true })).toBeVisible()
 })
 
-Then("the response has no worked-for row", async ({ app }) => {
-  await expect(responseArticle(app.page).getByText(/^Worked for /)).toHaveCount(0)
-})
-
 When("the timed response completes", async ({ app }) => {
   const response = responses.get(app)
   if (!response) throw new Error("No timed response was seeded")
-  const completed: Message = { ...response, completedAt: "2026-10-12T00:08:05.000Z" }
+  const finishedParts: ReadonlyArray<MessagePart> = [
+    ...response.parts.map((part) =>
+      part.type === "tool_call" ? { ...part, status: "done" as const, output: "/tmp/worked" } : part,
+    ),
+    { type: "text", text: finishedAnswer },
+  ]
+  const completed: Message = { ...response, parts: finishedParts, completedAt: "2026-10-12T00:08:05.000Z" }
   const { seq } = await rpc(app.page, "threads.transcript", { threadId: response.threadId })
   await app.pushEvents([{ type: "message.updated", message: completed, seq: seq + 1 }])
 })

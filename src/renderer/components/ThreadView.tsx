@@ -3,6 +3,7 @@ import { useAtomValue } from "@effect/atom-react"
 import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
 import { type ReactNode, type RefObject, useEffect, useRef } from "react"
+import { useShallow } from "zustand/react/shallow"
 import type { AgentCommand } from "../../shared/agent.ts"
 import type { Thread } from "../../shared/domain.ts"
 import { findPattern } from "../lib/find.ts"
@@ -321,18 +322,28 @@ function useDockHeight(regionRef: RefObject<HTMLDivElement | null>, dockRef: Ref
 }
 
 export function PendingRequests({ thread }: { thread: Thread }) {
-  const history = useMessages((state) => state.byThread[thread.id])
+  const requests = useMessages(
+    useShallow((state) => {
+      const history = state.byThread[thread.id]
+      if (history?.status !== "ready") return null
+      return {
+        approvals: history.approvals,
+        questions: history.questions,
+        secretRequests: history.secretRequests,
+      }
+    }),
+  )
   const label = providerLabel[thread.provider]()
-  if (history?.status !== "ready") return null
+  if (requests === null) return null
   return (
     <div aria-live="polite" className="min-h-0 shrink scrollbar-gutter-auto overflow-auto empty:hidden">
-      {history.approvals.map((request) => (
+      {requests.approvals.map((request) => (
         <ApprovalCard key={request.id} request={request} providerLabel={label} />
       ))}
-      {history.questions.map((request) => (
+      {requests.questions.map((request) => (
         <QuestionRequestCard key={request.id} request={request} providerLabel={label} />
       ))}
-      {history.secretRequests.map((request) => (
+      {requests.secretRequests.map((request) => (
         <SecretRequestCard key={request.id} request={request} providerLabel={label} />
       ))}
     </div>

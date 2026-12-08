@@ -53,6 +53,16 @@ function firstLineOfPublished(output: unknown) {
   return publishedArtifact(text) === null ? null : text.split("\n", 1)[0]!.slice(0, PUBLISHED_LINE_LENGTH)
 }
 
+function compactChanges(input: unknown): Array<{ readonly path: string }> | null {
+  const changes = toolArgument(input, "changes")
+  if (!Array.isArray(changes)) return null
+  const paths = changes.flatMap((change) => {
+    const path = toolArgument(change, "path")
+    return typeof path === "string" && path !== "" ? [{ path }] : []
+  })
+  return paths.length > 0 ? paths : null
+}
+
 function compactInput(name: string, input: unknown) {
   if (isTodoTool(name)) return input
   if (isPublishArtifactTool(name)) return compactPublishInput(name, input)
@@ -62,14 +72,22 @@ function compactInput(name: string, input: unknown) {
     if (typeof value === "string" && value !== "") return { [key]: value.split("\n", 1)[0]! }
   }
   const summary = toolSummary(input)
-  return summary === null ? {} : { [summary.key]: summary.line }
+  const changes = compactChanges(input)
+  return {
+    ...(summary !== null && { [summary.key]: summary.line }),
+    ...(changes !== null && { changes }),
+  }
 }
 
-export function compactPart(part: MessagePart): MessagePart {
+function compactPartWith(part: MessagePart, keepStartedAt: boolean): MessagePart {
   switch (part.type) {
     case "tool_call": {
-      const { output, fullOutputBytes: _fullOutputBytes, input, ...rest } = part
-      const compacted = { ...rest, input: compactInput(part.name, input) }
+      const { output, fullOutputBytes: _fullOutputBytes, input, startedAt, ...rest } = part
+      const compacted = {
+        ...rest,
+        ...((keepStartedAt || part.status === "running") && startedAt !== undefined && { startedAt }),
+        input: compactInput(part.name, input),
+      }
       if (isTodoTool(part.name)) return { ...compacted, output }
       const published = isPublishArtifactTool(part.name) && part.status === "done" ? firstLineOfPublished(output) : null
       return published === null ? compacted : { ...compacted, output: published }
@@ -81,20 +99,26 @@ export function compactPart(part: MessagePart): MessagePart {
   }
 }
 
+export const compactPart = (part: MessagePart): MessagePart => compactPartWith(part, false)
+
 export const compactMessage = (message: Message): Message => ({
   ...message,
-  parts: compactParts(message.parts),
+  parts: compactParts(message.parts, message.completedAt === null),
 })
 
 export const isOwnPart = (part: MessagePart) => part.type !== "tool_call" || part.parentCallId === undefined
 
-const compactParts = (parts: ReadonlyArray<MessagePart>) => parts.filter(isOwnPart).map(compactPart)
+const compactParts = (parts: ReadonlyArray<MessagePart>, keepStartedAt = false) =>
+  parts.filter(isOwnPart).map((part) => compactPartWith(part, keepStartedAt))
 
 export function compactPushes() {
   const subagentCallIdsByThread = new Map<string, Set<string>>()
   return (push: typeof PushEvent.Encoded): typeof PushEvent.Encoded | null => {
     if (push.type === "message.created" || push.type === "message.updated")
-      return { ...push, message: { ...push.message, parts: compactParts(push.message.parts) } }
+      return {
+        ...push,
+        message: { ...push.message, parts: compactParts(push.message.parts, push.message.completedAt === null) },
+      }
     if (push.type !== "thread.event") return push
     const { event, threadId } = push
     switch (event.type) {

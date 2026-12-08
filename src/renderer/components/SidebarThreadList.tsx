@@ -464,10 +464,35 @@ const ThreadRow = memo(function ThreadRow({
   })
   const when = drafted ? m.sidebar_thread_draft() : <ActivityTime {...meta} />
 
+  const draggable = reorderable && menu.mode !== "renaming" && !menu.reopenable
+  const rowElRef = useRef<HTMLLIElement | null>(null)
+  const attachRow = (node: HTMLLIElement | null) => {
+    rowElRef.current = node
+    if (!draggable) return undefined
+    ref(node)
+    return () => ref(null)
+  }
+
+  useEffect(() => {
+    const node = rowElRef.current
+    if (!node) return
+    const clearDndAttributes = () => {
+      node.removeAttribute("aria-disabled")
+      node.removeAttribute("aria-describedby")
+      node.removeAttribute("role")
+      node.removeAttribute("tabindex")
+      node.removeAttribute("aria-roledescription")
+      node.removeAttribute("aria-pressed")
+      node.removeAttribute("aria-grabbed")
+    }
+    if (!draggable) clearDndAttributes()
+    return clearDndAttributes
+  }, [draggable])
+
   return (
     <SidebarRow
       // FIXME: dnd-kit marks a handleless row as a button, which reads as disabled without a handle
-      ref={reorderable ? ref : undefined}
+      ref={attachRow}
       data-dragging={isDragSource}
       data-menu-open={menu.open || menu.mode === "delete"}
       data-emphasis={rowEmphasis[state]}

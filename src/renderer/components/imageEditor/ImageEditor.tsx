@@ -124,7 +124,10 @@ export function ImageEditor({ request }: { request: EditorRequest }) {
     <EditorShell title={request.original.name} onDismiss={closeEditor} actions={<CancelButton onClick={closeEditor} />}>
       <div className="grid flex-1 place-items-center text-white/70">
         {request.source.status === "loading" ? (
-          <SpinnerIcon aria-label={m.image_editor_loading()} className="size-6 animate-spin" />
+          <SpinnerIcon
+            aria-label={m.image_editor_loading()}
+            className="size-6 animate-spin motion-reduce:animate-none"
+          />
         ) : (
           <p role="alert" className="max-w-md text-center text-sm">
             {m.image_editor_load_failed({ message: request.source.message })}
@@ -154,12 +157,12 @@ function EditorShell({
   return (
     <DialogPrimitive.Root open disablePointerDismissal onOpenChange={(open, details) => open || onDismiss(details)}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-neutral-950/94 backdrop-blur-sm transition-opacity duration-150 ease-out data-starting-style:opacity-0 motion-reduce:transition-none" />
+        <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-neutral-950/94 backdrop-blur-sm transition-opacity duration-150 ease-out data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none" />
         <DialogPrimitive.Popup
           ref={popupRef}
           initialFocus={popupRef}
           onKeyDown={onKeyDown}
-          className="fixed inset-0 z-50 flex flex-col text-white transition-[opacity,scale] duration-150 ease-out outline-none data-starting-style:scale-99 data-starting-style:opacity-0 motion-reduce:transition-none"
+          className="fixed inset-0 z-50 flex flex-col text-white transition-[opacity,scale] duration-150 ease-out outline-none data-ending-style:scale-99 data-ending-style:opacity-0 data-starting-style:scale-99 data-starting-style:opacity-0 motion-reduce:transition-none"
         >
           <header className="flex h-14 shrink-0 items-center gap-3 px-4">
             <div className="flex min-w-0 flex-1 items-baseline gap-2">
@@ -195,7 +198,7 @@ function EditorActions({
       )}
       <CancelButton onClick={onCancel} />
       <Button onClick={onDone} disabled={saving} aria-busy={saving || undefined} className="gap-2">
-        {saving && <SpinnerIcon aria-hidden className="size-3.5 animate-spin" />}
+        {saving && <SpinnerIcon aria-hidden className="size-3.5 animate-spin motion-reduce:animate-none" />}
         {m.image_editor_done()}
         <Kbd className="bg-primary-foreground/15 text-primary-foreground">{formatForDisplay("Enter")}</Kbd>
       </Button>

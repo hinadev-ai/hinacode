@@ -30,11 +30,12 @@ import { m } from "../paraglide/messages.js"
 import { emptyDraft, type LineComment, useDrafts } from "../stores/drafts.ts"
 import { emptyTree, isMissing, parentOf, useExplorer } from "../stores/explorer.ts"
 import { type FileSurface, selectThreadTabs, usePanelTabs } from "../stores/panelTabs.ts"
+import { CopyButton } from "./CopyButton.tsx"
 import { FilePath } from "./FilePatch.tsx"
 import { LineCommentCard, LineCommentForm } from "./LineComment.tsx"
 import { Markdown } from "./Markdown.tsx"
 import { Button } from "./ui/button.tsx"
-import { CloseIcon, CopyIcon, FileDiffIcon } from "@hinacode/icons"
+import { CloseIcon, FileDiffIcon } from "@hinacode/icons"
 import { resourceUrl, servedSandbox } from "../lib/resourceUrl.ts"
 import { inBrowser } from "../lib/runtime.ts"
 import { focusSidePanel, requestClose, surfacePanelId, surfaceTabId } from "./sidePanel/surfaces.ts"
@@ -333,15 +334,7 @@ function ViewerHeader({ path, onClose, onShowChanges, onDownload, children }: Vi
           <RiDownload2Line aria-hidden />
         </Button>
       )}
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        aria-label={m.explorer_copy_path()}
-        title={m.explorer_copy_path()}
-        action={() => navigator.clipboard.writeText(path).catch(toastError)}
-      >
-        <CopyIcon aria-hidden />
-      </Button>
+      <CopyButton value={path} label={m.explorer_copy_path()} size="icon-xs" />
       <Button variant="ghost" size="icon-xs" aria-label={m.viewer_close()} title={m.viewer_close()} onClick={onClose}>
         <CloseIcon aria-hidden />
       </Button>
@@ -438,7 +431,8 @@ function FileContent({ threadId, surface, onClose, onShowChanges, onDownload, he
       try {
         await callPromise("fs.write", { root, path, content: text, expected })
         setSaved({ over: disk, text })
-        setUnsaved(root, path, currentText() === text ? null : text)
+        if (currentText() === text) setUnsaved(root, path, null)
+        else setUnsaved(root, path, text)
         reload()
       } catch (cause) {
         if (cause instanceof RpcError && cause.tag === "FsWriteConflict") reload()

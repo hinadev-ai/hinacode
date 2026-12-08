@@ -1,79 +1,71 @@
 import { isOwnPart } from "./compactTranscript.ts"
 import { type Message, type MessagePart, rendersAsCard } from "./domain.ts"
-import { groupToolCalls, type TranscriptBlock } from "./toolActivity.ts"
+import { groupActivities, type IndexedMessagePart, type TranscriptBlock } from "./toolActivity.ts"
 
-export interface IndexedMessagePart {
-  readonly part: MessagePart
-  readonly index: number
+export type { IndexedMessagePart, TranscriptBlock }
+
+export interface CompletedFold {
+  readonly durationMs: number
+  readonly hidden: ReadonlyArray<TranscriptBlock>
+  readonly visible: ReadonlyArray<TranscriptBlock>
 }
-
-export type AssistantPresentation =
-  | { readonly kind: "inline"; readonly parts: ReadonlyArray<IndexedMessagePart> }
-  | { readonly kind: "running"; readonly startedAt: string; readonly parts: ReadonlyArray<IndexedMessagePart> }
-  | {
-      readonly kind: "completed"
-      readonly durationMs: number
-      readonly parts: ReadonlyArray<IndexedMessagePart>
-    }
 
 export const isActivity = (part: MessagePart) =>
   part.type === "reasoning" || part.type === "file_change" || (part.type === "tool_call" && !rendersAsCard(part))
 
-export function assistantPresentation(message: Message, showElapsedTime = true): AssistantPresentation {
-  const parts = message.parts.flatMap((part, index) => (isOwnPart(part) ? [{ part, index }] : []))
-  if (
-    message.role === "user" ||
-    !showElapsedTime ||
-    parts.every(({ part }) => part.type === "agent_switch" || part.type === "session_import")
-  )
-    return { kind: "inline", parts }
-  if (message.completedAt === null) {
-    return Number.isNaN(Date.parse(message.createdAt))
-      ? { kind: "inline", parts }
-      : { kind: "running", startedAt: message.createdAt, parts }
+export function ownParts(message: Message): Array<IndexedMessagePart> {
+  return message.parts.flatMap((part, index) => (isOwnPart(part) ? [{ part, index }] : []))
+}
+
+export function transcriptBlocks(
+  message: Message,
+  options: { readonly excludeTrailingText?: boolean } = {},
+): Array<TranscriptBlock> {
+  const parts = ownParts(message)
+  const streaming = message.completedAt === null
+  const slice =
+    options.excludeTrailingText === true && streaming && parts[parts.length - 1]?.part.type === "text"
+      ? parts.slice(0, -1)
+      : parts
+  return groupActivities(slice, { streaming })
+}
+
+export function blockContainsIndex(blocks: ReadonlyArray<TranscriptBlock>, partIndex: number): boolean {
+  for (const block of blocks) {
+    if (block.type === "part") {
+      if (block.index === partIndex) return true
+    } else if (block.parts.some(({ index }) => index === partIndex)) {
+      return true
+    }
   }
+  return false
+}
+
+export function completedFold(message: Message, showElapsedTime = true): CompletedFold | null {
+  if (message.role === "user" || !showElapsedTime || message.completedAt === null) return null
+  const parts = ownParts(message)
+  if (parts.every(({ part }) => part.type === "agent_switch" || part.type === "session_import")) return null
   const durationMs = Date.parse(message.completedAt) - Date.parse(message.createdAt)
-  if (!(durationMs >= 0)) return { kind: "inline", parts }
-  return { kind: "completed", durationMs, parts }
-}
+  if (!(durationMs >= 0)) return null
 
-export function runningParts<T extends { readonly part: MessagePart }>(parts: ReadonlyArray<T>): ReadonlyArray<T> {
-  const lastActivity = parts.findLastIndex(({ part }) => isActivity(part))
-  return parts.filter(({ part }, position) => !isActivity(part) && !(part.type === "text" && position < lastActivity))
-}
-
-export function collapsedParts<T extends { readonly part: MessagePart }>(parts: ReadonlyArray<T>): ReadonlyArray<T> {
-  const lastActivity = parts.findLastIndex(({ part }) => isActivity(part))
-  const lastText = parts.findLastIndex(({ part }) => part.type === "text")
-  const narrates = (position: number) => position < lastActivity && position !== lastText
-  return parts.filter(({ part }, position) => !isActivity(part) && !(part.type === "text" && narrates(position)))
-}
-
-export function foldedParts(presentation: AssistantPresentation): ReadonlyArray<IndexedMessagePart> {
-  switch (presentation.kind) {
-    case "inline":
-      return presentation.parts
-    case "running":
-      return runningParts(presentation.parts)
-    case "completed":
-      return collapsedParts(presentation.parts)
+  let lastActivity = -1
+  let lastText = -1
+  for (const [position, { part }] of parts.entries()) {
+    if (isActivity(part)) lastActivity = position
+    if (part.type === "text" && part.text.trim() !== "") lastText = position
   }
-}
 
-export function presentationBlocks(parts: ReadonlyArray<IndexedMessagePart>): Array<TranscriptBlock> {
-  const blocks: Array<TranscriptBlock> = []
-  let start = 0
-  let firstIndex = 0
-  for (const [position, { index }] of parts.entries()) {
-    if (position === start) firstIndex = index
-    if (parts[position + 1]?.index === index + 1) continue
-    blocks.push(
-      ...groupToolCalls(
-        parts.slice(start, position + 1).map(({ part }) => part),
-        firstIndex,
-      ),
-    )
-    start = position + 1
+  const visibleParts: Array<IndexedMessagePart> = []
+  const hiddenParts: Array<IndexedMessagePart> = []
+  for (const [position, item] of parts.entries()) {
+    const { part } = item
+    if (part.type === "text" && part.text.trim() === "") continue
+    const narrates = part.type === "text" && position < lastActivity && position !== lastText
+    if (isActivity(part) || narrates) hiddenParts.push(item)
+    else visibleParts.push(item)
   }
-  return blocks
+
+  const hidden = groupActivities(hiddenParts)
+  if (hidden.length === 0 && durationMs < 1000) return null
+  return { durationMs, hidden, visible: groupActivities(visibleParts) }
 }

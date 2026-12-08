@@ -12,6 +12,7 @@ type Key = Extract<
   | `tool_verb_${string}`
   | `tool_todos_${string}`
   | `tool_task_${string}`
+  | `activity_${string}`
   | `access_${string}`
   | `vm_${string}`
   | `routines_${string}`

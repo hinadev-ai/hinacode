@@ -1288,8 +1288,8 @@
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "執行了 {count} 個指令",
-        "countPlural=other": "執行了 {count} 個指令"
+        "countPlural=one": "已執行 {count} 個指令",
+        "countPlural=other": "已執行 {count} 個指令"
       }
     }
   ],
@@ -1298,8 +1298,8 @@
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "讀取了 {count} 個檔案",
-        "countPlural=other": "讀取了 {count} 個檔案"
+        "countPlural=one": "已讀取 {count} 個檔案",
+        "countPlural=other": "已讀取 {count} 個檔案"
       }
     }
   ],
@@ -1308,8 +1308,8 @@
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "編輯了 {count} 個檔案",
-        "countPlural=other": "編輯了 {count} 個檔案"
+        "countPlural=one": "已編輯 {count} 個檔案",
+        "countPlural=other": "已編輯 {count} 個檔案"
       }
     }
   ],
@@ -1318,8 +1318,8 @@
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "搜尋了 {count} 次",
-        "countPlural=other": "搜尋了 {count} 次"
+        "countPlural=one": "已搜尋 {count} 次",
+        "countPlural=other": "已搜尋 {count} 次"
       }
     }
   ],
@@ -1328,8 +1328,8 @@
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "使用了 {count} 個工具",
-        "countPlural=other": "使用了 {count} 個工具"
+        "countPlural=one": "已使用 {count} 個工具",
+        "countPlural=other": "已使用 {count} 個工具"
       }
     }
   ],
@@ -1338,8 +1338,8 @@
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "寫入了 {count} 個檔案",
-        "countPlural=other": "寫入了 {count} 個檔案"
+        "countPlural=one": "已寫入 {count} 個檔案",
+        "countPlural=other": "已寫入 {count} 個檔案"
       }
     }
   ],
@@ -1348,8 +1348,8 @@
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "搜尋了網路 {count} 次",
-        "countPlural=other": "搜尋了網路 {count} 次"
+        "countPlural=one": "已搜尋網路 {count} 次",
+        "countPlural=other": "已搜尋網路 {count} 次"
       }
     }
   ],
@@ -1358,8 +1358,8 @@
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "讀取了 {count} 個網頁",
-        "countPlural=other": "讀取了 {count} 個網頁"
+        "countPlural=one": "已讀取 {count} 個網頁",
+        "countPlural=other": "已讀取 {count} 個網頁"
       }
     }
   ],
@@ -1368,24 +1368,24 @@
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "執行了 {count} 個代理",
-        "countPlural=other": "執行了 {count} 個代理"
+        "countPlural=one": "已執行 {count} 個代理",
+        "countPlural=other": "已執行 {count} 個代理"
       }
     }
   ],
-  "tool_kind_plan": "更新了計畫",
-  "tool_kind_tool_search": "載入了工具",
+  "tool_kind_plan": "已更新計畫",
+  "tool_kind_tool_search": "已載入工具",
   "tool_kind_artifact": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "發布了 {count} 個成品",
-        "countPlural=other": "發布了 {count} 個成品"
+        "countPlural=one": "已發布 {count} 個成品",
+        "countPlural=other": "已發布 {count} 個成品"
       }
     }
   ],
-  "tool_kind_mcp": "使用了 {server}",
+  "tool_kind_mcp": "已使用 {server}",
   "tool_kind_more": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
@@ -1417,6 +1417,25 @@
   "tool_verb_tool_search_done": "已載入工具",
   "tool_verb_artifact_running": "正在發布",
   "tool_verb_artifact_done": "已發布",
+  "activity_thought": "已思考",
+  "activity_thinking": "正在思考",
+  "activity_running_command": "正在執行 指令",
+  "activity_running_read": "正在讀取 檔案",
+  "activity_running_write": "正在寫入 檔案",
+  "activity_running_edit": "正在編輯 檔案",
+  "activity_running_search": "正在搜尋",
+  "activity_running_web_search": "正在搜尋網路",
+  "activity_running_web_fetch": "正在讀取網頁",
+  "activity_running_agent": "正在執行 代理",
+  "activity_running_skill": "正在使用 技能",
+  "activity_running_plan": "正在更新計畫",
+  "activity_running_tool_search": "正在載入工具",
+  "activity_running_artifact": "正在發布成品",
+  "activity_running_mcp": "正在使用 {server}",
+  "activity_running_other": "正在執行 {tool}",
+  "activity_duration_seconds": "{seconds} 秒",
+  "activity_duration_minutes": "{minutes} 分 {seconds} 秒",
+  "activity_duration_hours": "{hours} 小時 {minutes} 分",
   "tool_commands_failed": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
@@ -3120,6 +3139,18 @@
   "mobile_routines_hour": "小時",
   "mobile_routines_prompt_placeholder": "要讓代理做什麼？",
   "mobile_routines_not_found": "這個例行任務已不存在。",
+  "mobile_chat_jump_to_latest": "跳到最新",
+  "mobile_chat_streaming_pill": "串流中",
+  "mobile_chat_streaming_jump": "串流中，跳到最新",
+  "mobile_chat_reply_ready": "回覆已完成",
+  "mobile_chat_needs_input": "正在等待你的輸入",
+  "mobile_copy_action": "複製",
+  "mobile_copied": "已複製",
+  "mobile_copy_command": "複製指令",
+  "mobile_copy_output": "複製輸出",
+  "mobile_pr_copy_link": "複製拉取請求連結",
+  "mobile_home_show_all_hint": "顯示全部 {count} 個等待中的對話串",
+  "mobile_workspace_ref_clear": "清除分支或拉取請求",
   "site_remote_shot_alt": "在 Mac mini 上執行、正在等待核准的對話串",
   "pr_page_title": "Pull Request",
   "pr_page_command_open": "開啟Pull Request",
@@ -3218,5 +3249,23 @@
   "mobile_pr_comment_placeholder": "在 {host} 上留言",
   "mobile_pr_comment_submit": "留言",
   "mobile_pr_review_approve": "核准",
-  "mobile_pr_review_request_changes": "要求修改"
+  "mobile_pr_review_request_changes": "要求修改",
+  "skip_to_content": "跳至主要內容",
+  "search_clear": "清除搜尋",
+  "transcript_streaming_pill": "正在輸出",
+  "transcript_status_thinking": "助手正在思考",
+  "transcript_status_writing": "助手正在撰寫回覆",
+  "palette_hint_navigate": "導覽",
+  "palette_hint_select": "開啟",
+  "palette_mode_text": "文字",
+  "command_shortcuts_show": "顯示鍵盤快速鍵",
+  "shortcuts_dialog_title": "鍵盤快速鍵",
+  "shortcuts_dialog_description": "使用快速鍵加快操作，或在設定中自訂。",
+  "shortcuts_dialog_search": "篩選快速鍵",
+  "shortcuts_dialog_empty": "沒有相符的快速鍵",
+  "shortcuts_dialog_customize": "在設定中自訂",
+  "shortcuts_group_general": "一般",
+  "shortcuts_group_threads": "執行緒與導覽",
+  "shortcuts_group_panels": "面板與檢視",
+  "shortcuts_group_terminal": "終端機"
 }

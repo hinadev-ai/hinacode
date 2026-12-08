@@ -7,7 +7,7 @@ import { useEffect, useState } from "react"
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import { ActivityMeter, LINE_HEIGHT } from "@/components/activity-meter"
 import { Icon, type IconName } from "@/components/icon"
-import { FadeIn, Rotate } from "@/components/motion"
+import { Disclosure, Rotate } from "@/components/motion"
 import { HIT, mono, type Palette, radius } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
 import { copy, locale } from "@/lib/copy"
@@ -209,7 +209,7 @@ export function SubagentActivity({
         </Rotate>
       </Pressable>
       {expanded && (
-        <FadeIn>
+        <Disclosure>
           <ScrollView
             accessibilityLabel={copy("mobile_subagent_list_label")}
             style={{ maxHeight: ROW_HEIGHT * VISIBLE_ROWS }}
@@ -219,7 +219,7 @@ export function SubagentActivity({
               <SubagentRow key={subagent.id} threadId={threadId} subagent={subagent} now={now} />
             ))}
           </ScrollView>
-        </FadeIn>
+        </Disclosure>
       )}
     </View>
   )

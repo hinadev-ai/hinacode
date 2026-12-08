@@ -97,6 +97,7 @@ export function HomeActionsSheet({ open, onClose }: { open: boolean; onClose: ()
             key={action.name}
             testID={`home-action-${action.name}`}
             accessibilityRole="button"
+            accessibilityLabel={action.label}
             onPress={() => go(action.href)}
             style={({ pressed }) => [sheetStyles.option, pressed && { backgroundColor: theme.sheetRaised }]}
           >

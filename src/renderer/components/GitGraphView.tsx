@@ -329,26 +329,46 @@ function RefChips({ refs, branch }: { refs: ReadonlyArray<string>; branch: strin
 
 const { min: MIN_SPLIT, max: MAX_SPLIT } = GIT_GRAPH_SPLIT_BOUNDS
 
-function SplitHandle({ value, onChange }: { value: number; onChange: (value: number) => void }) {
+function SplitHandle({ value, onChange }: { value: number; onChange: (value: number, persist?: boolean) => void }) {
+  const stopDragRef = useRef<(() => void) | null>(null)
+  useEffect(() => () => stopDragRef.current?.(), [])
   const clamp = (next: number) => Math.min(Math.max(next, MIN_SPLIT), MAX_SPLIT)
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    stopDragRef.current?.()
     const handle = event.currentTarget
     const container = handle.parentElement
     if (!container) return
+    const bounds = container.getBoundingClientRect()
+    if (bounds.height <= 0) return
     handle.setPointerCapture(event.pointerId)
+    let latest = value
+    let frame: number | null = null
+    let active = true
+    const flush = () => {
+      frame = null
+      if (active) onChange(latest, false)
+    }
     const move = (moveEvent: globalThis.PointerEvent) => {
-      const bounds = container.getBoundingClientRect()
-      onChange(clamp(((moveEvent.clientY - bounds.top) / bounds.height) * 100))
+      latest = clamp(((moveEvent.clientY - bounds.top) / bounds.height) * 100)
+      if (frame === null) frame = requestAnimationFrame(flush)
     }
     const stop = () => {
+      if (!active) return
+      active = false
+      stopDragRef.current = null
+      if (frame !== null) cancelAnimationFrame(frame)
+      onChange(latest, true)
       handle.removeEventListener("pointermove", move)
       handle.removeEventListener("pointerup", stop)
       handle.removeEventListener("pointercancel", stop)
+      handle.removeEventListener("lostpointercapture", stop)
     }
+    stopDragRef.current = stop
     handle.addEventListener("pointermove", move)
     handle.addEventListener("pointerup", stop)
     handle.addEventListener("pointercancel", stop)
+    handle.addEventListener("lostpointercapture", stop)
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -416,7 +436,10 @@ function CommitFiles({ root, hash }: { root: string; hash: string }) {
   return (
     <div className="flex flex-col gap-2 px-3 pb-3 text-xs">
       {files.map((file) => (
-        <div key={file.name} className="overflow-hidden rounded-md border border-border">
+        <div
+          key={file.name}
+          className="overflow-hidden rounded-md border border-border [contain-intrinsic-size:auto_12rem] [content-visibility:auto]"
+        >
           <FileDiff
             fileDiff={file}
             options={{ diffStyle: "unified", theme: theme.codeTheme, themeType: theme.scheme, overflow: "wrap" }}

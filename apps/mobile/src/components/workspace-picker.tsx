@@ -3,8 +3,9 @@ import type { OpenPullRequest, Thread } from "@shared/domain.ts"
 import { Effect, Option } from "effect"
 import { AsyncResult, Atom } from "effect/reactivity"
 import { useState } from "react"
-import { Pressable, StyleSheet, Text, TextInput } from "react-native"
+import { Pressable, StyleSheet, Text } from "react-native"
 import { Icon } from "@/components/icon"
+import { SearchField } from "@/components/search-field"
 import { OptionRow, Section, Sheet } from "@/components/sheet"
 import { BAR_TEXT_MAX_SCALE, HIT, mono, radius } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
@@ -146,8 +147,22 @@ export function WorkspaceSheet({
   onClose: () => void
   onError: (message: string) => void
 }) {
-  const theme = useTheme()
-  const refs = useRefs(thread.projectId, open, onError)
+  if (!open) return null
+  return <WorkspaceSheetBody thread={thread} workspace={workspace} onClose={onClose} onError={onError} />
+}
+
+function WorkspaceSheetBody({
+  thread,
+  workspace,
+  onClose,
+  onError,
+}: {
+  thread: Thread
+  workspace: Workspace
+  onClose: () => void
+  onError: (message: string) => void
+}) {
+  const refs = useRefs(thread.projectId, true, onError)
   const { pullRequests, branches } = filterRefs(refs, workspace.ref)
   const setWorkspace = (next: Workspace | null) => useDrafts.getState().setWorkspace(thread.id, next)
   const pick = (ref: string) => setWorkspace({ mode: workspace.mode, ref })
@@ -155,21 +170,15 @@ export function WorkspaceSheet({
   return (
     <Sheet
       title={copy("mobile_workspace_title")}
-      open={open}
+      open
       onClose={onClose}
       header={
-        <TextInput
+        <SearchField
           testID="workspace-ref"
-          accessibilityLabel={copy("mobile_workspace_ref_label")}
           value={workspace.ref}
-          onChangeText={pick}
+          onChange={pick}
           placeholder={copy("mobile_workspace_ref_placeholder")}
-          placeholderTextColor={theme.textMuted}
-          autoCapitalize="none"
-          autoCorrect={false}
-          spellCheck={false}
-          clearButtonMode="while-editing"
-          style={[styles.refInput, { color: theme.text, backgroundColor: theme.card, borderColor: theme.border }]}
+          clearLabel={copy("mobile_workspace_ref_clear")}
         />
       }
     >
@@ -229,7 +238,8 @@ export function WorkspaceSheet({
 
 const styles = StyleSheet.create({
   chip: {
-    height: CHIP_HEIGHT,
+    minHeight: CHIP_HEIGHT,
+    paddingVertical: 4,
     flexShrink: 1,
     flexDirection: "row",
     alignItems: "center",
@@ -240,12 +250,4 @@ const styles = StyleSheet.create({
   chipLabel: { flexShrink: 1, fontSize: 12 },
   mono: { fontFamily: mono },
   chipMode: { fontSize: 12, fontWeight: "500" },
-  refInput: {
-    minHeight: HIT + 4,
-    paddingHorizontal: 16,
-    borderRadius: radius.xl,
-    borderWidth: StyleSheet.hairlineWidth,
-    fontFamily: mono,
-    fontSize: 14,
-  },
 })

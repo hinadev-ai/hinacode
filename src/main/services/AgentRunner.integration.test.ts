@@ -1778,6 +1778,7 @@ it("publishes streamed text in fewer pushes, in order, with the same transcript"
         input: { command: "ls" },
         status: "done",
         output: "README.md",
+        startedAt: expect.any(String),
       },
       { type: "reasoning", text: streamedWords.join("") },
     ])

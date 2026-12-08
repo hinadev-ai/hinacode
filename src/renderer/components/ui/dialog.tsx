@@ -60,7 +60,7 @@ function DialogContent({
             data-slot="dialog-close"
             render={<Button variant="ghost" className="absolute top-2 right-2" size="icon-sm" />}
           >
-            <CloseIcon />
+            <CloseIcon aria-hidden />
             <span className="sr-only">{m.common_close()}</span>
           </DialogPrimitive.Close>
         )}

@@ -1,7 +1,7 @@
 import type { Todo, TodoStatus } from "@shared/todos.ts"
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import { Icon, type IconName } from "@/components/icon"
-import { FadeIn, Rotate, Spinner } from "@/components/motion"
+import { Disclosure, Rotate, Spinner } from "@/components/motion"
 import { ActivityMeter, LINE_HEIGHT } from "@/components/activity-meter"
 import type { Palette } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
@@ -99,7 +99,7 @@ export function TodoActivity({
         </View>
       </Pressable>
       {expanded && (
-        <FadeIn>
+        <Disclosure>
           <ScrollView
             accessibilityLabel={copy("mobile_chat_todos_label")}
             style={{ maxHeight: ROW_HEIGHT * VISIBLE_ROWS }}
@@ -109,7 +109,7 @@ export function TodoActivity({
               <TodoRow key={key} todo={todo} busy={busy} />
             ))}
           </ScrollView>
-        </FadeIn>
+        </Disclosure>
       )}
     </View>
   )
