@@ -306,7 +306,7 @@
   "worktree_status_removed": "已移除",
   "worktree_status_missing": "資料夾不存在",
   "panel_removed_hint": "工作樹已移除，之後的執行會使用專案根目錄。",
-  "panel_missing_hint": "資料夾已被移動或刪除。歸檔此對話即可清除它的工作樹。",
+  "panel_missing_hint": "資料夾已被移動或刪除。傳送訊息即可從分支重新建立，或歸檔此對話以清除它的工作樹。",
   "pr_state_open": "開啟中",
   "pr_state_closed": "已關閉",
   "issue_state_not_planned": "不予處理",

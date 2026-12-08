@@ -306,7 +306,7 @@
   "worktree_status_removed": "削除済み",
   "worktree_status_missing": "フォルダなし",
   "panel_removed_hint": "ワークツリーは削除されました。以降の実行にはプロジェクトルートが使用されます。",
-  "panel_missing_hint": "フォルダが移動または削除されました。スレッドをアーカイブするとワークツリーを片付けられます。",
+  "panel_missing_hint": "フォルダが移動または削除されました。メッセージを送るとブランチから作り直します。スレッドをアーカイブするとワークツリーを片付けられます。",
   "pr_state_open": "オープン",
   "pr_state_closed": "クローズ",
   "issue_state_not_planned": "対応予定なし",

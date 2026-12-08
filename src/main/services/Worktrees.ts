@@ -77,6 +77,7 @@ export class Worktrees extends Context.Service<
     readonly get: (id: string) => Effect.Effect<Worktree, PersistenceError | NotFoundError>
     readonly create: (input: CreateWorktree) => Effect.Effect<Worktree, Failure>
     readonly createFromPullRequest: (projectId: string, head: PullRequestHead) => Effect.Effect<Worktree, Failure>
+    readonly restore: (id: string) => Effect.Effect<Worktree, Failure>
     readonly checkout: (projectId: string, ref: string, owner: string) => Effect.Effect<void, Failure | RootBusyError>
     readonly checkoutPullRequest: (
       projectId: string,
@@ -378,6 +379,20 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       return worktree
     }).pipe(exclusive)
 
+  const restore = (id: string) =>
+    Effect.gen(function* () {
+      const worktree = yield* get(id)
+      if (worktree.status === "removed" || (yield* fs.exists(worktree.path).pipe(Effect.orElseSucceed(() => true))))
+        return worktree
+      const project = yield* projects.get(worktree.projectId)
+      const rootPath = yield* resolve(project.rootPath)
+      yield* git.run(rootPath, ["worktree", "prune"])
+      yield* git.run(rootPath, yield* worktreeAddArgs(rootPath, worktree.path, worktree), { timeout: LONG_TIMEOUT })
+      const preparing = yield* setStatus(id, "preparing")
+      setups.set(id, yield* Effect.forkDetach(setup(preparing, project)))
+      return preparing
+    }).pipe(exclusive)
+
   const fetchPullRequest = (rootPath: string, head: PullRequestHead) =>
     Effect.gen(function* () {
       const [branch, source, fetched] = head.isCrossRepository
@@ -649,6 +664,7 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
     get,
     create,
     createFromPullRequest,
+    restore,
     checkout,
     checkoutPullRequest,
     remove,

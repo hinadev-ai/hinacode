@@ -2071,13 +2071,15 @@ it("queues a scheduled message that comes due during a turn", async () => {
 })
 
 it("keeps a scheduled message that failed to send, with the reason, until it is rescheduled", async () => {
-  await withPreparingThread(async ({ runner, threads, worktrees, thread, release, turns }) => {
+  await withPreparingThread(async ({ runner, threads, worktrees, thread, root, release, turns }) => {
     release()
     await vi.waitFor(async () =>
       expect((await Effect.runPromise(worktrees.get(thread.worktreeId!))).status).toBe("ready"),
     )
-    const { path } = await Effect.runPromise(worktrees.get(thread.worktreeId!))
+    const { path, branch } = await Effect.runPromise(worktrees.get(thread.worktreeId!))
     rmSync(path, { recursive: true, force: true })
+    execFileSync("git", ["-C", root, "worktree", "prune"])
+    execFileSync("git", ["-C", root, "checkout", "-q", branch])
     await Effect.runPromise(runner.schedule({ threadId: thread.id, text: "lost", attachments: [], sendAt: overdue }))
 
     await Effect.runPromise(runner.sendDueSchedules)
