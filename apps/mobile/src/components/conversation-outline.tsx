@@ -40,6 +40,19 @@ export function ConversationOutline({
   onClose: () => void
   onSelect: (messageId: string) => void
 }) {
+  if (!open) return null
+  return <ConversationOutlineSheet thread={thread} onClose={onClose} onSelect={onSelect} />
+}
+
+function ConversationOutlineSheet({
+  thread,
+  onClose,
+  onSelect,
+}: {
+  thread: Thread
+  onClose: () => void
+  onSelect: (messageId: string) => void
+}) {
   const theme = useTheme()
   const history = useMessages((state) => state.byThread[thread.id])
   const [query, setQuery] = useState("")
@@ -58,7 +71,7 @@ export function ConversationOutline({
   return (
     <Sheet
       title={copy("mobile_chat_outline")}
-      open={open}
+      open
       onClose={close}
       header={
         <SearchField

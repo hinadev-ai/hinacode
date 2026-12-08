@@ -58,6 +58,21 @@ export function NewThreadSheet({
   header?: ReactNode
   draft?: string
 }) {
+  if (!open) return null
+  return <NewThreadSheetBody onClose={onClose} title={title} header={header} draft={draft} />
+}
+
+function NewThreadSheetBody({
+  onClose,
+  title,
+  header,
+  draft,
+}: {
+  onClose: () => void
+  title: string
+  header?: ReactNode
+  draft?: string
+}) {
   const theme = useTheme()
   const projects = useThreads((state) => state.projects)
   const byId = useThreads((state) => state.byId)
@@ -78,7 +93,7 @@ export function NewThreadSheet({
   const serverProjects = byActivity.filter((item) => item.environmentId === server?.id)
   const project = serverProjects.find((item) => item.id === pickedProject) ?? serverProjects[0]
   const prompt = typed ?? draft ?? ""
-  const projectDraft = useProjectDraft(project, open, setError)
+  const projectDraft = useProjectDraft(project, true, setError)
 
   const close = () => {
     setError(null)
@@ -123,7 +138,7 @@ export function NewThreadSheet({
     return (
       <Sheet
         title={picking === "project" ? copy("mobile_new_thread_project") : copy("mobile_new_thread_environment")}
-        open={open}
+        open
         onClose={close}
         fit
       >
@@ -183,7 +198,7 @@ export function NewThreadSheet({
   return (
     <Sheet
       title={title}
-      open={open}
+      open
       onClose={close}
       header={header}
       action={

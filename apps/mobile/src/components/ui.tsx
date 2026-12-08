@@ -1,6 +1,8 @@
 import type { ProviderId } from "@shared/agent.ts"
-import { type ReactNode, useState } from "react"
+import { setStringAsync } from "expo-clipboard"
+import { type ReactNode, useEffect, useState } from "react"
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Pressable,
   type PressableProps,
@@ -14,12 +16,13 @@ import {
 } from "react-native"
 import Animated, { useReducedMotion } from "react-native-reanimated"
 import { Icon, type IconName } from "@/components/icon"
-import { PressableScale, Spinner } from "@/components/motion"
+import { IconSwap, PressableScale, Spinner } from "@/components/motion"
 import { cssEase, duration } from "@/constants/motion"
 import { HIT, type Palette, PILL_HEIGHT, ProviderColors, radius } from "@/constants/theme"
 import { useScheme, useTheme } from "@/hooks/use-theme"
 import type { ConnectionStatus } from "@/lib/connection"
 import { copy } from "@/lib/copy"
+import { notifySuccess, selectionTap } from "@/lib/haptics"
 import { motion } from "@/lib/motion"
 
 type Variant = "primary" | "secondary" | "danger" | "ghost" | "dangerGhost"
@@ -42,6 +45,7 @@ export function Button({
     <PressableScale
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={{ disabled: inactive, busy }}
       aria-disabled={inactive}
       aria-busy={busy}
       disabled={inactive}
@@ -79,6 +83,7 @@ export function IconButton({
   return (
     <PressableScale
       accessibilityRole="button"
+      accessibilityState={{ disabled: inactive, busy }}
       aria-disabled={inactive}
       aria-busy={busy}
       disabled={inactive}
@@ -86,6 +91,61 @@ export function IconButton({
       {...props}
     >
       {busy ? <Spinner size={18} color={colors.fg} /> : <Icon name={icon} size={20} color={colors.fg} />}
+    </PressableScale>
+  )
+}
+
+const COPIED_RESET_MS = 1400
+
+export function CopyButton({
+  text,
+  label = copy("mobile_copy_action"),
+  copiedLabel = copy("mobile_copied"),
+  size = 16,
+  compact = false,
+  testID,
+  style,
+}: {
+  text: string
+  label?: string
+  copiedLabel?: string
+  size?: number
+  compact?: boolean
+  testID?: string
+  style?: StyleProp<ViewStyle>
+}) {
+  const theme = useTheme()
+  const [copied, setCopied] = useState(false)
+
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), COPIED_RESET_MS)
+    return () => clearTimeout(timer)
+  }, [copied])
+
+  const copyText = () => {
+    void setStringAsync(text).then(() => {
+      setCopied(true)
+      notifySuccess()
+      AccessibilityInfo.announceForAccessibility(copiedLabel)
+    })
+  }
+
+  return (
+    <PressableScale
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={copied ? copiedLabel : label}
+      accessibilityLiveRegion="polite"
+      hitSlop={compact ? 8 : undefined}
+      onPress={copyText}
+      style={[compact ? styles.compactCopyButton : styles.iconButton, { borderColor: "transparent" }, style]}
+    >
+      <IconSwap
+        showSecond={copied}
+        first={<Icon name="Copy" size={size} color={theme.textMuted} />}
+        second={<Icon name="Check" size={size} color={theme.running} />}
+      />
     </PressableScale>
   )
 }
@@ -213,7 +273,12 @@ export function Notice({
   const [fg, bg] = toneColors(theme)[tone]
   const icon = noticeIcon[tone]
   return (
-    <motion.View {...fadeIn} accessibilityRole="alert" style={[styles.notice, { backgroundColor: bg }]}>
+    <motion.View
+      {...fadeIn}
+      accessibilityRole="alert"
+      accessibilityLiveRegion={tone === "danger" || tone === "attention" ? "assertive" : "polite"}
+      style={[styles.notice, { backgroundColor: bg }]}
+    >
       {icon !== undefined && <Icon name={icon} size={16} color={fg} />}
       <Text numberOfLines={numberOfLines} style={[styles.noticeText, { color: fg }]}>
         {text}
@@ -312,7 +377,10 @@ export function SegmentedControl<T extends string>({
             accessibilityRole="tab"
             accessibilityLabel={segment.label}
             aria-selected={selected}
-            onPress={() => onChange(segment.value)}
+            onPress={() => {
+              if (!selected) selectionTap()
+              onChange(segment.value)
+            }}
             style={styles.segment}
           >
             {segment.icon !== undefined && <Icon name={segment.icon} size={16} color={color} />}
@@ -369,7 +437,10 @@ export function UnderlineTabs<T extends string>({
               const { x, width } = event.nativeEvent.layout
               setLayouts((current) => ({ ...current, [tab.value]: { x, width } }))
             }}
-            onPress={() => onChange(tab.value)}
+            onPress={() => {
+              if (!selected) selectionTap()
+              onChange(tab.value)
+            }}
             style={styles.lineTab}
           >
             <Animated.Text
@@ -422,7 +493,7 @@ const styles = StyleSheet.create({
   },
   segment: {
     flex: 1,
-    minHeight: HIT - 4,
+    minHeight: HIT,
     flexDirection: "row",
     gap: 6,
     alignItems: "center",
@@ -450,13 +521,21 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  compactCopyButton: {
+    width: 28,
+    height: 28,
+    borderRadius: radius.sm,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   pill: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
     borderRadius: radius.full,
     paddingHorizontal: 8,
-    height: PILL_HEIGHT,
+    paddingVertical: 2,
+    minHeight: PILL_HEIGHT,
     alignSelf: "flex-start",
   },
   pillLabel: { fontSize: 12, lineHeight: 16, fontWeight: "600" },

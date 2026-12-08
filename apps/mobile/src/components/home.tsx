@@ -13,7 +13,8 @@ import { resetThreadFilter, ThreadFilterPill } from "@/components/thread-filter"
 import { SearchResults } from "@/components/thread-search"
 import { Button, EmptyState, IconButton, Notice, type Tab, UnderlineTabs } from "@/components/ui"
 import { cssEase, duration, listEntering, listExiting, listLayout } from "@/constants/motion"
-import { radius } from "@/constants/theme"
+import { HIT, radius } from "@/constants/theme"
+import { useActiveSignal, useThreadsActive } from "@/hooks/use-active"
 import { useProjectServer, useThreadFilter } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
@@ -311,9 +312,11 @@ function HomeList({
   onScrollDirection?: (up: boolean) => void
 }) {
   const theme = useTheme()
+  const signal = useActiveSignal()
+  const reduced = useReducedMotion()
   const tab = usePreferences((state) => state.homeTab)
-  const projects = useThreads((state) => state.projects)
-  const byId = useThreads((state) => state.byId)
+  const projects = useThreadsActive((state) => state.projects, signal)
+  const byId = useThreadsActive((state) => state.byId, signal)
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
   const listed = withinFilter(useThreadFilter(), projects, listedThreads(byId))
   const items = homeItems(tab, listed.projects, listed.threads, collapsed)
@@ -343,7 +346,7 @@ function HomeList({
         data={items}
         extraData={selectedId}
         keyExtractor={(item) => item.key}
-        itemLayoutAnimation={listLayout}
+        itemLayoutAnimation={reduced ? undefined : listLayout}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         ref={list}
@@ -370,6 +373,7 @@ function HomeList({
             tab={tab}
             selectedId={selectedId}
             arrived={item.kind === "thread" && !shown.threadIds.has(item.thread.id)}
+            reduced={reduced}
             onToggleProject={toggle}
             onSelectTab={selectTab}
           />
@@ -384,6 +388,7 @@ function HomeRow({
   tab,
   selectedId,
   arrived,
+  reduced,
   onToggleProject,
   onSelectTab,
 }: {
@@ -391,6 +396,7 @@ function HomeRow({
   tab: HomeTab
   selectedId?: string
   arrived: boolean
+  reduced: boolean
   onToggleProject: (projectId: string) => void
   onSelectTab: (tab: HomeTab) => void
 }) {
@@ -413,8 +419,8 @@ function HomeRow({
         <ThreadRow
           thread={item.thread}
           showProject={item.showProject}
-          entering={arrived ? listEntering : undefined}
-          exiting={listExiting}
+          entering={arrived && !reduced ? listEntering : undefined}
+          exiting={reduced ? undefined : listExiting}
         />
       )
       return item.thread.id === selectedId ? (
@@ -520,7 +526,7 @@ const styles = StyleSheet.create({
   projectRow: { flexDirection: "row", alignItems: "center" },
   projectToggle: {
     flex: 1,
-    minHeight: 40,
+    minHeight: HIT,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,

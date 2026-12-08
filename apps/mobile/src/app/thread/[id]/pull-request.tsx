@@ -25,7 +25,7 @@ import { ReviewSheet } from "@/components/pull-request-review"
 import { PullRequestTimeline } from "@/components/pull-request-timeline"
 import { GroupedCard } from "@/components/grouped-card"
 import { ActionRow, OptionRow, Sheet } from "@/components/sheet"
-import { Button, IconButton, Notice, Pill, Toggle, UnderlineTabs } from "@/components/ui"
+import { Button, CopyButton, IconButton, Notice, Pill, Toggle, UnderlineTabs } from "@/components/ui"
 import { HIT, mono, radius } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
 import { call } from "@/lib/connection"
@@ -174,6 +174,8 @@ function PullRequestView({
           {isOpen(detail) && detail.review !== null && (
             <Pill label={reviewLabel(detail.review)} tone={reviewTone[detail.review]} />
           )}
+          <View style={styles.spacer} />
+          <CopyButton compact text={detail.url} label={copy("mobile_pr_copy_link")} testID="pull-request-copy-link" />
         </View>
         <Text accessibilityRole="header" selectable style={[styles.title, { color: theme.text }]}>
           {detail.title}
@@ -712,11 +714,13 @@ const styles = StyleSheet.create({
   loading: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingVertical: 32 },
   header: { gap: 8 },
   headline: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 },
+  spacer: { flex: 1 },
   state: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    height: 30,
+    minHeight: 30,
+    paddingVertical: 4,
     paddingHorizontal: 12,
     borderRadius: radius.full,
   },
