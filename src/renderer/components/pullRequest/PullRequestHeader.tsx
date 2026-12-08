@@ -408,13 +408,14 @@ function ConfirmDialog({
     startTransition(async () => {
       if (!shown) return
       setError(null)
+      const mergeInput =
+        shown.type === "merge"
+          ? shown.auto
+            ? { url: pullRequest.url, method: shown.method, head, auto: true }
+            : { url: pullRequest.url, method: shown.method, head }
+          : null
       try {
-        if (shown.type === "merge")
-          await callPromise(
-            "github.merge",
-            { url: pullRequest.url, method: shown.method, head, ...(shown.auto ? { auto: true } : {}) },
-            { environment },
-          )
+        if (mergeInput !== null) await callPromise("github.merge", mergeInput, { environment })
         else await callPromise("github.close", { url: pullRequest.url }, { environment })
         onOpenChange(false)
       } catch (cause) {

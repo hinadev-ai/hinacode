@@ -14,6 +14,53 @@ export interface Draft {
 
 const notStored: StateStorage = { getItem: () => null, setItem: () => undefined, removeItem: () => undefined }
 
+const DRAFT_SAVE_DEBOUNCE_MS = 250
+
+function debouncedStorage(backing: Storage): StateStorage {
+  const pending = new Map<string, string | null>()
+  let timer: ReturnType<typeof setTimeout> | null = null
+
+  const flush = () => {
+    if (timer !== null) {
+      clearTimeout(timer)
+      timer = null
+    }
+    const entries = [...pending]
+    pending.clear()
+    for (const [key, value] of entries) {
+      try {
+        if (value === null) backing.removeItem(key)
+        else backing.setItem(key, value)
+      } catch {
+        continue
+      }
+    }
+  }
+
+  if (typeof window !== "undefined") {
+    window.addEventListener("pagehide", flush)
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") flush()
+      })
+    }
+  }
+
+  return {
+    getItem: (name) => (pending.has(name) ? (pending.get(name) ?? null) : backing.getItem(name)),
+    setItem: (name, value) => {
+      pending.set(name, value)
+      if (timer !== null) clearTimeout(timer)
+      timer = setTimeout(flush, DRAFT_SAVE_DEBOUNCE_MS)
+    },
+    removeItem: (name) => {
+      pending.set(name, null)
+      if (timer !== null) clearTimeout(timer)
+      timer = setTimeout(flush, DRAFT_SAVE_DEBOUNCE_MS)
+    },
+  }
+}
+
 export const emptyDraft: Draft = { text: "", attachments: [], workspace: null, comments: [] }
 
 export const hasContent = (draft: Draft) =>
@@ -108,7 +155,9 @@ export const useDrafts = create<DraftsState>()(
     },
     {
       name: "hinacode.drafts",
-      storage: createJSONStorage(() => (windowEntry === null ? window.localStorage : notStored)),
+      storage: createJSONStorage(() =>
+        windowEntry === null && typeof window !== "undefined" ? debouncedStorage(window.localStorage) : notStored,
+      ),
       partialize: (state) => ({ byThreadId: state.byThreadId }),
     },
   ),

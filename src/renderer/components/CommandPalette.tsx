@@ -1,12 +1,12 @@
 import { Autocomplete } from "@base-ui/react/autocomplete"
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
-import { normalizeHotkey, useHotkeys } from "@tanstack/react-hotkeys"
+import { formatForDisplay, normalizeHotkey, useHotkeys } from "@tanstack/react-hotkeys"
 import { useDeferredValue, useEffect, useRef, useState } from "react"
 import { useCommandContext, useKeymap } from "../keybindings/useKeybindings.ts"
 import { type RankedItem, rankPalette } from "../palette/rank.ts"
 import { groupLabels, modeOf } from "../palette/modes.ts"
 import type { PaletteContext, PaletteItem, PaletteSource } from "../palette/types.ts"
-import { usePalette } from "../palette/usePalette.ts"
+import { COMMAND_PREFIX, NEW_THREAD_PREFIX, SEARCH_PREFIX, usePalette } from "../palette/usePalette.ts"
 import { m } from "../paraglide/messages.js"
 import { useClouds } from "../lib/environments.ts"
 import { useThreads } from "../stores/threads.ts"
@@ -14,6 +14,7 @@ import { returnFocus } from "../stores/ui.ts"
 import { ChordKeys } from "./ChordKeys.tsx"
 import { CloudMark } from "./CloudMark.tsx"
 import { Dialog, DialogOverlay, DialogPortal } from "./ui/dialog.tsx"
+import { Kbd } from "./ui/kbd.tsx"
 import { SearchIcon } from "@hinacode/icons"
 
 type SourceResult = ReturnType<PaletteSource["items"]>
@@ -151,7 +152,7 @@ function PaletteBody({ onChoose }: { onChoose: (item: PaletteItem, remember: boo
       <Autocomplete.Empty className="px-3.5 py-6 text-center text-sm text-muted-foreground empty:hidden">
         {m.palette_empty()}
       </Autocomplete.Empty>
-      <Autocomplete.List className="min-h-0 scroll-py-1 scrollbar-gutter-stable overflow-y-auto overscroll-contain p-1.5 data-empty:hidden">
+      <Autocomplete.List className="min-h-0 scroll-py-1 scroll-fade-y scrollbar-gutter-stable overflow-y-auto overscroll-contain p-1.5 data-empty:hidden">
         {(group: (typeof groups)[number]) => (
           <Autocomplete.Group key={group.group} items={group.items} className="not-last:mb-1.5">
             <Autocomplete.GroupLabel className="px-2.5 pt-1.5 pb-1 text-xs font-medium text-muted-foreground select-none">
@@ -163,6 +164,54 @@ function PaletteBody({ onChoose }: { onChoose: (item: PaletteItem, remember: boo
           </Autocomplete.Group>
         )}
       </Autocomplete.List>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/30 px-3 py-1.5 text-2xs text-muted-foreground select-none">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            tabIndex={-1}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => usePalette.getState().setQuery(COMMAND_PREFIX)}
+            className="inline-flex items-center gap-1 rounded px-1 py-0.5 transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <Kbd>{COMMAND_PREFIX}</Kbd>
+            <span>{m.palette_group_commands()}</span>
+          </button>
+          <button
+            type="button"
+            tabIndex={-1}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => usePalette.getState().setQuery(SEARCH_PREFIX)}
+            className="inline-flex items-center gap-1 rounded px-1 py-0.5 transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <Kbd>{SEARCH_PREFIX}</Kbd>
+            <span>{m.palette_mode_text()}</span>
+          </button>
+          <button
+            type="button"
+            tabIndex={-1}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => usePalette.getState().setQuery(NEW_THREAD_PREFIX)}
+            className="inline-flex items-center gap-1 rounded px-1 py-0.5 transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <Kbd>{NEW_THREAD_PREFIX}</Kbd>
+            <span>{m.command_thread_new()}</span>
+          </button>
+        </div>
+        <div aria-hidden className="flex items-center gap-2.5">
+          <span className="inline-flex items-center gap-1">
+            <Kbd>↑↓</Kbd>
+            <span>{m.palette_hint_navigate()}</span>
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <Kbd>↵</Kbd>
+            <span>{m.palette_hint_select()}</span>
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <Kbd>{formatForDisplay("Escape")}</Kbd>
+            <span>{m.common_close()}</span>
+          </span>
+        </div>
+      </div>
     </Autocomplete.Root>
   )
 }
@@ -198,7 +247,7 @@ export function CommandPalette() {
           <DialogPrimitive.Popup
             aria-label={m.palette_label()}
             finalFocus={returnFocus}
-            className="flex max-h-[min(30rem,76dvh)] w-full max-w-xl flex-col overflow-hidden rounded-xl bg-popover text-popover-foreground shadow-lg ring-1 ring-foreground/10 transition-[opacity,scale] duration-150 ease-out outline-none data-starting-style:scale-98 data-starting-style:opacity-0"
+            className="flex max-h-[min(30rem,76dvh)] w-full max-w-xl flex-col overflow-hidden rounded-xl bg-popover text-popover-foreground shadow-lg ring-1 ring-foreground/10 transition-[opacity,scale] duration-150 ease-out outline-none data-ending-style:scale-98 data-ending-style:opacity-0 data-ending-style:duration-100 data-starting-style:scale-98 data-starting-style:opacity-0"
           >
             <PaletteBody key={openRequest} onChoose={choose} />
           </DialogPrimitive.Popup>

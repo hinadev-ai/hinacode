@@ -9,6 +9,7 @@ import {
 } from "react"
 import type { TerminalSession } from "../../shared/domain.ts"
 import { terminalMention } from "../../shared/mentions.ts"
+import { useKeymap } from "../keybindings/useKeybindings.ts"
 import { TERMINAL_HEIGHT_BOUNDS } from "../lib/panelSize.ts"
 import { scrollIntoViewNearest } from "../lib/scrollIntoViewNearest.ts"
 import { terminalLabel } from "../lib/terminalLabel.ts"
@@ -27,10 +28,12 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "./ui/alert-dialog.tsx"
+import { ChordKeys } from "./ChordKeys.tsx"
 import { Button } from "./ui/button.tsx"
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "./ui/context-menu.tsx"
 import { DropdownMenuItem } from "./ui/dropdown-menu.tsx"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs.tsx"
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
 import { AtIcon, ChatIcon, ChevronDownIcon, CloseIcon, CopyIcon, PlusIcon, TerminalIcon } from "@hinacode/icons"
 
 const MIN_HEIGHT = TERMINAL_HEIGHT_BOUNDS.min
@@ -59,18 +62,28 @@ const maxHeightOf = (handle: HTMLElement) => {
 
 export function TerminalToggle({ threadId }: { threadId: string }) {
   const open = useTerminals((state) => state.byThreadId[threadId]?.open ?? false)
+  const chord = useKeymap()["terminal.toggle"]
   const label = open ? m.terminal_hide() : m.terminal_show()
   return (
-    <Button
-      variant="ghost"
-      size="icon-sm"
-      aria-label={label}
-      title={label}
-      aria-expanded={open}
-      action={() => useTerminals.getState().toggle(threadId)}
-    >
-      <TerminalIcon aria-hidden />
-    </Button>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={label}
+            aria-expanded={open}
+            action={() => useTerminals.getState().toggle(threadId)}
+          />
+        }
+      >
+        <TerminalIcon aria-hidden />
+      </TooltipTrigger>
+      <TooltipContent side="bottom">
+        {label}
+        {chord && <ChordKeys chord={chord} />}
+      </TooltipContent>
+    </Tooltip>
   )
 }
 
@@ -307,6 +320,7 @@ function TerminalScreen({ threadId, id, active }: { threadId: string; id: string
 function ResizeHandle({ height }: { height: number }) {
   const setHeight = useTerminals((state) => state.setHeight)
   const ref = useRef<HTMLDivElement>(null)
+  const stopDragRef = useRef<(() => void) | null>(null)
   const [maxHeight, setMaxHeight] = useState<number>()
 
   useEffect(() => {
@@ -314,27 +328,50 @@ function ResizeHandle({ height }: { height: number }) {
     const observer = new ResizeObserver(() => setMaxHeight(maxHeightOf(handle)))
     observer.observe(handle.parentElement!.parentElement!)
     observer.observe(handle.parentElement!)
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      stopDragRef.current?.()
+    }
   }, [])
 
-  const resize = (next: number) =>
-    setHeight(Math.round(Math.min(maxHeightOf(ref.current!), Math.max(MIN_HEIGHT, next))))
+  const resize = (next: number, persist = true, ceiling = maxHeightOf(ref.current!)) =>
+    setHeight(Math.round(Math.min(ceiling, Math.max(MIN_HEIGHT, next))), persist)
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     event.preventDefault()
+    stopDragRef.current?.()
     const startY = event.clientY
     const startHeight = height
+    const ceiling = maxHeightOf(ref.current!)
     const handle = event.currentTarget
     handle.setPointerCapture(event.pointerId)
-    const move = (moved: globalThis.PointerEvent) => resize(startHeight + startY - moved.clientY)
+    let latest = startHeight
+    let frame: number | null = null
+    let active = true
+    const flush = () => {
+      frame = null
+      if (active) resize(latest, false, ceiling)
+    }
+    const move = (moved: globalThis.PointerEvent) => {
+      latest = startHeight + startY - moved.clientY
+      if (frame === null) frame = requestAnimationFrame(flush)
+    }
     const stop = () => {
+      if (!active) return
+      active = false
+      stopDragRef.current = null
+      if (frame !== null) cancelAnimationFrame(frame)
+      resize(latest, true, ceiling)
       handle.removeEventListener("pointermove", move)
       handle.removeEventListener("pointerup", stop)
       handle.removeEventListener("pointercancel", stop)
+      handle.removeEventListener("lostpointercapture", stop)
     }
+    stopDragRef.current = stop
     handle.addEventListener("pointermove", move)
     handle.addEventListener("pointerup", stop)
     handle.addEventListener("pointercancel", stop)
+    handle.addEventListener("lostpointercapture", stop)
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {

@@ -624,7 +624,7 @@ export function ActivityGroup({
         </CollapsibleTrigger>
         {!open && <ActivityGroupThumbnails images={images} />}
       </div>
-      <CollapsibleContent className="h-(--collapsible-panel-height) overflow-clip transition-[height] duration-200 ease-out data-ending-style:h-0 data-starting-style:h-0 motion-reduce:transition-none">
+      <CollapsibleContent>
         <ul className="ms-1.5 mt-1.5 flex flex-col gap-1 border-s border-border ps-3.5">
           {parts.map((item) => (
             <ActivityGroupItem

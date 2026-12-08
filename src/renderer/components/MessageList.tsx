@@ -104,14 +104,21 @@ export function MessageList({
   const skillLabels = skillLabelsOf(commands)
   const turns = turnsOf(messages)
   const showsTurnRail = turns.length > 1
+  const lastMessage = messages.at(-1)
+  const streaming = lastMessage?.role === "assistant" && lastMessage.completedAt === null
+  const writing = streaming && lastMessage.parts.at(-1)?.type === "text"
+  const liveStatus = streaming ? (writing ? m.transcript_status_writing() : m.transcript_status_thinking()) : ""
   return (
     <TranscriptContext value={transcript}>
       <SkillLabels value={skillLabels}>
-        <LastMessageContext value={messages.at(-1)?.id}>
+        <LastMessageContext value={lastMessage?.id}>
           <div
             data-turn-rail={showsTurnRail ? "" : undefined}
             className="@container relative flex min-h-0 flex-1 flex-col"
           >
+            <output aria-live="polite" className="sr-only">
+              {liveStatus}
+            </output>
             <LegendList
               ref={ref}
               data={messages}
@@ -128,19 +135,29 @@ export function MessageList({
               className="min-h-0 flex-1 scroll-fade scrollbar-gutter-stable"
             />
             {showsTurnRail && <TurnNavigator listRef={ref} messages={messages} turns={turns} onNavigate={release} />}
-            <Button
-              variant="outline"
-              size="icon"
-              aria-label={m.transcript_scroll_to_latest()}
-              inert={atEnd}
-              action={jumpToLatest}
-              className={cn(
-                "absolute bottom-[calc(var(--dock-height,0px)+0.75rem)] left-1/2 -translate-x-1/2 rounded-full bg-popover shadow-md transition-[opacity,scale] duration-150 ease-out motion-reduce:transition-none dark:bg-popover dark:hover:bg-muted",
-                atEnd && "pointer-events-none scale-90 opacity-0",
-              )}
-            >
-              <ArrowDownIcon aria-hidden />
-            </Button>
+            <div className="pointer-events-none absolute inset-x-0 bottom-[calc(var(--dock-height,0px)+0.75rem)] flex justify-center clear-overview">
+              <Button
+                variant="outline"
+                size={streaming ? "sm" : "icon"}
+                aria-label={m.transcript_scroll_to_latest()}
+                inert={atEnd}
+                action={jumpToLatest}
+                className={cn(
+                  "pointer-events-auto rounded-full bg-popover shadow-md transition-[opacity,scale,translate] duration-150 ease-out motion-reduce:transition-opacity dark:bg-popover dark:hover:bg-muted",
+                  streaming && "gap-1.5 px-3 text-xs",
+                  atEnd && "pointer-events-none scale-90 opacity-0 motion-safe:translate-y-2",
+                )}
+              >
+                {streaming && (
+                  <span
+                    aria-hidden
+                    className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary motion-reduce:animate-none"
+                  />
+                )}
+                {streaming && <span>{m.transcript_streaming_pill()}</span>}
+                <ArrowDownIcon aria-hidden />
+              </Button>
+            </div>
           </div>
         </LastMessageContext>
       </SkillLabels>
@@ -264,12 +281,8 @@ function AssistantBody({ message, showElapsedTime }: { message: Message; showEla
   const parts = ownParts(message)
   const streaming = message.completedAt === null
   const fold = completedFold(message, showElapsedTime)
-  const reveal = useUi((state) => state.findReveal)
-  const revealsHidden =
-    fold !== null &&
-    reveal !== null &&
-    reveal.match.messageId === message.id &&
-    blockContainsIndex(fold.hidden, reveal.match.partIndex)
+  const reveal = useUi((state) => (state.findReveal?.match.messageId === message.id ? state.findReveal : null))
+  const revealsHidden = fold !== null && reveal !== null && blockContainsIndex(fold.hidden, reveal.match.partIndex)
   const [activityShown, setActivityShown] = useFindDisclosure(revealsHidden ? reveal : null)
   if (!streaming && parts.length === 0) return null
   const last = parts.at(-1)
@@ -358,7 +371,7 @@ function WorkedFor({
           className="size-3.5 shrink-0 opacity-60 transition-[rotate,opacity] duration-200 ease-out group-hover/trigger:opacity-100 group-focus-visible/trigger:opacity-100 group-data-panel-open/trigger:rotate-90 group-data-panel-open/trigger:opacity-100 motion-reduce:transition-none"
         />
       </CollapsibleTrigger>
-      <CollapsibleContent className="h-(--collapsible-panel-height) overflow-clip transition-[height] duration-200 ease-out data-ending-style:h-0 data-starting-style:h-0 motion-reduce:transition-none">
+      <CollapsibleContent>
         <div className="ms-1.5 mt-1 border-s border-border ps-3.5">{children}</div>
       </CollapsibleContent>
     </Collapsible>

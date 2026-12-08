@@ -29,13 +29,14 @@ export function LineCommentForm({
   startLine,
   endLine,
   initialBody = "",
-  submitLabel = initialBody === "" ? m.comment_add() : m.comment_update(),
+  submitLabel,
   placeholder = m.comment_placeholder(),
   onSubmit,
   alternate,
   onCancel,
   className,
 }: LineCommentFormProps) {
+  const resolvedSubmitLabel = submitLabel ?? (initialBody === "" ? m.comment_add() : m.comment_update())
   const [body, setBody] = useState(initialBody)
   const [error, setError] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
@@ -115,7 +116,7 @@ export function LineCommentForm({
           </Button>
         )}
         <Button type="submit" size="xs" disabled={!canSubmit} title={m.comment_submit_hint()}>
-          {submitLabel}
+          {resolvedSubmitLabel}
         </Button>
       </div>
     </form>

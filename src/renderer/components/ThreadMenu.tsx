@@ -15,7 +15,7 @@ import { cn } from "cn"
 import type { ProviderId } from "../../shared/agent.ts"
 import { pullRequestNumberLabelOfUrl } from "../../shared/codeHost.ts"
 import { isThreadBusy, type PullRequestLink, type Thread } from "../../shared/domain.ts"
-import { errorMessage } from "../lib/errorMessage.ts"
+import { errorMessage, toastError } from "../lib/errorMessage.ts"
 import { callPromise } from "../lib/rpc.ts"
 import { type Cloud, isStale, useCloud, useThreadEnvironment } from "../lib/environments.ts"
 import { useSettings } from "../lib/settings.ts"
@@ -108,14 +108,14 @@ export function useThreadMenu(thread: Thread, { settled, focusAfterRemoval }: Th
     })
   }
   const archive = async () => {
+    const worktreeId = archiveSettings.removeWorktree ? worktree?.id : undefined
     try {
-      if (
-        archiveSettings.removeWorktree &&
-        worktree &&
-        (await callPromise("worktrees.checkoutState", { id: worktree.id })) === "dirty"
-      ) {
-        setMode("archive")
-        return
+      if (worktreeId !== undefined) {
+        const checkoutState = await callPromise("worktrees.checkoutState", { id: worktreeId })
+        if (checkoutState === "dirty") {
+          setMode("archive")
+          return
+        }
       }
       moveOutArchived(await callPromise("threads.archive", { threadId: thread.id }))
     } catch (cause) {
@@ -243,7 +243,14 @@ export function ThreadMenu({ thread, menu, trigger, children, align, deleteSide 
                 {m.sidebar_thread_fork()}
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem onClick={() => void navigator.clipboard.writeText(thread.id)}>
+            <DropdownMenuItem
+              onClick={() =>
+                void navigator.clipboard
+                  .writeText(thread.id)
+                  .then(() => toast.success(m.common_copied()))
+                  .catch(toastError)
+              }
+            >
               <CopyIcon aria-hidden />
               {m.sidebar_thread_copy_id()}
             </DropdownMenuItem>

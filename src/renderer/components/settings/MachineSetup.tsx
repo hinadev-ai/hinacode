@@ -135,7 +135,7 @@ const rows: ReadonlyArray<Row> = [
   {
     id: "linear",
     label: () => "Linear",
-    icon: <LinearIcon className="size-4 shrink-0" />,
+    icon: <LinearIcon aria-hidden className="size-4 shrink-0" />,
     page: "integrations",
     cell: (props) => <SecretCell name="linear.apiKey" {...props} />,
   },

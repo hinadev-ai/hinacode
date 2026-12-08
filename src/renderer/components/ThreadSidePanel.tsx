@@ -2,6 +2,7 @@ import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import { cn } from "cn"
 import { createElement, type RefObject, Suspense, useEffect, useRef } from "react"
 import type { Thread } from "../../shared/domain.ts"
+import { useKeymap } from "../keybindings/useKeybindings.ts"
 import { usePanelLayout } from "../lib/panelLayout.ts"
 import { SIDE_PANEL_BOUNDS } from "../lib/panelSize.ts"
 import { m } from "../paraglide/messages.js"
@@ -10,7 +11,9 @@ import { WorkspaceSash } from "./WorkspaceSash.tsx"
 import { useThreadEnvironment } from "../lib/environments.ts"
 import { ActivityBar } from "./sidePanel/ActivityBar.tsx"
 import { type SidePanelView, useSidePanelViews, viewById } from "./sidePanel/views.ts"
+import { ChordKeys } from "./ChordKeys.tsx"
 import { Button } from "./ui/button.tsx"
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
 import { FullscreenExitIcon, FullscreenIcon, SidebarFillIcon } from "@hinacode/icons"
 
 const returnFocusToComposer = (panel: HTMLElement | null) => () => {
@@ -130,6 +133,7 @@ export function PanelToggle({
   closeDialog?: boolean
   className?: string
 }) {
+  const chord = useKeymap()["sidePanel.toggle"]
   const label = expanded ? m.panel_hide() : m.panel_show()
   const button = (
     <Button
@@ -138,12 +142,20 @@ export function PanelToggle({
       size="icon-sm"
       className={className}
       aria-label={label}
-      title={label}
       aria-expanded={expanded}
       onClick={closeDialog ? undefined : onToggle}
     >
       <SidebarFillIcon aria-hidden className="-scale-x-100" />
     </Button>
   )
-  return closeDialog ? <DialogPrimitive.Close render={button} /> : button
+  const trigger = closeDialog ? <DialogPrimitive.Close render={button} /> : button
+  return (
+    <Tooltip>
+      <TooltipTrigger render={trigger} />
+      <TooltipContent side="bottom">
+        {label}
+        {chord && <ChordKeys chord={chord} />}
+      </TooltipContent>
+    </Tooltip>
+  )
 }

@@ -1025,11 +1025,20 @@
       color-mix(in oklab, var(--foreground) 9%, transparent) 50%,
       transparent 60%
     );
-    animation: text-shimmer 2s linear infinite;
+    animation: surface-shimmer 2s linear infinite;
 
     @media (prefers-reduced-motion: reduce) {
       display: none;
     }
+  }
+}
+
+@keyframes surface-shimmer {
+  from {
+    transform: translateX(-75%);
+  }
+  to {
+    transform: translateX(0%);
   }
 }
 

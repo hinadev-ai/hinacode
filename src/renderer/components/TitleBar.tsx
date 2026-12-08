@@ -26,7 +26,9 @@ export function TitleBar({
 }) {
   const sidebarShown = useUi((state) => (compact ? state.sidebarOverlayOpen : state.sidebarOpen))
   const toggleSidebar = useUi((state) => state.toggleSidebar)
-  const chord = useKeymap()["sidebar.toggle"]
+  const keymap = useKeymap()
+  const chord = keymap["sidebar.toggle"]
+  const settingsChord = keymap["settings.open"]
   const sidebarLabel = sidebarShown ? m.sidebar_hide() : m.sidebar_show()
 
   return (
@@ -46,6 +48,7 @@ export function TitleBar({
               variant="ghost"
               size="icon-sm"
               aria-label={sidebarLabel}
+              aria-expanded={sidebarShown}
               onClick={toggleSidebar}
             />
           }
@@ -57,16 +60,26 @@ export function TitleBar({
           {chord && <ChordKeys chord={chord} />}
         </TooltipContent>
       </Tooltip>
-      <Link
-        to="/settings"
-        aria-label={m.sidebar_settings()}
-        className={cn(
-          buttonVariants({ variant: "ghost", size: "icon-sm" }),
-          "data-[status=active]:bg-sidebar-accent data-[status=active]:text-sidebar-accent-foreground",
-        )}
-      >
-        <SettingsIcon aria-hidden />
-      </Link>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Link
+              to="/settings"
+              aria-label={m.sidebar_settings()}
+              className={cn(
+                buttonVariants({ variant: "ghost", size: "icon-sm" }),
+                "data-[status=active]:bg-sidebar-accent data-[status=active]:text-sidebar-accent-foreground",
+              )}
+            />
+          }
+        >
+          <SettingsIcon aria-hidden />
+        </TooltipTrigger>
+        <TooltipContent side="bottom">
+          {m.sidebar_settings()}
+          {settingsChord && <ChordKeys chord={settingsChord} />}
+        </TooltipContent>
+      </Tooltip>
       <MachineResourcesButton />
       <AccountMenu />
     </header>
