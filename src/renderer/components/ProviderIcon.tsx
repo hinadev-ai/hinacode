@@ -15,6 +15,7 @@ import type { ProviderId, Subagent } from "../../shared/agent.ts"
 import type { Thread } from "../../shared/domain.ts"
 import { modelBrand, type ModelBrand } from "../lib/modelBrand.ts"
 import { m } from "../paraglide/messages.js"
+import { AntigravityLogoIcon } from "./icons/AntigravityLogoIcon.tsx"
 import { MagpieLogoIcon } from "./icons/MagpieLogoIcon.tsx"
 import { MistralLogoIcon } from "./icons/MistralLogoIcon.tsx"
 import { MoonshotLogoIcon } from "./icons/MoonshotLogoIcon.tsx"
@@ -33,6 +34,7 @@ const providerMarks = {
   opencode: { Icon: OpencodeLogoIcon, color: "text-provider-opencode" },
   magpie: { Icon: MagpieLogoIcon, color: "text-provider-magpie" },
   pi: { Icon: PiIcon, color: "text-provider-pi" },
+  antigravity: { Icon: AntigravityLogoIcon, color: "text-provider-antigravity" },
 } satisfies Record<ProviderId, Mark>
 
 const modelMarks = {
@@ -55,6 +57,7 @@ export const providerLabel = {
   opencode: m.provider_opencode,
   magpie: m.provider_magpie,
   pi: m.provider_pi,
+  antigravity: m.provider_antigravity,
 } satisfies Record<ProviderId, () => string>
 
 export const providerSignInHint = {
@@ -64,6 +67,7 @@ export const providerSignInHint = {
   opencode: m.settings_account_signed_out_opencode,
   magpie: m.settings_account_signed_out_magpie,
   pi: m.settings_account_signed_out_pi,
+  antigravity: m.settings_account_signed_out_antigravity,
 } satisfies Record<ProviderId, () => string>
 
 function Mark({ mark, muted, className }: { mark: Mark; muted: boolean; className?: string }) {

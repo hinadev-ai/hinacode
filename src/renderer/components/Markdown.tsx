@@ -302,10 +302,12 @@ export function Markdown({
   text,
   baseUrl = null,
   className,
+  quotable = false,
 }: {
   text: string
   baseUrl?: string | null
   className?: string
+  quotable?: boolean
 }) {
   const pattern = useFindPattern()
   const part = use(FindPartContext)
@@ -326,7 +328,7 @@ export function Markdown({
   const plain = <MarkdownSegments segments={segments} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} />
   return (
     <BaseUrl value={baseUrl}>
-      <div className={cn("prose-hina prose max-w-none", className)}>
+      <div data-reply-quote-source={quotable ? "" : undefined} className={cn("prose-hina prose max-w-none", className)}>
         {needsEmbeddedHtml ? (
           <Suspense fallback={plain}>
             <EmbeddedMarkdownSegments segments={segments} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} />
@@ -360,7 +362,7 @@ function GitHubAttachment({ src }: { src: string }) {
 function CodeFigure({ label, code, children }: { label?: string; code: string; children: ReactNode }) {
   return (
     <figure className="not-prose my-4 overflow-hidden rounded-[0.25em] bg-muted">
-      <figcaption className="flex h-8 items-center justify-between pr-1 pl-[0.8em]">
+      <figcaption className="flex h-8 items-center justify-between pr-1 pl-[0.8em] select-none">
         <span className="truncate font-mono text-xs text-muted-foreground">{label}</span>
         <CopyButton value={code} label={m.markdown_copy_code()} />
       </figcaption>

@@ -130,6 +130,7 @@ export interface UiState {
   readonly showView: (threadId: string, view: SidePanelViewId, options?: { readonly focus?: boolean }) => void
   readonly toggleView: (threadId: string, view: SidePanelViewId, options?: { readonly focus?: boolean }) => void
   readonly clearViewFocusRequest: () => void
+  readonly requestViewFocus: (view: SidePanelViewId) => void
   readonly setChangesPath: (path: string | null) => void
   readonly requestComposerFocus: () => void
   readonly requestInterrupt: () => void
@@ -293,6 +294,7 @@ export const useUi = create<UiState>()((set, get) => ({
     else state.showView(threadId, view, options)
   },
   clearViewFocusRequest: () => set({ viewFocusRequest: null }),
+  requestViewFocus: (view) => set({ viewFocusRequest: view }),
   setChangesPath: (changesPath) => set({ changesPath }),
   requestComposerFocus: () => set((state) => ({ composerFocusRequest: state.composerFocusRequest + 1 })),
   requestInterrupt: () => set((state) => ({ interruptRequest: state.interruptRequest + 1 })),

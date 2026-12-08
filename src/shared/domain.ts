@@ -873,7 +873,15 @@ const ListenPort = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 6553
 
 export const perProvider = <S extends Schema.Top>(value: S, fallback: S["Encoded"]) => {
   const field = value.pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback)))
-  return Schema.Struct({ claude: field, codex: field, muse: field, opencode: field, magpie: field, pi: field })
+  return Schema.Struct({
+    claude: field,
+    codex: field,
+    muse: field,
+    opencode: field,
+    magpie: field,
+    pi: field,
+    antigravity: field,
+  })
 }
 
 const eachProvider = <A>(value: A): Record<ProviderId, A> => ({
@@ -883,6 +891,7 @@ const eachProvider = <A>(value: A): Record<ProviderId, A> => ({
   opencode: value,
   magpie: value,
   pi: value,
+  antigravity: value,
 })
 
 export const DEFAULT_BRANCH_NAMING_INSTRUCTIONS = "Start with hinacode/."

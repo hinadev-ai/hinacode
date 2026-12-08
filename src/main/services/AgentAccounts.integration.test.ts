@@ -94,7 +94,15 @@ describe("agent accounts", () => {
         const codex = yield* accounts.create(newAccount("codex", "Work"))
         yield* Settings.use((settings) =>
           settings.set({
-            defaultAccount: { claude: claude.id, codex: codex.id, muse: null, opencode: null, magpie: null, pi: null },
+            defaultAccount: {
+              claude: claude.id,
+              codex: codex.id,
+              muse: null,
+              opencode: null,
+              magpie: null,
+              pi: null,
+              antigravity: null,
+            },
           }),
         )
 
@@ -129,7 +137,15 @@ describe("agent accounts", () => {
         const work = yield* accounts.create(newAccount("claude", "Work", home))
         yield* Settings.use((settings) =>
           settings.set({
-            defaultAccount: { claude: work.id, codex: null, muse: null, opencode: null, magpie: null, pi: null },
+            defaultAccount: {
+              claude: work.id,
+              codex: null,
+              muse: null,
+              opencode: null,
+              magpie: null,
+              pi: null,
+              antigravity: null,
+            },
           }),
         )
         const thread = yield* newThread

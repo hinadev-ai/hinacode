@@ -9,6 +9,7 @@ import { CodexProvider } from "./agents/codex/index.ts"
 import { MuseProvider } from "./agents/muse/index.ts"
 import { MagpieProvider } from "./agents/magpie/index.ts"
 import { OpencodeProvider } from "./agents/opencode/index.ts"
+import { AntigravityProvider } from "./agents/antigravity/index.ts"
 import { PiProvider } from "./agents/pi/index.ts"
 import * as AppConnections from "./apps/AppConnections.ts"
 import * as AppServer from "./apps/server.ts"
@@ -120,6 +121,10 @@ export const agentProviders = (env: NodeJS.ProcessEnv) => {
           PiProvider,
           ClaudeProvider.ClaudeProvider.useSync((claude) => ({ ...claude, id: "pi" })),
         ),
+        Layer.effect(
+          AntigravityProvider,
+          ClaudeProvider.ClaudeProvider.useSync((claude) => ({ ...claude, id: "antigravity" })),
+        ),
       ).pipe(Layer.provideMerge(everyAgent)),
     }
   const claude = simulatedClaude("HINACODE_MOCK_CLAUDE", env)
@@ -133,6 +138,7 @@ export const agentProviders = (env: NodeJS.ProcessEnv) => {
       OpencodeProvider.layer,
       MagpieProvider.layer,
       PiProvider.layer,
+      AntigravityProvider.layer,
     ),
   }
 }

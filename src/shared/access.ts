@@ -20,6 +20,7 @@ const behaviors: Record<ProviderId, Record<AccessMode, AccessBehavior>> = {
   muse: { supervised: "askProtectedWrites", auto: "aiReview", full: "unrestricted" },
   opencode: { supervised: "askEveryTool", auto: "acceptEdits", full: "bypass" },
   pi: { supervised: "askUnlessReadOnly", auto: "acceptEdits", full: "bypass" },
+  antigravity: { supervised: "askEditsAndCommands", auto: "acceptEdits", full: "bypass" },
 }
 
 export const accessBehavior = (

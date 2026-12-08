@@ -46,6 +46,7 @@ import {
   WorkingDots,
 } from "./MessagePart.tsx"
 import { PostedQuestionsCard } from "./QuestionCard.tsx"
+import { ReplySelectionToolbar } from "./ReplySelectionToolbar.tsx"
 import { TurnChanges } from "./TurnChanges.tsx"
 import { TurnNavigator } from "./TurnNavigator.tsx"
 import { ArrowDownIcon, ChevronRightIcon } from "@hinacode/icons"
@@ -87,6 +88,7 @@ export function MessageList({
   showElapsedTime = true,
   commands = NO_COMMANDS,
   turnChanges = false,
+  onQuote,
 }: {
   messages: ReadonlyArray<Message>
   providerLabel: string
@@ -96,29 +98,27 @@ export function MessageList({
   alignItemsAtEnd?: boolean
   showElapsedTime?: boolean
   turnChanges?: boolean
+  onQuote?: (text: string) => void
 }) {
   const transcript = { providerLabel, showElapsedTime, commands, turnChanges }
   const ownRef = useRef<LegendListRef>(null)
   const ref = listRef ?? ownRef
+  const viewportRef = useRef<HTMLDivElement>(null)
   const { listProps, anchored, atEnd, jumpToLatest, release } = useFollowLatest(ref, messages)
   const skillLabels = skillLabelsOf(commands)
   const turns = turnsOf(messages)
   const showsTurnRail = turns.length > 1
   const lastMessage = messages.at(-1)
-  const streaming = lastMessage?.role === "assistant" && lastMessage.completedAt === null
-  const writing = streaming && lastMessage.parts.at(-1)?.type === "text"
-  const liveStatus = streaming ? (writing ? m.transcript_status_writing() : m.transcript_status_thinking()) : ""
   return (
     <TranscriptContext value={transcript}>
       <SkillLabels value={skillLabels}>
         <LastMessageContext value={lastMessage?.id}>
           <div
+            ref={viewportRef}
             data-turn-rail={showsTurnRail ? "" : undefined}
             className="@container relative flex min-h-0 flex-1 flex-col"
           >
-            <output aria-live="polite" className="sr-only">
-              {liveStatus}
-            </output>
+            <TranscriptStatus lastMessage={lastMessage} />
             <LegendList
               ref={ref}
               data={messages}
@@ -134,34 +134,61 @@ export function MessageList({
               ListFooterComponent={endSpacer}
               className="min-h-0 flex-1 scroll-fade scrollbar-gutter-stable"
             />
+            {onQuote !== undefined && <ReplySelectionToolbar viewportRef={viewportRef} onQuote={onQuote} />}
             {showsTurnRail && <TurnNavigator listRef={ref} messages={messages} turns={turns} onNavigate={release} />}
-            <div className="pointer-events-none absolute inset-x-0 bottom-[calc(var(--dock-height,0px)+0.75rem)] flex justify-center clear-overview">
-              <Button
-                variant="outline"
-                size={streaming ? "sm" : "icon"}
-                aria-label={m.transcript_scroll_to_latest()}
-                inert={atEnd}
-                action={jumpToLatest}
-                className={cn(
-                  "pointer-events-auto rounded-full bg-popover shadow-md transition-[opacity,scale,translate] duration-150 ease-out motion-reduce:transition-opacity dark:bg-popover dark:hover:bg-muted",
-                  streaming && "gap-1.5 px-3 text-xs",
-                  atEnd && "pointer-events-none scale-90 opacity-0 motion-safe:translate-y-2",
-                )}
-              >
-                {streaming && (
-                  <span
-                    aria-hidden
-                    className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary motion-reduce:animate-none"
-                  />
-                )}
-                {streaming && <span>{m.transcript_streaming_pill()}</span>}
-                <ArrowDownIcon aria-hidden />
-              </Button>
-            </div>
+            <JumpToLatest lastMessage={lastMessage} atEnd={atEnd} onJump={jumpToLatest} />
           </div>
         </LastMessageContext>
       </SkillLabels>
     </TranscriptContext>
+  )
+}
+
+const isStreaming = (message: Message | undefined) => message?.role === "assistant" && message.completedAt === null
+
+function TranscriptStatus({ lastMessage }: { lastMessage: Message | undefined }) {
+  const writing = lastMessage?.parts.at(-1)?.type === "text"
+  return (
+    <output aria-live="polite" className="sr-only">
+      {!isStreaming(lastMessage) ? "" : writing ? m.transcript_status_writing() : m.transcript_status_thinking()}
+    </output>
+  )
+}
+
+function JumpToLatest({
+  lastMessage,
+  atEnd,
+  onJump,
+}: {
+  lastMessage: Message | undefined
+  atEnd: boolean
+  onJump: () => void
+}) {
+  const streaming = isStreaming(lastMessage)
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-[calc(var(--dock-height,0px)+0.75rem)] flex justify-center clear-overview">
+      <Button
+        variant="outline"
+        size={streaming ? "sm" : "icon"}
+        aria-label={m.transcript_scroll_to_latest()}
+        inert={atEnd}
+        action={onJump}
+        className={cn(
+          "pointer-events-auto rounded-full bg-popover shadow-md transition-[opacity,scale,translate] duration-150 ease-out motion-reduce:transition-opacity dark:bg-popover dark:hover:bg-muted",
+          streaming && "gap-1.5 px-3 text-xs",
+          atEnd && "pointer-events-none scale-90 opacity-0 motion-safe:translate-y-2",
+        )}
+      >
+        {streaming && (
+          <span
+            aria-hidden
+            className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary motion-reduce:animate-none"
+          />
+        )}
+        {streaming && <span>{m.transcript_streaming_pill()}</span>}
+        <ArrowDownIcon aria-hidden />
+      </Button>
+    </div>
   )
 }
 
@@ -440,7 +467,7 @@ function QuestionsPart({ message, part }: { message: Message; part: Extract<Mess
 function ReplyText({ text, done }: { text: string; done: boolean }) {
   const [finishedOnScreen] = useState(!done)
   if (!done) return null
-  return <Markdown text={text} className={finishedOnScreen ? "animate-fade-in" : undefined} />
+  return <Markdown text={text} quotable className={finishedOnScreen ? "animate-fade-in" : undefined} />
 }
 
 const PROJECT = "\uE000"

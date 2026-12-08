@@ -90,11 +90,12 @@ describe("runMigrations", () => {
         [54, "remote_device"],
         [55, "environment_host_key"],
         [56, "remote_device_source"],
-        [57, "worktree_repositories"],
-        [58, "project_repositories"],
-        [59, "worktree_links"],
-        [60, "worktree_setup_entries"],
-        [61, "project_last_repositories"],
+        [57, "antigravity_provider"],
+        [58, "worktree_repositories"],
+        [59, "project_repositories"],
+        [60, "worktree_links"],
+        [61, "worktree_setup_entries"],
+        [62, "project_last_repositories"],
       ])
       expect(yield* columnsOf("pull_request_link")).not.toContain("observed_status")
       expect(yield* sql`SELECT name FROM effect_sql_migrations WHERE migration_id = 40`).toStrictEqual([
@@ -124,7 +125,7 @@ describe("runMigrations", () => {
 
       expect(upgraded.thread).toStrictEqual({ title: "t", provider: "claude" })
       expect(upgraded.ids.slice(0, 4)).toStrictEqual([1, 2, 3, 4])
-      expect(upgraded.ids.at(-1)).toBe(61)
+      expect(upgraded.ids.at(-1)).toBe(62)
       expect(upgraded.projectColumns).toContain("trusted")
     }),
   )
@@ -170,7 +171,7 @@ describe("runMigrations", () => {
           const sql = yield* SqlClient.SqlClient
           const seeded = yield* seedThread({ rootPath: "/repo" })
           yield* sql`ALTER TABLE thread ADD COLUMN from_the_future TEXT NOT NULL DEFAULT 'kept'`
-          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (62, 'from_the_future')`
+          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (63, 'from_the_future')`
           return seeded
         }),
       )
@@ -190,7 +191,7 @@ describe("runMigrations", () => {
         ran: [],
         thread: { title: "t", provider: "claude" },
         future: { fromTheFuture: "kept" },
-        ids: expect.arrayContaining([61, 62]),
+        ids: expect.arrayContaining([62, 63]),
       })
     }),
   )
