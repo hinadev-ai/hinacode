@@ -11,7 +11,7 @@ async function pickRememberedWorkspace(thread: Thread, project: Project) {
   if (project.kind !== "folder" || useDrafts.getState().byThreadId[thread.id]?.workspace) return
   const settings = await callPromise("settings.get", undefined, { environment: environmentOf(project) })
   if (settings.defaultWorkspaceMode !== "worktree") return
-  const ref = await callPromise("projects.defaultBranch", { id: project.id })
+  const ref = project.repositories === undefined ? await callPromise("projects.defaultBranch", { id: project.id }) : ""
   useDrafts.getState().setWorkspace(thread.id, { mode: "worktree", ref })
 }
 

@@ -10,7 +10,7 @@ import {
   transcriptThreadId,
 } from "../../shared/contract.ts"
 import { looksLikeDirectoryPath } from "../../shared/directoryPath.ts"
-import type { Thread } from "../../shared/domain.ts"
+import type { ProjectRepository, Thread } from "../../shared/domain.ts"
 import { PULL_REQUEST_REFRESH } from "../../shared/github.ts"
 import { msUntilNextReset } from "../../shared/planLimits.ts"
 import { pullRequestAttention } from "../../shared/threadStatus.ts"
@@ -116,6 +116,45 @@ export const cloneProjectAtom = Atom.fn(({ environment, ...input }: InEnvironmen
 
 export const updateProjectAtom = Atom.fn((input: RpcRequest<"projects.update">) =>
   call("projects.update", input).pipe(Effect.tap(() => Atom.refresh(projectsAtom))),
+)
+
+export const projectRepositoriesAtom = Atom.family((projectId: string) =>
+  Atom.make(call("projects.repositories", { id: projectId })),
+)
+
+export const noProjectRepositoriesAtom = Atom.make(Effect.succeed<ReadonlyArray<ProjectRepository>>([]))
+
+const changeRepositories = <A>(projectId: string, effect: Effect.Effect<A, RpcError>) =>
+  effect.pipe(
+    Effect.tap(() => Atom.refresh(projectRepositoriesAtom(projectId))),
+    Effect.tap(() => Atom.refresh(projectsAtom)),
+  )
+
+export const addRepositoryFolderAtom = Atom.fn((input: RpcRequest<"projects.addRepositoryFolder">) =>
+  changeRepositories(input.id, call("projects.addRepositoryFolder", input)),
+)
+
+export const removeRepositoryFolderAtom = Atom.fn((input: RpcRequest<"projects.removeRepositoryFolder">) =>
+  changeRepositories(input.id, call("projects.removeRepositoryFolder", input)),
+)
+
+export const setRepositoryIgnoredAtom = Atom.fn((input: RpcRequest<"projects.setRepositoryIgnored">) =>
+  changeRepositories(input.id, call("projects.setRepositoryIgnored", input)),
+)
+
+export const projectEnvironmentNamesAtom = Atom.family((projectId: string) =>
+  Atom.make(call("projects.environmentNames", { id: projectId })),
+)
+
+const changeEnvironment = (projectId: string, effect: Effect.Effect<void, RpcError>) =>
+  effect.pipe(Effect.tap(() => Atom.refresh(projectEnvironmentNamesAtom(projectId))))
+
+export const setEnvironmentVariableAtom = Atom.fn((input: RpcRequest<"projects.setEnvironmentVariable">) =>
+  changeEnvironment(input.id, call("projects.setEnvironmentVariable", input)),
+)
+
+export const removeEnvironmentVariableAtom = Atom.fn((input: RpcRequest<"projects.removeEnvironmentVariable">) =>
+  changeEnvironment(input.id, call("projects.removeEnvironmentVariable", input)),
 )
 
 export const settingsAtom = Atom.family((environment: EnvironmentId) =>
@@ -497,6 +536,19 @@ export const branchPullRequestAtom = gitHubLookup(
           ),
         )
       : Effect.succeed(null),
+)
+
+export const branchPullRequestsAtom = gitHubLookup(
+  (worktreeId: string | null) => (get) =>
+    worktreeId
+      ? call("worktrees.pullRequests", { id: worktreeId }).pipe(
+          Effect.tap((found) =>
+            Effect.sync(() => {
+              for (const { pullRequest } of found) refreshWhenPullRequestChanges(get, pullRequest.url)
+            }),
+          ),
+        )
+      : Effect.succeed([]),
 )
 
 export const pullRequestStatusAtom = gitHubLookup((environment: EnvironmentId, url: string) => (get) => {
