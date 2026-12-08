@@ -34,6 +34,7 @@ export function QueueBar({
       attachments: message.attachments,
       workspace: null,
       comments: [],
+      quotes: [],
     })
     onEdit()
   }

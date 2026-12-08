@@ -1,6 +1,7 @@
 import { create } from "zustand"
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware"
 import type { Attachment, LineComment } from "../../shared/domain.ts"
+import { formatReplyQuote, type ReplyQuote } from "../lib/replyQuote.ts"
 import { windowEntry } from "../lib/windowEntry.ts"
 
 export type { LineComment }
@@ -10,6 +11,7 @@ export interface Draft {
   readonly attachments: ReadonlyArray<Attachment>
   readonly workspace: { readonly mode: "local" | "worktree"; readonly ref: string } | null
   readonly comments: ReadonlyArray<LineComment>
+  readonly quotes: ReadonlyArray<ReplyQuote>
 }
 
 const notStored: StateStorage = { getItem: () => null, setItem: () => undefined, removeItem: () => undefined }
@@ -61,10 +63,10 @@ function debouncedStorage(backing: Storage): StateStorage {
   }
 }
 
-export const emptyDraft: Draft = { text: "", attachments: [], workspace: null, comments: [] }
+export const emptyDraft: Draft = { text: "", attachments: [], workspace: null, comments: [], quotes: [] }
 
 export const hasContent = (draft: Draft) =>
-  draft.text.trim() !== "" || draft.attachments.length > 0 || draft.comments.length > 0
+  draft.text.trim() !== "" || draft.attachments.length > 0 || draft.comments.length > 0 || draft.quotes.length > 0
 
 interface DraftsState {
   readonly byThreadId: Readonly<Record<string, Draft>>
@@ -79,6 +81,8 @@ interface DraftsState {
   readonly addComment: (threadId: string, comment: LineComment) => void
   readonly updateComment: (threadId: string, commentId: string, body: string) => void
   readonly removeComment: (threadId: string, commentId: string) => void
+  readonly addQuote: (threadId: string, text: string) => void
+  readonly removeQuote: (threadId: string, quoteId: string) => void
   readonly take: (threadId: string) => Draft
   readonly restore: (threadId: string, draft: Draft) => void
   readonly discard: (threadId: string) => void
@@ -86,9 +90,24 @@ interface DraftsState {
 
 const withDraft = (byThreadId: Readonly<Record<string, Draft>>, threadId: string, draft: Draft) => {
   const { [threadId]: _previous, ...rest } = byThreadId
-  return draft.text === "" && draft.attachments.length === 0 && draft.workspace === null && draft.comments.length === 0
+  return draft.text === "" &&
+    draft.attachments.length === 0 &&
+    draft.workspace === null &&
+    draft.comments.length === 0 &&
+    draft.quotes.length === 0
     ? rest
     : { ...rest, [threadId]: draft }
+}
+
+const restoredDrafts = (persisted: unknown): Record<string, Draft> => {
+  const stored: unknown = (persisted as { byThreadId?: unknown } | undefined)?.byThreadId
+  if (typeof stored !== "object" || stored === null) return {}
+  return Object.fromEntries(
+    Object.entries(stored).map(([threadId, draft]: [string, unknown]) => [
+      threadId,
+      { ...emptyDraft, ...(draft as Partial<Draft>) },
+    ]),
+  )
 }
 
 export const useDrafts = create<DraftsState>()(
@@ -138,6 +157,12 @@ export const useDrafts = create<DraftsState>()(
             ...draft,
             comments: draft.comments.filter((comment) => comment.id !== commentId),
           })),
+        addQuote: (threadId, text) => {
+          if (formatReplyQuote(text) === "") return
+          update(threadId, (draft) => ({ ...draft, quotes: [...draft.quotes, { id: crypto.randomUUID(), text }] }))
+        },
+        removeQuote: (threadId, quoteId) =>
+          update(threadId, (draft) => ({ ...draft, quotes: draft.quotes.filter((quote) => quote.id !== quoteId) })),
         take: (threadId) => {
           const draft = get().byThreadId[threadId] ?? emptyDraft
           update(threadId, () => emptyDraft)
@@ -149,6 +174,7 @@ export const useDrafts = create<DraftsState>()(
             attachments: [...sent.attachments, ...draft.attachments],
             workspace: draft.workspace ?? sent.workspace,
             comments: [...sent.comments, ...draft.comments],
+            quotes: [...sent.quotes, ...draft.quotes],
           })),
         discard: (threadId) => update(threadId, () => emptyDraft),
       }
@@ -159,6 +185,7 @@ export const useDrafts = create<DraftsState>()(
         windowEntry === null && typeof window !== "undefined" ? debouncedStorage(window.localStorage) : notStored,
       ),
       partialize: (state) => ({ byThreadId: state.byThreadId }),
+      merge: (persisted, current) => ({ ...current, byThreadId: restoredDrafts(persisted) }),
     },
   ),
 )

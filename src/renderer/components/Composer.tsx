@@ -28,6 +28,7 @@ import type { Artifact } from "../../shared/artifact.ts"
 import { mentionableArtifacts, mentionableThreads } from "../../shared/mentions.ts"
 import { errorMessage, isFolderMissing } from "../lib/errorMessage.ts"
 import { promptWithComments } from "../lib/lineComments.ts"
+import { promptWithQuotes } from "../lib/replyQuote.ts"
 import { mentionableTerminals } from "../lib/terminalLabel.ts"
 import { inBrowser } from "../lib/runtime.ts"
 import {
@@ -66,6 +67,7 @@ import { ComposerStatusLine } from "./ComposerStatusLine.tsx"
 import type { ComposerInputHandle } from "./ComposerInput.tsx"
 import { ContextRing } from "./ContextRing.tsx"
 import { PendingLineComment } from "./LineComment.tsx"
+import { PendingQuote } from "./PendingQuote.tsx"
 import { ActivityIndicator } from "./ActivityIndicator.tsx"
 import { QueueBar } from "./QueueBar.tsx"
 import { ScheduleButton, ScheduledBar } from "./ScheduledMessages.tsx"
@@ -125,7 +127,7 @@ const sourceOf = async (file: File): Promise<StageSource> => {
 }
 
 export function Composer({ thread, children }: { thread: Thread; children?: ReactNode }) {
-  const { hasText, hasMention, attachments, workspace, comments } = useDrafts(
+  const { hasText, hasMention, attachments, workspace, comments, quotes } = useDrafts(
     useShallow((state) => {
       const draft = state.byThreadId[thread.id] ?? emptyDraft
       return {
@@ -134,6 +136,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
         attachments: draft.attachments,
         workspace: draft.workspace,
         comments: draft.comments,
+        quotes: draft.quotes,
       }
     }),
   )
@@ -174,7 +177,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const refreshCommands = useAtomRefresh(commandsAtom(key))
   const refreshRootBranch = useAtomRefresh(currentBranchAtom(thread.projectId))
   const busy = isThreadBusy(thread.status)
-  const hasDraft = hasText || attachments.length > 0 || comments.length > 0
+  const hasDraft = hasText || attachments.length > 0 || comments.length > 0 || quotes.length > 0
   const canSend = hasDraft && !isSending && !isStaging
   const steers = providerInfo[thread.provider].steersRunningTurn
   const placeholder =
@@ -194,7 +197,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const send = (delivery: Delivery) => {
     if (!canSend) return
     const sent = useDrafts.getState().take(thread.id)
-    const prompt = promptWithComments(sent.text, sent.comments)
+    const prompt = promptWithComments(promptWithQuotes(sent.text, sent.quotes), sent.comments)
     const question = isSidechat ? null : sidechatQuestion(prompt)
     setError(null)
     startSending(async () => {
@@ -315,6 +318,21 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
             className="composer-edge min-h-0 has-[[role=listbox]]:z-20 data-drag-active:[--composer-edge:var(--ring)]"
           >
             {dragging && <DropHint />}
+            {quotes.length > 0 && (
+              <ul
+                aria-label={m.quote_pending_label()}
+                className="flex max-h-20 min-h-0 scrollbar-gutter-stable flex-wrap gap-1.5 overflow-y-auto px-1 pt-1.5 pb-1"
+              >
+                {quotes.map((quote) => (
+                  <li key={quote.id} className="min-w-0">
+                    <PendingQuote
+                      quote={quote}
+                      onRemove={() => useDrafts.getState().removeQuote(thread.id, quote.id)}
+                    />
+                  </li>
+                ))}
+              </ul>
+            )}
             {comments.length > 0 && (
               <ul
                 aria-label={m.comment_pending_label()}
