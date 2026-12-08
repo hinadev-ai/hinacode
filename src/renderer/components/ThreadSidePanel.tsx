@@ -83,14 +83,7 @@ function ViewContent({ thread, view, panelId, compact, expanded }: ViewContentPr
       className={cn("relative flex min-h-0 min-w-0 flex-col outline-none", fills ? "flex-1" : "w-96")}
     >
       {!fills && (
-        <WorkspaceSash
-          label={m.panel_resize()}
-          pane="side-panel"
-          edge="left"
-          bounds={SIDE_PANEL_BOUNDS}
-          width={width}
-          onReset={() => setWidth(null)}
-        />
+        <WorkspaceSash label={m.panel_resize()} pane="side-panel" edge="left" onReset={() => setWidth(null)} />
       )}
       <header
         className={cn(

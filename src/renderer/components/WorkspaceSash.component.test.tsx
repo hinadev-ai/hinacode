@@ -19,16 +19,7 @@ function Workspace({ onResetSidePanel = () => {} }: { readonly onResetSidePanel?
         style={{ width: sidebarWidth, minWidth: SIDEBAR_BOUNDS.min, maxWidth: SIDEBAR_BOUNDS.max }}
         className="relative shrink-0"
       >
-        {sidebarOpen && (
-          <WorkspaceSash
-            label="Resize sidebar"
-            pane="sidebar"
-            edge="right"
-            bounds={SIDEBAR_BOUNDS}
-            width={sidebarWidth}
-            onReset={() => {}}
-          />
-        )}
+        {sidebarOpen && <WorkspaceSash label="Resize sidebar" pane="sidebar" edge="right" onReset={() => {}} />}
       </nav>
       <div data-workspace-pane="content" style={{ minWidth: 250 }} className="flex-1" />
       {sidePanelOpen && (
@@ -37,14 +28,7 @@ function Workspace({ onResetSidePanel = () => {} }: { readonly onResetSidePanel?
           style={{ width: sidePanelWidth ?? 300, minWidth: SIDE_PANEL_BOUNDS.min }}
           className="relative"
         >
-          <WorkspaceSash
-            label="Resize side panel"
-            pane="side-panel"
-            edge="left"
-            bounds={SIDE_PANEL_BOUNDS}
-            width={sidePanelWidth}
-            onReset={onResetSidePanel}
-          />
+          <WorkspaceSash label="Resize side panel" pane="side-panel" edge="left" onReset={onResetSidePanel} />
         </section>
       )}
     </div>

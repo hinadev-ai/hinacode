@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type PointerEvent as ReactPointerEvent, useState } from "react"
+import { type KeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, useState } from "react"
 import { cn } from "cn"
 import type { SizeBounds } from "../lib/panelSize.ts"
 import { dragSash, type SplitLayout, type SplitPane } from "../lib/splitView.ts"
@@ -174,13 +174,45 @@ interface WorkspaceSashProps {
   readonly label: string
   readonly pane: Exclude<WorkspacePaneId, "content">
   readonly edge: Edge
-  readonly bounds: SizeBounds
-  readonly width: number | null
   readonly onReset: () => void
 }
 
-export function WorkspaceSash({ label, pane, edge, bounds, width, onReset }: WorkspaceSashProps) {
+interface SashRange {
+  readonly min: number
+  readonly max: number
+  readonly now: number
+}
+
+function measureSash(pane: WorkspacePaneId, edge: Edge): SashRange | undefined {
+  const panes = readWorkspacePanes()
+  const sash = findSash(panes, pane, edge)
+  const index = panes.findIndex((candidate) => candidate.id === pane)
+  const own = panes[index]
+  if (sash === undefined || !own) return undefined
+  const grow = edge === "right" ? 1 : -1
+  const widest = dragSash(panes, sash, grow * Number.POSITIVE_INFINITY, { snap: false }).sizes[index] ?? own.size
+  return { min: Math.round(own.min), max: Math.round(widest), now: Math.round(own.size) }
+}
+
+const sameRange = (a: SashRange | undefined, b: SashRange | undefined) =>
+  a?.min === b?.min && a?.max === b?.max && a?.now === b?.now
+
+function useSashRange(pane: WorkspacePaneId, edge: Edge) {
+  const [range, setRange] = useState<SashRange>()
+  useEffect(() => {
+    const observer = new ResizeObserver(() => {
+      const next = measureSash(pane, edge)
+      setRange((current) => (sameRange(current, next) ? current : next))
+    })
+    for (const element of document.querySelectorAll("[data-workspace-pane]")) observer.observe(element)
+    return () => observer.disconnect()
+  }, [pane, edge])
+  return range
+}
+
+export function WorkspaceSash({ label, pane, edge, onReset }: WorkspaceSashProps) {
   const [dragging, setDragging] = useState(false)
+  const range = useSashRange(pane, edge)
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
@@ -198,9 +230,9 @@ export function WorkspaceSash({ label, pane, edge, bounds, width, onReset }: Wor
       role="separator"
       aria-orientation="vertical"
       aria-label={label}
-      aria-valuemin={bounds.min}
-      aria-valuemax={Number.isFinite(bounds.max) ? bounds.max : undefined}
-      aria-valuenow={width ?? undefined}
+      aria-valuemin={range?.min}
+      aria-valuemax={range?.max}
+      aria-valuenow={range?.now}
       tabIndex={0}
       data-dragging={dragging || undefined}
       onPointerDown={onPointerDown}
