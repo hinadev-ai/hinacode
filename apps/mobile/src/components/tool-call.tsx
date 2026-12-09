@@ -1,6 +1,7 @@
 import { useAtomMount } from "@effect/atom-react"
 import {
   activeActivityState,
+  activityOf,
   hasCollapsibleToolDetails,
   type IndexedActivityPart,
   isCollapsibleActivityGroup,
@@ -87,6 +88,13 @@ export function ActivityGroup({
   const activityParts = parts.map(({ part }) => part)
   const active = activeActivityState(activityParts, { streaming, trailing, fallbackStartedAt: startedAt })
   const failed = activityParts.filter((part) => part.type === "tool_call" && part.status === "error").length
+  const editedPaths = new Set(
+    activityParts.flatMap((part) => {
+      if (part.type !== "tool_call") return []
+      const { category, target } = activityOf(part, () => "")
+      return (category === "edit" || category === "write") && target !== null ? [target] : []
+    }),
+  )
 
   const phrases = active.kind !== "done" ? [runningActivityLabel(active)] : summarizeActivityPhrases(activityParts)
   const summaryText = phrases.map(formatActivityPhrase).join(", ")
@@ -139,7 +147,7 @@ export function ActivityGroup({
               part.type === "tool_call" ? (
                 <ToolCallRow key={part.callId} call={part} threadId={threadId} />
               ) : part.type === "file_change" ? (
-                <FileChangeRow key={index} path={part.path} />
+                !editedPaths.has(part.path) && <FileChangeRow key={index} path={part.path} />
               ) : (
                 <ReasoningRow key={index} text={part.text} />
               ),
