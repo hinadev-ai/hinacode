@@ -100,15 +100,15 @@ export class Worktrees extends Context.Service<
     readonly checkouts: Effect.Effect<ReadonlyArray<WorktreeCheckout>, PersistenceError>
     readonly checkoutState: (id: string) => Effect.Effect<CheckoutState, Failure | PlatformError.PlatformError>
     readonly get: (id: string) => Effect.Effect<Worktree, PersistenceError | NotFoundError>
-    readonly create: (input: CreateWorktree) => Effect.Effect<Worktree, CreateWorktreeError>;
+    readonly create: (input: CreateWorktree) => Effect.Effect<Worktree, CreateWorktreeError>
     readonly addRepositories: (
       id: string,
       names: ReadonlyArray<string>,
-    ) => Effect.Effect<Worktree, Failure | RepositoryGoneError | LinkReplacedError | PlatformError.PlatformError>;
+    ) => Effect.Effect<Worktree, Failure | RepositoryGoneError | LinkReplacedError | PlatformError.PlatformError>
     readonly createFromPullRequest: (
       projectId: string,
       head: PullRequestHead,
-    ) => Effect.Effect<Worktree, CreateWorktreeError>;
+    ) => Effect.Effect<Worktree, CreateWorktreeError>
     readonly restore: (id: string) => Effect.Effect<Worktree, Failure>
     readonly checkout: (
       projectId: string,
