@@ -307,7 +307,7 @@
   "worktree_status_removed": "Removed",
   "worktree_status_missing": "Folder missing",
   "panel_removed_hint": "The worktree was removed. New runs use the project root.",
-  "panel_missing_hint": "The folder was moved or deleted. Archive the thread to clean up its worktree.",
+  "panel_missing_hint": "The folder was moved or deleted. Send a message to recreate it from its branch, or archive the thread to clean up its worktree.",
   "pr_state_open": "open",
   "pr_state_closed": "closed",
   "issue_state_not_planned": "not planned",

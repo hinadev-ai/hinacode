@@ -184,7 +184,12 @@ export const worktreeCheckoutsAtom = Atom.make(
 )
 
 export const worktreeCheckoutStateAtom = Atom.family((id: string) =>
-  Atom.make(call("worktrees.checkoutState", { id })).pipe(Atom.makeRefreshOnSignal(windowReturnSignal)),
+  Atom.make((get) => {
+    get.addFinalizer(
+      onPushEvent((event) => event.type === "worktree.updated" && event.worktree.id === id && get.refreshSelf()),
+    )
+    return call("worktrees.checkoutState", { id })
+  }).pipe(Atom.makeRefreshOnSignal(windowReturnSignal)),
 )
 
 export const environmentsAtom = Atom.make((get) => {

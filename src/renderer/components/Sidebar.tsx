@@ -189,7 +189,7 @@ export function Sidebar({
             </div>
             <ComposeButton />
           </div>
-          <div className="flex flex-col gap-0.5">
+          <div className="group/views flex flex-col gap-0.5">
             <TabsList
               aria-label={m.sidebar_views()}
               className="w-full flex-col items-stretch gap-0.5 bg-transparent p-0 *:data-[slot=tabs-indicator]:hidden"
@@ -254,8 +254,6 @@ export function Sidebar({
           label={m.sidebar_resize()}
           pane="sidebar"
           edge="right"
-          bounds={SIDEBAR_BOUNDS}
-          width={sidebarWidth}
           onReset={() => setSidebarWidth(SIDEBAR_DEFAULT_WIDTH)}
         />
       )}
@@ -392,7 +390,7 @@ function InboxTabTrigger() {
 }
 
 const sidebarTabClass =
-  "h-8 w-full min-w-0 flex-none justify-start gap-2 rounded-md border-0 px-2.5 text-sm font-normal text-sidebar-meta outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring dark:text-sidebar-meta data-active:bg-sidebar-row-selected data-active:font-medium data-active:text-sidebar-foreground dark:data-active:text-sidebar-foreground"
+  "h-8 w-full min-w-0 flex-none justify-start gap-2 rounded-md border-0 px-2.5 text-sm font-normal text-sidebar-meta outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring dark:text-sidebar-meta data-active:bg-sidebar-row-selected data-active:font-medium data-active:text-sidebar-foreground dark:data-active:text-sidebar-foreground aria-[current=page]:bg-sidebar-row-selected aria-[current=page]:font-medium aria-[current=page]:text-sidebar-foreground dark:aria-[current=page]:text-sidebar-foreground"
 
 function SidebarTabTrigger({
   value,
@@ -406,7 +404,10 @@ function SidebarTabTrigger({
   count?: number
 }) {
   return (
-    <TabsTrigger value={value} className={sidebarTabClass}>
+    <TabsTrigger
+      value={value}
+      className={cn(sidebarTabClass, "group-has-[>a[aria-current=page]]/views:data-active:not-hover:bg-transparent")}
+    >
       <Icon aria-hidden />
       {label}
       {count > 0 && (

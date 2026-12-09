@@ -19,16 +19,7 @@ function Workspace({ onResetSidePanel = () => {} }: { readonly onResetSidePanel?
         style={{ width: sidebarWidth, minWidth: SIDEBAR_BOUNDS.min, maxWidth: SIDEBAR_BOUNDS.max }}
         className="relative shrink-0"
       >
-        {sidebarOpen && (
-          <WorkspaceSash
-            label="Resize sidebar"
-            pane="sidebar"
-            edge="right"
-            bounds={SIDEBAR_BOUNDS}
-            width={sidebarWidth}
-            onReset={() => {}}
-          />
-        )}
+        {sidebarOpen && <WorkspaceSash label="Resize sidebar" pane="sidebar" edge="right" onReset={() => {}} />}
       </nav>
       <div data-workspace-pane="content" style={{ minWidth: 250 }} className="flex-1" />
       {sidePanelOpen && (
@@ -37,14 +28,7 @@ function Workspace({ onResetSidePanel = () => {} }: { readonly onResetSidePanel?
           style={{ width: sidePanelWidth ?? 300, minWidth: SIDE_PANEL_BOUNDS.min }}
           className="relative"
         >
-          <WorkspaceSash
-            label="Resize side panel"
-            pane="side-panel"
-            edge="left"
-            bounds={SIDE_PANEL_BOUNDS}
-            width={sidePanelWidth}
-            onReset={onResetSidePanel}
-          />
+          <WorkspaceSash label="Resize side panel" pane="side-panel" edge="left" onReset={onResetSidePanel} />
         </section>
       )}
     </div>
@@ -103,6 +87,16 @@ test("releasing away from the last move keeps the release width", async () => {
   await mouse("mouseReleased", x - 120, y)
 
   await expect.poll(layout).toMatchObject({ sidebarOpen: true, sidePanelWidth: 420 })
+})
+
+test("a side panel at its default width reports that width and the range the keyboard can reach", async () => {
+  useUi.setState({ sidebarOpen: true, sidebarWidth: 300, sidePanelOpen: true, sidePanelWidth: null })
+  await render(<Workspace />)
+  const sash = page.getByRole("separator", { name: "Resize side panel" })
+
+  await expect.element(sash).toHaveAttribute("aria-valuenow", "300")
+  await expect.element(sash).toHaveAttribute("aria-valuemin", "280")
+  await expect.element(sash).toHaveAttribute("aria-valuemax", "550")
 })
 
 test("double-clicking the sash resets the width", async () => {

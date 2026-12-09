@@ -16,6 +16,7 @@ export interface Draft {
 export interface SendingPrompt {
   readonly id: number
   readonly text: string
+  readonly prompt: string
 }
 
 export interface Workspace {
@@ -34,7 +35,11 @@ interface DraftsState {
   readonly setWorkspace: (threadId: string, workspace: Workspace | null) => void
   readonly take: (threadId: string) => Draft
   readonly restore: (threadId: string, draft: Draft) => void
-  readonly trackSending: <T>(threadId: string, text: string, send: () => Promise<T>) => Promise<T>
+  readonly trackSending: <T>(
+    threadId: string,
+    sending: Omit<SendingPrompt, "id">,
+    send: () => Promise<T>,
+  ) => Promise<T>
 }
 
 let nextSendingId = 1
@@ -93,8 +98,8 @@ export const useDrafts = create<DraftsState>()(
           images: withImages(state.images, threadId, [...sent.images, ...(state.images[threadId] ?? [])]),
         }))
       },
-      trackSending: (threadId, text, send) => {
-        const prompt = { id: nextSendingId++, text }
+      trackSending: (threadId, sending, send) => {
+        const prompt = { id: nextSendingId++, ...sending }
         const update = (change: (prompts: readonly SendingPrompt[]) => readonly SendingPrompt[]) =>
           set((state) => {
             const { [threadId]: prompts = [], ...rest } = state.sending
@@ -108,7 +113,21 @@ export const useDrafts = create<DraftsState>()(
     {
       name: "hinacode.drafts",
       storage: createJSONStorage(() => documentStorage),
-      partialize: (state) => ({ byThreadId: state.byThreadId }),
+      // oxlint-disable-next-line hinacode/no-comments
+      // A prompt in flight is saved as draft text so it survives the app being killed before the server answers.
+      partialize: (state) => ({
+        byThreadId: Object.entries(state.sending).reduce(
+          (byThreadId, [threadId, prompts]) =>
+            withText(
+              byThreadId,
+              threadId,
+              [...prompts.map(({ prompt }) => prompt), byThreadId[threadId] ?? ""]
+                .filter((text) => text !== "")
+                .join("\n"),
+            ),
+          state.byThreadId,
+        ),
+      }),
     },
   ),
 )
