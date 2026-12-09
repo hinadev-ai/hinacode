@@ -177,7 +177,7 @@ export function Composer({ thread }: { thread: Thread }) {
     const sendingLabel = prompt || attachments.map(({ name }) => name).join(", ")
     setError(null)
     try {
-      await useDrafts.getState().trackSending(thread.id, sendingLabel, () =>
+      await useDrafts.getState().trackSending(thread.id, { text: sendingLabel, prompt }, () =>
         busy
           ? call(steers ? "threads.steer" : "threads.queue", { threadId: thread.id, text: prompt, attachments })
           : call("threads.send", {
