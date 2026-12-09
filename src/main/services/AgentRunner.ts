@@ -375,6 +375,20 @@ const make = Effect.gen(function* () {
   const accounts = yield* AgentAccounts
   const projects = yield* Projects
   const activeWorkspace = yield* makeActiveWorkspace
+  const restoredWorkspace = (threadId: string) =>
+    activeWorkspace(threadId).pipe(
+      Effect.catchTag("FolderMissingError", (missing) =>
+        threads
+          .get(threadId)
+          .pipe(
+            Effect.flatMap(({ worktreeId }) =>
+              worktreeId === null
+                ? Effect.fail(missing)
+                : worktrees.restore(worktreeId).pipe(Effect.andThen(activeWorkspace(threadId))),
+            ),
+          ),
+      ),
+    )
 
   const providers: Record<ProviderId, AgentProvider> = {
     claude: yield* ClaudeProvider,
@@ -1334,7 +1348,7 @@ const make = Effect.gen(function* () {
       const stop = Deferred.makeUnsafe<void>()
       pendingSends.set(threadId, stop)
       if (options.scheduledId !== undefined) pendingScheduledSends.set(options.scheduledId, stop)
-      const accepted = yield* activeWorkspace(threadId).pipe(
+      const accepted = yield* restoredWorkspace(threadId).pipe(
         Effect.flatMap(({ worktreeId }) => startTurn(threadId, prompt, attachments, options, stop, when, worktreeId)),
         Effect.onError(() => Effect.sync(() => busyThreads.delete(threadId))),
         Effect.ensuring(

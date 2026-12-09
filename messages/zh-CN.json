@@ -298,7 +298,7 @@
   "worktree_status_removed": "已移除",
   "worktree_status_missing": "文件夹不存在",
   "panel_removed_hint": "工作树已移除，之后的运行会使用项目根目录。",
-  "panel_missing_hint": "文件夹已被移动或删除。归档对话以清理其工作树。",
+  "panel_missing_hint": "文件夹已被移动或删除。发送消息即可从分支重新创建，或归档对话以清理其工作树。",
   "pr_state_open": "打开",
   "pr_state_closed": "已关闭",
   "issue_state_not_planned": "不予处理",

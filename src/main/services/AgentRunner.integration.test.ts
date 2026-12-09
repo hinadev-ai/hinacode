@@ -783,6 +783,20 @@ it("refuses a send whose worktree is removed before the turn is admitted", async
   })
 })
 
+it("recreates a deleted worktree folder from its branch when a message is sent", async () => {
+  await withPreparingThread(async ({ runner, worktrees, thread, release, turns }) => {
+    release()
+    const { path, branch } = await Effect.runPromise(worktrees.whenPrepared(thread.worktreeId!))
+    rmSync(path, { recursive: true, force: true })
+
+    await Effect.runPromise(runner.send(thread.id, "carry on", []))
+
+    await vi.waitFor(() => expect(turns.map((turn) => turn.input.cwd)).toStrictEqual([path]))
+    expect(execFileSync("git", ["-C", path, "branch", "--show-current"], { encoding: "utf8" }).trim()).toBe(branch)
+    await Effect.runPromise(runner.interrupt(thread.id))
+  })
+})
+
 it("carries Stop during message admission through the provider-start handoff", async () => {
   await withPreparingThread(
     async ({ runner, thread, waiting, inserting, idle, turns, release, deliver }) => {
@@ -2060,13 +2074,15 @@ it("queues a scheduled message that comes due during a turn", async () => {
 })
 
 it("keeps a scheduled message that failed to send, with the reason, until it is rescheduled", async () => {
-  await withPreparingThread(async ({ runner, threads, worktrees, thread, release, turns }) => {
+  await withPreparingThread(async ({ runner, threads, worktrees, thread, root, release, turns }) => {
     release()
     await vi.waitFor(async () =>
       expect((await Effect.runPromise(worktrees.get(thread.worktreeId!))).status).toBe("ready"),
     )
-    const { path } = await Effect.runPromise(worktrees.get(thread.worktreeId!))
+    const { path, branch } = await Effect.runPromise(worktrees.get(thread.worktreeId!))
     rmSync(path, { recursive: true, force: true })
+    execFileSync("git", ["-C", root, "worktree", "prune"])
+    execFileSync("git", ["-C", root, "checkout", "-q", branch])
     await Effect.runPromise(runner.schedule({ threadId: thread.id, text: "lost", attachments: [], sendAt: overdue }))
 
     await Effect.runPromise(runner.sendDueSchedules)
