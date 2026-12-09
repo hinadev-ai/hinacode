@@ -254,8 +254,6 @@ export function Sidebar({
           label={m.sidebar_resize()}
           pane="sidebar"
           edge="right"
-          bounds={SIDEBAR_BOUNDS}
-          width={sidebarWidth}
           onReset={() => setSidebarWidth(SIDEBAR_DEFAULT_WIDTH)}
         />
       )}
