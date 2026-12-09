@@ -160,6 +160,7 @@
   "context_menu_select_all": "全選",
   "tool_status_running": "執行中",
   "tool_status_error": "失敗",
+  "tool_status_denied": "已拒絕",
   "tool_input": "輸入",
   "tool_output": "輸出",
   "tool_no_output": "尚無輸出",
@@ -1445,6 +1446,16 @@
       "match": {
         "countPlural=one": "{count} 個失敗",
         "countPlural=other": "{count} 個失敗"
+      }
+    }
+  ],
+  "tool_commands_denied": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} 個已拒絕",
+        "countPlural=other": "{count} 個已拒絕"
       }
     }
   ],

@@ -289,6 +289,7 @@ export interface ToolRowLabel {
   readonly target: string
   readonly code: boolean
   readonly failure: string | null
+  readonly denied: string | null
 }
 
 function skillUseText(skills: ReadonlyArray<string>): string {
@@ -298,22 +299,25 @@ function skillUseText(skills: ReadonlyArray<string>): string {
 
 export function toolRowLabel(call: ToolCall): ToolRowLabel {
   const tense = call.status === "running" ? "running" : "done"
-  const failure = call.status === "error" ? copy("tool_status_error") : null
+  const outcome = {
+    failure: call.status === "error" && !call.denied ? copy("tool_status_error") : null,
+    denied: call.denied ? copy("tool_status_denied") : null,
+  }
   const skills = skillsUsed(call)
-  if (skills !== null) return { verb: skillUseText(skills), target: "", code: false, failure }
+  if (skills !== null) return { verb: skillUseText(skills), target: "", code: false, ...outcome }
   const { category, target } = activityOf(call, () => describeToolCall(call).summary)
   if (category === "command") {
     const command = describeToolCall(call).summary
     const description = describeCommand(call, command)
     const verb = description === command ? activities.command.verb[tense]() : description
-    return { verb, target: command, code: true, failure }
+    return { verb, target: command, code: true, ...outcome }
   }
   const verb = activities[category].verb
   if (verb === null) {
     const { name, summary } = describeToolCall(call)
-    return { verb: name, target: summary, code: false, failure }
+    return { verb: name, target: summary, code: false, ...outcome }
   }
-  return { verb: verb[tense](), target: target ?? "", code: category === "search", failure }
+  return { verb: verb[tense](), target: target ?? "", code: category === "search", ...outcome }
 }
 
 const toolIcons: Record<string, IconName> = {

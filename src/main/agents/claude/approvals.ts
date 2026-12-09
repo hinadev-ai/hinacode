@@ -71,6 +71,7 @@ export function makeApprovals<S extends ApprovalSession>(
         threadId: session.threadId,
         provider,
         kind: approvalKind(toolName),
+        callId: options.toolUseID,
         title: options.title ?? options.displayName ?? toolName,
         detail: options.description ?? approvalDetail(input),
         input,

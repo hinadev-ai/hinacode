@@ -1,6 +1,7 @@
 import { useAtomMount } from "@effect/atom-react"
 import {
   activeActivityState,
+  countUnfinished,
   hasCollapsibleToolDetails,
   type IndexedActivityPart,
   isCollapsibleActivityGroup,
@@ -86,11 +87,12 @@ export function ActivityGroup({
   const [open, setOpen] = useState(false)
   const activityParts = parts.map(({ part }) => part)
   const active = activeActivityState(activityParts, { streaming, trailing, fallbackStartedAt: startedAt })
-  const failed = activityParts.filter((part) => part.type === "tool_call" && part.status === "error").length
+  const { failed, denied } = countUnfinished(activityParts)
 
   const phrases = active.kind !== "done" ? [runningActivityLabel(active)] : summarizeActivityPhrases(activityParts)
   const summaryText = phrases.map(formatActivityPhrase).join(", ")
   const failedText = active.kind === "done" && failed > 0 ? copyPlural("tool_commands_failed", failed) : null
+  const deniedText = active.kind === "done" && denied > 0 ? copyPlural("tool_commands_denied", denied) : null
   const labelRow = (
     <>
       {active.kind !== "done" ? (
@@ -105,9 +107,14 @@ export function ActivityGroup({
         <RunningDuration startedAt={active.startedAt} />
       )}
       {failedText !== null && (
-        <View style={styles.failedBadge}>
+        <View style={styles.badge}>
           <Icon name="Warning" size={ICON_SIZE} color={theme.danger} />
           <Text style={[styles.failure, styles.tabular, { color: theme.danger }]}>{failedText}</Text>
+        </View>
+      )}
+      {deniedText !== null && (
+        <View style={styles.badge}>
+          <Text style={[styles.failure, styles.tabular, { color: theme.textMuted }]}>{deniedText}</Text>
         </View>
       )}
     </>
@@ -121,7 +128,7 @@ export function ActivityGroup({
     <View>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={[summaryText, failedText].filter(Boolean).join(", ")}
+        accessibilityLabel={[summaryText, failedText, deniedText].filter(Boolean).join(", ")}
         aria-expanded={open}
         hitSlop={ROW_SLOP}
         onPress={() => startTransition(() => setOpen(!open))}
@@ -165,6 +172,7 @@ export function ToolCallRow({ call, threadId }: { call: ToolCall; threadId: stri
         {label.target !== "" && <Text style={label.code ? styles.mono : undefined}> {label.target}</Text>}
       </Text>
       {label.failure !== null && <Text style={[styles.failure, { color: theme.danger }]}>{label.failure}</Text>}
+      {label.denied !== null && <Text style={[styles.failure, { color: theme.textMuted }]}>{label.denied}</Text>}
       {call.status === "running" && <Spinner size={14} color={theme.textMuted} />}
     </>
   )
@@ -175,7 +183,7 @@ export function ToolCallRow({ call, threadId }: { call: ToolCall; threadId: stri
     <View>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={[label.verb, label.target, copy(statusLabel[call.status])]
+        accessibilityLabel={[label.verb, label.target, label.denied ?? copy(statusLabel[call.status])]
           .filter((text) => text !== "")
           .join(", ")}
         aria-expanded={open}
@@ -345,7 +353,7 @@ const styles = StyleSheet.create({
   tabular: { fontVariant: ["tabular-nums"] },
   mono: { fontFamily: mono, fontSize: 12 },
   failure: { fontSize: 12, fontWeight: "500" },
-  failedBadge: { flexDirection: "row", alignItems: "center", gap: 4 },
+  badge: { flexDirection: "row", alignItems: "center", gap: 4 },
   groupList: { gap: 4 },
   groupBody: {
     marginStart: 6,

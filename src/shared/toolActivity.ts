@@ -62,6 +62,12 @@ export type ActiveActivityState =
   | { readonly kind: "running"; readonly call: ToolCall; readonly startedAt: string | undefined }
   | { readonly kind: "thinking"; readonly startedAt: string | undefined }
 
+export function countUnfinished(parts: ReadonlyArray<ActivityPart>) {
+  const errors = parts.filter((part) => part.type === "tool_call" && part.status === "error")
+  const denied = errors.filter((part) => part.type === "tool_call" && part.denied).length
+  return { failed: errors.length - denied, denied }
+}
+
 export function hasCollapsibleToolDetails(call: ToolCall): boolean {
   if (call.status === "error") return true
   const { category } = activityOf(call, () => "")

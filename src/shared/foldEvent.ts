@@ -33,6 +33,7 @@ export function foldEvent(message: Message, event: AgentEvent, now: string): Mes
                 output: event.output,
                 ...(event.fullOutputBytes !== undefined && { fullOutputBytes: event.fullOutputBytes }),
                 status: event.isError ? "error" : "done",
+                ...(event.denied && { denied: true }),
               }
             : part,
         ),

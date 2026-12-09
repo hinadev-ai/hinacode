@@ -160,6 +160,7 @@
   "context_menu_select_all": "Select all",
   "tool_status_running": "Running",
   "tool_status_error": "Failed",
+  "tool_status_denied": "Denied",
   "tool_input": "Input",
   "tool_output": "Output",
   "tool_no_output": "No output yet",
@@ -1472,6 +1473,16 @@
       "match": {
         "countPlural=one": "{count} failed",
         "countPlural=other": "{count} failed"
+      }
+    }
+  ],
+  "tool_commands_denied": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} denied",
+        "countPlural=other": "{count} denied"
       }
     }
   ],

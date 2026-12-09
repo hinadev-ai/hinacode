@@ -142,6 +142,7 @@ export const ApprovalRequest = Schema.Struct({
   threadId: Schema.String,
   provider: ProviderId,
   kind: ApprovalKind,
+  callId: Schema.optionalKey(Schema.String),
   title: Schema.String,
   detail: Schema.String,
   input: Schema.optional(Schema.Unknown),
@@ -299,6 +300,7 @@ export const AgentEvent = Schema.Union([
     output: Schema.Unknown,
     fullOutputBytes: Schema.optional(Schema.Number),
     isError: Schema.Boolean,
+    denied: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({
     type: Schema.Literal("file_changed"),

@@ -17,6 +17,7 @@ type Key = Extract<
   | `vm_${string}`
   | `routines_${string}`
   | "tool_status_error"
+  | "tool_status_denied"
   | "tool_kind_plan"
   | "tool_kind_tool_search"
   | "tool_kind_mcp"
@@ -37,6 +38,7 @@ type PluralKey =
   | "tool_kind_other"
   | "tool_kind_more"
   | "tool_commands_failed"
+  | "tool_commands_denied"
   | "tool_skill_used"
 
 type PluralEntry = string | readonly { readonly match: Readonly<Record<string, string>> }[]

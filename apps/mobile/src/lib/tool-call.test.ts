@@ -68,18 +68,21 @@ describe("toolRowLabel", () => {
       target: "src/app.ts",
       code: false,
       failure: null,
+      denied: null,
     })
     expect(toolRowLabel(call("Bash", { command: "pnpm test" }, "error"))).toEqual({
       verb: "Ran",
       target: "pnpm test",
       code: true,
       failure: "Failed",
+      denied: null,
     })
     expect(toolRowLabel(call("Skill", { skill: "create-pr" }))).toEqual({
       verb: 'Use skill "create-pr"',
       target: "",
       code: false,
       failure: null,
+      denied: null,
     })
   })
 })

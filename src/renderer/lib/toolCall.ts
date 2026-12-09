@@ -12,6 +12,7 @@ import {
   type ActivityPart,
   activityOf as sharedActivityOf,
   countActivities,
+  countUnfinished,
   describeCommand as sharedDescribeCommand,
   type FileChangePart,
   groupActivities,
@@ -31,6 +32,7 @@ import { getLocale } from "../paraglide/runtime.js"
 export {
   activeActivityState,
   countActivities,
+  countUnfinished,
   groupActivities,
   hasCollapsibleToolDetails,
   isCollapsibleActivityGroup,
@@ -342,26 +344,30 @@ export interface ToolRowLabel {
   readonly target: string
   readonly code: boolean
   readonly failure: string | null
+  readonly denied: string | null
 }
 
 export function toolRowLabel(call: ToolCall, skillLabels: SkillLabels): ToolRowLabel {
   const tense = call.status === "running" ? "running" : "done"
-  const failure = call.status === "error" ? m.tool_status_error() : null
+  const outcome = {
+    failure: call.status === "error" && !call.denied ? m.tool_status_error() : null,
+    denied: call.denied ? m.tool_status_denied() : null,
+  }
   const skills = skillsUsed(call)
-  if (skills !== null) return { verb: skillUseText(skills, skillLabels), target: "", code: false, failure }
+  if (skills !== null) return { verb: skillUseText(skills, skillLabels), target: "", code: false, ...outcome }
   const { category, target } = activityOf(call)
   if (category === "command") {
     const command = describeToolCall(call).summary
     const description = describeCommand(call)
     const verb = description === command ? activities.command.verb[tense]() : description
-    return { verb, target: command, code: true, failure }
+    return { verb, target: command, code: true, ...outcome }
   }
   const verb = activities[category].verb
   if (verb === null) {
     const { name, summary } = describeToolCall(call)
-    return { verb: name, target: summary, code: false, failure }
+    return { verb: name, target: summary, code: false, ...outcome }
   }
-  return { verb: verb[tense](), target: target ?? "", code: category === "search", failure }
+  return { verb: verb[tense](), target: target ?? "", code: category === "search", ...outcome }
 }
 
 export function describeCommand(call: ToolCall): string {
