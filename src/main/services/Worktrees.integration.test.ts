@@ -1621,6 +1621,26 @@ describe("multi-repository projects", () => {
     ),
   )
 
+  it.live("brings back a deleted folder with each checkout on its branch and the root files linked", () =>
+    withLinkedFiles(({ projectId }) =>
+      Effect.gen(function* () {
+        const worktree = yield* createdIn(projectId, "kk/restore", "", ["api", "packages/ui"])
+        const work = commit(join(worktree.path, "api"), "api work")
+        rmSync(worktree.path, { recursive: true, force: true })
+
+        yield* Worktrees.use((worktrees) => worktrees.restore(worktree.id))
+        yield* waitUntilSetUp(worktree.id)
+
+        expect(branchOf(join(worktree.path, "api"))).toBe("kk/restore")
+        expect(headOf(join(worktree.path, "api"))).toBe(work)
+        expect(branchOf(join(worktree.path, "packages", "ui"))).toBe("kk/restore")
+        expect(isLink(join(worktree.path, "README.md"))).toBe(true)
+        expect(isLink(join(worktree.path, "packages", "shared.txt"))).toBe(true)
+        expect(yield* Worktrees.use((worktrees) => worktrees.checkoutState(worktree.id))).toBe("clean")
+      }),
+    ),
+  )
+
   it.live("renames the branch in every repository", () =>
     withRepositories(({ projectId }) =>
       Effect.gen(function* () {

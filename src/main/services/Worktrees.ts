@@ -109,7 +109,9 @@ export class Worktrees extends Context.Service<
       projectId: string,
       head: PullRequestHead,
     ) => Effect.Effect<Worktree, CreateWorktreeError>
-    readonly restore: (id: string) => Effect.Effect<Worktree, Failure>
+    readonly restore: (
+      id: string,
+    ) => Effect.Effect<Worktree, Failure | RepositoryGoneError | PlatformError.PlatformError>
     readonly checkout: (
       projectId: string,
       ref: string,
@@ -756,19 +758,32 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       )
     }).pipe(exclusive)
 
+  const restoreCheckouts = (worktree: Worktree, rootPath: string) =>
+    Effect.gen(function* () {
+      for (const { name, path, baseRef } of worktree.repositories) {
+        yield* requireRepository(path)
+        yield* git.run(path, ["worktree", "prune"])
+        const args = yield* worktreeAddArgs(path, join(worktree.path, name), { branch: worktree.branch, baseRef })
+        yield* git.run(path, args, { timeout: LONG_TIMEOUT })
+      }
+      for (const link of worktree.links) {
+        yield* fs.makeDirectory(dirname(join(worktree.path, link)), { recursive: true })
+        yield* fs.symlink(join(rootPath, link), join(worktree.path, link))
+      }
+    })
+
   const restore = (id: string) =>
     Effect.gen(function* () {
       const worktree = yield* get(id)
-      if (
-        worktree.status === "removed" ||
-        worktree.repositories.length > 0 ||
-        (yield* fs.exists(worktree.path).pipe(Effect.orElseSucceed(() => true)))
-      )
+      if (worktree.status === "removed" || (yield* fs.exists(worktree.path).pipe(Effect.orElseSucceed(() => true))))
         return worktree
       const project = yield* projects.get(worktree.projectId)
       const rootPath = yield* resolve(project.rootPath)
-      yield* git.run(rootPath, ["worktree", "prune"])
-      yield* git.run(rootPath, yield* worktreeAddArgs(rootPath, worktree.path, worktree), { timeout: LONG_TIMEOUT })
+      if (worktree.repositories.length > 0) yield* restoreCheckouts(worktree, rootPath)
+      else {
+        yield* git.run(rootPath, ["worktree", "prune"])
+        yield* git.run(rootPath, yield* worktreeAddArgs(rootPath, worktree.path, worktree), { timeout: LONG_TIMEOUT })
+      }
       const preparing = yield* setStatus(id, "preparing")
       setups.set(id, yield* Effect.forkDetach(setup(preparing, project)))
       return preparing
