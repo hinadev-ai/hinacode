@@ -72,6 +72,7 @@ export function ActivityGroup({
   threadId,
   streaming = false,
   trailing = false,
+  waitingOnUser = false,
   startedAt,
   showElapsedTime = true,
 }: {
@@ -79,21 +80,28 @@ export function ActivityGroup({
   threadId: string
   streaming?: boolean
   trailing?: boolean
+  waitingOnUser?: boolean
   startedAt?: string
   showElapsedTime?: boolean
 }) {
   const theme = useTheme()
   const [open, setOpen] = useState(false)
   const activityParts = parts.map(({ part }) => part)
-  const active = activeActivityState(activityParts, { streaming, trailing, fallbackStartedAt: startedAt })
+  const active = activeActivityState(activityParts, {
+    streaming,
+    trailing,
+    waitingOnUser,
+    fallbackStartedAt: startedAt,
+  })
   const failed = activityParts.filter((part) => part.type === "tool_call" && part.status === "error").length
 
   const phrases = active.kind !== "done" ? [runningActivityLabel(active)] : summarizeActivityPhrases(activityParts)
   const summaryText = phrases.map(formatActivityPhrase).join(", ")
   const failedText = active.kind === "done" && failed > 0 ? copyPlural("tool_commands_failed", failed) : null
+  const busy = active.kind === "running" || active.kind === "thinking"
   const labelRow = (
     <>
-      {active.kind !== "done" ? (
+      {busy ? (
         <>
           <Spinner size={14} color={theme.primary} />
           <Pulse numberOfLines={1} text={summaryText} style={styles.label} />
@@ -101,7 +109,7 @@ export function ActivityGroup({
       ) : (
         <SummaryPhrases phrases={phrases} />
       )}
-      {active.kind !== "done" && showElapsedTime && active.startedAt !== undefined && (
+      {busy && showElapsedTime && active.startedAt !== undefined && (
         <RunningDuration startedAt={active.startedAt} />
       )}
       {failedText !== null && (

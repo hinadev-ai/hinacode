@@ -61,6 +61,7 @@ export type ActiveActivityState =
   | { readonly kind: "done" }
   | { readonly kind: "running"; readonly call: ToolCall; readonly startedAt: string | undefined }
   | { readonly kind: "thinking"; readonly startedAt: string | undefined }
+  | { readonly kind: "waiting" }
 
 export function hasCollapsibleToolDetails(call: ToolCall): boolean {
   if (call.status === "error") return true
@@ -78,8 +79,14 @@ export function isCollapsibleActivityGroup(parts: ReadonlyArray<ActivityPart>): 
 
 export function activeActivityState(
   parts: ReadonlyArray<ActivityPart>,
-  options: { readonly streaming: boolean; readonly trailing: boolean; readonly fallbackStartedAt?: string },
+  options: {
+    readonly streaming: boolean
+    readonly trailing: boolean
+    readonly waitingOnUser?: boolean
+    readonly fallbackStartedAt?: string
+  },
 ): ActiveActivityState {
+  if (options.waitingOnUser === true && options.streaming && options.trailing) return { kind: "waiting" }
   let running: ToolCall | undefined
   let earliestStart: string | undefined
   for (const part of parts) {

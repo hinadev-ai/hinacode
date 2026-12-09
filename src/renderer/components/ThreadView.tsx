@@ -300,6 +300,7 @@ function Transcript({ thread, agent }: { thread: Thread; agent: string | undefin
           commands={commands}
           listRef={listRef}
           turnChanges
+          waitingOnUser={thread.status === "awaiting_approval"}
           onQuote={(text) => {
             useDrafts.getState().addQuote(thread.id, text)
             useUi.getState().requestComposerFocus()

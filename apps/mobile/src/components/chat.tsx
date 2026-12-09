@@ -256,12 +256,13 @@ export function Chat({
     transcript.current?.scrollToOffset({ offset: 0, animated: !reduced })
   }
 
-  const renderMessage = ({ item }: { item: Message }) => (
+  const renderMessage = ({ item, index }: { item: Message; index: number }) => (
     <TranscriptCell
       message={item}
       root={root}
       animateEntry={initialIds !== null && !initialIds.has(item.id)}
       flashing={item.id === flashingId}
+      waitingOnUser={awaitingInput && index === 0}
       cells={cells}
     />
   )
@@ -379,18 +380,20 @@ function TranscriptCell({
   root,
   animateEntry,
   flashing,
+  waitingOnUser,
   cells,
 }: {
   message: Message
   root: string | null
   animateEntry: boolean
   flashing: boolean
+  waitingOnUser: boolean
   cells: RefObject<Map<string, HostInstance>>
 }) {
   const body = (
     <>
       {flashing && <Flash style={styles.focusFlash} />}
-      <MessageView message={message} root={root} />
+      <MessageView message={message} root={root} waitingOnUser={waitingOnUser} />
     </>
   )
   return (
@@ -511,9 +514,17 @@ function QueuedRow({ threadId, message }: { threadId: string; message: QueuedMes
   )
 }
 
-function MessageView({ message, root }: { message: Message; root: string | null }) {
+function MessageView({
+  message,
+  root,
+  waitingOnUser,
+}: {
+  message: Message
+  root: string | null
+  waitingOnUser: boolean
+}) {
   const theme = useTheme()
-  if (message.role !== "user") return <AssistantMessage message={message} root={root} />
+  if (message.role !== "user") return <AssistantMessage message={message} root={root} waitingOnUser={waitingOnUser} />
   const attachments = message.parts.flatMap((part) => (part.type === "attachment" ? [part.attachment] : []))
   const bodyParts = message.parts.filter(
     (part) => part.type !== "attachment" && (part.type !== "text" || part.text !== ""),
@@ -595,10 +606,12 @@ export function AssistantMessage({
   message,
   root,
   foldsActivity = true,
+  waitingOnUser = false,
 }: {
   message: Message
   root: string | null
   foldsActivity?: boolean
+  waitingOnUser?: boolean
 }) {
   const [activityShown, setActivityShown] = useState(false)
   const parts = ownParts(message)
@@ -634,6 +647,7 @@ export function AssistantMessage({
         startedAt={message.createdAt}
         showElapsedTime={foldsActivity}
         writingIndex={writingIndex}
+        waitingOnUser={waitingOnUser}
       />
       {streaming && (parts.length === 0 || writingIndex !== undefined) && (
         <Pulse
@@ -653,6 +667,7 @@ function AssistantParts({
   startedAt,
   showElapsedTime,
   writingIndex,
+  waitingOnUser = false,
 }: {
   blocks: ReadonlyArray<TranscriptBlock>
   root: string | null
@@ -661,6 +676,7 @@ function AssistantParts({
   startedAt: string
   showElapsedTime: boolean
   writingIndex?: number
+  waitingOnUser?: boolean
 }) {
   return blocks.map((block, position) => {
     const { index } = block
@@ -672,6 +688,7 @@ function AssistantParts({
           threadId={threadId}
           streaming={streaming}
           trailing={position === blocks.length - 1 && writingIndex === undefined}
+          waitingOnUser={waitingOnUser}
           startedAt={startedAt}
           showElapsedTime={showElapsedTime}
         />
