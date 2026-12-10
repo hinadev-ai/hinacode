@@ -979,11 +979,7 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
           ? null
           : instructionsUpdate(session.instructions.told, input.instructions)
         const prompt = withUltrathink(input.prompt, input.effort)
-        const message = yield* userMessage(
-          id,
-          update === null ? prompt : `${update}\n\n${prompt}`,
-          input.attachments,
-        )
+        const message = yield* userMessage(id, update === null ? prompt : `${update}\n\n${prompt}`, input.attachments)
         if (session.turn !== null) {
           return yield* new AgentError({
             provider: id,
