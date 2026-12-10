@@ -9,7 +9,7 @@ export const routinesAtom = rpcFamily("routines.list", {
 })
 
 export const routineProjectsAtom = rpcFamily("projects.list", {
-  refreshOn: (event) => event.type === "routines.changed",
+  refreshOn: (event) => event.type === "routines.changed" || event.type === "projects.changed",
 })
 
 export const RUNS_SHOWN = 20

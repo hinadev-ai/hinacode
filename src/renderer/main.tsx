@@ -173,6 +173,8 @@ onPushEvent((event) => {
     case "environments.changed":
       registry.refresh(projectsAtom)
       return void loadLists()
+    case "projects.changed":
+      return registry.refresh(projectsAtom)
     case "remote.devices.changed": {
       if (windowEntry !== null) return
       const settings = AsyncResult.getOrElse(registry.get(clientSettingsAtom), () => null)

@@ -103,6 +103,7 @@ function routePushes() {
     if (isTranscriptPush(event)) useMessages.getState().receive(event)
     else if (event.type === "thread.updated" && event.thread.sideOf === null) useThreads.getState().upsert(event.thread)
     else if (event.type === "thread.removed") useThreads.getState().remove(event.id)
+    else if (event.type === "projects.changed") void useThreads.getState().load()
     else if (event.type === "worktree.updated") useThreads.getState().upsertWorktree(event.worktree)
     else if (event.type === "thread.pullRequests") usePullRequests.getState().replace(event.threadId, event.links)
     else if (event.type === "thread.subagents") useSubagents.getState().replace(event.threadId, event.subagents)

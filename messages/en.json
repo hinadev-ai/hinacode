@@ -1494,6 +1494,7 @@
   "tool_verb_artifact_done": "Published",
   "activity_thought": "Thought",
   "activity_thinking": "Thinking",
+  "activity_waiting": "Waiting for you",
   "activity_running_command": "Running command",
   "activity_running_read": "Reading file",
   "activity_running_write": "Writing file",

@@ -1386,6 +1386,7 @@
   "tool_verb_artifact_done": "公開",
   "activity_thought": "思考済み",
   "activity_thinking": "思考中",
+  "activity_waiting": "あなたの対応待ち",
   "activity_running_command": "コマンドを実行中",
   "activity_running_read": "ファイルを読み取り中",
   "activity_running_write": "ファイルに書き込み中",
