@@ -23,7 +23,7 @@ interface ResizeHandleProps {
 export function ResizeHandle({ label, edge, targetRef, bounds, onResize, onReset }: ResizeHandleProps) {
   const [width, setWidth] = useState<number | null>(null)
   const [dragging, setDragging] = useState(false)
-  const drag = useRef<{ startX: number; startWidth: number; width: number } | null>(null)
+  const drag = useRef<{ startX: number; startWidth: number; width: number; moved: boolean } | null>(null)
   const grow = edge === "right" ? 1 : -1
 
   useEffect(() => {
@@ -55,7 +55,7 @@ export function ResizeHandle({ label, edge, targetRef, bounds, onResize, onReset
     document.body.style.userSelect = ""
     const element = targetRef.current
     if (element) element.style.transition = ""
-    onResize(current.width)
+    if (current.moved) onResize(current.width)
   }
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -64,7 +64,7 @@ export function ResizeHandle({ label, edge, targetRef, bounds, onResize, onReset
     event.preventDefault()
     event.currentTarget.setPointerCapture(event.pointerId)
     const startWidth = element.getBoundingClientRect().width
-    drag.current = { startX: event.clientX, startWidth, width: startWidth }
+    drag.current = { startX: event.clientX, startWidth, width: startWidth, moved: false }
     setDragging(true)
     document.body.style.cursor = "col-resize"
     document.body.style.userSelect = "none"
@@ -75,6 +75,8 @@ export function ResizeHandle({ label, edge, targetRef, bounds, onResize, onReset
     const current = drag.current
     const element = targetRef.current
     if (!current || !element) return
+    if (event.clientX === current.startX && !current.moved) return
+    current.moved = true
     current.width = clampSize(bounds, current.startWidth + grow * (event.clientX - current.startX))
     element.style.width = `${current.width}px`
   }
@@ -87,6 +89,11 @@ export function ResizeHandle({ label, edge, targetRef, bounds, onResize, onReset
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const element = targetRef.current
     if (!element) return
+    if (event.key === "Enter") {
+      event.preventDefault()
+      onReset()
+      return
+    }
     const currentWidth = element.getBoundingClientRect().width
     const next = {
       ArrowLeft: currentWidth - grow * KEYBOARD_STEP,

@@ -1,11 +1,17 @@
 import { describe, expect, test } from "@effect/vitest"
+import { Option, Schema } from "effect"
 import type { PullRequestListItem } from "../../shared/domain.ts"
 import {
   defaultPullRequestFilters,
   filterPullRequests,
   isReadyToMerge,
+  matchesProjectRepositories,
+  matchesRepository,
   needsAttention,
-  type PullRequestFilters,
+  PullRequestFilters,
+  repositoryFilterKey,
+  samePullRequestFilters,
+  toggleRepositoryFilter,
   triageBucketOf,
 } from "./pullRequestFilters.ts"
 
@@ -108,5 +114,47 @@ describe("filterPullRequests", () => {
         (p) => p.number,
       ),
     ).toStrictEqual([3])
+  })
+
+  test("repository filters match single-repo and multi-repo entries and decode legacy saved filters", () => {
+    expect(repositoryFilterKey("web", null)).toBe("web")
+    expect(repositoryFilterKey("mono", "app")).toBe("mono:app")
+
+    expect(matchesProjectRepositories("web", [])).toBe(true)
+    expect(matchesProjectRepositories("mono", ["mono:app"])).toBe(true)
+    expect(matchesProjectRepositories("web", ["mono:app"])).toBe(false)
+
+    expect(matchesRepository("mono", "app", ["mono:app"])).toBe(true)
+    expect(matchesRepository("mono", "docs", ["mono:app"])).toBe(false)
+    expect(matchesRepository("mono", "app", ["mono"])).toBe(false)
+
+    expect(toggleRepositoryFilter(["web"], "mono:app", true)).toStrictEqual(["web", "mono:app"])
+    expect(toggleRepositoryFilter(["web", "mono:app"], "web", false)).toStrictEqual(["mono:app"])
+
+    expect(
+      samePullRequestFilters(
+        { ...defaultPullRequestFilters, repositories: ["web", "mono:app"] },
+        { ...defaultPullRequestFilters, repositories: ["mono:app", "web"] },
+      ),
+    ).toBe(true)
+    expect(
+      samePullRequestFilters(
+        { ...defaultPullRequestFilters, repositories: ["web"] },
+        { ...defaultPullRequestFilters, repositories: [] },
+      ),
+    ).toBe(false)
+
+    const legacy = JSON.stringify({
+      involvement: "reviewing",
+      drafts: "all",
+      review: "any",
+      checks: "any",
+      query: "",
+    })
+    const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(PullRequestFilters))(legacy)
+    expect(Option.getOrUndefined(decoded)).toStrictEqual({
+      ...defaultPullRequestFilters,
+      involvement: "reviewing",
+    })
   })
 })
