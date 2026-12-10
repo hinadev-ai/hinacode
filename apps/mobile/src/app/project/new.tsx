@@ -123,6 +123,7 @@ export default function AddProjectScreen() {
             added.current = null
           }}
           placeholder={copy("mobile_project_source_placeholder")}
+          hint={repository === null ? copy("mobile_project_folder_hint") : undefined}
           monospace
           autoFocus
           editable={!busy}
@@ -143,6 +144,7 @@ export default function AddProjectScreen() {
             label={copy("mobile_project_clone_to")}
             value={cloneFolder}
             onChangeText={setCloneTo}
+            hint={copy("mobile_project_clone_hint")}
             monospace
             editable={!busy}
             returnKeyType="go"
@@ -160,9 +162,6 @@ export default function AddProjectScreen() {
           returnKeyType="go"
           onSubmitEditing={() => void submit()}
         />
-        <Text style={[styles.hint, { color: theme.textMuted }]}>
-          {copy(repository === null ? "mobile_project_folder_hint" : "mobile_project_clone_hint")}
-        </Text>
         {error !== null && <Notice text={error} tone="danger" />}
         <Button
           testID="add-project-submit"

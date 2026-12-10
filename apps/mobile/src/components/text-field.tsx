@@ -8,8 +8,9 @@ export function TextField({
   label,
   optional = false,
   monospace = false,
+  hint,
   ...input
-}: TextInputProps & { id: string; label: string; optional?: boolean; monospace?: boolean }) {
+}: TextInputProps & { id: string; label: string; optional?: boolean; monospace?: boolean; hint?: string }) {
   const theme = useTheme()
   return (
     <View style={styles.field}>
@@ -23,6 +24,7 @@ export function TextField({
         testID={id}
         accessibilityLabel={label}
         accessibilityLabelledBy={`${id}-label`}
+        accessibilityHint={hint}
         placeholderTextColor={theme.textMuted}
         autoCapitalize="none"
         autoCorrect={false}
@@ -35,6 +37,7 @@ export function TextField({
         ]}
         {...input}
       />
+      {hint !== undefined && <Text style={[styles.hint, { color: theme.textMuted }]}>{hint}</Text>}
     </View>
   )
 }
@@ -52,4 +55,5 @@ const styles = StyleSheet.create({
   },
   mono: { fontFamily: mono, fontSize: 14 },
   multiline: { minHeight: 140, maxHeight: 280, paddingVertical: 12, lineHeight: 22, textAlignVertical: "top" },
+  hint: { fontSize: 13, lineHeight: 18 },
 })
