@@ -420,6 +420,7 @@ const make = Effect.gen(function* () {
             ignored_repositories = ${JSON.stringify(project.ignoredRepositories)}, updated_at = ${yield* nowIso}
         WHERE id = ${project.id}
       `.pipe(Effect.mapError(persistence("projects.saveRepositorySettings")))
+      yield* events.publish({ type: "projects.changed" })
     })
 
   const addRepositoryFolder = (id: string, input: string) =>
@@ -470,8 +471,8 @@ const make = Effect.gen(function* () {
 
   const rememberRepositories = (id: string, names: ReadonlyArray<string>) =>
     sql`UPDATE project SET last_repositories = ${JSON.stringify(names)} WHERE id = ${id}`.pipe(
-      Effect.asVoid,
       Effect.mapError(persistence("projects.rememberRepositories")),
+      Effect.andThen(events.publish({ type: "projects.changed" })),
     )
 
   return Projects.of({

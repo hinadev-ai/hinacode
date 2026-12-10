@@ -193,7 +193,6 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const artifacts = mentionableArtifacts(thread, allArtifacts, projects)
   const refreshCommands = useAtomRefresh(commandsAtom(key))
   const refreshRootBranch = useAtomRefresh(currentBranchAtom(thread.projectId))
-  const refreshProjects = useAtomRefresh(projectsAtom)
   const busy = isThreadBusy(thread.status)
   const hasDraft = hasText || attachments.length > 0 || comments.length > 0 || quotes.length > 0
   const canSend = hasDraft && !isSending && !isStaging
@@ -240,7 +239,6 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
         setError(errorMessage(cause))
       })
       if (sent.workspace?.mode === "local") refreshRootBranch()
-      if (repositories !== undefined) refreshProjects()
     })
   }
 

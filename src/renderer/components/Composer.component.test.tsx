@@ -269,17 +269,6 @@ test("a new thread in a folder of repositories picks which repositories get a wo
     })
 })
 
-test("the next new thread starts from the repositories this send picked", async () => {
-  const thread = unstartedIn("multi-next", "acme")
-  useDrafts.getState().setText(thread.id, "Add the field")
-  await render(<Composer thread={thread} />)
-  await page.getByRole("checkbox", { name: "Worktree" }).click()
-  const listed = calls.filter((call) => call.method === "projects.list").length
-  await page.getByRole("button", { name: "Send", exact: true }).click()
-
-  await expect.poll(() => calls.filter((call) => call.method === "projects.list").length).toBeGreaterThan(listed)
-})
-
 test("a repository cloned since the project list loaded can be picked and is sent", async () => {
   const thread = unstartedIn("multi-cloned", "cloned")
   useDrafts.getState().setText(thread.id, "Add the field")

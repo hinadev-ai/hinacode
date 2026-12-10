@@ -479,6 +479,28 @@ describe("Projects.rememberRepositories", () => {
   )
 })
 
+describe("projects.changed", () => {
+  it.live("is published when a repository folder or the remembered selection changes", () => {
+    const published: Array<PushEvent> = []
+    const recording = Layer.succeed(Events, { publish: (event) => Effect.sync(() => void published.push(event)) })
+    return Effect.gen(function* () {
+      const root = emptyDir()
+      committedRepo(join(root, "web"))
+      const sdk = committedRepo(join(emptyDir(), "sdk"))
+      const project = yield* projectAt(root)
+      const changes = () => published.filter((event) => event.type === "projects.changed").length
+      const created = changes()
+
+      yield* Projects.use((projects) => projects.addRepositoryFolder(project.id, sdk))
+      expect(changes()).toBe(created + 1)
+      yield* Projects.use((projects) => projects.setRepositoryIgnored(project.id, "web", true))
+      expect(changes()).toBe(created + 2)
+      yield* Projects.use((projects) => projects.rememberRepositories(project.id, ["sdk"]))
+      expect(changes()).toBe(created + 3)
+    }).pipe(Effect.provide(withGitHubMock({}, recording)))
+  })
+})
+
 describe("Projects.create", () => {
   it.live("creates a folder that does not exist yet", () =>
     Effect.gen(function* () {
