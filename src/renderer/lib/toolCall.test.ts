@@ -121,6 +121,17 @@ describe("summarizeActivities", () => {
     ).toStrictEqual([{ prefix: "Ran 1 command" }, { prefix: "read", target: "hinacode.webp" }])
   })
 
+  test("leaves failed calls to the failed count instead of describing them as done", () => {
+    const failed = (name: string, input: unknown) => ({ ...call(name, input), status: "error" as const })
+    const calls = [
+      call("Read", { file_path: "src/a.ts" }),
+      failed("Read", { file_path: "src/missing.ts" }),
+      failed("mcp__hinacode__publish_artifact", { title: "Report" }),
+    ]
+    expect(summarizeActivities(calls)).toBe("Read a.ts")
+    expect(summarizeActivities([failed("Edit", { file_path: "a.ts", old_string: "a", new_string: "b" })])).toBe("")
+  })
+
   test("summarizes reasoning-only groups as Thought", () => {
     expect(summarizeActivities([thinking("Look first.")])).toBe("Thought")
   })
