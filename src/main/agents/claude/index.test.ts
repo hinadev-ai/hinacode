@@ -1166,6 +1166,37 @@ describe("Claude background tasks", () => {
     ),
   )
 
+  it.effect("tells the agent again after a compaction summarizes the update away", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        yield* runTurn()
+        const renamed = turnInput({ instructions: "Work in hinacode on fix/renamed" })
+        const update = `${instructionsUpdate("Work in hinacode", "Work in hinacode on fix/renamed")}\n\nHello`
+
+        yield* runTurn(renamed)
+        sdk.respond = (cli) =>
+          cli.push(
+            init("session-1"),
+            {
+              type: "system",
+              subtype: "compact_boundary",
+              compact_metadata: { trigger: "manual", pre_tokens: 1000, post_tokens: 100 },
+            },
+            succeeded,
+          )
+        yield* runTurn({ ...renamed, prompt: "/compact" })
+        sdk.respond = completeWith(succeeded)
+        yield* runTurn(renamed)
+        expect(latestCli().prompts.map((prompt) => prompt.message.content)).toStrictEqual([
+          "Hello",
+          update,
+          "/compact",
+          update,
+        ])
+      }),
+    ),
+  )
+
   it.effect("closes an idle CLI 60 seconds after a wakeup that never fires", () =>
     lifecycle(
       Effect.gen(function* () {

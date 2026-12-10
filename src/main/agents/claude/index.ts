@@ -672,6 +672,8 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
           instructions: session.instructions,
         })
       }
+      if (message.type === "system" && message.subtype === "compact_boundary")
+        session.instructions.told = session.instructions.system
       for (const event of mapMessage(message, session, new Date().toISOString())) {
         if (event.type === "turn_failed" && event.sessionLost) {
           session.sessionId = null
