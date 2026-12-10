@@ -68,11 +68,13 @@ const TranscriptContext = createContext<{
   readonly showElapsedTime: boolean
   readonly commands: ReadonlyArray<AgentCommand>
   readonly turnChanges: boolean
+  readonly waitingOnUser: boolean
 }>({
   providerLabel: "",
   showElapsedTime: true,
   commands: [],
   turnChanges: false,
+  waitingOnUser: false,
 })
 
 const LastMessageContext = createContext<string | undefined>(undefined)
@@ -88,6 +90,7 @@ export function MessageList({
   showElapsedTime = true,
   commands = NO_COMMANDS,
   turnChanges = false,
+  waitingOnUser = false,
   onQuote,
 }: {
   messages: ReadonlyArray<Message>
@@ -98,9 +101,10 @@ export function MessageList({
   alignItemsAtEnd?: boolean
   showElapsedTime?: boolean
   turnChanges?: boolean
+  waitingOnUser?: boolean
   onQuote?: (text: string) => void
 }) {
-  const transcript = { providerLabel, showElapsedTime, commands, turnChanges }
+  const transcript = { providerLabel, showElapsedTime, commands, turnChanges, waitingOnUser }
   const ownRef = useRef<LegendListRef>(null)
   const ref = listRef ?? ownRef
   const viewportRef = useRef<HTMLDivElement>(null)
@@ -424,6 +428,8 @@ function AssistantParts({
   showElapsedTime: boolean
   writingIndex?: number
 }) {
+  const { waitingOnUser } = use(TranscriptContext)
+  const latest = use(LastMessageContext) === message.id
   return blocks.map((block, position) => {
     const { index } = block
     if (block.type === "activity") {
@@ -434,6 +440,7 @@ function AssistantParts({
           parts={block.parts}
           streaming={streaming}
           trailing={position === blocks.length - 1 && writingIndex === undefined}
+          waitingOnUser={waitingOnUser && latest}
           startedAt={message.createdAt}
           showElapsedTime={showElapsedTime}
         />
