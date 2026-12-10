@@ -160,6 +160,7 @@
   "context_menu_select_all": "すべて選択",
   "tool_status_running": "実行中",
   "tool_status_error": "失敗",
+  "tool_status_denied": "拒否",
   "tool_input": "入力",
   "tool_output": "出力",
   "tool_no_output": "出力はまだありません",
@@ -1374,6 +1375,16 @@
       "match": {
         "countPlural=one": "{count} 件失敗",
         "countPlural=other": "{count} 件失敗"
+      }
+    }
+  ],
+  "tool_commands_denied": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} 件拒否",
+        "countPlural=other": "{count} 件拒否"
       }
     }
   ],
