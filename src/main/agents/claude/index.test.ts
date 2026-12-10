@@ -7,6 +7,7 @@ import { vi } from "vitest"
 import { Effect, Fiber, Layer, Option, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import type { AgentEvent, RunTurnInput } from "../../../shared/agent.ts"
+import { instructionsUpdate } from "../instructions.ts"
 import { signedOut, signedOutMessage } from "./fixtures/transcript.ts"
 import { usageLimitResult } from "./fixtures/usageLimit.ts"
 import type { GatewayModel, GatewayTarget } from "../magpie/gateway.ts"
@@ -1123,6 +1124,44 @@ describe("Claude background tasks", () => {
         expect(events.map((event) => event.type)).not.toContain("turn_failed")
         expect(sdk.clis).toHaveLength(1)
         expect(latestCli().close).not.toHaveBeenCalled()
+      }),
+    ),
+  )
+
+  it.effect("resumes a conversation with the system prompt it began with", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        yield* runTurn()
+        yield* TestClock.adjust(TTL)
+        yield* settle
+
+        yield* runTurn(turnInput({ instructions: "Work in hinacode on fix/renamed" }))
+        expect(sdk.clis).toHaveLength(2)
+        expect(latestCli().options.resume).toBe("session-1")
+        expect(latestCli().options.systemPrompt).toMatchObject({ append: "Work in hinacode" })
+        expect(latestCli().prompts[0]?.message.content).toBe(
+          `${instructionsUpdate("Work in hinacode", "Work in hinacode on fix/renamed")}\n\nHello`,
+        )
+      }),
+    ),
+  )
+
+  it.effect("tells the agent once, with its next prompt, that its instructions changed", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        yield* runTurn()
+        const renamed = turnInput({ instructions: "Work in hinacode on fix/renamed" })
+
+        yield* runTurn({ ...renamed, prompt: "/compact" })
+        yield* runTurn(renamed)
+        yield* runTurn(renamed)
+        expect(sdk.clis).toHaveLength(1)
+        expect(latestCli().prompts.map((prompt) => prompt.message.content)).toStrictEqual([
+          "Hello",
+          "/compact",
+          `${instructionsUpdate("Work in hinacode", "Work in hinacode on fix/renamed")}\n\nHello`,
+          "Hello",
+        ])
       }),
     ),
   )
