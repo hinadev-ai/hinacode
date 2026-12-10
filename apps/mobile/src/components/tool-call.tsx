@@ -2,6 +2,7 @@ import { useAtomMount } from "@effect/atom-react"
 import {
   activeActivityState,
   countUnfinished,
+  activityOf,
   hasCollapsibleToolDetails,
   type IndexedActivityPart,
   isCollapsibleActivityGroup,
@@ -73,6 +74,7 @@ export function ActivityGroup({
   threadId,
   streaming = false,
   trailing = false,
+  waitingOnUser = false,
   startedAt,
   showElapsedTime = true,
 }: {
@@ -80,45 +82,59 @@ export function ActivityGroup({
   threadId: string
   streaming?: boolean
   trailing?: boolean
+  waitingOnUser?: boolean
   startedAt?: string
   showElapsedTime?: boolean
 }) {
   const theme = useTheme()
   const [open, setOpen] = useState(false)
   const activityParts = parts.map(({ part }) => part)
-  const active = activeActivityState(activityParts, { streaming, trailing, fallbackStartedAt: startedAt })
+  const active = activeActivityState(activityParts, {
+    streaming,
+    trailing,
+    waitingOnUser,
+    fallbackStartedAt: startedAt,
+  })
   const { failed, denied } = countUnfinished(activityParts)
+  const editedPaths = new Set(
+    activityParts.flatMap((part) => {
+      if (part.type !== "tool_call") return []
+      const { category, target } = activityOf(part, () => "")
+      return (category === "edit" || category === "write") && target !== null ? [target] : []
+    }),
+  )
 
   const phrases = active.kind !== "done" ? [runningActivityLabel(active)] : summarizeActivityPhrases(activityParts)
   const summaryText = phrases.map(formatActivityPhrase).join(", ")
   const failedText = active.kind === "done" && failed > 0 ? copyPlural("tool_commands_failed", failed) : null
   const deniedText = active.kind === "done" && denied > 0 ? copyPlural("tool_commands_denied", denied) : null
+  const busy = active.kind === "running" || active.kind === "thinking"
   const labelRow = (
-    <>
-      {active.kind !== "done" ? (
-        <>
-          <Spinner size={14} color={theme.primary} />
-          <Pulse numberOfLines={1} text={summaryText} style={styles.label} />
-        </>
-      ) : (
-        <SummaryPhrases phrases={phrases} />
-      )}
-      {active.kind !== "done" && showElapsedTime && active.startedAt !== undefined && (
-        <RunningDuration startedAt={active.startedAt} />
-      )}
-      {failedText !== null && (
-        <View style={styles.badge}>
-          <Icon name="Warning" size={ICON_SIZE} color={theme.danger} />
-          <Text style={[styles.failure, styles.tabular, { color: theme.danger }]}>{failedText}</Text>
-        </View>
-      )}
-      {deniedText !== null && (
-        <View style={styles.badge}>
-          <Text style={[styles.failure, styles.tabular, { color: theme.textMuted }]}>{deniedText}</Text>
-        </View>
-      )}
-    </>
-  )
+  <>
+    {busy ? (
+      <>
+        <Spinner size={14} color={theme.primary} />
+        <Pulse numberOfLines={1} text={summaryText} style={styles.label} />
+      </>
+    ) : (
+      <SummaryPhrases phrases={phrases} />
+    )}
+    {busy && showElapsedTime && active.startedAt !== undefined && (
+      <RunningDuration startedAt={active.startedAt} />
+    )}
+    {failedText !== null && (
+      <View style={styles.badge}>
+        <Icon name="Warning" size={ICON_SIZE} color={theme.danger} />
+        <Text style={[styles.failure, styles.tabular, { color: theme.danger }]}>{failedText}</Text>
+      </View>
+    )}
+    {deniedText !== null && (
+      <View style={styles.badge}>
+        <Text style={[styles.failure, styles.tabular, { color: theme.textMuted }]}>{deniedText}</Text>
+      </View>
+    )}
+  </>
+)
 
   if (!isCollapsibleActivityGroup(activityParts)) {
     return <View style={styles.groupRow}>{labelRow}</View>
@@ -146,7 +162,7 @@ export function ActivityGroup({
               part.type === "tool_call" ? (
                 <ToolCallRow key={part.callId} call={part} threadId={threadId} />
               ) : part.type === "file_change" ? (
-                <FileChangeRow key={index} path={part.path} />
+                !editedPaths.has(part.path) && <FileChangeRow key={index} path={part.path} />
               ) : (
                 <ReasoningRow key={index} text={part.text} />
               ),

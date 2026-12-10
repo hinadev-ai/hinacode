@@ -319,6 +319,7 @@ const namedFileCategories = new Set<ActivityCategory>(["read", "write", "edit"])
 
 export function runningActivityLabel(state: Exclude<ActiveActivityState, { kind: "done" }>): ActivitySummaryPhrase {
   if (state.kind === "thinking") return { prefix: m.activity_thinking() }
+  if (state.kind === "waiting") return { prefix: m.activity_waiting() }
   const { category, target, server = "" } = activityOf(state.call)
   const entry = activities[category]
   if (namedFileCategories.has(category) && target !== null && entry.verb !== null) {

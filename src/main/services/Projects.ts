@@ -189,6 +189,7 @@ const make = Effect.gen(function* () {
         Effect.mapError(mapWriteError("projects.create", input.rootPath)),
       )
       yield* Cache.invalidate(repositories, input.rootPath)
+      yield* events.publish({ type: "projects.changed" })
       return { ...row, linearReview, actions }
     })
 
@@ -317,6 +318,7 @@ const make = Effect.gen(function* () {
       `.pipe(Effect.mapError(mapWriteError("projects.update", next.rootPath)))
       yield* Cache.invalidate(repositories, current.rootPath)
       yield* Cache.invalidate(repositories, next.rootPath)
+      yield* events.publish({ type: "projects.changed" })
       return next
     })
 
@@ -349,7 +351,10 @@ const make = Effect.gen(function* () {
     icon,
     ensureChats,
     remove: (id) =>
-      sql`DELETE FROM project WHERE id = ${id}`.pipe(Effect.asVoid, Effect.mapError(persistence("projects.delete"))),
+      sql`DELETE FROM project WHERE id = ${id}`.pipe(
+        Effect.mapError(persistence("projects.delete")),
+        Effect.andThen(events.publish({ type: "projects.changed" })),
+      ),
   })
 })
 

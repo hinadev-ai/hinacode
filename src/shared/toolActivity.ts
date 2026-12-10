@@ -61,6 +61,7 @@ export type ActiveActivityState =
   | { readonly kind: "done" }
   | { readonly kind: "running"; readonly call: ToolCall; readonly startedAt: string | undefined }
   | { readonly kind: "thinking"; readonly startedAt: string | undefined }
+  | { readonly kind: "waiting" }
 
 export function countUnfinished(parts: ReadonlyArray<ActivityPart>) {
   const errors = parts.filter((part) => part.type === "tool_call" && part.status === "error")
@@ -84,8 +85,14 @@ export function isCollapsibleActivityGroup(parts: ReadonlyArray<ActivityPart>): 
 
 export function activeActivityState(
   parts: ReadonlyArray<ActivityPart>,
-  options: { readonly streaming: boolean; readonly trailing: boolean; readonly fallbackStartedAt?: string },
+  options: {
+    readonly streaming: boolean
+    readonly trailing: boolean
+    readonly waitingOnUser?: boolean
+    readonly fallbackStartedAt?: string
+  },
 ): ActiveActivityState {
+  if (options.waitingOnUser === true && options.streaming && options.trailing) return { kind: "waiting" }
   let running: ToolCall | undefined
   let earliestStart: string | undefined
   for (const part of parts) {

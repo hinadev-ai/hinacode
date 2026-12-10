@@ -459,6 +459,9 @@ function ActiveActivityLabel({
   active: Exclude<ActiveActivityState, { kind: "done" }>
   showElapsedTime: boolean
 }) {
+  if (active.kind === "waiting") {
+    return <span className="min-w-0 truncate">{formatActivityPhrase(runningActivityLabel(active))}</span>
+  }
   return (
     <>
       <WorkingDots className="me-0.5" />
@@ -561,6 +564,7 @@ export function ActivityGroup({
   parts,
   streaming = false,
   trailing = false,
+  waitingOnUser = false,
   startedAt,
   showElapsedTime = true,
 }: {
@@ -568,11 +572,17 @@ export function ActivityGroup({
   parts: ReadonlyArray<IndexedActivityPart>
   streaming?: boolean
   trailing?: boolean
+  waitingOnUser?: boolean
   startedAt?: string
   showElapsedTime?: boolean
 }) {
   const activityParts = parts.map(({ part }) => part)
-  const active = activeActivityState(activityParts, { streaming, trailing, fallbackStartedAt: startedAt })
+  const active = activeActivityState(activityParts, {
+    streaming,
+    trailing,
+    waitingOnUser,
+    fallbackStartedAt: startedAt,
+  })
   const { failed, denied } = countUnfinished(activityParts)
   const reveal = useUi((state) => state.findReveal)
   const revealHere =

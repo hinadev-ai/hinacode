@@ -1440,6 +1440,7 @@
   "tool_verb_artifact_done": "已发布",
   "activity_thought": "已思考",
   "activity_thinking": "正在思考",
+  "activity_waiting": "等待你处理",
   "activity_running_command": "正在运行 命令",
   "activity_running_read": "正在读取 文件",
   "activity_running_write": "正在写入 文件",
