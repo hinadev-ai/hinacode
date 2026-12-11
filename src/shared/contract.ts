@@ -63,6 +63,7 @@ import {
   QueuedMessage,
   ScheduledMessage,
   Routine,
+  BotItem,
   Changes,
   UndoneTurn,
   ChangesScope,
@@ -861,6 +862,11 @@ export const RpcMethods = {
   "attachments.read": rpc(Schema.Struct({ path: Schema.String }), Schema.Struct({ dataUrl: Schema.String })),
   "dialog.pickFiles": rpc(Schema.Void, Schema.Array(Schema.String)),
   "routines.list": rpc(Schema.Void, Schema.Array(Routine)),
+  "bots.items": rpc(Schema.Struct({ projectId: Schema.String }), Schema.Array(BotItem)),
+  "bots.answer": rpc(
+    Schema.Struct({ projectId: Schema.String, number: Schema.Number, text: Schema.String.check(Schema.isNonEmpty()) }),
+    BotItem,
+  ),
   "artifacts.list": rpc(Schema.Void, Schema.Array(Artifact)),
   "artifacts.file": rpc(
     Schema.Struct({ id: Schema.String, path: Schema.String }),
@@ -1181,6 +1187,8 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "attachments.read": "read",
   "dialog.pickFiles": "mutation",
   "routines.list": "read",
+  "bots.items": "read",
+  "bots.answer": "mutation",
   "artifacts.list": "read",
   "artifacts.file": "read",
   "artifacts.export": "mutation",
@@ -1337,6 +1345,7 @@ export const PushEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("worktree.setupLog"), id: Schema.String, chunk: Schema.String }),
   Schema.Struct({ type: Schema.Literal("project.cloneProgress"), cloneId: Schema.String, progress: CloneProgress }),
   Schema.Struct({ type: Schema.Literal("projects.changed") }),
+  Schema.Struct({ type: Schema.Literal("bot.items.changed"), projectId: Schema.String }),
   Schema.Struct({
     type: Schema.Literal("worktree.setupNotice"),
     id: Schema.String,

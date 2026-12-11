@@ -43,6 +43,7 @@ import * as Linear from "./services/Linear.ts"
 import * as Messages from "./services/Messages.ts"
 import * as Ports from "./services/Ports.ts"
 import * as SystemResources from "./services/SystemResources.ts"
+import * as BotItems from "./services/BotItems.ts"
 import * as Bots from "./services/Bots.ts"
 import * as Projects from "./services/Projects.ts"
 import * as PullRequestGuides from "./services/PullRequestGuides.ts"
@@ -118,12 +119,16 @@ export const makeTestAppLayer = (
     peers,
     unavailableDevicesLayer,
   ).pipe(Layer.provide(domain))
-  const agents = AgentRunner.layer.pipe(
-    Layer.provide(providers),
+  const agents = BotItems.layer.pipe(
     Layer.provideMerge(
-      Layer.succeed(ThreadNaming, { nameFromPrompt: () => Effect.void, regenerateTitle: () => Effect.die("unused") }),
+      AgentRunner.layer.pipe(
+        Layer.provide(providers),
+        Layer.provideMerge(
+          Layer.succeed(ThreadNaming, { nameFromPrompt: () => Effect.void, regenerateTitle: () => Effect.die("unused") }),
+        ),
+        Layer.provideMerge(Layer.mergeAll(domain, features)),
+      ),
     ),
-    Layer.provideMerge(Layer.mergeAll(domain, features)),
   )
   const logins = AgentLogins.layer(join(dirname(dbPath), "cache")).pipe(
     Layer.provide(Layer.mergeAll(providers, agents)),

@@ -183,6 +183,8 @@
   "tool_own_create_thread": "スレッドを作成",
   "tool_own_list_machines": "マシンを一覧表示",
   "tool_own_list_threads": "スレッドを一覧表示",
+  "tool_own_list_bot_items": "ボットの項目を一覧表示",
+  "tool_own_save_bot_item": "ボットの項目を保存",
   "tool_own_search_threads": "スレッドを検索",
   "tool_own_read_thread": "スレッドを読む",
   "tool_own_send_to_thread": "スレッドに送信",

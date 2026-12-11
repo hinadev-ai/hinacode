@@ -196,6 +196,8 @@ export const routes: Record<RpcMethod, Route> = {
   "threads.draft": owner("project", "projectId"),
   "worktrees.create": owner("project", "projectId"),
   "routines.create": owner("project", "projectId"),
+  "bots.items": owner("project", "projectId"),
+  "bots.answer": owner("project", "projectId"),
   "commands.forProject": owner("project", "projectId"),
   "github.repository": owner("project", "projectId"),
   "threads.update": owner("thread", "id"),
