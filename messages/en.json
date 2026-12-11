@@ -183,6 +183,8 @@
   "tool_own_create_thread": "Create thread",
   "tool_own_list_machines": "List machines",
   "tool_own_list_threads": "List threads",
+  "tool_own_list_bot_items": "List bot items",
+  "tool_own_save_bot_item": "Save bot item",
   "tool_own_search_threads": "Search threads",
   "tool_own_read_thread": "Read thread",
   "tool_own_send_to_thread": "Send to thread",

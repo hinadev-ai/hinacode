@@ -60,6 +60,8 @@ const ownToolLabels = new Map<string, () => string>([
   ["create_thread", m.tool_own_create_thread],
   ["list_machines", m.tool_own_list_machines],
   ["list_threads", m.tool_own_list_threads],
+  ["list_bot_items", m.tool_own_list_bot_items],
+  ["save_bot_item", m.tool_own_save_bot_item],
   ["search_threads", m.tool_own_search_threads],
   ["read_thread", m.tool_own_read_thread],
   ["send_to_thread", m.tool_own_send_to_thread],

@@ -1,0 +1,228 @@
+import { randomUUID } from "node:crypto"
+import { Context, Effect, Layer, Option, Schema } from "effect"
+import { SqlClient, SqlSchema } from "effect/sql"
+import { BotItem, BotItemStatus, isBotItemOpen } from "../../shared/domain.ts"
+import { AgentRunner, type SendError } from "./AgentRunner.ts"
+import { nowIso } from "./clock.ts"
+import { type CommandError } from "./Git.ts"
+import { Events } from "./Events.ts"
+import { type NotFoundError, type PersistenceError, persistence } from "./errors.ts"
+import { newThreadOptions, newThreadProvider } from "./newThread.ts"
+import { Settings } from "./Settings.ts"
+import { Threads } from "./Threads.ts"
+
+export class BotItemError extends Schema.TaggedError<BotItemError>()("BotItemError", {
+  message: Schema.String,
+}) {}
+
+export interface SaveBotItem {
+  readonly projectId: string
+  readonly threadId: string
+  readonly number?: number | undefined
+  readonly title?: string | undefined
+  readonly status?: BotItemStatus | undefined
+  readonly note?: string | null | undefined
+  readonly question?: string | undefined
+  readonly options?: ReadonlyArray<string> | undefined
+}
+
+export interface BotAnswer {
+  readonly projectId: string
+  readonly number: number
+  readonly text: string
+}
+
+export class BotItems extends Context.Service<
+  BotItems,
+  {
+    readonly list: (
+      projectId: string,
+      options?: { readonly all?: boolean },
+    ) => Effect.Effect<ReadonlyArray<BotItem>, PersistenceError>
+    readonly save: (input: SaveBotItem) => Effect.Effect<BotItem, PersistenceError | BotItemError>
+    readonly answer: (
+      input: BotAnswer,
+    ) => Effect.Effect<BotItem, PersistenceError | NotFoundError | CommandError | BotItemError | SendError>
+  }
+>()("hinacode/BotItems") {}
+
+const { ask: _ask, ...itemFields } = BotItem.fields
+
+const BotItemRow = Schema.Struct({
+  ...itemFields,
+  question: Schema.NullOr(Schema.String),
+  options: Schema.fromJsonString(Schema.Array(Schema.String)),
+})
+
+const fromRow = ({ question, options, ...row }: typeof BotItemRow.Type): BotItem => ({
+  ...row,
+  ask: question === null ? null : { question, options },
+})
+
+const STATUS_ORDER: Record<BotItemStatus, number> = {
+  needs_you: 0,
+  in_progress: 1,
+  waiting: 2,
+  done: 3,
+  cancelled: 4,
+}
+
+export const answerMessage = (item: BotItem, question: string, answer: string) =>
+  `[HinaCode] Your owner answered item #${item.number} "${item.title}".\nQuestion: ${question}\nAnswer: ${answer}`
+
+const blankToNull = (text: string | null | undefined) => (text?.trim() ? text.trim() : null)
+
+const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient
+  const events = yield* Events
+  const threads = yield* Threads
+  const runner = yield* AgentRunner
+  const settingsContext = yield* Effect.context<Settings>()
+
+  const findAll = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: BotItemRow,
+    execute: (projectId) => sql`SELECT * FROM bot_item WHERE project_id = ${projectId} ORDER BY number`,
+  })
+  const findOne = SqlSchema.findOneOption({
+    Request: Schema.Struct({ projectId: Schema.String, number: Schema.Number }),
+    Result: BotItemRow,
+    execute: ({ projectId, number }) =>
+      sql`SELECT * FROM bot_item WHERE project_id = ${projectId} AND number = ${number}`,
+  })
+  const nextNumber = SqlSchema.findOne({
+    Request: Schema.String,
+    Result: Schema.Struct({ next: Schema.Number }),
+    execute: (projectId) =>
+      sql`SELECT COALESCE(MAX(number), 0) + 1 AS next FROM bot_item WHERE project_id = ${projectId}`,
+  })
+
+  const changed = (projectId: string) => events.publish({ type: "bot.items.changed", projectId })
+
+  const find = (projectId: string, number: number) =>
+    findOne({ projectId, number }).pipe(
+      Effect.mapError(persistence("botItems.find")),
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.fail(new BotItemError({ message: `This bot has no item #${number}.` })),
+          onSome: (row) => Effect.succeed(fromRow(row)),
+        }),
+      ),
+    )
+
+  const write = (item: BotItem) =>
+    sql`UPDATE bot_item SET ${sql.update({
+      threadId: item.threadId,
+      title: item.title,
+      status: item.status,
+      note: item.note,
+      question: item.ask?.question ?? null,
+      options: JSON.stringify(item.ask?.options ?? []),
+      updatedAt: item.updatedAt,
+    })} WHERE id = ${item.id}`.pipe(Effect.mapError(persistence("botItems.write")))
+
+  const list = (projectId: string, { all = false }: { readonly all?: boolean } = {}) =>
+    findAll(projectId).pipe(
+      Effect.mapError(persistence("botItems.list")),
+      Effect.map((rows) =>
+        rows
+          .map(fromRow)
+          .filter((item) => all || isBotItemOpen(item))
+          .toSorted((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status]),
+      ),
+    )
+
+  const save = (input: SaveBotItem) =>
+    Effect.gen(function* () {
+      const current = input.number === undefined ? undefined : yield* find(input.projectId, input.number)
+      const title = blankToNull(input.title) ?? current?.title
+      if (title === undefined) return yield* new BotItemError({ message: "A new item needs a title." })
+      const question = blankToNull(input.question)
+      if (question !== null && input.status !== undefined && input.status !== "needs_you") {
+        return yield* new BotItemError({ message: "Pass a question only with status needs_you, or leave status out." })
+      }
+      const status = question === null ? (input.status ?? current?.status ?? "in_progress") : "needs_you"
+      const asked = status === "needs_you" ? (question ?? current?.ask?.question) : undefined
+      if (status === "needs_you" && asked === undefined) {
+        return yield* new BotItemError({ message: "Needs you needs a question for your owner." })
+      }
+      const options =
+        input.options?.flatMap((option) => blankToNull(option) ?? []) ??
+        (question === null ? (current?.ask?.options ?? []) : [])
+      const now = yield* nowIso
+      const item: BotItem = {
+        id: current?.id ?? randomUUID(),
+        projectId: input.projectId,
+        number: current?.number ?? 0,
+        threadId: current === undefined ? input.threadId : current.threadId,
+        title,
+        status,
+        note: input.note === undefined ? (current?.note ?? null) : blankToNull(input.note),
+        ask: asked === undefined ? null : { question: asked, options },
+        createdAt: current?.createdAt ?? now,
+        updatedAt: now,
+      }
+      const saved =
+        current === undefined
+          ? yield* Effect.gen(function* () {
+              const { next } = yield* nextNumber(input.projectId)
+              const inserted = { ...item, number: next }
+              const { ask, ...row } = inserted
+              yield* sql`INSERT INTO bot_item ${sql.insert({
+                ...row,
+                question: ask?.question ?? null,
+                options: JSON.stringify(ask?.options ?? []),
+              })}`
+              return inserted
+            }).pipe(sql.withTransaction, Effect.mapError(persistence("botItems.create")))
+          : yield* Effect.as(write(item), item)
+      yield* changed(input.projectId)
+      return saved
+    })
+
+  const stillThere = (threadId: string) =>
+    threads.get(threadId).pipe(
+      Effect.map((thread) => thread.status !== "archived"),
+      Effect.catchTag("NotFoundError", () => Effect.succeed(false)),
+    )
+
+  const deliver = (item: BotItem, text: string) =>
+    Effect.gen(function* () {
+      if (
+        item.threadId !== null &&
+        (yield* runner.steerWhen({ threadId: item.threadId, text, attachments: [], when: stillThere(item.threadId) }))
+      ) {
+        return item.threadId
+      }
+      const provider = yield* Effect.provide(newThreadProvider, settingsContext)
+      const defaults = yield* newThreadOptions(provider).pipe(
+        Effect.provide(settingsContext),
+        Effect.provideService(AgentRunner, runner),
+      )
+      const thread = yield* threads.create({ projectId: item.projectId, title: item.title, provider, ...defaults })
+      yield* events.publish({ type: "thread.updated", thread })
+      yield* runner.send(thread.id, text, [])
+      return thread.id
+    })
+
+  const answer = ({ projectId, number, text }: BotAnswer) =>
+    Effect.gen(function* () {
+      const item = yield* find(projectId, number)
+      if (item.ask === null) {
+        return yield* new BotItemError({ message: `Item #${number} is not waiting on you.` })
+      }
+      const resumed: BotItem = { ...item, status: "in_progress", ask: null, updatedAt: yield* nowIso }
+      yield* write(resumed)
+      const threadId = yield* deliver(item, answerMessage(item, item.ask.question, text.trim())).pipe(
+        Effect.tapError(() => write(item)),
+      )
+      const answered = { ...resumed, threadId }
+      if (threadId !== item.threadId) yield* write(answered)
+      yield* changed(projectId)
+      return answered
+    })
+
+  return BotItems.of({ list, save, answer })
+})
+
+export const layer = Layer.effect(BotItems, make)

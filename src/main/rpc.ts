@@ -52,6 +52,7 @@ import { Ports } from "./services/Ports.ts"
 import { networkAddresses } from "./network.ts"
 import { RemoteAccess } from "./remote/access.ts"
 import { Relay } from "./remote/relay.ts"
+import { BotItems } from "./services/BotItems.ts"
 import { Bots } from "./services/Bots.ts"
 import { Projects } from "./services/Projects.ts"
 import { PullRequestGuides } from "./services/PullRequestGuides.ts"
@@ -75,6 +76,7 @@ import { Worktrees } from "./services/Worktrees.ts"
 export type AppServices =
   | AgentAccounts
   | Bots
+  | BotItems
   | AppConnections
   | BoatMachines
   | AgentLogins
@@ -666,6 +668,8 @@ const handlers: Handlers = {
   "dialog.pickFiles": (_, desktop) => desktop?.pickFiles ?? Effect.succeed([]),
 
   "routines.list": () => Routines.use((routines) => routines.list),
+  "bots.items": ({ projectId }) => BotItems.use((items) => items.list(projectId, { all: true })),
+  "bots.answer": (input) => BotItems.use((items) => items.answer(input)),
   "artifacts.list": () => Artifacts.use((artifacts) => artifacts.list),
   "artifacts.file": ({ id, path }) => Artifacts.use((artifacts) => artifacts.preview(id, path)),
   "artifacts.delete": ({ id }) => Artifacts.use((artifacts) => artifacts.remove(id)),
