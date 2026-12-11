@@ -2121,6 +2121,7 @@
   "mobile_files_no_lines": "没有包含“{query}”的行",
   "mobile_folder_missing": "桌面上找不到这个对话的文件夹，可能已被移动或删除。",
   "mobile_environment_version_mismatch": "{name} 的 HinaCode 版本与桌面端不同，请把两台都更新到最新版。",
+  "mobile_desktop_version_mismatch": "桌面端的 HinaCode 版本与手机不同，请把两边都更新到最新版。",
   "mobile_files_ripgrep_missing": "内容搜索需要桌面端安装 ripgrep (rg)，但那里没有安装。",
   "mobile_files_status_added": "新增",
   "mobile_files_status_modified": "修改",

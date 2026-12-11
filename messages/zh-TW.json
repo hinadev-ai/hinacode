@@ -2103,6 +2103,7 @@
   "mobile_files_no_lines": "沒有包含「{query}」的行",
   "mobile_folder_missing": "桌面上找不到這個討論串的資料夾，可能已被移動或刪除。",
   "mobile_environment_version_mismatch": "{name} 的 HinaCode 版本和桌面不同，請把兩台都更新到最新版。",
+  "mobile_desktop_version_mismatch": "桌面的 HinaCode 版本和手機不同，請把兩邊都更新到最新版。",
   "mobile_files_ripgrep_missing": "搜尋內容需要桌面端的 ripgrep (rg)，但那裡沒有安裝。",
   "mobile_files_status_added": "新增",
   "mobile_files_status_modified": "修改",
