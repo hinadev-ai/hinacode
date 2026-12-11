@@ -72,6 +72,10 @@ const requestFrom = (
   about: `On ${repository}#${issue.number}: ${issue.title} (${issue.html_url})`,
 })
 
+const repositoryIn = (path: string) => /^repos\/([^/?]+\/[^/?]+)/.exec(path)?.[1] ?? path.split("?")[0]
+
+const ghReason = (stderr: string) => stderr.trim().split("\n").at(-1)?.replace(/^gh: /, "") || "no answer"
+
 export const normalizeRepositories = (inputs: ReadonlyArray<string>) =>
   Effect.forEach(
     inputs.map((input) => input.trim()).filter((input) => input !== ""),
@@ -86,7 +90,12 @@ export const normalizeRepositories = (inputs: ReadonlyArray<string>) =>
 export const github = (api: GitHubApi, { pollSeconds = 60 }: Omit<GitHubOptions, "api"> = {}): Transport => {
   const get = <S extends Schema.Top & { readonly DecodingServices: never }>(path: string, schema: S) =>
     api.run(homedir(), ["api", path]).pipe(
-      Effect.mapError((error) => new BotTransportError({ message: `GitHub: ${error.message}` })),
+      Effect.mapError(
+        (error) =>
+          new BotTransportError({
+            message: `GitHub could not read ${repositoryIn(path)}: ${"stderr" in error ? ghReason(error.stderr) : error.message}`,
+          }),
+      ),
       Effect.flatMap((stdout) =>
         Schema.decodeUnknownEffect(Schema.fromJsonString(schema))(stdout).pipe(
           Effect.mapError(() => new BotTransportError({ message: `GitHub sent an unexpected response for ${path}.` })),
@@ -170,6 +179,16 @@ export const github = (api: GitHubApi, { pollSeconds = 60 }: Omit<GitHubOptions,
         if (repositories.length === 0) {
           return yield* new BotTransportError({ message: "Add at least one repository, as owner/name." })
         }
+        yield* Effect.forEach(repositories, (repository) =>
+          get(`repos/${repository}`, Schema.Struct({ full_name: Schema.String })).pipe(
+            Effect.mapError(
+              () =>
+                new BotTransportError({
+                  message: `Cannot read ${repository} on GitHub. Check the name, and that gh is signed in to an account that can see it.`,
+                }),
+            ),
+          ),
+        )
         return { config: { kind: "github" as const, repositories }, owner: { id: String(me.id), name: me.login } }
       }),
     listen: (config, _credentials, context) =>

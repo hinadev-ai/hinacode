@@ -24,6 +24,7 @@ import type { LinearGraphQL } from "./botConnectors/linear.ts"
 import { makeEventsLayer } from "./Events.ts"
 import { Secrets } from "./Secrets.ts"
 import { Threads } from "./Threads.ts"
+import { CommandError } from "./Git.ts"
 
 const base = mkdtempSync(join(tmpdir(), "kk-bot-connectors-"))
 
@@ -249,8 +250,15 @@ const githubApi: GitHubApi = {
   auth: Effect.sync(() =>
     github.signedIn ? { type: "signedIn", host: "github.com", login: github.me.login } : { type: "signedOut" },
   ),
-  run: (_cwd, args) =>
-    Effect.sync(() => {
+  run: (_cwd, args) => {
+    const repositoryCheck = /^api repos\/([^/?]+\/[^/?]+)$/.exec(args.join(" "))?.[1]
+    if (repositoryCheck === "acme/missing") {
+      return Effect.fail(
+        new CommandError({ command: "gh", args: [...args], exitCode: 1, stderr: "gh: Not Found (HTTP 404)" }),
+      )
+    }
+    if (repositoryCheck !== undefined) return Effect.succeed(JSON.stringify({ full_name: repositoryCheck }))
+    return Effect.sync(() => {
       if (args.join(" ") === "api user") return JSON.stringify(github.me)
       const path = args.find((arg) => arg.startsWith("repos/")) ?? ""
       const url = new URL(path, "https://api.github.com/")
@@ -280,7 +288,8 @@ const githubApi: GitHubApi = {
       const issue = github.issues.get(`${repository}#${number}`)
       if (issue !== undefined) return JSON.stringify(issue)
       throw new Error(`unexpected gh ${args.join(" ")}`)
-    }),
+    })
+  },
 }
 
 interface LinearUser {
@@ -545,6 +554,12 @@ layer(
         connectors.connect({ projectId, config: { kind: "github", repositories: ["acme/app", "not a repo"] } }),
       )
       expect(invalid.message).toContain("not a repo")
+      const missing = yield* Effect.flip(
+        connectors.connect({ projectId, config: { kind: "github", repositories: ["acme/app", "acme/missing"] } }),
+      )
+      expect(missing.message).toContain("acme/missing")
+      expect(missing.message).not.toContain("gh api")
+      expect(yield* connectors.list(projectId)).toEqual([])
 
       const connector = yield* connectors.connect({
         projectId,
