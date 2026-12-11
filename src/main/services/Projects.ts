@@ -4,7 +4,7 @@ import { extname, isAbsolute, join, resolve, sep } from "node:path"
 import { Cache, Context, Deferred, Effect, FileSystem, Layer, Option, Schema } from "effect"
 import type { PlatformError } from "effect/PlatformError"
 import { SqlClient, SqlError, SqlSchema } from "effect/sql"
-import { Project, ProjectAction } from "../../shared/domain.ts"
+import { Project, ProjectAction, type ProjectKind } from "../../shared/domain.ts"
 import { type GitHubRepository, parseGitHubRepository, type RepositoryVisibility } from "../../shared/github.ts"
 import { nowIso } from "./clock.ts"
 import {
@@ -67,6 +67,7 @@ export class Projects extends Context.Service<
     readonly update: (input: UpdateProject) => Effect.Effect<Project, WriteError | NotFoundError>
     readonly remove: (id: string) => Effect.Effect<void, PersistenceError>
     readonly ensureChats: (rootPath: string) => Effect.Effect<Project, PersistenceError | RootError>
+    readonly insertBot: (input: { readonly name: string; readonly rootPath: string }) => Effect.Effect<Project, WriteError>
     readonly icon: (id: string) => Effect.Effect<string | null, PersistenceError | NotFoundError>
   }
 >()("hinacode/Projects") {}
@@ -173,14 +174,14 @@ const make = Effect.gen(function* () {
       yield* fs.makeDirectory(rootPath, { recursive: true })
     }).pipe(Effect.catchTag("PlatformError", (error) => Effect.fail(rootError(rootPath)(error))))
 
-  const insert = (input: CreateProject) =>
+  const insert = (input: CreateProject, kind: ProjectKind = "folder") =>
     Effect.gen(function* () {
       const now = yield* nowIso
       const { linearReview, actions, ...row }: Project = {
         id: randomUUID(),
         ...input,
         linearReview: false,
-        kind: "folder",
+        kind,
         actions: [],
         createdAt: now,
         updatedAt: now,
@@ -350,6 +351,7 @@ const make = Effect.gen(function* () {
     update,
     icon,
     ensureChats,
+    insertBot: ({ name, rootPath }) => insert({ name, rootPath, setupScript: null }, "bot"),
     remove: (id) =>
       sql`DELETE FROM project WHERE id = ${id}`.pipe(
         Effect.mapError(persistence("projects.delete")),

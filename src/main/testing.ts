@@ -43,6 +43,7 @@ import * as Linear from "./services/Linear.ts"
 import * as Messages from "./services/Messages.ts"
 import * as Ports from "./services/Ports.ts"
 import * as SystemResources from "./services/SystemResources.ts"
+import * as Bots from "./services/Bots.ts"
 import * as Projects from "./services/Projects.ts"
 import * as PullRequestGuides from "./services/PullRequestGuides.ts"
 import * as RelayAccount from "./services/RelayAccount.ts"
@@ -77,6 +78,7 @@ export const makeTestAppLayer = (
   const domain = Layer.mergeAll(
     Threads.layer.pipe(
       Layer.provideMerge(Scratch.layer(join(dirname(dbPath), "scratch"), { tmpRoot: join(dirname(dbPath), "tmp") })),
+      Layer.provideMerge(Bots.layer(join(dirname(dbPath), "bots"))),
       Layer.provideMerge(Secrets.layer),
       Layer.provideMerge(Terminals.layer),
       Layer.provideMerge(Worktrees.layer),
