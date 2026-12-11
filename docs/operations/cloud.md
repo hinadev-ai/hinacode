@@ -12,10 +12,10 @@ curl -fsSL https://hinacode.app/install.sh | bash
 
 It downloads the executable for this machine, checks it against the `.sha256` file published next to it, unpacks it into `~/.local/share/hinacode/app/`, links `~/.local/bin/hinacode` to it, and runs `hinacode service install`. That installs `hinacode serve` as a user service, waits until it listens, and prints the pairing block. Run the same command again to update; it swaps the binary in place and restarts the service.
 
-| Platform | Service                                                                  | Log                                    |
-| -------- | ------------------------------------------------------------------------ | -------------------------------------- |
-| macOS    | launchd agent `~/Library/LaunchAgents/ai.hinacode.serve.plist`           | `~/Library/Logs/hinacode/serve.log`    |
-| Linux    | systemd user unit `~/.config/systemd/user/hinacode.service`, with linger | `journalctl --user -u hinacode -f`     |
+| Platform | Service                                                                  | Log                                 |
+| -------- | ------------------------------------------------------------------------ | ----------------------------------- |
+| macOS    | launchd agent `~/Library/LaunchAgents/ai.hinacode.serve.plist`           | `~/Library/Logs/hinacode/serve.log` |
+| Linux    | systemd user unit `~/.config/systemd/user/hinacode.service`, with linger | `journalctl --user -u hinacode -f`  |
 
 With Node 24.22.1 or newer (26.12.1 or newer on Node 26), run it in the foreground instead:
 

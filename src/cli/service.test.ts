@@ -231,9 +231,9 @@ describe("install.sh", () => {
       expect(second).toContain("installed-service:0.3.1:")
       expect(second).not.toContain("Add ")
       expect(existsSync(join(home, ".local", "share", "hinacode", "previous"))).toBe(false)
-      expect(
-        execFileSync(join(home, ".local", "bin", "hinacode"), ["--version"], { encoding: "utf8" }).trim(),
-      ).toBe("hinacode v0.3.1")
+      expect(execFileSync(join(home, ".local", "bin", "hinacode"), ["--version"], { encoding: "utf8" }).trim()).toBe(
+        "hinacode v0.3.1",
+      )
     },
   )
 

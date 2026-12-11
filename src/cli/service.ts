@@ -187,9 +187,7 @@ const lingerHint = async () => {
   const { username } = userInfo()
   await quietly("loginctl", ["--no-ask-password", "enable-linger"])
   const linger = await quietly("loginctl", ["show-user", username, "--property=Linger", "--value"])
-  return linger === "no"
-    ? [`Run sudo loginctl enable-linger ${username} to start it at boot without logging in.`]
-    : []
+  return linger === "no" ? [`Run sudo loginctl enable-linger ${username} to start it at boot without logging in.`] : []
 }
 
 const install = async (spec: ServiceSpec, userData: string): Promise<ReadonlyArray<string>> => {
