@@ -1,0 +1,345 @@
+import { mkdtempSync, rmSync } from "node:fs"
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+import type { AddressInfo } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterAll, expect, layer } from "@effect/vitest"
+import { Effect, Layer, Schedule, Stream } from "effect"
+import { WebSocketServer } from "ws"
+import { type AgentEvent, unlistedModel } from "../../shared/agent.ts"
+import { AntigravityProvider } from "../agents/antigravity/index.ts"
+import { ClaudeProvider } from "../agents/claude/index.ts"
+import { CodexProvider } from "../agents/codex/index.ts"
+import { MagpieProvider } from "../agents/magpie/index.ts"
+import { MuseProvider } from "../agents/muse/index.ts"
+import { OpencodeProvider } from "../agents/opencode/index.ts"
+import { PiProvider } from "../agents/pi/index.ts"
+import type { AgentProvider } from "../agents/provider.ts"
+import { seedThread } from "../db/testing.ts"
+import { makeTestAppLayer } from "../testing.ts"
+import { BotConnectors } from "./BotConnectors.ts"
+import { makeEventsLayer } from "./Events.ts"
+import { Secrets } from "./Secrets.ts"
+import { Threads } from "./Threads.ts"
+
+const base = mkdtempSync(join(tmpdir(), "kk-bot-connectors-"))
+
+const prompts: Array<{ readonly threadId: string; readonly prompt: string }> = []
+
+const replyTo = (prompt: string) =>
+  prompt.includes("say nothing") ? "[silent]" : `On it: ${[...prompt.matchAll(/```text\n(.*)\n```/g)].at(-1)?.[1]}`
+
+const provider = (id: AgentProvider["id"]): AgentProvider => ({
+  id,
+  listModels: Effect.succeed([unlistedModel(`${id}-model`, id)]),
+  account: () => Effect.succeed({ type: "signedOut" }),
+  planLimits: () => Effect.succeed(null),
+  usage: () => Effect.succeed(null),
+  listCommands: () => Effect.succeed([]),
+  runTurn: (input) =>
+    Stream.fromEffect(Effect.sync(() => prompts.push({ threadId: input.threadId, prompt: input.prompt }))).pipe(
+      Stream.drain,
+      Stream.concat(
+        Stream.fromIterable<AgentEvent>([
+          { type: "text_delta", text: replyTo(input.prompt) },
+          { type: "turn_completed" },
+        ]),
+      ),
+    ),
+  steer: () => Effect.succeed(false),
+  interrupt: () => Effect.void,
+  respondApproval: () => Effect.succeed(false),
+  respondQuestion: () => Effect.void,
+  setAccessMode: () => Effect.void,
+})
+
+const providers = Layer.mergeAll(
+  Layer.succeed(ClaudeProvider, provider("claude")),
+  Layer.succeed(CodexProvider, provider("codex")),
+  Layer.succeed(MuseProvider, provider("muse")),
+  Layer.succeed(OpencodeProvider, provider("opencode")),
+  Layer.succeed(MagpieProvider, provider("magpie")),
+  Layer.succeed(PiProvider, provider("pi")),
+  Layer.succeed(AntigravityProvider, provider("antigravity")),
+)
+
+const readBody = async (request: IncomingMessage) => {
+  const chunks: Array<Buffer> = []
+  for await (const chunk of request) chunks.push(chunk as Buffer)
+  return Buffer.concat(chunks).toString()
+}
+
+const sendJson = (response: ServerResponse, body: unknown, status = 200) => {
+  response.writeHead(status, { "content-type": "application/json" })
+  response.end(JSON.stringify(body))
+}
+
+const listen = (server: ReturnType<typeof createServer>) =>
+  new Promise<number>((resolve) => server.listen(0, "127.0.0.1", () => resolve((server.address() as AddressInfo).port)))
+
+const TELEGRAM_TOKEN = "123456:telegram-secret-token"
+
+const telegram = {
+  updates: [] as Array<{ update_id: number; message: unknown }>,
+  sent: [] as Array<{ chat_id: number; text: string; reply_to_message_id: number }>,
+  waiting: new Map<string, number>(),
+  wake: new Set<() => void>(),
+  nextUpdate: 1,
+  nextMessage: 100,
+}
+
+const telegramServer = createServer(async (request, response) => {
+  const body = await readBody(request)
+  const [, token, method] = /^\/bot(.+)\/(\w+)$/.exec(request.url ?? "") ?? []
+  if (!token?.startsWith(TELEGRAM_TOKEN)) return sendJson(response, { ok: false, description: "Unauthorized" }, 401)
+  const input = body === "" ? {} : (JSON.parse(body) as Record<string, unknown>)
+  if (method === "getMe")
+    return sendJson(response, { ok: true, result: { id: 1, is_bot: true, first_name: "Orca", username: "orca_bot" } })
+  if (method === "sendMessage") {
+    telegram.sent.push(input as (typeof telegram.sent)[number])
+    return sendJson(response, { ok: true, result: { message_id: 1 } })
+  }
+  if (method === "getUpdates") {
+    const offset = typeof input.offset === "number" ? input.offset : 0
+    const due = () => telegram.updates.filter((update) => update.update_id >= offset)
+    if (due().length === 0) {
+      telegram.waiting.set(token, (telegram.waiting.get(token) ?? 0) + 1)
+      await new Promise<void>((resolve) => {
+        telegram.wake.add(resolve)
+        response.on("close", resolve)
+      })
+      telegram.waiting.set(token, (telegram.waiting.get(token) ?? 0) - 1)
+    }
+    if (!response.writableEnded && !response.destroyed) sendJson(response, { ok: true, result: due() })
+    return
+  }
+  sendJson(response, { ok: false, description: "Not Found" }, 404)
+})
+const telegramPort = await listen(telegramServer)
+
+const telegramMessage = (from: { id: number; first_name: string }, text: string, chatId = from.id) => {
+  const messageId = telegram.nextMessage++
+  telegram.updates.push({
+    update_id: telegram.nextUpdate++,
+    message: { message_id: messageId, from, chat: { id: chatId, type: "private" }, text },
+  })
+  for (const wake of telegram.wake) wake()
+  telegram.wake.clear()
+  return messageId
+}
+
+const SLACK_BOT_TOKEN = "xoxb-slack-bot-secret"
+const SLACK_APP_TOKEN = "xapp-slack-app-secret"
+
+const slack = {
+  posted: [] as Array<Record<string, string>>,
+  acks: [] as Array<string>,
+  sockets: new Set<import("ws").WebSocket>(),
+  nextEnvelope: 1,
+}
+
+const slackSocket = new WebSocketServer({ port: 0, host: "127.0.0.1" })
+await new Promise((resolve) => slackSocket.once("listening", resolve))
+slackSocket.on("connection", (socket) => {
+  slack.sockets.add(socket)
+  socket.on("message", (raw) => slack.acks.push((JSON.parse(String(raw)) as { envelope_id: string }).envelope_id))
+  socket.on("close", () => slack.sockets.delete(socket))
+  socket.send(JSON.stringify({ type: "hello" }))
+})
+
+const slackServer = createServer(async (request, response) => {
+  const fields = Object.fromEntries(new URLSearchParams(await readBody(request)))
+  const token = request.headers.authorization?.replace("Bearer ", "")
+  const method = request.url?.slice(1)
+  if (method === "apps.connections.open") {
+    if (token !== SLACK_APP_TOKEN) return sendJson(response, { ok: false, error: "invalid_auth" })
+    return sendJson(response, { ok: true, url: `ws://127.0.0.1:${(slackSocket.address() as AddressInfo).port}` })
+  }
+  if (token !== SLACK_BOT_TOKEN) return sendJson(response, { ok: false, error: "invalid_auth" })
+  if (method === "auth.test") return sendJson(response, { ok: true, team: "Acme", user_id: "UBOT" })
+  if (method === "users.info")
+    return sendJson(response, { ok: true, user: { name: "grace", profile: { display_name: "Grace Hopper" } } })
+  if (method === "chat.postMessage") {
+    slack.posted.push(fields)
+    return sendJson(response, { ok: true })
+  }
+  sendJson(response, { ok: false, error: "unknown_method" })
+})
+const slackPort = await listen(slackServer)
+
+const slackEvent = (event: Record<string, string>) => {
+  const envelopeId = `envelope-${slack.nextEnvelope++}`
+  for (const socket of slack.sockets)
+    socket.send(JSON.stringify({ type: "events_api", envelope_id: envelopeId, payload: { event } }))
+  return envelopeId
+}
+
+afterAll(() => {
+  telegramServer.closeAllConnections()
+  telegramServer.close()
+  slackServer.closeAllConnections()
+  slackServer.close()
+  for (const socket of slack.sockets) socket.terminate()
+  slackSocket.close()
+  rmSync(base, { recursive: true, force: true })
+})
+
+const eventually = <A>(check: () => A | undefined | false) =>
+  Effect.sync(check).pipe(
+    Effect.flatMap((value) =>
+      value === undefined || value === false ? Effect.fail("not yet") : Effect.succeed(value),
+    ),
+    Effect.retry({ schedule: Schedule.spaced("20 millis"), times: 250 }),
+    Effect.catch(() => Effect.die(new Error(`never true: ${check.toString()}`))),
+  )
+
+const seedBot = Effect.suspend(() => seedThread({ rootPath: mkdtempSync(join(base, "bot-")), kind: "bot" }))
+
+const ada = { id: 42, first_name: "Ada" }
+
+layer(
+  makeTestAppLayer(join(base, "hinacode.sqlite"), {
+    providers,
+    events: makeEventsLayer(() => {}),
+    bots: {
+      telegram: { api: `http://127.0.0.1:${telegramPort}`, pollSeconds: 0 },
+      slackApi: `http://127.0.0.1:${slackPort}`,
+    },
+  }),
+  { excludeTestServices: true },
+)("BotConnectors", (it) => {
+  it.effect("a Telegram request waits for approval, then runs in a bot chat and the reply goes back", () =>
+    Effect.gen(function* () {
+      const connectors = yield* BotConnectors
+      const { projectId } = yield* seedBot
+      const connector = yield* connectors.connect({
+        projectId,
+        config: { kind: "telegram" },
+        secrets: { token: TELEGRAM_TOKEN },
+      })
+      expect(connector.config).toStrictEqual({ kind: "telegram", username: "orca_bot" })
+      expect(JSON.stringify(yield* connectors.list(projectId))).not.toContain(TELEGRAM_TOKEN)
+
+      const first = telegramMessage(ada, "Fix the flaky login test")
+      const pending = yield* eventually(() =>
+        Effect.runSync(connectors.list(projectId))[0]?.pending.find((request) => request.id === "42"),
+      )
+      expect(pending).toMatchObject({ name: "Ada", text: "Fix the flaky login test", conversation: "42" })
+      const notice = yield* eventually(() => telegram.sent.find((message) => message.chat_id === 42))
+      expect(notice.text).toContain("waiting for their approval")
+      expect(prompts).toStrictEqual([])
+
+      telegramMessage(ada, "Please?")
+      yield* eventually(() => Effect.runSync(connectors.list(projectId))[0]?.pending[0]?.text === "Please?")
+      expect(telegram.sent.filter((message) => message.chat_id === 42)).toHaveLength(1)
+
+      const allowed = yield* connectors.allow({ projectId, connectorId: connector.id, senderId: "42" })
+      expect(allowed).toMatchObject({ allowed: [{ id: "42", name: "Ada" }], pending: [] })
+      const asked = yield* eventually(() => prompts.find((entry) => entry.prompt.includes("Please?")))
+      expect(asked.prompt).toBe("[HinaCode: Ada asked through Telegram]\n```text\nPlease?\n```")
+      const thread = yield* (yield* Threads).get(asked.threadId)
+      expect(thread).toMatchObject({ projectId, title: "Please?" })
+
+      const reply = yield* eventually(() => telegram.sent.find((message) => message.text === "On it: Please?"))
+      expect(reply).toMatchObject({ chat_id: 42, reply_to_message_id: first + 1 })
+
+      const followUp = telegramMessage(ada, "Also the signup test")
+      const next = yield* eventually(() => prompts.find((entry) => entry.prompt.includes("Also the signup test")))
+      expect(next.threadId).toBe(asked.threadId)
+      const answered = yield* eventually(() =>
+        telegram.sent.find((message) => message.text === "On it: Also the signup test"),
+      )
+      expect(answered.reply_to_message_id).toBe(followUp)
+
+      const sentBefore = telegram.sent.length
+      telegramMessage(ada, "Thanks, say nothing")
+      yield* eventually(() => prompts.some((entry) => entry.prompt.includes("say nothing")))
+      yield* Effect.sleep("300 millis")
+      expect(telegram.sent).toHaveLength(sentBefore)
+    }),
+  )
+
+  it.effect("a Slack mention is acknowledged, approved, and answered in its thread", () =>
+    Effect.gen(function* () {
+      const connectors = yield* BotConnectors
+      const { projectId } = yield* seedBot
+      const refused = yield* Effect.flip(
+        connectors.connect({
+          projectId,
+          config: { kind: "slack" },
+          secrets: { token: SLACK_BOT_TOKEN, appToken: "xapp-wrong" },
+        }),
+      )
+      expect(refused.message).toContain("app token")
+      expect(refused.message).not.toContain("xapp-wrong")
+
+      const connector = yield* connectors.connect({
+        projectId,
+        config: { kind: "slack" },
+        secrets: { token: SLACK_BOT_TOKEN, appToken: SLACK_APP_TOKEN },
+      })
+      expect(connector.config).toStrictEqual({ kind: "slack", team: "Acme" })
+      yield* eventually(() => Effect.runSync(connectors.list(projectId))[0]?.listening)
+      const listed = JSON.stringify(yield* connectors.list(projectId))
+      expect(listed).not.toContain(SLACK_BOT_TOKEN)
+      expect(listed).not.toContain(SLACK_APP_TOKEN)
+
+      const envelope = slackEvent({
+        type: "app_mention",
+        user: "UGRACE",
+        text: "<@UBOT> ship the release notes",
+        channel: "C1",
+        ts: "1700000000.000100",
+      })
+      yield* eventually(() => slack.acks.includes(envelope))
+      const notice = yield* eventually(() => slack.posted.find((message) => message.channel === "C1"))
+      expect(notice).toMatchObject({ thread_ts: "1700000000.000100" })
+      expect(notice.text).toContain("Grace Hopper")
+      expect(Effect.runSync(connectors.list(projectId))[0]?.pending).toMatchObject([
+        { id: "UGRACE", name: "Grace Hopper", text: "ship the release notes", conversation: "C1:1700000000.000100" },
+      ])
+
+      slackEvent({ type: "message", subtype: "bot_message", bot_id: "B1", text: "noise", channel: "C1", ts: "1" })
+      yield* connectors.allow({ projectId, connectorId: connector.id, senderId: "UGRACE" })
+      const asked = yield* eventually(() => prompts.find((entry) => entry.prompt.includes("ship the release notes")))
+      expect(asked.prompt.startsWith("[HinaCode: Grace Hopper asked through Slack]\n")).toBe(true)
+      const reply = yield* eventually(() =>
+        slack.posted.find((message) => message.text === "On it: ship the release notes"),
+      )
+      expect(reply).toMatchObject({ channel: "C1", thread_ts: "1700000000.000100" })
+
+      slackEvent({
+        type: "app_mention",
+        user: "UGRACE",
+        text: "<@UBOT> and the changelog",
+        channel: "C1",
+        ts: "1700000000.000200",
+        thread_ts: "1700000000.000100",
+      })
+      const next = yield* eventually(() => prompts.find((entry) => entry.prompt.includes("and the changelog")))
+      expect(next.threadId).toBe(asked.threadId)
+      expect(prompts.some((entry) => entry.prompt.includes("noise"))).toBe(false)
+    }),
+  )
+
+  it.effect("disconnect stops listening and forgets the token", () =>
+    Effect.gen(function* () {
+      const connectors = yield* BotConnectors
+      const secrets = yield* Secrets
+      const { projectId } = yield* seedBot
+      const connector = yield* connectors.connect({
+        projectId,
+        config: { kind: "telegram" },
+        secrets: { token: `${TELEGRAM_TOKEN}-disconnect` },
+      })
+      const token = `${TELEGRAM_TOKEN}-disconnect`
+      yield* eventually(() => (telegram.waiting.get(token) ?? 0) > 0)
+
+      yield* connectors.disconnect({ projectId, connectorId: connector.id })
+
+      expect(yield* connectors.list(projectId)).toStrictEqual([])
+      expect(yield* secrets.has(`bot.${connector.id}.token`)).toBe(false)
+      yield* eventually(() => telegram.waiting.get(token) === 0)
+    }),
+  )
+})

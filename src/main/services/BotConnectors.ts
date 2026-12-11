@@ -1,0 +1,521 @@
+import { randomUUID } from "node:crypto"
+import { Context, Effect, FiberMap, Layer, Option, Redacted, Schema, Semaphore } from "effect"
+import { SqlClient, SqlSchema } from "effect/sql"
+import {
+  BotConnector,
+  BotConnectorConfig,
+  BotConnectorKind,
+  type BotConnectRequest,
+  BotPendingRequest,
+  BotSender,
+  type Message,
+  Timestamp,
+} from "../../shared/domain.ts"
+import { fenceFor } from "../../shared/fence.ts"
+import { AgentRunner, type SendError } from "./AgentRunner.ts"
+import { slack } from "./botConnectors/slack.ts"
+import { telegram, type TelegramOptions } from "./botConnectors/telegram.ts"
+import {
+  type Credentials,
+  type Inbound,
+  splitReply,
+  type Transport,
+  type TransportKind,
+} from "./botConnectors/transport.ts"
+import { nowIso } from "./clock.ts"
+import { Events, PushBroadcast } from "./Events.ts"
+import { type CommandError } from "./Git.ts"
+import { Messages } from "./Messages.ts"
+import { newThreadOptions, newThreadProvider } from "./newThread.ts"
+import { type NotFoundError, type PersistenceError, persistence } from "./errors.ts"
+import { Projects } from "./Projects.ts"
+import { Secrets } from "./Secrets.ts"
+import { Settings } from "./Settings.ts"
+import { Threads } from "./Threads.ts"
+
+export class BotConnectorError extends Schema.TaggedError<BotConnectorError>()("BotConnectorError", {
+  message: Schema.String,
+}) {}
+
+export interface ConnectBot {
+  readonly projectId: string
+  readonly config: BotConnectRequest
+  readonly secrets: { readonly token: string; readonly appToken?: string | undefined }
+}
+
+export interface SenderChange {
+  readonly projectId: string
+  readonly connectorId: string
+  readonly senderId: string
+}
+
+type ConnectorError = PersistenceError | BotConnectorError
+
+export class BotConnectors extends Context.Service<
+  BotConnectors,
+  {
+    readonly list: (projectId: string) => Effect.Effect<ReadonlyArray<BotConnector>, PersistenceError>
+    readonly connect: (input: ConnectBot) => Effect.Effect<BotConnector, ConnectorError | NotFoundError>
+    readonly disconnect: (input: {
+      readonly projectId: string
+      readonly connectorId: string
+    }) => Effect.Effect<void, ConnectorError>
+    readonly allow: (
+      input: SenderChange,
+    ) => Effect.Effect<BotConnector, ConnectorError | NotFoundError | CommandError | SendError>
+    readonly forget: (input: SenderChange) => Effect.Effect<BotConnector, ConnectorError>
+  }
+>()("hinacode/BotConnectors") {}
+
+export interface BotConnectorsOptions {
+  readonly telegram?: TelegramOptions | undefined
+  readonly slackApi?: string | undefined
+}
+
+const StoredPending = Schema.Struct({ ...BotPendingRequest.fields, replyTo: Schema.String })
+type StoredPending = typeof StoredPending.Type
+
+const ConnectorRow = Schema.Struct({
+  id: Schema.String,
+  projectId: Schema.String,
+  kind: BotConnectorKind,
+  config: Schema.fromJsonString(BotConnectorConfig),
+  allowed: Schema.fromJsonString(Schema.Array(BotSender)),
+  pending: Schema.fromJsonString(Schema.Array(StoredPending)),
+  cursor: Schema.NullOr(Schema.String),
+  error: Schema.NullOr(Schema.String),
+  createdAt: Timestamp,
+})
+type ConnectorRow = typeof ConnectorRow.Type
+
+const ConversationRow = Schema.Struct({
+  connectorId: Schema.String,
+  key: Schema.String,
+  threadId: Schema.String,
+  replyTo: Schema.String,
+})
+
+const PENDING_LIMIT = 20
+const TITLE_LIMIT = 60
+const SILENT = "[silent]"
+
+export const requestPrompt = (name: string, service: string, text: string) => {
+  const fence = fenceFor(text)
+  return `[HinaCode: ${name} asked through ${service}]\n${fence}text\n${text}\n${fence}`
+}
+
+const approvalNotice = (name: string, bot: string) =>
+  `Hi ${name}. ${bot} only takes requests from people its owner allows. Your request is waiting for their approval.`
+
+const titleFrom = (text: string) => {
+  const line = text.trim().split("\n")[0]?.trim() ?? ""
+  return line.length > TITLE_LIMIT ? `${line.slice(0, TITLE_LIMIT - 1).trimEnd()}…` : line
+}
+
+const lastAssistantText = (messages: ReadonlyArray<Message>) => {
+  const message = messages.findLast((candidate) => candidate.role === "assistant")
+  const part = message?.parts.findLast((candidate) => candidate.type === "text" && candidate.text.trim() !== "")
+  return message === undefined ? undefined : { id: message.id, text: part?.type === "text" ? part.text.trim() : "" }
+}
+
+const backoffSeconds = (failures: number) => Math.min(60, 2 ** (failures - 1))
+
+const secretPrefix = (connectorId: string) => `bot.${connectorId}.`
+
+const make = (options: BotConnectorsOptions) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const events = yield* Events
+    const broadcast = yield* PushBroadcast
+    const secrets = yield* Secrets
+    const projects = yield* Projects
+    const threads = yield* Threads
+    const messages = yield* Messages
+    const runner = yield* AgentRunner
+    const settingsContext = yield* Effect.context<Settings>()
+    const runFork = Effect.runForkWith(yield* Effect.context<never>())
+
+    const transports: Record<TransportKind, Transport> = {
+      telegram: telegram(options.telegram),
+      slack: slack({ api: options.slackApi }),
+    }
+    const transportOf = (config: BotConnectorConfig): Transport | undefined =>
+      config.kind === "telegram" || config.kind === "slack" ? transports[config.kind] : undefined
+
+    const fibers = yield* FiberMap.make<string>()
+    const listening = new Set<string>()
+    const statuses = new Map<string, string>()
+    const posted = new Map<string, string>()
+    const lock = yield* Semaphore.make(1)
+
+    const findRow = SqlSchema.findOneOption({
+      Request: Schema.String,
+      Result: ConnectorRow,
+      execute: (id) => sql`SELECT * FROM bot_connector WHERE id = ${id}`,
+    })
+    const findRows = SqlSchema.findAll({
+      Request: Schema.String,
+      Result: ConnectorRow,
+      execute: (projectId) => sql`SELECT * FROM bot_connector WHERE project_id = ${projectId} ORDER BY created_at`,
+    })
+    const findConversation = SqlSchema.findOneOption({
+      Request: Schema.Struct({ connectorId: Schema.String, key: Schema.String }),
+      Result: ConversationRow,
+      execute: ({ connectorId, key }) =>
+        sql`SELECT * FROM bot_conversation WHERE connector_id = ${connectorId} AND key = ${key}`,
+    })
+    const conversationsOf = SqlSchema.findAll({
+      Request: Schema.String,
+      Result: ConversationRow,
+      execute: (threadId) => sql`SELECT * FROM bot_conversation WHERE thread_id = ${threadId}`,
+    })
+
+    const changed = (projectId: string) => events.publish({ type: "bot.connectors.changed", projectId })
+
+    const toConnector = (row: ConnectorRow): BotConnector => ({
+      id: row.id,
+      projectId: row.projectId,
+      config: row.config,
+      allowed: row.allowed,
+      pending: row.pending.map(({ replyTo: _replyTo, ...request }) => request),
+      listening: listening.has(row.id),
+      error: row.error,
+    })
+
+    const load = (connectorId: string) =>
+      findRow(connectorId).pipe(Effect.mapError(persistence("botConnectors.load")), Effect.map(Option.getOrUndefined))
+
+    const loadIn = (projectId: string, connectorId: string) =>
+      load(connectorId).pipe(
+        Effect.flatMap((row) =>
+          row === undefined || row.projectId !== projectId
+            ? Effect.fail(new BotConnectorError({ message: "This bot has no such connection." }))
+            : Effect.succeed(row),
+        ),
+      )
+
+    const writeSenders = (id: string, allowed: ConnectorRow["allowed"], pending: ReadonlyArray<StoredPending>) =>
+      Effect.gen(function* () {
+        const updatedAt = yield* nowIso
+        yield* sql`UPDATE bot_connector SET ${sql.update({
+          allowed: JSON.stringify(allowed),
+          pending: JSON.stringify(pending),
+          updatedAt,
+        })} WHERE id = ${id}`.pipe(Effect.mapError(persistence("botConnectors.senders")))
+      })
+
+    const recordError = (row: Pick<ConnectorRow, "id" | "projectId">, error: string | null) =>
+      Effect.gen(function* () {
+        const updatedAt = yield* nowIso
+        yield* sql`UPDATE bot_connector SET ${sql.update({ error, updatedAt })} WHERE id = ${row.id}`
+        yield* changed(row.projectId)
+      }).pipe(Effect.catchCause((cause) => Effect.logWarning("could not record a bot connection error", cause)))
+
+    const credentialsOf = (connectorId: string) =>
+      Effect.gen(function* () {
+        const token = yield* secrets.get(`${secretPrefix(connectorId)}token`)
+        const appToken = yield* secrets.get(`${secretPrefix(connectorId)}appToken`)
+        if (Option.isNone(token)) {
+          return yield* new BotConnectorError({ message: "The token is missing. Disconnect and connect again." })
+        }
+        return {
+          token: Redacted.make(token.value),
+          appToken: Option.getOrUndefined(Option.map(appToken, Redacted.make)),
+        } satisfies Credentials
+      })
+
+    const stillThere = (threadId: string) =>
+      threads.get(threadId).pipe(
+        Effect.map((thread) => thread.status !== "archived"),
+        Effect.catchTag("NotFoundError", () => Effect.succeed(false)),
+      )
+
+    const deliver = (row: ConnectorRow, transport: Transport, inbound: Inbound) =>
+      Effect.gen(function* () {
+        const prompt = requestPrompt(inbound.sender.name, transport.service, inbound.text)
+        const existing = Option.getOrUndefined(
+          yield* findConversation({ connectorId: row.id, key: inbound.conversation }).pipe(
+            Effect.mapError(persistence("botConnectors.conversation")),
+          ),
+        )
+        if (existing !== undefined) {
+          yield* sql`UPDATE bot_conversation SET reply_to = ${inbound.replyTo}
+            WHERE connector_id = ${row.id} AND key = ${inbound.conversation}`.pipe(
+            Effect.mapError(persistence("botConnectors.replyTo")),
+          )
+          const steered = yield* runner.steerWhen({
+            threadId: existing.threadId,
+            text: prompt,
+            attachments: [],
+            when: stillThere(existing.threadId),
+          })
+          if (steered) return existing.threadId
+        }
+        const provider = yield* Effect.provide(newThreadProvider, settingsContext)
+        const defaults = yield* newThreadOptions(provider).pipe(
+          Effect.provide(settingsContext),
+          Effect.provideService(AgentRunner, runner),
+        )
+        const thread = yield* threads.create({
+          projectId: row.projectId,
+          title: titleFrom(inbound.text),
+          provider,
+          ...defaults,
+        })
+        yield* sql`INSERT OR REPLACE INTO bot_conversation ${sql.insert({
+          connectorId: row.id,
+          key: inbound.conversation,
+          threadId: thread.id,
+          replyTo: inbound.replyTo,
+        })}`.pipe(Effect.mapError(persistence("botConnectors.conversation")))
+        yield* events.publish({ type: "thread.updated", thread })
+        yield* runner.send(thread.id, prompt, [])
+        return thread.id
+      })
+
+    const receive = (connectorId: string, transport: Transport, credentials: Credentials) => (inbound: Inbound) =>
+      Effect.gen(function* () {
+        const outcome = yield* lock.withPermit(
+          Effect.gen(function* () {
+            const row = yield* load(connectorId)
+            if (row === undefined) return undefined
+            if (row.allowed.some((sender) => sender.id === inbound.sender.id))
+              return { row, allowed: true, notify: false }
+            const known = row.pending.some((request) => request.id === inbound.sender.id)
+            const request: StoredPending = {
+              ...inbound.sender,
+              text: inbound.text,
+              conversation: inbound.conversation,
+              at: yield* nowIso,
+              replyTo: inbound.replyTo,
+            }
+            const pending = [request, ...row.pending.filter((other) => other.id !== inbound.sender.id)].slice(
+              0,
+              PENDING_LIMIT,
+            )
+            yield* writeSenders(row.id, row.allowed, pending)
+            yield* changed(row.projectId)
+            return { row, allowed: false, notify: !known }
+          }),
+        )
+        if (outcome === undefined) return
+        if (outcome.allowed) {
+          yield* deliver(outcome.row, transport, inbound)
+          return
+        }
+        if (!outcome.notify) return
+        const bot = yield* projects.get(outcome.row.projectId)
+        yield* transport.reply(credentials, inbound.replyTo, approvalNotice(inbound.sender.name, bot.name))
+      }).pipe(Effect.catchCause((cause) => Effect.logWarning("a bot request was not handled", cause)))
+
+    const healthy = (row: Pick<ConnectorRow, "id" | "projectId">, reset: () => void) =>
+      Effect.suspend(() => {
+        reset()
+        if (listening.has(row.id)) return Effect.void
+        listening.add(row.id)
+        return recordError(row, null)
+      })
+
+    const listenOnce = (connectorId: string, reset: () => void) =>
+      Effect.gen(function* () {
+        const row = yield* load(connectorId)
+        if (row === undefined) return false
+        const transport = transportOf(row.config)
+        if (transport === undefined) return false
+        const credentials = yield* credentialsOf(connectorId)
+        yield* transport.listen(row.config, credentials, {
+          cursor: load(connectorId).pipe(
+            Effect.map((current) => current?.cursor ?? null),
+            Effect.orElseSucceed(() => null),
+          ),
+          saveCursor: (cursor) =>
+            sql`UPDATE bot_connector SET cursor = ${cursor} WHERE id = ${connectorId}`.pipe(
+              Effect.catchCause((cause) => Effect.logWarning("could not save a bot connection cursor", cause)),
+            ),
+          healthy: healthy(row, reset),
+          emit: receive(connectorId, transport, credentials),
+        })
+        return true
+      })
+
+    const maintain = (connectorId: string) =>
+      Effect.gen(function* () {
+        let failures = 0
+        while (true) {
+          const outcome = yield* listenOnce(connectorId, () => (failures = 0)).pipe(
+            Effect.map((keepGoing) => (keepGoing ? { error: null } : undefined)),
+            Effect.catch((error) => Effect.succeed({ error: error.message })),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("a bot connection stopped", cause).pipe(
+                Effect.as({ error: "The connection stopped unexpectedly." }),
+              ),
+            ),
+          )
+          listening.delete(connectorId)
+          if (outcome === undefined) return
+          if (outcome.error === null) continue
+          failures += 1
+          const row = yield* load(connectorId).pipe(Effect.orElseSucceed(() => undefined))
+          if (row === undefined) return
+          yield* recordError(row, outcome.error)
+          yield* Effect.sleep(`${backoffSeconds(failures)} seconds`)
+        }
+      })
+
+    const start = (connectorId: string) => FiberMap.run(fibers, connectorId, maintain(connectorId))
+
+    const stop = (connectorId: string) =>
+      FiberMap.remove(fibers, connectorId).pipe(
+        Effect.andThen(Effect.sync(() => listening.delete(connectorId))),
+        Effect.andThen(secrets.clearUnder(secretPrefix(connectorId))),
+      )
+
+    const postReply = (threadId: string) =>
+      Effect.gen(function* () {
+        const conversations = yield* conversationsOf(threadId).pipe(Effect.mapError(persistence("botConnectors.reply")))
+        if (conversations.length === 0) return
+        const reply = lastAssistantText(yield* messages.list(threadId))
+        if (reply === undefined || posted.get(threadId) === reply.id) return
+        posted.set(threadId, reply.id)
+        if (reply.text === "" || reply.text === SILENT) return
+        for (const conversation of conversations) {
+          const row = yield* load(conversation.connectorId)
+          const transport = row === undefined ? undefined : transportOf(row.config)
+          if (row === undefined || transport === undefined) continue
+          const credentials = yield* credentialsOf(row.id)
+          yield* Effect.forEach(splitReply(reply.text, transport.replyLimit), (chunk) =>
+            transport.reply(credentials, conversation.replyTo, chunk),
+          ).pipe(
+            Effect.catchTag("BotTransportError", (error) =>
+              recordError(row, `Could not post a reply. ${error.message}`),
+            ),
+          )
+        }
+      }).pipe(Effect.catchCause((cause) => Effect.logWarning("a bot reply was not posted", cause)))
+
+    const reconcile = Effect.gen(function* () {
+      const stored = new Set((yield* sql<{ id: string }>`SELECT id FROM bot_connector`).map(({ id }) => id))
+      const gone = [...listening, ...[...fibers].map(([id]) => id)].filter((id) => !stored.has(id))
+      yield* Effect.forEach(new Set(gone), stop)
+    }).pipe(Effect.catchCause((cause) => Effect.logWarning("could not stop removed bot connections", cause)))
+
+    yield* broadcast.subscribe((event) => {
+      if (event.type === "thread.updated") {
+        const previous = statuses.get(event.thread.id)
+        statuses.set(event.thread.id, event.thread.status)
+        if (previous === "running" && event.thread.status === "idle") runFork(postReply(event.thread.id))
+      }
+      if (event.type === "thread.removed") {
+        statuses.delete(event.id)
+        posted.delete(event.id)
+      }
+      if (event.type === "projects.changed") runFork(reconcile)
+    })
+
+    const stored = yield* sql<{ id: string }>`SELECT id FROM bot_connector`.pipe(
+      Effect.mapError(persistence("botConnectors.start")),
+    )
+    yield* Effect.forEach(stored, ({ id }) => start(id))
+
+    const list = (projectId: string) =>
+      findRows(projectId).pipe(
+        Effect.mapError(persistence("botConnectors.list")),
+        Effect.map((rows) => rows.map(toConnector)),
+      )
+
+    const connect = ({ projectId, config, secrets: given }: ConnectBot) =>
+      Effect.gen(function* () {
+        const project = yield* projects.get(projectId)
+        if (project.kind !== "bot") {
+          return yield* new BotConnectorError({ message: "Only a bot can connect to chat services." })
+        }
+        const transport = transports[config.kind]
+        const verified = yield* transport
+          .verify({
+            token: Redacted.make(given.token.trim()),
+            appToken: given.appToken === undefined ? undefined : Redacted.make(given.appToken.trim()),
+          })
+          .pipe(Effect.mapError((error) => new BotConnectorError({ message: error.message })))
+        const id = randomUUID()
+        const now = yield* nowIso
+        yield* secrets.set(`${secretPrefix(id)}token`, given.token.trim())
+        if (given.appToken !== undefined) yield* secrets.set(`${secretPrefix(id)}appToken`, given.appToken.trim())
+        yield* sql`INSERT INTO bot_connector ${sql.insert({
+          id,
+          projectId,
+          kind: verified.kind,
+          config: JSON.stringify(verified),
+          createdAt: now,
+          updatedAt: now,
+        })}`.pipe(
+          Effect.mapError(persistence("botConnectors.connect")),
+          Effect.tapError(() => secrets.clearUnder(secretPrefix(id))),
+        )
+        yield* start(id)
+        yield* changed(projectId)
+        const row = yield* load(id)
+        if (row === undefined) return yield* new BotConnectorError({ message: "The connection was removed." })
+        return toConnector(row)
+      })
+
+    const disconnect = ({ projectId, connectorId }: { readonly projectId: string; readonly connectorId: string }) =>
+      Effect.gen(function* () {
+        yield* loadIn(projectId, connectorId)
+        yield* stop(connectorId)
+        yield* sql`DELETE FROM bot_connector WHERE id = ${connectorId}`.pipe(
+          Effect.mapError(persistence("botConnectors.disconnect")),
+        )
+        yield* changed(projectId)
+      })
+
+    const allow = ({ projectId, connectorId, senderId }: SenderChange) =>
+      Effect.gen(function* () {
+        const { row, request } = yield* lock.withPermit(
+          Effect.gen(function* () {
+            const current = yield* loadIn(projectId, connectorId)
+            const waiting = current.pending.find((candidate) => candidate.id === senderId)
+            if (waiting === undefined) {
+              return yield* new BotConnectorError({ message: "No request from that person is waiting." })
+            }
+            const allowed = [
+              ...current.allowed.filter((sender) => sender.id !== senderId),
+              { id: waiting.id, name: waiting.name },
+            ]
+            const pending = current.pending.filter((candidate) => candidate.id !== senderId)
+            yield* writeSenders(connectorId, allowed, pending)
+            return { row: { ...current, allowed, pending }, request: waiting }
+          }),
+        )
+        yield* changed(projectId)
+        const transport = transportOf(row.config)
+        if (transport !== undefined) {
+          yield* deliver(row, transport, {
+            conversation: request.conversation,
+            sender: { id: request.id, name: request.name },
+            text: request.text,
+            replyTo: request.replyTo,
+          })
+        }
+        return toConnector(row)
+      })
+
+    const forget = ({ projectId, connectorId, senderId }: SenderChange) =>
+      lock
+        .withPermit(
+          Effect.gen(function* () {
+            const current = yield* loadIn(projectId, connectorId)
+            const allowed = current.allowed.filter((sender) => sender.id !== senderId)
+            const pending = current.pending.filter((request) => request.id !== senderId)
+            yield* writeSenders(connectorId, allowed, pending)
+            return { ...current, allowed, pending }
+          }),
+        )
+        .pipe(
+          Effect.tap(() => changed(projectId)),
+          Effect.map(toConnector),
+        )
+
+    return BotConnectors.of({ list, connect, disconnect, allow, forget })
+  })
+
+export const layer = (options: BotConnectorsOptions = {}) => Layer.effect(BotConnectors, make(options))

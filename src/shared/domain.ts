@@ -1281,6 +1281,45 @@ export const BotItem = Schema.Struct({
 })
 export type BotItem = typeof BotItem.Type
 
+export const BotConnectorKind = Schema.Literals(["telegram", "slack", "github", "linear"])
+export type BotConnectorKind = typeof BotConnectorKind.Type
+
+export const BotConnectorConfig = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("telegram"), username: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("slack"), team: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("github"), repositories: Schema.Array(Schema.String) }),
+  Schema.Struct({ kind: Schema.Literal("linear"), teamKeys: Schema.Array(Schema.String) }),
+])
+export type BotConnectorConfig = typeof BotConnectorConfig.Type
+
+export const BotConnectRequest = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("telegram") }),
+  Schema.Struct({ kind: Schema.Literal("slack") }),
+])
+export type BotConnectRequest = typeof BotConnectRequest.Type
+
+export const BotSender = Schema.Struct({ id: Schema.String, name: Schema.String })
+export type BotSender = typeof BotSender.Type
+
+export const BotPendingRequest = Schema.Struct({
+  ...BotSender.fields,
+  text: Schema.String,
+  conversation: Schema.String,
+  at: Timestamp,
+})
+export type BotPendingRequest = typeof BotPendingRequest.Type
+
+export const BotConnector = Schema.Struct({
+  id: Schema.String,
+  projectId: Schema.String,
+  config: BotConnectorConfig,
+  allowed: Schema.Array(BotSender),
+  pending: Schema.Array(BotPendingRequest),
+  listening: Schema.Boolean,
+  error: Schema.NullOr(Schema.String),
+})
+export type BotConnector = typeof BotConnector.Type
+
 export const isBotItemOpen = (item: Pick<BotItem, "status">) => item.status !== "done" && item.status !== "cancelled"
 
 export const NativeSessionId = Schema.String.check(

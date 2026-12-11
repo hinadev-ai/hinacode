@@ -52,6 +52,7 @@ import { Ports } from "./services/Ports.ts"
 import { networkAddresses } from "./network.ts"
 import { RemoteAccess } from "./remote/access.ts"
 import { Relay } from "./remote/relay.ts"
+import { BotConnectors } from "./services/BotConnectors.ts"
 import { BotItems } from "./services/BotItems.ts"
 import { Bots } from "./services/Bots.ts"
 import { Projects } from "./services/Projects.ts"
@@ -77,6 +78,7 @@ export type AppServices =
   | AgentAccounts
   | Bots
   | BotItems
+  | BotConnectors
   | AppConnections
   | BoatMachines
   | AgentLogins
@@ -670,6 +672,11 @@ const handlers: Handlers = {
   "routines.list": () => Routines.use((routines) => routines.list),
   "bots.items": ({ projectId }) => BotItems.use((items) => items.list(projectId, { all: true })),
   "bots.answer": (input) => BotItems.use((items) => items.answer(input)),
+  "bots.connectors": ({ projectId }) => BotConnectors.use((connectors) => connectors.list(projectId)),
+  "bots.connect": (input) => BotConnectors.use((connectors) => connectors.connect(input)),
+  "bots.disconnect": (input) => BotConnectors.use((connectors) => connectors.disconnect(input)),
+  "bots.allow": (input) => BotConnectors.use((connectors) => connectors.allow(input)),
+  "bots.forget": (input) => BotConnectors.use((connectors) => connectors.forget(input)),
   "artifacts.list": () => Artifacts.use((artifacts) => artifacts.list),
   "artifacts.file": ({ id, path }) => Artifacts.use((artifacts) => artifacts.preview(id, path)),
   "artifacts.delete": ({ id }) => Artifacts.use((artifacts) => artifacts.remove(id)),
