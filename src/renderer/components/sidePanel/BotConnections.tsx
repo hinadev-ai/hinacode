@@ -99,9 +99,11 @@ const connectorTitle = (config: BotConnector["config"]) => {
 }
 
 const howToAsk = (config: BotConnector["config"], botName: string) => {
-  if (config.kind !== "github" && config.kind !== "linear") return null
   const slug = botSlug(botName)
-  return m.bot_connection_how_to_ask({ mention: `@${slug}`, label: `bot:${slug}` })
+  if (config.kind === "github")
+    return m.bot_connection_how_to_ask_github({ token: `bot:${slug}`, label: `bot:${slug}` })
+  if (config.kind === "linear") return m.bot_connection_how_to_ask_linear({ mention: `@${slug}`, label: `bot:${slug}` })
+  return null
 }
 
 function ConnectionStatus({ connector }: { connector: BotConnector }) {

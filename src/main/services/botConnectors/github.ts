@@ -8,10 +8,10 @@ import {
   type Inbound,
   isSignedBy,
   type ListenContext,
-  mentionOf,
+  triggerOf,
   signed,
   type Transport,
-  withoutMention,
+  withoutTrigger,
 } from "./transport.ts"
 
 export type GitHubApi = Pick<GitHub["Service"], "auth" | "run">
@@ -130,11 +130,11 @@ export const github = (api: GitHubApi, { pollSeconds = 60 }: Omit<GitHubOptions,
       const fresh = comments.filter((comment) => comment.id > cursor.comment).toSorted((a, b) => a.id - b.id)
       for (const comment of fresh) {
         const body = comment.body ?? ""
-        if (comment.user === null || !mentionOf(context.bot).test(body)) continue
+        if (comment.user === null || !triggerOf("bot:", context.bot).test(body)) continue
         if (comment.user.login === me && isSignedBy(body, context.bot)) continue
         const issue = yield* get(`repos/${repository}/issues/${issueNumber(comment.issue_url)}`, Issue)
         yield* context.emit(
-          requestFrom(repository, issue, comment.user, withoutMention(body, context.bot) || issue.title),
+          requestFrom(repository, issue, comment.user, withoutTrigger(body, "bot:", context.bot) || issue.title),
         )
       }
       return {

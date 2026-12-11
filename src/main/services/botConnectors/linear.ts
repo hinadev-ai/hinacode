@@ -7,10 +7,10 @@ import {
   BotTransportError,
   type Inbound,
   isSignedBy,
-  mentionOf,
+  triggerOf,
   signed,
   type Transport,
-  withoutMention,
+  withoutTrigger,
 } from "./transport.ts"
 
 export interface LinearGraphQL {
@@ -179,9 +179,9 @@ export const linear = (
           const mentions = polled.comments.nodes.flatMap((comment) => {
             if (comment.issue === null || comment.issue === undefined) return []
             if (comment.user === null || comment.user === undefined) return []
-            if (!mentionOf(context.bot).test(comment.body)) return []
+            if (!triggerOf("@", context.bot).test(comment.body)) return []
             if (comment.user.id === me.id && isSignedBy(comment.body, context.bot)) return []
-            const text = withoutMention(comment.body, context.bot) || comment.issue.title
+            const text = withoutTrigger(comment.body, "@", context.bot) || comment.issue.title
             return [{ at: comment.createdAt, inbound: requestFrom(comment.issue, comment.user, text) }]
           })
           const labels = polled.issues.nodes.flatMap(({ history, ...issue }) =>

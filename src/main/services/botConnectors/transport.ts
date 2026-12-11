@@ -55,7 +55,10 @@ export const requireToken = (credentials: Credentials) =>
 
 export const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
-export const mentionOf = (bot: string) => new RegExp(`(?<![\\w@/-])@${escapeRegExp(botSlug(bot))}(?![\\w-])`, "gi")
+export type Trigger = "@" | "bot:"
+
+export const triggerOf = (trigger: Trigger, bot: string) =>
+  new RegExp(`(?<![\\w@/:-])${escapeRegExp(trigger + botSlug(bot))}(?![\\w-])`, "gi")
 
 export const signed = (text: string, bot: string) => `${text}\n\n${signature(bot)}`
 
@@ -63,8 +66,8 @@ const signature = (bot: string) => `— ${bot} via HinaCode`
 
 export const isSignedBy = (body: string, bot: string) => body.trimEnd().endsWith(signature(bot))
 
-export const withoutMention = (text: string, bot: string) =>
-  text.replace(new RegExp(`${mentionOf(bot).source}[ \\t]*`, "gi"), "").trim()
+export const withoutTrigger = (text: string, trigger: Trigger, bot: string) =>
+  text.replace(new RegExp(`${triggerOf(trigger, bot).source}[ \\t]*`, "gi"), "").trim()
 
 const describeCause = (cause: unknown): string => {
   if (!(cause instanceof Error)) return String(cause)

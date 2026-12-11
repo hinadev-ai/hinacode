@@ -553,7 +553,7 @@ layer(
       yield* eventually(() => Effect.runSync(connectors.list(projectId))[0]?.listening)
 
       githubIssue("acme/app", 7, "Login is flaky")
-      githubComment("acme/app", 7, grace, "@release-helper please fix the login test")
+      githubComment("acme/app", 7, grace, "bot:release-helper please fix the login test")
       const pending = yield* eventually(() =>
         Effect.runSync(connectors.list(projectId))[0]?.pending.find((request) => request.id === "501"),
       )
@@ -577,15 +577,17 @@ layer(
         body: `On it: please fix the login test${SIGNATURE}`,
       })
 
-      githubComment("acme/app", 7, github.me, `@release-helper I will look at it.${SIGNATURE}`)
+      githubComment("acme/app", 7, github.me, `bot:release-helper I will look at it.${SIGNATURE}`)
       githubComment("acme/app", 7, grace, "thanks, I will wait")
-      githubComment("acme/app", 7, grace, "@release-helper-two is another bot")
-      githubComment("acme/app", 7, grace, "@Release-Helper and the signup test")
+      githubComment("acme/app", 7, grace, "@release-helper would ping someone")
+      githubComment("acme/app", 7, grace, "bot:release-helper-two is another bot")
+      githubComment("acme/app", 7, grace, "bot:Release-Helper and the signup test")
       const next = yield* eventually(() => asking("and the signup test"))
       expect(next.threadId).toBe(asked.threadId)
       expect(asking("I will look at it")).toBeUndefined()
       expect(asking("I will wait")).toBeUndefined()
       expect(asking("another bot")).toBeUndefined()
+      expect(asking("would ping someone")).toBeUndefined()
 
       githubLabel("acme/app", 9, "Ship the changelog", grace, "bot:release-helper")
       const labeled = yield* eventually(() => asking("Ship the changelog"))
