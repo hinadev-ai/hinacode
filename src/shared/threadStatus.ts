@@ -33,12 +33,7 @@ export const pullRequestAttention = (
     pullRequests.some((pullRequest) => pullRequest !== undefined && needs(pullRequest, attention)),
   )
 
-export type RowState =
-  | ThreadStatus
-  | "background"
-  | "needs_you"
-  | `unseen_${Outcome}`
-  | `pr_${PullRequestAttention}`
+export type RowState = ThreadStatus | "background" | "needs_you" | `unseen_${Outcome}` | `pr_${PullRequestAttention}`
 
 export const rowState = (
   status: ThreadStatus,
