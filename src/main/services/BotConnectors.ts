@@ -99,9 +99,18 @@ const PENDING_LIMIT = 20
 const TITLE_LIMIT = 60
 const SILENT = "[silent]"
 
+const NAME_LIMIT = 64
+
+const headerName = (name: string) =>
+  name
+    .replace(/[\p{Cc}[\]]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, NAME_LIMIT) || "Someone"
+
 export const requestPrompt = (name: string, service: string, text: string) => {
   const fence = fenceFor(text)
-  return `[HinaCode: ${name} asked through ${service}]\n${fence}text\n${text}\n${fence}`
+  return `[HinaCode: ${headerName(name)} asked through ${service}]\n${fence}text\n${text}\n${fence}`
 }
 
 const approvalNotice = (name: string, bot: string) =>
