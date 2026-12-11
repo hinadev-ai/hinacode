@@ -251,6 +251,7 @@ const githubApi: GitHubApi = {
   ),
   run: (_cwd, args) =>
     Effect.sync(() => {
+      if (args.join(" ") === "api user") return JSON.stringify(github.me)
       const path = args.find((arg) => arg.startsWith("repos/")) ?? ""
       const url = new URL(path, "https://api.github.com/")
       const [, , owner, name, ...rest] = url.pathname.split("/")
@@ -550,7 +551,16 @@ layer(
         config: { kind: "github", repositories: ["https://github.com/acme/app"] },
       })
       expect(connector.config).toStrictEqual({ kind: "github", repositories: ["acme/app"] })
+      expect(connector.allowed).toStrictEqual([{ id: "1", name: "owner" }])
       yield* eventually(() => Effect.runSync(connectors.list(projectId))[0]?.listening)
+
+      githubIssue("acme/app", 11, "Owner chores")
+      githubComment("acme/app", 11, github.me, "bot:release-helper tidy the owner backlog")
+      const ownerAsked = yield* eventually(() => asking("tidy the owner backlog"))
+      expect(ownerAsked.prompt.startsWith("[HinaCode: owner asked through GitHub]\n")).toBe(true)
+      const ownerReply = yield* eventually(() => github.posted.find((comment) => comment.number === 11))
+      expect(ownerReply.body).toBe(`On it: tidy the owner backlog${SIGNATURE}`)
+      githubComment("acme/app", 11, github.me, `bot:release-helper done with the owner backlog${SIGNATURE}`)
 
       githubIssue("acme/app", 7, "Login is flaky")
       githubComment("acme/app", 7, grace, "bot:release-helper please fix the login test")
@@ -587,6 +597,8 @@ layer(
       expect(asking("I will look at it")).toBeUndefined()
       expect(asking("I will wait")).toBeUndefined()
       expect(asking("another bot")).toBeUndefined()
+      expect(asking("done with the owner backlog")).toBeUndefined()
+      expect(github.posted.filter((comment) => comment.number === 11)).toHaveLength(1)
       expect(asking("would ping someone")).toBeUndefined()
 
       githubLabel("acme/app", 9, "Ship the changelog", grace, "bot:release-helper")
@@ -613,7 +625,16 @@ layer(
 
       const connector = yield* connectors.connect({ projectId, config: { kind: "linear", teamKeys: [" eng "] } })
       expect(connector.config).toStrictEqual({ kind: "linear", teamKeys: ["ENG"] })
+      expect(connector.allowed).toStrictEqual([{ id: "lin-owner", name: "owner" }])
       yield* eventually(() => Effect.runSync(connectors.list(projectId))[0]?.listening)
+
+      const ownerIssue = linearIssue("ENG-11", "Owner chores")
+      linearComment(ownerIssue, linear.viewer, "@release-helper tidy the Linear owner backlog")
+      const ownerAsked = yield* eventually(() => asking("tidy the Linear owner backlog"))
+      expect(ownerAsked.prompt.startsWith("[HinaCode: owner asked through Linear]\n")).toBe(true)
+      const ownerReply = yield* eventually(() => linear.posted.find((comment) => comment.issueId === ownerIssue.id))
+      expect(ownerReply.body).toBe(`On it: tidy the Linear owner backlog${SIGNATURE}`)
+      linearComment(ownerIssue, linear.viewer, `@release-helper done with the Linear owner backlog${SIGNATURE}`)
 
       const issue = linearIssue("ENG-7", "Login is flaky")
       linearComment(issue, grace, "@release-helper please fix the Linear login test")
@@ -647,6 +668,8 @@ layer(
       expect(next.threadId).toBe(asked.threadId)
       expect(asking("I will look at Linear")).toBeUndefined()
       expect(asking("I will wait on Linear")).toBeUndefined()
+      expect(asking("done with the Linear owner backlog")).toBeUndefined()
+      expect(linear.posted.filter((comment) => comment.issueId === ownerIssue.id)).toHaveLength(1)
 
       const labeledIssue = linearIssue("ENG-9", "Ship the Linear changelog")
       linearLabel(labeledIssue, grace, "bot:release-helper")

@@ -177,7 +177,7 @@ export const slack = ({ api = SLACK_API }: { readonly api?: string | undefined }
         }
         const auth = yield* authTest(credentials)
         yield* openConnection(credentials)
-        return { kind: "slack" as const, team: auth.team ?? "" }
+        return { config: { kind: "slack" as const, team: auth.team ?? "" }, owner: null }
       }),
     listen: (_config, credentials, context) =>
       Effect.gen(function* () {

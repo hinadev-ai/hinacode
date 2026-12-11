@@ -93,7 +93,7 @@ export const telegram = ({ api = TELEGRAM_API, pollSeconds = 50 }: TelegramOptio
         Effect.flatMap((me) =>
           me.username === undefined
             ? Effect.fail(new BotTransportError({ message: "Telegram did not return the bot's username." }))
-            : Effect.succeed({ kind: "telegram" as const, username: me.username }),
+            : Effect.succeed({ config: { kind: "telegram" as const, username: me.username }, owner: null }),
         ),
       ),
     listen: (config, credentials, context) =>

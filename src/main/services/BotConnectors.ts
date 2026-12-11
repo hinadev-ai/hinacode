@@ -479,8 +479,9 @@ const make = (options: BotConnectorsOptions) =>
         yield* sql`INSERT INTO bot_connector ${sql.insert({
           id,
           projectId,
-          kind: verified.kind,
-          config: JSON.stringify(verified),
+          kind: verified.config.kind,
+          config: JSON.stringify(verified.config),
+          allowed: JSON.stringify(verified.owner === null ? [] : [verified.owner]),
           createdAt: now,
           updatedAt: now,
         })}`.pipe(

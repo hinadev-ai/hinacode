@@ -18,6 +18,11 @@ export interface Inbound {
   readonly about?: string | undefined
 }
 
+export interface Verified {
+  readonly config: BotConnectorConfig
+  readonly owner: BotSender | null
+}
+
 export interface ListenContext {
   readonly bot: string
   readonly cursor: Effect.Effect<string | null>
@@ -29,10 +34,7 @@ export interface ListenContext {
 export interface Transport {
   readonly service: string
   readonly replyLimit: number
-  readonly verify: (
-    credentials: Credentials,
-    request: BotConnectRequest,
-  ) => Effect.Effect<BotConnectorConfig, BotTransportError>
+  readonly verify: (credentials: Credentials, request: BotConnectRequest) => Effect.Effect<Verified, BotTransportError>
   readonly listen: (
     config: BotConnectorConfig,
     credentials: Credentials,

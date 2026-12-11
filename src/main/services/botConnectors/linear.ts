@@ -148,8 +148,11 @@ export const linear = (
     verify: (_credentials, input) =>
       Effect.gen(function* () {
         if (input.kind !== "linear") return yield* new BotTransportError({ message: "This is not a Linear request." })
-        yield* viewer
-        return { kind: "linear" as const, teamKeys: normalizeTeamKeys(input.teamKeys) }
+        const me = yield* viewer
+        return {
+          config: { kind: "linear" as const, teamKeys: normalizeTeamKeys(input.teamKeys) },
+          owner: { id: me.id, name: me.displayName || me.name },
+        }
       }),
     listen: (config, _credentials, context) =>
       Effect.gen(function* () {

@@ -165,11 +165,12 @@ export const github = (api: GitHubApi, { pollSeconds = 60 }: Omit<GitHubOptions,
       Effect.gen(function* () {
         if (request.kind !== "github") return yield* new BotTransportError({ message: "This is not a GitHub request." })
         yield* signedInLogin
+        const me = yield* get("user", User)
         const repositories = yield* normalizeRepositories(request.repositories)
         if (repositories.length === 0) {
           return yield* new BotTransportError({ message: "Add at least one repository, as owner/name." })
         }
-        return { kind: "github" as const, repositories }
+        return { config: { kind: "github" as const, repositories }, owner: { id: String(me.id), name: me.login } }
       }),
     listen: (config, _credentials, context) =>
       Effect.gen(function* () {
