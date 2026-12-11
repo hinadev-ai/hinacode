@@ -8,7 +8,7 @@ import type { AgentCommand } from "../../shared/agent.ts"
 import type { Thread } from "../../shared/domain.ts"
 import { findPattern } from "../lib/find.ts"
 import { useDebouncedValue } from "../lib/useDebouncedValue.ts"
-import { useIsChat } from "../lib/useIsChat.ts"
+import { useBotName, useIsChat } from "../lib/useIsChat.ts"
 import { artifactSkillCommands } from "../lib/artifactSkills.ts"
 import { commandsAtom, completionKey, projectsAtom, repositoryAtom } from "../lib/rpc.ts"
 import { ThreadRepository } from "../lib/threadRepository.ts"
@@ -234,6 +234,7 @@ function Transcript({ thread, agent }: { thread: Thread; agent: string | undefin
     ...AsyncResult.getOrElse(agentCommands, (): ReadonlyArray<AgentCommand> => []),
   ]
   const isChat = useIsChat(thread.projectId)
+  const botName = useBotName(thread.projectId)
   const findOpen = useUi((state) => state.findThreadId === thread.id)
   const findQuery = useDebouncedValue(
     useUi((state) => state.findQuery),
@@ -287,6 +288,7 @@ function Transcript({ thread, agent }: { thread: Thread; agent: string | undefin
             <div className="mt-auto clear-overview">
               <EmptyThread
                 project={isChat ? null : <ThreadProjectSwitch thread={thread} />}
+                bot={botName}
                 environment={<ThreadEnvironmentSwitch thread={thread} />}
               />
             </div>

@@ -903,7 +903,7 @@ export function ThreadProjectSwitch({ thread }: { thread: Thread }) {
   const [adding, setAdding] = useState(false)
   const current = projects.find((project) => project.id === thread.projectId)
   const options = projects
-    .filter((project) => project.kind !== "chats" && environmentOf(project) === environmentOf(current))
+    .filter((project) => project.kind === "folder" && environmentOf(project) === environmentOf(current))
     .map((project) => ({ projectId: project.id, label: project.name }))
   return (
     <>
