@@ -2031,6 +2031,7 @@
   "mobile_files_no_lines": "「{query}」を含む行はありません",
   "mobile_folder_missing": "デスクトップ上にこのスレッドのフォルダが見つかりません。移動または削除されたようです。",
   "mobile_environment_version_mismatch": "{name} の HinaCode はデスクトップとバージョンが違います。両方を最新版に更新してください。",
+  "mobile_desktop_version_mismatch": "デスクトップの HinaCode とバージョンが違います。両方を最新版に更新してください。",
   "mobile_files_ripgrep_missing": "中身の検索にはデスクトップ側の ripgrep (rg) が必要ですが、インストールされていません。",
   "mobile_files_status_added": "追加",
   "mobile_files_status_modified": "変更",

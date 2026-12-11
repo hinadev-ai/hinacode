@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect"
+import { Effect, Option, Schema, SchemaAST } from "effect"
 import { create } from "zustand"
 import {
   mutations,
@@ -382,6 +382,17 @@ async function dispatch(method: RpcMethod, payload: unknown, named: string | und
   return send(target.id, method, payload)
 }
 
+function responseDecoder(schema: Schema.Top) {
+  const whole = Schema.decodeUnknownEffect(schema as Schema.Decoder<unknown>)
+  if (!SchemaAST.isArrays(schema.ast) || !("value" in schema)) return whole
+  const item = Schema.decodeUnknownOption(schema.value as Schema.Decoder<unknown>)
+  return (input: unknown) => {
+    if (!Array.isArray(input)) return whole(input)
+    const known = input.flatMap((each) => Option.toArray(item(each)))
+    return known.length === 0 && input.length > 0 ? whole(input) : Effect.succeed(known)
+  }
+}
+
 export function request<M extends RpcMethod>(
   method: M,
   payload: RpcRequest<M>,
@@ -389,7 +400,7 @@ export function request<M extends RpcMethod>(
 ): Effect.Effect<RpcResponse<M>, RpcError> {
   const spec = RpcMethods[method]
   const encodeRequest = Schema.encodeEffect(spec.request)
-  const decodeResponse = Schema.decodeUnknownEffect(spec.response)
+  const decodeResponse = responseDecoder(spec.response)
   return Effect.gen(function* () {
     const encoded = yield* encodeRequest(payload)
     const envelope = yield* Effect.tryPromise({
@@ -397,7 +408,9 @@ export function request<M extends RpcMethod>(
       catch: (cause) => (cause instanceof RpcError ? cause : new RpcError("Offline", String(cause))),
     })
     if ("error" in envelope) return yield* Effect.fail(new RpcError(envelope.error.tag, envelope.error.message))
-    return yield* decodeResponse(envelope.result)
+    return yield* decodeResponse(envelope.result).pipe(
+      Effect.mapError(() => new RpcError("DesktopVersionMismatch", copy("mobile_desktop_version_mismatch"))),
+    )
   }).pipe(
     Effect.catchTag("SchemaError", (error) => Effect.fail(new RpcError(error._tag, error.message))),
   ) as Effect.Effect<RpcResponse<M>, RpcError>
