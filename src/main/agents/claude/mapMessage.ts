@@ -288,11 +288,29 @@ const limitErrorText =
   /^(?:error:\s*)?(?:you['’]ve hit your (?:(?:usage )?limit|org['’]s monthly spend limit)|usage limit reached|(?:claude(?: api)? )?rate limit reached|api error:\s*429\b)/i
 const orgSpendLimitText = /^(?:error:\s*)?you['’]ve hit your org['’]s monthly spend limit/i
 const lostSessionText = /^No conversation found with session ID: /m
+const apiErrorLine = /^(API Error: \d{3}) (\{.*\})$/gm
+
+function apiErrorMessage(body: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(body)
+    const error: unknown = typeof parsed === "object" && parsed !== null ? Reflect.get(parsed, "error") : null
+    const message: unknown = typeof error === "object" && error !== null ? Reflect.get(error, "message") : null
+    return typeof message === "string" && message !== "" ? message : null
+  } catch {
+    return null
+  }
+}
+
+const withReadableApiErrors = (reason: string) =>
+  reason.replace(apiErrorLine, (line, status: string, body: string) => {
+    const message = apiErrorMessage(body)
+    return message === null ? line : `${status} ${message}`
+  })
 
 function mapResult(result: SDKResultMessage, state: MapState): AgentEvent {
   const { limitMessage, limitResetAt: resetAt } = state
   if (result.subtype !== "success" || result.is_error) {
-    const reason = result.subtype === "success" ? result.result : result.errors.join("\n")
+    const reason = withReadableApiErrors(result.subtype === "success" ? result.result : result.errors.join("\n"))
     const limited =
       limitMessage !== null ||
       ("api_error_status" in result && result.api_error_status === 429) ||
