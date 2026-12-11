@@ -124,7 +124,10 @@ export const makeTestAppLayer = (
       AgentRunner.layer.pipe(
         Layer.provide(providers),
         Layer.provideMerge(
-          Layer.succeed(ThreadNaming, { nameFromPrompt: () => Effect.void, regenerateTitle: () => Effect.die("unused") }),
+          Layer.succeed(ThreadNaming, {
+            nameFromPrompt: () => Effect.void,
+            regenerateTitle: () => Effect.die("unused"),
+          }),
         ),
         Layer.provideMerge(Layer.mergeAll(domain, features)),
       ),

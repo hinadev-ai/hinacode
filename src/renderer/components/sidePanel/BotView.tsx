@@ -37,7 +37,11 @@ export function BotView({ thread }: { thread: Thread }) {
               <ul className="flex flex-col gap-2">
                 {shown.map((item) => (
                   <li key={item.id}>
-                    {item.ask === null ? <ItemRow item={item} /> : <AskCard item={item} ask={item.ask} environment={environment} />}
+                    {item.ask === null ? (
+                      <ItemRow item={item} />
+                    ) : (
+                      <AskCard item={item} ask={item.ask} environment={environment} />
+                    )}
                   </li>
                 ))}
               </ul>
@@ -73,9 +77,7 @@ function ItemTitle({ item }: { item: BotItem }) {
   return (
     <p className="text-sm">
       <span className="text-muted-foreground tabular-nums">#{item.number}</span> {item.title}
-      {item.status === "cancelled" && (
-        <span className="text-muted-foreground"> · {m.bot_items_cancelled()}</span>
-      )}
+      {item.status === "cancelled" && <span className="text-muted-foreground"> · {m.bot_items_cancelled()}</span>}
     </p>
   )
 }
