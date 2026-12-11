@@ -103,6 +103,17 @@ describe("mapMessage usage limits", () => {
     expect(mapMessage({ ...limitResult, is_error: false }, newState(), now)[0]?.type).toBe("turn_completed")
   })
 
+  test("reports an API error by its message, not its JSON body", () => {
+    const now = "2026-10-12T10:00:00.000Z"
+    const overloaded = 'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}'
+    expect(mapMessage({ ...limitResult, result: overloaded }, newState(), now)).toEqual([
+      { type: "turn_failed", message: "API Error: 529 Overloaded" },
+    ])
+    expect(mapMessage({ ...limitResult, result: "API Error: 500 {not json" }, newState(), now)).toEqual([
+      { type: "turn_failed", message: "API Error: 500 {not json" },
+    ])
+  })
+
   test("uses a structured rejection for opaque failures and clears it before the next turn", () => {
     const state = newState()
     const now = "2026-10-12T10:00:00.000Z"

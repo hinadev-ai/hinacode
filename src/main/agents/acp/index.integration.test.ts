@@ -211,6 +211,7 @@ describe("makeAcpProvider", () => {
         id: expect.any(String),
         threadId: "t1",
         provider: "opencode",
+        callId: "call_write",
         kind: "patch",
         title: "Edit file",
         detail: "--- /fake/hello.txt\n+++ /fake/hello.txt\n+hi\n",

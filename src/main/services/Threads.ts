@@ -13,6 +13,7 @@ import {
   Semaphore,
   Stream,
 } from "effect"
+import { customAlphabet } from "nanoid"
 import { SqlClient, SqlSchema } from "effect/sql"
 import { ForkPoint, ProviderId } from "../../shared/agent.ts"
 import { UsageLimit } from "../../shared/limits.ts"
@@ -93,6 +94,8 @@ interface TurnParts {
 const NO_PARTS: TurnParts = { parts: [], addedRepositories: [] }
 
 const encodeTurnTrees = Schema.encodeSync(TurnTrees)
+
+const newThreadId = customAlphabet("0123456789abcdefghijklmnopqrstuvwxyz", 12)
 
 export const randomName = () => `thread-${randomUUID().slice(0, 5)}`
 
@@ -402,7 +405,7 @@ const make = Effect.gen(function* () {
       const { defaultAccessMode, defaultAccount } = yield* settings.get
       const now = yield* nowIso
       const thread: Thread = {
-        id: randomUUID(),
+        id: newThreadId(),
         ...input,
         worktreeId: worktree?.id ?? null,
         effort,
@@ -499,7 +502,7 @@ const make = Effect.gen(function* () {
       const now = yield* nowIso
       const thread: Thread = {
         ...source,
-        id: randomUUID(),
+        id: newThreadId(),
         title: `${source.title} (fork)`,
         worktreeId,
         accountId,
@@ -547,7 +550,7 @@ const make = Effect.gen(function* () {
       const now = yield* nowIso
       const thread: Thread = {
         ...parent,
-        id: randomUUID(),
+        id: newThreadId(),
         accessMode: "supervised",
         providerSessionId: null,
         forkedFrom: null,

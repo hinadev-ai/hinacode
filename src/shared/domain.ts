@@ -619,6 +619,7 @@ export const MessagePart = Schema.Union([
     output: Schema.optional(Schema.Unknown),
     fullOutputBytes: Schema.optional(Schema.Number),
     status: ToolCallStatus,
+    denied: Schema.optionalKey(Schema.Literal(true)),
     startedAt: Schema.optional(Timestamp),
     parentCallId: Schema.optional(Schema.String),
   }),

@@ -63,6 +63,12 @@ export type ActiveActivityState =
   | { readonly kind: "thinking"; readonly startedAt: string | undefined }
   | { readonly kind: "waiting" }
 
+export function countUnfinished(parts: ReadonlyArray<ActivityPart>) {
+  const errors = parts.filter((part) => part.type === "tool_call" && part.status === "error")
+  const denied = errors.filter((part) => part.type === "tool_call" && part.denied).length
+  return { failed: errors.length - denied, denied }
+}
+
 export function hasCollapsibleToolDetails(call: ToolCall): boolean {
   if (call.status === "error") return true
   const { category } = activityOf(call, () => "")
@@ -325,6 +331,7 @@ export function countActivities(parts: ReadonlyArray<ToolCall | FileChangePart>)
       bucket.count = bucket.paths.size
       continue
     }
+    if (part.status === "error") continue
     const { category, target, server = "" } = activityOf(part, () => "")
     const bucket = bucketFor(category, server)
     bucket.calls += 1

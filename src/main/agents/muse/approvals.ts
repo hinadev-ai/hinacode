@@ -66,6 +66,7 @@ export const toApprovalRequest = (params: ApprovalRequestParams, id: string, thr
   id,
   threadId,
   provider: "muse",
+  callId: params.itemId,
   ...describe(params),
   input: toolInput(params.rawArgs),
   sessionScope: sessionScope(params),

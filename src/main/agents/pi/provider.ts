@@ -273,6 +273,7 @@ export const makePiProvider: Effect.Effect<AgentProvider, never, Scope.Scope> = 
           id: approvalId,
           threadId,
           provider: "pi",
+          callId: toolCallId,
           ...describe(call),
           input: toolInput(call, run.cwd),
           sessionScope: scope,

@@ -216,6 +216,7 @@ describe("makePiProvider", () => {
           id: expect.any(String),
           threadId: "t1",
           provider: "pi",
+          callId: "call_edit",
           kind: "patch",
           title: "Edit file",
           detail: "a.txt",

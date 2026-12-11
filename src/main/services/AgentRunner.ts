@@ -457,6 +457,7 @@ const make = Effect.gen(function* () {
   const pendingScheduledSends = new Map<string, Deferred.Deferred<void>>()
   const activeTurns = new Map<string, ReturnType<typeof makeTurn>>()
   const approvals = new Map<string, ApprovalRequest>()
+  const deniedCalls = new Set<string>()
   const questions = new Map<string, QuestionRequest>()
   const secretRequests = new Map<
     string,
@@ -529,6 +530,7 @@ const make = Effect.gen(function* () {
       if (request === undefined) return Effect.void
       const text = note?.trim() || undefined
       return Effect.gen(function* () {
+        if (decision === "deny" && request.callId !== undefined) deniedCalls.add(request.callId)
         const delivered = yield* providers[request.provider].respondApproval(requestId, decision, text)
         if (text === undefined || delivered) return
         const steers = activeTurns.get(request.threadId)?.provider.steer !== undefined
@@ -816,7 +818,11 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const event: AgentEvent =
           received.type === "tool_call_finished"
-            ? { ...received, output: yield* withImagesSaved(thread.id, attachments, received.output) }
+            ? {
+                ...received,
+                output: yield* withImagesSaved(thread.id, attachments, received.output),
+                ...(deniedCalls.delete(received.callId) && received.isError && { denied: true as const }),
+              }
             : received.type === "turn_completed" && received.forkPoint !== undefined
               ? {
                   ...received,

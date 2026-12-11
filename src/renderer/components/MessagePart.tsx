@@ -35,6 +35,7 @@ import {
   activeActivityState,
   type ActivityPart,
   type ActivitySummaryPhrase,
+  countUnfinished,
   describeToolCall,
   formatActivityDuration,
   formatActivityPhrase,
@@ -582,7 +583,7 @@ export function ActivityGroup({
     waitingOnUser,
     fallbackStartedAt: startedAt,
   })
-  const failed = activityParts.filter((part) => part.type === "tool_call" && part.status === "error").length
+  const { failed, denied } = countUnfinished(activityParts)
   const reveal = useUi((state) => state.findReveal)
   const revealHere =
     reveal !== null &&
@@ -623,6 +624,11 @@ export function ActivityGroup({
                 <span className="flex shrink-0 items-center gap-1 text-destructive tabular-nums">
                   <WarningIcon aria-hidden className="size-3.5" />
                   {m.tool_commands_failed({ count: failed })}
+                </span>
+              )}
+              {denied > 0 && (
+                <span className="shrink-0 text-muted-foreground tabular-nums">
+                  {m.tool_commands_denied({ count: denied })}
                 </span>
               )}
             </>
@@ -739,7 +745,7 @@ function MoveToBackgroundButton({ callId }: { callId: string }) {
 }
 
 function RowLabel({ label, truncate }: { label: ToolRowLabel; truncate: string }) {
-  const { verb, target, code, failure } = label
+  const { verb, target, code, failure, denied } = label
   return (
     <>
       <span className={cn("min-w-0", target !== "" && "max-w-3/4 shrink-0", truncate)} title={verb}>
@@ -753,6 +759,11 @@ function RowLabel({ label, truncate }: { label: ToolRowLabel; truncate: string }
       {failure !== null && (
         <span className="shrink-0 text-destructive">
           <Highlighted text={failure} />
+        </span>
+      )}
+      {denied !== null && (
+        <span className="shrink-0 text-muted-foreground">
+          <Highlighted text={denied} />
         </span>
       )}
     </>

@@ -803,6 +803,7 @@ const make = Effect.gen(function* () {
                   threadId: input.threadId,
                   provider: "codex",
                   kind: isCommand ? "command" : "patch",
+                  callId: params.itemId,
                   title: command ? (command.command ?? "Run command") : "Apply file changes",
                   detail:
                     params.reason ??

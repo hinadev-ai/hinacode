@@ -160,6 +160,7 @@
   "context_menu_select_all": "全選",
   "tool_status_running": "執行中",
   "tool_status_error": "失敗",
+  "tool_status_denied": "已拒絕",
   "tool_input": "輸入",
   "tool_output": "輸出",
   "tool_no_output": "尚無輸出",
@@ -1486,6 +1487,16 @@
       }
     }
   ],
+  "tool_commands_denied": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} 個已拒絕",
+        "countPlural=other": "{count} 個已拒絕"
+      }
+    }
+  ],
   "tool_command": "指令",
   "thread_worktree_toggle": "工作樹",
   "thread_worktree_ref_label": "分支或合併請求",
@@ -1815,7 +1826,7 @@
   "mobile_settings_server_via_relay": "{status}，透過中繼",
   "mobile_settings_server_reconnect": "立即重新連線",
   "mobile_settings_server_pair_again": "重新配對",
-  "mobile_server_enter_code": "請在 {machine} 的「設定」、「連線」輸入 {code}。",
+  "mobile_server_enter_code": "請在 {machine} 的「設定」、「連線」輸入 {code}。若是雲端，請在那裡執行 hinacode devices approve {code}。",
   "mobile_server_confirm_host": "{machine} 接受這組代碼了嗎？",
   "mobile_server_confirm_yes": "是",
   "mobile_server_confirm_no": "否",
@@ -1889,6 +1900,7 @@
   "mobile_home_connecting": "正在連線到你的電腦",
   "mobile_home_connecting_hint": "請讓電腦上的 HinaCode 保持開啟，並開啟允許遠端控制。這支手機需要在同一個網路，或透過中繼、Tailscale 連線。",
   "mobile_home_connection_settings": "連線設定",
+  "mobile_home_approval_hint": "開啟「連線設定」，完成這支手機的配對。",
   "mobile_home_retry": "重試",
   "mobile_home_no_projects": "還沒有專案",
   "mobile_home_no_projects_hint": "加入桌面上的資料夾或 GitHub 儲存庫，就能開始對話串。",
@@ -2129,6 +2141,7 @@
   "mobile_files_no_lines": "沒有包含「{query}」的行",
   "mobile_folder_missing": "桌面上找不到這個討論串的資料夾，可能已被移動或刪除。",
   "mobile_environment_version_mismatch": "{name} 的 HinaCode 版本和桌面不同，請把兩台都更新到最新版。",
+  "mobile_desktop_version_mismatch": "桌面的 HinaCode 版本和手機不同，請把兩邊都更新到最新版。",
   "mobile_files_ripgrep_missing": "搜尋內容需要桌面端的 ripgrep (rg)，但那裡沒有安裝。",
   "mobile_files_status_added": "新增",
   "mobile_files_status_modified": "修改",

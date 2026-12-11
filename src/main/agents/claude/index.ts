@@ -73,6 +73,7 @@ import {
 import { toPlanLimits } from "./limits.ts"
 import { hinacodeMcpServer } from "./mcp.ts"
 import { attachmentContext } from "../elementContext.ts"
+import { instructionsUpdate } from "../instructions.ts"
 import { makeQuestions, QUESTION_TOOL } from "./questions.ts"
 import { claudeHome, copyTranscripts, makeTranscriptUsage } from "./transcripts.ts"
 import { listClaudeSessions, readClaudeSession } from "./sessions.ts"
@@ -134,6 +135,12 @@ const withStderr = (message: string, stderr: StderrTail) => {
   return tail === "" ? message : `${message}. stderr: ${tail}`
 }
 
+// FIXME: the API ties thinking blocks to the system prompt, so a resumed conversation must start with the one it began with
+interface PinnedInstructions {
+  readonly system: string
+  told: string
+}
+
 interface Session extends MapState, ApprovalSession {
   readonly threadId: string
   readonly cwd: string
@@ -146,6 +153,7 @@ interface Session extends MapState, ApprovalSession {
   model: string
   effort: string | null
   fastMode: boolean
+  readonly instructions: PinnedInstructions
   readonly autoCompactTokens: number | null
   readonly launch: Readonly<Record<string, string>>
   readonly environment: Readonly<Record<string, string>>
@@ -209,6 +217,7 @@ interface Resumable extends SessionContext {
   readonly sessionId: string
   readonly sessionGrants: Set<string>
   readonly attachmentPaths: Set<string>
+  readonly instructions: PinnedInstructions
 }
 
 const externalServices: Record<Exclude<NonNullable<AccountInfo["apiProvider"]>, "firstParty">, string> = {
@@ -661,8 +670,11 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
           sessionId: message.session_id,
           sessionGrants: session.sessionGrants,
           attachmentPaths: session.attachmentPaths,
+          instructions: session.instructions,
         })
       }
+      if (message.type === "system" && message.subtype === "compact_boundary")
+        session.instructions.told = session.instructions.system
       for (const event of mapMessage(message, session, new Date().toISOString())) {
         if (event.type === "turn_failed" && event.sessionLost) {
           session.sessionId = null
@@ -727,6 +739,10 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
         const previous = resumable.get(input.threadId)
         const resume = input.resumeSessionId ?? previous?.sessionId
         const keepsGrants = previous !== undefined && previous.sessionId === resume && sameContext(previous, input)
+        const instructions: PinnedInstructions =
+          previous !== undefined && previous.sessionId === resume
+            ? previous.instructions
+            : { system: input.instructions, told: input.instructions }
         const base = yield* baseOptions(input.home)
         const effort = effortLevelOf(input.effort)
         const { query } = yield* Effect.promise(() => import("@anthropic-ai/claude-agent-sdk"))
@@ -758,7 +774,7 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
                 ...(input.forkAt !== null && { forkSession: true, resumeSessionAt: input.forkAt }),
                 includePartialMessages: true,
                 settingSources: ["user", "project", "local"],
-                systemPrompt: { type: "preset", preset: "claude_code", append: input.instructions },
+                systemPrompt: { type: "preset", preset: "claude_code", append: instructions.system },
                 permissionMode: mode,
                 // FIXME: the SDK lets a live session switch to full access only when this is set at start
                 allowDangerouslySkipPermissions: true,
@@ -797,6 +813,7 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
           model: input.model,
           effort: input.effort,
           fastMode: input.fastMode,
+          instructions,
           autoCompactTokens: input.autoCompactTokens,
           launch,
           environment: input.environment,
@@ -968,7 +985,11 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
           session.fastMode = input.fastMode
         }
         yield* switchPermissionMode(session, mode)
-        const message = yield* userMessage(id, withUltrathink(input.prompt, input.effort), input.attachments)
+        const update = input.prompt.trimStart().startsWith("/")
+          ? null
+          : instructionsUpdate(session.instructions.told, input.instructions)
+        const prompt = withUltrathink(input.prompt, input.effort)
+        const message = yield* userMessage(id, update === null ? prompt : `${update}\n\n${prompt}`, input.attachments)
         if (session.turn !== null) {
           return yield* new AgentError({
             provider: id,
@@ -981,6 +1002,7 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
         yield* Effect.addFinalizer(() => abandon(session, turn))
         for (const attachment of input.attachments) session.attachmentPaths.add(attachment.path)
         yield* Queue.offer(session.prompts, message)
+        if (update !== null) session.instructions.told = input.instructions
         yield* input.onOpen ?? Effect.void
       })
 

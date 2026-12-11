@@ -160,6 +160,7 @@
   "context_menu_select_all": "すべて選択",
   "tool_status_running": "実行中",
   "tool_status_error": "失敗",
+  "tool_status_denied": "拒否",
   "tool_input": "入力",
   "tool_output": "出力",
   "tool_no_output": "出力はまだありません",
@@ -1414,6 +1415,16 @@
       }
     }
   ],
+  "tool_commands_denied": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} 件拒否",
+        "countPlural=other": "{count} 件拒否"
+      }
+    }
+  ],
   "tool_command": "コマンド",
   "thread_worktree_toggle": "ワークツリー",
   "thread_worktree_ref_label": "ブランチまたは PR",
@@ -1743,7 +1754,7 @@
   "mobile_settings_server_via_relay": "{status}（リレー経由）",
   "mobile_settings_server_reconnect": "今すぐ再接続",
   "mobile_settings_server_pair_again": "もう一度ペアリング",
-  "mobile_server_enter_code": "{machine} の「設定」、「接続」で {code} を入力してください。",
+  "mobile_server_enter_code": "{machine} の「設定」、「接続」で {code} を入力してください。クラウドでは、そこで hinacode devices approve {code} を実行してください。",
   "mobile_server_confirm_host": "{machine} はコードを受け付けましたか？",
   "mobile_server_confirm_yes": "はい",
   "mobile_server_confirm_no": "いいえ",
@@ -1817,6 +1828,7 @@
   "mobile_home_connecting": "コンピューターに接続しています",
   "mobile_home_connecting_hint": "コンピューターで HinaCode を開いたまま、リモート操作を許可をオンにしてください。この電話は同じネットワーク、リレー、Tailscale のいずれかでつながっている必要があります。",
   "mobile_home_connection_settings": "接続の設定",
+  "mobile_home_approval_hint": "「接続の設定」を開いて、この電話のペアリングを完了してください。",
   "mobile_home_retry": "再試行",
   "mobile_home_no_projects": "プロジェクトはまだありません",
   "mobile_home_no_projects_hint": "デスクトップのフォルダか GitHub リポジトリを追加すると、スレッドを始められます。",
@@ -2057,6 +2069,7 @@
   "mobile_files_no_lines": "「{query}」を含む行はありません",
   "mobile_folder_missing": "デスクトップ上にこのスレッドのフォルダが見つかりません。移動または削除されたようです。",
   "mobile_environment_version_mismatch": "{name} の HinaCode はデスクトップとバージョンが違います。両方を最新版に更新してください。",
+  "mobile_desktop_version_mismatch": "デスクトップの HinaCode とバージョンが違います。両方を最新版に更新してください。",
   "mobile_files_ripgrep_missing": "中身の検索にはデスクトップ側の ripgrep (rg) が必要ですが、インストールされていません。",
   "mobile_files_status_added": "追加",
   "mobile_files_status_modified": "変更",

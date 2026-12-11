@@ -73,6 +73,7 @@ export function play(steps: ReadonlyArray<MockStep>, controls: PlayControls): St
           id: `mock-approval-${controls.threadId}-${++requests}`,
           threadId: controls.threadId,
           provider: "claude",
+          callId: step.callId,
         }
         const resolved = controls.approve(request).pipe(
           Effect.map((reply): ReadonlyArray<AgentEvent> => {
