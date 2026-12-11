@@ -1,4 +1,3 @@
-import { EventEmitter } from "node:events"
 import * as SourceControl from "../services/SourceControl.ts"
 import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { readFile, stat } from "node:fs/promises"
@@ -9,6 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { NodeServices } from "@effect/platform-node"
 import { Context, Deferred, type Duration, Effect, Fiber, Layer, Option, Stream } from "effect"
+import { SqlClient } from "effect/sql"
 import { TestClock } from "effect/testing"
 import {
   type ApprovalDecision,
@@ -24,6 +24,8 @@ import { ClaudeProvider } from "../agents/claude/index.ts"
 import { CodexProvider } from "../agents/codex/index.ts"
 import { MuseProvider } from "../agents/muse/index.ts"
 import { OpencodeProvider } from "../agents/opencode/index.ts"
+import { PiProvider } from "../agents/pi/index.ts"
+import { AntigravityProvider } from "../agents/antigravity/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import type { AgentProvider } from "../agents/provider.ts"
 import * as Db from "../db/client.ts"
@@ -44,13 +46,13 @@ import * as Messages from "../services/Messages.ts"
 import * as Projects from "../services/Projects.ts"
 import * as PullRequests from "../services/PullRequests.ts"
 import { layer as linearLayer } from "../services/Linear.ts"
-import { noKeyring, layer as secretsLayer } from "../services/Secrets.ts"
+import { layer as secretsLayer, safeStorageKeyring } from "../services/Secrets.ts"
 import * as Settings from "../services/Settings.ts"
 import * as Terminals from "../services/Terminals.ts"
 import { decodeTar, encodeTar } from "../services/tinyVm/tar.ts"
 import { FAKE_PNG, FakeSbxServer, fakeSbxLayer } from "../services/tinyVm/testing.ts"
 import { unavailableDevicesLayer } from "../services/devices/unavailable.ts"
-import { HAND_BACK_GRACE, TinyVm, layer as tinyVmLayer } from "../services/tinyVm/TinyVm.ts"
+import { HAND_BACK_GRACE, SCREEN_LEASE, TinyVm, layer as tinyVmLayer } from "../services/tinyVm/TinyVm.ts"
 import { Threads, layer as threadsLayer } from "../services/Threads.ts"
 import * as Worktrees from "../services/Worktrees.ts"
 import { McpCredentials, layer as credentialsLayer } from "./credentials.ts"
@@ -61,6 +63,15 @@ import * as Scratch from "../services/Scratch.ts"
 import * as Search from "../services/Search.ts"
 
 const pushes: Array<PushEvent> = []
+const reversingKeyring = safeStorageKeyring(
+  {
+    isEncryptionAvailable: () => true,
+    getSelectedStorageBackend: () => "gnome_libsecret",
+    encryptString: (value) => Buffer.from(Buffer.from(value).toReversed()),
+    decryptString: (sealed) => Buffer.from(sealed.toReversed()).toString(),
+  },
+  "darwin",
+)
 const turnInputs: Array<RunTurnInput> = []
 const modelLookupStarted = Deferred.makeUnsafe<void>()
 const modelLookupResume = Deferred.makeUnsafe<void>()
@@ -183,9 +194,11 @@ const stubs = Layer.mergeAll(
   Layer.succeed(MuseProvider, fakeProvider("muse")),
   Layer.succeed(OpencodeProvider, fakeProvider("opencode")),
   Layer.succeed(MagpieProvider, fakeProvider("magpie")),
+  Layer.succeed(PiProvider, fakeProvider("pi")),
+  Layer.succeed(AntigravityProvider, fakeProvider("antigravity")),
   Layer.succeed(Events, { publish: (event) => Effect.sync(() => void pushes.push(event)) }),
   Layer.succeed(PushBroadcast, { subscribe: () => Effect.void }),
-  Layer.mock(Environments, { list: Effect.succeed({ clouds: [] }), owner: () => undefined }),
+  Layer.mock(Environments, { list: Effect.succeed({ clouds: [] }), owner: () => undefined, deviceKey: "" }),
   Layer.succeed(
     Peers,
     Peers.of({
@@ -198,6 +211,7 @@ const stubs = Layer.mergeAll(
 const core = Layer.mergeAll(
   threadsLayer.pipe(
     Layer.provideMerge(Scratch.layer(mkdtempSync(join(tmpdir(), "kk-scratch-")))),
+    Layer.provideMerge(secretsLayer.pipe(Layer.provide(reversingKeyring))),
     Layer.provideMerge(Terminals.layer),
     Layer.provideMerge(Worktrees.layer),
     Layer.provideMerge(Projects.layer),
@@ -208,7 +222,6 @@ const core = Layer.mergeAll(
   Attachments.layer(join(mkdtempSync(join(tmpdir(), "kk-mcp-")), "attachments")),
   Artifacts.layer(join(mkdtempSync(join(tmpdir(), "kk-mcp-")), "artifacts")),
   ArtifactInspector.unavailable,
-  secretsLayer.pipe(Layer.provide(noKeyring)),
   credentialsLayer,
   Search.layer,
 )
@@ -280,6 +293,13 @@ const until = <A>(check: Effect.Effect<Option.Option<A>>): Effect.Effect<A> =>
       ? Effect.succeed(found.value)
       : Effect.andThen(TestClock.withLive(Effect.sleep("20 millis")), until(check)),
   )
+
+const interruptTurn = (threadId: string) =>
+  Effect.gen(function* () {
+    const runner = yield* AgentRunner
+    yield* runner.interrupt(threadId)
+    yield* until(runner.isBusy(threadId).pipe(Effect.map((busy) => (busy ? Option.none() : Option.some(busy)))))
+  })
 
 const advanceUntil = <A>(step: Duration.Input, check: Effect.Effect<Option.Option<A>>) =>
   until(Effect.andThen(TestClock.adjust(step), check))
@@ -485,6 +505,45 @@ layer(testLayer)("artifact tools", (it) => {
     }),
   )
 
+  it.effect("a thread writes artifact data and reads it back", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpCredentials
+      const { a } = yield* Seeded
+      const connection = yield* mcp.connectionFor(a)
+      const published = yield* callAs(connection, "publish_artifact", {
+        title: "Poll",
+        files: [{ path: "index.html", content: "<p>poll</p>" }],
+      })
+      const id = /^Published artifact ([a-z0-9-]+) version 1:/.exec(published.text)?.[1]
+
+      const written = yield* callAs(connection, "write_artifact_data", {
+        id,
+        collection: "status",
+        key: "decision",
+        value: { text: "Going with b." },
+      })
+      expect(written).toMatchObject({ isError: false, text: expect.stringMatching(/status\/decision.*version 1/) })
+      const read = yield* callAs(connection, "read_artifact_data", { id, collection: "status" })
+      expect(JSON.parse(read.text)).toEqual([
+        {
+          collection: "status",
+          key: "decision",
+          version: 1,
+          value: { text: "Going with b." },
+          updatedAt: expect.any(String),
+        },
+      ])
+      const both = yield* callAs(connection, "write_artifact_data", {
+        id,
+        collection: "status",
+        key: "decision",
+        value: {},
+        remove: true,
+      })
+      expect(both.isError).toBe(true)
+    }),
+  )
+
   it.effect("auto_open opens the published artifact beside the caller's thread, and only then", () =>
     Effect.gen(function* () {
       const mcp = yield* McpCredentials
@@ -623,7 +682,44 @@ layer(testLayer)("request_secret", (it) => {
       expect(pushes.map((push) => (push.type === "thread.event" ? push.event.type : push.type))).toEqual(
         expect.arrayContaining(["secret_requested", "secret_resolved"]),
       )
-      yield* runner.interrupt(a)
+      yield* interruptTurn(a)
+    }),
+  )
+
+  it.effect("keeps the value sealed, and on disk only while a turn of its thread runs", () =>
+    Effect.gen(function* () {
+      const runner = yield* AgentRunner
+      const mcp = yield* McpCredentials
+      const sql = yield* SqlClient.SqlClient
+      const { a } = yield* Seeded
+      pushes.length = 0
+      yield* runner.send(a, "hi", [])
+      const call = yield* Effect.forkChild(
+        callAs(yield* mcp.connectionFor(a), "request_secret", { name: "kept.token", description: "Kept token" }),
+      )
+      yield* runner.respondSecret((yield* pendingSecretRequest(a)).id, VALUE)
+      const result = yield* Fiber.join(call)
+      const path = yield* secretPath(a, "kept.token")
+      const fileContent = Effect.promise(() => readFile(path, "utf8").catch(() => null))
+
+      expect(yield* fileContent).toBe(VALUE)
+      const rows = yield* sql<{ readonly value: string }>`
+        SELECT value FROM setting WHERE key = ${`secret.thread.${a}.kept.token`}
+      `
+      expect(rows).toHaveLength(1)
+      expect(JSON.parse(rows[0]!.value)).toMatchObject({ encrypted: true })
+      expect(rows[0]!.value).not.toContain(VALUE)
+
+      yield* interruptTurn(a)
+      expect(existsSync(path)).toBe(false)
+
+      yield* runner.send(a, "again", [])
+      expect(yield* until(fileContent.pipe(Effect.map(Option.fromNullishOr)))).toBe(VALUE)
+      yield* interruptTurn(a)
+      expect(existsSync(path)).toBe(false)
+
+      const transcript = yield* runner.transcript(a)
+      expect(JSON.stringify([result, pushes, transcript])).not.toContain(VALUE)
     }),
   )
 
@@ -642,7 +738,7 @@ layer(testLayer)("request_secret", (it) => {
       expect(result.isError).toBe(true)
       expect(result.text).toContain("declined")
       expect(existsSync(yield* secretPath(a, "declined.token"))).toBe(false)
-      yield* runner.interrupt(a)
+      yield* interruptTurn(a)
     }),
   )
 
@@ -656,7 +752,7 @@ layer(testLayer)("request_secret", (it) => {
         callAs(yield* mcp.connectionFor(a), "request_secret", { name: "late.token", description: "x" }),
       )
       yield* pendingSecretRequest(a)
-      yield* runner.interrupt(a)
+      yield* interruptTurn(a)
       const result = yield* Fiber.join(call)
       expect(result.isError).toBe(true)
       expect(result.text).toContain("turn ended")
@@ -695,7 +791,7 @@ layer(testLayer)("run_agent", (it) => {
       expect(parts).toContainEqual(
         expect.objectContaining({ type: "tool_call", callId: "agent-call-1", parentCallId: subagent?.callId }),
       )
-      yield* runner.interrupt(a)
+      yield* interruptTurn(a)
     }),
   )
 
@@ -718,7 +814,7 @@ layer(testLayer)("run_agent", (it) => {
       expect(approvalDecisions).toStrictEqual([{ requestId: "sub-approval", decision: "allow" }])
       const shown = pushes.filter((push) => push.type === "thread.event" && push.event.type === "approval_requested")
       expect(shown).toStrictEqual([])
-      yield* runner.interrupt(a)
+      yield* interruptTurn(a)
       yield* threads.update({ id: a, accessMode })
     }),
   )
@@ -749,7 +845,7 @@ layer(testLayer)("run_agent", (it) => {
       expect(result).toMatchObject({ isError: true, text: "The user stopped this agent." })
       expect((yield* runner.subagents(a)).find((subagent) => subagent.id === running.id)?.status).toBe("stopped")
       expect((yield* runner.transcript(a)).messages.at(-1)?.completedAt).toBeNull()
-      yield* runner.interrupt(a)
+      yield* interruptTurn(a)
     }),
   )
 
@@ -784,7 +880,7 @@ layer(testLayer)("run_agent", (it) => {
         isError: true,
         text: "No agent not-an-agent runs in this thread's turn.",
       })
-      yield* runner.interrupt(a)
+      yield* interruptTurn(a)
     }),
   )
 
@@ -812,7 +908,7 @@ layer(testLayer)("run_agent", (it) => {
         yield* Effect.forkChild(callAs(connection, "wait_agent", { agentId: running?.id })),
       )
       expect(finished).toMatchObject({ isError: false, text: "Looks good." })
-      yield* runner.interrupt(a)
+      yield* interruptTurn(a)
     }),
   )
 
@@ -847,7 +943,7 @@ layer(testLayer)("run_agent", (it) => {
       expect(yield* ask()).toMatchObject({ isError: false })
       expect(turnInputs.at(-1)).toMatchObject({ model: "openrouter/a" })
       yield* settings.set({ modelPresets: defaultSettings.modelPresets })
-      yield* runner.interrupt(a)
+      yield* interruptTurn(a)
     }),
   )
 
@@ -1344,6 +1440,7 @@ const VM_TOOLS = [
   "vm_exec",
   "vm_stop",
   "vm_pull_file",
+  "vm_hand_over",
 ]
 
 layer(testLayer)("tiny vm tools while the toggle is off", (it) => {
@@ -1685,6 +1782,70 @@ layer(testLayer)("tiny vm tools", (it) => {
     }),
   )
 
+  it.effect("vm_hand_over gives the user control with the request and returns the screen on hand back", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpCredentials
+      const vm = yield* TinyVm
+      const fake = yield* FakeSbxServer
+      const { a } = yield* Seeded
+      yield* setTinyVm(true)
+      fake.inputs.length = 0
+      const call = yield* Effect.forkChild(
+        callAs(yield* mcp.connectionFor(a), "vm_hand_over", { request: "Sign in to GitHub" }),
+      )
+      yield* until(
+        Effect.map(vm.get(a), (current) =>
+          current.status === "running" && current.control === "user" && current.agentWaiting
+            ? Option.some(current)
+            : Option.none(),
+        ),
+      )
+      expect(yield* vm.get(a)).toMatchObject({ control: "user", agentWaiting: true, request: "Sign in to GitHub" })
+      expect(call.pollUnsafe()).toBeUndefined()
+
+      yield* vm.setControl(a, "agent")
+      const result = yield* Fiber.join(call)
+      expect(result.isError).toBe(false)
+      expect(result.text).toContain("handed control back")
+      expect(result.images).toHaveLength(1)
+      expect(fake.inputs).toStrictEqual([])
+
+      const taken = yield* vm.setControl(a, "user")
+      expect(taken).toMatchObject({ control: "user" })
+      expect(taken).not.toHaveProperty("request")
+    }),
+  )
+
+  it.effect("closing the last screen during a hand over keeps control with the user", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpCredentials
+      const vm = yield* TinyVm
+      const { a } = yield* Seeded
+      yield* setTinyVm(true)
+      yield* vm.start(a)
+      yield* vm.openScreen(a, "stream-hand-over")
+      const call = yield* Effect.forkChild(
+        callAs(yield* mcp.connectionFor(a), "vm_hand_over", { request: "Solve the CAPTCHA" }),
+      )
+      yield* until(
+        Effect.map(vm.get(a), (current) =>
+          current.status === "running" && current.control === "user" && current.agentWaiting
+            ? Option.some(true)
+            : Option.none(),
+        ),
+      )
+      yield* vm.closeScreen("stream-hand-over")
+      yield* TestClock.withLive(Effect.sleep("20 millis"))
+      yield* TestClock.adjust(HAND_BACK_GRACE)
+      yield* TestClock.withLive(Effect.sleep("20 millis"))
+      expect(yield* vm.get(a)).toMatchObject({ control: "user", request: "Solve the CAPTCHA" })
+      expect(call.pollUnsafe()).toBeUndefined()
+
+      yield* vm.setControl(a, "agent")
+      expect((yield* Fiber.join(call)).isError).toBe(false)
+    }),
+  )
+
   it.effect("a sandbox sbx destroyed makes the tool say so and resets the VM", () =>
     Effect.gen(function* () {
       const mcp = yield* McpCredentials
@@ -1702,33 +1863,28 @@ layer(testLayer)("tiny vm tools", (it) => {
     }),
   )
 
-  it.effect("a screen stream relays the VNC server and hands control back when its window goes away", () =>
+  it.effect("a screen stream answers reads from its offset and hands control back once nobody reads it", () =>
     Effect.gen(function* () {
       const vm = yield* TinyVm
       const { a } = yield* Seeded
       yield* setTinyVm(true)
       yield* vm.start(a)
-      const owner = new EventEmitter()
-      pushes.length = 0
-      yield* vm.openScreen(a, "stream-1", owner)
-      const duplicate = yield* Effect.flip(vm.openScreen(a, "stream-1", owner))
+      yield* vm.openScreen(a, "stream-1")
+      const duplicate = yield* Effect.flip(vm.openScreen(a, "stream-1"))
       expect(duplicate.message).toContain("already open")
-      const greeting = yield* until(
-        Effect.sync(() =>
-          Option.fromNullishOr(pushes.find((push) => push.type === "vm.screen.data" && push.streamId === "stream-1")),
-        ),
-      )
-      expect(greeting.type === "vm.screen.data" && Buffer.from(greeting.data).toString()).toBe("RFB 003.008\n")
+
+      const greeting = yield* vm.readScreen("stream-1", 0)
+      expect(greeting.status === "open" && Buffer.from(greeting.data).toString()).toBe("RFB 003.008\n")
+      const repeated = yield* vm.readScreen("stream-1", 0)
+      expect(repeated).toStrictEqual(greeting)
+      const ahead = yield* Effect.flip(vm.readScreen("stream-1", 100))
+      expect(ahead.message).toContain("no bytes at 100")
 
       yield* vm.setControl(a, "user")
-      owner.emit("destroyed")
-      yield* until(
-        Effect.sync(() =>
-          pushes.some((push) => push.type === "vm.screen.closed" && push.streamId === "stream-1")
-            ? Option.some(true)
-            : Option.none(),
-        ),
-      )
+      yield* TestClock.withLive(Effect.sleep("20 millis"))
+      yield* TestClock.adjust(SCREEN_LEASE)
+      yield* TestClock.withLive(Effect.sleep("20 millis"))
+      expect(yield* vm.readScreen("stream-1", 12)).toStrictEqual({ status: "closed" })
       expect(yield* vm.get(a)).toMatchObject({ control: "user" })
       yield* advanceUntil(
         HAND_BACK_GRACE,

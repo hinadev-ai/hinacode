@@ -12,7 +12,10 @@ import type {
   Opener,
   OpenerId,
   PermissionRequestOutcome,
+  OpenPullRequest,
+  Project,
   PullRequestDetail,
+  PullRequestListItem,
   Thread,
   WorkspaceChoice,
 } from "../shared/domain.ts"
@@ -30,6 +33,7 @@ import { Attachments } from "./services/Attachments.ts"
 import { Browser } from "./services/Browser.ts"
 import { UnknownRootError } from "./services/errors.ts"
 import { ClientSettings } from "./services/ClientSettings.ts"
+import { BoatMachines } from "./services/boat/BoatMachines.ts"
 import { Environments } from "./services/Environments.ts"
 import { Events } from "./services/Events.ts"
 import { Files } from "./services/Files.ts"
@@ -37,7 +41,7 @@ import { completeDirectory } from "./services/directoryCompletion.ts"
 import { Git } from "./services/Git.ts"
 import { Favicons } from "./services/Favicons.ts"
 import { GitHub, pullRequestFiles } from "./services/GitHub.ts"
-import { SourceControl } from "./services/SourceControl.ts"
+import { type RepositoryRoot, SourceControl } from "./services/SourceControl.ts"
 import { codeHostOfUrl } from "../shared/codeHost.ts"
 import { Routines } from "./services/routines/Routines.ts"
 import { Linear } from "./services/Linear.ts"
@@ -62,13 +66,15 @@ import { Updates } from "./services/Updates.ts"
 import { SessionImports } from "./services/SessionImports.ts"
 import { randomName, Threads } from "./services/Threads.ts"
 import { ThreadNaming } from "./services/ThreadNaming.ts"
-import { type ScreenOwner, TinyVm, VmError } from "./services/tinyVm/TinyVm.ts"
+import { TinyVm } from "./services/tinyVm/TinyVm.ts"
 import { Devices } from "./services/devices/Devices.ts"
+import { callHub } from "./services/devices/hub.ts"
 import { Worktrees } from "./services/Worktrees.ts"
 
 export type AppServices =
   | AgentAccounts
   | AppConnections
+  | BoatMachines
   | AgentLogins
   | SessionImports
   | Projects
@@ -132,7 +138,6 @@ export interface DesktopCalls {
   readonly exportArtifact: (request: ArtifactExportRequest) => Effect.Effect<string | null, HandlerError>
   readonly notificationPermission: Effect.Effect<NotificationPermission>
   readonly askNotificationPermission: (title: string, body: string) => Effect.Effect<PermissionRequestOutcome>
-  readonly screenOwner: ScreenOwner | null
 }
 
 type Handlers = {
@@ -179,6 +184,16 @@ const knownRoot = (root: string) =>
     if (!known) return yield* new UnknownRootError({ root })
     return root
   })
+
+const toOpenPullRequest = ({ number, title, headRefName, author, status }: PullRequestListItem): OpenPullRequest => ({
+  number,
+  title,
+  headRefName,
+  author,
+  isDraft: status === "draft",
+})
+
+const repositoryRoots = (project: Project): ReadonlyArray<RepositoryRoot> => [{ path: project.rootPath, folder: null }]
 
 const announceThread = (thread: Thread) => Events.use((events) => events.publish({ type: "thread.updated", thread }))
 
@@ -282,9 +297,17 @@ const handlers: Handlers = {
       Effect.andThen(closeTerminals(id)),
       Effect.andThen(Threads.use((threads) => threads.remove(id, { removeWorktree }))),
       Effect.andThen(Events.use((events) => events.publish({ type: "thread.removed", id }))),
+      Effect.andThen(
+        Attachments.use((attachments) => attachments.prune).pipe(
+          Effect.catchCause((cause) => Effect.logWarning("attachment prune failed", cause)),
+          Effect.forkDetach,
+        ),
+      ),
+      Effect.asVoid,
     ),
 
   "threads.resumeAtReset": ({ id, enabled }) => AgentRunner.use((runner) => runner.resumeAtReset(id, enabled)),
+  "threads.continue": ({ threadId }) => AgentRunner.use((runner) => runner.continueInterrupted(threadId)),
   "threads.switchAccount": ({ id, accountId, resend }) =>
     AgentRunner.use((runner) => runner.switchAccount(id, accountId, { resend: resend ?? false })).pipe(
       Effect.tap(rememberNewThreadOptions),
@@ -299,8 +322,8 @@ const handlers: Handlers = {
   "worktrees.pullRequest": ({ id }) => Worktrees.use((worktrees) => worktrees.pullRequest(id)),
   "threads.changes": ({ threadId, scope }) => Threads.use((threads) => threads.changes(threadId, scope)),
   "threads.undoTurn": ({ threadId }) => Threads.use((threads) => threads.undoTurn(threadId)),
-  "threads.archive": ({ threadId }) =>
-    Threads.use((threads) => threads.archive(threadId)).pipe(Effect.tap(announceThread)),
+  "threads.archive": ({ threadId, discardChanges }) =>
+    Threads.use((threads) => threads.archive(threadId, { discardChanges })).pipe(Effect.tap(announceThread)),
   "threads.unarchive": ({ threadId }) =>
     Threads.use((threads) => threads.unarchive(threadId)).pipe(Effect.tap(announceThread)),
   "threads.settle": ({ threadId }) => Settle.use((settle) => settle.settle(threadId)).pipe(Effect.tap(announceThread)),
@@ -317,14 +340,23 @@ const handlers: Handlers = {
   "projects.branches": ({ id }) => Worktrees.use((worktrees) => worktrees.branches(id)),
   "projects.fetch": ({ id }) => Worktrees.use((worktrees) => worktrees.fetch(id)),
   "projects.pullRequests": ({ id }) =>
-    Effect.gen(function* () {
-      const { rootPath } = yield* Projects.use((projects) => projects.get(id))
-      return yield* GitHub.use((github) => github.openPullRequests(rootPath))
-    }).pipe(
+    Projects.use((projects) => projects.get(id)).pipe(
+      Effect.flatMap(({ rootPath }) =>
+        SourceControl.use((sourceControl) => sourceControl.pullRequests([{ path: rootPath, folder: null }])),
+      ),
+      Effect.map((groups) => groups.flatMap((group) => group.pullRequests).map(toOpenPullRequest)),
       Effect.catchTags({
         GitHubCliMissingError: () => Effect.succeed([]),
         GitHubSignedOutError: () => Effect.succeed([]),
+        GitLabCliMissingError: () => Effect.succeed([]),
+        GitLabSignedOutError: () => Effect.succeed([]),
       }),
+    ),
+  "projects.repositoryPullRequests": ({ id, fresh }) =>
+    Projects.use((projects) => projects.get(id)).pipe(
+      Effect.flatMap((project) =>
+        SourceControl.use((sourceControl) => sourceControl.pullRequests(repositoryRoots(project), { fresh })),
+      ),
     ),
   "projects.searchPullRequests": ({ id, query }) =>
     Effect.gen(function* () {
@@ -360,6 +392,12 @@ const handlers: Handlers = {
   "environments.remove": ({ id }) => Environments.use((environments) => environments.remove(id)),
   "environments.rename": ({ id, name }) => Environments.use((environments) => environments.rename(id, name)),
   "environments.reconnect": ({ id }) => Environments.use((environments) => environments.reconnect(id)),
+  "environments.confirmHost": ({ id, accepted }) =>
+    Environments.use((environments) => environments.confirmHost(id, accepted)),
+  "environments.repair": ({ id }) => Environments.use((environments) => environments.repair(id)),
+  "boatMachines.options": () => BoatMachines.use((machines) => machines.options),
+  "boatMachines.connect": (input) => BoatMachines.use((machines) => machines.connect(input)),
+  "boatMachines.forThread": (input) => BoatMachines.use((machines) => machines.forThread(input)),
   "relayAccount.status": () => RelayAccount.use((account) => account.status),
   "relayAccount.signIn": (_, desktop) =>
     Effect.gen(function* () {
@@ -383,6 +421,8 @@ const handlers: Handlers = {
   "relayAccount.machines": () => RelayAccount.use((account) => account.machines),
   "relayAccount.setShown": (input) => RelayAccount.use((account) => account.setShown(input)),
   "relayAccount.removeMachine": (input) => RelayAccount.use((account) => account.removeMachine(input)),
+  "relay.useSelfHosted": (input) => Relay.use((relay) => relay.useSelfHosted(input)),
+  "relay.stopSelfHosted": () => Relay.use((relay) => relay.stopSelfHosted),
   "appConnections.status": () => AppConnections.use((connections) => connections.status),
   "appConnections.start": () => AppConnections.use((connections) => connections.start),
   "appConnections.answer": (input) => AppConnections.use((connections) => connections.answer(input)),
@@ -478,6 +518,7 @@ const handlers: Handlers = {
   "secrets.respond": ({ requestId, value }) => AgentRunner.use((runner) => runner.respondSecret(requestId, value)),
 
   "secrets.has": ({ name }) => Secrets.use((secrets) => secrets.has(name)),
+  "secrets.storage": () => Secrets.use((secrets) => Effect.succeed(secrets.backend)),
   "secrets.set": ({ name, value }) => Secrets.use((secrets) => secrets.set(name, value)),
   "secrets.clear": ({ name }) => Secrets.use((secrets) => secrets.clear(name)),
   "subagents.list": ({ threadId }) => AgentRunner.use((runner) => runner.subagents(threadId)),
@@ -512,13 +553,26 @@ const handlers: Handlers = {
     GitHub.use((github) => github.pullRequestDiff(url)).pipe(Effect.flatMap(pullRequestFiles)),
   "pullRequestGuides.get": ({ url }) => PullRequestGuides.use((guides) => guides.get(url)),
   "pullRequestGuides.retry": ({ url }) => PullRequestGuides.use((guides) => guides.retry(url)),
-  "github.merge": ({ url, method }) => SourceControl.use((sourceControl) => sourceControl.merge(url, method)),
+  "github.merge": ({ url, method, head, auto }) =>
+    SourceControl.use((sourceControl) => sourceControl.merge(url, method, { head, auto })),
+  "github.disableAutoMerge": ({ url }) => SourceControl.use((sourceControl) => sourceControl.disableAutoMerge(url)),
+  "github.pullRequestTimeline": ({ url }) =>
+    SourceControl.use((sourceControl) => sourceControl.pullRequestTimeline(url)),
   "github.close": ({ url }) => SourceControl.use((sourceControl) => sourceControl.close(url)),
   "github.comment": ({ url, body }) => SourceControl.use((sourceControl) => sourceControl.comment(url, body)),
   "github.pullRequestCandidates": ({ url }) => GitHub.use((github) => github.pullRequestCandidates(url)),
   "github.editPullRequest": ({ url, edit }) => GitHub.use((github) => github.editPullRequest(url, edit)),
+  "github.assetUrl": ({ id }) => GitHub.use((github) => github.assetUrl(id)),
   "github.fileContent": ({ url, ref, path }) => GitHub.use((github) => github.fileContent(url, ref, path)),
   "github.reviewComment": ({ url, comment }) => GitHub.use((github) => github.reviewComment(url, comment)),
+  "github.review": ({ url, review, head }) => GitHub.use((github) => github.review(url, review, head)),
+  "github.discardReview": ({ url }) => GitHub.use((github) => github.discardReview(url)),
+  "github.deleteReviewComment": ({ url, commentId }) =>
+    GitHub.use((github) => github.deleteReviewComment(url, commentId)),
+  "github.replyToReviewThread": ({ url, threadId, body }) =>
+    GitHub.use((github) => github.replyToReviewThread(url, threadId, body)),
+  "github.resolveReviewThread": ({ url, threadId, resolved }) =>
+    GitHub.use((github) => github.resolveReviewThread(url, threadId, resolved)),
   "linear.issues": () => Linear.use((linear) => linear.assignedIssues),
   "github.repository": ({ projectId }) =>
     Projects.use((projects) => projects.get(projectId)).pipe(
@@ -536,11 +590,17 @@ const handlers: Handlers = {
   "terminal.attach": ({ id, since }) => Terminals.use((terminals) => terminals.attach(id, since)),
 
   "devices.list": () => Devices.use((devices) => devices.list()),
-  "devices.checks": () => Devices.use((devices) => devices.checks()),
+  "devices.checks": ({ hub }) =>
+    hub === undefined ? Devices.use((devices) => devices.checks()) : callHub(hub, "devices.checks", {}),
+  "devices.hubs": () =>
+    Environments.use((environments) => environments.list).pipe(
+      Effect.map(({ clouds }) => clouds.map(({ id, name, status }) => ({ id, name, status }))),
+    ),
   "device.get": ({ threadId }) => Devices.use((devices) => devices.get(threadId)),
   "device.attach": ({ threadId, deviceId, client }) =>
     Devices.use((devices) => devices.attach(threadId, deviceId, client)),
-  "device.create": ({ threadId, model, client }) => Devices.use((devices) => devices.create(threadId, model, client)),
+  "device.create": ({ threadId, model, client, locale }) =>
+    Devices.use((devices) => devices.create(threadId, model, client, locale)),
   "device.detach": ({ threadId, deviceId }) => Devices.use((devices) => devices.detach(threadId, deviceId)),
   "device.delete": ({ threadId, deviceId }) => Devices.use((devices) => devices.delete(threadId, deviceId)),
   "device.shutdown": ({ deviceId }) => Devices.use((devices) => devices.shutdown(deviceId)),
@@ -567,7 +627,9 @@ const handlers: Handlers = {
   "device.launch": ({ threadId, device, app, client }) =>
     Devices.use((devices) => devices.launch(threadId, device, app, client)),
   "device.logs": (input) => Devices.use((devices) => devices.logs(input)),
+  "device.clipboard": (input) => Devices.use((devices) => devices.clipboard(input)),
   "device.install.begin": (input) => Devices.use((devices) => devices.uploadBegin(input)),
+  "device.install.path": (input) => Devices.use((devices) => devices.install(input)),
   "device.install.chunk": (input) => Devices.use((devices) => devices.uploadChunk(input)),
   "device.install.end": (input) => Devices.use((devices) => devices.uploadEnd(input)),
   "device.audio": (input) => Devices.use((devices) => devices.audio(input)),
@@ -579,12 +641,8 @@ const handlers: Handlers = {
   "vm.control": ({ threadId, control }) => TinyVm.use((vm) => vm.setControl(threadId, control)),
   "vm.host": () => TinyVm.use((vm) => vm.host),
   "vm.desktop.url": ({ threadId }) => TinyVm.use((vm) => vm.desktopUrl(threadId)).pipe(Effect.map((url) => ({ url }))),
-  "vm.screen.open": ({ threadId, streamId }, desktop) => {
-    const owner = desktop?.screenOwner
-    return owner
-      ? TinyVm.use((vm) => vm.openScreen(threadId, streamId, owner))
-      : new VmError({ message: "The VM screen is only available in the desktop window." })
-  },
+  "vm.screen.open": ({ threadId, streamId }) => TinyVm.use((vm) => vm.openScreen(threadId, streamId)),
+  "vm.screen.read": ({ streamId, offset }) => TinyVm.use((vm) => vm.readScreen(streamId, offset)),
   "vm.screen.send": ({ streamId, data }) => TinyVm.use((vm) => vm.sendScreen(streamId, data)),
   "vm.screen.close": ({ streamId }) => TinyVm.use((vm) => vm.closeScreen(streamId)),
   "vm.files.drop": ({ threadId, paths }) => TinyVm.use((vm) => vm.dropFiles(threadId, paths)),
@@ -616,6 +674,8 @@ const handlers: Handlers = {
   "artifacts.readWhiteboard": ({ id }) => Artifacts.use((artifacts) => artifacts.readWhiteboard(id)),
   "artifacts.saveWhiteboard": (input) => Artifacts.use((artifacts) => artifacts.saveWhiteboard(input)),
   "artifacts.feedback": ({ id }) => ArtifactFeedback.use((feedback) => feedback.feedback(id)),
+  "artifacts.readData": (input) => Artifacts.use((artifacts) => artifacts.readData(input)),
+  "artifacts.writeData": (input) => Artifacts.use((artifacts) => artifacts.writeData(input)),
   "artifacts.comment": (input) => ArtifactFeedback.use((feedback) => feedback.comment(input)),
   "artifacts.resolveComment": (input) => ArtifactFeedback.use((feedback) => feedback.resolveComment(input)),
   "artifacts.rename": ({ id, title }) => Artifacts.use((artifacts) => artifacts.rename(id, title)),
@@ -647,7 +707,10 @@ const handlers: Handlers = {
     }),
   "remote.status": () => RemoteAccess.use((remote) => remote.status),
   "remote.pairing": () => RemoteAccess.use((remote) => remote.pairing),
-  "remote.rotateToken": () => RemoteAccess.use((remote) => remote.rotateToken),
+  "remote.resetPairing": () => RemoteAccess.use((remote) => remote.resetPairing),
+  "remote.devices": () => RemoteAccess.use((remote) => remote.devices),
+  "remote.devices.approve": ({ code }) => RemoteAccess.use((remote) => remote.approve(code)),
+  "remote.devices.remove": ({ key }) => Relay.use((relay) => relay.removeDevice(key)),
 }
 
 export const RpcCall = Schema.Struct({

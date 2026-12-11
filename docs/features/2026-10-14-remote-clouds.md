@@ -1,6 +1,5 @@
 # Remote clouds: daemon, relay and multi-cloud clients
 
-Status: Shipped
 Date: 2026-10-14
 
 ## Problem
@@ -61,7 +60,7 @@ The cloud is the source of truth and the server is a pipe. See [ADR 0016](../adr
 `npx hinacode serve` replaces the Electron binary's serve mode, so a server needs Node and nothing else: no AppImage, no display flags, no `ELECTRON_RUN_AS_NODE` trap. The Electron serve mode is deleted rather than kept beside it.
 
 - `src/main/app.ts` builds the layer graph for both entries. The entry passes what differs: the `Keyring`, the `Updates` layer, the window push sink, and the serve address.
-- `src/main/rpc.ts` holds the handlers and `dispatch`. Window-only work (dialogs, focus, `shell.reveal`, notifications, the VM screen) is a `DesktopCalls` value that `ipc.ts` builds per call from the calling window; the remote listener passes none and refuses those methods as before.
+- `src/main/rpc.ts` holds the handlers and `dispatch`. Window-only work (dialogs, focus, `shell.reveal`, notifications) is a `DesktopCalls` value that `ipc.ts` builds per call from the calling window; the remote listener passes none and refuses those methods as before.
 - `Secrets` reads a `Keyring` service. The desktop provides `safeStorage`; the daemon provides none and stores plaintext, which is what a Linux cloud under Electron already did, since a headless Linux has no keyring.
 - `Attachments` takes its root as layer input; `Updates.ts` keeps the tag and the stub, and the `electron-updater` layer moves to `updater.ts`.
 - `src/main/daemon.ts` is a second main entry, built to `out/server/daemon.js` and run by `bin/hinacode.mjs`. It defaults `HINACODE_USER_DATA` to `~/.hinacode-cloud`, holds `daemon.pid` and refuses a directory whose Chromium `SingletonLock` names a live desktop app, waits for the listener, prints pairing URLs, and disposes on `SIGINT` or `SIGTERM` within 5 seconds.
@@ -76,7 +75,7 @@ Superseded by `2026-10-24-relay.md` and [ADR 0020](../adr/0020-cloudflare-tunnel
 - A cloud with `settings.server` set opens one outbound WSS connection at boot and registers `{ cloudId, name, version }`. `cloudId` is generated once per data directory and stored in the `setting` table next to the remote token.
 - A client opens one socket per cloud through the server. Relay frames wrap the existing ones: `{ cloudId, frame: ClientFrame }` up, `{ cloudId, frame: ServerFrame }` down. The server never decodes `frame` beyond routing, so the remote protocol can evolve without a server deploy.
 - The only durable server state is the pairing directory: which clouds exist, their display name, version and last-seen time. Presence is memory only. A server restart drops connections; clouds and clients reconnect with backoff, and `threads.transcript` snapshot-plus-`seq` reconciliation already covers the gap.
-- Auth stays end to end between client and cloud: the current remote token travels in the first forwarded `auth` frame, and TLS terminates at the server. The server therefore can read traffic in transit, which is acceptable while the developer runs their own server. Orca-style pinned-key end-to-end encryption is a later hardening step, not a v1 blocker.
+- Auth stays end to end between client and cloud: the current remote token travels in the first forwarded `auth` frame, and TLS terminates at the server. The server therefore can read traffic in transit, which is acceptable while the developer runs their own server. Pinned-key end-to-end encryption shipped later, in [ADR 0027](../adr/0027-end-to-end-encryption-with-a-pinned-host-key.md).
 - Automation webhooks get the same treatment as T3 Connect later: the server exposes a public URL per cloud and forwards the signed request down the cloud's socket. The existing HMAC check stays on the cloud.
 
 ### Slice 4: multi-cloud clients

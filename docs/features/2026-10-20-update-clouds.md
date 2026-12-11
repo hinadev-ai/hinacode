@@ -1,6 +1,5 @@
 # Update clouds from the desktop
 
-Status: Shipped
 Date: 2026-10-20
 
 ## Problem

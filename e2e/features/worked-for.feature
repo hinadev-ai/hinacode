@@ -1,53 +1,37 @@
-Feature: Worked for
-  Completed responses show elapsed time and fold their tool activity and progress notes behind it, keeping the answer visible.
+Feature: Activity grouping
+  While a turn runs, activities between assistant replies fold into inline summary rows while replies stay visible. Once the turn finishes, earlier replies and activity groups fold behind a collapsible Worked for row while the final answer stays visible.
 
   Background:
     Given a project "demo" for my repository
     And the project "demo" has a thread "Timed response"
 
-  Scenario: Completed activity toggles with the keyboard
+  Scenario: Completed activity folds behind a collapsible Worked for row with nested reply-separated groups
     Given the thread "Timed response" has a finished response that took 485 seconds
     When I open the thread "Timed response" from the sidebar
     Then the worked-for row shows "8:05" with its activity hidden
     And the finished answer stays visible
     When I toggle the worked-for row with "Enter"
-    Then the response progress and tool are visible
+    Then the progress reply stays visible
+    And the activity group shows "Ran 1 command" with its details hidden
+    When I toggle the activity group with "Enter"
+    Then the timed command row is visible
     When I inspect the timed command
     Then the timed command output is visible
     When I toggle the worked-for row with "Space"
     Then the worked-for row shows "8:05" with its activity hidden
     And the finished answer stays visible
 
-  Scenario: Activity stays visible until the response completes
+  Scenario: A running turn shows inline reply-separated activity, then folds behind Worked for on completion
     Given the thread "Timed response" has a running response that took 485 seconds
     When I open the thread "Timed response" from the sidebar
-    Then the response progress and tool are visible
+    Then the running activity group shows "Running command" with its details hidden
     And the response has no worked-for row
+    And the progress reply stays visible
+    When I toggle the activity group with "Enter"
+    Then the timed command row is visible
     When the timed response completes
     Then the worked-for row shows "8:05" with its activity hidden
     And the finished answer stays visible
-
-  Scenario: A long running response folds all but its latest steps
-    Given the thread "Timed response" has a running response with 53 steps
-    When I open the thread "Timed response" from the sidebar
-    Then the response folds "3 earlier steps" above "Step 3"
-    When I unfold "3 earlier steps"
-    Then the response shows "Step 0"
-
-  Scenario: Activity revealed by Find stays available after closing Find
-    Given the thread "Timed response" has a finished response that took 485 seconds
-    When I open the thread "Timed response" from the sidebar
-    And I find "pwd" in the timed response
-    Then the response progress and tool are visible
-    And the timed command contains the current find match
-    When I close Find
-    Then the response progress and tool are visible
     When I toggle the worked-for row with "Enter"
-    Then the worked-for row shows "8:05" with its activity hidden
-    And the finished answer stays visible
-
-  Scenario: Text-only answers show elapsed time without a disclosure
-    Given the thread "Timed response" has a text-only response that took 485 seconds
-    When I open the thread "Timed response" from the sidebar
-    Then the worked-for row shows "8:05" without a collapse control
-    And the finished answer stays visible
+    Then the progress reply stays visible
+    And the activity group shows "Ran 1 command" with its details hidden

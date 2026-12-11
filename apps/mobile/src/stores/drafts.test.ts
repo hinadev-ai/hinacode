@@ -1,6 +1,18 @@
 import type { Attachment } from "@shared/domain.ts"
-import { beforeEach, expect, it } from "vitest"
+import { beforeEach, expect, it, vi } from "vitest"
+import { documentStorage } from "@/lib/storage"
 import { type DraftImage, useDrafts } from "./drafts"
+
+vi.mock("@/lib/storage", () => {
+  const items = new Map<string, string>()
+  return {
+    documentStorage: {
+      getItem: (name: string) => items.get(name) ?? null,
+      setItem: (name: string, value: string) => void items.set(name, value),
+      removeItem: (name: string) => void items.delete(name),
+    },
+  }
+})
 
 const image = (id: string): DraftImage => ({
   attachment: {
@@ -33,6 +45,26 @@ it("puts a failed draft's images back ahead of the ones attached since", () => {
   useDrafts.getState().restore("t1", sent)
 
   expect(useDrafts.getState().images.t1).toEqual([image("a"), image("b")])
+})
+
+const saved = () => JSON.parse(documentStorage.getItem("hinacode.drafts") as string).state
+const pending = () => new Promise(() => {})
+
+it("keeps a sending prompt in the saved draft ahead of the text typed since", () => {
+  useDrafts.getState().setText("t1", "first prompt")
+  useDrafts.getState().take("t1")
+  void useDrafts.getState().trackSending("t1", { text: "first prompt", prompt: "first prompt" }, pending)
+  useDrafts.getState().setText("t1", "typed since")
+
+  expect(saved().byThreadId).toEqual({ t1: "first prompt\ntyped since" })
+})
+
+it("does not save image names for a sending prompt without text", () => {
+  useDrafts.getState().addImages("t1", [image("a")])
+  useDrafts.getState().take("t1")
+  void useDrafts.getState().trackSending("t1", { text: "a.png", prompt: "" }, pending)
+
+  expect(saved().byThreadId).toEqual({})
 })
 
 it("removes one image by its attachment id", () => {

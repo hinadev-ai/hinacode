@@ -11,9 +11,10 @@ import { SqlClient } from "effect/sql"
 import { TestClock } from "effect/testing"
 import type { PushEvent } from "../../../shared/contract.ts"
 import type { AgentAction, Device, DeviceCommand, DeviceId } from "../../../shared/device.ts"
+import type { Thread } from "../../../shared/domain.ts"
 import * as Db from "../../db/client.ts"
 import { seedThread } from "../../db/testing.ts"
-import { Events } from "../Events.ts"
+import { Events, makeEventsLayer } from "../Events.ts"
 import { Settings, layer as settingsLayer } from "../Settings.ts"
 import { Devices, devicesLayer } from "./Devices.ts"
 import type { DevicePlatformDriver } from "./platform.ts"
@@ -34,6 +35,7 @@ let failingRemovals = 0
 let removalsOfMissing = 0
 let removalGate: Promise<void> | undefined
 let removalStarted = false
+let removalCalls = 0
 const launched: Array<DeviceId> = []
 const installed: Array<{ readonly id: DeviceId; readonly path: string; readonly plist: string }> = []
 const published: Array<PushEvent> = []
@@ -62,6 +64,9 @@ devices.set(LANDSCAPE_DEVICE, { ...devices.get(USERS_DEVICE)!, id: LANDSCAPE_DEV
 devices.set(RACE_DEVICE, { ...devices.get(USERS_DEVICE)!, id: RACE_DEVICE, name: "Race fixture" })
 const SOUND_DEVICE: DeviceId = "ios:99999999-9999-9999-9999-999999999999"
 devices.set(SOUND_DEVICE, { ...devices.get(USERS_DEVICE)!, id: SOUND_DEVICE, name: "Loud iPhone" })
+const REBOOTED_DEVICE: DeviceId = "ios:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+devices.set(REBOOTED_DEVICE, { ...devices.get(USERS_DEVICE)!, id: REBOOTED_DEVICE, name: "Rebooted iPhone" })
+const endLink = new Map<DeviceId, (reason: string) => void>()
 
 const sound = { play: (_pcm: Buffer) => {}, producers: 0, closed: 0 }
 const SECOND_OF_PCM = 48_000 * 2 * 2
@@ -74,7 +79,7 @@ const ios: DevicePlatformDriver = {
   ...unavailableDriver({ kind: "ready" }),
   list: () => Promise.resolve([...devices.values()]),
   boot: () => Promise.resolve(),
-  create: async (name, _model, _onStep, onCreated) => {
+  create: async (name, _model, _locale, _onStep, onCreated) => {
     const id = nextCreated
     nextCreated = CREATED_DEVICE
     devices.set(id, { ...devices.get(USERS_DEVICE)!, id, name })
@@ -83,6 +88,7 @@ const ios: DevicePlatformDriver = {
   },
   remove: async (id) => {
     removalStarted = true
+    removalCalls += 1
     await removalGate
     if (!devices.has(id)) {
       removalsOfMissing += 1
@@ -122,7 +128,7 @@ const ios: DevicePlatformDriver = {
     return Promise.resolve({
       screen: { width: 1, height: 2, scale: 2 },
       send: (commands) => Promise.resolve(void sent.push(...commands.map((command) => ({ deviceId: id, command })))),
-      ended: new Promise<string>(() => {}),
+      ended: new Promise<string>((resolve) => endLink.set(id, resolve)),
       close: () => Promise.resolve(),
     })
   },
@@ -133,13 +139,50 @@ const testLayer = devicesLayer({
   uploadsDir: join(mkdtempSync(join(tmpdir(), "kk-devices-uploads-")), "uploads"),
 }).pipe(
   Layer.provideMerge(settingsLayer(mkdtempSync(join(tmpdir(), "kk-devices-settings-")))),
-  Layer.provide(Layer.succeed(Events, { publish: (event) => Effect.sync(() => void published.push(event)) })),
+  Layer.provideMerge(makeEventsLayer((event) => void published.push(event as PushEvent))),
   Layer.provideMerge(Db.layer(":memory:")),
   Layer.provide(NodeServices.layer),
 )
 
 const archive = (threadId: string) =>
   SqlClient.SqlClient.use((sql) => sql`UPDATE thread SET status = 'archived' WHERE id = ${threadId}`)
+
+const SETTLED_AT = "2026-12-07T00:00:00.000Z"
+
+const settleInDb = (threadId: string) =>
+  SqlClient.SqlClient.use((sql) => sql`UPDATE thread SET settled_at = ${SETTLED_AT} WHERE id = ${threadId}`)
+
+const threadSnapshot = (
+  threadId: string,
+  projectId: string,
+  patch: { readonly status?: Thread["status"]; readonly settledAt?: string | null },
+): Thread => ({
+  id: threadId,
+  projectId,
+  worktreeId: null,
+  title: "t",
+  provider: "claude",
+  model: "m",
+  effort: null,
+  fastMode: false,
+  accessMode: "supervised",
+  accountId: null,
+  providerSessionId: null,
+  forkedFrom: null,
+  sideOf: null,
+  parentId: null,
+  status: patch.status ?? "idle",
+  usageLimit: null,
+  sortIndex: 0,
+  pinnedAt: null,
+  snoozedUntil: null,
+  settledAt: patch.settledAt ?? null,
+  queue: [],
+  scheduled: [],
+  createdBy: "user",
+  createdAt: "2026-12-07T00:00:00.000Z",
+  updatedAt: "2026-12-07T00:00:00.000Z",
+})
 
 const eventually = (check: () => boolean) =>
   Effect.gen(function* () {
@@ -174,6 +217,94 @@ describe("Devices", () => {
         yield* eventually(() => removed.length > 0)
         expect(removed).toEqual([CREATED_DEVICE])
         expect(yield* service.get(created.threadId)).toEqual([])
+      }),
+    )
+
+    it.effect("immediately closes and removes a thread's devices when settled or archived", () =>
+      Effect.gen(function* () {
+        const service = yield* Devices
+        const events = yield* Events
+        const settled = yield* seedThread({ rootPath: "/tmp/kk-devices-settled-created" })
+        const archived = yield* seedThread({ rootPath: "/tmp/kk-devices-archived-created" })
+        const attached = yield* seedThread({ rootPath: "/tmp/kk-devices-settled-attached" })
+        const listening = yield* seedThread({ rootPath: "/tmp/kk-devices-settled-sound" })
+
+        expect((yield* service.create(settled.threadId)).phase).toBe("ready")
+        nextCreated = OTHER_CLIENTS_DEVICE
+        expect((yield* service.create(archived.threadId)).phase).toBe("ready")
+        expect((yield* service.attach(attached.threadId, USERS_DEVICE)).phase).toBe("ready")
+        expect((yield* service.attach(listening.threadId, SOUND_DEVICE)).phase).toBe("ready")
+        yield* service.audio({ threadId: listening.threadId, deviceId: SOUND_DEVICE, after: -1 })
+        const producersBefore = sound.producers
+        const closedBefore = sound.closed
+        removed.length = 0
+
+        yield* settleInDb(settled.threadId)
+        yield* archive(archived.threadId)
+        yield* settleInDb(attached.threadId)
+        yield* settleInDb(listening.threadId)
+        yield* events.publish({
+          type: "thread.updated",
+          thread: threadSnapshot(settled.threadId, settled.projectId, { settledAt: SETTLED_AT }),
+        })
+        yield* events.publish({
+          type: "thread.updated",
+          thread: threadSnapshot(archived.threadId, archived.projectId, { status: "archived" }),
+        })
+        yield* events.publish({
+          type: "thread.updated",
+          thread: threadSnapshot(attached.threadId, attached.projectId, { settledAt: SETTLED_AT }),
+        })
+        yield* events.publish({
+          type: "thread.updated",
+          thread: threadSnapshot(listening.threadId, listening.projectId, { settledAt: SETTLED_AT }),
+        })
+
+        yield* eventually(() => removed.length === 2 && sound.closed > closedBefore)
+        expect(removed.toSorted()).toEqual([CREATED_DEVICE, OTHER_CLIENTS_DEVICE].toSorted())
+        expect(yield* service.get(settled.threadId)).toEqual([])
+        expect(yield* service.get(archived.threadId)).toEqual([])
+        expect(yield* service.get(attached.threadId)).toEqual([])
+        expect(yield* service.get(listening.threadId)).toEqual([])
+        expect(sound.closed).toBe(closedBefore + 1)
+        sound.producers = producersBefore - 1
+        sound.closed = closedBefore
+        const rows = yield* SqlClient.SqlClient.use(
+          (sql) =>
+            sql`SELECT thread_id FROM thread_device WHERE thread_id IN (${settled.threadId}, ${archived.threadId}, ${attached.threadId}, ${listening.threadId})`,
+        )
+        expect(rows).toEqual([])
+      }),
+    )
+
+    it.effect("sweeps a settled thread's simulator, hides it while deleting, and deduplicates concurrent removal", () =>
+      Effect.gen(function* () {
+        const service = yield* Devices
+        const { threadId } = yield* seedThread({ rootPath: "/tmp/kk-devices-settled-sweep" })
+        expect((yield* service.create(threadId)).phase).toBe("ready")
+        removed.length = 0
+        removalCalls = 0
+        removalStarted = false
+        const gate = Promise.withResolvers<void>()
+        removalGate = gate.promise
+        yield* settleInDb(threadId)
+
+        try {
+          yield* TestClock.adjust("6 seconds")
+          yield* eventually(() => removalStarted)
+          expect(removalCalls).toBe(1)
+          expect((yield* service.list()).devices.map((device) => device.id)).not.toContain(CREATED_DEVICE)
+
+          yield* TestClock.adjust("6 seconds")
+          yield* Effect.yieldNow
+          expect(removalCalls).toBe(1)
+        } finally {
+          gate.resolve()
+          removalGate = undefined
+        }
+        yield* eventually(() => removed.length > 0)
+        expect(removed).toEqual([CREATED_DEVICE])
+        expect(yield* service.get(threadId)).toEqual([])
       }),
     )
 
@@ -439,6 +570,21 @@ describe("Devices", () => {
       }),
     )
 
+    it.effect("reconnects on the next agent call after the simulator's helper exits", () =>
+      Effect.gen(function* () {
+        const service = yield* Devices
+        const { threadId } = yield* seedThread({ rootPath: "/tmp/kk-devices-rebooted" })
+        yield* service.attach(threadId, REBOOTED_DEVICE)
+        endLink.get(REBOOTED_DEVICE)?.("the simulator's HID service went away")
+        while ((yield* service.get(threadId))[0]?.phase !== "failed") yield* Effect.yieldNow
+        sent.length = 0
+
+        expect(yield* service.act(threadId, undefined, tap, tapping)).toBe("done")
+        expect(sent).toEqual([{ deviceId: REBOOTED_DEVICE, command: touch }])
+        expect((yield* service.get(threadId))[0]?.phase).toBe("ready")
+      }),
+    )
+
     it.effect("measures taps and picks on a rotated device in the size it shows", () =>
       Effect.gen(function* () {
         const service = yield* Devices
@@ -480,7 +626,7 @@ describe("Devices", () => {
 
         yield* TestClock.adjust("6 seconds")
         expect(sound.closed).toBe(0)
-        yield* TestClock.adjust("6 seconds")
+        yield* TestClock.adjust("10 seconds")
         yield* eventually(() => sound.closed === 1)
         expect(sound.closed).toBe(1)
       }),

@@ -46,6 +46,14 @@ export class ProjectRootInvalidError extends Schema.TaggedError<ProjectRootInval
   }
 }
 
+export class ProjectRootDeniedError extends Schema.TaggedError<ProjectRootDeniedError>()("ProjectRootDeniedError", {
+  rootPath: Schema.String,
+}) {
+  override get message(): string {
+    return `Permission denied for ${this.rootPath}`
+  }
+}
+
 export class ProjectInWslError extends Schema.TaggedError<ProjectInWslError>()("ProjectInWslError", {
   rootPath: Schema.String,
 }) {
@@ -105,15 +113,6 @@ export class PullRequestElsewhereError extends Schema.TaggedError<PullRequestEls
   }
 }
 
-export class WorktreeTakenError extends Schema.TaggedError<WorktreeTakenError>()("WorktreeTakenError", {
-  branch: Schema.String,
-  path: Schema.String,
-}) {
-  override get message(): string {
-    return `Branch ${this.branch} already has a worktree at ${this.path}`
-  }
-}
-
 export class ThreadStartedError extends Schema.TaggedError<ThreadStartedError>()("ThreadStartedError", {
   id: Schema.String,
 }) {
@@ -165,3 +164,11 @@ export const persistence =
   (operation: string) =>
   (cause: unknown): PersistenceError =>
     new PersistenceError({ operation, cause })
+
+export class NoWaitingDeviceError extends Schema.TaggedError<NoWaitingDeviceError>()("NoWaitingDeviceError", {
+  code: Schema.String,
+}) {
+  override get message(): string {
+    return "No waiting device shows that code"
+  }
+}

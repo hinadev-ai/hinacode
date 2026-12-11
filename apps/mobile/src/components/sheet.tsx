@@ -26,7 +26,7 @@ import { scheduleOnRN } from "react-native-worklets"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { Icon, type IconName } from "@/components/icon"
 import { IconButton } from "@/components/ui"
-import { cssEase, duration, ease, sheetEntering } from "@/constants/motion"
+import { cssEase, duration, ease, listEntering, sheetEntering } from "@/constants/motion"
 import { HIT, mono, radius, subheading } from "@/constants/theme"
 import { GroupedCard } from "@/components/grouped-card"
 import { useTheme } from "@/hooks/use-theme"
@@ -63,13 +63,14 @@ export function Sheet({
   fit?: boolean
   children: ReactNode
 }) {
+  if (!open) return null
   return (
     <Modal
       transparent
       statusBarTranslucent
       navigationBarTranslucent
       animationType="fade"
-      visible={open}
+      visible
       onRequestClose={onClose}
     >
       {/* FIXME: A Modal is its own native root, so gestures inside it need their own GestureHandlerRootView. */}
@@ -108,6 +109,18 @@ function SheetBody({
   const start = useSharedValue(0)
   const height = useSharedValue(1)
 
+  const dismiss = () => {
+    if (reduced || fullScreen) {
+      onClose()
+      return
+    }
+    offset.set(
+      withTiming(height.get(), { duration: duration.base, easing: ease.drawer }, (finished) => {
+        if (finished) scheduleOnRN(onClose)
+      }),
+    )
+  }
+
   const drag = usePanGesture({
     enabled: !fullScreen,
     activeOffsetY: [-4, 4],
@@ -131,7 +144,11 @@ function SheetBody({
         }
         const remaining = Math.max(0, height.get() - offset.get())
         const time = Math.min(duration.sheet, Math.max(120, (remaining / Math.max(event.velocityY, 1)) * 1000))
-        offset.set(withTiming(height.get(), { duration: time, easing: ease.out }, () => scheduleOnRN(onClose)))
+        offset.set(
+          withTiming(height.get(), { duration: time, easing: ease.out }, (finished) => {
+            if (finished) scheduleOnRN(onClose)
+          }),
+        )
       } else {
         offset.set(reduced ? 0 : withSpring(0, { ...SETTLE, velocity: event.velocityY }))
       }
@@ -149,14 +166,15 @@ function SheetBody({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={copy("mobile_sheet_close")}
-          onPress={onClose}
+          onPress={dismiss}
           style={[StyleSheet.absoluteFill, { backgroundColor: theme.scrim }]}
         />
       </Animated.View>
       {!fullScreen && <View pointerEvents="none" style={fit ? styles.fill : { height: insets.top + 12 }} />}
       <Animated.View
-        entering={sheetEntering}
+        entering={reduced ? listEntering : sheetEntering}
         accessibilityViewIsModal
+        onAccessibilityEscape={dismiss}
         onLayout={(event) => {
           height.set(event.nativeEvent.layout.height)
         }}
@@ -175,12 +193,18 @@ function SheetBody({
         <View pointerEvents="none" style={[styles.underhang, { backgroundColor: theme.sheet }]} />
         <GestureDetector gesture={drag}>
           <View style={styles.handle}>
-            {!fullScreen && <View style={[styles.grabber, { backgroundColor: theme.surfaceStrong }]} />}
+            {!fullScreen && (
+              <View
+                importantForAccessibility="no"
+                accessibilityElementsHidden
+                style={[styles.grabber, { backgroundColor: theme.surfaceStrong }]}
+              />
+            )}
             <View style={styles.sheetHeader}>
               <IconButton
                 icon="Close"
                 accessibilityLabel={copy("mobile_sheet_close")}
-                onPress={onClose}
+                onPress={dismiss}
                 style={[styles.round, { backgroundColor: theme.card, borderColor: theme.border }]}
               />
               <Text
@@ -319,6 +343,35 @@ export function OptionRow({
   )
 }
 
+export function ActionRow({
+  testID,
+  label,
+  icon,
+  color,
+  onPress,
+}: {
+  testID: string
+  label: string
+  icon: IconName
+  color?: string
+  onPress: () => void
+}) {
+  const theme = useTheme()
+  const foreground = color ?? theme.text
+  return (
+    <Pressable
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      style={({ pressed }) => [sheetStyles.option, pressed && { backgroundColor: theme.sheetRaised }]}
+    >
+      <Text style={[sheetStyles.actionLabel, { color: foreground }]}>{label}</Text>
+      <Icon name={icon} size={20} color={foreground} />
+    </Pressable>
+  )
+}
+
 export const sheetStyles = StyleSheet.create({
   option: {
     minHeight: HIT + 8,
@@ -330,6 +383,7 @@ export const sheetStyles = StyleSheet.create({
   },
   optionText: { flex: 1, gap: 2 },
   optionLabel: { fontSize: 16 },
+  actionLabel: { flex: 1, fontSize: 16 },
   optionHint: { fontSize: 13 },
   mono: { fontFamily: mono, fontSize: 14 },
   round: { borderRadius: radius.full, boxShadow: "0 2px 8px rgba(0, 0, 0, 0.08)" },

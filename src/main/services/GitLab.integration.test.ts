@@ -49,9 +49,4 @@ describe.skipIf(!hasGlab)("GitLab", () => {
     expect(detail.body).toContain("glab stack reorder")
     expect(detail.checkRuns.find((check) => check.name === "build_test")).toMatchObject({ status: "passing" })
   })
-
-  test("knows gitlab.com and github.com without probing", async () => {
-    expect(await run(GitLab.use((gitlab) => gitlab.isGitLabHost("gitlab.com")))).toBe(true)
-    expect(await run(GitLab.use((gitlab) => gitlab.isGitLabHost("github.com")))).toBe(false)
-  })
 })

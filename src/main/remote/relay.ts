@@ -19,17 +19,26 @@ import {
   SubscriptionRef,
 } from "effect"
 import { SqlClient, SqlSchema } from "effect/sql"
-import { PRIVATE_NETWORKS, type RelayStatus, type Settings as SettingsValue } from "../../shared/domain.ts"
+import {
+  PRIVATE_NETWORKS,
+  type RelayStatus,
+  SelfHostedRelayUrl,
+  type Settings as SettingsValue,
+} from "../../shared/domain.ts"
 import { type PersistenceError, persistence } from "../services/errors.ts"
 import { Secrets } from "../services/Secrets.ts"
 import { Settings } from "../services/Settings.ts"
 import { LOOPBACK, RemoteAccess } from "./access.ts"
 import { type CloudflaredAsset, installCloudflared, platformAsset } from "./cloudflared.ts"
 import { EXPIRED, type Fetch, type Link, RelayError, type RelayLink, relayService } from "./relayService.ts"
+import { type AttachmentState, attachToRelay, relayAddress } from "./selfHostedRelay.ts"
 
 const TUNNEL_KEY = "relay.tunnel"
 export const CREDENTIAL_SECRET = "relay.credential"
 export const CONNECTOR_TOKEN_SECRET = "relay.connectorToken"
+export const SELF_HOSTED_TOKEN_SECRET = "relay.selfHosted.token"
+const SELF_HOSTED_IDLE_CONNECTIONS = 2
+const SELF_HOSTED_TOKEN_MIN_LENGTH = 32
 
 export const DEFAULT_RELAY_SERVICE_URL = "https://relay.hinacode.app"
 
@@ -37,6 +46,7 @@ const FIRST_RETRY_MS = 1000
 const LAST_RETRY_MS = 60_000
 const HEALTHY_MS = 60_000
 const PUBLISH_EVERY = Duration.minutes(10)
+const DEVICES_LISTED_FOR = Duration.seconds(5)
 const READY_EVERY = Duration.seconds(30)
 const READY_TIMEOUT = Duration.seconds(5)
 const NOT_READY_BEFORE_RESTART = 6
@@ -57,10 +67,23 @@ const cloudflaredArgs = (http2: boolean) => [
   "run",
 ]
 
+const originHost = (bindHost: string) => (bindHost === PRIVATE_NETWORKS ? LOOPBACK : bindHost)
+
 export const relayOrigin = ({ bindHost, port }: Pick<SettingsValue["remote"], "bindHost" | "port">) => {
-  const host = bindHost === PRIVATE_NETWORKS ? LOOPBACK : bindHost
+  const host = originHost(bindHost)
   return `http://${host.includes(":") ? `[${host}]` : host}:${port}`
 }
+
+const selfHostedRelayOrigin = (input: string) => {
+  const url = URL.parse(input.trim())
+  const bare = url !== null && url.pathname === "/" && url.search === "" && url.hash === "" && url.username === ""
+  return bare && url.password === "" ? Schema.decodeUnknownOption(SelfHostedRelayUrl)(url.origin) : Option.none()
+}
+
+const attachmentStatus = (attachment: AttachmentState, hostname: string): RelayStatus =>
+  attachment.state === "connected"
+    ? { state: "connected", hostname }
+    : { state: "connecting", hostname, error: attachment.error }
 
 type CloudflaredLine =
   | { readonly type: "connected"; readonly protocol: string | null }
@@ -105,6 +128,11 @@ export class Relay extends Context.Service<
       readonly onLink: (link: RelayLink) => Effect.Effect<void>
     }) => Effect.Effect<void, RelayError | PersistenceError>
     readonly remove: Effect.Effect<void, RelayError | PersistenceError>
+    readonly useSelfHosted: (input: {
+      readonly url: string
+      readonly token: string
+    }) => Effect.Effect<void, RelayError | PersistenceError>
+    readonly stopSelfHosted: Effect.Effect<void, PersistenceError>
     readonly status: Effect.Effect<RelayStatus>
     readonly changes: Stream.Stream<RelayStatus>
     readonly serviceUrl: string
@@ -112,6 +140,9 @@ export class Relay extends Context.Service<
       readonly code: string
       readonly codeVerifier: string
     }) => Effect.Effect<{ readonly name: string | null; readonly email: string | null }, RelayError>
+    readonly lists: (deviceKey: string) => Effect.Effect<boolean>
+    readonly syncDevices: Effect.Effect<void>
+    readonly removeDevice: (deviceKey: string) => Effect.Effect<void, PersistenceError | RelayError>
   }
 >()("hinacode/Relay") {}
 
@@ -155,7 +186,8 @@ const make = ({
     const status = yield* SubscriptionRef.make<RelayStatus>({ state: "off" })
 
     let tunnel = yield* storedTunnel
-    let remote = (yield* settings.get).remote
+    let { remote, selfHostedRelay } = yield* settings.get
+    const runFork = Effect.runForkWith(yield* Effect.context<never>())
 
     const publish = (next: RelayStatus) =>
       Effect.gen(function* () {
@@ -202,8 +234,8 @@ const make = ({
 
     const publishPairing = Effect.gen(function* () {
       if (tunnel === null) return
-      const { hosts, port, token } = yield* access.pairing
-      const pairing = { hosts, port, token }
+      const { hosts, port, key } = yield* access.pairing
+      const pairing = { hosts, port, key }
       const published = createHash("sha256").update(JSON.stringify(pairing)).digest("hex")
       if (published === tunnel.published) return
       const credential = yield* requireSecret(
@@ -215,6 +247,52 @@ const make = ({
     }).pipe(Effect.catch((failure) => Effect.logWarning("Cannot publish this machine's pairing", failure.message)))
 
     const republish = Effect.asVoid(FiberHandle.run(publisher, publishPairing))
+
+    const signedInDevices = Effect.gen(function* () {
+      if (tunnel === null || selfHostedRelay !== null) return Option.none()
+      const credential = yield* secrets.get(CREDENTIAL_SECRET)
+      if (Option.isNone(credential)) return Option.none()
+      const devices = yield* service.listDevices(credential.value)
+      return Option.some(new Set(devices.map(({ key }) => key)))
+    })
+
+    const [listedKeys, forgetListedKeys] = yield* Effect.cachedInvalidateWithTTL(
+      signedInDevices.pipe(
+        Effect.map(Option.getOrElse(() => new Set<string>())),
+        Effect.catch((failure) =>
+          Effect.as(Effect.logWarning("Cannot list the relay's signed-in devices", failure.message), new Set<string>()),
+        ),
+      ),
+      DEVICES_LISTED_FOR,
+    )
+
+    const lists = (deviceKey: string) =>
+      Effect.gen(function* () {
+        if ((yield* listedKeys).has(deviceKey)) return true
+        yield* forgetListedKeys
+        return (yield* listedKeys).has(deviceKey)
+      })
+
+    const syncDevices = Effect.gen(function* () {
+      yield* forgetListedKeys
+      const listed = yield* signedInDevices
+      if (Option.isNone(listed)) return
+      yield* access.dropUnlisted(listed.value)
+    }).pipe(Effect.catch((failure) => Effect.logWarning("Cannot sync the relay's signed-in devices", failure.message)))
+
+    const signOutDevice = (deviceKey: string) =>
+      Effect.flatMap(requireSecret(CREDENTIAL_SECRET, "This machine's relay sign-in is gone."), (credential) =>
+        service.signOutDeviceKey(credential, deviceKey),
+      ).pipe(Effect.ensuring(forgetListedKeys))
+
+    const removeDevice = (deviceKey: string) =>
+      Effect.gen(function* () {
+        const { devices } = yield* access.devices
+        if (devices.some((device) => device.key === deviceKey && device.source === "relay")) {
+          yield* signOutDevice(deviceKey)
+        }
+        yield* access.remove(deviceKey)
+      })
 
     const transportChosenByUser = process.env.TUNNEL_TRANSPORT_PROTOCOL !== undefined
     let quicFailures: ReadonlyArray<number> = []
@@ -345,8 +423,41 @@ const make = ({
         }
       })
 
+    const attachSelfHosted = (url: string, hostname: string) =>
+      Effect.gen(function* () {
+        const token = yield* requireSecret(
+          SELF_HOSTED_TOKEN_SECRET,
+          "The token for your own relay is gone. Enter it again in Settings.",
+        )
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            attachToRelay(
+              {
+                url: new URL(url),
+                hostId: access.identity.id,
+                token,
+                origin: { host: originHost(remote.bindHost), port: remote.port },
+                idle: SELF_HOSTED_IDLE_CONNECTIONS,
+              },
+              (attachment) => void runFork(publish(attachmentStatus(attachment, hostname))),
+            ),
+          ),
+          (attachment) => Effect.sync(attachment.close),
+        )
+        return yield* Effect.never
+      }).pipe(
+        Effect.scoped,
+        Effect.catch((failure) => publish({ state: "connecting", hostname, error: failure.message })),
+      )
+
     const apply = Effect.gen(function* () {
       yield* FiberHandle.clear(connector)
+      if (selfHostedRelay !== null) {
+        const hostname = relayAddress({ url: new URL(selfHostedRelay), hostId: access.identity.id })
+        if (!remote.enabled) return yield* publish({ state: "paused", hostname })
+        yield* publish({ state: "connecting", hostname, error: null })
+        return yield* FiberHandle.run(connector, attachSelfHosted(selfHostedRelay, hostname))
+      }
       if (tunnel === null) return yield* publish({ state: "off" })
       yield* republish
       if (!remote.enabled) return yield* publish({ state: "paused", hostname: tunnel.hostname })
@@ -399,6 +510,7 @@ const make = ({
         yield* secrets.clear(CREDENTIAL_SECRET)
         yield* secrets.clear(CONNECTOR_TOKEN_SECRET)
         tunnel = null
+        yield* access.dropUnlisted(new Set())
         yield* apply
       }),
     )
@@ -407,20 +519,58 @@ const make = ({
     yield* (yield* settings.changes).pipe(
       Stream.runForEach((next) => {
         const { enabled, bindHost, port } = next.remote
-        if (enabled === remote.enabled && bindHost === remote.bindHost && port === remote.port) return Effect.void
+        const sameRemote = enabled === remote.enabled && bindHost === remote.bindHost && port === remote.port
+        if (sameRemote && next.selfHostedRelay === selfHostedRelay) return Effect.void
         remote = next.remote
+        selfHostedRelay = next.selfHostedRelay
         return lock.withPermit(apply)
       }),
       Effect.forkScoped,
     )
-    yield* Stream.merge(access.rotations, Stream.drop(Stream.tick(PUBLISH_EVERY), 1)).pipe(
+    yield* access.resets.pipe(
       Stream.runForEach(() => lock.withPermit(republish)),
       Effect.forkScoped,
     )
+    yield* Stream.drop(Stream.tick(PUBLISH_EVERY), 1).pipe(
+      Stream.runForEach(() => Effect.andThen(lock.withPermit(republish), syncDevices)),
+      Effect.forkScoped,
+    )
+
+    const switchSelfHosted = (url: string | null) =>
+      lock.withPermit(
+        Effect.gen(function* () {
+          selfHostedRelay = url
+          yield* settings.set({ selfHostedRelay: url })
+          if (url !== null) yield* Effect.andThen(forgetListedKeys, access.dropUnlisted(new Set()))
+          yield* apply
+        }),
+      )
+
+    const useSelfHosted = ({ url, token }: { readonly url: string; readonly token: string }) =>
+      Effect.gen(function* () {
+        const origin = selfHostedRelayOrigin(url)
+        if (Option.isNone(origin)) {
+          return yield* new RelayError({ message: "Enter the relay as https://host or https://host:port." })
+        }
+        if (token.trim().length < SELF_HOSTED_TOKEN_MIN_LENGTH) {
+          return yield* new RelayError({
+            message: `The relay token has at least ${SELF_HOSTED_TOKEN_MIN_LENGTH} characters.`,
+          })
+        }
+        yield* secrets.set(SELF_HOSTED_TOKEN_SECRET, token.trim())
+        yield* switchSelfHosted(origin.value)
+      })
+
+    const stopSelfHosted = Effect.gen(function* () {
+      yield* switchSelfHosted(null)
+      yield* secrets.clear(SELF_HOSTED_TOKEN_SECRET)
+    })
 
     return Relay.of({
       setup,
       remove,
+      useSelfHosted,
+      stopSelfHosted,
       status: SubscriptionRef.get(status),
       changes: SubscriptionRef.changes(status),
       serviceUrl,
@@ -432,6 +582,9 @@ const make = ({
             error instanceof RelayError ? error : new RelayError({ message: error.message }),
           ),
         ),
+      lists,
+      syncDevices,
+      removeDevice,
     })
   })
 

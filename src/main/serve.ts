@@ -1,3 +1,4 @@
+import { copyFile, rename, rm, stat, truncate } from "node:fs/promises"
 import { Effect, Schema } from "effect"
 import { BindHost } from "../shared/domain.ts"
 import { RemoteAccess } from "./remote/access.ts"
@@ -9,8 +10,9 @@ import { Settings } from "./services/Settings.ts"
 export interface ServeConfig {
   readonly bindHost?: string
   readonly port?: number
-  readonly rotateToken: boolean
+  readonly resetPairing: boolean
   readonly relay?: "on" | "off"
+  readonly selfHostedRelay?: { readonly url: string; readonly token: string }
 }
 
 const envFlag = (env: NodeJS.ProcessEnv, name: string): boolean => {
@@ -34,12 +36,27 @@ export const restartCommand = (process: {
   readonly argv: ReadonlyArray<string>
   readonly env: NodeJS.ProcessEnv
 }) => {
-  const { HINACODE_SERVE_ROTATE_TOKEN: _rotated, ...env } = process.env
+  const { HINACODE_SERVE_RESET_PAIRING: _reset, ...env } = process.env
   return {
     file: process.execPath,
-    args: [process.execPath, ...process.execArgv, ...process.argv.slice(1).filter((arg) => arg !== "--rotate-token")],
+    args: [process.execPath, ...process.execArgv, ...process.argv.slice(1).filter((arg) => arg !== "--reset-pairing")],
     env,
   }
+}
+
+export const SERVE_LOG_MAX_BYTES = 10 * 1024 * 1024
+
+export const boundServeLog = async (path: string, maxBytes = SERVE_LOG_MAX_BYTES) => {
+  const size = await stat(path).then(
+    (stats) => stats.size,
+    () => 0,
+  )
+  if (size <= maxBytes) return
+  const pending = `${path}.1.tmp`
+  await copyFile(path, pending)
+    .then(() => rename(pending, `${path}.1`))
+    .catch(() => rm(pending, { force: true }))
+  await truncate(path, 0)
 }
 
 export const autoUpdate = (env: NodeJS.ProcessEnv): boolean =>
@@ -49,7 +66,17 @@ export interface ServeFlags {
   readonly port?: number | undefined
   readonly host?: string | undefined
   readonly relay?: "on" | "off" | undefined
-  readonly rotateToken: boolean
+  readonly resetPairing: boolean
+}
+
+const selfHostedRelayFromEnv = (env: NodeJS.ProcessEnv) => {
+  const url = env["HINACODE_SERVE_SELF_HOSTED_RELAY"]
+  const token = env["HINACODE_SERVE_SELF_HOSTED_RELAY_TOKEN"]
+  if (url === undefined && token === undefined) return undefined
+  if (url === undefined || token === undefined) {
+    throw new Error("HINACODE_SERVE_SELF_HOSTED_RELAY and HINACODE_SERVE_SELF_HOSTED_RELAY_TOKEN go together")
+  }
+  return { url, token }
 }
 
 const relayFromEnv = (env: NodeJS.ProcessEnv) => {
@@ -74,12 +101,14 @@ export const serveConfig = (flags: ServeFlags, env: NodeJS.ProcessEnv): ServeCon
     )
   }
   const relay = flags.relay ?? relayFromEnv(env)
+  const selfHostedRelay = selfHostedRelayFromEnv(env)
 
   return {
     ...(bindHost !== undefined && { bindHost }),
     ...(port !== undefined && { port }),
     ...(relay !== undefined && { relay }),
-    rotateToken: flags.rotateToken || envFlag(env, "HINACODE_SERVE_ROTATE_TOKEN"),
+    ...(selfHostedRelay !== undefined && { selfHostedRelay }),
+    resetPairing: flags.resetPairing || envFlag(env, "HINACODE_SERVE_RESET_PAIRING"),
   }
 }
 
@@ -92,7 +121,7 @@ export const applyServeConfig = (config: ServeConfig): Effect.Effect<void, Persi
     if (next.enabled !== current.enabled || next.bindHost !== current.bindHost || next.port !== current.port) {
       yield* settings.set({ remote: next })
     }
-    if (config.rotateToken) yield* RemoteAccess.use((remote) => remote.rotateToken)
+    if (config.resetPairing) yield* RemoteAccess.use((remote) => remote.resetPairing)
   })
 
 export const applyServeRelay = (
@@ -106,6 +135,11 @@ export const applyServeRelay = (
     if ("hostname" in (yield* service.status)) return
     yield* service.setup({ onLink }).pipe(Effect.retry({ while: (error) => error.message === EXPIRED }))
   })
+
+export const applyServeSelfHostedRelay = (
+  selfHostedRelay: ServeConfig["selfHostedRelay"],
+): Effect.Effect<void, RelayError | PersistenceError, Relay> =>
+  selfHostedRelay === undefined ? Effect.void : Relay.use((relay) => relay.useSelfHosted(selfHostedRelay))
 
 export const browserCommand = (
   url: string,

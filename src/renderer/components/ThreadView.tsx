@@ -3,6 +3,7 @@ import { useAtomValue } from "@effect/atom-react"
 import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
 import { type ReactNode, type RefObject, useEffect, useRef } from "react"
+import { useShallow } from "zustand/react/shallow"
 import type { AgentCommand } from "../../shared/agent.ts"
 import type { Thread } from "../../shared/domain.ts"
 import { findPattern } from "../lib/find.ts"
@@ -13,6 +14,7 @@ import { commandsAtom, completionKey, projectsAtom, repositoryAtom } from "../li
 import { ThreadRepository } from "../lib/threadRepository.ts"
 import { ThreadFolder, useThreadRoot } from "../lib/threadRoot.ts"
 import { m } from "../paraglide/messages.js"
+import { useDrafts } from "../stores/drafts.ts"
 import { useMessages } from "../stores/messages.ts"
 import { useTerminals } from "../stores/terminals.ts"
 import { useWorktrees } from "../stores/worktrees.ts"
@@ -27,11 +29,17 @@ import { EmptyThread, MessageList } from "./MessageList.tsx"
 import { QuestionRequestCard } from "./QuestionCard.tsx"
 import { SecretRequestCard } from "./SecretRequestCard.tsx"
 import { SubagentTranscript, useSubagentLabel } from "./SubagentView.tsx"
+import { ThreadMenu, ThreadTitleInput, useThreadMenu } from "./ThreadMenu.tsx"
 import { ProviderIcon, providerLabel } from "./ProviderIcon.tsx"
+import { PutAwayCallout, putAwayOf, putAwayStates } from "./PutAwayCallout.tsx"
+import { InterruptedCallout } from "./InterruptedCallout.tsx"
 import { UsageLimitCallout } from "./UsageLimitCallout.tsx"
 import { AccountLimitNotice } from "./AccountSwitch.tsx"
 import { WorktreePreparation } from "./WorktreePreparation.tsx"
+import { Badge } from "./ui/badge.tsx"
 import { Button } from "./ui/button.tsx"
+import { projectName } from "../lib/projectName.ts"
+import { ChevronDownIcon } from "@hinacode/icons"
 
 const FIND_DEBOUNCE_MS = 100
 
@@ -63,11 +71,7 @@ export function ThreadView({ thread, agent, actions, overlay }: ThreadViewProps)
   const notices = (
     <>
       <PendingRequests thread={thread} />
-      {thread.status === "limited" && thread.usageLimit !== null ? (
-        <UsageLimitCallout key={thread.id} thread={thread} limit={thread.usageLimit} />
-      ) : (
-        <AccountLimitNotice key={thread.id} thread={thread} />
-      )}
+      <ThreadStateNotice key={thread.id} thread={thread} />
       <CloudNotice threadId={thread.id} />
     </>
   )
@@ -102,6 +106,7 @@ export function ThreadView({ thread, agent, actions, overlay }: ThreadViewProps)
         </div>
         <div
           ref={dockRef}
+          data-composer-dock
           data-centered={centered}
           data-loaded={loaded}
           className={cn(
@@ -121,7 +126,17 @@ export function ThreadView({ thread, agent, actions, overlay }: ThreadViewProps)
   )
 }
 
+function ThreadStateNotice({ thread }: { thread: Thread }) {
+  const putAway = putAwayOf(thread)
+  if (thread.status === "limited" && thread.usageLimit !== null)
+    return <UsageLimitCallout thread={thread} limit={thread.usageLimit} />
+  if (thread.status === "interrupted") return <InterruptedCallout threadId={thread.id} />
+  if (putAway !== null) return <PutAwayCallout threadId={thread.id} putAway={putAway} />
+  return <AccountLimitNotice thread={thread} />
+}
+
 function ThreadBreadcrumb({ thread, agent }: { thread: Thread; agent: string | undefined }) {
+  const putAway = putAwayOf(thread)
   const project = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => []).find(
     (candidate) => candidate.id === thread.projectId,
   )
@@ -133,19 +148,60 @@ function ThreadBreadcrumb({ thread, agent }: { thread: Thread; agent: string | u
           <span className="sr-only">{providerLabel[thread.provider]()}</span>
         </li>
         {project && (
-          <li dir="auto" className="max-w-48 shrink-0 truncate text-muted-foreground" title={project.name}>
-            {project.name}
+          <li dir="auto" className="max-w-48 shrink-0 truncate text-muted-foreground" title={projectName(project)}>
+            {projectName(project)}
           </li>
         )}
         <li className="flex min-w-0 items-center gap-1.5">
           {project && <Separator />}
-          <h1 dir="auto" className="truncate text-base font-semibold" title={thread.title}>
-            {thread.status === "draft" ? m.thread_draft_title() : thread.title}
-          </h1>
+          {thread.status === "draft" ? (
+            <h1 dir="auto" className="truncate text-base font-semibold">
+              {m.thread_draft_title()}
+            </h1>
+          ) : (
+            <ThreadTitle thread={thread} />
+          )}
+          {putAway !== null && <Badge variant="secondary">{putAwayStates[putAway].label()}</Badge>}
         </li>
         {agent !== undefined && <SubagentCrumb threadId={thread.id} callId={agent} />}
       </ol>
     </nav>
+  )
+}
+
+function ThreadTitle({ thread }: { thread: Thread }) {
+  const menu = useThreadMenu(thread, { settled: thread.settledAt !== null })
+  if (menu.mode === "renaming") {
+    return (
+      <ThreadTitleInput
+        thread={thread}
+        onDone={menu.finishRename}
+        inputClassName="-ms-1.5 h-7 min-w-48 field-sizing-content px-1.5 py-0 text-base font-semibold"
+      />
+    )
+  }
+  return (
+    <>
+      <h1 dir="auto" className="truncate text-base font-semibold" title={thread.title}>
+        {thread.title}
+      </h1>
+      <ThreadMenu
+        thread={thread}
+        menu={menu}
+        align="start"
+        deleteSide="bottom"
+        trigger={
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label={m.sidebar_thread_actions({ title: thread.title })}
+            className="-ms-1 shrink-0 text-muted-foreground"
+          />
+        }
+      >
+        <ChevronDownIcon aria-hidden />
+      </ThreadMenu>
+    </>
   )
 }
 
@@ -244,6 +300,11 @@ function Transcript({ thread, agent }: { thread: Thread; agent: string | undefin
           commands={commands}
           listRef={listRef}
           turnChanges
+          waitingOnUser={thread.status === "awaiting_approval"}
+          onQuote={(text) => {
+            useDrafts.getState().addQuote(thread.id, text)
+            useUi.getState().requestComposerFocus()
+          }}
         />
       )}
     </FindPatternContext>
@@ -262,18 +323,28 @@ function useDockHeight(regionRef: RefObject<HTMLDivElement | null>, dockRef: Ref
 }
 
 export function PendingRequests({ thread }: { thread: Thread }) {
-  const history = useMessages((state) => state.byThread[thread.id])
+  const requests = useMessages(
+    useShallow((state) => {
+      const history = state.byThread[thread.id]
+      if (history?.status !== "ready") return null
+      return {
+        approvals: history.approvals,
+        questions: history.questions,
+        secretRequests: history.secretRequests,
+      }
+    }),
+  )
   const label = providerLabel[thread.provider]()
-  if (history?.status !== "ready") return null
+  if (requests === null) return null
   return (
     <div aria-live="polite" className="min-h-0 shrink scrollbar-gutter-auto overflow-auto empty:hidden">
-      {history.approvals.map((request) => (
+      {requests.approvals.map((request) => (
         <ApprovalCard key={request.id} request={request} providerLabel={label} />
       ))}
-      {history.questions.map((request) => (
+      {requests.questions.map((request) => (
         <QuestionRequestCard key={request.id} request={request} providerLabel={label} />
       ))}
-      {history.secretRequests.map((request) => (
+      {requests.secretRequests.map((request) => (
         <SecretRequestCard key={request.id} request={request} providerLabel={label} />
       ))}
     </div>

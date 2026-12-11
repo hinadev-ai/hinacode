@@ -1,6 +1,5 @@
 # One home for HinaCode data
 
-Status: Shipped
 Date: 2026-10-29
 
 ## Problem

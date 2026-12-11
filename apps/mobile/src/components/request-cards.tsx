@@ -1,14 +1,16 @@
 import type { ApprovalDecision, ApprovalRequest, Question, QuestionAnswers, QuestionRequest } from "@shared/agent.ts"
 import type { Thread } from "@shared/domain.ts"
-import type { UsageLimit } from "@shared/limits.ts"
+import { resetHasPassed, type UsageLimit } from "@shared/limits.ts"
+import { router } from "expo-router"
 import { type ReactNode, useState } from "react"
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native"
 import { Icon } from "@/components/icon"
-import { FadeIn, PressableScale, Rotate } from "@/components/motion"
-import { Button } from "@/components/ui"
+import { Disclosure, FadeIn, PressableScale, Rotate } from "@/components/motion"
+import { Button, CopyButton } from "@/components/ui"
 import { duration, rise } from "@/constants/motion"
 import { HIT, mono, radius, subheading } from "@/constants/theme"
 import { useNow } from "@/hooks/use-now"
+import { useVmScreenServed } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
 import { approvalCommand } from "@/lib/approval-command"
 import { call } from "@/lib/connection"
@@ -18,7 +20,7 @@ import { motion } from "@/lib/motion"
 import { relativeTime } from "@/lib/relative-time"
 import { useThreads } from "@/stores/threads"
 
-function useAction() {
+export function useAction() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const run = async (action: () => Promise<unknown>) => {
@@ -145,9 +147,16 @@ export function ApprovalCard({
       {block !== "" && (
         <View style={[styles.command, { backgroundColor: theme.surface }]}>
           {command && <Text style={[styles.commandText, { color: theme.textMuted }]}>$</Text>}
-          <Text selectable style={[styles.commandText, styles.shrink, { color: theme.text }]}>
+          <Text selectable style={[styles.commandText, styles.commandBody, { color: theme.text }]}>
             {block}
           </Text>
+          <CopyButton
+            compact
+            size={14}
+            text={block}
+            label={copy(command ? "mobile_copy_command" : "mobile_copy_action")}
+            testID="approval-copy-command"
+          />
         </View>
       )}
       <View style={styles.decision}>
@@ -188,7 +197,7 @@ export function ApprovalCard({
         </Rotate>
       </Pressable>
       {moreShown && (
-        <FadeIn style={styles.moreOptions}>
+        <Disclosure style={styles.moreOptions}>
           <TextInput
             accessibilityLabel={copy("mobile_chat_approval_note_label")}
             value={note}
@@ -205,9 +214,13 @@ export function ApprovalCard({
             onPress={respond("allow_for_session")}
             style={styles.pillButton}
           />
-        </FadeIn>
+        </Disclosure>
       )}
-      {error !== null && <Text style={{ color: theme.danger }}>{error}</Text>}
+      {error !== null && (
+        <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ color: theme.danger }}>
+          {error}
+        </Text>
+      )}
     </Ticket>
   )
 }
@@ -218,11 +231,51 @@ const formatResetTime = (at: string) => {
   return date.toLocaleString(locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
 }
 
+export function VmHandOverCard({ threadId, request }: { threadId: string; request: string }) {
+  const theme = useTheme()
+  const served = useVmScreenServed(threadId)
+  return (
+    <Ticket testID="vm-hand-over" accessibilityRole="summary" ageBar={false}>
+      <View style={styles.cardHeading}>
+        <Icon name="Computer" size={16} color={theme.attention} />
+        <Text
+          accessibilityRole="header"
+          {...subheading}
+          style={[styles.headLabel, styles.shrink, { color: theme.attention }]}
+        >
+          {copy("vm_hand_over_waiting")}
+        </Text>
+      </View>
+      <Text selectable style={[styles.cardBody, { color: theme.text }]}>
+        {request}
+      </Text>
+      {served ? (
+        <Button
+          testID="vm-hand-over-open"
+          label={copy("mobile_vm_open")}
+          variant="primary"
+          onPress={() => router.push({ pathname: "/thread/[id]/vm", params: { id: threadId } })}
+          style={styles.pillButton}
+        />
+      ) : (
+        <Text style={[styles.cardBody, { color: theme.textMuted }]}>{copy("mobile_vm_update_desktop")}</Text>
+      )}
+    </Ticket>
+  )
+}
+
+const resumeLabel = (autoResume: boolean, hasReset: boolean) => {
+  if (autoResume) return "mobile_chat_usage_limit_cancel_resume"
+  return hasReset ? "mobile_chat_usage_limit_try_again" : "mobile_chat_usage_limit_resume"
+}
+
 export function UsageLimitCallout({ thread, limit }: { thread: Thread; limit: UsageLimit }) {
   const theme = useTheme()
   const { busy, error, run } = useAction()
+  const now = useNow()
   const { reset } = limit
   const resetTime = reset === null ? null : formatResetTime(reset.at)
+  const hasReset = reset !== null && resetHasPassed(reset.at, now)
   const setAutoResume = (enabled: boolean) =>
     void run(async () => useThreads.getState().upsert(await call("threads.resumeAtReset", { id: thread.id, enabled })))
   return (
@@ -246,7 +299,7 @@ export function UsageLimitCallout({ thread, limit }: { thread: Thread; limit: Us
       {reset !== null && resetTime !== null && (
         <>
           <Text style={[styles.cardNote, { color: theme.textMuted }]}>
-            {copy("mobile_chat_usage_limit_reset", { time: resetTime })}
+            {copy(hasReset ? "mobile_chat_usage_limit_was_reset" : "mobile_chat_usage_limit_reset", { time: resetTime })}
           </Text>
           {reset.autoResume && (
             <Text style={[styles.cardNote, { color: theme.attention }]}>{copy("mobile_chat_usage_limit_scheduled")}</Text>
@@ -254,7 +307,7 @@ export function UsageLimitCallout({ thread, limit }: { thread: Thread; limit: Us
           <View style={styles.actions}>
             <Button
               testID="usage-limit-resume"
-              label={copy(reset.autoResume ? "mobile_chat_usage_limit_cancel_resume" : "mobile_chat_usage_limit_resume")}
+              label={copy(resumeLabel(reset.autoResume, hasReset))}
               busy={busy}
               onPress={() => setAutoResume(!reset.autoResume)}
               style={styles.pillButton}
@@ -262,6 +315,35 @@ export function UsageLimitCallout({ thread, limit }: { thread: Thread; limit: Us
           </View>
         </>
       )}
+      {error !== null && <Text style={{ color: theme.danger }}>{error}</Text>}
+    </Ticket>
+  )
+}
+
+export function InterruptedCallout({ thread, header }: { thread: Thread; header?: ReactNode }) {
+  const theme = useTheme()
+  const { busy, error, run } = useAction()
+  return (
+    <Ticket testID="interrupted" accessibilityRole="summary" ageBar={false} header={header}>
+      <View style={styles.cardHeading}>
+        <Icon name="StopCircle" size={16} color={theme.attention} />
+        <Text
+          accessibilityRole="header"
+          {...subheading}
+          style={[styles.headLabel, styles.shrink, { color: theme.attention }]}
+        >
+          {copy("mobile_chat_interrupted_title")}
+        </Text>
+      </View>
+      <Button
+        testID="interrupted-continue"
+        label={copy("mobile_chat_interrupted_continue")}
+        icon="Play"
+        variant="primary"
+        busy={busy}
+        onPress={() => void run(() => call("threads.continue", { threadId: thread.id }))}
+        style={styles.pillButton}
+      />
       {error !== null && <Text style={{ color: theme.danger }}>{error}</Text>}
     </Ticket>
   )
@@ -451,11 +533,13 @@ const styles = StyleSheet.create({
   shrink: { flexShrink: 1 },
   command: {
     flexDirection: "row",
+    alignItems: "flex-start",
     gap: 10,
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderRadius: CONTROL_RADIUS,
   },
+  commandBody: { flex: 1 },
   commandText: { fontFamily: mono, fontSize: 14, lineHeight: 20 },
   decision: { flexDirection: "row", alignItems: "center", gap: 10 },
   deny: {

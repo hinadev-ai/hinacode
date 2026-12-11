@@ -18,8 +18,8 @@ import {
   useTransition,
 } from "react"
 import { toast } from "sonner"
+import { useShallow } from "zustand/react/shallow"
 import { type FsEntry, isThreadBusy, type Thread } from "../../shared/domain.ts"
-import { extensionOf, type FilePreview, previewOf } from "../lib/filePreview.ts"
 import { useThreadEnvironment } from "../lib/environments.ts"
 import { toastError } from "../lib/errorMessage.ts"
 import { FILE_TREE_HEIGHT_BOUNDS } from "../lib/panelSize.ts"
@@ -30,6 +30,7 @@ import { m } from "../paraglide/messages.js"
 import { useDrafts } from "../stores/drafts.ts"
 import {
   canMoveInto,
+  childPath,
   dropFolderOf,
   emptyTree,
   flattenTree,
@@ -40,13 +41,24 @@ import {
   type TreeRow,
   useExplorer,
 } from "../stores/explorer.ts"
+import {
+  fileSurface,
+  type PanelSurface,
+  selectThreadTabs,
+  type TabMode,
+  type ThreadTabs,
+  usePanelTabs,
+} from "../stores/panelTabs.ts"
 import { useUi } from "../stores/ui.ts"
+import { fileIcon } from "./fileIcon.ts"
 import { fileStatusMark } from "./FilePatch.tsx"
 import { FileViewer } from "./FileViewer.tsx"
 import { HighlightWorkerPool } from "./HighlightWorkerPool.tsx"
 import { Button } from "./ui/button.tsx"
 import { OpenWithSubmenu } from "./OpenWith.tsx"
 import { DeleteEntryDialog } from "./DeleteEntryDialog.tsx"
+import { PanelTabStrip } from "./sidePanel/PanelTabStrip.tsx"
+import { discardSurface, openSurface, surfaceDirty, useShownSurface } from "./sidePanel/surfaces.ts"
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "./ui/context-menu.tsx"
 import { DropdownMenuItem, DropdownMenuSeparator } from "./ui/dropdown-menu.tsx"
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
@@ -56,19 +68,13 @@ import {
   CollapseIcon,
   CopyIcon,
   FileAddIcon,
-  FileCodeIcon,
   FileDiffIcon,
   FileIcon,
-  FileMusicIcon,
-  FileTextIcon,
-  FileVideoIcon,
   FolderAddIcon,
   FolderIcon,
   FolderOpenIcon,
   type IconComponent,
-  ImageIcon,
   LinkIcon,
-  MarkdownIcon,
   PencilIcon,
   RefreshIcon,
   TrashIcon,
@@ -82,32 +88,39 @@ const SPRING_OPEN_MS = 600
 const ENTRY_DRAG_TYPE = "application/x-hinacode-entry"
 const ROOT_FOLDER = ""
 
-const iconsByPreview: Readonly<Record<FilePreview, IconComponent>> = {
-  image: ImageIcon,
-  svg: ImageIcon,
-  video: FileVideoIcon,
-  audio: FileMusicIcon,
-  html: FileCodeIcon,
-  markdown: MarkdownIcon,
-}
-
-const iconsByExtension: Readonly<Record<string, IconComponent>> = {
-  mdx: MarkdownIcon,
-  txt: FileTextIcon,
-  json: FileTextIcon,
-  yaml: FileTextIcon,
-  yml: FileTextIcon,
-  toml: FileTextIcon,
-}
-const CODE = /^(ts|tsx|js|jsx|mjs|cjs|css|py|rs|go|rb|java|kt|swift|c|h|cpp|sh|sql)$/
-
-const fileIcon = (entry: FsEntry, expanded: boolean): IconComponent => {
+const entryIcon = (entry: FsEntry, expanded: boolean): IconComponent => {
   if (entry.kind === "dir") return expanded ? FolderOpenIcon : FolderIcon
   if (entry.kind === "symlink") return LinkIcon
-  const preview = previewOf(entry.name)
-  if (preview !== null) return iconsByPreview[preview]
-  const extension = extensionOf(entry.name)
-  return iconsByExtension[extension] ?? (CODE.test(extension) ? FileCodeIcon : FileIcon)
+  return fileIcon(entry.name)
+}
+
+const moveWithTabs = async (root: string, from: string, into: string) => {
+  const to = await useExplorer.getState().move(root, from, into)
+  usePanelTabs.getState().retargetFiles(root, from, to)
+  return to
+}
+
+const tabFoldersOf = (tabs: ThreadTabs, root: string) => [
+  ...new Set(
+    tabs.tabs.flatMap((surface) => (surface.kind === "file" && surface.root === root ? [parentOf(surface.path)] : [])),
+  ),
+]
+
+const refreshWithTabs = async (root: string, threadId: string) => {
+  const { refresh, load } = useExplorer.getState()
+  const folders = tabFoldersOf(selectThreadTabs(threadId)(usePanelTabs.getState()), root)
+  await Promise.all([refresh(root), ...folders.map((folder) => load(root, folder))])
+}
+
+const dirtyTabsWithin = (root: string, path: string) => {
+  const dirty = new Map<string, PanelSurface>()
+  for (const { tabs } of Object.values(usePanelTabs.getState().threads)) {
+    for (const surface of tabs) {
+      const inside = surface.kind === "file" && surface.root === root && isWithin(surface.path, path)
+      if (inside && surfaceDirty(surface)) dirty.set(surface.id, surface)
+    }
+  }
+  return [...dirty.values()]
 }
 
 const foldersDownTo = (path: string) =>
@@ -136,12 +149,10 @@ export function FileExplorer({ thread, root, worktreeId }: FileExplorerProps) {
   const rootName = nameOf(root)
   const tree = useExplorer((state) => state.byRoot[root] ?? emptyTree)
   const load = useExplorer((state) => state.load)
-  const refresh = useExplorer((state) => state.refresh)
   const expand = useExplorer((state) => state.expand)
   const collapse = useExplorer((state) => state.collapse)
   const collapseAll = useExplorer((state) => state.collapseAll)
   const select = useExplorer((state) => state.select)
-  const openFile = useExplorer((state) => state.open)
   const startNaming = useExplorer((state) => state.startNaming)
   const rows = flattenTree(tree)
   const selectedIndex = rows.findIndex((row) => row.kind === "entry" && row.entry.path === tree.selected)
@@ -155,15 +166,23 @@ export function FileExplorer({ thread, root, worktreeId }: FileExplorerProps) {
   const treeHeight = useUi((state) => state.fileTreeHeight)
   const setTreeHeight = useUi((state) => state.setFileTreeHeight)
   const rowId = `${useId()}-row-`
+  const shown = useShownSurface(thread.id, "files")
+  const shownFile = shown?.kind === "file" ? shown : undefined
+  const tabFolders = usePanelTabs(useShallow((state) => tabFoldersOf(selectThreadTabs(thread.id)(state), root)))
 
   useEffect(() => {
-    void refresh(root)
-  }, [refresh, root])
+    void refreshWithTabs(root, thread.id)
+  }, [root, thread.id])
 
   useEffect(() => {
-    const watched = [...new Set(["", ...tree.expanded, ...(tree.opened === null ? [] : [parentOf(tree.opened)])])]
+    const { children } = useExplorer.getState().byRoot[root] ?? emptyTree
+    for (const folder of tabFolders) if (children[folder] === undefined) void load(root, folder)
+  }, [load, root, tabFolders])
+
+  useEffect(() => {
+    const watched = [...new Set(["", ...tree.expanded, ...tabFolders])]
     callPromise("fs.watch", { root, paths: watched }).catch(() => undefined)
-  }, [root, tree.expanded, tree.opened])
+  }, [root, tree.expanded, tabFolders])
   useEffect(() => () => void callPromise("fs.watch", { root, paths: [] }).catch(() => undefined), [root])
 
   useEffect(
@@ -171,19 +190,20 @@ export function FileExplorer({ thread, root, worktreeId }: FileExplorerProps) {
       onPushEvent((event) => {
         if (event.type !== "fs.changed" || event.root !== root) return
         const { expanded } = useExplorer.getState().byRoot[root] ?? emptyTree
+        const opened = new Set(tabFoldersOf(selectThreadTabs(thread.id)(usePanelTabs.getState()), root))
         for (const folder of foldersDownTo(event.path)) {
-          if (folder === "" || expanded.has(folder)) void load(root, folder)
+          if (folder === "" || expanded.has(folder) || opened.has(folder)) void load(root, folder)
         }
       }),
-    [load, root],
+    [load, root, thread.id],
   )
 
   const busy = isThreadBusy(thread.status)
   const wasBusy = useRef(busy)
   useEffect(() => {
-    if (wasBusy.current && !busy) void refresh(root)
+    if (wasBusy.current && !busy) void refreshWithTabs(root, thread.id)
     wasBusy.current = busy
-  }, [busy, refresh, root])
+  }, [busy, root, thread.id])
 
   const focusRequested = useUi((state) => state.viewFocusRequest === "files")
   const loaded = tree.children[""] !== undefined || tree.error !== null
@@ -214,7 +234,9 @@ export function FileExplorer({ thread, root, worktreeId }: FileExplorerProps) {
   const selectedRow = rows[selectedIndex]
   const selectedEntry = selectedRow?.kind === "entry" ? selectedRow.entry : undefined
   const openedEntry =
-    tree.opened === null ? undefined : tree.children[parentOf(tree.opened)]?.find((entry) => entry.path === tree.opened)
+    shownFile?.root === root
+      ? tree.children[parentOf(shownFile.path)]?.find((entry) => entry.path === shownFile.path)
+      : undefined
   const hasDiff = (entry: FsEntry) => worktreeId !== null && entry.kind === "file" && entry.gitStatus !== null
 
   const mention = (entry: FsEntry) => {
@@ -226,12 +248,9 @@ export function FileExplorer({ thread, root, worktreeId }: FileExplorerProps) {
   const toggle = (entry: FsEntry) =>
     tree.expanded.has(entry.path) ? collapse(root, entry.path) : expand(root, entry.path)
 
-  const open = (entry: FsEntry) => (entry.kind === "dir" ? toggle(entry) : openFile(root, entry.path))
+  const openFile = (path: string, mode: TabMode) => openSurface(thread.id, fileSurface({ root, path, mode }))
 
-  const closeFile = () => {
-    openFile(root, null)
-    treeRef.current?.focus()
-  }
+  const open = (entry: FsEntry, mode: TabMode) => (entry.kind === "dir" ? toggle(entry) : openFile(entry.path, mode))
 
   const showChanges = (entry: FsEntry) => {
     useUi.getState().setChangesPath(entry.path)
@@ -252,22 +271,25 @@ export function FileExplorer({ thread, root, worktreeId }: FileExplorerProps) {
 
   const confirmDelete = (entry: FsEntry) => {
     askToDelete(null)
+    const dirty = dirtyTabsWithin(root, entry.path)
     void useExplorer
       .getState()
       .remove(root, entry.path)
-      .catch(toastError)
+      .then(() => {
+        for (const surface of dirty) discardSurface(surface)
+        usePanelTabs.getState().forgetFiles(root, entry.path)
+      }, toastError)
       .then(() => treeRef.current?.focus())
   }
 
   const moveEntry = (path: string, folder: string) => {
     const origin = parentOf(path)
-    const { move } = useExplorer.getState()
-    move(root, path, folder)
+    moveWithTabs(root, path, folder)
       .then((moved) => {
         treeRef.current?.focus()
         toast(m.explorer_moved({ name: nameOf(moved), folder: folder === ROOT_FOLDER ? rootName : folder }), {
           position: "bottom-right",
-          action: { label: m.common_undo(), onClick: () => void move(root, moved, origin).catch(toastError) },
+          action: { label: m.common_undo(), onClick: () => void moveWithTabs(root, moved, origin).catch(toastError) },
         })
       })
       .catch(toastError)
@@ -343,12 +365,7 @@ export function FileExplorer({ thread, root, worktreeId }: FileExplorerProps) {
         else if (entry && parentOf(entry.path) !== "") select(root, parentOf(entry.path))
         break
       case "Enter":
-        if (entry) open(entry)
-        break
-      case "Escape":
-        if (tree.opened === null) return
-        openFile(root, null)
-        event.stopPropagation()
+        if (entry) open(entry, "preview")
         break
       case "F2":
         if (entry) startNaming(root, { kind: "rename", path: entry.path })
@@ -372,10 +389,10 @@ export function FileExplorer({ thread, root, worktreeId }: FileExplorerProps) {
     if (selectedIndex === -1 && first?.kind === "entry") select(root, first.entry.path)
   }
 
-  const onRowClick = (entry: FsEntry) => {
+  const onRowClick = (entry: FsEntry, clicks: number) => {
     select(root, entry.path)
     treeRef.current?.focus()
-    open(entry)
+    open(entry, clicks >= 2 ? "kept" : "preview")
   }
 
   const isInDropFolder = (row: TreeRow | undefined) =>
@@ -391,7 +408,10 @@ export function FileExplorer({ thread, root, worktreeId }: FileExplorerProps) {
             label={item.entryKind === "dir" ? m.explorer_new_folder_name() : m.explorer_new_file_name()}
             initial=""
             taken={siblingNames(item.parent)}
-            onSubmit={(name) => useExplorer.getState().create(root, item.parent, item.entryKind, name)}
+            onSubmit={async (name) => {
+              await useExplorer.getState().create(root, item.parent, item.entryKind, name)
+              if (item.entryKind === "file") openFile(childPath(item.parent, name), "kept")
+            }}
             onCancel={() => startNaming(root, null)}
           />
         </DraftItem>
@@ -428,7 +448,10 @@ export function FileExplorer({ thread, root, worktreeId }: FileExplorerProps) {
             label={m.explorer_rename_label({ name: entry.name })}
             initial={entry.name}
             taken={siblingNames(parentOf(entry.path))}
-            onSubmit={(name) => useExplorer.getState().rename(root, entry.path, name)}
+            onSubmit={async (name) => {
+              await useExplorer.getState().rename(root, entry.path, name)
+              usePanelTabs.getState().retargetFiles(root, entry.path, childPath(parentOf(entry.path), name))
+            }}
             onCancel={() => startNaming(root, null)}
           />
         ) : undefined}
@@ -454,11 +477,11 @@ export function FileExplorer({ thread, root, worktreeId }: FileExplorerProps) {
             icon={FolderOpenIcon}
           />
         )}
-        <HeaderButton label={m.explorer_refresh()} action={() => refresh(root)} icon={RefreshIcon} />
+        <HeaderButton label={m.explorer_refresh()} action={() => refreshWithTabs(root, thread.id)} icon={RefreshIcon} />
       </header>
       <div
-        className={cn("flex min-h-0 flex-col", tree.opened === null ? "flex-1" : "shrink-0")}
-        style={tree.opened === null ? undefined : { height: treeHeight }}
+        className={cn("flex min-h-0 flex-col", shownFile === undefined ? "flex-1" : "shrink-0")}
+        style={shownFile === undefined ? undefined : { height: treeHeight }}
       >
         {tree.error !== null ? (
           <p role="alert" className="p-3 text-xs text-destructive">
@@ -524,7 +547,12 @@ export function FileExplorer({ thread, root, worktreeId }: FileExplorerProps) {
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuItem
-                  onClick={() => void navigator.clipboard.writeText(selectedEntry.path).catch(toastError)}
+                  onClick={() =>
+                    void navigator.clipboard
+                      .writeText(selectedEntry.path)
+                      .then(() => toast.success(m.common_copied()))
+                      .catch(toastError)
+                  }
                 >
                   <CopyIcon aria-hidden />
                   {m.explorer_copy_path()}
@@ -555,15 +583,15 @@ export function FileExplorer({ thread, root, worktreeId }: FileExplorerProps) {
           </ContextMenu>
         )}
       </div>
-      {tree.opened !== null && (
+      {shownFile !== undefined && (
         <>
           <SplitHandle height={treeHeight} onResize={setTreeHeight} container={containerRef} />
+          <PanelTabStrip thread={thread} host="files" />
           <HighlightWorkerPool>
             <FileViewer
               threadId={thread.id}
-              root={root}
-              path={tree.opened}
-              onClose={closeFile}
+              surface={shownFile}
+              onEscape={() => treeRef.current?.focus()}
               onShowChanges={openedEntry && hasDiff(openedEntry) ? () => showChanges(openedEntry) : undefined}
               onDownload={canDownload ? downloadFile : undefined}
             />
@@ -596,28 +624,51 @@ function HeaderButton({
 
 interface SplitHandleProps {
   readonly height: number
-  readonly onResize: (height: number) => void
+  readonly onResize: (height: number, persist?: boolean) => void
   readonly container: RefObject<HTMLDivElement | null>
 }
 
 function SplitHandle({ height, onResize, container }: SplitHandleProps) {
+  const stopDragRef = useRef<(() => void) | null>(null)
+  useEffect(() => () => stopDragRef.current?.(), [])
   const max = () => Math.max(MIN_PANE_HEIGHT, (container.current?.clientHeight ?? 0) - MIN_PANE_HEIGHT * 2)
-  const resize = (next: number) => onResize(Math.round(Math.min(Math.max(next, MIN_PANE_HEIGHT), max())))
+  const resize = (next: number, persist = true, ceiling = max()) =>
+    onResize(Math.round(Math.min(Math.max(next, MIN_PANE_HEIGHT), ceiling)), persist)
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    stopDragRef.current?.()
     const startY = event.clientY
     const startHeight = height
+    const ceiling = max()
     const handle = event.currentTarget
     handle.setPointerCapture(event.pointerId)
-    const move = (moveEvent: globalThis.PointerEvent) => resize(startHeight + moveEvent.clientY - startY)
+    let latest = startHeight
+    let frame: number | null = null
+    let active = true
+    const flush = () => {
+      frame = null
+      if (active) resize(latest, false, ceiling)
+    }
+    const move = (moveEvent: globalThis.PointerEvent) => {
+      latest = startHeight + moveEvent.clientY - startY
+      if (frame === null) frame = requestAnimationFrame(flush)
+    }
     const stop = () => {
+      if (!active) return
+      active = false
+      stopDragRef.current = null
+      if (frame !== null) cancelAnimationFrame(frame)
+      resize(latest, true, ceiling)
       handle.removeEventListener("pointermove", move)
       handle.removeEventListener("pointerup", stop)
       handle.removeEventListener("pointercancel", stop)
+      handle.removeEventListener("lostpointercapture", stop)
     }
+    stopDragRef.current = stop
     handle.addEventListener("pointermove", move)
     handle.addEventListener("pointerup", stop)
     handle.addEventListener("pointercancel", stop)
+    handle.addEventListener("lostpointercapture", stop)
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -653,7 +704,7 @@ interface TreeItemProps {
   readonly draggable: boolean
   readonly dragged: boolean
   readonly dropEdges: DropEdges | null
-  readonly onClick: (entry: FsEntry) => void
+  readonly onClick: (entry: FsEntry, clicks: number) => void
   readonly onContextMenu: (entry: FsEntry) => void
   readonly onDragStart: (event: DragEvent) => void
   readonly onDragOver: (event: DragEvent) => void
@@ -695,7 +746,7 @@ function TreeItem({
       aria-selected={selected}
       aria-expanded={isDir ? expanded : undefined}
       aria-describedby={description ? `${id}-status` : undefined}
-      onClick={() => onClick(entry)}
+      onClick={(event) => onClick(entry, event.detail)}
       onContextMenu={() => onContextMenu(entry)}
       draggable={draggable}
       onDragStart={onDragStart}
@@ -719,7 +770,7 @@ function TreeItem({
           expanded && "rotate-90",
         )}
       />
-      {createElement(fileIcon(entry, expanded), {
+      {createElement(entryIcon(entry, expanded), {
         "aria-hidden": true,
         className: "size-3.5 shrink-0 text-muted-foreground",
       })}

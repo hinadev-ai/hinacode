@@ -67,6 +67,7 @@ const UNRESOLVED_PAGE = "http://staging.fernwood.invalid/checkout"
 
 const world: Overrides = {
   "environments.list": { result: { clouds } },
+  "devices.hubs": { result: clouds.map(({ id, name, status }) => ({ id, name, status })) },
   "agents.updates": { result: [] },
   "updates.status": { result: { current: "0.43.0", state: { type: "upToDate" } } },
   "system.resources": { result: resources(0.18, 0.52) },
@@ -91,6 +92,36 @@ const remoteScenarios: ReadonlyArray<Scenario> = [
 ]
 
 const showDevices = (app: App) => app.showView("devices")
+
+type AgentActionEncoded = Extract<PushEventEncoded, { type: "device.agentAction" }>["action"]
+
+const showFrozenAgentCaption = (action: AgentActionEncoded) => async (app: App) => {
+  showDevices(app)
+  await app.waitFor("canvas")
+  await app.sleep(100)
+  app.push({ type: "device.agentAction", threadId: app.thread, deviceId: attachedDevice.id, action })
+  await app.waitFor("output.animate-caption")
+  for (const animation of document.getAnimations().filter((a) => a.timeline === document.timeline)) {
+    animation.pause()
+    animation.currentTime = 900
+  }
+}
+
+const agentDeviceOverrides: Overrides = {
+  "devices.list": { result: devicesHost.ready },
+  "device.get": {
+    result: [
+      {
+        phase: "ready",
+        device: attachedDevice,
+        screen: { width: 390, height: 844, scale: 3 },
+        control: "agent",
+        agentWaiting: null,
+      },
+    ],
+  },
+  "device.frame": { result: { frame: deviceFrame } },
+}
 
 const preparing = (step: "creating" | "slimming" | "booting" | "connecting") =>
   ({
@@ -168,6 +199,16 @@ const deviceScenarios: ReadonlyArray<Scenario> = [
       "device.frame": { result: { frame: deviceFrame } },
     },
     setup: showDevices,
+  },
+  {
+    name: "devices-agent-key",
+    overrides: agentDeviceOverrides,
+    setup: showFrozenAgentCaption({ kind: "key", key: "delete", repeat: 5 }),
+  },
+  {
+    name: "devices-agent-keyboard",
+    overrides: agentDeviceOverrides,
+    setup: showFrozenAgentCaption({ kind: "keyboard", shown: false }),
   },
   {
     name: "devices-ready-user-waiting",

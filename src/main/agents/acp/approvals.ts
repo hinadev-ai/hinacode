@@ -90,6 +90,7 @@ export const toApprovalRequest = (input: {
   id: input.id,
   threadId: input.threadId,
   provider: input.provider,
+  callId: input.params.toolCall.toolCallId,
   ...describe(input.tool, input.params),
   input: input.tool.rawInput ?? input.params.toolCall.rawInput,
 })

@@ -15,19 +15,24 @@ import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "./ui/dialog.t
 import { CloseIcon, FileIcon, PencilIcon } from "@hinacode/icons"
 import { resourceUrl } from "../lib/resourceUrl.ts"
 
-const format = (value: number, unit: string) =>
-  new Intl.NumberFormat(getLocale(), { style: "unit", unit, maximumFractionDigits: 1 }).format(value)
+const format = (value: number, unit: string, unitDisplay: "short" | "long" = "short") =>
+  new Intl.NumberFormat(getLocale(), { style: "unit", unit, unitDisplay, maximumFractionDigits: 1 }).format(value)
 
 export const formatBytes = (bytes: number) => {
   if (bytes >= 1024 ** 3) return format(bytes / 1024 ** 3, "gigabyte")
   if (bytes >= 1024 ** 2) return format(bytes / 1024 ** 2, "megabyte")
   if (bytes >= 1024) return format(bytes / 1024, "kilobyte")
-  return format(bytes, "byte")
+  return format(bytes, "byte", "long")
 }
 
 export function AttachmentView({ attachment }: { attachment: Attachment }) {
   if (attachment.kind === "image") return <ImageAttachment attachment={attachment} />
   return <FileAttachment attachment={attachment} />
+}
+
+export function ActivityImageThumbnail({ attachment }: { attachment: Attachment }) {
+  if (attachment.kind !== "image") return null
+  return <ImageAttachment attachment={attachment} compact />
 }
 
 function FileAttachment({ attachment }: { attachment: Attachment }) {
@@ -52,22 +57,35 @@ const pickedLabel = ({ element, deviceElement }: Attachment) =>
 const useAttachmentSrc = (attachment: Attachment) =>
   resourceUrl(attachmentUrl(attachment.path, useOpenThreadEnvironment()))
 
-function ImageAttachment({ attachment }: { attachment: Attachment }) {
+function ImageAttachment({ attachment, compact = false }: { attachment: Attachment; compact?: boolean }) {
   const { element, deviceElement } = attachment
   const src = useAttachmentSrc(attachment)
   const [missing, setMissing] = useState(false)
   const picked = pickedLabel(attachment)
   const title = picked ?? attachment.name
-  if (missing) return <FileChip attachment={attachment} gone />
+  if (missing) return compact ? null : <FileChip attachment={attachment} gone />
   return (
     <Dialog>
       <DialogTrigger
         title={m.attachment_open_image({ name: title })}
-        className="rounded-lg pressable outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        aria-label={m.attachment_open_image({ name: title })}
+        className={cn(
+          "pressable outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          compact ? "block shrink-0 rounded-sm" : "rounded-lg",
+        )}
       >
-        <Preview attachment={attachment} onError={() => setMissing(true)} />
+        {compact ? (
+          <img
+            src={src}
+            alt={attachment.name}
+            onError={() => setMissing(true)}
+            className="h-7 w-11 rounded-sm border border-border bg-muted/40 object-cover shadow-2xs"
+          />
+        ) : (
+          <Preview attachment={attachment} onError={() => setMissing(true)} />
+        )}
       </DialogTrigger>
-      <DialogContent className="max-h-[90vh] max-w-4xl">
+      <DialogContent className="max-w-4xl">
         <DialogTitle className={cn("truncate pr-8", picked !== null && "font-mono text-sm")}>{title}</DialogTitle>
         <img
           src={src}

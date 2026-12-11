@@ -58,7 +58,7 @@ export function AccountMenu() {
               {identity.slice(0, 1)}
             </span>
           ) : (
-            <RiUser3Line aria-hidden className={cn(signingIn && "animate-pulse")} />
+            <RiUser3Line aria-hidden className={cn(signingIn && "animate-pulse motion-reduce:animate-none")} />
           )}
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-48">

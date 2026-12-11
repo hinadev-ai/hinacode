@@ -1,34 +1,40 @@
-import { homedir, userInfo } from "node:os"
-import { join } from "node:path"
-import { isSea } from "node:sea"
+import { homedir } from "node:os"
+import { join, resolve } from "node:path"
 import { Effect, Option } from "effect"
 import { Command, Flag } from "effect/cli"
+import { pairingText } from "../main/pairingText.ts"
+import { cliSocketPath } from "../main/remote/cliSocketPath.ts"
+import type { RemotePairing } from "../shared/domain.ts"
+import { isAddressNotUpYet } from "../shared/remote.ts"
+import { connect } from "./client.ts"
 import { CliFailure, EXIT } from "./exit.ts"
-import { connect, disconnect, serveProgram, type ServiceHost } from "./service.ts"
 import { DataDir } from "./session.ts"
 
-const cloudData = Effect.gen(function* () {
+export const cloudData = Effect.gen(function* () {
   const flag = Option.getOrUndefined(yield* DataDir)
   return flag ?? (process.env["HINACODE_USER_DATA"] || join(homedir(), ".hinacode-cloud"))
 })
 
-const failure = (command: string) => (error: unknown) =>
-  new CliFailure({
-    code: EXIT.failed,
-    message: `${command}: ${error instanceof Error ? error.message : String(error)}`,
-  })
-
-const serviceHost = (): ServiceHost => ({
-  platform: process.platform,
-  home: homedir(),
-  uid: userInfo().uid,
-  env: process.env,
-})
+export const liveCloudPairing = (userData: string): Effect.Effect<Option.Option<RemotePairing>> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const client = yield* connect(cliSocketPath(resolve(userData)))
+      const status = yield* client.call("remote.status", undefined)
+      if (!status.listening && (status.listenError === null || !isAddressNotUpYet(status.listenError))) {
+        return Option.none<RemotePairing>()
+      }
+      return Option.some(yield* client.call("remote.pairing", undefined))
+    }),
+  ).pipe(Effect.orElseSucceed(Option.none<RemotePairing>))
 
 const runDaemon = (command: string, start: (daemon: typeof import("../main/daemon.ts")) => Promise<void>) =>
   Effect.tryPromise({
     try: () => import("../main/daemon.ts").then(start),
-    catch: failure(command),
+    catch: (error) =>
+      new CliFailure({
+        code: EXIT.failed,
+        message: `${command}: ${error instanceof Error ? error.message : String(error)}`,
+      }),
   })
 
 const serve = Command.make(
@@ -46,9 +52,11 @@ const serve = Command.make(
       ),
       Flag.optional,
     ),
-    rotateToken: Flag.Boolean("rotate-token").pipe(
+    resetPairing: Flag.Boolean("reset-pairing").pipe(
       Flag.withDefault(false),
-      Flag.withDescription("Replace the token, which unpairs every client, or HINACODE_SERVE_ROTATE_TOKEN=1."),
+      Flag.withDescription(
+        "Replace the cloud's key and pairing secret and remove every device, so each must pair again, or HINACODE_SERVE_RESET_PAIRING=1.",
+      ),
     ),
     relay: Flag.Boolean("relay").pipe(
       Flag.withDescription(
@@ -65,7 +73,7 @@ const serve = Command.make(
             port: Option.getOrUndefined(flags.port),
             host: Option.getOrUndefined(flags.host),
             relay: Option.getOrUndefined(Option.map(flags.relay, (on) => (on ? "on" : "off"))),
-            rotateToken: flags.rotateToken,
+            resetPairing: flags.resetPairing,
           },
           userData,
         ),
@@ -79,34 +87,22 @@ const serve = Command.make(
 )
 
 const pair = Command.make("pair", {}, () =>
-  Effect.flatMap(cloudData, (userData) => runDaemon("pair", (daemon) => daemon.pair(userData))),
+  Effect.gen(function* () {
+    const userData = yield* cloudData
+    const live = yield* liveCloudPairing(userData)
+    if (Option.isSome(live)) {
+      const text = yield* Effect.tryPromise({
+        try: () => pairingText(userData, live.value),
+        catch: (error) =>
+          new CliFailure({
+            code: EXIT.failed,
+            message: `pair: ${error instanceof Error ? error.message : String(error)}`,
+          }),
+      })
+      return yield* Effect.sync(() => void process.stdout.write(text))
+    }
+    yield* runDaemon("pair", (daemon) => daemon.pair(userData))
+  }),
 ).pipe(Command.withDescription("Print the pairing URLs and QR code of the cloud again, without restarting it."))
 
-const connectCommand = Command.make("connect", {}, () =>
-  Effect.gen(function* () {
-    const customDataDir = Option.isSome(yield* DataDir) || Boolean(process.env["HINACODE_USER_DATA"])
-    const userData = yield* cloudData
-    yield* Effect.tryPromise({
-      try: async () =>
-        connect({
-          host: serviceHost(),
-          program: serveProgram(process, isSea()),
-          userData,
-          customDataDir,
-          pairingText: (await import("../main/daemon.ts")).readPairingText,
-        }),
-      catch: failure("connect"),
-    })
-  }),
-).pipe(
-  Command.withShortDescription("Keep a HinaCode cloud running on this machine."),
-  Command.withDescription(
-    "Run hinacode serve as a launchd agent on macOS or a systemd user service on Linux, so it starts at boot and restarts if it stops, then print its pairing URLs. Run it again after an update to restart the service.",
-  ),
-)
-
-const disconnectCommand = Command.make("disconnect", {}, () =>
-  Effect.try({ try: () => disconnect(serviceHost()), catch: failure("disconnect") }),
-).pipe(Command.withDescription("Stop the service hinacode connect installed and remove it. The cloud's data stays."))
-
-export const cloudCommands = [serve, pair, connectCommand, disconnectCommand] as const
+export const cloudCommands = [serve, pair] as const

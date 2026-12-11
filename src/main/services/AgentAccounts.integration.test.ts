@@ -16,9 +16,11 @@ import * as Terminals from "./Terminals.ts"
 import { Threads, layer as threadsLayer } from "./Threads.ts"
 import * as Worktrees from "./Worktrees.ts"
 import * as Scratch from "./Scratch.ts"
+import * as Secrets from "./Secrets.ts"
 
 const testLayer = threadsLayer.pipe(
   Layer.provideMerge(Scratch.layer(mkdtempSync(join(tmpdir(), "kk-scratch-")))),
+  Layer.provideMerge(Secrets.layer.pipe(Layer.provide(Secrets.noKeyring))),
   Layer.provide(Terminals.layer),
   Layer.provideMerge(Worktrees.layer),
   Layer.provideMerge(projectsLayer),
@@ -92,7 +94,15 @@ describe("agent accounts", () => {
         const codex = yield* accounts.create(newAccount("codex", "Work"))
         yield* Settings.use((settings) =>
           settings.set({
-            defaultAccount: { claude: claude.id, codex: codex.id, muse: null, opencode: null, magpie: null },
+            defaultAccount: {
+              claude: claude.id,
+              codex: codex.id,
+              muse: null,
+              opencode: null,
+              magpie: null,
+              pi: null,
+              antigravity: null,
+            },
           }),
         )
 
@@ -126,7 +136,17 @@ describe("agent accounts", () => {
         mkdirSync(home)
         const work = yield* accounts.create(newAccount("claude", "Work", home))
         yield* Settings.use((settings) =>
-          settings.set({ defaultAccount: { claude: work.id, codex: null, muse: null, opencode: null, magpie: null } }),
+          settings.set({
+            defaultAccount: {
+              claude: work.id,
+              codex: null,
+              muse: null,
+              opencode: null,
+              magpie: null,
+              pi: null,
+              antigravity: null,
+            },
+          }),
         )
         const thread = yield* newThread
 

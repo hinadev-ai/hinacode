@@ -7,6 +7,7 @@ import { NodeFileSystem, NodeServices } from "@effect/platform-node"
 import { afterAll, describe, expect, it } from "@effect/vitest"
 import { Context, Deferred, Effect, FileSystem, Fiber, Layer } from "effect"
 import { SqlClient } from "effect/sql"
+import { TestClock } from "effect/testing"
 import * as Db from "../db/client.ts"
 import { seedThread } from "../db/testing.ts"
 import * as AgentAccounts from "./AgentAccounts.ts"
@@ -23,14 +24,16 @@ import { layer as threadsLayerBase, Threads } from "./Threads.ts"
 import { makeActiveWorkspace } from "./workspace.ts"
 import * as Worktrees from "./Worktrees.ts"
 import * as Scratch from "./Scratch.ts"
+import * as Secrets from "./Secrets.ts"
 
 const makeThreadsLayer = (
-  scratch: Layer.Layer<Scratch.Scratch, never, FileSystem.FileSystem>,
+  scratch: Layer.Layer<Scratch.Scratch, never, FileSystem.FileSystem | Secrets.Secrets>,
   publish: (typeof Events.Service)["publish"] = () => Effect.void,
   fileSystem?: Layer.Layer<FileSystem.FileSystem>,
 ) => {
   const base = threadsLayerBase.pipe(
     Layer.provideMerge(scratch),
+    Layer.provideMerge(Secrets.layer.pipe(Layer.provide(Secrets.noKeyring))),
     Layer.provideMerge(Terminals.layer),
     Layer.provideMerge(Worktrees.layer),
     Layer.provideMerge(Projects.layer),
@@ -68,6 +71,20 @@ describe("Threads", () => {
     }).pipe(Effect.provide(threadsLayer)),
   )
 
+  it.effect("renaming keeps the last activity and the snooze", () =>
+    Effect.gen(function* () {
+      const { threadId } = yield* seedThread({ rootPath: "/rename-keeps" })
+      const snoozed = yield* Threads.use((threads) =>
+        threads.update({ id: threadId, snoozedUntil: "2099-01-01T00:00:00.000Z" }),
+      )
+      yield* TestClock.adjust("1 minute")
+      const renamed = yield* Threads.use((threads) => threads.update({ id: threadId, title: "Renamed" }))
+      expect(renamed.title).toBe("Renamed")
+      expect(renamed.updatedAt).toBe(snoozed.updatedAt)
+      expect(renamed.snoozedUntil).toBe("2099-01-01T00:00:00.000Z")
+    }).pipe(Effect.provide(threadsLayer)),
+  )
+
   it.effect("refuses to settle a busy thread", () =>
     Effect.gen(function* () {
       const { threadId } = yield* seedThread({ rootPath: "/settle-busy" })
@@ -93,6 +110,26 @@ describe("Threads", () => {
       expect(
         Date.parse((yield* Threads.use((threads) => threads.workStartedAt(threadId))) ?? ""),
       ).toBeGreaterThanOrEqual(Date.parse(before ?? ""))
+    }).pipe(Effect.provide(threadsLayer)),
+  )
+
+  it.effect("marks only the threads a quit or crash left mid-turn as interrupted", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const statuses = ["running", "awaiting_approval", "idle", "limited", "interrupted"] as const
+      const ids = yield* Effect.forEach(statuses, (status) =>
+        Effect.gen(function* () {
+          const { threadId } = yield* seedThread({ rootPath: `/reset-${status}` })
+          yield* threads.update({ id: threadId, status })
+          return threadId
+        }),
+      )
+
+      yield* threads.resetInterrupted
+      yield* threads.resetInterrupted
+
+      const after = yield* Effect.forEach(ids, (id) => Effect.map(threads.get(id), (thread) => thread.status))
+      expect(after).toStrictEqual(["interrupted", "interrupted", "idle", "limited", "interrupted"])
     }).pipe(Effect.provide(threadsLayer)),
   )
 

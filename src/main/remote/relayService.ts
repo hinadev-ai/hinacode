@@ -32,6 +32,7 @@ const Profile = Schema.Struct({
 const SignedInOwner = Schema.Struct({ name: Schema.NullOr(Schema.String), email: Schema.NullOr(Schema.String) })
 const Tunnel = Schema.Struct({ hostname: Schema.String, connectorToken: Schema.String })
 const ServiceFailure = Schema.Struct({ error: Schema.String })
+const DeviceList = Schema.Struct({ devices: Schema.Array(Schema.Struct({ key: Schema.String, name: Schema.String })) })
 
 const forgotten = () => new RelayError({ message: "The relay service no longer knows this machine. Link it again." })
 
@@ -129,6 +130,24 @@ export const relayService = (fetch: Fetch, serviceUrl: string) => {
       call("sign out this device", "DELETE", "/v1/device", { credential }).pipe(
         Effect.flatMap((answer) => (answer.status === 401 ? Effect.void : succeeded("sign out this device")(answer))),
       ),
+    registerDeviceKey: (credential: string, key: string) =>
+      asAccount("register this device's key", "PUT", "/v1/device/key", credential, { key }).pipe(
+        Effect.flatMap(succeeded("register this device's key")),
+      ),
+    listDevices: (credential: string) =>
+      call("list your signed-in devices", "GET", "/v1/host/devices", { credential }).pipe(
+        Effect.flatMap((answer) =>
+          answer.status === 401 ? Effect.fail(forgotten()) : decode("list your signed-in devices", DeviceList, answer),
+        ),
+        Effect.map(({ devices }) => devices),
+      ),
+    signOutDeviceKey: (credential: string, key: string) =>
+      call("sign the device out", "DELETE", `/v1/host/devices/${encodeURIComponent(key)}`, { credential }).pipe(
+        Effect.flatMap((answer) => {
+          if (answer.status === 401) return Effect.fail(forgotten())
+          return answer.status === 404 ? Effect.void : succeeded("sign the device out")(answer)
+        }),
+      ),
     claim: (deviceCode: string) =>
       call("finish linking", "POST", "/v1/links/claim", { body: { deviceCode } }).pipe(
         Effect.flatMap((answer) => {
@@ -155,7 +174,7 @@ export const relayService = (fetch: Fetch, serviceUrl: string) => {
           answer.status === 401 ? Effect.fail(forgotten()) : decode("route the tunnel", Tunnel, answer),
         ),
       ),
-    publishPairing: (credential: string, pairing: { hosts: ReadonlyArray<string>; port: number; token: string }) =>
+    publishPairing: (credential: string, pairing: { hosts: ReadonlyArray<string>; port: number; key: string }) =>
       call("publish this machine's pairing", "PUT", "/v1/host/pairing", { body: pairing, credential }).pipe(
         Effect.flatMap((answer) => {
           if (answer.status === 401) return Effect.fail(forgotten())

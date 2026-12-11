@@ -2,7 +2,7 @@ import { expect } from "@playwright/test"
 import { appendFileSync } from "node:fs"
 import { join } from "node:path"
 import { Given, Then, When } from "../support/fixtures.ts"
-import { callTool, listTools, postAs } from "../support/mcp.ts"
+import { callTool } from "../support/mcp.ts"
 import { rpc } from "../support/rpc.ts"
 import { threadView } from "../support/ui.ts"
 
@@ -38,22 +38,8 @@ When("I unlink {string} in the pull requests panel", async ({ app }, name: strin
   await pullRequests.getByRole("button", { name: `Unlink ${name}`, exact: true }).click()
 })
 
-Then("the agent sees the tools {string}", async ({ agent }, names: string) => {
-  const tools = await listTools(connected(agent))
-  for (const name of names.split(",").map((tool) => tool.trim())) expect(tools).toContain(name)
-})
-
-Then("a request with a wrong credential is rejected", async ({ agent }) => {
-  expect(await postAs(connected(agent), "Bearer wrong")).toBe(401)
-})
-
 Then("the tool result contains {string}", ({ agent }, text: string) => {
   expect(agent.result?.isError).toBe(false)
-  expect(agent.result?.text).toContain(text)
-})
-
-Then("the tool fails with {string}", ({ agent }, text: string) => {
-  expect(agent.result?.isError).toBe(true)
   expect(agent.result?.text).toContain(text)
 })
 

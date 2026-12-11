@@ -10,6 +10,8 @@ import { ClaudeProvider } from "../agents/claude/index.ts"
 import { CodexProvider } from "../agents/codex/index.ts"
 import { MuseProvider } from "../agents/muse/index.ts"
 import { OpencodeProvider } from "../agents/opencode/index.ts"
+import { PiProvider } from "../agents/pi/index.ts"
+import { AntigravityProvider } from "../agents/antigravity/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import type { AgentProvider } from "../agents/provider.ts"
 import * as Db from "../db/client.ts"
@@ -25,7 +27,7 @@ import { Messages, layer as messagesLayer } from "./Messages.ts"
 import * as Projects from "./Projects.ts"
 import { PullRequests, layer as pullRequestsLayer } from "./PullRequests.ts"
 import { PullRequestWatcher, layer as watcherLayer } from "./PullRequestWatcher.ts"
-import { Secrets } from "./Secrets.ts"
+import * as Secrets from "./Secrets.ts"
 import { layer as settingsLayer } from "./Settings.ts"
 import * as Terminals from "./Terminals.ts"
 import { ThreadNaming } from "./ThreadNaming.ts"
@@ -156,7 +158,9 @@ const agents = runnerLayer.pipe(
       Layer.succeed(MuseProvider, provider("muse")),
       Layer.succeed(OpencodeProvider, provider("opencode")),
       Layer.succeed(MagpieProvider, provider("magpie")),
-      Layer.mock(Secrets, {}),
+      Layer.succeed(PiProvider, provider("pi")),
+      Layer.succeed(AntigravityProvider, provider("antigravity")),
+      Secrets.layer.pipe(Layer.provide(Secrets.noKeyring)),
       Layer.succeed(ThreadNaming, { nameFromPrompt: () => Effect.void, regenerateTitle: () => Effect.die("unused") }),
     ),
   ),
@@ -174,6 +178,7 @@ const testLayer = watcherLayer.pipe(
             url,
             number: 7,
             title: "Fix the thing",
+            viewerReview: null,
             status: "open",
             checks: "failing",
             review: null,
@@ -191,7 +196,9 @@ const testLayer = watcherLayer.pipe(
             labels: [],
             assignees: [],
             reviewers: [],
+            autoMerge: false,
             comments: [],
+            reviewThreads: [],
             checkRuns: [{ name: "CI / test", status: "failing", url: "https://ci.example/test" }],
           }),
       }),
@@ -332,28 +339,26 @@ describe("PullRequestWatcher queued delivery", () => {
       }),
     )
 
-    for (const status of ["awaiting_approval", "limited"] as const) {
-      it.effect(`defers queued watch delivery when a thread becomes ${status}`, () =>
-        Effect.gen(function* () {
-          const { threadId, asked, link } = yield* watchedThread(`became-${status}`)
-          const busy = yield* hold
-          transcriptHolds.set(threadId, busy)
-          const reading = yield* Effect.forkChild(AgentRunner.use((runner) => runner.transcript(threadId)))
-          yield* Deferred.await(busy.asked)
-          const polling = yield* Effect.forkChild(sweep)
-          yield* Deferred.await(asked)
+    it.effect("defers queued watch delivery when a thread starts awaiting approval", () =>
+      Effect.gen(function* () {
+        const { threadId, asked, link } = yield* watchedThread("became-awaiting_approval")
+        const busy = yield* hold
+        transcriptHolds.set(threadId, busy)
+        const reading = yield* Effect.forkChild(AgentRunner.use((runner) => runner.transcript(threadId)))
+        yield* Deferred.await(busy.asked)
+        const polling = yield* Effect.forkChild(sweep)
+        yield* Deferred.await(asked)
 
-          yield* Threads.use((threads) => threads.update({ id: threadId, status }))
-          yield* Deferred.succeed(busy.release, undefined)
-          yield* Fiber.join(reading)
-          yield* Fiber.join(polling)
+        yield* Threads.use((threads) => threads.update({ id: threadId, status: "awaiting_approval" }))
+        yield* Deferred.succeed(busy.release, undefined)
+        yield* Fiber.join(reading)
+        yield* Fiber.join(polling)
 
-          expect((yield* Threads.use((threads) => threads.get(threadId))).status).toBe(status)
-          expect((yield* AgentRunner.use((runner) => runner.transcript(threadId))).messages).toStrictEqual([])
-          expect((yield* PullRequests.use((pullRequests) => pullRequests.find(link.id)))?.watch?.snapshot).toBeNull()
-          expect(starts.filter((input) => input.threadId === threadId)).toStrictEqual([])
-        }),
-      )
-    }
+        expect((yield* Threads.use((threads) => threads.get(threadId))).status).toBe("awaiting_approval")
+        expect((yield* AgentRunner.use((runner) => runner.transcript(threadId))).messages).toStrictEqual([])
+        expect((yield* PullRequests.use((pullRequests) => pullRequests.find(link.id)))?.watch?.snapshot).toBeNull()
+        expect(starts.filter((input) => input.threadId === threadId)).toStrictEqual([])
+      }),
+    )
   })
 })

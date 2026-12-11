@@ -31,6 +31,10 @@ describe("waitingThreads", () => {
     expect(ids(waitingThreads(threads, threadsWithRequests({ asks: history([], [question("q")]) })))).toEqual(["new", "asks", "old"])
   })
 
+  it("takes threads a restart interrupted, because they wait for someone to continue them", () => {
+    expect(ids(waitingThreads([thread("cut", "interrupted"), thread("idle", "idle")], ""))).toEqual(["cut"])
+  })
+
   it("leaves out archived threads, even with a stale request", () => {
     expect(waitingThreads([thread("a", "archived")], "a")).toEqual([])
   })

@@ -40,7 +40,7 @@ export function DeviceFrame({ model, screen, orientation, fold, children, classN
         <>
           <Body spec={spec} layout={layout} scheme={scheme} pinch={pinch?.body} />
           <div
-            className="absolute overflow-hidden bg-black transition-[clip-path] duration-500 ease-out motion-reduce:transition-none"
+            className="absolute overflow-hidden bg-black transition-[clip-path] duration-250 ease-out motion-reduce:transition-none"
             style={{
               left: layout.screen.x,
               top: layout.screen.y,
@@ -134,7 +134,7 @@ function Body({
   return (
     <div
       aria-hidden
-      className="absolute transition-transform duration-500 ease-out motion-reduce:transition-none"
+      className="absolute transition-transform duration-250 ease-out motion-reduce:transition-none"
       style={{
         left: screen.x + screen.width / 2 - width / 2,
         top: screen.y + screen.height / 2 - height / 2,
@@ -158,7 +158,7 @@ function Body({
       {/* FIXME: clip-path cuts off a box-shadow, so a drop-shadow on the wrapper follows the outline instead */}
       <div className="absolute inset-0 drop-shadow-[0_12px_12px_rgb(0_0_0/0.22)] dark:drop-shadow-[0_12px_14px_rgb(0_0_0/0.5)]">
         <div
-          className="size-full transition-[clip-path] duration-500 ease-out motion-reduce:transition-none"
+          className="size-full transition-[clip-path] duration-250 ease-out motion-reduce:transition-none"
           style={{
             borderRadius: spec.bodyRadius * scale,
             background: shade,

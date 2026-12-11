@@ -40,7 +40,7 @@ export function UsageLimitCallout({
     <section
       role="status"
       aria-labelledby={titleId}
-      className="mb-2 flex shrink-0 flex-col gap-2 rounded-lg border border-attention/30 bg-attention/10 p-3"
+      className="mb-2 flex shrink-0 flex-col gap-2 rounded-lg border border-attention/30 bg-attention/10 p-3 transition-[opacity,translate] duration-200 ease-out starting:opacity-0 motion-safe:starting:translate-y-1 motion-reduce:transition-opacity"
     >
       <h2 id={titleId} className="flex items-center gap-2 text-sm font-semibold text-attention">
         <WarningIcon aria-hidden className="size-4 shrink-0" />

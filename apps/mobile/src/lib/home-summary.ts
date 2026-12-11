@@ -22,12 +22,12 @@ export const threadsWithRequests = (histories: Readonly<Record<string, ThreadHis
 
 const newestFirst = (a: Thread, b: Thread) => b.updatedAt.localeCompare(a.updatedAt)
 
+const needsHuman = (thread: Thread) => thread.status === "awaiting_approval" || thread.status === "interrupted"
+
 export function waitingThreads(threads: readonly Thread[], requesting: string) {
   const ids = new Set(requesting.split(" "))
   return threads
-    .filter(
-      (thread) => thread.status !== "archived" && (thread.status === "awaiting_approval" || ids.has(thread.id)),
-    )
+    .filter((thread) => thread.status !== "archived" && (needsHuman(thread) || ids.has(thread.id)))
     .sort(newestFirst)
 }
 

@@ -10,14 +10,12 @@ On macOS (Apple silicon) or Linux (x64, arm64), one command installs the cloud a
 curl -fsSL https://hinacode.app/install.sh | bash
 ```
 
-It downloads the executable for this machine, checks it against the `.sha256` the release publishes next to it, and installs it into `~/.local/share/hinacode/versions/<version>/`, links `~/.local/bin/hinacode` to it, and runs `hinacode connect`. Connect installs `hinacode serve` as a service that starts at boot and restarts when it stops, waits until it listens, and prints the pairing block. Run the same command again to update; it restarts the service on the new release and deletes the old one.
+It downloads the executable for this machine, checks it against the `.sha256` file published next to it, unpacks it into `~/.local/share/hinacode/app/`, links `~/.local/bin/hinacode` to it, and runs `hinacode service install`. That installs `hinacode serve` as a user service, waits until it listens, and prints the pairing block. Run the same command again to update; it swaps the binary in place and restarts the service.
 
-| Platform | Service                                                                  | Log                                 |
-| -------- | ------------------------------------------------------------------------ | ----------------------------------- |
-| macOS    | launchd agent `~/Library/LaunchAgents/ai.hinacode.serve.plist`           | `~/Library/Logs/hinacode/serve.log` |
-| Linux    | systemd user unit `~/.config/systemd/user/hinacode.service`, with linger | `~/.local/state/hinacode/serve.log` |
-
-The service keeps the `PATH` of the shell that ran connect, so it finds the same `claude`, `codex` and `gh`. Run `hinacode connect` again after installing an agent CLI somewhere new. `hinacode disconnect` stops the service and removes it, and keeps the data. On Linux, connect runs `loginctl enable-linger` so the service starts at boot without a login; where that needs root, it says so and the service starts at login instead.
+| Platform | Service                                                                  | Log                                    |
+| -------- | ------------------------------------------------------------------------ | -------------------------------------- |
+| macOS    | launchd agent `~/Library/LaunchAgents/ai.hinacode.serve.plist`           | `~/Library/Logs/hinacode/serve.log`    |
+| Linux    | systemd user unit `~/.config/systemd/user/hinacode.service`, with linger | `journalctl --user -u hinacode -f`     |
 
 With Node 24.22.1 or newer (26.12.1 or newer on Node 26), run it in the foreground instead:
 
@@ -25,7 +23,7 @@ With Node 24.22.1 or newer (26.12.1 or newer on Node 26), run it in the foregrou
 npx hinacode serve
 ```
 
-Or download `hinacode-<platform>-<arch>.tar.gz` for `linux-x64`, `linux-arm64` or `darwin-arm64` from the [latest release](https://github.com/hinadev-ai/hinacode/releases/latest), unpack it anywhere and run the executable inside. Keep `node_modules/` next to it. On Linux it needs glibc 2.28 and `libatomic.so.1` (`apt install libatomic1` in a minimal image), the same as Node. It does not update itself; unpack the next release over it and restart.
+Or download `hinacode-<platform>-<arch>.tar.gz` for `linux-x64`, `linux-arm64` or `darwin-arm64` from the [latest release](https://github.com/hinadev-ai/hinacode/releases/latest), unpack it anywhere and run the executable inside. Keep `node_modules/` next to it. On Linux it needs glibc 2.28 and `libatomic.so.1` (`apt install libatomic1` in a minimal image), the same as Node.
 
 ```sh
 tar -xzf hinacode-linux-x64.tar.gz && ./hinacode/hinacode serve
@@ -33,17 +31,21 @@ tar -xzf hinacode-linux-x64.tar.gz && ./hinacode/hinacode serve
 
 From a checkout, `pnpm serve` builds and runs the same daemon, and `pnpm build:exe` builds the archive for this machine into `dist-exe/`.
 
-The daemon keeps its data in `HINACODE_USER_DATA`, default `~/.hinacode-cloud`, and prints the pairing block: a phone URL for its address and a QR code to scan in the mobile app, then the URL to add under Settings > Connections on the desktop. It listens on `--host`, else the address it used last, else `private`. `private` answers on the LAN and Tailscale and closes any connection with a public address on either end, so a phone at home connects with no flags. Anyone on the same network can reach the port, and only the pairing token keeps them out. Pass one address, such as a Tailscale address, to keep other networks out entirely, or `--host 127.0.0.1 --relay` to be reached only through the relay. A machine that already stored an address keeps it until you pass `--host private`. `0.0.0.0` and `::` are refused. It prints the block only to a terminal. Under a service or with its output redirected, it prints a pointer to `hinacode pair` instead, so the token never lands in a log. `hinacode pair` prints the same block again, whether the daemon runs or not. The data directory holds `hinacode.sqlite`, attachments, and the pairing token inside the database. A desktop app and a cloud refuse to share one directory, and so do two clouds. The daemon spots a desktop by the `SingletonLock` in the directory's `chromium/`.
+The daemon keeps its data in `HINACODE_USER_DATA`, default `~/.hinacode-cloud`, and prints the pairing block: a phone URL for its address and a QR code to scan in the mobile app, then the URL to add under Settings > Connections on the desktop. It listens on `--host`, else the address it used last, else `private`. `private` answers on the LAN and Tailscale and closes any connection with a public address on either end, so a phone at home connects with no flags. Anyone on the same network can reach the port, but every session is encrypted to the cloud's key, and only a device the cloud trusts gets in. Pass one address, such as a Tailscale address, to keep other networks out entirely, or `--host 127.0.0.1 --relay` to be reached only through the relay. A machine that already stored an address keeps it until you pass `--host private`. `0.0.0.0` and `::` are refused. `serve` prints the pairing block only to a terminal; under a service or with output redirected, it points at `hinacode pair` instead so the secret never lands in a log. `hinacode pair` prints the block again, with the current pairing secret, whether the daemon runs or not. The secret pairs one device, then the cloud replaces it. The data directory holds `hinacode.sqlite`, attachments, and the cloud's key, pairing secret and trusted devices inside the database. A desktop app and a cloud refuse to share one directory, and so do two clouds. The daemon spots a desktop by the `SingletonLock` in the directory's `chromium/`.
 
 Options, flags first, then environment, then stored settings:
 
-| Flag                    | Environment                     | Meaning                                                       |
-| ----------------------- | ------------------------------- | ------------------------------------------------------------- |
-| `--port <n>`            | `HINACODE_SERVE_PORT`           | Listener port, default 48081                                  |
-| `--host <host>`         | `HINACODE_SERVE_HOST`           | One bind address or `private`, the default                    |
-| `--rotate-token`        | `HINACODE_SERVE_ROTATE_TOKEN=1` | Replace the pairing token at boot and disconnect every client |
-| `--relay`, `--no-relay` | `HINACODE_SERVE_RELAY`          | Link the cloud to the HinaCode relay, or unlink it            |
-|                         | `HINACODE_SERVE_AUTO_UPDATE=0`  | Do not install new releases on its own when idle              |
+| Flag                    | Environment                              | Meaning                                                                                             |
+| ----------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `--port <n>`            | `HINACODE_SERVE_PORT`                    | Listener port, default 48081                                                                        |
+| `--host <host>`         | `HINACODE_SERVE_HOST`                    | One bind address or `private`, the default                                                          |
+| `--reset-pairing`       | `HINACODE_SERVE_RESET_PAIRING=1`         | Replace the cloud's key and pairing secret at boot, remove every device and disconnect every client |
+| `--relay`, `--no-relay` | `HINACODE_SERVE_RELAY`                   | Link the cloud to the HinaCode relay, or unlink it                                                  |
+|                         | `HINACODE_SERVE_SELF_HOSTED_RELAY`       | Attach to your own `hinacode-relayd` at this `https://` URL instead (`relayd/README.md`)            |
+|                         | `HINACODE_SERVE_SELF_HOSTED_RELAY_TOKEN` | The token that relay expects, required with the URL                                                 |
+|                         | `HINACODE_SERVE_AUTO_UPDATE=0`           | Do not install new releases on its own when idle                                                    |
+|                         | `HINACODE_SERVE_LOG`                     | File the service manager writes output to, kept under 10 MB                                         |
+|                         | `HINACODE_MEMORY_GUARD=0`                | Do not stop threads when the machine runs short of memory                                           |
 
 Nothing compiles at install: `node-pty` ships prebuilds for macOS, Linux and Windows on x64 and arm64.
 
@@ -80,21 +82,25 @@ The cloud then prints the pairing block with its relay hostname in every URL, an
 
 ## Keep it running
 
-- `hinacode connect` is the supported way. It works from the installer and from `npm install -g --allow-scripts=node-pty hinacode`, and refuses under `npx`, whose cache npm may clear under a running service. npm 11 skips node-pty's install script without that flag, and the terminal then fails to start.
-- A cloud installed with `npm install -g` updates itself: it checks npm every 4 hours and installs a new release once no turn, queued message, setup script or terminal is running. To update right away, use Settings, Connections, `Update all` on the desktop. The cloud installs the release into the same npm prefix and restarts itself under the same pid, so a systemd or launchd service keeps running it. A cloud started with `npx` or from a checkout does not update itself. By hand, run `npm install -g --allow-scripts=node-pty hinacode@latest` and restart.
-- `SIGTERM` is handled: running turns persist before exit, at most 5 seconds.
+- Run it as a service: `hinacode service install` writes a user service for the `hinacode` you ran it with (from `install.sh` or `npm install -g --allow-scripts=node-pty hinacode`), waits until it listens, and prints the pairing block. npm 11 skips `node-pty`'s install script without `--allow-scripts=node-pty`, and the terminal then fails to start. The service carries the `PATH` of the shell you install from and `HINACODE_USER_DATA`, so install from a shell that finds `claude`, `codex` and `gh` (and `node` for an npm install). Run `hinacode service install` again to rewrite and restart the service. `hinacode service uninstall` removes it and keeps the data. It refuses an `npx` cache path, and waits for, then refuses, another `hinacode serve` on the same data directory.
+  - macOS: `~/Library/LaunchAgents/ai.hinacode.serve.plist`, logging to `~/Library/Logs/hinacode/serve.log` (`0600`). The cloud keeps that file under 10 MB: past it, it copies the file to `serve.log.1` and empties it in place, checking at boot and every 10 minutes.
+  - Linux: `~/.config/systemd/user/hinacode.service`, logging to the journal (`journalctl --user -u hinacode -f`). Install runs `loginctl --no-ask-password enable-linger` so it starts at boot without a login, and prints `sudo loginctl enable-linger $USER` when polkit requires root. `SIGTERM` is handled: running turns persist before exit, at most 5 seconds.
+- A cloud installed with `npm install -g` updates itself: it checks npm every 4 hours and installs a new release once no turn, queued message, setup script or terminal is running. To update right away, use Settings, Connections, `Update all` on the desktop. The cloud installs the release into the same npm prefix and restarts itself under the same pid, so a systemd or launchd service keeps running it. A cloud installed with `install.sh` updates when you run `install.sh` again; one started with `npx` or from a checkout does not update itself.
 - Agent logins belong to the cloud: run `claude login`, `codex login`, `muse login` and `gh auth login` in a shell on that machine, once. hinacode never signs in for you.
 - A firewall must let the listener port in. With `ufw`, open it on the Tailscale interface only: `sudo ufw allow in on tailscale0 to any port 48081 proto tcp`.
 
 ## Troubleshooting
 
-- `hinacode connect: the cloud did not start in 30 seconds`: it prints the end of the service log. The usual causes are below.
-- `hinacode connect: another hinacode serve (pid N) uses ...`: a cloud started by hand holds the data directory. Stop it, then connect again.
-- `systemctl --user ... failed: Failed to connect to bus`: the shell has no systemd user session, as in a container or `su`. Log in as that user over SSH or at the console, or run `hinacode serve` under your own supervisor.
+- `hinacode: service install: the cloud did not start in 30 seconds`: it prints the end of `serve.log` or the systemd journal. The usual causes are below.
+- `hinacode: service install: another hinacode serve (pid N) uses ...`: a cloud started by hand holds the data directory. Stop it, then run `hinacode service install` again.
+- `systemctl --user ...`: `Failed to connect to bus` means the shell has no systemd user session, as in a container or `su`. Log in as that user over SSH or at the console, or run `hinacode serve` under your own supervisor.
 - `hinacode serve: another hinacode serve (pid N) uses ...` or `the HinaCode app (pid N) uses ...`: give this cloud its own `HINACODE_USER_DATA`.
 - `hinacode serve: port 48081 is in use ...`: another cloud, or the desktop app's Settings > Connections, holds the port. Pick another with `--port`.
 - `remote address is not up yet, retrying ... EADDRNOTAVAIL`: the `--host` address is not on any interface yet, as when the cloud starts at boot before Tailscale. The cloud keeps running and binds once the address comes up, retrying every 30 seconds at most.
 - `routine webhook listener failed ... 48080`: the desktop app on the same machine holds the webhook port. The cloud keeps running; only its webhooks are off.
-- Phone cannot connect: use the Tailscale URL the daemon printed, and confirm both devices are on the same tailnet and the firewall allows the port. The transport is plain WebSocket, encrypted by Tailscale or your LAN only.
-- Lost the pairing URL: run `hinacode pair` with the same `HINACODE_USER_DATA`. It prints the same token without a restart. Restart with `--rotate-token` only when a token may have leaked, since every client must pair again.
-- Secrets on a cloud are stored as plaintext in its database, since a headless machine has no keyring to unlock without a password. The data directory is created `0700`; its permissions are the protection. A cloud that an older release ran on macOS sealed its secrets with Chromium's mock key, logs `secret remote.token was sealed under another key`, and prints a new pairing URL. Pair its clients again.
+- Phone cannot connect: use the Tailscale URL the daemon printed, and confirm both devices are on the same tailnet and the firewall allows the port. The phone also needs the cloud's current pairing URL, since the URL pins the cloud's key.
+- A turn failed with `Stopped to free memory ...`: the machine was about to run out, and the memory guard stopped the thread whose processes held the most (`docs/features/2026-11-13-memory-guard.md`). Send the thread a message to resume it, and run fewer heavy threads at once. The log has one `memory guard stopped thread` line per stop, with the free memory and the stall it saw.
+- `Failed with result 'oom-kill'` in `systemctl --user status`: the kernel or `systemd-oomd` killed the cloud before the guard could act, or the guard is off. Every running turn is lost. `journalctl -u systemd-oomd` and `journalctl -k` name the killer.
+- Lost the pairing URL: run `hinacode pair` with the same `HINACODE_USER_DATA`. It prints the current secret without a restart. Restart with `--reset-pairing` only when the cloud's key may have leaked, since every client must pair again.
+- A device learned through the relay waits for approval, and the log says `A device is waiting for approval`. Run `hinacode devices approve <code>` with the code the device shows. `hinacode devices` lists the trusted devices, and `hinacode devices remove <name>` removes a lost one and ends its sessions.
+- Secrets on a cloud are stored as plaintext in its database, since a headless machine has no keyring to unlock without a password. The data directory is created `0700`; its permissions are the protection. A cloud that an older release ran on macOS sealed its secrets with Chromium's mock key, logs `secret remote.hostKey was sealed under another key`, and prints a new pairing URL. Pair its clients again.

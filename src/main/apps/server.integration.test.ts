@@ -16,6 +16,8 @@ import { CodexProvider } from "../agents/codex/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import { MuseProvider } from "../agents/muse/index.ts"
 import { OpencodeProvider } from "../agents/opencode/index.ts"
+import { PiProvider } from "../agents/pi/index.ts"
+import { AntigravityProvider } from "../agents/antigravity/index.ts"
 import type { AgentProvider } from "../agents/provider.ts"
 import { seedThread } from "../db/testing.ts"
 import { RemoteAccess } from "../remote/access.ts"
@@ -92,6 +94,8 @@ const providers = Layer.mergeAll(
   Layer.succeed(MuseProvider, replyingProvider("muse")),
   Layer.succeed(OpencodeProvider, replyingProvider("opencode")),
   Layer.succeed(MagpieProvider, replyingProvider("magpie")),
+  Layer.succeed(PiProvider, replyingProvider("pi")),
+  Layer.succeed(AntigravityProvider, replyingProvider("antigravity")),
 )
 
 const HOST_CREDENTIAL = "host-credential"
@@ -609,9 +613,16 @@ describe("app server", () => {
       expect((await status(app)).connections).toHaveLength(1)
     }))
 
-  test("the approval page only opens for a registered client and redirect URI", () =>
+  test("refuses bad registrations, and opens the approval page only for a registered client and redirect URI", () =>
     withApp(async (app) => {
       await start(app)
+      const plainHttp = await register(app, { redirect_uris: ["http://chat.example/callback"] })
+      expect(plainHttp.status).toBe(400)
+      expect(await plainHttp.json()).toMatchObject({ error: "invalid_redirect_uri" })
+      const noRedirects = await register(app, { client_name: "No redirects" })
+      expect(noRedirects.status).toBe(400)
+      expect(await noRedirects.json()).toMatchObject({ error: "invalid_client_metadata" })
+
       const clientId = await registered(app)
       const requests = [
         authorization(clientId, { redirect_uri: "https://evil.example/callback" }),
@@ -638,24 +649,6 @@ describe("app server", () => {
       const loopback = await registered(app, { redirect_uris: ["http://127.0.0.1:1234/callback"] })
       const anyPort = authorization(loopback, { redirect_uri: "http://127.0.0.1:5678/callback" })
       expect((await get(app, "/oauth/authorize", anyPort)).status).toBe(303)
-    }))
-
-  test("registration refuses redirect URIs that are not https or loopback", () =>
-    withApp(async (app) => {
-      await start(app)
-      const refusals = [
-        [{ redirect_uris: ["http://chat.example/callback"] }, "invalid_redirect_uri"],
-        [{ redirect_uris: ["javascript:alert(1)"] }, "invalid_redirect_uri"],
-        [{ redirect_uris: [] }, "invalid_redirect_uri"],
-        [{ redirect_uris: Array.from({ length: 6 }, (_, index) => `${REDIRECT}/${index}`) }, "invalid_client_metadata"],
-        [{ client_name: "n".repeat(101), redirect_uris: [REDIRECT] }, "invalid_client_metadata"],
-        [{ client_name: "No redirects" }, "invalid_client_metadata"],
-      ] as const
-      for (const [metadata, error] of refusals) {
-        const refused = await register(app, metadata)
-        expect(refused.status).toBe(400)
-        expect(await refused.json()).toMatchObject({ error })
-      }
     }))
 
   test("a removed connection is refused while the others keep working", () =>

@@ -78,6 +78,7 @@ const input = (home: AccountHome, fields: Partial<RunTurnInput> = {}): RunTurnIn
   home,
   mcpServer: { url: "http://127.0.0.1:9/mcp", headers: { authorization: "Bearer test" } },
   instructions: "You run inside HinaCode.",
+  unreadablePaths: [],
   ...fields,
 })
 
@@ -139,13 +140,26 @@ describe("Claude Code CLI failures", () => {
         expect(crashed).toContainEqual({ type: "text_delta", text: "half an answer" })
         expect(ended(crashed)).toStrictEqual({
           type: "turn_failed",
-          message: expect.stringContaining("Claude Code process exited with code 3"),
+          message:
+            "Claude Code stream failed: Claude Code process exited with code 3. stderr: FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory",
         })
 
         const bound = crashed.find((event) => event.type === "session_bound")
         const next = yield* runToEnd(provider, input(home))
         expect(next).toContainEqual(bound)
         expect(ended(next)).toMatchObject({ type: "turn_completed" })
+      }).pipe(Effect.scoped),
+    ),
+  )
+
+  it.live("waits for stderr to drain before ending a crashed turn", () =>
+    withClis((lifeline) =>
+      Effect.gen(function* () {
+        const { home } = fakeHome({ lifeline })
+        const provider = yield* harness
+        const last = ended(yield* runToEnd(provider, input(home, { prompt: "crash with a late stderr line" })))
+        if (last?.type !== "turn_failed") throw new Error(`expected a failed turn, got ${last?.type}`)
+        expect(last.message).toContain("late stderr line")
       }).pipe(Effect.scoped),
     ),
   )

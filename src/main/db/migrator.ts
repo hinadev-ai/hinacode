@@ -49,6 +49,13 @@ import routines from "./migrations/0047_routines.ts"
 import dropPullRequestObservedStatus from "./migrations/0048_drop_pull_request_observed_status.ts"
 import threadDeviceGuest from "./migrations/0049_thread_device_guest.ts"
 import threadDeviceClient from "./migrations/0050_thread_device_client.ts"
+import turnEndTree from "./migrations/0051_turn_end_tree.ts"
+import piProvider from "./migrations/0052_pi_provider.ts"
+import threadInterrupted from "./migrations/0053_thread_interrupted.ts"
+import remoteDevice from "./migrations/0054_remote_device.ts"
+import environmentHostKey from "./migrations/0055_environment_host_key.ts"
+import remoteDeviceSource from "./migrations/0056_remote_device_source.ts"
+import antigravityProvider from "./migrations/0057_antigravity_provider.ts"
 
 const run = Migrator.make({})
 
@@ -103,6 +110,13 @@ export const runMigrations = run({
     "48_drop_pull_request_observed_status": dropPullRequestObservedStatus,
     "49_thread_device_guest": threadDeviceGuest,
     "50_thread_device_client": threadDeviceClient,
+    "51_turn_end_tree": turnEndTree,
+    "52_pi_provider": piProvider,
+    "53_thread_interrupted": threadInterrupted,
+    "54_remote_device": remoteDevice,
+    "55_environment_host_key": environmentHostKey,
+    "56_remote_device_source": remoteDeviceSource,
+    "57_antigravity_provider": antigravityProvider,
   }),
 }).pipe(
   Effect.tap((ran) =>

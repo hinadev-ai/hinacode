@@ -9,9 +9,12 @@ import { sidechatAtom } from "../../lib/sidechat.ts"
 import { ThreadRepository } from "../../lib/threadRepository.ts"
 import { ThreadFolder, useThreadRoot } from "../../lib/threadRoot.ts"
 import { m } from "../../paraglide/messages.js"
+import { useDrafts } from "../../stores/drafts.ts"
 import { useMessages } from "../../stores/messages.ts"
 import { useThreads } from "../../stores/threads.ts"
+import { useUi } from "../../stores/ui.ts"
 import { Composer } from "../Composer.tsx"
+import { InterruptedCallout } from "../InterruptedCallout.tsx"
 import { MessageList } from "../MessageList.tsx"
 import { SubagentLinks } from "../MessagePart.tsx"
 import { providerLabel } from "../ProviderIcon.tsx"
@@ -52,7 +55,14 @@ function SidechatTranscript({ sidechat }: { sidechat: Thread }) {
         <ThreadFolder value={folder}>
           {history?.status === "ready" && history.messages.length > 0 ? (
             <SubagentLinks value={false}>
-              <MessageList messages={history.messages} providerLabel={providerLabel[sidechat.provider]()} />
+              <MessageList
+                messages={history.messages}
+                providerLabel={providerLabel[sidechat.provider]()}
+                onQuote={(text) => {
+                  useDrafts.getState().addQuote(sidechat.id, text)
+                  useUi.getState().requestViewFocus("sidechat")
+                }}
+              />
             </SubagentLinks>
           ) : (
             <div className="flex-1" />
@@ -61,6 +71,7 @@ function SidechatTranscript({ sidechat }: { sidechat: Thread }) {
       </ThreadRepository>
       <div data-sidechat className="contents">
         <Composer thread={sidechat}>
+          {sidechat.status === "interrupted" && <InterruptedCallout threadId={sidechat.id} />}
           <PendingRequests thread={sidechat} />
         </Composer>
       </div>

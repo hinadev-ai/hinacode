@@ -5,7 +5,7 @@ import type { ProviderId } from "../../shared/agent.ts"
 import type { MessagePart } from "../../shared/domain.ts"
 import "../index.css"
 import { useThreads } from "../stores/threads.ts"
-import { MessagePartView, PartMessage, ToolGroup } from "./MessagePart.tsx"
+import { ActivityGroup, MessagePartView, PartMessage } from "./MessagePart.tsx"
 
 const MOVE = "Move to background"
 
@@ -67,19 +67,6 @@ test("puts the description before the command", async () => {
   expect(row.textContent).toMatch(/Build for production.*pnpm build/)
 })
 
-test("names HinaCode's own tools instead of showing the raw id", async () => {
-  await renderCommand("claude", {
-    type: "tool_call",
-    callId: "toolu-3",
-    name: "mcp__hinacode__link_pull_request",
-    input: { url: "https://github.com/hinadev-ai/hinacode/pull/1" },
-    status: "error",
-  })
-  const row = await page.getByRole("button", { name: /Link pull request/ }).element()
-  expect(row.textContent).toContain("https://github.com/hinadev-ai/hinacode/pull/1")
-  expect(row.textContent).not.toContain("mcp__")
-})
-
 test("offers no move once the command finished", async () => {
   await renderCommand("claude", command("done"))
   await expect.element(page.getByRole("button", { name: MOVE })).not.toBeInTheDocument()
@@ -91,37 +78,57 @@ test("offers no move for an agent that cannot do it", async () => {
 })
 
 const thinking = { type: "reasoning", text: "Check the login handler first." } as const
-const read = (callId: string) =>
-  ({ type: "tool_call", callId, name: "Read", input: { file_path: "a.ts" }, status: "done" }) as const
+const read = (callId: string, status: "running" | "done" | "error" = "done") =>
+  ({ type: "tool_call", callId, name: "Read", input: { file_path: `/repo/${callId}.ts` }, status }) as const
+const indexed = <T,>(items: ReadonlyArray<T>) => items.map((part, index) => ({ part, index }))
 
-test("keeps the thinking next to a lone tool call", async () => {
-  await render(<ToolGroup messageId="m" index={0} parts={[thinking, read("1")]} />)
+test("folds a lone read with thinking behind its named file summary", async () => {
+  await render(<ActivityGroup messageId="m" parts={indexed([thinking, read("1")])} />)
+  await page.getByRole("button", { name: /^Read 1\.ts$/ }).click()
   await expect.element(page.getByRole("button", { name: /Thinking/ })).toBeVisible()
-  await expect.element(page.getByRole("button", { name: /Read/ })).toBeVisible()
+  await expect.element(page.getByText("/repo/1.ts")).toBeVisible()
+  await expect.element(page.getByRole("button", { name: /Read \/repo\/1\.ts/ })).not.toBeInTheDocument()
 })
 
-test("shows the thinking inside an opened tool group", async () => {
-  await render(<ToolGroup messageId="m" index={0} parts={[thinking, read("1"), read("2")]} />)
+test("renders a lone non-error Read or Edit without a collapsible trigger", async () => {
+  const edit = {
+    type: "tool_call",
+    callId: "e1",
+    name: "Edit",
+    input: { file_path: "/repo/app.ts" },
+    status: "done",
+  } as const
+  await render(
+    <>
+      <ActivityGroup messageId="m" parts={indexed([read("1")])} />
+      <ActivityGroup messageId="m" parts={indexed([edit])} />
+    </>,
+  )
+  await expect.element(page.getByText("1.ts")).toBeVisible()
+  await expect.element(page.getByText("app.ts")).toBeVisible()
+  await expect.element(page.getByRole("button", { name: /Read 1\.ts/ })).not.toBeInTheDocument()
+  await expect.element(page.getByRole("button", { name: /Edited app\.ts/ })).not.toBeInTheDocument()
+})
+
+test("shows the thinking inside an opened multi-file activity group", async () => {
+  await render(<ActivityGroup messageId="m" parts={indexed([thinking, read("1"), read("2")])} />)
   await page.getByRole("button", { name: /Read 2 files/ }).click()
   await expect.element(page.getByRole("button", { name: /Thinking/ })).toBeVisible()
 })
 
-test("keeps a file edit as receding as every other tool row", async () => {
-  await renderCommand("claude", {
-    type: "tool_call",
-    callId: "e",
-    name: "Edit",
-    input: { file_path: "a.ts" },
-    status: "done",
-  })
-  const label = page.getByText("Edit", { exact: true })
-  await label.unhover()
-  const name = label.element()
-  const muted = document.createElement("span")
-  muted.className = "text-receding-foreground"
-  document.body.append(muted)
-  expect(getComputedStyle(name).color).toBe(getComputedStyle(muted).color)
-  muted.remove()
+test("captions a working group with what runs now and settles to its summary once done", async () => {
+  const parts = indexed([read("1"), read("2", "running")])
+  const { rerender } = await render(<ActivityGroup messageId="m" parts={parts} streaming trailing />)
+  await expect.element(page.getByRole("button", { name: /^Reading 2\.ts/ })).toBeVisible()
+
+  await rerender(<ActivityGroup messageId="m" parts={indexed([read("1"), read("2")])} />)
+  await expect.element(page.getByRole("button", { name: /^Read 2 files/ })).toBeVisible()
+})
+
+test("says a call failed in words, not only with an icon", async () => {
+  await renderCommand("claude", read("missing", "error"))
+  const row = await page.getByRole("button", { name: /Read/ }).element()
+  expect(row.textContent).toMatch(/Read.*missing\.ts.*Failed/)
 })
 
 test("shows a TodoWrite call as a checklist, not its raw JSON", async () => {
@@ -138,7 +145,7 @@ test("shows a TodoWrite call as a checklist, not its raw JSON", async () => {
     output: "Todos have been modified successfully.",
     status: "done",
   })
-  const row = page.getByRole("button", { name: /Update tasks/ })
+  const row = page.getByRole("button", { name: /Updated the plan/ })
   await expect.poll(() => row.element().textContent).toContain("1 of 2 done")
   await row.click()
   await expect.element(page.getByText("Open a pull request")).toBeVisible()

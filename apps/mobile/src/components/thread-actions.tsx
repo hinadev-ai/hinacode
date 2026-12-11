@@ -2,18 +2,19 @@ import type { Thread } from "@shared/domain.ts"
 import { setStringAsync } from "expo-clipboard"
 import { Link, useNavigationContainerRef } from "expo-router"
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react"
-import { AccessibilityInfo, Alert, Platform, Pressable, StyleSheet, Text } from "react-native"
+import { AccessibilityInfo, Alert, Platform, Pressable, Text } from "react-native"
 import { isIOS } from "@/components/glass"
 import { Icon } from "@/components/icon"
 import { IconSwap, Spinner } from "@/components/motion"
 import { GroupedCard } from "@/components/grouped-card"
 import { RenameForm } from "@/components/rename-form"
-import { Sheet, sheetStyles } from "@/components/sheet"
+import { ActionRow, Sheet, sheetStyles } from "@/components/sheet"
 import { Notice } from "@/components/ui"
 import { useTheme } from "@/hooks/use-theme"
 import { call } from "@/lib/connection"
 import { copy } from "@/lib/copy"
 import { errorText } from "@/lib/error-text"
+import { notifySuccess } from "@/lib/haptics"
 import { leaveThread, openThread } from "@/lib/navigation"
 import {
   actionGroups,
@@ -106,6 +107,7 @@ export function useThreadActions(thread: Thread) {
       case "copy-id":
         return attempt(name, async () => {
           await setStringAsync(thread.id)
+          notifySuccess()
           AccessibilityInfo.announceForAccessibility(copy("mobile_thread_actions_copied"))
         })
       case "rename": {
@@ -225,7 +227,7 @@ export function ThreadActionsTarget({
         row
       )}
       {isIOS && actions.error !== null && <Notice text={actions.error} tone="danger" />}
-      <ThreadActionsSheet thread={thread} open={open} onClose={() => setOpen(false)} state={actions} />
+      {open && <ThreadActionsSheet thread={thread} open onClose={() => setOpen(false)} state={actions} />}
     </>
   )
 }
@@ -238,12 +240,16 @@ export function ThreadActionsSheet({
   onClose,
   state,
   onOpenTerminal,
+  onOpenVm,
+  onOpenOutline,
 }: {
   thread: Thread
   open: boolean
   onClose: () => void
   state: ReturnType<typeof useThreadActions>
   onOpenTerminal?: () => void
+  onOpenVm?: (() => void) | undefined
+  onOpenOutline?: () => void
 }) {
   const theme = useTheme()
   const title = thread.title || copy("mobile_home_untitled")
@@ -283,19 +289,37 @@ export function ThreadActionsSheet({
         <>
           {onOpenTerminal !== undefined && (
             <GroupedCard inset={16}>
-              <Pressable
+              <ActionRow
                 testID="thread-action-terminal"
-                accessibilityRole="button"
-                accessibilityLabel={copy("mobile_thread_tab_terminal")}
+                label={copy("mobile_thread_tab_terminal")}
+                icon="Terminal"
                 onPress={() => {
                   onClose()
                   onOpenTerminal()
                 }}
-                style={({ pressed }) => [sheetStyles.option, pressed && { backgroundColor: theme.sheetRaised }]}
-              >
-                <Text style={[styles.actionLabel, { color: theme.text }]}>{copy("mobile_thread_tab_terminal")}</Text>
-                <Icon name="Terminal" size={20} color={theme.text} />
-              </Pressable>
+              />
+              {onOpenVm !== undefined && (
+                <ActionRow
+                  testID="thread-action-vm"
+                  label={copy("mobile_vm_title")}
+                  icon="Computer"
+                  onPress={() => {
+                    onClose()
+                    onOpenVm()
+                  }}
+                />
+              )}
+              {onOpenOutline !== undefined && (
+                <ActionRow
+                  testID="thread-action-outline"
+                  label={copy("mobile_chat_outline")}
+                  icon="RiListUnordered"
+                  onPress={() => {
+                    onClose()
+                    onOpenOutline()
+                  }}
+                />
+              )}
             </GroupedCard>
           )}
           {actionGroups(state.actions).map((group) => (
@@ -316,7 +340,7 @@ export function ThreadActionsSheet({
                     onPress={() => void run(action.name)}
                     style={({ pressed }) => [sheetStyles.option, pressed && { backgroundColor: theme.sheetRaised }]}
                   >
-                    <Text style={[styles.actionLabel, { color }]}>{label}</Text>
+                    <Text style={[sheetStyles.actionLabel, { color }]}>{label}</Text>
                     {state.running === action.name ? (
                       <Spinner size={18} color={color} />
                     ) : (
@@ -338,6 +362,3 @@ export function ThreadActionsSheet({
   )
 }
 
-const styles = StyleSheet.create({
-  actionLabel: { flex: 1, fontSize: 16 },
-})

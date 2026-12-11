@@ -15,6 +15,8 @@ import { CodexProvider } from "../../agents/codex/index.ts"
 import { MagpieProvider } from "../../agents/magpie/index.ts"
 import { MuseProvider } from "../../agents/muse/index.ts"
 import { OpencodeProvider } from "../../agents/opencode/index.ts"
+import { PiProvider } from "../../agents/pi/index.ts"
+import { AntigravityProvider } from "../../agents/antigravity/index.ts"
 import type { AgentProvider } from "../../agents/provider.ts"
 import * as Db from "../../db/client.ts"
 import { McpCredentials, layer as credentialsLayer } from "../../mcp/credentials.ts"
@@ -97,6 +99,7 @@ const makeLayer = ({ pushes, jobs }: Harness, port: number) => {
   const domain = Layer.mergeAll(
     Threads.layer.pipe(
       Layer.provideMerge(Scratch.layer(mkdtempSync(join(tmpdir(), "kk-routines-scratch-")))),
+      Layer.provideMerge(secrets),
       Layer.provide(Terminals.layer),
       Layer.provideMerge(Worktrees.layer),
       Layer.provideMerge(Projects.layer),
@@ -105,7 +108,6 @@ const makeLayer = ({ pushes, jobs }: Harness, port: number) => {
     ),
     Messages.layer,
     Attachments.layer(join(dataDir, "attachments")),
-    secrets,
     Linear.layer.pipe(Layer.provide(secrets)),
     credentialsLayer,
   )
@@ -131,6 +133,8 @@ const makeLayer = ({ pushes, jobs }: Harness, port: number) => {
         Layer.succeed(MuseProvider, provider("muse")),
         Layer.succeed(OpencodeProvider, provider("opencode")),
         Layer.succeed(MagpieProvider, provider("magpie")),
+        Layer.succeed(PiProvider, provider("pi")),
+        Layer.succeed(AntigravityProvider, provider("antigravity")),
       ).pipe(
         Layer.provideMerge(Layer.succeed(Events, { publish: (event) => Effect.sync(() => void pushes.push(event)) })),
       ),
@@ -238,7 +242,7 @@ describe("routine scheduling", () => {
     ),
   )
 
-  it.effect("rejects an empty name, model or prompt and an unknown project", () =>
+  it.effect("rejects an empty name or prompt and an unknown project", () =>
     withApp(({ projectId }) =>
       Effect.gen(function* () {
         const routine = yield* createRoutine(projectId)
@@ -246,6 +250,32 @@ describe("routine scheduling", () => {
         expect(empty.message).toBe("Prompt is required")
         const missing = yield* Effect.flip(createRoutine("nope"))
         expect(missing._tag).toBe("NotFoundError")
+      }),
+    ),
+  )
+
+  it.effect("runs a routine without a model on the agent's default model at run time", () =>
+    withApp(({ projectId }) =>
+      Effect.gen(function* () {
+        const routine = yield* Routines.use((routines) =>
+          routines.create({
+            projectId,
+            name: "Nightly sweep",
+            enabled: true,
+            prompt: "Sweep",
+            provider: "claude",
+            model: "",
+            effort: null,
+            workspace: "local",
+            schedule: null,
+          }),
+        )
+        expect(routine.model).toBe("")
+        yield* Settings.Settings.use((settings) => settings.set({ defaultModel: { claude: "provider-default" } }))
+
+        const run = yield* Routines.use((routines) => routines.run(routine.id, "manual", null))
+        const thread = yield* settled(run.threadId)
+        expect(thread.model).toBe("provider-default")
       }),
     ),
   )

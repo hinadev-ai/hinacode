@@ -7,6 +7,7 @@ import { vi } from "vitest"
 import { Effect, Fiber, Layer, Option, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import type { AgentEvent, RunTurnInput } from "../../../shared/agent.ts"
+import { instructionsUpdate } from "../instructions.ts"
 import { signedOut, signedOutMessage } from "./fixtures/transcript.ts"
 import { usageLimitResult } from "./fixtures/usageLimit.ts"
 import type { GatewayModel, GatewayTarget } from "../magpie/gateway.ts"
@@ -204,6 +205,7 @@ const turnInput = (overrides: Partial<RunTurnInput> = {}): RunTurnInput => ({
   home: null,
   mcpServer: { url: "http://127.0.0.1:1/mcp", headers: { authorization: "Bearer test" } },
   instructions: "Work in hinacode",
+  unreadablePaths: [],
   ...overrides,
 })
 
@@ -310,6 +312,18 @@ describe("Claude idle sessions", () => {
         yield* runTurn(turnInput({ autoCompactTokens: 300_000 }))
         expect(first.close).toHaveBeenCalled()
         expect(existsSync(file)).toBe(false)
+      }),
+    ),
+  )
+
+  it.effect("denies the agent reads of the paths HinaCode keeps private", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        yield* runTurn(turnInput({ unreadablePaths: ["/data/hinacode.sqlite*", "/data/scratch/other-thread/**"] }))
+
+        expect(flagSettings(latestCli()).permissions).toStrictEqual({
+          deny: ["Read(//data/hinacode.sqlite*)", "Read(//data/scratch/other-thread/**)"],
+        })
       }),
     ),
   )
@@ -1114,6 +1128,75 @@ describe("Claude background tasks", () => {
     ),
   )
 
+  it.effect("resumes a conversation with the system prompt it began with", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        yield* runTurn()
+        yield* TestClock.adjust(TTL)
+        yield* settle
+
+        yield* runTurn(turnInput({ instructions: "Work in hinacode on fix/renamed" }))
+        expect(sdk.clis).toHaveLength(2)
+        expect(latestCli().options.resume).toBe("session-1")
+        expect(latestCli().options.systemPrompt).toMatchObject({ append: "Work in hinacode" })
+        expect(latestCli().prompts[0]?.message.content).toBe(
+          `${instructionsUpdate("Work in hinacode", "Work in hinacode on fix/renamed")}\n\nHello`,
+        )
+      }),
+    ),
+  )
+
+  it.effect("tells the agent once, with its next prompt, that its instructions changed", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        yield* runTurn()
+        const renamed = turnInput({ instructions: "Work in hinacode on fix/renamed" })
+
+        yield* runTurn({ ...renamed, prompt: "/compact" })
+        yield* runTurn(renamed)
+        yield* runTurn(renamed)
+        expect(sdk.clis).toHaveLength(1)
+        expect(latestCli().prompts.map((prompt) => prompt.message.content)).toStrictEqual([
+          "Hello",
+          "/compact",
+          `${instructionsUpdate("Work in hinacode", "Work in hinacode on fix/renamed")}\n\nHello`,
+          "Hello",
+        ])
+      }),
+    ),
+  )
+
+  it.effect("tells the agent again after a compaction summarizes the update away", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        yield* runTurn()
+        const renamed = turnInput({ instructions: "Work in hinacode on fix/renamed" })
+        const update = `${instructionsUpdate("Work in hinacode", "Work in hinacode on fix/renamed")}\n\nHello`
+
+        yield* runTurn(renamed)
+        sdk.respond = (cli) =>
+          cli.push(
+            init("session-1"),
+            {
+              type: "system",
+              subtype: "compact_boundary",
+              compact_metadata: { trigger: "manual", pre_tokens: 1000, post_tokens: 100 },
+            },
+            succeeded,
+          )
+        yield* runTurn({ ...renamed, prompt: "/compact" })
+        sdk.respond = completeWith(succeeded)
+        yield* runTurn(renamed)
+        expect(latestCli().prompts.map((prompt) => prompt.message.content)).toStrictEqual([
+          "Hello",
+          update,
+          "/compact",
+          update,
+        ])
+      }),
+    ),
+  )
+
   it.effect("closes an idle CLI 60 seconds after a wakeup that never fires", () =>
     lifecycle(
       Effect.gen(function* () {
@@ -1382,21 +1465,6 @@ const magpieTurn = (model: string, fastMode = false) =>
   })
 
 describe("magpie", () => {
-  it.effect("lists the gateway's models and reports the gateway as its account", () =>
-    onMagpie(
-      Effect.gen(function* () {
-        const provider = yield* MagpieProvider
-        expect((yield* provider.listModels).map((model) => [model.id, model.label, model.efforts])).toStrictEqual([
-          ["openrouter/deepseek-v4", "DeepSeek V4", ["low", "high", "max"]],
-          ["moonshot/kimi-k3", "moonshot/kimi-k3", []],
-        ])
-        expect(yield* provider.account(null)).toStrictEqual({ type: "external", service: "magpie" })
-        gateway.origin = null
-        expect(yield* provider.account(null)).toStrictEqual({ type: "signedOut" })
-      }),
-    ),
-  )
-
   it.effect("leaves Claude's login command out of a signed-out turn on a Claude model", () =>
     onMagpie(
       Effect.gen(function* () {

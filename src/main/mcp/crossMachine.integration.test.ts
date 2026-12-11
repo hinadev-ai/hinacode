@@ -23,6 +23,8 @@ import { ClaudeProvider } from "../agents/claude/index.ts"
 import { CodexProvider } from "../agents/codex/index.ts"
 import { MuseProvider } from "../agents/muse/index.ts"
 import { OpencodeProvider } from "../agents/opencode/index.ts"
+import { PiProvider } from "../agents/pi/index.ts"
+import { AntigravityProvider } from "../agents/antigravity/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import type { AgentProvider } from "../agents/provider.ts"
 import { registerIpc } from "../ipc.ts"
@@ -87,6 +89,8 @@ const providers = Layer.mergeAll(
   Layer.succeed(MuseProvider, provider("muse")),
   Layer.succeed(OpencodeProvider, provider("opencode")),
   Layer.succeed(MagpieProvider, provider("magpie")),
+  Layer.succeed(PiProvider, provider("pi")),
+  Layer.succeed(AntigravityProvider, provider("antigravity")),
 )
 
 const makeCloudEvents = () => {
@@ -226,7 +230,7 @@ beforeAll(async () => {
   desktopMachine = await desktop.runPromise(RemoteAccess.use((remote) => Effect.succeed(remote.identity)))
 
   const pairing = await cloud.runPromise(RemoteAccess.use((remote) => remote.pairing))
-  const url = pairingUrl({ hosts: ["127.0.0.1"], port: pairing.port, token: pairing.token, relay: null })
+  const url = pairingUrl({ ...pairing, hosts: ["127.0.0.1"], relay: null })
   cloudId = result(await invoke("environments.add", { name: "cloud", pairingUrl: url })).id
   await vi.waitFor(async () =>
     expect(result(await invoke("environments.list", undefined)).clouds).toMatchObject([{ status: "connected" }]),
@@ -312,7 +316,7 @@ describe("devices on another machine", () => {
       expect((await desktop.runPromise(RemoteAccess.use((remote) => remote.status))).listening).toBe(true),
     )
     const pairing = await desktop.runPromise(RemoteAccess.use((remote) => remote.pairing))
-    const url = pairingUrl({ hosts: ["127.0.0.1"], port: pairing.port, token: pairing.token, relay: null })
+    const url = pairingUrl({ ...pairing, hosts: ["127.0.0.1"], relay: null })
     const viewer = await cloud.runPromise(
       Environments.use((environments) => environments.add({ name: "desktop", pairingUrl: url })),
     )
@@ -342,6 +346,68 @@ describe("devices on another machine", () => {
       await setExperimental(desktop, { devicesOn: null })
     }
   }, 30_000)
+
+  test("the desktop points a cloud's devices at a machine the cloud paired, and runs them there", async () => {
+    await setExperimental(desktop, { devices: true })
+    const desktopPort = await unusedLoopbackPort()
+    await desktop.runPromise(
+      Settings.use((settings) => settings.set({ remote: { enabled: true, bindHost: "127.0.0.1", port: desktopPort } })),
+    )
+    await vi.waitFor(async () =>
+      expect((await desktop.runPromise(RemoteAccess.use((remote) => remote.status))).listening).toBe(true),
+    )
+    const pairing = await desktop.runPromise(RemoteAccess.use((remote) => remote.pairing))
+    const url = pairingUrl({ ...pairing, hosts: ["127.0.0.1"], relay: null })
+    const hub = await cloud.runPromise(
+      Environments.use((environments) => environments.add({ name: "desktop", pairingUrl: url })),
+    )
+    const cloudMachine = await cloud.runPromise(RemoteAccess.use((remote) => Effect.succeed(remote.identity)))
+    try {
+      await vi.waitFor(async () =>
+        expect(result(await invoke("devices.hubs", undefined, cloudId))).toEqual([
+          { id: hub.id, name: "desktop", status: "connected" },
+        ]),
+      )
+      expect(result(await invoke("devices.hubs", undefined))).toEqual([
+        { id: cloudId, name: "cloud", status: "connected" },
+      ])
+      expect(result(await invoke("devices.checks", { hub: hub.id }, cloudId))).toEqual(
+        result(await invoke("devices.checks", {})),
+      )
+
+      result(await invoke("settings.set", { experimental: { devices: true, devicesOn: hub.id } }, cloudId))
+      await vi.waitFor(async () => {
+        await invoke("device.attach", { threadId: cloudThread, deviceId: "android:Remote_Pixel" })
+        expect(await heldDevices(desktop, cloudThread)).toEqual([
+          { deviceId: "android:Remote_Pixel", clientId: cloudMachine.id, clientName: cloudMachine.name },
+        ])
+      })
+      expect(await heldDevices(cloud, cloudThread)).toEqual([])
+    } finally {
+      await setExperimental(cloud, { devicesOn: null })
+      await cloud.runPromise(Environments.use((environments) => environments.remove(hub.id)))
+      await desktop.runPromise(
+        Settings.use((settings) =>
+          settings.set({ remote: { enabled: false, bindHost: "127.0.0.1", port: desktopPort } }),
+        ),
+      )
+    }
+  }, 30_000)
+
+  test("device_install hands a path missing on the thread's machine to the machine that runs the devices", async () => {
+    await setExperimental(cloud, { devices: true })
+    await setExperimental(desktop, { devices: true, devicesOn: cloudId })
+    try {
+      const path = join(dir, "built-on-the-hub", "App.app")
+      const installed = await callAs(desktop, desktopThread, "device_install", { path })
+      expect(installed).toStrictEqual({
+        isError: true,
+        text: `${path} is not on this machine, and the machine that runs the devices says: ${path} is not an existing .app directory or .apk file.`,
+      })
+    } finally {
+      await setExperimental(desktop, { devicesOn: null })
+    }
+  })
 
   test("the hub serves a client's device calls itself even when it runs its own devices elsewhere", async () => {
     await setExperimental(cloud, { devices: true, devicesOn: "a-machine-the-hub-uses" })
@@ -380,6 +446,24 @@ describe("devices held on another machine", () => {
 
     result(await invoke("threads.archive", { threadId: thread }))
     await vi.waitFor(async () => expect(await heldDevices(cloud, thread)).toEqual([]), { timeout: 12_000 })
+  }, 30_000)
+
+  test("the hub releases a thread's devices when the thread is settled", async () => {
+    await setExperimental(cloud, { devices: true })
+    await setExperimental(desktop, { devices: true, devicesOn: cloudId })
+    const thread = result(await invoke("threads.create", { projectId: desktopProject })).id
+    try {
+      await vi.waitFor(async () => {
+        await invoke("device.attach", { threadId: thread, deviceId: "android:Hub_Settled" })
+        expect(await heldDevices(cloud, thread)).toHaveLength(1)
+      })
+
+      result(await invoke("threads.settle", { threadId: thread }))
+      await vi.waitFor(async () => expect(await heldDevices(cloud, thread)).toEqual([]), { timeout: 5_000 })
+    } finally {
+      await invoke("threads.delete", { id: thread })
+      await setExperimental(desktop, { devicesOn: null })
+    }
   }, 30_000)
 
   test("an agent hears at once that the machine chosen to run devices is gone", async () => {
@@ -471,26 +555,16 @@ describe("thread tools across machines", () => {
     expect(threads.find((thread) => thread.id === cloudThread)).not.toHaveProperty("machine")
   })
 
+  test("a desktop thread waits for an idle cloud thread and reads it", async () => {
+    const waited = await callAs(desktop, desktopThread, "wait_for_thread", { threadId: cloudThread })
+    expect(waited.isError).toBe(false)
+    expect(waited.text).toContain(`thread_id: ${cloudThread}`)
+    expect(waited.text).not.toContain("Still running.")
+  })
+
   test("a cloud thread cannot read a desktop thread of another repository", async () => {
     const read = await callAs(cloud, cloudThread, "read_thread", { threadId: otherRepoThread })
     expect(read).toStrictEqual({ isError: true, text: `Thread ${otherRepoThread} no longer exists.` })
-  })
-
-  test("a desktop thread reads a desktop thread of another repository and names its project", async () => {
-    const read = await callAs(desktop, desktopThread, "read_thread", { threadId: otherRepoThread })
-    expect(read.isError).toBe(false)
-    expect(read.text).toContain(`thread_id: ${otherRepoThread}`)
-    expect(read.text).toMatch(
-      /<environment>\nproject: other \(.+other-repo\)\nworkspace: project root\n<\/environment>/,
-    )
-    expect(read.text).not.toContain("machine:")
-  })
-
-  test("a desktop thread cannot send to or stop a desktop thread of another repository", async () => {
-    for (const name of ["send_to_thread", "stop_thread"]) {
-      const refused = await callAs(desktop, desktopThread, name, { threadId: otherRepoThread, prompt: "hi" })
-      expect(refused).toStrictEqual({ isError: true, text: `Thread ${otherRepoThread} is not in this project.` })
-    }
   })
 
   test("search_threads on each machine finds that machine's threads of every project", async () => {

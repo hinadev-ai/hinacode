@@ -26,6 +26,7 @@ import {
   ScheduledMessage,
   Thread,
   type ThreadStatus,
+  type UndoneTurn,
   type CheckoutTarget,
   type WorkspaceChoice,
 } from "../../shared/domain.ts"
@@ -41,16 +42,17 @@ import {
   ThreadBusyError,
   ThreadStartedError,
   type WorktreeBusyError,
-  type WorktreeTakenError,
 } from "./errors.ts"
 import { AgentAccounts } from "./AgentAccounts.ts"
 import { Events } from "./Events.ts"
+import { folderFiles } from "./folderFiles.ts"
 import { slugifyBranch } from "./branchName.ts"
 import { type CommandError, Git } from "./Git.ts"
 import { GitHub, type GitHubError } from "./GitHub.ts"
 import { Projects } from "./Projects.ts"
 import { Scratch } from "./Scratch.ts"
-import { diffWorkingTree, snapshotWorkingTree } from "./workingTree.ts"
+import { Secrets, threadSecretPrefix } from "./Secrets.ts"
+import { changedPaths, diffTrees, diffWorkingTree, snapshotWorkingTree } from "./workingTree.ts"
 import { Settings } from "./Settings.ts"
 import { Terminals } from "./Terminals.ts"
 import { makeActiveWorkspace } from "./workspace.ts"
@@ -84,6 +86,10 @@ interface CreateThread {
 
 type DraftThread = Omit<CreateThread, "accessMode" | "worktree" | "createdBy" | "parentId">
 
+export interface ArchiveOptions {
+  readonly discardChanges?: boolean
+}
+
 export interface UpdateThread {
   readonly id: string
   readonly title?: string | undefined
@@ -106,6 +112,7 @@ export interface UpdateThread {
 
 const arranging = new Set([
   "id",
+  "title",
   "sortIndex",
   "pinned",
   "snoozedUntil",
@@ -119,7 +126,8 @@ const arranging = new Set([
 ])
 
 const startsWork = (from: ThreadStatus, to: ThreadStatus) =>
-  ((from === "idle" || from === "limited") && to === "running") || (from === "archived" && to !== "archived")
+  ((from === "idle" || from === "interrupted" || from === "limited") && to === "running") ||
+  (from === "archived" && to !== "archived")
 
 const onlyArranges = (input: UpdateThread) =>
   Object.entries(input).every(([key, value]) => arranging.has(key) || value === undefined)
@@ -130,18 +138,13 @@ export class Threads extends Context.Service<
     readonly list: Effect.Effect<ReadonlyArray<Thread>, PersistenceError>
     readonly onAccount: (accountId: string) => Effect.Effect<ReadonlyArray<Thread>, PersistenceError>
     readonly get: (id: string) => Effect.Effect<Thread, PersistenceError | NotFoundError>
-    readonly create: (
-      input: CreateThread,
-    ) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError | WorktreeTakenError>
+    readonly create: (input: CreateThread) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError>
     readonly update: (input: UpdateThread) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly writes: Effect.Effect<Stream.Stream<Thread>, never, Scope.Scope>
     readonly fork: (
       threadId: string,
       messageId?: string,
-    ) => Effect.Effect<
-      Thread,
-      PersistenceError | NotFoundError | CommandError | WorktreeTakenError | PlatformError.PlatformError
-    >
+    ) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError | PlatformError.PlatformError>
     readonly sidechat: (threadId: string) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly sidechatOf: (threadId: string) => Effect.Effect<Option.Option<Thread>, PersistenceError>
     readonly rebaseSidechat: (
@@ -153,9 +156,7 @@ export class Threads extends Context.Service<
       id: string,
     ) => Effect.Effect<ReadonlyArray<string>, PersistenceError | NotFoundError | FolderMissingError | CommandError>
     readonly started: (id: string) => Effect.Effect<boolean, PersistenceError>
-    readonly draft: (
-      input: DraftThread,
-    ) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError | WorktreeTakenError>
+    readonly draft: (input: DraftThread) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError>
     readonly promoteDraft: (id: string) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly prepareWorkspace: (
       id: string,
@@ -165,7 +166,6 @@ export class Threads extends Context.Service<
       | PersistenceError
       | NotFoundError
       | CommandError
-      | WorktreeTakenError
       | ThreadStartedError
       | GitHubError
       | Schema.SchemaError
@@ -174,10 +174,12 @@ export class Threads extends Context.Service<
     >
     readonly archive: (
       id: string,
+      options?: ArchiveOptions,
     ) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError | WorktreeBusyError | ThreadBusyError>
     readonly archiveIf: <E>(
       id: string,
       stillDue: (thread: Thread) => Effect.Effect<boolean, E>,
+      options?: ArchiveOptions,
     ) => Effect.Effect<
       Option.Option<Thread>,
       E | PersistenceError | NotFoundError | CommandError | WorktreeBusyError | ThreadBusyError
@@ -208,7 +210,7 @@ export class Threads extends Context.Service<
     readonly undoTurn: (
       id: string,
     ) => Effect.Effect<
-      void,
+      UndoneTurn,
       | PersistenceError
       | NotFoundError
       | FolderMissingError
@@ -216,8 +218,12 @@ export class Threads extends Context.Service<
       | PlatformError.PlatformError
       | ThreadBusyError
     >
-    readonly captureTurnBase: (cwd: string) => Effect.Effect<string | null>
+    readonly captureWorkingTree: (cwd: string) => Effect.Effect<string | null>
     readonly recordTurnBase: (input: {
+      readonly threadId: string
+      readonly tree: string | null
+    }) => Effect.Effect<void, PersistenceError>
+    readonly recordTurnEnd: (input: {
       readonly threadId: string
       readonly tree: string | null
     }) => Effect.Effect<void, PersistenceError>
@@ -235,6 +241,7 @@ const make = Effect.gen(function* () {
   const accounts = yield* AgentAccounts
   const terminals = yield* Terminals
   const scratch = yield* Scratch
+  const secrets = yield* Secrets
   const events = yield* Events
   const activeWorkspace = yield* makeActiveWorkspace
   const gitContext = yield* Effect.context<Git | FileSystem.FileSystem>()
@@ -292,10 +299,10 @@ const make = Effect.gen(function* () {
     `,
   })
 
-  const findTurnBase = SqlSchema.findOneOption({
+  const findTurnTrees = SqlSchema.findOne({
     Request: Schema.String,
-    Result: Schema.Struct({ turnBaseTree: Schema.NullOr(Schema.String) }),
-    execute: (id) => sql`SELECT turn_base_tree FROM thread WHERE id = ${id}`,
+    Result: Schema.Struct({ turnBaseTree: Schema.NullOr(Schema.String), turnEndTree: Schema.NullOr(Schema.String) }),
+    execute: (id) => sql`SELECT turn_base_tree, turn_end_tree FROM thread WHERE id = ${id}`,
   })
 
   const findStarted = SqlSchema.findOne({
@@ -696,7 +703,7 @@ const make = Effect.gen(function* () {
           : {
               worktree: yield* worktrees.create({
                 projectId: thread.projectId,
-                branch: `kk/${slugifyBranch(thread.title) || randomName()}`,
+                branch: `hinacode/${slugifyBranch(thread.title) || randomName()}`,
                 baseRef: target.ref.trim() || (yield* worktrees.currentBranch(thread.projectId)),
               }),
               pullRequestUrl: null,
@@ -718,11 +725,15 @@ const make = Effect.gen(function* () {
   const listFiles = (id: string) =>
     Effect.gen(function* () {
       const { cwd } = yield* activeWorkspace(id)
-      const output = yield* git.run(cwd, ["ls-files", "--cached", "--others", "--exclude-standard", "-z"])
-      return output
-        .split("\0")
-        .filter((path) => path !== "")
-        .slice(0, MAX_LISTED_FILES)
+      return yield* git.run(cwd, ["ls-files", "--cached", "--others", "--exclude-standard", "-z"]).pipe(
+        Effect.map((output) =>
+          output
+            .split("\0")
+            .filter((path) => path !== "")
+            .slice(0, MAX_LISTED_FILES),
+        ),
+        Effect.catch(() => Effect.promise(() => folderFiles(cwd, MAX_LISTED_FILES))),
+      )
     })
 
   const changes = (id: string, scope: ChangesScope) =>
@@ -731,53 +742,75 @@ const make = Effect.gen(function* () {
         const { worktreeId } = yield* get(id)
         return worktreeId === null ? null : yield* worktrees.changes(worktreeId)
       }
-      const base = yield* turnBase(id)
-      return base === null ? null : yield* turnChanges(base)
+      const turn = yield* lastTurn(yield* get(id))
+      return turn === null ? null : yield* turnChanges(turn)
     })
 
-  const turnBase = (id: string) =>
+  const lastTurn = (thread: Thread) =>
     Effect.gen(function* () {
-      const row = yield* findTurnBase(id).pipe(Effect.mapError(persistence("threads.turnBase")))
-      if (Option.isNone(row)) return yield* new NotFoundError({ entity: "thread", id })
-      const { turnBaseTree } = row.value
-      if (turnBaseTree === null) return null
-      const { cwd } = yield* activeWorkspace(id)
-      return { tree: turnBaseTree, cwd }
+      const { turnBaseTree: base, turnEndTree: end } = yield* findTurnTrees(thread.id).pipe(
+        Effect.mapError(persistence("threads.lastTurn")),
+      )
+      if (base === null || (end === null && !isThreadBusy(thread.status))) return null
+      const { cwd } = yield* activeWorkspace(thread.id)
+      return { base, end, cwd }
     })
 
-  const turnChanges = ({ tree, cwd }: { tree: string; cwd: string }) =>
-    diffWorkingTree(cwd, Effect.succeed(tree)).pipe(Effect.provideContext(gitContext))
+  const turnChanges = ({ base, end, cwd }: { base: string; end: string | null; cwd: string }) =>
+    (end === null ? diffWorkingTree(cwd, Effect.succeed(base)) : diffTrees(cwd, base, end)).pipe(
+      Effect.provideContext(gitContext),
+    )
 
   const undoTurn = (id: string) =>
     Effect.gen(function* () {
       const thread = yield* get(id)
       if (isThreadBusy(thread.status)) return yield* new ThreadBusyError({ id })
-      const base = yield* turnBase(id)
-      if (base === null) return
-      const { files } = yield* turnChanges(base)
-      const root = (yield* git.run(base.cwd, ["rev-parse", "--show-toplevel"])).trim()
+      const turn = yield* lastTurn(thread)
+      if (turn === null || turn.end === null) return { undone: [], kept: [] }
+      const { base, end, cwd } = turn
+      const [{ files }, changedSinceTurn] = yield* Effect.all(
+        [
+          diffTrees(cwd, base, end),
+          snapshotWorkingTree(cwd).pipe(Effect.flatMap((current) => changedPaths(cwd, end, current))),
+        ],
+        { concurrency: "unbounded" },
+      ).pipe(Effect.provideContext(gitContext))
+      const changedSince = new Set(changedSinceTurn)
+      const undone = files.filter((file) => !changedSince.has(file.path))
+      const root = (yield* git.run(cwd, ["rev-parse", "--show-toplevel"])).trim()
       yield* Effect.forEach(
-        files.filter((file) => file.status === "added"),
+        undone.filter((file) => file.status === "added"),
         (file) => fs.remove(join(root, file.path), { force: true }),
         { discard: true },
       )
-      const restored = files.filter((file) => file.status !== "added").map((file) => file.path)
+      const restored = undone.filter((file) => file.status !== "added").map((file) => file.path)
       if (restored.length > 0) {
-        yield* git.run(root, ["restore", `--source=${base.tree}`, "--worktree", "--", ...restored], {
+        yield* git.run(root, ["restore", `--source=${base}`, "--worktree", "--", ...restored], {
           env: { GIT_LITERAL_PATHSPECS: "1" },
         })
       }
+      yield* recordTurnBase({ threadId: id, tree: null })
+      return {
+        undone: undone.map((file) => file.path),
+        kept: files.filter((file) => changedSince.has(file.path)).map((file) => file.path),
+      }
     })
 
-  const captureTurnBase = (cwd: string) =>
+  const captureWorkingTree = (cwd: string) =>
     snapshotWorkingTree(cwd).pipe(
       Effect.provideContext(gitContext),
       Effect.orElseSucceed(() => null),
     )
 
   const recordTurnBase: typeof Threads.Service.recordTurnBase = ({ threadId, tree }) =>
-    sql`UPDATE thread SET turn_base_tree = ${tree} WHERE id = ${threadId}`.pipe(
+    sql`UPDATE thread SET turn_base_tree = ${tree}, turn_end_tree = NULL WHERE id = ${threadId}`.pipe(
       Effect.mapError(persistence("threads.recordTurnBase")),
+      Effect.asVoid,
+    )
+
+  const recordTurnEnd: typeof Threads.Service.recordTurnEnd = ({ threadId, tree }) =>
+    sql`UPDATE thread SET turn_end_tree = ${tree} WHERE id = ${threadId}`.pipe(
+      Effect.mapError(persistence("threads.recordTurnEnd")),
       Effect.asVoid,
     )
 
@@ -792,24 +825,30 @@ const make = Effect.gen(function* () {
   const removeOwnWorktree = (thread: Thread) =>
     thread.worktreeId ? worktrees.remove(thread.worktreeId, "ifMerged", thread.id) : Effect.void
 
-  const removeWorktreeIfSet = (thread: Thread) =>
+  const removeWorktreeIfSet = (thread: Thread, { discardChanges = false }: ArchiveOptions = {}) =>
     Effect.gen(function* () {
       if (!(yield* settings.get).archive.removeWorktree || !thread.worktreeId) return
-      yield* worktrees.removeWhileExclusive(thread.worktreeId, "ifMerged", thread.id).pipe(
-        Effect.catchIf(
-          (error) => error._tag === "WorktreeBusyError" && error.reason === "shared",
-          () => Effect.void,
-        ),
-      )
+      yield* worktrees
+        .removeWhileExclusive(thread.worktreeId, "ifMerged", thread.id, { keepChanges: !discardChanges })
+        .pipe(
+          Effect.catchIf(
+            (error) => error._tag === "WorktreeBusyError" && error.reason === "shared",
+            () => Effect.void,
+          ),
+        )
     })
 
-  const archiveIf = <E>(id: string, stillDue: (thread: Thread) => Effect.Effect<boolean, E>) =>
+  const archiveIf = <E>(
+    id: string,
+    stillDue: (thread: Thread) => Effect.Effect<boolean, E>,
+    options?: ArchiveOptions,
+  ) =>
     worktrees.exclusive(
       Effect.gen(function* () {
         const thread = yield* get(id)
         if (isThreadBusy(thread.status)) return yield* new ThreadBusyError({ id })
         if (!(yield* stillDue(thread))) return Option.none<Thread>()
-        yield* removeWorktreeIfSet(thread)
+        yield* removeWorktreeIfSet(thread, options)
         yield* terminals.closeThread(id)
         yield* sql`
           UPDATE thread SET status = 'archived', usage_limit = NULL, updated_at = ${yield* nowIso} WHERE id = ${id}
@@ -817,11 +856,13 @@ const make = Effect.gen(function* () {
         yield* detachChildren(id)
         yield* syncChatFolder(thread, false)
         yield* scratch.remove(id)
+        yield* secrets.clearUnder(threadSecretPrefix(id))
         return Option.some(yield* get(id))
       }),
     )
 
-  const archive = (id: string) => archiveIf(id, () => Effect.succeed(true)).pipe(Effect.map(Option.getOrThrow))
+  const archive = (id: string, options?: ArchiveOptions) =>
+    archiveIf(id, () => Effect.succeed(true), options).pipe(Effect.map(Option.getOrThrow))
 
   const unarchive = (id: string) =>
     Effect.gen(function* () {
@@ -895,6 +936,7 @@ const make = Effect.gen(function* () {
       yield* sql`DELETE FROM thread WHERE id = ${id}`.pipe(Effect.mapError(persistence("threads.delete")))
       yield* syncChatFolder(thread, false)
       yield* scratch.remove(id)
+      yield* secrets.clearUnder(threadSecretPrefix(id))
     })
 
   return Threads.of({
@@ -915,8 +957,9 @@ const make = Effect.gen(function* () {
     listFiles,
     changes,
     undoTurn,
-    captureTurnBase,
+    captureWorkingTree,
     recordTurnBase,
+    recordTurnEnd,
     archive,
     archiveIf,
     unarchive,
@@ -927,7 +970,7 @@ const make = Effect.gen(function* () {
     workStartedAt,
     remove,
     resetInterrupted: sql`
-      UPDATE thread SET status = 'idle' WHERE status IN ('running', 'awaiting_approval')
+      UPDATE thread SET status = 'interrupted', snoozed_until = NULL WHERE status IN ('running', 'awaiting_approval')
     `.pipe(Effect.asVoid, Effect.mapError(persistence("threads.resetInterrupted"))),
   })
 })

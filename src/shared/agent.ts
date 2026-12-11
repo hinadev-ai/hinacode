@@ -4,7 +4,7 @@ import type { AccessMode, Attachment } from "./domain.ts"
 import { PlanLimits, UsageLimit } from "./limits.ts"
 import { ownToolName } from "./toolNames.ts"
 
-export const ProviderId = Schema.Literals(["claude", "codex", "muse", "opencode", "magpie"])
+export const ProviderId = Schema.Literals(["claude", "codex", "muse", "opencode", "magpie", "pi", "antigravity"])
 export type ProviderId = typeof ProviderId.Type
 
 export const AccountProviderId = Schema.Literals(["claude", "codex"])
@@ -142,6 +142,7 @@ export const ApprovalRequest = Schema.Struct({
   threadId: Schema.String,
   provider: ProviderId,
   kind: ApprovalKind,
+  callId: Schema.optionalKey(Schema.String),
   title: Schema.String,
   detail: Schema.String,
   input: Schema.optional(Schema.Unknown),
@@ -299,6 +300,7 @@ export const AgentEvent = Schema.Union([
     output: Schema.Unknown,
     fullOutputBytes: Schema.optional(Schema.Number),
     isError: Schema.Boolean,
+    denied: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({
     type: Schema.Literal("file_changed"),
@@ -347,6 +349,7 @@ export interface RunTurnInput {
   readonly home: AccountHome | null
   readonly mcpServer: McpConnection
   readonly instructions: string
+  readonly unreadablePaths: ReadonlyArray<string>
   readonly onOpen?: Effect.Effect<void>
 }
 
@@ -408,6 +411,10 @@ export const outputText = (output: unknown): string => {
 }
 
 const CREATE_THREAD_TOOL = "create_thread"
+
+const VM_HAND_OVER_TOOL = "vm_hand_over"
+
+export const isVmHandOverTool = (name: string) => ownToolName(name) === VM_HAND_OVER_TOOL
 
 export const isCreateThreadTool = (name: string) => ownToolName(name) === CREATE_THREAD_TOOL
 

@@ -152,10 +152,10 @@ function SecretDialog({ secret, onClose }: { secret: string; onClose: () => void
           </Field>
           <div className="flex flex-col gap-2 text-sm">
             <p>{m.routines_secret_auth()}</p>
-            <code className="rounded-lg bg-muted px-2.5 py-1.5 font-mono text-xs break-all">
+            <code className="rounded-lg bg-muted px-2.5 py-1.5 font-mono text-xs wrap-anywhere">
               Authorization: Bearer &lt;secret&gt;
             </code>
-            <code className="rounded-lg bg-muted px-2.5 py-1.5 font-mono text-xs break-all">
+            <code className="rounded-lg bg-muted px-2.5 py-1.5 font-mono text-xs wrap-anywhere">
               X-Hub-Signature-256: sha256=&lt;HMAC-SHA256(secret, body)&gt;
             </code>
           </div>

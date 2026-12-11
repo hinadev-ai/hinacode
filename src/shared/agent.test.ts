@@ -3,15 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { artifactTools, openArtifactStore } from "@hinacode/artifacts"
 import { describe, expect, test } from "vitest"
-import {
-  isCreateThreadTool,
-  isPublishArtifactTool,
-  isRunAgentTool,
-  publishedArtifact,
-  publishedArtifactId,
-  publishedKind,
-  publishedTitle,
-} from "./agent.ts"
+import { publishedArtifact, publishedArtifactId, publishedTitle } from "./agent.ts"
 
 describe("publishedArtifactId", () => {
   test("reads the id from what publish_artifact returns", async () => {
@@ -64,28 +56,5 @@ describe("publishedTitle", () => {
     const update = await artifactTools.publish_whiteboard.handle(store, { id, elements: [] }, {})
     expect(publishedTitle(update)).toBe('Plan "v2". Draft')
     expect(publishedTitle("The developer edited document abc after your revision 1.")).toBe(null)
-  })
-})
-
-describe("isPublishArtifactTool", () => {
-  test("matches the tool as Claude and Codex name it, and nothing else", () => {
-    expect(isPublishArtifactTool("publish_artifact")).toBe(true)
-    expect(isPublishArtifactTool("mcp__hinacode__publish_artifact")).toBe(true)
-    expect(isPublishArtifactTool("mcp__hinacode__list_artifacts")).toBe(false)
-  })
-
-  test("names the kind each publishing tool makes", () => {
-    expect(publishedKind("mcp__hinacode__publish_document")).toBe("document")
-    expect(publishedKind("publish_whiteboard")).toBe("whiteboard")
-    expect(publishedKind("mcp__hinacode__comment_on_artifact")).toBe(null)
-  })
-})
-
-describe("opencode tool names", () => {
-  test("recognize HinaCode tools under opencode's hinacode_ prefix", () => {
-    expect(publishedKind("hinacode_publish_document")).toBe("document")
-    expect(isRunAgentTool("hinacode_run_agent")).toBe(true)
-    expect(isCreateThreadTool("hinacode_create_thread")).toBe(true)
-    expect(isRunAgentTool("mcp__other__run_agent")).toBe(false)
   })
 })

@@ -9,7 +9,9 @@ import {
 } from "react"
 import type { TerminalSession } from "../../shared/domain.ts"
 import { terminalMention } from "../../shared/mentions.ts"
+import { useKeymap } from "../keybindings/useKeybindings.ts"
 import { TERMINAL_HEIGHT_BOUNDS } from "../lib/panelSize.ts"
+import { scrollIntoViewNearest } from "../lib/scrollIntoViewNearest.ts"
 import { terminalLabel } from "../lib/terminalLabel.ts"
 import { attachTerminal, focusTerminal, showTerminal, terminalSelection } from "../lib/terminalScreens.ts"
 import { m } from "../paraglide/messages.js"
@@ -26,36 +28,62 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "./ui/alert-dialog.tsx"
+import { ChordKeys } from "./ChordKeys.tsx"
 import { Button } from "./ui/button.tsx"
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "./ui/context-menu.tsx"
 import { DropdownMenuItem } from "./ui/dropdown-menu.tsx"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs.tsx"
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
 import { AtIcon, ChatIcon, ChevronDownIcon, CloseIcon, CopyIcon, PlusIcon, TerminalIcon } from "@hinacode/icons"
 
 const MIN_HEIGHT = TERMINAL_HEIGHT_BOUNDS.min
-const RESERVED_HEIGHT = 200
 const KEYBOARD_STEP = 24
 
 const terminals = () => useTerminals.getState()
 
-const columnOf = (handle: HTMLElement | null) => handle?.parentElement?.parentElement
-const maxHeightIn = (column: HTMLElement | null | undefined) =>
-  Math.max(MIN_HEIGHT, (column?.clientHeight ?? 0) - RESERVED_HEIGHT)
+const composerRoomIn = (column: HTMLElement) => {
+  const dock = column.querySelector<HTMLElement>("[data-composer-dock]")
+  if (!dock) return 0
+  const region = dock.parentElement!.clientHeight
+  const form = dock.querySelector<HTMLElement>("[data-composer-form]")
+  const dockRoom = region - dock.offsetHeight
+  if (!form) return dockRoom
+  // oxlint-disable-next-line hinacode/no-comments
+  // The form's max height is a share of the region (`max-h-[60cqh]`), so it shrinks before the dock fills the region
+  const formShare = Number.parseFloat(getComputedStyle(form).maxHeight) / region
+  if (!Number.isFinite(formShare) || formShare <= 0) return dockRoom
+  return Math.min(dockRoom, region - form.offsetHeight / formShare)
+}
+
+const maxHeightOf = (handle: HTMLElement) => {
+  const drawer = handle.parentElement!
+  return Math.max(MIN_HEIGHT, Math.floor(drawer.offsetHeight + composerRoomIn(drawer.parentElement!)))
+}
 
 export function TerminalToggle({ threadId }: { threadId: string }) {
   const open = useTerminals((state) => state.byThreadId[threadId]?.open ?? false)
+  const chord = useKeymap()["terminal.toggle"]
   const label = open ? m.terminal_hide() : m.terminal_show()
   return (
-    <Button
-      variant="ghost"
-      size="icon-sm"
-      aria-label={label}
-      title={label}
-      aria-expanded={open}
-      action={() => useTerminals.getState().toggle(threadId)}
-    >
-      <TerminalIcon aria-hidden />
-    </Button>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={label}
+            aria-expanded={open}
+            action={() => useTerminals.getState().toggle(threadId)}
+          />
+        }
+      >
+        <TerminalIcon aria-hidden />
+      </TooltipTrigger>
+      <TooltipContent side="bottom">
+        {label}
+        {chord && <ChordKeys chord={chord} />}
+      </TooltipContent>
+    </Tooltip>
   )
 }
 
@@ -116,6 +144,7 @@ function OpenDrawer({ threadId, sessions, activeId }: OpenDrawerProps) {
                 key={session.id}
                 session={session}
                 name={terminalLabel(session, index)}
+                active={session.id === activeId}
                 onClose={() => {
                   const name = terminalLabel(session, index)
                   if (session.command === null) void terminals().close(threadId, session.id)
@@ -189,10 +218,17 @@ function CloseRunningDialog({ target, onCancel, onClose }: CloseRunningDialogPro
   )
 }
 
-function SessionTab({ session, name, onClose }: { session: TerminalSession; name: string; onClose: () => void }) {
+interface SessionTabProps {
+  readonly session: TerminalSession
+  readonly name: string
+  readonly active: boolean
+  readonly onClose: () => void
+}
+
+function SessionTab({ session, name, active, onClose }: SessionTabProps) {
   const exited = session.status === "exited"
   return (
-    <div className="group/session flex items-center">
+    <div ref={active ? scrollIntoViewNearest : undefined} className="group/session flex items-center">
       <TabsTrigger value={session.id} className="h-6 flex-none gap-1.5 px-2 text-xs">
         {name}
         {session.command && (
@@ -284,34 +320,58 @@ function TerminalScreen({ threadId, id, active }: { threadId: string; id: string
 function ResizeHandle({ height }: { height: number }) {
   const setHeight = useTerminals((state) => state.setHeight)
   const ref = useRef<HTMLDivElement>(null)
+  const stopDragRef = useRef<(() => void) | null>(null)
   const [maxHeight, setMaxHeight] = useState<number>()
 
   useEffect(() => {
-    const column = columnOf(ref.current)
-    if (!column) return
-    const observer = new ResizeObserver(() => setMaxHeight(maxHeightIn(column)))
-    observer.observe(column)
-    return () => observer.disconnect()
+    const handle = ref.current!
+    const observer = new ResizeObserver(() => setMaxHeight(maxHeightOf(handle)))
+    observer.observe(handle.parentElement!.parentElement!)
+    observer.observe(handle.parentElement!)
+    return () => {
+      observer.disconnect()
+      stopDragRef.current?.()
+    }
   }, [])
 
-  const resize = (next: number) =>
-    setHeight(Math.round(Math.min(maxHeightIn(columnOf(ref.current)), Math.max(MIN_HEIGHT, next))))
+  const resize = (next: number, persist = true, ceiling = maxHeightOf(ref.current!)) =>
+    setHeight(Math.round(Math.min(ceiling, Math.max(MIN_HEIGHT, next))), persist)
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     event.preventDefault()
+    stopDragRef.current?.()
     const startY = event.clientY
     const startHeight = height
+    const ceiling = maxHeightOf(ref.current!)
     const handle = event.currentTarget
     handle.setPointerCapture(event.pointerId)
-    const move = (moved: globalThis.PointerEvent) => resize(startHeight + startY - moved.clientY)
+    let latest = startHeight
+    let frame: number | null = null
+    let active = true
+    const flush = () => {
+      frame = null
+      if (active) resize(latest, false, ceiling)
+    }
+    const move = (moved: globalThis.PointerEvent) => {
+      latest = startHeight + startY - moved.clientY
+      if (frame === null) frame = requestAnimationFrame(flush)
+    }
     const stop = () => {
+      if (!active) return
+      active = false
+      stopDragRef.current = null
+      if (frame !== null) cancelAnimationFrame(frame)
+      resize(latest, true, ceiling)
       handle.removeEventListener("pointermove", move)
       handle.removeEventListener("pointerup", stop)
       handle.removeEventListener("pointercancel", stop)
+      handle.removeEventListener("lostpointercapture", stop)
     }
+    stopDragRef.current = stop
     handle.addEventListener("pointermove", move)
     handle.addEventListener("pointerup", stop)
     handle.addEventListener("pointercancel", stop)
+    handle.addEventListener("lostpointercapture", stop)
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {

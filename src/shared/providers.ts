@@ -58,4 +58,22 @@ export const providerInfo: Record<ProviderId, ProviderInfo> = {
     movesCommandsToBackground: true,
     subagentModels: "picked",
   },
+  pi: {
+    name: "pi",
+    binary: "pi",
+    installUrl: "https://pi.dev",
+    steersRunningTurn: true,
+    autoCompacts: false,
+    movesCommandsToBackground: false,
+    subagentModels: "picked",
+  },
+  antigravity: {
+    name: "Antigravity",
+    binary: "agy",
+    installUrl: "https://antigravity.google/docs/cli",
+    steersRunningTurn: false,
+    autoCompacts: false,
+    movesCommandsToBackground: false,
+    subagentModels: "listed",
+  },
 }

@@ -1,6 +1,5 @@
 # Mention an artifact
 
-Status: Shipped
 Date: 2026-11-10
 
 ## Problem

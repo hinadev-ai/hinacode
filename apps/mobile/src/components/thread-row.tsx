@@ -12,15 +12,14 @@ import { ThreadActionsTarget } from "@/components/thread-actions"
 import { ProviderMark } from "@/components/ui"
 import type { listEntering, listExiting } from "@/constants/motion"
 import { indicatorGlyph, mono, radius, subheading, type Palette } from "@/constants/theme"
+import { useActiveSignal, usePullRequestsActive, useThreadsActive, useUnseenActive } from "@/hooks/use-active"
 import { useNow } from "@/hooks/use-now"
 import { useProjectServer, useSeveralServers } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
 import { checksLabel, statusLabel as pullRequestStatusLabel } from "@/lib/pull-request-labels"
 import { relativeTime } from "@/lib/relative-time"
-import { usePullRequests } from "@/stores/pull-requests"
-import { threadBranch, useThreads } from "@/stores/threads"
-import { useUnseen } from "@/stores/unseen"
+import { threadBranch } from "@/stores/threads"
 
 const MARK_SIZE = 16
 const MARK_GAP = 10
@@ -46,6 +45,7 @@ const statusLabel: Record<IndicatedState, string> = {
   running: copy("mobile_status_running"),
   background: copy("mobile_status_background"),
   awaiting_approval: copy("mobile_status_awaiting"),
+  interrupted: copy("mobile_status_interrupted"),
   limited: copy("mobile_status_limited"),
   unseen_completed: copy("mobile_status_unseen_completed"),
   unseen_failed: copy("mobile_status_unseen_failed"),
@@ -68,20 +68,23 @@ export function ThreadRow({
   exiting?: typeof listExiting
 }) {
   const theme = useTheme()
-  const now = useNow()
-  const project = useThreads((threads) =>
-    showProject ? threads.projects.find((candidate) => candidate.id === thread.projectId)?.name : undefined,
+  const signal = useActiveSignal()
+  const now = useNow(30_000, { signal })
+  const project = useThreadsActive(
+    (threads) => (showProject ? threads.projects.find((candidate) => candidate.id === thread.projectId)?.name : undefined),
+    signal,
   )
-  const worktree = useThreads((threads) =>
-    thread.worktreeId === null ? undefined : threads.worktrees[thread.worktreeId],
+  const worktree = useThreadsActive(
+    (threads) => (thread.worktreeId === null ? undefined : threads.worktrees[thread.worktreeId]),
+    signal,
   )
-  const rootBranch = useThreads((threads) => threads.branches[thread.projectId])
+  const rootBranch = useThreadsActive((threads) => threads.branches[thread.projectId], signal)
   const branch = threadBranch(worktree, rootBranch)
-  const links = usePullRequests((pullRequests) => pullRequests.linksByThread[thread.id]) ?? noLinks
+  const links = usePullRequestsActive((pullRequests) => pullRequests.linksByThread[thread.id], signal) ?? noLinks
   const state = rowState(
     thread.status,
     PHONE_RECEIVES_BACKGROUND_TASKS,
-    useUnseen((unseen) => unseen.byThreadId[thread.id]),
+    useUnseenActive((unseen) => unseen.byThreadId[thread.id], signal),
     usePullRequestAttention(links),
   )
   const latest = links.at(-1)

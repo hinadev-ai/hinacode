@@ -8,7 +8,7 @@ import { PanelToggle, ThreadSidePanel } from "../components/ThreadSidePanel.tsx"
 import { ActionsMenu, ThreadOverview } from "../components/ThreadOverview.tsx"
 import { ThreadView } from "../components/ThreadView.tsx"
 import { Dialog, DialogPortal, DialogTitle } from "../components/ui/dialog.tsx"
-import { usePanelLayout } from "../lib/panelLayout.ts"
+import { CONTENT_MIN_WIDTH, usePanelLayout } from "../lib/panelLayout.ts"
 import { m } from "../paraglide/messages.js"
 import { selectOpenableThread, useThreads } from "../stores/threads.ts"
 import { useSidePanelExpanded, useUi } from "../stores/ui.ts"
@@ -48,7 +48,12 @@ export function ThreadRoute() {
   }
   return (
     <div className="flex min-h-0 flex-1">
-      <div hidden={expanded} className="flex min-w-0 flex-1 flex-col">
+      <div
+        hidden={expanded}
+        data-workspace-pane="content"
+        style={{ minWidth: CONTENT_MIN_WIDTH }}
+        className="flex flex-1 flex-col"
+      >
         <ThreadView
           key={thread.id}
           thread={thread}
@@ -75,10 +80,10 @@ export function ThreadRoute() {
       {!docked && (
         <Dialog open={overlayOpen} onOpenChange={setOverlayOpen}>
           <DialogPortal>
-            <DialogPrimitive.Backdrop className="fixed inset-x-0 top-titlebar bottom-0 z-50 bg-background/60" />
+            <DialogPrimitive.Backdrop className="fixed inset-x-0 top-titlebar bottom-0 z-50 bg-background/60 transition-opacity duration-200 ease-out data-ending-style:opacity-0 data-ending-style:duration-150 data-starting-style:opacity-0" />
             <DialogPrimitive.Popup
               finalFocus={toggleRef}
-              className="fixed top-titlebar right-0 bottom-0 z-50 flex w-[calc(24rem+2.75rem)] max-w-full flex-col overflow-hidden border-l border-border bg-background outline-none"
+              className="fixed top-titlebar right-0 bottom-0 z-50 flex w-[calc(24rem+2.75rem)] max-w-full flex-col overflow-hidden border-l border-border bg-background transition-transform duration-200 ease-drawer outline-none data-ending-style:translate-x-full data-ending-style:duration-150 data-starting-style:translate-x-full motion-reduce:transition-opacity motion-reduce:data-ending-style:translate-x-0 motion-reduce:data-ending-style:opacity-0 motion-reduce:data-starting-style:translate-x-0 motion-reduce:data-starting-style:opacity-0"
             >
               <DialogTitle className="sr-only">{m.panel_label()}</DialogTitle>
               <ThreadSidePanel key={thread.id} thread={thread} compact />

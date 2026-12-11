@@ -1,10 +1,20 @@
 import { cn } from "cn"
-import { createContext, isValidElement, type ComponentProps, type ReactNode, Suspense, use, useState } from "react"
-import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown"
+import {
+  createContext,
+  isValidElement,
+  type ComponentProps,
+  type ReactNode,
+  Suspense,
+  use,
+  useId,
+  useState,
+} from "react"
+import ReactMarkdown, { type Components, defaultUrlTransform, type ExtraProps } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { externalImageUrl, githubAssetUrl } from "../../shared/channels.ts"
 import { useTheme } from "../lib/appearance.ts"
 import { useOpenThreadEnvironment } from "../lib/environments.ts"
+import { parseFileLink } from "../lib/fileLinks.ts"
 import { imageSource, imageSrcSet } from "../lib/imageSource.ts"
 import type { RehypeEmbeddedHtml } from "../lib/embeddedHtml.ts"
 import {
@@ -18,6 +28,7 @@ import { remarkHeadingLevels } from "../lib/remarkHeadingLevels.ts"
 import { remarkKbd } from "../lib/remarkKbd.ts"
 import { remarkMentions } from "../lib/remarkMentions.ts"
 import { remarkPullRequests } from "../lib/remarkPullRequests.ts"
+import { rehypeScopeIds } from "../lib/rehypeScopeIds.ts"
 import { useClientSettings } from "../lib/settings.ts"
 import { useThreadRepository } from "../lib/threadRepository.ts"
 import { ThreadFolder } from "../lib/threadRoot.ts"
@@ -28,6 +39,7 @@ import { HighlightedCode } from "./HighlightedCode.tsx"
 import { Mention } from "./Mention.tsx"
 import { MentionThread } from "./MentionThread.ts"
 import { type DiagramFailure, MermaidDiagram } from "./MermaidDiagram.tsx"
+import { useTranscriptFiles } from "./transcriptFiles.ts"
 import { isWebUrl, PullRequestReference, WebLink } from "./WebLink.tsx"
 import { resourceSrcSet, resourceUrl } from "../lib/resourceUrl.ts"
 
@@ -100,6 +112,33 @@ function ThemedSource({ media, srcSet, sizes }: { media?: string; srcSet?: strin
   )
 }
 
+const keepLinkTargets = (url: string, key: string) => (key === "href" ? url : defaultUrlTransform(url))
+
+function MarkdownLink({ href, children }: { href: string | undefined; children: ReactNode }) {
+  const files = useTranscriptFiles()
+  if (isWebUrl(href)) return <WebLink href={href}>{children}</WebLink>
+  const safeHref = href === undefined ? undefined : defaultUrlTransform(href)
+  const file = files !== null && href !== undefined ? parseFileLink(href, files.folder) : null
+  if (files === null || file === null) {
+    return (
+      <a href={safeHref} target="_blank" rel="noreferrer">
+        {children}
+      </a>
+    )
+  }
+  return (
+    <a
+      href={safeHref}
+      onClick={(event) => {
+        event.preventDefault()
+        files.open(file)
+      }}
+    >
+      {children}
+    </a>
+  )
+}
+
 const isShortCell = (children: ReactNode) => typeof children === "string" && children.length <= 20
 
 const components: Components = {
@@ -123,13 +162,13 @@ const components: Components = {
       sizes={typeof sizes === "string" ? sizes : undefined}
     />
   ),
-  a: ({ children, href }) =>
-    isWebUrl(href) ? (
-      <WebLink href={href}>{children}</WebLink>
-    ) : (
-      <a href={href} target="_blank" rel="noreferrer">
+  a: ({ node: _node, children, href, ...props }) =>
+    href === undefined || href.startsWith("#") ? (
+      <a {...props} href={href}>
         {children}
       </a>
+    ) : (
+      <MarkdownLink href={href}>{children}</MarkdownLink>
     ),
   input: ({ type, checked }) => (
     <input
@@ -219,7 +258,9 @@ function MarkdownSegments({ segments, remarkPlugins, rehypePlugins }: MarkdownSe
             key={index}
             remarkPlugins={remarkPlugins}
             rehypePlugins={rehypePlugins}
+            remarkRehypeOptions={{ clobberPrefix: "" }}
             components={components}
+            urlTransform={keepLinkTargets}
           >
             {segment.text}
           </ReactMarkdown>
@@ -241,18 +282,18 @@ const loadEmbeddedHtml = () => {
 function EmbeddedMarkdownSegments({
   segments,
   remarkPlugins,
-  findPlugins,
+  rehypePlugins,
 }: {
   segments: ReadonlyArray<MarkdownSegment>
   remarkPlugins: RemarkPlugins
-  findPlugins: RehypePlugins
+  rehypePlugins: NonNullable<RehypePlugins>
 }) {
   const rehypeEmbeddedHtml = use(loadEmbeddedHtml())
   return (
     <MarkdownSegments
       segments={segments}
       remarkPlugins={remarkPlugins}
-      rehypePlugins={rehypeEmbeddedHtml === null ? findPlugins : [rehypeEmbeddedHtml, ...(findPlugins ?? [])]}
+      rehypePlugins={rehypeEmbeddedHtml === null ? rehypePlugins : [rehypeEmbeddedHtml, ...rehypePlugins]}
     />
   )
 }
@@ -261,14 +302,16 @@ export function Markdown({
   text,
   baseUrl = null,
   className,
+  quotable = false,
 }: {
   text: string
   baseUrl?: string | null
   className?: string
+  quotable?: boolean
 }) {
   const pattern = useFindPattern()
   const part = use(FindPartContext)
-  const findPlugins = pattern === null ? [] : [rehypeFindMarks(pattern, part)]
+  const rehypePlugins = [rehypeScopeIds(`${useId()}-`), ...(pattern === null ? [] : [rehypeFindMarks(pattern, part)])]
   const repository = useThreadRepository()
   const inTranscript = use(MentionThread) !== null
   const remarkPlugins = [
@@ -282,13 +325,13 @@ export function Markdown({
   const needsEmbeddedHtml = segments.some(
     (segment) => segment.type === "markdown" && mayContainEmbeddedHtml(segment.text),
   )
-  const plain = <MarkdownSegments segments={segments} remarkPlugins={remarkPlugins} rehypePlugins={findPlugins} />
+  const plain = <MarkdownSegments segments={segments} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} />
   return (
     <BaseUrl value={baseUrl}>
-      <div className={cn("prose-hina prose max-w-none", className)}>
+      <div data-reply-quote-source={quotable ? "" : undefined} className={cn("prose-hina prose max-w-none", className)}>
         {needsEmbeddedHtml ? (
           <Suspense fallback={plain}>
-            <EmbeddedMarkdownSegments segments={segments} remarkPlugins={remarkPlugins} findPlugins={findPlugins} />
+            <EmbeddedMarkdownSegments segments={segments} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} />
           </Suspense>
         ) : (
           plain
@@ -319,7 +362,7 @@ function GitHubAttachment({ src }: { src: string }) {
 function CodeFigure({ label, code, children }: { label?: string; code: string; children: ReactNode }) {
   return (
     <figure className="not-prose my-4 overflow-hidden rounded-[0.25em] bg-muted">
-      <figcaption className="flex h-8 items-center justify-between pr-1 pl-[0.8em]">
+      <figcaption className="flex h-8 items-center justify-between pr-1 pl-[0.8em] select-none">
         <span className="truncate font-mono text-xs text-muted-foreground">{label}</span>
         <CopyButton value={code} label={m.markdown_copy_code()} />
       </figcaption>

@@ -1,18 +1,15 @@
 # 0002. Effect v4 services in the main process
 
-Status: Accepted
-Date: 2026-10-11
-
 ## Context
 
-The main process juggles child processes, streams, timeouts, interruption, locks and resource cleanup on quit. Promise code for that gets fragile.
+The main process coordinates agent child processes, streams, timeouts, cancellation, per-thread locks, and shutdown cleanup. Every backend service and shared schema builds directly on this runtime, so replacing it means rewriting `src/main` and `src/shared`.
 
 ## Decision
 
-The main process is one Effect 4 `ManagedRuntime` built from a layer graph. Each service is a `Context.Service` with a `make` effect and a `layer` export. Effect v3 satellite packages are excluded.
+The main process is one Effect 4 `ManagedRuntime` built from a `Context.Service` layer graph. Effect v3 satellite packages are excluded. The desktop renderer and the phone app stay plain React and read RPC and store state through `@effect/atom-react`.
 
 ## Consequences
 
-- Interruption, scoped cleanup and typed errors come for free. For example, Stop cancels a Codex startup, and quit disposes running turns within 5 s.
-- Contributors need to read Effect. The renderer stays plain React and only uses `@effect/atom-react` to load data.
-- Effect is about 4 MB of the renderer bundle, because the renderer shares its schemas.
+- Interruption, scoped cleanup, and typed errors work uniformly across services. Stop cancels an in-flight provider startup, and quit disposes running turns within 5 s.
+- Contributors editing `src/main` need to read Effect, while UI components stay ordinary React without `useEffect` fetch state.
+- Sharing `Effect.Schema` with the clients adds about 4 MB to the renderer bundle.

@@ -1,262 +1,298 @@
-import { execFileSync } from "node:child_process"
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { dirname, join, sep } from "node:path"
+import { execFile } from "node:child_process"
+import { accessSync, constants, readFileSync } from "node:fs"
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { homedir, userInfo } from "node:os"
+import { dirname, join, resolve, sep } from "node:path"
+import { isSea } from "node:sea"
+import { setTimeout as sleep } from "node:timers/promises"
+import { promisify } from "node:util"
+import { Effect, Option } from "effect"
+import { Command } from "effect/cli"
 import { isAlive } from "../main/dataDir.ts"
+import { pairingText } from "../main/pairingText.ts"
+import { CliFailure, EXIT, usageError } from "./exit.ts"
+import { cloudData, liveCloudPairing } from "./serve.ts"
 
 export const INSTALL_COMMAND = "curl -fsSL https://hinacode.app/install.sh | bash"
-
-const SERVICE_START_TIMEOUT_MS = 30_000
-
-export interface CloudService {
-  readonly program: ReadonlyArray<string>
-  readonly env: Readonly<Record<string, string>>
-  readonly log: string
-}
-
-interface Step {
-  readonly file: string
-  readonly args: ReadonlyArray<string>
-  readonly onFailure?: "ignore" | { readonly warn: string }
-}
-
-export interface ServiceManager {
-  readonly kind: string
-  readonly unitPath: string
-  readonly log: string
-  readonly render: (service: CloudService) => string
-  readonly stop: ReadonlyArray<Step>
-  readonly reload: ReadonlyArray<Step>
-  readonly start: ReadonlyArray<Step>
-  readonly disable: ReadonlyArray<Step>
-}
-
-export interface ServiceHost {
-  readonly platform: NodeJS.Platform
-  readonly home: string
-  readonly uid: number
-  readonly env: NodeJS.ProcessEnv
-}
-
-const systemctl = (...args: ReadonlyArray<string>): Step["args"] => ["--user", ...args]
-
-const LAUNCHD_LABEL = "ai.hinacode.serve"
+export const SERVICE_LABEL = "ai.hinacode.serve"
 const SYSTEMD_UNIT = "hinacode.service"
+const STOP_WAIT_MS = 8000
+const START_POLL_MS = 250
+const START_POLL_ATTEMPTS = 120
 
-const xmlEscape = (value: string) => value.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`)
-
-const plistString = (value: string) => `<string>${xmlEscape(value)}</string>`
-
-export const launchAgentPlist = ({ program, env, log }: CloudService) =>
-  [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
-    '<plist version="1.0">',
-    "<dict>",
-    `  <key>Label</key>${plistString(LAUNCHD_LABEL)}`,
-    "  <key>ProgramArguments</key>",
-    "  <array>",
-    ...program.map((arg) => `    ${plistString(arg)}`),
-    "  </array>",
-    "  <key>EnvironmentVariables</key>",
-    "  <dict>",
-    ...Object.entries(env).map(([name, value]) => `    <key>${xmlEscape(name)}</key>${plistString(value)}`),
-    "  </dict>",
-    "  <key>RunAtLoad</key><true/>",
-    "  <key>KeepAlive</key><true/>",
-    `  <key>StandardOutPath</key>${plistString(log)}`,
-    `  <key>StandardErrorPath</key>${plistString(log)}`,
-    "</dict>",
-    "</plist>",
-    "",
-  ].join("\n")
-
-const systemdQuote = (value: string) => `"${value.replace(/[\\"]/g, (char) => `\\${char}`).replace(/%/g, "%%")}"`
-
-const systemdArg = (value: string) => systemdQuote(value).replace(/\$/g, () => "$$")
-
-export const systemdUnit = ({ program, env, log }: CloudService) =>
-  [
-    "[Unit]",
-    "Description=HinaCode cloud",
-    "",
-    "[Service]",
-    `ExecStart=${program.map(systemdArg).join(" ")}`,
-    ...Object.entries(env).map(([name, value]) => `Environment=${systemdQuote(`${name}=${value}`)}`),
-    "Restart=always",
-    "RestartSec=5",
-    `StandardOutput=append:${log.replace(/%/g, "%%")}`,
-    `StandardError=append:${log.replace(/%/g, "%%")}`,
-    "",
-    "[Install]",
-    "WantedBy=default.target",
-    "",
-  ].join("\n")
-
-export const serviceManager = ({ platform, home, uid, env }: ServiceHost): ServiceManager => {
-  if (platform === "darwin") {
-    const unitPath = join(home, "Library", "LaunchAgents", `${LAUNCHD_LABEL}.plist`)
-    const bootout: Step = { file: "launchctl", args: ["bootout", `gui/${uid}/${LAUNCHD_LABEL}`], onFailure: "ignore" }
-    return {
-      kind: "launchd agent",
-      unitPath,
-      log: join(home, "Library", "Logs", "hinacode", "serve.log"),
-      render: launchAgentPlist,
-      stop: [bootout],
-      reload: [],
-      start: [{ file: "launchctl", args: ["bootstrap", `gui/${uid}`, unitPath] }],
-      disable: [bootout],
-    }
-  }
-  if (platform === "linux") {
-    const configHome = env["XDG_CONFIG_HOME"] || join(home, ".config")
-    const stateHome = env["XDG_STATE_HOME"] || join(home, ".local", "state")
-    return {
-      kind: "systemd user service",
-      unitPath: join(configHome, "systemd", "user", SYSTEMD_UNIT),
-      log: join(stateHome, "hinacode", "serve.log"),
-      render: systemdUnit,
-      stop: [{ file: "systemctl", args: systemctl("stop", SYSTEMD_UNIT), onFailure: "ignore" }],
-      reload: [{ file: "systemctl", args: systemctl("daemon-reload") }],
-      start: [
-        { file: "systemctl", args: systemctl("enable", "--now", SYSTEMD_UNIT) },
-        {
-          file: "loginctl",
-          args: ["--no-ask-password", "enable-linger"],
-          onFailure: {
-            warn: "It starts when you log in. Run `sudo loginctl enable-linger $USER` to start it at boot instead.",
-          },
-        },
-      ],
-      disable: [{ file: "systemctl", args: systemctl("disable", "--now", SYSTEMD_UNIT), onFailure: "ignore" }],
-    }
-  }
-  throw new Error(
-    `connect runs the cloud as a service on macOS and Linux, not ${platform}. Run hinacode serve instead.`,
-  )
+export interface ServiceSpec {
+  readonly command: ReadonlyArray<string>
+  readonly env: Readonly<Record<string, string>>
+  readonly home: string
 }
 
-export const serveProgram = (
-  process: { readonly execPath: string; readonly argv: ReadonlyArray<string> },
-  sea: boolean,
-): ReadonlyArray<string> => {
-  if (sea) return [process.execPath, "serve"]
-  const script = process.argv[1]
-  if (script === undefined) throw new Error("cannot tell which script runs hinacode")
-  if (script.split(sep).includes("_npx")) {
-    throw new Error(
-      `npx runs hinacode from a cache that npm may clear, so a service cannot point at it. Install it with \`${INSTALL_COMMAND}\`, or \`npm install -g --allow-scripts=node-pty hinacode\` and then \`hinacode connect\`.`,
-    )
+const xml = (text: string) =>
+  text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;")
+const xmlString = (text: string) => `<string>${xml(text)}</string>`
+
+export const launchdPlist = ({ command, env, home }: ServiceSpec, log: string) =>
+  [
+    `<?xml version="1.0" encoding="UTF-8"?>`,
+    `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">`,
+    `<plist version="1.0">`,
+    `<dict>`,
+    `  <key>Label</key>`,
+    `  ${xmlString(SERVICE_LABEL)}`,
+    `  <key>ProgramArguments</key>`,
+    `  <array>`,
+    ...command.map((word) => `    ${xmlString(word)}`),
+    `  </array>`,
+    `  <key>EnvironmentVariables</key>`,
+    `  <dict>`,
+    ...Object.entries({ ...env, HINACODE_SERVE_LOG: log }).flatMap(([name, value]) => [
+      `    <key>${xml(name)}</key>`,
+      `    ${xmlString(value)}`,
+    ]),
+    `  </dict>`,
+    `  <key>WorkingDirectory</key>`,
+    `  ${xmlString(home)}`,
+    `  <key>RunAtLoad</key>`,
+    `  <true/>`,
+    `  <key>KeepAlive</key>`,
+    `  <true/>`,
+    `  <key>StandardOutPath</key>`,
+    `  ${xmlString(log)}`,
+    `  <key>StandardErrorPath</key>`,
+    `  ${xmlString(log)}`,
+    `</dict>`,
+    `</plist>`,
+    ``,
+  ].join("\n")
+
+const systemdQuoted = (text: string) =>
+  `"${text.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%")}"`
+
+export const systemdUnit = ({ command, env }: ServiceSpec) =>
+  [
+    `[Unit]`,
+    `Description=HinaCode cloud`,
+    ``,
+    `[Service]`,
+    `ExecStart=${command.map((word) => systemdQuoted(word).replaceAll("$", () => "$$")).join(" ")}`,
+    ...Object.entries(env).map(([name, value]) => `Environment=${systemdQuoted(`${name}=${value}`)}`),
+    `Restart=on-failure`,
+    ``,
+    `[Install]`,
+    `WantedBy=default.target`,
+    ``,
+  ].join("\n")
+
+const isExecutable = (path: string) => {
+  try {
+    accessSync(path, constants.X_OK)
+    return true
+  } catch {
+    return false
   }
-  return [process.execPath, script, "serve"]
 }
 
-export const prepareLog = (log: string) => {
+export const serveCommand = (running: {
+  readonly sea: boolean
+  readonly execPath: string
+  readonly script: string | undefined
+  readonly executable: (path: string) => boolean
+}): Effect.Effect<ReadonlyArray<string>, CliFailure> => {
+  const program = running.sea ? running.execPath : running.script
+  const install = `Install it with \`${INSTALL_COMMAND}\`, or \`npm install -g --allow-scripts=node-pty hinacode\`.`
+  if (program === undefined || program.split(sep).includes("_npx")) {
+    return Effect.fail(usageError(`the service needs a hinacode that stays where it is. ${install}`))
+  }
+  if (!running.executable(program)) return Effect.fail(usageError(`${program} cannot run on its own. ${install}`))
+  return Effect.succeed([program, "serve"])
+}
+
+export const prepareLog = async (log: string) => {
   const dir = dirname(log)
-  mkdirSync(dir, { recursive: true, mode: 0o700 })
-  chmodSync(dir, 0o700)
-  writeFileSync(log, "", { flag: "a", mode: 0o600 })
-  chmodSync(log, 0o600)
+  await mkdir(dir, { recursive: true, mode: 0o700 })
+  await chmod(dir, 0o700)
+  await writeFile(log, "", { flag: "a", mode: 0o600 })
+  await chmod(log, 0o600)
 }
 
-const runSteps = (steps: ReadonlyArray<Step>) => {
-  for (const step of steps) {
-    try {
-      execFileSync(step.file, [...step.args], { stdio: ["ignore", "ignore", "pipe"] })
-    } catch (error) {
-      if (step.onFailure === "ignore") continue
-      if (step.onFailure !== undefined) {
-        process.stdout.write(`${step.onFailure.warn}\n`)
-        continue
-      }
-      const stderr = String((error as { stderr?: Buffer }).stderr ?? "").trim()
-      throw new Error(`${step.file} ${step.args.join(" ")} failed${stderr === "" ? "" : `: ${stderr}`}`, {
-        cause: error,
-      })
-    }
-  }
-}
+const execFileAsync = promisify(execFile)
+const exec = (file: string, args: ReadonlyArray<string>) =>
+  execFileAsync(file, [...args]).then(
+    ({ stdout }) => stdout.trim(),
+    (error: NodeJS.ErrnoException & { stderr?: string }) => {
+      throw new Error(error.stderr?.trim() || error.message, { cause: error })
+    },
+  )
+const quietly = (file: string, args: ReadonlyArray<string>) => exec(file, args).catch(() => "")
 
-const daemonPid = (userData: string) => {
+const servePid = (userData: string) => {
   try {
     const pid = Number(readFileSync(join(userData, "daemon.pid"), "utf8"))
-    return Number.isInteger(pid) && isAlive(pid) ? pid : undefined
+    return Number.isInteger(pid) && pid > 0 && isAlive(pid) ? pid : undefined
   } catch {
     return undefined
   }
 }
 
-const logTail = (log: string) => {
-  try {
-    return readFileSync(log, "utf8").trimEnd().split("\n").slice(-10).join("\n")
-  } catch {
-    return ""
+const waitUntilFree = async (userData: string) => {
+  for (let waited = 0; waited < STOP_WAIT_MS; waited += 200) {
+    if (servePid(userData) === undefined) return
+    await sleep(200)
+  }
+  const pid = servePid(userData)
+  if (pid !== undefined) {
+    throw new Error(`another hinacode serve (pid ${pid}) uses ${userData}. Stop it, then install the service again.`)
   }
 }
 
-const waitForPairing = async (
-  userData: string,
-  log: string,
-  pairingText: (userData: string) => Promise<string | undefined>,
-) => {
-  const deadline = Date.now() + SERVICE_START_TIMEOUT_MS
-  for (;;) {
-    if (daemonPid(userData) !== undefined) {
-      const text = await pairingText(userData).catch(() => undefined)
-      if (text !== undefined) return text
-    }
-    if (Date.now() > deadline) {
-      const tail = logTail(log)
-      throw new Error(
-        `the cloud did not start in ${SERVICE_START_TIMEOUT_MS / 1000} seconds. ${log} ends with:\n${tail}`,
-      )
-    }
-    await new Promise((resolve) => setTimeout(resolve, 500))
+export const waitForCloud = async (options: {
+  readonly readPairing: () => Promise<string | undefined>
+  readonly readLogTail: () => Promise<string>
+  readonly attempts?: number
+  readonly pause?: () => Promise<void>
+}): Promise<string> => {
+  const attempts = options.attempts ?? START_POLL_ATTEMPTS
+  const pause = options.pause ?? (() => sleep(START_POLL_MS))
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const text = await options.readPairing()
+    if (text !== undefined) return text
+    if (attempt + 1 < attempts) await pause()
   }
+  const tail = (await options.readLogTail()).trim()
+  const seconds = (START_POLL_ATTEMPTS * START_POLL_MS) / 1000
+  throw new Error(`the cloud did not start in ${seconds} seconds.${tail === "" ? "" : `\n${tail}`}`)
 }
 
-export const connect = async (options: {
-  readonly host: ServiceHost
-  readonly program: ReadonlyArray<string>
-  readonly userData: string
-  readonly customDataDir: boolean
-  readonly pairingText: (userData: string) => Promise<string | undefined>
-}) => {
-  const manager = serviceManager(options.host)
-  runSteps(manager.stop)
-  const other = daemonPid(options.userData)
-  if (other !== undefined) {
-    throw new Error(
-      `another hinacode serve (pid ${other}) uses ${options.userData}. Stop it, then run hinacode connect again.`,
-    )
-  }
-  const env = {
-    PATH: options.host.env["PATH"] ?? "/usr/bin:/bin",
-    ...(options.customDataDir && { HINACODE_USER_DATA: options.userData }),
-  }
-  mkdirSync(dirname(manager.unitPath), { recursive: true })
-  prepareLog(manager.log)
-  writeFileSync(manager.unitPath, manager.render({ program: options.program, env, log: manager.log }))
-  runSteps(manager.reload)
-  runSteps(manager.start)
-  const pairing = await waitForPairing(options.userData, manager.log, options.pairingText)
-  process.stdout.write(
-    [
-      `The HinaCode cloud runs as a ${manager.kind}. It restarts if it stops, and starts again after a reboot.`,
-      `Service: ${manager.unitPath}`,
-      `Log: ${manager.log}`,
-      "Remove it with `hinacode disconnect`.",
+const readRunningPairing = async (userData: string) => {
+  if (servePid(userData) === undefined) return undefined
+  const live = await Effect.runPromise(liveCloudPairing(userData))
+  return Option.isSome(live) ? pairingText(userData, live.value) : undefined
+}
+
+const fileTail = async (path: string) =>
+  readFile(path, "utf8").then(
+    (text) => text.trimEnd().split("\n").slice(-10).join("\n"),
+    () => "",
+  )
+
+const launchd = (home: string) => ({
+  plist: join(home, "Library", "LaunchAgents", `${SERVICE_LABEL}.plist`),
+  log: join(home, "Library", "Logs", "hinacode", "serve.log"),
+  domain: `gui/${process.getuid?.() ?? 0}`,
+})
+
+const systemdUnitPath = (home: string) =>
+  join(process.env["XDG_CONFIG_HOME"] || join(home, ".config"), "systemd", "user", SYSTEMD_UNIT)
+
+const lingerHint = async () => {
+  const { username } = userInfo()
+  await quietly("loginctl", ["--no-ask-password", "enable-linger"])
+  const linger = await quietly("loginctl", ["show-user", username, "--property=Linger", "--value"])
+  return linger === "no"
+    ? [`Run sudo loginctl enable-linger ${username} to start it at boot without logging in.`]
+    : []
+}
+
+const install = async (spec: ServiceSpec, userData: string): Promise<ReadonlyArray<string>> => {
+  if (process.platform === "darwin") {
+    const { plist, log, domain } = launchd(spec.home)
+    await quietly("launchctl", ["bootout", `${domain}/${SERVICE_LABEL}`])
+    await waitUntilFree(userData)
+    await mkdir(dirname(plist), { recursive: true })
+    await prepareLog(log)
+    await writeFile(plist, launchdPlist(spec, log))
+    await exec("launchctl", ["bootstrap", domain, plist])
+    const pairing = await waitForCloud({
+      readPairing: () => readRunningPairing(userData),
+      readLogTail: () => fileTail(log),
+    })
+    return [
+      `Started ${SERVICE_LABEL} from ${plist}.`,
+      `Log: ${log}`,
+      "Remove it with `hinacode service uninstall`.",
       "",
-      pairing,
-    ].join("\n"),
-  )
+      pairing.trimEnd(),
+    ]
+  }
+  const unit = systemdUnitPath(spec.home)
+  await quietly("systemctl", ["--user", "stop", SYSTEMD_UNIT])
+  await waitUntilFree(userData)
+  await mkdir(dirname(unit), { recursive: true })
+  await writeFile(unit, systemdUnit(spec))
+  await exec("systemctl", ["--user", "daemon-reload"])
+  await exec("systemctl", ["--user", "enable", "--now", SYSTEMD_UNIT])
+  const hints = await lingerHint()
+  const pairing = await waitForCloud({
+    readPairing: () => readRunningPairing(userData),
+    readLogTail: () => quietly("journalctl", ["--user", "-u", SYSTEMD_UNIT, "-n", "10", "--no-pager"]),
+  })
+  return [
+    `Started ${SYSTEMD_UNIT} from ${unit}.`,
+    `Log: journalctl --user -u hinacode -f`,
+    ...hints,
+    "Remove it with `hinacode service uninstall`.",
+    "",
+    pairing.trimEnd(),
+  ]
 }
 
-export const disconnect = (host: ServiceHost) => {
-  const manager = serviceManager(host)
-  runSteps(manager.disable)
-  rmSync(manager.unitPath, { force: true })
-  runSteps(manager.reload)
-  process.stdout.write(
-    `Removed the ${manager.kind}. The cloud's data stays in place, and \`hinacode connect\` brings it back.\n`,
-  )
+const uninstall = async (home: string): Promise<ReadonlyArray<string>> => {
+  if (process.platform === "darwin") {
+    const { plist, domain } = launchd(home)
+    await quietly("launchctl", ["bootout", `${domain}/${SERVICE_LABEL}`])
+    await rm(plist, { force: true })
+    return [`Removed ${plist}.`]
+  }
+  const unit = systemdUnitPath(home)
+  await quietly("systemctl", ["--user", "disable", "--now", SYSTEMD_UNIT])
+  await rm(unit, { force: true })
+  await exec("systemctl", ["--user", "daemon-reload"])
+  return [`Removed ${unit}.`]
 }
+
+const supported = Effect.suspend(() =>
+  process.platform === "darwin" || process.platform === "linux"
+    ? Effect.void
+    : Effect.fail(usageError("hinacode service runs on macOS and Linux")),
+)
+
+const report = (command: string, work: () => Promise<ReadonlyArray<string>>) =>
+  supported.pipe(
+    Effect.andThen(
+      Effect.tryPromise({
+        try: work,
+        catch: (error) =>
+          new CliFailure({
+            code: EXIT.failed,
+            message: `service ${command}: ${error instanceof Error ? error.message : String(error)}`,
+          }),
+      }),
+    ),
+    Effect.flatMap((lines) => Effect.sync(() => process.stdout.write(`${lines.join("\n")}\n`))),
+  )
+
+const installCommand = Command.make("install", {}, () =>
+  Effect.gen(function* () {
+    const userData = resolve(yield* cloudData)
+    const command = yield* serveCommand({
+      sea: isSea(),
+      execPath: process.execPath,
+      script: process.argv[1],
+      executable: isExecutable,
+    })
+    const env = { PATH: process.env["PATH"] || "/usr/bin:/bin", HINACODE_USER_DATA: userData }
+    yield* report("install", () => install({ command, env, home: homedir() }, userData))
+  }),
+).pipe(
+  Command.withDescription(
+    "Run hinacode serve as a user service that starts at boot or login and restarts when it stops, wait until it listens, and print its pairing URLs. Run it again to rewrite and restart the service.",
+  ),
+)
+
+const uninstallCommand = Command.make("uninstall", {}, () => report("uninstall", () => uninstall(homedir()))).pipe(
+  Command.withDescription("Stop the service and remove it. The data directory stays."),
+)
+
+export const service = Command.make("service").pipe(
+  Command.withDescription("Install or remove hinacode serve as a service on this machine."),
+  Command.withSubcommands([installCommand, uninstallCommand]),
+)

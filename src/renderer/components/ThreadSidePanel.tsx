@@ -2,15 +2,18 @@ import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import { cn } from "cn"
 import { createElement, type RefObject, Suspense, useEffect, useRef } from "react"
 import type { Thread } from "../../shared/domain.ts"
-import { usePanelLayout, useSidePanelMaxWidth } from "../lib/panelLayout.ts"
+import { useKeymap } from "../keybindings/useKeybindings.ts"
+import { usePanelLayout } from "../lib/panelLayout.ts"
 import { SIDE_PANEL_BOUNDS } from "../lib/panelSize.ts"
 import { m } from "../paraglide/messages.js"
 import { selectSidePanelView, useSidePanelExpanded, useUi } from "../stores/ui.ts"
-import { ResizeHandle } from "./ResizeHandle.tsx"
+import { WorkspaceSash } from "./WorkspaceSash.tsx"
 import { useThreadEnvironment } from "../lib/environments.ts"
 import { ActivityBar } from "./sidePanel/ActivityBar.tsx"
 import { type SidePanelView, useSidePanelViews, viewById } from "./sidePanel/views.ts"
+import { ChordKeys } from "./ChordKeys.tsx"
 import { Button } from "./ui/button.tsx"
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
 import { FullscreenExitIcon, FullscreenIcon, SidebarFillIcon } from "@hinacode/icons"
 
 const returnFocusToComposer = (panel: HTMLElement | null) => () => {
@@ -29,11 +32,8 @@ export function ThreadSidePanel({ thread, compact = false }: { thread: Thread; c
   return (
     <aside
       aria-label={m.panel_label()}
-      className={cn(
-        "flex min-h-0 shrink-0",
-        compact ? "w-full flex-1" : "border-l border-border",
-        expanded && "min-w-0 flex-1 shrink",
-      )}
+      data-side-panel
+      className={cn("flex min-h-0 min-w-0", compact ? "w-full flex-1" : "border-l border-border", expanded && "flex-1")}
     >
       {shown && <ViewContent thread={thread} view={view} panelId={panelId} compact={compact} expanded={expanded} />}
       <ActivityBar threadId={thread.id} views={views} selected={shown ? view.id : null} panelId={panelId} />
@@ -51,7 +51,6 @@ interface ViewContentProps {
 
 function ViewContent({ thread, view, panelId, compact, expanded }: ViewContentProps) {
   const viewId = view.id
-  const maximum = useSidePanelMaxWidth()
   const content = createElement(view.component, { thread })
   const header = view.header && createElement(view.header, { thread })
   const width = useUi((state) => state.sidePanelWidth)
@@ -79,18 +78,12 @@ function ViewContent({ thread, view, panelId, compact, expanded }: ViewContentPr
       role="tabpanel"
       tabIndex={-1}
       aria-label={view.title()}
-      style={fills ? undefined : { width: width ?? undefined, maxWidth: maximum }}
-      className={cn("relative flex min-h-0 min-w-0 flex-col outline-none", fills ? "flex-1" : "w-96 max-w-[50vw]")}
+      data-workspace-pane={fills ? undefined : "side-panel"}
+      style={fills ? undefined : { width: width ?? undefined, minWidth: SIDE_PANEL_BOUNDS.min }}
+      className={cn("relative flex min-h-0 min-w-0 flex-col outline-none", fills ? "flex-1" : "w-96")}
     >
       {!fills && (
-        <ResizeHandle
-          label={m.panel_resize()}
-          edge="left"
-          targetRef={ref}
-          bounds={{ min: SIDE_PANEL_BOUNDS.min, max: maximum }}
-          onResize={setWidth}
-          onReset={() => setWidth(null)}
-        />
+        <WorkspaceSash label={m.panel_resize()} pane="side-panel" edge="left" onReset={() => setWidth(null)} />
       )}
       <header
         className={cn(
@@ -133,6 +126,7 @@ export function PanelToggle({
   closeDialog?: boolean
   className?: string
 }) {
+  const chord = useKeymap()["sidePanel.toggle"]
   const label = expanded ? m.panel_hide() : m.panel_show()
   const button = (
     <Button
@@ -141,12 +135,20 @@ export function PanelToggle({
       size="icon-sm"
       className={className}
       aria-label={label}
-      title={label}
       aria-expanded={expanded}
       onClick={closeDialog ? undefined : onToggle}
     >
       <SidebarFillIcon aria-hidden className="-scale-x-100" />
     </Button>
   )
-  return closeDialog ? <DialogPrimitive.Close render={button} /> : button
+  const trigger = closeDialog ? <DialogPrimitive.Close render={button} /> : button
+  return (
+    <Tooltip>
+      <TooltipTrigger render={trigger} />
+      <TooltipContent side="bottom">
+        {label}
+        {chord && <ChordKeys chord={chord} />}
+      </TooltipContent>
+    </Tooltip>
+  )
 }

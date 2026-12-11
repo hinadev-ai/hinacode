@@ -1,6 +1,5 @@
 # Cloud as an executable
 
-Status: Shipped
 Date: 2026-11-11
 
 ## Problem

@@ -98,8 +98,24 @@ export const indicatorGlyph = (theme: Palette, { icon, tone }: { icon: IconName;
 })
 
 export const ProviderColors = {
-  light: { claude: "#c15f3c", codex: Colors.light.text, muse: "#0064e0", opencode: "#a16207", magpie: Colors.light.text },
-  dark: { claude: "#d97757", codex: Colors.dark.text, muse: "#0081fb", opencode: "#eab308", magpie: Colors.dark.text },
+  light: {
+    claude: "#c15f3c",
+    codex: Colors.light.text,
+    muse: "#0064e0",
+    opencode: "#a16207",
+    magpie: Colors.light.text,
+    pi: Colors.light.text,
+    antigravity: Colors.light.text,
+  },
+  dark: {
+    claude: "#d97757",
+    codex: Colors.dark.text,
+    muse: "#0081fb",
+    opencode: "#eab308",
+    magpie: Colors.dark.text,
+    pi: Colors.dark.text,
+    antigravity: Colors.dark.text,
+  },
 } as const
 
 export const SyntaxColors = {
@@ -153,6 +169,7 @@ export const ChartColors = {
 export const mono = Platform.select({ ios: "Menlo", android: "JetBrains Mono", default: "ui-monospace, Menlo, monospace" })
 
 export const HIT = 44
+export const BAR_TEXT_MAX_SCALE = 1.3
 
 export const PILL_HEIGHT = 20
 

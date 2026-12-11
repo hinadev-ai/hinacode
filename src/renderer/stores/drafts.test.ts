@@ -29,7 +29,13 @@ describe("useDrafts", () => {
     const { setText, addAttachments } = useDrafts.getState()
     setText("a", "hello")
     addAttachments("a", [attachment("x")])
-    expect(draftOf("a")).toStrictEqual({ text: "hello", attachments: [attachment("x")], workspace: null, comments: [] })
+    expect(draftOf("a")).toStrictEqual({
+      text: "hello",
+      attachments: [attachment("x")],
+      workspace: null,
+      comments: [],
+      quotes: [],
+    })
     expect(draftOf("b")).toStrictEqual(emptyDraft)
   })
 
@@ -51,11 +57,26 @@ describe("useDrafts", () => {
     expect(draftOf("b").text).toBe("why did this fail?\n```text\nexit 1\n```\n")
   })
 
+  test("a quoted reply alone is something to send, and blank selections add nothing", () => {
+    const { addQuote } = useDrafts.getState()
+    addQuote("a", "   \n\t")
+    expect(useDrafts.getState().byThreadId["a"]).toBeUndefined()
+    addQuote("a", "keep the retry")
+    expect(draftOf("a").quotes.map((quote) => quote.text)).toStrictEqual(["keep the retry"])
+    expect(hasContent(draftOf("a"))).toBe(true)
+  })
+
   test("take empties the draft and returns what was in it", () => {
     const { setText, addAttachments, take } = useDrafts.getState()
     setText("a", "hello")
     addAttachments("a", [attachment("x")])
-    expect(take("a")).toStrictEqual({ text: "hello", attachments: [attachment("x")], workspace: null, comments: [] })
+    expect(take("a")).toStrictEqual({
+      text: "hello",
+      attachments: [attachment("x")],
+      workspace: null,
+      comments: [],
+      quotes: [],
+    })
     expect(draftOf("a")).toStrictEqual(emptyDraft)
   })
 
@@ -80,6 +101,7 @@ describe("useDrafts", () => {
       attachments: [attachment("x"), attachment("y")],
       workspace: null,
       comments: [],
+      quotes: [],
     })
   })
 

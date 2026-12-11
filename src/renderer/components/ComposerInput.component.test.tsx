@@ -82,8 +82,8 @@ const renderComposer = () =>
 
 const type = (text: string) => cdp().send("Input.insertText", { text })
 
-const press = async (key: "Enter" | "Backspace" | "Tab" | "Home" | "ArrowLeft", modifiers = 0) => {
-  const code = { Enter: 13, Backspace: 8, Tab: 9, Home: 36, ArrowLeft: 37 }[key]
+const press = async (key: "Enter" | "Backspace" | "Tab" | "Home" | "ArrowLeft" | "Escape", modifiers = 0) => {
+  const code = { Enter: 13, Backspace: 8, Tab: 9, Home: 36, ArrowLeft: 37, Escape: 27 }[key]
   const event = { key, code: key, windowsVirtualKeyCode: code, modifiers }
   await cdp().send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...event })
   await cdp().send("Input.dispatchKeyEvent", { type: "keyUp", ...event })
@@ -298,6 +298,24 @@ test("suggests the thread's terminals for @ and inserts the picked one as a ment
   await expect
     .poll(() => [...document.querySelectorAll(".cm-line .text-syntax-token")].map((mark) => mark.textContent))
     .toStrictEqual(["@terminal:term-b"])
+})
+
+test("keeps a dismissed list closed only until its trigger is gone", async () => {
+  await renderComposer()
+  await page.getByRole("combobox", { name: "Message" }).click()
+  const mentions = page.getByRole("listbox", { name: "Mentions" })
+
+  await type("@")
+  await expect.element(mentions).toBeVisible()
+  await press("Escape")
+  await expect.element(mentions).not.toBeInTheDocument()
+  await type("p")
+  await expect.element(mentions).not.toBeInTheDocument()
+
+  await press("Backspace")
+  await press("Backspace")
+  await type("@")
+  await expect.element(mentions).toBeVisible()
 })
 
 const paste = (data: Record<string, string>) => {

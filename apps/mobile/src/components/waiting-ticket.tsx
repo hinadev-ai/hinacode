@@ -5,7 +5,7 @@ import { useState } from "react"
 import { Pressable, StyleSheet, Text, View } from "react-native"
 import { Icon } from "@/components/icon"
 import { Spinner } from "@/components/motion"
-import { ApprovalCard, QuestionCard } from "@/components/request-cards"
+import { ApprovalCard, InterruptedCallout, QuestionCard } from "@/components/request-cards"
 import { mono, radius, subheading } from "@/constants/theme"
 import { useNow } from "@/hooks/use-now"
 import { useTheme } from "@/hooks/use-theme"
@@ -35,6 +35,8 @@ export function WaitingSection({ threads }: { threads: readonly Thread[] }) {
         <Pressable
           testID="waiting-show-all"
           accessibilityRole="button"
+          accessibilityLabel={copy("mobile_home_show_all")}
+          accessibilityHint={copy("mobile_home_show_all_hint", { count: String(threads.length) })}
           onPress={() => setExpanded(true)}
           style={({ pressed }) => [styles.showAll, pressed && { backgroundColor: theme.surface }]}
         >
@@ -56,6 +58,12 @@ function WaitingTicket({ thread }: { thread: Thread }) {
   const requests = openRequests(history)
   const first = requests[0]
   const header = <TicketHeader thread={thread} />
+  if (first === undefined && thread.status === "interrupted")
+    return (
+      <View testID="waiting-ticket" style={styles.ticket}>
+        <InterruptedCallout thread={thread} header={header} />
+      </View>
+    )
   if (first === undefined)
     return (
       <View testID="waiting-ticket" style={[styles.bare, { borderColor: theme.border, backgroundColor: theme.card }]}>
@@ -68,6 +76,7 @@ function WaitingTicket({ thread }: { thread: Thread }) {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={copy("mobile_home_open_ticket", { title: thread.title || copy("mobile_home_untitled") })}
+            hitSlop={{ top: 6, bottom: 6 }}
             onPress={() => openThread(thread.id)}
             style={({ pressed }) => [styles.status, pressed && styles.pressed]}
           >

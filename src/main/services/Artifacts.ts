@@ -2,8 +2,10 @@ import { watch } from "node:fs"
 import { mkdir } from "node:fs/promises"
 import {
   ArtifactConflictError,
+  ArtifactDataConflictError,
   ArtifactError,
   type ArtifactStore,
+  type DataWrite,
   DOCUMENT_ENTRY,
   isArtifactId,
   openArtifactStore,
@@ -14,6 +16,10 @@ import {
 import { Context, Effect, Layer, Schema } from "effect"
 import type {
   Artifact,
+  ArtifactRecord,
+  DataReadRequest,
+  DataWriteRequest,
+  DataWriteResult,
   DocumentContent,
   DocumentSaveResult,
   WhiteboardContent,
@@ -26,9 +32,14 @@ import { Events } from "./Events.ts"
 
 const MANIFEST = "artifact.json"
 const FEEDBACK = "feedback.json"
+const DATA = "data.json"
 const ANNOUNCE_DEBOUNCE_MS = 50
 
 export class DocumentImageError extends Schema.TaggedError<DocumentImageError>()("DocumentImageError", {
+  message: Schema.String,
+}) {}
+
+export class ArtifactDataError extends Schema.TaggedError<ArtifactDataError>()("ArtifactDataError", {
   message: Schema.String,
 }) {}
 
@@ -61,6 +72,10 @@ export class Artifacts extends Context.Service<
       readonly id: string
       readonly dataUrl: string
     }) => Effect.Effect<{ readonly path: string }, NotFoundError | DocumentImageError>
+    readonly readData: (
+      input: DataReadRequest,
+    ) => Effect.Effect<ReadonlyArray<ArtifactRecord>, NotFoundError | ArtifactDataError>
+    readonly writeData: (input: DataWriteRequest) => Effect.Effect<DataWriteResult, NotFoundError | ArtifactDataError>
   }
 >()("hinacode/Artifacts") {}
 
@@ -110,6 +125,10 @@ const make = (root: string) =>
           schedule(`${feedback}/${FEEDBACK}`, () =>
             Effect.runFork(events.publish({ type: "artifact.feedback", id: feedback })),
           )
+        }
+        const data = ownerOf(name, DATA)
+        if (data !== undefined) {
+          schedule(`${data}/${DATA}`, () => Effect.runFork(events.publish({ type: "artifact.data", id: data })))
         }
       })
       watcher.on("error", (cause) => Effect.runFork(Effect.logWarning("stopped watching artifacts", root, cause)))
@@ -271,6 +290,33 @@ const make = (root: string) =>
         return { path }
       })
 
+    const onPage = <A>(id: string, run: () => Promise<A>) =>
+      Effect.gen(function* () {
+        if ((yield* Effect.promise(() => store.get(id))) === null) {
+          return yield* new NotFoundError({ entity: "artifact", id })
+        }
+        return yield* Effect.tryPromise({ try: run, catch: (cause) => cause }).pipe(
+          Effect.catch((cause) =>
+            cause instanceof ArtifactError
+              ? Effect.fail(new ArtifactDataError({ message: cause.message }))
+              : Effect.die(cause),
+          ),
+        )
+      })
+
+    const readData = ({ id, ...filter }: DataReadRequest) => onPage(id, () => store.readData(id, filter))
+
+    const writeData = ({ id, ...write }: DataWriteRequest) =>
+      onPage(id, async (): Promise<DataWriteResult> => {
+        try {
+          const record = await store.writeData(id, write as DataWrite)
+          return record === null ? { type: "removed" } : { type: "written", record }
+        } catch (error) {
+          if (error instanceof ArtifactDataConflictError) return { type: "conflict", current: error.current }
+          throw error
+        }
+      })
+
     return Artifacts.of({
       store,
       list: Effect.promise(() => store.list()),
@@ -285,6 +331,8 @@ const make = (root: string) =>
       saveWhiteboard,
       rename,
       addDocumentImage,
+      readData,
+      writeData,
     })
   })
 

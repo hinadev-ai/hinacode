@@ -9,12 +9,13 @@ import type { Duplex } from "node:stream"
 import { getCACertificates, setDefaultCACertificates } from "node:tls"
 import { afterAll, beforeAll, describe, expect, test } from "@effect/vitest"
 import { vi } from "vitest"
-import { Clock, type Duration, Effect, Layer, ManagedRuntime, Option, Schema, Stream } from "effect"
+import { Clock, type Duration, Effect, Layer, ManagedRuntime, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { WebSocket, WebSocketServer } from "ws"
 import { SqlClient } from "effect/sql"
 import { unlistedModel } from "../../shared/agent.ts"
-import { clientProof, newNonce, serverProof } from "../../shared/proof.ts"
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js"
+import { type Channel, encodeKey, generateKeyPair, type KeyPair, REMOTE_PROLOGUE, respond } from "../../shared/noise.ts"
 import type { RelayMachine } from "../../shared/relayMachines.ts"
 import { EVENT_CHANNEL, RPC_CHANNEL } from "../../shared/channels.ts"
 import {
@@ -26,6 +27,9 @@ import {
 } from "../../shared/contract.ts"
 import {
   type ClientFrame,
+  CLOSE_HANDSHAKE_FAILED,
+  CLOSE_PAIRING_RESET,
+  CLOSE_UNAUTHORIZED,
   DIRECT_CHECK_INTERVAL_MS,
   pairingUrl,
   RELAY_DELAY_MS,
@@ -37,16 +41,18 @@ import { ClaudeProvider } from "../agents/claude/index.ts"
 import { CodexProvider } from "../agents/codex/index.ts"
 import { MuseProvider } from "../agents/muse/index.ts"
 import { OpencodeProvider } from "../agents/opencode/index.ts"
+import { PiProvider } from "../agents/pi/index.ts"
+import { AntigravityProvider } from "../agents/antigravity/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import type { AgentProvider } from "../agents/provider.ts"
 import { registerIpc } from "../ipc.ts"
-import { CLOSE_TOKEN_ROTATED, CLOSE_UNAUTHORIZED } from "../../shared/transport.ts"
 import { RemoteAccess } from "../remote/access.ts"
+import { localAddresses } from "../network.ts"
 import { unusedLoopbackPort } from "../remote/testing.ts"
 import { makeTestAppLayer } from "../testing.ts"
 import { Artifacts } from "./Artifacts.ts"
 import { ClientSettings } from "./ClientSettings.ts"
-import { Environments, type ForwardedCall } from "./Environments.ts"
+import { Environments, type ForwardedCall, LocalAddresses } from "./Environments.ts"
 import { Events, PushBroadcast, WindowPush } from "./Events.ts"
 import { Secrets } from "./Secrets.ts"
 import { Settings } from "./Settings.ts"
@@ -111,6 +117,8 @@ const providers = Layer.mergeAll(
   Layer.succeed(MuseProvider, provider("muse")),
   Layer.succeed(OpencodeProvider, provider("opencode")),
   Layer.succeed(MagpieProvider, provider("magpie")),
+  Layer.succeed(PiProvider, provider("pi")),
+  Layer.succeed(AntigravityProvider, provider("antigravity")),
 )
 
 const makeCloudEvents = () => {
@@ -186,13 +194,14 @@ const setCloudRemote = (enabled: boolean) =>
     Settings.use((settings) => settings.set({ remote: { enabled, bindHost: "127.0.0.1", port: cloudPort } })),
   )
 
-const cloudPairing = async (options: { token?: string; hosts?: [string, ...Array<string>] } = {}) => {
+const cloudPairing = async (options: { key?: string; hosts?: [string, ...Array<string>] } = {}) => {
   const pairing = await cloud.runPromise(RemoteAccess.use((remote) => remote.pairing))
   return pairingUrl({
     hosts: options.hosts ?? ["127.0.0.1", "192.0.2.1"],
     port: pairing.port,
-    token: options.token ?? pairing.token,
     relay: null,
+    key: options.key ?? pairing.key,
+    secret: pairing.secret,
   })
 }
 
@@ -251,33 +260,40 @@ describe("desktop environments", () => {
   let localThread = ""
   let cloudThread = ""
 
-  test("refuses a URL that is not a pairing URL and a token the cloud does not accept", async () => {
+  test("refuses a URL that is not a pairing URL and a key the cloud does not hold", async () => {
     expect(failure(await invoke("environments.add", { name: "home", pairingUrl: "https://example.com" })).tag).toBe(
       "InvalidPairingUrl",
     )
     const wrong = await invoke("environments.add", {
       name: "home",
-      pairingUrl: await cloudPairing({ token: "not-the-token", hosts: ["127.0.0.1"] }),
+      pairingUrl: await cloudPairing({ key: encodeKey(generateKeyPair().publicKey), hosts: ["127.0.0.1"] }),
     })
-    expect(failure(wrong)).toMatchObject({ tag: "EnvironmentUnauthorized" })
+    expect(failure(wrong)).toMatchObject({
+      tag: "EnvironmentUnauthorized",
+      message: expect.stringContaining("did not accept"),
+    })
     expect(result(await invoke("environments.list", undefined)).clouds).toStrictEqual([])
   })
 
-  test("pairs a cloud under its own id, keeps the token out of the row, and pairing again keeps one row", async () => {
+  test("pairs a cloud under its own id with the secret once, and pairing again keeps one row", async () => {
     const identity = await cloud.runPromise(RemoteAccess.use((remote) => Effect.succeed(remote.identity)))
     const pairing = await cloud.runPromise(RemoteAccess.use((remote) => remote.pairing))
     const added = result(await invoke("environments.add", { name: "home-server", pairingUrl: await cloudPairing() }))
     expect(added).toMatchObject({ id: identity.id, name: "home-server", host: "127.0.0.1", port: cloudPort })
     cloudId = added.id
     await pushedEventually(statusOf(cloudId, "connected"))
+    expect((await cloud.runPromise(RemoteAccess.use((remote) => remote.pairing))).secret).not.toBe(pairing.secret)
+    expect((await cloud.runPromise(RemoteAccess.use((remote) => remote.devices))).devices).toHaveLength(1)
 
     const again = result(await invoke("environments.add", { name: "", pairingUrl: await cloudPairing() }))
     expect(again).toMatchObject({ id: cloudId, name: "home-server" })
 
-    const rows = await desktop.runPromise(Effect.flatMap(SqlClient.SqlClient, (sql) => sql`SELECT * FROM environment`))
-    expect(rows).toHaveLength(1)
-    expect(JSON.stringify(rows)).not.toContain(pairing.token)
-    expect(await desktop.runPromise(Secrets.use((secrets) => secrets.has(`environment.${cloudId}.token`)))).toBe(true)
+    const rows = await desktop.runPromise(
+      Effect.flatMap(SqlClient.SqlClient, (sql) => sql`SELECT host_key, verified FROM environment`),
+    )
+    expect(rows).toStrictEqual([{ hostKey: pairing.key, verified: 1 }])
+    expect(await desktop.runPromise(Secrets.use((secrets) => secrets.has(`environment.${cloudId}.token`)))).toBe(false)
+    expect((await cloud.runPromise(RemoteAccess.use((remote) => remote.devices))).devices).toHaveLength(1)
     await vi.waitFor(async () =>
       expect(result(await invoke("environments.list", undefined)).clouds).toMatchObject([
         { id: cloudId, status: "connected", lastSeenAt: expect.any(String) },
@@ -467,7 +483,58 @@ describe("desktop environments", () => {
     expect(result(await invoke("remote.status", undefined, cloudId))).toMatchObject({ listening: true, connected: 1 })
   })
 
-  test("removing a cloud forgets it and its token", async () => {
+  test("a device hub on an older release is named as a version mismatch instead of a schema error", async () => {
+    const older = await scriptedCloud("older-hub", {})
+    result(await invoke("environments.add", { name: "", pairingUrl: older.pairingUrl }))
+    await pushedEventually(statusOf("older-hub", "connected"))
+    const setDevicesOn = (devicesOn: string | null) =>
+      desktop.runPromise(
+        Settings.use((settings) =>
+          Effect.flatMap(settings.get, ({ experimental }) =>
+            settings.set({ experimental: { ...experimental, devices: true, devicesOn } }),
+          ),
+        ),
+      )
+    await setDevicesOn("older-hub")
+    try {
+      const listed = invoke("devices.list", { threadId: localThread })
+      await vi.waitFor(() => expect(older.calls.map((call) => call.method)).toContain("devices.list"))
+      const call = older.calls.find((each) => each.method === "devices.list")!
+      const shapeBeforeChecks = {
+        ios: { kind: "ready" },
+        android: { kind: "ready" },
+        simslim: true,
+        devices: [],
+        models: [],
+      }
+      older.send({ type: "result", id: call.id, envelope: { result: shapeBeforeChecks } })
+
+      expect(failure(await listed)).toStrictEqual({ tag: "EnvironmentVersionMismatch", message: "older-hub" })
+    } finally {
+      await setDevicesOn(null)
+      await invoke("environments.remove", { id: "older-hub" })
+      older.stop()
+    }
+  })
+
+  test("a machine on another release drops out of a merged list instead of breaking it", async () => {
+    const older = await scriptedCloud("older-desk", {})
+    result(await invoke("environments.add", { name: "", pairingUrl: older.pairingUrl }))
+    await pushedEventually(statusOf("older-desk", "connected"))
+    try {
+      const listed = invoke("projects.list", undefined)
+      await vi.waitFor(() => expect(older.calls.map((call) => call.method)).toContain("projects.list"))
+      const call = older.calls.find((each) => each.method === "projects.list")!
+      older.send({ type: "result", id: call.id, envelope: { result: [{ id: "old", title: "from another release" }] } })
+
+      expect(result(await listed).map((project) => project.name)).toStrictEqual(["here", "there"])
+    } finally {
+      await invoke("environments.remove", { id: "older-desk" })
+      older.stop()
+    }
+  })
+
+  test("removing a cloud forgets it and its pairing secret", async () => {
     result(await invoke("environments.remove", { id: cloudId }))
     expect(result(await invoke("environments.list", undefined))).toStrictEqual({ clouds: [] })
     expect(await desktop.runPromise(Secrets.use((secrets) => secrets.has(`environment.${cloudId}.token`)))).toBe(false)
@@ -486,19 +553,26 @@ interface ScriptedOptions {
   readonly holdUpgrades?: boolean
   readonly answeredUpgrades?: number
   readonly refuse?: boolean
-  readonly noChallenge?: boolean
+  readonly silentRelay?: boolean
+  readonly hostKey?: KeyPair
 }
 
-const SCRIPTED_TOKEN = "token"
+type ScriptedHello = Extract<ClientFrame, { type: "hello" }>
+
+const SCRIPTED_SECRET = "scripted-secret"
+const utf8 = new TextDecoder()
+const seal = (channel: Channel, frame: ServerFrame) => channel.encrypt(utf8ToBytes(JSON.stringify(frame)))
 
 const scriptedCloud = async (id: string, options: ScriptedOptions) => {
   let version = options.version ?? REMOTE_PROTOCOL_VERSION
+  let hostKey = options.hostKey ?? generateKeyPair()
   const http = options.tls === undefined ? createHttpServer() : createHttpsServer(options.tls)
   const server = new WebSocketServer({ noServer: true, autoPong: options.autoPong ?? true })
   const held: Array<Duplex> = []
   const waiting: Array<() => void> = []
   let upgrades = 0
   let dials = 0
+  let blackholed = false
   http.on("connection", () => dials++)
   http.on("upgrade", (request, socket, head) => {
     upgrades++
@@ -508,49 +582,58 @@ const scriptedCloud = async (id: string, options: ScriptedOptions) => {
       if (socket.destroyed) return
       server.handleUpgrade(request, socket, head, (ws) => server.emit("connection", ws, request))
     }
-    if (!options.holdUpgrades) return answer()
+    if (!options.holdUpgrades && !blackholed) return answer()
     held.push(socket)
     waiting.push(answer)
     // FIXME: an upgraded socket has left Node's HTTP parser, so a client hang-up only ends its half
     socket.on("end", () => socket.destroy())
   })
   const calls: Array<Extract<ClientFrame, { type: "call" }>> = []
-  const auths: Array<string> = []
-  const received: Array<unknown> = []
+  const hellos: Array<ScriptedHello> = []
+  const received: Array<ClientFrame> = []
+  const plaintext: Array<string> = []
+  let handshakes = 0
   let connections = 0
-  let current: WebSocket | undefined
+  let current: { readonly socket: WebSocket; readonly channel: Channel } | undefined
   let holdReady = false
   let heldReady: ServerFrame | undefined
-  let forgeProof = false
   server.on("connection", (socket) => {
     connections++
-    const challenge = newNonce()
-    if (!options.noChallenge) socket.send(JSON.stringify({ type: "challenge", nonce: challenge } satisfies ServerFrame))
-    socket.on("message", (raw) => {
-      const frame = JSON.parse(String(raw)) as ClientFrame
+    socket.send(JSON.stringify({ type: "challenge", nonce: bytesToHex(generateKeyPair().publicKey) }))
+    let channel: Channel | null = null
+    socket.on("message", (raw: Buffer, isBinary) => {
+      if (!isBinary) return void plaintext.push(String(raw))
+      if (channel === null) {
+        handshakes++
+        try {
+          const responder = respond({ prologue: REMOTE_PROLOGUE, local: hostKey, message: raw })
+          const replied = responder.reply(new Uint8Array(0))
+          channel = replied.channel
+          socket.send(replied.message)
+        } catch {
+          socket.close(CLOSE_HANDSHAKE_FAILED)
+        }
+        return
+      }
+      const frame = JSON.parse(utf8.decode(channel.decrypt(raw))) as ClientFrame
       received.push(frame)
       if (frame.type === "call") calls.push(frame)
-      if (frame.type !== "auth") return
-      if ("token" in frame) auths.push(frame.token)
-      else
-        auths.push(frame.proof === clientProof(SCRIPTED_TOKEN, challenge, frame.nonce) ? SCRIPTED_TOKEN : "wrong proof")
-      if (options.refuse || auths.at(-1) === "wrong proof") return socket.close(CLOSE_UNAUTHORIZED)
-      current = socket
-      const relay = options.relay ?? (options.tls === undefined ? undefined : `127.0.0.1:${port}`)
-      const proof =
-        "nonce" in frame
-          ? serverProof(forgeProof ? "not-the-token" : SCRIPTED_TOKEN, frame.nonce, challenge)
-          : undefined
+      if (frame.type !== "hello") return
+      hellos.push(frame)
+      if (options.refuse) return socket.close(CLOSE_UNAUTHORIZED)
+      current = { socket, channel }
+      const relay = options.silentRelay
+        ? undefined
+        : (options.relay ?? (options.tls === undefined ? undefined : `127.0.0.1:${port}`))
       const ready: ServerFrame = {
         type: "ready",
         version,
         environment: { id, name: id },
         features: options.features ?? ["heartbeat", "call-keys", "some-future-feature"],
         ...(relay === undefined ? {} : { relay }),
-        ...(proof === undefined ? {} : { proof }),
       }
       if (holdReady) heldReady = ready
-      else socket.send(JSON.stringify(ready))
+      else socket.send(seal(channel, ready))
     })
   })
   await new Promise<void>((resolve) =>
@@ -560,10 +643,19 @@ const scriptedCloud = async (id: string, options: ScriptedOptions) => {
   return {
     port,
     relay: `127.0.0.1:${port}`,
-    pairingUrl: pairingUrl({ hosts: ["127.0.0.1"], port, token: SCRIPTED_TOKEN, relay: null }),
+    hostKey: () => hostKey,
+    pairingUrl: pairingUrl({
+      hosts: ["127.0.0.1"],
+      port,
+      relay: null,
+      key: encodeKey(hostKey.publicKey),
+      secret: SCRIPTED_SECRET,
+    }),
     calls,
-    auths,
+    hellos,
     received,
+    plaintext,
+    handshakes: () => handshakes,
     connections: () => connections,
     upgrades: () => upgrades,
     dials: () => dials,
@@ -575,18 +667,22 @@ const scriptedCloud = async (id: string, options: ScriptedOptions) => {
       holdReady = true
     },
     hasHeldReady: () => heldReady !== undefined,
-    forgeProof: () => {
-      forgeProof = true
+    rekey: () => {
+      hostKey = generateKeyPair()
     },
     releaseReady: () => {
-      current!.send(JSON.stringify(heldReady))
+      current!.socket.send(seal(current!.channel, heldReady!))
       heldReady = undefined
     },
     update: () => {
       version = REMOTE_PROTOCOL_VERSION
     },
-    socket: () => current!,
-    send: (frame: ServerFrame) => current!.send(JSON.stringify(frame)),
+    socket: () => current!.socket,
+    blackhole: () => {
+      blackholed = true
+      for (const client of server.clients) (client as unknown as { _socket: Duplex })._socket.pause()
+    },
+    send: (frame: ServerFrame) => current!.socket.send(seal(current!.channel, frame)),
     stop: () => {
       http.close()
       for (const socket of server.clients) socket.terminate()
@@ -629,6 +725,7 @@ const trustedLoopbackCertificate = () => {
 describe("desktop environments over a flaky link", () => {
   let clocked: ManagedRuntime.ManagedRuntime<Environments | TestClock.TestClock, unknown>
   let tls: { readonly key: string; readonly cert: string }
+  let addresses: ReadonlySet<string> | null = null
 
   const forward = (environmentId: string, call: ForwardedCall) =>
     clocked.runPromise(Environments.use((environments) => environments.forward(environmentId, call)))
@@ -659,7 +756,10 @@ describe("desktop environments over a flaky link", () => {
     tls = trustedLoopbackCertificate()
     mkdirSync(join(dir, "clocked"))
     clocked = ManagedRuntime.make(
-      makeDesktop(join(dir, "clocked", "hinacode.sqlite")).pipe(Layer.provideMerge(TestClock.layer())),
+      makeDesktop(join(dir, "clocked", "hinacode.sqlite")).pipe(
+        Layer.provideMerge(TestClock.layer()),
+        Layer.provideMerge(Layer.succeed(LocalAddresses, () => addresses ?? localAddresses())),
+      ),
     )
   })
 
@@ -667,27 +767,47 @@ describe("desktop environments over a flaky link", () => {
 
   test("a mutation whose answer was lost is sent again once under the same key, ahead of calls made offline", async () => {
     const scripted = await pair("flaky")
-    const update = forward("flaky", { method: "threads.update", payload: { id: "t1", title: "once" } })
+    const update = forward("flaky", { method: "projects.delete", payload: { id: "p1" } })
     await vi.waitFor(() => expect(scripted.calls).toHaveLength(1))
     scripted.socket().terminate()
     await pushedEventually(statusOf("flaky", "offline"))
-    const read = forward("flaky", { method: "settings.get", payload: undefined })
+    const read = forward("flaky", { method: "projects.list", payload: undefined })
 
     await reconnectUntil(() => expect(scripted.calls).toHaveLength(3))
-    const [first, again, settings] = scripted.calls
+    const [first, again, list] = scripted.calls
     expect(first!.key).toStrictEqual(expect.any(String))
-    expect([again, settings].map((call) => [call!.method, call!.key])).toStrictEqual([
-      ["threads.update", first!.key],
-      ["settings.get", undefined],
+    expect([again, list].map((call) => [call!.method, call!.key])).toStrictEqual([
+      ["projects.delete", first!.key],
+      ["projects.list", undefined],
     ])
 
-    scripted.send({ type: "result", id: again!.id, envelope: { result: { id: "t1", title: "once" } } })
-    scripted.send({ type: "result", id: settings!.id, envelope: { result: { textGenerationModel: "m" } } })
-    expect(await update).toStrictEqual({ result: { id: "t1", title: "once" } })
-    expect(await read).toStrictEqual({ result: { textGenerationModel: "m" } })
+    scripted.send({ type: "result", id: again!.id, envelope: { result: null } })
+    scripted.send({ type: "result", id: list!.id, envelope: { result: [] } })
+    expect(await update).toStrictEqual({ result: null })
+    expect(await read).toStrictEqual({ result: [] })
     expect(scripted.calls.filter((call) => call.key === first!.key)).toHaveLength(2)
     await remove("flaky")
     scripted.stop()
+  })
+
+  test("an ask that arrives before ready is never answered", async () => {
+    const scripted = await pair("asks-early", { features: ["heartbeat", "call-keys", "asks"] })
+    scripted.holdReady()
+    scripted.socket().terminate()
+    await pushedEventually(statusOf("asks-early", "offline"))
+    try {
+      await reconnectUntil(() => expect(scripted.hasHeldReady()).toBe(true))
+      scripted.send({ type: "ask", id: 1, method: "projects.list" })
+      scripted.releaseReady()
+      await pushedEventually(statusOf("asks-early", "connected"))
+      scripted.send({ type: "ask", id: 2, method: "projects.list" })
+      const answered = () => scripted.received.flatMap((frame) => (frame.type === "answer" ? [frame.id] : []))
+      await reconnectUntil(() => expect(answered()).toContain(2))
+      expect(answered()).toStrictEqual([2])
+    } finally {
+      await remove("asks-early")
+      scripted.stop()
+    }
   })
 
   test("an overdue offline call is not dispatched when ready arrives before its delayed timeout", async () => {
@@ -774,18 +894,30 @@ describe("desktop environments over a flaky link", () => {
     scripted.stop()
   })
 
-  test("a rotated token fails pending calls and stops retrying", async () => {
+  test("a pairing reset fails pending calls and stops retrying", async () => {
     const scripted = await pair("rotated")
     const update = forward("rotated", { method: "threads.update", payload: { id: "t1", title: "x" } })
     await vi.waitFor(() => expect(scripted.calls).toHaveLength(1))
-    scripted.socket().close(CLOSE_TOKEN_ROTATED)
+    scripted.socket().close(CLOSE_PAIRING_RESET)
     const refused = {
-      error: { tag: "EnvironmentUnauthorized", message: "rotated refused this desktop's token. Pair it again." },
+      error: { tag: "EnvironmentUnauthorized", message: "rotated reset its pairing. Pair it again." },
     }
     expect(await update).toStrictEqual(refused)
     await pushedEventually(statusOf("rotated", "unauthorized"))
+    expect(await listed("rotated")).toMatchObject({ status: "unauthorized", refusal: "reset" })
     expect(await forward("rotated", { method: "settings.get", payload: undefined })).toStrictEqual(refused)
     await remove("rotated")
+    scripted.stop()
+  })
+
+  test("a machine that removed this device stops the link as removed", async () => {
+    const scripted = await pair("removed-me")
+    scripted.socket().close(CLOSE_UNAUTHORIZED)
+    await pushedEventually(statusOf("removed-me", "unauthorized"))
+    expect(await listed("removed-me")).toMatchObject({ refusal: "removed" })
+    await adjust("2 minutes")
+    expect(scripted.handshakes()).toBe(2)
+    await remove("removed-me")
     scripted.stop()
   })
 
@@ -813,9 +945,15 @@ describe("desktop environments over a flaky link", () => {
     try {
       let added: Awaited<ReturnType<typeof add>> | undefined
       const startedAt = await testTime()
-      void add(pairingUrl({ hosts: ["::1", "127.0.0.1"], port: scripted.port, token: "token", relay: null })).then(
-        (environment) => (added = environment),
-      )
+      void add(
+        pairingUrl({
+          hosts: ["::1", "127.0.0.1"],
+          port: scripted.port,
+          relay: null,
+          key: encodeKey(scripted.hostKey().publicKey),
+          secret: null,
+        }),
+      ).then((environment) => (added = environment))
       await vi.waitFor(() => expect(held).toHaveLength(1))
       await vi.waitFor(async () => {
         await adjust("100 millis")
@@ -832,13 +970,19 @@ describe("desktop environments over a flaky link", () => {
 
   test("pairing keeps an earlier host that answers within a second of a later one", async () => {
     const scripted = await scriptedCloud("both-hosts", {})
-    const slow = await scriptedCloud("both-hosts", { host: "::1", port: scripted.port })
+    const slow = await scriptedCloud("both-hosts", { host: "::1", port: scripted.port, hostKey: scripted.hostKey() })
     slow.holdReady()
     try {
       let added: Awaited<ReturnType<typeof add>> | undefined
-      void add(pairingUrl({ hosts: ["::1", "127.0.0.1"], port: scripted.port, token: "token", relay: null })).then(
-        (environment) => (added = environment),
-      )
+      void add(
+        pairingUrl({
+          hosts: ["::1", "127.0.0.1"],
+          port: scripted.port,
+          relay: null,
+          key: encodeKey(scripted.hostKey().publicKey),
+          secret: null,
+        }),
+      ).then((environment) => (added = environment))
       await vi.waitFor(() => expect(scripted.socket()).toBeDefined())
       await vi.waitFor(() => expect(slow.hasHeldReady()).toBe(true))
       await adjust("500 millis")
@@ -854,7 +998,13 @@ describe("desktop environments over a flaky link", () => {
 
   test("a pairing whose relay refuses still connects over its host and keeps the relay", async () => {
     const scripted = await scriptedCloud("relay-down", { relay: "127.0.0.1" })
-    const url = pairingUrl({ hosts: ["127.0.0.1"], port: scripted.port, token: "token", relay: "127.0.0.1" })
+    const url = pairingUrl({
+      hosts: ["127.0.0.1"],
+      port: scripted.port,
+      relay: "127.0.0.1",
+      key: encodeKey(scripted.hostKey().publicKey),
+      secret: null,
+    })
     try {
       expect(await add(url)).toMatchObject({ id: "relay-down", host: "127.0.0.1", relay: "127.0.0.1" })
       await pushedEventually(statusOf("relay-down", "connected"))
@@ -883,7 +1033,11 @@ describe("desktop environments over a flaky link", () => {
     await new Promise<void>((resolve) => cutting.listen({ host: "127.0.0.1", port: scripted.port }, resolve))
     await reconnectUntil(() => expect(cut.length).toBeGreaterThan(0))
     await new Promise((resolve) => cutting.close(resolve))
-    const back = await scriptedCloud("learns-relay", { port: scripted.port, relay: "127.0.0.1" })
+    const back = await scriptedCloud("learns-relay", {
+      port: scripted.port,
+      relay: "127.0.0.1",
+      hostKey: scripted.hostKey(),
+    })
     try {
       await reconnectUntil(() => expect(electron.pushes.filter(statusOf("learns-relay", "connected"))).toHaveLength(2))
     } finally {
@@ -896,13 +1050,13 @@ describe("desktop environments over a flaky link", () => {
     const scripted = await pair("asleep")
     scripted.socket().terminate()
     await pushedEventually(statusOf("asleep", "offline"))
-    const read = forward("asleep", { method: "settings.get", payload: undefined })
+    const read = forward("asleep", { method: "projects.list", payload: undefined })
 
     await clocked.runPromise(Environments.use((environments) => environments.reconnectAll))
     await vi.waitFor(() => expect(electron.pushes.filter(statusOf("asleep", "connected"))).toHaveLength(2))
     await vi.waitFor(() => expect(scripted.calls).toHaveLength(1))
-    scripted.send({ type: "result", id: scripted.calls[0]!.id, envelope: { result: { textGenerationModel: "m" } } })
-    expect(await read).toStrictEqual({ result: { textGenerationModel: "m" } })
+    scripted.send({ type: "result", id: scripted.calls[0]!.id, envelope: { result: [] } })
+    expect(await read).toStrictEqual({ result: [] })
     await remove("asleep")
     scripted.stop()
   })
@@ -923,9 +1077,9 @@ describe("desktop environments over a flaky link", () => {
     scripted.stop()
   })
 
-  test("connects to the direct address when it and the relay both answer, and the relay never gets the token", async () => {
+  test("connects to the direct address when it and the relay both answer, and never says hello to the relay", async () => {
     const relay = await scriptedCloud("both-routes", { tls })
-    const direct = await pair("both-routes", { relay: relay.relay })
+    const direct = await pair("both-routes", { relay: relay.relay, hostKey: relay.hostKey() })
     await vi.waitFor(async () => expect(await listed("both-routes")).toMatchObject({ relay: relay.relay }))
 
     direct.socket().terminate()
@@ -934,14 +1088,15 @@ describe("desktop environments over a flaky link", () => {
     await vi.waitFor(() => expect(electron.pushes.filter(statusOf("both-routes", "connected"))).toHaveLength(2))
     await adjust("1 second")
     expect(direct.socket().readyState).toBe(WebSocket.OPEN)
-    expect(relay.auths).toStrictEqual([])
+    expect(relay.hellos).toStrictEqual([])
     await remove("both-routes")
     relay.stop()
     direct.stop()
   })
 
-  const pairThenLoseDirect = async (id: string, relay: string) => {
-    const direct = await pair(id, { relay })
+  const pairThenLoseDirect = async (id: string, relayed: Awaited<ReturnType<typeof scriptedCloud>>) => {
+    const { relay } = relayed
+    const direct = await pair(id, { relay, hostKey: relayed.hostKey() })
     await vi.waitFor(async () => expect(await listed(id)).toMatchObject({ relay }))
     direct.stop()
     await pushedEventually(statusOf(id, "offline"))
@@ -964,18 +1119,18 @@ describe("desktop environments over a flaky link", () => {
 
   test("connects through the relay while the direct address hangs, and closes that socket unsent", async () => {
     const relay = await scriptedCloud("hung-direct", { tls })
-    const port = await pairThenLoseDirect("hung-direct", relay.relay)
-    const hung = await scriptedCloud("hung-direct", { port, holdUpgrades: true })
+    const port = await pairThenLoseDirect("hung-direct", relay)
+    const hung = await scriptedCloud("hung-direct", { port, holdUpgrades: true, hostKey: relay.hostKey() })
     try {
       await connectedTimes("hung-direct", 2)
-      expect(relay.auths).toStrictEqual(["token"])
+      expect(relay.hellos).toHaveLength(1)
       expect(hung.held.length).toBeGreaterThan(0)
       await vi.waitFor(() => expect(hung.held.every((socket) => socket.destroyed)).toBe(true))
 
-      const read = forward("hung-direct", { method: "settings.get", payload: undefined })
+      const read = forward("hung-direct", { method: "projects.list", payload: undefined })
       await vi.waitFor(() => expect(relay.calls).toHaveLength(1))
-      relay.send({ type: "result", id: relay.calls[0]!.id, envelope: { result: { textGenerationModel: "m" } } })
-      expect(await read).toStrictEqual({ result: { textGenerationModel: "m" } })
+      relay.send({ type: "result", id: relay.calls[0]!.id, envelope: { result: [] } })
+      expect(await read).toStrictEqual({ result: [] })
     } finally {
       await remove("hung-direct")
       relay.stop()
@@ -983,25 +1138,139 @@ describe("desktop environments over a flaky link", () => {
     }
   })
 
+  test("switching away from the direct address's network moves the link to the relay within seconds", async () => {
+    const relay = await scriptedCloud("switched-network", { tls })
+    const direct = await pair("switched-network", { relay: relay.relay, hostKey: relay.hostKey(), autoPong: false })
+    await vi.waitFor(async () => expect(await listed("switched-network")).toMatchObject({ relay: relay.relay }))
+    try {
+      direct.blackhole()
+      const switchedAt = await testTime()
+      addresses = new Set(["192.0.2.10"])
+      await connectedTimes("switched-network", 2)
+      expect((await testTime()) - switchedAt).toBeLessThanOrEqual(5_000)
+      expect(relay.hellos).toHaveLength(1)
+    } finally {
+      addresses = null
+      await remove("switched-network")
+      relay.stop()
+      direct.stop()
+    }
+  })
+
+  test("a network change skips the backoff that earlier failures built up", async () => {
+    const relay = await scriptedCloud("backed-off", { tls })
+    const first = await pair("backed-off", { hostKey: relay.hostKey() })
+    const { port } = first
+    first.stop()
+    await pushedEventually(statusOf("backed-off", "offline"))
+    const refusing = await scriptedCloud("backed-off", { port, answeredUpgrades: 0, hostKey: relay.hostKey() })
+    await vi.waitFor(
+      async () => {
+        await adjust("1 second")
+        expect(refusing.upgrades()).toBeGreaterThanOrEqual(5)
+      },
+      { timeout: 10_000 },
+    )
+    refusing.stop()
+    const direct = await scriptedCloud("backed-off", {
+      port,
+      relay: relay.relay,
+      hostKey: relay.hostKey(),
+      autoPong: false,
+    })
+    try {
+      await vi.waitFor(
+        async () => {
+          await adjust("1 second")
+          expect(electron.pushes.filter(statusOf("backed-off", "connected"))).toHaveLength(2)
+        },
+        { timeout: 10_000 },
+      )
+      await vi.waitFor(async () => expect(await listed("backed-off")).toMatchObject({ relay: relay.relay }))
+      direct.blackhole()
+      const switchedAt = await testTime()
+      addresses = new Set(["192.0.2.10"])
+      await vi.waitFor(
+        async () => {
+          await adjust("500 millis")
+          expect(electron.pushes.filter(statusOf("backed-off", "connected"))).toHaveLength(3)
+        },
+        { timeout: 10_000 },
+      )
+      expect((await testTime()) - switchedAt).toBeLessThanOrEqual(5_000)
+      expect(relay.hellos).toHaveLength(1)
+    } finally {
+      addresses = null
+      await remove("backed-off")
+      relay.stop()
+      direct.stop()
+    }
+  })
+
+  test("a ready that names no relay keeps the relay it arrived through", async () => {
+    const relay = await scriptedCloud("quiet-relay", { tls, silentRelay: true })
+    await pairThenLoseDirect("quiet-relay", relay)
+    try {
+      await connectedTimes("quiet-relay", 2)
+      expect(relay.hellos).toHaveLength(1)
+      expect(await listed("quiet-relay")).toMatchObject({ relay: relay.relay })
+    } finally {
+      await remove("quiet-relay")
+      relay.stop()
+    }
+  })
+
+  test("hooks hear a cloud's pushes, and mutations made while it is offline", async () => {
+    const pushed: Array<string> = []
+    const answered: Array<string> = []
+    const offline: Array<string> = []
+    await clocked.runPromise(
+      Environments.use((environments) =>
+        environments.hook({
+          pushed: (id, event) => Effect.sync(() => void pushed.push(`${id} ${event.type}`)),
+          answered: (id, method) => Effect.sync(() => void answered.push(`${id} ${method}`)),
+          offlineMutation: (id) => Effect.sync(() => void offline.push(id)),
+        }),
+      ),
+    )
+    const scripted = await pair("hooked")
+    try {
+      scripted.send({ type: "event", event: { type: "thread.removed", id: "t1" } })
+      await vi.waitFor(() => expect(pushed).toStrictEqual(["hooked thread.removed"]))
+      const settle = forward("hooked", { method: "threads.settle", payload: { threadId: "t1" } })
+      await vi.waitFor(() => expect(scripted.calls).toHaveLength(1))
+      scripted.send({ type: "result", id: scripted.calls[0]!.id, envelope: { result: { id: "t1" } } })
+      await settle
+      expect(answered).toStrictEqual(["hooked threads.settle"])
+      scripted.stop()
+      await pushedEventually(statusOf("hooked", "offline"))
+      void forward("hooked", { method: "settings.get", payload: undefined })
+      void forward("hooked", { method: "threads.update", payload: { id: "t1", title: "later" } })
+      await vi.waitFor(() => expect(offline).toStrictEqual(["hooked"]))
+    } finally {
+      await remove("hooked")
+    }
+  })
+
   test("moves from the relay to the direct address within a minute of it answering", async () => {
     const relay = await scriptedCloud("to-direct", { tls })
-    const port = await pairThenLoseDirect("to-direct", relay.relay)
+    const port = await pairThenLoseDirect("to-direct", relay)
     await connectedTimes("to-direct", 2)
     const relaySession = relay.socket()
-    const direct = await scriptedCloud("to-direct", { port, relay: relay.relay })
+    const direct = await scriptedCloud("to-direct", { port, relay: relay.relay, hostKey: relay.hostKey() })
     try {
       await passHeard("to-direct", DIRECT_CHECK_INTERVAL_MS - 10_000)
       expect(direct.connections()).toBe(0)
       expect(relaySession.readyState).toBe(WebSocket.OPEN)
 
       await adjust("10 seconds")
-      await vi.waitFor(() => expect(direct.auths).toStrictEqual(["token"]))
+      await vi.waitFor(() => expect(direct.hellos).toHaveLength(1))
       expect(direct.connections()).toBe(3)
       await vi.waitFor(() => expect(relaySession.readyState).toBe(WebSocket.CLOSED))
-      const read = forward("to-direct", { method: "settings.get", payload: undefined })
+      const read = forward("to-direct", { method: "projects.list", payload: undefined })
       await vi.waitFor(() => expect(direct.calls).toHaveLength(1))
-      direct.send({ type: "result", id: direct.calls[0]!.id, envelope: { result: { textGenerationModel: "m" } } })
-      expect(await read).toStrictEqual({ result: { textGenerationModel: "m" } })
+      direct.send({ type: "result", id: direct.calls[0]!.id, envelope: { result: [] } })
+      expect(await read).toStrictEqual({ result: [] })
       expect(relay.calls).toStrictEqual([])
     } finally {
       await remove("to-direct")
@@ -1010,16 +1279,16 @@ describe("desktop environments over a flaky link", () => {
     }
   })
 
-  test("a stranger at the direct address never receives the token and leaves the link on the relay until it drops", async () => {
+  test("a stranger at the direct address fails the handshake and leaves the link on the relay until it drops", async () => {
     const relay = await scriptedCloud("stranger", { tls })
-    const port = await pairThenLoseDirect("stranger", relay.relay)
-    const stranger = await scriptedCloud("someone-else", { port, refuse: true })
+    const port = await pairThenLoseDirect("stranger", relay)
+    const stranger = await scriptedCloud("someone-else", { port })
     try {
       await connectedTimes("stranger", 2)
-      expect(relay.auths).toStrictEqual(["token"])
-      expect(stranger.received).toHaveLength(1)
-      expect(stranger.received).not.toContainEqual(expect.objectContaining({ token: expect.anything() }))
-      expect(JSON.stringify(stranger.received)).not.toContain(SCRIPTED_TOKEN)
+      expect(relay.hellos).toHaveLength(1)
+      expect(stranger.handshakes()).toBe(1)
+      expect(stranger.received).toStrictEqual([])
+      expect(stranger.plaintext).toStrictEqual([])
       expect(stranger.connections()).toBe(2)
       await passHeard("stranger", 2 * DIRECT_CHECK_INTERVAL_MS)
       expect(stranger.connections()).toBe(2)
@@ -1028,7 +1297,7 @@ describe("desktop environments over a flaky link", () => {
       await pushedEventually(statusOf("stranger", "offline"))
       await connectedTimes("stranger", 3)
       expect(stranger.connections()).toBe(4)
-      expect(relay.auths).toStrictEqual(["token", "token"])
+      expect(relay.hellos).toHaveLength(2)
       expect(electron.pushes.some(statusOf("stranger", "unauthorized"))).toBe(false)
     } finally {
       await remove("stranger")
@@ -1039,8 +1308,8 @@ describe("desktop environments over a flaky link", () => {
 
   test("a direct address that opens but never says ready leaves the link on the relay", async () => {
     const relay = await scriptedCloud("stuck-direct", { tls })
-    const port = await pairThenLoseDirect("stuck-direct", relay.relay)
-    const stuck = await scriptedCloud("stuck-direct", { port })
+    const port = await pairThenLoseDirect("stuck-direct", relay)
+    const stuck = await scriptedCloud("stuck-direct", { port, hostKey: relay.hostKey() })
     stuck.holdReady()
     try {
       await vi.waitFor(async () => {
@@ -1049,7 +1318,7 @@ describe("desktop environments over a flaky link", () => {
       })
       await adjust("10 seconds")
       await connectedTimes("stuck-direct", 2)
-      expect(relay.auths).toStrictEqual(["token"])
+      expect(relay.hellos).toHaveLength(1)
     } finally {
       await remove("stuck-direct")
       relay.stop()
@@ -1057,69 +1326,51 @@ describe("desktop environments over a flaky link", () => {
     }
   })
 
-  test("a direct address that sends no challenge gets no token when the pairing has a relay", async () => {
-    const relay = await scriptedCloud("silent-direct", { tls })
-    const port = await pairThenLoseDirect("silent-direct", relay.relay)
-    const old = await scriptedCloud("someone-old", { port, noChallenge: true })
+  test("a machine with another key stops the link as refused, and its old pairing URL no longer adds it", async () => {
+    const scripted = await pair("rekeyed")
     try {
-      await connectedTimes("silent-direct", 2)
-      expect(relay.auths).toStrictEqual(["token"])
-      expect(old.connections()).toBe(2)
-      expect(old.received).toStrictEqual([])
-      expect(electron.pushes.some(statusOf("silent-direct", "unauthorized"))).toBe(false)
-    } finally {
-      await remove("silent-direct")
-      relay.stop()
-      old.stop()
-    }
-  })
-
-  test("a cloud whose ready carries a wrong proof is not counted as connected", async () => {
-    const scripted = await pair("forged")
-    try {
-      scripted.forgeProof()
+      scripted.rekey()
       scripted.socket().terminate()
-      await pushedEventually(statusOf("forged", "offline"))
+      await pushedEventually(statusOf("rekeyed", "offline"))
       await clocked.runPromise(Environments.use((environments) => environments.reconnectAll))
-      await pushedEventually(statusOf("forged", "unauthorized"))
-      expect(electron.pushes.filter(statusOf("forged", "connected"))).toHaveLength(1)
-      await expect(add(scripted.pairingUrl)).rejects.toThrow("refused the token")
+      await pushedEventually(statusOf("rekeyed", "unauthorized"))
+      expect(await listed("rekeyed")).toMatchObject({ refusal: "refused" })
+      expect(electron.pushes.filter(statusOf("rekeyed", "connected"))).toHaveLength(1)
+      await expect(add(scripted.pairingUrl)).rejects.toThrow("did not accept this device")
     } finally {
-      await remove("forged")
+      await remove("rekeyed")
       scripted.stop()
     }
   })
 
-  test("a pairing without a relay still reaches a server that predates the challenge, with the token", async () => {
-    const scripted = await scriptedCloud("predates", { noChallenge: true })
+  test("a handshake that fails over the relay stops the link as refused", async () => {
+    const relay = await scriptedCloud("relay-rekeyed", { tls })
+    await pairThenLoseDirect("relay-rekeyed", relay)
+    relay.rekey()
     try {
-      let added: Awaited<ReturnType<typeof add>> | undefined
-      void add(scripted.pairingUrl).then((environment) => (added = environment))
       await vi.waitFor(async () => {
         await adjust("500 millis")
-        expect(added).toMatchObject({ id: "predates" })
+        expect(electron.pushes.some(statusOf("relay-rekeyed", "unauthorized"))).toBe(true)
       })
-      await connectedTimes("predates", 1)
-      expect(scripted.received).toStrictEqual([
-        { type: "auth", token: SCRIPTED_TOKEN },
-        { type: "auth", token: SCRIPTED_TOKEN },
-      ])
+      await adjust("2 minutes")
+      expect(relay.handshakes()).toBe(1)
+      expect(await listed("relay-rekeyed")).toMatchObject({ refusal: "refused" })
     } finally {
-      await remove("predates")
-      scripted.stop()
+      await remove("relay-rekeyed")
+      relay.stop()
     }
   })
 
   test("a refusal over the relay still stops the link as unauthorized", async () => {
     const relay = await scriptedCloud("relay-refuses", { tls, refuse: true })
-    await pairThenLoseDirect("relay-refuses", relay.relay)
+    await pairThenLoseDirect("relay-refuses", relay)
     try {
       await vi.waitFor(async () => {
         await adjust("500 millis")
         expect(electron.pushes.some(statusOf("relay-refuses", "unauthorized"))).toBe(true)
       })
       await adjust("2 minutes")
-      expect(relay.auths).toStrictEqual(["token"])
+      expect(relay.hellos).toHaveLength(1)
     } finally {
       await remove("relay-refuses")
       relay.stop()
@@ -1128,11 +1379,16 @@ describe("desktop environments over a flaky link", () => {
 
   test("once the minute check finds a direct address slower than the relay, the next round dials it alone", async () => {
     const relay = await scriptedCloud("slow-direct", { tls })
-    const port = await pairThenLoseDirect("slow-direct", relay.relay)
-    const direct = await scriptedCloud("slow-direct", { port, relay: relay.relay, holdUpgrades: true })
+    const port = await pairThenLoseDirect("slow-direct", relay)
+    const direct = await scriptedCloud("slow-direct", {
+      port,
+      relay: relay.relay,
+      holdUpgrades: true,
+      hostKey: relay.hostKey(),
+    })
     try {
       await connectedTimes("slow-direct", 2)
-      expect(relay.auths).toStrictEqual(["token"])
+      expect(relay.hellos).toHaveLength(1)
       const relaySession = relay.socket()
       const relayDials = relay.dials()
 
@@ -1146,10 +1402,10 @@ describe("desktop environments over a flaky link", () => {
       await adjust("1 second")
       await vi.waitFor(() => {
         direct.answerHeld()
-        expect(direct.auths).toStrictEqual(["token"])
+        expect(direct.hellos).toHaveLength(1)
       })
       expect(relay.dials()).toBe(relayDials)
-      expect(relay.auths).toStrictEqual(["token"])
+      expect(relay.hellos).toHaveLength(1)
     } finally {
       await remove("slow-direct")
       relay.stop()
@@ -1159,15 +1415,15 @@ describe("desktop environments over a flaky link", () => {
 
   test("a direct address gone between the minute check and its round falls back to the relay without a backoff", async () => {
     const relay = await scriptedCloud("gone-direct", { tls })
-    const port = await pairThenLoseDirect("gone-direct", relay.relay)
+    const port = await pairThenLoseDirect("gone-direct", relay)
     await connectedTimes("gone-direct", 2)
-    const direct = await scriptedCloud("gone-direct", { port, answeredUpgrades: 1 })
+    const direct = await scriptedCloud("gone-direct", { port, answeredUpgrades: 1, hostKey: relay.hostKey() })
     try {
       await passHeard("gone-direct", DIRECT_CHECK_INTERVAL_MS - 10_000)
       await adjust("10 seconds")
       await vi.waitFor(() => expect(direct.upgrades()).toBe(3))
       await adjust(RELAY_DELAY_MS)
-      await vi.waitFor(() => expect(relay.auths).toStrictEqual(["token", "token"]))
+      await vi.waitFor(() => expect(relay.hellos).toHaveLength(2))
     } finally {
       await remove("gone-direct")
       relay.stop()
@@ -1195,22 +1451,31 @@ const syncRelay = (machines: ReadonlyArray<RelayMachine>) =>
   desktop.runPromise(Environments.use((environments) => environments.syncRelay(machines)))
 const listedClouds = async () =>
   (await desktop.runPromise(Environments.use((environments) => environments.list))).clouds
-const tokenOf = async (id: string) =>
-  Option.getOrNull(await desktop.runPromise(Secrets.use((secrets) => secrets.get(`environment.${id}.token`))))
+const storedKey = async (id: string) => {
+  const rows = await desktop.runPromise(
+    Effect.flatMap(
+      SqlClient.SqlClient,
+      (sql) =>
+        sql<{ hostKey: string | null; verified: number }>`SELECT host_key, verified FROM environment WHERE id = ${id}`,
+    ),
+  )
+  return rows[0] ?? null
+}
+const RELAY_KEY = encodeKey(generateKeyPair().publicKey)
 const machine = (environmentId: string, pairing: Partial<RelayMachine["pairing"]> = {}): RelayMachine => ({
   environmentId,
   name: `${environmentId} on the relay`,
   pairing: {
     hosts: ["192.0.2.1"],
     port: 48081,
-    token: `token-${environmentId}`,
+    key: RELAY_KEY,
     relay: `${environmentId}.relay.invalid`,
     ...pairing,
   },
 })
 
 describe("desktop environments from the relay", () => {
-  test("adds every listed machine but this desktop without dialing it first, and tells the window", async () => {
+  test("adds every listed machine but this desktop without dialing it first, trusting its key, and tells the window", async () => {
     const self = await desktop.runPromise(RemoteAccess.use((remote) => Effect.succeed(remote.identity.id)))
     const changes = electron.pushes.filter((event) => event.type === "environments.changed").length
 
@@ -1226,25 +1491,26 @@ describe("desktop environments from the relay", () => {
         source: "relay",
       },
     ])
-    expect(await tokenOf("home-server")).toBe("token-home-server")
+    expect(await storedKey("home-server")).toStrictEqual({ hostKey: RELAY_KEY, verified: 1 })
     expect(electron.pushes.filter((event) => event.type === "environments.changed").length).toBeGreaterThan(changes)
   })
 
-  test("keeps the name the user gave a relay machine when the relay renames it", async () => {
+  test("keeps the name the user gave a relay machine and takes the relay's new key", async () => {
     const changes = electron.pushes.filter((event) => event.type === "environments.changed").length
 
     await desktop.runPromise(Environments.use((environments) => environments.rename("home-server", "Studio")))
     expect(electron.pushes.filter((event) => event.type === "environments.changed").length).toBeGreaterThan(changes)
-    await syncRelay([{ ...machine("home-server", { token: "rotated" }), name: "home-server.local" }])
+    const swapped = encodeKey(generateKeyPair().publicKey)
+    await syncRelay([{ ...machine("home-server", { key: swapped }), name: "home-server.local" }])
 
     expect((await listedClouds()).find((entry) => entry.id === "home-server")).toMatchObject({
       name: "Studio",
       source: "relay",
     })
-    expect(await tokenOf("home-server")).toBe("rotated")
+    expect(await storedKey("home-server")).toStrictEqual({ hostKey: swapped, verified: 1 })
   })
 
-  test("refreshes a paired machine's address and token, and keeps its name and source", async () => {
+  test("refreshes a paired machine's address, and keeps its key, name and source", async () => {
     const scripted = await scriptedCloud("paired-laptop", {})
     await desktop.runPromise(
       Environments.use((environments) => environments.add({ name: "my laptop", pairingUrl: scripted.pairingUrl })),
@@ -1253,7 +1519,7 @@ describe("desktop environments from the relay", () => {
     scripted.stop()
     await pushedEventually(statusOf("paired-laptop", "offline"))
 
-    await syncRelay([machine("home-server"), machine("paired-laptop", { hosts: ["localhost"], token: "new" })])
+    await syncRelay([machine("home-server"), machine("paired-laptop", { hosts: ["localhost"] })])
 
     expect((await listedClouds()).find((entry) => entry.id === "paired-laptop")).toMatchObject({
       name: "my laptop",
@@ -1262,14 +1528,69 @@ describe("desktop environments from the relay", () => {
       relay: "paired-laptop.relay.invalid",
       source: "pairing",
     })
-    expect(await tokenOf("paired-laptop")).toBe("new")
+    expect(await storedKey("paired-laptop")).toStrictEqual({
+      hostKey: encodeKey(scripted.hostKey().publicKey),
+      verified: 1,
+    })
   })
 
   test("drops a relay machine the list lost and keeps a paired one", async () => {
     await syncRelay([])
 
     expect((await listedClouds()).map((entry) => entry.id)).toStrictEqual(["paired-laptop"])
-    expect(await tokenOf("home-server")).toBeNull()
+    expect(await storedKey("home-server")).toBeNull()
     await desktop.runPromise(Environments.use((environments) => environments.remove("paired-laptop")))
+  })
+})
+
+const cloudMachine = async (): Promise<RelayMachine> => {
+  const identity = await cloud.runPromise(RemoteAccess.use((remote) => Effect.succeed(remote.identity)))
+  const pairing = await cloud.runPromise(RemoteAccess.use((remote) => remote.pairing))
+  return {
+    environmentId: identity.id,
+    name: "studio",
+    pairing: { hosts: ["127.0.0.1"], port: pairing.port, key: pairing.key, relay: "studio.relay.invalid" },
+  }
+}
+const listedCloud = async (id: string) => (await listedClouds()).find((entry) => entry.id === id)
+
+describe("desktop environments approving a machine it learned from the relay", () => {
+  test("shows the code when the machine's relay does not list this desktop, and connects once it is approved", async () => {
+    const relayed = await cloudMachine()
+    const id = relayed.environmentId
+    const desktopKey = await desktop.runPromise(
+      Environments.use((environments) => Effect.succeed(environments.deviceKey)),
+    )
+    await cloud.runPromise(RemoteAccess.use((remote) => remote.remove(desktopKey)))
+    await syncRelay([relayed])
+    await vi.waitFor(async () =>
+      expect(await listedCloud(id)).toMatchObject({ status: "approval", approval: { accepted: false } }),
+    )
+    const { approval } = (await listedCloud(id))!
+    const settings = invoke("settings.get", undefined, id)
+
+    const approved = await cloud.runPromise(RemoteAccess.use((remote) => remote.approve(approval!.code)))
+    expect(approved.name).toBeTruthy()
+    await pushedEventually(statusOf(id, "connected"))
+    expect(result(await settings).remote.port).toBe(cloudPort)
+    expect(await storedKey(id)).toMatchObject({ verified: 1 })
+  })
+
+  test("an approved machine reconnects without a code, and a relay sync with the same key keeps it", async () => {
+    const relayed = await cloudMachine()
+    const id = relayed.environmentId
+    const before = await storedKey(id)
+    await syncRelay([relayed])
+    expect(await storedKey(id)).toStrictEqual(before)
+    result(await invoke("remote.status", undefined, id))
+    const connectedBefore = electron.pushes.filter(statusOf(id, "connected")).length
+    await setCloudRemote(false)
+    await vi.waitFor(async () => expect(await listedCloud(id)).toMatchObject({ status: "offline" }))
+    await setCloudRemote(true)
+    await vi.waitFor(
+      () => expect(electron.pushes.filter(statusOf(id, "connected")).length).toBeGreaterThan(connectedBefore),
+      { timeout: 15_000 },
+    )
+    expect(await listedCloud(id)).not.toHaveProperty("approval")
   })
 })

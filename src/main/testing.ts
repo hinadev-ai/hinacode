@@ -6,6 +6,8 @@ import type { CodexProvider } from "./agents/codex/index.ts"
 import type { MuseProvider } from "./agents/muse/index.ts"
 import type { MagpieProvider } from "./agents/magpie/index.ts"
 import type { OpencodeProvider } from "./agents/opencode/index.ts"
+import type { AntigravityProvider } from "./agents/antigravity/index.ts"
+import type { PiProvider } from "./agents/pi/index.ts"
 import * as AppConnections from "./apps/AppConnections.ts"
 import * as AppServer from "./apps/server.ts"
 import * as Db from "./db/client.ts"
@@ -28,6 +30,8 @@ import * as Attachments from "./services/Attachments.ts"
 import * as Browser from "./services/Browser.ts"
 import { Routines } from "./services/routines/Routines.ts"
 import * as ClientSettings from "./services/ClientSettings.ts"
+import * as Boat from "./services/boat/Boat.ts"
+import * as BoatMachines from "./services/boat/BoatMachines.ts"
 import * as Environments from "./services/Environments.ts"
 import { type Events, makeEventsLayer, type PushBroadcast, type WindowPush } from "./services/Events.ts"
 import * as Favicons from "./services/Favicons.ts"
@@ -59,7 +63,9 @@ const routinesStub = Layer.succeed(Routines, {} as typeof Routines.Service)
 const updatesStub = Layer.succeed(Updates, unsupported("0.0.0"))
 
 interface TestAppOptions {
-  readonly providers: Layer.Layer<ClaudeProvider | CodexProvider | MuseProvider | OpencodeProvider | MagpieProvider>
+  readonly providers: Layer.Layer<
+    ClaudeProvider | CodexProvider | MuseProvider | OpencodeProvider | MagpieProvider | PiProvider | AntigravityProvider
+  >
   readonly events?: Layer.Layer<Events | PushBroadcast | WindowPush>
   readonly relay?: Relay.RelayOptions
 }
@@ -71,6 +77,7 @@ export const makeTestAppLayer = (
   const domain = Layer.mergeAll(
     Threads.layer.pipe(
       Layer.provideMerge(Scratch.layer(join(dirname(dbPath), "scratch"), { tmpRoot: join(dirname(dbPath), "tmp") })),
+      Layer.provideMerge(Secrets.layer),
       Layer.provideMerge(Terminals.layer),
       Layer.provideMerge(Worktrees.layer),
       Layer.provideMerge(Projects.layer),
@@ -79,7 +86,7 @@ export const makeTestAppLayer = (
     ),
     ClientSettings.layer(dirname(dbPath)),
     Messages.layer,
-    Attachments.layer(join(dirname(dbPath), "attachments")),
+    Attachments.layer(join(dirname(dbPath), "attachments"), { artifactsRoot: join(dirname(dbPath), "artifacts") }),
     Artifacts.layer(join(dirname(dbPath), "artifacts")),
     ArtifactInspector.unavailable,
     Search.layer,
@@ -123,8 +130,12 @@ export const makeTestAppLayer = (
   const environments = RelayAccount.layer({ serviceUrl: Relay.DEFAULT_RELAY_SERVICE_URL }).pipe(
     Layer.provide(Layer.mergeAll(Secrets.layer, agents)),
   )
+  const boatMachines = BoatMachines.layer({}).pipe(
+    Layer.provide(Layer.mergeAll(Boat.layer({}).pipe(Layer.provide(Secrets.layer)), agents)),
+  )
   const base = Layer.mergeAll(
     agents,
+    boatMachines,
     routinesStub,
     updatesStub,
     logins,

@@ -352,7 +352,12 @@ describe("the account's machines", () => {
   })
 })
 
-const PAIRING = { hosts: ["192.168.1.20", "home-mac.local"], port: 48081, token: "pairing-token" }
+const PAIRING = {
+  hosts: ["192.168.1.20", "home-mac.local"],
+  port: 48081,
+  key: "dGhpcyBpcyB0aGUgbWFjaGluZSBwdWJsaWMga2V5IQA",
+}
+const ROTATED_KEY = "cm90YXRlZCBhZnRlciByZXNldHRpbmcgcGFpcmluZyE"
 
 const publish = (credential: string, pairing: unknown = PAIRING) =>
   call("PUT", "/v1/host/pairing", { bearer: credential, body: pairing })
@@ -434,8 +439,39 @@ describe("the machines the owner's devices see", () => {
   it("replaces the pairing when the machine publishes again", async () => {
     const credential = await linkMachine()
     await publish(credential)
-    expect((await publish(credential, { ...PAIRING, hosts: ["10.0.0.5"], token: "rotated" })).status).toBe(204)
-    expect(await machines()).toMatchObject([{ pairing: { hosts: ["10.0.0.5"], port: 48081, token: "rotated" } }])
+    expect((await publish(credential, { ...PAIRING, hosts: ["10.0.0.5"], key: ROTATED_KEY })).status).toBe(204)
+    expect(await machines()).toMatchObject([{ pairing: { hosts: ["10.0.0.5"], port: 48081, key: ROTATED_KEY } }])
+  })
+
+  it("hands out the machine's public key and never a token", async () => {
+    await publish(await linkMachine())
+    const [machine] = (await machines()) as { pairing: Record<string, unknown> }[]
+    expect(machine?.pairing.key).toBe(PAIRING.key)
+    expect(machine?.pairing).not.toHaveProperty("token")
+  })
+
+  it("refuses a pairing from an older HinaCode that still sends a token, and stores nothing", async () => {
+    const credential = await linkMachine()
+    for (const token of ["pairing-token", "", null]) {
+      const response = await publish(credential, { ...PAIRING, token })
+      expect(response.status).toBe(400)
+      expect(((await response.json()) as { error: string }).error).toMatch(/^Update HinaCode on this machine\./)
+    }
+    expect(await env.DB.prepare("SELECT pairing FROM host").first("pairing")).toBeNull()
+    expect(await machines()).toEqual([])
+  })
+
+  it("erases every stored pairing with its token in the 0009 migration", async () => {
+    await linkMachine()
+    const legacy = JSON.stringify({ hosts: ["192.168.1.20"], port: 48081, token: "pairing-token" })
+    await env.DB.prepare("UPDATE host SET pairing = ?").bind(legacy).run()
+    const migration = env.TEST_MIGRATIONS.find(({ name }) => name === "0009_pairing_without_token.sql")
+    await env.DB.batch(migration!.queries.map((query) => env.DB.prepare(query)))
+    expect(await env.DB.prepare("SELECT pairing FROM host").first("pairing")).toBeNull()
+    const { hosts } = (await (await call("GET", "/v1/hosts", { bearer: "alice-session" })).json()) as {
+      hosts: { published: boolean }[]
+    }
+    expect(hosts).toMatchObject([{ published: false }])
   })
 
   it("takes a pairing only from a linked machine", async () => {
@@ -463,8 +499,13 @@ describe("the machines the owner's devices see", () => {
       { ...PAIRING, port: 0 },
       { ...PAIRING, port: 65536 },
       { ...PAIRING, port: 80.5 },
-      { ...PAIRING, token: "" },
-      { ...PAIRING, token: "t".repeat(257) },
+      { ...PAIRING, key: "" },
+      { ...PAIRING, key: PAIRING.key.slice(0, 42) },
+      { ...PAIRING, key: `${PAIRING.key}A` },
+      { ...PAIRING, key: `${PAIRING.key.slice(0, 42)}B` },
+      { ...PAIRING, key: `${PAIRING.key.slice(0, 42)}=` },
+      { ...PAIRING, key: `${PAIRING.key.slice(0, 41)}+A` },
+      { ...PAIRING, key: 32 },
       { hosts: PAIRING.hosts, port: PAIRING.port },
       "not an object",
     ]) {
@@ -703,6 +744,100 @@ describe("signing out", () => {
   it("refuses a device sign-out without a known credential", async () => {
     expect((await call("DELETE", "/v1/device")).status).toBe(401)
     expect((await call("DELETE", "/v1/device", { bearer: "guess" })).status).toBe(401)
+  })
+})
+
+const LAPTOP_KEY = `${"l".repeat(42)}A`
+const PHONE_KEY = `${"p".repeat(42)}A`
+
+const registerKey = (credential: string | undefined, key: unknown) =>
+  call("PUT", "/v1/device/key", { bearer: credential, body: { key } })
+
+const devicesSeenBy = async (machineCredential: string) => {
+  const response = await call("GET", "/v1/host/devices", { bearer: machineCredential })
+  expect(response.status).toBe(200)
+  expect(response.headers.get("Cache-Control")).toBe("no-store")
+  return ((await response.json()) as { devices: unknown[] }).devices
+}
+
+describe("the devices a machine admits", () => {
+  it("registers a signed-in device's key", async () => {
+    const laptop = await signIn("alice-session", "laptop")
+    expect((await registerKey(laptop, LAPTOP_KEY)).status).toBe(204)
+    expect(await env.DB.prepare("SELECT key FROM device").first("key")).toBe(LAPTOP_KEY)
+  })
+
+  it("lets the web app register its key across origins", async () => {
+    const response = await app.request(
+      "https://relay.test/v1/device/key",
+      { method: "OPTIONS", headers: { Origin: "https://code.test", "Access-Control-Request-Method": "PUT" } },
+      env,
+    )
+    expect(response.headers.get("Access-Control-Allow-Methods")).toContain("PUT")
+  })
+
+  it("refuses a malformed key or an unknown credential", async () => {
+    const laptop = await signIn("alice-session")
+    for (const key of ["", "l".repeat(43), `${"l".repeat(42)}B`, `${"l".repeat(43)}A`, 42, null]) {
+      expect((await registerKey(laptop, key)).status, JSON.stringify(key)).toBe(400)
+    }
+    expect((await registerKey(undefined, LAPTOP_KEY)).status).toBe(401)
+    expect((await registerKey("guess", LAPTOP_KEY)).status).toBe(401)
+  })
+
+  it("lists only the owner's devices that registered a key", async () => {
+    const machine = await linkMachine()
+    await registerKey(await signIn("alice-session", "laptop"), LAPTOP_KEY)
+    await signIn("alice-session", "keyless")
+    await registerKey(await signIn("bob-session", "bobs-phone"), PHONE_KEY)
+    expect(await devicesSeenBy(machine)).toEqual([{ key: LAPTOP_KEY, name: "laptop" }])
+  })
+
+  it("lists devices only for a machine credential", async () => {
+    const laptop = await signIn("alice-session")
+    expect((await call("GET", "/v1/host/devices", { bearer: laptop })).status).toBe(401)
+    expect((await call("GET", "/v1/host/devices", { bearer: "alice-session" })).status).toBe(401)
+    expect((await call("GET", "/v1/host/devices")).status).toBe(401)
+  })
+
+  it("lets a machine sign out its owner's device and no one else's", async () => {
+    const machine = await linkMachine()
+    const laptop = await signIn("alice-session", "laptop")
+    await registerKey(laptop, LAPTOP_KEY)
+    const bobsPhone = await signIn("bob-session", "phone")
+    await registerKey(bobsPhone, PHONE_KEY)
+    const signOut = (key: string) => call("DELETE", `/v1/host/devices/${key}`, { bearer: machine })
+
+    expect((await signOut(PHONE_KEY)).status).toBe(404)
+    expect((await hostsSeenBy(bobsPhone)).status).toBe(200)
+    expect((await signOut(LAPTOP_KEY)).status).toBe(204)
+    expect((await hostsSeenBy(laptop)).status).toBe(401)
+    expect((await signOut(LAPTOP_KEY)).status).toBe(404)
+    expect((await call("DELETE", `/v1/host/devices/${PHONE_KEY}`, { bearer: bobsPhone })).status).toBe(401)
+  })
+
+  it("signs out the earlier sign-in that held a key when the device registers it again", async () => {
+    const machine = await linkMachine()
+    const before = await signIn("alice-session", "before-reinstall")
+    const after = await signIn("alice-session", "after-reinstall")
+    await registerKey(before, LAPTOP_KEY)
+    expect((await registerKey(after, LAPTOP_KEY)).status).toBe(204)
+    expect(await devicesSeenBy(machine)).toEqual([{ key: LAPTOP_KEY, name: "after-reinstall" }])
+    expect((await hostsSeenBy(before)).status).toBe(401)
+  })
+
+  it("never takes a key from another account", async () => {
+    const machine = await linkMachine()
+    await registerKey(await signIn("alice-session", "laptop"), LAPTOP_KEY)
+    expect((await registerKey(await signIn("bob-session", "copycat"), LAPTOP_KEY)).status).toBe(204)
+    expect(await devicesSeenBy(machine)).toEqual([{ key: LAPTOP_KEY, name: "laptop" }])
+  })
+
+  it("leaves a held key alone when the credential is unknown", async () => {
+    const machine = await linkMachine()
+    await registerKey(await signIn("alice-session", "laptop"), LAPTOP_KEY)
+    expect((await registerKey("guess", LAPTOP_KEY)).status).toBe(401)
+    expect(await devicesSeenBy(machine)).toEqual([{ key: LAPTOP_KEY, name: "laptop" }])
   })
 })
 

@@ -1,14 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { basename, dirname, entryIcon, extension, fileKind, svgAspectRatio } from "./file-kinds"
-
-describe("paths", () => {
-  it("splits a path into its folder and name", () => {
-    expect(basename("src/app/index.ts")).toBe("index.ts")
-    expect(dirname("src/app/index.ts")).toBe("src/app")
-    expect(basename("README.md")).toBe("README.md")
-    expect(dirname("README.md")).toBe("")
-  })
-})
+import { extension, svgAspectRatio } from "./file-kinds"
 
 describe("extension", () => {
   it("lowercases the last extension and ignores dots in folders", () => {
@@ -16,32 +7,6 @@ describe("extension", () => {
     expect(extension("archive.tar.gz")).toBe("gz")
     expect(extension("src.d/Makefile")).toBe("")
     expect(extension(".gitignore")).toBe("gitignore")
-  })
-})
-
-describe("fileKind", () => {
-  it("tells images, SVG, video and Markdown from text", () => {
-    expect(fileKind("a/b.jpeg")).toBe("image")
-    expect(fileKind("icon.AVIF")).toBe("image")
-    expect(fileKind("logo.svg")).toBe("svg")
-    expect(fileKind("demo.MOV")).toBe("video")
-    expect(fileKind("docs/README.md")).toBe("markdown")
-    expect(fileKind("page.mdx")).toBe("markdown")
-    expect(fileKind("src/index.ts")).toBe("text")
-    expect(fileKind("LICENSE")).toBe("text")
-  })
-})
-
-describe("entryIcon", () => {
-  it("picks an icon by kind and extension", () => {
-    expect(entryIcon("src", "dir")).toBe("Folder")
-    expect(entryIcon("src/index.tsx", "file")).toBe("FileCode")
-    expect(entryIcon("logo.svg", "file")).toBe("Image")
-    expect(entryIcon("clip.mp4", "file")).toBe("FileVideo")
-    expect(entryIcon("README.md", "symlink")).toBe("Markdown")
-    expect(entryIcon("notes.txt", "file")).toBe("FileText")
-    expect(entryIcon("LICENSE", "file")).toBe("FileText")
-    expect(entryIcon("data.bin", "file")).toBe("File")
   })
 })
 

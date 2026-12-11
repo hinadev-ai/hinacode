@@ -184,6 +184,13 @@ export const openSignIn = (serviceUrl: string, onSignedIn: OnSignedIn): SignInAt
   step: nextStep(serviceUrl, onSignedIn),
 })
 
+export const registerDeviceKey = (account: RelayAccount, key: string) =>
+  fetch(relayEndpoint(account.serviceUrl, "/v1/device/key"), {
+    method: "PUT",
+    headers: { Authorization: `Bearer ${account.credential}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ key }),
+  }).catch(() => undefined)
+
 const endDevice = async (account: RelayAccount) => {
   await fetch(relayEndpoint(account.serviceUrl, "/v1/device"), {
     method: "DELETE",

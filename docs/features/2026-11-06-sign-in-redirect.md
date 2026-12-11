@@ -1,6 +1,5 @@
 # Sign in by redirecting back to the app
 
-Status: Shipped
 Date: 2026-11-06
 
 ## Problem

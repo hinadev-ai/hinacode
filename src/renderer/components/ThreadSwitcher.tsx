@@ -11,6 +11,7 @@ import { useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
 import { ProviderIcon } from "./ProviderIcon.tsx"
 import { StatusIndicator, useThreadRowState } from "./SidebarThreadList.tsx"
+import { projectNameOf } from "../lib/projectName.ts"
 
 export function ThreadSwitcher() {
   const switcher = useUi((state) => state.threadSwitcher)
@@ -87,7 +88,7 @@ interface SwitcherRowProps {
 
 function SwitcherRow({ thread, highlighted, current, onChoose }: SwitcherRowProps) {
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
-  const project = projects.find((candidate) => candidate.id === thread.projectId)?.name
+  const project = projectNameOf(projects, thread.projectId)
   const state = useThreadRowState(thread)
   return (
     <li>

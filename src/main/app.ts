@@ -9,12 +9,15 @@ import { CodexProvider } from "./agents/codex/index.ts"
 import { MuseProvider } from "./agents/muse/index.ts"
 import { MagpieProvider } from "./agents/magpie/index.ts"
 import { OpencodeProvider } from "./agents/opencode/index.ts"
+import { AntigravityProvider } from "./agents/antigravity/index.ts"
+import { PiProvider } from "./agents/pi/index.ts"
 import * as AppConnections from "./apps/AppConnections.ts"
 import * as AppServer from "./apps/server.ts"
 import * as Db from "./db/client.ts"
 import { answerAsksLayer } from "./environments/route.ts"
 import { hubClaimsLayer } from "./services/devices/hubClaims.ts"
 import * as Mcp from "./mcp/index.ts"
+import { memoryGuardLayer } from "./memoryGuard.ts"
 import * as RemoteAccess from "./remote/access.ts"
 import * as CliSocket from "./remote/cliSocket.ts"
 import * as Peers from "./remote/peers.ts"
@@ -31,6 +34,7 @@ import * as ArtifactInspector from "./services/ArtifactInspector.ts"
 import * as Artifacts from "./services/Artifacts.ts"
 import * as Attachments from "./services/Attachments.ts"
 import * as Boat from "./services/boat/Boat.ts"
+import * as BoatMachines from "./services/boat/BoatMachines.ts"
 import * as Settle from "./services/Settle.ts"
 import * as Browser from "./services/Browser.ts"
 import * as Routines from "./services/routines/Routines.ts"
@@ -113,6 +117,14 @@ export const agentProviders = (env: NodeJS.ProcessEnv) => {
           MagpieProvider,
           ClaudeProvider.ClaudeProvider.useSync((claude) => ({ ...claude, id: "magpie" })),
         ),
+        Layer.effect(
+          PiProvider,
+          ClaudeProvider.ClaudeProvider.useSync((claude) => ({ ...claude, id: "pi" })),
+        ),
+        Layer.effect(
+          AntigravityProvider,
+          ClaudeProvider.ClaudeProvider.useSync((claude) => ({ ...claude, id: "antigravity" })),
+        ),
       ).pipe(Layer.provideMerge(everyAgent)),
     }
   const claude = simulatedClaude("HINACODE_MOCK_CLAUDE", env)
@@ -125,6 +137,8 @@ export const agentProviders = (env: NodeJS.ProcessEnv) => {
       MuseProvider.layer,
       OpencodeProvider.layer,
       MagpieProvider.layer,
+      PiProvider.layer,
+      AntigravityProvider.layer,
     ),
   }
 }
@@ -145,7 +159,7 @@ export const makeAppLayer = ({
   artifactInspector = ArtifactInspector.unavailable,
 }: AppOptions) => {
   const providers = agentProviders(process.env)
-  const settings = Settings.layer(userData)
+  const settings = Settings.layer(userData, Settings.defaultsFor(process.env))
   const binaries = Layer.effect(
     AgentBinaries,
     Effect.gen(function* () {
@@ -160,11 +174,21 @@ export const makeAppLayer = ({
     }),
   ).pipe(Layer.provide(settings))
   const spans = new SpanLedger(STALL_MS)
+  const scratchRoot = join(userData, "scratch")
   const chats = Layer.effectDiscard(Projects.Projects.use((projects) => projects.ensureChats(join(userData, "chats"))))
   const domain = Layer.mergeAll(
     Threads.layer.pipe(
       Layer.provideMerge(chats),
-      Layer.provideMerge(Scratch.layer(join(userData, "scratch"))),
+      Layer.provideMerge(
+        Scratch.layer(scratchRoot, {
+          privatePaths: [
+            join(userData, "hinacode.sqlite*"),
+            join(userData, "chromium", "**"),
+            join(userData, "tiny-vm", "chromium-profile*"),
+          ],
+        }),
+      ),
+      Layer.provideMerge(Secrets.layer),
       Layer.provideMerge(Terminals.layer),
       Layer.provideMerge(Worktrees.layer),
       Layer.provideMerge(Projects.layer),
@@ -173,7 +197,10 @@ export const makeAppLayer = ({
     ),
     ClientSettings.layer(userData),
     Messages.layer,
-    Attachments.layer(join(userData, "attachments")),
+    Attachments.layer(join(userData, "attachments"), {
+      artifactsRoot: join(userData, "artifacts"),
+      scratchRoot,
+    }),
     Artifacts.layer(join(userData, "artifacts")),
     artifactInspector,
     Search.layer,
@@ -236,7 +263,8 @@ export const makeAppLayer = ({
     RelayAccount.layer({ serviceUrl: relayServiceUrl }).pipe(Layer.provide(Secrets.layer)),
     AppConnections.followRelayLayer,
     AppServer.layer.pipe(Layer.provide(Secrets.layer)),
-  ).pipe(Layer.provideMerge(agents))
+    process.env["HINACODE_MEMORY_GUARD"] === "0" ? Layer.empty : memoryGuardLayer,
+  ).pipe(Layer.provideMerge(BoatMachines.layer(process.env).pipe(Layer.provide(boat))), Layer.provideMerge(agents))
   return Layer.mergeAll(RemoteServer.layer, CliSocket.layer(userData), answerAsksLayer, hubClaimsLayer).pipe(
     Layer.provideMerge(Layer.effectDiscard(serve ? applyServeConfig(serve) : Effect.void)),
     Layer.provideMerge(services),

@@ -3,7 +3,11 @@ import {
   Artifact,
   ArtifactExportRequest,
   ArtifactFeedback,
+  ArtifactRecord,
   CommentAnchor,
+  DataReadRequest,
+  DataWriteRequest,
+  DataWriteResult,
   DocumentContent,
   DocumentSaveResult,
   WhiteboardContent,
@@ -11,6 +15,7 @@ import {
   WhiteboardScene,
 } from "./artifact.ts"
 import { ArtifactTheme } from "./artifactTheme.ts"
+import { GITHUB_ASSET_ID } from "./channels.ts"
 import {
   AccountLimits,
   AccountProviderId,
@@ -39,10 +44,16 @@ import {
 import {
   LineComment,
   ReviewLineComment,
+  ReviewSubmission,
   AccessMode,
   CheckoutState,
+  isThreadPutAway,
   SetupNotice,
+  KeyringBackend,
   ClientSettings,
+  BoatMachineConnect,
+  BoatMachineOptions,
+  BoatThreadMachine,
   Environment,
   Environments,
   EnvironmentStatus,
@@ -52,6 +63,7 @@ import {
   ScheduledMessage,
   Routine,
   Changes,
+  UndoneTurn,
   ChangesScope,
   RoutineRun,
   FileSearchHit,
@@ -88,6 +100,9 @@ import {
   LinearIssue,
   MachineResources,
   NetworkAddress,
+  RemoteDevice,
+  RemoteDevices,
+  RemoteDevicesChange,
   RemotePairing,
   RemoteStatus,
   AppConnectionsStatus,
@@ -103,6 +118,8 @@ import {
   UpdateStatus,
   ThreadStatus,
   ThreadVm,
+  VmScreenChunk,
+  VmScreenOffset,
   VmControl,
   VmDesktopUrl,
   VmHostStatus,
@@ -110,7 +127,10 @@ import {
   WorktreeCheckout,
   WorkspaceChoice,
   OpenPullRequest,
+  PullRequestTimeline,
+  RepositoryPullRequests,
   PullRequestMatch,
+  perProvider,
   type SettingsPatch,
 } from "./domain.ts"
 import { GitHubRepository, GitRefName, RepositoryPath, RepositoryVisibility } from "./github.ts"
@@ -132,6 +152,7 @@ import {
   DeviceClient,
   DeviceCommand,
   DeviceElement,
+  DeviceLocale,
   DeviceTarget,
   InstallKind,
   MAX_INSTALL_BYTES,
@@ -179,7 +200,11 @@ const rpc = <Req extends Schema.Top, Res extends Schema.Top>(request: Req, respo
 
 export const RpcMethods = {
   "devices.list": rpc(Schema.Struct({ threadId: Schema.String }), DeviceHost),
-  "devices.checks": rpc(Schema.Void, Schema.Array(DeviceCheck)),
+  "devices.checks": rpc(Schema.Struct({ hub: Schema.optionalKey(Schema.String) }), Schema.Array(DeviceCheck)),
+  "devices.hubs": rpc(
+    Schema.Void,
+    Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String, status: EnvironmentStatus })),
+  ),
   "device.get": rpc(Schema.Struct({ threadId: Schema.String }), ThreadDevices),
   "device.attach": rpc(
     Schema.Struct({ threadId: Schema.String, deviceId: DeviceId, client: Schema.optionalKey(DeviceClient) }),
@@ -189,6 +214,7 @@ export const RpcMethods = {
     Schema.Struct({
       threadId: Schema.String,
       model: Schema.optional(SimulatorModelId),
+      locale: Schema.optionalKey(DeviceLocale),
       client: Schema.optionalKey(DeviceClient),
     }),
     ThreadDevice,
@@ -288,6 +314,15 @@ export const RpcMethods = {
     }),
     Schema.Struct({ device: Schema.String, text: Schema.String }),
   ),
+  "device.clipboard": rpc(
+    Schema.Struct({
+      threadId: Schema.String,
+      device: Schema.optionalKey(DeviceTarget),
+      text: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(10_000))),
+      client: Schema.optionalKey(DeviceClient),
+    }),
+    Schema.Struct({ device: Schema.String, text: Schema.NullOr(Schema.String) }),
+  ),
   "device.install.begin": rpc(
     Schema.Struct({
       threadId: Schema.String,
@@ -297,6 +332,15 @@ export const RpcMethods = {
       client: Schema.optionalKey(DeviceClient),
     }),
     Schema.Struct({ uploadId: Schema.String }),
+  ),
+  "device.install.path": rpc(
+    Schema.Struct({
+      threadId: Schema.String,
+      device: Schema.optionalKey(DeviceTarget),
+      path: Schema.String.check(Schema.isMaxLength(4096)),
+      client: Schema.optionalKey(DeviceClient),
+    }),
+    Schema.Struct({ device: Schema.String, app: Schema.NullOr(Schema.String) }),
   ),
   "device.install.chunk": rpc(
     Schema.Struct({
@@ -384,7 +428,6 @@ export const RpcMethods = {
     Project,
   ),
   "projects.delete": rpc(Schema.Struct({ id: Schema.String }), Schema.Void),
-
   "threads.list": rpc(Schema.Void, Schema.Array(Thread)),
   "threads.create": rpc(
     Schema.Struct({
@@ -421,6 +464,7 @@ export const RpcMethods = {
     Schema.Void,
   ),
   "threads.resumeAtReset": rpc(Schema.Struct({ id: Schema.String, enabled: Schema.Boolean }), Thread),
+  "threads.continue": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Void),
   "threads.switchAccount": rpc(
     Schema.Struct({
       id: Schema.String,
@@ -429,7 +473,6 @@ export const RpcMethods = {
     }),
     Thread,
   ),
-
   "worktrees.list": rpc(Schema.Void, Schema.Array(Worktree)),
   "worktrees.create": rpc(
     Schema.Struct({ projectId: Schema.String, branch: Schema.String, baseRef: Schema.String }),
@@ -444,7 +487,7 @@ export const RpcMethods = {
   "worktrees.stopSetup": rpc(Schema.Struct({ id: Schema.String }), Schema.Void),
   "worktrees.pullRequest": rpc(Schema.Struct({ id: Schema.String }), Schema.NullOr(PullRequest)),
   "threads.changes": rpc(Schema.Struct({ threadId: Schema.String, scope: ChangesScope }), Schema.NullOr(Changes)),
-  "threads.undoTurn": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Void),
+  "threads.undoTurn": rpc(Schema.Struct({ threadId: Schema.String }), UndoneTurn),
   "threads.fork": rpc(Schema.Struct({ threadId: Schema.String, messageId: Schema.optional(Schema.String) }), Thread),
   "threads.sidechat": rpc(Schema.Struct({ threadId: Schema.String }), Thread),
   "sessions.listExternal": rpc(
@@ -465,7 +508,10 @@ export const RpcMethods = {
     }),
     Thread,
   ),
-  "threads.archive": rpc(Schema.Struct({ threadId: Schema.String }), Thread),
+  "threads.archive": rpc(
+    Schema.Struct({ threadId: Schema.String, discardChanges: Schema.optional(Schema.Boolean) }),
+    Thread,
+  ),
   "threads.unarchive": rpc(Schema.Struct({ threadId: Schema.String }), Thread),
   "threads.settle": rpc(Schema.Struct({ threadId: Schema.String }), Thread),
   "threads.unsettle": rpc(Schema.Struct({ threadId: Schema.String }), Thread),
@@ -474,6 +520,10 @@ export const RpcMethods = {
   "projects.defaultBranch": rpc(Schema.Struct({ id: Schema.String }), Schema.String),
   "projects.branches": rpc(Schema.Struct({ id: Schema.String }), Schema.Array(Schema.String)),
   "projects.pullRequests": rpc(Schema.Struct({ id: Schema.String }), Schema.Array(OpenPullRequest)),
+  "projects.repositoryPullRequests": rpc(
+    Schema.Struct({ id: Schema.String, fresh: Schema.optionalKey(Schema.Boolean) }),
+    Schema.Array(RepositoryPullRequests),
+  ),
   "projects.searchPullRequests": rpc(
     Schema.Struct({ id: Schema.String, query: Schema.String }),
     Schema.Array(PullRequestMatch),
@@ -499,7 +549,6 @@ export const RpcMethods = {
     Schema.Struct({ root: Schema.String, path: Schema.String }),
     Schema.Struct({ path: Schema.String }),
   ),
-
   "settings.get": rpc(Schema.Void, Settings),
   "notifications.permission": rpc(Schema.Void, NotificationPermission),
   "notifications.askPermission": rpc(
@@ -509,13 +558,17 @@ export const RpcMethods = {
   "settings.set": rpc(settingsPatch(Settings), Settings),
   "clientSettings.get": rpc(Schema.Void, ClientSettings),
   "clientSettings.set": rpc(settingsPatch(ClientSettings), ClientSettings),
-
   "environments.list": rpc(Schema.Void, Environments),
   "machines.list": rpc(Schema.Void, Schema.Array(Machine)),
   "environments.add": rpc(Schema.Struct({ name: Schema.String, pairingUrl: Schema.String }), Environment),
   "environments.remove": rpc(Schema.Struct({ id: Schema.String }), Schema.Void),
   "environments.rename": rpc(Schema.Struct({ id: Schema.String, name: MachineName }), Schema.Void),
   "environments.reconnect": rpc(Schema.Struct({ id: Schema.String }), Schema.Void),
+  "environments.confirmHost": rpc(Schema.Struct({ id: Schema.String, accepted: Schema.Boolean }), Schema.Void),
+  "environments.repair": rpc(Schema.Struct({ id: Schema.String }), Schema.Void),
+  "boatMachines.options": rpc(Schema.Void, BoatMachineOptions),
+  "boatMachines.connect": rpc(BoatMachineConnect, Environment),
+  "boatMachines.forThread": rpc(BoatThreadMachine, Thread),
   "relayAccount.status": rpc(Schema.Void, RelayAccountStatus),
   "relayAccount.signIn": rpc(Schema.Void, RelayAccountStatus),
   "relayAccount.signOut": rpc(Schema.Void, RelayAccountStatus),
@@ -523,11 +576,12 @@ export const RpcMethods = {
   "relayAccount.machines": rpc(Schema.Void, Schema.Array(RelayHost)),
   "relayAccount.setShown": rpc(Schema.Struct({ id: Schema.String, enabled: Schema.Boolean }), Schema.Array(RelayHost)),
   "relayAccount.removeMachine": rpc(Schema.Struct({ id: Schema.String }), Schema.Array(RelayHost)),
+  "relay.useSelfHosted": rpc(Schema.Struct({ url: Schema.String, token: Schema.String }), Schema.Void),
+  "relay.stopSelfHosted": rpc(Schema.Void, Schema.Void),
   "appConnections.status": rpc(Schema.Void, AppConnectionsStatus),
   "appConnections.start": rpc(Schema.Void, AppConnectionsStatus),
   "appConnections.answer": rpc(Schema.Struct({ id: Schema.String, approve: Schema.Boolean }), AppConnectionsStatus),
   "appConnections.remove": rpc(Schema.Struct({ id: Schema.String }), AppConnectionsStatus),
-
   "models.list": rpc(Schema.Struct({ provider: ProviderId }), Schema.Array(ModelInfo)),
   "agents.account": rpc(
     Schema.Struct({
@@ -538,7 +592,7 @@ export const RpcMethods = {
     AgentAccount,
   ),
   "agents.updates": rpc(Schema.Void, Schema.Array(AgentUpdate)),
-  "agents.binaries": rpc(Schema.Void, Schema.Record(ProviderId, AgentBinaryStatus)),
+  "agents.binaries": rpc(Schema.Void, perProvider(AgentBinaryStatus, { installed: false, path: null })),
   "magpie.test": rpc(
     Schema.Struct({ endpoint: Schema.NullOr(Schema.String), key: Schema.NullOr(Schema.String) }),
     Schema.Struct({ version: Schema.NullOr(Schema.String), models: Schema.Number }),
@@ -571,7 +625,6 @@ export const RpcMethods = {
     Schema.Struct({ threadId: Schema.String, query: Schema.String, limit: Schema.optional(Schema.Number) }),
     Schema.Array(FileSearchHit),
   ),
-
   "fs.list": rpc(Schema.Struct({ root: Schema.String, path: Schema.String }), Schema.Array(FsEntry)),
   "fs.read": rpc(Schema.Struct({ root: Schema.String, path: Schema.String }), FsFileContent),
   "fs.preview": rpc(
@@ -603,13 +656,10 @@ export const RpcMethods = {
   "fs.delete": rpc(Schema.Struct({ root: Schema.String, path: Schema.String }), Schema.Void),
   "fs.watch": rpc(Schema.Struct({ root: Schema.String, paths: Schema.Array(Schema.String) }), Schema.Void),
   "fs.completeDirectory": rpc(Schema.Struct({ path: Schema.String }), Schema.Array(DirectorySuggestion)),
-
   "dialog.pickFolder": rpc(Schema.Void, Schema.NullOr(Schema.String)),
-
   "updates.status": rpc(Schema.Void, UpdateStatus),
   "updates.check": rpc(Schema.Void, Schema.Void),
   "updates.install": rpc(Schema.Void, Schema.Void),
-
   "threads.transcript": rpc(
     Schema.Struct({
       threadId: Schema.String,
@@ -652,6 +702,7 @@ export const RpcMethods = {
   ),
   "questions.respond": rpc(Schema.Struct({ requestId: Schema.String, answers: QuestionAnswers }), Schema.Void),
   "secrets.has": rpc(Schema.Struct({ name: Schema.String }), Schema.Boolean),
+  "secrets.storage": rpc(Schema.Void, KeyringBackend),
   "secrets.set": rpc(Schema.Struct({ name: Schema.String, value: Schema.String }), Schema.Void),
   "secrets.clear": rpc(Schema.Struct({ name: Schema.String }), Schema.Void),
   "subagents.list": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Array(Subagent)),
@@ -676,7 +727,6 @@ export const RpcMethods = {
   "pullRequests.create": rpc(Schema.Struct({ threadId: Schema.String }), Schema.String),
   "pullRequests.watch": rpc(Schema.Struct({ threadId: Schema.String, url: Schema.String }), PullRequestLink),
   "pullRequests.unwatch": rpc(Schema.Struct({ threadId: Schema.String, url: Schema.String }), Schema.Void),
-
   "github.auth": rpc(Schema.Void, GitHubAuth),
   "github.pullRequest": rpc(Schema.Struct({ url: Schema.String }), PullRequest),
   "github.issue": rpc(Schema.Struct({ url: Schema.String }), Issue),
@@ -685,16 +735,38 @@ export const RpcMethods = {
     PullRequestDetail,
   ),
   "github.pullRequestFiles": rpc(Schema.Struct({ url: Schema.String }), Schema.Array(PullRequestFile)),
-  "github.merge": rpc(Schema.Struct({ url: Schema.String, method: MergeMethod }), Schema.Void),
+  "github.merge": rpc(
+    Schema.Struct({
+      url: Schema.String,
+      method: MergeMethod,
+      head: Schema.optionalKey(Schema.String),
+      auto: Schema.optionalKey(Schema.Boolean),
+    }),
+    Schema.Void,
+  ),
+  "github.disableAutoMerge": rpc(Schema.Struct({ url: Schema.String }), Schema.Void),
+  "github.resolveReviewThread": rpc(
+    Schema.Struct({ url: Schema.String, threadId: Schema.String, resolved: Schema.Boolean }),
+    Schema.Void,
+  ),
+  "github.pullRequestTimeline": rpc(Schema.Struct({ url: Schema.String }), PullRequestTimeline),
   "github.close": rpc(Schema.Struct({ url: Schema.String }), Schema.Void),
   "github.comment": rpc(Schema.Struct({ url: Schema.String, body: Schema.String }), Schema.Void),
   "github.pullRequestCandidates": rpc(Schema.Struct({ url: Schema.String }), PullRequestCandidates),
   "github.editPullRequest": rpc(Schema.Struct({ url: Schema.String, edit: PullRequestEdit }), Schema.Void),
+  "github.assetUrl": rpc(
+    Schema.Struct({ id: Schema.String.check(Schema.isPattern(GITHUB_ASSET_ID)) }),
+    Schema.NullOr(Schema.String),
+  ),
   "github.fileContent": rpc(
     Schema.Struct({ url: Schema.String, ref: GitRefName, path: RepositoryPath }),
     Schema.NullOr(Schema.String),
   ),
   "github.reviewComment": rpc(Schema.Struct({ url: Schema.String, comment: ReviewLineComment }), Schema.Void),
+  "github.review": rpc(
+    Schema.Struct({ url: Schema.String, review: ReviewSubmission, head: Schema.optionalKey(Schema.String) }),
+    Schema.Void,
+  ),
   "pullRequestGuides.get": rpc(Schema.Struct({ url: Schema.String }), PullRequestGuideState),
   "pullRequestGuides.retry": rpc(Schema.Struct({ url: Schema.String }), Schema.Void),
   "linear.issues": rpc(Schema.Void, Schema.Array(LinearIssue)),
@@ -704,10 +776,8 @@ export const RpcMethods = {
     Schema.Struct({ threadId: Schema.String }),
     Schema.Struct({ url: Schema.String, headers: Schema.Struct({ authorization: Schema.String }) }),
   ),
-
   "ports.list": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Array(OpenPort)),
   "ports.kill": rpc(Schema.Struct({ pid: Schema.Number }), Schema.Void),
-
   "terminal.open": rpc(
     Schema.Struct({
       threadId: Schema.String,
@@ -725,7 +795,6 @@ export const RpcMethods = {
     Schema.Struct({ id: Schema.String, since: Schema.NullOr(TerminalOffset) }),
     TerminalAttachment,
   ),
-
   "vm.get": rpc(Schema.Struct({ threadId: Schema.String }), ThreadVm),
   "vm.start": rpc(Schema.Struct({ threadId: Schema.String, template: Schema.optional(Schema.String) }), ThreadVm),
   "vm.stop": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Void),
@@ -733,7 +802,8 @@ export const RpcMethods = {
   "vm.host": rpc(Schema.Void, VmHostStatus),
   "vm.desktop.url": rpc(Schema.Struct({ threadId: Schema.String }), VmDesktopUrl),
   "vm.screen.open": rpc(Schema.Struct({ threadId: Schema.String, streamId: Schema.String }), Schema.Void),
-  "vm.screen.send": rpc(Schema.Struct({ streamId: Schema.String, data: Schema.Uint8Array }), Schema.Void),
+  "vm.screen.read": rpc(Schema.Struct({ streamId: Schema.String, offset: VmScreenOffset }), VmScreenChunk),
+  "vm.screen.send": rpc(Schema.Struct({ streamId: Schema.String, data: Schema.Uint8ArrayFromBase64 }), Schema.Void),
   "vm.screen.close": rpc(Schema.Struct({ streamId: Schema.String }), Schema.Void),
   "vm.files.drop": rpc(
     Schema.Struct({ threadId: Schema.String, paths: Schema.Array(Schema.String) }),
@@ -741,7 +811,6 @@ export const RpcMethods = {
   ),
   "vm.profile.save": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Void),
   "vm.screenshot.save": rpc(Schema.Struct({ threadId: Schema.String }), Attachment),
-
   "threads.steer": rpc(
     Schema.Struct({
       threadId: Schema.String,
@@ -750,7 +819,6 @@ export const RpcMethods = {
     }),
     Schema.Void,
   ),
-
   "threads.queue": rpc(
     Schema.Struct({
       threadId: Schema.String,
@@ -778,7 +846,6 @@ export const RpcMethods = {
     Schema.Struct({ threadId: Schema.String, id: Schema.String }),
     Schema.NullOr(ScheduledMessage),
   ),
-
   "attachments.stage": rpc(
     Schema.Struct({
       threadId: Schema.String,
@@ -791,7 +858,6 @@ export const RpcMethods = {
   ),
   "attachments.read": rpc(Schema.Struct({ path: Schema.String }), Schema.Struct({ dataUrl: Schema.String })),
   "dialog.pickFiles": rpc(Schema.Void, Schema.Array(Schema.String)),
-
   "routines.list": rpc(Schema.Void, Schema.Array(Routine)),
   "artifacts.list": rpc(Schema.Void, Schema.Array(Artifact)),
   "artifacts.file": rpc(
@@ -817,6 +883,8 @@ export const RpcMethods = {
     WhiteboardSaveResult,
   ),
   "artifacts.feedback": rpc(Schema.Struct({ id: Schema.String }), ArtifactFeedback),
+  "artifacts.readData": rpc(DataReadRequest, Schema.Array(ArtifactRecord)),
+  "artifacts.writeData": rpc(DataWriteRequest, DataWriteResult),
   "artifacts.comment": rpc(
     Schema.Struct({
       id: Schema.String,
@@ -867,7 +935,16 @@ export const RpcMethods = {
   "system.resources": rpc(Schema.Void, MachineResources),
   "remote.status": rpc(Schema.Void, RemoteStatus),
   "remote.pairing": rpc(Schema.Void, RemotePairing),
-  "remote.rotateToken": rpc(Schema.Void, RemotePairing),
+  "remote.resetPairing": rpc(Schema.Void, RemotePairing),
+  "remote.devices": rpc(Schema.Void, RemoteDevices),
+  "remote.devices.approve": rpc(Schema.Struct({ code: Schema.String }), RemoteDevice),
+  "remote.devices.remove": rpc(Schema.Struct({ key: Schema.String }), Schema.Void),
+  "github.discardReview": rpc(Schema.Struct({ url: Schema.String }), Schema.Void),
+  "github.deleteReviewComment": rpc(Schema.Struct({ url: Schema.String, commentId: Schema.String }), Schema.Void),
+  "github.replyToReviewThread": rpc(
+    Schema.Struct({ url: Schema.String, threadId: Schema.String, body: Schema.String.check(Schema.isNonEmpty()) }),
+    Schema.Void,
+  ),
 }
 
 export type RpcMethod = keyof typeof RpcMethods
@@ -881,6 +958,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "browser.touch": "mutation",
   "devices.list": "read",
   "devices.checks": "read",
+  "devices.hubs": "read",
   "device.get": "read",
   "device.attach": "mutation",
   "device.create": "mutation",
@@ -900,7 +978,9 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "device.describe": "read",
   "device.launch": "mutation",
   "device.logs": "read",
+  "device.clipboard": "mutation",
   "device.install.begin": "mutation",
+  "device.install.path": "mutation",
   "device.install.chunk": "mutation",
   "device.install.end": "mutation",
   "device.audio": "read",
@@ -922,6 +1002,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "threads.update": "mutation",
   "threads.delete": "mutation",
   "threads.resumeAtReset": "mutation",
+  "threads.continue": "mutation",
   "threads.switchAccount": "mutation",
   "worktrees.list": "read",
   "worktrees.create": "mutation",
@@ -945,6 +1026,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "projects.defaultBranch": "read",
   "projects.branches": "read",
   "projects.pullRequests": "read",
+  "projects.repositoryPullRequests": "read",
   "projects.searchPullRequests": "read",
   "projects.fetch": "mutation",
   "projects.icon": "read",
@@ -967,6 +1049,11 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "environments.remove": "mutation",
   "environments.rename": "mutation",
   "environments.reconnect": "mutation",
+  "environments.confirmHost": "mutation",
+  "environments.repair": "mutation",
+  "boatMachines.options": "read",
+  "boatMachines.connect": "mutation",
+  "boatMachines.forThread": "mutation",
   "relayAccount.status": "read",
   "relayAccount.signIn": "mutation",
   "relayAccount.signOut": "mutation",
@@ -974,6 +1061,8 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "relayAccount.machines": "read",
   "relayAccount.setShown": "mutation",
   "relayAccount.removeMachine": "mutation",
+  "relay.useSelfHosted": "mutation",
+  "relay.stopSelfHosted": "mutation",
   "appConnections.status": "read",
   "appConnections.start": "mutation",
   "appConnections.answer": "mutation",
@@ -1022,6 +1111,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "approvals.respond": "mutation",
   "questions.respond": "mutation",
   "secrets.has": "read",
+  "secrets.storage": "read",
   "secrets.set": "mutation",
   "secrets.clear": "mutation",
   "subagents.list": "read",
@@ -1045,12 +1135,17 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "github.pullRequestDetail": "read",
   "github.pullRequestFiles": "read",
   "github.merge": "mutation",
+  "github.disableAutoMerge": "mutation",
+  "github.resolveReviewThread": "mutation",
+  "github.pullRequestTimeline": "read",
   "github.close": "mutation",
   "github.comment": "mutation",
   "github.pullRequestCandidates": "read",
   "github.editPullRequest": "mutation",
+  "github.assetUrl": "read",
   "github.fileContent": "read",
   "github.reviewComment": "mutation",
+  "github.review": "mutation",
   "pullRequestGuides.get": "read",
   "pullRequestGuides.retry": "mutation",
   "github.repository": "read",
@@ -1072,6 +1167,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "vm.host": "read",
   "vm.desktop.url": "read",
   "vm.screen.open": "mutation",
+  "vm.screen.read": "read",
   "vm.screen.send": "mutation",
   "vm.screen.close": "mutation",
   "vm.files.drop": "mutation",
@@ -1094,6 +1190,8 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "artifacts.readWhiteboard": "read",
   "artifacts.saveWhiteboard": "mutation",
   "artifacts.feedback": "read",
+  "artifacts.readData": "read",
+  "artifacts.writeData": "mutation",
   "artifacts.comment": "mutation",
   "artifacts.resolveComment": "mutation",
   "artifacts.rename": "mutation",
@@ -1110,7 +1208,13 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "system.resources": "read",
   "remote.status": "read",
   "remote.pairing": "read",
-  "remote.rotateToken": "mutation",
+  "remote.resetPairing": "mutation",
+  "remote.devices": "read",
+  "remote.devices.approve": "mutation",
+  "remote.devices.remove": "mutation",
+  "github.discardReview": "mutation",
+  "github.deleteReviewComment": "mutation",
+  "github.replyToReviewThread": "mutation",
 }
 
 export const mutations: ReadonlySet<string> = new Set(
@@ -1141,10 +1245,9 @@ export const desktopOnlyMethods: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "notifications.permission",
   "notifications.askPermission",
   "fs.watch",
-  "vm.screen.open",
   "vm.files.drop",
   "remote.pairing",
-  "remote.rotateToken",
+  "remote.resetPairing",
   "clientSettings.get",
   "clientSettings.set",
   "environments.list",
@@ -1152,6 +1255,11 @@ export const desktopOnlyMethods: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "environments.remove",
   "environments.rename",
   "environments.reconnect",
+  "environments.confirmHost",
+  "environments.repair",
+  "boatMachines.options",
+  "boatMachines.connect",
+  "boatMachines.forThread",
   "relayAccount.status",
   "relayAccount.signIn",
   "relayAccount.signOut",
@@ -1159,15 +1267,21 @@ export const desktopOnlyMethods: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "relayAccount.machines",
   "relayAccount.setShown",
   "relayAccount.removeMachine",
+  "relay.useSelfHosted",
+  "relay.stopSelfHosted",
   "appConnections.status",
   "appConnections.start",
   "appConnections.answer",
   "appConnections.remove",
   "agents.update",
 ])
+export const machineOnlyMethods: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
+  "remote.devices",
+  "remote.devices.approve",
+  "remote.devices.remove",
+])
 export const desktopOnlyPushes: ReadonlySet<PushEvent["type"]> = new Set<PushEvent["type"]>([
-  "vm.screen.data",
-  "vm.screen.closed",
+  "remote.devices.changed",
   "fs.changed",
   "environments.changed",
   "appConnections.changed",
@@ -1207,6 +1321,7 @@ export const MenuCommand = Schema.Literals([
   "sidebar.toggle",
   "sidePanel.toggle",
   "terminal.toggle",
+  "panelTab.close",
 ])
 export type MenuCommand = typeof MenuCommand.Type
 
@@ -1218,6 +1333,7 @@ export const PushEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("worktree.updated"), worktree: Worktree }),
   Schema.Struct({ type: Schema.Literal("worktree.setupLog"), id: Schema.String, chunk: Schema.String }),
   Schema.Struct({ type: Schema.Literal("project.cloneProgress"), cloneId: Schema.String, progress: CloneProgress }),
+  Schema.Struct({ type: Schema.Literal("projects.changed") }),
   Schema.Struct({
     type: Schema.Literal("worktree.setupNotice"),
     id: Schema.String,
@@ -1253,6 +1369,7 @@ export const PushEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("artifact.updated"), artifact: Artifact }),
   Schema.Struct({ type: Schema.Literal("artifact.removed"), id: Schema.String }),
   Schema.Struct({ type: Schema.Literal("artifact.feedback"), id: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("artifact.data"), id: Schema.String }),
   Schema.Struct({ type: Schema.Literal("artifact.opened"), threadId: Schema.String, id: Schema.String }),
   Schema.Struct({
     type: Schema.Literal("terminal.data"),
@@ -1266,6 +1383,11 @@ export const PushEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("environment.status"), id: Schema.String, status: EnvironmentStatus }),
   Schema.Struct({ type: Schema.Literal("environments.changed") }),
   Schema.Struct({ type: Schema.Literal("appConnections.changed"), status: AppConnectionsStatus }),
+  Schema.Struct({
+    type: Schema.Literal("remote.devices.changed"),
+    reason: RemoteDevicesChange,
+    name: Schema.optionalKey(Schema.String),
+  }),
   Schema.Struct({ type: Schema.Literal("vm.updated"), threadId: Schema.String, vm: ThreadVm }),
   Schema.Struct({ type: Schema.Literal("device.updated"), threadId: Schema.String, devices: ThreadDevices }),
   Schema.Struct({
@@ -1274,11 +1396,15 @@ export const PushEvent = Schema.Union([
     deviceId: DeviceId,
     action: AgentAction,
   }),
-  Schema.Struct({ type: Schema.Literal("vm.screen.data"), streamId: Schema.String, data: Schema.Uint8Array }),
-  Schema.Struct({ type: Schema.Literal("vm.screen.closed"), streamId: Schema.String }),
   Schema.Struct({ type: Schema.Literal("menu.command"), command: MenuCommand }),
 ])
 export type PushEvent = typeof PushEvent.Type
+
+export const putAwayThreadId = (event: typeof PushEvent.Encoded): string | undefined => {
+  if (event.type === "thread.removed") return event.id
+  if (event.type === "thread.updated" && isThreadPutAway(event.thread)) return event.thread.id
+  return undefined
+}
 
 export interface HinacodeBridge {
   readonly rpc: <M extends RpcMethod>(

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { NodeServices } from "@effect/platform-node"
@@ -161,6 +161,18 @@ describe("Projects.create", () => {
         Projects.use((projects) => projects.create({ name: "notes", rootPath, setupScript: null })),
       ).pipe(Effect.flip)
       expect(error._tag).toBe("ProjectRootInvalidError")
+    }),
+  )
+
+  it.live("reports a folder it may not write as denied", () =>
+    Effect.gen(function* () {
+      const parent = emptyDir()
+      chmodSync(parent, 0o500)
+      const error = yield* provided(
+        Projects.use((projects) => projects.create({ name: "app", rootPath: join(parent, "app"), setupScript: null })),
+      ).pipe(Effect.flip)
+      chmodSync(parent, 0o700)
+      expect(error._tag).toBe("ProjectRootDeniedError")
     }),
   )
 

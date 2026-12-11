@@ -63,6 +63,8 @@ import { providerInfo } from "../../shared/providers.ts"
 import { MuseProvider } from "../agents/muse/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import { OpencodeProvider } from "../agents/opencode/index.ts"
+import { AntigravityProvider } from "../agents/antigravity/index.ts"
+import { PiProvider } from "../agents/pi/index.ts"
 import { McpCredentials } from "../mcp/credentials.ts"
 import {
   AgentError,
@@ -71,6 +73,7 @@ import {
   type SessionInput,
   type SteerPriority,
   type SubagentChange,
+  subagentSessionId,
   type Wake,
 } from "../agents/provider.ts"
 import { Events } from "./Events.ts"
@@ -86,7 +89,6 @@ import {
   type PullRequestElsewhereError,
   type RootBusyError,
   ThreadStartedError,
-  type WorktreeTakenError,
 } from "./errors.ts"
 import { Git, type CommandError } from "./Git.ts"
 import type { GitHubError, PullRequestUrlInvalidError } from "./GitHub.ts"
@@ -96,6 +98,7 @@ import { PullRequests } from "./PullRequests.ts"
 import { Attachments, extensionForMime } from "./Attachments.ts"
 import { Environments } from "./Environments.ts"
 import { Scratch } from "./Scratch.ts"
+import { Secrets, threadSecretPrefix } from "./Secrets.ts"
 import { Settings } from "./Settings.ts"
 import { ThreadNaming } from "./ThreadNaming.ts"
 import { Projects } from "./Projects.ts"
@@ -109,6 +112,7 @@ import { initialTurnState, step, type TurnEffect } from "./turnState.ts"
 const PERSIST_INTERVAL_MS = 500
 const RUN_AGENT_WAIT = Duration.minutes(4)
 const PERSIST_BYTES_PER_SECOND = 256 * 1024
+export const CONTINUE_PROMPT = "HinaCode stopped before your last turn finished. Continue where you left off."
 const interruptedSend = () => new AgentError({ provider: "hinacode", message: "Message send interrupted" })
 
 interface AgentRequest {
@@ -137,7 +141,6 @@ type SendError =
   | PersistenceError
   | NotFoundError
   | CommandError
-  | WorktreeTakenError
   | ThreadStartedError
   | GitHubError
   | Schema.SchemaError
@@ -215,6 +218,7 @@ export class AgentRunner extends Context.Service<
     }) => Effect.Effect<boolean, SendError>
     readonly interrupt: (threadId: string) => Effect.Effect<void>
     readonly stop: (threadId: string) => Effect.Effect<void>
+    readonly abort: (threadId: string, message: string) => Effect.Effect<void>
     readonly isBusy: (threadId: string) => Effect.Effect<boolean>
     readonly release: <A, E>(threadId: string, whileIdle: Effect.Effect<A, E>) => Effect.Effect<Option.Option<A>, E>
     readonly warm: (threadId: string) => Effect.Effect<void>
@@ -222,6 +226,7 @@ export class AgentRunner extends Context.Service<
       threadId: string,
       enabled: boolean,
     ) => Effect.Effect<Thread, AgentError | PersistenceError | NotFoundError | ThreadStartedError>
+    readonly continueInterrupted: (threadId: string) => Effect.Effect<void, SendError>
     readonly switchAccount: (
       threadId: string,
       accountId: string | null,
@@ -346,6 +351,8 @@ const withImagesSaved = (
   ).pipe(Effect.map((entries) => Object.fromEntries(entries)))
 }
 
+type TurnEnvironment = AgentEnvironment & { readonly unreadablePaths: ReadonlyArray<string> }
+
 const replaceLast = (messages: ReadonlyArray<Message>, message: Message) => [...messages.slice(0, -1), message]
 
 const make = Effect.gen(function* () {
@@ -353,6 +360,7 @@ const make = Effect.gen(function* () {
   const threads = yield* Threads
   const worktrees = yield* Worktrees
   const scratch = yield* Scratch
+  const secrets = yield* Secrets
   const attachments = yield* Attachments
   const git = yield* Git
   const pullRequests = yield* PullRequests
@@ -367,6 +375,20 @@ const make = Effect.gen(function* () {
   const accounts = yield* AgentAccounts
   const projects = yield* Projects
   const activeWorkspace = yield* makeActiveWorkspace
+  const restoredWorkspace = (threadId: string) =>
+    activeWorkspace(threadId).pipe(
+      Effect.catchTag("FolderMissingError", (missing) =>
+        threads
+          .get(threadId)
+          .pipe(
+            Effect.flatMap(({ worktreeId }) =>
+              worktreeId === null
+                ? Effect.fail(missing)
+                : worktrees.restore(worktreeId).pipe(Effect.andThen(activeWorkspace(threadId))),
+            ),
+          ),
+      ),
+    )
 
   const providers: Record<ProviderId, AgentProvider> = {
     claude: yield* ClaudeProvider,
@@ -374,6 +396,8 @@ const make = Effect.gen(function* () {
     muse: yield* MuseProvider,
     opencode: yield* OpencodeProvider,
     magpie: yield* MagpieProvider,
+    pi: yield* PiProvider,
+    antigravity: yield* AntigravityProvider,
   }
 
   const listedModels = (provider: AgentProvider) =>
@@ -427,6 +451,7 @@ const make = Effect.gen(function* () {
   const pendingScheduledSends = new Map<string, Deferred.Deferred<void>>()
   const activeTurns = new Map<string, ReturnType<typeof makeTurn>>()
   const approvals = new Map<string, ApprovalRequest>()
+  const deniedCalls = new Set<string>()
   const questions = new Map<string, QuestionRequest>()
   const secretRequests = new Map<
     string,
@@ -499,6 +524,7 @@ const make = Effect.gen(function* () {
       if (request === undefined) return Effect.void
       const text = note?.trim() || undefined
       return Effect.gen(function* () {
+        if (decision === "deny" && request.callId !== undefined) deniedCalls.add(request.callId)
         const delivered = yield* providers[request.provider].respondApproval(requestId, decision, text)
         if (text === undefined || delivered) return
         const steers = activeTurns.get(request.threadId)?.provider.steer !== undefined
@@ -580,6 +606,15 @@ const make = Effect.gen(function* () {
       Effect.option,
     )
 
+  const writeThreadSecrets = (thread: Thread) =>
+    Effect.gen(function* () {
+      const prefix = threadSecretPrefix(thread.id)
+      for (const name of yield* secrets.namesUnder(prefix)) {
+        const value = yield* secrets.get(`${prefix}${name}`)
+        if (Option.isSome(value)) yield* scratch.writeSecret(thread, name, value.value)
+      }
+    }).pipe(Effect.catch((error) => Effect.logWarning("thread secrets could not be written", thread.id, error)))
+
   const readEnvironment = (thread: Thread, { cwd, rootPath }: ActiveWorkspace) =>
     Effect.all(
       [
@@ -587,10 +622,11 @@ const make = Effect.gen(function* () {
         gitOutput(cwd, ["remote", "get-url", "origin"]),
         scratch.ensure(thread),
         scratch.ensureTmp(thread.id),
+        scratch.unreadableBy(thread.id),
       ],
       { concurrency: "unbounded" },
     ).pipe(
-      Effect.map(([branch, remote, scratchDirectory, tmpDirectory]): AgentEnvironment => ({
+      Effect.map(([branch, remote, scratchDirectory, tmpDirectory, unreadablePaths]): TurnEnvironment => ({
         gitRepository: Option.isSome(branch),
         branch: Option.getOrNull(branch) || null,
         cwd,
@@ -599,6 +635,7 @@ const make = Effect.gen(function* () {
         platform: process.platform,
         scratchDirectory,
         tmpDirectory,
+        unreadablePaths,
       })),
     )
 
@@ -607,7 +644,7 @@ const make = Effect.gen(function* () {
     provider: AgentProvider,
     cwd: string,
     home: AccountHome | null,
-    environment: AgentEnvironment,
+    environment: TurnEnvironment,
   ) =>
     Effect.gen(function* () {
       const [mcpServer, { experimental, autoCompactTokens }] = yield* Effect.all([
@@ -628,6 +665,7 @@ const make = Effect.gen(function* () {
         home,
         mcpServer,
         instructions: yield* subagentInstructions(experimental, environment),
+        unreadablePaths: environment.unreadablePaths,
       }
       return input
     })
@@ -656,6 +694,7 @@ const make = Effect.gen(function* () {
     let state = initialTurnState(thread.providerSessionId)
     let persistedAt = Date.now()
     let persistedBytes = 0
+    let abortMessage: string | undefined
     const dirty = new Map<string, Message>()
     const subagentCalls = new Set<string>()
     const pullRequestCalls = new Set<string>()
@@ -711,6 +750,10 @@ const make = Effect.gen(function* () {
         if (dirty.size > 0 && Date.now() - persistedAt >= interval) yield* persist
       })
 
+    const recordTurnEnd = threads
+      .captureWorkingTree(cwd)
+      .pipe(Effect.flatMap((tree) => threads.recordTurnEnd({ threadId: thread.id, tree })))
+
     const perform = (effect: TurnEffect) => {
       switch (effect.type) {
         case "bind_session":
@@ -718,11 +761,14 @@ const make = Effect.gen(function* () {
         case "drop_session":
           return updateThread({ id: thread.id, providerSessionId: null })
         case "set_status":
-          return updateThread({
-            id: thread.id,
-            status: effect.status,
-            ...(effect.usageLimit !== undefined && { usageLimit: effect.usageLimit }),
-          })
+          return Effect.andThen(
+            isThreadBusy(effect.status) ? Effect.void : recordTurnEnd,
+            updateThread({
+              id: thread.id,
+              status: effect.status,
+              ...(effect.usageLimit !== undefined && { usageLimit: effect.usageLimit }),
+            }),
+          )
         case "steer_held":
           return steerHeld
       }
@@ -734,14 +780,24 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const event: AgentEvent =
           received.type === "tool_call_finished"
-            ? { ...received, output: yield* withImagesSaved(thread.id, attachments, received.output) }
+            ? {
+                ...received,
+                output: yield* withImagesSaved(thread.id, attachments, received.output),
+                ...(deniedCalls.delete(received.callId) && received.isError && { denied: true as const }),
+              }
             : received.type === "turn_completed" && received.forkPoint !== undefined
               ? {
                   ...received,
                   forkPoint: { ...received.forkPoint, owner: { provider: provider.id, accountId: thread.accountId } },
                 }
               : received.type === "turn_failed" && (yield* Deferred.isDone(stop))
-                ? { ...received, stopped: true }
+                ? abortMessage === undefined
+                  ? { ...received, stopped: true }
+                  : {
+                      type: "turn_failed",
+                      message: abortMessage,
+                      ...(received.sessionLost && { sessionLost: true }),
+                    }
                 : received
         if (event.type === "subagent_updated") return yield* updateSubagent(thread.id, event.subagent)
         if (event.type === "approval_requested" && (yield* threads.get(thread.id)).accessMode === "full") {
@@ -851,11 +907,13 @@ const make = Effect.gen(function* () {
 
     let next: QueuedMessage | undefined
     let finishing = false
+    let cutByShutdown = false
     const opened = Deferred.makeUnsafe<void>()
     const ended = Deferred.makeUnsafe<void>()
     const withdraw = (event: AgentEvent) => publishTranscript({ type: "thread.event", threadId: thread.id, event })
     const finish = Effect.gen(function* () {
       finishing = true
+      yield* scratch.removeSecrets(thread.id)
       yield* deltas.flush
       for (const [id, request] of approvals) {
         if (request.threadId !== thread.id) continue
@@ -883,7 +941,13 @@ const make = Effect.gen(function* () {
       setTurnMessages(replaceLast(turnMessages, closed))
       yield* persist
       if (closed !== last) yield* publishTranscript({ type: "message.updated", message: closed })
-      if (isThreadBusy(state.status)) yield* updateThread({ id: thread.id, status: "idle" })
+      if (isThreadBusy(state.status)) {
+        const interrupted = cutByShutdown && !(yield* Deferred.isDone(stop))
+        yield* Effect.andThen(
+          recordTurnEnd,
+          updateThread({ id: thread.id, status: interrupted ? "interrupted" : "idle" }),
+        )
+      }
       if (state.outcome !== "completed" || (yield* Deferred.isDone(stop))) return
       next = yield* nextQueued(thread.id)
     }).pipe(
@@ -902,7 +966,8 @@ const make = Effect.gen(function* () {
     )
 
     const follow = (events: Stream.Stream<AgentEvent, AgentError | PersistenceError>) =>
-      Stream.runForEach(events, handle).pipe(
+      writeThreadSecrets(thread).pipe(
+        Effect.andThen(Stream.runForEach(events, handle)),
         Effect.catchTag("AgentError", ({ message, loginCommand }) =>
           handle({
             type: "turn_failed",
@@ -911,10 +976,11 @@ const make = Effect.gen(function* () {
           }),
         ),
         Effect.catch((error) => Effect.logError("turn bookkeeping failed", error)),
+        Effect.onInterrupt(() => Effect.sync(() => (cutByShutdown = true))),
         Effect.ensuring(finish),
       )
 
-    const run = (prompt: string, attachments: ReadonlyArray<Attachment>, environment: AgentEnvironment) =>
+    const run = (prompt: string, attachments: ReadonlyArray<Attachment>, environment: TurnEnvironment) =>
       follow(
         Stream.unwrap(
           Effect.gen(function* () {
@@ -927,10 +993,12 @@ const make = Effect.gen(function* () {
         ),
       )
 
-    const interrupt = Effect.gen(function* () {
-      yield* Deferred.succeed(stop, undefined)
-      yield* provider.interrupt(thread.id)
-    })
+    const interrupt = (message?: string) =>
+      Effect.gen(function* () {
+        abortMessage ??= message
+        yield* Deferred.succeed(stop, undefined)
+        yield* provider.interrupt(thread.id)
+      })
 
     return {
       provider,
@@ -999,7 +1067,7 @@ const make = Effect.gen(function* () {
       const instructions = yield* subagentInstructions(experimental, environment)
 
       const id = randomUUID()
-      const sessionId = `${threadId}:agent:${id}`
+      const sessionId = subagentSessionId(threadId, id)
       const callId = spawningCallId(turn.messages(), request.prompt) ?? sessionId
       let subagent: Subagent = {
         id,
@@ -1090,6 +1158,7 @@ const make = Effect.gen(function* () {
           home,
           mcpServer,
           instructions,
+          unreadablePaths: environment.unreadablePaths,
         })
         .pipe(
           Stream.runForEach(forward),
@@ -1226,7 +1295,7 @@ const make = Effect.gen(function* () {
               })
             }
             const [tree, environment] = yield* Effect.all(
-              [threads.captureTurnBase(cwd), readEnvironment(thread, workspace)],
+              [threads.captureWorkingTree(cwd), readEnvironment(thread, workspace)],
               {
                 concurrency: "unbounded",
               },
@@ -1285,7 +1354,7 @@ const make = Effect.gen(function* () {
       const stop = Deferred.makeUnsafe<void>()
       pendingSends.set(threadId, stop)
       if (options.scheduledId !== undefined) pendingScheduledSends.set(options.scheduledId, stop)
-      const accepted = yield* activeWorkspace(threadId).pipe(
+      const accepted = yield* restoredWorkspace(threadId).pipe(
         Effect.flatMap(({ worktreeId }) => startTurn(threadId, prompt, attachments, options, stop, when, worktreeId)),
         Effect.onError(() => Effect.sync(() => busyThreads.delete(threadId))),
         Effect.ensuring(
@@ -1393,6 +1462,19 @@ const make = Effect.gen(function* () {
         usageLimit: { ...limit, reset: { ...limit.reset, autoResume: enabled } },
       })
     }).pipe(exclusive(threadId))
+
+  const isInterrupted = (threadId: string) =>
+    threads.get(threadId).pipe(
+      Effect.map(({ status }) => status === "interrupted"),
+      Effect.catchTag("NotFoundError", () => Effect.succeed(false)),
+    )
+
+  const continueInterrupted = (threadId: string) =>
+    Effect.suspend(() =>
+      busyThreads.has(threadId)
+        ? Effect.void
+        : sendWhen(threadId, CONTINUE_PROMPT, [], {}, isInterrupted(threadId)).pipe(Effect.asVoid),
+    )
 
   const consumeDueResume = (threadId: string, now: string) =>
     Effect.gen(function* () {
@@ -1776,10 +1858,15 @@ const make = Effect.gen(function* () {
   const hasPendingWakeup = (threadId: string) =>
     (backgroundTasks.get(threadId) ?? []).some((task) => task.kind === "wakeup")
 
+  const turnEnded = (threadId: string) =>
+    FiberMap.get(turns, threadId).pipe(
+      Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: Fiber.await })),
+      Effect.asVoid,
+    )
+
   const closeSessionAfterTurn = (threadId: string) =>
     Effect.gen(function* () {
-      const turn = yield* FiberMap.get(turns, threadId)
-      if (Option.isSome(turn)) yield* Fiber.await(turn.value)
+      yield* turnEnded(threadId)
       yield* Effect.gen(function* () {
         if (busyThreads.has(threadId) || !hasPendingWakeup(threadId)) return
         yield* closeProviderSession(yield* threads.get(threadId))
@@ -1823,12 +1910,21 @@ const make = Effect.gen(function* () {
       Effect.andThen(
         Effect.suspend(() => {
           const turn = activeTurns.get(threadId)
-          if (turn !== undefined) return turn.interrupt
+          if (turn !== undefined) return turn.interrupt()
           const pending = pendingSends.get(threadId)
           return pending === undefined ? Effect.void : Deferred.succeed(pending, undefined).pipe(Effect.asVoid)
         }),
       ),
     )
+
+  const abort = (threadId: string, message: string) =>
+    Effect.gen(function* () {
+      if (!activeTurns.has(threadId)) return
+      yield* stopBackgroundWork(threadId)
+      yield* activeTurns.get(threadId)?.interrupt(message) ?? Effect.void
+      yield* turnEnded(threadId)
+      yield* release(threadId, Effect.void)
+    })
 
   const requestSecret = (threadId: string, name: string, description: string) =>
     Effect.gen(function* () {
@@ -1857,10 +1953,15 @@ const make = Effect.gen(function* () {
       const pending = secretRequests.get(requestId)
       if (pending === undefined) return
       const { threadId, name } = pending.request
+      const turn = activeTurns.get(threadId)
+      if (value !== null) yield* secrets.set(`${threadSecretPrefix(threadId)}${name}`, value)
       const path =
         value === null
           ? Option.none()
           : Option.some(yield* scratch.writeSecret(yield* threads.get(threadId), name, value))
+      const current = activeTurns.get(threadId)
+      const turnEndedWhileWriting = current === undefined || (current === turn && current.isFinishing())
+      if (Option.isSome(path) && turnEndedWhileWriting) yield* scratch.removeSecrets(threadId)
       yield* resolveSecret(requestId)
       yield* Deferred.succeed(pending.answer, path)
     })
@@ -1888,6 +1989,7 @@ const make = Effect.gen(function* () {
     unschedule,
     sendDueSchedules,
     resumeAtReset,
+    continueInterrupted,
     switchAccount,
     removeAccount,
     switchAgent,
@@ -1895,12 +1997,8 @@ const make = Effect.gen(function* () {
       steerWhen({ threadId, text, attachments, when: Effect.succeed(true) }).pipe(Effect.asVoid),
     steerWhen,
     interrupt,
-    stop: (threadId) =>
-      interrupt(threadId).pipe(
-        Effect.andThen(FiberMap.get(turns, threadId)),
-        Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: Fiber.await })),
-        Effect.asVoid,
-      ),
+    stop: (threadId) => Effect.andThen(interrupt(threadId), turnEnded(threadId)),
+    abort,
     isBusy: (threadId) => Effect.sync(() => isBusy(threadId)),
     release,
     warm,

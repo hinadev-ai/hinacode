@@ -1,11 +1,14 @@
-import { describe, expect, test } from "@effect/vitest"
-import { autoUpdate, browserCommand, linkInstructions, restartCommand, serveConfig } from "./serve.ts"
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, describe, expect, test } from "@effect/vitest"
+import { autoUpdate, boundServeLog, browserCommand, linkInstructions, restartCommand, serveConfig } from "./serve.ts"
 
-const none = { rotateToken: false }
+const none = { resetPairing: false }
 
 describe("serveConfig", () => {
   test("reads the serve command with no overrides", () => {
-    expect(serveConfig(none, {})).toStrictEqual({ rotateToken: false })
+    expect(serveConfig(none, {})).toStrictEqual({ resetPairing: false })
   })
 
   test("reads host, port and rotation from the environment", () => {
@@ -13,18 +16,18 @@ describe("serveConfig", () => {
       serveConfig(none, {
         HINACODE_SERVE_HOST: "127.0.0.1",
         HINACODE_SERVE_PORT: "49000",
-        HINACODE_SERVE_ROTATE_TOKEN: "true",
+        HINACODE_SERVE_RESET_PAIRING: "true",
       }),
-    ).toStrictEqual({ bindHost: "127.0.0.1", port: 49000, rotateToken: true })
+    ).toStrictEqual({ bindHost: "127.0.0.1", port: 49000, resetPairing: true })
   })
 
   test("flags override the environment", () => {
     expect(
       serveConfig(
-        { port: 49100, host: "100.64.0.2", rotateToken: true },
+        { port: 49100, host: "100.64.0.2", resetPairing: true },
         { HINACODE_SERVE_PORT: "49000", HINACODE_SERVE_HOST: "127.0.0.1" },
       ),
-    ).toStrictEqual({ bindHost: "100.64.0.2", port: 49100, rotateToken: true })
+    ).toStrictEqual({ bindHost: "100.64.0.2", port: 49100, resetPairing: true })
   })
 
   test("refuses a host that would listen on every network", () => {
@@ -40,12 +43,12 @@ describe("serveConfig", () => {
 
   test("reads the relay switch from the flag before the environment", () => {
     expect(serveConfig({ ...none, relay: "on" }, { HINACODE_SERVE_RELAY: "off" })).toStrictEqual({
-      rotateToken: false,
+      resetPairing: false,
       relay: "on",
     })
-    expect(serveConfig(none, { HINACODE_SERVE_RELAY: "off" })).toStrictEqual({ rotateToken: false, relay: "off" })
+    expect(serveConfig(none, { HINACODE_SERVE_RELAY: "off" })).toStrictEqual({ resetPairing: false, relay: "off" })
     expect(serveConfig({ ...none, relay: "off" }, { HINACODE_SERVE_RELAY: "1" })).toStrictEqual({
-      rotateToken: false,
+      resetPairing: false,
       relay: "off",
     })
   })
@@ -54,8 +57,8 @@ describe("serveConfig", () => {
     expect(() => serveConfig(none, { HINACODE_SERVE_RELAY: "1" })).toThrow("HINACODE_SERVE_RELAY must be on or off")
   })
 
-  test("refuses an unknown HINACODE_SERVE_ROTATE_TOKEN value instead of guessing", () => {
-    expect(() => serveConfig(none, { HINACODE_SERVE_ROTATE_TOKEN: "yes" })).toThrow(/HINACODE_SERVE_ROTATE_TOKEN/)
+  test("refuses an unknown HINACODE_SERVE_RESET_PAIRING value instead of guessing", () => {
+    expect(() => serveConfig(none, { HINACODE_SERVE_RESET_PAIRING: "yes" })).toThrow(/HINACODE_SERVE_RESET_PAIRING/)
   })
 })
 
@@ -76,8 +79,8 @@ describe("restartCommand", () => {
   const running = {
     execPath: "/usr/bin/node",
     execArgv: ["--enable-source-maps"],
-    argv: ["/usr/bin/node", "/opt/hinacode/bin/hinacode", "serve", "--rotate-token", "--port", "47441"],
-    env: { PATH: "/usr/bin", HINACODE_SERVE_ROTATE_TOKEN: "1", HINACODE_USER_DATA: "/srv/cloud" },
+    argv: ["/usr/bin/node", "/opt/hinacode/bin/hinacode", "serve", "--reset-pairing", "--port", "47441"],
+    env: { PATH: "/usr/bin", HINACODE_SERVE_RESET_PAIRING: "1", HINACODE_USER_DATA: "/srv/cloud" },
   }
 
   test("boots the same command with the same node flags", () => {
@@ -89,7 +92,7 @@ describe("restartCommand", () => {
 
   test("does not rotate the token again, so paired clients stay paired", () => {
     const { args, env } = restartCommand(running)
-    expect(args).not.toContain("--rotate-token")
+    expect(args).not.toContain("--reset-pairing")
     expect(env).toStrictEqual({ PATH: "/usr/bin", HINACODE_USER_DATA: "/srv/cloud" })
   })
 })
@@ -128,4 +131,36 @@ test("linkInstructions puts the URL on its own line, so it can be clicked or cop
   expect(linkInstructions("https://relay.test/link?code=abc").split("\n")).toContain(
     "  https://relay.test/link?code=abc",
   )
+})
+
+describe("boundServeLog", () => {
+  const dirs: Array<string> = []
+  const logIn = () => {
+    const dir = mkdtempSync(join(tmpdir(), "hinacode-serve-log-"))
+    dirs.push(dir)
+    return join(dir, "serve.log")
+  }
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
+  test("leaves a log under the limit alone", async () => {
+    const log = logIn()
+    writeFileSync(log, "booted\n")
+    await boundServeLog(log, 16)
+    expect(readFileSync(log, "utf8")).toBe("booted\n")
+    expect(existsSync(`${log}.1`)).toBe(false)
+  })
+
+  test("moves a full log aside while the service manager keeps appending to the same file", async () => {
+    const log = logIn()
+    writeFileSync(`${log}.1`, "an older copy\n")
+    const launchd = openSync(log, "a")
+    writeSync(launchd, "line one of a long week\n")
+    await boundServeLog(log, 16)
+    writeSync(launchd, "after\n")
+    closeSync(launchd)
+    expect(readFileSync(`${log}.1`, "utf8")).toBe("line one of a long week\n")
+    expect(readFileSync(log, "utf8")).toBe("after\n")
+  })
 })

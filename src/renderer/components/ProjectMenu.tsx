@@ -33,7 +33,7 @@ interface Picked {
   readonly project: Project
 }
 
-type Queued = Picked | { readonly action: "newGroup" }
+type Choice = Picked | { readonly action: "newGroup" }
 
 interface ProjectMenuProps {
   readonly rowKey: string
@@ -47,14 +47,12 @@ interface ProjectMenuProps {
 export function ProjectMenu({ rowKey, projects, open, onOpenChange, onNewThread, focusAfterDelete }: ProjectMenuProps) {
   const clouds = useClouds()
   const [, updateGroups] = useSidebarGroups()
-  const [dialog, setDialog] = useState<Queued | null>(null)
-  const [queued, setQueued] = useState<Queued | null>(null)
+  const [dialog, setDialog] = useState<Choice | null>(null)
 
-  const runQueued = () => {
-    if (queued?.action === "newThread") onNewThread(queued.project)
-    else if (queued?.action === "importSession") useUi.getState().setImportSessionProjectId(queued.project.id)
-    else setDialog(queued)
-    setQueued(null)
+  const choose = (choice: Choice) => {
+    if (choice.action === "newThread") onNewThread(choice.project)
+    else if (choice.action === "importSession") useUi.getState().setImportSessionProjectId(choice.project.id)
+    else setDialog(choice)
   }
   const closeDialog = (dialogOpen: boolean) => {
     if (!dialogOpen) setDialog(null)
@@ -66,13 +64,7 @@ export function ProjectMenu({ rowKey, projects, open, onOpenChange, onNewThread,
 
   return (
     <>
-      <DropdownMenu
-        open={open}
-        onOpenChange={onOpenChange}
-        onOpenChangeComplete={(menuOpen) => {
-          if (!menuOpen && queued) runQueued()
-        }}
-      >
+      <DropdownMenu open={open} onOpenChange={onOpenChange}>
         <DropdownMenuTrigger
           render={
             <Button
@@ -86,17 +78,17 @@ export function ProjectMenu({ rowKey, projects, open, onOpenChange, onNewThread,
           <MoreIcon aria-hidden />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-48">
-          <MoveToGroupSubmenu rowKey={rowKey} onNewGroup={() => setQueued({ action: "newGroup" })} />
+          <MoveToGroupSubmenu rowKey={rowKey} onNewGroup={() => choose({ action: "newGroup" })} />
           <DropdownMenuSeparator />
           {projects.length === 1 ? (
-            <ProjectMenuItems project={projects[0]} onPick={setQueued} />
+            <ProjectMenuItems project={projects[0]} onPick={choose} />
           ) : (
             projects.map((project, index) => (
               <Fragment key={project.id}>
                 {index > 0 && <DropdownMenuSeparator />}
                 <DropdownMenuGroup>
                   <DropdownMenuLabel>{environmentName(environmentOf(project), clouds)}</DropdownMenuLabel>
-                  <ProjectMenuItems project={project} onPick={setQueued} />
+                  <ProjectMenuItems project={project} onPick={choose} />
                 </DropdownMenuGroup>
               </Fragment>
             ))

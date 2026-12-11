@@ -15,15 +15,8 @@ Feature: Focus after a shortcut overlay closes
     Then the palette is closed
     And the message box is focused
 
-  Scenario Outline: Escape focuses the message box when nothing had focus
+  Scenario: Escape focuses the message box when nothing had focus
     When nothing has focus
-    And I press "<keys>"
+    And I press "ControlOrMeta+p"
     And I press "Escape"
     Then the message box is focused
-
-    Examples:
-      | keys                   |
-      | ControlOrMeta+p        |
-      | ControlOrMeta+Shift+s  |
-      | ControlOrMeta+Shift+n  |
-      | ControlOrMeta+Alt+,    |

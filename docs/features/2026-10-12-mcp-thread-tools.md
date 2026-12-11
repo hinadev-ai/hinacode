@@ -1,6 +1,5 @@
 # MCP tools: request a secret, start and follow up on threads
 
-Status: Shipped
 Date: 2026-10-12
 
 ## Problem

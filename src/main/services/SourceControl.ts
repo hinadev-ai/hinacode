@@ -1,12 +1,24 @@
 import { Context, Effect, Layer, type Schema } from "effect"
 import { type CodeHost, parsePullRequestUrl, parseRemote, type RemoteProject } from "../../shared/codeHost.ts"
-import type { MergeMethod, PullRequest, PullRequestDetail } from "../../shared/domain.ts"
+import type {
+  MergeMethod,
+  PullRequest,
+  PullRequestDetail,
+  PullRequestTimeline,
+  RepositoryPullRequests,
+} from "../../shared/domain.ts"
+import { parseGitHubRepository } from "../../shared/github.ts"
 import { Git } from "./Git.ts"
-import { GitHub, type GitHubError, PullRequestUrlInvalidError } from "./GitHub.ts"
+import { GitHub, type GitHubError, type MergeOptions, PullRequestUrlInvalidError } from "./GitHub.ts"
 import * as GitLabService from "./GitLab.ts"
 import { GitLab, type GitLabError, type GitLabMergeMethodError } from "./GitLab.ts"
 
 export type SourceControlError = GitHubError | GitLabError | PullRequestUrlInvalidError
+
+export interface RepositoryRoot {
+  readonly path: string
+  readonly folder: string | null
+}
 
 export const requirePullRequestUrl = (raw: string): Effect.Effect<string, PullRequestUrlInvalidError> => {
   const parsed = parsePullRequestUrl(raw)
@@ -28,7 +40,16 @@ export class SourceControl extends Context.Service<
     readonly merge: (
       url: string,
       method: MergeMethod,
+      options?: MergeOptions,
     ) => Effect.Effect<void, SourceControlError | GitLabMergeMethodError>
+    readonly disableAutoMerge: (url: string) => Effect.Effect<void, SourceControlError>
+    readonly pullRequestTimeline: (
+      url: string,
+    ) => Effect.Effect<PullRequestTimeline, SourceControlError | Schema.SchemaError>
+    readonly pullRequests: (
+      roots: ReadonlyArray<RepositoryRoot>,
+      options?: { readonly fresh?: boolean | undefined },
+    ) => Effect.Effect<ReadonlyArray<RepositoryPullRequests>, SourceControlError | Schema.SchemaError>
     readonly close: (url: string) => Effect.Effect<void, SourceControlError>
     readonly comment: (url: string, body: string) => Effect.Effect<void, SourceControlError>
     readonly branchPullRequest: (
@@ -61,14 +82,35 @@ const make = Effect.gen(function* () {
   const github = yield* GitHub
   const gitlab = yield* GitLab
 
+  const originOf = (cwd: string) =>
+    git.run(cwd, ["remote", "get-url", "origin"]).pipe(
+      Effect.map((stdout) => parseRemote(stdout)),
+      Effect.orElseSucceed(() => undefined),
+    )
+
   const repository = (cwd: string): Effect.Effect<Repository> =>
     Effect.gen(function* () {
-      const origin = yield* git.run(cwd, ["remote", "get-url", "origin"]).pipe(
-        Effect.map((stdout) => parseRemote(stdout)),
-        Effect.orElseSucceed(() => undefined),
-      )
+      const origin = yield* originOf(cwd)
       if (origin === undefined || origin.hostname === "github.com") return { host: "github" }
       return (yield* gitlab.isGitLabHost(origin.hostname)) ? { host: "gitlab", project: origin } : { host: "github" }
+    })
+
+  const repositoryPullRequests = (
+    { path, folder }: RepositoryRoot,
+    fresh: boolean | undefined,
+  ): Effect.Effect<ReadonlyArray<RepositoryPullRequests>, SourceControlError | Schema.SchemaError> =>
+    Effect.gen(function* () {
+      const origin = yield* originOf(path)
+      if (origin === undefined) return []
+      if (origin.hostname === "github.com") {
+        const repo = parseGitHubRepository(origin.path)
+        if (repo === null) return []
+        const pullRequests = yield* github.repositoryPullRequests(repo, { fresh })
+        return [{ repository: `${repo.owner}/${repo.name}`, folder, host: "github" as const, pullRequests }]
+      }
+      if (!(yield* gitlab.isGitLabHost(origin.hostname))) return []
+      const pullRequests = yield* gitlab.projectPullRequests(origin, { fresh })
+      return [{ repository: origin.path, folder, host: "gitlab" as const, pullRequests }]
     })
 
   return SourceControl.of({
@@ -97,11 +139,27 @@ const make = Effect.gen(function* () {
           () => gitlab.refresh(url),
         ),
       ),
-    merge: (url, method) =>
+    merge: (url, method, options) =>
       byUrl(
         url,
-        () => github.merge(url, method),
-        () => gitlab.merge(url, method),
+        () => github.merge(url, method, options),
+        () => gitlab.merge(url, method, options),
+      ),
+    disableAutoMerge: (url) =>
+      byUrl(
+        url,
+        () => github.disableAutoMerge(url),
+        () => gitlab.disableAutoMerge(url),
+      ),
+    pullRequestTimeline: (url) =>
+      byUrl(
+        url,
+        () => github.pullRequestTimeline(url),
+        () => gitlab.pullRequestTimeline(url),
+      ),
+    pullRequests: (roots, options) =>
+      Effect.forEach(roots, (root) => repositoryPullRequests(root, options?.fresh), { concurrency: "unbounded" }).pipe(
+        Effect.map((groups) => groups.flat()),
       ),
     close: (url) =>
       byUrl(

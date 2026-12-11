@@ -104,14 +104,6 @@ describe("setting files", () => {
     ),
   )
 
-  it.effect("defaults the VM provider to boat on a fresh install", () =>
-    withDataDir(() =>
-      Effect.gen(function* () {
-        expect((yield* Settings.Settings.use((settings) => settings.get)).experimental.tinyVmProvider).toBe("boat")
-      }),
-    ),
-  )
-
   it.effect("defaults the VM provider to boat when experimental was never stored", () =>
     withDataDir((dir) => {
       writeFileSync(join(dir, "settings.json"), JSON.stringify({ textGenerationModel: "claude-opus-5-5" }))
@@ -143,6 +135,19 @@ describe("setting files", () => {
       return Effect.gen(function* () {
         expect((yield* Settings.Settings.use((settings) => settings.get)).experimental.tinyVmProvider).toBe("boat")
         expect(readFileSync(path, "utf8")).toBe(JSON.stringify({ experimental: { tinyVmProvider: "boat" } }))
+      })
+    }),
+  )
+
+  it.effect("keeps auto archive off for archive settings saved before it existed", () =>
+    withDataDir((dir) => {
+      const path = join(dir, "settings.json")
+      writeFileSync(path, JSON.stringify({ archive: { whenMerged: true, removeWorktree: true } }))
+      return Effect.gen(function* () {
+        expect((yield* Settings.Settings.use((settings) => settings.get)).archive.archiveAfterSettledDays).toBeNull()
+        expect(readJson(path)).toEqual({
+          archive: { whenMerged: true, removeWorktree: true, archiveAfterSettledDays: null },
+        })
       })
     }),
   )

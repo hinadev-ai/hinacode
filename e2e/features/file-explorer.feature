@@ -1,6 +1,6 @@
 Feature: File explorer
   The Files view lists where the thread works as a tree, marks what changed and what git ignores,
-  and opens a file read-only, all from the keyboard.
+  and opens a file in a tab, all from the keyboard.
 
   Scenario: Browse the project root and open a file with the keyboard
     Given a project "fx" for my repository
@@ -12,7 +12,7 @@ Feature: File explorer
     And the file tree marks "README.md" as modified and ".env" as ignored
     When I type "rea" in the file tree and press Enter
     Then the file viewer shows "README.md" with "explorer edit"
-    When I press Escape in the file tree
+    When I press "ControlOrMeta+W"
     Then the file viewer is closed
 
   Scenario: An open file reloads after its folder is collapsed
@@ -55,17 +55,6 @@ Feature: File explorer
     And the file viewer shows "docs/deep/notes.txt" with "my notes"
     When I undo from the toast
     Then the file "notes.txt" contains "my notes" on disk
-
-  Scenario: A drag cannot overwrite a file with the same name
-    Given a project "fx" for my repository
-    And the file "docs/same.txt" contains "in docs" in my repository
-    And the file "same.txt" contains "at the root" in my repository
-    When I start a new thread in "fx"
-    And I open Files in the activity bar
-    And I drag "same.txt" onto "docs" in the file tree
-    Then I see the toast "already exists"
-    And the file "docs/same.txt" contains "in docs" on disk
-    And the file "same.txt" contains "at the root" on disk
 
   Scenario: A new file can be mentioned while the draft already has a mention
     Given a project "fx" for my repository

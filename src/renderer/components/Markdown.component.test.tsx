@@ -15,6 +15,7 @@ const pullRequest: PullRequest = {
   url: existing,
   number: 7,
   title: "Change 7",
+  viewerReview: null,
   status: "open",
   checks: null,
   review: null,
@@ -80,4 +81,28 @@ test("links #n to the issue and previews it when that number is an issue", async
   await expect.element(link).toHaveAttribute("href", issueUrl)
   await link.hover()
   await expect.element(page.getByText("Relay keeps the old owner table")).toBeVisible()
+})
+
+const footnoteReply = (html: string) => `A claim[^1] and ${html}.\n\n[^1]: The source.`
+
+const linkTarget = (link: Element) => document.getElementById(decodeURIComponent(link.getAttribute("href")!.slice(1)))
+
+test.each([
+  ["without HTML", "plain text", "li"],
+  ["with HTML", "<kbd>Cmd</kbd>", "kbd"],
+])("footnote links in two replies %s point at their own reply", async (_name, html, renderedTag) => {
+  await renderMarkdown(footnoteReply(html))
+  await renderMarkdown(footnoteReply(html))
+  await expect.poll(() => document.querySelectorAll(renderedTag).length).toBe(2)
+
+  const references = page.getByRole("link", { name: "1" }).elements()
+  const backLinks = page.getByRole("link", { name: "Back to reference 1" }).elements()
+  expect(references).toHaveLength(2)
+  expect(backLinks).toHaveLength(2)
+  for (const [index, reference] of references.entries()) {
+    const backLink = backLinks[index]!
+    expect(linkTarget(reference)).toBe(backLink.closest("li"))
+    expect(linkTarget(backLink)).toBe(reference)
+    expect(reference).not.toHaveAttribute("target")
+  }
 })

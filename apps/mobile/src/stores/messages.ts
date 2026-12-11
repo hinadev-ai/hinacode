@@ -1,7 +1,7 @@
 import { create } from "zustand"
 import type { AgentEvent, ApprovalRequest, QuestionRequest } from "@shared/agent.ts"
 import type { TranscriptPush } from "@shared/contract.ts"
-import type { Message } from "@shared/domain.ts"
+import type { Message, MessagePart } from "@shared/domain.ts"
 import { foldTranscript } from "@shared/foldEvent.ts"
 import { call } from "@/lib/connection"
 import { loaderFamily } from "@/lib/remote"
@@ -25,6 +25,7 @@ export type ThreadHistory =
 interface MessagesState {
   readonly byThread: Readonly<Record<string, ThreadHistory>>
   readonly watched: ReadonlySet<string>
+  readonly refreshing: ReadonlySet<string>
   readonly watch: (threadId: string) => () => void
   readonly load: (threadId: string) => Promise<void>
   readonly loadEarlier: (threadId: string) => Promise<void>
@@ -56,6 +57,15 @@ export const useMessages = create<MessagesState>()((set, get) => {
       return next === undefined || next === history ? state : { byThread: { ...state.byThread, [threadId]: next } }
     })
 
+  const setRefreshing = (threadId: string, active: boolean) =>
+    set((state) => {
+      if (state.refreshing.has(threadId) === active) return state
+      const refreshing = new Set(state.refreshing)
+      if (active) refreshing.add(threadId)
+      else refreshing.delete(threadId)
+      return { refreshing }
+    })
+
   const refresh = (threadId: string, history: ThreadHistory) => {
     if (history.status !== "ready") {
       void get().load(threadId)
@@ -63,29 +73,40 @@ export const useMessages = create<MessagesState>()((set, get) => {
     }
     const reload = { pushes: [] as TranscriptPush[] }
     pushesDuringReload.set(threadId, reload)
+    setRefreshing(threadId, true)
     readPage(threadId).then(
       ({ seq, messages, hasEarlier = false, approvals, questions }) => {
         if (pushesDuringReload.get(threadId) !== reload) return
         pushesDuringReload.delete(threadId)
         pushesDuringEarlier.delete(threadId)
         takePending(threadId)
-        setHistory(threadId, (current) =>
-          current?.status === "ready"
-            ? reload.pushes
-                .filter((push) => push.seq > seq)
-                .reduce<ReadyHistory>(applyPush, {
-                  ...current,
-                  messages,
-                  hasEarlier,
-                  loadingEarlier: false,
-                  approvals,
-                  questions,
-                })
-            : current,
-        )
+        set((state) => {
+          const current = state.byThread[threadId]
+          const next =
+            current?.status === "ready"
+              ? reload.pushes
+                  .filter((push) => push.seq > seq)
+                  .reduce<ReadyHistory>(applyPush, {
+                    ...current,
+                    ...withSettledEarlier(current, { messages, hasEarlier }),
+                    loadingEarlier: false,
+                    approvals,
+                    questions,
+                  })
+              : current
+          const refreshing = new Set(state.refreshing)
+          refreshing.delete(threadId)
+          return {
+            refreshing,
+            byThread: next === undefined || next === current ? state.byThread : { ...state.byThread, [threadId]: next },
+          }
+        })
       },
       () => {
-        if (pushesDuringReload.get(threadId) === reload) pushesDuringReload.delete(threadId)
+        if (pushesDuringReload.get(threadId) === reload) {
+          pushesDuringReload.delete(threadId)
+          setRefreshing(threadId, false)
+        }
       },
     )
   }
@@ -132,6 +153,7 @@ export const useMessages = create<MessagesState>()((set, get) => {
     },
 
     watched: new Set(),
+    refreshing: new Set(),
 
     watch: (threadId) => {
       const count = screens.get(threadId) ?? 0
@@ -198,7 +220,7 @@ export const useMessages = create<MessagesState>()((set, get) => {
       currentLoadToken.clear()
       pushesDuringReload.clear()
       pushesDuringEarlier.clear()
-      set({ byThread: {} })
+      set({ byThread: {}, refreshing: new Set() })
     },
 
     receive: (push) => {
@@ -239,6 +261,25 @@ export const useMessages = create<MessagesState>()((set, get) => {
     },
   }
 })
+
+const runs = (part: MessagePart) =>
+  (part.type === "tool_call" && part.status === "running") ||
+  (part.type === "compaction" && part.compaction.status === "running")
+
+const settled = (message: Message) => message.completedAt !== null && !message.parts.some(runs)
+
+// oxlint-disable-next-line hinacode/no-comments
+// A thread off screen or offline misses pushes, so only the loaded messages that can no longer change stay in front of the newest page.
+function withSettledEarlier(current: ReadyHistory, newest: { messages: readonly Message[]; hasEarlier: boolean }) {
+  const end = current.messages.findIndex((message) => message.id === newest.messages[0]?.id)
+  let start = end
+  while (start > 0 && settled(current.messages[start - 1]!)) start--
+  if (start === end) return newest
+  return {
+    messages: [...current.messages.slice(start, end), ...newest.messages],
+    hasEarlier: start > 0 || current.hasEarlier,
+  }
+}
 
 const readPage = (threadId: string) => call("threads.transcript", { threadId, compact: true, page: {} })
 

@@ -43,6 +43,7 @@ interface Row {
   readonly label: () => string
   readonly icon: ReactNode
   readonly page: string
+  readonly provider?: ProviderId
   readonly cell: (props: CellProps) => ReactNode
 }
 
@@ -121,6 +122,7 @@ const rows: ReadonlyArray<Row> = [
     label: providerLabel[provider],
     icon: <ProviderIcon provider={provider} className="size-4" />,
     page: "providers",
+    provider,
     cell: (props) => <AgentCell provider={provider} {...props} />,
   })),
   {
@@ -133,7 +135,7 @@ const rows: ReadonlyArray<Row> = [
   {
     id: "linear",
     label: () => "Linear",
-    icon: <LinearIcon className="size-4 shrink-0" />,
+    icon: <LinearIcon aria-hidden className="size-4 shrink-0" />,
     page: "integrations",
     cell: (props) => <SecretCell name="linear.apiKey" {...props} />,
   },
@@ -148,6 +150,7 @@ const toneIcon: Record<Tone, ReactNode> = {
 
 const linkTone: Record<EnvironmentStatus, string> = {
   connecting: "text-muted-foreground",
+  approval: "text-attention",
   connected: "text-muted-foreground",
   offline: "text-destructive",
   unauthorized: "text-attention",
@@ -182,7 +185,7 @@ function SetupButton({ item, machine, onOpen, check }: CellProps & { check: Chec
 
 function UnreachableCell({ cloud, span, onOpen }: { cloud: Cloud; span: number; onOpen: () => void }) {
   const state = useCloudStateText(cloud)
-  const reason = cloud.status === "unauthorized" ? m.environment_unauthorized_hint() : state
+  const reason = state
   return (
     <td rowSpan={span} aria-label={reason ?? undefined} className="p-2.5 align-top">
       <div className="flex flex-col items-start gap-2">
@@ -202,8 +205,11 @@ export function MachineSetup() {
     ...clouds.map((cloud) => ({ id: cloud.id, name: cloud.name, cloud })),
   ]
   const navigate = useNavigate()
-  const open = (page: string, environment: EnvironmentId) =>
-    void navigate({ to: "/settings", search: { page, ...(environment === null ? {} : { environment }) } })
+  const open = (page: string, environment: EnvironmentId, provider?: ProviderId) =>
+    void navigate({
+      to: "/settings",
+      search: { page, ...(provider && { provider }), ...(environment === null ? {} : { environment }) },
+    })
 
   return (
     <SettingsSection title={m.settings_setup_title()}>
@@ -257,7 +263,7 @@ export function MachineSetup() {
                 {machines.map((machine) =>
                   reachable(machine) ? (
                     <td key={machine.id ?? ""} className="p-0.5">
-                      {row.cell({ item: row.label(), machine, onOpen: () => open(row.page, machine.id) })}
+                      {row.cell({ item: row.label(), machine, onOpen: () => open(row.page, machine.id, row.provider) })}
                     </td>
                   ) : (
                     row === rows[0] &&

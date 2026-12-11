@@ -13,10 +13,11 @@ interface CopyButtonProps {
   readonly value: string
   readonly label: string
   readonly variant?: "ghost" | "outline"
+  readonly size?: "icon-sm" | "icon-xs"
   readonly className?: string
 }
 
-export function CopyButton({ value, label, variant = "ghost", className }: CopyButtonProps) {
+export function CopyButton({ value, label, variant = "ghost", size = "icon-sm", className }: CopyButtonProps) {
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
@@ -30,13 +31,13 @@ export function CopyButton({ value, label, variant = "ghost", className }: CopyB
     <Button
       type="button"
       variant={variant}
-      size="icon-sm"
+      size={size}
       aria-label={title}
       title={title}
       action={() => navigator.clipboard.writeText(value).then(() => setCopied(true), toastError)}
       className={className}
     >
-      <span aria-hidden className="relative size-4">
+      <span aria-hidden className={cn("relative", size === "icon-xs" ? "size-3" : "size-4")}>
         <CopyIcon className={cn(iconSwap, copied ? iconHidden : iconShown)} />
         <CheckIcon className={cn(iconSwap, "text-success", copied ? iconShown : iconHidden)} />
       </span>

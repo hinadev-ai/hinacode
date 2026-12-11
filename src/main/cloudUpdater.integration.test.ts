@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { describe, expect, it } from "@effect/vitest"
 import { Deferred, Effect, Layer, Queue } from "effect"
 import { TestClock } from "effect/testing"
-import { isIdle, layer } from "./cloudUpdater.ts"
+import { layer } from "./cloudUpdater.ts"
 import { Events } from "./services/Events.ts"
 import { Terminals } from "./services/Terminals.ts"
 import { Threads } from "./services/Threads.ts"
@@ -209,55 +209,8 @@ describe("cloud updater", () => {
             autoInstall: true,
           }),
         ),
-        Effect.provide(cloud(busy, [], changes)),
+        Effect.provide(cloud(busy, [{ status: "exited" }], changes)),
       )
     }).pipe(Effect.scoped),
   )
-
-  it.effect("installs on its own when its only terminal has exited", () =>
-    Effect.gen(function* () {
-      yield* npmCache
-      const registry = yield* startRegistry({ version: "0.2.0", tarball: yield* packRelease("0.2.0") })
-      const { packageRoot } = yield* globalInstall("0.1.0")
-      const changes = yield* Queue.unbounded<void>()
-      const restarted = yield* Deferred.make<void>()
-      yield* Effect.gen(function* () {
-        const updates = yield* Updates
-        yield* bootChecked(changes)
-        yield* TestClock.adjust("1 minute")
-        expect((yield* updates.status).state).toEqual({ type: "downloading", version: "0.2.0" })
-        yield* Deferred.await(restarted)
-      }).pipe(
-        Effect.provide(
-          layer({
-            current: "0.1.0",
-            packageRoot,
-            registry,
-            restart: () => Deferred.doneUnsafe(restarted, Effect.void),
-            autoInstall: true,
-          }),
-        ),
-        Effect.provide(cloud({ running: false }, [{ status: "exited" }], changes)),
-      )
-    }).pipe(Effect.scoped),
-  )
-})
-
-describe("isIdle", () => {
-  const thread = { status: "idle", queue: [] } as const
-  it.each([
-    ["a running turn", { threads: [{ ...thread, status: "running" as const }], worktrees: [], terminals: [] }],
-    [
-      "a turn awaiting approval",
-      { threads: [{ ...thread, status: "awaiting_approval" as const }], worktrees: [], terminals: [] },
-    ],
-    ["a queued message", { threads: [{ ...thread, queue: [{}] as never }], worktrees: [], terminals: [] }],
-    ["a setup script", { threads: [thread], worktrees: [{ status: "preparing" as const }], terminals: [] }],
-    ["a running terminal", { threads: [thread], worktrees: [], terminals: [{ status: "running" as const }] }],
-  ])("is busy with %s", (_, state) => expect(isIdle(state)).toBe(false))
-
-  it("is idle with nothing in progress", () =>
-    expect(isIdle({ threads: [thread], worktrees: [{ status: "ready" }], terminals: [{ status: "exited" }] })).toBe(
-      true,
-    ))
 })

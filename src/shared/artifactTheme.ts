@@ -45,13 +45,26 @@ export const artifactThemeStyle = ({ scheme, tokens }: ArtifactTheme) =>
     .map(([name, value]) => `${name}:${value};`)
     .join("")}}${BASE}`
 
-const HEAD = /<head(?:\s[^>]*)?>/i
+const HEAD_SCAN = /<!--[\s\S]*?(?:-->|$)|<head(?:\s[^>]*)?>|<(?:body|script|style)(?=[\s>/])/gi
 const DOCTYPE = /^\s*<!doctype[^>]*>/i
 
+const headStartOffset = (html: string) => {
+  HEAD_SCAN.lastIndex = 0
+  for (let match = HEAD_SCAN.exec(html); match !== null; match = HEAD_SCAN.exec(html)) {
+    const token = match[0]
+    if (token.startsWith("<!--")) continue
+    if (/^<head(?:\s|>)/i.test(token)) return match.index + token.length
+    return null
+  }
+  return null
+}
+
 export const insertAtHeadStart = (html: string, snippet: string) => {
-  const anchor = HEAD.exec(html) ?? DOCTYPE.exec(html)
-  if (anchor === null) return snippet + html
-  const at = anchor.index + anchor[0].length
+  const head = headStartOffset(html)
+  if (head !== null) return html.slice(0, head) + snippet + html.slice(head)
+  const doctype = DOCTYPE.exec(html)
+  if (doctype === null) return snippet + html
+  const at = doctype.index + doctype[0].length
   return html.slice(0, at) + snippet + html.slice(at)
 }
 

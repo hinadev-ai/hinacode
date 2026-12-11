@@ -1,11 +1,15 @@
 import { describe, expect, test } from "@effect/vitest"
 import type { MessagePart } from "../../shared/domain.ts"
 import {
-  countToolKinds,
+  countActivities,
   describeCommand,
   describeToolCall,
-  groupToolCalls,
+  formatActivityDuration,
+  groupActivities,
+  runningActivityLabel,
   skillsUsed,
+  summarizeActivities,
+  summarizeActivityPhrases,
   toolOutputImages,
 } from "./toolCall.ts"
 
@@ -24,7 +28,7 @@ const read = (callId: string): MessagePart => ({
   status: "done",
 })
 const text = (value: string): MessagePart => ({ type: "text", text: value })
-const thinking = (value: string): MessagePart => ({ type: "reasoning", text: value })
+const thinking = (value: string): Extract<MessagePart, { type: "reasoning" }> => ({ type: "reasoning", text: value })
 
 const agent = (callId: string): MessagePart => ({
   type: "tool_call",
@@ -34,52 +38,164 @@ const agent = (callId: string): MessagePart => ({
   status: "running",
 })
 
-describe("groupToolCalls", () => {
-  test("folds back-to-back tool calls of any kind into one block that keeps the first part's index", () => {
+const indexed = (parts: ReadonlyArray<MessagePart>) => parts.map((part, index) => ({ part, index }))
+
+describe("groupActivities", () => {
+  test("groups consecutive activities between assistant replies and keeps original indices", () => {
     const parts = [text("look"), bash("a"), read("r"), bash("c"), text("done")]
-    expect(groupToolCalls(parts)).toStrictEqual([
+    expect(groupActivities(indexed(parts))).toStrictEqual([
       { type: "part", part: parts[0], index: 0 },
-      { type: "tools", parts: [parts[1], parts[2], parts[3]], index: 1 },
+      {
+        type: "activity",
+        parts: [
+          { part: parts[1], index: 1 },
+          { part: parts[2], index: 2 },
+          { part: parts[3], index: 3 },
+        ],
+        index: 1,
+      },
       { type: "part", part: parts[4], index: 4 },
     ])
   })
 
-  test("leaves a lone call, calls split by other parts, and sub-agent calls as they are", () => {
+  test("groups a lone call, splits on replies and subagent calls", () => {
     const parts = [bash("a"), text("x"), read("r"), agent("s"), bash("c")]
-    expect(groupToolCalls(parts).map((block) => block.type)).toStrictEqual(["part", "part", "part", "part", "part"])
+    expect(groupActivities(indexed(parts)).map((block) => block.type)).toStrictEqual([
+      "activity",
+      "part",
+      "activity",
+      "part",
+      "activity",
+    ])
   })
 
   test("leaves a published artifact out of the fold, from Claude or Codex", () => {
     const claude = { ...bash("p"), name: "mcp__hinacode__publish_artifact", input: { title: "Report" } }
     const codex = { ...bash("q"), name: "publish_artifact", input: { type: "mcpToolCall", server: "hinacode" } }
     const parts = [bash("a"), claude, bash("b"), read("r"), codex, bash("c")]
-    expect(groupToolCalls(parts).map((block) => block.type)).toStrictEqual(["part", "part", "tools", "part", "part"])
+    expect(groupActivities(indexed(parts)).map((block) => block.type)).toStrictEqual([
+      "activity",
+      "part",
+      "activity",
+      "part",
+      "activity",
+    ])
+  })
+
+  test("leaves a VM hand over out of the fold so its live screen stays in sight", () => {
+    const handOver = { ...bash("h"), name: "mcp__hinacode__vm_hand_over", input: { request: "Sign in" } }
+    const parts = [bash("a"), handOver, bash("b")]
+    expect(groupActivities(indexed(parts)).map((block) => block.type)).toStrictEqual(["activity", "part", "activity"])
   })
 
   test("folds thinking between tool calls into the same block until the agent writes text", () => {
     const parts = [thinking("t1"), bash("a"), thinking("t2"), bash("b"), thinking("t3"), text("done")]
-    expect(groupToolCalls(parts)).toStrictEqual([
-      { type: "tools", parts: parts.slice(0, 5), index: 0 },
+    expect(groupActivities(indexed(parts))).toStrictEqual([
+      {
+        type: "activity",
+        parts: indexed(parts).slice(0, 5),
+        index: 0,
+      },
       { type: "part", part: parts[5], index: 5 },
     ])
   })
 
-  test("leaves thinking without any tool call as it is", () => {
+  test("groups thinking without tool calls into an activity block", () => {
     const parts = [thinking("t1"), thinking("t2"), text("done")]
-    expect(groupToolCalls(parts).map((block) => block.type)).toStrictEqual(["part", "part", "part"])
+    expect(groupActivities(indexed(parts)).map((block) => block.type)).toStrictEqual(["activity", "part"])
   })
 })
 
-describe("countToolKinds", () => {
-  test("counts calls per kind in summary order and skips kinds that never ran", () => {
-    const calls = [read("r1"), bash("a"), read("r2"), { ...read("w"), name: "WebFetch" }] as Array<
-      Extract<MessagePart, { type: "tool_call" }>
-    >
-    expect(countToolKinds(calls)).toStrictEqual([
-      { kind: "command", count: 1 },
-      { kind: "read", count: 2 },
-      { kind: "other", count: 1 },
-    ])
+describe("summarizeActivities", () => {
+  test("names a single touched file and counts distinct files when multiple were touched", () => {
+    const calls = [
+      call("Read", { file_path: "/repo/src/a.ts" }),
+      call("Read", { file_path: "/repo/src/a.ts" }),
+      call("Read", { file_path: "/repo/src/b.ts" }),
+      call("Edit", { file_path: "/repo/src/a.ts" }),
+      call("MultiEdit", { file_path: "/repo/src/a.ts" }),
+    ]
+    expect(summarizeActivities(calls)).toBe("Edited a.ts, read 2 files")
+    expect(
+      summarizeActivityPhrases([call("Bash", { command: "ls" }), call("Read", { file_path: "/assets/hinacode.webp" })]),
+    ).toStrictEqual([{ prefix: "Ran 1 command" }, { prefix: "read", target: "hinacode.webp" }])
+  })
+
+  test("summarizes reasoning-only groups as Thought", () => {
+    expect(summarizeActivities([thinking("Look first.")])).toBe("Thought")
+  })
+
+  test("counts each file of a Codex patch, once across patches", () => {
+    expect(summarizeActivities([codexPatch("a.ts", "b.ts"), codexPatch("b.ts", "c.ts")])).toBe("Edited 3 files")
+  })
+
+  test("treats a tool named like an object method as any other tool", () => {
+    const unknown = summarizeActivities([call("frobnicate", {})])
+    expect(summarizeActivities([call("toString", {})])).toBe(unknown.replace("frobnicate", "toString"))
+    expect(summarizeActivities([call("constructor", {})])).toBe(unknown.replace("frobnicate", "constructor"))
+  })
+
+  test("calls a Write a write and names the file when one file was written", () => {
+    expect(summarizeActivities([call("Write", { file_path: "dir/a.json", content: "{}" })])).toBe("Wrote a.json")
+    expect(
+      summarizeActivities([
+        call("Write", { file_path: "a.json", content: "{}" }),
+        call("Write", { file_path: "b.json", content: "{}" }),
+      ]),
+    ).toBe("Wrote 2 files")
+  })
+
+  test("leads with changes, then commands, and folds the rest past four into a count of calls", () => {
+    const calls = [
+      call("Grep", { pattern: "x" }),
+      call("Bash", { command: "ls" }),
+      call("Bash", { command: "pwd" }),
+      call("Bash", { command: "pnpm test" }),
+      call("WebSearch", { query: "x25519" }),
+      call("mcp__linear__get_issue", { id: "1" }),
+      call("Edit", { file_path: "a.ts" }),
+      call("mcp__linear__create_issue", { title: "Follow up" }),
+    ]
+    expect(summarizeActivities(calls)).toBe("Edited a.ts, ran 3 commands, searched once, 3 more tools")
+    expect(summarizeActivities(calls.slice(0, 4).toReversed())).toBe("Ran 3 commands, searched once")
+    expect(summarizeActivities([calls[5]!, calls[1]!])).toBe("Ran 1 command, used linear")
+  })
+})
+
+describe("runningActivityLabel", () => {
+  test("describes running commands, named files, MCP servers, and thinking concisely", () => {
+    expect(
+      runningActivityLabel({
+        kind: "running",
+        call: { ...call("Bash", { command: "pnpm test" }), status: "running" },
+        startedAt: undefined,
+      }),
+    ).toStrictEqual({ prefix: "Running command" })
+    expect(
+      runningActivityLabel({
+        kind: "running",
+        call: { ...call("Read", { file_path: "/repo/hinacode.webp" }), status: "running" },
+        startedAt: undefined,
+      }),
+    ).toStrictEqual({ prefix: "Reading", target: "hinacode.webp" })
+    expect(
+      runningActivityLabel({
+        kind: "running",
+        call: { ...call("mcp__linear__get_issue", { id: "1" }), status: "running" },
+        startedAt: undefined,
+      }),
+    ).toStrictEqual({ prefix: "Using linear" })
+    expect(runningActivityLabel({ kind: "thinking", startedAt: undefined })).toStrictEqual({ prefix: "Thinking" })
+  })
+})
+
+describe("formatActivityDuration", () => {
+  test("skips sub-second waits and formats seconds, minutes, and hours", () => {
+    expect(formatActivityDuration(0)).toBeNull()
+    expect(formatActivityDuration(999)).toBeNull()
+    expect(formatActivityDuration(40_000)).toBe("40s")
+    expect(formatActivityDuration(125_000)).toBe("2m 5s")
+    expect(formatActivityDuration(3_720_000)).toBe("1h 2m")
   })
 })
 
@@ -96,6 +212,8 @@ describe("describeCommand", () => {
 const call = (name: string, input: unknown) =>
   ({ type: "tool_call", callId: name, name, input, status: "done" }) as Extract<MessagePart, { type: "tool_call" }>
 const codex = (command: string) => call("Bash", { command: `/usr/bin/zsh -lc '${command}'` })
+const codexPatch = (...paths: Array<string>) =>
+  call("Edit", { path: paths.join(", "), changes: paths.map((path) => ({ path, kind: "update" })) })
 
 describe("skillsUsed", () => {
   test("reads the skill from Claude's Skill tool and Muse's read_skill tool", () => {
@@ -123,10 +241,24 @@ describe("skillsUsed", () => {
       codex("cat skills/b/SKILL.md skills/c/SKILL.md"),
       call("Bash", { command: "ls" }),
     ]
-    expect(countToolKinds(calls)).toStrictEqual([
-      { kind: "command", count: 1 },
-      { kind: "skill", count: 3 },
+    expect(countActivities(calls)).toStrictEqual([
+      { category: "skill", server: "", count: 3, calls: 2, singleTarget: null },
+      { category: "command", server: "", count: 1, calls: 1, singleTarget: null },
     ])
+  })
+})
+
+test("names another server's MCP tool by server and tool, with its title instead of raw arguments", () => {
+  expect(describeToolCall({ name: "mcp__linear__create_issue", input: { title: "Follow up", teamId: "t1" } })).toEqual({
+    name: "linear/create_issue",
+    summary: "Follow up",
+  })
+})
+
+test("prefers an MCP tool's command or path over whichever string comes first", () => {
+  expect(describeToolCall({ name: "mcp__terminal__exec", input: { cwd: "/repo", command: "pnpm test" } })).toEqual({
+    name: "terminal/exec",
+    summary: "pnpm test",
   })
 })
 
