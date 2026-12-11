@@ -85,7 +85,6 @@ function BotForm({ onCreated }: { onCreated: () => void }) {
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-4">
       <FieldGroup>
-        <WhereField editable value={environment} onChange={setEnvironment} />
         <Field>
           <FieldLabel htmlFor="bot-name">{m.bot_name_label()}</FieldLabel>
           <Input
@@ -111,6 +110,7 @@ function BotForm({ onCreated }: { onCreated: () => void }) {
             placeholder={m.bot_purpose_placeholder()}
           />
         </Field>
+        <WhereField editable value={environment} onChange={setEnvironment} />
       </FieldGroup>
       {error && <FieldError>{error}</FieldError>}
       <DialogFooter>
