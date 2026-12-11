@@ -1,5 +1,5 @@
 import { Effect, type Redacted, Schema } from "effect"
-import type { BotConnectorConfig, BotConnectRequest, BotSender } from "../../../shared/domain.ts"
+import { type BotConnectorConfig, type BotConnectRequest, type BotSender, botSlug } from "../../../shared/domain.ts"
 
 export class BotTransportError extends Schema.TaggedError<BotTransportError>()("BotTransportError", {
   message: Schema.String,
@@ -52,8 +52,6 @@ export const requireToken = (credentials: Credentials) =>
   credentials.token === undefined
     ? Effect.fail(new BotTransportError({ message: "The token is missing. Disconnect and connect again." }))
     : Effect.succeed(credentials.token)
-
-export const botSlug = (bot: string) => bot.trim().toLowerCase().replace(/\s+/g, "-")
 
 export const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 

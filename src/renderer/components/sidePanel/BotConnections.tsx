@@ -1,7 +1,7 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react"
 import { AsyncResult } from "effect/reactivity"
 import { type FormEvent, startTransition, useActionState, useState } from "react"
-import type { BotConnector, BotConnectRequest } from "../../../shared/domain.ts"
+import { type BotConnector, type BotConnectRequest, botSlug } from "../../../shared/domain.ts"
 import { slackManifest } from "../../../shared/slackManifest.ts"
 import { errorMessage, toastError } from "../../lib/errorMessage.ts"
 import {
@@ -27,6 +27,7 @@ import {
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu.tsx"
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "../ui/field.tsx"
 import { Input } from "../ui/input.tsx"
+import { Textarea } from "../ui/textarea.tsx"
 import { Section } from "./Section.tsx"
 import { CloseIcon } from "@hinacode/icons"
 
@@ -53,7 +54,7 @@ export function BotConnections({ projectId, botName, environment }: BotConnectio
       <ul className="flex flex-col gap-3">
         {connectors.map((connector) => (
           <li key={connector.id}>
-            <ConnectorCard connector={connector} environment={environment} />
+            <ConnectorCard connector={connector} botName={botName} environment={environment} />
           </li>
         ))}
       </ul>
@@ -75,6 +76,8 @@ function ConnectMenu({ onPick }: { onPick: (kind: ConnectKind) => void }) {
       <DropdownMenuContent align="end">
         <DropdownMenuItem onClick={() => onPick("telegram")}>{m.bot_service_telegram()}</DropdownMenuItem>
         <DropdownMenuItem onClick={() => onPick("slack")}>{m.bot_service_slack()}</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => onPick("github")}>{m.bot_service_github()}</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => onPick("linear")}>{m.bot_service_linear()}</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -87,10 +90,18 @@ const connectorTitle = (config: BotConnector["config"]) => {
     case "slack":
       return m.bot_connection_slack({ team: config.team })
     case "github":
-      return "GitHub"
+      return m.bot_connection_github({ repositories: config.repositories.join(", ") })
     case "linear":
-      return "Linear"
+      return config.teamKeys.length === 0
+        ? m.bot_connection_linear_all_teams()
+        : m.bot_connection_linear({ teams: config.teamKeys.join(", ") })
   }
+}
+
+const howToAsk = (config: BotConnector["config"], botName: string) => {
+  if (config.kind !== "github" && config.kind !== "linear") return null
+  const slug = botSlug(botName)
+  return m.bot_connection_how_to_ask({ mention: `@${slug}`, label: `bot:${slug}` })
 }
 
 function ConnectionStatus({ connector }: { connector: BotConnector }) {
@@ -106,17 +117,25 @@ function ConnectionStatus({ connector }: { connector: BotConnector }) {
   return <p className="text-xs text-muted-foreground">{m.bot_connection_connecting()}</p>
 }
 
-function ConnectorCard({ connector, environment }: { connector: BotConnector; environment: EnvironmentId }) {
+interface ConnectorCardProps {
+  readonly connector: BotConnector
+  readonly botName: string
+  readonly environment: EnvironmentId
+}
+
+function ConnectorCard({ connector, botName, environment }: ConnectorCardProps) {
   const disconnect = useAtomSet(disconnectBotAtom, { mode: "promise" })
   const allow = useAtomSet(allowBotSenderAtom, { mode: "promise" })
   const forget = useAtomSet(forgetBotSenderAtom, { mode: "promise" })
   const target = { environment, projectId: connector.projectId, connectorId: connector.id }
+  const askHint = howToAsk(connector.config, botName)
 
   return (
     <div className="flex flex-col gap-3 rounded-lg border p-3">
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 flex-col gap-0.5">
           <p className="truncate text-sm font-medium">{connectorTitle(connector.config)}</p>
+          {askHint && <p className="text-xs text-muted-foreground">{askHint}</p>}
           <ConnectionStatus connector={connector} />
         </div>
         <Button size="sm" variant="ghost" action={() => disconnect(target).then(() => undefined, toastError)}>
@@ -211,6 +230,24 @@ function ConnectDialog({ kind, projectId, botName, environment, onClose }: Conne
             <ConnectForm kind="slack" projectId={projectId} environment={environment} onConnected={onClose} />
           </>
         )}
+        {kind === "github" && (
+          <>
+            <DialogHeader>
+              <DialogTitle>{m.bot_connect_github_title()}</DialogTitle>
+              <DialogDescription>{m.bot_connect_github_description()}</DialogDescription>
+            </DialogHeader>
+            <ListConnectForm kind="github" projectId={projectId} environment={environment} onConnected={onClose} />
+          </>
+        )}
+        {kind === "linear" && (
+          <>
+            <DialogHeader>
+              <DialogTitle>{m.bot_connect_linear_title()}</DialogTitle>
+              <DialogDescription>{m.bot_connect_linear_description()}</DialogDescription>
+            </DialogHeader>
+            <ListConnectForm kind="linear" projectId={projectId} environment={environment} onConnected={onClose} />
+          </>
+        )}
       </DialogContent>
     </Dialog>
   )
@@ -298,6 +335,86 @@ function ConnectForm({ kind, projectId, environment, onConnected }: ConnectFormP
             <FieldDescription>{m.bot_connect_app_token_hint()}</FieldDescription>
           </Field>
         )}
+      </FieldGroup>
+      {error && <FieldError>{error}</FieldError>}
+      <DialogFooter>
+        <DialogClose render={<Button type="button" variant="outline" />}>{m.common_cancel()}</DialogClose>
+        <Button type="submit" disabled={!ready || isPending}>
+          {isPending ? m.bot_connect_checking() : m.bot_connect_submit()}
+        </Button>
+      </DialogFooter>
+    </form>
+  )
+}
+
+interface ListConnectFormProps {
+  readonly kind: Extract<ConnectKind, "github" | "linear">
+  readonly projectId: string
+  readonly environment: EnvironmentId
+  readonly onConnected: () => void
+}
+
+const listEntries = (text: string) =>
+  text
+    .split(/[\n,]/)
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== "")
+
+function ListConnectForm({ kind, projectId, environment, onConnected }: ListConnectFormProps) {
+  const connect = useAtomSet(connectBotAtom, { mode: "promise" })
+  const [text, setText] = useState("")
+  const entries = listEntries(text)
+  const ready = kind === "linear" || entries.length > 0
+
+  const [error, submit, isPending] = useActionState(async () => {
+    try {
+      await connect({
+        environment,
+        projectId,
+        config: kind === "github" ? { kind, repositories: entries } : { kind, teamKeys: entries },
+      })
+      onConnected()
+      return null
+    } catch (cause) {
+      return errorMessage(cause)
+    }
+  }, null)
+
+  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!ready || isPending) return
+    startTransition(() => submit())
+  }
+
+  return (
+    <form onSubmit={onSubmit} className="flex flex-col gap-4">
+      <FieldGroup>
+        <Field>
+          <FieldLabel htmlFor="bot-connect-list">
+            {kind === "github" ? m.bot_connect_repositories() : m.bot_connect_team_keys()}
+          </FieldLabel>
+          {kind === "github" ? (
+            <Textarea
+              id="bot-connect-list"
+              required
+              spellCheck={false}
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+              placeholder="owner/name"
+            />
+          ) : (
+            <Input
+              id="bot-connect-list"
+              autoComplete="off"
+              spellCheck={false}
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+            />
+          )}
+          <FieldDescription>
+            {kind === "github" ? m.bot_connect_repositories_hint() : m.bot_connect_team_keys_hint()}
+          </FieldDescription>
+        </Field>
       </FieldGroup>
       {error && <FieldError>{error}</FieldError>}
       <DialogFooter>

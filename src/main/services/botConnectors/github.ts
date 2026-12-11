@@ -1,10 +1,10 @@
 import { homedir } from "node:os"
 import { Clock, Duration, Effect, Option, Schema } from "effect"
+import { botSlug } from "../../../shared/domain.ts"
 import { parseGitHubRepository } from "../../../shared/github.ts"
 import type { GitHub } from "../GitHub.ts"
 import {
   BotTransportError,
-  botSlug,
   type Inbound,
   isSignedBy,
   type ListenContext,

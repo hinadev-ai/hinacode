@@ -1,10 +1,10 @@
+import { botSlug } from "../../../shared/domain.ts"
 import { Duration, Effect, Option, Schema } from "effect"
 import { nowIso } from "../clock.ts"
 import type { PersistenceError } from "../errors.ts"
 import { linearRequest, type LinearRequestError } from "../Linear.ts"
 import {
   BotTransportError,
-  botSlug,
   type Inbound,
   isSignedBy,
   mentionOf,

@@ -1322,6 +1322,8 @@ export const BotConnector = Schema.Struct({
 })
 export type BotConnector = typeof BotConnector.Type
 
+export const botSlug = (botName: string) => botName.trim().toLowerCase().replace(/\s+/g, "-")
+
 export const isBotItemOpen = (item: Pick<BotItem, "status">) => item.status !== "done" && item.status !== "cancelled"
 
 export const NativeSessionId = Schema.String.check(
