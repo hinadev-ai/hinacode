@@ -1,6 +1,7 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react"
 import { AsyncResult } from "effect/reactivity"
-import { type FormEvent, startTransition, useActionState, useState } from "react"
+import { type ComponentType, type FormEvent, startTransition, useActionState, useState } from "react"
+import { RiGithubFill, RiSlackFill, RiTelegram2Fill } from "react-icons/ri"
 import { type BotConnector, type BotConnectRequest, botSlug } from "../../../shared/domain.ts"
 import { slackManifest } from "../../../shared/slackManifest.ts"
 import { errorMessage, toastError } from "../../lib/errorMessage.ts"
@@ -14,6 +15,7 @@ import {
 } from "../../lib/rpc.ts"
 import { m } from "../../paraglide/messages.js"
 import { CopyButton } from "../CopyButton.tsx"
+import { LinearIcon } from "../icons/LinearIcon.tsx"
 import { Button } from "../ui/button.tsx"
 import {
   Dialog,
@@ -32,6 +34,20 @@ import { Section } from "./Section.tsx"
 import { CloseIcon } from "@hinacode/icons"
 
 type ConnectKind = BotConnectRequest["kind"]
+
+const serviceIcons: Record<ConnectKind, ComponentType<{ className?: string; "aria-hidden"?: boolean }>> = {
+  telegram: RiTelegram2Fill,
+  slack: RiSlackFill,
+  github: RiGithubFill,
+  linear: LinearIcon,
+}
+
+const services: ReadonlyArray<{ kind: ConnectKind; label: () => string }> = [
+  { kind: "telegram", label: m.bot_service_telegram },
+  { kind: "slack", label: m.bot_service_slack },
+  { kind: "github", label: m.bot_service_github },
+  { kind: "linear", label: m.bot_service_linear },
+]
 
 const noConnectors: ReadonlyArray<BotConnector> = []
 
@@ -74,10 +90,15 @@ function ConnectMenu({ onPick }: { onPick: (kind: ConnectKind) => void }) {
     <DropdownMenu>
       <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>{m.bot_connect()}</DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem onClick={() => onPick("telegram")}>{m.bot_service_telegram()}</DropdownMenuItem>
-        <DropdownMenuItem onClick={() => onPick("slack")}>{m.bot_service_slack()}</DropdownMenuItem>
-        <DropdownMenuItem onClick={() => onPick("github")}>{m.bot_service_github()}</DropdownMenuItem>
-        <DropdownMenuItem onClick={() => onPick("linear")}>{m.bot_service_linear()}</DropdownMenuItem>
+        {services.map(({ kind, label }) => {
+          const Icon = serviceIcons[kind]
+          return (
+            <DropdownMenuItem key={kind} onClick={() => onPick(kind)}>
+              <Icon aria-hidden className="size-4 shrink-0" />
+              {label()}
+            </DropdownMenuItem>
+          )
+        })}
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -131,12 +152,16 @@ function ConnectorCard({ connector, botName, environment }: ConnectorCardProps) 
   const forget = useAtomSet(forgetBotSenderAtom, { mode: "promise" })
   const target = { environment, projectId: connector.projectId, connectorId: connector.id }
   const askHint = howToAsk(connector.config, botName)
+  const Icon = serviceIcons[connector.config.kind]
 
   return (
     <div className="flex flex-col gap-3 rounded-lg border p-3">
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 flex-col gap-0.5">
-          <p className="truncate text-sm font-medium">{connectorTitle(connector.config)}</p>
+          <p className="flex items-center gap-1.5 text-sm font-medium">
+            <Icon aria-hidden className="size-4 shrink-0" />
+            <span className="truncate">{connectorTitle(connector.config)}</span>
+          </p>
           {askHint && <p className="text-xs text-muted-foreground">{askHint}</p>}
           <ConnectionStatus connector={connector} />
         </div>
