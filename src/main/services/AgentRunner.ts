@@ -422,9 +422,7 @@ const make = Effect.gen(function* () {
 
   const botContext = (projectId: string) =>
     Effect.gen(function* () {
-      const project = yield* projects
-        .get(projectId)
-        .pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
+      const project = yield* projects.get(projectId).pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
       if (project?.kind !== "bot") return null
       const [soul, memory, all] = yield* Effect.all(
         [
