@@ -29,6 +29,7 @@ export type SidePanelViewId =
   | "devices"
   | "sidechat"
   | "artifacts"
+  | "bot"
 const sidebarTabs = ["inbox", "threads"] as const
 export type SidebarTab = (typeof sidebarTabs)[number]
 
