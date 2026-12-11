@@ -5,12 +5,12 @@ import { isInside } from "./projectRef.ts"
 
 export type ThreadRef = { kind: "id"; id: string } | { kind: "prefix"; prefix: string } | { kind: "here" }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const PREFIX = /^[0-9a-f-]{4,}$/i
+const ID = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-z]{12})$/i
+const PREFIX = /^(?:[0-9a-f-]{4,}|[0-9a-z]{4,})$/i
 
 export const parseThreadRef = (raw: string): Result.Result<ThreadRef, CliFailure> => {
   if (raw === ".") return Result.succeed({ kind: "here" })
-  if (UUID.test(raw)) return Result.succeed({ kind: "id", id: raw.toLowerCase() })
+  if (ID.test(raw)) return Result.succeed({ kind: "id", id: raw.toLowerCase() })
   if (PREFIX.test(raw)) return Result.succeed({ kind: "prefix", prefix: raw.toLowerCase() })
   return Result.fail(
     usageError(`${raw} is not a thread. Pass . for the thread you are in, or 4+ characters of its id.`),
