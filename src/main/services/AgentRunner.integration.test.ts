@@ -2275,6 +2275,7 @@ it("starts a fresh process when a lost session leaves its CLI running", async ()
 
       await Effect.runPromise(runner.send(thread.id, "hello", []))
       await replyMatching(/^echo: hello$/)
+      await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("idle"))
       const sessionId = (await Effect.runPromise(threads.get(thread.id))).providerSessionId
       rmSync(join(home.dir, "sessions", sessionId!), { force: true })
       await Effect.runPromise(runner.send(thread.id, "exit", []))
