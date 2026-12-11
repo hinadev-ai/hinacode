@@ -70,7 +70,10 @@ export class Projects extends Context.Service<
     ) => Effect.Effect<Project, WriteError | NotFoundError | BotNameInvalidError>
     readonly remove: (id: string) => Effect.Effect<void, PersistenceError>
     readonly ensureChats: (rootPath: string) => Effect.Effect<Project, PersistenceError | RootError>
-    readonly insertBot: (input: { readonly name: string; readonly rootPath: string }) => Effect.Effect<Project, WriteError>
+    readonly insertBot: (input: {
+      readonly name: string
+      readonly rootPath: string
+    }) => Effect.Effect<Project, WriteError>
     readonly icon: (id: string) => Effect.Effect<string | null, PersistenceError | NotFoundError>
   }
 >()("hinacode/Projects") {}

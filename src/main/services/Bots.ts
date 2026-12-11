@@ -9,7 +9,10 @@ import { Projects } from "./Projects.ts"
 export class Bots extends Context.Service<
   Bots,
   {
-    readonly create: (input: { readonly name: string; readonly purpose: string }) => Effect.Effect<Project, PersistenceError>
+    readonly create: (input: {
+      readonly name: string
+      readonly purpose: string
+    }) => Effect.Effect<Project, PersistenceError>
   }
 >()("hinacode/Bots") {}
 
