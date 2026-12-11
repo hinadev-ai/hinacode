@@ -13,6 +13,8 @@ import {
 } from "../../shared/domain.ts"
 import { fenceFor } from "../../shared/fence.ts"
 import { AgentRunner, type SendError } from "./AgentRunner.ts"
+import { github, type GitHubOptions } from "./botConnectors/github.ts"
+import { linear, type LinearOptions } from "./botConnectors/linear.ts"
 import { slack } from "./botConnectors/slack.ts"
 import { telegram, type TelegramOptions } from "./botConnectors/telegram.ts"
 import {
@@ -25,6 +27,8 @@ import {
 import { nowIso } from "./clock.ts"
 import { Events, PushBroadcast } from "./Events.ts"
 import { type CommandError } from "./Git.ts"
+import { GitHub } from "./GitHub.ts"
+import { Linear } from "./Linear.ts"
 import { Messages } from "./Messages.ts"
 import { newThreadOptions, newThreadProvider } from "./newThread.ts"
 import { type NotFoundError, type PersistenceError, persistence } from "./errors.ts"
@@ -40,7 +44,7 @@ export class BotConnectorError extends Schema.TaggedError<BotConnectorError>()("
 export interface ConnectBot {
   readonly projectId: string
   readonly config: BotConnectRequest
-  readonly secrets: { readonly token: string; readonly appToken?: string | undefined }
+  readonly secrets?: { readonly token?: string | undefined; readonly appToken?: string | undefined } | undefined
 }
 
 export interface SenderChange {
@@ -70,9 +74,15 @@ export class BotConnectors extends Context.Service<
 export interface BotConnectorsOptions {
   readonly telegram?: TelegramOptions | undefined
   readonly slackApi?: string | undefined
+  readonly github?: GitHubOptions | undefined
+  readonly linear?: LinearOptions | undefined
 }
 
-const StoredPending = Schema.Struct({ ...BotPendingRequest.fields, replyTo: Schema.String })
+const StoredPending = Schema.Struct({
+  ...BotPendingRequest.fields,
+  replyTo: Schema.String,
+  about: Schema.optional(Schema.String),
+})
 type StoredPending = typeof StoredPending.Type
 
 const ConnectorRow = Schema.Struct({
@@ -101,16 +111,21 @@ const SILENT = "[silent]"
 
 const NAME_LIMIT = 64
 
-const headerName = (name: string) =>
-  name
+const ABOUT_LIMIT = 400
+
+const oneLine = (text: string, limit: number) =>
+  text
     .replace(/[\p{Cc}[\]]+/gu, " ")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, NAME_LIMIT) || "Someone"
+    .slice(0, limit)
 
-export const requestPrompt = (name: string, service: string, text: string) => {
+const headerName = (name: string) => oneLine(name, NAME_LIMIT) || "Someone"
+
+export const requestPrompt = (name: string, service: string, text: string, about?: string) => {
   const fence = fenceFor(text)
-  return `[HinaCode: ${headerName(name)} asked through ${service}]\n${fence}text\n${text}\n${fence}`
+  const context = about === undefined ? "" : `${oneLine(about, ABOUT_LIMIT)}\n`
+  return `[HinaCode: ${headerName(name)} asked through ${service}]\n${context}${fence}text\n${text}\n${fence}`
 }
 
 const approvalNotice = (name: string, bot: string) =>
@@ -143,13 +158,21 @@ const make = (options: BotConnectorsOptions) =>
     const runner = yield* AgentRunner
     const settingsContext = yield* Effect.context<Settings>()
     const runFork = Effect.runForkWith(yield* Effect.context<never>())
+    const gitHub = options.github?.api ?? (yield* GitHub)
+    const linearClient =
+      options.linear?.client ??
+      Effect.map(
+        (yield* Linear).client,
+        Option.map((connected) => connected.client),
+      )
 
     const transports: Record<TransportKind, Transport> = {
       telegram: telegram(options.telegram),
       slack: slack({ api: options.slackApi }),
+      github: github(gitHub, options.github),
+      linear: linear(linearClient, options.linear),
     }
-    const transportOf = (config: BotConnectorConfig): Transport | undefined =>
-      config.kind === "telegram" || config.kind === "slack" ? transports[config.kind] : undefined
+    const transportOf = (config: BotConnectorConfig): Transport => transports[config.kind]
 
     const fibers = yield* FiberMap.make<string>()
     const listening = new Set<string>()
@@ -186,7 +209,7 @@ const make = (options: BotConnectorsOptions) =>
       projectId: row.projectId,
       config: row.config,
       allowed: row.allowed,
-      pending: row.pending.map(({ replyTo: _replyTo, ...request }) => request),
+      pending: row.pending.map(({ replyTo: _replyTo, about: _about, ...request }) => request),
       listening: listening.has(row.id),
       error: row.error,
     })
@@ -224,11 +247,8 @@ const make = (options: BotConnectorsOptions) =>
       Effect.gen(function* () {
         const token = yield* secrets.get(`${secretPrefix(connectorId)}token`)
         const appToken = yield* secrets.get(`${secretPrefix(connectorId)}appToken`)
-        if (Option.isNone(token)) {
-          return yield* new BotConnectorError({ message: "The token is missing. Disconnect and connect again." })
-        }
         return {
-          token: Redacted.make(token.value),
+          token: Option.getOrUndefined(Option.map(token, Redacted.make)),
           appToken: Option.getOrUndefined(Option.map(appToken, Redacted.make)),
         } satisfies Credentials
       })
@@ -241,7 +261,7 @@ const make = (options: BotConnectorsOptions) =>
 
     const deliver = (row: ConnectorRow, transport: Transport, inbound: Inbound) =>
       Effect.gen(function* () {
-        const prompt = requestPrompt(inbound.sender.name, transport.service, inbound.text)
+        const prompt = requestPrompt(inbound.sender.name, transport.service, inbound.text, inbound.about)
         const existing = Option.getOrUndefined(
           yield* findConversation({ connectorId: row.id, key: inbound.conversation }).pipe(
             Effect.mapError(persistence("botConnectors.conversation")),
@@ -297,6 +317,7 @@ const make = (options: BotConnectorsOptions) =>
               conversation: inbound.conversation,
               at: yield* nowIso,
               replyTo: inbound.replyTo,
+              ...(inbound.about === undefined ? {} : { about: inbound.about }),
             }
             const pending = [request, ...row.pending.filter((other) => other.id !== inbound.sender.id)].slice(
               0,
@@ -314,7 +335,7 @@ const make = (options: BotConnectorsOptions) =>
         }
         if (!outcome.notify) return
         const bot = yield* projects.get(outcome.row.projectId)
-        yield* transport.reply(credentials, inbound.replyTo, approvalNotice(inbound.sender.name, bot.name))
+        yield* transport.reply(credentials, inbound.replyTo, approvalNotice(inbound.sender.name, bot.name), bot.name)
       }).pipe(Effect.catchCause((cause) => Effect.logWarning("a bot request was not handled", cause)))
 
     const healthy = (row: Pick<ConnectorRow, "id" | "projectId">, reset: () => void) =>
@@ -330,9 +351,10 @@ const make = (options: BotConnectorsOptions) =>
         const row = yield* load(connectorId)
         if (row === undefined) return false
         const transport = transportOf(row.config)
-        if (transport === undefined) return false
         const credentials = yield* credentialsOf(connectorId)
+        const bot = yield* projects.get(row.projectId)
         yield* transport.listen(row.config, credentials, {
+          bot: bot.name,
           cursor: load(connectorId).pipe(
             Effect.map((current) => current?.cursor ?? null),
             Effect.orElseSucceed(() => null),
@@ -389,11 +411,12 @@ const make = (options: BotConnectorsOptions) =>
         if (reply.text === "" || reply.text === SILENT) return
         for (const conversation of conversations) {
           const row = yield* load(conversation.connectorId)
-          const transport = row === undefined ? undefined : transportOf(row.config)
-          if (row === undefined || transport === undefined) continue
+          if (row === undefined) continue
+          const transport = transportOf(row.config)
           const credentials = yield* credentialsOf(row.id)
+          const bot = yield* projects.get(row.projectId)
           yield* Effect.forEach(splitReply(reply.text, transport.replyLimit), (chunk) =>
-            transport.reply(credentials, conversation.replyTo, chunk),
+            transport.reply(credentials, conversation.replyTo, chunk, bot.name),
           ).pipe(
             Effect.catchTag("BotTransportError", (error) =>
               recordError(row, `Could not post a reply. ${error.message}`),
@@ -438,17 +461,21 @@ const make = (options: BotConnectorsOptions) =>
         if (project.kind !== "bot") {
           return yield* new BotConnectorError({ message: "Only a bot can connect to chat services." })
         }
-        const transport = transports[config.kind]
-        const verified = yield* transport
-          .verify({
-            token: Redacted.make(given.token.trim()),
-            appToken: given.appToken === undefined ? undefined : Redacted.make(given.appToken.trim()),
-          })
+        const token = given?.token?.trim()
+        const appToken = given?.appToken?.trim()
+        const verified = yield* transports[config.kind]
+          .verify(
+            {
+              token: token === undefined ? undefined : Redacted.make(token),
+              appToken: appToken === undefined ? undefined : Redacted.make(appToken),
+            },
+            config,
+          )
           .pipe(Effect.mapError((error) => new BotConnectorError({ message: error.message })))
         const id = randomUUID()
         const now = yield* nowIso
-        yield* secrets.set(`${secretPrefix(id)}token`, given.token.trim())
-        if (given.appToken !== undefined) yield* secrets.set(`${secretPrefix(id)}appToken`, given.appToken.trim())
+        if (token !== undefined) yield* secrets.set(`${secretPrefix(id)}token`, token)
+        if (appToken !== undefined) yield* secrets.set(`${secretPrefix(id)}appToken`, appToken)
         yield* sql`INSERT INTO bot_connector ${sql.insert({
           id,
           projectId,
@@ -496,15 +523,13 @@ const make = (options: BotConnectorsOptions) =>
           }),
         )
         yield* changed(projectId)
-        const transport = transportOf(row.config)
-        if (transport !== undefined) {
-          yield* deliver(row, transport, {
-            conversation: request.conversation,
-            sender: { id: request.id, name: request.name },
-            text: request.text,
-            replyTo: request.replyTo,
-          })
-        }
+        yield* deliver(row, transportOf(row.config), {
+          conversation: request.conversation,
+          sender: { id: request.id, name: request.name },
+          text: request.text,
+          replyTo: request.replyTo,
+          about: request.about,
+        })
         return toConnector(row)
       })
 

@@ -232,7 +232,7 @@ function SlackManifest({ botName }: { botName: string }) {
 }
 
 interface ConnectFormProps {
-  readonly kind: ConnectKind
+  readonly kind: Extract<ConnectKind, "telegram" | "slack">
   readonly projectId: string
   readonly environment: EnvironmentId
   readonly onConnected: () => void

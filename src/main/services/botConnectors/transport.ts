@@ -6,7 +6,7 @@ export class BotTransportError extends Schema.TaggedError<BotTransportError>()("
 }) {}
 
 export interface Credentials {
-  readonly token: Redacted.Redacted<string>
+  readonly token: Redacted.Redacted<string> | undefined
   readonly appToken: Redacted.Redacted<string> | undefined
 }
 
@@ -15,9 +15,11 @@ export interface Inbound {
   readonly sender: BotSender
   readonly text: string
   readonly replyTo: string
+  readonly about?: string | undefined
 }
 
 export interface ListenContext {
+  readonly bot: string
   readonly cursor: Effect.Effect<string | null>
   readonly saveCursor: (cursor: string) => Effect.Effect<void>
   readonly healthy: Effect.Effect<void>
@@ -27,16 +29,44 @@ export interface ListenContext {
 export interface Transport {
   readonly service: string
   readonly replyLimit: number
-  readonly verify: (credentials: Credentials) => Effect.Effect<BotConnectorConfig, BotTransportError>
+  readonly verify: (
+    credentials: Credentials,
+    request: BotConnectRequest,
+  ) => Effect.Effect<BotConnectorConfig, BotTransportError>
   readonly listen: (
     config: BotConnectorConfig,
     credentials: Credentials,
     context: ListenContext,
   ) => Effect.Effect<void, BotTransportError>
-  readonly reply: (credentials: Credentials, replyTo: string, text: string) => Effect.Effect<void, BotTransportError>
+  readonly reply: (
+    credentials: Credentials,
+    replyTo: string,
+    text: string,
+    bot: string,
+  ) => Effect.Effect<void, BotTransportError>
 }
 
 export type TransportKind = BotConnectRequest["kind"]
+
+export const requireToken = (credentials: Credentials) =>
+  credentials.token === undefined
+    ? Effect.fail(new BotTransportError({ message: "The token is missing. Disconnect and connect again." }))
+    : Effect.succeed(credentials.token)
+
+export const botSlug = (bot: string) => bot.trim().toLowerCase().replace(/\s+/g, "-")
+
+export const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+export const mentionOf = (bot: string) => new RegExp(`(?<![\\w@/-])@${escapeRegExp(botSlug(bot))}(?![\\w-])`, "gi")
+
+export const signed = (text: string, bot: string) => `${text}\n\n${signature(bot)}`
+
+const signature = (bot: string) => `— ${bot} via HinaCode`
+
+export const isSignedBy = (body: string, bot: string) => body.trimEnd().endsWith(signature(bot))
+
+export const withoutMention = (text: string, bot: string) =>
+  text.replace(new RegExp(`${mentionOf(bot).source}[ \\t]*`, "gi"), "").trim()
 
 const describeCause = (cause: unknown): string => {
   if (!(cause instanceof Error)) return String(cause)

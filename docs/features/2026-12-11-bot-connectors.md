@@ -14,12 +14,14 @@ Teammates and the developer ask for work where they already talk: Slack, Telegra
 4. When the bot's turn ends, HinaCode posts its final reply back where the request came from. A reply that is only `[silent]` posts nothing.
 5. The connector row shows whether it is listening, and the last error in plain words when it is not.
 
-| Service  | Credential                                          | How requests arrive                                                    | Reply                           |
-| -------- | --------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------- |
-| Telegram | Bot token from BotFather                            | Long polling `getUpdates`: private messages, and group messages that mention the bot or reply to it | `sendMessage` in reply          |
-| Slack    | Bot token `xoxb-` and app token `xapp-`, from a manifest HinaCode shows | Socket Mode: `app_mention` and direct messages                         | `chat.postMessage` in the thread |
-| GitHub   | The machine's `gh` login                            | Polling issue and pull request comments in chosen repositories for `@<bot name>`, and issues labeled `bot:<bot name>` | A comment, signed with the bot's name |
-| Linear   | The machine's `linear.apiKey`                       | Polling comments for `@<bot name>`, and issues labeled `bot:<bot name>` | A comment                       |
+| Service  | Credential                                                              | How requests arrive                                                                                                                                  | Reply                                         |
+| -------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| Telegram | Bot token from BotFather                                                | Long polling `getUpdates`: private messages, and group messages that mention the bot or reply to it                                                  | `sendMessage` in reply                        |
+| Slack    | Bot token `xoxb-` and app token `xapp-`, from a manifest HinaCode shows | Socket Mode: `app_mention` and direct messages                                                                                                       | `chat.postMessage` in the thread              |
+| GitHub   | The machine's `gh` login                                                | Polling every 60 s: new issue and pull request comments in chosen repositories that mention `@<slug>`, and `labeled` issue events for `bot:<slug>`   | A comment, signed `— <bot name> via HinaCode` |
+| Linear   | The machine's `linear.apiKey`                                           | Polling every 60 s: new comments that mention `@<slug>`, and issue history entries that add the label `bot:<slug>`, optionally limited to some teams | A comment, signed the same way                |
+
+`<slug>` is the bot's name in lowercase with spaces turned into dashes, so "Release Helper" answers `@release-helper` and `bot:release-helper`. GitHub and Linear replies, including the approval notice, are public comments. A comment by the signed-in account that ends with the signature never triggers the bot, so it does not answer itself.
 
 None of them needs a public URL, so a bot on a laptop, a paired machine or a boat.dev machine works the same way.
 
@@ -60,7 +62,9 @@ BotConnector = { id, projectId, config: BotConnectorConfig, allowed: ReadonlyArr
                  pending: ReadonlyArray<PendingRequest>, listening: boolean, error: string | null }
 ```
 
-- Secrets live in `Secrets` as `bot.<connector id>.token`, and for Slack also `bot.<connector id>.appToken`. They never reach the renderer.
+- Secrets live in `Secrets` as `bot.<connector id>.token`, and for Slack also `bot.<connector id>.appToken`. They never reach the renderer. GitHub and Linear store no secret of their own; they use the GitHub and Linear services, so `bots.connect` takes `secrets` only for Telegram and Slack.
+- GitHub keeps a cursor per repository: the highest comment id and issue event id it has seen, and the `since` for the comments query. The first poll records the newest ids without answering, so connecting never answers old comments. Comment edits do not trigger. A comment's prompt names the issue or pull request: `On owner/name#7: <title> (<url>)` under the header line.
+- Linear keeps one `since` timestamp. The prompt names the issue the same way: `On ENG-7: <title> (<url>)`. The sender's name is the Linear display name.
 - A transport registry maps each kind to `{ listen(connector, emit), reply(replyTo, text) }`. `listen` runs for as long as the connector exists and calls `emit({ conversation, sender, text, replyTo })`. The `BotConnectors` service owns the fibers, the allow-list check, the conversation table and the replies.
 - Replies: the service subscribes to `thread.updated`. When a thread with a conversation goes from running to idle, it posts the last assistant text through the transport.
 - The prompt names the source and the sender, `[HinaCode: <name> asked through Telegram]`, so the bot knows who asked. The `<bot>` rules say a request from someone other than the owner runs on the owner's access, and that `[silent]` posts nothing.
@@ -75,5 +79,5 @@ Trust: every inbound message is untrusted. Only senders on **Who can ask** reach
 
 ## Verification
 
-- Each transport's parsing and reply shape is tested against recorded API payloads, with a fake server for Telegram and Slack.
+- Each transport's parsing and reply shape is tested against recorded API payloads, with a fake server for Telegram and Slack, a fake `gh api` for GitHub and a fake GraphQL client for Linear.
 - In the app: connect a Telegram bot, send it a message from an account not yet allowed, allow it, and see the reply arrive in Telegram. Repeat for a GitHub comment in a sandbox repository.

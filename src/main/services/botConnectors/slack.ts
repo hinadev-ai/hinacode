@@ -1,6 +1,13 @@
 import { Effect, Queue, Redacted, Schema } from "effect"
 import { WebSocket } from "ws"
-import { BotTransportError, type Credentials, fetchJson, type Inbound, type Transport } from "./transport.ts"
+import {
+  BotTransportError,
+  type Credentials,
+  fetchJson,
+  type Inbound,
+  requireToken,
+  type Transport,
+} from "./transport.ts"
 
 export const SLACK_API = "https://slack.com/api"
 
@@ -128,7 +135,8 @@ export const slack = ({ api = SLACK_API }: { readonly api?: string | undefined }
       ),
     )
 
-  const authTest = (credentials: Credentials) => call(credentials.token, "bot token", "auth.test", {}, AuthTest)
+  const authTest = (credentials: Credentials) =>
+    Effect.flatMap(requireToken(credentials), (token) => call(token, "bot token", "auth.test", {}, AuthTest))
 
   const openConnection = (credentials: Credentials) =>
     Effect.gen(function* () {
@@ -146,7 +154,9 @@ export const slack = ({ api = SLACK_API }: { readonly api?: string | undefined }
     })
 
   const userName = (credentials: Credentials, userId: string) =>
-    call(credentials.token, "bot token", "users.info", { user: userId }, UsersInfo).pipe(
+    Effect.flatMap(requireToken(credentials), (token) =>
+      call(token, "bot token", "users.info", { user: userId }, UsersInfo),
+    ).pipe(
       Effect.map(
         ({ user }) =>
           user?.profile?.display_name || user?.profile?.real_name || user?.real_name || user?.name || userId,
@@ -159,7 +169,7 @@ export const slack = ({ api = SLACK_API }: { readonly api?: string | undefined }
     replyLimit: 39_000,
     verify: (credentials) =>
       Effect.gen(function* () {
-        if (!Redacted.value(credentials.token).startsWith("xoxb-")) {
+        if (credentials.token === undefined || !Redacted.value(credentials.token).startsWith("xoxb-")) {
           return yield* new BotTransportError({ message: "The Slack bot token starts with xoxb-." })
         }
         if (credentials.appToken === undefined || !Redacted.value(credentials.appToken).startsWith("xapp-")) {
@@ -198,7 +208,7 @@ export const slack = ({ api = SLACK_API }: { readonly api?: string | undefined }
           Effect.mapError(() => new BotTransportError({ message: "The Slack reply target is unreadable." })),
         )
         yield* call(
-          credentials.token,
+          yield* requireToken(credentials),
           "bot token",
           "chat.postMessage",
           { channel: target.channel, thread_ts: target.threadTs, text },

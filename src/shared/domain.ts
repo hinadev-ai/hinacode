@@ -1295,6 +1295,8 @@ export type BotConnectorConfig = typeof BotConnectorConfig.Type
 export const BotConnectRequest = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("telegram") }),
   Schema.Struct({ kind: Schema.Literal("slack") }),
+  Schema.Struct({ kind: Schema.Literal("github"), repositories: Schema.Array(Schema.String) }),
+  Schema.Struct({ kind: Schema.Literal("linear"), teamKeys: Schema.Array(Schema.String) }),
 ])
 export type BotConnectRequest = typeof BotConnectRequest.Type
 

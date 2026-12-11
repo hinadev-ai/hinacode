@@ -4,7 +4,8 @@ import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, expect, layer } from "@effect/vitest"
-import { Effect, Layer, Schedule, Stream } from "effect"
+import { Effect, Layer, Option, Schedule, Stream } from "effect"
+import { SqlClient } from "effect/sql"
 import { WebSocketServer } from "ws"
 import { type AgentEvent, unlistedModel } from "../../shared/agent.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
@@ -18,6 +19,8 @@ import type { AgentProvider } from "../agents/provider.ts"
 import { seedThread } from "../db/testing.ts"
 import { makeTestAppLayer } from "../testing.ts"
 import { BotConnectors } from "./BotConnectors.ts"
+import type { GitHubApi } from "./botConnectors/github.ts"
+import type { LinearGraphQL } from "./botConnectors/linear.ts"
 import { makeEventsLayer } from "./Events.ts"
 import { Secrets } from "./Secrets.ts"
 import { Threads } from "./Threads.ts"
@@ -174,6 +177,194 @@ const slackEvent = (event: Record<string, string>) => {
   return envelopeId
 }
 
+const FAKE_EPOCH = Date.UTC(2100, 0, 1)
+let fakeTick = 0
+const stamp = () => new Date(FAKE_EPOCH + fakeTick++ * 1000).toISOString()
+
+interface GitHubUser {
+  readonly login: string
+  readonly id: number
+}
+
+const github = {
+  signedIn: true,
+  me: { login: "owner", id: 1 } as GitHubUser,
+  nextId: 1000,
+  issues: new Map<string, { number: number; title: string; body: string | null; html_url: string }>(),
+  comments: [] as Array<{
+    repository: string
+    id: number
+    body: string
+    user: GitHubUser
+    issue_url: string
+    html_url: string
+    created_at: string
+    updated_at: string
+  }>,
+  events: [] as Array<{
+    repository: string
+    id: number
+    event: string
+    label: { name: string }
+    actor: GitHubUser
+    issue: { number: number; title: string; body: string | null; html_url: string }
+    created_at: string
+  }>,
+  posted: [] as Array<{ repository: string; number: number; body: string }>,
+}
+
+const githubIssue = (repository: string, number: number, title: string, body: string | null = null) => {
+  const issue = { number, title, body, html_url: `https://github.com/${repository}/issues/${number}` }
+  github.issues.set(`${repository}#${number}`, issue)
+  return issue
+}
+
+const githubComment = (repository: string, number: number, user: GitHubUser, body: string) => {
+  const id = github.nextId++
+  const at = stamp()
+  github.comments.push({
+    repository,
+    id,
+    body,
+    user,
+    issue_url: `https://api.github.com/repos/${repository}/issues/${number}`,
+    html_url: `https://github.com/${repository}/issues/${number}#issuecomment-${id}`,
+    created_at: at,
+    updated_at: at,
+  })
+}
+
+const githubLabel = (repository: string, number: number, title: string, actor: GitHubUser, label: string) =>
+  github.events.push({
+    repository,
+    id: github.nextId++,
+    event: "labeled",
+    label: { name: label },
+    actor,
+    issue: githubIssue(repository, number, title),
+    created_at: stamp(),
+  })
+
+const githubApi: GitHubApi = {
+  auth: Effect.sync(() =>
+    github.signedIn ? { type: "signedIn", host: "github.com", login: github.me.login } : { type: "signedOut" },
+  ),
+  run: (_cwd, args) =>
+    Effect.sync(() => {
+      const path = args.find((arg) => arg.startsWith("repos/")) ?? ""
+      const url = new URL(path, "https://api.github.com/")
+      const [, , owner, name, ...rest] = url.pathname.split("/")
+      const repository = `${owner}/${name}`
+      const route = rest.join("/")
+      if (args.includes("POST")) {
+        const number = Number(/^issues\/(\d+)\/comments$/.exec(route)?.[1])
+        const body = args[args.indexOf("-f") + 1]?.replace(/^body=/, "") ?? ""
+        github.posted.push({ repository, number, body })
+        githubComment(repository, number, github.me, body)
+        return "{}"
+      }
+      if (route === "issues/comments") {
+        const since = url.searchParams.get("since") ?? ""
+        const found = github.comments
+          .filter((comment) => comment.repository === repository && comment.updated_at >= since)
+          .toSorted((a, b) => a.updated_at.localeCompare(b.updated_at))
+        const ordered = url.searchParams.get("direction") === "desc" ? found.reverse() : found
+        return JSON.stringify(ordered.slice(0, Number(url.searchParams.get("per_page") ?? 30)))
+      }
+      if (route === "issues/events") {
+        const found = github.events.filter((event) => event.repository === repository).toReversed()
+        return JSON.stringify(found.slice(0, Number(url.searchParams.get("per_page") ?? 30)))
+      }
+      const number = /^issues\/(\d+)$/.exec(route)?.[1]
+      const issue = github.issues.get(`${repository}#${number}`)
+      if (issue !== undefined) return JSON.stringify(issue)
+      throw new Error(`unexpected gh ${args.join(" ")}`)
+    }),
+}
+
+interface LinearUser {
+  readonly id: string
+  readonly name: string
+  readonly displayName: string
+}
+
+interface LinearIssueRecord {
+  id: string
+  identifier: string
+  title: string
+  url: string
+  description: string | null
+  updatedAt: string
+  history: Array<{ id: string; createdAt: string; actor: LinearUser | null; addedLabels: Array<{ name: string }> }>
+}
+
+const linear = {
+  hasKey: true,
+  viewer: { id: "lin-owner", name: "Owner", displayName: "owner" } as LinearUser,
+  nextId: 1,
+  issues: new Map<string, LinearIssueRecord>(),
+  comments: [] as Array<{ id: string; body: string; createdAt: string; user: LinearUser | null; issueId: string }>,
+  posted: [] as Array<{ issueId: string; body: string }>,
+}
+
+const linearIssue = (identifier: string, title: string) => {
+  const issue: LinearIssueRecord = {
+    id: `issue-${identifier}`,
+    identifier,
+    title,
+    url: `https://linear.app/acme/issue/${identifier}`,
+    description: null,
+    updatedAt: stamp(),
+    history: [],
+  }
+  linear.issues.set(issue.id, issue)
+  return issue
+}
+
+const linearComment = (issue: LinearIssueRecord, user: LinearUser | null, body: string) =>
+  linear.comments.push({ id: `comment-${linear.nextId++}`, body, createdAt: stamp(), user, issueId: issue.id })
+
+const linearLabel = (issue: LinearIssueRecord, actor: LinearUser, label: string) => {
+  const at = stamp()
+  issue.history.unshift({ id: `history-${linear.nextId++}`, createdAt: at, actor, addedLabels: [{ name: label }] })
+  issue.updatedAt = at
+}
+
+const issueNode = ({ history: _history, updatedAt: _updatedAt, ...issue }: LinearIssueRecord) => issue
+
+const linearGraphQL: LinearGraphQL = {
+  rawRequest: async (query: string, variables?: Record<string, unknown>) => {
+    if (query.includes("commentCreate")) {
+      const input = variables?.["input"] as { issueId: string; body: string }
+      linear.posted.push(input)
+      const issue = linear.issues.get(input.issueId)
+      if (issue !== undefined) linearComment(issue, linear.viewer, input.body)
+      return { data: { commentCreate: { success: true } } }
+    }
+    if (query.includes("viewer")) return { data: { viewer: linear.viewer } }
+    const filters = variables as {
+      comments: { createdAt: { gt: string } }
+      issues: { updatedAt: { gt: string } }
+    }
+    const commentsAfter = filters.comments.createdAt.gt
+    const issuesAfter = filters.issues.updatedAt.gt
+    return {
+      data: {
+        comments: {
+          nodes: linear.comments
+            .filter((comment) => comment.createdAt > commentsAfter)
+            .map(({ issueId, ...comment }) => ({ ...comment, issue: issueNode(linear.issues.get(issueId)!) })),
+        },
+        issues: {
+          nodes: [...linear.issues.values()]
+            .filter((issue) => issue.updatedAt > issuesAfter)
+            .map((issue) => ({ ...issueNode(issue), history: { nodes: issue.history } })),
+        },
+      },
+    }
+  },
+}
+
 afterAll(() => {
   telegramServer.closeAllConnections()
   telegramServer.close()
@@ -197,6 +388,14 @@ const seedBot = Effect.suspend(() => seedThread({ rootPath: mkdtempSync(join(bas
 
 const ada = { id: 42, first_name: "Ada" }
 
+const rename = (projectId: string, name: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`UPDATE project SET name = ${name} WHERE id = ${projectId}`
+  })
+
+const SIGNATURE = "\n\n— Release Helper via HinaCode"
+
 layer(
   makeTestAppLayer(join(base, "hinacode.sqlite"), {
     providers,
@@ -204,6 +403,11 @@ layer(
     bots: {
       telegram: { api: `http://127.0.0.1:${telegramPort}`, pollSeconds: 0 },
       slackApi: `http://127.0.0.1:${slackPort}`,
+      github: { api: githubApi, pollSeconds: 0.05 },
+      linear: {
+        client: Effect.sync(() => (linear.hasKey ? Option.some(linearGraphQL) : Option.none())),
+        pollSeconds: 0.05,
+      },
     },
   }),
   { excludeTestServices: true },
@@ -319,6 +523,136 @@ layer(
       const next = yield* eventually(() => prompts.find((entry) => entry.prompt.includes("and the changelog")))
       expect(next.threadId).toBe(asked.threadId)
       expect(prompts.some((entry) => entry.prompt.includes("noise"))).toBe(false)
+    }),
+  )
+
+  it.effect("a GitHub mention waits for approval, then runs on the issue and is answered in a signed comment", () =>
+    Effect.gen(function* () {
+      const connectors = yield* BotConnectors
+      const { projectId } = yield* seedBot
+      yield* rename(projectId, "Release Helper")
+      const grace: GitHubUser = { login: "grace", id: 501 }
+      const asking = (text: string) => prompts.find((entry) => entry.prompt.includes(text))
+
+      github.signedIn = false
+      const signedOut = yield* Effect.flip(
+        connectors.connect({ projectId, config: { kind: "github", repositories: ["acme/app"] } }),
+      )
+      expect(signedOut.message).toContain("gh auth login")
+      github.signedIn = true
+      const invalid = yield* Effect.flip(
+        connectors.connect({ projectId, config: { kind: "github", repositories: ["acme/app", "not a repo"] } }),
+      )
+      expect(invalid.message).toContain("not a repo")
+
+      const connector = yield* connectors.connect({
+        projectId,
+        config: { kind: "github", repositories: ["https://github.com/acme/app"] },
+      })
+      expect(connector.config).toStrictEqual({ kind: "github", repositories: ["acme/app"] })
+      yield* eventually(() => Effect.runSync(connectors.list(projectId))[0]?.listening)
+
+      githubIssue("acme/app", 7, "Login is flaky")
+      githubComment("acme/app", 7, grace, "@release-helper please fix the login test")
+      const pending = yield* eventually(() =>
+        Effect.runSync(connectors.list(projectId))[0]?.pending.find((request) => request.id === "501"),
+      )
+      expect(pending).toMatchObject({ name: "grace", text: "please fix the login test", conversation: "acme/app#7" })
+      const notice = yield* eventually(() => github.posted.find((comment) => comment.number === 7))
+      expect(notice.body).toContain("waiting for their approval")
+      expect(notice.body.endsWith(SIGNATURE)).toBe(true)
+      expect(asking("please fix the login test")).toBeUndefined()
+
+      yield* connectors.allow({ projectId, connectorId: connector.id, senderId: "501" })
+      const asked = yield* eventually(() => asking("please fix the login test"))
+      expect(asked.prompt).toBe(
+        "[HinaCode: grace asked through GitHub]\nOn acme/app#7: Login is flaky (https://github.com/acme/app/issues/7)\n```text\nplease fix the login test\n```",
+      )
+      const reply = yield* eventually(() =>
+        github.posted.find((comment) => comment.body.startsWith("On it: please fix the login test")),
+      )
+      expect(reply).toStrictEqual({
+        repository: "acme/app",
+        number: 7,
+        body: `On it: please fix the login test${SIGNATURE}`,
+      })
+
+      githubComment("acme/app", 7, github.me, `@release-helper I will look at it.${SIGNATURE}`)
+      githubComment("acme/app", 7, grace, "thanks, I will wait")
+      githubComment("acme/app", 7, grace, "@release-helper-two is another bot")
+      githubComment("acme/app", 7, grace, "@Release-Helper and the signup test")
+      const next = yield* eventually(() => asking("and the signup test"))
+      expect(next.threadId).toBe(asked.threadId)
+      expect(asking("I will look at it")).toBeUndefined()
+      expect(asking("I will wait")).toBeUndefined()
+      expect(asking("another bot")).toBeUndefined()
+
+      githubLabel("acme/app", 9, "Ship the changelog", grace, "bot:release-helper")
+      const labeled = yield* eventually(() => asking("Ship the changelog"))
+      expect(labeled.prompt).toContain("On acme/app#9: Ship the changelog (https://github.com/acme/app/issues/9)")
+      expect(labeled.threadId).not.toBe(asked.threadId)
+      yield* Effect.sleep("300 millis")
+      expect(prompts.filter((entry) => entry.prompt.includes("Ship the changelog"))).toHaveLength(1)
+    }),
+  )
+
+  it.effect("a Linear mention waits for approval, then runs on the issue and is answered in a signed comment", () =>
+    Effect.gen(function* () {
+      const connectors = yield* BotConnectors
+      const { projectId } = yield* seedBot
+      yield* rename(projectId, "Release Helper")
+      const grace: LinearUser = { id: "user-grace", name: "Grace Hopper", displayName: "grace" }
+      const asking = (text: string) => prompts.find((entry) => entry.prompt.includes(text))
+
+      linear.hasKey = false
+      const missing = yield* Effect.flip(connectors.connect({ projectId, config: { kind: "linear", teamKeys: [] } }))
+      expect(missing.message).toContain("Settings > Integrations")
+      linear.hasKey = true
+
+      const connector = yield* connectors.connect({ projectId, config: { kind: "linear", teamKeys: [" eng "] } })
+      expect(connector.config).toStrictEqual({ kind: "linear", teamKeys: ["ENG"] })
+      yield* eventually(() => Effect.runSync(connectors.list(projectId))[0]?.listening)
+
+      const issue = linearIssue("ENG-7", "Login is flaky")
+      linearComment(issue, grace, "@release-helper please fix the Linear login test")
+      const pending = yield* eventually(() =>
+        Effect.runSync(connectors.list(projectId))[0]?.pending.find((request) => request.id === "user-grace"),
+      )
+      expect(pending).toMatchObject({
+        name: "grace",
+        text: "please fix the Linear login test",
+        conversation: issue.id,
+      })
+      const notice = yield* eventually(() => linear.posted.find((comment) => comment.issueId === issue.id))
+      expect(notice.body).toContain("waiting for their approval")
+      expect(notice.body.endsWith(SIGNATURE)).toBe(true)
+      expect(asking("please fix the Linear login test")).toBeUndefined()
+
+      yield* connectors.allow({ projectId, connectorId: connector.id, senderId: "user-grace" })
+      const asked = yield* eventually(() => asking("please fix the Linear login test"))
+      expect(asked.prompt).toBe(
+        "[HinaCode: grace asked through Linear]\nOn ENG-7: Login is flaky (https://linear.app/acme/issue/ENG-7)\n```text\nplease fix the Linear login test\n```",
+      )
+      const reply = yield* eventually(() =>
+        linear.posted.find((comment) => comment.body.startsWith("On it: please fix the Linear login test")),
+      )
+      expect(reply).toStrictEqual({ issueId: issue.id, body: `On it: please fix the Linear login test${SIGNATURE}` })
+
+      linearComment(issue, linear.viewer, `@release-helper I will look at Linear.${SIGNATURE}`)
+      linearComment(issue, grace, "thanks, I will wait on Linear")
+      linearComment(issue, grace, "@release-helper and the Linear signup test")
+      const next = yield* eventually(() => asking("and the Linear signup test"))
+      expect(next.threadId).toBe(asked.threadId)
+      expect(asking("I will look at Linear")).toBeUndefined()
+      expect(asking("I will wait on Linear")).toBeUndefined()
+
+      const labeledIssue = linearIssue("ENG-9", "Ship the Linear changelog")
+      linearLabel(labeledIssue, grace, "bot:release-helper")
+      const labeled = yield* eventually(() => asking("Ship the Linear changelog"))
+      expect(labeled.prompt).toContain("On ENG-9: Ship the Linear changelog (https://linear.app/acme/issue/ENG-9)")
+      expect(labeled.threadId).not.toBe(asked.threadId)
+      yield* Effect.sleep("300 millis")
+      expect(prompts.filter((entry) => entry.prompt.includes("Ship the Linear changelog"))).toHaveLength(1)
     }),
   )
 

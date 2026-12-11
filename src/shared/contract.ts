@@ -874,10 +874,12 @@ export const RpcMethods = {
     Schema.Struct({
       projectId: Schema.String,
       config: BotConnectRequest,
-      secrets: Schema.Struct({
-        token: Schema.String.check(Schema.isNonEmpty()),
-        appToken: Schema.optional(Schema.String.check(Schema.isNonEmpty())),
-      }),
+      secrets: Schema.optional(
+        Schema.Struct({
+          token: Schema.optional(Schema.String.check(Schema.isNonEmpty())),
+          appToken: Schema.optional(Schema.String.check(Schema.isNonEmpty())),
+        }),
+      ),
     }),
     BotConnector,
   ),

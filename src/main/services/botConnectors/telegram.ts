@@ -1,5 +1,13 @@
 import { Effect, Option, Redacted, Schema } from "effect"
-import { BotTransportError, type Credentials, fetchJson, type Inbound, type Transport } from "./transport.ts"
+import {
+  BotTransportError,
+  type Credentials,
+  escapeRegExp,
+  fetchJson,
+  type Inbound,
+  requireToken,
+  type Transport,
+} from "./transport.ts"
 
 export const TELEGRAM_API = "https://api.telegram.org"
 
@@ -29,8 +37,6 @@ const ReplyTo = Schema.fromJsonString(Schema.Struct({ chatId: Schema.Number, mes
 
 const answer = <S extends Schema.Top & { readonly DecodingServices: never }>(result: S) =>
   Schema.Struct({ ok: Schema.Boolean, result: Schema.optional(result), description: Schema.optional(Schema.String) })
-
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
 const senderName = (user: typeof User.Type) =>
   [user.first_name, user.last_name].filter(Boolean).join(" ") || user.username || String(user.id)
@@ -63,26 +69,21 @@ export const telegram = ({ api = TELEGRAM_API, pollSeconds = 50 }: TelegramOptio
     method: string,
     body: object,
     result: S,
-  ) => {
-    const token = Redacted.value(credentials.token)
-    return fetchJson(
-      SERVICE,
-      answer(result),
-      `${api}/bot${token}/${method}`,
-      { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
-      [token],
-    ).pipe(
-      Effect.flatMap((response) =>
-        response.ok && response.result !== undefined
-          ? Effect.succeed(response.result as S["Type"])
-          : Effect.fail(
-              new BotTransportError({
-                message: `Telegram refused ${method}: ${response.description ?? "no reason given"}.`,
-              }),
-            ),
-      ),
-    )
-  }
+  ) =>
+    Effect.gen(function* () {
+      const token = Redacted.value(yield* requireToken(credentials))
+      const response = yield* fetchJson(
+        SERVICE,
+        answer(result),
+        `${api}/bot${token}/${method}`,
+        { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
+        [token],
+      )
+      if (response.ok && response.result !== undefined) return response.result as S["Type"]
+      return yield* new BotTransportError({
+        message: `Telegram refused ${method}: ${response.description ?? "no reason given"}.`,
+      })
+    })
 
   return {
     service: SERVICE,
