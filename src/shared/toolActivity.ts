@@ -331,6 +331,7 @@ export function countActivities(parts: ReadonlyArray<ToolCall | FileChangePart>)
       bucket.count = bucket.paths.size
       continue
     }
+    if (part.status === "error") continue
     const { category, target, server = "" } = activityOf(part, () => "")
     const bucket = bucketFor(category, server)
     bucket.calls += 1

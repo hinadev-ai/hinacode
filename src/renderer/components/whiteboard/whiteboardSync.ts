@@ -33,6 +33,13 @@ const unsavedWhiteboards = new Map<string, Draft>()
 
 const filesOf = (scene: WhiteboardScene) => (scene.files ?? {}) as BinaryFiles
 
+const filesUsedBy = (elements: ReadonlyArray<OrderedExcalidrawElement>, files: BinaryFiles): BinaryFiles => {
+  const used = new Set<string>(
+    elements.flatMap((element) => (element.type === "image" && element.fileId !== null ? [element.fileId] : [])),
+  )
+  return Object.fromEntries(Object.entries(files).filter(([fileId]) => used.has(fileId)))
+}
+
 export function createWhiteboardSync(options: {
   readonly id: string
   readonly environment: EnvironmentId
@@ -121,7 +128,7 @@ export function createWhiteboardSync(options: {
         onStatus({ type: "saving" })
         const outcome = await callPromise(
           "artifacts.saveWhiteboard",
-          { id, baseRevision: base, scene: { elements, files: current.files } },
+          { id, baseRevision: base, scene: { elements, files: filesUsedBy(elements, current.files) } },
           { environment },
         ).catch((cause: unknown) => ({ type: "failed" as const, message: errorMessage(cause) }))
         switch (outcome.type) {

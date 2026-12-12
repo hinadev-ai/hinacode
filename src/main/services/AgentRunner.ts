@@ -794,7 +794,7 @@ const make = Effect.gen(function* () {
           return updateThread({ id: thread.id, providerSessionId: null })
         case "set_status":
           return Effect.andThen(
-            isThreadBusy(effect.status) ? Effect.void : recordTurnEnd,
+            isThreadBusy(effect.status) ? Effect.void : Effect.andThen(Effect.uninterruptible(persist), recordTurnEnd),
             updateThread({
               id: thread.id,
               status: effect.status,
