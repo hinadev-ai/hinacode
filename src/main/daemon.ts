@@ -5,14 +5,13 @@ import { join } from "node:path"
 import { isSea } from "node:sea"
 import { fileURLToPath } from "node:url"
 import { Effect, Layer, ManagedRuntime, References } from "effect"
-import QRCode from "qrcode"
 import packageJson from "../../package.json" with { type: "json" }
-import type { RemotePairing } from "../shared/domain.ts"
-import { isAddressNotUpYet, isPortInUse, pairingUrl } from "../shared/remote.ts"
+import { isAddressNotUpYet, isPortInUse } from "../shared/remote.ts"
 import { makeAppLayer } from "./app.ts"
 import * as CloudUpdater from "./cloudUpdater.ts"
 import { chromiumDir, desktopPid, isAlive } from "./dataDir.ts"
 import * as Db from "./db/client.ts"
+import { pairingText, serveOutput } from "./pairingText.ts"
 import { layer as RemoteAccessLayer, RemoteAccess } from "./remote/access.ts"
 import { storedTunnel } from "./remote/relay.ts"
 import {
@@ -65,25 +64,6 @@ const lockDataDir = (dir: string) => {
     }
   }
   process.on("exit", () => rmSync(path, { force: true }))
-}
-
-const pairingText = async (userData: string, pairing: RemotePairing) => {
-  const phoneUrl = pairingUrl(pairing)
-  const qr = await QRCode.toString(phoneUrl, { type: "terminal", small: true })
-  return [
-    `HinaCode cloud ${version}`,
-    `data: ${userData}`,
-    "",
-    "Pair a phone: scan this code in the HinaCode app, or paste the URL.",
-    `  ${phoneUrl}`,
-    qr,
-    ...(pairing.relay === null ? [] : [`Reachable from any network through ${pairing.relay}.`, ""]),
-    "Pair a desktop: Settings > Connections > Add environment, with one of:",
-    ...pairing.hosts.map((host) => `  ${pairingUrl({ ...pairing, hosts: [host] })}`),
-    "The secret in these URLs pairs one device, then the cloud replaces it. Run `hinacode pair` to print a fresh one.",
-    "Run `hinacode devices` to see the paired devices, and `hinacode devices remove` to unpair one.",
-    "",
-  ].join("\n")
 }
 
 const openInBrowser = (url: string) => {
@@ -192,7 +172,7 @@ export const serve = async (flags: ServeFlags, userData: string) => {
     throw error
   }
   const pairing = await runtime.runPromise(RemoteAccess.use((remote) => remote.pairing))
-  process.stdout.write(await pairingText(userData, pairing))
+  process.stdout.write(await serveOutput(userData, pairing, process.stdout.isTTY === true))
 }
 
 export const pair = async (userData: string) => {

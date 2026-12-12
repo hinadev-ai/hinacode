@@ -1,7 +1,12 @@
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { Effect, Option } from "effect"
 import { Command, Flag } from "effect/cli"
+import { pairingText } from "../main/pairingText.ts"
+import { cliSocketPath } from "../main/remote/cliSocketPath.ts"
+import type { RemotePairing } from "../shared/domain.ts"
+import { isAddressNotUpYet } from "../shared/remote.ts"
+import { connect } from "./client.ts"
 import { CliFailure, EXIT } from "./exit.ts"
 import { DataDir } from "./session.ts"
 
@@ -9,6 +14,18 @@ export const cloudData = Effect.gen(function* () {
   const flag = Option.getOrUndefined(yield* DataDir)
   return flag ?? (process.env["HINACODE_USER_DATA"] || join(homedir(), ".hinacode-cloud"))
 })
+
+export const liveCloudPairing = (userData: string): Effect.Effect<Option.Option<RemotePairing>> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const client = yield* connect(cliSocketPath(resolve(userData)))
+      const status = yield* client.call("remote.status", undefined)
+      if (!status.listening && (status.listenError === null || !isAddressNotUpYet(status.listenError))) {
+        return Option.none<RemotePairing>()
+      }
+      return Option.some(yield* client.call("remote.pairing", undefined))
+    }),
+  ).pipe(Effect.orElseSucceed(Option.none<RemotePairing>))
 
 const runDaemon = (command: string, start: (daemon: typeof import("../main/daemon.ts")) => Promise<void>) =>
   Effect.tryPromise({
@@ -70,7 +87,22 @@ const serve = Command.make(
 )
 
 const pair = Command.make("pair", {}, () =>
-  Effect.flatMap(cloudData, (userData) => runDaemon("pair", (daemon) => daemon.pair(userData))),
+  Effect.gen(function* () {
+    const userData = yield* cloudData
+    const live = yield* liveCloudPairing(userData)
+    if (Option.isSome(live)) {
+      const text = yield* Effect.tryPromise({
+        try: () => pairingText(userData, live.value),
+        catch: (error) =>
+          new CliFailure({
+            code: EXIT.failed,
+            message: `pair: ${error instanceof Error ? error.message : String(error)}`,
+          }),
+      })
+      return yield* Effect.sync(() => void process.stdout.write(text))
+    }
+    yield* runDaemon("pair", (daemon) => daemon.pair(userData))
+  }),
 ).pipe(Command.withDescription("Print the pairing URLs and QR code of the cloud again, without restarting it."))
 
 export const cloudCommands = [serve, pair] as const

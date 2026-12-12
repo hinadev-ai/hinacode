@@ -1,20 +1,24 @@
 import { execFile } from "node:child_process"
 import { accessSync, constants, readFileSync } from "node:fs"
-import { mkdir, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { homedir, userInfo } from "node:os"
 import { dirname, join, resolve, sep } from "node:path"
 import { isSea } from "node:sea"
 import { setTimeout as sleep } from "node:timers/promises"
 import { promisify } from "node:util"
-import { Effect } from "effect"
+import { Effect, Option } from "effect"
 import { Command } from "effect/cli"
 import { isAlive } from "../main/dataDir.ts"
+import { pairingText } from "../main/pairingText.ts"
 import { CliFailure, EXIT, usageError } from "./exit.ts"
-import { cloudData } from "./serve.ts"
+import { cloudData, liveCloudPairing } from "./serve.ts"
 
+export const INSTALL_COMMAND = "curl -fsSL https://hinacode.app/install.sh | bash"
 export const SERVICE_LABEL = "ai.hinacode.serve"
 const SYSTEMD_UNIT = "hinacode.service"
 const STOP_WAIT_MS = 8000
+const START_POLL_MS = 250
+const START_POLL_ATTEMPTS = 120
 
 export interface ServiceSpec {
   readonly command: ReadonlyArray<string>
@@ -94,13 +98,20 @@ export const serveCommand = (running: {
   readonly executable: (path: string) => boolean
 }): Effect.Effect<ReadonlyArray<string>, CliFailure> => {
   const program = running.sea ? running.execPath : running.script
-  const install =
-    "Install it with npm install -g --allow-scripts=node-pty hinacode, or use the executable from a release."
+  const install = `Install it with \`${INSTALL_COMMAND}\`, or \`npm install -g --allow-scripts=node-pty hinacode\`.`
   if (program === undefined || program.split(sep).includes("_npx")) {
     return Effect.fail(usageError(`the service needs a hinacode that stays where it is. ${install}`))
   }
   if (!running.executable(program)) return Effect.fail(usageError(`${program} cannot run on its own. ${install}`))
   return Effect.succeed([program, "serve"])
+}
+
+export const prepareLog = async (log: string) => {
+  const dir = dirname(log)
+  await mkdir(dir, { recursive: true, mode: 0o700 })
+  await chmod(dir, 0o700)
+  await writeFile(log, "", { flag: "a", mode: 0o600 })
+  await chmod(log, 0o600)
 }
 
 const execFileAsync = promisify(execFile)
@@ -133,6 +144,36 @@ const waitUntilFree = async (userData: string) => {
   }
 }
 
+export const waitForCloud = async (options: {
+  readonly readPairing: () => Promise<string | undefined>
+  readonly readLogTail: () => Promise<string>
+  readonly attempts?: number
+  readonly pause?: () => Promise<void>
+}): Promise<string> => {
+  const attempts = options.attempts ?? START_POLL_ATTEMPTS
+  const pause = options.pause ?? (() => sleep(START_POLL_MS))
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const text = await options.readPairing()
+    if (text !== undefined) return text
+    if (attempt + 1 < attempts) await pause()
+  }
+  const tail = (await options.readLogTail()).trim()
+  const seconds = (START_POLL_ATTEMPTS * START_POLL_MS) / 1000
+  throw new Error(`the cloud did not start in ${seconds} seconds.${tail === "" ? "" : `\n${tail}`}`)
+}
+
+const readRunningPairing = async (userData: string) => {
+  if (servePid(userData) === undefined) return undefined
+  const live = await Effect.runPromise(liveCloudPairing(userData))
+  return Option.isSome(live) ? pairingText(userData, live.value) : undefined
+}
+
+const fileTail = async (path: string) =>
+  readFile(path, "utf8").then(
+    (text) => text.trimEnd().split("\n").slice(-10).join("\n"),
+    () => "",
+  )
+
 const launchd = (home: string) => ({
   plist: join(home, "Library", "LaunchAgents", `${SERVICE_LABEL}.plist`),
   log: join(home, "Library", "Logs", "hinacode", "serve.log"),
@@ -144,8 +185,9 @@ const systemdUnitPath = (home: string) =>
 
 const lingerHint = async () => {
   const { username } = userInfo()
+  await quietly("loginctl", ["--no-ask-password", "enable-linger"])
   const linger = await quietly("loginctl", ["show-user", username, "--property=Linger", "--value"])
-  return linger === "no" ? [`Run loginctl enable-linger ${username} to start it at boot without logging in.`] : []
+  return linger === "no" ? [`Run sudo loginctl enable-linger ${username} to start it at boot without logging in.`] : []
 }
 
 const install = async (spec: ServiceSpec, userData: string): Promise<ReadonlyArray<string>> => {
@@ -154,10 +196,20 @@ const install = async (spec: ServiceSpec, userData: string): Promise<ReadonlyArr
     await quietly("launchctl", ["bootout", `${domain}/${SERVICE_LABEL}`])
     await waitUntilFree(userData)
     await mkdir(dirname(plist), { recursive: true })
-    await mkdir(dirname(log), { recursive: true })
+    await prepareLog(log)
     await writeFile(plist, launchdPlist(spec, log))
     await exec("launchctl", ["bootstrap", domain, plist])
-    return [`Started ${SERVICE_LABEL} from ${plist}.`, `Log: ${log}`]
+    const pairing = await waitForCloud({
+      readPairing: () => readRunningPairing(userData),
+      readLogTail: () => fileTail(log),
+    })
+    return [
+      `Started ${SERVICE_LABEL} from ${plist}.`,
+      `Log: ${log}`,
+      "Remove it with `hinacode service uninstall`.",
+      "",
+      pairing.trimEnd(),
+    ]
   }
   const unit = systemdUnitPath(spec.home)
   await quietly("systemctl", ["--user", "stop", SYSTEMD_UNIT])
@@ -166,7 +218,19 @@ const install = async (spec: ServiceSpec, userData: string): Promise<ReadonlyArr
   await writeFile(unit, systemdUnit(spec))
   await exec("systemctl", ["--user", "daemon-reload"])
   await exec("systemctl", ["--user", "enable", "--now", SYSTEMD_UNIT])
-  return [`Started ${SYSTEMD_UNIT} from ${unit}.`, `Log: journalctl --user -u hinacode -f`, ...(await lingerHint())]
+  const hints = await lingerHint()
+  const pairing = await waitForCloud({
+    readPairing: () => readRunningPairing(userData),
+    readLogTail: () => quietly("journalctl", ["--user", "-u", SYSTEMD_UNIT, "-n", "10", "--no-pager"]),
+  })
+  return [
+    `Started ${SYSTEMD_UNIT} from ${unit}.`,
+    `Log: journalctl --user -u hinacode -f`,
+    ...hints,
+    "Remove it with `hinacode service uninstall`.",
+    "",
+    pairing.trimEnd(),
+  ]
 }
 
 const uninstall = async (home: string): Promise<ReadonlyArray<string>> => {
@@ -218,7 +282,7 @@ const installCommand = Command.make("install", {}, () =>
   }),
 ).pipe(
   Command.withDescription(
-    "Run hinacode serve as a user service that starts at login and restarts when it stops: launchd on macOS, systemd on Linux. Run it again to rewrite the service.",
+    "Run hinacode serve as a user service that starts at boot or login and restarts when it stops, wait until it listens, and print its pairing URLs. Run it again to rewrite and restart the service.",
   ),
 )
 

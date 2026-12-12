@@ -4,22 +4,22 @@ Date: 2026-11-17
 
 ## Problem
 
-`docs/operations/cloud.md` tells people to write their own launchd plist or systemd unit for `hinacode serve`. Each one is different, so HinaCode cannot know where its output goes, and the log grows forever. A hand-written plist on a Mac mini reached a week of output with nothing bounding it. Getting the PATH, the restart policy and the log path right takes several tries.
+`docs/operations/cloud.md` used to tell people to write their own launchd plist or systemd unit for `hinacode serve`. Each one was different, so HinaCode could not know where its output went, and the log grew forever. A hand-written plist on a Mac mini reached a week of output with nothing bounding it. Getting `PATH`, the restart policy and the log path right took several tries.
 
 ## User flow
 
-1. Install the cloud with `npm install -g --allow-scripts=node-pty hinacode`, or unpack the executable.
-2. Run `hinacode serve` once in a terminal to pair or link the relay, then stop it.
-3. Run `hinacode service install`. It writes the service, starts it, and prints where its log is. Running it again rewrites the service and restarts it.
-4. `hinacode service uninstall` stops the service and removes it. The data directory stays.
+1. Run `curl -fsSL https://hinacode.app/install.sh | bash`, or install with `npm install -g --allow-scripts=node-pty hinacode` and run `hinacode service install`.
+2. `hinacode service install` writes the user service, starts it, waits until the cloud listens, and prints where its log is along with the pairing URLs and QR code. Running it again rewrites the service and restarts it.
+3. `hinacode service uninstall` stops the service and removes it. The data directory stays.
 
 ## Design
 
-- `src/cli/service.ts` renders the service for the `hinacode` the command runs from: the executable itself, or the npm bin script, which `#!/usr/bin/env node` starts from the PATH the service carries. It refuses an `npx` cache path, which npm can delete at any time.
+- `src/cli/service.ts` renders the service for the `hinacode` the command runs from: the executable itself, or the npm bin script, which `#!/usr/bin/env node` starts from the `PATH` the service carries. It refuses an `npx` cache path, which npm can delete at any time.
 - The service sets `PATH` from the shell that installs it and `HINACODE_USER_DATA` to the data directory, so `--data` carries over.
-- macOS: `~/Library/LaunchAgents/ai.hinacode.serve.plist`, `KeepAlive`, output to `~/Library/Logs/hinacode/serve.log`, loaded with `launchctl bootout` and `bootstrap` in the `gui/<uid>` domain. The plist sets `HINACODE_SERVE_LOG` to the log path.
-- Linux: `~/.config/systemd/user/hinacode.service`, `Restart=on-failure`, output to the journal, which bounds itself. Enabled and restarted with `systemctl --user`. When the user does not linger, it prints the `loginctl enable-linger` command, which needs the user's consent.
-- `hinacode serve` with `HINACODE_SERVE_LOG` checks the file at boot and every 10 minutes. Over 10 MB, it copies the file to `serve.log.1` and empties it in place. launchd holds the file open for appending, so a rename would leave it writing into the old file; after the truncate its next write lands at the start. One old file is kept, so the log takes at most about 20 MB.
+- macOS: `~/Library/LaunchAgents/ai.hinacode.serve.plist`, `KeepAlive`, output to `~/Library/Logs/hinacode/serve.log` (`0700` folder, `0600` file), loaded with `launchctl bootout` and `bootstrap` in the `gui/<uid>` domain. The plist sets `HINACODE_SERVE_LOG` to the log path.
+- Linux: `~/.config/systemd/user/hinacode.service`, `Restart=on-failure`, output to the journal, which bounds itself. Enabled and started with `systemctl --user`. Install runs `loginctl --no-ask-password enable-linger` so the service starts at boot without a login; when polkit requires root, it prints the `sudo loginctl enable-linger` command.
+- After starting the unit, install polls `cli.sock` for up to 30 seconds until `remote.status` is listening (or waiting on an interface address), reads `remote.pairing` from the live daemon, and prints the pairing block. On timeout it fails with the last 10 lines of `serve.log` or the systemd journal.
+- `hinacode serve` prints the pairing block only to a terminal, so `serve.log` and the journal never hold a pairing secret. With `HINACODE_SERVE_LOG` set, `serve` checks the file at boot and every 10 minutes; past 10 MB, it copies the file to `serve.log.1` and truncates it in place so launchd's open append descriptor lands at the start.
 - Install stops the existing service first, then refuses when another `hinacode serve` still holds the data directory, so a foreground cloud and the service never fight over it.
 
 ## Out of scope
@@ -30,7 +30,6 @@ Date: 2026-11-17
 
 ## Verification
 
-- `src/cli/service.test.ts` renders the plist and the unit, with paths that need escaping, and refuses an `npx` path.
+- `src/cli/service.test.ts` renders the plist and the unit with paths that need escaping, refuses an `npx` path, checks `prepareLog` permissions, and exercises `waitForCloud`.
 - `src/main/serve.test.ts` bounds a log that a writer holds open for appending, and leaves a small one alone.
-- On Linux: `hinacode service install` from a staged npm package, check `systemctl --user status hinacode` and the journal, then `uninstall`.
-- On macOS: load the rendered plist under a test label and data directory, grow its log past 10 MB, restart it, and see the log rotated while launchd keeps writing.
+- `src/main/pairingText.test.ts` checks that non-terminal output omits the pairing secret.

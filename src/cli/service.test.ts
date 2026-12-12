@@ -1,12 +1,28 @@
-import { describe, expect, it, test } from "@effect/vitest"
+import { execFileSync } from "node:child_process"
+import { createHash } from "node:crypto"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+import { afterEach, describe, expect, it, test } from "@effect/vitest"
 import { Effect, Exit } from "effect"
-import { launchdPlist, serveCommand, systemdUnit } from "./service.ts"
+import { INSTALL_COMMAND, launchdPlist, prepareLog, serveCommand, systemdUnit, waitForCloud } from "./service.ts"
 
 const spec = {
   command: ["/Users/k & co/.local/bin/hinacode", "serve"],
   env: { PATH: "/opt/homebrew/bin:/usr/bin", HINACODE_USER_DATA: "/Users/k & co/.hinacode-cloud" },
   home: "/Users/k & co",
 }
+
+const tempDirs: Array<string> = []
+const makeTempDir = (prefix: string) => {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
 
 describe("launchdPlist", () => {
   test("runs serve with the install's PATH and data, keeps it alive, and names its log to serve", () => {
@@ -98,8 +114,150 @@ describe("serveCommand", () => {
       const checkout = yield* Effect.exit(
         serveCommand({ ...running, script: "/src/hinacode/out/server/cli.js", executable: () => false }),
       )
+      expect(Exit.isFailure(npx) && JSON.stringify(npx.cause)).toContain(INSTALL_COMMAND)
       expect(Exit.isFailure(npx) && JSON.stringify(npx.cause)).toMatch(/npm install -g/)
       expect(Exit.isFailure(checkout) && JSON.stringify(checkout.cause)).toMatch(/cannot run on its own/)
     }),
   )
+})
+
+describe("prepareLog", () => {
+  test("creates the log directory 0700 and log file 0600, and tightens existing ones without truncating", async () => {
+    const root = makeTempDir("hinacode-log-")
+    const logDir = join(root, "Logs", "hinacode")
+    const log = join(logDir, "serve.log")
+    mkdirSync(logDir, { recursive: true, mode: 0o755 })
+    chmodSync(logDir, 0o755)
+    writeFileSync(log, "earlier line\n", { mode: 0o644 })
+    chmodSync(log, 0o644)
+
+    await prepareLog(log)
+
+    expect(statSync(logDir).mode & 0o777).toBe(0o700)
+    expect(statSync(log).mode & 0o777).toBe(0o600)
+    expect(readFileSync(log, "utf8")).toBe("earlier line\n")
+  })
+})
+
+describe("waitForCloud", () => {
+  test("polls until the running cloud reports its pairing", async () => {
+    let checks = 0
+    const text = await waitForCloud({
+      readPairing: async () => (++checks < 3 ? undefined : "Pair a phone"),
+      readLogTail: async () => "ignored",
+      attempts: 5,
+      pause: async () => {},
+    })
+    expect(text).toBe("Pair a phone")
+    expect(checks).toBe(3)
+  })
+
+  test("fails with the service log tail when the cloud never starts", async () => {
+    await expect(
+      waitForCloud({
+        readPairing: async () => undefined,
+        readLogTail: async () => "port 48081 is in use\n",
+        attempts: 2,
+        pause: async () => {},
+      }),
+    ).rejects.toThrow("the cloud did not start in 30 seconds.\nport 48081 is in use")
+  })
+})
+
+describe("install.sh", () => {
+  const script = resolve(import.meta.dirname, "../../site/public/install.sh")
+  const target =
+    process.platform === "darwin" && process.arch === "arm64"
+      ? "darwin-arm64"
+      : process.platform === "linux" && process.arch === "x64"
+        ? "linux-x64"
+        : process.platform === "linux" && process.arch === "arm64"
+          ? "linux-arm64"
+          : undefined
+
+  const stageRelease = (releaseDir: string, version: string) => {
+    const build = join(releaseDir, `build-${version}`)
+    const app = join(build, "hinacode")
+    mkdirSync(app, { recursive: true })
+    const binary = join(app, "hinacode")
+    writeFileSync(
+      binary,
+      [
+        "#!/usr/bin/env bash",
+        "set -euo pipefail",
+        `if [ "\${1:-}" = "--version" ]; then echo "hinacode v${version}"; exit 0; fi`,
+        `if [ "\${1:-} \${2:-}" = "service install" ]; then echo "installed-service:${version}:$(dirname "$0")"; exit 0; fi`,
+        "exit 1",
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    )
+    const archive = `hinacode-${target}.tar.gz`
+    const archivePath = join(releaseDir, archive)
+    execFileSync("tar", ["-czf", archivePath, "-C", build, "hinacode"])
+    const digest = createHash("sha256").update(readFileSync(archivePath)).digest("hex")
+    writeFileSync(join(releaseDir, `${archive}.sha256`), `${digest}  ${archive}\n`)
+    return archivePath
+  }
+
+  test.skipIf(target === undefined)(
+    "verifies the checksum, swaps the installed app in place across updates, and runs hinacode service install",
+    () => {
+      const root = makeTempDir("hinacode-install-")
+      const home = join(root, "home")
+      const release = join(root, "release")
+      mkdirSync(home, { recursive: true })
+      mkdirSync(release, { recursive: true })
+      const env = {
+        ...process.env,
+        HOME: home,
+        XDG_DATA_HOME: join(home, ".local", "share"),
+        HINACODE_RELEASE_URL: `file://${release}`,
+        PATH: "/usr/local/bin:/usr/bin:/bin",
+      }
+
+      stageRelease(release, "0.3.0")
+      const first = execFileSync("bash", [script], { env, encoding: "utf8" })
+      expect(first).toContain("Installed hinacode v0.3.0")
+      expect(first).toContain("installed-service:0.3.0:")
+      expect(first).toContain(`Add ${join(home, ".local", "bin")} to your PATH`)
+
+      stageRelease(release, "0.3.1")
+      const second = execFileSync("bash", [script], {
+        env: { ...env, PATH: `${join(home, ".local", "bin")}:${env.PATH}` },
+        encoding: "utf8",
+      })
+      expect(second).toContain("Installed hinacode v0.3.1")
+      expect(second).toContain("installed-service:0.3.1:")
+      expect(second).not.toContain("Add ")
+      expect(existsSync(join(home, ".local", "share", "hinacode", "previous"))).toBe(false)
+      expect(execFileSync(join(home, ".local", "bin", "hinacode"), ["--version"], { encoding: "utf8" }).trim()).toBe(
+        "hinacode v0.3.1",
+      )
+    },
+  )
+
+  test.skipIf(target === undefined)("rejects a tampered archive before unpacking or running anything", () => {
+    const root = makeTempDir("hinacode-install-bad-")
+    const home = join(root, "home")
+    const release = join(root, "release")
+    mkdirSync(home, { recursive: true })
+    mkdirSync(release, { recursive: true })
+
+    const archivePath = stageRelease(release, "0.3.0")
+    writeFileSync(archivePath, "tampered bytes")
+
+    expect(() =>
+      execFileSync("bash", [script], {
+        env: {
+          ...process.env,
+          HOME: home,
+          XDG_DATA_HOME: join(home, ".local", "share"),
+          HINACODE_RELEASE_URL: `file://${release}`,
+        },
+        stdio: "pipe",
+      }),
+    ).toThrow(/does not match its checksum/)
+    expect(existsSync(join(home, ".local", "bin", "hinacode"))).toBe(false)
+  })
 })
