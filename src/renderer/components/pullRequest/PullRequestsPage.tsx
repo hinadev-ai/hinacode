@@ -45,7 +45,7 @@ const projectPullRequestsAtom = familyOf((projectIds: ReadonlyArray<string>) =>
 const sourceProjects = (projects: ReadonlyArray<Project>) =>
   groupProjects(projects)
     .map((group) => group.projects[0])
-    .filter((project) => project.kind !== "chats")
+    .filter((project) => project.kind === "folder")
 
 const focusRow = (url: string) =>
   document.querySelector<HTMLElement>(`[${ROW_ATTRIBUTE}="${CSS.escape(url)}"]`)?.focus()

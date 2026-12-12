@@ -177,6 +177,7 @@ export const routes: Record<RpcMethod, Route> = {
   "remote.devices.approve": client,
   "remote.devices.remove": client,
   "projects.create": named,
+  "projects.createBot": named,
   "projects.clone": named,
   "projects.cancelClone": named,
   "ports.kill": named,

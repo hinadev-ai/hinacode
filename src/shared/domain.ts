@@ -21,8 +21,15 @@ import { EntrySource } from "./relayMachines.ts"
 export const Timestamp = Schema.String
 export type Timestamp = typeof Timestamp.Type
 
-export const ProjectKind = Schema.Literals(["folder", "chats"])
+export const ProjectKind = Schema.Literals(["folder", "chats", "bot"])
 export type ProjectKind = typeof ProjectKind.Type
+
+export const BotName = Schema.String.check(
+  Schema.isTrimmed(),
+  Schema.isNonEmpty(),
+  Schema.isMaxLength(64),
+  Schema.isPattern(/^\P{Cc}*$/u),
+)
 
 export const ProjectAction = Schema.Struct({ name: Schema.String, command: Schema.String })
 export type ProjectAction = typeof ProjectAction.Type
