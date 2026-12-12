@@ -15,7 +15,7 @@ import { Button, EmptyState, IconButton, Notice, type Tab, UnderlineTabs } from 
 import { cssEase, duration, listEntering, listExiting, listLayout } from "@/constants/motion"
 import { HIT, radius } from "@/constants/theme"
 import { useActiveSignal, useThreadsActive } from "@/hooks/use-active"
-import { useProjectServer, useThreadFilter } from "@/hooks/use-server"
+import { serverName, useProjectServer, useThreadFilter } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
 import { useConnection } from "@/lib/connection"
@@ -75,6 +75,7 @@ export function HomeContent({
   const loadError = useThreads((state) => state.error)
   const hasProjects = useThreads((state) => state.projects.length > 0)
   const connection = useConnection((state) => state.status)
+  const awaiting = useConnection((state) => state.servers.find((server) => server.approval?.accepted === false))
   const [query, setQuery] = useState("")
   const [searchShown, setSearchShown] = useState(true)
   const [searchHeight, setSearchHeight] = useState<number>()
@@ -91,19 +92,31 @@ export function HomeContent({
   }, [query])
 
   const shown = homeStatus(loadStatus, hasProjects, connection)
+  const connectionSettings = (
+    <Button
+      testID="connection-settings-button"
+      label={copy("mobile_home_connection_settings")}
+      icon="Settings"
+      onPress={() => router.navigate("/settings")}
+    />
+  )
   const status = shown === "connecting" ? (
     <EmptyState
       icon="Computer"
       title={copy("mobile_home_connecting")}
       hint={copy("mobile_home_connecting_hint")}
-      action={
-        <Button
-          testID="connection-settings-button"
-          label={copy("mobile_home_connection_settings")}
-          icon="Settings"
-          onPress={() => router.navigate("/settings")}
-        />
+      action={connectionSettings}
+    />
+  ) : shown === "approval" ? (
+    <EmptyState
+      icon="ShieldKeyhole"
+      title={copy("mobile_connection_approval")}
+      hint={
+        awaiting?.approval
+          ? copy("mobile_server_enter_code", { code: awaiting.approval.code, machine: serverName(awaiting) })
+          : copy("mobile_home_approval_hint")
       }
+      action={connectionSettings}
     />
   ) : shown === "loading" ? (
     <Reveal style={styles.loading}>

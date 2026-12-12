@@ -67,6 +67,8 @@ describe("parseThreadRef", () => {
     expect(parseThreadRef(".")).toStrictEqual(Result.succeed({ kind: "here" }))
     expect(parseThreadRef(A.toUpperCase())).toStrictEqual(Result.succeed({ kind: "id", id: A }))
     expect(parseThreadRef("A41F")).toStrictEqual(Result.succeed({ kind: "prefix", prefix: "a41f" }))
+    expect(parseThreadRef("K3X9P2QZ7M1W")).toStrictEqual(Result.succeed({ kind: "id", id: "k3x9p2qz7m1w" }))
+    expect(parseThreadRef("k3x9")).toStrictEqual(Result.succeed({ kind: "prefix", prefix: "k3x9" }))
   })
 
   test("refuses anything shorter than four hex characters or not hex at all", () => {

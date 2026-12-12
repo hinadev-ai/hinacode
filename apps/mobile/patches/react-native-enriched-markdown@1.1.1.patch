@@ -1,8 +1,8 @@
 diff --git a/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownInternalText.kt b/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownInternalText.kt
-index 0c27211fbd6bbfe2196f9b850f294ff0beb8d90d..9f8b9f24288b926f1c2287d35385eeb2674962f6 100644
+index 0c27211fbd6bbfe2196f9b850f294ff0beb8d90d..15a8f738fa68d6be9f4dfdd44fcd14206c08f045 100644
 --- a/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownInternalText.kt
 +++ b/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownInternalText.kt
-@@ -14,6 +14,7 @@ import com.swmansion.enriched.markdown.spoiler.SpoilerOverlay
+@@ -14,11 +14,13 @@ import com.swmansion.enriched.markdown.spoiler.SpoilerOverlay
  import com.swmansion.enriched.markdown.spoiler.SpoilerOverlayDrawer
  import com.swmansion.enriched.markdown.utils.text.interaction.CheckboxTouchHelper
  import com.swmansion.enriched.markdown.utils.text.view.LinkLongPressMovementMethod
@@ -10,7 +10,25 @@ index 0c27211fbd6bbfe2196f9b850f294ff0beb8d90d..9f8b9f24288b926f1c2287d35385eeb2
  import com.swmansion.enriched.markdown.utils.text.view.SelectionMenuConfig
  import com.swmansion.enriched.markdown.utils.text.view.applySelectableState
  import com.swmansion.enriched.markdown.utils.text.view.cancelJSTouchForCheckboxTap
-@@ -116,6 +117,7 @@ class EnrichedMarkdownInternalText
+ import com.swmansion.enriched.markdown.utils.text.view.cancelJSTouchForLinkTap
+ import com.swmansion.enriched.markdown.utils.text.view.createSelectionActionModeCallback
++import com.swmansion.enriched.markdown.utils.text.view.enableSelectionAfterAttach
+ import com.swmansion.enriched.markdown.utils.text.view.reallowParentInterceptIfLinkReleased
+ import com.swmansion.enriched.markdown.utils.text.view.setupAsMarkdownTextView
+ 
+@@ -90,6 +92,11 @@ class EnrichedMarkdownInternalText
+       spoilerOverlayDrawer?.draw(canvas)
+     }
+ 
++    override fun onAttachedToWindow() {
++      super.onAttachedToWindow()
++      enableSelectionAfterAttach()
++    }
++
+     override fun onDetachedFromWindow() {
+       spoilerOverlayDrawer?.stop()
+       spoilerOverlayDrawer = null
+@@ -116,6 +123,7 @@ class EnrichedMarkdownInternalText
          return true
        }
        val result = super.onTouchEvent(event)
@@ -39,7 +57,7 @@ index f3bb9122d27d80746b9b8ed07ca5247f080a25d0..5c3d603da94ce8fd7237734205cf25cf
          MotionEvent.ACTION_DOWN -> cancelJSTouchForLinkTap(event)
          else -> reallowParentInterceptIfLinkReleased()
 diff --git a/android/src/main/java/com/swmansion/enriched/markdown/utils/text/view/TextViewSetup.kt b/android/src/main/java/com/swmansion/enriched/markdown/utils/text/view/TextViewSetup.kt
-index 4b2ad01589e62a7f443df66545a0d6d66d8432af..85237961c33533c8910c7420964e6d3a8e788984 100644
+index 4b2ad01589e62a7f443df66545a0d6d66d8432af..886b3e230013653e249d65102df37eb1dda570e1 100644
 --- a/android/src/main/java/com/swmansion/enriched/markdown/utils/text/view/TextViewSetup.kt
 +++ b/android/src/main/java/com/swmansion/enriched/markdown/utils/text/view/TextViewSetup.kt
 @@ -6,7 +6,9 @@ import android.text.GetChars
@@ -52,7 +70,7 @@ index 4b2ad01589e62a7f443df66545a0d6d66d8432af..85237961c33533c8910c7420964e6d3a
  import androidx.appcompat.widget.AppCompatTextView
  import androidx.core.view.ViewCompat
  import com.swmansion.enriched.markdown.accessibility.AccessibleMarkdownTextView
-@@ -111,6 +113,15 @@ fun AccessibleMarkdownTextView.setupAsMarkdownTextView() {
+@@ -111,6 +113,25 @@ fun AccessibleMarkdownTextView.setupAsMarkdownTextView() {
    ViewCompat.setAccessibilityDelegate(this, accessibilityHelper)
  }
  
@@ -63,6 +81,16 @@ index 4b2ad01589e62a7f443df66545a0d6d66d8432af..85237961c33533c8910c7420964e6d3a
 + */
 +fun TextView.releaseFocusAfterTap(event: MotionEvent) {
 +  if (event.actionMasked == MotionEvent.ACTION_UP && !hasSelection()) clearFocus()
++}
++
++/**
++ * TextView turns selection on only if the view is in a window when its text, layout or movement
++ * method changes. Fabric sets the text before it attaches the view, so a long press would select
++ * nothing. Call from `onAttachedToWindow`; a new movement method makes TextView check again.
++ * React Native's own Text works around the same problem on attach.
++ */
++fun TextView.enableSelectionAfterAttach() {
++  if (isTextSelectable) movementMethod = LinkLongPressMovementMethod.createInstance()
 +}
 +
  fun AppCompatTextView.applySelectableState(selectable: Boolean) {
