@@ -13,6 +13,8 @@ const project = (id: string, rootPath: string): Project => ({
   linearReview: false,
   kind: "folder",
   actions: [],
+  repositoryFolders: [],
+  ignoredRepositories: [],
 })
 
 const projects = [project("app", "/code/app"), project("app-docs", "/code/app/docs")]
@@ -26,6 +28,9 @@ const worktrees: ReadonlyArray<Worktree> = [
     status: "ready",
     setupLog: "",
     createdAt: "2026-11-02T00:00:00.000Z",
+    repositories: [],
+    links: [],
+    setupEntries: [],
   },
 ]
 

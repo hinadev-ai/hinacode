@@ -9,7 +9,11 @@ export type { LineComment }
 export interface Draft {
   readonly text: string
   readonly attachments: ReadonlyArray<Attachment>
-  readonly workspace: { readonly mode: "local" | "worktree"; readonly ref: string } | null
+  readonly workspace: {
+    readonly mode: "local" | "worktree"
+    readonly ref: string
+    readonly repositories?: ReadonlyArray<string>
+  } | null
   readonly comments: ReadonlyArray<LineComment>
   readonly quotes: ReadonlyArray<ReplyQuote>
 }

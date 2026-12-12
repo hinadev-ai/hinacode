@@ -22,6 +22,7 @@ export class NotFoundError extends Schema.TaggedError<NotFoundError>()("NotFound
     "artifact",
     "document",
     "whiteboard",
+    "repository",
   ]),
   id: Schema.String,
 }) {
@@ -43,6 +44,42 @@ export class ProjectRootInvalidError extends Schema.TaggedError<ProjectRootInval
 }) {
   override get message(): string {
     return `${this.rootPath} is not a directory`
+  }
+}
+
+const repositoryFolderProblems = {
+  relative: (path: string) => `${path} is not an absolute path`,
+  notRepository: (path: string) => `${path} is not the top folder of a git repository`,
+  insideProject: (path: string) => `${path} is inside the project folder, where repositories are found on their own`,
+  alreadyAdded: (path: string) => `${path} is already added`,
+  projectIsRepository: () => "A project in a subfolder of a repository cannot add repositories.",
+} as const
+
+export class RepositoryFolderInvalidError extends Schema.TaggedError<RepositoryFolderInvalidError>()(
+  "RepositoryFolderInvalidError",
+  {
+    path: Schema.String,
+    reason: Schema.Literals(["relative", "notRepository", "insideProject", "alreadyAdded", "projectIsRepository"]),
+  },
+) {
+  override get message(): string {
+    return repositoryFolderProblems[this.reason](this.path)
+  }
+}
+
+const environmentVariableProblems = {
+  name: (name: string) =>
+    `${name || "An empty name"} is not a valid variable name. Use letters, digits and underscores, and do not start with a digit.`,
+  reserved: (name: string) => `${name} starts with HINACODE_, which HinaCode sets itself.`,
+  tooLong: (name: string) => `The value of ${name} is longer than 32 KiB.`,
+} as const
+
+export class EnvironmentVariableInvalidError extends Schema.TaggedError<EnvironmentVariableInvalidError>()(
+  "EnvironmentVariableInvalidError",
+  { name: Schema.String, reason: Schema.Literals(["name", "reserved", "tooLong"]) },
+) {
+  override get message(): string {
+    return environmentVariableProblems[this.reason](this.name)
   }
 }
 
@@ -126,6 +163,49 @@ export class RootBusyError extends Schema.TaggedError<RootBusyError>()("RootBusy
 }) {
   override get message(): string {
     return `Cannot switch branches in ${this.path}: another thread is still running in it`
+  }
+}
+
+export class MultiRepositoryUnsupportedError extends Schema.TaggedError<MultiRepositoryUnsupportedError>()(
+  "MultiRepositoryUnsupportedError",
+  { operation: Schema.String },
+) {
+  override get message(): string {
+    return `Multi-repository projects do not support ${this.operation} yet.`
+  }
+}
+
+export class NoRepositorySelectedError extends Schema.TaggedError<NoRepositorySelectedError>()(
+  "NoRepositorySelectedError",
+  {},
+) {
+  override get message(): string {
+    return "Pick at least one repository for this thread."
+  }
+}
+
+export class RepositoryChoiceRequiredError extends Schema.TaggedError<RepositoryChoiceRequiredError>()(
+  "RepositoryChoiceRequiredError",
+  {},
+) {
+  override get message(): string {
+    return "This thread has several repositories. Choose the one to open the pull request in."
+  }
+}
+
+export class RepositoryGoneError extends Schema.TaggedError<RepositoryGoneError>()("RepositoryGoneError", {
+  path: Schema.String,
+}) {
+  override get message(): string {
+    return `${this.path} is no longer a repository`
+  }
+}
+
+export class LinkReplacedError extends Schema.TaggedError<LinkReplacedError>()("LinkReplacedError", {
+  path: Schema.String,
+}) {
+  override get message(): string {
+    return `${this.path} in the thread folder is no longer the link HinaCode made. Move it out of the way, then add the repository again.`
   }
 }
 

@@ -4,6 +4,7 @@ import { useAutoAnimate } from "@formkit/auto-animate/react"
 import { listMotion } from "../../lib/listMotion.ts"
 import { useParams } from "@tanstack/react-router"
 import { AsyncResult, Atom } from "effect/reactivity"
+import { useState, useTransition } from "react"
 import {
   type CheckoutState,
   type PullRequest,
@@ -14,11 +15,12 @@ import {
   type Worktree,
 } from "../../../shared/domain.ts"
 import { environmentName, useClouds, usePullRequestHref, useThreadEnvironment } from "../../lib/environments.ts"
-import { toastError } from "../../lib/errorMessage.ts"
+import { errorMessage, toastError } from "../../lib/errorMessage.ts"
 import { inBrowser } from "../../lib/runtime.ts"
 import {
   branchPullRequestAtom,
   callPromise,
+  projectRepositoriesAtom,
   projectsAtom,
   type RpcError,
   worktreeCheckoutStateAtom,
@@ -30,9 +32,11 @@ import { pullRequestStatusLabel } from "../ThreadPullRequests.tsx"
 import { WorktreeSetupLog } from "../WorktreeSetupLog.tsx"
 import { Badge } from "../ui/badge.tsx"
 import { Button } from "../ui/button.tsx"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu.tsx"
+import { FieldError } from "../ui/field.tsx"
 import { ScrollArea } from "../ui/scroll-area.tsx"
 import { Section } from "./Section.tsx"
-import { BranchIcon, CloudIcon, FolderOpenIcon } from "@hinacode/icons"
+import { BranchIcon, CloudIcon, FolderOpenIcon, PlusIcon } from "@hinacode/icons"
 
 export function DetailsView({ thread }: { thread: Thread }) {
   const worktree = useWorktrees((state) => (thread.worktreeId ? state.byId[thread.worktreeId] : undefined))
@@ -60,6 +64,9 @@ export function DetailsView({ thread }: { thread: Thread }) {
             <RootWorkspace thread={thread} canReveal={local} />
           )}
         </Section>
+        {worktree && worktree.repositories.length > 0 && (
+          <WorktreeRepositories worktree={worktree} canAdd={!folderGone} />
+        )}
         {worktree && worktree.status !== "removed" && (
           <Section title={m.panel_setup_log()}>
             <WorktreeSetupLog worktree={worktree} />
@@ -73,6 +80,93 @@ export function DetailsView({ thread }: { thread: Thread }) {
       </div>
     </ScrollArea>
   )
+}
+
+function WorktreeRepositories({ worktree, canAdd }: { worktree: Worktree; canAdd: boolean }) {
+  const [error, setError] = useState<string | null>(null)
+  const [adding, startAdding] = useTransition()
+  const add = (name: string) =>
+    startAdding(async () => {
+      setError(null)
+      try {
+        useWorktrees
+          .getState()
+          .upsert(await callPromise("worktrees.addRepositories", { id: worktree.id, names: [name] }))
+      } catch (cause) {
+        setError(errorMessage(cause))
+      }
+    })
+
+  return (
+    <Section
+      title={m.panel_repositories()}
+      action={canAdd && <AddRepositoryMenu worktree={worktree} disabled={adding} onAdd={add} />}
+    >
+      <ul aria-label={m.panel_repositories()} className="flex flex-col gap-1">
+        {worktree.repositories.map((repository) => (
+          <li key={repository.name} className="flex min-w-0 items-center gap-2 text-sm">
+            <span className="min-w-0 truncate font-mono" title={repository.name}>
+              {repository.name}
+            </span>
+            <span
+              className="ml-auto flex min-w-0 shrink items-center gap-1 text-xs text-muted-foreground"
+              title={repository.baseRef}
+            >
+              <BranchIcon aria-hidden className="size-3.5 shrink-0" />
+              <span className="truncate font-mono">{repository.baseRef}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+      {error && (
+        <FieldError className="max-h-24 scrollbar-gutter-stable overflow-y-auto text-xs wrap-anywhere">
+          {error}
+        </FieldError>
+      )}
+    </Section>
+  )
+}
+
+function AddRepositoryMenu({
+  worktree,
+  disabled,
+  onAdd,
+}: {
+  worktree: Worktree
+  disabled: boolean
+  onAdd: (name: string) => void
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger disabled={disabled} render={<Button variant="ghost" size="xs" />}>
+        <PlusIcon aria-hidden />
+        {m.panel_add_repository()}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-56">
+        <AddableRepositories worktree={worktree} onAdd={onAdd} />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+function AddableRepositories({ worktree, onAdd }: { worktree: Worktree; onAdd: (name: string) => void }) {
+  const listed = AsyncResult.getOrElse(useAtomValue(projectRepositoriesAtom(worktree.projectId)), () => null)
+  if (listed === null) return null
+  const addable = listed.filter(
+    (repository) =>
+      repository.hasCommits &&
+      !repository.ignored &&
+      worktree.repositories.every((checkout) => checkout.name !== repository.name),
+  )
+  if (addable.length === 0)
+    return <p className="px-1.5 py-1 text-xs text-muted-foreground">{m.panel_add_repository_none()}</p>
+  return addable.map((repository) => (
+    <DropdownMenuItem key={repository.name} onClick={() => onAdd(repository.name)} className="font-mono text-xs">
+      <span className="truncate" title={repository.name}>
+        {repository.name}
+      </span>
+    </DropdownMenuItem>
+  ))
 }
 
 function RevealButton({ path, disabled }: { path: string; disabled?: boolean }) {

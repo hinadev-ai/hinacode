@@ -120,6 +120,7 @@ const input = (threadId: string, home: AccountHome | null = null): RunTurnInput 
   autoCompactTokens: null,
   accessMode: "auto",
   unreadablePaths: ["/data/hinacode.sqlite*", "/data/scratch/other-thread/**"],
+  environment: {},
   resumeSessionId: null,
   forkAt: null,
   home,
@@ -194,6 +195,55 @@ describe("Codex temp directory", () => {
         expect(started?.params?.config?.shell_environment_policy).toStrictEqual({
           set: { TMPDIR: "/tmp/hc-tmp", TMP: "/tmp/hc-tmp", TEMP: "/tmp/hc-tmp" },
         })
+      }),
+    ),
+  )
+})
+
+describe("Codex project environment variables", () => {
+  it.live("sets the project's variables for the commands Codex runs, under its tmp folder", () =>
+    withProvider(
+      Effect.gen(function* () {
+        const provider = yield* CodexProvider
+        yield* provider
+          .runTurn({
+            ...input("variables"),
+            tmpDirectory: "/tmp/hc-tmp",
+            environment: { API_TOKEN: "tok_123", TMP: "/x" },
+          })
+          .pipe(Stream.runCollect)
+        const started = received().find((message) => message.method === "thread/start")
+        expect(started?.params?.config?.shell_environment_policy).toStrictEqual({
+          set: { API_TOKEN: "tok_123", TMPDIR: "/tmp/hc-tmp", TMP: "/tmp/hc-tmp", TEMP: "/tmp/hc-tmp" },
+        })
+      }),
+    ),
+  )
+
+  it.live("unloads a loaded thread before resuming it with changed variables", () =>
+    withProvider(
+      Effect.gen(function* () {
+        const provider = yield* CodexProvider
+        setControl({})
+        const turn = (variables: Readonly<Record<string, string>>) =>
+          provider
+            .runTurn({ ...input("variables-change"), resumeSessionId: "codex-thread", environment: variables })
+            .pipe(Stream.runDrain)
+        yield* turn({ API_TOKEN: "tok_old" })
+        yield* turn({ API_TOKEN: "tok_old" })
+        yield* turn({ API_TOKEN: "tok_new" })
+        yield* turn({})
+        const methods = received()
+          .map((message) => message.method)
+          .filter((method) => method === "thread/unsubscribe" || method === "thread/resume")
+        expect(methods).toStrictEqual([
+          "thread/resume",
+          "thread/resume",
+          "thread/unsubscribe",
+          "thread/resume",
+          "thread/unsubscribe",
+          "thread/resume",
+        ])
       }),
     ),
   )

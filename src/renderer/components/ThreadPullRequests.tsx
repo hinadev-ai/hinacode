@@ -1,17 +1,26 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import { AsyncResult } from "effect/reactivity"
 import { createContext, type ReactNode, use, useEffect, useTransition } from "react"
-import type { PullRequestStatus, Thread } from "../../shared/domain.ts"
+import type { PullRequest, PullRequestStatus, Thread } from "../../shared/domain.ts"
 import { codeHostOfUrl, pullRequestNumberLabel, repositoryOfPullRequestUrl } from "../../shared/codeHost.ts"
+import { combinedStatus } from "../../shared/threadStatus.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { openPullRequest } from "../lib/openPullRequest.ts"
-import { branchPullRequestAtom, gitHubAuthAtom, pullRequestStatusAtom, pullRequestStatusesAtom } from "../lib/rpc.ts"
+import {
+  branchPullRequestAtom,
+  branchPullRequestsAtom,
+  gitHubAuthAtom,
+  projectRepositoriesAtom,
+  pullRequestStatusAtom,
+  pullRequestStatusesAtom,
+} from "../lib/rpc.ts"
 import { pullRequestStacks, type StackNode } from "../lib/pullRequestStack.ts"
 import { cn } from "../lib/utils.ts"
 import { useOpenThreadEnvironment, useThreadEnvironment } from "../lib/environments.ts"
 import { m } from "../paraglide/messages.js"
 import { loadPullRequestsAtom, usePullRequests } from "../stores/pullRequests.ts"
 import { recordPullRequestMeta } from "../stores/pullRequestViews.ts"
+import { selectThread, useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
 import { useWorktrees } from "../stores/worktrees.ts"
 import { LineCounts } from "./LineCounts.tsx"
@@ -41,17 +50,50 @@ export {
 } from "./pullRequest/indicators.tsx"
 export { Comment } from "./pullRequest/Comment.tsx"
 
+export type CombinedStatus = NonNullable<ReturnType<typeof combinedStatus>>
+
+export const useCombinedStatus = (threadId: string, pullRequests: ReadonlyArray<PullRequest | undefined>) => {
+  const worktreeId = useThreads((state) => selectThread(threadId)(state)?.worktreeId ?? null)
+  const branch = useWorktrees((state) => (worktreeId === null ? undefined : state.byId[worktreeId]?.branch))
+  const own = pullRequests.filter(
+    (pullRequest): pullRequest is PullRequest => pullRequest !== undefined && pullRequest.headRefName === branch,
+  )
+  return own.length > 1 ? combinedStatus(own) : undefined
+}
+
+export const combinedStatusLabel = ({ status, checks }: CombinedStatus) =>
+  checks === "failing"
+    ? m.pr_combined_checks_failing({ state: pullRequestStatusLabel[status]() })
+    : pullRequestStatusLabel[status]()
+
+const noBranchPullRequests: ReadonlyArray<{ readonly name: string; readonly pullRequest: PullRequest }> = []
+
 const useThreadPullRequestUrls = (thread: Thread) => {
   const links = usePullRequests((state) => state.byThreadId[thread.id])
   const worktree = useWorktrees((state) => (thread.worktreeId ? state.byId[thread.worktreeId] : undefined))
-  const live = worktree !== undefined && worktree.status !== "removed"
-  const branchPullRequest = AsyncResult.getOrElse(
-    useAtomValue(branchPullRequestAtom(live ? worktree.id : null)),
+  const live = worktree !== undefined && worktree.status !== "removed" ? worktree : undefined
+  const multiRepository = live !== undefined && live.repositories.length > 0
+  const singlePullRequest = AsyncResult.getOrElse(
+    useAtomValue(branchPullRequestAtom(live && !multiRepository ? live.id : null)),
     () => null,
   )
+  const repositoryPullRequests = AsyncResult.getOrElse(
+    useAtomValue(branchPullRequestsAtom(multiRepository ? live.id : null)),
+    () => noBranchPullRequests,
+  )
+  const branchPullRequests = singlePullRequest
+    ? [singlePullRequest]
+    : repositoryPullRequests.map(({ pullRequest }) => pullRequest)
   const urls = [...new Set(links?.map((link) => link.url))]
-  if (branchPullRequest && !urls.includes(branchPullRequest.url)) urls.push(branchPullRequest.url)
-  return { links, urls, branchPullRequest }
+  for (const { url } of branchPullRequests) if (!urls.includes(url)) urls.push(url)
+  const repositories = multiRepository
+    ? {
+        projectId: live.projectId,
+        names: live.repositories.map(({ name }) => name),
+        known: new Map(repositoryPullRequests.map(({ name, pullRequest }) => [pullRequest.url, name])),
+      }
+    : null
+  return { links, urls, branchPullRequest: branchPullRequests[0] ?? null, repositories }
 }
 
 export const useLinkedPullRequestsLabel = (threadId: string) => {
@@ -88,7 +130,7 @@ export function ThreadPullRequests({ thread }: { thread: Thread }) {
   const loadAtom = loadPullRequestsAtom(threadId)
   const load = useAtomValue(loadAtom)
   const reload = useAtomRefresh(loadAtom)
-  const { links, urls, branchPullRequest } = useThreadPullRequestUrls(thread)
+  const { links, urls, branchPullRequest, repositories } = useThreadPullRequestUrls(thread)
   const shown = useShownSurface(threadId, "pullRequests")
   const listOpen = useUi((state) => state.linkedPullRequestsOpen)
   const [, startTransition] = useTransition()
@@ -128,6 +170,7 @@ export function ThreadPullRequests({ thread }: { thread: Thread }) {
           selected={selected}
           watched={watched}
           onSelect={(url) => startTransition(() => openPullRequest(threadId, url))}
+          repositories={repositories}
         />
       ) : shown ? (
         <>
@@ -162,16 +205,24 @@ const flatten = (stacks: ReadonlyArray<StackNode>): ReadonlyArray<string> =>
 
 const ENTRANCE_STAGGER_MS = 25
 
+interface ThreadRepositories {
+  readonly projectId: string
+  readonly names: ReadonlyArray<string>
+  readonly known: ReadonlyMap<string, string>
+}
+
 function LinkedPullRequests({
   urls,
   selected,
   watched,
   onSelect,
+  repositories,
 }: {
   urls: ReadonlyArray<string>
   selected: string
   watched: ReadonlySet<string>
   onSelect: (url: string) => void
+  repositories: ThreadRepositories | null
 }) {
   const environment = useOpenThreadEnvironment()
   const branches = useAtomValue(pullRequestStatusesAtom(environment, urls))
@@ -184,8 +235,62 @@ function LinkedPullRequests({
   }
   return (
     <LinkedListContext value={list}>
-      <PullRequestTree stacks={stacks} />
+      {repositories === null ? (
+        <PullRequestTree stacks={stacks} />
+      ) : (
+        <RepositoryGroups repositories={repositories} urls={urls} branches={branches} />
+      )}
     </LinkedListContext>
+  )
+}
+
+function RepositoryGroups({
+  repositories,
+  urls,
+  branches,
+}: {
+  repositories: ThreadRepositories
+  urls: ReadonlyArray<string>
+  branches: ReadonlyArray<PullRequest | undefined>
+}) {
+  const listed = AsyncResult.getOrElse(useAtomValue(projectRepositoriesAtom(repositories.projectId)), () => [])
+  const byRemote = new Map(
+    listed.flatMap(({ name, remote }) =>
+      remote !== null && repositories.names.includes(name) ? [[remote, name]] : [],
+    ),
+  )
+  const repositoryOf = (url: string) =>
+    repositories.known.get(url) ?? byRemote.get(repositoryOfPullRequestUrl(url).toLowerCase()) ?? null
+  const groups = [...repositories.names, null]
+    .map((name) => ({ name, urls: urls.filter((url) => repositoryOf(url) === name) }))
+    .filter((group) => group.urls.length > 0)
+  return (
+    <div className="flex flex-col gap-3">
+      {groups.map((group) => (
+        <RepositoryGroup
+          key={group.name ?? ""}
+          name={group.name}
+          stacks={pullRequestStacks(
+            group.urls,
+            group.urls.map((url) => branches[urls.indexOf(url)]),
+          )}
+        />
+      ))}
+    </div>
+  )
+}
+
+function RepositoryGroup({ name, stacks }: { name: string | null; stacks: ReadonlyArray<StackNode> }) {
+  return (
+    <fieldset className="flex min-w-0 flex-col gap-0.5">
+      <legend
+        className={cn("mb-0.5 truncate px-2 text-xs font-medium text-muted-foreground", name !== null && "font-mono")}
+        title={name ?? undefined}
+      >
+        {name ?? m.pr_repository_other()}
+      </legend>
+      <PullRequestTree stacks={stacks} />
+    </fieldset>
   )
 }
 

@@ -27,6 +27,19 @@ export type ProjectKind = typeof ProjectKind.Type
 export const ProjectAction = Schema.Struct({ name: Schema.String, command: Schema.String })
 export type ProjectAction = typeof ProjectAction.Type
 
+export const RepositoryFolder = Schema.Struct({ name: Schema.String, path: Schema.String })
+export type RepositoryFolder = typeof RepositoryFolder.Type
+
+export const ProjectRepository = Schema.Struct({
+  ...RepositoryFolder.fields,
+  source: Schema.Literals(["discovered", "added"]),
+  ignored: Schema.Boolean,
+  hasCommits: Schema.Boolean,
+  remote: Schema.NullOr(Schema.String),
+  missing: Schema.Boolean,
+})
+export type ProjectRepository = typeof ProjectRepository.Type
+
 export const Project = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
@@ -36,9 +49,13 @@ export const Project = Schema.Struct({
   updatedAt: Timestamp,
   environmentId: Schema.optionalKey(Schema.String),
   repository: Schema.optionalKey(Schema.String),
+  repositories: Schema.optionalKey(Schema.Array(Schema.String)),
   linearReview: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   kind: ProjectKind.pipe(Schema.withDecodingDefaultKey(Effect.succeed("folder" as const))),
   actions: Schema.Array(ProjectAction).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  repositoryFolders: Schema.Array(RepositoryFolder).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  ignoredRepositories: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  lastRepositories: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 export type Project = typeof Project.Type
 
@@ -60,6 +77,9 @@ export type SetupNotice = typeof SetupNotice.Type
 export const KeyringBackend = Schema.Literals(["keychain", "dpapi", "libsecret", "kwallet", "none"])
 export type KeyringBackend = typeof KeyringBackend.Type
 
+export const WorktreeRepository = Schema.Struct({ name: Schema.String, path: Schema.String, baseRef: Schema.String })
+export type WorktreeRepository = typeof WorktreeRepository.Type
+
 export const Worktree = Schema.Struct({
   id: Schema.String,
   projectId: Schema.String,
@@ -69,6 +89,9 @@ export const Worktree = Schema.Struct({
   status: WorktreeStatus,
   setupLog: Schema.String,
   createdAt: Timestamp,
+  repositories: Schema.Array(WorktreeRepository).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  links: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  setupEntries: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 })
 export type Worktree = typeof Worktree.Type
 
@@ -434,6 +457,7 @@ export const toCheckoutTarget = (ref: string): CheckoutTarget => {
 export const WorkspaceChoice = Schema.Struct({
   mode: Schema.Literals(["local", "worktree"]),
   target: CheckoutTarget,
+  repositories: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 export type WorkspaceChoice = typeof WorkspaceChoice.Type
 

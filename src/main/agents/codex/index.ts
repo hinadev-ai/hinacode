@@ -232,7 +232,12 @@ const make = Effect.gen(function* () {
   const subagentChanges = yield* Queue.unbounded<SubagentChange>()
   const loadedThreads = new Map<
     string,
-    { readonly autoCompactTokens: number | null; readonly instructions: string; readonly sandboxed: boolean }
+    {
+      readonly autoCompactTokens: number | null
+      readonly instructions: string
+      readonly sandboxed: boolean
+      readonly environment: Readonly<Record<string, string>>
+    }
   >()
   const loadedSessions = new Map<string, { readonly client: CodexClient; readonly codexThreadId: string }>()
   const terminalsByThread = new Map<string, Terminals>()
@@ -548,6 +553,7 @@ const make = Effect.gen(function* () {
 
           const userSandbox = input.accessMode === "full" ? null : yield* readSandboxConfig(client, input.cwd)
           const access = threadAccess(input.accessMode, input.unreadablePaths, userSandbox)
+          const shellEnvironment = { ...input.environment, ...tmpEnv(input.tmpDirectory) }
           const overrides = {
             cwd: input.cwd,
             model: input.model,
@@ -555,7 +561,7 @@ const make = Effect.gen(function* () {
             config: {
               ...access.config,
               tools: { update_plan: { enabled: true } },
-              ...(input.tmpDirectory !== null && { shell_environment_policy: { set: tmpEnv(input.tmpDirectory) } }),
+              ...(Object.keys(shellEnvironment).length > 0 && { shell_environment_policy: { set: shellEnvironment } }),
               ...(input.autoCompactTokens !== null && { model_auto_compact_token_limit: input.autoCompactTokens }),
               mcp_servers: {
                 hinacode: {
@@ -572,7 +578,9 @@ const make = Effect.gen(function* () {
           const sandboxed = access.config !== undefined
           const reloads =
             loaded !== undefined &&
-            (loaded.autoCompactTokens !== input.autoCompactTokens || loaded.sandboxed !== sandboxed)
+            (loaded.autoCompactTokens !== input.autoCompactTokens ||
+              loaded.sandboxed !== sandboxed ||
+              JSON.stringify(loaded.environment) !== JSON.stringify(input.environment))
           if (resumed !== null && reloads) {
             // FIXME: Codex ignores thread/resume config for a thread it has loaded
             yield* client.request("thread/unsubscribe", { threadId: resumed })
@@ -608,6 +616,7 @@ const make = Effect.gen(function* () {
             autoCompactTokens: input.autoCompactTokens,
             instructions: input.instructions,
             sandboxed,
+            environment: input.environment,
           })
           loadedSessions.set(input.threadId, { client, codexThreadId: thread.id })
           yield* emit({ type: "session_bound", providerSessionId: thread.id })

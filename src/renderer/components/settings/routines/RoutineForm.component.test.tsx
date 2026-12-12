@@ -19,6 +19,8 @@ const project: Project = {
   linearReview: false,
   kind: "folder",
   actions: [],
+  repositoryFolders: [],
+  ignoredRepositories: [],
 }
 
 const models: ReadonlyArray<ModelInfo> = [

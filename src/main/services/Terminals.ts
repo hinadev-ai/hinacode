@@ -7,6 +7,7 @@ import type { TerminalAttachment, TerminalSession } from "../../shared/domain.ts
 import { type FolderMissingError, NotFoundError, type PersistenceError } from "./errors.ts"
 import { Events } from "./Events.ts"
 import { registerTerminalPid } from "./Ports.ts"
+import { makeProjectEnvironment } from "./projectEnvironment.ts"
 import { makeShellIntegration } from "./shellIntegration.ts"
 import { ShellMarks } from "./shellMarks.ts"
 import { TerminalScrollback } from "./terminalScrollback.ts"
@@ -76,6 +77,7 @@ export class Terminals extends Context.Service<
 const make = Effect.gen(function* () {
   const events = yield* Events
   const activeWorkspace = yield* makeActiveWorkspace
+  const projectEnvironment = yield* makeProjectEnvironment
   const sessions = new Map<string, Live>()
   const integration = yield* Effect.acquireRelease(Effect.sync(makeShellIntegration), (made) =>
     Effect.sync(made.dispose),
@@ -118,7 +120,8 @@ const make = Effect.gen(function* () {
 
   const open = ({ threadId, cols, rows, command }: OpenTerminal) =>
     Effect.gen(function* () {
-      const { cwd, rootPath, branch } = yield* activeWorkspace(threadId)
+      const { projectId, cwd, rootPath, branch } = yield* activeWorkspace(threadId)
+      const variables = yield* projectEnvironment.values(projectId)
       const shell = terminalShell(process.platform, process.env, loginShell())
       const launch = integration.launch(shell, process.env)
       const proc = yield* Effect.try({
@@ -130,6 +133,7 @@ const make = Effect.gen(function* () {
             cwd,
             env: {
               ...process.env,
+              ...variables,
               TERM: "xterm-256color",
               COLORTERM: "truecolor",
               TERM_PROGRAM: "hinacode",

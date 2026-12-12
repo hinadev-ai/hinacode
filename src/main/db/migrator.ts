@@ -56,6 +56,11 @@ import remoteDevice from "./migrations/0054_remote_device.ts"
 import environmentHostKey from "./migrations/0055_environment_host_key.ts"
 import remoteDeviceSource from "./migrations/0056_remote_device_source.ts"
 import antigravityProvider from "./migrations/0057_antigravity_provider.ts"
+import worktreeRepositories from "./migrations/0058_worktree_repositories.ts"
+import projectRepositories from "./migrations/0059_project_repositories.ts"
+import worktreeLinks from "./migrations/0060_worktree_links.ts"
+import worktreeSetupEntries from "./migrations/0061_worktree_setup_entries.ts"
+import projectLastRepositories from "./migrations/0062_project_last_repositories.ts"
 
 const run = Migrator.make({})
 
@@ -117,6 +122,11 @@ export const runMigrations = run({
     "55_environment_host_key": environmentHostKey,
     "56_remote_device_source": remoteDeviceSource,
     "57_antigravity_provider": antigravityProvider,
+    "58_worktree_repositories": worktreeRepositories,
+    "59_project_repositories": projectRepositories,
+    "60_worktree_links": worktreeLinks,
+    "61_worktree_setup_entries": worktreeSetupEntries,
+    "62_project_last_repositories": projectLastRepositories,
   }),
 }).pipe(
   Effect.tap((ran) =>

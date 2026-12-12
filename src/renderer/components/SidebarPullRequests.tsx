@@ -16,7 +16,15 @@ import { callPromise, type EnvironmentId, pullRequestStatusesAtom } from "../lib
 import { cn } from "../lib/utils.ts"
 import { m } from "../paraglide/messages.js"
 import { PullRequestCard } from "./PullRequestLink.tsx"
-import { ChecksIndicator, mergeLabel, StatusIcon, statusIndicator } from "./ThreadPullRequests.tsx"
+import {
+  ChecksIndicator,
+  checksIndicator,
+  combinedStatusLabel,
+  mergeLabel,
+  StatusIcon,
+  statusIndicator,
+  useCombinedStatus,
+} from "./ThreadPullRequests.tsx"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -58,6 +66,8 @@ export function SidebarPullRequests({
     setMergeOpen(true)
   }
   const mergeable = pullRequests.filter(canMerge)
+  const combined = useCombinedStatus(threadId, pullRequests)
+  const FailingIcon = checksIndicator.failing.Icon
 
   return (
     <>
@@ -72,11 +82,34 @@ export function SidebarPullRequests({
       ) : (
         <HoverCard>
           <HoverCardTrigger
-            render={<button type="button" aria-label={m.sidebar_pull_request_stack({ count: String(links.length) })} />}
+            render={
+              <button
+                type="button"
+                aria-label={
+                  combined
+                    ? m.sidebar_pull_request_combined({
+                        count: String(links.length),
+                        state: combinedStatusLabel(combined),
+                      })
+                    : m.sidebar_pull_request_stack({ count: String(links.length) })
+                }
+              />
+            }
             delay={300}
-            className={cn(aboveRowLinkTrigger, "text-muted-foreground hover:text-foreground")}
+            className={cn(
+              aboveRowLinkTrigger,
+              combined ? statusIndicator[combined.status].className : "text-muted-foreground hover:text-foreground",
+            )}
           >
-            <StackIcon aria-hidden className="size-3" />+{links.length}
+            {combined ? (
+              <StatusIcon status={combined.status} className="size-3" />
+            ) : (
+              <StackIcon aria-hidden className="size-3" />
+            )}
+            +{links.length}
+            {combined?.checks === "failing" && (
+              <FailingIcon aria-hidden className={cn("size-3", checksIndicator.failing.className)} />
+            )}
           </HoverCardTrigger>
           <HoverCardContent align="start" className="flex w-80 flex-col gap-2">
             <p className="text-xs text-muted-foreground">

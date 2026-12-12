@@ -1,7 +1,20 @@
 import { execFileSync } from "node:child_process"
 import * as SourceControl from "./SourceControl.ts"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, watch, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  watch,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { describe, expect, it } from "@effect/vitest"
@@ -18,6 +31,7 @@ import * as Git from "./Git.ts"
 import * as GitHub from "./GitHub.ts"
 import { Projects } from "./Projects.ts"
 import * as ProjectsLayer from "./Projects.ts"
+import * as PullRequestsLayer from "./PullRequests.ts"
 import * as Terminals from "./Terminals.ts"
 import { Threads } from "./Threads.ts"
 import { Settings } from "./Settings.ts"
@@ -27,10 +41,11 @@ import { Worktrees } from "./Worktrees.ts"
 import * as WorktreesLayer from "./Worktrees.ts"
 import * as Scratch from "./Scratch.ts"
 import * as Secrets from "./Secrets.ts"
+import { makeProjectEnvironment } from "./projectEnvironment.ts"
 
 const git = (cwd: string, ...args: Array<string>) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" })
 
-type Services = Threads | Worktrees | Projects | Settings | SqlClient.SqlClient | Pushes
+type Services = Threads | Worktrees | Projects | Settings | Secrets.Secrets | SqlClient.SqlClient | Pushes
 
 class Pushes extends Context.Service<Pushes, PubSub.PubSub<PushEvent>>()("test/Pushes") {}
 
@@ -42,10 +57,10 @@ const makeLayer = (
 ) =>
   ThreadsLayer.layer.pipe(
     Layer.provideMerge(Scratch.layer(mkdtempSync(join(tmpdir(), "kk-scratch-")))),
-    Layer.provideMerge(Secrets.layer.pipe(Layer.provide(Secrets.noKeyring))),
     Layer.provide(Terminals.layer),
     Layer.provideMerge(WorktreesLayer.layerWithSetupTiming(setupTiming)),
     Layer.provideMerge(ProjectsLayer.layer),
+    Layer.provideMerge(Secrets.layer.pipe(Layer.provide(Secrets.noKeyring))),
     Layer.provide(AgentAccounts.layer),
     Layer.provideMerge(SettingsLayer.layer(dirname(dbPath))),
     Layer.provide(
@@ -105,6 +120,7 @@ const withRepo = <A, E>(
   options: {
     readonly events?: (pushes: PubSub.PubSub<PushEvent>) => Events["Service"]
     readonly setupTiming?: Partial<WorktreesLayer.SetupTiming>
+    readonly repositories?: ReadonlyArray<string>
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -113,9 +129,11 @@ const withRepo = <A, E>(
       (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
     )
     // FIXME: kept unresolved, since macOS's temp dir is behind the /var symlink and git reports resolved paths
-    const root = join(dir, "repo")
-    execFileSync("git", ["init", "-q", "-b", "main", root])
-    git(root, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init")
+    const root = join(dir, options.repositories === undefined ? "repo" : "acme")
+    for (const repository of options.repositories?.map((name) => join(root, name)) ?? [root]) {
+      execFileSync("git", ["init", "-q", "-b", "main", repository])
+      git(repository, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init")
+    }
     const dbPath = join(dir, "hinacode.sqlite")
     const pushes = yield* PubSub.unbounded<PushEvent>()
     // FIXME: `Effect.provide` would reuse the open layers instead of relaunching
@@ -429,6 +447,31 @@ describe("background setup", () => {
         }).pipe(Effect.scoped),
       { setupTiming: quickForceKill },
     ),
+  )
+
+  it.live(
+    "the setup script sees the project's environment variables over the inherited ones, and its log hides them",
+    () =>
+      withRepo(({ projectId }) =>
+        Effect.gen(function* () {
+          yield* Effect.acquireRelease(
+            Effect.sync(() => {
+              process.env["HC_TEST_SHARED"] = "inherited"
+            }),
+            () => Effect.sync(() => delete process.env["HC_TEST_SHARED"]),
+          )
+          const environment = yield* makeProjectEnvironment
+          yield* environment.set(projectId, "API_TOKEN", "tok_123")
+          yield* environment.set(projectId, "HC_TEST_SHARED", "proj")
+          yield* Projects.use((projects) =>
+            projects.update({ id: projectId, setupScript: 'printf "%s|%s\\n" "$API_TOKEN" "$HC_TEST_SHARED"' }),
+          )
+          const thread = yield* createThread(projectId, "variables", "kk/variables")
+          const prepared = yield* Worktrees.use((worktrees) => worktrees.whenPrepared(thread.worktreeId!))
+
+          expect(prepared.setupLog).toBe("***|proj\n")
+        }).pipe(Effect.scoped),
+      ),
   )
 })
 
@@ -979,18 +1022,18 @@ describe("thread changes", () => {
         writeFileSync(join(root, "before-turn.txt"), "old\n")
         expect(yield* Threads.use((threads) => threads.changes(thread.id, "turn"))).toBeNull()
 
-        const captured = yield* Threads.use((threads) => threads.captureWorkingTree(root))
+        const captured = yield* captureAt(projectId, root)
         expect(yield* Threads.use((threads) => threads.changes(thread.id, "turn"))).toBeNull()
         yield* Threads.use((threads) => threads.recordTurnBase({ threadId: thread.id, tree: captured }))
         writeFileSync(join(root, "during-turn.txt"), "new\n")
         expect(yield* Threads.use((threads) => threads.changes(thread.id, "turn"))).toBeNull()
-        yield* endTurn(thread.id, root)
+        yield* endTurn(thread.id, projectId, root)
         writeFileSync(join(root, "after-turn.txt"), "mine\n")
 
         const changes = yield* Threads.use((threads) => threads.changes(thread.id, "turn"))
         expect(changes?.files).toStrictEqual([{ path: "during-turn.txt", status: "added" }])
 
-        const missing = yield* Threads.use((threads) => threads.captureWorkingTree(join(root, "missing")))
+        const missing = yield* captureAt(projectId, join(root, "missing"))
         expect(missing).toBeNull()
         expect(yield* Threads.use((threads) => threads.changes(thread.id, "turn"))).toStrictEqual(changes)
         yield* Threads.use((threads) => threads.recordTurnBase({ threadId: thread.id, tree: missing }))
@@ -1007,13 +1050,13 @@ describe("thread changes", () => {
         writeFileSync(join(root, "deleted.txt"), "keep me\n")
         git(root, "add", "edited.txt", "deleted.txt")
         writeFileSync(join(root, "untouched.txt"), "mine\n")
-        const base = yield* Threads.use((threads) => threads.captureWorkingTree(root))
+        const base = yield* captureAt(projectId, root)
         yield* Threads.use((threads) => threads.recordTurnBase({ threadId: thread.id, tree: base }))
 
         writeFileSync(join(root, "edited.txt"), "after\n")
         rmSync(join(root, "deleted.txt"))
         writeFileSync(join(root, "added.txt"), "new\n")
-        yield* endTurn(thread.id, root)
+        yield* endTurn(thread.id, projectId, root)
         yield* Threads.use((threads) => threads.undoTurn(thread.id))
 
         expect(readFileSync(join(root, "edited.txt"), "utf8")).toBe("before\n")
@@ -1025,20 +1068,41 @@ describe("thread changes", () => {
     ),
   )
 
+  it.live("undoes nothing in the project root once the thread's worktree is removed", () =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const thread = yield* createThread(projectId, "removed turn", "kk/removed-turn")
+        yield* waitUntilSetUp(thread.worktreeId)
+        const { path } = yield* worktreeOf(thread.worktreeId)
+        const base = yield* captureAt(projectId, path, thread.worktreeId)
+        yield* Threads.use((threads) => threads.recordTurnBase({ threadId: thread.id, tree: base }))
+        writeFileSync(join(path, "added.txt"), "new\n")
+        yield* endTurn(thread.id, projectId, path, thread.worktreeId)
+        yield* Worktrees.use((worktrees) => worktrees.remove(thread.worktreeId!, "force"))
+        yield* waitUntilDeleted(path)
+        writeFileSync(join(root, "added.txt"), "new\n")
+
+        expect(yield* Threads.use((threads) => threads.changes(thread.id, "turn"))).toBeNull()
+        expect(yield* Threads.use((threads) => threads.undoTurn(thread.id))).toStrictEqual({ undone: [], kept: [] })
+        expect(readFileSync(join(root, "added.txt"), "utf8")).toBe("new\n")
+      }),
+    ),
+  )
+
   it.live("undoing a turn that replaced a file with a directory restores the file", () =>
     withRepo(({ root, projectId }) =>
       Effect.gen(function* () {
         const thread = yield* createThread(projectId, "file-to-directory")
         writeFileSync(join(root, "config"), "file\n")
         git(root, "add", "config")
-        const base = yield* Threads.use((threads) => threads.captureWorkingTree(root))
+        const base = yield* captureAt(projectId, root)
         yield* Threads.use((threads) => threads.recordTurnBase({ threadId: thread.id, tree: base }))
 
         rmSync(join(root, "config"))
         mkdirSync(join(root, "config"))
         writeFileSync(join(root, "config", "app.json"), "{}\n")
         writeFileSync(join(root, "added.txt"), "new\n")
-        yield* endTurn(thread.id, root)
+        yield* endTurn(thread.id, projectId, root)
         yield* Threads.use((threads) => threads.undoTurn(thread.id))
 
         expect(readFileSync(join(root, "config"), "utf8")).toBe("file\n")
@@ -1055,13 +1119,13 @@ describe("thread changes", () => {
         mkdirSync(join(root, "config"))
         writeFileSync(join(root, "config", "app.json"), "{}\n")
         git(root, "add", "config")
-        const base = yield* Threads.use((threads) => threads.captureWorkingTree(root))
+        const base = yield* captureAt(projectId, root)
         yield* Threads.use((threads) => threads.recordTurnBase({ threadId: thread.id, tree: base }))
 
         rmSync(join(root, "config"), { recursive: true })
         writeFileSync(join(root, "config"), "file\n")
         writeFileSync(join(root, "added.txt"), "new\n")
-        yield* endTurn(thread.id, root)
+        yield* endTurn(thread.id, projectId, root)
         yield* Threads.use((threads) => threads.undoTurn(thread.id))
 
         expect(readFileSync(join(root, "config", "app.json"), "utf8")).toBe("{}\n")
@@ -1072,9 +1136,12 @@ describe("thread changes", () => {
   )
 })
 
-const endTurn = (threadId: string, cwd: string) =>
-  Threads.use((threads) =>
-    threads.captureWorkingTree(cwd).pipe(Effect.flatMap((tree) => threads.recordTurnEnd({ threadId, tree }))),
+const captureAt = (projectId: string, cwd: string, worktreeId: string | null = null) =>
+  Threads.use((threads) => threads.captureWorkingTree({ projectId }, { cwd, worktreeId }))
+
+const endTurn = (threadId: string, projectId: string, cwd: string, worktreeId: string | null = null) =>
+  captureAt(projectId, cwd, worktreeId).pipe(
+    Effect.flatMap((tree) => Threads.use((threads) => threads.recordTurnEnd({ threadId, tree }))),
   )
 
 const commit = (cwd: string, message: string) => {
@@ -1396,6 +1463,977 @@ describe("new worktree from origin's default branch", () => {
         )
         expect(git(worktree.path, "rev-parse", "HEAD").trim()).toBe(pushed)
         expect(git(worktree.path, "for-each-ref", "--format=%(upstream)", "refs/heads/kk/fresh").trim()).toBe("")
+      }),
+    ),
+  )
+})
+
+const withRepositories = <A, E>(f: (repo: Repo) => Effect.Effect<A, E, Services>) =>
+  withRepo(f, { repositories: ["web", "api"] })
+
+const createIn = (projectId: string, branch: string, baseRef = "", repositories?: ReadonlyArray<string>) =>
+  Worktrees.use((worktrees) =>
+    worktrees.create({ projectId, branch, baseRef, ...(repositories === undefined ? {} : { repositories }) }),
+  )
+
+const createdIn = (projectId: string, branch: string, baseRef = "", repositories?: ReadonlyArray<string>) =>
+  createIn(projectId, branch, baseRef, repositories).pipe(Effect.tap((worktree) => waitUntilSetUp(worktree.id)))
+
+const branchOf = (path: string) => git(path, "branch", "--show-current").trim()
+
+const headOf = (path: string) => git(path, "rev-parse", "HEAD").trim()
+
+const commitOn = (repository: string, branch: string) => {
+  git(repository, "switch", "-q", "-c", branch)
+  const head = commit(repository, `${branch} work`)
+  git(repository, "switch", "-q", "main")
+  return head
+}
+
+const repositoryNames = (worktree: Worktree) => worktree.repositories.map(({ name }) => name)
+
+const isLink = (path: string) => lstatSync(path).isSymbolicLink()
+
+const writeAt = (path: string, content: string) => {
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, content)
+}
+
+const failureOf = <A, E extends { readonly _tag: string }, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.flip(effect).pipe(Effect.map((error) => error._tag))
+
+const withLinkedFiles = <A, E>(f: (repo: Repo) => Effect.Effect<A, E, Services>) =>
+  withRepo(
+    (repo) => {
+      writeAt(join(repo.root, "README.md"), "readme")
+      writeAt(join(repo.root, ".env"), "KEY=1")
+      writeAt(join(repo.root, "docs", "guide.md"), "guide")
+      writeAt(join(repo.root, "packages", "shared.txt"), "shared")
+      return f(repo)
+    },
+    { repositories: ["api", "web", "packages/ui"] },
+  )
+
+const takeRemovalSkipped = (updates: PubSub.Subscription<PushEvent>) =>
+  Effect.gen(function* () {
+    while (true) {
+      const event = yield* PubSub.take(updates)
+      if (event.type === "worktree.removalSkipped") return event
+    }
+  })
+
+describe("multi-repository projects", () => {
+  it.live("creates one folder with a checkout of each repository on one branch, forked from each one's branch", () =>
+    withRepositories(({ root, projectId }) =>
+      Effect.gen(function* () {
+        git(join(root, "api"), "switch", "-q", "-c", "develop")
+        const developHead = commit(join(root, "api"), "develop work")
+
+        const worktree = yield* createdIn(projectId, "kk/both")
+
+        expect(worktree.branch).toBe("kk/both")
+        expect(worktree.baseRef).toBe("")
+        expect(worktree.repositories).toStrictEqual([
+          { name: "api", path: join(root, "api"), baseRef: "develop" },
+          { name: "web", path: join(root, "web"), baseRef: "main" },
+        ])
+        expect(readdirSync(worktree.path).toSorted()).toStrictEqual(["api", "web"])
+        expect(branchOf(join(worktree.path, "api"))).toBe("kk/both")
+        expect(branchOf(join(worktree.path, "web"))).toBe("kk/both")
+        expect(git(join(worktree.path, "api"), "rev-parse", "HEAD").trim()).toBe(developHead)
+        expect((yield* worktreeOf(worktree.id)).repositories).toStrictEqual(worktree.repositories)
+      }),
+    ),
+  )
+
+  it.live("runs the setup script once, in the folder", () =>
+    withRepositories(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const log = join(dirname(root), "setup.log")
+        yield* Projects.use((projects) => projects.update({ id: projectId, setupScript: `pwd -P >> "${log}"` }))
+
+        const worktree = yield* createdIn(projectId, "kk/setup")
+
+        expect((yield* worktreeOf(worktree.id)).status).toBe("ready")
+        expect(readFileSync(log, "utf8")).toBe(`${worktree.path}\n`)
+      }),
+    ),
+  )
+
+  it.live("tells the setup script the repositories and keeps what it leaves in the folder from counting as work", () =>
+    withRepositories(({ projectId }) =>
+      Effect.gen(function* () {
+        yield* Projects.use((projects) =>
+          projects.update({ id: projectId, setupScript: 'printf "%s" "$HINACODE_REPOSITORIES" > repositories.txt' }),
+        )
+
+        const worktree = yield* createdIn(projectId, "kk/setup-entries")
+
+        expect(readFileSync(join(worktree.path, "repositories.txt"), "utf8")).toBe("api\nweb")
+        expect(yield* Worktrees.use((worktrees) => worktrees.checkoutState(worktree.id))).toBe("clean")
+        writeFileSync(join(worktree.path, "PLAN.md"), "agent notes\n")
+        expect(yield* Worktrees.use((worktrees) => worktrees.checkoutState(worktree.id))).toBe("dirty")
+      }),
+    ),
+  )
+
+  it.live("diffs each repository against its base, with paths under the repository's folder", () =>
+    withRepositories(({ projectId }) =>
+      Effect.gen(function* () {
+        const worktree = yield* createdIn(projectId, "kk/diff")
+        const web = join(worktree.path, "web")
+        writeFileSync(join(web, "committed.txt"), "one\n")
+        git(web, "add", "committed.txt")
+        commit(web, "work")
+        writeFileSync(join(worktree.path, "api", "new.txt"), "fresh\n")
+
+        const changes = yield* Worktrees.use((worktrees) => worktrees.changes(worktree.id))
+
+        expect(changes?.files).toStrictEqual([
+          { path: "api/new.txt", status: "added" },
+          { path: "web/committed.txt", status: "added" },
+        ])
+        expect(changes?.patch).toContain("diff --git a/api/new.txt b/api/new.txt")
+        expect(changes?.patch).toContain("diff --git a/web/committed.txt b/web/committed.txt")
+        expect(changes?.patch).toContain("+fresh")
+      }),
+    ),
+  )
+
+  it.live("is dirty while a repository or the folder itself holds uncommitted work, and missing once deleted", () =>
+    withRepositories(({ projectId }) =>
+      Effect.gen(function* () {
+        const worktree = yield* createdIn(projectId, "kk/state")
+        const stateOf = Worktrees.use((worktrees) => worktrees.checkoutState(worktree.id))
+        expect(yield* stateOf).toBe("clean")
+
+        writeFileSync(join(worktree.path, "api", "draft.txt"), "unsaved")
+        expect(yield* stateOf).toBe("dirty")
+        rmSync(join(worktree.path, "api", "draft.txt"))
+        expect(yield* stateOf).toBe("clean")
+
+        writeFileSync(join(worktree.path, "notes.md"), "plan")
+        expect(yield* stateOf).toBe("dirty")
+
+        rmSync(worktree.path, { recursive: true, force: true })
+        expect(yield* stateOf).toBe("missing")
+      }),
+    ),
+  )
+
+  it.live("brings back a deleted folder with each checkout on its branch and the root files linked", () =>
+    withLinkedFiles(({ projectId }) =>
+      Effect.gen(function* () {
+        const worktree = yield* createdIn(projectId, "kk/restore", "", ["api", "packages/ui"])
+        const work = commit(join(worktree.path, "api"), "api work")
+        rmSync(worktree.path, { recursive: true, force: true })
+
+        yield* Worktrees.use((worktrees) => worktrees.restore(worktree.id))
+        yield* waitUntilSetUp(worktree.id)
+
+        expect(branchOf(join(worktree.path, "api"))).toBe("kk/restore")
+        expect(headOf(join(worktree.path, "api"))).toBe(work)
+        expect(branchOf(join(worktree.path, "packages", "ui"))).toBe("kk/restore")
+        expect(isLink(join(worktree.path, "README.md"))).toBe(true)
+        expect(isLink(join(worktree.path, "packages", "shared.txt"))).toBe(true)
+        expect(yield* Worktrees.use((worktrees) => worktrees.checkoutState(worktree.id))).toBe("clean")
+      }),
+    ),
+  )
+
+  it.live("renames the branch in every repository", () =>
+    withRepositories(({ projectId }) =>
+      Effect.gen(function* () {
+        const worktree = yield* createdIn(projectId, "kk/draft")
+
+        const renamed = yield* Worktrees.use((worktrees) => worktrees.renameBranch(worktree.id, "kk/named"))
+
+        expect(renamed.branch).toBe("kk/named")
+        expect(branchOf(join(worktree.path, "api"))).toBe("kk/named")
+        expect(branchOf(join(worktree.path, "web"))).toBe("kk/named")
+      }),
+    ),
+  )
+
+  it.live("renames the branch back in every repository when one rename fails", () =>
+    withRepositories(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const worktree = yield* createdIn(projectId, "kk/draft")
+        writeFileSync(join(root, "web", ".git", "refs", "heads", "kk", "named.lock"), "")
+
+        const error = yield* Effect.flip(Worktrees.use((worktrees) => worktrees.renameBranch(worktree.id, "kk/named")))
+
+        expect(error._tag).toBe("CommandError")
+        expect(branchOf(join(worktree.path, "api"))).toBe("kk/draft")
+        expect(branchOf(join(worktree.path, "web"))).toBe("kk/draft")
+        expect((yield* worktreeOf(worktree.id)).branch).toBe("kk/draft")
+      }),
+    ),
+  )
+
+  it.live("runs no git in the folder around a source that is no longer a repository", () =>
+    withRepositories(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const worktree = yield* createdIn(projectId, "kk/gone")
+        rmSync(join(root, "api", ".git"), { recursive: true })
+        execFileSync("git", ["init", "-q", "-b", "main", root])
+        commit(root, "init")
+        git(root, "branch", "kk/gone")
+        const updates = yield* PubSub.subscribe(yield* Pushes)
+
+        const renaming = yield* Effect.flip(
+          Worktrees.use((worktrees) => worktrees.renameBranch(worktree.id, "kk/renamed")),
+        )
+        expect(renaming.message).toBe(`${join(root, "api")} is no longer a repository`)
+        expect(branchOf(join(worktree.path, "web"))).toBe("kk/gone")
+
+        yield* Worktrees.use((worktrees) => worktrees.remove(worktree.id, "force"))
+
+        expect((yield* takeRemovalSkipped(updates)).repositories).toStrictEqual([
+          { name: "api", reason: `${join(root, "api")} is no longer a repository` },
+        ])
+        expect(git(root, "branch", "--list", "kk/gone")).not.toBe("")
+        expect(git(join(root, "web"), "branch", "--list", "kk/gone")).toBe("")
+      }).pipe(Effect.scoped),
+    ),
+  )
+
+  it.live("opens a pull request in the only repository when none is named, and asks when there are several", () =>
+    withRepositories(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const origin = join(dirname(root), "web.git")
+        execFileSync("git", ["init", "-q", "--bare", origin])
+        git(join(root, "web"), "remote", "add", "origin", origin)
+        const one = yield* createdIn(projectId, "kk/one", "", ["web"])
+        const both = yield* createdIn(projectId, "kk/both")
+        const [oneThread, bothThread] = yield* Effect.all([
+          createThread(projectId, "one"),
+          createThread(projectId, "both"),
+        ])
+        yield* shareWorktree(oneThread.id, one.id)
+        yield* shareWorktree(bothThread.id, both.id)
+        const openedIn: Array<string> = []
+        const pullRequests = PullRequestsLayer.layer.pipe(
+          Layer.provide(
+            Layer.mock(SourceControl.SourceControl, {
+              createPullRequest: (cwd) =>
+                Effect.sync(() => {
+                  openedIn.push(cwd)
+                  return "https://github.com/acme/web/pull/1"
+                }),
+            }),
+          ),
+          Layer.provide(Git.layer),
+          Layer.provide(Layer.succeed(Events, Events.of({ publish: () => Effect.void }))),
+          Layer.provide(NodeServices.layer),
+        )
+        const create = (threadId: string) =>
+          PullRequestsLayer.PullRequests.use((service) => service.create(threadId)).pipe(Effect.provide(pullRequests))
+
+        expect(yield* create(oneThread.id)).toBe("https://github.com/acme/web/pull/1")
+        expect(openedIn).toStrictEqual([join(one.path, "web")])
+        expect(git(origin, "branch", "--list", "kk/one")).not.toBe("")
+        expect((yield* Effect.flip(create(bothThread.id))).message).toBe(
+          "This thread has several repositories. Choose the one to open the pull request in.",
+        )
+      }),
+    ),
+  )
+
+  it.live("removal deletes each checkout, the merged branches and the folder, and leaves the repositories alone", () =>
+    withRepositories(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const worktree = yield* createdIn(projectId, "kk/done")
+        const repositories = ["api", "web"].map((name) => join(root, name))
+
+        yield* Worktrees.use((worktrees) => worktrees.remove(worktree.id, "ifMerged"))
+        yield* waitUntilDeleted(worktree.path)
+
+        for (const repository of repositories) {
+          expect(git(repository, "worktree", "list", "--porcelain")).not.toContain(worktree.path)
+          expect(git(repository, "branch", "--list", "kk/done")).toBe("")
+          expect(branchOf(repository)).toBe("main")
+          expect(git(repository, "status", "--porcelain")).toBe("")
+        }
+      }),
+    ),
+  )
+
+  it.live("gives every repository the same suffixed branch when one repository has the branch checked out", () =>
+    withRepositories(({ root, projectId }) =>
+      Effect.gen(function* () {
+        git(join(root, "web"), "switch", "-q", "-c", "kk/taken")
+
+        const worktree = yield* createdIn(projectId, "kk/taken")
+
+        expect(worktree.branch).toMatch(/^kk\/taken-[0-9a-f]{5}$/)
+        expect(branchOf(join(worktree.path, "api"))).toBe(worktree.branch)
+        expect(branchOf(join(worktree.path, "web"))).toBe(worktree.branch)
+      }),
+    ),
+  )
+
+  it.live("a repository that fails leaves no checkout in the others and no folder", () =>
+    withRepositories(({ root, projectId }) =>
+      Effect.gen(function* () {
+        git(join(root, "web"), "branch", "kk/release/blocked")
+
+        const error = yield* Effect.flip(createIn(projectId, "kk/release"))
+
+        expect(error._tag).toBe("CommandError")
+        expect(git(join(root, "api"), "worktree", "list", "--porcelain")).not.toContain("kk-release")
+        expect(git(join(root, "api"), "branch", "--list", "kk/release")).toBe("")
+        const checkouts = join(dirname(root), ".hinacode-worktrees", "acme")
+        expect(existsSync(checkouts) ? readdirSync(checkouts) : []).toStrictEqual([])
+        expect(yield* Worktrees.use((worktrees) => worktrees.list)).toStrictEqual([])
+      }),
+    ),
+  )
+
+  it.live("refuses to fork a thread, start from a pull request or switch branches in the folder", () =>
+    withRepositories(({ projectId }) =>
+      Effect.gen(function* () {
+        const worktree = yield* createdIn(projectId, "kk/source")
+        const thread = yield* createThread(projectId, "source")
+        yield* shareWorktree(thread.id, worktree.id)
+
+        const refusals = yield* Effect.all([
+          Effect.flip(forkThread(thread.id)),
+          Effect.flip(Worktrees.use((worktrees) => worktrees.createFromPullRequest(projectId, pullRequestHead({})))),
+          Effect.flip(Worktrees.use((worktrees) => worktrees.checkout(projectId, "main", thread.id))),
+        ])
+
+        expect(refusals.map((error) => error._tag)).toStrictEqual([
+          "MultiRepositoryUnsupportedError",
+          "MultiRepositoryUnsupportedError",
+          "MultiRepositoryUnsupportedError",
+        ])
+      }),
+    ),
+  )
+
+  it.live("suggests the local branches of every repository, each once", () =>
+    withRepositories(({ root, projectId }) =>
+      Effect.gen(function* () {
+        git(join(root, "web"), "branch", "feature/web")
+        git(join(root, "api"), "branch", "feature/api")
+
+        const branches = yield* Worktrees.use((worktrees) => worktrees.branches(projectId))
+
+        expect(branches.toSorted()).toStrictEqual(["feature/api", "feature/web", "main"])
+      }),
+    ),
+  )
+
+  it.live("starts a worktree thread from each repository's own branch", () =>
+    withRepositories(({ projectId }) =>
+      Effect.gen(function* () {
+        const thread = yield* createThread(projectId, "fresh")
+
+        const { thread: prepared } = yield* Threads.use((threads) =>
+          threads.prepareWorkspace(thread.id, { mode: "worktree", target: { _tag: "branch", ref: "" } }),
+        )
+
+        const worktree = yield* worktreeOf(prepared.worktreeId)
+        expect(worktree.baseRef).toBe("")
+        expect(worktree.repositories.map((repository) => repository.baseRef)).toStrictEqual(["main", "main"])
+      }),
+    ),
+  )
+
+  it.live("checks out only the picked repositories and links none of the others", () =>
+    withRepositories(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const worktree = yield* createdIn(projectId, "kk/web", "", ["web"])
+
+        expect(worktree.repositories).toStrictEqual([{ name: "web", path: join(root, "web"), baseRef: "main" }])
+        expect(readdirSync(worktree.path)).toStrictEqual(["web"])
+        expect(git(join(root, "api"), "branch", "--list", "kk/web")).toBe("")
+        expect(yield* failureOf(createIn(projectId, "kk/unknown", "", ["mobile"]))).toBe("NotFoundError")
+
+        const thread = yield* createThread(projectId, "api only")
+        const { thread: prepared } = yield* Threads.use((threads) =>
+          threads.prepareWorkspace(thread.id, {
+            mode: "worktree",
+            target: { _tag: "branch", ref: "" },
+            repositories: ["api"],
+          }),
+        )
+        expect(repositoryNames(yield* worktreeOf(prepared.worktreeId))).toStrictEqual(["api"])
+      }),
+    ),
+  )
+
+  it.live("picks every usable repository by default only when there are 8 or fewer", () =>
+    withRepo(
+      ({ projectId }) =>
+        Effect.gen(function* () {
+          expect(yield* failureOf(createIn(projectId, "kk/nine"))).toBe("NoRepositorySelectedError")
+          expect(repositoryNames(yield* createdIn(projectId, "kk/two", "", ["r1", "r2"]))).toStrictEqual(["r1", "r2"])
+
+          yield* Projects.use((projects) => projects.setRepositoryIgnored(projectId, "r9", true))
+
+          expect(repositoryNames(yield* createdIn(projectId, "kk/eight"))).toHaveLength(8)
+        }),
+      { repositories: ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9"] },
+    ),
+  )
+
+  it.live("leaves out ignored repositories and ones with no commits, and links neither", () =>
+    withRepositories(({ root, projectId }) =>
+      Effect.gen(function* () {
+        execFileSync("git", ["init", "-q", "-b", "main", join(root, "draft")])
+        yield* Projects.use((projects) => projects.setRepositoryIgnored(projectId, "api", true))
+
+        const worktree = yield* createdIn(projectId, "kk/usable")
+
+        expect(repositoryNames(worktree)).toStrictEqual(["web"])
+        expect(readdirSync(worktree.path)).toStrictEqual(["web"])
+        expect(yield* failureOf(createIn(projectId, "kk/ignored", "", ["api"]))).toBe("NotFoundError")
+        expect(yield* failureOf(createIn(projectId, "kk/draft", "", ["draft"]))).toBe("NotFoundError")
+      }),
+    ),
+  )
+
+  it.live("forks each repository from the typed base where it has one, else from its default branch", () =>
+    withRepo(
+      ({ root, projectId }) =>
+        Effect.gen(function* () {
+          const api = join(root, "api")
+          const docs = join(root, "docs")
+          const web = join(root, "web")
+          const developHead = commitOn(api, "develop")
+          const stableHead = commitOn(docs, "stable")
+          git(docs, "update-ref", "refs/remotes/origin/stable", stableHead)
+          git(docs, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/stable")
+          const trunkHead = commitOn(web, "trunk")
+          git(web, "update-ref", "refs/remotes/origin/trunk", trunkHead)
+          git(web, "branch", "-q", "-D", "trunk")
+          git(web, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+
+          const worktree = yield* createdIn(projectId, "kk/bases", "develop")
+
+          expect(worktree.baseRef).toBe("develop")
+          expect(worktree.repositories.map(({ name, baseRef }) => [name, baseRef])).toStrictEqual([
+            ["api", "develop"],
+            ["docs", "stable"],
+            ["web", "origin/trunk"],
+          ])
+          expect(headOf(join(worktree.path, "api"))).toBe(developHead)
+          expect(headOf(join(worktree.path, "docs"))).toBe(stableHead)
+          expect(headOf(join(worktree.path, "web"))).toBe(trunkHead)
+        }),
+      { repositories: ["api", "docs", "web"] },
+    ),
+  )
+
+  it.live("links every entry of the root outside the repositories, and makes real folders on the way to one", () =>
+    withLinkedFiles(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const worktree = yield* createdIn(projectId, "kk/links", "", ["web", "packages/ui"])
+
+        expect(readdirSync(worktree.path).toSorted()).toStrictEqual([".env", "README.md", "docs", "packages", "web"])
+        expect(readdirSync(join(worktree.path, "packages")).toSorted()).toStrictEqual(["shared.txt", "ui"])
+        expect(worktree.links.toSorted()).toStrictEqual([".env", "README.md", "docs", "packages/shared.txt"])
+        for (const link of worktree.links) expect(isLink(join(worktree.path, link))).toBe(true)
+        expect(isLink(join(worktree.path, "packages"))).toBe(false)
+        expect(branchOf(join(worktree.path, "packages", "ui"))).toBe("kk/links")
+        expect((yield* worktreeOf(worktree.id)).links).toStrictEqual(worktree.links)
+
+        writeFileSync(join(worktree.path, "docs", "guide.md"), "edited")
+        expect(readFileSync(join(root, "docs", "guide.md"), "utf8")).toBe("edited")
+      }),
+    ),
+  )
+
+  it.live("is clean with only checkouts and links, and dirty with anything else in the folder", () =>
+    withLinkedFiles(({ projectId }) =>
+      Effect.gen(function* () {
+        const worktree = yield* createdIn(projectId, "kk/linked-state")
+        const stateOf = Worktrees.use((worktrees) => worktrees.checkoutState(worktree.id))
+        expect(yield* stateOf).toBe("clean")
+
+        writeFileSync(join(worktree.path, "README.md"), "edited through the link")
+        expect(yield* stateOf).toBe("clean")
+
+        for (const stray of ["notes.md", join("packages", "notes.md")]) {
+          writeFileSync(join(worktree.path, stray), "plan")
+          expect(yield* stateOf).toBe("dirty")
+          rmSync(join(worktree.path, stray))
+          expect(yield* stateOf).toBe("clean")
+        }
+
+        rmSync(join(worktree.path, "README.md"))
+        writeFileSync(join(worktree.path, "README.md"), "the agent's own readme")
+        expect(yield* stateOf).toBe("dirty")
+      }),
+    ),
+  )
+
+  it.live("does not count a folder it made on the way to an unpicked repository as setup output", () =>
+    withLinkedFiles(({ projectId }) =>
+      Effect.gen(function* () {
+        yield* Projects.use((projects) => projects.update({ id: projectId, setupScript: "true" }))
+        const worktree = yield* createdIn(projectId, "kk/setup-folders", "", ["web"])
+        const stateOf = Worktrees.use((worktrees) => worktrees.checkoutState(worktree.id))
+        expect(yield* stateOf).toBe("clean")
+
+        writeFileSync(join(worktree.path, "packages", "notes.md"), "plan")
+
+        expect(yield* stateOf).toBe("dirty")
+      }),
+    ),
+  )
+
+  it.live("removal deletes the links without following them, even a link the agent put in place of a folder", () =>
+    withLinkedFiles(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const worktree = yield* createdIn(projectId, "kk/unlink", "", ["web"])
+        rmSync(join(worktree.path, "packages"), { recursive: true })
+        symlinkSync(join(root, "packages"), join(worktree.path, "packages"))
+
+        yield* Worktrees.use((worktrees) => worktrees.remove(worktree.id, "ifMerged"))
+        yield* waitUntilDeleted(worktree.path)
+
+        for (const file of [".env", "README.md", join("docs", "guide.md"), join("packages", "shared.txt")]) {
+          expect(existsSync(join(root, file))).toBe(true)
+        }
+        expect(existsSync(join(root, "packages", "ui", ".git"))).toBe(true)
+      }),
+    ),
+  )
+
+  it.live("refuses to add a repository where the agent replaced the link, and keeps what the agent put there", () =>
+    withRepositories(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const sdk = join(root, "sdk")
+        writeAt(join(sdk, "README.md"), "sdk")
+        const worktree = yield* createdIn(projectId, "kk/replaced", "", ["web"])
+        rmSync(join(worktree.path, "sdk"))
+        writeFileSync(join(worktree.path, "sdk"), "agent notes")
+        execFileSync("git", ["init", "-q", "-b", "main", sdk])
+        commit(sdk, "init")
+
+        const error = yield* Effect.flip(Worktrees.use((worktrees) => worktrees.addRepositories(worktree.id, ["sdk"])))
+
+        expect(error._tag).toBe("LinkReplacedError")
+        expect(readFileSync(join(worktree.path, "sdk"), "utf8")).toBe("agent notes")
+        expect(git(sdk, "branch", "--list", "kk/replaced")).toBe("")
+      }),
+    ),
+  )
+
+  it.live("never links another tool's checkout of a repository", () =>
+    withLinkedFiles(({ root, projectId }) =>
+      Effect.gen(function* () {
+        git(join(root, "web"), "worktree", "add", "-q", "-b", "review", join(root, "web-review"))
+        git(join(root, "web"), "worktree", "add", "-q", "-b", "nested", join(root, "packages", "review"))
+
+        const worktree = yield* createdIn(projectId, "kk/other-checkouts")
+
+        expect(readdirSync(worktree.path)).not.toContain("web-review")
+        expect(readdirSync(join(worktree.path, "packages"))).not.toContain("review")
+        expect(worktree.links).not.toContain("web-review")
+        expect(worktree.links).not.toContain("packages/review")
+      }),
+    ),
+  )
+
+  it.live("gives a thread its own branch when another live thread of the project has it", () =>
+    withRepositories(({ projectId }) =>
+      Effect.gen(function* () {
+        const web = yield* createdIn(projectId, "kk/same", "", ["web"])
+        const api = yield* createdIn(projectId, "kk/same", "", ["api"])
+
+        expect(web.branch).toBe("kk/same")
+        expect(api.branch).toMatch(/^kk\/same-[0-9a-f]{5}$/)
+      }),
+    ),
+  )
+
+  it.live("refuses to rename a thread's branch to one another live thread of the project has", () =>
+    withRepositories(({ root, projectId }) =>
+      Effect.gen(function* () {
+        yield* createdIn(projectId, "kk/taken", "", ["web"])
+        const api = yield* createdIn(projectId, "kk/placeholder", "", ["api"])
+
+        expect(yield* failureOf(Worktrees.use((worktrees) => worktrees.renameBranch(api.id, "kk/taken")))).toBe(
+          "CommandError",
+        )
+        expect((yield* worktreeOf(api.id)).branch).toBe("kk/placeholder")
+        expect(git(join(root, "api"), "branch", "--list", "kk/taken")).toBe("")
+      }),
+    ),
+  )
+
+  it.live("a row that fails to save leaves no checkout, branch or folder behind", () =>
+    withRepositories(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`CREATE TRIGGER refuse_insert BEFORE INSERT ON worktree BEGIN SELECT RAISE(ABORT, 'disk full'); END`
+
+        expect(yield* failureOf(createIn(projectId, "kk/unsaved"))).toBe("PersistenceError")
+        for (const name of ["api", "web"]) {
+          expect(git(join(root, name), "worktree", "list", "--porcelain")).not.toContain("kk-unsaved")
+          expect(git(join(root, name), "branch", "--list", "kk/unsaved")).toBe("")
+        }
+        const checkouts = join(dirname(root), ".hinacode-worktrees", "acme")
+        expect(existsSync(checkouts) ? readdirSync(checkouts) : []).toStrictEqual([])
+
+        yield* sql`DROP TRIGGER refuse_insert`
+        const worktree = yield* createdIn(projectId, "kk/partial", "", ["web"])
+        yield* sql`CREATE TRIGGER refuse_update BEFORE UPDATE OF repositories ON worktree BEGIN SELECT RAISE(ABORT, 'disk full'); END`
+
+        expect(yield* failureOf(Worktrees.use((worktrees) => worktrees.addRepositories(worktree.id, ["api"])))).toBe(
+          "PersistenceError",
+        )
+        expect(existsSync(join(worktree.path, "api"))).toBe(false)
+        expect(git(join(root, "api"), "branch", "--list", "kk/partial")).toBe("")
+        yield* sql`DROP TRIGGER refuse_update`
+      }),
+    ),
+  )
+
+  it.live("adds repositories to a live folder on its branch, replacing the link that stood in their place", () =>
+    withRepositories(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const sdk = join(root, "sdk")
+        writeAt(join(sdk, "README.md"), "sdk")
+        const worktree = yield* createdIn(projectId, "kk/add", "", ["web"])
+        expect(worktree.links).toStrictEqual(["sdk"])
+        execFileSync("git", ["init", "-q", "-b", "main", sdk])
+        git(sdk, "add", "README.md")
+        commit(sdk, "init")
+        const apiHead = commitOn(join(root, "api"), "kk/add")
+        const updates = yield* PubSub.subscribe(yield* Pushes)
+
+        const added = yield* Worktrees.use((worktrees) => worktrees.addRepositories(worktree.id, ["api", "sdk"]))
+
+        expect(repositoryNames(added)).toStrictEqual(["web", "api", "sdk"])
+        expect(added.links).toStrictEqual([])
+        expect(isLink(join(worktree.path, "sdk"))).toBe(false)
+        expect(branchOf(join(worktree.path, "sdk"))).toBe("kk/add")
+        expect(readFileSync(join(worktree.path, "sdk", "README.md"), "utf8")).toBe("sdk")
+        expect(headOf(join(worktree.path, "api"))).toBe(apiHead)
+        expect(yield* worktreeOf(worktree.id)).toStrictEqual(added)
+        expect(yield* PubSub.take(updates)).toStrictEqual({ type: "worktree.updated", worktree: added })
+        expect(yield* Worktrees.use((worktrees) => worktrees.checkoutState(worktree.id))).toBe("clean")
+        expect(yield* failureOf(Worktrees.use((worktrees) => worktrees.addRepositories(worktree.id, ["mobile"])))).toBe(
+          "NotFoundError",
+        )
+      }).pipe(Effect.scoped),
+    ),
+  )
+
+  it.live("checks out an added folder from outside the root, and still removes it after the project drops it", () =>
+    withRepositories(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const sdk = join(dirname(root), "sdk")
+        execFileSync("git", ["init", "-q", "-b", "main", sdk])
+        commit(sdk, "init")
+        yield* Projects.use((projects) => projects.addRepositoryFolder(projectId, sdk))
+
+        const worktree = yield* createdIn(projectId, "kk/sdk")
+        expect(worktree.repositories).toContainEqual({ name: "sdk", path: sdk, baseRef: "main" })
+        writeFileSync(join(worktree.path, "sdk", "new.txt"), "fresh\n")
+        const changes = yield* Worktrees.use((worktrees) => worktrees.changes(worktree.id))
+        expect(changes?.files).toContainEqual({ path: "sdk/new.txt", status: "added" })
+
+        yield* Projects.use((projects) => projects.removeRepositoryFolder(projectId, "sdk"))
+        yield* Worktrees.use((worktrees) => worktrees.remove(worktree.id, "force"))
+        yield* waitUntilDeleted(worktree.path)
+
+        expect(git(sdk, "worktree", "list", "--porcelain")).not.toContain(worktree.path)
+        expect(git(sdk, "branch", "--list", "kk/sdk")).toBe("")
+      }),
+    ),
+  )
+
+  it.live("names a repository whose checkout it could not remove, removes the others, and keeps the folder", () =>
+    withRepositories(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const worktree = yield* createdIn(projectId, "kk/moved")
+        const web = join(worktree.path, "web")
+        const moved = join(dirname(root), "moved")
+        git(join(root, "web"), "worktree", "move", web, moved)
+        renameSync(moved, web)
+        const updates = yield* PubSub.subscribe(yield* Pushes)
+
+        yield* Worktrees.use((worktrees) => worktrees.remove(worktree.id, "keep"))
+
+        expect(yield* takeRemovalSkipped(updates)).toStrictEqual({
+          type: "worktree.removalSkipped",
+          id: worktree.id,
+          branch: "kk/moved",
+          repositories: [{ name: "web", reason: `not registered in ${join(root, "web")}` }],
+        })
+        expect(existsSync(join(worktree.path, "api"))).toBe(false)
+        expect(git(join(root, "api"), "worktree", "list", "--porcelain")).not.toContain(worktree.path)
+        expect(existsSync(join(web, ".git"))).toBe(true)
+        expect((yield* worktreeOf(worktree.id)).status).toBe("removed")
+      }).pipe(Effect.scoped),
+    ),
+  )
+
+  it.live("finds no pull request in repositories without a remote", () =>
+    withRepositories(({ projectId }) =>
+      Effect.gen(function* () {
+        const worktree = yield* createdIn(projectId, "kk/pull")
+
+        expect(yield* Worktrees.use((worktrees) => worktrees.pullRequests(worktree.id))).toStrictEqual([])
+      }),
+    ),
+  )
+})
+
+const withAddedFolder = <A, E>(f: (repo: Repo & { readonly sdk: string }) => Effect.Effect<A, E, Services>) =>
+  withRepo((repo) =>
+    Effect.gen(function* () {
+      writeAt(join(repo.root, "README.md"), "root")
+      git(repo.root, "add", "README.md")
+      commit(repo.root, "readme")
+      const sdk = join(dirname(repo.root), "sdk")
+      execFileSync("git", ["init", "-q", "-b", "main", sdk])
+      commit(sdk, "init")
+      yield* Projects.use((projects) => projects.addRepositoryFolder(repo.projectId, sdk))
+      return yield* f({ ...repo, sdk })
+    }),
+  )
+
+describe("a repository project with added folders", () => {
+  it.live("gives a thread a plain worktree while nothing is added", () =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const worktree = yield* createdIn(projectId, "kk/plain", "main")
+
+        expect(worktree.repositories).toStrictEqual([])
+        expect(branchOf(worktree.path)).toBe("kk/plain")
+        expect(git(root, "worktree", "list", "--porcelain")).toContain(worktree.path)
+        const listed = yield* Projects.use((projects) => projects.listWithRepositories)
+        expect(listed.find((project) => project.id === projectId)).not.toHaveProperty("repositories")
+      }),
+    ),
+  )
+
+  it.live("checks out the project's repository beside the added ones on one branch, and links nothing", () =>
+    withAddedFolder(({ root, projectId, sdk }) =>
+      Effect.gen(function* () {
+        const worktree = yield* createdIn(projectId, "kk/both")
+
+        expect(worktree.repositories).toStrictEqual([
+          { name: "repo", path: root, baseRef: "main" },
+          { name: "sdk", path: sdk, baseRef: "main" },
+        ])
+        expect(worktree.links).toStrictEqual([])
+        expect(readdirSync(worktree.path).toSorted()).toStrictEqual(["repo", "sdk"])
+        expect(readFileSync(join(worktree.path, "repo", "README.md"), "utf8")).toBe("root")
+        expect(branchOf(join(worktree.path, "repo"))).toBe("kk/both")
+        expect(branchOf(join(worktree.path, "sdk"))).toBe("kk/both")
+        const stateOf = Worktrees.use((worktrees) => worktrees.checkoutState(worktree.id))
+        expect(yield* stateOf).toBe("clean")
+        writeFileSync(join(worktree.path, "repo", "draft.txt"), "unsaved")
+        expect(yield* stateOf).toBe("dirty")
+      }),
+    ),
+  )
+
+  it.live("diffs both repositories under their folders and renames the branch in both", () =>
+    withAddedFolder(({ projectId }) =>
+      Effect.gen(function* () {
+        const worktree = yield* createdIn(projectId, "kk/draft")
+        writeFileSync(join(worktree.path, "repo", "root.txt"), "root\n")
+        writeFileSync(join(worktree.path, "sdk", "sdk.txt"), "sdk\n")
+
+        const changes = yield* Worktrees.use((worktrees) => worktrees.changes(worktree.id))
+        yield* Worktrees.use((worktrees) => worktrees.renameBranch(worktree.id, "kk/named"))
+
+        expect(changes?.files).toStrictEqual([
+          { path: "repo/root.txt", status: "added" },
+          { path: "sdk/sdk.txt", status: "added" },
+        ])
+        expect(changes?.patch).toContain("diff --git a/repo/root.txt b/repo/root.txt")
+        expect(branchOf(join(worktree.path, "repo"))).toBe("kk/named")
+        expect(branchOf(join(worktree.path, "sdk"))).toBe("kk/named")
+      }),
+    ),
+  )
+
+  it.live("adds the project's own repository to a live folder later", () =>
+    withAddedFolder(({ projectId }) =>
+      Effect.gen(function* () {
+        const worktree = yield* createdIn(projectId, "kk/later", "", ["sdk"])
+
+        const added = yield* Worktrees.use((worktrees) => worktrees.addRepositories(worktree.id, ["repo"]))
+
+        expect(repositoryNames(added)).toStrictEqual(["sdk", "repo"])
+        expect(branchOf(join(worktree.path, "repo"))).toBe("kk/later")
+      }),
+    ),
+  )
+
+  it.live("archiving removes both checkouts and the folder, and leaves the repositories alone", () =>
+    withAddedFolder(({ root, projectId, sdk }) =>
+      Effect.gen(function* () {
+        const thread = yield* createThread(projectId, "both", "kk/done")
+        const worktree = yield* worktreeOf(thread.worktreeId)
+        yield* waitUntilSetUp(worktree.id)
+
+        yield* archiveRemovingWorktree(thread.id)
+        yield* waitUntilDeleted(worktree.path)
+
+        for (const repository of [root, sdk]) {
+          expect(git(repository, "worktree", "list", "--porcelain")).not.toContain(worktree.path)
+          expect(git(repository, "branch", "--list", "kk/done")).toBe("")
+          expect(branchOf(repository)).toBe("main")
+          expect(git(repository, "status", "--porcelain")).toBe("")
+        }
+        expect(readFileSync(join(root, "README.md"), "utf8")).toBe("root")
+      }),
+    ),
+  )
+
+  it.live("diffs and undoes a turn in the worktree's checkout of each repository", () =>
+    withAddedFolder(({ projectId }) =>
+      Effect.gen(function* () {
+        const worktree = yield* createdIn(projectId, "kk/turn")
+        const thread = yield* createThread(projectId, "turn")
+        yield* shareWorktree(thread.id, worktree.id)
+        const base = yield* captureAt(projectId, worktree.path, worktree.id)
+        yield* Threads.use((threads) => threads.recordTurnBase({ threadId: thread.id, tree: base }))
+        writeFileSync(join(worktree.path, "repo", "README.md"), "changed")
+        writeFileSync(join(worktree.path, "sdk", "added.txt"), "new\n")
+        yield* endTurn(thread.id, projectId, worktree.path, worktree.id)
+
+        expect((yield* Threads.use((threads) => threads.changes(thread.id, "turn")))?.files).toStrictEqual([
+          { path: "repo/README.md", status: "modified" },
+          { path: "sdk/added.txt", status: "added" },
+        ])
+        expect(yield* Threads.use((threads) => threads.undoTurn(thread.id))).toStrictEqual({
+          undone: ["repo/README.md", "sdk/added.txt"],
+          kept: [],
+        })
+        expect(readFileSync(join(worktree.path, "repo", "README.md"), "utf8")).toBe("root")
+        expect(existsSync(join(worktree.path, "sdk", "added.txt"))).toBe(false)
+      }),
+    ),
+  )
+
+  it.live("diffs and undoes a turn in the project's repository and the added one when working in the root", () =>
+    withAddedFolder(({ root, projectId, sdk }) =>
+      Effect.gen(function* () {
+        const thread = yield* createThread(projectId, "local turn")
+        const base = yield* captureAt(projectId, root)
+        yield* Threads.use((threads) => threads.recordTurnBase({ threadId: thread.id, tree: base }))
+        writeFileSync(join(root, "README.md"), "changed")
+        writeFileSync(join(sdk, "added.txt"), "new\n")
+        yield* endTurn(thread.id, projectId, root)
+
+        expect((yield* Threads.use((threads) => threads.changes(thread.id, "turn")))?.files).toStrictEqual([
+          { path: "repo/README.md", status: "modified" },
+          { path: "sdk/added.txt", status: "added" },
+        ])
+        expect(yield* Threads.use((threads) => threads.undoTurn(thread.id))).toStrictEqual({
+          undone: ["repo/README.md", "sdk/added.txt"],
+          kept: [],
+        })
+        expect(readFileSync(join(root, "README.md"), "utf8")).toBe("root")
+        expect(existsSync(join(sdk, "added.txt"))).toBe(false)
+      }),
+    ),
+  )
+})
+
+describe("multi-repository turns", () => {
+  it.live("diffs and undoes a turn in each repository of a worktree, and keeps a repository added during it", () =>
+    withRepositories(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const worktree = yield* createdIn(projectId, "kk/turn")
+        const thread = yield* createThread(projectId, "turn")
+        yield* shareWorktree(thread.id, worktree.id)
+        const api = join(worktree.path, "api")
+        const web = join(worktree.path, "web")
+        writeFileSync(join(web, "edited.txt"), "before\n")
+        writeFileSync(join(api, "deleted.txt"), "keep me\n")
+        const base = yield* captureAt(projectId, worktree.path, worktree.id)
+        yield* Threads.use((threads) => threads.recordTurnBase({ threadId: thread.id, tree: base }))
+
+        writeFileSync(join(web, "edited.txt"), "after\n")
+        rmSync(join(api, "deleted.txt"))
+        writeFileSync(join(api, "added.txt"), "new\n")
+        const sdk = join(root, "sdk")
+        execFileSync("git", ["init", "-q", "-b", "main", sdk])
+        commit(sdk, "init")
+        yield* Worktrees.use((worktrees) => worktrees.addRepositories(worktree.id, ["sdk"]))
+        writeFileSync(join(worktree.path, "sdk", "new.txt"), "fresh\n")
+        yield* endTurn(thread.id, projectId, worktree.path, worktree.id)
+
+        const changes = yield* Threads.use((threads) => threads.changes(thread.id, "turn"))
+        expect(changes?.files).toStrictEqual([
+          { path: "api/added.txt", status: "added" },
+          { path: "api/deleted.txt", status: "deleted" },
+          { path: "web/edited.txt", status: "modified" },
+        ])
+        expect(changes?.patch).toContain("diff --git a/web/edited.txt b/web/edited.txt")
+
+        expect(yield* Threads.use((threads) => threads.undoTurn(thread.id))).toStrictEqual({
+          undone: ["api/added.txt", "api/deleted.txt", "web/edited.txt"],
+          kept: ["sdk/"],
+        })
+        expect(readFileSync(join(web, "edited.txt"), "utf8")).toBe("before\n")
+        expect(readFileSync(join(api, "deleted.txt"), "utf8")).toBe("keep me\n")
+        expect(existsSync(join(api, "added.txt"))).toBe(false)
+        expect(readFileSync(join(worktree.path, "sdk", "new.txt"), "utf8")).toBe("fresh\n")
+        expect(yield* Threads.use((threads) => threads.changes(thread.id, "turn"))).toBeNull()
+      }),
+    ),
+  )
+
+  it.live("undoes nothing in the source repositories once the thread's worktree is removed", () =>
+    withRepositories(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const worktree = yield* createdIn(projectId, "kk/removed-turn")
+        const thread = yield* createThread(projectId, "removed turn")
+        yield* shareWorktree(thread.id, worktree.id)
+        const base = yield* captureAt(projectId, worktree.path, worktree.id)
+        yield* Threads.use((threads) => threads.recordTurnBase({ threadId: thread.id, tree: base }))
+        writeFileSync(join(worktree.path, "api", "added.txt"), "new\n")
+        yield* endTurn(thread.id, projectId, worktree.path, worktree.id)
+        yield* Worktrees.use((worktrees) => worktrees.remove(worktree.id, "keep"))
+        yield* waitUntilDeleted(worktree.path)
+        writeFileSync(join(root, "api", "added.txt"), "new\n")
+
+        expect(yield* Threads.use((threads) => threads.changes(thread.id, "turn"))).toBeNull()
+        expect(yield* Threads.use((threads) => threads.undoTurn(thread.id))).toStrictEqual({ undone: [], kept: [] })
+        expect(readFileSync(join(root, "api", "added.txt"), "utf8")).toBe("new\n")
+      }),
+    ),
+  )
+
+  it.live("diffs and undoes a turn in each repository of a project root", () =>
+    withRepositories(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const thread = yield* createThread(projectId, "local turn")
+        writeFileSync(join(root, "api", "edited.txt"), "before\n")
+        const base = yield* captureAt(projectId, root)
+        yield* Threads.use((threads) => threads.recordTurnBase({ threadId: thread.id, tree: base }))
+
+        writeFileSync(join(root, "api", "edited.txt"), "after\n")
+        writeFileSync(join(root, "web", "added.txt"), "new\n")
+        yield* endTurn(thread.id, projectId, root)
+
+        const changes = yield* Threads.use((threads) => threads.changes(thread.id, "turn"))
+        expect(changes?.files).toStrictEqual([
+          { path: "api/edited.txt", status: "modified" },
+          { path: "web/added.txt", status: "added" },
+        ])
+
+        writeFileSync(join(root, "web", "added.txt"), "new\nhand edit\n")
+        expect(yield* Threads.use((threads) => threads.undoTurn(thread.id))).toStrictEqual({
+          undone: ["api/edited.txt"],
+          kept: ["web/added.txt"],
+        })
+        expect(readFileSync(join(root, "api", "edited.txt"), "utf8")).toBe("before\n")
+        expect(readFileSync(join(root, "web", "added.txt"), "utf8")).toBe("new\nhand edit\n")
       }),
     ),
   )

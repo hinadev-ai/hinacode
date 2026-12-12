@@ -23,6 +23,8 @@ const project = (id: string, repository: string, kind: Project["kind"] = "folder
   linearReview: false,
   kind,
   actions: [],
+  repositoryFolders: [],
+  ignoredRepositories: [],
 })
 
 const pullRequest = (repository: string, number: number, fields: Partial<PullRequestListItem>) =>

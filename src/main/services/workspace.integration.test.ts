@@ -55,6 +55,7 @@ describe("activeWorkspace", () => {
     Effect.gen(function* () {
       const result = yield* resolve({ rootPath: root })
       expect(result._tag === "Success" && result.success).toStrictEqual({
+        projectId: expect.any(String),
         cwd: root,
         rootPath: root,
         worktreeId: null,
@@ -69,6 +70,7 @@ describe("activeWorkspace", () => {
     Effect.gen(function* () {
       const result = yield* resolve({ rootPath: root, worktree: { path: wt, baseRef: "main", status: "ready" } })
       expect(result._tag === "Success" && result.success).toStrictEqual({
+        projectId: expect.any(String),
         cwd: wt,
         rootPath: root,
         worktreeId: expect.any(String),
@@ -86,6 +88,7 @@ describe("activeWorkspace", () => {
         worktree: { path: wt, baseRef: "main", status: "removed" },
       })
       expect(result._tag === "Success" && result.success).toStrictEqual({
+        projectId: expect.any(String),
         cwd: root,
         rootPath: root,
         worktreeId: null,
@@ -103,6 +106,7 @@ describe("activeWorkspace", () => {
         (sql) => sql`DELETE FROM worktree`,
       )
       expect(result._tag === "Success" && result.success).toStrictEqual({
+        projectId: expect.any(String),
         cwd: root,
         rootPath: root,
         worktreeId: null,

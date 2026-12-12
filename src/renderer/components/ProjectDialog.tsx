@@ -4,6 +4,7 @@ import { AsyncResult } from "effect/reactivity"
 import {
   type ComponentProps,
   type FormEvent,
+  type KeyboardEvent,
   startTransition,
   useActionState,
   useEffect,
@@ -12,20 +13,29 @@ import {
 } from "react"
 import { RiGithubFill } from "react-icons/ri"
 import { separatorOf } from "../../shared/directoryPath.ts"
-import type { CloneProgress, Project } from "../../shared/domain.ts"
+import type { CloneProgress, Project, ProjectRepository } from "../../shared/domain.ts"
 import { type GitHubRepository, parseGitHubRepository, type RepositoryVisibility } from "../../shared/github.ts"
 import {
+  addRepositoryFolderAtom,
   callPromise,
   cloneProjectAtom,
   createProjectAtom,
   type EnvironmentId,
   onPushEvent,
+  projectEnvironmentNamesAtom,
+  projectRepositoriesAtom,
   projectsAtom,
+  removeEnvironmentVariableAtom,
+  removeRepositoryFolderAtom,
+  secretStorageAtom,
+  setEnvironmentVariableAtom,
+  setRepositoryIgnoredAtom,
   updateProjectAtom,
 } from "../lib/rpc.ts"
 import { environmentName, environmentOf, useClouds } from "../lib/environments.ts"
 import { m } from "../paraglide/messages.js"
 import { inBrowser } from "../lib/runtime.ts"
+import { Badge } from "./ui/badge.tsx"
 import { Button } from "./ui/button.tsx"
 import {
   Dialog,
@@ -36,7 +46,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "./ui/dialog.tsx"
-import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel } from "./ui/field.tsx"
+import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldTitle } from "./ui/field.tsx"
 import { Input } from "./ui/input.tsx"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select.tsx"
 import { Switch } from "./ui/switch.tsx"
@@ -44,8 +54,9 @@ import { Textarea } from "./ui/textarea.tsx"
 import { errorMessage, toastError } from "../lib/errorMessage.ts"
 import { suggestProjectName } from "../lib/projectName.ts"
 import { startThread } from "../lib/startThread.ts"
-import { FolderOpenIcon } from "@hinacode/icons"
+import { FolderAddIcon, FolderOpenIcon } from "@hinacode/icons"
 import { PathInput } from "./PathInput.tsx"
+import { PlaintextSecretsWarning } from "./settings/IntegrationSettings.tsx"
 
 interface ProjectDialogProps {
   readonly open: boolean
@@ -286,6 +297,12 @@ function ProjectForm({ project, initialEnvironment, source: initial, onSaved }: 
             <Switch id="project-linear-review" checked={linearReview} onCheckedChange={setLinearReview} />
           </Field>
         )}
+        {project && project.kind !== "chats" && (
+          <>
+            <ProjectRepositories project={project} canBrowse={canBrowse} environment={environment} />
+            <ProjectEnvironment project={project} environment={environment} />
+          </>
+        )}
       </FieldGroup>
       {repository && isPending && <CloneProgressBar progress={cloneProgress} />}
       {error && <FieldError>{error}</FieldError>}
@@ -304,6 +321,235 @@ function ProjectForm({ project, initialEnvironment, source: initial, onSaved }: 
         </Button>
       </DialogFooter>
     </form>
+  )
+}
+
+function useChange() {
+  const [error, setError] = useState<string | null>(null)
+  const change = async (run: () => Promise<unknown>) => {
+    setError(null)
+    try {
+      await run()
+    } catch (cause) {
+      setError(errorMessage(cause))
+    }
+  }
+  return [error, change] as const
+}
+
+function ChangeError({ error }: { error: string | null }) {
+  if (!error) return null
+  return <FieldError className="max-h-24 scrollbar-gutter-stable overflow-y-auto wrap-anywhere">{error}</FieldError>
+}
+
+interface ProjectRepositoriesProps {
+  readonly project: Project
+  readonly canBrowse: boolean
+  readonly environment: EnvironmentId
+}
+
+function ProjectRepositories({ project, canBrowse, environment }: ProjectRepositoriesProps) {
+  const repositories = AsyncResult.getOrElse(
+    useAtomValue(projectRepositoriesAtom(project.id)),
+    (): ReadonlyArray<ProjectRepository> => [],
+  )
+  const addFolder = useAtomSet(addRepositoryFolderAtom, { mode: "promise" })
+  const removeFolder = useAtomSet(removeRepositoryFolderAtom, { mode: "promise" })
+  const setIgnored = useAtomSet(setRepositoryIgnoredAtom, { mode: "promise" })
+  const [typedPath, setTypedPath] = useState("")
+  const [error, change] = useChange()
+
+  const browse = async () => {
+    const picked = await callPromise("dialog.pickFolder", undefined)
+    if (picked) await addFolder({ id: project.id, path: picked })
+  }
+  const addTyped = async () => {
+    await addFolder({ id: project.id, path: typedPath.trim() })
+    setTypedPath("")
+  }
+
+  return (
+    <Field>
+      <FieldTitle id="project-repositories">{m.project_repositories_label()}</FieldTitle>
+      {repositories.length > 0 && (
+        <ul aria-labelledby="project-repositories" className="flex flex-col divide-y rounded-lg border">
+          {repositories.map((repository) => (
+            <RepositoryRow
+              key={repository.name}
+              repository={repository}
+              onIgnore={(ignored) => change(() => setIgnored({ id: project.id, name: repository.name, ignored }))}
+              onRemove={() => change(() => removeFolder({ id: project.id, name: repository.name }))}
+            />
+          ))}
+        </ul>
+      )}
+      {repositories.some((repository) => repository.source === "added") && (
+        <FieldDescription>{m.project_repositories_hint()}</FieldDescription>
+      )}
+      {canBrowse ? (
+        <Button type="button" variant="outline" size="sm" className="self-start" action={() => change(browse)}>
+          <FolderAddIcon aria-hidden />
+          {m.project_repository_add_folder()}
+        </Button>
+      ) : (
+        <div className="flex gap-2">
+          <FieldLabel htmlFor="project-repository-path" className="sr-only">
+            {m.project_repository_path_label()}
+          </FieldLabel>
+          <PathInput
+            id="project-repository-path"
+            value={typedPath}
+            onChange={setTypedPath}
+            environment={environment}
+            placeholder={m.project_repository_path_placeholder()}
+            className="font-mono"
+            onEnter={() => typedPath.trim() !== "" && void change(addTyped)}
+          />
+          <Button type="button" variant="outline" disabled={typedPath.trim() === ""} action={() => change(addTyped)}>
+            <FolderAddIcon aria-hidden />
+            {m.project_repository_add()}
+          </Button>
+        </div>
+      )}
+      <ChangeError error={error} />
+    </Field>
+  )
+}
+
+interface ProjectEnvironmentProps {
+  readonly project: Project
+  readonly environment: EnvironmentId
+}
+
+function ProjectEnvironment({ project, environment }: ProjectEnvironmentProps) {
+  const names = AsyncResult.getOrElse(
+    useAtomValue(projectEnvironmentNamesAtom(project.id)),
+    (): ReadonlyArray<string> => [],
+  )
+  const plaintext = AsyncResult.getOrElse(useAtomValue(secretStorageAtom(environment)), () => null) === "none"
+  const setVariable = useAtomSet(setEnvironmentVariableAtom, { mode: "promise" })
+  const removeVariable = useAtomSet(removeEnvironmentVariableAtom, { mode: "promise" })
+  const [name, setName] = useState("")
+  const [value, setValue] = useState("")
+  const [error, change] = useChange()
+  const valueInput = useRef<HTMLInputElement>(null)
+  const canSet = name.trim() !== "" && value !== ""
+
+  const set = async () => {
+    await setVariable({ id: project.id, name: name.trim(), value })
+    setName("")
+    setValue("")
+  }
+  const setOnEnter = (event: KeyboardEvent) => {
+    if (event.key !== "Enter" || event.nativeEvent.isComposing) return
+    event.preventDefault()
+    if (canSet) void change(set)
+  }
+  const replace = (saved: string) => {
+    setName(saved)
+    setValue("")
+    valueInput.current?.focus()
+  }
+
+  return (
+    <Field>
+      <FieldTitle id="project-environment">{m.project_environment_label()}</FieldTitle>
+      {names.length > 0 && (
+        <ul aria-labelledby="project-environment" className="flex flex-col divide-y rounded-lg border">
+          {names.map((saved) => (
+            <li key={saved} className="flex min-w-0 items-center gap-2 px-2.5 py-1.5">
+              <span className="min-w-0 flex-1 truncate font-mono text-sm" title={saved}>
+                {saved}
+              </span>
+              <Badge variant="secondary">{m.project_environment_set()}</Badge>
+              <Button type="button" variant="ghost" size="xs" onClick={() => replace(saved)}>
+                {m.project_environment_replace()}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                action={() => change(() => removeVariable({ id: project.id, name: saved }))}
+              >
+                {m.project_environment_remove()}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex gap-2">
+        <Input
+          aria-label={m.project_environment_name_label()}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          onKeyDown={setOnEnter}
+          placeholder={m.project_environment_name_placeholder()}
+          autoComplete="off"
+          spellCheck={false}
+          className="font-mono"
+        />
+        <Input
+          ref={valueInput}
+          type="password"
+          aria-label={m.project_environment_value_label()}
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+          onKeyDown={setOnEnter}
+          placeholder={m.project_environment_value_label()}
+          autoComplete="off"
+          spellCheck={false}
+          className="font-mono"
+        />
+        <Button type="button" variant="outline" disabled={!canSet} action={() => change(set)}>
+          {names.includes(name.trim()) ? m.project_environment_replace() : m.project_environment_add()}
+        </Button>
+      </div>
+      <FieldDescription>{m.project_environment_hint()}</FieldDescription>
+      {plaintext && <PlaintextSecretsWarning />}
+      <ChangeError error={error} />
+    </Field>
+  )
+}
+
+interface RepositoryRowProps {
+  readonly repository: ProjectRepository
+  readonly onIgnore: (ignored: boolean) => Promise<void>
+  readonly onRemove: () => Promise<void>
+}
+
+function RepositoryRow({ repository, onIgnore, onRemove }: RepositoryRowProps) {
+  const { name, path, remote, source, ignored, hasCommits, missing } = repository
+  const where = remote ?? path
+  return (
+    <li className="flex min-w-0 items-center gap-2 px-2.5 py-1.5">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate font-mono text-sm" title={name}>
+            {name}
+          </span>
+          {source === "added" && <Badge variant="outline">{m.project_repository_added()}</Badge>}
+          {missing ? (
+            <Badge variant="outline" className="border-attention/30 text-attention">
+              {m.project_repository_missing()}
+            </Badge>
+          ) : (
+            !hasCommits && <Badge variant="outline">{m.project_repository_no_commits()}</Badge>
+          )}
+          {ignored && <Badge variant="secondary">{m.project_repository_ignored()}</Badge>}
+        </span>
+        <span className="truncate font-mono text-xs text-muted-foreground" title={where}>
+          {where}
+        </span>
+      </div>
+      <Button type="button" variant="ghost" size="xs" action={() => onIgnore(!ignored)}>
+        {ignored ? m.project_repository_include() : m.project_repository_ignore()}
+      </Button>
+      {source === "added" && (
+        <Button type="button" variant="ghost" size="xs" action={onRemove}>
+          {m.project_repository_remove()}
+        </Button>
+      )}
+    </li>
   )
 }
 

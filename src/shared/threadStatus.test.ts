@@ -1,6 +1,6 @@
 import { expect, it } from "vitest"
 import type { AgentEvent } from "./agent.ts"
-import { inboxGroup, openChecks, outcomeOf, pullRequestAttention, rowState } from "./threadStatus.ts"
+import { inboxGroup, combinedStatus, openChecks, outcomeOf, pullRequestAttention, rowState } from "./threadStatus.ts"
 
 it("shows an unopened result only on an idle thread", () => {
   expect(rowState("idle", false, "completed", undefined)).toBe("unseen_completed")
@@ -65,4 +65,28 @@ it("groups a thread in the inbox by whether it settled, unless it is archived or
   expect(inboxGroup("idle", null)).toBe("ready")
   expect(inboxGroup("idle", settledAt)).toBe("settled")
   expect(inboxGroup("pr_conflicting", settledAt)).toBe("settled")
+})
+
+it("combines pull requests into the least finished status and the worst checks", () => {
+  expect(
+    combinedStatus([
+      { status: "merged", checks: "failing" },
+      { status: "open", checks: "passing" },
+      { status: "closed", checks: "pending" },
+    ]),
+  ).toEqual({ status: "open", checks: "failing" })
+  expect(
+    combinedStatus([
+      { status: "closed", checks: null },
+      { status: "merged", checks: "passing" },
+    ]),
+  ).toEqual({ status: "merged", checks: "passing" })
+  expect(
+    combinedStatus([
+      { status: "open", checks: null },
+      { status: "draft", checks: "pending" },
+    ]),
+  ).toEqual({ status: "draft", checks: "pending" })
+  expect(combinedStatus([{ status: "closed", checks: null }])).toEqual({ status: "closed", checks: null })
+  expect(combinedStatus([])).toBeUndefined()
 })

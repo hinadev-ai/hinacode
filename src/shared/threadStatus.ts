@@ -106,3 +106,17 @@ export const isOpen = (status: PullRequestStatus) => status === "open" || status
 
 export const openChecks = (pullRequest: { status: PullRequestStatus; checks: ChecksStatus | null } | undefined) =>
   pullRequest !== undefined && isOpen(pullRequest.status) ? pullRequest.checks : null
+
+const leastFinishedFirst: ReadonlyArray<PullRequestStatus> = ["draft", "open", "merged", "closed"]
+const worstChecksFirst: ReadonlyArray<ChecksStatus> = ["failing", "pending", "passing"]
+
+export const combinedStatus = (pullRequests: ReadonlyArray<Pick<PullRequest, "status" | "checks">>) => {
+  const status = leastFinishedFirst.find((candidate) =>
+    pullRequests.some((pullRequest) => pullRequest.status === candidate),
+  )
+  if (status === undefined) return undefined
+  const checks = worstChecksFirst.find((candidate) =>
+    pullRequests.some((pullRequest) => pullRequest.checks === candidate),
+  )
+  return { status, checks: checks ?? null }
+}

@@ -1,9 +1,9 @@
-import { RiGitPullRequestLine } from "react-icons/ri"
+import { RiGitPullRequestLine, RiGitRepositoryLine } from "react-icons/ri"
 import { Autocomplete } from "@base-ui/react/autocomplete"
 import { Combobox } from "@base-ui/react/combobox"
 import { Toggle } from "@base-ui/react/toggle"
 import { ToggleGroup } from "@base-ui/react/toggle-group"
-import { RegistryContext, useAtomValue } from "@effect/atom-react"
+import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import { formatForDisplay } from "@tanstack/react-hotkeys"
 import { useNavigate } from "@tanstack/react-router"
 import { cn } from "cn"
@@ -28,7 +28,14 @@ import { flushSync } from "react-dom"
 import { type ModelInfo, presetModels, ProviderId, unlistedModel } from "../../shared/agent.ts"
 import { type AccessBehavior, accessBehavior } from "../../shared/access.ts"
 import type { RpcRequest } from "../../shared/contract.ts"
-import { AccessMode, enabledProviders, type OpenPullRequest, type Project, type Thread } from "../../shared/domain.ts"
+import {
+  AccessMode,
+  enabledProviders,
+  type OpenPullRequest,
+  type Project,
+  type ProjectRepository,
+  type Thread,
+} from "../../shared/domain.ts"
 import { parsePullRequestSelector } from "../../shared/github.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import {
@@ -38,6 +45,8 @@ import {
   defaultBranchAtom,
   type EnvironmentId,
   modelsAtom,
+  noProjectRepositoriesAtom,
+  projectRepositoriesAtom,
   projectsAtom,
   pullRequestsAtom,
   type RpcError,
@@ -62,6 +71,7 @@ import { Button } from "./ui/button.tsx"
 import { Checkbox } from "./ui/checkbox.tsx"
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuRadioGroup,
@@ -79,6 +89,7 @@ import {
   BoltIcon,
   BranchIcon,
   CheckIcon,
+  ChevronDownIcon,
   type IconComponent,
   ShieldIcon,
   ShieldUserIcon,
@@ -782,10 +793,14 @@ function RefInput({
   projectId,
   value,
   onChange,
+  label = m.thread_worktree_ref_label(),
+  placeholder = m.thread_worktree_ref_placeholder(),
 }: {
   projectId: string
   value: string
   onChange: (ref: string) => void
+  label?: string
+  placeholder?: string
 }) {
   const groups = useRefSuggestions(projectId, value)
   const [open, setOpen] = useState(false)
@@ -805,8 +820,8 @@ function RefInput({
       itemToStringValue={(suggestion: RefSuggestion) => suggestion.ref}
     >
       <Autocomplete.Input
-        aria-label={m.thread_worktree_ref_label()}
-        placeholder={m.thread_worktree_ref_placeholder()}
+        aria-label={label}
+        placeholder={placeholder}
         spellCheck={false}
         autoComplete="off"
         onFocus={() => setOpen(true)}
@@ -953,7 +968,8 @@ export function ThreadEnvironmentSwitch({ thread }: { thread: Thread }) {
       : reachable.filter((candidate) => members.every((project) => environmentOf(project) !== candidate))
   const inlineName = (id: EnvironmentId) =>
     id === null ? m.environment_this_machine_inline() : environmentName(id, clouds)
-  const boat = current?.repository !== undefined && !inBrowser() ? current : undefined
+  const boat =
+    current?.repository !== undefined && current.repositories === undefined && !inBrowser() ? current : undefined
   return (
     <>
       <ContextSwitch thread={thread} label={inlineName(environment)} options={options}>
@@ -996,17 +1012,57 @@ export function ThreadEnvironmentSwitch({ thread }: { thread: Thread }) {
 
 function clonableRepository(project: Project | undefined) {
   const [owner, name, ...folder] = project?.repository?.split("/") ?? []
-  if (project === undefined || owner === undefined || name === undefined || folder.length > 0) return null
+  if (
+    project === undefined ||
+    project.repositories !== undefined ||
+    owner === undefined ||
+    name === undefined ||
+    folder.length > 0
+  )
+    return null
   return { rootPath: `https://github.com/${owner}/${name}`, name: project.name }
 }
+
+const MOST_CHECKED_BY_DEFAULT = 8
+
+export const useUsableRepositories = (projectId: string) => {
+  const fromProject = AsyncResult.getOrElse(useAtomValue(projectsAtom), (): ReadonlyArray<Project> => []).find(
+    (project) => project.id === projectId,
+  )?.repositories
+  const listed = AsyncResult.getOrElse(
+    useAtomValue(fromProject === undefined ? noProjectRepositoriesAtom : projectRepositoriesAtom(projectId)),
+    () => null,
+  )
+  if (fromProject === undefined) return undefined
+  return listed?.filter((repository) => unusableReason(repository) === null).map(({ name }) => name) ?? fromProject
+}
+
+export const pickedRepositories = (
+  workspace: Draft["workspace"],
+  usable: ReadonlyArray<string>,
+  remembered: ReadonlyArray<string> | undefined,
+) => {
+  const stillUsable = (names: ReadonlyArray<string>) => names.filter((name) => usable.includes(name))
+  const lastPicked = stillUsable(remembered ?? [])
+  const fallback = lastPicked.length > 0 ? lastPicked : usable.length <= MOST_CHECKED_BY_DEFAULT ? usable : []
+  return stillUsable(workspace?.repositories ?? fallback)
+}
+
+const repositoriesLabel = (count: number) =>
+  count === 0 ? m.thread_workspace_no_repositories() : m.thread_workspace_repositories({ count })
 
 export function WorkspacePicker({ thread, workspace }: { thread: Thread; workspace: Draft["workspace"] }) {
   const currentBranch = AsyncResult.getOrElse(useAtomValue(currentBranchAtom(thread.projectId)), () => "")
   const defaultBranch = AsyncResult.getOrElse(useAtomValue(defaultBranchAtom(thread.projectId)), () => "main")
+  const repositories = useUsableRepositories(thread.projectId)
+  const remembered = AsyncResult.getOrElse(useAtomValue(projectsAtom), (): ReadonlyArray<Project> => []).find(
+    (project) => project.id === thread.projectId,
+  )?.lastRepositories
   const setWorkspace = (next: Draft["workspace"]) => useDrafts.getState().setWorkspace(thread.id, next)
   const mode = workspace?.mode ?? "local"
-  const ref = workspace?.ref ?? currentBranch
+  const ref = workspace?.ref ?? (repositories === undefined ? currentBranch : "")
   const RefIcon = parsePullRequestSelector(ref) ? RiGitPullRequestLine : BranchIcon
+  const startRef = repositories === undefined ? defaultBranch : ""
 
   return (
     <div className="mx-auto mt-1 flex w-full max-w-3xl items-center gap-1 px-1">
@@ -1015,18 +1071,121 @@ export function WorkspacePicker({ thread, workspace }: { thread: Thread; workspa
         className="flex h-7 min-w-0 items-center rounded-full border border-border text-xs text-muted-foreground"
       >
         <div className="flex min-w-0 items-center gap-1.5 pr-2 pl-2.5">
-          <RefIcon aria-hidden className="size-3.5 shrink-0" />
-          <RefInput projectId={thread.projectId} value={ref} onChange={(next) => setWorkspace({ mode, ref: next })} />
+          {repositories !== undefined && mode === "local" ? (
+            <span title={repositories.join(", ")} className="truncate">
+              {m.thread_workspace_repositories({ count: repositories.length })}
+            </span>
+          ) : (
+            <>
+              <RefIcon aria-hidden className="size-3.5 shrink-0" />
+              <RefInput
+                projectId={thread.projectId}
+                value={ref}
+                onChange={(next) => setWorkspace({ ...workspace, mode, ref: next })}
+                {...(repositories === undefined
+                  ? {}
+                  : { label: m.thread_worktree_base_label(), placeholder: m.thread_worktree_base_placeholder() })}
+              />
+            </>
+          )}
         </div>
         <div aria-hidden className="h-4 w-px shrink-0 bg-border" />
         <label className="flex h-full cursor-pointer items-center gap-1.5 rounded-r-full pr-3 pl-2 hover:text-foreground">
           <Checkbox
             checked={mode === "worktree"}
-            onCheckedChange={(checked) => setWorkspace(checked ? { mode: "worktree", ref: defaultBranch } : null)}
+            onCheckedChange={(checked) => setWorkspace(checked ? { mode: "worktree", ref: startRef } : null)}
           />
           {m.thread_worktree_toggle()}
         </label>
       </fieldset>
+      {repositories !== undefined && workspace?.mode === "worktree" && (
+        <RepositoriesPicker
+          projectId={thread.projectId}
+          usable={repositories}
+          remembered={remembered}
+          workspace={workspace}
+          onChange={setWorkspace}
+        />
+      )}
+    </div>
+  )
+}
+
+function RepositoriesPicker({
+  projectId,
+  usable,
+  remembered,
+  workspace,
+  onChange,
+}: {
+  projectId: string
+  usable: ReadonlyArray<string>
+  remembered: ReadonlyArray<string> | undefined
+  workspace: NonNullable<Draft["workspace"]>
+  onChange: (next: Draft["workspace"]) => void
+}) {
+  const picked = pickedRepositories(workspace, usable, remembered)
+  const refreshRepositories = useAtomRefresh(projectRepositoriesAtom(projectId))
+  const toggle = (name: string, checked: boolean) =>
+    onChange({
+      ...workspace,
+      repositories: usable.filter((candidate) => (candidate === name ? checked : picked.includes(candidate))),
+    })
+
+  return (
+    <DropdownMenu onOpenChange={(open) => open && refreshRepositories()}>
+      <DropdownMenuTrigger
+        title={picked.join(", ")}
+        className="flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border px-2.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <RiGitRepositoryLine aria-hidden className="size-3.5 shrink-0" />
+        <span className="truncate">{repositoriesLabel(picked.length)}</span>
+        <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="start" className="w-72">
+        <RepositoryChoices projectId={projectId} usable={usable} picked={picked} onToggle={toggle} />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+const unusableReason = (repository: ProjectRepository) => {
+  if (repository.missing) return m.project_repository_missing()
+  if (!repository.hasCommits) return m.project_repository_no_commits()
+  return repository.ignored ? m.project_repository_ignored() : null
+}
+
+function RepositoryChoices({
+  projectId,
+  usable,
+  picked,
+  onToggle,
+}: {
+  projectId: string
+  usable: ReadonlyArray<string>
+  picked: ReadonlyArray<string>
+  onToggle: (name: string, checked: boolean) => void
+}) {
+  const listed = AsyncResult.getOrElse(useAtomValue(projectRepositoriesAtom(projectId)), () => null)
+  const choices =
+    listed?.map((repository) => ({ name: repository.name, reason: unusableReason(repository) })) ??
+    usable.map((name) => ({ name, reason: null }))
+  return (
+    <div className="max-h-72 scrollbar-gutter-stable overflow-y-auto">
+      {choices.map(({ name, reason }) => (
+        <DropdownMenuCheckboxItem
+          key={name}
+          disabled={reason !== null}
+          checked={reason === null && picked.includes(name)}
+          onCheckedChange={(checked) => onToggle(name, checked)}
+          className="text-xs"
+        >
+          <span className="min-w-0 truncate font-mono" title={name}>
+            {name}
+          </span>
+          {reason !== null && <span className="ml-auto shrink-0 text-muted-foreground">{reason}</span>}
+        </DropdownMenuCheckboxItem>
+      ))}
     </div>
   )
 }

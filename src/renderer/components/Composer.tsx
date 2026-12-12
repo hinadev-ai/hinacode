@@ -62,7 +62,7 @@ import {
   ComposerToolbar,
 } from "./assistant-ui/elements/composer.tsx"
 import { PendingAttachment } from "./AttachmentView.tsx"
-import { ThreadPicker, WorkspacePicker } from "./ComposerControls.tsx"
+import { pickedRepositories, ThreadPicker, useUsableRepositories, WorkspacePicker } from "./ComposerControls.tsx"
 import { ComposerStatusLine } from "./ComposerStatusLine.tsx"
 import type { ComposerInputHandle } from "./ComposerInput.tsx"
 import { ContextRing } from "./ContextRing.tsx"
@@ -102,7 +102,17 @@ const deliver = (
   threadId: string,
   prompt: string,
   sent: Draft,
-  { busy, choosesWorkspace, delivery }: { busy: boolean; choosesWorkspace: boolean; delivery: Delivery },
+  {
+    busy,
+    choosesWorkspace,
+    repositories,
+    delivery,
+  }: {
+    busy: boolean
+    choosesWorkspace: boolean
+    repositories: ReadonlyArray<string> | undefined
+    delivery: Delivery
+  },
 ) => {
   if (busy) {
     return callPromise(delivery === "queue" ? "threads.queue" : "threads.steer", {
@@ -113,7 +123,11 @@ const deliver = (
   }
   const workspace =
     choosesWorkspace && sent.workspace
-      ? { mode: sent.workspace.mode, target: toCheckoutTarget(sent.workspace.ref) }
+      ? {
+          mode: sent.workspace.mode,
+          target: toCheckoutTarget(sent.workspace.ref),
+          ...(repositories === undefined ? {} : { repositories }),
+        }
       : undefined
   return trackSend(threadId, () =>
     callPromise("threads.send", { threadId, prompt, attachments: sent.attachments, workspace }),
@@ -146,7 +160,11 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     return history?.status === "ready" && history.messages.length === 0 && thread.worktreeId === null && !isSidechat
   })
   const isChat = useIsChat(thread.projectId)
-  const inRepository = !AsyncResult.isFailure(useAtomValue(currentBranchAtom(thread.projectId)))
+  const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), (): ReadonlyArray<Project> => [])
+  const usableRepositories = useUsableRepositories(thread.projectId)
+  const multiRepository = usableRepositories !== undefined
+  const rootBranch = useAtomValue(currentBranchAtom(thread.projectId))
+  const inRepository = multiRepository || !AsyncResult.isFailure(rootBranch)
   const choosesWorkspace = unstarted && !isChat && inRepository
   const environment = useThreadEnvironment(thread.id)
   const [error, setError] = useState<string | null>(null)
@@ -168,7 +186,6 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const files = AsyncResult.getOrElse(useAtomValue(filesSource), (): ReadonlyArray<string> => [])
   const refreshFiles = useAtomRefresh(filesSource)
   const threadsById = useThreads((state) => (hasMention ? state.byId : EMPTY_THREADS))
-  const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), (): ReadonlyArray<Project> => [])
   const mentionable = hasMention ? mentionableThreads(thread, Object.values(threadsById), projects) : EMPTY_MENTIONABLE
   const terminalSessions = useTerminals((state) => state.byThreadId[thread.id]?.sessions)
   const terminals = mentionableTerminals(terminalSessions ?? [])
@@ -196,6 +213,18 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
 
   const send = (delivery: Delivery) => {
     if (!canSend) return
+    const repositories =
+      choosesWorkspace && usableRepositories !== undefined && workspace?.mode === "worktree"
+        ? pickedRepositories(
+            workspace,
+            usableRepositories,
+            projects.find((project) => project.id === thread.projectId)?.lastRepositories,
+          )
+        : undefined
+    if (repositories?.length === 0) {
+      setError(m.thread_workspace_repositories_pick())
+      return
+    }
     const sent = useDrafts.getState().take(thread.id)
     const prompt = promptWithComments(promptWithQuotes(sent.text, sent.quotes), sent.comments)
     const question = isSidechat ? null : sidechatQuestion(prompt)
@@ -203,7 +232,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     startSending(async () => {
       const delivered =
         question === null
-          ? deliver(thread.id, prompt, sent, { busy, choosesWorkspace, delivery })
+          ? deliver(thread.id, prompt, sent, { busy, choosesWorkspace, repositories, delivery })
           : askSidechat(thread.id, question, sent.attachments)
       await delivered.catch((cause: unknown) => {
         useDrafts.getState().restore(thread.id, sent)

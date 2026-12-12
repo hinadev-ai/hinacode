@@ -20,6 +20,7 @@ import { windowEntry } from "./lib/windowEntry.ts"
 import { notifyThreadEvent, recordUnseenOutcome } from "./lib/threadNotifications.ts"
 import { notifyDevicesChanged } from "./lib/deviceNotifications.ts"
 import { m } from "./paraglide/messages.js"
+import { getLocale } from "./paraglide/runtime.js"
 import { router } from "./router.tsx"
 import { pullRequestWindowRouter } from "./pullRequestWindowRouter.ts"
 import { openArtifact, useArtifacts } from "./stores/artifacts.ts"
@@ -86,6 +87,13 @@ async function revealArtifact(threadId: string, id: string) {
   else useArtifacts.getState().select(threadId, id)
 }
 
+const REASON_LENGTH = 80
+
+const capReason = (reason: string) => {
+  const line = reason.trim().split("\n", 1)[0] ?? ""
+  return line.length > REASON_LENGTH ? `${line.slice(0, REASON_LENGTH - 1)}…` : line
+}
+
 onPushEvent((event) => {
   switch (event.type) {
     case "thread.updated":
@@ -122,6 +130,14 @@ onPushEvent((event) => {
         event.notice === "timedOut"
           ? m.panel_setup_timed_out({ branch: event.branch })
           : m.panel_setup_background_output({ branch: event.branch }),
+      )
+    case "worktree.removalSkipped":
+      return toast.warning(
+        m.worktree_removal_skipped({
+          repositories: new Intl.ListFormat(getLocale(), { type: "conjunction", style: "narrow" }).format(
+            event.repositories.map(({ name, reason }) => `${name} (${capReason(reason)})`),
+          ),
+        }),
       )
     case "thread.pullRequests":
       return usePullRequests.getState().replace(event.threadId, event.links)

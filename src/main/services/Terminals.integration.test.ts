@@ -9,6 +9,8 @@ import type { PushEvent } from "../../shared/contract.ts"
 import * as Db from "../db/client.ts"
 import { seedThread } from "../db/testing.ts"
 import { Events } from "./Events.ts"
+import { makeProjectEnvironment } from "./projectEnvironment.ts"
+import * as Secrets from "./Secrets.ts"
 import { Terminals, layer as terminalsLayer } from "./Terminals.ts"
 
 class Pushes extends Context.Service<Pushes, PubSub.PubSub<PushEvent>>()("test/Pushes") {}
@@ -17,6 +19,7 @@ const pushes = Effect.runSync(PubSub.unbounded<PushEvent>())
 
 const testLayer = terminalsLayer.pipe(
   Layer.provide(Layer.succeed(Events, Events.of({ publish: (event) => Effect.asVoid(PubSub.publish(pushes, event)) }))),
+  Layer.provideMerge(Secrets.layer.pipe(Layer.provide(Secrets.noKeyring))),
   Layer.provideMerge(Db.layer(":memory:")),
   Layer.provideMerge(Layer.succeed(Pushes, pushes)),
   Layer.provide(NodeServices.layer),
@@ -152,6 +155,23 @@ describe("Terminals", () => {
             if (event.type === "terminal.data" && event.id === session.id) text += event.data
           }
           expect(yield* terminals.list(threadId)).toMatchObject([{ id: session.id, status: "running" }])
+        }).pipe(Effect.scoped),
+      30_000,
+    )
+
+    it.effect(
+      "starts the shell with the project's environment variables",
+      () =>
+        Effect.gen(function* () {
+          const { threadId, projectId } = yield* seedThread({ rootPath: gitRepo("variables") })
+          const environment = yield* makeProjectEnvironment
+          yield* environment.set(projectId, "API_TOKEN", "tok_123")
+          const terminals = yield* Terminals
+          const session = yield* terminals.open({ threadId, cols: 120, rows: 24 })
+
+          const run = yield* outputUntil(session.id, "token=tok_123")
+          yield* run(terminals.write(session.id, 'echo "token=$API_TOKEN"\n'))
+          yield* terminals.close(session.id)
         }).pipe(Effect.scoped),
       30_000,
     )

@@ -13,7 +13,7 @@ import { Messages } from "./Messages.ts"
 import { Projects } from "./Projects.ts"
 import { Settings } from "./Settings.ts"
 import { Threads } from "./Threads.ts"
-import type { CommandError } from "./Git.ts"
+import type { CreateWorktreeError } from "./Worktrees.ts"
 
 interface ExternalSessionList {
   readonly sessions: ReadonlyArray<ExternalSession>
@@ -44,9 +44,7 @@ export class SessionImports extends Context.Service<
   SessionImports,
   {
     readonly list: (projectId: string) => Effect.Effect<ExternalSessionList, PersistenceError | NotFoundError>
-    readonly import: (
-      input: ImportSession,
-    ) => Effect.Effect<Thread, AgentError | PersistenceError | NotFoundError | CommandError>
+    readonly import: (input: ImportSession) => Effect.Effect<Thread, AgentError | CreateWorktreeError>
   }
 >()("hinacode/SessionImports") {}
 

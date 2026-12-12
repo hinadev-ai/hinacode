@@ -379,6 +379,7 @@ export const makePiProvider: Effect.Effect<AgentProvider, never, Scope.Scope> = 
           ],
           cwd: input.cwd,
           env: {
+            ...input.environment,
             HINACODE_MCP_URL: input.mcpServer.url,
             HINACODE_MCP_AUTHORIZATION: input.mcpServer.headers.authorization,
             ...tmpEnv(input.tmpDirectory),

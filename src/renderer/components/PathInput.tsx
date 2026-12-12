@@ -42,9 +42,19 @@ interface PathInputProps {
   readonly placeholder?: string
   readonly required?: boolean
   readonly className?: string
+  readonly onEnter?: () => void
 }
 
-export function PathInput({ id, value, onChange, environment, placeholder, required, className }: PathInputProps) {
+export function PathInput({
+  id,
+  value,
+  onChange,
+  environment,
+  placeholder,
+  required,
+  className,
+  onEnter,
+}: PathInputProps) {
   const suggestions = useDirectorySuggestions(environment, value)
   const [open, setOpen] = useState(false)
   const highlighted = useRef<DirectorySuggestion | undefined>(undefined)
@@ -85,6 +95,11 @@ export function PathInput({ id, value, onChange, environment, placeholder, requi
         onFocus={() => setOpen(true)}
         onBlur={() => setOpen(false)}
         onKeyDown={(event) => {
+          if (event.key === "Enter" && onEnter && !event.nativeEvent.isComposing) {
+            event.preventDefault()
+            if (!showing || highlighted.current === undefined) onEnter()
+            return
+          }
           if (event.key !== "Tab" || event.shiftKey || !showing) return
           const pick = suggestions.find((suggestion) => suggestion.path === highlighted.current?.path) ?? suggestions[0]
           if (!pick || completionOf(pick) === value) return

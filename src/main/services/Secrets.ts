@@ -12,6 +12,8 @@ const rowKey = (name: string) => `${ROW_PREFIX}${name}`
 
 export const threadSecretPrefix = (threadId: string) => `thread.${threadId}.`
 
+export const projectEnvPrefix = (projectId: string) => `project.${projectId}.env.`
+
 export class Keyring extends Context.Service<
   Keyring,
   | { readonly backend: "none"; readonly open: (sealed: Buffer) => string }

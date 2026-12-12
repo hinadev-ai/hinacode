@@ -50,6 +50,7 @@ const input = (accessMode: AccessMode, marker: string): RunTurnInput => {
     mcpServer: { url: mcp!.url, headers: { authorization: "Bearer test" } },
     instructions: AGENT_INSTRUCTIONS,
     unreadablePaths: [],
+    environment: {},
   }
 }
 
@@ -897,6 +898,7 @@ describe.skipIf(muse === undefined)("Muse Code against the real binary", () => {
               prompt: "/probe-echo banana",
               instructions: AGENT_INSTRUCTIONS,
               unreadablePaths: [],
+              environment: {},
               attachments: [],
               cwd,
               tmpDirectory: cwd,

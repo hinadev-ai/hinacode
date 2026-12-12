@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto"
 import { homedir } from "node:os"
-import { extname, isAbsolute, join, resolve, sep } from "node:path"
-import { Cache, Context, Deferred, Effect, FileSystem, Layer, Option, Schema } from "effect"
+import { basename, extname, isAbsolute, join, resolve, sep } from "node:path"
+import { Cache, Context, Deferred, Effect, FileSystem, Layer, Option, Schema, SchemaTransformation } from "effect"
 import type { PlatformError } from "effect/PlatformError"
 import { SqlClient, SqlError, SqlSchema } from "effect/sql"
-import { Project, ProjectAction } from "../../shared/domain.ts"
+import { Project, ProjectAction, type ProjectRepository, RepositoryFolder } from "../../shared/domain.ts"
 import { type GitHubRepository, parseGitHubRepository, type RepositoryVisibility } from "../../shared/github.ts"
+import { isInside } from "../security.ts"
 import { nowIso } from "./clock.ts"
 import {
   NotFoundError,
@@ -17,11 +18,20 @@ import {
   ProjectInWslError,
   ProjectRootDeniedError,
   ProjectRootInvalidError,
+  RepositoryFolderInvalidError,
   persistence,
 } from "./errors.ts"
 import { type CommandError, Git, LONG_TIMEOUT } from "./Git.ts"
 import { Events } from "./Events.ts"
 import { GitHub, type GitHubError } from "./GitHub.ts"
+import {
+  describeRepository,
+  isInsideWorkTree,
+  isRepositoryRoot,
+  isUsable,
+  projectRepositories,
+} from "./childRepositories.ts"
+import type { RepositoryRoot } from "./SourceControl.ts"
 
 interface CreateProject {
   readonly name: string
@@ -68,6 +78,26 @@ export class Projects extends Context.Service<
     readonly remove: (id: string) => Effect.Effect<void, PersistenceError>
     readonly ensureChats: (rootPath: string) => Effect.Effect<Project, PersistenceError | RootError>
     readonly icon: (id: string) => Effect.Effect<string | null, PersistenceError | NotFoundError>
+    readonly repositories: (
+      id: string,
+    ) => Effect.Effect<ReadonlyArray<ProjectRepository>, PersistenceError | NotFoundError>
+    readonly repositoryRoots: (
+      id: string,
+    ) => Effect.Effect<ReadonlyArray<RepositoryRoot>, PersistenceError | NotFoundError>
+    readonly addRepositoryFolder: (
+      id: string,
+      path: string,
+    ) => Effect.Effect<
+      ProjectRepository,
+      PersistenceError | NotFoundError | RepositoryFolderInvalidError | ProjectInWslError
+    >
+    readonly removeRepositoryFolder: (id: string, name: string) => Effect.Effect<void, PersistenceError | NotFoundError>
+    readonly rememberRepositories: (id: string, names: ReadonlyArray<string>) => Effect.Effect<void, PersistenceError>
+    readonly setRepositoryIgnored: (
+      id: string,
+      name: string,
+      ignored: boolean,
+    ) => Effect.Effect<void, PersistenceError | NotFoundError>
   }
 >()("hinacode/Projects") {}
 
@@ -75,7 +105,7 @@ const HOME_PREFIX = sep === "\\" ? /^~(?=$|[\\/])/ : /^~(?=$|\/)/
 
 const WSL_SHARE = /^\\\\wsl(?:\.localhost|\$)\\/i
 
-const resolveRoot = (rootPath: string) => {
+const resolveRoot = (rootPath: string): Effect.Effect<string, ProjectInWslError | ProjectRootInvalidError> => {
   const expanded = rootPath.trim().replace(HOME_PREFIX, homedir())
   if (WSL_SHARE.test(expanded)) return Effect.fail(new ProjectInWslError({ rootPath }))
   return isAbsolute(expanded)
@@ -111,7 +141,21 @@ const ProjectRow = Schema.Struct({
   ...Project.fields,
   linearReview: Schema.BooleanFromBit,
   actions: Schema.fromJsonString(Schema.Array(ProjectAction)),
+  repositoryFolders: Schema.fromJsonString(Schema.Array(RepositoryFolder)),
+  ignoredRepositories: Schema.fromJsonString(Schema.Array(Schema.String)),
+  lastRepositories: Schema.NullOr(Schema.fromJsonString(Schema.Array(Schema.String))).pipe(
+    Schema.decodeTo(
+      Schema.optionalKey(Schema.Array(Schema.String)),
+      SchemaTransformation.transformOptional<ReadonlyArray<string>, ReadonlyArray<string> | null>({
+        decode: Option.flatMap(Option.fromNullOr),
+        encode: (names) => Option.some(Option.getOrNull(names)),
+      }),
+    ),
+  ),
 })
+
+const uniqueName = (base: string, taken: ReadonlyArray<string>) =>
+  [base, ...taken.map((_, index) => `${base}-${index + 2}`)].find((name) => !taken.includes(name)) ?? base
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
@@ -120,6 +164,7 @@ const make = Effect.gen(function* () {
   const github = yield* GitHub
   const events = yield* Events
   const cloneCancels = new Map<string, Deferred.Deferred<void>>()
+  const gitContext = yield* Effect.context<Git | FileSystem.FileSystem>()
 
   const findAll = SqlSchema.findAll({
     Request: Schema.Void,
@@ -156,7 +201,12 @@ const make = Effect.gen(function* () {
       }),
       Effect.orElseSucceed(() => undefined),
     )
-  const repositories = yield* Cache.make({ lookup: repositoryOf, capacity: 256 })
+  const repositoryNames = yield* Cache.make({ lookup: repositoryOf, capacity: 256 })
+
+  const repositoriesOf = (project: Project) =>
+    project.kind === "chats"
+      ? Effect.succeed([])
+      : projectRepositories(project.rootPath, project).pipe(Effect.provideContext(gitContext))
 
   const ensureDirectory = (rootPath: string) =>
     fs.stat(rootPath).pipe(
@@ -176,21 +226,23 @@ const make = Effect.gen(function* () {
   const insert = (input: CreateProject) =>
     Effect.gen(function* () {
       const now = yield* nowIso
-      const { linearReview, actions, ...row }: Project = {
+      const { linearReview, actions, repositoryFolders, ignoredRepositories, ...row }: Project = {
         id: randomUUID(),
         ...input,
         linearReview: false,
         kind: "folder",
         actions: [],
+        repositoryFolders: [],
+        ignoredRepositories: [],
         createdAt: now,
         updatedAt: now,
       }
       yield* sql`INSERT INTO project ${sql.insert(row)}`.pipe(
         Effect.mapError(mapWriteError("projects.create", input.rootPath)),
       )
-      yield* Cache.invalidate(repositories, input.rootPath)
+      yield* Cache.invalidate(repositoryNames, input.rootPath)
       yield* events.publish({ type: "projects.changed" })
-      return { ...row, linearReview, actions }
+      return { ...row, linearReview, actions, repositoryFolders, ignoredRepositories }
     })
 
   const publish = (rootPath: string, visibility: RepositoryVisibility) =>
@@ -232,8 +284,17 @@ const make = Effect.gen(function* () {
       Effect.forEach(
         projects,
         (project) =>
-          Cache.get(repositories, project.rootPath).pipe(
-            Effect.map((repository) => (repository === undefined ? project : { ...project, repository })),
+          Effect.all({
+            repository: Cache.get(repositoryNames, project.rootPath),
+            usable: repositoriesOf(project).pipe(
+              Effect.map((repositories) => repositories.filter(isUsable).map(({ name }) => name)),
+            ),
+          }).pipe(
+            Effect.map(({ repository, usable }) => ({
+              ...project,
+              ...(repository === undefined ? {} : { repository }),
+              ...(usable.length === 0 ? {} : { repositories: usable }),
+            })),
           ),
         { concurrency: "unbounded" },
       ),
@@ -316,8 +377,8 @@ const make = Effect.gen(function* () {
             updated_at = ${next.updatedAt}
         WHERE id = ${next.id}
       `.pipe(Effect.mapError(mapWriteError("projects.update", next.rootPath)))
-      yield* Cache.invalidate(repositories, current.rootPath)
-      yield* Cache.invalidate(repositories, next.rootPath)
+      yield* Cache.invalidate(repositoryNames, current.rootPath)
+      yield* Cache.invalidate(repositoryNames, next.rootPath)
       yield* events.publish({ type: "projects.changed" })
       return next
     })
@@ -340,7 +401,87 @@ const make = Effect.gen(function* () {
       return null
     })
 
+  const repositories = (id: string) => get(id).pipe(Effect.flatMap(repositoriesOf))
+
+  const repositoryRoots = (id: string) =>
+    Effect.gen(function* () {
+      const project = yield* get(id)
+      const usable = (yield* repositoriesOf(project)).filter(isUsable)
+      return usable.length === 0
+        ? [{ path: project.rootPath, folder: null }]
+        : usable.map(({ path, name }) => ({ path, folder: name }))
+    })
+
+  const saveRepositorySettings = (project: Project) =>
+    Effect.gen(function* () {
+      yield* sql`
+        UPDATE project
+        SET repository_folders = ${JSON.stringify(project.repositoryFolders)},
+            ignored_repositories = ${JSON.stringify(project.ignoredRepositories)}, updated_at = ${yield* nowIso}
+        WHERE id = ${project.id}
+      `.pipe(Effect.mapError(persistence("projects.saveRepositorySettings")))
+      yield* events.publish({ type: "projects.changed" })
+    })
+
+  const addRepositoryFolder = (id: string, input: string) =>
+    Effect.gen(function* () {
+      const project = yield* get(id)
+      const path = yield* resolveRoot(input).pipe(
+        Effect.catchTag("ProjectRootInvalidError", () =>
+          Effect.fail(new RepositoryFolderInvalidError({ path: input, reason: "relative" })),
+        ),
+      )
+      const refuse = (reason: RepositoryFolderInvalidError["reason"]) =>
+        Effect.fail(new RepositoryFolderInvalidError({ path, reason }))
+      const rootIsRepository = yield* isRepositoryRoot(project.rootPath).pipe(Effect.provideContext(gitContext))
+      if (!rootIsRepository && (yield* isInsideWorkTree(project.rootPath).pipe(Effect.provideContext(gitContext)))) {
+        return yield* refuse("projectIsRepository")
+      }
+      if (isInside(project.rootPath, path)) return yield* refuse("insideProject")
+      if (!(yield* isRepositoryRoot(path).pipe(Effect.provideContext(gitContext))))
+        return yield* refuse("notRepository")
+      if (project.repositoryFolders.some((folder) => folder.path === path)) return yield* refuse("alreadyAdded")
+      const taken = [
+        ...(rootIsRepository ? [basename(project.rootPath)] : []),
+        ...(yield* repositoriesOf(project)).map(({ name }) => name),
+      ]
+      const folder = { name: uniqueName(basename(path).replaceAll(/[\\/]|\.\./g, "-"), taken), path }
+      yield* saveRepositorySettings({ ...project, repositoryFolders: [...project.repositoryFolders, folder] })
+      return yield* describeRepository(folder, "added", project).pipe(Effect.provideContext(gitContext))
+    })
+
+  const removeRepositoryFolder = (id: string, name: string) =>
+    Effect.gen(function* () {
+      const project = yield* get(id)
+      if (!project.repositoryFolders.some((folder) => folder.name === name)) {
+        return yield* new NotFoundError({ entity: "repository", id: name })
+      }
+      yield* saveRepositorySettings({
+        ...project,
+        repositoryFolders: project.repositoryFolders.filter((folder) => folder.name !== name),
+      })
+    })
+
+  const setRepositoryIgnored = (id: string, name: string, ignored: boolean) =>
+    Effect.gen(function* () {
+      const project = yield* get(id)
+      const others = project.ignoredRepositories.filter((ignoredName) => ignoredName !== name)
+      yield* saveRepositorySettings({ ...project, ignoredRepositories: ignored ? [...others, name] : others })
+    })
+
+  const rememberRepositories = (id: string, names: ReadonlyArray<string>) =>
+    sql`UPDATE project SET last_repositories = ${JSON.stringify(names)} WHERE id = ${id}`.pipe(
+      Effect.mapError(persistence("projects.rememberRepositories")),
+      Effect.andThen(events.publish({ type: "projects.changed" })),
+    )
+
   return Projects.of({
+    repositories,
+    repositoryRoots,
+    rememberRepositories,
+    addRepositoryFolder,
+    removeRepositoryFolder,
+    setRepositoryIgnored,
     list,
     listWithRepositories,
     get,

@@ -2,7 +2,7 @@ import { useAtomSuspense } from "@effect/atom-react"
 import { cn } from "cn"
 import { Cause } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Suspense, useDeferredValue } from "react"
+import { Suspense, useDeferredValue, useState } from "react"
 import type { ChangesScope, Thread } from "../../shared/domain.ts"
 import { useThreadChanges } from "../lib/threadChanges.ts"
 import { isBinaryPatch, lineCounts } from "../lib/patch.ts"
@@ -16,6 +16,7 @@ import { FileDiffRow, fileStatusMark } from "./FilePatch.tsx"
 import { LineCounts } from "./LineCounts.tsx"
 import { useUi } from "../stores/ui.ts"
 import { Button } from "./ui/button.tsx"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select.tsx"
 import { Tabs, TabsList, TabsTrigger } from "./ui/tabs.tsx"
 import { FileTextIcon, RefreshIcon } from "@hinacode/icons"
 
@@ -80,12 +81,25 @@ const splitPatch = (patch: string, paths: ReadonlyArray<string>) => {
   return byPath
 }
 
+const repositoryOf = (path: string, names: ReadonlyArray<string>) =>
+  names
+    .filter((name) => path.startsWith(`${name}/`))
+    .reduce<string | null>(
+      (longest, name) => (longest !== null && longest.length >= name.length ? longest : name),
+      null,
+    )
+
+const ALL_REPOSITORIES = ""
+
 export function ThreadDiff({ thread }: { thread: Thread }) {
   const worktree = useWorktrees((state) => (thread.worktreeId ? state.byId[thread.worktreeId] : undefined))
   const hasWorktree = worktree !== undefined && worktree.status !== "removed"
   const scope = useUi((state) => state.changesScopes[thread.id]) ?? (hasWorktree ? "worktree" : "turn")
   const setScope = useUi((state) => state.setChangesScope)
   const shownScope = useDeferredValue(scope)
+  const names = worktree?.repositories.map((repository) => repository.name) ?? []
+  const [picked, setPicked] = useState(ALL_REPOSITORIES)
+  const repository = names.includes(picked) ? picked : null
 
   return (
     <div className="flex flex-col gap-3 p-4">
@@ -95,18 +109,60 @@ export function ThreadDiff({ thread }: { thread: Thread }) {
           <TabsTrigger value="turn">{m.diff_scope_turn()}</TabsTrigger>
         </TabsList>
       </Tabs>
+      {names.length > 1 && <RepositoryFilter names={names} value={repository} onChange={setPicked} />}
       <ChangesList
         thread={thread}
         scope={shownScope}
         stale={shownScope !== scope}
+        filter={repository === null ? null : { repository, names }}
         baseLabel={
-          shownScope === "worktree" && worktree
-            ? m.diff_base_worktree({ baseRef: worktree.baseRef })
-            : m.diff_base_turn()
+          shownScope !== "worktree" || !worktree
+            ? m.diff_base_turn()
+            : worktree.repositories.length > 0
+              ? m.diff_base_repositories()
+              : m.diff_base_worktree({ baseRef: worktree.baseRef })
         }
       />
     </div>
   )
+}
+
+function RepositoryFilter({
+  names,
+  value,
+  onChange,
+}: {
+  names: ReadonlyArray<string>
+  value: string | null
+  onChange: (name: string) => void
+}) {
+  const items = [
+    { value: ALL_REPOSITORIES, label: m.diff_all_repositories() },
+    ...names.map((name) => ({ value: name, label: name })),
+  ]
+  return (
+    <Select
+      items={items}
+      value={value ?? ALL_REPOSITORIES}
+      onValueChange={(next) => onChange(next ?? ALL_REPOSITORIES)}
+    >
+      <SelectTrigger size="sm" aria-label={m.diff_repository_filter()} className="max-w-full min-w-40 text-xs">
+        <SelectValue className="truncate" />
+      </SelectTrigger>
+      <SelectContent>
+        {items.map((item) => (
+          <SelectItem key={item.value} value={item.value} className="text-xs">
+            <span className={cn("truncate", item.value !== ALL_REPOSITORIES && "font-mono")}>{item.label}</span>
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
+
+interface RepositoryFilterChoice {
+  readonly repository: string
+  readonly names: ReadonlyArray<string>
 }
 
 interface ChangesListProps {
@@ -114,9 +170,10 @@ interface ChangesListProps {
   readonly scope: ChangesScope
   readonly stale: boolean
   readonly baseLabel: string
+  readonly filter: RepositoryFilterChoice | null
 }
 
-function ChangesList({ thread, scope, stale, baseLabel }: ChangesListProps) {
+function ChangesList({ thread, scope, stale, baseLabel, filter }: ChangesListProps) {
   const { changes, refresh } = useThreadChanges(thread, scope)
 
   return (
@@ -134,13 +191,21 @@ function ChangesList({ thread, scope, stale, baseLabel }: ChangesListProps) {
         </Button>
       </div>
       <Suspense fallback={<p className="animate-reveal text-xs text-muted-foreground">{m.diff_loading()}</p>}>
-        <ChangedFiles key={scope} thread={thread} scope={scope} />
+        <ChangedFiles key={scope} thread={thread} scope={scope} filter={filter} />
       </Suspense>
     </section>
   )
 }
 
-function ChangedFiles({ thread, scope }: { thread: Thread; scope: ChangesScope }) {
+function ChangedFiles({
+  thread,
+  scope,
+  filter,
+}: {
+  thread: Thread
+  scope: ChangesScope
+  filter: RepositoryFilterChoice | null
+}) {
   const changes = useAtomSuspense(threadChangesAtom(`${thread.id}\n${scope}`), { includeFailure: true })
   const root = useThreadRoot(thread)
   const openPath = useUi((state) => state.changesPath)
@@ -158,13 +223,17 @@ function ChangedFiles({ thread, scope }: { thread: Thread; scope: ChangesScope }
       <p className="text-xs text-muted-foreground">{scope === "worktree" ? m.diff_no_worktree() : m.diff_no_turn()}</p>
     )
   }
-  if (result.files.length === 0) return <p className="text-xs text-muted-foreground">{m.diff_empty()}</p>
+  const files =
+    filter === null
+      ? result.files
+      : result.files.filter((file) => repositoryOf(file.path, filter.names) === filter.repository)
+  if (files.length === 0) return <p className="text-xs text-muted-foreground">{m.diff_empty()}</p>
 
   let added = 0
   let removed = 0
-  for (const diff of diffs.values()) {
-    added += diff.added
-    removed += diff.removed
+  for (const file of files) {
+    added += diffs.get(file.path)?.added ?? 0
+    removed += diffs.get(file.path)?.removed ?? 0
   }
   const openFile = (path: string) => {
     if (root !== undefined) openFileTab(thread.id, { root: root.path, path, mode: "preview" })
@@ -173,10 +242,10 @@ function ChangedFiles({ thread, scope }: { thread: Thread; scope: ChangesScope }
   return (
     <>
       <p className="text-xs text-muted-foreground">
-        {m.diff_summary({ count: result.files.length })} <LineCounts added={added} removed={removed} />
+        {m.diff_summary({ count: files.length })} <LineCounts added={added} removed={removed} />
       </p>
       <ul className="flex flex-col gap-0.5">
-        {result.files.map((file) => (
+        {files.map((file) => (
           <FileDiffRow
             key={file.path}
             path={file.path}

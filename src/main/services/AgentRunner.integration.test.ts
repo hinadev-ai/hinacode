@@ -40,6 +40,7 @@ import * as Attachments from "./Attachments.ts"
 import * as Messages from "./Messages.ts"
 import { agentPidsOf } from "./Ports.ts"
 import * as Projects from "./Projects.ts"
+import { makeProjectEnvironment } from "./projectEnvironment.ts"
 import * as PullRequests from "./PullRequests.ts"
 import { PullRequestWatcher, layer as watcherLayer } from "./PullRequestWatcher.ts"
 import { Secrets, layer as secretsLayer, noKeyring } from "./Secrets.ts"
@@ -70,6 +71,8 @@ interface Probe {
   readonly warms: Array<SessionInput>
   readonly modelLists: Array<ProviderId>
   readonly setSettings: (patch: Partial<SettingsValue>) => Promise<void>
+  readonly setProjectVariable: (name: string, value: string) => Promise<void>
+  readonly addRepositoryFolder: (path: string) => Promise<void>
   readonly decisions: Array<{ readonly requestId: string; readonly decision: ApprovalDecision; readonly note?: string }>
   readonly steers: Array<{ readonly text: string; readonly priority: SteerPriority }>
   readonly refusals: Array<string>
@@ -194,10 +197,10 @@ const withPreparingThread = async (
   const domain = Layer.mergeAll(
     Threads.layer.pipe(
       Layer.provideMerge(Scratch.layer(join(dir, "scratch"), { tmpRoot: join(dir, "tmp") })),
-      Layer.provideMerge(secretsLayer.pipe(Layer.provide(noKeyring))),
       Layer.provide(Terminals.layer),
       Layer.provideMerge(Worktrees.layer),
       Layer.provideMerge(Projects.layer),
+      Layer.provideMerge(secretsLayer.pipe(Layer.provide(noKeyring))),
       Layer.provideMerge(AgentAccounts.layer),
       Layer.provideMerge(Settings.layer(dir)),
     ),
@@ -474,14 +477,14 @@ const withPreparingThread = async (
             }),
             Layer.succeed(Threads.Threads, {
               ...threads,
-              captureWorkingTree: (cwd) =>
+              captureWorkingTree: (thread, folder) =>
                 Effect.gen(function* () {
                   if (holdSnapshot) {
                     holdSnapshot = false
                     snapshotting.resolve()
                     yield* Effect.promise(() => snapshotReady.promise)
                   }
-                  return yield* threads.captureWorkingTree(cwd)
+                  return yield* threads.captureWorkingTree(thread, folder)
                 }),
             }),
             SourceControl.layer.pipe(
@@ -598,6 +601,16 @@ const withPreparingThread = async (
         modelLists,
         setSettings: (patch) =>
           domainRuntime.runPromise(Settings.Settings.use((settings) => settings.set(patch)).pipe(Effect.asVoid)),
+        setProjectVariable: (name, value) =>
+          domainRuntime.runPromise(
+            Effect.flatMap(makeProjectEnvironment, (environment) => environment.set(thread.projectId, name, value)),
+          ),
+        addRepositoryFolder: (path) =>
+          domainRuntime.runPromise(
+            Projects.Projects.use((projects) => projects.addRepositoryFolder(thread.projectId, path)).pipe(
+              Effect.asVoid,
+            ),
+          ),
         decisions,
         steers,
         refusals,
@@ -946,6 +959,53 @@ it("tells the agent the branch and paths it works in", async () => {
   remote: \`(none)\`
   platform: ${process.platform}
 `)
+  })
+})
+
+it("tells an agent working in the project's repository where each added repository is", async () => {
+  await withPreparingThread(async (probe) => {
+    probe.release()
+    const sdk = join(dirname(probe.root), "sdk")
+    execFileSync("git", ["init", "-q", "-b", "main", sdk])
+    execFileSync("git", [
+      "-C",
+      sdk,
+      "-c",
+      "user.email=t@t",
+      "-c",
+      "user.name=t",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "init",
+    ])
+    await probe.addRepositoryFolder(sdk)
+    const local = await Effect.runPromise(
+      probe.threads.create({ projectId: probe.thread.projectId, title: "Local", provider: "claude", model: "test" }),
+    )
+
+    await Effect.runPromise(probe.runner.send(local.id, "accepted input", []))
+    await expect.poll(() => probe.turns.find((turn) => turn.input.threadId === local.id)).toBeDefined()
+
+    const instructions = probe.turns.find((turn) => turn.input.threadId === local.id)?.input.instructions
+    expect(instructions).toContain(`current project path: \`${probe.root}\``)
+    expect(instructions).toContain(`- \`repo\` at \`${probe.root}\`: branch \`main\``)
+    expect(instructions).toContain(`- \`sdk\` at \`${sdk}\`: branch \`main\``)
+  })
+})
+
+it("hands the agent the project's environment variables, and tells it only their names", async () => {
+  await withPreparingThread(async (probe) => {
+    await probe.setProjectVariable("API_TOKEN", "tok_123")
+    probe.release()
+    await Effect.runPromise(probe.runner.send(probe.thread.id, "accepted input", []))
+    await probe.idle
+
+    const input = probe.turns[0]?.input
+    expect(input?.environment).toStrictEqual({ API_TOKEN: "tok_123" })
+    expect(input?.instructions).toContain("project environment variables: API_TOKEN")
+    expect(input?.instructions).not.toContain("tok_123")
   })
 })
 

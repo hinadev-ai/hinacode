@@ -20,10 +20,10 @@ import * as Secrets from "./Secrets.ts"
 
 const testLayer = threadsLayer.pipe(
   Layer.provideMerge(Scratch.layer(mkdtempSync(join(tmpdir(), "kk-scratch-")))),
-  Layer.provideMerge(Secrets.layer.pipe(Layer.provide(Secrets.noKeyring))),
   Layer.provide(Terminals.layer),
   Layer.provideMerge(Worktrees.layer),
   Layer.provideMerge(projectsLayer),
+  Layer.provideMerge(Secrets.layer.pipe(Layer.provide(Secrets.noKeyring))),
   Layer.provideMerge(accountsLayer),
   Layer.provideMerge(Layer.suspend(() => settingsLayer(mkdtempSync(join(tmpdir(), "kk-accounts-settings-"))))),
   Layer.provide(

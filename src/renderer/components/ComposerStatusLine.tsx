@@ -9,7 +9,13 @@ import { m } from "../paraglide/messages.js"
 import { usePullRequests } from "../stores/pullRequests.ts"
 import { useUi } from "../stores/ui.ts"
 import { useActiveWorktree } from "./ArchiveDialog.tsx"
-import { StatusIcon, statusIndicator } from "./ThreadPullRequests.tsx"
+import {
+  checksIndicator,
+  combinedStatusLabel,
+  StatusIcon,
+  statusIndicator,
+  useCombinedStatus,
+} from "./ThreadPullRequests.tsx"
 import { BranchIcon, CloudIcon, LaptopIcon, StackIcon } from "@hinacode/icons"
 
 const statusLabel = {
@@ -29,6 +35,8 @@ export function ComposerStatusLine({ thread, folderMissing = false }: { thread: 
   const links = usePullRequests((state) => state.byThreadId[thread.id] ?? noLinks)
   const urls = links.map((link) => link.url)
   const pullRequests = useAtomValue(pullRequestStatusesAtom(environment, urls))
+  const combined = useCombinedStatus(thread.id, pullRequests)
+  const FailingIcon = checksIndicator.failing.Icon
   const branch = worktree?.branch ?? rootBranch
   const EnvironmentIcon = environment === null ? LaptopIcon : CloudIcon
 
@@ -61,11 +69,28 @@ export function ComposerStatusLine({ thread, folderMissing = false }: { thread: 
             <button
               type="button"
               onClick={() => useUi.getState().showView(thread.id, "pullRequests", { focus: true })}
-              className="flex shrink-0 items-center gap-1 rounded-sm tabular-nums outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className={cn(
+                "flex shrink-0 items-center gap-1 rounded-sm tabular-nums outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                combined && statusIndicator[combined.status].className,
+              )}
             >
-              <StackIcon aria-hidden className="size-3" />
+              {combined ? (
+                <StatusIcon status={combined.status} className="size-3" />
+              ) : (
+                <StackIcon aria-hidden className="size-3" />
+              )}
               <span aria-hidden>{urls.length}</span>
-              <span className="sr-only">{m.sidebar_pull_request_stack({ count: String(urls.length) })}</span>
+              {combined?.checks === "failing" && (
+                <FailingIcon aria-hidden className={cn("size-3", checksIndicator.failing.className)} />
+              )}
+              <span className="sr-only">
+                {combined
+                  ? m.sidebar_pull_request_combined({
+                      count: String(urls.length),
+                      state: combinedStatusLabel(combined),
+                    })
+                  : m.sidebar_pull_request_stack({ count: String(urls.length) })}
+              </span>
             </button>
           )
         )}

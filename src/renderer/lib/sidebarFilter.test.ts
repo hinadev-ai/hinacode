@@ -12,6 +12,8 @@ const project = (id: string, environmentId?: string): Project => ({
   linearReview: false,
   kind: "folder",
   actions: [],
+  repositoryFolders: [],
+  ignoredRepositories: [],
   createdAt: "2026-10-15T00:00:00.000Z",
   updatedAt: "2026-10-15T00:00:00.000Z",
   ...(environmentId === undefined ? {} : { environmentId }),
