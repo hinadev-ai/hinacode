@@ -8,10 +8,8 @@ import {
   useActionState,
   useState,
 } from "react"
-import { createBotAtom } from "../lib/rpc.ts"
-import { useClouds } from "../lib/environments.ts"
+import { createBotAtom, type EnvironmentId } from "../lib/rpc.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
-import { inBrowser } from "../lib/runtime.ts"
 import { startThread } from "../lib/startThread.ts"
 import { m } from "../paraglide/messages.js"
 import { Button } from "./ui/button.tsx"
@@ -27,6 +25,7 @@ import {
 import { Field, FieldError, FieldGroup, FieldLabel } from "./ui/field.tsx"
 import { Input } from "./ui/input.tsx"
 import { Textarea } from "./ui/textarea.tsx"
+import { useDefaultEnvironment, WhereField } from "./WhereField.tsx"
 
 interface BotDialogProps {
   readonly open: boolean
@@ -57,13 +56,14 @@ const submitOnEnter = (event: KeyboardEvent<HTMLTextAreaElement>) => {
 function BotForm({ onCreated }: { onCreated: () => void }) {
   const createBot = useAtomSet(createBotAtom, { mode: "promise" })
   const navigate = useNavigate()
-  const clouds = useClouds()
+  const defaultEnvironment = useDefaultEnvironment()
+  const [environment, setEnvironment] = useState<EnvironmentId>(defaultEnvironment)
   const [name, setName] = useState("")
 
   const [error, submit, isPending] = useActionState(async (_: string | null, form: FormData) => {
     try {
       const bot = await createBot({
-        environment: inBrowser() ? (clouds[0]?.id ?? null) : null,
+        environment,
         name: name.trim(),
         purpose: String(form.get("purpose") ?? "").trim(),
       })
@@ -110,6 +110,7 @@ function BotForm({ onCreated }: { onCreated: () => void }) {
             placeholder={m.bot_purpose_placeholder()}
           />
         </Field>
+        <WhereField editable value={environment} onChange={setEnvironment} />
       </FieldGroup>
       {error && <FieldError>{error}</FieldError>}
       <DialogFooter>

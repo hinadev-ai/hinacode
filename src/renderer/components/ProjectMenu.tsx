@@ -1,6 +1,8 @@
+import { useAtomSet } from "@effect/atom-react"
 import { Fragment, type RefObject, useState } from "react"
 import type { Project } from "../../shared/domain.ts"
 import { environmentName, environmentOf, useClouds } from "../lib/environments.ts"
+import { updateProjectAtom } from "../lib/rpc.ts"
 import { assignGroup, createGroup } from "../lib/sidebarGroups.ts"
 import { useSidebarGroups } from "../lib/useSidebarGroups.ts"
 import { m } from "../paraglide/messages.js"
@@ -10,6 +12,7 @@ import { DeleteProjectDialog } from "./DeleteProjectDialog.tsx"
 import { GroupNameDialog } from "./GroupNameDialog.tsx"
 import { OpenWithSubmenu } from "./OpenWith.tsx"
 import { ProjectDialog } from "./ProjectDialog.tsx"
+import { RenameDialog } from "./RenameDialog.tsx"
 import { Button } from "./ui/button.tsx"
 import {
   DropdownMenu,
@@ -26,7 +29,7 @@ import {
 } from "./ui/dropdown-menu.tsx"
 import { CloseIcon, FolderMoveIcon, ImportIcon, MoreIcon, PencilIcon, PlusIcon, TrashIcon } from "@hinacode/icons"
 
-type Action = "edit" | "newThread" | "importSession" | "delete"
+type Action = "edit" | "rename" | "newThread" | "importSession" | "delete"
 
 interface Picked {
   readonly action: Action
@@ -48,6 +51,7 @@ export function ProjectMenu({ rowKey, projects, open, onOpenChange, onNewThread,
   const clouds = useClouds()
   const [, updateGroups] = useSidebarGroups()
   const [dialog, setDialog] = useState<Choice | null>(null)
+  const updateProject = useAtomSet(updateProjectAtom, { mode: "promise" })
 
   const choose = (choice: Choice) => {
     if (choice.action === "newThread") onNewThread(choice.project)
@@ -99,6 +103,14 @@ export function ProjectMenu({ rowKey, projects, open, onOpenChange, onNewThread,
       {projects.map((project) => (
         <Fragment key={project.id}>
           <ProjectDialog project={project} open={isOpen("edit", project)} onOpenChange={closeDialog} />
+          <RenameDialog
+            name={project.name}
+            onRename={async (name) => {
+              await updateProject({ id: project.id, name })
+            }}
+            open={isOpen("rename", project)}
+            onOpenChange={closeDialog}
+          />
           <DeleteProjectDialog
             project={project}
             open={isOpen("delete", project)}
@@ -162,6 +174,12 @@ function ProjectMenuItems({ project, onPick }: { project: Project; onPick: (pick
         <DropdownMenuItem onClick={() => onPick({ action: "edit", project })}>
           <PencilIcon aria-hidden />
           {m.sidebar_project_edit()}
+        </DropdownMenuItem>
+      )}
+      {project.kind === "bot" && (
+        <DropdownMenuItem onClick={() => onPick({ action: "rename", project })}>
+          <PencilIcon aria-hidden />
+          {m.sidebar_group_rename()}
         </DropdownMenuItem>
       )}
       <DropdownMenuItem onClick={() => onPick({ action: "newThread", project })}>

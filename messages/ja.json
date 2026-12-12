@@ -517,6 +517,7 @@
   "error_persistence": "ローカルデータベースの読み書きに失敗しました。再試行してください。解消しない場合は HinaCode を再起動してください。",
   "error_project_path_taken": "このフォルダはすでに別のプロジェクトで使用されています。",
   "error_project_root_invalid": "このパスはファイルか、完全なパスではありません。~/code/app のようなフォルダのパスを入力してください。",
+  "error_bot_name_invalid": "ボットの名前は 1 行で 1〜64 文字にし、前後に空白を入れないでください。",
   "error_project_root_denied": "このフォルダを使用する権限がありません。~/code/app のような書き込み可能なフォルダを選択してください。",
   "error_project_in_wsl": "このフォルダは WSL の中にあります。WSL で npx hinacode serve --host 127.0.0.1 を実行し、「設定 > 接続」で追加してから、そのマシンで ~/code/app としてプロジェクトを追加してください。",
   "error_project_folder_not_empty": "このフォルダにはすでに別のファイルがあります。空のフォルダか新しいパスを選択してください。",
