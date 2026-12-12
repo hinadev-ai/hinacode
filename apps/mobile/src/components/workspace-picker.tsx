@@ -240,7 +240,7 @@ const styles = StyleSheet.create({
   chip: {
     minHeight: CHIP_HEIGHT,
     paddingVertical: 4,
-    flexShrink: 1,
+    maxWidth: "50%",
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
