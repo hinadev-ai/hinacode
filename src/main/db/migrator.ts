@@ -57,6 +57,7 @@ import environmentHostKey from "./migrations/0055_environment_host_key.ts"
 import remoteDeviceSource from "./migrations/0056_remote_device_source.ts"
 import antigravityProvider from "./migrations/0057_antigravity_provider.ts"
 import botProjectKind from "./migrations/0058_bot_project_kind.ts"
+import botItem from "./migrations/0059_bot_item.ts"
 
 const run = Migrator.make({})
 
@@ -119,6 +120,7 @@ export const runMigrations = run({
     "56_remote_device_source": remoteDeviceSource,
     "57_antigravity_provider": antigravityProvider,
     "58_bot_project_kind": botProjectKind,
+    "59_bot_item": botItem,
   }),
 }).pipe(
   Effect.tap((ran) =>

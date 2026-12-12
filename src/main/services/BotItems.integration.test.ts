@@ -1,0 +1,158 @@
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterAll, expect, layer } from "@effect/vitest"
+import { Effect, Layer, Queue, Stream } from "effect"
+import { SqlClient } from "effect/sql"
+import { type AgentEvent, unlistedModel } from "../../shared/agent.ts"
+import type { PushEvent } from "../../shared/contract.ts"
+import { ClaudeProvider } from "../agents/claude/index.ts"
+import { CodexProvider } from "../agents/codex/index.ts"
+import { MuseProvider } from "../agents/muse/index.ts"
+import { MagpieProvider } from "../agents/magpie/index.ts"
+import { OpencodeProvider } from "../agents/opencode/index.ts"
+import { PiProvider } from "../agents/pi/index.ts"
+import { AntigravityProvider } from "../agents/antigravity/index.ts"
+import type { AgentProvider } from "../agents/provider.ts"
+import { seedThread } from "../db/testing.ts"
+import { makeTestAppLayer } from "../testing.ts"
+import { BotItems } from "./BotItems.ts"
+import { Events, PushBroadcast, WindowPush } from "./Events.ts"
+import { Threads } from "./Threads.ts"
+
+const base = mkdtempSync(join(tmpdir(), "kk-bot-items-"))
+afterAll(() => rmSync(base, { recursive: true, force: true }))
+
+const delivered = Effect.runSync(Queue.unbounded<{ readonly threadId: string; readonly text: string }>())
+const receive = (threadId: string, text: string) => Queue.offer(delivered, { threadId, text }).pipe(Effect.asVoid)
+
+const pushes: Array<typeof PushEvent.Type> = []
+
+const provider = (id: AgentProvider["id"]): AgentProvider => ({
+  id,
+  listModels: Effect.succeed([unlistedModel(`${id}-model`, id)]),
+  account: () => Effect.succeed({ type: "signedOut" }),
+  planLimits: () => Effect.succeed(null),
+  usage: () => Effect.succeed(null),
+  listCommands: () => Effect.succeed([]),
+  runTurn: (input) =>
+    Stream.fromEffect(receive(input.threadId, input.prompt)).pipe(
+      Stream.drain,
+      Stream.concat(Stream.succeed<AgentEvent>({ type: "turn_completed" })),
+    ),
+  steer: (threadId, text) => receive(threadId, text).pipe(Effect.as(true)),
+  interrupt: () => Effect.void,
+  respondApproval: () => Effect.succeed(false),
+  respondQuestion: () => Effect.void,
+  setAccessMode: () => Effect.void,
+})
+
+const providers = Layer.mergeAll(
+  Layer.succeed(ClaudeProvider, provider("claude")),
+  Layer.succeed(CodexProvider, provider("codex")),
+  Layer.succeed(MuseProvider, provider("muse")),
+  Layer.succeed(OpencodeProvider, provider("opencode")),
+  Layer.succeed(MagpieProvider, provider("magpie")),
+  Layer.succeed(PiProvider, provider("pi")),
+  Layer.succeed(AntigravityProvider, provider("antigravity")),
+)
+
+const recordedEvents = Layer.mergeAll(
+  Layer.succeed(Events, Events.of({ publish: (event) => Effect.sync(() => void pushes.push(event)) })),
+  Layer.succeed(WindowPush, WindowPush.of({ send: () => Effect.void })),
+  Layer.succeed(PushBroadcast, PushBroadcast.of({ subscribe: () => Effect.void })),
+)
+
+const seedBot = Effect.suspend(() => seedThread({ rootPath: mkdtempSync(join(base, "bot-")), kind: "bot" }))
+
+layer(makeTestAppLayer(join(base, "hinacode.sqlite"), { providers, events: recordedEvents }), {
+  excludeTestServices: true,
+})("BotItems", (it) => {
+  it.effect("numbers items per bot from 1 and records the calling thread", () =>
+    Effect.gen(function* () {
+      const items = yield* BotItems
+      const first = yield* seedBot
+      const second = yield* seedBot
+
+      const one = yield* items.save({ projectId: first.projectId, threadId: first.threadId, title: "Fix login" })
+      const two = yield* items.save({ projectId: first.projectId, threadId: first.threadId, title: "Ship docs" })
+      const other = yield* items.save({ projectId: second.projectId, threadId: second.threadId, title: "Triage" })
+
+      expect([one.number, two.number, other.number]).toStrictEqual([1, 2, 1])
+      expect(one).toMatchObject({ threadId: first.threadId, status: "in_progress", note: null, ask: null })
+      expect(pushes).toContainEqual({ type: "bot.items.changed", projectId: first.projectId })
+    }),
+  )
+
+  it.effect("a question sets Needs you, and any other status clears it", () =>
+    Effect.gen(function* () {
+      const items = yield* BotItems
+      const { projectId, threadId } = yield* seedBot
+      const { number } = yield* items.save({ projectId, threadId, title: "Pick a database" })
+
+      const asked = yield* items.save({
+        projectId,
+        threadId,
+        number,
+        question: "Postgres or SQLite?",
+        options: ["Postgres", "SQLite"],
+      })
+      expect(asked).toMatchObject({
+        status: "needs_you",
+        ask: { question: "Postgres or SQLite?", options: ["Postgres", "SQLite"] },
+      })
+
+      const waiting = yield* items.save({ projectId, threadId, number, status: "waiting", note: "CI on #12" })
+      expect(waiting).toMatchObject({ status: "waiting", note: "CI on #12", ask: null })
+
+      const refused = yield* Effect.flip(items.save({ projectId, threadId, number, status: "needs_you" }))
+      expect(refused._tag).toBe("BotItemError")
+
+      const done = yield* items.save({ projectId, threadId, number, status: "done" })
+      expect(yield* items.list(projectId)).toStrictEqual([])
+      expect(yield* items.list(projectId, { all: true })).toStrictEqual([done])
+    }),
+  )
+
+  it.effect("an answer resumes the item and reaches the thread that asked", () =>
+    Effect.gen(function* () {
+      const items = yield* BotItems
+      const { projectId, threadId } = yield* seedBot
+      const { number } = yield* items.save({
+        projectId,
+        threadId,
+        title: "Pick a database",
+        question: "Postgres or SQLite?",
+        options: ["Postgres", "SQLite"],
+      })
+
+      const answered = yield* items.answer({ projectId, number, text: "SQLite" })
+
+      expect(answered).toMatchObject({ status: "in_progress", ask: null })
+      expect(yield* Queue.take(delivered)).toStrictEqual({
+        threadId,
+        text: `[HinaCode] Your owner answered item #${number} "Pick a database".\nQuestion: Postgres or SQLite?\nAnswer: SQLite`,
+      })
+      const again = yield* Effect.flip(items.answer({ projectId, number, text: "Postgres" }))
+      expect(again._tag).toBe("BotItemError")
+    }),
+  )
+
+  it.effect("an answer goes to a new chat in the bot when the thread that asked is gone", () =>
+    Effect.gen(function* () {
+      const items = yield* BotItems
+      const sql = yield* SqlClient.SqlClient
+      const { projectId, threadId } = yield* seedBot
+      const { number } = yield* items.save({ projectId, threadId, title: "Rename", question: "Which name?" })
+      yield* sql`DELETE FROM thread WHERE id = ${threadId}`
+
+      const answered = yield* items.answer({ projectId, number, text: "Orca" })
+
+      const received = yield* Queue.take(delivered)
+      expect(received.text).toContain("Answer: Orca")
+      expect(received.threadId).not.toBe(threadId)
+      expect(answered.threadId).toBe(received.threadId)
+      expect((yield* (yield* Threads).get(received.threadId)).projectId).toBe(projectId)
+    }),
+  )
+})

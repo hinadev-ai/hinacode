@@ -251,6 +251,12 @@ export const commands = [
     run: (ctx) => showView(ctx, "artifacts"),
   },
   {
+    id: "view.bot",
+    defaultKeys: "",
+    title: m.command_view_bot,
+    run: (ctx) => showView(ctx, "bot"),
+  },
+  {
     id: "browser.newTab",
     defaultKeys: "mod+t",
     title: m.command_browser_new_tab,

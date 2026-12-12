@@ -10,7 +10,7 @@ import {
   transcriptThreadId,
 } from "../../shared/contract.ts"
 import { looksLikeDirectoryPath } from "../../shared/directoryPath.ts"
-import type { Thread } from "../../shared/domain.ts"
+import type { BotItem, Thread } from "../../shared/domain.ts"
 import { PULL_REQUEST_REFRESH } from "../../shared/github.ts"
 import { msUntilNextReset } from "../../shared/planLimits.ts"
 import { pullRequestAttention } from "../../shared/threadStatus.ts"
@@ -105,6 +105,35 @@ export const familyOf = <Args extends ReadonlyArray<unknown>, A extends object>(
 export const projectsAtom = Atom.make(call("projects.list", undefined)).pipe(Atom.keepAlive)
 
 type InEnvironment<T> = T & { readonly environment: EnvironmentId }
+
+export const botItemsAtom = familyOf((environment: EnvironmentId, projectId: string) =>
+  Atom.make((get) => {
+    get.addFinalizer(
+      onPushEvent((event) => event.type === "bot.items.changed" && event.projectId === projectId && get.refreshSelf()),
+    )
+    return call("bots.items", { projectId }, { environment })
+  }).pipe(Atom.keepAlive),
+)
+
+const noItems: ReadonlyArray<BotItem> = []
+
+export const askingThreadsAtom = Atom.make((get): ReadonlySet<string> => {
+  const projects = AsyncResult.getOrElse(get(projectsAtom), () => [])
+  return new Set(
+    projects
+      .filter((project) => project.kind === "bot")
+      .flatMap((project) =>
+        AsyncResult.getOrElse(get(botItemsAtom(project.environmentId ?? null, project.id)), () => noItems),
+      )
+      .flatMap((item) => (item.status === "needs_you" && item.threadId !== null ? [item.threadId] : [])),
+  )
+})
+
+export const answerBotAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"bots.answer">>) =>
+  call("bots.answer", input, { environment }).pipe(
+    Effect.tap(() => Atom.refresh(botItemsAtom(environment, input.projectId))),
+  ),
+)
 
 export const createProjectAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"projects.create">>) =>
   call("projects.create", input, { environment }).pipe(Effect.tap(() => Atom.refresh(projectsAtom))),

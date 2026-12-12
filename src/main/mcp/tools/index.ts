@@ -4,6 +4,7 @@ import { Devices } from "../../services/devices/Devices.ts"
 import { TinyVm } from "../../services/tinyVm/TinyVm.ts"
 import { AgentTools, agentToolsLayer } from "./agents.ts"
 import { registerArtifactTools } from "./artifacts.ts"
+import { BotItemTools, botItemToolsLayer } from "./botItems.ts"
 import { DeviceTools, deviceToolsLayer } from "./devices.ts"
 import { LinearTools, linearToolsLayer } from "./linear.ts"
 import { PullRequestTools, pullRequestToolsLayer } from "./pullRequests.ts"
@@ -19,7 +20,16 @@ export const layer = Layer.effectDiscard(
     const tinyVm = yield* TinyVm
     const devices = yield* Devices
     yield* McpTool.register(
-      Toolkit.merge(SecretTools, ThreadTools, AgentTools, ReviewTools, PullRequestTools, LinearTools, TerminalTools),
+      Toolkit.merge(
+        SecretTools,
+        ThreadTools,
+        BotItemTools,
+        AgentTools,
+        ReviewTools,
+        PullRequestTools,
+        LinearTools,
+        TerminalTools,
+      ),
     )
     yield* registerArtifactTools
     yield* McpTool.register(
@@ -36,6 +46,7 @@ export const layer = Layer.effectDiscard(
     Layer.mergeAll(
       secretToolsLayer,
       threadToolsLayer,
+      botItemToolsLayer,
       agentToolsLayer,
       reviewToolsLayer,
       pullRequestToolsLayer,

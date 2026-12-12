@@ -1,6 +1,6 @@
 import { RiGitPullRequestLine } from "react-icons/ri"
 import { type ComponentType, lazy } from "react"
-import type { ExperimentalSettings, Thread } from "../../../shared/domain.ts"
+import type { ExperimentalSettings, Project, Thread } from "../../../shared/domain.ts"
 import type { CommandId } from "../../keybindings/commands.ts"
 import type { EnvironmentId } from "../../lib/rpc.ts"
 import { useSettings } from "../../lib/settings.ts"
@@ -8,6 +8,7 @@ import { m } from "../../paraglide/messages.js"
 import type { SidePanelViewId } from "../../stores/ui.ts"
 import { useRunningSubagentCount } from "../ThreadAgents.tsx"
 import { ArtifactsHeader, ArtifactsView } from "./ArtifactsView.tsx"
+import { BotView } from "./BotView.tsx"
 import { BrowserTabStrip } from "./BrowserTabStrip.tsx"
 import { useUnseenDeviceActivityLabel } from "../../stores/deviceActivity.ts"
 import { DeviceTabStrip } from "./devices/DeviceTabStrip.tsx"
@@ -27,6 +28,7 @@ import {
   LayoutIcon,
   PhoneIcon,
   RobotIcon,
+  StackIcon,
 } from "@hinacode/icons"
 
 const FilesView = lazy(() => import("./FilesView.tsx").then((module) => ({ default: module.FilesView })))
@@ -46,9 +48,18 @@ export interface SidePanelView {
   readonly badge?: (threadId: string) => number
   readonly dot?: (threadId: string) => string | null
   readonly experiment?: keyof ExperimentalSettings
+  readonly visible?: (project: Project) => boolean
 }
 
 export const sidePanelViews: ReadonlyArray<SidePanelView> = [
+  {
+    id: "bot",
+    icon: StackIcon,
+    title: m.panel_tab_bot,
+    commandId: "view.bot",
+    component: BotView,
+    visible: (project) => project.kind === "bot",
+  },
   {
     id: "details",
     icon: InfoIcon,

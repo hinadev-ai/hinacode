@@ -27,7 +27,7 @@ import { projectsAtom } from "../lib/rpc.ts"
 import { arrangeRows, deleteGroup, moveGroup, renameGroup, setGroupCollapsed } from "../lib/sidebarGroups.ts"
 import { useSidebarGroups } from "../lib/useSidebarGroups.ts"
 import { type InboxGroup, inboxGroup, rowState } from "../../shared/threadStatus.ts"
-import { pullRequestAttentionsAtom } from "../lib/rpc.ts"
+import { askingThreadsAtom, pullRequestAttentionsAtom } from "../lib/rpc.ts"
 import { useBackgroundTasks } from "../stores/backgroundTasks.ts"
 import { useSending } from "../stores/sending.ts"
 import { type Draft, hasContent, useDrafts } from "../stores/drafts.ts"
@@ -488,12 +488,14 @@ function useInboxGroups(threads: ReadonlyArray<Thread>) {
     return [environmentOf(project), (links[thread.id] ?? []).map((link) => link.url)] as const
   })
   const attentions = useAtomValue(pullRequestAttentionsAtom(lookups))
+  const asking = useAtomValue(askingThreadsAtom)
   const entries = threads.map((thread, index) => {
     const state = rowState(
       thread.status,
       (background[thread.id]?.length ?? 0) > 0 || sending.has(thread.id),
       unseen[thread.id],
       attentions[index],
+      asking.has(thread.id),
     )
     return { thread, group: inboxGroup(state, thread.settledAt) }
   })
