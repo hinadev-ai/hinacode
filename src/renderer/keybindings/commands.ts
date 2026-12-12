@@ -106,6 +106,7 @@ export const commands = [
     defaultKeys: "mod+p",
     title: m.command_palette_open,
     run: () => usePalette.getState().show(""),
+    when: "!terminalFocus",
   },
   {
     id: "palette.commands",
@@ -259,6 +260,7 @@ export const commands = [
       useUi.getState().showView(ctx.threadId, "browser")
       useBrowserTabs.getState().openTab(ctx.threadId)
     },
+    when: "!terminalFocus",
   },
   {
     id: "panelTab.close",
