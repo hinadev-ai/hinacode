@@ -391,6 +391,7 @@ export function QuestionCard({
   const single = total === 1
   const last = step >= total - 1
   const question = request.questions[step]
+  const skipLabel = single ? copy("mobile_chat_skip") : copy("mobile_chat_skip_all")
 
   const pick = (question: Question, label: string) => {
     toggle(question, label)
@@ -491,14 +492,14 @@ export function QuestionCard({
       <Pressable
         testID="question-skip"
         accessibilityRole="button"
-        accessibilityLabel={copy("mobile_chat_skip")}
+        accessibilityLabel={skipLabel}
         aria-disabled={busy}
         disabled={busy}
         onPress={() => respond({})}
         hitSlop={8}
         style={styles.more}
       >
-        <Text style={[styles.moreLabel, { color: theme.textMuted }]}>{copy("mobile_chat_skip")}</Text>
+        <Text style={[styles.moreLabel, { color: theme.textMuted }]}>{skipLabel}</Text>
       </Pressable>
       {error !== null && <Text style={{ color: theme.danger }}>{error}</Text>}
     </Ticket>
