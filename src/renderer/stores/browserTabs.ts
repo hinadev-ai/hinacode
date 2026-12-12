@@ -51,7 +51,8 @@ export const useBrowserTabs = create<BrowserTabsState>()((set) => {
     addressFocusRequest: null,
     openTab: (threadId) =>
       set((state) => {
-        const next = openTab(selectBrowserTabs(threadId)(state))
+        const stored = state.threads[threadId]
+        const next = stored ? openTab(stored) : NO_TABS
         return { threads: { ...state.threads, [threadId]: next }, addressFocusRequest: next.activeId }
       }),
     closeTab: (threadId, tabId) => change(threadId, (tabs) => closeTab(tabs, tabId)),
