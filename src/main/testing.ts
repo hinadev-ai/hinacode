@@ -43,6 +43,7 @@ import * as Linear from "./services/Linear.ts"
 import * as Messages from "./services/Messages.ts"
 import * as Ports from "./services/Ports.ts"
 import * as SystemResources from "./services/SystemResources.ts"
+import * as BotConnectors from "./services/BotConnectors.ts"
 import * as BotItems from "./services/BotItems.ts"
 import * as Bots from "./services/Bots.ts"
 import * as Projects from "./services/Projects.ts"
@@ -70,11 +71,12 @@ interface TestAppOptions {
   >
   readonly events?: Layer.Layer<Events | PushBroadcast | WindowPush>
   readonly relay?: Relay.RelayOptions
+  readonly bots?: BotConnectors.BotConnectorsOptions
 }
 
 export const makeTestAppLayer = (
   dbPath: string,
-  { providers, events = makeEventsLayer(sendToWindows), relay: relayOptions = {} }: TestAppOptions,
+  { providers, events = makeEventsLayer(sendToWindows), relay: relayOptions = {}, bots = {} }: TestAppOptions,
 ) => {
   const domain = Layer.mergeAll(
     Threads.layer.pipe(
@@ -119,7 +121,7 @@ export const makeTestAppLayer = (
     peers,
     unavailableDevicesLayer,
   ).pipe(Layer.provide(domain))
-  const agents = BotItems.layer.pipe(
+  const agents = Layer.mergeAll(BotItems.layer, BotConnectors.layer(bots)).pipe(
     Layer.provideMerge(
       AgentRunner.layer.pipe(
         Layer.provide(providers),

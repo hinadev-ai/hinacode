@@ -1,0 +1,719 @@
+import { mkdtempSync, rmSync } from "node:fs"
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+import type { AddressInfo } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterAll, expect, layer } from "@effect/vitest"
+import { Effect, Layer, Option, Schedule, Stream } from "effect"
+import { SqlClient } from "effect/sql"
+import { WebSocketServer } from "ws"
+import { type AgentEvent, unlistedModel } from "../../shared/agent.ts"
+import { AntigravityProvider } from "../agents/antigravity/index.ts"
+import { ClaudeProvider } from "../agents/claude/index.ts"
+import { CodexProvider } from "../agents/codex/index.ts"
+import { MagpieProvider } from "../agents/magpie/index.ts"
+import { MuseProvider } from "../agents/muse/index.ts"
+import { OpencodeProvider } from "../agents/opencode/index.ts"
+import { PiProvider } from "../agents/pi/index.ts"
+import type { AgentProvider } from "../agents/provider.ts"
+import { seedThread } from "../db/testing.ts"
+import { makeTestAppLayer } from "../testing.ts"
+import { BotConnectors } from "./BotConnectors.ts"
+import type { GitHubApi } from "./botConnectors/github.ts"
+import type { LinearGraphQL } from "./botConnectors/linear.ts"
+import { makeEventsLayer } from "./Events.ts"
+import { Secrets } from "./Secrets.ts"
+import { Threads } from "./Threads.ts"
+import { CommandError } from "./Git.ts"
+
+const base = mkdtempSync(join(tmpdir(), "kk-bot-connectors-"))
+
+const prompts: Array<{ readonly threadId: string; readonly prompt: string }> = []
+
+const replyTo = (prompt: string) =>
+  prompt.includes("say nothing") ? "[silent]" : `On it: ${[...prompt.matchAll(/```text\n(.*)\n```/g)].at(-1)?.[1]}`
+
+const provider = (id: AgentProvider["id"]): AgentProvider => ({
+  id,
+  listModels: Effect.succeed([unlistedModel(`${id}-model`, id)]),
+  account: () => Effect.succeed({ type: "signedOut" }),
+  planLimits: () => Effect.succeed(null),
+  usage: () => Effect.succeed(null),
+  listCommands: () => Effect.succeed([]),
+  runTurn: (input) =>
+    Stream.fromEffect(Effect.sync(() => prompts.push({ threadId: input.threadId, prompt: input.prompt }))).pipe(
+      Stream.drain,
+      Stream.concat(
+        Stream.fromIterable<AgentEvent>([
+          { type: "text_delta", text: replyTo(input.prompt) },
+          { type: "turn_completed" },
+        ]),
+      ),
+    ),
+  steer: () => Effect.succeed(false),
+  interrupt: () => Effect.void,
+  respondApproval: () => Effect.succeed(false),
+  respondQuestion: () => Effect.void,
+  setAccessMode: () => Effect.void,
+})
+
+const providers = Layer.mergeAll(
+  Layer.succeed(ClaudeProvider, provider("claude")),
+  Layer.succeed(CodexProvider, provider("codex")),
+  Layer.succeed(MuseProvider, provider("muse")),
+  Layer.succeed(OpencodeProvider, provider("opencode")),
+  Layer.succeed(MagpieProvider, provider("magpie")),
+  Layer.succeed(PiProvider, provider("pi")),
+  Layer.succeed(AntigravityProvider, provider("antigravity")),
+)
+
+const readBody = async (request: IncomingMessage) => {
+  const chunks: Array<Buffer> = []
+  for await (const chunk of request) chunks.push(chunk as Buffer)
+  return Buffer.concat(chunks).toString()
+}
+
+const sendJson = (response: ServerResponse, body: unknown, status = 200) => {
+  response.writeHead(status, { "content-type": "application/json" })
+  response.end(JSON.stringify(body))
+}
+
+const listen = (server: ReturnType<typeof createServer>) =>
+  new Promise<number>((resolve) => server.listen(0, "127.0.0.1", () => resolve((server.address() as AddressInfo).port)))
+
+const TELEGRAM_TOKEN = "123456:telegram-secret-token"
+
+const telegram = {
+  updates: [] as Array<{ update_id: number; message: unknown }>,
+  sent: [] as Array<{ chat_id: number; text: string; reply_to_message_id: number }>,
+  waiting: new Map<string, number>(),
+  wake: new Set<() => void>(),
+  nextUpdate: 1,
+  nextMessage: 100,
+}
+
+const telegramServer = createServer(async (request, response) => {
+  const body = await readBody(request)
+  const [, token, method] = /^\/bot(.+)\/(\w+)$/.exec(request.url ?? "") ?? []
+  if (!token?.startsWith(TELEGRAM_TOKEN)) return sendJson(response, { ok: false, description: "Unauthorized" }, 401)
+  const input = body === "" ? {} : (JSON.parse(body) as Record<string, unknown>)
+  if (method === "getMe")
+    return sendJson(response, { ok: true, result: { id: 1, is_bot: true, first_name: "Orca", username: "orca_bot" } })
+  if (method === "sendMessage") {
+    telegram.sent.push(input as (typeof telegram.sent)[number])
+    return sendJson(response, { ok: true, result: { message_id: 1 } })
+  }
+  if (method === "getUpdates") {
+    const offset = typeof input.offset === "number" ? input.offset : 0
+    const due = () => telegram.updates.filter((update) => update.update_id >= offset)
+    if (due().length === 0) {
+      telegram.waiting.set(token, (telegram.waiting.get(token) ?? 0) + 1)
+      await new Promise<void>((resolve) => {
+        telegram.wake.add(resolve)
+        response.on("close", resolve)
+      })
+      telegram.waiting.set(token, (telegram.waiting.get(token) ?? 0) - 1)
+    }
+    if (!response.writableEnded && !response.destroyed) sendJson(response, { ok: true, result: due() })
+    return
+  }
+  sendJson(response, { ok: false, description: "Not Found" }, 404)
+})
+const telegramPort = await listen(telegramServer)
+
+const telegramMessage = (from: { id: number; first_name: string }, text: string, chatId = from.id) => {
+  const messageId = telegram.nextMessage++
+  telegram.updates.push({
+    update_id: telegram.nextUpdate++,
+    message: { message_id: messageId, from, chat: { id: chatId, type: "private" }, text },
+  })
+  for (const wake of telegram.wake) wake()
+  telegram.wake.clear()
+  return messageId
+}
+
+const SLACK_BOT_TOKEN = "xoxb-slack-bot-secret"
+const SLACK_APP_TOKEN = "xapp-slack-app-secret"
+
+const slack = {
+  posted: [] as Array<Record<string, string>>,
+  acks: [] as Array<string>,
+  sockets: new Set<import("ws").WebSocket>(),
+  nextEnvelope: 1,
+}
+
+const slackSocket = new WebSocketServer({ port: 0, host: "127.0.0.1" })
+await new Promise((resolve) => slackSocket.once("listening", resolve))
+slackSocket.on("connection", (socket) => {
+  slack.sockets.add(socket)
+  socket.on("message", (raw) => slack.acks.push((JSON.parse(String(raw)) as { envelope_id: string }).envelope_id))
+  socket.on("close", () => slack.sockets.delete(socket))
+  socket.send(JSON.stringify({ type: "hello" }))
+})
+
+const slackServer = createServer(async (request, response) => {
+  const fields = Object.fromEntries(new URLSearchParams(await readBody(request)))
+  const token = request.headers.authorization?.replace("Bearer ", "")
+  const method = request.url?.slice(1)
+  if (method === "apps.connections.open") {
+    if (token !== SLACK_APP_TOKEN) return sendJson(response, { ok: false, error: "invalid_auth" })
+    return sendJson(response, { ok: true, url: `ws://127.0.0.1:${(slackSocket.address() as AddressInfo).port}` })
+  }
+  if (token !== SLACK_BOT_TOKEN) return sendJson(response, { ok: false, error: "invalid_auth" })
+  if (method === "auth.test") return sendJson(response, { ok: true, team: "Acme", user_id: "UBOT" })
+  if (method === "users.info")
+    return sendJson(response, { ok: true, user: { name: "grace", profile: { display_name: "Grace Hopper" } } })
+  if (method === "chat.postMessage") {
+    slack.posted.push(fields)
+    return sendJson(response, { ok: true })
+  }
+  sendJson(response, { ok: false, error: "unknown_method" })
+})
+const slackPort = await listen(slackServer)
+
+const slackEvent = (event: Record<string, string>) => {
+  const envelopeId = `envelope-${slack.nextEnvelope++}`
+  for (const socket of slack.sockets)
+    socket.send(JSON.stringify({ type: "events_api", envelope_id: envelopeId, payload: { event } }))
+  return envelopeId
+}
+
+const FAKE_EPOCH = Date.UTC(2100, 0, 1)
+let fakeTick = 0
+const stamp = () => new Date(FAKE_EPOCH + fakeTick++ * 1000).toISOString()
+
+interface GitHubUser {
+  readonly login: string
+  readonly id: number
+}
+
+const github = {
+  signedIn: true,
+  me: { login: "owner", id: 1 } as GitHubUser,
+  nextId: 1000,
+  issues: new Map<string, { number: number; title: string; body: string | null; html_url: string }>(),
+  comments: [] as Array<{
+    repository: string
+    id: number
+    body: string
+    user: GitHubUser
+    issue_url: string
+    html_url: string
+    created_at: string
+    updated_at: string
+  }>,
+  events: [] as Array<{
+    repository: string
+    id: number
+    event: string
+    label: { name: string }
+    actor: GitHubUser
+    issue: { number: number; title: string; body: string | null; html_url: string }
+    created_at: string
+  }>,
+  posted: [] as Array<{ repository: string; number: number; body: string }>,
+}
+
+const githubIssue = (repository: string, number: number, title: string, body: string | null = null) => {
+  const issue = { number, title, body, html_url: `https://github.com/${repository}/issues/${number}` }
+  github.issues.set(`${repository}#${number}`, issue)
+  return issue
+}
+
+const githubComment = (repository: string, number: number, user: GitHubUser, body: string) => {
+  const id = github.nextId++
+  const at = stamp()
+  github.comments.push({
+    repository,
+    id,
+    body,
+    user,
+    issue_url: `https://api.github.com/repos/${repository}/issues/${number}`,
+    html_url: `https://github.com/${repository}/issues/${number}#issuecomment-${id}`,
+    created_at: at,
+    updated_at: at,
+  })
+}
+
+const githubLabel = (repository: string, number: number, title: string, actor: GitHubUser, label: string) =>
+  github.events.push({
+    repository,
+    id: github.nextId++,
+    event: "labeled",
+    label: { name: label },
+    actor,
+    issue: githubIssue(repository, number, title),
+    created_at: stamp(),
+  })
+
+const githubApi: GitHubApi = {
+  auth: Effect.sync(() =>
+    github.signedIn ? { type: "signedIn", host: "github.com", login: github.me.login } : { type: "signedOut" },
+  ),
+  run: (_cwd, args) => {
+    const repositoryCheck = /^api repos\/([^/?]+\/[^/?]+)$/.exec(args.join(" "))?.[1]
+    if (repositoryCheck === "acme/missing") {
+      return Effect.fail(
+        new CommandError({ command: "gh", args: [...args], exitCode: 1, stderr: "gh: Not Found (HTTP 404)" }),
+      )
+    }
+    if (repositoryCheck !== undefined) return Effect.succeed(JSON.stringify({ full_name: repositoryCheck }))
+    return Effect.sync(() => {
+      if (args.join(" ") === "api user") return JSON.stringify(github.me)
+      const path = args.find((arg) => arg.startsWith("repos/")) ?? ""
+      const url = new URL(path, "https://api.github.com/")
+      const [, , owner, name, ...rest] = url.pathname.split("/")
+      const repository = `${owner}/${name}`
+      const route = rest.join("/")
+      if (args.includes("POST")) {
+        const number = Number(/^issues\/(\d+)\/comments$/.exec(route)?.[1])
+        const body = args[args.indexOf("-f") + 1]?.replace(/^body=/, "") ?? ""
+        github.posted.push({ repository, number, body })
+        githubComment(repository, number, github.me, body)
+        return "{}"
+      }
+      if (route === "issues/comments") {
+        const since = url.searchParams.get("since") ?? ""
+        const found = github.comments
+          .filter((comment) => comment.repository === repository && comment.updated_at >= since)
+          .toSorted((a, b) => a.updated_at.localeCompare(b.updated_at))
+        const ordered = url.searchParams.get("direction") === "desc" ? found.reverse() : found
+        return JSON.stringify(ordered.slice(0, Number(url.searchParams.get("per_page") ?? 30)))
+      }
+      if (route === "issues/events") {
+        const found = github.events.filter((event) => event.repository === repository).toReversed()
+        return JSON.stringify(found.slice(0, Number(url.searchParams.get("per_page") ?? 30)))
+      }
+      const number = /^issues\/(\d+)$/.exec(route)?.[1]
+      const issue = github.issues.get(`${repository}#${number}`)
+      if (issue !== undefined) return JSON.stringify(issue)
+      throw new Error(`unexpected gh ${args.join(" ")}`)
+    })
+  },
+}
+
+interface LinearUser {
+  readonly id: string
+  readonly name: string
+  readonly displayName: string
+}
+
+interface LinearIssueRecord {
+  id: string
+  identifier: string
+  title: string
+  url: string
+  description: string | null
+  updatedAt: string
+  history: Array<{ id: string; createdAt: string; actor: LinearUser | null; addedLabels: Array<{ name: string }> }>
+}
+
+const linear = {
+  hasKey: true,
+  viewer: { id: "lin-owner", name: "Owner", displayName: "owner" } as LinearUser,
+  nextId: 1,
+  issues: new Map<string, LinearIssueRecord>(),
+  comments: [] as Array<{ id: string; body: string; createdAt: string; user: LinearUser | null; issueId: string }>,
+  posted: [] as Array<{ issueId: string; body: string }>,
+}
+
+const linearIssue = (identifier: string, title: string) => {
+  const issue: LinearIssueRecord = {
+    id: `issue-${identifier}`,
+    identifier,
+    title,
+    url: `https://linear.app/acme/issue/${identifier}`,
+    description: null,
+    updatedAt: stamp(),
+    history: [],
+  }
+  linear.issues.set(issue.id, issue)
+  return issue
+}
+
+const linearComment = (issue: LinearIssueRecord, user: LinearUser | null, body: string) =>
+  linear.comments.push({ id: `comment-${linear.nextId++}`, body, createdAt: stamp(), user, issueId: issue.id })
+
+const linearLabel = (issue: LinearIssueRecord, actor: LinearUser, label: string) => {
+  const at = stamp()
+  issue.history.unshift({ id: `history-${linear.nextId++}`, createdAt: at, actor, addedLabels: [{ name: label }] })
+  issue.updatedAt = at
+}
+
+const issueNode = ({ history: _history, updatedAt: _updatedAt, ...issue }: LinearIssueRecord) => issue
+
+const linearGraphQL: LinearGraphQL = {
+  rawRequest: async (query: string, variables?: Record<string, unknown>) => {
+    if (query.includes("commentCreate")) {
+      const input = variables?.["input"] as { issueId: string; body: string }
+      linear.posted.push(input)
+      const issue = linear.issues.get(input.issueId)
+      if (issue !== undefined) linearComment(issue, linear.viewer, input.body)
+      return { data: { commentCreate: { success: true } } }
+    }
+    if (query.includes("viewer")) return { data: { viewer: linear.viewer } }
+    const filters = variables as {
+      comments: { createdAt: { gt: string } }
+      issues: { updatedAt: { gt: string } }
+    }
+    const commentsAfter = filters.comments.createdAt.gt
+    const issuesAfter = filters.issues.updatedAt.gt
+    return {
+      data: {
+        comments: {
+          nodes: linear.comments
+            .filter((comment) => comment.createdAt > commentsAfter)
+            .map(({ issueId, ...comment }) => ({ ...comment, issue: issueNode(linear.issues.get(issueId)!) })),
+        },
+        issues: {
+          nodes: [...linear.issues.values()]
+            .filter((issue) => issue.updatedAt > issuesAfter)
+            .map((issue) => ({ ...issueNode(issue), history: { nodes: issue.history } })),
+        },
+      },
+    }
+  },
+}
+
+afterAll(() => {
+  telegramServer.closeAllConnections()
+  telegramServer.close()
+  slackServer.closeAllConnections()
+  slackServer.close()
+  for (const socket of slack.sockets) socket.terminate()
+  slackSocket.close()
+  rmSync(base, { recursive: true, force: true })
+})
+
+const eventually = <A>(check: () => A | undefined | false) =>
+  Effect.sync(check).pipe(
+    Effect.flatMap((value) =>
+      value === undefined || value === false ? Effect.fail("not yet") : Effect.succeed(value),
+    ),
+    Effect.retry({ schedule: Schedule.spaced("20 millis"), times: 250 }),
+    Effect.catch(() => Effect.die(new Error(`never true: ${check.toString()}`))),
+  )
+
+const seedBot = Effect.suspend(() => seedThread({ rootPath: mkdtempSync(join(base, "bot-")), kind: "bot" }))
+
+const ada = { id: 42, first_name: "Ada" }
+
+const rename = (projectId: string, name: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`UPDATE project SET name = ${name} WHERE id = ${projectId}`
+  })
+
+const SIGNATURE = "\n\n— Release Helper via HinaCode"
+
+layer(
+  makeTestAppLayer(join(base, "hinacode.sqlite"), {
+    providers,
+    events: makeEventsLayer(() => {}),
+    bots: {
+      telegram: { api: `http://127.0.0.1:${telegramPort}`, pollSeconds: 0 },
+      slackApi: `http://127.0.0.1:${slackPort}`,
+      github: { api: githubApi, pollSeconds: 0.05 },
+      linear: {
+        client: Effect.sync(() => (linear.hasKey ? Option.some(linearGraphQL) : Option.none())),
+        pollSeconds: 0.05,
+      },
+    },
+  }),
+  { excludeTestServices: true },
+)("BotConnectors", (it) => {
+  it.effect("a Telegram request waits for approval, then runs in a bot chat and the reply goes back", () =>
+    Effect.gen(function* () {
+      const connectors = yield* BotConnectors
+      const { projectId } = yield* seedBot
+      const connector = yield* connectors.connect({
+        projectId,
+        config: { kind: "telegram" },
+        secrets: { token: TELEGRAM_TOKEN },
+      })
+      expect(connector.config).toStrictEqual({ kind: "telegram", username: "orca_bot" })
+      expect(JSON.stringify(yield* connectors.list(projectId))).not.toContain(TELEGRAM_TOKEN)
+
+      const first = telegramMessage(ada, "Fix the flaky login test")
+      const pending = yield* eventually(() =>
+        Effect.runSync(connectors.list(projectId))[0]?.pending.find((request) => request.id === "42"),
+      )
+      expect(pending).toMatchObject({ name: "Ada", text: "Fix the flaky login test", conversation: "42" })
+      const notice = yield* eventually(() => telegram.sent.find((message) => message.chat_id === 42))
+      expect(notice.text).toContain("waiting for their approval")
+      expect(prompts).toStrictEqual([])
+
+      telegramMessage(ada, "Please?")
+      yield* eventually(() => Effect.runSync(connectors.list(projectId))[0]?.pending[0]?.text === "Please?")
+      expect(telegram.sent.filter((message) => message.chat_id === 42)).toHaveLength(1)
+
+      const allowed = yield* connectors.allow({ projectId, connectorId: connector.id, senderId: "42" })
+      expect(allowed).toMatchObject({ allowed: [{ id: "42", name: "Ada" }], pending: [] })
+      const asked = yield* eventually(() => prompts.find((entry) => entry.prompt.includes("Please?")))
+      expect(asked.prompt).toBe("[HinaCode: Ada asked through Telegram]\n```text\nPlease?\n```")
+      const thread = yield* (yield* Threads).get(asked.threadId)
+      expect(thread).toMatchObject({ projectId, title: "Please?" })
+
+      const reply = yield* eventually(() => telegram.sent.find((message) => message.text === "On it: Please?"))
+      expect(reply).toMatchObject({ chat_id: 42, reply_to_message_id: first + 1 })
+
+      const followUp = telegramMessage(ada, "Also the signup test")
+      const next = yield* eventually(() => prompts.find((entry) => entry.prompt.includes("Also the signup test")))
+      expect(next.threadId).toBe(asked.threadId)
+      const answered = yield* eventually(() =>
+        telegram.sent.find((message) => message.text === "On it: Also the signup test"),
+      )
+      expect(answered.reply_to_message_id).toBe(followUp)
+
+      const sentBefore = telegram.sent.length
+      telegramMessage(ada, "Thanks, say nothing")
+      yield* eventually(() => prompts.some((entry) => entry.prompt.includes("say nothing")))
+      yield* Effect.sleep("300 millis")
+      expect(telegram.sent).toHaveLength(sentBefore)
+    }),
+  )
+
+  it.effect("a Slack mention is acknowledged, approved, and answered in its thread", () =>
+    Effect.gen(function* () {
+      const connectors = yield* BotConnectors
+      const { projectId } = yield* seedBot
+      const refused = yield* Effect.flip(
+        connectors.connect({
+          projectId,
+          config: { kind: "slack" },
+          secrets: { token: SLACK_BOT_TOKEN, appToken: "xapp-wrong" },
+        }),
+      )
+      expect(refused.message).toContain("app token")
+      expect(refused.message).not.toContain("xapp-wrong")
+
+      const connector = yield* connectors.connect({
+        projectId,
+        config: { kind: "slack" },
+        secrets: { token: SLACK_BOT_TOKEN, appToken: SLACK_APP_TOKEN },
+      })
+      expect(connector.config).toStrictEqual({ kind: "slack", team: "Acme" })
+      yield* eventually(() => Effect.runSync(connectors.list(projectId))[0]?.listening)
+      const listed = JSON.stringify(yield* connectors.list(projectId))
+      expect(listed).not.toContain(SLACK_BOT_TOKEN)
+      expect(listed).not.toContain(SLACK_APP_TOKEN)
+
+      const envelope = slackEvent({
+        type: "app_mention",
+        user: "UGRACE",
+        text: "<@UBOT> ship the release notes",
+        channel: "C1",
+        ts: "1700000000.000100",
+      })
+      yield* eventually(() => slack.acks.includes(envelope))
+      const notice = yield* eventually(() => slack.posted.find((message) => message.channel === "C1"))
+      expect(notice).toMatchObject({ thread_ts: "1700000000.000100" })
+      expect(notice.text).toContain("Grace Hopper")
+      expect(Effect.runSync(connectors.list(projectId))[0]?.pending).toMatchObject([
+        { id: "UGRACE", name: "Grace Hopper", text: "ship the release notes", conversation: "C1:1700000000.000100" },
+      ])
+
+      slackEvent({ type: "message", subtype: "bot_message", bot_id: "B1", text: "noise", channel: "C1", ts: "1" })
+      yield* connectors.allow({ projectId, connectorId: connector.id, senderId: "UGRACE" })
+      const asked = yield* eventually(() => prompts.find((entry) => entry.prompt.includes("ship the release notes")))
+      expect(asked.prompt.startsWith("[HinaCode: Grace Hopper asked through Slack]\n")).toBe(true)
+      const reply = yield* eventually(() =>
+        slack.posted.find((message) => message.text === "On it: ship the release notes"),
+      )
+      expect(reply).toMatchObject({ channel: "C1", thread_ts: "1700000000.000100" })
+
+      slackEvent({
+        type: "app_mention",
+        user: "UGRACE",
+        text: "<@UBOT> and the changelog",
+        channel: "C1",
+        ts: "1700000000.000200",
+        thread_ts: "1700000000.000100",
+      })
+      const next = yield* eventually(() => prompts.find((entry) => entry.prompt.includes("and the changelog")))
+      expect(next.threadId).toBe(asked.threadId)
+      expect(prompts.some((entry) => entry.prompt.includes("noise"))).toBe(false)
+    }),
+  )
+
+  it.effect("a GitHub mention waits for approval, then runs on the issue and is answered in a signed comment", () =>
+    Effect.gen(function* () {
+      const connectors = yield* BotConnectors
+      const { projectId } = yield* seedBot
+      yield* rename(projectId, "Release Helper")
+      const grace: GitHubUser = { login: "grace", id: 501 }
+      const asking = (text: string) => prompts.find((entry) => entry.prompt.includes(text))
+
+      github.signedIn = false
+      const signedOut = yield* Effect.flip(
+        connectors.connect({ projectId, config: { kind: "github", repositories: ["acme/app"] } }),
+      )
+      expect(signedOut.message).toContain("gh auth login")
+      github.signedIn = true
+      const invalid = yield* Effect.flip(
+        connectors.connect({ projectId, config: { kind: "github", repositories: ["acme/app", "not a repo"] } }),
+      )
+      expect(invalid.message).toContain("not a repo")
+      const missing = yield* Effect.flip(
+        connectors.connect({ projectId, config: { kind: "github", repositories: ["acme/app", "acme/missing"] } }),
+      )
+      expect(missing.message).toContain("acme/missing")
+      expect(missing.message).not.toContain("gh api")
+      expect(yield* connectors.list(projectId)).toEqual([])
+
+      const connector = yield* connectors.connect({
+        projectId,
+        config: { kind: "github", repositories: ["https://github.com/acme/app"] },
+      })
+      expect(connector.config).toStrictEqual({ kind: "github", repositories: ["acme/app"] })
+      expect(connector.allowed).toStrictEqual([{ id: "1", name: "owner" }])
+      yield* eventually(() => Effect.runSync(connectors.list(projectId))[0]?.listening)
+
+      githubIssue("acme/app", 11, "Owner chores")
+      githubComment("acme/app", 11, github.me, "bot:release-helper tidy the owner backlog")
+      const ownerAsked = yield* eventually(() => asking("tidy the owner backlog"))
+      expect(ownerAsked.prompt.startsWith("[HinaCode: owner asked through GitHub]\n")).toBe(true)
+      const ownerReply = yield* eventually(() => github.posted.find((comment) => comment.number === 11))
+      expect(ownerReply.body).toBe(`On it: tidy the owner backlog${SIGNATURE}`)
+      githubComment("acme/app", 11, github.me, `bot:release-helper done with the owner backlog${SIGNATURE}`)
+
+      githubIssue("acme/app", 7, "Login is flaky")
+      githubComment("acme/app", 7, grace, "bot:release-helper please fix the login test")
+      const pending = yield* eventually(() =>
+        Effect.runSync(connectors.list(projectId))[0]?.pending.find((request) => request.id === "501"),
+      )
+      expect(pending).toMatchObject({ name: "grace", text: "please fix the login test", conversation: "acme/app#7" })
+      const notice = yield* eventually(() => github.posted.find((comment) => comment.number === 7))
+      expect(notice.body).toContain("waiting for their approval")
+      expect(notice.body.endsWith(SIGNATURE)).toBe(true)
+      expect(asking("please fix the login test")).toBeUndefined()
+
+      yield* connectors.allow({ projectId, connectorId: connector.id, senderId: "501" })
+      const asked = yield* eventually(() => asking("please fix the login test"))
+      expect(asked.prompt).toBe(
+        "[HinaCode: grace asked through GitHub]\nOn acme/app#7: Login is flaky (https://github.com/acme/app/issues/7)\n```text\nplease fix the login test\n```",
+      )
+      const reply = yield* eventually(() =>
+        github.posted.find((comment) => comment.body.startsWith("On it: please fix the login test")),
+      )
+      expect(reply).toStrictEqual({
+        repository: "acme/app",
+        number: 7,
+        body: `On it: please fix the login test${SIGNATURE}`,
+      })
+
+      githubComment("acme/app", 7, github.me, `bot:release-helper I will look at it.${SIGNATURE}`)
+      githubComment("acme/app", 7, grace, "thanks, I will wait")
+      githubComment("acme/app", 7, grace, "@release-helper would ping someone")
+      githubComment("acme/app", 7, grace, "bot:release-helper-two is another bot")
+      githubComment("acme/app", 7, grace, "bot:Release-Helper and the signup test")
+      const next = yield* eventually(() => asking("and the signup test"))
+      expect(next.threadId).toBe(asked.threadId)
+      expect(asking("I will look at it")).toBeUndefined()
+      expect(asking("I will wait")).toBeUndefined()
+      expect(asking("another bot")).toBeUndefined()
+      expect(asking("done with the owner backlog")).toBeUndefined()
+      expect(github.posted.filter((comment) => comment.number === 11)).toHaveLength(1)
+      expect(asking("would ping someone")).toBeUndefined()
+
+      githubLabel("acme/app", 9, "Ship the changelog", grace, "bot:release-helper")
+      const labeled = yield* eventually(() => asking("Ship the changelog"))
+      expect(labeled.prompt).toContain("On acme/app#9: Ship the changelog (https://github.com/acme/app/issues/9)")
+      expect(labeled.threadId).not.toBe(asked.threadId)
+      yield* Effect.sleep("300 millis")
+      expect(prompts.filter((entry) => entry.prompt.includes("Ship the changelog"))).toHaveLength(1)
+    }),
+  )
+
+  it.effect("a Linear mention waits for approval, then runs on the issue and is answered in a signed comment", () =>
+    Effect.gen(function* () {
+      const connectors = yield* BotConnectors
+      const { projectId } = yield* seedBot
+      yield* rename(projectId, "Release Helper")
+      const grace: LinearUser = { id: "user-grace", name: "Grace Hopper", displayName: "grace" }
+      const asking = (text: string) => prompts.find((entry) => entry.prompt.includes(text))
+
+      linear.hasKey = false
+      const missing = yield* Effect.flip(connectors.connect({ projectId, config: { kind: "linear", teamKeys: [] } }))
+      expect(missing.message).toContain("Settings > Integrations")
+      linear.hasKey = true
+
+      const connector = yield* connectors.connect({ projectId, config: { kind: "linear", teamKeys: [" eng "] } })
+      expect(connector.config).toStrictEqual({ kind: "linear", teamKeys: ["ENG"] })
+      expect(connector.allowed).toStrictEqual([{ id: "lin-owner", name: "owner" }])
+      yield* eventually(() => Effect.runSync(connectors.list(projectId))[0]?.listening)
+
+      const ownerIssue = linearIssue("ENG-11", "Owner chores")
+      linearComment(ownerIssue, linear.viewer, "@release-helper tidy the Linear owner backlog")
+      const ownerAsked = yield* eventually(() => asking("tidy the Linear owner backlog"))
+      expect(ownerAsked.prompt.startsWith("[HinaCode: owner asked through Linear]\n")).toBe(true)
+      const ownerReply = yield* eventually(() => linear.posted.find((comment) => comment.issueId === ownerIssue.id))
+      expect(ownerReply.body).toBe(`On it: tidy the Linear owner backlog${SIGNATURE}`)
+      linearComment(ownerIssue, linear.viewer, `@release-helper done with the Linear owner backlog${SIGNATURE}`)
+
+      const issue = linearIssue("ENG-7", "Login is flaky")
+      linearComment(issue, grace, "@release-helper please fix the Linear login test")
+      const pending = yield* eventually(() =>
+        Effect.runSync(connectors.list(projectId))[0]?.pending.find((request) => request.id === "user-grace"),
+      )
+      expect(pending).toMatchObject({
+        name: "grace",
+        text: "please fix the Linear login test",
+        conversation: issue.id,
+      })
+      const notice = yield* eventually(() => linear.posted.find((comment) => comment.issueId === issue.id))
+      expect(notice.body).toContain("waiting for their approval")
+      expect(notice.body.endsWith(SIGNATURE)).toBe(true)
+      expect(asking("please fix the Linear login test")).toBeUndefined()
+
+      yield* connectors.allow({ projectId, connectorId: connector.id, senderId: "user-grace" })
+      const asked = yield* eventually(() => asking("please fix the Linear login test"))
+      expect(asked.prompt).toBe(
+        "[HinaCode: grace asked through Linear]\nOn ENG-7: Login is flaky (https://linear.app/acme/issue/ENG-7)\n```text\nplease fix the Linear login test\n```",
+      )
+      const reply = yield* eventually(() =>
+        linear.posted.find((comment) => comment.body.startsWith("On it: please fix the Linear login test")),
+      )
+      expect(reply).toStrictEqual({ issueId: issue.id, body: `On it: please fix the Linear login test${SIGNATURE}` })
+
+      linearComment(issue, linear.viewer, `@release-helper I will look at Linear.${SIGNATURE}`)
+      linearComment(issue, grace, "thanks, I will wait on Linear")
+      linearComment(issue, grace, "@release-helper and the Linear signup test")
+      const next = yield* eventually(() => asking("and the Linear signup test"))
+      expect(next.threadId).toBe(asked.threadId)
+      expect(asking("I will look at Linear")).toBeUndefined()
+      expect(asking("I will wait on Linear")).toBeUndefined()
+      expect(asking("done with the Linear owner backlog")).toBeUndefined()
+      expect(linear.posted.filter((comment) => comment.issueId === ownerIssue.id)).toHaveLength(1)
+
+      const labeledIssue = linearIssue("ENG-9", "Ship the Linear changelog")
+      linearLabel(labeledIssue, grace, "bot:release-helper")
+      const labeled = yield* eventually(() => asking("Ship the Linear changelog"))
+      expect(labeled.prompt).toContain("On ENG-9: Ship the Linear changelog (https://linear.app/acme/issue/ENG-9)")
+      expect(labeled.threadId).not.toBe(asked.threadId)
+      yield* Effect.sleep("300 millis")
+      expect(prompts.filter((entry) => entry.prompt.includes("Ship the Linear changelog"))).toHaveLength(1)
+    }),
+  )
+
+  it.effect("disconnect stops listening and forgets the token", () =>
+    Effect.gen(function* () {
+      const connectors = yield* BotConnectors
+      const secrets = yield* Secrets
+      const { projectId } = yield* seedBot
+      const connector = yield* connectors.connect({
+        projectId,
+        config: { kind: "telegram" },
+        secrets: { token: `${TELEGRAM_TOKEN}-disconnect` },
+      })
+      const token = `${TELEGRAM_TOKEN}-disconnect`
+      yield* eventually(() => (telegram.waiting.get(token) ?? 0) > 0)
+
+      yield* connectors.disconnect({ projectId, connectorId: connector.id })
+
+      expect(yield* connectors.list(projectId)).toStrictEqual([])
+      expect(yield* secrets.has(`bot.${connector.id}.token`)).toBe(false)
+      yield* eventually(() => telegram.waiting.get(token) === 0)
+    }),
+  )
+})

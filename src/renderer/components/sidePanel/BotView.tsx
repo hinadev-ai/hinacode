@@ -4,12 +4,13 @@ import { type KeyboardEvent, startTransition, useActionState, useState } from "r
 import { type BotItem, type BotItemStatus, isBotItemOpen, type Thread } from "../../../shared/domain.ts"
 import { useThreadEnvironment } from "../../lib/environments.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
-import { answerBotAtom, botItemsAtom, type EnvironmentId } from "../../lib/rpc.ts"
+import { answerBotAtom, botItemsAtom, type EnvironmentId, projectsAtom } from "../../lib/rpc.ts"
 import { m } from "../../paraglide/messages.js"
 import { Button } from "../ui/button.tsx"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx"
 import { FieldError } from "../ui/field.tsx"
 import { Textarea } from "../ui/textarea.tsx"
+import { BotConnections } from "./BotConnections.tsx"
 import { Section, ViewBody } from "./Section.tsx"
 import { ChevronRightIcon } from "@hinacode/icons"
 
@@ -25,6 +26,9 @@ export function BotView({ thread }: { thread: Thread }) {
   const environment = useThreadEnvironment(thread.id)
   const items = AsyncResult.getOrElse(useAtomValue(botItemsAtom(environment, thread.projectId)), () => noItems)
   const closed = items.filter((item) => !isBotItemOpen(item))
+  const botName =
+    AsyncResult.getOrElse(useAtomValue(projectsAtom), () => []).find((project) => project.id === thread.projectId)
+      ?.name ?? ""
 
   return (
     <ViewBody>
@@ -69,6 +73,7 @@ export function BotView({ thread }: { thread: Thread }) {
           </CollapsibleContent>
         </Collapsible>
       )}
+      <BotConnections projectId={thread.projectId} botName={botName} environment={environment} />
     </ViewBody>
   )
 }

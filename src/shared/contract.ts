@@ -64,6 +64,8 @@ import {
   ScheduledMessage,
   Routine,
   BotItem,
+  BotConnector,
+  BotConnectRequest,
   Changes,
   UndoneTurn,
   ChangesScope,
@@ -867,6 +869,29 @@ export const RpcMethods = {
     Schema.Struct({ projectId: Schema.String, number: Schema.Number, text: Schema.String.check(Schema.isNonEmpty()) }),
     BotItem,
   ),
+  "bots.connectors": rpc(Schema.Struct({ projectId: Schema.String }), Schema.Array(BotConnector)),
+  "bots.connect": rpc(
+    Schema.Struct({
+      projectId: Schema.String,
+      config: BotConnectRequest,
+      secrets: Schema.optional(
+        Schema.Struct({
+          token: Schema.optional(Schema.String.check(Schema.isNonEmpty())),
+          appToken: Schema.optional(Schema.String.check(Schema.isNonEmpty())),
+        }),
+      ),
+    }),
+    BotConnector,
+  ),
+  "bots.disconnect": rpc(Schema.Struct({ projectId: Schema.String, connectorId: Schema.String }), Schema.Void),
+  "bots.allow": rpc(
+    Schema.Struct({ projectId: Schema.String, connectorId: Schema.String, senderId: Schema.String }),
+    BotConnector,
+  ),
+  "bots.forget": rpc(
+    Schema.Struct({ projectId: Schema.String, connectorId: Schema.String, senderId: Schema.String }),
+    BotConnector,
+  ),
   "artifacts.list": rpc(Schema.Void, Schema.Array(Artifact)),
   "artifacts.file": rpc(
     Schema.Struct({ id: Schema.String, path: Schema.String }),
@@ -1189,6 +1214,11 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "routines.list": "read",
   "bots.items": "read",
   "bots.answer": "mutation",
+  "bots.connectors": "read",
+  "bots.connect": "mutation",
+  "bots.disconnect": "mutation",
+  "bots.allow": "mutation",
+  "bots.forget": "mutation",
   "artifacts.list": "read",
   "artifacts.file": "read",
   "artifacts.export": "mutation",
@@ -1346,6 +1376,7 @@ export const PushEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("project.cloneProgress"), cloneId: Schema.String, progress: CloneProgress }),
   Schema.Struct({ type: Schema.Literal("projects.changed") }),
   Schema.Struct({ type: Schema.Literal("bot.items.changed"), projectId: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("bot.connectors.changed"), projectId: Schema.String }),
   Schema.Struct({
     type: Schema.Literal("worktree.setupNotice"),
     id: Schema.String,
