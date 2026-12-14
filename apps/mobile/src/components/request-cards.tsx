@@ -395,7 +395,14 @@ export function QuestionCard({
   const pick = (question: Question, label: string) => {
     toggle(question, label)
     const typedNothing = (typed[question.id]?.trim() ?? "") === ""
-    if (!question.multiSelect && !last && typedNothing) setStep(step + 1)
+    if (question.multiSelect) return
+    setTyped((current) => ({ ...current, [question.id]: "" }))
+    if (!last && typedNothing) setStep(step + 1)
+  }
+
+  const type = (question: Question, text: string) => {
+    setTyped((current) => ({ ...current, [question.id]: text }))
+    if (!question.multiSelect) setPicked((current) => ({ ...current, [question.id]: [] }))
   }
 
   return (
@@ -448,7 +455,7 @@ export function QuestionCard({
             <TextInput
               accessibilityLabel={copy("mobile_chat_answer_label", { question: question.question })}
               value={typed[question.id] ?? ""}
-              onChangeText={(text) => setTyped((current) => ({ ...current, [question.id]: text }))}
+              onChangeText={(text) => type(question, text)}
               secureTextEntry={question.secret}
               placeholder={copy("mobile_chat_answer_placeholder")}
               placeholderTextColor={theme.textMuted}
