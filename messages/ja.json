@@ -2013,6 +2013,7 @@
   "mobile_chat_answer_label": "回答: {question}",
   "mobile_chat_submit": "送信",
   "mobile_chat_skip": "スキップ",
+  "mobile_chat_skip_all": "すべてスキップ",
   "mobile_chat_next": "次へ",
   "mobile_chat_back": "戻る",
   "mobile_chat_question_step": "{current} / {total}",
