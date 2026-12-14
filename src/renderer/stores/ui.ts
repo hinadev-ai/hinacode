@@ -153,7 +153,7 @@ export interface UiState {
   readonly closeThreadSwitcher: () => void
 }
 
-const selectSidePanelShown = (state: Pick<UiState, "sidePanelOpen" | "sidePanelOverlayOpen">) =>
+export const selectSidePanelShown = (state: Pick<UiState, "sidePanelOpen" | "sidePanelOverlayOpen">) =>
   getPanelLayout() === "wide" ? state.sidePanelOpen : state.sidePanelOverlayOpen
 
 export const selectSidePanelView =
