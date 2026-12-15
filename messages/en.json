@@ -92,6 +92,8 @@
   "thread_composer_queue": "Queue",
   "queue_label": "Queued messages",
   "queue_steer_now": "Steer now",
+  "queue_send_now": "Send now",
+  "queue_paused": "Paused because the last turn didn't finish. Queued messages send after your next one completes.",
   "queue_after_approval": "Steers once you answer the approval",
   "queue_edit": "Edit in the composer",
   "queue_remove": "Remove from the queue",
