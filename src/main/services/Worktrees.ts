@@ -51,6 +51,11 @@ interface CreateWorktree {
 
 type DeleteBranch = "keep" | "ifMerged" | "force"
 
+interface RemoveOptions {
+  readonly keepChanges?: boolean
+  readonly restorable?: boolean
+}
+
 export interface SetupTiming {
   readonly timeout: Duration.Input
   readonly forceKillAfter: Duration.Input
@@ -93,7 +98,7 @@ export class Worktrees extends Context.Service<
       id: string,
       deleteBranch: DeleteBranch,
       owner?: string,
-      options?: { readonly keepChanges?: boolean },
+      options?: RemoveOptions,
     ) => Effect.Effect<Worktree, Failure | WorktreeBusyError>
     readonly exclusive: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
     readonly renameBranch: (id: string, branch: string) => Effect.Effect<Worktree, Failure>
@@ -379,15 +384,30 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       return worktree
     }).pipe(exclusive)
 
+  const archivedHead = (id: string) =>
+    sql<{ readonly head: string | null }>`SELECT archived_head AS head FROM worktree WHERE id = ${id}`.pipe(
+      Effect.mapError(persistence("worktrees.restore")),
+      Effect.map(([row]) => row?.head ?? null),
+    )
+
   const restore = (id: string) =>
     Effect.gen(function* () {
       const worktree = yield* get(id)
-      if (worktree.status === "removed" || (yield* fs.exists(worktree.path).pipe(Effect.orElseSucceed(() => true))))
-        return worktree
+      const head = yield* archivedHead(id)
+      const present = fs.exists(worktree.path).pipe(Effect.orElseSucceed(() => true))
+      if (worktree.status === "removed" ? head === null : yield* present) return worktree
+      const removal = removals.get(removalKey(worktree.projectId, worktree.branch))
+      if (removal) yield* Fiber.await(removal)
       const project = yield* projects.get(worktree.projectId)
       const rootPath = yield* resolve(project.rootPath)
       yield* git.run(rootPath, ["worktree", "prune"])
+      if (head !== null && !(yield* branchExists(rootPath, worktree.branch))) {
+        yield* git.run(rootPath, ["branch", worktree.branch, head])
+      }
       yield* git.run(rootPath, yield* worktreeAddArgs(rootPath, worktree.path, worktree), { timeout: LONG_TIMEOUT })
+      yield* sql`UPDATE worktree SET archived_head = NULL WHERE id = ${id}`.pipe(
+        Effect.mapError(persistence("worktrees.restore")),
+      )
       const preparing = yield* setStatus(id, "preparing")
       setups.set(id, yield* Effect.forkDetach(setup(preparing, project)))
       return preparing
@@ -524,7 +544,7 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
     id: string,
     deleteBranch: DeleteBranch,
     owner?: string,
-    { keepChanges = false }: { readonly keepChanges?: boolean } = {},
+    { keepChanges = false, restorable = false }: RemoveOptions = {},
   ) =>
     Effect.gen(function* () {
       const worktree = yield* get(id)
@@ -535,6 +555,14 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       if (keepChanges && (yield* stateOf(stopped).pipe(Effect.orElseSucceed(() => "dirty" as const))) === "dirty")
         return stopped
       const { rootPath } = yield* projects.get(worktree.projectId)
+      if (restorable) {
+        const head = yield* git
+          .run(rootPath, ["rev-parse", "--verify", "--quiet", `refs/heads/${worktree.branch}`], { okExitCodes: [1] })
+          .pipe(Effect.map((output) => output.trim() || null))
+        yield* sql`UPDATE worktree SET archived_head = ${head} WHERE id = ${id}`.pipe(
+          Effect.mapError(persistence("worktrees.remove")),
+        )
+      }
       const removed = yield* setStatus(id, "removed")
       const deletion = yield* Effect.forkDetach(deleteFiles(rootPath, stopped, deleteBranch))
       removals.set(removalKey(worktree.projectId, worktree.branch), deletion)
