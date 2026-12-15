@@ -1261,6 +1261,28 @@ export const Routine = Schema.Struct({
 })
 export type Routine = typeof Routine.Type
 
+export const BotItemStatus = Schema.Literals(["in_progress", "waiting", "needs_you", "done", "cancelled"])
+export type BotItemStatus = typeof BotItemStatus.Type
+
+export const BotAsk = Schema.Struct({ question: Schema.String, options: Schema.Array(Schema.String) })
+export type BotAsk = typeof BotAsk.Type
+
+export const BotItem = Schema.Struct({
+  id: Schema.String,
+  projectId: Schema.String,
+  number: Schema.Number,
+  threadId: Schema.NullOr(Schema.String),
+  title: Schema.String,
+  status: BotItemStatus,
+  note: Schema.NullOr(Schema.String),
+  ask: Schema.NullOr(BotAsk),
+  createdAt: Timestamp,
+  updatedAt: Timestamp,
+})
+export type BotItem = typeof BotItem.Type
+
+export const isBotItemOpen = (item: Pick<BotItem, "status">) => item.status !== "done" && item.status !== "cancelled"
+
 export const NativeSessionId = Schema.String.check(
   Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i),
 )
