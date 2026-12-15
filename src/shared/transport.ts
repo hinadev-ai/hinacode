@@ -328,7 +328,7 @@ export class Transport {
       },
       send: (data) => ws.send(data),
     })
-    this.session.start()
+    if (!this.session.start()) return this.handshakeRefused(route)
     ws.onmessage = (message) => {
       if (this.socket === ws) this.receive(message.data, route)
     }
@@ -342,6 +342,12 @@ export class Transport {
     this.dropSocket()
     this.open("relay")
     return true
+  }
+
+  private handshakeRefused(route: Dial["route"]) {
+    if (!this.handshaken() && this.triedRelayInstead(route)) return
+    this.dropSocket()
+    this.refuse("refused")
   }
 
   private closed(code: number, route: Dial["route"]) {
@@ -379,9 +385,7 @@ export class Transport {
       case "code":
         return this.setApproval({ code: received.code, accepted: false })
       case "refused":
-        if (!this.handshaken() && this.triedRelayInstead(route)) return
-        this.dropSocket()
-        return this.refuse("refused")
+        return this.handshakeRefused(route)
       case "broken":
         return this.onLinkLost()
       case "frame":
