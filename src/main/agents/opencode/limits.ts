@@ -105,9 +105,7 @@ const readStoredApiKey = (databasePath: string, integrationId: "opencode" | "ope
 export const collectOpencodeGoKeys = async (env: NodeJS.ProcessEnv = process.env): Promise<ReadonlyArray<string>> => {
   const dataHome = env.XDG_DATA_HOME || join(env.HOME || env.USERPROFILE || homedir(), ".local", "share")
   const authPath = join(dataHome, "opencode", "auth.json")
-  const contents =
-    env.OPENCODE_AUTH_CONTENT ||
-    (await readFile(authPath, "utf8").catch(() => "{}"))
+  const contents = env.OPENCODE_AUTH_CONTENT || (await readFile(authPath, "utf8").catch(() => "{}"))
   const auth = Option.getOrUndefined(decodeAuthFile(contents))
   const apiAuth = auth ? Option.getOrUndefined(decodeApiAuth(auth["opencode-go"])) : undefined
   const goKey = (apiAuth?.key ?? env.OPENCODE_API_KEY)?.trim()

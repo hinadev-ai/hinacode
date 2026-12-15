@@ -27,8 +27,7 @@ export const formatResetCountdown = (resetsAt: string | null, now: number, local
   return formatMinutes(Math.floor((at - now) / minuteMs), locale)
 }
 
-export const clampPercent = (value: number): number =>
-  Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : 0
+export const clampPercent = (value: number): number => (Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : 0)
 
 export const remainingPercent = (window: Pick<LimitWindow, "usedPercent">): number =>
   Math.round(100 - clampPercent(window.usedPercent))

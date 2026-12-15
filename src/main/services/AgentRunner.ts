@@ -452,9 +452,7 @@ const make = Effect.gen(function* () {
     const added = yield* accounts.list
     const keys = Object.values(providers).flatMap(({ id }): ReadonlyArray<LimitsKey> => [
       { provider: id, accountId: null },
-      ...added
-        .filter((account) => account.provider === id)
-        .map((account) => ({ provider: id, accountId: account.id })),
+      ...added.filter((account) => account.provider === id).map((account) => ({ provider: id, accountId: account.id })),
     ])
     return yield* Effect.forEach(keys, (key) => Cache.get(cachedLimits, JSON.stringify(key)), {
       concurrency: "unbounded",

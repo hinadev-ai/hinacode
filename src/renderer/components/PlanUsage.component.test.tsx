@@ -50,10 +50,22 @@ const sampleLimits: ReadonlyArray<AccountLimits> = [
       plan: "AI Ultra",
       readAt: "2026-12-15T09:00:00.000Z",
       windows: [
-        { window: { kind: "scoped", scope: "Gemini", period: "session" }, usedPercent: 1, resetsAt: "2099-01-01T00:00:00.000Z" },
-        { window: { kind: "scoped", scope: "Gemini", period: "weekly" }, usedPercent: 42, resetsAt: "2099-01-01T00:00:00.000Z" },
+        {
+          window: { kind: "scoped", scope: "Gemini", period: "session" },
+          usedPercent: 1,
+          resetsAt: "2099-01-01T00:00:00.000Z",
+        },
+        {
+          window: { kind: "scoped", scope: "Gemini", period: "weekly" },
+          usedPercent: 42,
+          resetsAt: "2099-01-01T00:00:00.000Z",
+        },
         { window: { kind: "scoped", scope: "Claude", period: "session" }, usedPercent: 0, resetsAt: null },
-        { window: { kind: "scoped", scope: "Claude", period: "weekly" }, usedPercent: 50, resetsAt: "2099-01-01T00:00:00.000Z" },
+        {
+          window: { kind: "scoped", scope: "Claude", period: "weekly" },
+          usedPercent: 50,
+          resetsAt: "2099-01-01T00:00:00.000Z",
+        },
       ],
     },
   },
