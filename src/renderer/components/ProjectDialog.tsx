@@ -32,7 +32,7 @@ import {
   setRepositoryIgnoredAtom,
   updateProjectAtom,
 } from "../lib/rpc.ts"
-import { environmentName, environmentOf, useClouds } from "../lib/environments.ts"
+import { environmentOf } from "../lib/environments.ts"
 import { m } from "../paraglide/messages.js"
 import { inBrowser } from "../lib/runtime.ts"
 import { Badge } from "./ui/badge.tsx"
@@ -49,6 +49,7 @@ import {
 import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldTitle } from "./ui/field.tsx"
 import { Input } from "./ui/input.tsx"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select.tsx"
+import { useDefaultEnvironment, WhereField } from "./WhereField.tsx"
 import { Switch } from "./ui/switch.tsx"
 import { Textarea } from "./ui/textarea.tsx"
 import { errorMessage, toastError } from "../lib/errorMessage.ts"
@@ -127,9 +128,9 @@ function ProjectForm({ project, initialEnvironment, source: initial, onSaved }: 
   const repository = project ? null : parseGitHubRepository(rootPath)
   const [cloneTo, setCloneTo] = useState<string | null>(null)
   const [newRepository, setNewRepository] = useState<RepositoryVisibility | null>(null)
-  const clouds = useClouds()
+  const defaultEnvironment = useDefaultEnvironment()
   const [environment, setEnvironment] = useState<EnvironmentId>(() =>
-    project ? environmentOf(project) : (initialEnvironment ?? (inBrowser() ? (clouds[0]?.id ?? null) : null)),
+    project ? environmentOf(project) : (initialEnvironment ?? defaultEnvironment),
   )
   const cloneParent = useDefaultCloneParent(environment)
   const defaultCloneTo = `${cloneParent}${separatorOf(cloneParent)}${repository?.name ?? ""}`
@@ -219,7 +220,12 @@ function ProjectForm({ project, initialEnvironment, source: initial, onSaved }: 
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-4">
       <FieldGroup>
-        <WhereField editable={!project} value={environment} canBrowse={canBrowse} onChange={setEnvironment} />
+        <WhereField
+          editable={!project}
+          value={environment}
+          hint={canBrowse ? undefined : m.project_where_cloud_hint()}
+          onChange={setEnvironment}
+        />
         <Field>
           <FieldLabel htmlFor="project-root">{project ? m.project_root_label() : m.project_source_label()}</FieldLabel>
           <div className="flex gap-2">
@@ -656,55 +662,6 @@ function CloneTarget({ repository, value, canBrowse, environment, onChange }: Cl
           </Button>
         )}
       </div>
-    </Field>
-  )
-}
-
-const THIS_MACHINE = ""
-
-interface WhereFieldProps {
-  readonly editable: boolean
-  readonly value: EnvironmentId
-  readonly canBrowse: boolean
-  readonly onChange: (environment: EnvironmentId) => void
-}
-
-function WhereField({ editable, value, canBrowse, onChange }: WhereFieldProps) {
-  const clouds = useClouds()
-  if (clouds.length === 0 && value === null) return null
-  if (!editable)
-    return (
-      <Field>
-        <FieldLabel htmlFor="project-where">{m.project_where_label()}</FieldLabel>
-        <Input id="project-where" readOnly value={environmentName(value, clouds)} />
-      </Field>
-    )
-  const items = [
-    ...(inBrowser() ? [] : [{ value: THIS_MACHINE, label: m.environment_this_machine() }]),
-    ...clouds.map((cloud) => ({ value: cloud.id, label: cloud.name })),
-  ]
-  return (
-    <Field>
-      <FieldLabel htmlFor="project-where">{m.project_where_label()}</FieldLabel>
-      <div>
-        <Select
-          items={items}
-          value={value ?? THIS_MACHINE}
-          onValueChange={(next) => typeof next === "string" && onChange(next === THIS_MACHINE ? null : next)}
-        >
-          <SelectTrigger id="project-where" className="w-56">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {items.map((item) => (
-              <SelectItem key={item.value} value={item.value}>
-                {item.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-      {!canBrowse && <FieldDescription>{m.project_where_cloud_hint()}</FieldDescription>}
     </Field>
   )
 }

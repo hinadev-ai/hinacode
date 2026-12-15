@@ -5,6 +5,7 @@ import { Cache, Context, Deferred, Effect, FileSystem, Layer, Option, Schema, Sc
 import type { PlatformError } from "effect/PlatformError"
 import { SqlClient, SqlError, SqlSchema } from "effect/sql"
 import {
+  BotName,
   Project,
   ProjectAction,
   type ProjectRepository,
@@ -15,6 +16,7 @@ import { type GitHubRepository, parseGitHubRepository, type RepositoryVisibility
 import { isInside } from "../security.ts"
 import { nowIso } from "./clock.ts"
 import {
+  BotNameInvalidError,
   NotFoundError,
   type PersistenceError,
   ProjectCloneCancelledError,
@@ -80,7 +82,7 @@ export class Projects extends Context.Service<
       input: CloneProject,
     ) => Effect.Effect<Project, WriteError | ProjectFolderNotEmptyError | ProjectCloneCancelledError | CommandError>
     readonly cancelClone: (cloneId: string) => Effect.Effect<void>
-    readonly update: (input: UpdateProject) => Effect.Effect<Project, WriteError | NotFoundError>
+    readonly update: (input: UpdateProject) => Effect.Effect<Project, WriteError | NotFoundError | BotNameInvalidError>
     readonly remove: (id: string) => Effect.Effect<void, PersistenceError>
     readonly ensureChats: (rootPath: string) => Effect.Effect<Project, PersistenceError | RootError>
     readonly insertBot: (input: {
@@ -369,6 +371,8 @@ const make = Effect.gen(function* () {
   const update = (input: UpdateProject) =>
     Effect.gen(function* () {
       const current = yield* get(input.id)
+      if (current.kind === "bot" && input.name !== undefined && !Schema.is(BotName)(input.name))
+        return yield* new BotNameInvalidError({ name: input.name })
       const rootPath = input.rootPath === undefined ? current.rootPath : yield* resolveRoot(input.rootPath)
       if (rootPath !== current.rootPath) yield* ensureDirectory(rootPath)
       const next: Project = {

@@ -36,6 +36,7 @@ import * as ArtifactInspector from "../services/ArtifactInspector.ts"
 import * as Artifacts from "../services/Artifacts.ts"
 import * as Attachments from "../services/Attachments.ts"
 import * as AgentAccounts from "../services/AgentAccounts.ts"
+import * as BotItems from "../services/BotItems.ts"
 import { AgentRunner, layer as runnerLayer } from "../services/AgentRunner.ts"
 import { ThreadNaming } from "../services/ThreadNaming.ts"
 import { Events, PushBroadcast } from "../services/Events.ts"
@@ -240,7 +241,7 @@ const domain = Layer.mergeAll(
   linearLayer.pipe(Layer.provide(core)),
   RemoteAccessLayer.pipe(Layer.provide(core)),
 )
-const agents = runnerLayer.pipe(Layer.provideMerge(domain))
+const agents = BotItems.layer.pipe(Layer.provideMerge(runnerLayer.pipe(Layer.provideMerge(domain))))
 const testLayer = Layer.mergeAll(serverLayer.pipe(Layer.provide(Layer.mergeAll(agents, stubs))), agents, seeded).pipe(
   Layer.provideMerge(SourceControl.layer),
   Layer.provideMerge(Layer.mergeAll(stubs, Git.layer)),
@@ -1512,6 +1513,53 @@ layer(testLayer)("bot workers", (it) => {
         const result = yield* callFrom(bot, name, { threadId: b, prompt: "x" })
         expect(result.isError).toBe(true)
         expect(result.text).toContain(`Thread ${b} is not in this project`)
+      }
+    }),
+  )
+})
+
+layer(testLayer)("bot items", (it) => {
+  it.effect("a bot thread saves items, asks with save_bot_item and lists open ones", () =>
+    Effect.gen(function* () {
+      const bot = (yield* seedBot).threadId
+      const created = yield* callFrom(bot, "save_bot_item", { title: "Fix login", status: "in_progress" })
+      expect(created).toMatchObject({ isError: false, text: expect.stringContaining("#1") })
+
+      const asked = yield* callFrom(bot, "save_bot_item", {
+        number: 1,
+        question: "Merge now or wait for review?",
+        options: ["Merge now", "Wait"],
+      })
+      expect(asked.isError).toBe(false)
+      yield* callFrom(bot, "save_bot_item", { title: "Old chore", status: "done" })
+
+      const open = JSON.parse((yield* callFrom(bot, "list_bot_items")).text) as Array<Record<string, unknown>>
+      expect(open).toStrictEqual([
+        expect.objectContaining({
+          number: 1,
+          status: "needs_you",
+          question: "Merge now or wait for review?",
+          options: ["Merge now", "Wait"],
+        }),
+      ])
+      const all = JSON.parse((yield* callFrom(bot, "list_bot_items", { all: true })).text) as Array<unknown>
+      expect(all).toHaveLength(2)
+
+      const missing = yield* callFrom(bot, "save_bot_item", { number: 9, status: "done" })
+      expect(missing).toMatchObject({ isError: true, text: expect.stringContaining("#9") })
+    }),
+  )
+
+  it.effect("bot item tools refuse a thread outside a bot", () =>
+    Effect.gen(function* () {
+      const { a } = yield* Seeded
+      for (const [name, args] of [
+        ["list_bot_items", {}],
+        ["save_bot_item", { title: "x" }],
+      ] as const) {
+        const result = yield* callFrom(a, name, args)
+        expect(result.isError).toBe(true)
+        expect(result.text).toContain("only in a bot")
       }
     }),
   )

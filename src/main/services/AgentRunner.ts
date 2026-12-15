@@ -139,7 +139,7 @@ interface SendOptions {
   readonly messageId?: string | undefined
 }
 
-type SendError =
+export type SendError =
   | AgentError
   | FolderMissingError
   | PersistenceError
