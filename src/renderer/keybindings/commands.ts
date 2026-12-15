@@ -20,7 +20,7 @@ import { useLocale } from "../stores/locale.ts"
 import { adjacent, selectThreadTabs, shownSurface, usePanelTabs } from "../stores/panelTabs.ts"
 import { useTerminals } from "../stores/terminals.ts"
 import { selectProjectThreads, useThreads } from "../stores/threads.ts"
-import { selectSidePanelView, type SidePanelViewId, useUi } from "../stores/ui.ts"
+import { selectSidePanelShown, selectSidePanelView, type SidePanelViewId, useUi } from "../stores/ui.ts"
 
 export interface CommandContext {
   readonly navigate: ReturnType<typeof useNavigate>
@@ -106,6 +106,7 @@ export const commands = [
     defaultKeys: "mod+p",
     title: m.command_palette_open,
     run: () => usePalette.getState().show(""),
+    when: "!terminalFocus",
   },
   {
     id: "palette.commands",
@@ -262,9 +263,12 @@ export const commands = [
     title: m.command_browser_new_tab,
     run: (ctx) => {
       if (!ctx.threadId) return
-      useUi.getState().showView(ctx.threadId, "browser")
-      useBrowserTabs.getState().openTab(ctx.threadId)
+      const ui = useUi.getState()
+      const browserShown = selectSidePanelShown(ui) && selectSidePanelView(ctx.threadId)(ui) === "browser"
+      ui.showView(ctx.threadId, "browser")
+      useBrowserTabs.getState().openTab(ctx.threadId, { reusePlaceholder: !browserShown })
     },
+    when: "!terminalFocus",
   },
   {
     id: "panelTab.close",

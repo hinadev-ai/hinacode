@@ -1,18 +1,23 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import { Cause } from "effect"
 import { AsyncResult, Atom } from "effect/reactivity"
-import { type KeyboardEvent, type ReactNode, useEffect, useEffectEvent } from "react"
+import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useEffectEvent, useRef, useState } from "react"
 import type { Project, PullRequestListItem, RepositoryPullRequests } from "../../../shared/domain.ts"
 import { groupProjects } from "../../../shared/projectGroups.ts"
 import { environmentOf } from "../../lib/environments.ts"
 import { usePanelLayout } from "../../lib/panelLayout.ts"
+import { clampSize, PULL_REQUEST_LIST_BOUNDS, SIDE_PANEL_BOUNDS, type SizeBounds } from "../../lib/panelSize.ts"
 import {
   defaultPullRequestFilters,
   filterPullRequests,
+  matchesProjectRepositories,
+  matchesRepository,
   type PullRequestFilters,
   type PullRequestGroupMode,
   type PullRequestLens,
+  type PullRequestRepositoryOption,
   type PullRequestTriageBucket,
+  repositoryFilterKey,
   triageBucketOf,
 } from "../../lib/pullRequestFilters.ts"
 import { pullRequestStacks, type StackNode } from "../../lib/pullRequestStack.ts"
@@ -23,6 +28,7 @@ import { usePullRequestPage } from "../../stores/pullRequestPage.ts"
 import { loadAllPullRequestsAtom, usePullRequests } from "../../stores/pullRequests.ts"
 import { recordPullRequestMeta } from "../../stores/pullRequestViews.ts"
 import { ErrorNotice } from "../ErrorNotice.tsx"
+import { ResizeHandle } from "../ResizeHandle.tsx"
 import { ViewBody } from "../sidePanel/Section.tsx"
 import { Button } from "../ui/button.tsx"
 import { SkeletonList } from "../ui/skeleton.tsx"
@@ -56,18 +62,57 @@ const isEditableTarget = (target: EventTarget | null) => {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable
 }
 
+const collectRepositoryOptions = (
+  projects: ReadonlyArray<Project>,
+  results: ReadonlyArray<ProjectPullRequests>,
+): ReadonlyArray<PullRequestRepositoryOption> =>
+  projects.flatMap((project, index): ReadonlyArray<PullRequestRepositoryOption> => {
+    const result = results[index]
+    if (!result || !AsyncResult.isSuccess(result)) return []
+    if (result.value.length === 0) {
+      return [{ key: project.id, label: project.name, count: 0 }]
+    }
+    return result.value.map((repository) => ({
+      key: repositoryFilterKey(project.id, repository.folder),
+      label: repository.folder === null ? project.name : `${project.name}/${repository.folder}`,
+      count: repository.pullRequests.length,
+    }))
+  })
+
+const MIN_SPLIT_WIDTH = PULL_REQUEST_LIST_BOUNDS.min + SIDE_PANEL_BOUNDS.min
+
+function useContainerWidth(ref: RefObject<HTMLElement | null>) {
+  const [width, setWidth] = useState<number | null>(null)
+  useEffect(() => {
+    const element = ref.current
+    if (!element) return
+    const measure = () => setWidth(Math.floor(element.getBoundingClientRect().width))
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [ref])
+  return width
+}
+
 export function PullRequestsPage({ url, onSelect }: PullRequestsPageProps) {
   const projects = useAtomValue(projectsAtom)
   const refreshProjects = useAtomRefresh(projectsAtom)
   useAtomValue(loadAllPullRequestsAtom)
+  const filters = usePullRequestPage((state) => state.filters)
   const sources = sourceProjects(AsyncResult.getOrElse(projects, (): ReadonlyArray<Project> => []))
   const projectIds = sources.map((project) => project.id)
   const results = useAtomValue(projectPullRequestsAtom(projectIds))
   const linkedThreads = useLinkedThreads()
+  const repositories = collectRepositoryOptions(sources, results)
 
-  const loadedItems = results
-    .filter(AsyncResult.isSuccess)
-    .flatMap((result) => result.value.flatMap((repository) => repository.pullRequests))
+  const loadedItems = sources.flatMap((project, index) => {
+    const result = results[index]
+    if (!result || !AsyncResult.isSuccess(result)) return []
+    return result.value
+      .filter((repository) => matchesRepository(project.id, repository.folder, filters.repositories))
+      .flatMap((repository) => repository.pullRequests)
+  })
   const anySucceeded = results.some(AsyncResult.isSuccess)
   const stats = anySucceeded ? computeToolbarStats(loadedItems, linkedThreads) : null
 
@@ -88,7 +133,7 @@ export function PullRequestsPage({ url, onSelect }: PullRequestsPageProps) {
           <h1 className="min-w-0 flex-1 truncate text-lg font-semibold">{m.pr_page_title()}</h1>
           <PullRequestsPageActions projectIds={projectIds} />
         </div>
-        <PullRequestsPageFilters stats={stats} />
+        <PullRequestsPageFilters stats={stats} repositories={repositories} />
       </header>
       {AsyncResult.builder(projects)
         .onInitial(() => <SkeletonList label={m.pr_page_loading()} className="p-6" rowClassName="h-12" />)
@@ -136,7 +181,23 @@ function PullRequestsBody({
   const filters = usePullRequestPage((state) => state.filters)
   const groupBy = usePullRequestPage((state) => state.groupBy)
   const lens = usePullRequestPage((state) => state.lens)
+  const listWidth = usePullRequestPage((state) => state.listWidth)
+  const setListWidth = usePullRequestPage((state) => state.setListWidth)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const containerWidth = useContainerWidth(bodyRef)
   const compact = usePanelLayout() === "compact"
+  const singlePane = compact || (containerWidth !== null && containerWidth < MIN_SPLIT_WIDTH)
+  const listBounds: SizeBounds = {
+    min: PULL_REQUEST_LIST_BOUNDS.min,
+    max:
+      containerWidth === null
+        ? PULL_REQUEST_LIST_BOUNDS.max
+        : Math.max(
+            PULL_REQUEST_LIST_BOUNDS.min,
+            Math.min(PULL_REQUEST_LIST_BOUNDS.max, containerWidth - SIDE_PANEL_BOUNDS.min),
+          ),
+  }
 
   const visibleEntries = collectVisibleEntries(projects, results, filters, lens, groupBy, linkedThreads)
   const owner = url === undefined ? undefined : findEntry(projects, results, url)?.project
@@ -187,7 +248,7 @@ function PullRequestsBody({
           focusRow(url)
         }}
       >
-        {compact && (
+        {singlePane && (
           <div className="shrink-0 px-4 pb-2">
             <Button variant="ghost" size="sm" onClick={() => onSelect(undefined)}>
               <ArrowLeftIcon aria-hidden />
@@ -201,11 +262,38 @@ function PullRequestsBody({
       </div>
     )
 
-  if (compact) return url === undefined ? list : detail
   return (
-    <div className="flex min-h-0 flex-1 border-t border-border">
-      <div className="flex min-h-0 w-2/5 max-w-xl min-w-80 shrink-0 flex-col border-r border-border">{list}</div>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">{detail}</div>
+    <div ref={bodyRef} className={cn("flex min-h-0 flex-1", !singlePane && "border-t border-border")}>
+      {singlePane ? (
+        url === undefined ? (
+          list
+        ) : (
+          detail
+        )
+      ) : (
+        <>
+          <div
+            ref={listRef}
+            style={{
+              width: listWidth === null ? "clamp(20rem, 40%, 36rem)" : clampSize(listBounds, listWidth),
+              minWidth: listBounds.min,
+              maxWidth: listBounds.max,
+            }}
+            className="relative flex min-h-0 shrink-0 flex-col border-r border-border"
+          >
+            {list}
+            <ResizeHandle
+              label={m.pr_page_list_resize()}
+              edge="right"
+              targetRef={listRef}
+              bounds={listBounds}
+              onResize={setListWidth}
+              onReset={() => setListWidth(null)}
+            />
+          </div>
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">{detail}</div>
+        </>
+      )}
     </div>
   )
 }
@@ -279,6 +367,7 @@ const collectVisibleEntries = (
     const result = results[index]
     if (!result || !AsyncResult.isSuccess(result)) return
     for (const repository of result.value) {
+      if (!matchesRepository(project.id, repository.folder, filters.repositories)) continue
       const matching = filterPullRequests(repository.pullRequests, filters, { lens, linkedThreads })
       for (const pullRequest of matching) entries.push({ project, repository, pullRequest })
     }
@@ -328,17 +417,28 @@ function PullRequestList({
 }: PullRequestListProps) {
   const setFilters = usePullRequestPage((state) => state.setFilters)
   const clearLens = usePullRequestPage((state) => state.clearLens)
+  const visibleProjects = projects
+    .map((project, index) => ({ project, result: results[index]! }))
+    .filter(({ project }) => matchesProjectRepositories(project.id, filters.repositories))
   const loaded = results.filter(AsyncResult.isSuccess).flatMap((result) => result.value)
   const total = loaded.reduce((sum, repository) => sum + repository.pullRequests.length, 0)
-  const shown = loaded.reduce(
-    (sum, repository) => sum + filterPullRequests(repository.pullRequests, filters, { lens, linkedThreads }).length,
-    0,
-  )
-  const settled = results.every(AsyncResult.isSuccess)
+  const shown = visibleProjects.reduce((sum, { project, result }) => {
+    if (!AsyncResult.isSuccess(result)) return sum
+    return (
+      sum +
+      result.value
+        .filter((repository) => matchesRepository(project.id, repository.folder, filters.repositories))
+        .reduce(
+          (repoSum, repository) =>
+            repoSum + filterPullRequests(repository.pullRequests, filters, { lens, linkedThreads }).length,
+          0,
+        )
+    )
+  }, 0)
+  const settled = visibleProjects.every(({ result }) => AsyncResult.isSuccess(result))
 
   if (projects.length === 0) return <EmptyState title={m.pr_page_no_projects()} hint={m.pr_page_no_projects_hint()} />
-  if (settled && total === 0) return <EmptyState title={m.pr_page_none_open()} />
-  if (settled && shown === 0)
+  if (visibleProjects.length === 0 || (settled && total > 0 && shown === 0))
     return (
       <EmptyState title={m.pr_page_none_match()}>
         <Button
@@ -353,6 +453,7 @@ function PullRequestList({
         </Button>
       </EmptyState>
     )
+  if (settled && total === 0) return <EmptyState title={m.pr_page_none_open()} />
 
   return (
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Arrow keys bubble up from the rows.
@@ -373,11 +474,11 @@ function PullRequestList({
             onSelect={onSelect}
           />
         ) : (
-          projects.map((project, index) => (
+          visibleProjects.map(({ project, result }) => (
             <ProjectSection
               key={project.id}
               project={project}
-              result={results[index]!}
+              result={result}
               filters={filters}
               lens={lens}
               selected={selected}
@@ -441,6 +542,7 @@ function TriageSections({
         )
       })}
       {projects.map((project, index) => {
+        if (!matchesProjectRepositories(project.id, filters.repositories)) return null
         const result = results[index]!
         if (AsyncResult.isSuccess(result)) return null
         return (
@@ -497,11 +599,14 @@ function ProjectSection({
             </Button>
           </div>
         ))
-        .onSuccess((repositories) =>
-          repositories.every((repository) => repository.pullRequests.length === 0) ? (
+        .onSuccess((repositories) => {
+          const visible = repositories.filter((repository) =>
+            matchesRepository(project.id, repository.folder, filters.repositories),
+          )
+          return visible.every((repository) => repository.pullRequests.length === 0) ? (
             <p className="px-2 py-1 text-xs text-muted-foreground">{m.pr_page_none_open()}</p>
           ) : (
-            repositories.map((repository) => (
+            visible.map((repository) => (
               <RepositoryRows
                 key={`${repository.repository}:${repository.folder ?? ""}`}
                 project={project}
@@ -513,8 +618,8 @@ function ProjectSection({
                 onSelect={onSelect}
               />
             ))
-          ),
-        )
+          )
+        })
         .orNull()}
     </section>
   )
