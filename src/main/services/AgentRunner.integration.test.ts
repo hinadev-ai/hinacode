@@ -1365,6 +1365,7 @@ it("hands a recovered side chat its own conversation", async () => {
       await vi.waitFor(async () => {
         const last = (await storedMessages(side.id)).filter((message) => message.role === "assistant").at(-1)
         expect(last?.completedAt ?? null).not.toBeNull()
+        expect(await Effect.runPromise(runner.isBusy(side.id))).toBe(false)
       })
 
       await Effect.runPromise(threads.update({ id: side.id, providerSessionId: null }))
