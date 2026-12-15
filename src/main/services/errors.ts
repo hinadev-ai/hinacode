@@ -38,6 +38,14 @@ export class ProjectPathTakenError extends Schema.TaggedError<ProjectPathTakenEr
   }
 }
 
+export class BotNameInvalidError extends Schema.TaggedError<BotNameInvalidError>()("BotNameInvalidError", {
+  name: Schema.String,
+}) {
+  override get message(): string {
+    return "A bot's name must be 1 to 64 characters on one line, with no spaces at either end"
+  }
+}
+
 export class ProjectRootInvalidError extends Schema.TaggedError<ProjectRootInvalidError>()("ProjectRootInvalidError", {
   rootPath: Schema.String,
 }) {

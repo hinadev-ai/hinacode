@@ -49,6 +49,7 @@ export const learnFromAnswer = (
   switch (method) {
     case "projects.list":
     case "projects.create":
+    case "projects.createBot":
     case "projects.clone":
     case "projects.update":
       return each(result, learnProject(teach))
@@ -124,6 +125,7 @@ export const learnFromPush = (owners: Owners, environmentId: string, event: Push
 const stampedAnswers: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "projects.list",
   "projects.create",
+  "projects.createBot",
   "projects.clone",
   "projects.update",
   "artifacts.list",
