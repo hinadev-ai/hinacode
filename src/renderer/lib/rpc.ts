@@ -673,23 +673,27 @@ export const contextBreakdownAtom = Atom.family((threadId: string) =>
 
 const longestTimeoutMs = 2 ** 31 - 1
 
-export const accountLimitsAtom = Atom.make((get) => {
-  get.addFinalizer(
-    onPushEvent((event) => {
-      if (event.type === "thread.event" && turnEnds.has(event.event.type)) get.refreshSelf()
-    }),
-  )
-  return call("limits.list", undefined).pipe(
-    Effect.tap((limits) =>
-      Effect.sync(() => {
-        const resetIn = msUntilNextReset(limits, Date.now())
-        if (resetIn === undefined) return
-        const timer = setTimeout(() => get.refreshSelf(), Math.min(resetIn, longestTimeoutMs))
-        get.addFinalizer(() => clearTimeout(timer))
+export const limitsAtom = Atom.family((environment: EnvironmentId) =>
+  Atom.make((get) => {
+    get.addFinalizer(
+      onPushEvent((event) => {
+        if (event.type === "thread.event" && turnEnds.has(event.event.type)) get.refreshSelf()
       }),
-    ),
-  )
-}).pipe(Atom.swr({ staleTime: "5 minutes", revalidateOnFocus: true, focusSignal: windowReturnSignal }))
+    )
+    return call("limits.list", undefined, { environment }).pipe(
+      Effect.tap((limits) =>
+        Effect.sync(() => {
+          const resetIn = msUntilNextReset(limits, Date.now())
+          if (resetIn === undefined) return
+          const timer = setTimeout(() => get.refreshSelf(), Math.min(resetIn, longestTimeoutMs))
+          get.addFinalizer(() => clearTimeout(timer))
+        }),
+      ),
+    )
+  }).pipe(Atom.swr({ staleTime: "5 minutes", revalidateOnFocus: true, focusSignal: windowReturnSignal })),
+)
+
+export const accountLimitsAtom = limitsAtom(null)
 
 export const remoteStatusAtom = Atom.family((environment: EnvironmentId) =>
   Atom.make(call("remote.status", undefined, { environment })).pipe(refreshInStepWhileVisible(Duration.seconds(2))),

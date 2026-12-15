@@ -133,6 +133,12 @@ export const commands = [
     run: () => useUi.getState().setResourcesOpen(true),
   },
   {
+    id: "usage.show",
+    defaultKeys: "",
+    title: m.command_usage_show,
+    run: () => useUi.getState().setUsageOpen(true),
+  },
+  {
     id: "shortcuts.show",
     defaultKeys: "mod+/",
     title: m.command_shortcuts_show,
