@@ -50,6 +50,7 @@ import * as SourceControl from "./services/SourceControl.ts"
 import * as Linear from "./services/Linear.ts"
 import * as Messages from "./services/Messages.ts"
 import * as Ports from "./services/Ports.ts"
+import * as Bots from "./services/Bots.ts"
 import * as Projects from "./services/Projects.ts"
 import * as PullRequestGuides from "./services/PullRequestGuides.ts"
 import * as PullRequestWatcher from "./services/PullRequestWatcher.ts"
@@ -188,6 +189,7 @@ export const makeAppLayer = ({
           ],
         }),
       ),
+      Layer.provideMerge(Bots.layer(join(userData, "bots"))),
       Layer.provideMerge(Secrets.layer),
       Layer.provideMerge(Terminals.layer),
       Layer.provideMerge(Worktrees.layer),

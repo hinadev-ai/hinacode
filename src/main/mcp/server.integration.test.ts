@@ -1413,6 +1413,110 @@ layer(testLayer)("thread controls", (it) => {
   )
 })
 
+const seedBot = Effect.suspend(() => seedThread({ rootPath: mkdtempSync(join(repos, "bot-")), kind: "bot" }))
+
+layer(testLayer)("bot workers", (it) => {
+  it.effect("a bot thread starts a worker in a folder project and finds it again", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { b } = yield* Seeded
+      const bot = (yield* seedBot).threadId
+      const target = (yield* threads.get(b)).projectId
+      const created = yield* callFrom(bot, "create_thread", {
+        title: "Fix login",
+        prompt: "Fix the flaky login test",
+        project: target,
+      })
+      expect(created.isError).toBe(false)
+      const worker = createdThreadId(created.text)!
+      expect(yield* threads.get(worker)).toMatchObject({
+        projectId: target,
+        createdBy: `thread:${bot}`,
+        parentId: bot,
+        status: "running",
+      })
+
+      const listed = JSON.parse((yield* callFrom(bot, "list_threads")).text) as Array<{ id: string; project?: string }>
+      expect(listed.find((thread) => thread.id === worker)).toMatchObject({
+        title: "Fix login",
+        project: `demo (${repoB})`,
+      })
+      expect(listed.some((thread) => thread.id === b)).toBe(false)
+      yield* (yield* AgentRunner).interrupt(worker)
+    }),
+  )
+
+  it.effect("only a bot thread may pass project, and only a folder project on this machine", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { a, b } = yield* Seeded
+      const bot = yield* seedBot
+      const target = (yield* threads.get(b)).projectId
+      const notBot = yield* callFrom(a, "create_thread", { title: "t", prompt: "p", project: target })
+      expect(notBot.isError).toBe(true)
+      expect(notBot.text).toContain("Only a bot")
+
+      const notFolder = yield* callFrom(bot.threadId, "create_thread", {
+        title: "t",
+        prompt: "p",
+        project: bot.projectId,
+      })
+      expect(notFolder.isError).toBe(true)
+      expect(notFolder.text).toContain("not a folder project")
+
+      const missing = yield* callFrom(bot.threadId, "create_thread", {
+        title: "t",
+        prompt: "p",
+        project: "project-gone",
+      })
+      expect(missing.isError).toBe(true)
+      expect(missing.text).toContain("No project has id project-gone")
+
+      const both = yield* callFrom(bot.threadId, "create_thread", {
+        title: "t",
+        prompt: "p",
+        project: target,
+        machine: "machine-elsewhere",
+      })
+      expect(both.isError).toBe(true)
+      expect(both.text).toContain("`machine`")
+    }),
+  )
+
+  it.effect("a bot sends to, waits for and stops its worker in another project", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { b } = yield* Seeded
+      const bot = (yield* seedBot).threadId
+      const created = yield* callFrom(bot, "create_thread", {
+        title: "Worker",
+        prompt: "Reply Done. after 2 minutes",
+        project: (yield* threads.get(b)).projectId,
+      })
+      const worker = createdThreadId(created.text)!
+      const waited = yield* settled(yield* Effect.forkChild(callFrom(bot, "wait_for_thread", { threadId: worker })))
+      expect(assistantReply(waited.text)).toContain("Done.")
+
+      const sent = yield* callFrom(bot, "send_to_thread", { threadId: worker, prompt: "Now open the pull request" })
+      expect(sent.text).toBe(`Started a new turn on thread ${worker}.`)
+      const stopped = yield* callFrom(bot, "stop_thread", { threadId: worker })
+      expect(stopped.text).toBe(`Interrupted thread ${worker}.`)
+    }),
+  )
+
+  it.effect("a bot cannot steer a thread of another project that it did not create", () =>
+    Effect.gen(function* () {
+      const { b } = yield* Seeded
+      const bot = (yield* seedBot).threadId
+      for (const name of ["send_to_thread", "stop_thread"]) {
+        const result = yield* callFrom(bot, name, { threadId: b, prompt: "x" })
+        expect(result.isError).toBe(true)
+        expect(result.text).toContain(`Thread ${b} is not in this project`)
+      }
+    }),
+  )
+})
+
 const setTinyVm = (on: boolean, tinyVmTemplate = "default", tinyVmProfile = false) =>
   Effect.gen(function* () {
     const settings = yield* Settings.Settings

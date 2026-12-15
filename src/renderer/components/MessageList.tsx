@@ -480,11 +480,19 @@ function ReplyText({ text, done }: { text: string; done: boolean }) {
 const PROJECT = "\uE000"
 const ENVIRONMENT = "\uE001"
 
-export function EmptyThread({ project, environment }: { project: ReactNode | null; environment: ReactNode }) {
+interface EmptyThreadProps {
+  readonly project: ReactNode | null
+  readonly bot?: string | null
+  readonly environment: ReactNode
+}
+
+export function EmptyThread({ project, bot = null, environment }: EmptyThreadProps) {
   const sentence =
-    project === null
-      ? m.thread_empty_chat_title({ environment: ENVIRONMENT })
-      : m.thread_empty_title({ project: PROJECT, environment: ENVIRONMENT })
+    bot !== null
+      ? m.thread_empty_bot_title({ bot })
+      : project === null
+        ? m.thread_empty_chat_title({ environment: ENVIRONMENT })
+        : m.thread_empty_title({ project: PROJECT, environment: ENVIRONMENT })
   return (
     <div className="m-auto flex max-w-xl flex-col items-center px-4 text-center">
       <h2 className="text-2xl font-semibold text-balance">

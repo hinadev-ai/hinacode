@@ -56,6 +56,7 @@ import { returnFocus, type SidebarTab, useUi } from "../stores/ui.ts"
 import { CloudMark } from "./CloudMark.tsx"
 import { GroupNameDialog } from "./GroupNameDialog.tsx"
 import { WorkspaceSash } from "./WorkspaceSash.tsx"
+import { BotDialog } from "./BotDialog.tsx"
 import { ProjectDialog } from "./ProjectDialog.tsx"
 import { ProjectIcon } from "./ProjectIcon.tsx"
 import {
@@ -77,6 +78,7 @@ import {
   MoreIcon,
   PencilIcon,
   PlusIcon,
+  RobotIcon,
   SearchIcon,
   TrashIcon,
 } from "@hinacode/icons"
@@ -132,6 +134,8 @@ export function Sidebar({
   const setQuery = useUi((state) => state.setSidebarQuery)
   const setSidebarWidth = useUi((state) => state.setSidebarWidth)
   const addProjectButtonRef = useRef<HTMLButtonElement>(null)
+  const newBotButtonRef = useRef<HTMLButtonElement>(null)
+  const [newBotOpen, setNewBotOpen] = useState(false)
   const router = useRouter()
 
   useEffect(() => router.subscribe("onResolved", () => setOverlayOpen(false)), [router, setOverlayOpen])
@@ -221,15 +225,27 @@ export function Sidebar({
               <SectionHeading
                 title={m.sidebar_projects()}
                 action={
-                  <Button
-                    ref={addProjectButtonRef}
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label={m.sidebar_add_project()}
-                    onClick={() => setAddProjectOpen(true)}
-                  >
-                    <FolderAddIcon aria-hidden />
-                  </Button>
+                  <>
+                    <Button
+                      ref={newBotButtonRef}
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={m.sidebar_new_bot()}
+                      title={m.sidebar_new_bot()}
+                      onClick={() => setNewBotOpen(true)}
+                    >
+                      <RobotIcon aria-hidden />
+                    </Button>
+                    <Button
+                      ref={addProjectButtonRef}
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={m.sidebar_add_project()}
+                      onClick={() => setAddProjectOpen(true)}
+                    >
+                      <FolderAddIcon aria-hidden />
+                    </Button>
+                  </>
                 }
               />
               <ProjectList
@@ -249,6 +265,7 @@ export function Sidebar({
         environment={addProjectEnvironment}
         finalFocus={returnFocus}
       />
+      <BotDialog open={newBotOpen} onOpenChange={setNewBotOpen} finalFocus={newBotButtonRef} />
       {!compact && sidebarOpen && !replaced && (
         <WorkspaceSash
           label={m.sidebar_resize()}
@@ -837,7 +854,7 @@ function ProjectList({ query, onAddProject, focusAfterDelete }: ProjectListProps
     .onInitial(() => <p className="animate-reveal px-3 py-2 text-xs text-muted-foreground">{m.sidebar_loading()}</p>)
     .onSuccess((list) => (
       <>
-        {list.every((project) => project.kind === "chats") && (
+        {list.every((project) => project.kind !== "folder") && (
           <div className="flex flex-col items-start gap-2 px-3 py-4">
             <p className="text-sm font-medium">{m.sidebar_empty_title()}</p>
             <p className="text-xs text-muted-foreground">{m.sidebar_empty_hint()}</p>
@@ -1013,6 +1030,8 @@ function ProjectGroup({ group, query, nested, focusAfterDelete }: ProjectGroupPr
               <CloudMark cloud={cloud} id={cloudMarkId} className="size-4" />
             ) : first.kind === "chats" ? (
               <ChatIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            ) : first.kind === "bot" ? (
+              <RobotIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
             ) : (
               <FolderIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
             )}
@@ -1021,7 +1040,7 @@ function ProjectGroup({ group, query, nested, focusAfterDelete }: ProjectGroupPr
             </span>
           </CollapsibleTrigger>
           <NewThreadButton projects={projects} buttonRef={newThreadButtonRef} onNewThread={newThread} />
-          {first.kind === "folder" && (
+          {first.kind !== "chats" && (
             <ProjectMenu
               rowKey={group.key}
               projects={projects}
