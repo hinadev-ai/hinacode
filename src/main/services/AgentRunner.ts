@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { join } from "node:path"
 import {
   Cache,
   Clock,
@@ -8,6 +9,7 @@ import {
   Effect,
   Fiber,
   FiberMap,
+  FileSystem,
   Layer,
   Option,
   Predicate,
@@ -56,6 +58,7 @@ import { CodexProvider } from "../agents/codex/index.ts"
 import { expandDocumentCommand, withDocumentCommand } from "../agents/document.ts"
 import { handoffPrompt } from "../agents/handoff.ts"
 import { latestForkPoint, sidechatPrompt, unseenSince } from "../agents/sidechat.ts"
+import { botInstructions, type BotContext } from "../agents/botInstructions.ts"
 import { agentInstructions, type AgentEnvironment } from "../agents/instructions.ts"
 import { pickedSubagentModel, spawningCallId, subagentChoices } from "../agents/runAgent.ts"
 import { subagentReport } from "../agents/subagentReport.ts"
@@ -379,6 +382,7 @@ const make = Effect.gen(function* () {
   const naming = yield* ThreadNaming
   const accounts = yield* AgentAccounts
   const projects = yield* Projects
+  const fs = yield* FileSystem.FileSystem
   const activeWorkspace = yield* makeActiveWorkspace
   const projectEnvironment = yield* makeProjectEnvironment
   const restoredWorkspace = (threadId: string) =>
@@ -420,7 +424,34 @@ const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => hub),
         )
 
-  const subagentInstructions = (experimental: ExperimentalSettings, environment: AgentEnvironment) =>
+  const readOrNull = (path: string) => fs.readFileString(path).pipe(Effect.orElseSucceed(() => null))
+
+  const botContext = (projectId: string) =>
+    Effect.gen(function* () {
+      const project = yield* projects.get(projectId).pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
+      if (project?.kind !== "bot") return null
+      const [soul, memory, all] = yield* Effect.all(
+        [
+          readOrNull(join(project.rootPath, "SOUL.md")),
+          readOrNull(join(project.rootPath, "MEMORY.md")),
+          projects.listWithRepositories,
+        ],
+        { concurrency: "unbounded" },
+      )
+      const context: BotContext = {
+        name: project.name,
+        soul,
+        memory,
+        projects: all.filter((each) => each.kind === "folder"),
+      }
+      return context
+    })
+
+  const subagentInstructions = (
+    experimental: ExperimentalSettings,
+    environment: AgentEnvironment,
+    bot: BotContext | null = null,
+  ) =>
     Effect.gen(function* () {
       const settingsValue = yield* settings.get
       const enabled = enabledProviders(settingsValue)
@@ -433,6 +464,7 @@ const make = Effect.gen(function* () {
         environment,
         subagentChoices(listed, settingsValue.modelPresets, enabled),
         yield* deviceHubName(experimental.devicesOn),
+        bot === null ? null : botInstructions(bot),
       )
     })
 
@@ -700,7 +732,7 @@ const make = Effect.gen(function* () {
         forkAt: thread.providerSessionId === null ? (thread.forkedFrom?.checkpoint ?? null) : null,
         home,
         mcpServer,
-        instructions: yield* subagentInstructions(experimental, environment),
+        instructions: yield* subagentInstructions(experimental, environment, yield* botContext(thread.projectId)),
         unreadablePaths: environment.unreadablePaths,
         environment: environment.variables,
       }
@@ -800,7 +832,7 @@ const make = Effect.gen(function* () {
           return updateThread({ id: thread.id, providerSessionId: null })
         case "set_status":
           return Effect.andThen(
-            isThreadBusy(effect.status) ? Effect.void : recordTurnEnd,
+            isThreadBusy(effect.status) ? Effect.void : Effect.andThen(Effect.uninterruptible(persist), recordTurnEnd),
             updateThread({
               id: thread.id,
               status: effect.status,

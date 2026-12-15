@@ -46,6 +46,7 @@ import {
   ReviewLineComment,
   ReviewSubmission,
   AccessMode,
+  BotName,
   CheckoutState,
   isThreadPutAway,
   SetupNotice,
@@ -406,6 +407,7 @@ export const RpcMethods = {
     }),
     Project,
   ),
+  "projects.createBot": rpc(Schema.Struct({ name: BotName, purpose: Schema.String }), Project),
   "projects.clone": rpc(
     Schema.Struct({
       cloneId: Schema.String,
@@ -1018,6 +1020,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "app.setColorScheme": "mutation",
   "projects.list": "read",
   "projects.create": "mutation",
+  "projects.createBot": "mutation",
   "projects.clone": "mutation",
   "projects.cancelClone": "mutation",
   "projects.update": "mutation",

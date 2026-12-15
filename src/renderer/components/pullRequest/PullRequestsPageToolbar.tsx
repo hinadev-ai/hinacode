@@ -11,7 +11,10 @@ import {
   type PullRequestGroupMode,
   type PullRequestInvolvement,
   type PullRequestLens,
+  type PullRequestRepositoryOption,
+  samePullRequestFilters,
   type SavedPullRequestView,
+  toggleRepositoryFilter,
 } from "../../lib/pullRequestFilters.ts"
 import { refreshRepositoryPullRequestsAtom } from "../../lib/rpc.ts"
 import { cn } from "../../lib/utils.ts"
@@ -81,9 +84,6 @@ const checksOptions = [
 ] satisfies ReadonlyArray<{ value: PullRequestFilters["checks"]; label: () => string }>
 
 const focusOnMount = (input: HTMLInputElement | null) => input?.focus()
-
-const sameFilters = (left: PullRequestFilters, right: PullRequestFilters) =>
-  (Object.keys(left) as Array<keyof PullRequestFilters>).every((key) => left[key] === right[key])
 
 export function PullRequestsPageActions({ projectIds }: { projectIds: ReadonlyArray<string> }) {
   const refresh = useAtomSet(refreshRepositoryPullRequestsAtom, { mode: "promise" })
@@ -162,7 +162,33 @@ const optionLabel = (key: SelectFilter, value: string) =>
 const activeFilterKeys = (filters: PullRequestFilters) =>
   selectFilters.map((filter) => filter.key).filter((key) => filters[key] !== defaultPullRequestFilters[key])
 
-export function PullRequestsPageFilters({ stats }: { stats: PullRequestToolbarStats | null }) {
+const repositoryLabel = (key: string, repositories: ReadonlyArray<PullRequestRepositoryOption>) =>
+  repositories.find((repository) => repository.key === key)?.label ?? key
+
+const repositorySummary = (
+  selected: ReadonlyArray<string>,
+  repositories: ReadonlyArray<PullRequestRepositoryOption>,
+) => (selected.length === 1 ? repositoryLabel(selected[0]!, repositories) : String(selected.length))
+
+const repositoryChipText = (
+  selected: ReadonlyArray<string>,
+  repositories: ReadonlyArray<PullRequestRepositoryOption>,
+) => {
+  const labels = selected.map((key) => repositoryLabel(key, repositories))
+  const text = labels.length <= 2 ? labels.join(", ") : `${labels[0]} +${labels.length - 1}`
+  return {
+    label: `${m.pr_page_repository_label()}: ${text}`,
+    title: `${m.pr_page_repository_label()}: ${labels.join(", ")}`,
+  }
+}
+
+export function PullRequestsPageFilters({
+  stats,
+  repositories,
+}: {
+  stats: PullRequestToolbarStats | null
+  repositories: ReadonlyArray<PullRequestRepositoryOption>
+}) {
   const filters = usePullRequestPage((state) => state.filters)
   const setFilters = usePullRequestPage((state) => state.setFilters)
   const lens = usePullRequestPage((state) => state.lens)
@@ -170,6 +196,9 @@ export function PullRequestsPageFilters({ stats }: { stats: PullRequestToolbarSt
   const [chipsRef] = useAutoAnimate(listMotion)
   const active = activeFilterKeys(filters)
   const activeLens = lensOptions.find((option) => option.value === lens)
+  const hasRepositoryFilter = filters.repositories.length > 0
+  const activeCount = active.length + (hasRepositoryFilter ? 1 : 0) + (activeLens ? 1 : 0)
+  const repositoryChip = hasRepositoryFilter ? repositoryChipText(filters.repositories, repositories) : null
 
   return (
     <div className="flex flex-col gap-2">
@@ -208,16 +237,24 @@ export function PullRequestsPageFilters({ stats }: { stats: PullRequestToolbarSt
             </Button>
           )}
         </div>
-        <FilterMenu stats={stats} activeCount={active.length + (activeLens ? 1 : 0)} />
+        <FilterMenu stats={stats} repositories={repositories} activeCount={activeCount} />
         <GroupMenu />
       </div>
-      {(active.length > 0 || activeLens !== undefined) && (
+      {activeCount > 0 && (
         <ul ref={chipsRef} aria-label={m.pr_page_active_filters()} className="flex flex-wrap items-center gap-1.5">
           {activeLens && (
             <ActiveFilterChip
               label={activeLens.label()}
               icon={activeLens.icon}
               onRemove={() => usePullRequestPage.getState().clearLens()}
+            />
+          )}
+          {repositoryChip && (
+            <ActiveFilterChip
+              label={repositoryChip.label}
+              title={repositoryChip.title}
+              icon={<FolderIcon aria-hidden className="text-muted-foreground" />}
+              onRemove={() => setFilters({ repositories: [] })}
             />
           )}
           {active.map((key) => (
@@ -233,11 +270,23 @@ export function PullRequestsPageFilters({ stats }: { stats: PullRequestToolbarSt
   )
 }
 
-function ActiveFilterChip({ label, icon, onRemove }: { label: string; icon?: ReactNode; onRemove: () => void }) {
+function ActiveFilterChip({
+  label,
+  title,
+  icon,
+  onRemove,
+}: {
+  label: string
+  title?: string
+  icon?: ReactNode
+  onRemove: () => void
+}) {
   return (
     <li className="flex h-6 items-center gap-1 rounded-full border border-border bg-muted/40 ps-2.5 pe-0.5 text-xs [&_svg:not([class*='size-'])]:size-3.5">
       {icon}
-      <span className="max-w-60 truncate">{label}</span>
+      <span className="max-w-60 truncate" title={title}>
+        {label}
+      </span>
       <Button
         variant="ghost"
         size="icon-xs"
@@ -251,7 +300,15 @@ function ActiveFilterChip({ label, icon, onRemove }: { label: string; icon?: Rea
   )
 }
 
-function FilterMenu({ stats, activeCount }: { stats: PullRequestToolbarStats | null; activeCount: number }) {
+function FilterMenu({
+  stats,
+  repositories,
+  activeCount,
+}: {
+  stats: PullRequestToolbarStats | null
+  repositories: ReadonlyArray<PullRequestRepositoryOption>
+  activeCount: number
+}) {
   const filters = usePullRequestPage((state) => state.filters)
   const setFilters = usePullRequestPage((state) => state.setFilters)
   const lens = usePullRequestPage((state) => state.lens)
@@ -287,6 +344,45 @@ function FilterMenu({ stats, activeCount }: { stats: PullRequestToolbarStats | n
           </DropdownMenuCheckboxItem>
         ))}
         <DropdownMenuSeparator />
+        {repositories.length > 0 && (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <span className="min-w-0 flex-1 truncate">{m.pr_page_repository_label()}</span>
+              {filters.repositories.length > 0 && (
+                <span className="max-w-24 truncate text-xs text-muted-foreground">
+                  {repositorySummary(filters.repositories, repositories)}
+                </span>
+              )}
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="w-60">
+              <DropdownMenuItem
+                disabled={filters.repositories.length === 0}
+                onClick={() => setFilters({ repositories: [] })}
+              >
+                {m.pr_page_repository_all()}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              {repositories.map((repository) => (
+                <DropdownMenuCheckboxItem
+                  key={repository.key}
+                  checked={filters.repositories.includes(repository.key)}
+                  onCheckedChange={(checked) =>
+                    setFilters({
+                      repositories: toggleRepositoryFilter(filters.repositories, repository.key, checked),
+                    })
+                  }
+                >
+                  <span className="min-w-0 flex-1 truncate" title={repository.label}>
+                    {repository.label}
+                  </span>
+                  <span aria-hidden className="font-mono text-2xs text-muted-foreground tabular-nums">
+                    {repository.count}
+                  </span>
+                </DropdownMenuCheckboxItem>
+              ))}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        )}
         {selectFilters.map((filter) => (
           <DropdownMenuSub key={filter.key}>
             <DropdownMenuSubTrigger>
@@ -376,7 +472,7 @@ function ViewsMenu() {
   const deleteView = usePullRequestPage((state) => state.deleteView)
   const saveView = usePullRequestPage((state) => state.saveView)
   const [naming, setNaming] = useState(false)
-  const current = views.find((view) => sameFilters(view.filters, filters))
+  const current = views.find((view) => samePullRequestFilters(view.filters, filters))
 
   return (
     <>

@@ -110,6 +110,10 @@ export const createProjectAtom = Atom.fn(({ environment, ...input }: InEnvironme
   call("projects.create", input, { environment }).pipe(Effect.tap(() => Atom.refresh(projectsAtom))),
 )
 
+export const createBotAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"projects.createBot">>) =>
+  call("projects.createBot", input, { environment }).pipe(Effect.tap(() => Atom.refresh(projectsAtom))),
+)
+
 export const cloneProjectAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"projects.clone">>) =>
   call("projects.clone", input, { environment }).pipe(Effect.tap(() => Atom.refresh(projectsAtom))),
 )

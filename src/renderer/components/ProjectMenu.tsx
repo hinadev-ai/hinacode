@@ -158,10 +158,12 @@ function ProjectMenuItems({ project, onPick }: { project: Project; onPick: (pick
   )
   return (
     <>
-      <DropdownMenuItem onClick={() => onPick({ action: "edit", project })}>
-        <PencilIcon aria-hidden />
-        {m.sidebar_project_edit()}
-      </DropdownMenuItem>
+      {project.kind === "folder" && (
+        <DropdownMenuItem onClick={() => onPick({ action: "edit", project })}>
+          <PencilIcon aria-hidden />
+          {m.sidebar_project_edit()}
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem onClick={() => onPick({ action: "newThread", project })}>
         <PlusIcon aria-hidden />
         {m.sidebar_project_new_thread()}

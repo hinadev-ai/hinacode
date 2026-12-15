@@ -32,7 +32,7 @@ export const closeTab = (state: BrowserTabs, id: string): BrowserTabs => {
 interface BrowserTabsState {
   readonly threads: Readonly<Record<string, BrowserTabs>>
   readonly addressFocusRequest: string | null
-  readonly openTab: (threadId: string) => void
+  readonly openTab: (threadId: string, options?: { readonly reusePlaceholder?: boolean }) => void
   readonly closeTab: (threadId: string, tabId: string) => void
   readonly selectTab: (threadId: string, tabId: string) => void
   readonly updateTab: (threadId: string, tabId: string, patch: Partial<Pick<BrowserTab, "url" | "title">>) => void
@@ -49,9 +49,10 @@ export const useBrowserTabs = create<BrowserTabsState>()((set) => {
   return {
     threads: {},
     addressFocusRequest: null,
-    openTab: (threadId) =>
+    openTab: (threadId, options) =>
       set((state) => {
-        const next = openTab(selectBrowserTabs(threadId)(state))
+        const stored = state.threads[threadId]
+        const next = openTab(stored ?? (options?.reusePlaceholder ? { ...NO_TABS, tabs: [] } : NO_TABS))
         return { threads: { ...state.threads, [threadId]: next }, addressFocusRequest: next.activeId }
       }),
     closeTab: (threadId, tabId) => change(threadId, (tabs) => closeTab(tabs, tabId)),

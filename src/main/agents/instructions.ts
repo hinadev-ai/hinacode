@@ -182,6 +182,7 @@ export const agentInstructions = (
   environment: AgentEnvironment,
   subagents: ReadonlyArray<SubagentChoice>,
   deviceHubName: string | null = null,
+  bot: string | null = null,
 ): string =>
   [
     AGENT_INSTRUCTIONS,
@@ -195,6 +196,7 @@ export const agentInstructions = (
         ]
       : []),
     ...(experimental.devices ? [deviceInstructions(deviceHubName)] : []),
+    ...(bot === null ? [] : [bot]),
   ].join("\n\n")
 
 const SECTION = /^<([a-z-]+)>$[\s\S]*?^<\/\1>$/gm
