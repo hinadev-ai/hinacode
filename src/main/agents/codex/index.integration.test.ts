@@ -1149,6 +1149,7 @@ describe("Codex plan limits", () => {
             { window: { kind: "minutes", minutes: 60 }, usedPercent: 40, resetsAt: null },
           ],
           readAt: expect.any(String),
+          plan: "Pro 100",
         })
 
         setControl({

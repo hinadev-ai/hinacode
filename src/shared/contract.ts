@@ -603,6 +603,13 @@ export const RpcMethods = {
   ),
   "agents.update": rpc(Schema.Struct({ provider: UpdatableProviderId }), Schema.String),
   "limits.list": rpc(Schema.Void, Schema.Array(AccountLimits)),
+  "limits.refresh": rpc(
+    Schema.Struct({
+      provider: Schema.optionalKey(ProviderId),
+      accountId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    }),
+    Schema.Array(AccountLimits),
+  ),
   "accounts.list": rpc(Schema.Void, Schema.Array(AgentProfile)),
   "accounts.create": rpc(
     Schema.Struct({
@@ -1075,6 +1082,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "magpie.saveKey": "mutation",
   "agents.update": "mutation",
   "limits.list": "read",
+  "limits.refresh": "read",
   "accounts.list": "read",
   "accounts.create": "mutation",
   "accounts.rename": "mutation",

@@ -451,6 +451,7 @@ const handlers: Handlers = {
       }),
     ),
   "limits.list": () => AgentRunner.use((runner) => runner.limits),
+  "limits.refresh": (target) => AgentRunner.use((runner) => runner.refreshLimits(target)),
   "accounts.list": () => AgentAccounts.use((accounts) => accounts.list),
   "accounts.create": (input) => AgentAccounts.use((accounts) => accounts.create(input)),
   "accounts.rename": ({ id, name }) => AgentAccounts.use((accounts) => accounts.rename(id, name)),

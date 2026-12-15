@@ -1085,6 +1085,13 @@ describe("plan limits over rpc", () => {
       { provider: "pi", accountId: null, limits: null },
       { provider: "antigravity", accountId: null, limits: null },
     ])
+
+    const refreshed = result(await invoke("limits.refresh", { provider: "claude", accountId: null }))
+    expect(refreshed.find((entry) => entry.provider === "claude" && entry.accountId === null)).toStrictEqual({
+      provider: "claude",
+      accountId: null,
+      limits: claudeLimits,
+    })
   })
 })
 

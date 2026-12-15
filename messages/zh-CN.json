@@ -3323,5 +3323,18 @@
   "shortcuts_group_general": "通用",
   "shortcuts_group_threads": "线程与导航",
   "shortcuts_group_panels": "面板与视图",
-  "shortcuts_group_terminal": "终端"
+  "shortcuts_group_terminal": "终端",
+  "limits_monthly": "每月",
+  "command_usage_show": "显示套餐用量",
+  "usage_title": "用量",
+  "usage_done": "完成",
+  "usage_refresh_all": "刷新全部用量",
+  "usage_refresh_provider": "刷新 {provider} 用量",
+  "usage_loading": "正在读取用量…",
+  "usage_empty": "暂无可用的提供商用量。",
+  "usage_empty_hint": "登录受支持的提供商以查看套餐额度。",
+  "usage_failed": "无法读取用量：{message}",
+  "usage_retry": "重试",
+  "usage_window_aria": "{window}：剩余 {percent}%",
+  "usage_window_aria_reset": "{window}：剩余 {percent}%，{duration}后重置"
 }

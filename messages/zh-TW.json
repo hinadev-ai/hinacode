@@ -3286,5 +3286,18 @@
   "shortcuts_group_general": "一般",
   "shortcuts_group_threads": "執行緒與導覽",
   "shortcuts_group_panels": "面板與檢視",
-  "shortcuts_group_terminal": "終端機"
+  "shortcuts_group_terminal": "終端機",
+  "limits_monthly": "每月",
+  "command_usage_show": "顯示方案用量",
+  "usage_title": "用量",
+  "usage_done": "完成",
+  "usage_refresh_all": "重新整理全部用量",
+  "usage_refresh_provider": "重新整理 {provider} 用量",
+  "usage_loading": "正在讀取用量…",
+  "usage_empty": "尚無可用的提供者用量。",
+  "usage_empty_hint": "登入支援的提供者即可檢視方案額度。",
+  "usage_failed": "無法讀取用量：{message}",
+  "usage_retry": "重試",
+  "usage_window_aria": "{window}：剩餘 {percent}%",
+  "usage_window_aria_reset": "{window}：剩餘 {percent}%，{duration}後重設"
 }

@@ -1,6 +1,15 @@
 import { describe, expect, test } from "@effect/vitest"
 import type { LimitWindow } from "./limits.ts"
-import { formatResetIn, msUntilNextReset, spentWindow } from "./planLimits.ts"
+import {
+  compactWindowLabel,
+  formatResetCountdown,
+  formatResetIn,
+  msUntilNextReset,
+  remainingPercent,
+  sortAccountLimits,
+  spentWindow,
+  usageTone,
+} from "./planLimits.ts"
 
 const now = Date.parse("2026-10-12T12:00:00.000Z")
 const inSeconds = (seconds: number) => new Date(now + seconds * 1000).toISOString()
@@ -80,5 +89,66 @@ describe("msUntilNextReset", () => {
         now,
       ),
     ).toBeUndefined()
+  })
+})
+
+describe("remainingPercent and usageTone", () => {
+  test("converts clamped usedPercent to remaining percent and tone", () => {
+    expect(remainingPercent({ usedPercent: 0 })).toBe(100)
+    expect(remainingPercent({ usedPercent: 41.6 })).toBe(58)
+    expect(remainingPercent({ usedPercent: 100 })).toBe(0)
+    expect(remainingPercent({ usedPercent: 120 })).toBe(0)
+    expect(remainingPercent({ usedPercent: -5 })).toBe(100)
+    expect(usageTone(100)).toBe("healthy")
+    expect(usageTone(16)).toBe("healthy")
+    expect(usageTone(15)).toBe("attention")
+    expect(usageTone(1)).toBe("attention")
+    expect(usageTone(0)).toBe("danger")
+  })
+})
+
+describe("compactWindowLabel", () => {
+  test("formats standard, model, scoped, and minute windows", () => {
+    expect(compactWindowLabel({ kind: "session" }, "en")).toBe("5h")
+    expect(compactWindowLabel({ kind: "weekly" }, "en")).toBe("7d")
+    expect(compactWindowLabel({ kind: "monthly" }, "en")).toBe("30d")
+    expect(compactWindowLabel({ kind: "model", name: "Fable" }, "en")).toBe("7d · Fable")
+    expect(compactWindowLabel({ kind: "scoped", scope: "Gemini", period: "session" }, "en")).toBe("Gemini · 5h")
+    expect(compactWindowLabel({ kind: "scoped", scope: "Gemini", period: "weekly" }, "en")).toBe("Gemini · 7d")
+    expect(compactWindowLabel({ kind: "scoped", scope: "Go", period: "monthly" }, "en")).toBe("Go · 30d")
+    expect(compactWindowLabel({ kind: "scoped", scope: "Antigravity", period: "other", label: "Quota" }, "en")).toBe(
+      "Antigravity · Quota",
+    )
+    expect(compactWindowLabel({ kind: "minutes", minutes: 60 }, "en")).toBe("1h")
+    expect(compactWindowLabel({ kind: "minutes", minutes: 90 }, "en")).toBe("1h 30m")
+  })
+})
+
+describe("formatResetCountdown", () => {
+  test("omits null, invalid, or past reset timestamps", () => {
+    expect(formatResetCountdown(null, now, "en")).toBeNull()
+    expect(formatResetCountdown("not-a-date", now, "en")).toBeNull()
+    expect(formatResetCountdown(inSeconds(0), now, "en")).toBeNull()
+    expect(formatResetCountdown(inSeconds(-minute), now, "en")).toBeNull()
+    expect(formatResetCountdown(inSeconds(4 * hour + 24 * minute), now, "en")).toBe("4h 24m")
+  })
+})
+
+describe("sortAccountLimits", () => {
+  test("drops empty entries and orders providers cleanly", () => {
+    const sorted = sortAccountLimits([
+      { provider: "codex", accountId: null, limits: limits(resetIn(hour)) },
+      { provider: "pi", accountId: null, limits: null },
+      { provider: "claude", accountId: "work", limits: limits(resetIn(hour)) },
+      { provider: "antigravity", accountId: null, limits: limits(resetIn(hour)) },
+      { provider: "claude", accountId: null, limits: limits(resetIn(hour)) },
+      { provider: "muse", accountId: null, limits: limits() },
+    ])
+    expect(sorted.map((entry) => `${entry.provider}:${entry.accountId ?? "default"}`)).toStrictEqual([
+      "claude:default",
+      "claude:work",
+      "antigravity:default",
+      "codex:default",
+    ])
   })
 })
