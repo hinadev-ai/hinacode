@@ -407,7 +407,7 @@ describe("app server", () => {
       expect(html).toContain("Chat &#60;b&#62;app&#60;/b&#62;")
       expect(html).not.toContain("<b>app</b>")
       expect(html).toContain("chat.example")
-      expect(html).toContain("run code on this machine")
+      expect(html).toContain("run code on those machines")
       expect(html).toContain('<meta http-equiv="refresh" content="2">')
       expect(html).not.toMatch(/<script|src=/)
       expect(html).toContain("Sign in to approve")

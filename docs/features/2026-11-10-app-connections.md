@@ -108,10 +108,12 @@ The app server is its own authorization server, as the MCP authorization spec ex
 
 They share the rendering of the thread server's tools and not their scoping: there is no calling thread, so `create_thread` names its project and threads are created with `created_by = app:<connection id>`.
 
+One URL reaches every machine. An app connects to one machine, and the tools reach the others the same way an agent's do (`2026-10-26-cross-machine-threads.md`): a desktop asks its clouds, and a cloud asks the desktop that holds it as a hub. `list_projects` and `list_threads` add the other machines' projects and threads with a `machine` name, and every other tool finds a thread or project id there when this machine does not hold it. Unlike an agent's tools, they are not limited to the same repository, because the app acts for the developer, not for one project. A machine that is out of reach drops out of the lists rather than failing them.
+
 ## Out of scope
 
 - Answering approvals, questions and secret requests from the other app. `read_thread` says what a thread waits on.
-- Threads on the developer's other machines. Each machine has its own URL.
+- Searching the developer's other machines. `search_threads` reads this machine's index only, because adding a method to the closed `ask` list would make an older desktop drop the connection.
 - Read-only connections, per-project access and token expiry.
 - Approving from the phone app.
 - Per-app buttons that open each app's connector form. Settings shows one instruction for every app.

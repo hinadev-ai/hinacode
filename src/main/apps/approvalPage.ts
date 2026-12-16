@@ -29,8 +29,8 @@ const COPY: Readonly<Record<PageLocale, Copy>> = {
     returnsTo: (host) => `Sends you back to ${host}`,
     lead: "Approving lets it:",
     grants: [
-      "Read your projects and threads",
-      "Start agents that run code on this machine",
+      "Read your projects and threads on every machine linked to this one",
+      "Start agents that run code on those machines",
       "Send messages to threads and stop them",
       "Stay connected until you remove it in HinaCode",
     ],
@@ -53,8 +53,8 @@ const COPY: Readonly<Record<PageLocale, Copy>> = {
     returnsTo: (host) => `完成後會帶你回到 ${host}`,
     lead: "核准後，它將可以：",
     grants: [
-      "讀取你的專案與對話串",
-      "啟動代理程式，在這台機器上執行程式碼",
+      "讀取這台機器及其連接的所有機器上的專案與對話串",
+      "啟動代理程式，在這些機器上執行程式碼",
       "傳送訊息到對話串，並停止對話串",
       "保持連線，直到你在 HinaCode 中移除它",
     ],
@@ -77,8 +77,8 @@ const COPY: Readonly<Record<PageLocale, Copy>> = {
     returnsTo: (host) => `完了後、${host} に戻ります`,
     lead: "承認すると、次のことが許可されます：",
     grants: [
-      "プロジェクトとスレッドの読み取り",
-      "このマシンでコードを実行するエージェントの起動",
+      "このマシンと接続されたすべてのマシンのプロジェクトとスレッドの読み取り",
+      "それらのマシンでコードを実行するエージェントの起動",
       "スレッドへのメッセージ送信とスレッドの停止",
       "HinaCode で削除するまで接続を維持",
     ],
