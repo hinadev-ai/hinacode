@@ -190,6 +190,7 @@
   "tool_own_send_to_thread": "傳送到對話串",
   "tool_own_wait_for_thread": "等待對話串",
   "tool_own_stop_thread": "停止對話串",
+  "tool_own_settle_thread": "將對話串收工",
   "tool_own_list_terminals": "列出終端機",
   "tool_own_read_terminal": "讀取終端機",
   "tool_own_link_pull_request": "連結 Pull Request",
