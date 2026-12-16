@@ -9,6 +9,7 @@ import { Events } from "../../services/Events.ts"
 import { Projects } from "../../services/Projects.ts"
 import { PullRequests } from "../../services/PullRequests.ts"
 import { Search } from "../../services/Search.ts"
+import { Settle } from "../../services/Settle.ts"
 import { Threads } from "../../services/Threads.ts"
 import { Worktrees } from "../../services/Worktrees.ts"
 import {
@@ -115,6 +116,10 @@ export const ThreadTools = Toolkit.make(
       "Interrupt the running turn of another thread in this project, on this machine or on another of the user's machines, or of a thread this thread created in another project. Does nothing if it is idle.",
     parameters: Schema.Struct({ threadId: TargetThreadId }),
   }),
+  McpTool.make("settle_thread", {
+    description:
+      "Settle this thread when your current turn ends, to move it out of the user's active threads once the work is finished and nothing waits on the user, such as when its pull request merged or the question is answered. Settling stops this thread's terminals, dev servers, background tasks and sub-agents. A new message from the user reopens it. Fails in a side chat or if the user pinned this thread. Nothing settles if another message starts a turn first.",
+  }),
 )
 
 export const threadToolsLayer = ThreadTools.toLayer(
@@ -126,6 +131,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
     const pullRequests = yield* PullRequests
     const projects = yield* Projects
     const search = yield* Search
+    const settle = yield* Settle
     const peers = yield* Peers
     const { identity } = yield* RemoteAccess
 
@@ -493,6 +499,20 @@ export const threadToolsLayer = ThreadTools.toLayer(
           } = yield* peerThread(targetId)
           yield* here ? runner.interrupt(targetId) : peers.ask("threads.interrupt", { threadId: targetId })
           return `Interrupted thread ${targetId}.`
+        }),
+      settle_thread: () =>
+        Effect.gen(function* () {
+          const self = yield* threads.get(yield* McpTool.CallingThread)
+          if (self.sideOf !== null) {
+            return yield* Effect.fail({
+              message: "A side chat has nothing to settle. Only its main thread can settle.",
+            })
+          }
+          if (self.pinnedAt !== null) {
+            return yield* Effect.fail({ message: "The user pinned this thread, so it stays open." })
+          }
+          yield* settle.settleAfterTurn(self.id)
+          return "This thread settles when your turn ends."
         }),
     })
   }),

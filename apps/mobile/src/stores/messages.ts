@@ -1,20 +1,18 @@
 import { create } from "zustand"
-import type { AgentEvent, ApprovalRequest, QuestionRequest } from "@shared/agent.ts"
 import type { TranscriptPush } from "@shared/contract.ts"
 import type { Message, MessagePart } from "@shared/domain.ts"
 import { foldTranscript } from "@shared/foldEvent.ts"
+import { foldPendingRequests, type PendingRequests } from "@shared/pendingRequests.ts"
 import { call } from "@/lib/connection"
 import { loaderFamily } from "@/lib/remote"
 
 const STREAM_PUBLICATION_INTERVAL_MS = 100
 
-type ReadyHistory = {
+type ReadyHistory = PendingRequests & {
   readonly status: "ready"
   readonly messages: readonly Message[]
   readonly hasEarlier: boolean
   readonly loadingEarlier: boolean
-  readonly approvals: readonly ApprovalRequest[]
-  readonly questions: readonly QuestionRequest[]
 }
 
 export type ThreadHistory =
@@ -75,7 +73,7 @@ export const useMessages = create<MessagesState>()((set, get) => {
     pushesDuringReload.set(threadId, reload)
     setRefreshing(threadId, true)
     readPage(threadId).then(
-      ({ seq, messages, hasEarlier = false, approvals, questions }) => {
+      ({ seq, messages, hasEarlier = false, approvals, questions, secretRequests }) => {
         if (pushesDuringReload.get(threadId) !== reload) return
         pushesDuringReload.delete(threadId)
         pushesDuringEarlier.delete(threadId)
@@ -92,6 +90,7 @@ export const useMessages = create<MessagesState>()((set, get) => {
                     loadingEarlier: false,
                     approvals,
                     questions,
+                    secretRequests,
                   })
               : current
           const refreshing = new Set(state.refreshing)
@@ -126,7 +125,7 @@ export const useMessages = create<MessagesState>()((set, get) => {
         setHistory(threadId, (history) => (history?.status === "loading" ? update(history.pending) : history))
       }
       try {
-        const { seq, messages, hasEarlier = false, approvals, questions } = await readPage(threadId)
+        const { seq, messages, hasEarlier = false, approvals, questions, secretRequests } = await readPage(threadId)
         settleIfStillCurrent((pending) =>
           pending
             .filter((push) => push.seq > seq)
@@ -137,6 +136,7 @@ export const useMessages = create<MessagesState>()((set, get) => {
               loadingEarlier: false,
               approvals,
               questions,
+              secretRequests,
             }),
         )
       } catch (cause) {
@@ -305,42 +305,9 @@ function applyPush(history: ReadyHistory, push: TranscriptPush): ReadyHistory {
       return index === -1 ? history : { ...history, messages: history.messages.map((existing, i) => (i === index ? push.message : existing)) }
     }
     case "thread.event": {
-      const approvals = foldApprovals(history.approvals, push.event)
-      const questions = foldQuestions(history.questions, push.event)
+      const requests = foldPendingRequests(history, push.event)
       const messages = foldTranscript(history.messages, push.event, new Date().toISOString())
-      if (approvals === history.approvals && questions === history.questions && messages === history.messages) {
-        return history
-      }
-      return { ...history, approvals, questions, messages }
+      return messages === requests.messages ? requests : { ...requests, messages }
     }
-  }
-}
-
-function foldApprovals(approvals: readonly ApprovalRequest[], event: AgentEvent): readonly ApprovalRequest[] {
-  switch (event.type) {
-    case "approval_requested":
-      return [...approvals, event.request]
-    case "approval_resolved":
-      return approvals.filter((request) => request.id !== event.requestId)
-    case "turn_completed":
-    case "turn_failed":
-      return approvals.length === 0 ? approvals : []
-    default:
-      return approvals
-  }
-}
-
-function foldQuestions(questions: readonly QuestionRequest[], event: AgentEvent): readonly QuestionRequest[] {
-  switch (event.type) {
-    case "question_requested":
-      return [...questions, event.request]
-    case "question_resolved":
-      return questions.filter((request) => request.id !== event.requestId)
-    case "turn_completed":
-    case "turn_failed":
-    case "turn_limited":
-      return questions.length === 0 ? questions : []
-    default:
-      return questions
   }
 }

@@ -27,6 +27,7 @@ const ownTools = [
   "send_to_thread",
   "wait_for_thread",
   "stop_thread",
+  "settle_thread",
   "list_terminals",
   "read_terminal",
   "link_pull_request",
