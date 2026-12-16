@@ -143,6 +143,7 @@ export const routes: Record<RpcMethod, Route> = {
   "agents.binaries": named,
   "magpie.test": named,
   "magpie.saveKey": named,
+  "sakana.test": named,
   "models.list": named,
   "secrets.has": named,
   "secrets.storage": named,

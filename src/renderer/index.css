@@ -222,6 +222,7 @@
   --color-provider-magpie: var(--provider-magpie);
   --color-provider-pi: var(--provider-pi);
   --color-provider-antigravity: var(--provider-antigravity);
+  --color-provider-sakana: var(--provider-sakana);
   --color-provider-deepseek: var(--provider-deepseek);
   --color-provider-kimi: var(--provider-kimi);
   --color-provider-glm: var(--provider-glm);
@@ -335,6 +336,7 @@
   --pr-merged: oklch(0.563 0.207 294.969);
   /* Brand marks, darkened from the brand color where needed to clear 3:1 on the light surfaces. */
   --provider-claude: oklch(0.597 0.135 39.865);
+  --provider-sakana: oklch(0.555 0.22 27);
   --provider-muse: oklch(0.533 0.205 258.81);
   --provider-deepseek: oklch(0.58 0.2 269.6);
   --provider-glm: oklch(0.55 0.22 268.3);
@@ -386,6 +388,7 @@
   --pr-open: oklch(0.695 0.181 145.621);
   --pr-merged: oklch(0.661 0.193 298.138);
   --provider-claude: oklch(0.672 0.131 38.756);
+  --provider-sakana: oklch(0.65 0.21 26);
   --provider-muse: oklch(0.614 0.205 255.339);
   --provider-deepseek: oklch(0.68 0.18 269.6);
   --provider-glm: oklch(0.66 0.2 268.3);
