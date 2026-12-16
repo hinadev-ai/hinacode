@@ -121,11 +121,6 @@ const appMenu = (locale: Locale, appUrl: string, dataDir: string) => {
           accelerator: "CmdOrCtrl+Shift+P",
           click: run("palette.commands"),
         },
-        {
-          label: m.menu_mission_control({}, { locale }),
-          accelerator: "CmdOrCtrl+0",
-          click: run("workspaceTab.overview"),
-        },
         { type: "separator" },
         {
           label: m.menu_split_thread({}, { locale }),

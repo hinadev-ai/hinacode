@@ -9,7 +9,6 @@ import {
   ChevronDownIcon,
   CloseIcon,
   HomeIcon,
-  LayoutIcon,
   PinIcon,
   PlusIcon,
   UnpinIcon,
@@ -345,30 +344,9 @@ export function WorkspaceTabBar() {
 
   const pinnedTabs = tabs.filter((tab) => tab.pinned)
   const unpinnedTabs = tabs.filter((tab) => !tab.pinned)
-  const onHome = pathname === "/"
 
   return (
     <div className="relative flex h-titlebar shrink-0 items-end gap-1 bg-sidebar/40 px-1.5 select-none window-drag before:pointer-events-none before:absolute before:inset-x-0 before:bottom-0 before:h-px before:bg-border">
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label={m.workspace_tab_overview()}
-              aria-current={onHome ? "page" : undefined}
-              action={() => navigate({ to: "/" })}
-              className={cn(
-                "mb-1 shrink-0 transition-[color,background-color,scale] duration-150 ease-out active:scale-97 motion-reduce:transition-none",
-                onHome && "bg-background text-foreground shadow-xs ring-1 ring-border",
-              )}
-            />
-          }
-        >
-          <LayoutIcon aria-hidden />
-        </TooltipTrigger>
-        <TooltipContent side="bottom">{m.workspace_tab_overview()}</TooltipContent>
-      </Tooltip>
       <DragDropProvider
         sensors={sensors}
         onDragEnd={(event) => {

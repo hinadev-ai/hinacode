@@ -1369,7 +1369,6 @@ export const MenuCommand = Schema.Literals([
   "workspaceTab.next",
   "workspaceTab.previous",
   "workspaceTab.split",
-  "workspaceTab.overview",
   "notifications.mute1h",
   "notifications.unmute",
   "palette.open",

@@ -841,23 +841,6 @@ export const SidebarGroups = Schema.Struct({
 })
 export type SidebarGroups = typeof SidebarGroups.Type
 
-export const ThreadGroupColor = Schema.Literals(["default", "blue", "green", "amber", "rose", "purple"])
-export type ThreadGroupColor = typeof ThreadGroupColor.Type
-
-export const ThreadGroup = Schema.Struct({
-  id: Schema.String,
-  name: Schema.String,
-  color: ThreadGroupColor.pipe(Schema.withDecodingDefaultKey(Effect.succeed("default" as const))),
-  collapsed: Schema.Boolean,
-})
-export type ThreadGroup = typeof ThreadGroup.Type
-
-export const ThreadGroups = Schema.Struct({
-  groups: Schema.Array(ThreadGroup),
-  groupOf: Schema.Record(Schema.String, Schema.String),
-})
-export type ThreadGroups = typeof ThreadGroups.Type
-
 export type SettingsPatch<A> = {
   readonly [K in keyof A]?: A[K] extends ReadonlyArray<unknown> ? A[K] : A[K] extends object ? Partial<A[K]> : A[K]
 }
@@ -878,7 +861,6 @@ export const ClientSettings = Schema.Struct({
   appearance: Appearance,
   notifications: NotificationSettings,
   sidebarGroups: SidebarGroups,
-  threadGroups: ThreadGroups.pipe(Schema.withDecodingDefaultKey(Effect.succeed({ groups: [], groupOf: {} }))),
   menuBarIcon: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
   quitGuard: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
 })
@@ -891,7 +873,6 @@ export const defaultClientSettings: ClientSettings = {
   appearance: { theme: "system", fontSize: 16, uiFont: null, monoFont: null, contrast: 0 },
   notifications: { completed: true, needsInput: true, failed: true, sound: true, dockBounce: true, mutedUntil: null },
   sidebarGroups: { groups: [], groupOf: {} },
-  threadGroups: { groups: [], groupOf: {} },
   menuBarIcon: true,
   quitGuard: true,
 }

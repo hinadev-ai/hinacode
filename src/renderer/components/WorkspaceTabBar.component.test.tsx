@@ -245,19 +245,6 @@ test("removing a thread closes its tab and navigates to the neighbor", async () 
   await expect.element(page.getByTestId("route")).toHaveTextContent("thread:t2")
 })
 
-test("pinned mission control button navigates to home and highlights on home", async () => {
-  const router = makeRouter("/thread/t1")
-  await render(<RouterProvider router={router} />)
-
-  const overviewButton = page.getByRole("button", { name: "Mission Control" })
-  await expect.element(overviewButton).toBeVisible()
-  await expect.element(overviewButton).not.toHaveAttribute("aria-current", "page")
-
-  await overviewButton.click()
-  await expect.element(page.getByTestId("route")).toHaveTextContent("home")
-  await expect.element(overviewButton).toHaveAttribute("aria-current", "page")
-})
-
 test("split toggle button and context menu open and close split thread view", async () => {
   useWorkspaceTabs.setState({
     tabs: [threadTab("t1"), threadTab("t2")],

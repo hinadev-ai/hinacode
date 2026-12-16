@@ -429,13 +429,6 @@ export const commands = [
     when: "!terminalFocus",
   },
   {
-    id: "workspaceTab.overview",
-    defaultKeys: "mod+0",
-    title: m.command_workspace_tab_overview,
-    run: (ctx) => void ctx.navigate({ to: "/" }),
-    when: "!terminalFocus",
-  },
-  {
     id: "workspaceTab.jump1",
     defaultKeys: "mod+1",
     title: () => m.command_workspace_tab_jump({ index: "1" }),

@@ -2,27 +2,15 @@ import { useAutoAnimate } from "@formkit/auto-animate/react"
 import { cn } from "../lib/utils.ts"
 import { listMotionPausedWhile } from "../lib/listMotion.ts"
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react"
-import { Link, useNavigate, useParams, useRouter } from "@tanstack/react-router"
+import { Link, useRouter, useNavigate } from "@tanstack/react-router"
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import { AsyncResult } from "effect/reactivity"
-import {
-  type ReactNode,
-  type RefObject,
-  startTransition,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  useTransition,
-} from "react"
+import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react"
 import { RiGitPullRequestLine, RiInbox2Line, RiPulseLine } from "react-icons/ri"
-import { toast } from "sonner"
 import { useShallow } from "zustand/react/shallow"
-import { isThreadBusy, type Project, type SidebarGroup, type Thread, type ThreadGroup } from "../../shared/domain.ts"
+import type { Project, SidebarGroup, Thread } from "../../shared/domain.ts"
 import { pickedEnvironmentIds, pickEnvironment } from "../../shared/environmentFilter.ts"
 import { environmentName, environmentOf, isStale, statusLabel, useCloud, useClouds } from "../lib/environments.ts"
-import { errorMessage } from "../lib/errorMessage.ts"
-import { groupInboxByProject, mostUrgentRowState, partitionInboxByStatus, sortInboxThreads } from "../lib/inboxSort.ts"
 import {
   filterSidebarProjects,
   hiddenEnvironmentIds,
@@ -35,22 +23,11 @@ import {
   pickProjectGroup,
   type ProjectGroup as Group,
 } from "../../shared/projectGroups.ts"
-import { askingThreadsAtom, callPromise, projectsAtom, pullRequestAttentionsAtom } from "../lib/rpc.ts"
+import { projectsAtom } from "../lib/rpc.ts"
 import { arrangeRows, deleteGroup, moveGroup, renameGroup, setGroupCollapsed } from "../lib/sidebarGroups.ts"
 import { useSidebarGroups } from "../lib/useSidebarGroups.ts"
-import {
-  assignThreadGroup,
-  createThreadGroup,
-  deleteThreadGroup,
-  moveThreadGroup,
-  partitionByThreadGroups,
-  renameThreadGroup,
-  setThreadGroupCollapsed,
-  setThreadGroupColor,
-  threadGroupColorVar,
-} from "../lib/threadGroups.ts"
-import { useThreadGroups } from "../lib/useThreadGroups.ts"
-import { type InboxGroup, inboxGroup, rowEmphasis, type RowState, rowState } from "../../shared/threadStatus.ts"
+import { type InboxGroup, inboxGroup, rowState } from "../../shared/threadStatus.ts"
+import { askingThreadsAtom, pullRequestAttentionsAtom } from "../lib/rpc.ts"
 import { useBackgroundTasks } from "../stores/backgroundTasks.ts"
 import { useSending } from "../stores/sending.ts"
 import { type Draft, hasContent, useDrafts } from "../stores/drafts.ts"
@@ -75,18 +52,9 @@ import {
   type ThreadsState,
   useThreads,
 } from "../stores/threads.ts"
-import {
-  type InboxFilter,
-  type InboxGroupMode,
-  type InboxSortMode,
-  returnFocus,
-  type SidebarTab,
-  useUi,
-} from "../stores/ui.ts"
+import { returnFocus, type SidebarTab, useUi } from "../stores/ui.ts"
 import { CloudMark } from "./CloudMark.tsx"
 import { GroupNameDialog } from "./GroupNameDialog.tsx"
-import { SidebarSelectionBar } from "./SidebarSelectionBar.tsx"
-import { ThreadGroupDialog } from "./ThreadGroupDialog.tsx"
 import { WorkspaceSash } from "./WorkspaceSash.tsx"
 import { BotDialog } from "./BotDialog.tsx"
 import { ProjectDialog } from "./ProjectDialog.tsx"
@@ -96,7 +64,6 @@ import {
   ArrowUpIcon,
   BoltIcon,
   ChatIcon,
-  CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   CloseIcon,
@@ -110,13 +77,10 @@ import {
   LaptopIcon,
   MoreIcon,
   PencilIcon,
-  PinIcon,
   PlusIcon,
   RobotIcon,
   SearchIcon,
-  SlidersIcon,
   TrashIcon,
-  UnpinIcon,
 } from "@hinacode/icons"
 import { ProjectMenu } from "./ProjectMenu.tsx"
 import { ChordKeys } from "./ChordKeys.tsx"
@@ -127,11 +91,7 @@ import {
   READY_GROUP,
   SETTLED_GROUP,
   SidebarThreadList,
-  StatusIndicator,
-  THREAD_DRAG_MIME,
-  type ThreadSelectionOptions,
   TurnList,
-  type TurnSection,
 } from "./SidebarThreadList.tsx"
 import { Button } from "./ui/button.tsx"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible.tsx"
@@ -143,15 +103,13 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu.tsx"
 import { ScrollArea } from "./ui/scroll-area.tsx"
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs.tsx"
-import { projectName, projectNameOf } from "../lib/projectName.ts"
+import { projectName } from "../lib/projectName.ts"
 
 export function Sidebar({
   compact,
@@ -179,53 +137,6 @@ export function Sidebar({
   const newBotButtonRef = useRef<HTMLButtonElement>(null)
   const [newBotOpen, setNewBotOpen] = useState(false)
   const router = useRouter()
-  const normalizedQuery = query.trim().toLocaleLowerCase()
-  const now = useNow()
-  const inboxThreads = useMatchingThreads(selectInboxThreads(now), normalizedQuery)
-  const inbox = useInboxGroups(tab === "inbox" ? inboxThreads : noThreads)
-  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set())
-  const selectionAnchorRef = useRef<string | null>(null)
-
-  const clearSelection = () => {
-    selectionAnchorRef.current = null
-    startTransition(() => setSelectedIds((prev) => (prev.size === 0 ? prev : new Set())))
-  }
-
-  const handleSelectThread = (threadId: string, { range, orderedIds }: ThreadSelectionOptions) => {
-    const anchor = selectionAnchorRef.current
-    if (range && anchor !== null) {
-      const start = orderedIds.indexOf(anchor)
-      const end = orderedIds.indexOf(threadId)
-      if (start !== -1 && end !== -1) {
-        const [low, high] = start < end ? [start, end] : [end, start]
-        const slice = orderedIds.slice(low, high + 1)
-        startTransition(() =>
-          setSelectedIds((prev) => {
-            const next = new Set(prev)
-            for (const id of slice) next.add(id)
-            return next
-          }),
-        )
-        return
-      }
-    }
-    selectionAnchorRef.current = threadId
-    startTransition(() =>
-      setSelectedIds((prev) => {
-        const next = new Set(prev)
-        if (next.has(threadId)) next.delete(threadId)
-        else next.add(threadId)
-        return next
-      }),
-    )
-  }
-
-  const selectedInboxThreads =
-    tab === "inbox" && selectedIds.size > 0 ? inbox.ready.filter((thread) => selectedIds.has(thread.id)) : noThreads
-  const effectiveSelectedIds =
-    selectedInboxThreads.length === selectedIds.size
-      ? selectedIds
-      : new Set(selectedInboxThreads.map((thread) => thread.id))
 
   useEffect(() => router.subscribe("onResolved", () => setOverlayOpen(false)), [router, setOverlayOpen])
 
@@ -306,17 +217,9 @@ export function Sidebar({
           scrollbarClassName={quietScrollbar}
         >
           <div className="flex flex-col gap-3 pb-3">
-            <PinnedThreads query={normalizedQuery} />
+            <PinnedThreads query={query.trim().toLocaleLowerCase()} />
             <TabsContent value="inbox" className="flex flex-col">
-              <InboxList
-                query={normalizedQuery}
-                now={now}
-                ready={inbox.ready}
-                stateOf={inbox.stateOf}
-                selectedIds={effectiveSelectedIds}
-                onSelectThread={handleSelectThread}
-                onClearSelection={clearSelection}
-              />
+              <InboxList query={query.trim().toLocaleLowerCase()} />
             </TabsContent>
             <TabsContent value="threads" className="flex flex-col">
               <SectionHeading
@@ -346,17 +249,14 @@ export function Sidebar({
                 }
               />
               <ProjectList
-                query={normalizedQuery}
+                query={query.trim().toLocaleLowerCase()}
                 onAddProject={() => setAddProjectOpen(true)}
                 focusAfterDelete={addProjectButtonRef}
               />
             </TabsContent>
           </div>
         </ScrollArea>
-        {tab === "inbox" && selectedInboxThreads.length > 0 && (
-          <SidebarSelectionBar selectedThreads={selectedInboxThreads} onClear={clearSelection} />
-        )}
-        {tab === "inbox" && <InboxShelves query={normalizedQuery} settled={inbox.settled} />}
+        {tab === "inbox" && <InboxShelves query={query.trim().toLocaleLowerCase()} />}
       </Tabs>
 
       <ProjectDialog
@@ -577,8 +477,6 @@ function useWrittenDrafts(projects: ReadonlyArray<Project>, query: Query) {
   return writtenDrafts(threads, titles, projects, query)
 }
 
-const noThreads: ReadonlyArray<Thread> = []
-
 function useInboxGroups(threads: ReadonlyArray<Thread>) {
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
   const unseen = useUnseen((state) => state.byThreadId)
@@ -591,7 +489,6 @@ function useInboxGroups(threads: ReadonlyArray<Thread>) {
   })
   const attentions = useAtomValue(pullRequestAttentionsAtom(lookups))
   const asking = useAtomValue(askingThreadsAtom)
-  const stateById = new Map<string, RowState>()
   const entries = threads.map((thread, index) => {
     const state = rowState(
       thread.status,
@@ -600,15 +497,12 @@ function useInboxGroups(threads: ReadonlyArray<Thread>) {
       attentions[index],
       asking.has(thread.id),
     )
-    stateById.set(thread.id, state)
     return { thread, group: inboxGroup(state, thread.settledAt) }
   })
   const threadsIn = (group: InboxGroup) => entries.filter((entry) => entry.group === group).map((entry) => entry.thread)
-  const stateOf = (thread: Thread): RowState => stateById.get(thread.id) ?? thread.status
   return {
-    ready: threadsIn("ready"),
+    ready: threadsIn("ready").toSorted(newestActivityFirst),
     settled: threadsIn("settled"),
-    stateOf,
   }
 }
 
@@ -616,8 +510,11 @@ const newestActivityFirst = (a: Thread, b: Thread) => lastActivity(b).localeComp
 
 const SHELF_PAGE_SIZE = 50
 
-function InboxShelves({ query, settled }: { query: Query; settled: ReadonlyArray<Thread> }) {
+function InboxShelves({ query }: { query: Query }) {
+  const now = useNow()
+  const threads = useMatchingThreads(selectInboxThreads(now), query)
   const archived = useMatchingThreads(selectArchivedThreads, query)
+  const { settled } = useInboxGroups(threads)
   if (settled.length === 0 && archived.length === 0) return null
   return (
     <div className="flex shrink-0 flex-col border-t border-sidebar-border py-1">
@@ -687,185 +584,19 @@ function ShelfRows({ group, threads }: { group: string; threads: ReadonlyArray<T
   )
 }
 
-const visibleThreadsFor = (threads: ReadonlyArray<Thread>, open: boolean, activeThreadId: string | null) =>
-  open ? threads : threads.filter((thread) => thread.id === activeThreadId)
-
-function InboxList({
-  query,
-  now,
-  ready,
-  stateOf,
-  selectedIds,
-  onSelectThread,
-  onClearSelection,
-}: {
-  query: Query
-  now: number
-  ready: ReadonlyArray<Thread>
-  stateOf: (thread: Thread) => RowState
-  selectedIds: ReadonlySet<string>
-  onSelectThread: (threadId: string, options: ThreadSelectionOptions) => void
-  onClearSelection: () => void
-}) {
+function InboxList({ query }: { query: Query }) {
+  const now = useNow()
+  const threads = useMatchingThreads(selectInboxThreads(now), query)
   const snoozed = useMatchingThreads(selectSnoozedThreads(now), query)
+  const { ready } = useInboxGroups(threads)
   const projects = useFilteredProjects(AsyncResult.getOrElse(useAtomValue(projectsAtom), () => []))
   const drafts = useWrittenDrafts(projects, query)
-  const linksByThread = usePullRequests((state) => state.byThreadId)
-  const { threadId: activeThreadId = null } = useParams({ strict: false })
   const showActivity = useUi((state) => state.inboxActivityShown)
   const setShowActivity = useUi((state) => state.setInboxActivityShown)
-  const groupMode = useUi((state) => state.inboxGroupMode)
-  const sortMode = useUi((state) => state.inboxSortMode)
-  const inboxFilter = useUi((state) => state.inboxFilter)
-  const setInboxFilter = useUi((state) => state.setInboxFilter)
-  const collapsedSections = useUi((state) => state.collapsedInboxSections)
-  const setInboxSectionOpen = useUi((state) => state.setInboxSectionOpen)
-  const [threadGroups, updateThreadGroups] = useThreadGroups()
-  const [newGroupOpen, setNewGroupOpen] = useState(false)
-
-  let attentionCount = 0
-  let workingCount = 0
-  let prsCount = 0
-  for (const thread of ready) {
-    const emphasis = rowEmphasis[stateOf(thread)]
-    if (emphasis === "attention") attentionCount += 1
-    else if (emphasis === "working") workingCount += 1
-    if ((linksByThread[thread.id]?.length ?? 0) > 0) prsCount += 1
-  }
-
-  const filteredReady =
-    inboxFilter === "all"
-      ? ready
-      : inboxFilter === "attention"
-        ? ready.filter((thread) => rowEmphasis[stateOf(thread)] === "attention")
-        : inboxFilter === "working"
-          ? ready.filter((thread) => rowEmphasis[stateOf(thread)] === "working")
-          : ready.filter((thread) => (linksByThread[thread.id]?.length ?? 0) > 0)
-
-  const sortedReady = sortInboxThreads(filteredReady, stateOf, sortMode)
-  const { grouped: rawThreadGroups, ungrouped } = partitionByThreadGroups(sortedReady, threadGroups)
-  const visibleThreadGroups = rawThreadGroups.filter(
-    ({ threads }) => threads.length > 0 || (query === "" && inboxFilter === "all"),
-  )
-
-  const threadGroupSections: ReadonlyArray<TurnSection> = visibleThreadGroups.map(({ group, threads }) => {
-    const open = !group.collapsed || query !== ""
-    return {
-      key: `thread-group-${group.id}`,
-      group: `thread-group-${group.id}`,
-      heading: (
-        <ThreadGroupHeader
-          group={group}
-          threads={threads}
-          projects={projects}
-          open={open}
-          urgentState={mostUrgentRowState(threads.map(stateOf))}
-          onThreadsDropped={(droppedIds) => {
-            if (droppedIds.some((id) => selectedIds.has(id))) onClearSelection()
-          }}
-        />
-      ),
-      threads: visibleThreadsFor(threads, open, activeThreadId),
-      showActivity,
-      flat: true,
-      accentColor: group.color === "default" ? undefined : threadGroupColorVar[group.color],
-    }
-  })
-
-  const buildUngroupedSections = (): ReadonlyArray<TurnSection> => {
-    if (ungrouped.length === 0) return []
-    if (groupMode === "status") {
-      const { attention, working, ready: resting } = partitionInboxByStatus(ungrouped, stateOf)
-      const buckets = [
-        { key: "status-attention", label: m.inbox_section_attention(), threads: attention, tone: "attention" as const },
-        { key: "status-working", label: m.inbox_section_working(), threads: working, tone: "working" as const },
-        { key: "status-ready", label: m.inbox_section_ready(), threads: resting, tone: "ready" as const },
-      ].filter((bucket) => bucket.threads.length > 0)
-      return buckets.map((bucket) => {
-        const open = !collapsedSections.includes(bucket.key) || query !== ""
-        return {
-          key: `${READY_GROUP}-${bucket.key}`,
-          group: `${READY_GROUP}-${bucket.key}`,
-          heading: (
-            <InboxSectionHeading
-              label={bucket.label}
-              count={bucket.threads.length}
-              open={open}
-              tone={bucket.tone}
-              onToggle={() => setInboxSectionOpen(bucket.key, !open)}
-            />
-          ),
-          threads: visibleThreadsFor(bucket.threads, open, activeThreadId),
-          showActivity,
-          flat: true,
-        }
-      })
-    }
-    if (groupMode === "day") {
-      const dateOf = sortMode === "created" ? (thread: Thread) => thread.createdAt : lastActivity
-      const chronologically = ungrouped.toSorted((a, b) => dateOf(b).localeCompare(dateOf(a)))
-      return groupByDay(chronologically, dateOf, now).map((day) => ({
-        key: `${READY_GROUP}-${day.key}`,
-        group: `${READY_GROUP}-${day.key}`,
-        heading: <DayHeading label={dayLabel(day.bucket, now)} />,
-        threads: sortInboxThreads(day.items, stateOf, sortMode),
-        showActivity,
-        flat: true,
-      }))
-    }
-    if (groupMode === "project") {
-      const projectBuckets = groupInboxByProject(
-        ungrouped,
-        (projectId) => projectNameOf(projects, projectId) ?? m.inbox_ungrouped(),
-      )
-      return projectBuckets.map((bucket) => {
-        const sectionKey = `project-${bucket.id}`
-        const open = !collapsedSections.includes(sectionKey) || query !== ""
-        return {
-          key: `${READY_GROUP}-${sectionKey}`,
-          group: `${READY_GROUP}-${sectionKey}`,
-          heading: (
-            <InboxSectionHeading
-              label={bucket.label}
-              count={bucket.threads.length}
-              open={open}
-              icon={<ProjectIcon projectId={bucket.id} letterOf={bucket.label} className="size-3.5" />}
-              onToggle={() => setInboxSectionOpen(sectionKey, !open)}
-            />
-          ),
-          threads: visibleThreadsFor(bucket.threads, open, activeThreadId),
-          showActivity,
-          flat: true,
-        }
-      })
-    }
-    return [
-      {
-        key: `${READY_GROUP}-flat`,
-        group: `${READY_GROUP}-flat`,
-        heading: visibleThreadGroups.length > 0 ? <DayHeading label={m.inbox_ungrouped()} /> : undefined,
-        threads: ungrouped,
-        showActivity,
-        flat: true,
-      },
-    ]
-  }
-
-  const readyEmpty =
-    ready.length === 0
-      ? query === ""
-        ? m.sidebar_nothing_ready()
-        : m.sidebar_no_matches()
-      : filteredReady.length === 0
-        ? m.inbox_filter_empty()
-        : undefined
-
   return (
     <>
       <TurnList
         className="px-2"
-        selectedIds={selectedIds}
-        onSelectThread={onSelectThread}
         sections={[
           ...(drafts.length === 0
             ? []
@@ -885,47 +616,36 @@ function InboxList({
             group: READY_GROUP,
             headingClassName: "sticky top-0 z-20 bg-sidebar glass-sticky-heading",
             heading: (
-              <div className="flex flex-col">
-                <SectionHeading
-                  title={m.sidebar_ready()}
-                  count={ready.length}
-                  emphasized
-                  action={
-                    <span className="flex items-center gap-0.5">
-                      <InboxDisplayMenu onNewGroup={() => startTransition(() => setNewGroupOpen(true))} />
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        aria-label={m.sidebar_agents_show_activity()}
-                        title={m.sidebar_agents_show_activity()}
-                        aria-pressed={showActivity}
-                        className="aria-pressed:bg-sidebar-row-selected aria-pressed:text-sidebar-foreground"
-                        onClick={() => setShowActivity(!showActivity)}
-                      >
-                        <RiPulseLine aria-hidden />
-                      </Button>
-                    </span>
-                  }
-                />
-                {(ready.length > 0 || inboxFilter !== "all") && (
-                  <InboxFilterBar
-                    filter={inboxFilter}
-                    onSelect={(next) => startTransition(() => setInboxFilter(next))}
-                    counts={{
-                      all: ready.length,
-                      attention: attentionCount,
-                      working: workingCount,
-                      prs: prsCount,
-                    }}
-                  />
-                )}
-              </div>
+              <SectionHeading
+                title={m.sidebar_ready()}
+                count={ready.length}
+                emphasized
+                action={
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={m.sidebar_agents_show_activity()}
+                    title={m.sidebar_agents_show_activity()}
+                    aria-pressed={showActivity}
+                    className="aria-pressed:bg-sidebar-row-selected aria-pressed:text-sidebar-foreground"
+                    onClick={() => setShowActivity(!showActivity)}
+                  >
+                    <RiPulseLine aria-hidden />
+                  </Button>
+                }
+              />
             ),
             threads: [],
-            empty: readyEmpty,
+            empty: ready.length > 0 ? undefined : query === "" ? m.sidebar_nothing_ready() : m.sidebar_no_matches(),
           },
-          ...threadGroupSections,
-          ...buildUngroupedSections(),
+          ...groupByDay(ready, lastActivity, now).map((day) => ({
+            key: `${READY_GROUP}-${day.key}`,
+            group: `${READY_GROUP}-${day.key}`,
+            heading: <DayHeading label={dayLabel(day.bucket, now)} />,
+            threads: day.items,
+            showActivity,
+            flat: true,
+          })),
         ]}
       />
       {snoozed.length > 0 && (
@@ -934,483 +654,6 @@ function InboxList({
           <SidebarThreadList group="snoozed" threads={snoozed} reorderable={false} showProject className="px-2" />
         </section>
       )}
-      <ThreadGroupDialog
-        open={newGroupOpen}
-        onOpenChange={setNewGroupOpen}
-        onSubmit={({ name, color }) =>
-          void updateThreadGroups((state) =>
-            createThreadGroup(state, { id: crypto.randomUUID(), name, color, collapsed: false }),
-          )
-        }
-      />
-    </>
-  )
-}
-
-interface InboxFilterCounts {
-  readonly all: number
-  readonly attention: number
-  readonly working: number
-  readonly prs: number
-}
-
-const inboxFilterPillToneClass = (tone: "neutral" | "attention" | "working", active: boolean, count: number) => {
-  if (tone === "attention") {
-    if (active) return "border-attention/40 bg-attention/15 text-attention"
-    if (count > 0) return "border-attention/25 bg-attention/10 text-attention hover:bg-attention/15"
-  }
-  if (tone === "working") {
-    if (active) return "border-working/40 bg-working/15 text-working"
-    if (count > 0) return "border-working/25 bg-working/10 text-working hover:bg-working/15"
-  }
-  if (active) return "border-sidebar-border bg-sidebar-row-selected text-sidebar-foreground"
-  return "border-transparent bg-sidebar-accent/40 text-sidebar-meta hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-}
-
-function InboxFilterBar({
-  filter,
-  counts,
-  onSelect,
-}: {
-  readonly filter: InboxFilter
-  readonly counts: InboxFilterCounts
-  readonly onSelect: (filter: InboxFilter) => void
-}) {
-  const pills: ReadonlyArray<{
-    readonly value: InboxFilter
-    readonly label: string
-    readonly count: number
-    readonly tone: "neutral" | "attention" | "working"
-  }> = [
-    { value: "all", label: m.inbox_filter_all(), count: counts.all, tone: "neutral" },
-    { value: "attention", label: m.inbox_filter_attention(), count: counts.attention, tone: "attention" },
-    { value: "working", label: m.inbox_filter_working(), count: counts.working, tone: "working" },
-    { value: "prs", label: m.inbox_filter_prs(), count: counts.prs, tone: "neutral" },
-  ]
-
-  return (
-    <div className="mx-2 flex flex-wrap items-center gap-1 px-2 pt-0.5 pb-1.5">
-      {pills.map((pill) => {
-        const active = filter === pill.value
-        return (
-          <button
-            key={pill.value}
-            type="button"
-            aria-pressed={active}
-            onClick={() => onSelect(pill.value)}
-            className={cn(
-              "inline-flex h-6 items-center gap-1 rounded-full border px-2 text-2xs font-medium whitespace-nowrap transition-[color,background-color,border-color,transform] duration-150 ease-out outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring active:scale-97 motion-reduce:transition-none motion-reduce:active:scale-100",
-              inboxFilterPillToneClass(pill.tone, active, pill.count),
-            )}
-          >
-            {pill.tone === "attention" && pill.count > 0 && (
-              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-attention" />
-            )}
-            {pill.tone === "working" && pill.count > 0 && (
-              <span
-                aria-hidden
-                className="size-1.5 shrink-0 animate-working-dot rounded-full bg-working motion-reduce:animate-none"
-              />
-            )}
-            <span>{pill.label}</span>
-            <span className="tabular-nums opacity-80">{pill.count}</span>
-          </button>
-        )
-      })}
-    </div>
-  )
-}
-
-function InboxDisplayMenu({ onNewGroup }: { onNewGroup: () => void }) {
-  const groupMode = useUi((state) => state.inboxGroupMode)
-  const setGroupMode = useUi((state) => state.setInboxGroupMode)
-  const sortMode = useUi((state) => state.inboxSortMode)
-  const setSortMode = useUi((state) => state.setInboxSortMode)
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button variant="ghost" size="icon-xs" aria-label={m.inbox_display_menu()} title={m.inbox_display_menu()} />
-        }
-      >
-        <SlidersIcon aria-hidden />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-48">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>{m.inbox_group_by()}</DropdownMenuLabel>
-          <DropdownMenuRadioGroup value={groupMode} onValueChange={(value: InboxGroupMode) => setGroupMode(value)}>
-            <DropdownMenuRadioItem value="status">{m.inbox_group_status()}</DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="day">{m.inbox_group_day()}</DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="project">{m.inbox_group_project()}</DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="none">{m.inbox_group_none()}</DropdownMenuRadioItem>
-          </DropdownMenuRadioGroup>
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>{m.inbox_sort_by()}</DropdownMenuLabel>
-          <DropdownMenuRadioGroup value={sortMode} onValueChange={(value: InboxSortMode) => setSortMode(value)}>
-            <DropdownMenuRadioItem value="priority">{m.inbox_sort_priority()}</DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="activity">{m.inbox_sort_activity()}</DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="created">{m.inbox_sort_created()}</DropdownMenuRadioItem>
-          </DropdownMenuRadioGroup>
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={onNewGroup}>
-          <PlusIcon aria-hidden />
-          {m.thread_group_new()}
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
-}
-
-function InboxSectionHeading({
-  label,
-  count,
-  open,
-  tone,
-  icon,
-  onToggle,
-}: {
-  label: string
-  count: number
-  open: boolean
-  tone?: "attention" | "working" | "ready"
-  icon?: ReactNode
-  onToggle: () => void
-}) {
-  return (
-    <button
-      type="button"
-      aria-expanded={open}
-      aria-label={m.inbox_section_toggle({ name: label })}
-      onClick={onToggle}
-      className="group/trigger mx-2 mt-1 flex h-6.5 w-[calc(100%-1rem)] items-center gap-1.5 rounded-md px-2 text-left text-xs font-medium text-sidebar-meta outline-none hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-inset"
-    >
-      <ChevronRightIcon
-        aria-hidden
-        className="size-3.5 shrink-0 transition-transform group-aria-expanded/trigger:rotate-90 motion-reduce:transition-none"
-      />
-      {tone === "attention" && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-attention" />}
-      {tone === "working" && (
-        <span
-          aria-hidden
-          className="size-1.5 shrink-0 animate-working-dot rounded-full bg-working motion-reduce:animate-none"
-        />
-      )}
-      {icon}
-      <span className="min-w-0 truncate">{label}</span>
-      <span aria-hidden className="ms-auto font-normal tabular-nums">
-        {count}
-      </span>
-    </button>
-  )
-}
-
-const parseDraggedThreadIds = (dataTransfer: DataTransfer): ReadonlyArray<string> => {
-  const raw = dataTransfer.getData(THREAD_DRAG_MIME)
-  if (raw === "") return []
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === "string") : []
-  } catch {
-    return []
-  }
-}
-
-const primaryProjectOf = (threads: ReadonlyArray<Thread>, projects: ReadonlyArray<Project>): Project | undefined => {
-  if (threads.length === 0) return undefined
-  const counts = new Map<string, number>()
-  let bestId: string | null = null
-  let bestCount = 0
-  for (const thread of threads) {
-    const next = (counts.get(thread.projectId) ?? 0) + 1
-    counts.set(thread.projectId, next)
-    if (next > bestCount) {
-      bestCount = next
-      bestId = thread.projectId
-    }
-  }
-  return projects.find((project) => project.id === bestId)
-}
-
-function ThreadGroupHeader({
-  group,
-  threads,
-  projects,
-  open,
-  urgentState,
-  onThreadsDropped,
-}: {
-  group: ThreadGroup
-  threads: ReadonlyArray<Thread>
-  projects: ReadonlyArray<Project>
-  open: boolean
-  urgentState: RowState
-  onThreadsDropped?: (ids: ReadonlyArray<string>) => void
-}) {
-  const navigate = useNavigate()
-  const [, update] = useThreadGroups()
-  const [, startToggle] = useTransition()
-  const [menuOpen, setMenuOpen] = useState(false)
-  const [dragOver, setDragOver] = useState(false)
-  const dragDepthRef = useRef(0)
-  const linksByThread = usePullRequests((state) => state.byThreadId)
-  const prUrls = new Set<string>()
-  for (const thread of threads) {
-    for (const link of linksByThread[thread.id] ?? []) {
-      prUrls.add(link.url)
-    }
-  }
-  const prCount = prUrls.size
-  const colorVar = threadGroupColorVar[group.color]
-  const primaryProject = primaryProjectOf(threads, projects)
-  const tintStyle =
-    dragOver || group.color === "default"
-      ? undefined
-      : {
-          borderColor: `color-mix(in oklab, ${colorVar} 28%, transparent)`,
-          backgroundColor: `color-mix(in oklab, ${colorVar} 9%, transparent)`,
-        }
-
-  const createInGroup = async () => {
-    if (primaryProject !== undefined) {
-      await startThread(primaryProject, navigate)
-      return
-    }
-    usePalette.getState().show(NEW_THREAD_PREFIX)
-  }
-
-  return (
-    <div
-      data-menu-open={menuOpen}
-      data-drag-over={dragOver}
-      style={tintStyle}
-      onContextMenu={(event) => {
-        event.preventDefault()
-        setMenuOpen(true)
-      }}
-      onDragEnter={(event) => {
-        if (!event.dataTransfer.types.includes(THREAD_DRAG_MIME)) return
-        event.preventDefault()
-        dragDepthRef.current += 1
-        if (!dragOver) startTransition(() => setDragOver(true))
-      }}
-      onDragOver={(event) => {
-        if (!event.dataTransfer.types.includes(THREAD_DRAG_MIME)) return
-        event.preventDefault()
-        event.dataTransfer.dropEffect = "move"
-      }}
-      onDragLeave={(event) => {
-        if (!event.dataTransfer.types.includes(THREAD_DRAG_MIME)) return
-        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
-        if (dragDepthRef.current === 0) startTransition(() => setDragOver(false))
-      }}
-      onDrop={(event) => {
-        if (!event.dataTransfer.types.includes(THREAD_DRAG_MIME)) return
-        event.preventDefault()
-        dragDepthRef.current = 0
-        startTransition(() => setDragOver(false))
-        const ids = parseDraggedThreadIds(event.dataTransfer)
-        if (ids.length === 0) return
-        void update((state) => ids.reduce((next, id) => assignThreadGroup(next, id, group.id), state))
-        onThreadsDropped?.(ids)
-      }}
-      className={cn(
-        "group/thread-group relative mx-2 mt-1.5 mb-0.5 flex items-center gap-0.5 overflow-hidden rounded-lg border border-sidebar-border/70 bg-sidebar-accent/45 py-1 ps-2.5 pe-1 transition-[background-color,border-color,box-shadow] duration-150 ease-out hover:bg-sidebar-accent/70 motion-reduce:transition-none",
-        dragOver && "border-working/60 bg-working/10 ring-2 ring-working",
-      )}
-    >
-      <span
-        aria-hidden
-        className="pointer-events-none absolute inset-y-1 inset-s-0 w-0.75 rounded-e-full"
-        style={{ backgroundColor: dragOver ? "var(--working)" : colorVar }}
-      />
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-label={m.inbox_section_toggle({ name: group.name })}
-        onClick={() =>
-          startToggle(async () => {
-            await update((state) => setThreadGroupCollapsed(state, group.id, open))
-          })
-        }
-        className="group/trigger flex min-w-0 flex-1 items-center gap-1.5 rounded-sm py-0.5 pe-1 text-left text-xs font-medium text-sidebar-foreground outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring"
-      >
-        <ChevronRightIcon
-          aria-hidden
-          className="size-3.5 shrink-0 text-sidebar-meta transition-transform group-aria-expanded/trigger:rotate-90 motion-reduce:transition-none"
-        />
-        <span className="min-w-0 truncate" title={group.name}>
-          {dragOver ? m.thread_group_drop_hint({ name: group.name }) : group.name}
-        </span>
-        {!dragOver && (
-          <span className="ms-auto flex shrink-0 items-center gap-1.5">
-            {!open && <StatusIndicator state={urgentState} />}
-            {!open && prCount > 0 && (
-              <span
-                title={m.thread_group_prs({ count: String(prCount) })}
-                className="flex items-center gap-0.5 text-2xs font-normal text-sidebar-meta tabular-nums"
-              >
-                <RiGitPullRequestLine aria-hidden className="size-3" />
-                <span aria-hidden>{prCount}</span>
-                <span className="sr-only">{m.thread_group_prs({ count: String(prCount) })}</span>
-              </span>
-            )}
-            <span
-              title={m.thread_group_count({ count: String(threads.length) })}
-              className="font-normal text-sidebar-meta tabular-nums"
-            >
-              <span aria-hidden>{threads.length}</span>
-              <span className="sr-only">{m.thread_group_count({ count: String(threads.length) })}</span>
-            </span>
-          </span>
-        )}
-      </button>
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        className="opacity-0 transition-opacity duration-100 group-hover/thread-group:opacity-100 group-data-[menu-open=true]/thread-group:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none"
-        aria-label={m.thread_group_new_thread({ name: group.name })}
-        title={m.thread_group_new_thread({ name: group.name })}
-        action={createInGroup}
-      >
-        <PlusIcon aria-hidden />
-      </Button>
-      <ThreadGroupMenu group={group} threads={threads} open={menuOpen} onOpenChange={setMenuOpen} />
-    </div>
-  )
-}
-
-function ThreadGroupMenu({
-  group,
-  threads,
-  open,
-  onOpenChange,
-}: {
-  group: ThreadGroup
-  threads: ReadonlyArray<Thread>
-  open: boolean
-  onOpenChange: (open: boolean) => void
-}) {
-  const [state, update] = useThreadGroups()
-  const index = state.groups.findIndex((candidate) => candidate.id === group.id)
-  const [editing, setEditing] = useState(false)
-  const assignedThreads = useThreads(
-    useShallow((threadsState) =>
-      Object.values(threadsState.byId).filter(
-        (thread) => thread.status !== "archived" && state.groupOf[thread.id] === group.id,
-      ),
-    ),
-  )
-  const unpinned = assignedThreads.filter((thread) => thread.pinnedAt === null)
-  const pinned = assignedThreads.filter((thread) => thread.pinnedAt !== null)
-  const settleable = threads.filter((thread) => !isThreadBusy(thread.status) && thread.settledAt === null)
-
-  const pinAll = async () => {
-    try {
-      const updated = await Promise.all(
-        unpinned.map((thread) => callPromise("threads.update", { id: thread.id, pinned: true })),
-      )
-      updated.forEach(useThreads.getState().upsert)
-    } catch (cause) {
-      toast.error(m.sidebar_pin_failed({ message: errorMessage(cause) }))
-    }
-  }
-
-  const unpinAll = async () => {
-    try {
-      const updated = await Promise.all(
-        pinned.map((thread) => callPromise("threads.update", { id: thread.id, pinned: false })),
-      )
-      updated.forEach(useThreads.getState().upsert)
-    } catch (cause) {
-      toast.error(m.sidebar_unpin_failed({ message: errorMessage(cause) }))
-    }
-  }
-
-  const settleAll = async () => {
-    try {
-      const updated = await Promise.all(
-        settleable.map((thread) => callPromise("threads.settle", { threadId: thread.id })),
-      )
-      updated.forEach(useThreads.getState().upsert)
-    } catch (cause) {
-      toast.error(m.sidebar_settle_failed({ message: errorMessage(cause) }))
-    }
-  }
-
-  return (
-    <>
-      <DropdownMenu open={open} onOpenChange={onOpenChange}>
-        <DropdownMenuTrigger
-          render={
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              className="opacity-0 group-hover/thread-group:opacity-100 group-data-[menu-open=true]/thread-group:opacity-100 focus:opacity-100"
-              aria-label={m.thread_group_actions({ name: group.name })}
-            />
-          }
-        >
-          <MoreIcon aria-hidden />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-48">
-          <DropdownMenuItem onClick={() => startTransition(() => setEditing(true))}>
-            <PencilIcon aria-hidden />
-            {m.thread_group_rename()}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          {unpinned.length > 0 && (
-            <DropdownMenuItem onClick={() => void pinAll()}>
-              <PinIcon aria-hidden />
-              {m.thread_group_pin_all()}
-            </DropdownMenuItem>
-          )}
-          {pinned.length > 0 && (
-            <DropdownMenuItem onClick={() => void unpinAll()}>
-              <UnpinIcon aria-hidden />
-              {m.thread_group_unpin_all()}
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuItem disabled={settleable.length === 0} onClick={() => void settleAll()}>
-            <CheckIcon aria-hidden />
-            {m.thread_group_settle_all()}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            disabled={index <= 0}
-            onClick={() => void update((next) => moveThreadGroup(next, group.id, -1))}
-          >
-            <ArrowUpIcon aria-hidden />
-            {m.thread_group_move_up()}
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={index === state.groups.length - 1}
-            onClick={() => void update((next) => moveThreadGroup(next, group.id, 1))}
-          >
-            <ArrowDownIcon aria-hidden />
-            {m.thread_group_move_down()}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            variant="destructive"
-            onClick={() => void update((next) => deleteThreadGroup(next, group.id))}
-          >
-            <TrashIcon aria-hidden />
-            {m.thread_group_ungroup()}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <ThreadGroupDialog
-        name={group.name}
-        color={group.color}
-        open={editing}
-        onOpenChange={setEditing}
-        onSubmit={({ name, color }) =>
-          void update((next) => setThreadGroupColor(renameThreadGroup(next, group.id, name), group.id, color))
-        }
-      />
     </>
   )
 }
@@ -1709,7 +952,7 @@ function GroupMenu({ group, open, onOpenChange }: GroupMenuProps) {
           <MoreIcon aria-hidden />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-48">
-          <DropdownMenuItem onClick={() => startTransition(() => setRenaming(true))}>
+          <DropdownMenuItem onClick={() => setRenaming(true)}>
             <PencilIcon aria-hidden />
             {m.sidebar_group_rename()}
           </DropdownMenuItem>
@@ -1755,8 +998,7 @@ function ProjectGroup({ group, query, nested, focusAfterDelete }: ProjectGroupPr
   const newThread = (project: Project) => void startThread(project, navigate)
   const newThreadButtonRef = useRef<HTMLButtonElement>(null)
   const [menuOpen, setMenuOpen] = useState(false)
-  const open = useUi((state) => !state.collapsedProjects.includes(group.key))
-  const setProjectOpen = useUi((state) => state.setProjectOpen)
+  const [open, setOpen] = useState(true)
   const threads: ReadonlyArray<Thread> = useThreads(useShallow((state) => projectThreads(state, projects, query)))
   const hasActiveThreads = useThreads(
     (state) => selectProjectThreads(...projects.map((project) => project.id))(state).length > 0,
@@ -1767,7 +1009,7 @@ function ProjectGroup({ group, query, nested, focusAfterDelete }: ProjectGroupPr
 
   return (
     <li className={nested ? "pl-2" : undefined}>
-      <Collapsible open={open || query !== ""} onOpenChange={(next) => setProjectOpen(group.key, next)}>
+      <Collapsible open={open || query !== ""} onOpenChange={setOpen}>
         <div
           data-menu-open={menuOpen}
           onContextMenu={(event) => {
