@@ -32,7 +32,7 @@ export const WAIT_LIMIT = Duration.minutes(4)
 
 const TargetThreadId = Schema.String.annotate({
   description:
-    "Id of a thread in this project, on this machine or on another of the user's machines, or of a thread this thread created in another project on this machine.",
+    "Id of a thread in this project, on this machine or on another of the user's machines, or of a thread that this thread, or in a bot any of its chats, created in another project on this machine.",
 })
 const AnyThreadId = Schema.String.annotate({
   description: "Id of a thread in any project on this machine, or in this project on another of the user's machines.",
@@ -75,7 +75,7 @@ export const ThreadTools = Toolkit.make(
   }),
   McpTool.make("list_threads", {
     description:
-      "List the threads in this project that are not archived: id, title, status, provider, model, who created it, and its worktree branch. `self` marks this thread. Threads this thread created in other projects on this machine are included, with their `project`. Threads of the same GitHub repository on the user's other machines are included, with the `machine` they run on.",
+      "List the threads in this project that are not archived: id, title, status, provider, model, who created it, and its worktree branch. `self` marks this thread. Threads that this thread, or in a bot any of its chats, created in other projects on this machine are included, with their `project`. Threads of the same GitHub repository on the user's other machines are included, with the `machine` they run on.",
   }),
   McpTool.make("search_threads", {
     description:
@@ -103,7 +103,7 @@ export const ThreadTools = Toolkit.make(
   }),
   McpTool.make("send_to_thread", {
     description:
-      "Send a message to another thread of this project, on this machine or on another of the user's machines, or to a thread this thread created in another project. A running thread gets it as steering input in its current turn; an idle one starts a new turn with it. Call wait_for_thread for its reply. `effort` applies from this message on. `model` can only change before the thread's first turn starts.",
+      "Send a message to another thread of this project, on this machine or on another of the user's machines, or to a thread that this thread, or in a bot any of its chats, created in another project. A running thread gets it as steering input in its current turn; an idle one starts a new turn with it. Call wait_for_thread for its reply. `effort` applies from this message on. `model` can only change before the thread's first turn starts.",
     parameters: Schema.Struct({
       threadId: TargetThreadId,
       prompt: Schema.String.annotate({ description: "The user message to send." }),
@@ -113,7 +113,7 @@ export const ThreadTools = Toolkit.make(
   }),
   McpTool.make("stop_thread", {
     description:
-      "Interrupt the running turn of another thread in this project, on this machine or on another of the user's machines, or of a thread this thread created in another project. Does nothing if it is idle.",
+      "Interrupt the running turn of another thread in this project, on this machine or on another of the user's machines, or of a thread that this thread, or in a bot any of its chats, created in another project. Does nothing if it is idle.",
     parameters: Schema.Struct({ threadId: TargetThreadId }),
   }),
   McpTool.make("settle_thread", {
