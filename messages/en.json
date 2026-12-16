@@ -190,6 +190,7 @@
   "tool_own_send_to_thread": "Send to thread",
   "tool_own_wait_for_thread": "Wait for thread",
   "tool_own_stop_thread": "Stop thread",
+  "tool_own_settle_thread": "Settle thread",
   "tool_own_list_terminals": "List terminals",
   "tool_own_read_terminal": "Read terminal",
   "tool_own_link_pull_request": "Link pull request",

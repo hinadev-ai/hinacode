@@ -190,6 +190,7 @@
   "tool_own_send_to_thread": "スレッドに送信",
   "tool_own_wait_for_thread": "スレッドを待機",
   "tool_own_stop_thread": "スレッドを停止",
+  "tool_own_settle_thread": "スレッドを完了にする",
   "tool_own_list_terminals": "ターミナルを一覧表示",
   "tool_own_read_terminal": "ターミナルを読む",
   "tool_own_link_pull_request": "プルリクエストをリンク",

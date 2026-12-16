@@ -22,3 +22,13 @@ Feature: Built-in MCP server
   Scenario: A published page that navigates away while it loads is still checked
     When the agent calls "publish_artifact" with '{"title":"Leaving Page","files":[{"path":"index.html","content":"<h1>Leaving</h1><script>location.href = \'https://example.invalid/\'</script>"}]}'
     Then the tool result contains "Rendered at 400px"
+
+  Scenario: An agent settles its own thread once its work is done
+    When the agent calls "settle_thread" with '{}'
+    Then the tool result contains "settles"
+    And the open thread says "Sending a message reopens this thread."
+
+  Scenario: An agent cannot settle a thread the user pinned
+    When I pin the thread "Agent" from its menu
+    And the agent calls "settle_thread" with '{}'
+    Then the tool fails with "pinned"
