@@ -868,7 +868,12 @@ export const RpcMethods = {
   "routines.list": rpc(Schema.Void, Schema.Array(Routine)),
   "bots.items": rpc(Schema.Struct({ projectId: Schema.String }), Schema.Array(BotItem)),
   "bots.answer": rpc(
-    Schema.Struct({ projectId: Schema.String, number: Schema.Number, text: Schema.String.check(Schema.isNonEmpty()) }),
+    Schema.Struct({
+      projectId: Schema.String,
+      number: Schema.Number,
+      question: Schema.String,
+      text: Schema.String.check(Schema.isNonEmpty()),
+    }),
     BotItem,
   ),
   "artifacts.list": rpc(Schema.Void, Schema.Array(Artifact)),
