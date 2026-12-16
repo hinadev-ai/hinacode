@@ -2094,6 +2094,7 @@
   "mobile_chat_approve": "批准",
   "mobile_chat_wants_to_run": "想要运行",
   "mobile_chat_has_question": "有问题要问你",
+  "mobile_chat_needs_secret": "需要密钥",
   "mobile_chat_more_options": "更多选项",
   "mobile_chat_fewer_options": "收起选项",
   "mobile_thread_subtitle": "{tab} · {status} · {age}",

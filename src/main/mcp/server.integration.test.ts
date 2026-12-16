@@ -1520,6 +1520,31 @@ layer(testLayer)("bot workers", (it) => {
     }),
   )
 
+  it.effect("another chat of the same bot lists, sends to and stops a worker an earlier chat created", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { b } = yield* Seeded
+      const first = yield* seedBot
+      const { threadId: later } = yield* seedThread({ rootPath: "/unused", projectId: first.projectId })
+      const otherBot = (yield* seedBot).threadId
+      const created = yield* callFrom(first.threadId, "create_thread", {
+        title: "Handed over",
+        prompt: "Reply Done.",
+        project: (yield* threads.get(b)).projectId,
+      })
+      const worker = createdThreadId(created.text)!
+      yield* (yield* AgentRunner).interrupt(worker)
+
+      const listed = JSON.parse((yield* callFrom(later, "list_threads")).text) as Array<{ id: string }>
+      expect(listed.some((thread) => thread.id === worker)).toBe(true)
+      expect((yield* callFrom(later, "send_to_thread", { threadId: worker, prompt: "Go on" })).isError).toBe(false)
+      expect((yield* callFrom(later, "stop_thread", { threadId: worker })).isError).toBe(false)
+
+      const outsider = yield* callFrom(otherBot, "send_to_thread", { threadId: worker, prompt: "x" })
+      expect(outsider).toMatchObject({ isError: true, text: `Thread ${worker} is not in this project.` })
+    }),
+  )
+
   it.effect("a bot cannot steer a thread of another project that it did not create", () =>
     Effect.gen(function* () {
       const { b } = yield* Seeded

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { Context, Effect, Layer, Option, Schema } from "effect"
+import { Context, Effect, Layer, Option, Schema, Semaphore } from "effect"
 import { SqlClient, SqlSchema } from "effect/sql"
 import { BotItem, BotItemStatus, isBotItemOpen } from "../../shared/domain.ts"
 import { AgentRunner, type SendError } from "./AgentRunner.ts"
@@ -7,6 +7,7 @@ import { botChat } from "./botChat.ts"
 import { nowIso } from "./clock.ts"
 import { type CommandError } from "./Git.ts"
 import { Events } from "./Events.ts"
+import { Messages } from "./Messages.ts"
 import { type NotFoundError, type PersistenceError, persistence } from "./errors.ts"
 import { Projects } from "./Projects.ts"
 import { Settings } from "./Settings.ts"
@@ -30,6 +31,7 @@ export interface SaveBotItem {
 export interface BotAnswer {
   readonly projectId: string
   readonly number: number
+  readonly question: string
   readonly text: string
 }
 
@@ -71,6 +73,14 @@ const STATUS_ORDER: Record<BotItemStatus, number> = {
 export const answerMessage = (item: BotItem, question: string, answer: string) =>
   `[HinaCode] Your owner answered item #${item.number} "${item.title}".\nQuestion: ${question}\nAnswer: ${answer}`
 
+export const asksOwner = (sql: SqlClient.SqlClient, threadId: string) =>
+  sql`SELECT 1 FROM bot_item
+    WHERE project_id = (SELECT project_id FROM thread WHERE id = ${threadId}) AND status = 'needs_you'
+    LIMIT 1`.pipe(
+    Effect.map((rows) => rows.length > 0),
+    Effect.mapError(persistence("botItems.asksOwner")),
+  )
+
 const blankToNull = (text: string | null | undefined) => (text?.trim() ? text.trim() : null)
 
 const make = Effect.gen(function* () {
@@ -78,6 +88,9 @@ const make = Effect.gen(function* () {
   const events = yield* Events
   const projects = yield* Projects
   const runner = yield* AgentRunner
+  const threads = yield* Threads
+  const messages = yield* Messages
+  const answering = Semaphore.makeUnsafe(1)
   const chatContext = yield* Effect.context<AgentRunner | Events | Settings | Threads>()
 
   const findAll = SqlSchema.findAll({
@@ -155,7 +168,7 @@ const make = Effect.gen(function* () {
         id: current?.id ?? randomUUID(),
         projectId: input.projectId,
         number: current?.number ?? 0,
-        threadId: current === undefined ? input.threadId : current.threadId,
+        threadId: current === undefined || question !== null ? input.threadId : current.threadId,
         title,
         status,
         note: input.note === undefined ? (current?.note ?? null) : blankToNull(input.note),
@@ -181,29 +194,63 @@ const make = Effect.gen(function* () {
       return saved
     })
 
-  const deliver = (projectId: string, text: string) =>
+  const stillThere = (threadId: string) =>
+    threads.get(threadId).pipe(
+      Effect.map((thread) => thread.status !== "archived"),
+      Effect.catchTag("NotFoundError", () => Effect.succeed(false)),
+    )
+
+  const handedOver = (threadId: string, messageId: string) =>
+    threads.get(threadId).pipe(
+      Effect.flatMap(({ queue }) =>
+        queue.some((queued) => queued.id === messageId) ? Effect.succeed(true) : messages.has(messageId),
+      ),
+      Effect.catchTag("NotFoundError", () => Effect.succeed(false)),
+    )
+
+  const deliver = (item: BotItem, text: string, messageId: string) =>
     Effect.gen(function* () {
-      const chat = yield* projects.get(projectId).pipe(Effect.flatMap(botChat), Effect.provide(chatContext))
-      yield* runner.steerWhen({ threadId: chat.id, text, attachments: [], when: Effect.succeed(true) })
+      if (
+        item.threadId !== null &&
+        ((yield* handedOver(item.threadId, messageId)) ||
+          (yield* runner.steerWhen({
+            threadId: item.threadId,
+            text,
+            attachments: [],
+            messageId,
+            when: stillThere(item.threadId),
+          })))
+      ) {
+        return item.threadId
+      }
+      const chat = yield* projects.get(item.projectId).pipe(Effect.flatMap(botChat), Effect.provide(chatContext))
+      yield* runner.steerWhen({ threadId: chat.id, text, attachments: [], messageId, when: Effect.succeed(true) })
       return chat.id
     })
 
-  const answer = ({ projectId, number, text }: BotAnswer) =>
+  const answer = ({ projectId, number, question, text }: BotAnswer) =>
     Effect.gen(function* () {
       const item = yield* find(projectId, number)
       if (item.ask === null) {
         return yield* new BotItemError({ message: `Item #${number} is not waiting on you.` })
       }
-      const resumed: BotItem = { ...item, status: "in_progress", ask: null, updatedAt: yield* nowIso }
-      yield* write(resumed)
-      const threadId = yield* deliver(projectId, answerMessage(item, item.ask.question, text.trim())).pipe(
-        Effect.tapError(() => write(item)),
+      if (item.ask.question !== question) {
+        return yield* new BotItemError({ message: `Item #${number} asks something else now.` })
+      }
+      const messageId = `bot-answer-${item.id}-${item.updatedAt}`
+      const threadId = yield* deliver(item, answerMessage(item, question, text.trim()), messageId)
+      yield* sql`UPDATE bot_item SET ${sql.update({
+        threadId,
+        status: "in_progress",
+        question: null,
+        options: "[]",
+        updatedAt: yield* nowIso,
+      })} WHERE id = ${item.id} AND status = 'needs_you' AND question = ${question}`.pipe(
+        Effect.mapError(persistence("botItems.answer")),
       )
-      const answered = { ...resumed, threadId }
-      if (threadId !== item.threadId) yield* write(answered)
       yield* changed(projectId)
-      return answered
-    })
+      return yield* find(projectId, number)
+    }).pipe(Semaphore.withPermit(answering))
 
   return BotItems.of({ list, save, answer })
 })
