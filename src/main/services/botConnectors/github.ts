@@ -23,6 +23,7 @@ export interface GitHubOptions {
 
 const SERVICE = "GitHub"
 const PAGE = 100
+const MAX_EVENT_PAGES = 10
 const BASELINE_LOOKBACK = Duration.minutes(10)
 
 const User = Schema.Struct({ login: Schema.String, id: Schema.Number })
@@ -45,10 +46,46 @@ const Comment = Schema.Struct({
 const IssueEvent = Schema.Struct({
   id: Schema.Number,
   event: Schema.String,
+  created_at: Schema.String,
   label: Schema.optional(Schema.Struct({ name: Schema.String })),
   actor: Schema.NullishOr(User),
   issue: Schema.optional(Issue),
 })
+
+const EditHistory = Schema.Struct({
+  data: Schema.Struct({
+    repository: Schema.Struct({
+      issueOrPullRequest: Schema.NullOr(
+        Schema.Struct({
+          title: Schema.String,
+          body: Schema.String,
+          lastEditedAt: Schema.NullOr(Schema.String),
+          timelineItems: Schema.Struct({ nodes: Schema.Array(Schema.Struct({ createdAt: Schema.String })) }),
+        }),
+      ),
+    }),
+  }),
+})
+
+const editHistoryQuery = `
+  query BotIssueEdits($owner: String!, $name: String!, $number: Int!) {
+    repository(owner: $owner, name: $name) {
+      issueOrPullRequest(number: $number) {
+        ... on Issue {
+          title body lastEditedAt
+          timelineItems(last: 50, itemTypes: [RENAMED_TITLE_EVENT]) { nodes { ... on RenamedTitleEvent { createdAt } } }
+        }
+        ... on PullRequest {
+          title body lastEditedAt
+          timelineItems(last: 50, itemTypes: [RENAMED_TITLE_EVENT]) { nodes { ... on RenamedTitleEvent { createdAt } } }
+        }
+      }
+    }
+  }
+`
+
+const editedNotice = (label: string, bot: string) =>
+  `This issue changed after the ${label} label was added, so ${bot} did not start. Remove the label and add it again to run it on the current text.`
 
 const RepositoryCursor = Schema.Struct({ since: Schema.String, comment: Schema.Number, event: Schema.Number })
 type RepositoryCursor = typeof RepositoryCursor.Type
@@ -105,6 +142,71 @@ export const github = (api: GitHubApi, { pollSeconds = 60 }: Omit<GitHubOptions,
       ),
     )
 
+  const pages = <S extends Schema.Top & { readonly DecodingServices: never }>(
+    path: string,
+    schema: S,
+    keepGoing: (page: ReadonlyArray<S["Type"]>) => boolean = () => true,
+    maxPages = Infinity,
+  ) =>
+    Effect.gen(function* () {
+      const all: Array<S["Type"]> = []
+      for (let page = 1; page <= maxPages; page++) {
+        const items = yield* get(`${path}&per_page=${PAGE}&page=${page}`, Schema.Array(schema))
+        all.push(...items)
+        if (items.length < PAGE || !keepGoing(items)) break
+      }
+      return all
+    })
+
+  const post = (repository: string, number: number, text: string, bot: string) =>
+    api
+      .run(homedir(), [
+        "api",
+        "--method",
+        "POST",
+        `repos/${repository}/issues/${number}/comments`,
+        "-f",
+        `body=${signed(text, bot)}`,
+      ])
+      .pipe(Effect.mapError((error) => new BotTransportError({ message: `GitHub: ${error.message}` })))
+
+  const textAtLabel = (repository: string, number: number, labeledAt: string) =>
+    Effect.gen(function* () {
+      const [owner, name] = repository.split("/")
+      const stdout = yield* api
+        .run(homedir(), [
+          "api",
+          "graphql",
+          "-f",
+          `query=${editHistoryQuery}`,
+          "-F",
+          `owner=${owner}`,
+          "-F",
+          `name=${name}`,
+          "-F",
+          `number=${number}`,
+        ])
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new BotTransportError({
+                message: `GitHub could not read ${repository}#${number}: ${"stderr" in error ? ghReason(error.stderr) : error.message}`,
+              }),
+          ),
+        )
+      const { data } = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(EditHistory))(stdout).pipe(
+        Effect.mapError(
+          () => new BotTransportError({ message: `GitHub sent an unexpected response for ${repository}#${number}.` }),
+        ),
+      )
+      const issue = data.repository.issueOrPullRequest
+      if (issue === null) return undefined
+      const edited = [issue.lastEditedAt, ...issue.timelineItems.nodes.map((rename) => rename.createdAt)].some(
+        (at) => at !== null && at > labeledAt,
+      )
+      return edited ? undefined : [issue.title, issue.body].join("\n\n").trim()
+    })
+
   const signedInLogin = api.auth.pipe(
     Effect.mapError((error) => new BotTransportError({ message: `Could not check gh: ${error.message}` })),
     Effect.flatMap((auth) => {
@@ -134,9 +236,9 @@ export const github = (api: GitHubApi, { pollSeconds = 60 }: Omit<GitHubOptions,
 
   const pollComments = (repository: string, cursor: RepositoryCursor, me: string, context: ListenContext) =>
     Effect.gen(function* () {
-      const comments = yield* get(
-        `repos/${repository}/issues/comments?since=${encodeURIComponent(cursor.since)}&sort=updated&direction=asc&per_page=${PAGE}`,
-        Schema.Array(Comment),
+      const comments = yield* pages(
+        `repos/${repository}/issues/comments?since=${encodeURIComponent(cursor.since)}&sort=updated&direction=asc`,
+        Comment,
       )
       const fresh = comments.filter((comment) => comment.id > cursor.comment).toSorted((a, b) => a.id - b.id)
       for (const comment of fresh) {
@@ -164,12 +266,21 @@ export const github = (api: GitHubApi, { pollSeconds = 60 }: Omit<GitHubOptions,
   const pollLabels = (repository: string, cursor: RepositoryCursor, context: ListenContext) =>
     Effect.gen(function* () {
       const label = `bot:${botSlug(context.bot)}`
-      const events = yield* get(`repos/${repository}/issues/events?per_page=${PAGE}`, Schema.Array(IssueEvent))
+      const events = yield* pages(
+        `repos/${repository}/issues/events?`,
+        IssueEvent,
+        (page) => page.every((event) => event.id > cursor.event),
+        MAX_EVENT_PAGES,
+      )
       const fresh = events.filter((event) => event.id > cursor.event).toSorted((a, b) => a.id - b.id)
       for (const event of fresh) {
         if (event.event !== "labeled" || event.label?.name.toLowerCase() !== label) continue
         if (event.actor === null || event.actor === undefined || event.issue === undefined) continue
-        const text = [event.issue.title, event.issue.body ?? ""].join("\n\n").trim()
+        const text = yield* textAtLabel(repository, event.issue.number, event.created_at)
+        if (text === undefined) {
+          yield* post(repository, event.issue.number, editedNotice(label, context.bot), context.bot)
+          continue
+        }
         yield* context.emit(requestFrom(`event:${event.id}`, repository, event.issue, event.actor, text))
       }
       return { ...cursor, event: Math.max(cursor.event, ...fresh.map((event) => event.id)) }
@@ -221,16 +332,7 @@ export const github = (api: GitHubApi, { pollSeconds = 60 }: Omit<GitHubOptions,
         const target = yield* Schema.decodeUnknownEffect(ReplyTo)(replyTo).pipe(
           Effect.mapError(() => new BotTransportError({ message: "The GitHub reply target is unreadable." })),
         )
-        yield* api
-          .run(homedir(), [
-            "api",
-            "--method",
-            "POST",
-            `repos/${target.repository}/issues/${target.number}/comments`,
-            "-f",
-            `body=${signed(text, bot)}`,
-          ])
-          .pipe(Effect.mapError((error) => new BotTransportError({ message: `GitHub: ${error.message}` })))
+        yield* post(target.repository, target.number, text, bot)
       }),
   }
 }

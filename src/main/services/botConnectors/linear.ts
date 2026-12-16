@@ -29,16 +29,25 @@ const NO_KEY = "Linear has no API key on this machine. Add the Linear API key in
 
 const viewerQuery = `query BotViewer { viewer { id name displayName } }`
 
-const pollQuery = `
-  query BotPoll($comments: CommentFilter, $issues: IssueFilter, $first: Int!) {
-    comments(first: $first, filter: $comments) {
+const commentsQuery = `
+  query BotComments($filter: CommentFilter, $first: Int!, $after: String) {
+    comments(first: $first, after: $after, filter: $filter) {
       nodes { id body createdAt user { id name displayName } issue { id identifier title url description } }
+      pageInfo { hasNextPage endCursor }
     }
-    issues(first: $first, filter: $issues) {
+  }
+`
+
+const issuesQuery = `
+  query BotIssues($filter: IssueFilter, $first: Int!, $after: String) {
+    issues(first: $first, after: $after, filter: $filter) {
       nodes {
         id identifier title url description
-        history(first: 25) { nodes { id createdAt actor { id name displayName } addedLabels { name } } }
+        history(first: 50) {
+          nodes { id createdAt actor { id name displayName } addedLabels { name } updatedDescription toTitle }
+        }
       }
+      pageInfo { hasNextPage endCursor }
     }
   }
 `
@@ -61,8 +70,11 @@ type Issue = typeof Issue.Type
 
 const Viewer = Schema.Struct({ viewer: User })
 
-const Poll = Schema.Struct({
+const PageInfo = Schema.Struct({ hasNextPage: Schema.Boolean, endCursor: Schema.NullishOr(Schema.String) })
+
+const Comments = Schema.Struct({
   comments: Schema.Struct({
+    pageInfo: PageInfo,
     nodes: Schema.Array(
       Schema.Struct({
         id: Schema.String,
@@ -73,7 +85,11 @@ const Poll = Schema.Struct({
       }),
     ),
   }),
+})
+
+const Issues = Schema.Struct({
   issues: Schema.Struct({
+    pageInfo: PageInfo,
     nodes: Schema.Array(
       Schema.Struct({
         ...Issue.fields,
@@ -84,6 +100,8 @@ const Poll = Schema.Struct({
               createdAt: Schema.String,
               actor: Schema.NullishOr(User),
               addedLabels: Schema.NullishOr(Schema.Array(Schema.Struct({ name: Schema.String }))),
+              updatedDescription: Schema.NullishOr(Schema.Boolean),
+              toTitle: Schema.NullishOr(Schema.String),
             }),
           ),
         }),
@@ -91,6 +109,26 @@ const Poll = Schema.Struct({
     ),
   }),
 })
+
+const drain = <A>(
+  page: (
+    after: string | null,
+  ) => Effect.Effect<{ readonly nodes: ReadonlyArray<A>; readonly pageInfo: typeof PageInfo.Type }, BotTransportError>,
+) =>
+  Effect.gen(function* () {
+    const all: Array<A> = []
+    let after: string | null = null
+    while (true) {
+      const { nodes, pageInfo }: { readonly nodes: ReadonlyArray<A>; readonly pageInfo: typeof PageInfo.Type } =
+        yield* page(after)
+      all.push(...nodes)
+      if (!pageInfo.hasNextPage || pageInfo.endCursor == null) return all
+      after = pageInfo.endCursor
+    }
+  })
+
+const editedNotice = (label: string, bot: string) =>
+  `This issue changed after the ${label} label was added, so ${bot} did not start. Remove the label and add it again to run it on the current text.`
 
 const Cursor = Schema.fromJsonString(Schema.Struct({ since: Schema.String }))
 
@@ -138,6 +176,9 @@ export const linear = (
 
   const viewer = request(viewerQuery, {}, Viewer).pipe(Effect.map(({ viewer }) => viewer))
 
+  const postComment = (issueId: string, text: string, bot: string) =>
+    request(commentMutation, { input: { issueId, body: signed(text, bot) } }, Schema.Unknown)
+
   const teamFilter = (teamKeys: ReadonlyArray<string>) =>
     teamKeys.length === 0 ? {} : { team: { key: { in: teamKeys } } }
   const issueTeamFilter = (teamKeys: ReadonlyArray<string>) =>
@@ -163,24 +204,37 @@ export const linear = (
           Option.getOrUndefined(Schema.decodeUnknownOption(Cursor)(yield* context.cursor))?.since ?? (yield* nowIso)
         while (true) {
           const label = `bot:${botSlug(context.bot)}`
-          const polled = yield* request(
-            pollQuery,
-            {
-              first: PAGE,
-              comments: {
-                createdAt: { gt: since },
-                body: { containsIgnoreCase: `@${botSlug(context.bot)}` },
-                ...issueTeamFilter(config.teamKeys),
+          const comments = yield* drain((after) =>
+            request(
+              commentsQuery,
+              {
+                first: PAGE,
+                after,
+                filter: {
+                  createdAt: { gt: since },
+                  body: { containsIgnoreCase: `@${botSlug(context.bot)}` },
+                  ...issueTeamFilter(config.teamKeys),
+                },
               },
-              issues: {
-                updatedAt: { gt: since },
-                labels: { some: { name: { eqIgnoreCase: label } } },
-                ...teamFilter(config.teamKeys),
-              },
-            },
-            Poll,
+              Comments,
+            ).pipe(Effect.map((page) => page.comments)),
           )
-          const mentions = polled.comments.nodes.flatMap((comment) => {
+          const issues = yield* drain((after) =>
+            request(
+              issuesQuery,
+              {
+                first: PAGE,
+                after,
+                filter: {
+                  updatedAt: { gt: since },
+                  labels: { some: { name: { eqIgnoreCase: label } } },
+                  ...teamFilter(config.teamKeys),
+                },
+              },
+              Issues,
+            ).pipe(Effect.map((page) => page.issues)),
+          )
+          const mentions = comments.flatMap((comment) => {
             if (comment.issue === null || comment.issue === undefined) return []
             if (comment.user === null || comment.user === undefined) return []
             if (!triggerOf("@", context.bot).test(comment.body)) return []
@@ -193,19 +247,31 @@ export const linear = (
               },
             ]
           })
-          const labels = polled.issues.nodes.flatMap(({ history, ...issue }) =>
+          const labels = issues.flatMap(({ history, ...issue }) =>
             history.nodes.flatMap((entry) => {
               if (entry.createdAt <= since || entry.actor === null || entry.actor === undefined) return []
               if (!(entry.addedLabels ?? []).some((added) => added.name.toLowerCase() === label)) return []
+              const edited = history.nodes.some(
+                (later) =>
+                  later.createdAt > entry.createdAt && (later.updatedDescription === true || later.toTitle != null),
+              )
               const text = [issue.title, issue.description ?? ""].join("\n\n").trim()
-              return [{ at: entry.createdAt, inbound: requestFrom(`history:${entry.id}`, issue, entry.actor, text) }]
+              return [
+                {
+                  at: entry.createdAt,
+                  edited,
+                  inbound: requestFrom(`history:${entry.id}`, issue, entry.actor, text),
+                },
+              ]
             }),
           )
-          const seen = [
-            ...polled.comments.nodes.map((comment) => comment.createdAt),
-            ...labels.map((trigger) => trigger.at),
-          ]
-          for (const trigger of [...mentions, ...labels].toSorted((a, b) => a.at.localeCompare(b.at))) {
+          const seen = [...comments.map((comment) => comment.createdAt), ...labels.map((trigger) => trigger.at)]
+          const triggers = [...mentions.map((mention) => ({ ...mention, edited: false })), ...labels]
+          for (const trigger of triggers.toSorted((a, b) => a.at.localeCompare(b.at))) {
+            if (trigger.edited) {
+              yield* postComment(trigger.inbound.conversation, editedNotice(label, context.bot), context.bot)
+              continue
+            }
             yield* context.emit(trigger.inbound)
           }
           since = seen.reduce((max, at) => (at > max ? at : max), since)
@@ -219,7 +285,7 @@ export const linear = (
         const target = yield* Schema.decodeUnknownEffect(ReplyTo)(replyTo).pipe(
           Effect.mapError(() => new BotTransportError({ message: "The Linear reply target is unreadable." })),
         )
-        yield* request(commentMutation, { input: { issueId: target.issueId, body: signed(text, bot) } }, Schema.Unknown)
+        yield* postComment(target.issueId, text, bot)
       }),
   }
 }
