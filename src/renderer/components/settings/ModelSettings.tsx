@@ -30,6 +30,7 @@ import { Input } from "../ui/input.tsx"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx"
 import { AccountsSection } from "./AccountSettings.tsx"
 import { MagpieConnectionField } from "./MagpieConnectionField.tsx"
+import { SakanaConnectionField } from "./SakanaConnectionField.tsx"
 import {
   SETTINGS_FILL_WIDTH,
   SettingsPanelSection,
@@ -214,6 +215,11 @@ function AgentDetail({ provider, ref }: { provider: ProviderId; ref: Ref<HTMLEle
           {provider === "magpie" && (
             <SettingsPanelSection title={m.settings_magpie_gateway()}>
               <MagpieConnectionField />
+            </SettingsPanelSection>
+          )}
+          {provider === "sakana" && (
+            <SettingsPanelSection title={m.settings_sakana_connection()}>
+              <SakanaConnectionField />
             </SettingsPanelSection>
           )}
           <ModelsSection provider={provider} />

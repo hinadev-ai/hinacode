@@ -106,6 +106,7 @@ export const ProviderColors = {
     magpie: Colors.light.text,
     pi: Colors.light.text,
     antigravity: Colors.light.text,
+    sakana: "#d91515",
   },
   dark: {
     claude: "#d97757",
@@ -115,6 +116,7 @@ export const ProviderColors = {
     magpie: Colors.dark.text,
     pi: Colors.dark.text,
     antigravity: Colors.dark.text,
+    sakana: "#f03e3e",
   },
 } as const
 

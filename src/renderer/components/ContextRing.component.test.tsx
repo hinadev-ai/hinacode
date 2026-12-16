@@ -46,3 +46,27 @@ test("a magpie thread asks its Claude harness for the breakdown", async () => {
   await expect.element(page.getByText(/reports what fills it/)).toBeVisible()
   expect(breakdownRequests).toStrictEqual([{ threadId: "magpie" }])
 })
+
+test("a sakana thread asks its Claude harness for the breakdown", async () => {
+  breakdownRequests.length = 0
+  const reply = { role: "assistant", parts: [], usage: { context: { usedTokens: 50_000, maxTokens: 200_000 } } }
+  useMessages.setState({
+    byThread: {
+      sakana: {
+        status: "ready",
+        messages: [reply as unknown as Message],
+        approvals: [],
+        questions: [],
+        secretRequests: [],
+        snapshotId: 1,
+        missedFinishes: 0,
+      },
+    },
+  })
+
+  await render(<ContextRing threadId="sakana" provider="sakana" />)
+  await page.getByRole("button", { name: /25% used/ }).click()
+
+  await expect.element(page.getByText(/reports what fills it/)).toBeVisible()
+  expect(breakdownRequests).toStrictEqual([{ threadId: "sakana" }])
+})

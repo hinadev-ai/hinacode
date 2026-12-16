@@ -32,6 +32,7 @@ const forksSessions = {
   magpie: true,
   pi: false,
   antigravity: false,
+  sakana: true,
 } satisfies Record<ProviderId, boolean>
 
 export function threadActions(thread: Thread): readonly ThreadAction[] {
