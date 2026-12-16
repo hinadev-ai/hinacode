@@ -60,11 +60,13 @@ const ReplyTo = Schema.fromJsonString(Schema.Struct({ repository: Schema.String,
 const issueNumber = (issueUrl: string) => Number(/\/issues\/(\d+)$/.exec(issueUrl)?.[1])
 
 const requestFrom = (
+  id: string,
   repository: string,
   issue: typeof Issue.Type,
   sender: typeof User.Type,
   text: string,
 ): Inbound => ({
+  id,
   conversation: `${repository}#${issue.number}`,
   sender: { id: String(sender.id), name: sender.login },
   text,
@@ -143,7 +145,13 @@ export const github = (api: GitHubApi, { pollSeconds = 60 }: Omit<GitHubOptions,
         if (comment.user.login === me && isSignedBy(body, context.bot)) continue
         const issue = yield* get(`repos/${repository}/issues/${issueNumber(comment.issue_url)}`, Issue)
         yield* context.emit(
-          requestFrom(repository, issue, comment.user, withoutTrigger(body, "bot:", context.bot) || issue.title),
+          requestFrom(
+            `comment:${comment.id}`,
+            repository,
+            issue,
+            comment.user,
+            withoutTrigger(body, "bot:", context.bot) || issue.title,
+          ),
         )
       }
       return {
@@ -162,7 +170,7 @@ export const github = (api: GitHubApi, { pollSeconds = 60 }: Omit<GitHubOptions,
         if (event.event !== "labeled" || event.label?.name.toLowerCase() !== label) continue
         if (event.actor === null || event.actor === undefined || event.issue === undefined) continue
         const text = [event.issue.title, event.issue.body ?? ""].join("\n\n").trim()
-        yield* context.emit(requestFrom(repository, event.issue, event.actor, text))
+        yield* context.emit(requestFrom(`event:${event.id}`, repository, event.issue, event.actor, text))
       }
       return { ...cursor, event: Math.max(cursor.event, ...fresh.map((event) => event.id)) }
     })

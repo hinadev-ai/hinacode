@@ -75,6 +75,7 @@ export const parseEvent = (
   const threadTs = event.thread_ts ?? event.ts
   return {
     userId: event.user,
+    id: `${event.channel}:${event.ts}`,
     conversation: `${event.channel}:${threadTs}`,
     text,
     replyTo: Schema.encodeSync(ReplyTo)({ channel: event.channel, threadTs }),

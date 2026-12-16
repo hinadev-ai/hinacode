@@ -96,7 +96,8 @@ const Cursor = Schema.fromJsonString(Schema.Struct({ since: Schema.String }))
 
 const ReplyTo = Schema.fromJsonString(Schema.Struct({ issueId: Schema.String }))
 
-const requestFrom = (issue: Issue, sender: User, text: string): Inbound => ({
+const requestFrom = (id: string, issue: Issue, sender: User, text: string): Inbound => ({
+  id,
   conversation: issue.id,
   sender: { id: sender.id, name: sender.displayName || sender.name },
   text,
@@ -185,14 +186,19 @@ export const linear = (
             if (!triggerOf("@", context.bot).test(comment.body)) return []
             if (comment.user.id === me.id && isSignedBy(comment.body, context.bot)) return []
             const text = withoutTrigger(comment.body, "@", context.bot) || comment.issue.title
-            return [{ at: comment.createdAt, inbound: requestFrom(comment.issue, comment.user, text) }]
+            return [
+              {
+                at: comment.createdAt,
+                inbound: requestFrom(`comment:${comment.id}`, comment.issue, comment.user, text),
+              },
+            ]
           })
           const labels = polled.issues.nodes.flatMap(({ history, ...issue }) =>
             history.nodes.flatMap((entry) => {
               if (entry.createdAt <= since || entry.actor === null || entry.actor === undefined) return []
               if (!(entry.addedLabels ?? []).some((added) => added.name.toLowerCase() === label)) return []
               const text = [issue.title, issue.description ?? ""].join("\n\n").trim()
-              return [{ at: entry.createdAt, inbound: requestFrom(issue, entry.actor, text) }]
+              return [{ at: entry.createdAt, inbound: requestFrom(`history:${entry.id}`, issue, entry.actor, text) }]
             }),
           )
           const seen = [

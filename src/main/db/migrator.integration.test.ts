@@ -60,6 +60,7 @@ describe("runMigrations", () => {
       yield* sql`ALTER TABLE thread DROP COLUMN turn_end_tree`
       yield* sql`DROP TABLE app_connection`
       yield* sql`DROP TABLE remote_device`
+      yield* sql`DROP TABLE bot_event`
       yield* sql`DROP TABLE bot_request`
       yield* sql`DROP TABLE bot_conversation`
       yield* sql`DROP TABLE bot_connector`

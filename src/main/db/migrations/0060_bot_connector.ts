@@ -30,4 +30,10 @@ export default Effect.gen(function* () {
     answered_by TEXT,
     created_at TEXT NOT NULL
   )`
+  yield* sql`CREATE TABLE bot_event (
+    connector_id TEXT NOT NULL REFERENCES bot_connector(id) ON DELETE CASCADE,
+    event_id TEXT NOT NULL,
+    seen_at TEXT NOT NULL,
+    PRIMARY KEY (connector_id, event_id)
+  )`
 })

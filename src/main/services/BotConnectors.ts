@@ -118,6 +118,7 @@ const PENDING_LIMIT = 20
 const TITLE_LIMIT = 60
 const SILENT = "[silent]"
 const REPLY_RETRIES = 4
+const EVENT_MEMORY_DAYS = 30
 
 const NAME_LIMIT = 64
 
@@ -339,8 +340,19 @@ const make = (options: BotConnectorsOptions) =>
         return thread.id
       }).pipe(delivering.withPermit)
 
+    const firstSighting = (connectorId: string, eventId: string) =>
+      Effect.gen(function* () {
+        const now = yield* nowIso
+        const forgetBefore = new Date(Date.parse(now) - EVENT_MEMORY_DAYS * 86_400_000).toISOString()
+        yield* sql`DELETE FROM bot_event WHERE connector_id = ${connectorId} AND seen_at < ${forgetBefore}`
+        const claimed = yield* sql`INSERT INTO bot_event ${sql.insert({ connectorId, eventId, seenAt: now })}
+          ON CONFLICT DO NOTHING RETURNING event_id`
+        return claimed.length > 0
+      }).pipe(Effect.mapError(persistence("botConnectors.event")))
+
     const receive = (connectorId: string, transport: Transport, credentials: Credentials) => (inbound: Inbound) =>
       Effect.gen(function* () {
+        if (!(yield* firstSighting(connectorId, inbound.id))) return
         const outcome = yield* lock.withPermit(
           Effect.gen(function* () {
             const row = yield* load(connectorId)
@@ -569,6 +581,7 @@ const make = (options: BotConnectorsOptions) =>
           })
         }
         yield* deliver(current, transportOf(current.config), {
+          id: request.requestId,
           conversation: request.conversation,
           sender: { id: request.id, name: request.name },
           text: request.text,

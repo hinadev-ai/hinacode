@@ -11,6 +11,7 @@ export interface Credentials {
 }
 
 export interface Inbound {
+  readonly id: string
   readonly conversation: string
   readonly sender: BotSender
   readonly text: string

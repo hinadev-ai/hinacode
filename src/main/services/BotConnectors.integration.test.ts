@@ -563,6 +563,18 @@ layer(
       const next = yield* eventually(() => prompts.find((entry) => entry.prompt.includes("and the changelog")))
       expect(next.threadId).toBe(asked.threadId)
       expect(prompts.some((entry) => entry.prompt.includes("noise"))).toBe(false)
+
+      const redelivered = slackEvent({
+        type: "app_mention",
+        user: "UGRACE",
+        text: "<@UBOT> and the changelog",
+        channel: "C1",
+        ts: "1700000000.000200",
+        thread_ts: "1700000000.000100",
+      })
+      yield* eventually(() => slack.acks.includes(redelivered))
+      yield* Effect.sleep("300 millis")
+      expect(prompts.filter((entry) => entry.prompt.includes("and the changelog"))).toHaveLength(1)
     }),
   )
 

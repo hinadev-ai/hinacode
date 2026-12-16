@@ -51,6 +51,7 @@ export const parseUpdate = (update: typeof Update.Type, username: string): Inbou
   const text = message.text.replace(mention, " ").trim()
   if (text === "") return undefined
   return {
+    id: `${message.chat.id}:${message.message_id}`,
     conversation: String(message.chat.id),
     sender: { id: String(message.from.id), name: senderName(message.from) },
     text,
