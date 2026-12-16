@@ -54,3 +54,12 @@ Then("the pull requests panel is empty", async ({ app, agent, threadIds }) => {
   const [threadId] = threadIds.values()
   if (agent.connection && threadId) expect(await rpc(app.page, "pullRequests.list", { threadId })).toStrictEqual([])
 })
+
+Then("the tool fails with {string}", ({ agent }, text: string) => {
+  expect(agent.result?.isError).toBe(true)
+  expect(agent.result?.text).toContain(text)
+})
+
+Then("the open thread says {string}", async ({ app }, text: string) => {
+  await expect(app.page.getByRole("status").filter({ hasText: text })).toBeVisible()
+})
