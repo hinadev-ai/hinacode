@@ -48,7 +48,7 @@ Project = {
   repositories?: ReadonlyArray<string> // usable names (not ignored, has commits); derived per call, never stored
   repositoryFolders: ReadonlyArray<{ name: string; path: string }> // added folders, this machine only
   ignoredRepositories: ReadonlyArray<string> // names
-  lastRepositories?: ReadonlyArray<string> // names picked on the last first send in Worktree mode, migration 0064
+  lastRepositories?: ReadonlyArray<string> // names picked on the last first send in Worktree mode, migration 0065
 }
 
 WorktreeRepository = { name: string; path: string; baseRef: string } // name, source repository root, and the ref this checkout forked from
@@ -70,7 +70,7 @@ WorkspaceChoice = { ...today, repositories?: ReadonlyArray<string> } // names pi
 
 ### Where repository settings live
 
-They live in the project row: two JSON columns, `repository_folders` and `ignored_repositories`, in migration 0061. A settings file in the project folder would travel with the folder. That buys nothing here:
+They live in the project row: two JSON columns, `repository_folders` and `ignored_repositories`, in migration 0062. A settings file in the project folder would travel with the folder. That buys nothing here:
 
 - The root of a multi-repository project is, by definition, not a repository. A file in it is not versioned, so it does not reach other machines or teammates.
 - Every other project setting HinaCode has, the setup script, actions and Linear review, is in the project row. Each machine has its own rows, and the environment settings picker already edits a cloud's projects.
@@ -99,7 +99,7 @@ All of it is in `Worktrees.ts`, under the existing `exclusive` lock.
 - **Setup.** `runSetupScript` runs once in the folder, with `HINACODE_ROOT_PATH`, `HINACODE_WORKTREE_PATH`, `HINACODE_BRANCH`, `HINACODE_REPOSITORIES` (names, one per line), and the project's environment variables.
 - **Add a repository.** `worktrees.addRepositories { id, names }` adds checkouts to a live multi-repository worktree on its branch, with the same base rule, and appends them to the row. The setup script does not run again. Linked entries that a new checkout replaces are unlinked first, but only while each is still the link HinaCode made and no folder above it is a link. Otherwise the call fails and leaves the entry alone.
 - **State.** `missing` when the folder is gone. `dirty` when any repository has porcelain output, or when the folder holds an entry that is not a checkout, a link HinaCode made, or an entry the setup script left at the top (`setupEntries`, recorded when setup ends). Otherwise `clean`. Setup output such as a copied `.env` is therefore not mistaken for work, while a note the agent writes at the top later still is, so archive keeps it. A link HinaCode made that is no longer a link, because the agent replaced it with a file or folder, also counts as `dirty`.
-- **Restore.** When the folder is gone at send time, each recorded repository prunes its stale checkout and adds it back on the thread's branch, the recorded links are made again, and the setup script reruns.
+- **Restore.** When the folder is gone at send time, each recorded repository prunes its stale checkout and adds it back on the thread's branch, the recorded links are made again, and the setup script reruns. Archive records each repository's branch commit in `archived_head` as a JSON object keyed by repository name, so Undo recreates a deleted branch at that commit in its own repository.
 - **Remove.** For each recorded repository, `git worktree remove --force --force` runs only on a path that repository has registered, then `git worktree prune`. Branches are deleted per repository under the same `DeleteBranch` rule, with that repository's `baseRef`. The folder is deleted last, with one recursive delete that removes links without following them, and only when every recorded checkout is gone. Otherwise a `worktree.removalSkipped { id, branch, repositories: [{ name, reason }] }` event names each repository left behind, the renderer shows it as a notice, and the folder stays.
 - **Rename.** `renameBranch` runs `git branch -m` in each repository. When one fails, the repositories already renamed are renamed back, and the call fails.
 - **Recorded sources are checked.** Before any git command in a recorded `WorktreeRepository.path`, HinaCode checks that it is still a repository root, since git would otherwise walk up to a repository around it. Removal names a source that is not as `<path> is no longer a repository` in `worktree.removalSkipped`, branch cleanup and pull request lookup skip it, and rename and add repository fail.

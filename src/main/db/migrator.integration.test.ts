@@ -69,6 +69,7 @@ describe("runMigrations", () => {
       yield* sql`ALTER TABLE worktree DROP COLUMN links`
       yield* sql`ALTER TABLE worktree DROP COLUMN setup_entries`
       yield* sql`ALTER TABLE project DROP COLUMN last_repositories`
+      yield* sql`ALTER TABLE worktree DROP COLUMN archived_head`
       for (const column of ["client_id", "client_name", "claimed_at", "thread_title"])
         yield* sql.unsafe(`ALTER TABLE thread_device DROP COLUMN ${column}`)
       yield* restoreAutomationTables
@@ -94,11 +95,12 @@ describe("runMigrations", () => {
         [57, "antigravity_provider"],
         [58, "bot_project_kind"],
         [59, "bot_item"],
-        [60, "worktree_repositories"],
-        [61, "project_repositories"],
-        [62, "worktree_links"],
-        [63, "worktree_setup_entries"],
-        [64, "project_last_repositories"],
+        [60, "worktree_archived_head"],
+        [61, "worktree_repositories"],
+        [62, "project_repositories"],
+        [63, "worktree_links"],
+        [64, "worktree_setup_entries"],
+        [65, "project_last_repositories"],
       ])
       expect(yield* columnsOf("pull_request_link")).not.toContain("observed_status")
       expect(yield* sql`SELECT name FROM effect_sql_migrations WHERE migration_id = 40`).toStrictEqual([
@@ -128,7 +130,7 @@ describe("runMigrations", () => {
 
       expect(upgraded.thread).toStrictEqual({ title: "t", provider: "claude" })
       expect(upgraded.ids.slice(0, 4)).toStrictEqual([1, 2, 3, 4])
-      expect(upgraded.ids.at(-1)).toBe(64)
+      expect(upgraded.ids.at(-1)).toBe(65)
       expect(upgraded.projectColumns).toContain("trusted")
     }),
   )
@@ -174,7 +176,7 @@ describe("runMigrations", () => {
           const sql = yield* SqlClient.SqlClient
           const seeded = yield* seedThread({ rootPath: "/repo" })
           yield* sql`ALTER TABLE thread ADD COLUMN from_the_future TEXT NOT NULL DEFAULT 'kept'`
-          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (65, 'from_the_future')`
+          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (66, 'from_the_future')`
           return seeded
         }),
       )
@@ -194,7 +196,7 @@ describe("runMigrations", () => {
         ran: [],
         thread: { title: "t", provider: "claude" },
         future: { fromTheFuture: "kept" },
-        ids: expect.arrayContaining([64, 65]),
+        ids: expect.arrayContaining([65, 66]),
       })
     }),
   )

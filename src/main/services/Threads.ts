@@ -942,7 +942,10 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       if (!(yield* settings.get).archive.removeWorktree || !thread.worktreeId) return
       yield* worktrees
-        .removeWhileExclusive(thread.worktreeId, "ifMerged", thread.id, { keepChanges: !discardChanges })
+        .removeWhileExclusive(thread.worktreeId, "ifMerged", thread.id, {
+          keepChanges: !discardChanges,
+          restorable: true,
+        })
         .pipe(
           Effect.catchIf(
             (error) => error._tag === "WorktreeBusyError" && error.reason === "shared",
@@ -977,9 +980,22 @@ const make = Effect.gen(function* () {
   const archive = (id: string, options?: ArchiveOptions) =>
     archiveIf(id, () => Effect.succeed(true), options).pipe(Effect.map(Option.getOrThrow))
 
+  const restoreWorktree = (worktreeId: string) =>
+    worktrees.restore(worktreeId).pipe(
+      Effect.catch((error) =>
+        Effect.gen(function* () {
+          yield* Effect.logWarning("could not restore an archived thread's worktree", error)
+          const { branch } = yield* worktrees.get(worktreeId)
+          yield* events.publish({ type: "worktree.setupNotice", id: worktreeId, branch, notice: "restoreFailed" })
+        }),
+      ),
+      Effect.ignore,
+    )
+
   const unarchive = (id: string) =>
     Effect.gen(function* () {
       const thread = yield* get(id)
+      if (thread.status === "archived" && thread.worktreeId !== null) yield* restoreWorktree(thread.worktreeId)
       yield* syncChatFolder(thread, true)
       const now = yield* nowIso
       yield* sql`

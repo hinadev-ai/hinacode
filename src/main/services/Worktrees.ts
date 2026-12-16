@@ -67,6 +67,11 @@ interface CreateWorktree {
 
 type DeleteBranch = "keep" | "ifMerged" | "force"
 
+interface RemoveOptions {
+  readonly keepChanges?: boolean
+  readonly restorable?: boolean
+}
+
 export interface SetupTiming {
   readonly timeout: Duration.Input
   readonly forceKillAfter: Duration.Input
@@ -131,7 +136,7 @@ export class Worktrees extends Context.Service<
       id: string,
       deleteBranch: DeleteBranch,
       owner?: string,
-      options?: { readonly keepChanges?: boolean },
+      options?: RemoveOptions,
     ) => Effect.Effect<Worktree, Failure | WorktreeBusyError>
     readonly exclusive: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
     readonly renameBranch: (id: string, branch: string) => Effect.Effect<Worktree, Failure | RepositoryGoneError>
@@ -758,12 +763,16 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       )
     }).pipe(exclusive)
 
-  const restoreCheckouts = (worktree: Worktree, rootPath: string) =>
+  const restoreCheckouts = (worktree: Worktree, rootPath: string, heads: Partial<Record<string, string>>) =>
     Effect.gen(function* () {
       for (const { name, path, baseRef } of worktree.repositories) {
         yield* requireRepository(path)
         yield* git.run(path, ["worktree", "prune"])
-        const args = yield* worktreeAddArgs(path, join(worktree.path, name), { branch: worktree.branch, baseRef })
+        const args = yield* worktreeAddArgs(path, join(worktree.path, name), {
+          branch: worktree.branch,
+          baseRef,
+          startPoint: heads[name],
+        })
         yield* git.run(path, args, { timeout: LONG_TIMEOUT })
       }
       for (const link of worktree.links) {
@@ -772,22 +781,43 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       }
     })
 
-  const restore = (id: string) =>
+  const archivedHead = (id: string) =>
+    sql<{ readonly head: string | null }>`SELECT archived_head AS head FROM worktree WHERE id = ${id}`.pipe(
+      Effect.mapError(persistence("worktrees.restore")),
+      Effect.map(([row]) => row?.head ?? null),
+    )
+
+  const restoreWhileExclusive = (id: string) =>
     Effect.gen(function* () {
       const worktree = yield* get(id)
-      if (worktree.status === "removed" || (yield* fs.exists(worktree.path).pipe(Effect.orElseSucceed(() => true))))
-        return worktree
+      const head = yield* archivedHead(id)
+      const present = fs.exists(worktree.path).pipe(Effect.orElseSucceed(() => true))
+      if (worktree.status === "removed" ? head === null : yield* present) return worktree
       const project = yield* projects.get(worktree.projectId)
       const rootPath = yield* resolve(project.rootPath)
-      if (worktree.repositories.length > 0) yield* restoreCheckouts(worktree, rootPath)
-      else {
+      if (worktree.repositories.length > 0) {
+        const heads: Partial<Record<string, string>> = head === null ? {} : JSON.parse(head)
+        yield* restoreCheckouts(worktree, rootPath, heads)
+      } else {
         yield* git.run(rootPath, ["worktree", "prune"])
-        yield* git.run(rootPath, yield* worktreeAddArgs(rootPath, worktree.path, worktree), { timeout: LONG_TIMEOUT })
+        const source = head === null ? worktree : { ...worktree, startPoint: head }
+        yield* git.run(rootPath, yield* worktreeAddArgs(rootPath, worktree.path, source), { timeout: LONG_TIMEOUT })
       }
+      yield* sql`UPDATE worktree SET archived_head = NULL WHERE id = ${id}`.pipe(
+        Effect.mapError(persistence("worktrees.restore")),
+      )
       const preparing = yield* setStatus(id, "preparing")
       setups.set(id, yield* Effect.forkDetach(setup(preparing, project)))
       return preparing
-    }).pipe(exclusive)
+    })
+
+  const restore = (id: string) =>
+    Effect.gen(function* () {
+      const { projectId, branch } = yield* get(id)
+      const removal = removals.get(removalKey(projectId, branch))
+      if (removal) yield* Fiber.await(removal)
+      return yield* exclusive(restoreWhileExclusive(id))
+    })
 
   const fetchPullRequest = (rootPath: string, head: PullRequestHead) =>
     Effect.gen(function* () {
@@ -1005,11 +1035,26 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       Effect.ensuring(Effect.sync(() => removals.delete(removalKey(worktree.projectId, worktree.branch)))),
     )
 
+  const branchHead = (path: string, branch: string) =>
+    git
+      .run(path, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], { okExitCodes: [1] })
+      .pipe(Effect.map((output) => output.trim() || null))
+
+  const archivedHeadOf = (worktree: Worktree, rootPath: string) =>
+    worktree.repositories.length === 0
+      ? branchHead(rootPath, worktree.branch)
+      : Effect.forEach(worktree.repositories, ({ name, path }) =>
+          branchHead(path, worktree.branch).pipe(
+            Effect.orElseSucceed(() => null),
+            Effect.map((head) => [name, head] as const),
+          ),
+        ).pipe(Effect.map((heads) => JSON.stringify(Object.fromEntries(heads.filter(([, head]) => head !== null)))))
+
   const removeWhileExclusive = (
     id: string,
     deleteBranch: DeleteBranch,
     owner?: string,
-    { keepChanges = false }: { readonly keepChanges?: boolean } = {},
+    { keepChanges = false, restorable = false }: RemoveOptions = {},
   ) =>
     Effect.gen(function* () {
       const worktree = yield* get(id)
@@ -1020,6 +1065,12 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       if (keepChanges && (yield* stateOf(stopped).pipe(Effect.orElseSucceed(() => "dirty" as const))) === "dirty")
         return stopped
       const { rootPath } = yield* projects.get(worktree.projectId)
+      if (restorable) {
+        const head = yield* archivedHeadOf(worktree, rootPath)
+        yield* sql`UPDATE worktree SET archived_head = ${head} WHERE id = ${id}`.pipe(
+          Effect.mapError(persistence("worktrees.remove")),
+        )
+      }
       const removed = yield* setStatus(id, "removed")
       const deletion = yield* Effect.forkDetach(deleteFiles(rootPath, stopped, deleteBranch))
       removals.set(removalKey(worktree.projectId, worktree.branch), deletion)

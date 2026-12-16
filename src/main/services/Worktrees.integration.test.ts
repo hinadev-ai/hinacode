@@ -1641,6 +1641,29 @@ describe("multi-repository projects", () => {
     ),
   )
 
+  it.live("brings back an archived folder with each checkout at the commit it had", () =>
+    withRepositories(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const worktree = yield* createdIn(projectId, "kk/archive")
+        const work = commit(join(worktree.path, "api"), "api work")
+        const branches = () =>
+          ["api", "web"].flatMap((name) => git(join(root, name), "branch", "--list", "kk/archive").trim() || [])
+
+        yield* Worktrees.use((worktrees) =>
+          worktrees.exclusive(worktrees.removeWhileExclusive(worktree.id, "force", undefined, { restorable: true })),
+        )
+        while (branches().length > 0) yield* Effect.sleep("50 millis")
+        yield* Worktrees.use((worktrees) => worktrees.restore(worktree.id))
+        yield* waitUntilSetUp(worktree.id)
+
+        expect(branchOf(join(worktree.path, "api"))).toBe("kk/archive")
+        expect(headOf(join(worktree.path, "api"))).toBe(work)
+        expect(branchOf(join(worktree.path, "web"))).toBe("kk/archive")
+        expect(yield* Worktrees.use((worktrees) => worktrees.checkoutState(worktree.id))).toBe("clean")
+      }),
+    ),
+  )
+
   it.live("renames the branch in every repository", () =>
     withRepositories(({ projectId }) =>
       Effect.gen(function* () {

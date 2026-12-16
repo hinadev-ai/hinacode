@@ -7,6 +7,7 @@ import { StrictMode, useEffect, useLayoutEffect } from "react"
 import { createRoot } from "react-dom/client"
 import { domMax, LazyMotion, MotionConfig } from "motion/react"
 import { toast } from "sonner"
+import type { SetupNotice } from "../shared/domain.ts"
 import { DockBadge } from "./components/DockBadge.tsx"
 import { ImageEditorHost } from "./components/imageEditor/ImageEditorHost.tsx"
 import { Toaster } from "./components/ui/sonner.tsx"
@@ -43,6 +44,12 @@ import { useWorktrees } from "./stores/worktrees.ts"
 if (window.hinacode.liquidGlass) document.documentElement.dataset.glass = ""
 
 const activeRouter = windowEntry === null ? router : pullRequestWindowRouter(windowEntry)
+
+const setupNoticeMessage = {
+  backgroundOutput: m.panel_setup_background_output,
+  timedOut: m.panel_setup_timed_out,
+  restoreFailed: m.panel_restore_failed,
+} satisfies Record<SetupNotice, (inputs: { branch: string }) => string>
 
 function App() {
   const locale = useLocale((state) => state.locale)
@@ -126,11 +133,7 @@ onPushEvent((event) => {
     case "worktree.setupLog":
       return useWorktrees.getState().appendSetupLog(event.id, event.chunk)
     case "worktree.setupNotice":
-      return toast.warning(
-        event.notice === "timedOut"
-          ? m.panel_setup_timed_out({ branch: event.branch })
-          : m.panel_setup_background_output({ branch: event.branch }),
-      )
+      return toast.warning(setupNoticeMessage[event.notice]({ branch: event.branch }))
     case "worktree.removalSkipped":
       return toast.warning(
         m.worktree_removal_skipped({
