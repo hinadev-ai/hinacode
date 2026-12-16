@@ -3,7 +3,8 @@ import { Cause, Effect, Option, Schema } from "effect"
 import { availableUpdates, installUpdate } from "./agents/updates.ts"
 import { binaryStatuses } from "./agents/binary.ts"
 import { bindKey, keyFor, probe } from "./agents/magpie/gateway.ts"
-import { MAGPIE_KEY_SECRET } from "../shared/providers.ts"
+import { probe as probeSakana } from "./agents/sakana/client.ts"
+import { MAGPIE_KEY_SECRET, SAKANA_KEY_SECRET } from "../shared/providers.ts"
 import { AgentError } from "./agents/provider.ts"
 import { compactMessage, previewTranscriptMessage, transcriptPage } from "../shared/compactTranscript.ts"
 import { compactSubagentWork, previewSubagentWork } from "../shared/subagents.ts"
@@ -466,6 +467,11 @@ const handlers: Handlers = {
         if (keyFor(endpoint, saved) === null) yield* secrets.clear(MAGPIE_KEY_SECRET)
       }),
     ),
+  "sakana.test": ({ key }) =>
+    Effect.gen(function* () {
+      const saved = key === null ? yield* Secrets.use((secrets) => secrets.get(SAKANA_KEY_SECRET)) : Option.none()
+      return yield* probeSakana({ savedKey: Option.getOrNull(saved), typedKey: key })
+    }).pipe(Effect.mapError((error) => new AgentError({ provider: "sakana", message: error.message }))),
   "limits.list": () => AgentRunner.use((runner) => runner.limits),
   "accounts.list": () => AgentAccounts.use((accounts) => accounts.list),
   "accounts.create": (input) => AgentAccounts.use((accounts) => accounts.create(input)),
