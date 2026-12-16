@@ -41,10 +41,23 @@ const KEYBOARD_STEP = 24
 
 const terminals = () => useTerminals.getState()
 
+const squeezedHeightOf = (form: HTMLElement) => {
+  const bar = form.querySelector<HTMLElement>("[data-slot=composer-bar]")
+  const toolbar = bar?.querySelector<HTMLElement>("[data-slot=composer-toolbar]")
+  if (!bar || !toolbar) return 0
+  const { paddingBottom, borderBottomWidth } = getComputedStyle(bar)
+  const contentBottom =
+    toolbar.getBoundingClientRect().bottom + Number.parseFloat(paddingBottom) + Number.parseFloat(borderBottomWidth)
+  return Math.max(0, contentBottom - bar.getBoundingClientRect().bottom)
+}
+
 const composerRoomIn = (column: HTMLElement) => {
   const dock = column.querySelector<HTMLElement>("[data-composer-dock]")
   if (!dock) return 0
   const region = dock.parentElement!.clientHeight
+  // oxlint-disable-next-line hinacode/no-comments
+  // Nothing can be measured in a collapsed region, so fall back to the minimum height, which gives it room again
+  if (region === 0) return Number.NEGATIVE_INFINITY
   const form = dock.querySelector<HTMLElement>("[data-composer-form]")
   const dockRoom = region - dock.offsetHeight
   if (!form) return dockRoom
@@ -52,13 +65,12 @@ const composerRoomIn = (column: HTMLElement) => {
   // The form's max height is a share of the region (`max-h-[60cqh]`), so it shrinks before the dock fills the region
   const formShare = Number.parseFloat(getComputedStyle(form).maxHeight) / region
   if (!Number.isFinite(formShare) || formShare <= 0) return dockRoom
-  return Math.min(dockRoom, region - form.offsetHeight / formShare)
+  const formHeight = form.getBoundingClientRect().height + squeezedHeightOf(form)
+  return Math.min(dockRoom, region - formHeight / formShare)
 }
 
-const maxHeightOf = (handle: HTMLElement) => {
-  const drawer = handle.parentElement!
-  return Math.max(MIN_HEIGHT, Math.floor(drawer.offsetHeight + composerRoomIn(drawer.parentElement!)))
-}
+const maxHeightOf = (drawer: HTMLElement) =>
+  Math.max(MIN_HEIGHT, Math.round(drawer.offsetHeight + composerRoomIn(drawer.parentElement!)))
 
 export function TerminalToggle({ threadId }: { threadId: string }) {
   const open = useTerminals((state) => state.byThreadId[threadId]?.open ?? false)
@@ -90,7 +102,7 @@ export function TerminalToggle({ threadId }: { threadId: string }) {
 export function TerminalDrawer({ threadId }: { threadId: string }) {
   const thread = useTerminals((state) => state.byThreadId[threadId])
   if (!thread?.open) return null
-  return <OpenDrawer threadId={threadId} sessions={thread.sessions} activeId={thread.activeId} />
+  return <OpenDrawer key={threadId} threadId={threadId} sessions={thread.sessions} activeId={thread.activeId} />
 }
 
 interface OpenDrawerProps {
@@ -100,9 +112,11 @@ interface OpenDrawerProps {
 }
 
 function OpenDrawer({ threadId, sessions, activeId }: OpenDrawerProps) {
-  const height = useTerminals((state) => state.height)
+  const savedHeight = useTerminals((state) => state.height)
   const error = useTerminals((state) => state.error)
   const sectionRef = useRef<HTMLElement>(null)
+  const [maxHeight, setMaxHeight] = useState<number>()
+  const height = Math.min(savedHeight, maxHeight ?? savedHeight)
   const [confirmClose, setConfirmClose] = useState<{ session: TerminalSession; name: string } | null>(null)
 
   useEffect(() => {
@@ -113,6 +127,16 @@ function OpenDrawer({ threadId, sessions, activeId }: OpenDrawerProps) {
     section.addEventListener("click", focusShell)
     return () => section.removeEventListener("click", focusShell)
   }, [activeId])
+
+  useEffect(() => {
+    const drawer = sectionRef.current!
+    const column = drawer.parentElement!
+    const observer = new ResizeObserver(() => setMaxHeight(maxHeightOf(drawer)))
+    observer.observe(drawer)
+    observer.observe(column)
+    for (const part of column.querySelectorAll("[data-composer-dock], [data-slot=composer-bar]")) observer.observe(part)
+    return () => observer.disconnect()
+  }, [])
 
   const hide = () => {
     const hidden = terminals().toggle(threadId)
@@ -127,7 +151,7 @@ function OpenDrawer({ threadId, sessions, activeId }: OpenDrawerProps) {
       className="relative flex shrink-0 flex-col overflow-hidden border-t border-border bg-background"
       style={{ height }}
     >
-      <ResizeHandle height={height} />
+      <ResizeHandle height={height} maxHeight={maxHeight} />
       <Tabs
         value={activeId}
         onValueChange={(id: string) => terminals().setActive(threadId, id)}
@@ -317,24 +341,14 @@ function TerminalScreen({ threadId, id, active }: { threadId: string; id: string
   )
 }
 
-function ResizeHandle({ height }: { height: number }) {
+function ResizeHandle({ height, maxHeight }: { height: number; maxHeight: number | undefined }) {
   const setHeight = useTerminals((state) => state.setHeight)
   const ref = useRef<HTMLDivElement>(null)
   const stopDragRef = useRef<(() => void) | null>(null)
-  const [maxHeight, setMaxHeight] = useState<number>()
 
-  useEffect(() => {
-    const handle = ref.current!
-    const observer = new ResizeObserver(() => setMaxHeight(maxHeightOf(handle)))
-    observer.observe(handle.parentElement!.parentElement!)
-    observer.observe(handle.parentElement!)
-    return () => {
-      observer.disconnect()
-      stopDragRef.current?.()
-    }
-  }, [])
+  useEffect(() => () => stopDragRef.current?.(), [])
 
-  const resize = (next: number, persist = true, ceiling = maxHeightOf(ref.current!)) =>
+  const resize = (next: number, persist = true, ceiling = maxHeightOf(ref.current!.parentElement!)) =>
     setHeight(Math.round(Math.min(ceiling, Math.max(MIN_HEIGHT, next))), persist)
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
@@ -342,15 +356,15 @@ function ResizeHandle({ height }: { height: number }) {
     stopDragRef.current?.()
     const startY = event.clientY
     const startHeight = height
-    const ceiling = maxHeightOf(ref.current!)
+    const ceiling = maxHeightOf(ref.current!.parentElement!)
     const handle = event.currentTarget
     handle.setPointerCapture(event.pointerId)
-    let latest = startHeight
+    let latest: number | null = null
     let frame: number | null = null
     let active = true
     const flush = () => {
       frame = null
-      if (active) resize(latest, false, ceiling)
+      if (active && latest !== null) resize(latest, false, ceiling)
     }
     const move = (moved: globalThis.PointerEvent) => {
       latest = startHeight + startY - moved.clientY
@@ -361,7 +375,7 @@ function ResizeHandle({ height }: { height: number }) {
       active = false
       stopDragRef.current = null
       if (frame !== null) cancelAnimationFrame(frame)
-      resize(latest, true, ceiling)
+      if (latest !== null) resize(latest, true, ceiling)
       handle.removeEventListener("pointermove", move)
       handle.removeEventListener("pointerup", stop)
       handle.removeEventListener("pointercancel", stop)
