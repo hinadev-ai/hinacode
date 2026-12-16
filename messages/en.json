@@ -2810,6 +2810,7 @@
   "overview_setup_log": "Log",
   "overview_action_add": "Add action…",
   "overview_action_edit": "Edit {name}",
+  "overview_runs": "Runs",
   "overview_changes": "Changes",
   "overview_pr_actions": "Pull request actions",
   "overview_pr_view": "View pull request",

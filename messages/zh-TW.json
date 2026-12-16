@@ -2764,6 +2764,7 @@
   "overview_setup_log": "記錄",
   "overview_action_add": "新增動作…",
   "overview_action_edit": "編輯 {name}",
+  "overview_runs": "執行",
   "overview_changes": "變更",
   "overview_pr_actions": "PR 動作",
   "overview_pr_view": "檢視 PR",
