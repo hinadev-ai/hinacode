@@ -438,6 +438,8 @@ export const toCheckoutTarget = (ref: string): CheckoutTarget => {
   return selector === undefined ? { _tag: "branch", ref: ref.trim() } : { _tag: "pullRequest", selector }
 }
 
+export const checkoutRef = (target: CheckoutTarget) => (target._tag === "branch" ? target.ref : target.selector)
+
 export const WorkspaceChoice = Schema.Struct({
   mode: Schema.Literals(["local", "worktree"]),
   target: CheckoutTarget,
