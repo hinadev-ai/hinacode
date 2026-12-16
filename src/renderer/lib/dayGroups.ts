@@ -12,7 +12,7 @@ const startOfDay = (time: number) => {
 const calendarDaysBetween = (earlier: number, later: number) =>
   Math.round((startOfDay(later) - startOfDay(earlier)) / dayMs)
 
-function bucketOf(time: number, now: number): DayBucket {
+export function bucketOf(time: number, now: number): DayBucket {
   const days = calendarDaysBetween(time, now)
   if (days <= 0) return { kind: "today" }
   if (days === 1) return { kind: "yesterday" }

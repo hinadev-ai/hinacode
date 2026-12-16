@@ -2790,6 +2790,7 @@
   "overview_setup_log": "日志",
   "overview_action_add": "添加操作…",
   "overview_action_edit": "编辑 {name}",
+  "overview_runs": "运行",
   "overview_changes": "更改",
   "overview_pr_actions": "PR 操作",
   "overview_pr_view": "查看 PR",
