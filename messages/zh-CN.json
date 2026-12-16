@@ -325,6 +325,7 @@
   "panel_setup_stop": "停止设置",
   "panel_setup_background_output": "{branch} 的设置已完成，但它启动的后台进程一直占用输出。HinaCode 已停止该进程。",
   "panel_setup_timed_out": "{branch} 的设置超时，已停止。详见设置日志。",
+  "panel_restore_failed": "无法恢复 {branch} 的工作树，之后的运行会使用项目根目录。",
   "file_status_added": "新增",
   "file_status_modified": "修改",
   "file_status_deleted": "删除",

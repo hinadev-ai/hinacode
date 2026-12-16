@@ -334,6 +334,7 @@
   "panel_setup_stop": "セットアップを停止",
   "panel_setup_background_output": "{branch} のセットアップは完了しましたが、起動したバックグラウンドプロセスが出力を開いたままでした。HinaCode がそのプロセスを停止しました。",
   "panel_setup_timed_out": "{branch} のセットアップがタイムアウトしたため停止しました。セットアップログを確認してください。",
+  "panel_restore_failed": "{branch} のワークツリーを復元できませんでした。以降の実行にはプロジェクトルートが使用されます。",
   "file_status_added": "追加",
   "file_status_modified": "変更",
   "file_status_deleted": "削除",

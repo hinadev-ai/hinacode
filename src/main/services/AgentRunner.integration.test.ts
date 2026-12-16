@@ -1299,16 +1299,13 @@ it("forks a side chat from the last finished turn and hands it the running one",
 
 it("hands a recovered side chat its own conversation", async () => {
   await withPreparingThread(
-    async ({ runner, threads, thread, release, idle, turns, storedMessages }) => {
+    async ({ runner, threads, thread, release, idle, turns }) => {
       release()
       await Effect.runPromise(runner.send(thread.id, "accepted input", []))
       await idle
       const side = await Effect.runPromise(threads.sidechat(thread.id))
       await Effect.runPromise(runner.send(side.id, "first question accepted input", []))
-      await vi.waitFor(async () => {
-        const last = (await storedMessages(side.id)).filter((message) => message.role === "assistant").at(-1)
-        expect(last?.completedAt ?? null).not.toBeNull()
-      })
+      await vi.waitFor(async () => expect(await Effect.runPromise(runner.isBusy(side.id))).toBe(false))
 
       await Effect.runPromise(threads.update({ id: side.id, providerSessionId: null }))
       await Effect.runPromise(runner.send(side.id, "second question accepted input", []))

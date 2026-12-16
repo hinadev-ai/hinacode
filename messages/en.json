@@ -334,6 +334,7 @@
   "panel_setup_stop": "Stop setup",
   "panel_setup_background_output": "Setup on {branch} finished, but a background process it started kept the output open. HinaCode stopped that process.",
   "panel_setup_timed_out": "Setup on {branch} timed out and was stopped. See the setup log.",
+  "panel_restore_failed": "Could not bring back the worktree for {branch}. New runs use the project root.",
   "file_status_added": "Added",
   "file_status_modified": "Modified",
   "file_status_deleted": "Deleted",
