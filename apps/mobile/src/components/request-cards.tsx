@@ -203,24 +203,27 @@ export function ApprovalCard({
           <Icon name="ChevronRight" size={14} color={theme.textMuted} />
         </Rotate>
       </Pressable>
-      {moreShown && (
+      {(moreShown || note.trim() !== "") && (
         <Disclosure style={styles.moreOptions}>
           <TextInput
             accessibilityLabel={copy("mobile_chat_approval_note_label")}
             value={note}
             onChangeText={setNote}
+            onFocus={() => setMoreShown(true)}
             editable={!busy}
             placeholder={copy("mobile_chat_approval_note_placeholder")}
             placeholderTextColor={theme.textMuted}
             style={[styles.answer, { color: theme.text, backgroundColor: theme.surface, borderColor: theme.border }]}
           />
-          <Button
-            testID="approval-allow-session"
-            label={copy("mobile_chat_allow_session")}
-            disabled={busy}
-            onPress={respond("allow_for_session")}
-            style={styles.pillButton}
-          />
+          {moreShown && (
+            <Button
+              testID="approval-allow-session"
+              label={copy("mobile_chat_allow_session")}
+              disabled={busy}
+              onPress={respond("allow_for_session")}
+              style={styles.pillButton}
+            />
+          )}
         </Disclosure>
       )}
       {error !== null && (
