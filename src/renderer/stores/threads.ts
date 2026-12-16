@@ -99,7 +99,7 @@ export const selectRoutineRuns = (routineId: string) => (state: Pick<ThreadsStat
     .toSorted(newestRunFirst)
 
 export const selectEarlierRunIds = (state: Pick<ThreadsState, "byId">): ReadonlySet<string> => {
-  const runs = Object.values(state.byId).filter((thread) => routineIdOf(thread) !== null)
+  const runs = Object.values(state.byId).filter((thread) => isActive(thread) && routineIdOf(thread) !== null)
   return new Set(
     [...Map.groupBy(runs, routineIdOf).values()].flatMap((sameRoutine) =>
       sameRoutine
