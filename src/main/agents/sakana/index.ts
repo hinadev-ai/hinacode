@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Option } from "effect"
+import { Cache, Context, Duration, Effect, Exit, Layer, Option } from "effect"
 import type { AgentAccount } from "../../../shared/agent.ts"
 import { SAKANA_KEY_SECRET } from "../../../shared/providers.ts"
 import { Secrets } from "../../services/Secrets.ts"
@@ -17,8 +17,13 @@ export class SakanaProvider extends Context.Service<SakanaProvider, AgentProvide
         Effect.mapError((error) => new AgentError({ provider: "sakana", message: error.message })),
       )
 
+      const cachedModels = yield* Cache.makeWith(modelsOf, {
+        capacity: 4,
+        timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.minutes(10) : Duration.zero),
+      })
+
       const listModels = connection.pipe(
-        Effect.flatMap(modelsOf),
+        Effect.flatMap((connected) => Cache.get(cachedModels, connected)),
         Effect.map(sakanaModelInfos),
         Effect.orElseSucceed(() => []),
       )

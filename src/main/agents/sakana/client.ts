@@ -258,12 +258,16 @@ export const sakanaLaunchEnv = (
   connection: Pick<SakanaConnection, "origin" | "key">,
   model: SakanaApiModel,
   inherited: string | undefined = process.env["CLAUDE_CODE_EXTRA_BODY"],
-): Record<string, string> =>
-  claudeProxyEnv({
+): Record<string, string> => ({
+  ...claudeProxyEnv({
     origin: connection.origin,
     key: connection.key,
     model: model.id,
     efforts: sakanaEfforts(model),
     fastMode: false,
     inheritedExtraBody: inherited,
-  })
+  }),
+  // oxlint-disable-next-line hinacode/no-comments
+  // Headers set for another gateway can carry its credentials
+  ANTHROPIC_CUSTOM_HEADERS: "",
+})

@@ -186,6 +186,7 @@ describe("sakanaLaunchEnv", () => {
     )
     expect(env).toStrictEqual({
       ANTHROPIC_API_KEY: "",
+      ANTHROPIC_CUSTOM_HEADERS: "",
       CLAUDE_CODE_USE_BEDROCK: "",
       CLAUDE_CODE_USE_VERTEX: "",
       CLAUDE_CODE_USE_FOUNDRY: "",
