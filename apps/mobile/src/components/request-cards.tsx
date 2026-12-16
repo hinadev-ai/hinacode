@@ -1,4 +1,11 @@
-import type { ApprovalDecision, ApprovalRequest, Question, QuestionAnswers, QuestionRequest } from "@shared/agent.ts"
+import type {
+  ApprovalDecision,
+  ApprovalRequest,
+  Question,
+  QuestionAnswers,
+  QuestionRequest,
+  SecretRequest,
+} from "@shared/agent.ts"
 import type { Thread } from "@shared/domain.ts"
 import { resetHasPassed, type UsageLimit } from "@shared/limits.ts"
 import { router } from "expo-router"
@@ -216,6 +223,75 @@ export function ApprovalCard({
           />
         </Disclosure>
       )}
+      {error !== null && (
+        <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ color: theme.danger }}>
+          {error}
+        </Text>
+      )}
+    </Ticket>
+  )
+}
+
+export function SecretCard({ request, header, since }: { request: SecretRequest; header?: ReactNode; since?: string }) {
+  const theme = useTheme()
+  const { busy, error, run } = useAction()
+  const [value, setValue] = useState("")
+  const trimmed = value.trim()
+  const respond = (answer: string | null) =>
+    void run(() => call("secrets.respond", { requestId: request.id, value: answer }))
+  const save = () => {
+    if (trimmed !== "") respond(trimmed)
+  }
+  return (
+    <Ticket testID="secret-card" since={since} header={header}>
+      <TicketHead label={copy("mobile_chat_needs_secret")} since={header === undefined ? since : undefined} />
+      <Text selectable style={[styles.cardBody, { color: theme.text }]}>
+        {request.description}
+      </Text>
+      <Text style={[styles.cardNote, { color: theme.textMuted }]}>
+        {copy("secret_request_name")} <Text style={[styles.mono, { color: theme.text }]}>{request.name}</Text>
+      </Text>
+      <TextInput
+        testID="secret-value"
+        accessibilityLabel={copy("secret_request_value")}
+        value={value}
+        onChangeText={setValue}
+        onSubmitEditing={save}
+        editable={!busy}
+        secureTextEntry
+        autoCapitalize="none"
+        autoCorrect={false}
+        autoComplete="off"
+        spellCheck={false}
+        returnKeyType="done"
+        placeholder={copy("secret_request_value")}
+        placeholderTextColor={theme.textMuted}
+        style={[styles.answer, styles.mono, { color: theme.text, backgroundColor: theme.surface, borderColor: theme.border }]}
+      />
+      <Text style={[styles.cardNote, { color: theme.textMuted }]}>{copy("secret_request_hint")}</Text>
+      <View style={styles.decision}>
+        <PressableScale
+          testID="secret-decline"
+          accessibilityRole="button"
+          accessibilityLabel={copy("secret_request_decline")}
+          aria-disabled={busy}
+          disabled={busy}
+          onPress={() => respond(null)}
+          style={[styles.deny, { borderColor: theme.border, backgroundColor: theme.card }]}
+        >
+          <Icon name="Close" size={20} color={busy ? theme.textMuted : theme.text} />
+        </PressableScale>
+        <Button
+          testID="secret-save"
+          label={copy("secret_request_save")}
+          icon="Check"
+          variant="primary"
+          busy={busy}
+          disabled={trimmed === ""}
+          onPress={save}
+          style={styles.approve}
+        />
+      </View>
       {error !== null && (
         <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ color: theme.danger }}>
           {error}
@@ -539,6 +615,7 @@ const styles = StyleSheet.create({
   cardBody: { fontSize: 15, lineHeight: 21 },
   cardNote: { fontSize: 13, lineHeight: 18 },
   shrink: { flexShrink: 1 },
+  mono: { fontFamily: mono },
   command: {
     flexDirection: "row",
     alignItems: "flex-start",
