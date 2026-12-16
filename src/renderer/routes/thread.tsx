@@ -6,7 +6,7 @@ import { ThreadOpenWith } from "../components/OpenWith.tsx"
 import { SplitThreadPane } from "../components/SplitThreadPane.tsx"
 import { TerminalDrawer, TerminalToggle } from "../components/TerminalDrawer.tsx"
 import { PanelToggle, ThreadSidePanel } from "../components/ThreadSidePanel.tsx"
-import { ActionsMenu, ThreadOverview } from "../components/ThreadOverview.tsx"
+import { ActionsMenu, RunsMenu, ThreadOverview } from "../components/ThreadOverview.tsx"
 import { ThreadView } from "../components/ThreadView.tsx"
 import { Dialog, DialogPortal, DialogTitle } from "../components/ui/dialog.tsx"
 import { CONTENT_MIN_WIDTH, usePanelLayout } from "../lib/panelLayout.ts"
@@ -129,6 +129,7 @@ export function ThreadRoute() {
             actions={
               <>
                 <ThreadOpenWith thread={thread} />
+                <RunsMenu thread={thread} />
                 <ActionsMenu thread={thread} />
                 <TerminalToggle threadId={thread.id} />
                 {!docked && <PanelToggle buttonRef={toggleRef} expanded={overlayOpen} onToggle={togglePanel} />}
