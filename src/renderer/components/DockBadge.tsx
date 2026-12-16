@@ -4,7 +4,8 @@ import { useEffect } from "react"
 import { useShallow } from "zustand/react/shallow"
 import { needsAttention, rowState } from "../../shared/threadStatus.ts"
 import { environmentOf } from "../lib/environments.ts"
-import { askingThreadsAtom, callPromise, projectsAtom, pullRequestAttentionsAtom } from "../lib/rpc.ts"
+import { callPromise, projectsAtom, pullRequestAttentionsAtom } from "../lib/rpc.ts"
+import { useAskingThreads } from "../lib/useAskingThreads.ts"
 import { useNow } from "../lib/useNow.ts"
 import { useBackgroundTasks } from "../stores/backgroundTasks.ts"
 import { usePullRequests } from "../stores/pullRequests.ts"
@@ -17,7 +18,7 @@ export function useAttentionCount() {
   const background = useBackgroundTasks((state) => state.byThreadId)
   const links = usePullRequests((state) => state.byThreadId)
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
-  const asking = useAtomValue(askingThreadsAtom)
+  const asking = useAskingThreads()
   const pullRequests = useAtomValue(
     pullRequestAttentionsAtom(
       threads.map((thread) => [
