@@ -1,7 +1,7 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
-import { type ReactNode, useEffect, useState } from "react"
+import { type ReactNode, startTransition, useEffect, useState } from "react"
 import { devicePlatformOf, type PrepareStep, type ThreadDevice, type ThreadDevices } from "../../../../shared/device.ts"
 import type { Thread } from "../../../../shared/domain.ts"
 import { errorMessage } from "../../../lib/errorMessage.ts"
@@ -9,6 +9,7 @@ import { callPromise, onPushEvent, threadDevicesAtom } from "../../../lib/rpc.ts
 import { m } from "../../../paraglide/messages.js"
 import { useDeviceActivity } from "../../../stores/deviceActivity.ts"
 import { DEVICE_LIST_TAB, deviceTabKey, selectAfterClosing, useShownDeviceTab } from "../../../stores/deviceTabs.ts"
+import { useUi } from "../../../stores/ui.ts"
 import { Button } from "../../ui/button.tsx"
 import { useVmAction } from "../TinyVmView.tsx"
 import { DeleteDeviceDialog } from "./DeleteDeviceDialog.tsx"
@@ -16,7 +17,7 @@ import { DeviceList } from "./DeviceList.tsx"
 import { DeviceReady } from "./DeviceReady.tsx"
 import { devicePanelId, deviceTabId } from "./DeviceTabStrip.tsx"
 import { type DeviceHub, lastValue, useDeviceHub } from "./deviceHub.ts"
-import { CheckIcon, CircleIcon, ServerIcon, SpinnerIcon, WarningIcon } from "@hinacode/icons"
+import { CheckIcon, CircleIcon, PipExitIcon, PipIcon, ServerIcon, SpinnerIcon, WarningIcon } from "@hinacode/icons"
 
 export function DevicesView({ thread }: { thread: Thread }) {
   const devices = useAtomValue(threadDevicesAtom(thread.id))
@@ -78,8 +79,30 @@ function HubHeader({ hub }: { hub: DeviceHub }) {
 
 function ShownTab({ thread, devices }: { thread: Thread; devices: ThreadDevices }) {
   const shown = useShownDeviceTab(thread.id, devices)
+  const deviceCompare = useUi((state) => state.deviceCompare)
+  const readyDevices = devices.filter(
+    (each): each is Extract<ThreadDevice, { phase: "ready" }> => each.phase === "ready",
+  )
+  if (shown === DEVICE_LIST_TAB) return <DeviceList thread={thread} />
+  if (deviceCompare && readyDevices.length >= 2) {
+    return (
+      <div className="grid min-h-0 flex-1 grid-cols-2 divide-x divide-border">
+        {readyDevices.slice(0, 2).map((ready) => (
+          <div key={ready.device.id} className="flex min-h-0 min-w-0 flex-col">
+            <DeviceReady
+              threadId={thread.id}
+              device={ready}
+              compact
+              bootedOnScreen={false}
+              onDetach={() => selectAfterClosing(thread.id, devices, deviceTabKey(ready))}
+            />
+          </div>
+        ))}
+      </div>
+    )
+  }
   const entry = devices.find((each) => deviceTabKey(each) === shown)
-  if (shown === DEVICE_LIST_TAB || !entry) return <DeviceList thread={thread} />
+  if (!entry) return <DeviceList thread={thread} />
   return (
     <div
       role="tabpanel"
@@ -105,10 +128,24 @@ interface DeviceStateProps {
 
 function DeviceState({ threadId, device, onDetach }: DeviceStateProps) {
   const [preparedOnScreen] = useState(device.phase === "preparing")
+  const floating = useUi((state) => state.devicePlacements[threadId] === "floating")
+  const setDevicePlacement = useUi((state) => state.setDevicePlacement)
   switch (device.phase) {
     case "preparing":
       return <Preparing step={device.step} />
     case "ready":
+      if (floating) {
+        return (
+          <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
+            <PipIcon aria-hidden className="size-6 text-muted-foreground" />
+            <p className="max-w-64 text-sm text-pretty">{m.devices_floating_label()}</p>
+            <Button variant="outline" size="sm" onClick={() => setDevicePlacement(threadId, "panel")}>
+              <PipExitIcon aria-hidden />
+              {m.devices_dock()}
+            </Button>
+          </div>
+        )
+      }
       return <DeviceReady threadId={threadId} device={device} onDetach={onDetach} bootedOnScreen={preparedOnScreen} />
     case "failed":
       return <Failed threadId={threadId} device={device} onDetach={onDetach} />
@@ -197,7 +234,7 @@ function Failed({ threadId, device, onDetach }: FailedProps) {
           variant="ghost"
           size="sm"
           disabled={pending}
-          onClick={() => (deletes ? setConfirmingDelete(true) : detach())}
+          onClick={() => (deletes ? startTransition(() => setConfirmingDelete(true)) : detach())}
         >
           {deletes ? m.devices_delete() : m.devices_remove()}
         </Button>
@@ -208,9 +245,9 @@ function Failed({ threadId, device, onDetach }: FailedProps) {
             ? { name: device.name, platform: devicePlatformOf(deviceId), owned: true }
             : null
         }
-        onCancel={() => setConfirmingDelete(false)}
+        onCancel={() => startTransition(() => setConfirmingDelete(false))}
         onDelete={() => {
-          setConfirmingDelete(false)
+          startTransition(() => setConfirmingDelete(false))
           detach()
         }}
       />

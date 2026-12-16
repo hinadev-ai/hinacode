@@ -695,8 +695,36 @@ export const NotificationSettings = Schema.Struct({
   needsInput: Schema.Boolean,
   failed: Schema.Boolean,
   sound: Schema.Boolean,
+  dockBounce: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
+  mutedUntil: Schema.NullOr(Timestamp).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
 })
 export type NotificationSettings = typeof NotificationSettings.Type
+
+export const TrayThreadStatus = Schema.Literals(["attention", "working"])
+export type TrayThreadStatus = typeof TrayThreadStatus.Type
+
+export const TrayThreadItem = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  project: Schema.String,
+  status: TrayThreadStatus,
+  detail: Schema.NullOr(Schema.String),
+})
+export type TrayThreadItem = typeof TrayThreadItem.Type
+
+export const NativeNotification = Schema.Struct({
+  id: Schema.String,
+  threadId: Schema.String,
+  title: Schema.String,
+  subtitle: Schema.NullOr(Schema.String),
+  body: Schema.String,
+  kind: ThreadAlert,
+  sound: Schema.Boolean,
+  bounce: Schema.Boolean,
+  replyPlaceholder: Schema.NullOr(Schema.String),
+  actions: Schema.Array(Schema.String),
+})
+export type NativeNotification = typeof NativeNotification.Type
 
 export const NotificationPermission = Schema.Literals(["granted", "denied", "notDetermined", "unknown"])
 export type NotificationPermission = typeof NotificationPermission.Type
@@ -813,6 +841,23 @@ export const SidebarGroups = Schema.Struct({
 })
 export type SidebarGroups = typeof SidebarGroups.Type
 
+export const ThreadGroupColor = Schema.Literals(["default", "blue", "green", "amber", "rose", "purple"])
+export type ThreadGroupColor = typeof ThreadGroupColor.Type
+
+export const ThreadGroup = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  color: ThreadGroupColor.pipe(Schema.withDecodingDefaultKey(Effect.succeed("default" as const))),
+  collapsed: Schema.Boolean,
+})
+export type ThreadGroup = typeof ThreadGroup.Type
+
+export const ThreadGroups = Schema.Struct({
+  groups: Schema.Array(ThreadGroup),
+  groupOf: Schema.Record(Schema.String, Schema.String),
+})
+export type ThreadGroups = typeof ThreadGroups.Type
+
 export type SettingsPatch<A> = {
   readonly [K in keyof A]?: A[K] extends ReadonlyArray<unknown> ? A[K] : A[K] extends object ? Partial<A[K]> : A[K]
 }
@@ -833,6 +878,9 @@ export const ClientSettings = Schema.Struct({
   appearance: Appearance,
   notifications: NotificationSettings,
   sidebarGroups: SidebarGroups,
+  threadGroups: ThreadGroups.pipe(Schema.withDecodingDefaultKey(Effect.succeed({ groups: [], groupOf: {} }))),
+  menuBarIcon: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
+  quitGuard: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
 })
 export type ClientSettings = typeof ClientSettings.Type
 
@@ -841,8 +889,11 @@ export const defaultClientSettings: ClientSettings = {
   openWith: null,
   keybindings: {},
   appearance: { theme: "system", fontSize: 16, uiFont: null, monoFont: null, contrast: 0 },
-  notifications: { completed: true, needsInput: true, failed: true, sound: true },
+  notifications: { completed: true, needsInput: true, failed: true, sound: true, dockBounce: true, mutedUntil: null },
   sidebarGroups: { groups: [], groupOf: {} },
+  threadGroups: { groups: [], groupOf: {} },
+  menuBarIcon: true,
+  quitGuard: true,
 }
 
 // FIXME: Claude Code ignores an auto-compact window outside this range

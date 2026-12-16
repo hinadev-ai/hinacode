@@ -58,9 +58,11 @@ import { lastActivity, useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
 import { SidebarRow, SidebarRowPresence } from "./SidebarRowMotion.tsx"
 import { useUnseen } from "../stores/unseen.ts"
+import { threadTab, useWorkspaceTabs } from "../stores/workspaceTabs.ts"
 import { ProjectIcon } from "./ProjectIcon.tsx"
 import { ThreadProviderIcon } from "./ProviderIcon.tsx"
 import { SidebarPullRequests } from "./SidebarPullRequests.tsx"
+import { LiveDuration, ThreadHoverCard } from "./ThreadHoverCard.tsx"
 import { useActiveWorktree } from "./ArchiveDialog.tsx"
 import { ThreadMenu, ThreadTitleInput, useSnoozedUntil, useThreadMenu } from "./ThreadMenu.tsx"
 import { CloudMark } from "./CloudMark.tsx"
@@ -252,10 +254,17 @@ function NextPageSentinel({ onReached }: { readonly onReached: () => void }) {
   return <div ref={ref} aria-hidden className="h-px" />
 }
 
-interface TurnSection {
+export const THREAD_DRAG_MIME = "application/x-hinacode-thread-ids"
+
+export interface ThreadSelectionOptions {
+  readonly range: boolean
+  readonly orderedIds: ReadonlyArray<string>
+}
+
+export interface TurnSection {
   readonly key: string
   readonly group: string
-  readonly heading: ReactNode
+  readonly heading?: ReactNode
   readonly headingClassName?: string
   readonly threads: ReadonlyArray<Thread>
   readonly flat?: boolean
@@ -264,14 +273,27 @@ interface TurnSection {
   readonly divided?: boolean
   readonly drafts?: ReadonlyArray<{ readonly thread: Thread; readonly title: string }>
   readonly projectNames?: ReadonlyMap<string, string>
+  readonly accentColor?: string
 }
 
-export function TurnList({ sections, className }: { sections: ReadonlyArray<TurnSection>; className: string }) {
+export function TurnList({
+  sections,
+  className,
+  selectedIds,
+  onSelectThread,
+}: {
+  sections: ReadonlyArray<TurnSection>
+  className: string
+  selectedIds?: ReadonlySet<string>
+  onSelectThread?: (threadId: string, options: ThreadSelectionOptions) => void
+}) {
   const firstRowRef = useRef<HTMLAnchorElement>(null)
   const filtering = useUi((state) => state.sidebarQuery !== "")
   const entriesOf = (section: TurnSection) =>
     section.flat ? section.threads.map((thread) => ({ thread, nested: false })) : nestChildren(section.threads)
-  const firstThread = sections.flatMap((section) => entriesOf(section))[0]?.thread
+  const allEntries = sections.flatMap((section) => entriesOf(section))
+  const firstThread = allEntries[0]?.thread
+  const orderedIds = allEntries.map((entry) => entry.thread.id)
   const focusFirstRow = () => firstRowRef.current
   return (
     <DragDropProvider>
@@ -288,9 +310,13 @@ export function TurnList({ sections, className }: { sections: ReadonlyArray<Turn
                   </SidebarRow>,
                 ]
               : []),
-            <SidebarRow key={`heading-${section.key}`} className={cn("-mx-2", section.headingClassName)}>
-              {section.heading}
-            </SidebarRow>,
+            ...(section.heading !== undefined
+              ? [
+                  <SidebarRow key={`heading-${section.key}`} className={cn("-mx-2", section.headingClassName)}>
+                    {section.heading}
+                  </SidebarRow>,
+                ]
+              : []),
             ...(section.threads.length === 0 && section.empty !== undefined
               ? [
                   <SidebarRow key={`empty-${section.key}`} className="px-2.5 pb-1 text-xs text-sidebar-meta">
@@ -316,6 +342,11 @@ export function TurnList({ sections, className }: { sections: ReadonlyArray<Turn
                 reorderable={false}
                 showProject
                 showActivity={section.showActivity ?? false}
+                accentColor={section.accentColor}
+                selected={selectedIds?.has(thread.id) ?? false}
+                selectedIds={selectedIds}
+                orderedIds={orderedIds}
+                onSelectThread={onSelectThread}
                 linkRef={thread === firstThread ? firstRowRef : undefined}
                 focusAfterRemoval={focusFirstRow}
               />
@@ -335,11 +366,11 @@ export const SETTLED_GROUP = "settled"
 export const ARCHIVED_GROUP = "archived"
 
 const rowClassName =
-  "group/thread relative rounded-lg text-sidebar-title transition-colors duration-100 hover:bg-sidebar-row-hover hover:text-sidebar-foreground hover:[--sidebar-meta:var(--sidebar-meta-raised)] has-[a[data-status=active]]:bg-sidebar-row-selected has-[a[data-status=active]]:text-sidebar-foreground has-[a[data-status=active]]:[--sidebar-meta:var(--sidebar-meta-raised)] data-[dimmed=true]:not-hover:not-has-[a[data-status=active]]:text-sidebar-title-read data-[dragging=true]:bg-sidebar-row-selected data-[dragging=true]:opacity-80 data-[emphasis=working]:not-hover:not-has-[a[data-status=active]]:text-sidebar-meta data-[emphasis=working]:not-has-[a[data-status=active]]:not-hover:not-focus-within:opacity-60 data-[nested=true]:ms-3.5 data-[stale=true]:data-[emphasis=resting]:text-sidebar-meta motion-reduce:transition-none"
+  "group/thread relative rounded-lg text-sidebar-title transition-colors duration-100 hover:bg-sidebar-row-hover hover:text-sidebar-foreground hover:[--sidebar-meta:var(--sidebar-meta-raised)] has-[a[data-status=active]]:bg-sidebar-row-selected has-[a[data-status=active]]:text-sidebar-foreground has-[a[data-status=active]]:[--sidebar-meta:var(--sidebar-meta-raised)] data-[dimmed=true]:not-hover:not-has-[a[data-status=active]]:text-sidebar-title-read data-[dragging=true]:bg-sidebar-row-selected data-[dragging=true]:opacity-80 data-[emphasis=working]:not-hover:not-has-[a[data-status=active]]:text-sidebar-meta data-[emphasis=working]:not-has-[a[data-status=active]]:not-hover:not-focus-within:opacity-60 data-[menu-open=true]:bg-sidebar-row-hover data-[menu-open=true]:text-sidebar-foreground data-[native-dragging=true]:opacity-50 data-[nested=true]:ms-3.5 data-[selected=true]:bg-working/10 data-[selected=true]:ring-1 data-[selected=true]:ring-working/50 data-[selected=true]:ring-inset data-[stale=true]:data-[emphasis=resting]:text-sidebar-meta motion-reduce:transition-none"
 const rowLinkClassName =
   "flex items-center gap-2 rounded-lg px-2.5 pt-1.75 pb-1.5 outline-none [grid-area:1/1] group-data-[show-project=true]/thread:pt-1 after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-sidebar-ring data-[reorderable=true]:cursor-grab"
 const rowActionsClassName =
-  "relative mr-1.5 flex items-center gap-0.5 self-center justify-self-end rounded-md bg-sidebar-row-hover opacity-0 [grid-area:1/1] group-hover/thread:opacity-100 group-has-[a:focus-visible]/thread:opacity-100 group-has-[a[data-status=active]]/thread:bg-sidebar-row-selected group-data-[menu-open=true]/thread:opacity-100 before:pointer-events-none before:absolute before:inset-y-0 before:right-full before:w-4 before:bg-linear-to-l before:from-sidebar-row-hover group-has-[a[data-status=active]]/thread:before:from-sidebar-row-selected focus-within:opacity-100 has-[[data-popup-open]]:opacity-100 [@media(hover:none)]:pointer-events-none"
+  "pointer-events-none relative mr-1.5 flex items-center gap-0.5 self-center justify-self-end rounded-md bg-sidebar-row-hover opacity-0 transition-opacity duration-100 [grid-area:1/1] group-hover/thread:pointer-events-auto group-hover/thread:opacity-100 group-has-[a:focus-visible]/thread:pointer-events-auto group-has-[a:focus-visible]/thread:opacity-100 group-has-[a[data-status=active]]/thread:bg-sidebar-row-selected group-data-[menu-open=true]/thread:pointer-events-auto group-data-[menu-open=true]/thread:opacity-100 before:pointer-events-none before:absolute before:inset-y-0 before:right-full before:w-6 before:bg-linear-to-l before:from-sidebar-row-hover before:to-transparent group-has-[a[data-status=active]]/thread:before:from-sidebar-row-selected focus-within:pointer-events-auto focus-within:opacity-100 has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100 motion-reduce:transition-none [@media(hover:none)]:pointer-events-none"
 
 interface DraftRowsProps {
   readonly drafts: ReadonlyArray<{ readonly thread: Thread; readonly title: string }>
@@ -427,6 +458,11 @@ interface ThreadRowProps {
   readonly reorderable: boolean
   readonly showProject: boolean
   readonly showActivity: boolean
+  readonly accentColor?: string
+  readonly selected?: boolean
+  readonly selectedIds?: ReadonlySet<string>
+  readonly orderedIds?: ReadonlyArray<string>
+  readonly onSelectThread?: (threadId: string, options: ThreadSelectionOptions) => void
   readonly linkRef: RefObject<HTMLAnchorElement | null> | undefined
   readonly focusAfterRemoval: () => HTMLElement | null
 }
@@ -440,6 +476,11 @@ const ThreadRow = memo(function ThreadRow({
   reorderable,
   showProject,
   showActivity,
+  accentColor,
+  selected = false,
+  selectedIds,
+  orderedIds,
+  onSelectThread,
   linkRef,
   focusAfterRemoval,
 }: ThreadRowProps) {
@@ -448,6 +489,7 @@ const ThreadRow = memo(function ThreadRow({
     settled: group === SETTLED_GROUP || thread.settledAt !== null,
     focusAfterRemoval,
   })
+  const [nativeDragging, setNativeDragging] = useState(false)
   const worktree = useActiveWorktree(thread)
   const environment = useThreadEnvironment(thread.id)
   const cloud = useCloud(environment)
@@ -463,9 +505,17 @@ const ThreadRow = memo(function ThreadRow({
     const draft = drafts.byThreadId[thread.id]
     return draft !== undefined && hasContent(draft)
   })
-  const when = drafted ? m.sidebar_thread_draft() : <ActivityTime {...meta} />
+  const when = drafted ? (
+    m.sidebar_thread_draft()
+  ) : state === "running" && thread.updatedAt !== "" ? (
+    <LiveDuration since={thread.updatedAt} />
+  ) : (
+    <ActivityTime {...meta} />
+  )
 
   const draggable = reorderable && menu.mode !== "renaming" && !menu.reopenable
+  const nativeDraggable = !reorderable && menu.mode !== "renaming" && !menu.reopenable
+  const hoverSuppressed = menu.open || menu.mode !== "idle" || isDragSource || nativeDragging
   const rowElRef = useRef<HTMLLIElement | null>(null)
   const attachRow = (node: HTMLLIElement | null) => {
     rowElRef.current = node
@@ -495,6 +545,8 @@ const ThreadRow = memo(function ThreadRow({
       // FIXME: dnd-kit marks a handleless row as a button, which reads as disabled without a handle
       ref={attachRow}
       data-dragging={isDragSource}
+      data-native-dragging={nativeDragging}
+      data-selected={selected}
       data-menu-open={menu.open || menu.mode === "delete"}
       data-emphasis={rowEmphasis[state]}
       data-dimmed={dimmed}
@@ -505,6 +557,13 @@ const ThreadRow = memo(function ThreadRow({
       onPointerLeave={(event) => stopTitle(event.currentTarget)}
       className={rowClassName}
     >
+      {accentColor !== undefined && (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-y-1.5 inset-s-0.5 w-0.5 rounded-full opacity-70"
+          style={{ backgroundColor: accentColor }}
+        />
+      )}
       {meta.project !== null && <ProjectLine project={meta.project} projectId={thread.projectId} trailing={when} />}
       {menu.mode === "renaming" ? (
         <ThreadTitleInput
@@ -515,36 +574,78 @@ const ThreadRow = memo(function ThreadRow({
         />
       ) : (
         <div className="grid grid-cols-1">
-          <Link
-            ref={linkRef}
-            to="/thread/$threadId"
-            params={{ threadId: thread.id }}
-            draggable={false}
-            aria-description={drafted ? m.sidebar_thread_draft() : undefined}
-            onContextMenu={(event) => {
-              event.preventDefault()
-              menu.setOpen(true)
-            }}
-            data-reorderable={reorderable}
-            className={rowLinkClassName}
-          >
-            <span
-              dir="auto"
-              className="min-w-0 flex-1 truncate text-left text-sm group-hover/thread:text-clip group-data-[emphasis=attention]/thread:font-medium"
-              title={thread.title}
-            >
-              <span data-title-text className="group-hover/thread:inline-block">
-                {thread.title}
-              </span>
-            </span>
-            <StatusIndicator state={state} />
-            {meta.project === null && (
-              <span aria-hidden className="flex shrink-0 items-center gap-2 text-xs text-sidebar-meta">
-                <span className="min-w-8 text-end cjk:min-w-10">{when}</span>
-                <ThreadProviderIcon provider={meta.provider} model={meta.model} className="size-3" />
-              </span>
-            )}
-          </Link>
+          <ThreadHoverCard
+            thread={thread}
+            state={state}
+            statusIcon={<StatusIndicator state={state} />}
+            statusLabel={statusIcons[state]?.label() ?? null}
+            project={meta.projectName}
+            branch={branch}
+            detail={detail}
+            links={meta.links}
+            environment={environment}
+            pinned={menu.pinned}
+            archived={menu.archived}
+            reopenable={menu.reopenable}
+            suppressed={hoverSuppressed}
+            onTogglePin={menu.togglePin}
+            onSettle={menu.settle}
+            onReopen={menu.reopen}
+            trigger={
+              <Link
+                ref={linkRef}
+                to="/thread/$threadId"
+                params={{ threadId: thread.id }}
+                draggable={nativeDraggable}
+                aria-description={drafted ? m.sidebar_thread_draft() : undefined}
+                onClick={(event) => {
+                  if (onSelectThread === undefined) return
+                  if (!event.metaKey && !event.ctrlKey && !event.shiftKey) return
+                  event.preventDefault()
+                  event.stopPropagation()
+                  onSelectThread(thread.id, { range: event.shiftKey, orderedIds: orderedIds ?? [] })
+                }}
+                onDragStart={(event) => {
+                  if (!nativeDraggable) return
+                  const dragIds = selected && selectedIds && selectedIds.size > 0 ? [...selectedIds] : [thread.id]
+                  event.dataTransfer.setData(THREAD_DRAG_MIME, JSON.stringify(dragIds))
+                  event.dataTransfer.effectAllowed = "move"
+                  startTransition(() => setNativeDragging(true))
+                }}
+                onDragEnd={() => {
+                  if (nativeDragging) startTransition(() => setNativeDragging(false))
+                }}
+                onContextMenu={(event) => {
+                  event.preventDefault()
+                  menu.setOpen(true)
+                }}
+                onAuxClick={(event) => {
+                  if (event.button !== 1) return
+                  event.preventDefault()
+                  useWorkspaceTabs.getState().open(threadTab(thread.id), { activate: false })
+                }}
+                data-reorderable={reorderable}
+                className={rowLinkClassName}
+              >
+                <span
+                  dir="auto"
+                  className="min-w-0 flex-1 truncate text-left text-sm group-hover/thread:text-clip group-data-[emphasis=attention]/thread:font-medium"
+                  title={thread.title}
+                >
+                  <span data-title-text className="group-hover/thread:inline-block">
+                    {thread.title}
+                  </span>
+                </span>
+                <StatusIndicator state={state} />
+                {meta.project === null && (
+                  <span aria-hidden className="flex shrink-0 items-center gap-2 text-xs text-sidebar-meta">
+                    <span className="min-w-8 text-end cjk:min-w-10">{when}</span>
+                    <ThreadProviderIcon provider={meta.provider} model={meta.model} className="size-3" />
+                  </span>
+                )}
+              </Link>
+            }
+          />
           <div data-row-actions className={rowActionsClassName}>
             {menu.reopenable ? (
               <Button
@@ -710,8 +811,10 @@ export function StatusIndicator({ state }: { state: RowState }): ReactNode {
 function useThreadMeta(thread: Thread, showProject: boolean) {
   const links = usePullRequests((state) => state.byThreadId[thread.id]) ?? noLinks
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
+  const resolvedProject = projectNameOf(projects, thread.projectId) ?? null
   return {
-    project: showProject ? (projectNameOf(projects, thread.projectId) ?? null) : null,
+    project: showProject ? resolvedProject : null,
+    projectName: resolvedProject,
     links,
     provider: thread.provider,
     model: thread.model,

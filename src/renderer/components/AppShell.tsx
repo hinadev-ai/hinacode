@@ -15,6 +15,7 @@ import { SettingsNav } from "./settings/SettingsNav.tsx"
 import { Sidebar } from "./Sidebar.tsx"
 import { ThreadSwitcher } from "./ThreadSwitcher.tsx"
 import { TitleBar } from "./TitleBar.tsx"
+import { WorkspaceTabBar } from "./WorkspaceTabBar.tsx"
 
 const ShortcutsDialog = lazy(() =>
   import("./ShortcutsDialog.tsx").then((module) => ({ default: module.ShortcutsDialog })),
@@ -74,6 +75,7 @@ export function AppShell() {
           data-workspace-pane="content"
           className="flex min-w-0 flex-1 flex-col bg-background outline-none"
         >
+          <WorkspaceTabBar />
           <Outlet />
         </main>
       </div>

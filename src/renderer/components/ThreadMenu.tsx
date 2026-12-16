@@ -4,6 +4,7 @@ import {
   type ReactElement,
   type ReactNode,
   type RefObject,
+  startTransition,
   useActionState,
   useId,
   useRef,
@@ -19,22 +20,30 @@ import { errorMessage, toastError } from "../lib/errorMessage.ts"
 import { callPromise } from "../lib/rpc.ts"
 import { type Cloud, isStale, useCloud, useThreadEnvironment } from "../lib/environments.ts"
 import { useSettings } from "../lib/settings.ts"
+import { assignThreadGroup, createThreadGroup, threadGroupColorVar } from "../lib/threadGroups.ts"
 import { useNow } from "../lib/useNow.ts"
+import { useThreadGroups } from "../lib/useThreadGroups.ts"
 import { m } from "../paraglide/messages.js"
 import { useDrafts } from "../stores/drafts.ts"
 import { usePullRequests } from "../stores/pullRequests.ts"
 import { useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
+import { threadTab, useWorkspaceTabs } from "../stores/workspaceTabs.ts"
 import { ArchiveDialog, useActiveWorktree } from "./ArchiveDialog.tsx"
 import { snoozeThread } from "./SnoozeDialog.tsx"
+import { ThreadGroupDialog } from "./ThreadGroupDialog.tsx"
 import { Button } from "./ui/button.tsx"
 import { Checkbox } from "./ui/checkbox.tsx"
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu.tsx"
 import { Field, FieldLabel } from "./ui/field.tsx"
@@ -44,11 +53,14 @@ import {
   AlarmIcon,
   ArchiveIcon,
   CheckIcon,
+  CloseIcon,
   CopyIcon,
   EyeOffIcon,
+  FolderMoveIcon,
   ForkIcon,
   PencilIcon,
   PinIcon,
+  PlusIcon,
   RefreshIcon,
   SnoozeIcon,
   TrashIcon,
@@ -217,6 +229,8 @@ export function ThreadMenu({ thread, menu, trigger, children, align, deleteSide 
   const cloud = useCloud(useThreadEnvironment(thread.id))
   const links = usePullRequests((state) => state.byThreadId[thread.id]) ?? noLinks
   const snoozedUntil = useSnoozedUntil(thread)
+  const [, updateThreadGroups] = useThreadGroups()
+  const [newGroupOpen, setNewGroupOpen] = useState(false)
   const busy = isThreadBusy(thread.status)
   const { archived, reopenable, pinned, worktree, triggerRef } = menu
   const watched = links.filter((link) => link.watch !== null)
@@ -230,6 +244,12 @@ export function ThreadMenu({ thread, menu, trigger, children, align, deleteSide 
         </DropdownMenuTrigger>
         <DropdownMenuContent align={align} className="w-44">
           <DropdownMenuGroup>
+            <DropdownMenuItem
+              onClick={() => useWorkspaceTabs.getState().open(threadTab(thread.id), { activate: false })}
+            >
+              <PlusIcon aria-hidden />
+              {m.workspace_tab_open_new()}
+            </DropdownMenuItem>
             <DropdownMenuItem onClick={enter("renaming")}>
               <PencilIcon aria-hidden />
               {m.sidebar_thread_rename()}
@@ -263,6 +283,12 @@ export function ThreadMenu({ thread, menu, trigger, children, align, deleteSide 
                 {pinned ? <UnpinIcon aria-hidden /> : <PinIcon aria-hidden />}
                 {pinned ? m.sidebar_thread_unpin() : m.sidebar_thread_pin()}
               </DropdownMenuItem>
+            )}
+            {!archived && (
+              <MoveToThreadGroupSubmenu
+                threadId={thread.id}
+                onNewGroup={() => startTransition(() => setNewGroupOpen(true))}
+              />
             )}
             {!reopenable && (
               <DropdownMenuItem onClick={() => useUi.getState().setSnoozeThreadId(thread.id)}>
@@ -339,7 +365,58 @@ export function ThreadMenu({ thread, menu, trigger, children, align, deleteSide 
           onArchived={menu.moveOutArchived}
         />
       )}
+      <ThreadGroupDialog
+        open={newGroupOpen}
+        onOpenChange={setNewGroupOpen}
+        onSubmit={({ name, color }) =>
+          void updateThreadGroups((state) =>
+            createThreadGroup(state, { id: crypto.randomUUID(), name, color, collapsed: false }, [thread.id]),
+          )
+        }
+      />
     </>
+  )
+}
+
+function MoveToThreadGroupSubmenu({ threadId, onNewGroup }: { threadId: string; onNewGroup: () => void }) {
+  const [state, update] = useThreadGroups()
+  const current = state.groups.find((group) => group.id === state.groupOf[threadId])
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger>
+        <FolderMoveIcon aria-hidden />
+        {m.thread_group_move_to()}
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className="w-48">
+        {state.groups.map((group) => (
+          <DropdownMenuCheckboxItem
+            key={group.id}
+            checked={group.id === current?.id}
+            disabled={group.id === current?.id}
+            closeOnClick
+            onCheckedChange={() => void update((next) => assignThreadGroup(next, threadId, group.id))}
+          >
+            <span
+              aria-hidden
+              className="size-2 shrink-0 rounded-full"
+              style={{ backgroundColor: threadGroupColorVar[group.color] }}
+            />
+            <span className="truncate">{group.name}</span>
+          </DropdownMenuCheckboxItem>
+        ))}
+        {state.groups.length > 0 && <DropdownMenuSeparator />}
+        <DropdownMenuItem onClick={onNewGroup}>
+          <PlusIcon aria-hidden />
+          {m.thread_group_new()}
+        </DropdownMenuItem>
+        {current && (
+          <DropdownMenuItem onClick={() => void update((next) => assignThreadGroup(next, threadId, null))}>
+            <CloseIcon aria-hidden />
+            {m.thread_group_remove()}
+          </DropdownMenuItem>
+        )}
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
   )
 }
 

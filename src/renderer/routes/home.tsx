@@ -6,6 +6,7 @@ import type { AgentAccount, ProviderId } from "../../shared/agent.ts"
 import { enabledProviders } from "../../shared/domain.ts"
 import { ChordKeys } from "../components/ChordKeys.tsx"
 import { MachineApprovalNotices } from "../components/CloudNotice.tsx"
+import { MissionControl } from "../components/MissionControl.tsx"
 import { ProviderIcon, providerLabel, providerSignInHint } from "../components/ProviderIcon.tsx"
 import { Button } from "../components/ui/button.tsx"
 import { Skeleton } from "../components/ui/skeleton.tsx"
@@ -92,6 +93,19 @@ export function HomeRoute() {
     </>
   )
 
+  if (!firstRun) {
+    return (
+      <MissionControl
+        projects={projects}
+        hasProjects={hasProjects}
+        newThreadLabel={newThreadLabel}
+        addProjectLabel={addProjectLabel}
+        onNewThread={openNewThread}
+        onAddProject={openAddProject}
+      />
+    )
+  }
+
   return (
     <div className="m-auto flex w-full max-w-lg flex-col items-center gap-6 px-6 py-8 text-center">
       <div className="flex flex-col gap-2">
@@ -99,24 +113,11 @@ export function HomeRoute() {
         <p className="text-sm text-balance text-muted-foreground">{m.home_description()}</p>
       </div>
       <MachineApprovalNotices className="flex w-full flex-col text-left" />
-      {firstRun ? (
-        <GetStarted
-          hasProject={projects.some((project) => project.kind === "folder")}
-          addProjectLabel={addProjectLabel}
-          newThreadLabel={newThreadLabel}
-        />
-      ) : (
-        <div className="flex flex-wrap justify-center gap-2">
-          {hasProjects && (
-            <Button size="lg" onClick={openNewThread}>
-              {newThreadLabel}
-            </Button>
-          )}
-          <Button size="lg" variant={hasProjects ? "outline" : "default"} onClick={openAddProject}>
-            {addProjectLabel}
-          </Button>
-        </div>
-      )}
+      <GetStarted
+        hasProject={projects.some((project) => project.kind === "folder")}
+        addProjectLabel={addProjectLabel}
+        newThreadLabel={newThreadLabel}
+      />
     </div>
   )
 }
