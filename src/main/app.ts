@@ -258,12 +258,11 @@ export const makeAppLayer = ({
   )
   const services = Layer.mergeAll(
     Routines.layer.pipe(Layer.provide(Scheduler.layer)),
-    Settle.layer,
     ArtifactFeedback.layer,
     PullRequestWatcher.layer,
     providers.simulated ? PullRequestGuides.idleLayer : PullRequestGuides.layer,
     updates,
-    Mcp.serverLayer,
+    Mcp.serverLayer.pipe(Layer.provideMerge(Settle.layer)),
     AgentLogins.layer(join(userData, "cache")),
     SessionImports.layer,
     RelayAccount.layer({ serviceUrl: relayServiceUrl }).pipe(Layer.provide(Secrets.layer)),

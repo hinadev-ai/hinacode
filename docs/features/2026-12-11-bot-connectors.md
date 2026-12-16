@@ -28,7 +28,7 @@ None of them needs a public URL, so a bot on a laptop, a paired machine or a boa
 ## Design
 
 ```sql
--- src/main/db/migrations/0060_bot_connector
+-- src/main/db/migrations/0061_bot_connector
 CREATE TABLE bot_connector (
   id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
