@@ -73,8 +73,8 @@ export const selectProjectListThreads =
   (state: Pick<ThreadsState, "byId">) =>
     selectProjectThreads(...projectIds)(state).filter((thread) => !isPinned(thread) && thread.settledAt === null)
 
-export const selectBotThreads = (botId: string) => (state: Pick<ThreadsState, "byId">) =>
-  selectProjectThreads(botId)(state).toSorted((a, b) => lastActivity(b).localeCompare(lastActivity(a)))
+export const selectBotChat = (botId: string) => (state: Pick<ThreadsState, "byId">) =>
+  selectProjectThreads(botId)(state).toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
 
 export const selectThreadsStartedByBot = (botId: string) => (state: Pick<ThreadsState, "byId" | "sidechats">) => {
   const creators = new Set(

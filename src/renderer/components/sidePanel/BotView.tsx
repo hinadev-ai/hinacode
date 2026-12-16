@@ -1,13 +1,17 @@
 import { useAtomRefresh, useAtomSet, useAtomValue } from "@effect/atom-react"
 import { Cause } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { type KeyboardEvent, type ReactNode, startTransition, useActionState, useState } from "react"
+import { type KeyboardEvent, startTransition, useActionState, useState } from "react"
 import { type BotItem, type BotItemStatus, isBotItemOpen, type Thread } from "../../../shared/domain.ts"
+import { useShallow } from "zustand/react/shallow"
 import { useThreadEnvironment } from "../../lib/environments.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
 import { answerBotAtom, botItemsAtom, type EnvironmentId } from "../../lib/rpc.ts"
 import { m } from "../../paraglide/messages.js"
+import { selectThreadsStartedByBot, useThreads } from "../../stores/threads.ts"
+import { useUi } from "../../stores/ui.ts"
 import { ErrorNotice } from "../ErrorNotice.tsx"
+import { SidebarThreadList } from "../SidebarThreadList.tsx"
 import { Button } from "../ui/button.tsx"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx"
 import { FieldError } from "../ui/field.tsx"
@@ -23,48 +27,59 @@ const sectionTitle = {
   waiting: m.bot_items_waiting,
 } satisfies Partial<Record<BotItemStatus, () => string>>
 
-export const useBotItems = (environment: EnvironmentId, projectId: string) =>
-  AsyncResult.getOrElse(useAtomValue(botItemsAtom(environment, projectId)), () => noItems)
-
 export function BotView({ thread }: { thread: Thread }) {
   const environment = useThreadEnvironment(thread.id)
+  const result = useAtomValue(botItemsAtom(environment, thread.projectId))
+  const refresh = useAtomRefresh(botItemsAtom(environment, thread.projectId))
+  const items = AsyncResult.getOrElse(result, () => noItems)
+  const started = useThreads(useShallow(selectThreadsStartedByBot(thread.projectId)))
+
   return (
     <ViewBody>
-      <BotItems
-        environment={environment}
-        projectId={thread.projectId}
-        empty={<p className="text-sm text-muted-foreground">{m.bot_items_empty()}</p>}
-      />
+      {AsyncResult.isFailure(result) ? (
+        <div className="flex flex-col items-start gap-2">
+          <ErrorNotice
+            cause={Cause.squash(result.cause)}
+            describe={(message) => m.bot_items_load_failed({ message })}
+          />
+          <Button variant="outline" size="sm" onClick={refresh}>
+            {m.common_retry()}
+          </Button>
+        </div>
+      ) : (
+        <BotItemSections items={items} />
+      )}
+      {items.length === 0 && started.length === 0 && !AsyncResult.isFailure(result) && (
+        <p className="text-sm text-muted-foreground">{m.bot_items_empty()}</p>
+      )}
+      {started.length > 0 && (
+        <Section title={m.bots_started_threads()}>
+          <SidebarThreadList
+            group={`bot-${thread.projectId}`}
+            threads={started}
+            reorderable={false}
+            showProject
+            className="-mx-2.5"
+          />
+        </Section>
+      )}
     </ViewBody>
   )
 }
 
-interface BotItemsProps {
-  readonly environment: EnvironmentId
-  readonly projectId: string
-  readonly empty: ReactNode
+export function BotQuestions({ thread }: { thread: Thread }) {
+  const environment = useThreadEnvironment(thread.id)
+  const items = AsyncResult.getOrElse(useAtomValue(botItemsAtom(environment, thread.projectId)), () => noItems)
+  return (
+    <div aria-live="polite" className="min-h-0 shrink scrollbar-gutter-auto overflow-auto empty:hidden">
+      {items.map(
+        (item) => item.ask !== null && <AskCard key={item.id} item={item} ask={item.ask} environment={environment} />,
+      )}
+    </div>
+  )
 }
 
-export function BotItems({ environment, projectId, empty }: BotItemsProps) {
-  const result = useAtomValue(botItemsAtom(environment, projectId))
-  const refresh = useAtomRefresh(botItemsAtom(environment, projectId))
-  const items = AsyncResult.getOrElse(result, () => noItems)
-
-  if (AsyncResult.isFailure(result)) {
-    return (
-      <div className="flex flex-col items-start gap-2">
-        <ErrorNotice cause={Cause.squash(result.cause)} describe={(message) => m.bot_items_load_failed({ message })} />
-        <Button variant="outline" size="sm" onClick={refresh}>
-          {m.common_retry()}
-        </Button>
-      </div>
-    )
-  }
-  if (items.length === 0) return empty
-  return <BotItemSections items={items} environment={environment} />
-}
-
-function BotItemSections({ items, environment }: { items: ReadonlyArray<BotItem>; environment: EnvironmentId }) {
+function BotItemSections({ items }: { items: ReadonlyArray<BotItem> }) {
   const closed = items.filter((item) => !isBotItemOpen(item))
 
   return (
@@ -77,11 +92,7 @@ function BotItemSections({ items, environment }: { items: ReadonlyArray<BotItem>
               <ul className="flex flex-col gap-2">
                 {shown.map((item) => (
                   <li key={item.id}>
-                    {item.ask === null ? (
-                      <ItemRow item={item} />
-                    ) : (
-                      <AskCard item={item} ask={item.ask} environment={environment} />
-                    )}
+                    <ItemRow item={item} />
                   </li>
                 ))}
               </ul>
@@ -127,6 +138,7 @@ function ItemRow({ item }: { item: BotItem }) {
     <div className="flex flex-col gap-0.5">
       <ItemTitle item={item} />
       {item.note && <p className="text-xs text-muted-foreground">{item.note}</p>}
+      {item.ask && <p className="text-sm font-medium">{item.ask.question}</p>}
     </div>
   )
 }
@@ -143,7 +155,7 @@ function AskCard({ item, ask, environment }: AskCardProps) {
   const [error, answer, isPending] = useActionState(async (_: string | null, reply: string) => {
     try {
       await answerBot({ environment, projectId: item.projectId, number: item.number, text: reply })
-      setText("")
+      useUi.getState().requestComposerFocus()
       return null
     } catch (cause) {
       return errorMessage(cause)
@@ -160,7 +172,10 @@ function AskCard({ item, ask, environment }: AskCardProps) {
   }
 
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-attention/40 bg-attention/5 p-3">
+    <section
+      aria-label={ask.question}
+      className="mx-auto mb-2 flex w-full max-w-3xl flex-col gap-2 rounded-xl border border-attention/40 bg-attention/5 p-3 transition-[opacity,translate] duration-200 ease-out starting:opacity-0 motion-safe:starting:translate-y-1"
+    >
       <ItemTitle item={item} />
       {item.note && <p className="text-xs text-muted-foreground">{item.note}</p>}
       <p className="text-sm font-medium">{ask.question}</p>
@@ -176,7 +191,7 @@ function AskCard({ item, ask, environment }: AskCardProps) {
       <Textarea
         aria-label={m.bot_items_answer_label({ item: `#${item.number}` })}
         placeholder={m.bot_items_answer_placeholder()}
-        rows={2}
+        rows={1}
         value={text}
         disabled={isPending}
         onChange={(event) => setText(event.target.value)}
@@ -186,6 +201,6 @@ function AskCard({ item, ask, environment }: AskCardProps) {
         {m.bot_items_send()}
       </Button>
       {error && <FieldError>{error}</FieldError>}
-    </div>
+    </section>
   )
 }

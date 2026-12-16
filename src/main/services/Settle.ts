@@ -9,6 +9,7 @@ import { PullRequests } from "./PullRequests.ts"
 import { Scratch } from "./Scratch.ts"
 import { Settings } from "./Settings.ts"
 import { Terminals } from "./Terminals.ts"
+import { Projects } from "./Projects.ts"
 import { Threads } from "./Threads.ts"
 import { forkPullRequestBranch, Worktrees } from "./Worktrees.ts"
 
@@ -54,6 +55,7 @@ const isOpen = (pullRequest: PullRequest) => pullRequest.status === "open" || pu
 const make = Effect.gen(function* () {
   const settings = yield* Settings
   const threads = yield* Threads
+  const projects = yield* Projects
   const pullRequests = yield* PullRequests
   const sourceControl = yield* SourceControl
   const events = yield* Events
@@ -197,7 +199,12 @@ const make = Effect.gen(function* () {
       )
     }
     if (archive.archiveAfterSettledDays !== null) {
-      yield* Effect.forEach(all, (thread) => archiveIfSettledLong(thread, now), { discard: true })
+      const bots = new Set((yield* projects.list).filter(({ kind }) => kind === "bot").map(({ id }) => id))
+      yield* Effect.forEach(
+        all.filter((thread) => !bots.has(thread.projectId)),
+        (thread) => archiveIfSettledLong(thread, now),
+        { discard: true },
+      )
     }
   }).pipe(Effect.catchCause((cause) => Effect.logWarning("auto settle sweep failed", cause)))
 

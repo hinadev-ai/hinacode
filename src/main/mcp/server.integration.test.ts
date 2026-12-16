@@ -1443,6 +1443,17 @@ layer(testLayer)("bot workers", (it) => {
         project: `demo (${repoB})`,
       })
       expect(listed.some((thread) => thread.id === b)).toBe(false)
+
+      yield* threads.archive(bot)
+      const { projectId } = yield* threads.get(bot)
+      const fresh = yield* threads.create({
+        projectId,
+        title: "After a reset",
+        provider: "claude",
+        model: "claude-opus-5-5",
+      })
+      expect((yield* callFrom(fresh.id, "list_threads")).text).toContain(worker)
+      expect((yield* callFrom(fresh.id, "stop_thread", { threadId: worker })).isError).toBe(false)
       yield* (yield* AgentRunner).interrupt(worker)
     }),
   )
@@ -1464,6 +1475,10 @@ layer(testLayer)("bot workers", (it) => {
       })
       expect(notFolder.isError).toBe(true)
       expect(notFolder.text).toContain("not a folder project")
+
+      const unplaced = yield* callFrom(bot.threadId, "create_thread", { title: "t", prompt: "p" })
+      expect(unplaced.isError).toBe(true)
+      expect(unplaced.text).toContain("Pass `project`")
 
       const missing = yield* callFrom(bot.threadId, "create_thread", {
         title: "t",

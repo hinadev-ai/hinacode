@@ -30,7 +30,7 @@ export type SidePanelViewId =
   | "sidechat"
   | "artifacts"
   | "bot"
-const sidebarTabs = ["inbox", "threads"] as const
+const sidebarTabs = ["inbox", "threads", "bots"] as const
 export type SidebarTab = (typeof sidebarTabs)[number]
 
 type VmPlacement = "panel" | "floating"

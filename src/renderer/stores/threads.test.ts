@@ -6,7 +6,7 @@ import {
   selectInboxThreads,
   selectPinnedThreads,
   selectSnoozedThreads,
-  selectBotThreads,
+  selectBotChat,
   selectProjectListThreads,
   selectThreadsStartedByBot,
   useThreads,
@@ -89,20 +89,10 @@ test("a project's list leaves out settled threads, which the Inbox shelves", () 
   expect(ids(selectProjectListThreads("p1")(settled))).toStrictEqual(["open"])
 })
 
-test("a bot's page lists its own threads and the ones they started elsewhere, latest first", () => {
+test("a bot has one chat, and lists the threads it started elsewhere, latest first", () => {
   const byId = {
     chat: thread("chat", { projectId: "bot", updatedAt: "2026-10-14T01:00:00.000Z" }),
-    settledChat: thread("settledChat", {
-      projectId: "bot",
-      updatedAt: "2026-10-14T02:00:00.000Z",
-      settledAt: "2026-10-14T03:00:00.000Z",
-    }),
     archivedChat: thread("archivedChat", { projectId: "bot", status: "archived" }),
-    sibling: thread("sibling", {
-      projectId: "bot",
-      createdBy: "thread:chat",
-      updatedAt: "2026-10-14T00:00:00.000Z",
-    }),
     worker: thread("worker", { createdBy: "thread:chat", updatedAt: "2026-10-14T01:00:00.000Z" }),
     workerOfArchived: thread("workerOfArchived", {
       createdBy: "thread:archivedChat",
@@ -116,7 +106,7 @@ test("a bot's page lists its own threads and the ones they started elsewhere, la
     unrelated: thread("unrelated", {}),
   }
   const sidechats = { chat: thread("sidechat", { projectId: "bot", sideOf: "chat" }) }
-  expect(ids(selectBotThreads("bot")({ byId }))).toStrictEqual(["settledChat", "chat", "sibling"])
+  expect(selectBotChat("bot")({ byId })?.id).toBe("chat")
   expect(ids(selectThreadsStartedByBot("bot")({ byId, sidechats }))).toStrictEqual([
     "sidechatWorker",
     "workerOfArchived",

@@ -1,12 +1,11 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import { Cause } from "effect"
 import { AsyncResult, Atom } from "effect/reactivity"
-import { type KeyboardEvent, type ReactNode, useEffect, useEffectEvent, useRef } from "react"
+import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useEffectEvent, useRef, useState } from "react"
 import type { Project, PullRequestListItem, RepositoryPullRequests } from "../../../shared/domain.ts"
 import { groupProjects } from "../../../shared/projectGroups.ts"
 import { environmentOf } from "../../lib/environments.ts"
 import { usePanelLayout } from "../../lib/panelLayout.ts"
-import { useContainerWidth } from "../../lib/useContainerWidth.ts"
 import { clampSize, PULL_REQUEST_LIST_BOUNDS, SIDE_PANEL_BOUNDS, type SizeBounds } from "../../lib/panelSize.ts"
 import {
   defaultPullRequestFilters,
@@ -81,6 +80,20 @@ const collectRepositoryOptions = (
   })
 
 const MIN_SPLIT_WIDTH = PULL_REQUEST_LIST_BOUNDS.min + SIDE_PANEL_BOUNDS.min
+
+function useContainerWidth(ref: RefObject<HTMLElement | null>) {
+  const [width, setWidth] = useState<number | null>(null)
+  useEffect(() => {
+    const element = ref.current
+    if (!element) return
+    const measure = () => setWidth(Math.floor(element.getBoundingClientRect().width))
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [ref])
+  return width
+}
 
 export function PullRequestsPage({ url, onSelect }: PullRequestsPageProps) {
   const projects = useAtomValue(projectsAtom)

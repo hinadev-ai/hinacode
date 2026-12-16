@@ -114,7 +114,7 @@ layer(makeTestAppLayer(join(base, "hinacode.sqlite"), { providers, events: recor
     }),
   )
 
-  it.effect("an answer resumes the item and reaches the thread that asked", () =>
+  it.effect("an answer resumes the item and reaches the bot's chat", () =>
     Effect.gen(function* () {
       const items = yield* BotItems
       const { projectId, threadId } = yield* seedBot
@@ -138,13 +138,13 @@ layer(makeTestAppLayer(join(base, "hinacode.sqlite"), { providers, events: recor
     }),
   )
 
-  it.effect("an answer goes to a new chat in the bot when the thread that asked is gone", () =>
+  it.effect("an answer opens a fresh chat after a reset", () =>
     Effect.gen(function* () {
       const items = yield* BotItems
       const sql = yield* SqlClient.SqlClient
       const { projectId, threadId } = yield* seedBot
       const { number } = yield* items.save({ projectId, threadId, title: "Rename", question: "Which name?" })
-      yield* sql`DELETE FROM thread WHERE id = ${threadId}`
+      yield* sql`UPDATE thread SET status = 'archived' WHERE id = ${threadId}`
 
       const answered = yield* items.answer({ projectId, number, text: "Orca" })
 

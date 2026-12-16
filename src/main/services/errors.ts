@@ -154,6 +154,14 @@ export class ThreadBusyError extends Schema.TaggedError<ThreadBusyError>()("Thre
   }
 }
 
+export class BotChatPendingError extends Schema.TaggedError<BotChatPendingError>()("BotChatPendingError", {
+  id: Schema.String,
+}) {
+  override get message(): string {
+    return "Messages are still queued or scheduled in this conversation. Send or remove them first."
+  }
+}
+
 const busyReasons = {
   turn: "a thread is still running in it",
   shared: "another thread still uses it",

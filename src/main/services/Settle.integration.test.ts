@@ -557,6 +557,18 @@ describe("Settle", () => {
       }),
     )
 
+    it.effect("never archives a bot's chat, which would reset the conversation", () =>
+      Effect.gen(function* () {
+        const { threadId } = yield* seedThread({ rootPath: "/archive-bot", kind: "bot" })
+        yield* TestClock.setTime(Date.parse((yield* Threads.use((threads) => threads.get(threadId))).updatedAt))
+        yield* Settle.use((settle) => settle.settle(threadId))
+        yield* Settings.use((settings) => settings.set({ archive: archiveSettings({ archiveAfterSettledDays: 1 }) }))
+        yield* TestClock.adjust("2 days")
+        yield* Settle.use((settle) => settle.sweep)
+        expect(yield* statusOf(threadId)).toBe("idle")
+      }),
+    )
+
     it.effect("archives a settled thread a restart interrupted", () =>
       Effect.gen(function* () {
         const { threadId } = yield* seedThread({ rootPath: "/archive-interrupted" })

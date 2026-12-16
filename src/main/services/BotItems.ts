@@ -3,11 +3,12 @@ import { Context, Effect, Layer, Option, Schema } from "effect"
 import { SqlClient, SqlSchema } from "effect/sql"
 import { BotItem, BotItemStatus, isBotItemOpen } from "../../shared/domain.ts"
 import { AgentRunner, type SendError } from "./AgentRunner.ts"
+import { botChat } from "./botChat.ts"
 import { nowIso } from "./clock.ts"
 import { type CommandError } from "./Git.ts"
 import { Events } from "./Events.ts"
 import { type NotFoundError, type PersistenceError, persistence } from "./errors.ts"
-import { newThreadOptions, newThreadProvider } from "./newThread.ts"
+import { Projects } from "./Projects.ts"
 import { Settings } from "./Settings.ts"
 import { Threads } from "./Threads.ts"
 
@@ -75,9 +76,9 @@ const blankToNull = (text: string | null | undefined) => (text?.trim() ? text.tr
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
   const events = yield* Events
-  const threads = yield* Threads
+  const projects = yield* Projects
   const runner = yield* AgentRunner
-  const settingsContext = yield* Effect.context<Settings>()
+  const chatContext = yield* Effect.context<AgentRunner | Events | Settings | Threads>()
 
   const findAll = SqlSchema.findAll({
     Request: Schema.String,
@@ -180,29 +181,11 @@ const make = Effect.gen(function* () {
       return saved
     })
 
-  const stillThere = (threadId: string) =>
-    threads.get(threadId).pipe(
-      Effect.map((thread) => thread.status !== "archived"),
-      Effect.catchTag("NotFoundError", () => Effect.succeed(false)),
-    )
-
-  const deliver = (item: BotItem, text: string) =>
+  const deliver = (projectId: string, text: string) =>
     Effect.gen(function* () {
-      if (
-        item.threadId !== null &&
-        (yield* runner.steerWhen({ threadId: item.threadId, text, attachments: [], when: stillThere(item.threadId) }))
-      ) {
-        return item.threadId
-      }
-      const provider = yield* Effect.provide(newThreadProvider, settingsContext)
-      const defaults = yield* newThreadOptions(provider).pipe(
-        Effect.provide(settingsContext),
-        Effect.provideService(AgentRunner, runner),
-      )
-      const thread = yield* threads.create({ projectId: item.projectId, title: item.title, provider, ...defaults })
-      yield* events.publish({ type: "thread.updated", thread })
-      yield* runner.send(thread.id, text, [])
-      return thread.id
+      const chat = yield* projects.get(projectId).pipe(Effect.flatMap(botChat), Effect.provide(chatContext))
+      yield* runner.steerWhen({ threadId: chat.id, text, attachments: [], when: Effect.succeed(true) })
+      return chat.id
     })
 
   const answer = ({ projectId, number, text }: BotAnswer) =>
@@ -213,7 +196,7 @@ const make = Effect.gen(function* () {
       }
       const resumed: BotItem = { ...item, status: "in_progress", ask: null, updatedAt: yield* nowIso }
       yield* write(resumed)
-      const threadId = yield* deliver(item, answerMessage(item, item.ask.question, text.trim())).pipe(
+      const threadId = yield* deliver(projectId, answerMessage(item, item.ask.question, text.trim())).pipe(
         Effect.tapError(() => write(item)),
       )
       const answered = { ...resumed, threadId }
