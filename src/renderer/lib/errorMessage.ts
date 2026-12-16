@@ -29,6 +29,9 @@ const byTag: Readonly<Record<string, (detail: string) => string>> = {
   EnvironmentUnauthorized: () => m.error_environment_unauthorized(),
   NoWaitingDeviceError: () => m.error_no_waiting_device(),
   EnvironmentVersionMismatch: (name) => m.error_environment_version_mismatch({ name }),
+  MicrophoneDeniedError: () => m.dictation_microphone_denied(),
+  DictationModelError: (detail) => m.error_dictation_model({ detail }),
+  DictationError: (detail) => m.error_dictation({ detail }),
   Defect: (detail) => m.error_unexpected({ detail }),
 }
 

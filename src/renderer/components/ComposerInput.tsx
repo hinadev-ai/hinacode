@@ -7,6 +7,7 @@ import type { AgentCommand } from "../../shared/agent.ts"
 import type { Artifact } from "../../shared/artifact.ts"
 import type { Thread } from "../../shared/domain.ts"
 import type { MentionableThreads } from "../../shared/mentions.ts"
+import { fitTranscript } from "../../shared/dictation.ts"
 import {
   completionAt,
   type CompletionQuery,
@@ -35,6 +36,7 @@ import { StatusIcon } from "./ThreadPullRequests.tsx"
 
 export interface ComposerInputHandle {
   focus(): void
+  holdPlace(): (text: string) => boolean
 }
 
 interface ComposerInputProps {
@@ -76,6 +78,7 @@ export function ComposerInput({
   const parentRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const lastValueRef = useRef(value)
+  const heldPlaceRef = useRef({ from: 0, to: 0 })
   const [attributes] = useState(() => new Compartment())
   const [caret, setCaret] = useState<number | null>(null)
   const [selected, setSelected] = useState({ start: -1, index: 0 })
@@ -160,6 +163,8 @@ export function ComposerInput({
   const changed = useEffectEvent((update: ViewUpdate) => {
     const text = update.state.doc.toString()
     if (update.docChanged) {
+      const at = update.changes.mapPos(heldPlaceRef.current.to, 1)
+      heldPlaceRef.current = { from: at, to: at }
       lastValueRef.current = text
       if (text !== value) onValueChange(text)
     }
@@ -225,7 +230,31 @@ export function ComposerInput({
       viewRef.current = null
     }
   }, [attributes])
-  useImperativeHandle(ref, () => ({ focus: () => viewRef.current?.focus() }), [])
+  useImperativeHandle(
+    ref,
+    () => ({
+      focus: () => viewRef.current?.focus(),
+      holdPlace: () => {
+        const view = viewRef.current
+        if (view === null) return () => false
+        const { from, to } = view.state.selection.main
+        heldPlaceRef.current = { from, to }
+        return (text) => {
+          if (viewRef.current !== view) return false
+          const { state } = view
+          const place = heldPlaceRef.current
+          const insert = fitTranscript(state.sliceDoc(0, place.from), text, state.sliceDoc(place.to))
+          const caretIsThere = state.selection.main.from === place.from && state.selection.main.to === place.to
+          view.dispatch({
+            changes: { ...place, insert },
+            ...(caretIsThere && { selection: { anchor: place.from + insert.length }, scrollIntoView: true }),
+          })
+          return true
+        }
+      },
+    }),
+    [],
+  )
 
   useEffect(() => {
     const view = viewRef.current

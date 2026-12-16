@@ -17,6 +17,7 @@ import { m } from "../paraglide/messages.js"
 import { focusSidePanel, requestClose, selectSurface, surfaceHost } from "../components/sidePanel/surfaces.ts"
 import { useBrowserTabs } from "../stores/browserTabs.ts"
 import { useLocale } from "../stores/locale.ts"
+import { finishDictation, finishDictationOnRelease, useDictation } from "../stores/dictation.ts"
 import { adjacent, selectThreadTabs, shownSurface, usePanelTabs } from "../stores/panelTabs.ts"
 import { useTerminals } from "../stores/terminals.ts"
 import { selectProjectThreads, useThreads } from "../stores/threads.ts"
@@ -182,6 +183,17 @@ export const commands = [
     title: m.command_composer_focus,
     run: () => useUi.getState().requestComposerFocus(),
     when: "!terminalFocus",
+  },
+  {
+    id: "composer.dictate",
+    defaultKeys: "mod+shift+l",
+    title: m.command_composer_dictate,
+    run: (ctx) => {
+      if (useDictation.getState().current !== null) return void finishDictation()
+      useUi.getState().requestDictation()
+      if (!ctx.fromPalette) finishDictationOnRelease()
+    },
+    experiment: "dictation",
   },
   {
     id: "composer.model",

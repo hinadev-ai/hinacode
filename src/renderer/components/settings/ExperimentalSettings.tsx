@@ -13,6 +13,7 @@ import { errorMessage } from "../../lib/errorMessage.ts"
 import { deviceChecksAtom, deviceHubsAtom, type EnvironmentId, updateSettingsAtom, vmHostAtom } from "../../lib/rpc.ts"
 import { useSettings } from "../../lib/settings.ts"
 import { environmentName, useClouds, useSettingsEnvironment } from "../../lib/environments.ts"
+import { inBrowser } from "../../lib/runtime.ts"
 import { m } from "../../paraglide/messages.js"
 import { Button } from "../ui/button.tsx"
 import { Field, FieldContent, FieldDescription, FieldError, FieldLabel } from "../ui/field.tsx"
@@ -52,6 +53,15 @@ export function ExperimentalSettings() {
       <SettingsGroup>
         <TinyVmSettings experimental={experimental} setExperimental={setExperimental} />
         <DevicesSettings experimental={experimental} setExperimental={setExperimental} />
+        {environment === null && !inBrowser() && (
+          <VmSwitchField
+            id="settings-experimental-dictation"
+            label={m.settings_dictation()}
+            hint={m.settings_dictation_hint()}
+            checked={experimental.dictation}
+            onCheckedChange={(dictation) => void setExperimental({ dictation })}
+          />
+        )}
       </SettingsGroup>
       {error && <FieldError>{error}</FieldError>}
     </SettingsSection>
