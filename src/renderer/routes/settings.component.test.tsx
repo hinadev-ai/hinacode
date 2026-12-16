@@ -89,6 +89,15 @@ const bridge: HinacodeBridge = {
         ? { result: { ...PIXEL, key: "tablet-key", name: "Tablet" } }
         : { error: { tag: "NoWaitingDeviceError", message: "No waiting device shows that code" } }
     }
+    if (method === "appConnections.status")
+      return {
+        result: {
+          url: "https://0123456789abcdef.hinacode.app/mcp",
+          waitingUntil: null,
+          requests: [],
+          connections: [],
+        },
+      }
     if (method === "relayAccount.status") return { result: { state: "signedOut" } }
     if (method === "updates.status") return { result: { current: "1.0.0", state: { type: "idle" } } }
     if (method === "updates.check") return { result: undefined }
@@ -109,7 +118,7 @@ beforeEach(async () => {
   deviceCalls = []
 })
 
-const openConnections = async (environment?: string) => {
+const openSettingsPage = async (pageId: string, environment?: string) => {
   const rootRoute = createRootRoute()
   const settingsRoute = createRoute({
     getParentRoute: () => rootRoute,
@@ -123,7 +132,7 @@ const openConnections = async (environment?: string) => {
   const router = createRouter({
     routeTree: rootRoute.addChildren([settingsRoute]),
     history: createMemoryHistory({
-      initialEntries: [`/settings?page=connections${environment === undefined ? "" : `&environment=${environment}`}`],
+      initialEntries: [`/settings?page=${pageId}${environment === undefined ? "" : `&environment=${environment}`}`],
     }),
   })
   await router.load()
@@ -133,6 +142,8 @@ const openConnections = async (environment?: string) => {
     </RegistryProvider>,
   )
 }
+
+const openConnections = (environment?: string) => openSettingsPage("connections", environment)
 
 const listener = () => page.getByRole("combobox", { name: "Remote listener" })
 
@@ -232,4 +243,14 @@ test("the code a waiting device shows approves it, and a code no device shows sa
     { method: "remote.devices.approve", payload: { code: "AAA-AAA" } },
     { method: "remote.devices.approve", payload: { code: "K7Q-F2M" } },
   ])
+})
+
+test("Apps lives on its own settings page instead of under Connections", async () => {
+  await openConnections()
+  await expect.element(page.getByRole("heading", { name: "Connections" })).toBeVisible()
+  expect(page.getByRole("heading", { name: "Connect an app" }).query()).toBeNull()
+
+  await openSettingsPage("apps")
+  await expect.element(page.getByRole("heading", { name: "Apps" })).toBeVisible()
+  await expect.element(page.getByRole("heading", { name: "Connect an app" })).toBeVisible()
 })

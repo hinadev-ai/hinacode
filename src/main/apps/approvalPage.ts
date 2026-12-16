@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { APP_ICONS, HERMES_PNG } from "./appIcons.ts"
+import { appIconForRequest, HERMES_PNG } from "../../shared/appIcons.ts"
 
 export type PageLocale = "en" | "zh-TW" | "ja"
 
@@ -35,7 +35,7 @@ const COPY: Readonly<Record<PageLocale, Copy>> = {
       "Stay connected until you remove it in HinaCode",
     ],
     signInToApprove: "Sign in to approve",
-    orInApp: "Or approve it in HinaCode, under Settings > Connections > Apps.",
+    orInApp: "Or approve it in HinaCode, under Settings > Apps.",
     approve: "Approve",
     deny: "Deny",
     signedInAs: "Signed in as",
@@ -44,7 +44,7 @@ const COPY: Readonly<Record<PageLocale, Copy>> = {
     signInFailedDetail: "Open the app's sign-in page again, then choose Sign in to approve.",
     signInLost: "Open the app's sign-in page again, then choose Sign in to approve.",
     notStartedTitle: "Start in HinaCode",
-    notStarted: "Open HinaCode, go to Settings > Connections > Apps, choose Copy URL, then connect again.",
+    notStarted: "Open HinaCode, go to Settings > Apps, choose your app, then connect again.",
     brokenLinkTitle: "This link does not work",
     brokenLink: "The app that sent you here has not registered with this HinaCode, or its link is incomplete.",
   },
@@ -59,7 +59,7 @@ const COPY: Readonly<Record<PageLocale, Copy>> = {
       "保持連線，直到你在 HinaCode 中移除它",
     ],
     signInToApprove: "登入並核准",
-    orInApp: "或在 HinaCode 的「設定」>「連線」>「應用程式」中核准。",
+    orInApp: "或在 HinaCode 的「設定」>「應用程式」中核准。",
     approve: "核准",
     deny: "拒絕",
     signedInAs: "登入身分：",
@@ -68,7 +68,7 @@ const COPY: Readonly<Record<PageLocale, Copy>> = {
     signInFailedDetail: "登入時發生問題，請重新開啟應用程式的登入頁面再試一次。",
     signInLost: "請重新開啟應用程式的登入頁面，然後選擇「登入並核准」。",
     notStartedTitle: "請從 HinaCode 開始",
-    notStarted: "開啟 HinaCode，前往「設定」>「連線」>「應用程式」，選擇「複製網址」，然後重新連接。",
+    notStarted: "開啟 HinaCode，前往「設定」>「應用程式」，選擇你的應用程式，然後重新連接。",
     brokenLinkTitle: "此連結無法使用",
     brokenLink: "將你帶到這裡的應用程式尚未向這台 HinaCode 註冊，或連結不完整。",
   },
@@ -83,7 +83,7 @@ const COPY: Readonly<Record<PageLocale, Copy>> = {
       "HinaCode で削除するまで接続を維持",
     ],
     signInToApprove: "サインインして承認",
-    orInApp: "または HinaCode の「設定」>「接続」>「アプリ」で承認することもできます。",
+    orInApp: "または HinaCode の「設定」>「アプリ」で承認することもできます。",
     approve: "承認",
     deny: "拒否",
     signedInAs: "サインイン中：",
@@ -92,7 +92,7 @@ const COPY: Readonly<Record<PageLocale, Copy>> = {
     signInFailedDetail: "サインイン中に問題が発生しました。アプリのサインインページをもう一度開いてお試しください。",
     signInLost: "アプリのサインインページをもう一度開き、「サインインして承認」を選択してください。",
     notStartedTitle: "HinaCode から開始してください",
-    notStarted: "HinaCode を開き、「設定」>「接続」>「アプリ」で「URL をコピー」を選び、もう一度接続してください。",
+    notStarted: "HinaCode を開き、「設定」>「アプリ」でアプリを選んでから、もう一度接続してください。",
     brokenLinkTitle: "このリンクは使用できません",
     brokenLink: "このページを開いたアプリは、この HinaCode に登録されていないか、リンクが不完全です。",
   },
@@ -239,19 +239,8 @@ const CHECK = new Markup(
 
 const brandTile = markup`<span class="tile brand">${HINACODE_MARK}</span>`
 
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"])
-
-const ownsHost = (hostname: string, domains: ReadonlyArray<string>) =>
-  domains.some((domain) => hostname === domain || hostname.endsWith(`.${domain}`))
-
-const iconOf = (appName: string, redirectHost: string) => {
-  const hostname = URL.parse(`http://${redirectHost}`)?.hostname ?? ""
-  if (LOOPBACK_HOSTS.has(hostname)) return APP_ICONS.find(({ name }) => name.test(appName))
-  return APP_ICONS.find(({ domains }) => ownsHost(hostname, domains))
-}
-
 const appTile = (appName: string, redirectHost: string) => {
-  const icon = iconOf(appName, redirectHost)
+  const icon = appIconForRequest(appName, redirectHost)
   if (icon === undefined)
     return markup`<span class="tile letter" aria-hidden="true">${Array.from(appName.trim())[0] ?? "?"}</span>`
   if (icon.paths === undefined) return new Markup(`<span class="tile ${icon.id}" aria-hidden="true"></span>`)

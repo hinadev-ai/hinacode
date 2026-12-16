@@ -531,7 +531,7 @@ describe("app server", () => {
       const clientId = await registered(app)
       const early = await get(app, "/oauth/authorize", authorization(clientId))
       expect(early.status).toBe(409)
-      expect(await early.text()).toContain("Settings &#62; Connections &#62; Apps")
+      expect(await early.text()).toContain("Settings &#62; Apps")
       expect((await status(app)).requests).toEqual([])
     }))
 
