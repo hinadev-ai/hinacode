@@ -78,12 +78,10 @@ test("the thread menu and the header button open a started thread in its own win
   await page.getByRole("menuitem", { name: "Open in new window" }).click()
   await page.getByRole("button", { name: "Open in new window" }).click()
 
-  await expect
-    .poll(windowCalls)
-    .toStrictEqual([
-      { method: "windows.openThread", payload: { threadId: started.id } },
-      { method: "windows.openThread", payload: { threadId: started.id } },
-    ])
+  await expect.poll(windowCalls).toStrictEqual([
+    { method: "windows.openThread", payload: { threadId: started.id } },
+    { method: "windows.openThread", payload: { threadId: started.id } },
+  ])
 })
 
 test("a thread that was never sent has no window to open", async () => {
@@ -105,10 +103,8 @@ test("the main window can bring a thread's window forward or move the thread bac
   await page.getByRole("button", { name: "Show window" }).click()
   await page.getByRole("button", { name: "Move back here" }).click()
 
-  await expect
-    .poll(windowCalls)
-    .toStrictEqual([
-      { method: "windows.openThread", payload: { threadId: started.id } },
-      { method: "windows.closeThread", payload: { threadId: started.id } },
-    ])
+  await expect.poll(windowCalls).toStrictEqual([
+    { method: "windows.openThread", payload: { threadId: started.id } },
+    { method: "windows.closeThread", payload: { threadId: started.id } },
+  ])
 })

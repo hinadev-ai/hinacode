@@ -47,8 +47,7 @@ export const threadWindows = <W extends ThreadWindow>({
   const windows = new Map<string, W>()
   let quitting = false
 
-  const saveAll = () =>
-    save([...windows].map(([threadId, window]) => ({ threadId, bounds: window.getNormalBounds() })))
+  const saveAll = () => save([...windows].map(([threadId, window]) => ({ threadId, bounds: window.getNormalBounds() })))
 
   const changed = () => {
     saveAll()

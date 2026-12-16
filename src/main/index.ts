@@ -3,7 +3,19 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { ARTIFACT_HEADERS, fileResponse } from "@hinacode/artifacts"
-import { app, autoUpdater, BrowserWindow, dialog, net, powerMonitor, protocol, safeStorage, screen, session, shell } from "electron"
+import {
+  app,
+  autoUpdater,
+  BrowserWindow,
+  dialog,
+  net,
+  powerMonitor,
+  protocol,
+  safeStorage,
+  screen,
+  session,
+  shell,
+} from "electron"
 import { Effect, Layer, ManagedRuntime, Option, Schema } from "effect"
 import { makeAppLayer } from "./app.ts"
 import { electronArtifactInspector } from "./artifactInspector.ts"

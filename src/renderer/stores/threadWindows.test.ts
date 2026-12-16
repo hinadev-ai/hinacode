@@ -59,10 +59,7 @@ test("a thread coming back to the main window brings its draft and tabs along", 
   useThreadWindows.getState().replace(["a"])
   typedInThreadWindow("a", "typed in the thread window")
   const tab = { kind: "pull-request", id: "pr:1", mode: "kept", url: "https://github.com/o/r/pull/1" }
-  values.set(
-    TABS,
-    JSON.stringify({ state: { threads: { a: { tabs: [tab], selected: {}, closed: [] } } }, version: 1 }),
-  )
+  values.set(TABS, JSON.stringify({ state: { threads: { a: { tabs: [tab], selected: {}, closed: [] } } }, version: 1 }))
 
   for (const threadId of useThreadWindows.getState().replace([])) {
     reloadThreadDraft(threadId)

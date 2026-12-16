@@ -367,7 +367,9 @@ export const usePanelTabs = create<PanelTabsState>()(
       name: STORAGE_KEY,
       version: 1,
       storage: createJSONStorage(() =>
-        windowRole.kind === "pullRequest" ? notStored : threadPartitionedStorage(window.localStorage, "threads", ownsThread),
+        windowRole.kind === "pullRequest"
+          ? notStored
+          : threadPartitionedStorage(window.localStorage, "threads", ownsThread),
       ),
       partialize: (state) => ({ threads: state.threads }),
       migrate: () => ({ threads: {} }),
@@ -380,6 +382,8 @@ export const usePanelTabs = create<PanelTabsState>()(
 )
 
 export const reloadThreadTabs = (threadId: string) => {
-  const stored = normalizeThreads({ [threadId]: storedThreadEntry(window.localStorage, STORAGE_KEY, "threads", threadId) })
+  const stored = normalizeThreads({
+    [threadId]: storedThreadEntry(window.localStorage, STORAGE_KEY, "threads", threadId),
+  })
   usePanelTabs.setState((state) => ({ threads: { ...state.threads, [threadId]: stored[threadId] ?? NO_TABS } }))
 }

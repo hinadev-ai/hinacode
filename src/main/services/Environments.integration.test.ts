@@ -247,7 +247,12 @@ beforeAll(async () => {
       yield* Effect.never
     }).pipe(Effect.scoped),
   )
-  registerIpc(desktop, appUrl, { openPullRequest: () => {}, openThread: () => {}, closeThread: () => {}, threadIds: () => [] })
+  registerIpc(desktop, appUrl, {
+    openPullRequest: () => {},
+    openThread: () => {},
+    closeThread: () => {},
+    threadIds: () => [],
+  })
 })
 
 afterAll(async () => {

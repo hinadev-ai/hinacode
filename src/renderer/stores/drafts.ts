@@ -2,12 +2,7 @@ import { create } from "zustand"
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware"
 import type { Attachment, LineComment } from "../../shared/domain.ts"
 import { formatReplyQuote, type ReplyQuote } from "../lib/replyQuote.ts"
-import {
-  storedEntries,
-  storedThreadEntry,
-  threadPartitionedStorage,
-  withForeignEntries,
-} from "../lib/threadStorage.ts"
+import { storedEntries, storedThreadEntry, threadPartitionedStorage, withForeignEntries } from "../lib/threadStorage.ts"
 import { windowRole } from "../lib/windowEntry.ts"
 import { ownsThread } from "./threadWindows.ts"
 
@@ -206,7 +201,9 @@ export const useDrafts = create<DraftsState>()(
 )
 
 export const reloadThreadDraft = (threadId: string) => {
-  const stored = restoredDrafts({ byThreadId: { [threadId]: storedThreadEntry(localStorage, STORAGE_KEY, "byThreadId", threadId) } })
+  const stored = restoredDrafts({
+    byThreadId: { [threadId]: storedThreadEntry(localStorage, STORAGE_KEY, "byThreadId", threadId) },
+  })
   useDrafts.setState((state) => ({ byThreadId: withDraft(state.byThreadId, threadId, stored[threadId] ?? emptyDraft) }))
 }
 
