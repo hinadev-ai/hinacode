@@ -61,7 +61,7 @@ export const threadFolder = (project: Pick<Project, "kind" | "rootPath">, thread
 export const WorktreeStatus = Schema.Literals(["preparing", "ready", "failed", "removed"])
 export type WorktreeStatus = typeof WorktreeStatus.Type
 
-export const SetupNotice = Schema.Literals(["backgroundOutput", "timedOut"])
+export const SetupNotice = Schema.Literals(["backgroundOutput", "timedOut", "restoreFailed"])
 export type SetupNotice = typeof SetupNotice.Type
 
 export const KeyringBackend = Schema.Literals(["keychain", "dpapi", "libsecret", "kwallet", "none"])
@@ -1260,6 +1260,11 @@ export const Routine = Schema.Struct({
   updatedAt: Timestamp,
 })
 export type Routine = typeof Routine.Type
+
+const ROUTINE_AUTHOR = "routine:"
+export const routineAuthor = (routineId: string) => `${ROUTINE_AUTHOR}${routineId}`
+export const routineIdOf = ({ createdBy }: Pick<Thread, "createdBy">) =>
+  createdBy.startsWith(ROUTINE_AUTHOR) ? createdBy.slice(ROUTINE_AUTHOR.length) : null
 
 export const BotItemStatus = Schema.Literals(["in_progress", "waiting", "needs_you", "done", "cancelled"])
 export type BotItemStatus = typeof BotItemStatus.Type
