@@ -36,6 +36,7 @@ import { MuseProvider } from "./agents/muse/index.ts"
 import { OpencodeProvider } from "./agents/opencode/index.ts"
 import { PiProvider } from "./agents/pi/index.ts"
 import { AntigravityProvider } from "./agents/antigravity/index.ts"
+import { SakanaProvider } from "./agents/sakana/index.ts"
 import { MagpieProvider } from "./agents/magpie/index.ts"
 import { AgentError, type AgentProvider, type Wake } from "./agents/provider.ts"
 import { registerIpc } from "./ipc.ts"
@@ -331,6 +332,7 @@ const providers = Layer.mergeAll(
   Layer.succeed(MagpieProvider, scriptedProvider("magpie")),
   Layer.succeed(PiProvider, scriptedProvider("pi")),
   Layer.succeed(AntigravityProvider, scriptedProvider("antigravity")),
+  Layer.succeed(SakanaProvider, scriptedProvider("sakana")),
 )
 
 const makeLayer = (dbPath: string) => makeTestAppLayer(dbPath, { providers })
@@ -1154,6 +1156,7 @@ describe("plan limits over rpc", () => {
       { provider: "magpie", accountId: null, limits: null },
       { provider: "pi", accountId: null, limits: null },
       { provider: "antigravity", accountId: null, limits: null },
+      { provider: "sakana", accountId: null, limits: null },
     ])
   })
 })

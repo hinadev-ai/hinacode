@@ -889,6 +889,7 @@ export const perProvider = <S extends Schema.Top>(value: S, fallback: S["Encoded
     magpie: field,
     pi: field,
     antigravity: field,
+    sakana: field,
   })
 }
 
@@ -900,6 +901,7 @@ const eachProvider = <A>(value: A): Record<ProviderId, A> => ({
   magpie: value,
   pi: value,
   antigravity: value,
+  sakana: value,
 })
 
 export const DEFAULT_BRANCH_NAMING_INSTRUCTIONS = "Start with hinacode/."
@@ -1284,6 +1286,11 @@ export const Routine = Schema.Struct({
   updatedAt: Timestamp,
 })
 export type Routine = typeof Routine.Type
+
+const ROUTINE_AUTHOR = "routine:"
+export const routineAuthor = (routineId: string) => `${ROUTINE_AUTHOR}${routineId}`
+export const routineIdOf = ({ createdBy }: Pick<Thread, "createdBy">) =>
+  createdBy.startsWith(ROUTINE_AUTHOR) ? createdBy.slice(ROUTINE_AUTHOR.length) : null
 
 export const BotItemStatus = Schema.Literals(["in_progress", "waiting", "needs_you", "done", "cancelled"])
 export type BotItemStatus = typeof BotItemStatus.Type

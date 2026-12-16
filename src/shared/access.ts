@@ -21,6 +21,7 @@ const behaviors: Record<ProviderId, Record<AccessMode, AccessBehavior>> = {
   opencode: { supervised: "askEveryTool", auto: "acceptEdits", full: "bypass" },
   pi: { supervised: "askUnlessReadOnly", auto: "acceptEdits", full: "bypass" },
   antigravity: { supervised: "askEditsAndCommands", auto: "acceptEdits", full: "bypass" },
+  sakana: { supervised: "askEditsAndCommands", auto: "autoApprovesSafeActions", full: "bypass" },
 }
 
 export const accessBehavior = (

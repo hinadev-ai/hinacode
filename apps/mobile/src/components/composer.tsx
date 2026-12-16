@@ -645,6 +645,7 @@ export const providers: Record<ProviderId, { label: string; icon: IconName }> = 
   magpie: { label: copy("mobile_provider_magpie"), icon: "MagpieMark" },
   pi: { label: copy("mobile_provider_pi"), icon: "PiMark" },
   antigravity: { label: copy("mobile_provider_antigravity"), icon: "AntigravityMark" },
+  sakana: { label: copy("mobile_provider_sakana"), icon: "SakanaMark" },
 }
 
 const effortLabels: Record<string, string> = {

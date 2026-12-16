@@ -59,11 +59,12 @@ import antigravityProvider from "./migrations/0057_antigravity_provider.ts"
 import botProjectKind from "./migrations/0058_bot_project_kind.ts"
 import botItem from "./migrations/0059_bot_item.ts"
 import worktreeArchivedHead from "./migrations/0060_worktree_archived_head.ts"
-import worktreeRepositories from "./migrations/0061_worktree_repositories.ts"
-import projectRepositories from "./migrations/0062_project_repositories.ts"
-import worktreeLinks from "./migrations/0063_worktree_links.ts"
-import worktreeSetupEntries from "./migrations/0064_worktree_setup_entries.ts"
-import projectLastRepositories from "./migrations/0065_project_last_repositories.ts"
+import sakanaProvider from "./migrations/0061_sakana_provider.ts"
+import worktreeRepositories from "./migrations/0062_worktree_repositories.ts"
+import projectRepositories from "./migrations/0063_project_repositories.ts"
+import worktreeLinks from "./migrations/0064_worktree_links.ts"
+import worktreeSetupEntries from "./migrations/0065_worktree_setup_entries.ts"
+import projectLastRepositories from "./migrations/0066_project_last_repositories.ts"
 
 const run = Migrator.make({})
 
@@ -128,11 +129,12 @@ export const runMigrations = run({
     "58_bot_project_kind": botProjectKind,
     "59_bot_item": botItem,
     "60_worktree_archived_head": worktreeArchivedHead,
-    "61_worktree_repositories": worktreeRepositories,
-    "62_project_repositories": projectRepositories,
-    "63_worktree_links": worktreeLinks,
-    "64_worktree_setup_entries": worktreeSetupEntries,
-    "65_project_last_repositories": projectLastRepositories,
+    "61_sakana_provider": sakanaProvider,
+    "62_worktree_repositories": worktreeRepositories,
+    "63_project_repositories": projectRepositories,
+    "64_worktree_links": worktreeLinks,
+    "65_worktree_setup_entries": worktreeSetupEntries,
+    "66_project_last_repositories": projectLastRepositories,
   }),
 }).pipe(
   Effect.tap((ran) =>

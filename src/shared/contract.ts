@@ -627,6 +627,10 @@ export const RpcMethods = {
     Schema.Struct({ endpoint: Schema.NullOr(Schema.String), key: Schema.NullOr(Schema.String) }),
     Schema.Void,
   ),
+  "sakana.test": rpc(
+    Schema.Struct({ key: Schema.NullOr(Schema.String) }),
+    Schema.Struct({ models: Schema.Number, source: Schema.Literals(["apiKey", "cli"]) }),
+  ),
   "agents.update": rpc(Schema.Struct({ provider: UpdatableProviderId }), Schema.String),
   "limits.list": rpc(Schema.Void, Schema.Array(AccountLimits)),
   "accounts.list": rpc(Schema.Void, Schema.Array(AgentProfile)),
@@ -1117,6 +1121,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "agents.binaries": "read",
   "magpie.test": "read",
   "magpie.saveKey": "mutation",
+  "sakana.test": "read",
   "agents.update": "mutation",
   "limits.list": "read",
   "accounts.list": "read",

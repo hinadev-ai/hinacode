@@ -27,6 +27,7 @@ import { MuseProvider } from "../agents/muse/index.ts"
 import { OpencodeProvider } from "../agents/opencode/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
+import { SakanaProvider } from "../agents/sakana/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import { AgentError, type AgentProvider, type SessionInput, type SteerPriority, type Wake } from "../agents/provider.ts"
 import * as Db from "../db/client.ts"
@@ -193,6 +194,7 @@ const withPreparingThread = async (
     magpie: wakeQueue(),
     pi: wakeQueue(),
     antigravity: wakeQueue(),
+    sakana: wakeQueue(),
   }
   const domain = Layer.mergeAll(
     Threads.layer.pipe(
@@ -464,6 +466,7 @@ const withPreparingThread = async (
             Layer.succeed(MagpieProvider, provider("magpie")),
             Layer.succeed(PiProvider, provider("pi")),
             Layer.succeed(AntigravityProvider, provider("antigravity")),
+            Layer.succeed(SakanaProvider, provider("sakana")),
             Layer.succeed(Secrets, Context.get(context, Secrets)),
             Layer.succeed(McpCredentials, {
               connectionFor: () =>

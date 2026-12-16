@@ -17,6 +17,17 @@ Feature: Routines
     When I run the routine "standup" now
     Then the run history of "standup" links to the thread it started
 
+  Scenario: A run lists the routine's other runs, and the sidebar keeps only the newest
+    Given the routine "standup" has the settled runs "Monday" and "Tuesday"
+    When I open the sidebar tab "Inbox"
+    And I expand the Settled threads
+    Then the sidebar lists the thread "Tuesday"
+    And the sidebar does not list the thread "Monday"
+    When I open the thread "Tuesday" from the sidebar
+    Then the overview lists 2 runs of "standup", with run 1 open
+    When I open run 2 from the overview
+    Then the overview lists 2 runs of "standup", with run 2 open
+
   Scenario: The webhook accepts the secret as a bearer token and rejects a wrong one
     When I get a new webhook secret for "standup"
     And a delivery for "standup" with the secret as a bearer token arrives
