@@ -1,11 +1,13 @@
-import { useAtomSet, useAtomValue } from "@effect/atom-react"
+import { useAtomRefresh, useAtomSet, useAtomValue } from "@effect/atom-react"
+import { Cause } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { type KeyboardEvent, startTransition, useActionState, useState } from "react"
+import { type KeyboardEvent, type ReactNode, startTransition, useActionState, useState } from "react"
 import { type BotItem, type BotItemStatus, isBotItemOpen, type Thread } from "../../../shared/domain.ts"
 import { useThreadEnvironment } from "../../lib/environments.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
 import { answerBotAtom, botItemsAtom, type EnvironmentId } from "../../lib/rpc.ts"
 import { m } from "../../paraglide/messages.js"
+import { ErrorNotice } from "../ErrorNotice.tsx"
 import { Button } from "../ui/button.tsx"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx"
 import { FieldError } from "../ui/field.tsx"
@@ -21,14 +23,52 @@ const sectionTitle = {
   waiting: m.bot_items_waiting,
 } satisfies Partial<Record<BotItemStatus, () => string>>
 
+export const useBotItems = (environment: EnvironmentId, projectId: string) =>
+  AsyncResult.getOrElse(useAtomValue(botItemsAtom(environment, projectId)), () => noItems)
+
 export function BotView({ thread }: { thread: Thread }) {
   const environment = useThreadEnvironment(thread.id)
-  const items = AsyncResult.getOrElse(useAtomValue(botItemsAtom(environment, thread.projectId)), () => noItems)
+  return (
+    <ViewBody>
+      <BotItems
+        environment={environment}
+        projectId={thread.projectId}
+        empty={<p className="text-sm text-muted-foreground">{m.bot_items_empty()}</p>}
+      />
+    </ViewBody>
+  )
+}
+
+interface BotItemsProps {
+  readonly environment: EnvironmentId
+  readonly projectId: string
+  readonly empty: ReactNode
+}
+
+export function BotItems({ environment, projectId, empty }: BotItemsProps) {
+  const result = useAtomValue(botItemsAtom(environment, projectId))
+  const refresh = useAtomRefresh(botItemsAtom(environment, projectId))
+  const items = AsyncResult.getOrElse(result, () => noItems)
+
+  if (AsyncResult.isFailure(result)) {
+    return (
+      <div className="flex flex-col items-start gap-2">
+        <ErrorNotice cause={Cause.squash(result.cause)} describe={(message) => m.bot_items_load_failed({ message })} />
+        <Button variant="outline" size="sm" onClick={refresh}>
+          {m.common_retry()}
+        </Button>
+      </div>
+    )
+  }
+  if (items.length === 0) return empty
+  return <BotItemSections items={items} environment={environment} />
+}
+
+function BotItemSections({ items, environment }: { items: ReadonlyArray<BotItem>; environment: EnvironmentId }) {
   const closed = items.filter((item) => !isBotItemOpen(item))
 
   return (
-    <ViewBody>
-      {items.length === 0 && <p className="text-sm text-muted-foreground">{m.bot_items_empty()}</p>}
+    <>
       {(["needs_you", "in_progress", "waiting"] as const).map((status) => {
         const shown = items.filter((item) => item.status === status)
         return (
@@ -69,7 +109,7 @@ export function BotView({ thread }: { thread: Thread }) {
           </CollapsibleContent>
         </Collapsible>
       )}
-    </ViewBody>
+    </>
   )
 }
 

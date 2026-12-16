@@ -49,10 +49,18 @@ const pullRequestsRoute = createRoute({
     typeof search.url === "string" ? { url: search.url } : {},
 })
 
+const botsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/bots",
+  component: lazyRouteComponent(() => import("./routes/bots.tsx"), "BotsRoute"),
+  validateSearch: (search: Record<string, unknown>): { bot?: string } =>
+    typeof search.bot === "string" ? { bot: search.bot } : {},
+})
+
 const LOCATION_KEY = "hinacode.location"
 
 export const router = createRouter({
-  routeTree: rootRoute.addChildren([homeRoute, threadRoute, settingsRoute, pullRequestsRoute]),
+  routeTree: rootRoute.addChildren([homeRoute, threadRoute, settingsRoute, pullRequestsRoute, botsRoute]),
   history: createMemoryHistory({ initialEntries: [localStorage.getItem(LOCATION_KEY) ?? "/"] }),
 })
 

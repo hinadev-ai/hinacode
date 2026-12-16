@@ -30,7 +30,6 @@ import { type InboxGroup, inboxGroup, rowState } from "../../shared/threadStatus
 import { askingThreadsAtom, pullRequestAttentionsAtom } from "../lib/rpc.ts"
 import { useBackgroundTasks } from "../stores/backgroundTasks.ts"
 import { useSending } from "../stores/sending.ts"
-import { type Draft, hasContent, useDrafts } from "../stores/drafts.ts"
 import { useUnseen } from "../stores/unseen.ts"
 import { loadAllPullRequestsAtom, usePullRequests } from "../stores/pullRequests.ts"
 import { SIDEBAR_BOUNDS, SIDEBAR_DEFAULT_WIDTH } from "../lib/panelSize.ts"
@@ -56,7 +55,6 @@ import { returnFocus, type SidebarTab, useUi } from "../stores/ui.ts"
 import { CloudMark } from "./CloudMark.tsx"
 import { GroupNameDialog } from "./GroupNameDialog.tsx"
 import { WorkspaceSash } from "./WorkspaceSash.tsx"
-import { BotDialog } from "./BotDialog.tsx"
 import { ProjectDialog } from "./ProjectDialog.tsx"
 import { ProjectIcon } from "./ProjectIcon.tsx"
 import {
@@ -110,6 +108,7 @@ import { ScrollArea } from "./ui/scroll-area.tsx"
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs.tsx"
 import { projectName } from "../lib/projectName.ts"
+import { includes, type Query, useDraftTitles, useWrittenDrafts, writtenDrafts } from "../lib/writtenDrafts.ts"
 
 export function Sidebar({
   compact,
@@ -134,8 +133,6 @@ export function Sidebar({
   const setQuery = useUi((state) => state.setSidebarQuery)
   const setSidebarWidth = useUi((state) => state.setSidebarWidth)
   const addProjectButtonRef = useRef<HTMLButtonElement>(null)
-  const newBotButtonRef = useRef<HTMLButtonElement>(null)
-  const [newBotOpen, setNewBotOpen] = useState(false)
   const router = useRouter()
 
   useEffect(() => router.subscribe("onResolved", () => setOverlayOpen(false)), [router, setOverlayOpen])
@@ -201,6 +198,10 @@ export function Sidebar({
               <InboxTabTrigger />
               <SidebarTabTrigger value="threads" icon={ChatIcon} label={m.sidebar_tab_threads()} />
             </TabsList>
+            <Link to="/bots" className={cn(sidebarTabClass, "flex items-center")}>
+              <RobotIcon aria-hidden className="shrink-0" />
+              <span className="truncate">{m.bots_title()}</span>
+            </Link>
             <Link to="/settings" search={{ page: "routines" }} className={cn(sidebarTabClass, "flex items-center")}>
               <BoltIcon aria-hidden className="shrink-0" />
               <span className="truncate">{m.settings_routines()}</span>
@@ -225,27 +226,15 @@ export function Sidebar({
               <SectionHeading
                 title={m.sidebar_projects()}
                 action={
-                  <>
-                    <Button
-                      ref={newBotButtonRef}
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={m.sidebar_new_bot()}
-                      title={m.sidebar_new_bot()}
-                      onClick={() => setNewBotOpen(true)}
-                    >
-                      <RobotIcon aria-hidden />
-                    </Button>
-                    <Button
-                      ref={addProjectButtonRef}
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={m.sidebar_add_project()}
-                      onClick={() => setAddProjectOpen(true)}
-                    >
-                      <FolderAddIcon aria-hidden />
-                    </Button>
-                  </>
+                  <Button
+                    ref={addProjectButtonRef}
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={m.sidebar_add_project()}
+                    onClick={() => setAddProjectOpen(true)}
+                  >
+                    <FolderAddIcon aria-hidden />
+                  </Button>
                 }
               />
               <ProjectList
@@ -265,7 +254,6 @@ export function Sidebar({
         environment={addProjectEnvironment}
         finalFocus={returnFocus}
       />
-      <BotDialog open={newBotOpen} onOpenChange={setNewBotOpen} finalFocus={newBotButtonRef} />
       {!compact && sidebarOpen && !replaced && (
         <WorkspaceSash
           label={m.sidebar_resize()}
@@ -293,10 +281,6 @@ export function Sidebar({
     </Dialog>
   )
 }
-
-type Query = string
-
-const includes = (text: string, query: Query) => text.toLocaleLowerCase().includes(query)
 
 const projectThreads = (state: Pick<ThreadsState, "byId">, projects: ReadonlyArray<Project>, query: Query) =>
   selectProjectListThreads(...projects.map((project) => project.id))(state).filter(
@@ -434,47 +418,6 @@ function SidebarTabTrigger({
       )}
     </TabsTrigger>
   )
-}
-
-const draftTitle = (draft: Draft) =>
-  draft.text
-    .split("\n")
-    .map((line) => line.trim())
-    .find((line) => line !== "") ?? m.thread_draft_title()
-
-const useDraftTitles = (): Readonly<Record<string, string>> => {
-  const draftThreads = useThreads((state) => state.drafts)
-  return useDrafts(
-    useShallow((state) =>
-      Object.fromEntries(
-        Object.keys(draftThreads).flatMap((threadId) => {
-          const draft = state.byThreadId[threadId]
-          return draft && hasContent(draft) ? [[threadId, draftTitle(draft)]] : []
-        }),
-      ),
-    ),
-  )
-}
-
-const writtenDrafts = (
-  threads: ThreadsState["drafts"],
-  titles: Readonly<Record<string, string>>,
-  projects: ReadonlyArray<Project>,
-  query: Query,
-) =>
-  Object.values(threads)
-    .flatMap((thread) => {
-      const title = titles[thread.id]
-      const project = projects.find((candidate) => candidate.id === thread.projectId)
-      if (title === undefined || project === undefined) return []
-      return includes(projectName(project), query) || includes(title, query) ? [{ thread, title }] : []
-    })
-    .toSorted((a, b) => b.thread.createdAt.localeCompare(a.thread.createdAt))
-
-function useWrittenDrafts(projects: ReadonlyArray<Project>, query: Query) {
-  const titles = useDraftTitles()
-  const threads = useThreads((state) => state.drafts)
-  return writtenDrafts(threads, titles, projects, query)
 }
 
 function useInboxGroups(threads: ReadonlyArray<Thread>) {
@@ -811,7 +754,9 @@ function ProjectList({ query, onAddProject, focusAfterDelete }: ProjectListProps
   const projects = useAtomValue(projectsAtom)
   const refresh = useAtomRefresh(projectsAtom)
   const [listRef] = useAutoAnimate<HTMLUListElement>(projectListMotion)
-  const groups = groupProjects(useFilteredProjects(AsyncResult.getOrElse(projects, () => [])))
+  const groups = groupProjects(
+    useFilteredProjects(AsyncResult.getOrElse(projects, () => []).filter((project) => project.kind !== "bot")),
+  )
   const draftTitles = useDraftTitles()
   const shownKeys = useThreads(
     useShallow((state) =>
@@ -1032,8 +977,6 @@ function ProjectGroup({ group, query, nested, focusAfterDelete }: ProjectGroupPr
               <CloudMark cloud={cloud} id={cloudMarkId} className="size-4" />
             ) : first.kind === "chats" ? (
               <ChatIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-            ) : first.kind === "bot" ? (
-              <RobotIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
             ) : (
               <FolderIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
             )}

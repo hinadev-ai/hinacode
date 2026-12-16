@@ -1,6 +1,7 @@
 import type { LegendListRef } from "@legendapp/list/react"
 import { useAtomValue } from "@effect/atom-react"
 import { cn } from "cn"
+import { Link } from "@tanstack/react-router"
 import { AsyncResult } from "effect/reactivity"
 import { type ReactNode, type RefObject, useEffect, useRef } from "react"
 import { useShallow } from "zustand/react/shallow"
@@ -149,7 +150,17 @@ function ThreadBreadcrumb({ thread, agent }: { thread: Thread; agent: string | u
         </li>
         {project && (
           <li dir="auto" className="max-w-48 shrink-0 truncate text-muted-foreground" title={projectName(project)}>
-            {projectName(project)}
+            {project.kind === "bot" ? (
+              <Link
+                to="/bots"
+                search={{ bot: project.id }}
+                className="rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {project.name}
+              </Link>
+            ) : (
+              projectName(project)
+            )}
           </li>
         )}
         <li className="flex min-w-0 items-center gap-1.5">
