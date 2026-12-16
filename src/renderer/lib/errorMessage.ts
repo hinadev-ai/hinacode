@@ -7,6 +7,7 @@ const byTag: Readonly<Record<string, (detail: string) => string>> = {
   AccountInUseError: () => m.error_account_in_use(),
   PersistenceError: () => m.error_persistence(),
   ProjectPathTakenError: () => m.error_project_path_taken(),
+  BotNameInvalidError: () => m.error_bot_name_invalid(),
   ProjectRootInvalidError: () => m.error_project_root_invalid(),
   ProjectRootDeniedError: () => m.error_project_root_denied(),
   ProjectInWslError: () => m.error_project_in_wsl(),

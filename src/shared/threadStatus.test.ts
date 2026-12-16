@@ -23,6 +23,11 @@ it("shows background work instead of a finished turn, but not instead of a faile
   expect(rowState("running", true, undefined, undefined)).toBe("running")
 })
 
+it("shows a bot's open question on an idle thread ahead of its unopened result", () => {
+  expect(rowState("idle", false, "completed", "conflicting", true)).toBe("needs_you")
+  expect(rowState("running", false, undefined, undefined, true)).toBe("running")
+})
+
 const fine = { status: "open", checks: "passing", review: null, mergeable: "mergeable" } as const
 
 it("names the most urgent reason across a thread's open pull requests", () => {

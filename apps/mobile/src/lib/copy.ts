@@ -17,6 +17,7 @@ type Key = Extract<
   | `vm_${string}`
   | `routines_${string}`
   | `usage_${string}`
+  | `secret_request_${string}`
   | "tool_status_error"
   | "tool_status_denied"
   | "tool_kind_plan"

@@ -17,6 +17,7 @@ const history = (approvals: readonly ApprovalRequest[], questions: readonly Ques
   loadingEarlier: false,
   approvals,
   questions,
+  secretRequests: [],
 })
 const ids = (threads: readonly Thread[]) => threads.map((existing) => existing.id)
 

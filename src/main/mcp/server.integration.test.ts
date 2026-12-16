@@ -36,6 +36,7 @@ import * as ArtifactInspector from "../services/ArtifactInspector.ts"
 import * as Artifacts from "../services/Artifacts.ts"
 import * as Attachments from "../services/Attachments.ts"
 import * as AgentAccounts from "../services/AgentAccounts.ts"
+import * as BotItems from "../services/BotItems.ts"
 import { AgentRunner, layer as runnerLayer } from "../services/AgentRunner.ts"
 import { ThreadNaming } from "../services/ThreadNaming.ts"
 import { Events, PushBroadcast } from "../services/Events.ts"
@@ -240,7 +241,7 @@ const domain = Layer.mergeAll(
   linearLayer.pipe(Layer.provide(core)),
   RemoteAccessLayer.pipe(Layer.provide(core)),
 )
-const agents = runnerLayer.pipe(Layer.provideMerge(domain))
+const agents = BotItems.layer.pipe(Layer.provideMerge(runnerLayer.pipe(Layer.provideMerge(domain))))
 const testLayer = Layer.mergeAll(serverLayer.pipe(Layer.provide(Layer.mergeAll(agents, stubs))), agents, seeded).pipe(
   Layer.provideMerge(SourceControl.layer),
   Layer.provideMerge(Layer.mergeAll(stubs, Git.layer)),
@@ -1408,6 +1409,157 @@ layer(testLayer)("thread controls", (it) => {
         const result = yield* callFrom(a, name, { threadId: a, prompt: "x" })
         expect(result.isError).toBe(true)
         expect(result.text).toContain("own turn")
+      }
+    }),
+  )
+})
+
+const seedBot = Effect.suspend(() => seedThread({ rootPath: mkdtempSync(join(repos, "bot-")), kind: "bot" }))
+
+layer(testLayer)("bot workers", (it) => {
+  it.effect("a bot thread starts a worker in a folder project and finds it again", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { b } = yield* Seeded
+      const bot = (yield* seedBot).threadId
+      const target = (yield* threads.get(b)).projectId
+      const created = yield* callFrom(bot, "create_thread", {
+        title: "Fix login",
+        prompt: "Fix the flaky login test",
+        project: target,
+      })
+      expect(created.isError).toBe(false)
+      const worker = createdThreadId(created.text)!
+      expect(yield* threads.get(worker)).toMatchObject({
+        projectId: target,
+        createdBy: `thread:${bot}`,
+        parentId: bot,
+        status: "running",
+      })
+
+      const listed = JSON.parse((yield* callFrom(bot, "list_threads")).text) as Array<{ id: string; project?: string }>
+      expect(listed.find((thread) => thread.id === worker)).toMatchObject({
+        title: "Fix login",
+        project: `demo (${repoB})`,
+      })
+      expect(listed.some((thread) => thread.id === b)).toBe(false)
+      yield* (yield* AgentRunner).interrupt(worker)
+    }),
+  )
+
+  it.effect("only a bot thread may pass project, and only a folder project on this machine", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { a, b } = yield* Seeded
+      const bot = yield* seedBot
+      const target = (yield* threads.get(b)).projectId
+      const notBot = yield* callFrom(a, "create_thread", { title: "t", prompt: "p", project: target })
+      expect(notBot.isError).toBe(true)
+      expect(notBot.text).toContain("Only a bot")
+
+      const notFolder = yield* callFrom(bot.threadId, "create_thread", {
+        title: "t",
+        prompt: "p",
+        project: bot.projectId,
+      })
+      expect(notFolder.isError).toBe(true)
+      expect(notFolder.text).toContain("not a folder project")
+
+      const missing = yield* callFrom(bot.threadId, "create_thread", {
+        title: "t",
+        prompt: "p",
+        project: "project-gone",
+      })
+      expect(missing.isError).toBe(true)
+      expect(missing.text).toContain("No project has id project-gone")
+
+      const both = yield* callFrom(bot.threadId, "create_thread", {
+        title: "t",
+        prompt: "p",
+        project: target,
+        machine: "machine-elsewhere",
+      })
+      expect(both.isError).toBe(true)
+      expect(both.text).toContain("`machine`")
+    }),
+  )
+
+  it.effect("a bot sends to, waits for and stops its worker in another project", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { b } = yield* Seeded
+      const bot = (yield* seedBot).threadId
+      const created = yield* callFrom(bot, "create_thread", {
+        title: "Worker",
+        prompt: "Reply Done. after 2 minutes",
+        project: (yield* threads.get(b)).projectId,
+      })
+      const worker = createdThreadId(created.text)!
+      const waited = yield* settled(yield* Effect.forkChild(callFrom(bot, "wait_for_thread", { threadId: worker })))
+      expect(assistantReply(waited.text)).toContain("Done.")
+
+      const sent = yield* callFrom(bot, "send_to_thread", { threadId: worker, prompt: "Now open the pull request" })
+      expect(sent.text).toBe(`Started a new turn on thread ${worker}.`)
+      const stopped = yield* callFrom(bot, "stop_thread", { threadId: worker })
+      expect(stopped.text).toBe(`Interrupted thread ${worker}.`)
+    }),
+  )
+
+  it.effect("a bot cannot steer a thread of another project that it did not create", () =>
+    Effect.gen(function* () {
+      const { b } = yield* Seeded
+      const bot = (yield* seedBot).threadId
+      for (const name of ["send_to_thread", "stop_thread"]) {
+        const result = yield* callFrom(bot, name, { threadId: b, prompt: "x" })
+        expect(result.isError).toBe(true)
+        expect(result.text).toContain(`Thread ${b} is not in this project`)
+      }
+    }),
+  )
+})
+
+layer(testLayer)("bot items", (it) => {
+  it.effect("a bot thread saves items, asks with save_bot_item and lists open ones", () =>
+    Effect.gen(function* () {
+      const bot = (yield* seedBot).threadId
+      const created = yield* callFrom(bot, "save_bot_item", { title: "Fix login", status: "in_progress" })
+      expect(created).toMatchObject({ isError: false, text: expect.stringContaining("#1") })
+
+      const asked = yield* callFrom(bot, "save_bot_item", {
+        number: 1,
+        question: "Merge now or wait for review?",
+        options: ["Merge now", "Wait"],
+      })
+      expect(asked.isError).toBe(false)
+      yield* callFrom(bot, "save_bot_item", { title: "Old chore", status: "done" })
+
+      const open = JSON.parse((yield* callFrom(bot, "list_bot_items")).text) as Array<Record<string, unknown>>
+      expect(open).toStrictEqual([
+        expect.objectContaining({
+          number: 1,
+          status: "needs_you",
+          question: "Merge now or wait for review?",
+          options: ["Merge now", "Wait"],
+        }),
+      ])
+      const all = JSON.parse((yield* callFrom(bot, "list_bot_items", { all: true })).text) as Array<unknown>
+      expect(all).toHaveLength(2)
+
+      const missing = yield* callFrom(bot, "save_bot_item", { number: 9, status: "done" })
+      expect(missing).toMatchObject({ isError: true, text: expect.stringContaining("#9") })
+    }),
+  )
+
+  it.effect("bot item tools refuse a thread outside a bot", () =>
+    Effect.gen(function* () {
+      const { a } = yield* Seeded
+      for (const [name, args] of [
+        ["list_bot_items", {}],
+        ["save_bot_item", { title: "x" }],
+      ] as const) {
+        const result = yield* callFrom(a, name, args)
+        expect(result.isError).toBe(true)
+        expect(result.text).toContain("only in a bot")
       }
     }),
   )
