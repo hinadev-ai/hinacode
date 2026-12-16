@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, renameSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { ARTIFACT_HEADERS, fileResponse } from "@hinacode/artifacts"
-import { app, BrowserWindow, dialog, net, powerMonitor, protocol, safeStorage, session, shell } from "electron"
+import { app, autoUpdater, BrowserWindow, dialog, net, powerMonitor, protocol, safeStorage, screen, session, shell } from "electron"
 import { Effect, Layer, ManagedRuntime, Option, Schema } from "effect"
 import { makeAppLayer } from "./app.ts"
 import { electronArtifactInspector } from "./artifactInspector.ts"
@@ -12,6 +12,7 @@ import { chromiumDir, moveLegacyProfile } from "./dataDir.ts"
 import { keepAppMenu } from "./appMenu.ts"
 import { bringToFront, registerIpc, sendToWindows } from "./ipc.ts"
 import { pullRequestWindows } from "./pullRequestWindows.ts"
+import { type Bounds, parseSavedThreadWindows, reachableBounds, threadWindows } from "./threadWindows.ts"
 import {
   artifactRequest,
   attachmentRequest,
@@ -34,6 +35,7 @@ import {
 } from "../shared/channels.ts"
 import { prepareArtifactHtml } from "../shared/artifactHtml.ts"
 import { parseArtifactTheme } from "../shared/artifactTheme.ts"
+import { threadWindowEntry } from "../shared/threadWindows.ts"
 import { RpcMethods } from "../shared/contract.ts"
 import * as Artifacts from "./services/Artifacts.ts"
 import * as Attachments from "./services/Attachments.ts"
@@ -256,10 +258,11 @@ const limitBrowserPermissions = () => {
   browser.setPermissionCheckHandler((_page, permission) => permission === "clipboard-sanitized-write")
 }
 
-const createWindow = (runtime: AppRuntime, entry?: string) => {
+const createWindow = (runtime: AppRuntime, entry?: string, bounds?: Bounds | null) => {
   const window = new BrowserWindow({
     width: entry ? 1200 : 1280,
     height: entry ? 880 : 820,
+    ...bounds,
     minWidth: 720,
     minHeight: 480,
     show: false,
@@ -309,6 +312,25 @@ const openPullRequestWindow = (runtime: AppRuntime) =>
     focus: bringToFront,
   })
 
+const threadWindowsPath = join(dataDir, "thread-windows.json")
+
+const savedThreadWindows = () => {
+  const text = existsSync(threadWindowsPath) ? readFileSync(threadWindowsPath, "utf8") : ""
+  const workAreas = screen.getAllDisplays().map((display) => display.workArea)
+  return parseSavedThreadWindows(text).map(({ threadId, bounds }) => ({
+    threadId,
+    bounds: reachableBounds(bounds, workAreas),
+  }))
+}
+
+const openThreadWindow = (runtime: AppRuntime) =>
+  threadWindows({
+    open: (threadId, bounds) => createWindow(runtime, threadWindowEntry(threadId), bounds),
+    focus: bringToFront,
+    save: (windows) => writeFileSync(threadWindowsPath, JSON.stringify(windows)),
+    announce: (threadIds) => sendToWindows({ type: "windows.threads", threadIds: [...threadIds] }),
+  })
+
 app.whenReady().then(async () => {
   const sbxConfigPath = join(app.getPath("appData"), "sbx", "config.json")
   const dbPath = join(dataDir, "hinacode.sqlite")
@@ -337,7 +359,15 @@ app.whenReady().then(async () => {
     const timeout = new Promise((resolve) => setTimeout(resolve, QUIT_TIMEOUT_MS))
     void Promise.race([disposal, timeout]).then(() => app.quit())
   })
-  registerIpc(runtime, appUrl, openPullRequestWindow(runtime))
+  const threads = openThreadWindow(runtime)
+  app.on("before-quit", threads.quit)
+  autoUpdater.on("before-quit-for-update", threads.quit)
+  registerIpc(runtime, appUrl, {
+    openPullRequest: openPullRequestWindow(runtime),
+    openThread: threads.open,
+    closeThread: threads.close,
+    threadIds: threads.threadIds,
+  })
   powerMonitor.on("resume", () =>
     runtime.runFork(Effect.flatMap(Environments.Environments, (environments) => environments.reconnectAll)),
   )
@@ -348,15 +378,22 @@ app.whenReady().then(async () => {
   serveArtifacts(runtime)
   serveExternalImages()
   limitBrowserPermissions()
+  let mainWindow: BrowserWindow | null = null
+  const openMainWindow = () => {
+    if (mainWindow !== null) return bringToFront(mainWindow)
+    const window = createWindow(runtime)
+    mainWindow = window
+    window.on("closed", () => {
+      mainWindow = null
+      if (process.platform !== "darwin") app.quit()
+    })
+  }
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow(runtime)
+    if (mainWindow === null) openMainWindow()
   })
-  app.on("second-instance", () => {
-    const [window] = BrowserWindow.getAllWindows()
-    if (window) bringToFront(window)
-    else createWindow(runtime)
-  })
-  createWindow(runtime)
+  app.on("second-instance", openMainWindow)
+  openMainWindow()
+  threads.restore(savedThreadWindows())
   runtime.runFork(keepAppMenu(appUrl))
   await runtime.context().catch((error: unknown) => {
     if (disposed) return

@@ -22,14 +22,22 @@ export const bringToFront = (window: BrowserWindow) => {
 const showOpenDialog = (window: BrowserWindow | null, options: Electron.OpenDialogOptions) =>
   Effect.promise(() => (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options)))
 
-type OpenPullRequestWindow = (threadId: string, url: string) => void
+export interface SecondaryWindows {
+  readonly openPullRequest: (threadId: string, url: string) => void
+  readonly openThread: (threadId: string) => void
+  readonly closeThread: (threadId: string) => void
+  readonly threadIds: () => ReadonlyArray<string>
+}
 
-const desktopCalls = (window: BrowserWindow | null, openPullRequestWindow: OpenPullRequestWindow): DesktopCalls => ({
+const desktopCalls = (window: BrowserWindow | null, windows: SecondaryWindows): DesktopCalls => ({
   show: Effect.sync(() => window?.show()),
   focus: Effect.sync(() => {
     if (window) bringToFront(window)
   }),
-  openPullRequestWindow: (threadId, url) => Effect.sync(() => openPullRequestWindow(threadId, url)),
+  openPullRequestWindow: (threadId, url) => Effect.sync(() => windows.openPullRequest(threadId, url)),
+  openThreadWindow: (threadId) => Effect.sync(() => windows.openThread(threadId)),
+  closeThreadWindow: (threadId) => Effect.sync(() => windows.closeThread(threadId)),
+  threadWindows: Effect.sync(windows.threadIds),
   setBadgeCount: (count) => Effect.sync(() => app.setBadgeCount(count)),
   setColorScheme: (scheme) =>
     Effect.sync(() => {
@@ -86,11 +94,11 @@ const untrustedSender: RpcEnvelope<never> = {
 export const registerIpc = (
   runtime: ManagedRuntime.ManagedRuntime<AppServices, unknown>,
   appUrl: string,
-  openPullRequestWindow: OpenPullRequestWindow,
+  windows: SecondaryWindows,
 ) => {
   ipcMain.handle(RPC_CHANNEL, (event, raw: unknown) =>
     isTrustedSender(event.senderFrame, appUrl)
-      ? runtime.runPromise(route(raw, desktopCalls(BrowserWindow.fromWebContents(event.sender), openPullRequestWindow)))
+      ? runtime.runPromise(route(raw, desktopCalls(BrowserWindow.fromWebContents(event.sender), windows)))
       : Promise.resolve(untrustedSender),
   )
 }

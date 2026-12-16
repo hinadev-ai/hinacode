@@ -127,6 +127,9 @@ export interface DesktopCalls {
   readonly show: Effect.Effect<void>
   readonly focus: Effect.Effect<void>
   readonly openPullRequestWindow: (threadId: string, url: string) => Effect.Effect<void>
+  readonly openThreadWindow: (threadId: string) => Effect.Effect<void>
+  readonly closeThreadWindow: (threadId: string) => Effect.Effect<void>
+  readonly threadWindows: Effect.Effect<ReadonlyArray<string>>
   readonly setBadgeCount: (count: number) => Effect.Effect<void>
   readonly setColorScheme: (scheme: "dark" | "light" | "system") => Effect.Effect<void>
   readonly emulateTouch: (webContentsId: number, enabled: boolean) => Effect.Effect<void>
@@ -218,6 +221,9 @@ const handlers: Handlers = {
   "app.focus": (_, desktop) => desktop?.focus ?? Effect.void,
   "windows.openPullRequest": ({ threadId, url }, desktop) =>
     desktop?.openPullRequestWindow(threadId, url) ?? Effect.void,
+  "windows.openThread": ({ threadId }, desktop) => desktop?.openThreadWindow(threadId) ?? Effect.void,
+  "windows.closeThread": ({ threadId }, desktop) => desktop?.closeThreadWindow(threadId) ?? Effect.void,
+  "windows.threads": (_, desktop) => desktop?.threadWindows ?? Effect.succeed([]),
   "windows.addLineComment": ({ threadId, comment }) =>
     Events.use((events) => events.publish({ type: "thread.lineComment", threadId, comment })),
   "app.setBadgeCount": ({ count }, desktop) => desktop?.setBadgeCount(count) ?? Effect.void,
