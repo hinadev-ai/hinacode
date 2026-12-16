@@ -3380,7 +3380,7 @@
   "shortcuts_group_threads": "Threads and navigation",
   "shortcuts_group_panels": "Panels and views",
   "shortcuts_group_terminal": "Terminal",
-  "workspace_tabs_label": "Open tabs",
+  "workspace_tabs_label": "Thread tabs",
   "workspace_tab_new": "New tab",
   "workspace_tab_close": "Close tab",
   "workspace_tab_close_others": "Close other tabs",

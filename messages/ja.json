@@ -3226,7 +3226,7 @@
   "shortcuts_group_threads": "スレッドとナビゲーション",
   "shortcuts_group_panels": "パネルと表示",
   "shortcuts_group_terminal": "ターミナル",
-  "workspace_tabs_label": "開いているタブ",
+  "workspace_tabs_label": "スレッドのタブ",
   "workspace_tab_new": "新しいタブ",
   "workspace_tab_close": "タブを閉じる",
   "workspace_tab_close_others": "他のタブを閉じる",

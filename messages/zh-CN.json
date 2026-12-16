@@ -3353,7 +3353,7 @@
   "shortcuts_group_threads": "线程与导航",
   "shortcuts_group_panels": "面板与视图",
   "shortcuts_group_terminal": "终端",
-  "workspace_tabs_label": "已打开的标签页",
+  "workspace_tabs_label": "对话标签页",
   "workspace_tab_new": "新建标签页",
   "workspace_tab_close": "关闭标签页",
   "workspace_tab_close_others": "关闭其他标签页",

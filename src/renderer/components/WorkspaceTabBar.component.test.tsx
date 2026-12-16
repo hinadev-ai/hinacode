@@ -123,7 +123,7 @@ test("opens tabs as navigation resolves and marks the current route tab selected
   const router = makeRouter("/thread/t1")
   await render(<RouterProvider router={router} />)
 
-  await expect.element(page.getByRole("tablist", { name: "Open tabs" })).toBeVisible()
+  await expect.element(page.getByRole("tablist", { name: "Thread tabs" })).toBeVisible()
   await expect.element(tabByName("Fix auth flow")).toHaveAttribute("aria-selected", "true")
 
   await router.navigate({ to: "/thread/$threadId", params: { threadId: "t2" } })

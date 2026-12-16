@@ -3316,7 +3316,7 @@
   "shortcuts_group_threads": "執行緒與導覽",
   "shortcuts_group_panels": "面板與檢視",
   "shortcuts_group_terminal": "終端機",
-  "workspace_tabs_label": "開啟的分頁",
+  "workspace_tabs_label": "對話串分頁",
   "workspace_tab_new": "新增分頁",
   "workspace_tab_close": "關閉分頁",
   "workspace_tab_close_others": "關閉其他分頁",
