@@ -92,6 +92,8 @@
   "thread_composer_queue": "排入佇列",
   "queue_label": "佇列中的訊息",
   "queue_steer_now": "立即引導",
+  "queue_send_now": "立即傳送",
+  "queue_paused": "上一輪未完成，佇列已暫停。你下一則訊息完成後才會送出。",
   "queue_after_approval": "回覆核准請求後引導代理",
   "queue_edit": "在輸入框中編輯",
   "queue_remove": "從佇列移除",

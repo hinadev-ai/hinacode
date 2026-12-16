@@ -92,6 +92,8 @@
   "thread_composer_queue": "予約",
   "queue_label": "予約中のメッセージ",
   "queue_steer_now": "今すぐ割り込み指示",
+  "queue_send_now": "今すぐ送信",
+  "queue_paused": "前のターンが完了しなかったため一時停止中です。次に送るメッセージが完了した後に送信します。",
   "queue_after_approval": "承認に答えた後に指示します",
   "queue_edit": "入力欄で編集",
   "queue_remove": "予約から削除",
