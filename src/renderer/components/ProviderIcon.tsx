@@ -20,6 +20,7 @@ import { MagpieLogoIcon } from "./icons/MagpieLogoIcon.tsx"
 import { MistralLogoIcon } from "./icons/MistralLogoIcon.tsx"
 import { MoonshotLogoIcon } from "./icons/MoonshotLogoIcon.tsx"
 import { OpencodeLogoIcon } from "./icons/OpencodeLogoIcon.tsx"
+import { SakanaLogoIcon } from "./icons/SakanaLogoIcon.tsx"
 
 type MarkIcon = ComponentType<{ className?: string; "aria-hidden"?: boolean }>
 interface Mark {
@@ -35,6 +36,7 @@ const providerMarks = {
   magpie: { Icon: MagpieLogoIcon, color: "text-provider-magpie" },
   pi: { Icon: PiIcon, color: "text-provider-pi" },
   antigravity: { Icon: AntigravityLogoIcon, color: "text-provider-antigravity" },
+  sakana: { Icon: SakanaLogoIcon, color: "text-provider-sakana" },
 } satisfies Record<ProviderId, Mark>
 
 const modelMarks = {
@@ -58,6 +60,7 @@ export const providerLabel = {
   magpie: m.provider_magpie,
   pi: m.provider_pi,
   antigravity: m.provider_antigravity,
+  sakana: m.provider_sakana,
 } satisfies Record<ProviderId, () => string>
 
 export const providerSignInHint = {
@@ -68,6 +71,7 @@ export const providerSignInHint = {
   magpie: m.settings_account_signed_out_magpie,
   pi: m.settings_account_signed_out_pi,
   antigravity: m.settings_account_signed_out_antigravity,
+  sakana: m.settings_account_signed_out_sakana,
 } satisfies Record<ProviderId, () => string>
 
 function Mark({ mark, muted, className }: { mark: Mark; muted: boolean; className?: string }) {

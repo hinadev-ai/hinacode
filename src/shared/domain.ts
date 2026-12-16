@@ -897,6 +897,7 @@ export const perProvider = <S extends Schema.Top>(value: S, fallback: S["Encoded
     magpie: field,
     pi: field,
     antigravity: field,
+    sakana: field,
   })
 }
 
@@ -908,6 +909,7 @@ const eachProvider = <A>(value: A): Record<ProviderId, A> => ({
   magpie: value,
   pi: value,
   antigravity: value,
+  sakana: value,
 })
 
 export const DEFAULT_BRANCH_NAMING_INSTRUCTIONS = "Start with hinacode/."

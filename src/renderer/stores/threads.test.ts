@@ -1,6 +1,7 @@
 import { expect, test } from "@effect/vitest"
 import type { Thread } from "../../shared/domain.ts"
 import {
+  selectAskingThreads,
   selectAwakeThreads,
   selectOpenableThread,
   selectInboxThreads,
@@ -95,6 +96,16 @@ test("awake threads are the active ones not snoozed, pinned or not, which the Do
     "pinnedLater",
     "woke",
   ])
+})
+
+test("a question whose chat is gone or archived shows on the bot's latest active thread", () => {
+  const questions = [
+    { projectId: "p1", threadId: "old" },
+    { projectId: "p2", threadId: null },
+    { projectId: "p1", threadId: "archived" },
+    { projectId: "p-empty", threadId: null },
+  ]
+  expect(selectAskingThreads(questions)(state)).toStrictEqual(["old", "new", "pinnedLater"])
 })
 
 test("keeps side chats apart from the thread list and drops them with their parent", () => {

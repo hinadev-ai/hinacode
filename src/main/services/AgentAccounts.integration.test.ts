@@ -102,6 +102,7 @@ describe("agent accounts", () => {
               magpie: null,
               pi: null,
               antigravity: null,
+              sakana: null,
             },
           }),
         )
@@ -145,6 +146,7 @@ describe("agent accounts", () => {
               magpie: null,
               pi: null,
               antigravity: null,
+              sakana: null,
             },
           }),
         )

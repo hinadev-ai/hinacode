@@ -1,5 +1,5 @@
 import { create } from "zustand"
-import { routineIdOf, type Thread } from "../../shared/domain.ts"
+import { BotItem, routineIdOf, type Thread } from "../../shared/domain.ts"
 
 export interface ThreadsState {
   readonly byId: Readonly<Record<string, Thread>>
@@ -72,6 +72,15 @@ export const selectProjectListThreads =
   (...projectIds: ReadonlyArray<string>) =>
   (state: Pick<ThreadsState, "byId">) =>
     selectProjectThreads(...projectIds)(state).filter((thread) => !isPinned(thread) && thread.settledAt === null)
+
+export const selectAskingThreads =
+  (questions: ReadonlyArray<Pick<BotItem, "projectId" | "threadId">>) => (state: Pick<ThreadsState, "byId">) =>
+    questions.flatMap(({ projectId, threadId }) => {
+      const asking = threadId === null ? undefined : state.byId[threadId]
+      if (asking !== undefined && isActive(asking)) return [asking.id]
+      const latest = inProjects(state, [projectId]).filter(isActive).toSorted(newestFirst)[0]
+      return latest === undefined ? [] : [latest.id]
+    })
 
 export const selectInboxThreads = (now: number) => (state: Pick<ThreadsState, "byId">) =>
   Object.values(state.byId)
