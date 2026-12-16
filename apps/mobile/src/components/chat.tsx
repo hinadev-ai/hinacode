@@ -1,6 +1,7 @@
 import { useAtomMount } from "@effect/atom-react"
 import { completedFold, ownParts, type TranscriptBlock, transcriptBlocks } from "@shared/activityFold.ts"
 import { formatWorkDuration } from "@shared/workDuration.ts"
+import { pendingRequestCount } from "@shared/pendingRequests.ts"
 import type { Compaction } from "@shared/agent.ts"
 import {
   isThreadBusy,
@@ -48,6 +49,7 @@ import {
   ApprovalCard,
   InterruptedCallout,
   QuestionCard,
+  SecretCard,
   UsageLimitCallout,
   useAction,
   VmHandOverCard,
@@ -115,7 +117,7 @@ export function Chat({
   const busy = isThreadBusy(thread.status)
   const awaitingInput =
     thread.status === "awaiting_approval" ||
-    (history?.status === "ready" && history.approvals.length + history.questions.length > 0)
+    (history?.status === "ready" && pendingRequestCount(history) > 0)
   const previousBusy = useRef(busy)
   const previousAwaiting = useRef(awaitingInput)
 
@@ -248,7 +250,7 @@ export function Chat({
     handOver !== undefined ||
     thread.status === "interrupted" ||
     thread.usageLimit !== null ||
-    (history?.status === "ready" && history.approvals.length + history.questions.length > 0)
+    (history?.status === "ready" && pendingRequestCount(history) > 0)
 
   const jumpToLatest = () => {
     selectionTap()
@@ -364,6 +366,10 @@ export function Chat({
             {history?.status === "ready" &&
               history.questions.map((request) => (
                 <QuestionCard key={request.id} request={request} since={thread.updatedAt} />
+              ))}
+            {history?.status === "ready" &&
+              history.secretRequests.map((request) => (
+                <SecretCard key={request.id} request={request} since={thread.updatedAt} />
               ))}
           </ScrollView>
         )}
