@@ -64,17 +64,17 @@ export const createNativeNotificationManager = (options: NativeNotificationOptio
   }
 
   const show = (request: NativeNotification): boolean => {
+    if (platform !== "darwin") return false
     if (typeof NotificationClass.isSupported === "function" && !NotificationClass.isSupported()) return false
-    const darwin = platform === "darwin"
     const constructorOptions: NotificationConstructorOptions = {
       title: request.title,
       body: request.body,
       silent: !request.sound,
       ...(request.subtitle !== null && request.subtitle !== "" ? { subtitle: request.subtitle } : {}),
-      ...(darwin && request.replyPlaceholder !== null && request.replyPlaceholder !== ""
+      ...(request.replyPlaceholder !== null && request.replyPlaceholder !== ""
         ? { hasReply: true, replyPlaceholder: request.replyPlaceholder }
         : {}),
-      ...(darwin && request.actions.length > 0
+      ...(request.actions.length > 0
         ? { actions: request.actions.map((text) => ({ type: "button" as const, text })) }
         : {}),
     }
@@ -114,7 +114,7 @@ export const createNativeNotificationManager = (options: NativeNotificationOptio
       return false
     }
 
-    if (darwin && request.bounce && (request.kind === "needsInput" || request.kind === "failed") && !isFocused()) {
+    if (request.bounce && (request.kind === "needsInput" || request.kind === "failed") && !isFocused()) {
       try {
         bounceDock()
       } catch {

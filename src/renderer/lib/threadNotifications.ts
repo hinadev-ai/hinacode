@@ -74,50 +74,51 @@ const subtitleFor = (thread: Thread): string | null => {
   return project.name
 }
 
-const alertFor = (
-  threadId: string,
-  event: AgentEvent,
-): { readonly alert: ThreadAlert; readonly body: string } | undefined => {
+interface RaisedAlert {
+  readonly alert: ThreadAlert
+  readonly body: string
+  readonly nativeBody: string
+}
+
+const alertFor = (threadId: string, event: AgentEvent): RaisedAlert | undefined => {
   switch (event.type) {
     case "turn_completed": {
       const elapsed = completedDurationMs(threadId)
-      const locale = useLocale.getState().locale
-      return {
-        alert: "completed",
-        body:
-          elapsed === null
-            ? m.notification_completed()
-            : m.notification_completed_duration({ duration: formatDuration(elapsed, locale) }),
-      }
+      const body = m.notification_completed()
+      if (elapsed === null) return { alert: "completed", body, nativeBody: body }
+      const duration = formatDuration(elapsed, useLocale.getState().locale)
+      return { alert: "completed", body, nativeBody: m.notification_completed_duration({ duration }) }
     }
     case "approval_requested": {
+      const body = m.notification_approval()
       const detail = firstLine(event.request.detail) || event.request.title
       return {
         alert: "needsInput",
-        body:
-          detail === ""
-            ? m.notification_approval()
-            : m.notification_approval_detail({ detail: truncate(detail, MAX_DETAIL_CHARS) }),
+        body,
+        nativeBody:
+          detail === "" ? body : m.notification_approval_detail({ detail: truncate(detail, MAX_DETAIL_CHARS) }),
       }
     }
     case "question_requested": {
+      const body = m.notification_question()
       const first = event.request.questions[0]
       const detail = firstLine(first?.question ?? "") || (first?.header ?? "")
       return {
         alert: "needsInput",
-        body:
-          detail === ""
-            ? m.notification_question()
-            : m.notification_question_detail({ detail: truncate(detail, MAX_DETAIL_CHARS) }),
+        body,
+        nativeBody:
+          detail === "" ? body : m.notification_question_detail({ detail: truncate(detail, MAX_DETAIL_CHARS) }),
       }
     }
     case "secret_requested":
-      return { alert: "needsInput", body: m.notification_secret() }
-    case "turn_failed":
+      return { alert: "needsInput", body: m.notification_secret(), nativeBody: m.notification_secret() }
+    case "turn_failed": {
       if (event.stopped) return undefined
-      return { alert: "failed", body: m.notification_failed({ message: firstLine(event.message) }) }
+      const body = m.notification_failed({ message: firstLine(event.message) })
+      return { alert: "failed", body, nativeBody: body }
+    }
     case "turn_limited":
-      return { alert: "failed", body: m.notification_limited() }
+      return { alert: "failed", body: m.notification_limited(), nativeBody: m.notification_limited() }
     default:
       return undefined
   }
@@ -177,12 +178,11 @@ export const notifyThreadEvent = (threadId: string, event: AgentEvent, settings:
     return
   const surface = surfaceFor(threadId)
   if (surface === null) return
-  const subtitle = subtitleFor(thread)
   const fallback = () =>
     notify(surface, {
-      ...raised,
+      alert: raised.alert,
+      body: raised.body,
       title: thread.title,
-      subtitle,
       sound: settings.sound,
       tag: threadId,
       onClick: () => openThread(threadId),
@@ -197,8 +197,8 @@ export const notifyThreadEvent = (threadId: string, event: AgentEvent, settings:
       id: crypto.randomUUID(),
       threadId,
       title: thread.title,
-      subtitle,
-      body: raised.body,
+      subtitle: subtitleFor(thread),
+      body: raised.nativeBody,
       kind: raised.alert,
       sound: settings.sound,
       bounce: settings.dockBounce,

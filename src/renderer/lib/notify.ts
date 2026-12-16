@@ -44,7 +44,6 @@ const LINGERING_TOAST_MS = 10_000
 interface Notice {
   readonly alert: ThreadAlert
   readonly title: string
-  readonly subtitle?: string | null
   readonly body: string
   readonly sound: boolean
   readonly tag?: string
@@ -93,9 +92,9 @@ export const showSystemNotification = async ({ title, body, tag, onClick }: Syst
 const canShowSystemNotification = () =>
   !inBrowser() || ("Notification" in window && Notification.permission === "granted")
 
-const showAlertToast = ({ alert, title, subtitle, body, tag, onClick }: Notice) =>
+const showAlertToast = ({ alert, title, body, tag, onClick }: Notice) =>
   showToast[alert](title, {
-    description: subtitle ? `${subtitle} · ${body}` : body,
+    description: body,
     ...(tag === undefined ? {} : { id: tag }),
     ...(alert === "completed" ? {} : { duration: LINGERING_TOAST_MS }),
     ...(onClick === undefined ? {} : { action: { label: m.notification_open(), onClick } }),

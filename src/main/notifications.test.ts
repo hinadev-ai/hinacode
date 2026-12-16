@@ -82,26 +82,19 @@ describe("createNativeNotificationManager", () => {
     expect(bounceDock).toHaveBeenCalledTimes(1)
   })
 
-  test("omits darwin-only reply and action options on non-darwin platforms and never bounces", () => {
-    const bounceDock = vi.fn()
+  test("leaves notifications to the renderer off macOS", () => {
     const manager = createNativeNotificationManager({
       onRevealThread: vi.fn(),
       onReply: vi.fn(),
       onAction: vi.fn(),
       isFocused: () => false,
-      bounceDock,
+      bounceDock: vi.fn(),
       platform: "linux",
       NotificationClass: FakeNotification as unknown as NotificationConstructor,
     })
 
-    expect(manager.show(sampleRequest({ sound: false }))).toBe(true)
-    expect(FakeNotification.instances[0]?.options).toStrictEqual({
-      title: "Fix auth redirect",
-      subtitle: "hinacode · feat/auth",
-      body: "Approval needed: pnpm test",
-      silent: true,
-    })
-    expect(bounceDock).not.toHaveBeenCalled()
+    expect(manager.show(sampleRequest())).toBe(false)
+    expect(FakeNotification.instances).toHaveLength(0)
   })
 
   test("does not bounce when focused, when bounce is false, or for completed alerts", () => {

@@ -39,6 +39,9 @@ export interface HinacodeApp {
   readonly windowState: () => Promise<{ readonly minimized: boolean; readonly focused: boolean }>
   readonly setWindow: (size: { width: number; height: number; zoom: number }) => Promise<void>
   readonly clipboardText: () => Promise<string>
+  readonly captureNativeNotifications: () => Promise<void>
+  readonly nativeNotifications: () => Promise<ReadonlyArray<{ readonly title: string; readonly body: string }>>
+  readonly clickNativeNotification: (title: string) => Promise<void>
   readonly pushEvents: (events: ReadonlyArray<PushEvent>, intervalMs?: number) => Promise<void>
   readonly launchAgain: (timeoutMs: number) => Promise<number | null>
   readonly close: () => Promise<void>
@@ -164,6 +167,28 @@ export const spawnApp = async (options: SpawnAppOptions = {}): Promise<HinacodeA
       }, size)
     },
     clipboardText: () => current.app.evaluate(({ clipboard }) => clipboard.readText()),
+    captureNativeNotifications: () =>
+      current.app.evaluate(({ Notification }) => {
+        const shown: Array<InstanceType<typeof Notification>> = []
+        Object.assign(globalThis, { capturedNativeNotifications: shown })
+        Notification.prototype.show = function (this: InstanceType<typeof Notification>) {
+          shown.push(this)
+        }
+      }),
+    nativeNotifications: () =>
+      current.app.evaluate(({ Notification }) => {
+        const { capturedNativeNotifications = [] } = globalThis as {
+          capturedNativeNotifications?: Array<InstanceType<typeof Notification>>
+        }
+        return capturedNativeNotifications.map(({ title, body }) => ({ title, body }))
+      }),
+    clickNativeNotification: (title) =>
+      current.app.evaluate(({ Notification }, name) => {
+        const { capturedNativeNotifications = [] } = globalThis as {
+          capturedNativeNotifications?: Array<InstanceType<typeof Notification>>
+        }
+        capturedNativeNotifications.find((notification) => notification.title === name)?.emit("click", {})
+      }, title),
     pushEvents: async (events, intervalMs = 0) => {
       await current.app.evaluate(
         async ({ BrowserWindow }, input) => {
