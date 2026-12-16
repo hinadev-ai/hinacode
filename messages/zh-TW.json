@@ -2442,6 +2442,7 @@
   "bot_connection_linear_all_teams": "Linear，所有團隊",
   "bot_connection_how_to_ask_github": "在留言中寫上 {token} 或加上標籤 {label}",
   "bot_connection_how_to_ask_linear": "提及 {mention} 或加上標籤 {label}",
+  "bot_connection_how_to_ask_telegram": "直接傳訊息給 {mention}。在群組裡，寫 {command} 或回覆這個 bot",
   "bot_connect_github_title": "連接 GitHub",
   "bot_connect_github_description": "機器人透過這台機器的 gh 登入讀取 issue 與 pull request 的留言，並以公開留言回覆。",
   "bot_connect_repositories": "儲存庫",

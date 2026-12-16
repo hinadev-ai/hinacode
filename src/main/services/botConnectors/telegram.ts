@@ -41,14 +41,23 @@ const answer = <S extends Schema.Top & { readonly DecodingServices: never }>(res
 const senderName = (user: typeof User.Type) =>
   [user.first_name, user.last_name].filter(Boolean).join(" ") || user.username || String(user.id)
 
+const COMMAND = /^\/\w+(?:@(\w+))?(?:\s+|$)/
+
 export const parseUpdate = (update: typeof Update.Type, username: string): Inbound | undefined => {
   const message = update.message
   if (message?.from === undefined || message.from.is_bot === true || message.text === undefined) return undefined
   const mention = new RegExp(`(^|\\s)@${escapeRegExp(username)}\\b`, "gi")
   const isPrivate = message.chat.type === "private"
   const repliesToBot = message.reply_to_message?.from?.username?.toLowerCase() === username.toLowerCase()
-  if (!isPrivate && !repliesToBot && !mention.test(message.text)) return undefined
-  const text = message.text.replace(mention, " ").trim()
+  const command = COMMAND.exec(message.text)
+  const commandTarget = command?.[1]?.toLowerCase()
+  if (commandTarget !== undefined && commandTarget !== username.toLowerCase()) return undefined
+  const addressed = isPrivate || repliesToBot || commandTarget !== undefined || mention.test(message.text)
+  if (!addressed) return undefined
+  const text = message.text
+    .slice(command?.[0].length ?? 0)
+    .replace(mention, " ")
+    .trim()
   if (text === "") return undefined
   return {
     id: `${message.chat.id}:${message.message_id}`,
@@ -86,6 +95,11 @@ export const telegram = ({ api = TELEGRAM_API, pollSeconds = 50 }: TelegramOptio
       })
     })
 
+  const newestOffset = (credentials: Credentials) =>
+    call(credentials, "getUpdates", { offset: -1, timeout: 0 }, Schema.Array(Update)).pipe(
+      Effect.map((updates) => (updates[0]?.update_id ?? -1) + 1),
+    )
+
   return {
     service: SERVICE,
     replyLimit: 4096,
@@ -100,7 +114,9 @@ export const telegram = ({ api = TELEGRAM_API, pollSeconds = 50 }: TelegramOptio
     listen: (config, credentials, context) =>
       Effect.gen(function* () {
         if (config.kind !== "telegram") return
-        let offset = Option.getOrUndefined(Schema.decodeUnknownOption(Cursor)(yield* context.cursor))?.offset
+        const stored = Option.getOrUndefined(Schema.decodeUnknownOption(Cursor)(yield* context.cursor))?.offset
+        let offset: number = stored ?? (yield* newestOffset(credentials))
+        if (stored === undefined) yield* context.saveCursor(Schema.encodeSync(Cursor)({ offset }))
         while (true) {
           const updates = yield* call(
             credentials,
@@ -114,8 +130,7 @@ export const telegram = ({ api = TELEGRAM_API, pollSeconds = 50 }: TelegramOptio
             if (inbound !== undefined) yield* context.emit(inbound)
             offset = update.update_id + 1
           }
-          if (offset !== undefined && updates.length > 0)
-            yield* context.saveCursor(Schema.encodeSync(Cursor)({ offset }))
+          if (updates.length > 0) yield* context.saveCursor(Schema.encodeSync(Cursor)({ offset }))
         }
       }),
     reply: (credentials, replyTo, text) =>

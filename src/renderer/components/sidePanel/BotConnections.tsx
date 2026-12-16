@@ -124,6 +124,11 @@ const howToAsk = (config: BotConnector["config"], botName: string) => {
   if (config.kind === "github")
     return m.bot_connection_how_to_ask_github({ token: `bot:${slug}`, label: `bot:${slug}` })
   if (config.kind === "linear") return m.bot_connection_how_to_ask_linear({ mention: `@${slug}`, label: `bot:${slug}` })
+  if (config.kind === "telegram")
+    return m.bot_connection_how_to_ask_telegram({
+      mention: `@${config.username}`,
+      command: `/ask@${config.username}`,
+    })
   return null
 }
 

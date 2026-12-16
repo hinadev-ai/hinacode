@@ -2370,6 +2370,7 @@
   "bot_connection_linear_all_teams": "Linear、すべてのチーム",
   "bot_connection_how_to_ask_github": "コメントに {token} と書くか、ラベル {label} を付けてください",
   "bot_connection_how_to_ask_linear": "{mention} とメンションするか、ラベル {label} を付けてください",
+  "bot_connection_how_to_ask_telegram": "{mention} に直接メッセージを送ってください。グループでは {command} と書くか、bot に返信してください",
   "bot_connect_github_title": "GitHub に接続",
   "bot_connect_github_description": "このマシンの gh ログインで Issue と Pull Request のコメントを読み、公開コメントで返信します。",
   "bot_connect_repositories": "リポジトリ",

@@ -102,13 +102,17 @@ const telegramServer = createServer(async (request, response) => {
   if (!token?.startsWith(TELEGRAM_TOKEN)) return sendJson(response, { ok: false, description: "Unauthorized" }, 401)
   const input = body === "" ? {} : (JSON.parse(body) as Record<string, unknown>)
   if (method === "getMe")
-    return sendJson(response, { ok: true, result: { id: 1, is_bot: true, first_name: "Orca", username: "orca_bot" } })
+    return sendJson(response, {
+      ok: true,
+      result: { id: 1, is_bot: true, first_name: "Helper", username: "helper_bot" },
+    })
   if (method === "sendMessage") {
     telegram.sent.push(input as (typeof telegram.sent)[number])
     return sendJson(response, { ok: true, result: { message_id: 1 } })
   }
   if (method === "getUpdates") {
     const offset = typeof input.offset === "number" ? input.offset : 0
+    if (offset < 0) return sendJson(response, { ok: true, result: telegram.updates.slice(offset) })
     const due = () => telegram.updates.filter((update) => update.update_id >= offset)
     if (due().length === 0) {
       telegram.waiting.set(token, (telegram.waiting.get(token) ?? 0) + 1)
@@ -485,19 +489,22 @@ layer(
     Effect.gen(function* () {
       const connectors = yield* BotConnectors
       const { projectId } = yield* seedBot
+      telegramMessage({ id: 77, first_name: "Old" }, "Sent before the bot was connected")
       const connector = yield* connectors.connect({
         projectId,
         config: { kind: "telegram" },
         secrets: { token: TELEGRAM_TOKEN },
       })
-      expect(connector.config).toStrictEqual({ kind: "telegram", username: "orca_bot" })
+      expect(connector.config).toStrictEqual({ kind: "telegram", username: "helper_bot" })
       expect(JSON.stringify(yield* connectors.list(projectId))).not.toContain(TELEGRAM_TOKEN)
 
+      yield* eventually(() => (telegram.waiting.get(TELEGRAM_TOKEN) ?? 0) > 0)
       const first = telegramMessage(ada, "Fix the flaky login test")
       const pending = yield* eventually(() =>
         Effect.runSync(connectors.list(projectId))[0]?.pending.find((request) => request.id === "42"),
       )
       expect(pending).toMatchObject({ name: "Ada", text: "Fix the flaky login test", conversation: "42" })
+      expect(Effect.runSync(connectors.list(projectId))[0]?.pending.map((request) => request.id)).toEqual(["42"])
       const notice = yield* eventually(() => telegram.sent.find((message) => message.chat_id === 42))
       expect(notice.text).toContain("waiting for their approval")
       expect(prompts).toStrictEqual([])
