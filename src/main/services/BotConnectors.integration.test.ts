@@ -18,6 +18,7 @@ import { PiProvider } from "../agents/pi/index.ts"
 import type { AgentProvider } from "../agents/provider.ts"
 import { seedThread } from "../db/testing.ts"
 import { makeTestAppLayer } from "../testing.ts"
+import { AgentRunner } from "./AgentRunner.ts"
 import { BotConnectors } from "./BotConnectors.ts"
 import type { GitHubApi } from "./botConnectors/github.ts"
 import type { LinearGraphQL } from "./botConnectors/linear.ts"
@@ -30,8 +31,11 @@ const base = mkdtempSync(join(tmpdir(), "kk-bot-connectors-"))
 
 const prompts: Array<{ readonly threadId: string; readonly prompt: string }> = []
 
-const replyTo = (prompt: string) =>
-  prompt.includes("say nothing") ? "[silent]" : `On it: ${[...prompt.matchAll(/```text\n(.*)\n```/g)].at(-1)?.[1]}`
+const replyTo = (prompt: string) => {
+  const latest = prompt.split("</conversation_handoff>\n\n").at(-1) ?? prompt
+  if (latest.includes("say nothing")) return "[silent]"
+  return `On it: ${/```text\n(.*)\n```/.exec(latest)?.[1] ?? latest}`
+}
 
 const provider = (id: AgentProvider["id"]): AgentProvider => ({
   id,
@@ -451,7 +455,8 @@ layer(
       expect(allowed).toMatchObject({ allowed: [{ id: "42", name: "Ada" }], pending: [] })
       const asked = yield* eventually(() => prompts.find((entry) => entry.prompt.includes("Please?")))
       expect(asked.prompt).toBe("[HinaCode: Ada asked through Telegram]\n```text\nPlease?\n```")
-      const thread = yield* (yield* Threads).get(asked.threadId)
+      const threadsService = yield* Threads
+      const thread = yield* threadsService.get(asked.threadId)
       expect(thread).toMatchObject({ projectId, title: "Please?" })
 
       const reply = yield* eventually(() => telegram.sent.find((message) => message.text === "On it: Please?"))
@@ -468,6 +473,12 @@ layer(
       const sentBefore = telegram.sent.length
       telegramMessage(ada, "Thanks, say nothing")
       yield* eventually(() => prompts.some((entry) => entry.prompt.includes("say nothing")))
+      yield* Effect.sleep("300 millis")
+      expect(telegram.sent).toHaveLength(sentBefore)
+
+      yield* (yield* AgentRunner).send(asked.threadId, "Paste the values from .env", [])
+      yield* eventually(() => prompts.some((entry) => entry.prompt.includes("Paste the values")))
+      yield* eventually(() => Effect.runSync(Effect.orDie(threadsService.get(asked.threadId))).status === "idle")
       yield* Effect.sleep("300 millis")
       expect(telegram.sent).toHaveLength(sentBefore)
     }),

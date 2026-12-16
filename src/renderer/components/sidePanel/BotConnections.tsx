@@ -128,6 +128,7 @@ const howToAsk = (config: BotConnector["config"], botName: string) => {
 }
 
 function ConnectionStatus({ connector }: { connector: BotConnector }) {
+  if (connector.error !== null) return <p className="text-xs text-destructive">{connector.error}</p>
   if (connector.listening) {
     return (
       <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -136,7 +137,6 @@ function ConnectionStatus({ connector }: { connector: BotConnector }) {
       </p>
     )
   }
-  if (connector.error !== null) return <p className="text-xs text-destructive">{connector.error}</p>
   return <p className="text-xs text-muted-foreground">{m.bot_connection_connecting()}</p>
 }
 

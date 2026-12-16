@@ -19,8 +19,15 @@ export default Effect.gen(function* () {
     connector_id TEXT NOT NULL REFERENCES bot_connector(id) ON DELETE CASCADE,
     key TEXT NOT NULL,
     thread_id TEXT NOT NULL REFERENCES thread(id) ON DELETE CASCADE,
-    reply_to TEXT NOT NULL,
     PRIMARY KEY (connector_id, key)
   )`
   yield* sql`CREATE INDEX bot_conversation_thread ON bot_conversation (thread_id)`
+  yield* sql`CREATE TABLE bot_request (
+    message_id TEXT PRIMARY KEY,
+    connector_id TEXT NOT NULL REFERENCES bot_connector(id) ON DELETE CASCADE,
+    thread_id TEXT NOT NULL REFERENCES thread(id) ON DELETE CASCADE,
+    reply_to TEXT NOT NULL,
+    answered_by TEXT,
+    created_at TEXT NOT NULL
+  )`
 })

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { Context, Effect, FiberMap, Layer, Option, Redacted, Schema, Semaphore } from "effect"
+import { Context, Effect, FiberMap, Layer, Option, Redacted, Schedule, Schema, Semaphore } from "effect"
 import { SqlClient, SqlSchema } from "effect/sql"
 import {
   BotConnector,
@@ -102,12 +102,18 @@ const ConversationRow = Schema.Struct({
   connectorId: Schema.String,
   key: Schema.String,
   threadId: Schema.String,
+})
+
+const RequestRow = Schema.Struct({
+  messageId: Schema.String,
+  connectorId: Schema.String,
   replyTo: Schema.String,
 })
 
 const PENDING_LIMIT = 20
 const TITLE_LIMIT = 60
 const SILENT = "[silent]"
+const REPLY_RETRIES = 4
 
 const NAME_LIMIT = 64
 
@@ -136,10 +142,12 @@ const titleFrom = (text: string) => {
   return line.length > TITLE_LIMIT ? `${line.slice(0, TITLE_LIMIT - 1).trimEnd()}…` : line
 }
 
-const lastAssistantText = (messages: ReadonlyArray<Message>) => {
-  const message = messages.findLast((candidate) => candidate.role === "assistant")
-  const part = message?.parts.findLast((candidate) => candidate.type === "text" && candidate.text.trim() !== "")
-  return message === undefined ? undefined : { id: message.id, text: part?.type === "text" ? part.text.trim() : "" }
+const finishedTurn = (messages: ReadonlyArray<Message>) => {
+  const request = messages.findLast((candidate) => candidate.role === "user")
+  const reply = messages.findLast((candidate) => candidate.role === "assistant")
+  if (request === undefined || reply?.completedAt == null || reply.completedAt < request.createdAt) return undefined
+  const part = reply.parts.findLast((candidate) => candidate.type === "text" && candidate.text.trim() !== "")
+  return { requestId: request.id, replyId: reply.id, text: part?.type === "text" ? part.text.trim() : "" }
 }
 
 const backoffSeconds = (failures: number) => Math.min(60, 2 ** (failures - 1))
@@ -177,8 +185,8 @@ const make = (options: BotConnectorsOptions) =>
     const fibers = yield* FiberMap.make<string>()
     const listening = new Set<string>()
     const statuses = new Map<string, string>()
-    const posted = new Map<string, string>()
     const lock = yield* Semaphore.make(1)
+    const posting = yield* Semaphore.make(1)
 
     const findRow = SqlSchema.findOneOption({
       Request: Schema.String,
@@ -196,10 +204,12 @@ const make = (options: BotConnectorsOptions) =>
       execute: ({ connectorId, key }) =>
         sql`SELECT * FROM bot_conversation WHERE connector_id = ${connectorId} AND key = ${key}`,
     })
-    const conversationsOf = SqlSchema.findAll({
+    const unansweredRequest = SqlSchema.findOneOption({
       Request: Schema.String,
-      Result: ConversationRow,
-      execute: (threadId) => sql`SELECT * FROM bot_conversation WHERE thread_id = ${threadId}`,
+      Result: RequestRow,
+      execute: (messageId) =>
+        sql`SELECT message_id, connector_id, reply_to FROM bot_request
+          WHERE message_id = ${messageId} AND answered_by IS NULL`,
     })
 
     const changed = (projectId: string) => events.publish({ type: "bot.connectors.changed", projectId })
@@ -259,6 +269,24 @@ const make = (options: BotConnectorsOptions) =>
         Effect.catchTag("NotFoundError", () => Effect.succeed(false)),
       )
 
+    const recordRequest = (row: ConnectorRow, threadId: string, inbound: Inbound) =>
+      Effect.gen(function* () {
+        const messageId = randomUUID()
+        yield* sql`INSERT INTO bot_request ${sql.insert({
+          messageId,
+          connectorId: row.id,
+          threadId,
+          replyTo: inbound.replyTo,
+          createdAt: yield* nowIso,
+        })}`.pipe(Effect.mapError(persistence("botConnectors.request")))
+        return messageId
+      })
+
+    const forgetRequest = (messageId: string) =>
+      sql`DELETE FROM bot_request WHERE message_id = ${messageId}`.pipe(
+        Effect.mapError(persistence("botConnectors.request")),
+      )
+
     const deliver = (row: ConnectorRow, transport: Transport, inbound: Inbound) =>
       Effect.gen(function* () {
         const prompt = requestPrompt(inbound.sender.name, transport.service, inbound.text, inbound.about)
@@ -268,17 +296,18 @@ const make = (options: BotConnectorsOptions) =>
           ),
         )
         if (existing !== undefined) {
-          yield* sql`UPDATE bot_conversation SET reply_to = ${inbound.replyTo}
-            WHERE connector_id = ${row.id} AND key = ${inbound.conversation}`.pipe(
-            Effect.mapError(persistence("botConnectors.replyTo")),
-          )
-          const steered = yield* runner.steerWhen({
-            threadId: existing.threadId,
-            text: prompt,
-            attachments: [],
-            when: stillThere(existing.threadId),
-          })
+          const messageId = yield* recordRequest(row, existing.threadId, inbound)
+          const steered = yield* runner
+            .steerWhen({
+              threadId: existing.threadId,
+              text: prompt,
+              attachments: [],
+              messageId,
+              when: stillThere(existing.threadId),
+            })
+            .pipe(Effect.tapError(() => forgetRequest(messageId)))
           if (steered) return existing.threadId
+          yield* forgetRequest(messageId)
         }
         const provider = yield* Effect.provide(newThreadProvider, settingsContext)
         const defaults = yield* newThreadOptions(provider).pipe(
@@ -295,10 +324,10 @@ const make = (options: BotConnectorsOptions) =>
           connectorId: row.id,
           key: inbound.conversation,
           threadId: thread.id,
-          replyTo: inbound.replyTo,
         })}`.pipe(Effect.mapError(persistence("botConnectors.conversation")))
+        const messageId = yield* recordRequest(row, thread.id, inbound)
         yield* events.publish({ type: "thread.updated", thread })
-        yield* runner.send(thread.id, prompt, [])
+        yield* runner.send(thread.id, prompt, [], { messageId })
         return thread.id
       })
 
@@ -401,29 +430,42 @@ const make = (options: BotConnectorsOptions) =>
         Effect.andThen(secrets.clearUnder(secretPrefix(connectorId))),
       )
 
+    const markAnswered = (messageId: string, replyId: string) =>
+      sql`UPDATE bot_request SET answered_by = ${replyId} WHERE message_id = ${messageId}`.pipe(
+        Effect.mapError(persistence("botConnectors.answered")),
+      )
+
     const postReply = (threadId: string) =>
       Effect.gen(function* () {
-        const conversations = yield* conversationsOf(threadId).pipe(Effect.mapError(persistence("botConnectors.reply")))
-        if (conversations.length === 0) return
-        const reply = lastAssistantText(yield* messages.list(threadId))
-        if (reply === undefined || posted.get(threadId) === reply.id) return
-        posted.set(threadId, reply.id)
-        if (reply.text === "" || reply.text === SILENT) return
-        for (const conversation of conversations) {
-          const row = yield* load(conversation.connectorId)
-          if (row === undefined) continue
+        const turn = finishedTurn(yield* messages.list(threadId))
+        if (turn === undefined) return
+        const request = Option.getOrUndefined(
+          yield* unansweredRequest(turn.requestId).pipe(Effect.mapError(persistence("botConnectors.reply"))),
+        )
+        if (request === undefined) return
+        const row = yield* load(request.connectorId)
+        if (row === undefined) return
+        if (turn.text !== "" && turn.text !== SILENT) {
           const transport = transportOf(row.config)
           const credentials = yield* credentialsOf(row.id)
           const bot = yield* projects.get(row.projectId)
-          yield* Effect.forEach(splitReply(reply.text, transport.replyLimit), (chunk) =>
-            transport.reply(credentials, conversation.replyTo, chunk, bot.name),
+          const posted = yield* Effect.forEach(splitReply(turn.text, transport.replyLimit), (chunk) =>
+            transport.reply(credentials, request.replyTo, chunk, bot.name),
           ).pipe(
+            Effect.retry({ schedule: Schedule.exponential("2 seconds"), times: REPLY_RETRIES }),
+            Effect.as(true),
             Effect.catchTag("BotTransportError", (error) =>
-              recordError(row, `Could not post a reply. ${error.message}`),
+              recordError(row, `Could not post a reply. ${error.message}`).pipe(Effect.as(false)),
             ),
           )
+          if (!posted) return
+          if (row.error !== null) yield* recordError(row, null)
         }
-      }).pipe(Effect.catchCause((cause) => Effect.logWarning("a bot reply was not posted", cause)))
+        yield* markAnswered(request.messageId, turn.replyId)
+      }).pipe(
+        posting.withPermit,
+        Effect.catchCause((cause) => Effect.logWarning("a bot reply was not posted", cause)),
+      )
 
     const reconcile = Effect.gen(function* () {
       const stored = new Set((yield* sql<{ id: string }>`SELECT id FROM bot_connector`).map(({ id }) => id))
@@ -437,10 +479,7 @@ const make = (options: BotConnectorsOptions) =>
         statuses.set(event.thread.id, event.thread.status)
         if (previous === "running" && event.thread.status === "idle") runFork(postReply(event.thread.id))
       }
-      if (event.type === "thread.removed") {
-        statuses.delete(event.id)
-        posted.delete(event.id)
-      }
+      if (event.type === "thread.removed") statuses.delete(event.id)
       if (event.type === "projects.changed") runFork(reconcile)
     })
 
