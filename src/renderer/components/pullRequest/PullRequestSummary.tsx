@@ -47,6 +47,9 @@ export function PullRequestSummary({ pullRequest }: { pullRequest: PullRequestDe
         )}
       </Section>
       <CommentsSection pullRequest={pullRequest} />
+      <div className="sticky bottom-0 z-10 -mx-4 border-t border-border bg-background px-4 py-3">
+        <CommentComposer pullRequest={pullRequest} />
+      </div>
     </div>
   )
 }
@@ -283,7 +286,6 @@ function CommentsSection({ pullRequest }: { pullRequest: PullRequestDetail }) {
           )}
         </ol>
       )}
-      <CommentComposer pullRequest={pullRequest} />
     </Section>
   )
 }
