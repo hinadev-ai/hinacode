@@ -75,7 +75,9 @@ export function AppShell() {
           data-workspace-pane="content"
           className="flex min-w-0 flex-1 flex-col bg-background outline-none"
         >
-          <WorkspaceTabBar />
+          <div hidden={compact}>
+            <WorkspaceTabBar />
+          </div>
           <Outlet />
         </main>
       </div>
