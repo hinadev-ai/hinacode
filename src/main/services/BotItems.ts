@@ -154,7 +154,7 @@ const make = Effect.gen(function* () {
         id: current?.id ?? randomUUID(),
         projectId: input.projectId,
         number: current?.number ?? 0,
-        threadId: current === undefined ? input.threadId : current.threadId,
+        threadId: current === undefined || question !== null ? input.threadId : current.threadId,
         title,
         status,
         note: input.note === undefined ? (current?.note ?? null) : blankToNull(input.note),

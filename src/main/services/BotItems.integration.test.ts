@@ -138,6 +138,21 @@ layer(makeTestAppLayer(join(base, "hinacode.sqlite"), { providers, events: recor
     }),
   )
 
+  it.effect("an answer goes to the chat that asked, not the one that created the item", () =>
+    Effect.gen(function* () {
+      const items = yield* BotItems
+      const { projectId, threadId: creator } = yield* seedBot
+      const { threadId: asker } = yield* seedThread({ rootPath: "/unused", projectId })
+      const { number } = yield* items.save({ projectId, threadId: creator, title: "Pick a host" })
+
+      const asked = yield* items.save({ projectId, threadId: asker, number, question: "Fly or Render?" })
+      yield* items.answer({ projectId, number, text: "Fly" })
+
+      expect(asked.threadId).toBe(asker)
+      expect((yield* Queue.take(delivered)).threadId).toBe(asker)
+    }),
+  )
+
   it.effect("an answer goes to a new chat in the bot when the thread that asked is gone", () =>
     Effect.gen(function* () {
       const items = yield* BotItems
