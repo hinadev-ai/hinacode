@@ -66,6 +66,7 @@ const forksSessions = {
   magpie: true,
   pi: false,
   antigravity: false,
+  sakana: true,
 } satisfies Record<ProviderId, boolean>
 
 const noLinks: ReadonlyArray<PullRequestLink> = []

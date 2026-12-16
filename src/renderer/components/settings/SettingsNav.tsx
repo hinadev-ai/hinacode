@@ -86,6 +86,7 @@ const settingsPages: ReadonlyArray<SettingsPage> = [
       m.settings_text_generation_model,
       m.settings_guide_model,
       m.settings_magpie_gateway,
+      m.settings_sakana_connection,
     ],
   },
   {
