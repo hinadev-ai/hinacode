@@ -193,6 +193,7 @@ const make = (options: BotConnectorsOptions) =>
     const fibers = yield* FiberMap.make<string>()
     const listening = new Set<string>()
     const statuses = new Map<string, string>()
+    const listeningAs = new Map<string, string>()
     const lock = yield* Semaphore.make(1)
     const delivering = yield* Semaphore.make(1)
     const posting = yield* Semaphore.make(1)
@@ -409,6 +410,7 @@ const make = (options: BotConnectorsOptions) =>
         const transport = transportOf(row.config)
         const credentials = yield* credentialsOf(connectorId)
         const bot = yield* projects.get(row.projectId)
+        listeningAs.set(connectorId, bot.name)
         yield* transport.listen(row.config, credentials, {
           bot: bot.name,
           cursor: load(connectorId).pipe(
@@ -453,7 +455,12 @@ const make = (options: BotConnectorsOptions) =>
 
     const stop = (connectorId: string) =>
       FiberMap.remove(fibers, connectorId).pipe(
-        Effect.andThen(Effect.sync(() => listening.delete(connectorId))),
+        Effect.andThen(
+          Effect.sync(() => {
+            listening.delete(connectorId)
+            listeningAs.delete(connectorId)
+          }),
+        ),
         Effect.andThen(secrets.clearUnder(secretPrefix(connectorId))),
       )
 
@@ -495,10 +502,14 @@ const make = (options: BotConnectorsOptions) =>
       )
 
     const reconcile = Effect.gen(function* () {
-      const stored = new Set((yield* sql<{ id: string }>`SELECT id FROM bot_connector`).map(({ id }) => id))
-      const gone = [...listening, ...[...fibers].map(([id]) => id)].filter((id) => !stored.has(id))
+      const stored = yield* sql<{ id: string; name: string }>`SELECT bot_connector.id, project.name
+        FROM bot_connector JOIN project ON project.id = bot_connector.project_id`
+      const names = new Map(stored.map(({ id, name }) => [id, name]))
+      const gone = [...listening, ...[...fibers].map(([id]) => id)].filter((id) => !names.has(id))
       yield* Effect.forEach(new Set(gone), stop)
-    }).pipe(Effect.catchCause((cause) => Effect.logWarning("could not stop removed bot connections", cause)))
+      const renamed = [...listeningAs].filter(([id, name]) => names.has(id) && names.get(id) !== name)
+      yield* Effect.forEach(renamed, ([id]) => start(id))
+    }).pipe(Effect.catchCause((cause) => Effect.logWarning("could not update bot connections", cause)))
 
     yield* broadcast.subscribe((event) => {
       if (event.type === "thread.updated") {

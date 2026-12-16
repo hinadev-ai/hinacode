@@ -22,7 +22,7 @@ import { AgentRunner } from "./AgentRunner.ts"
 import { BotConnectors } from "./BotConnectors.ts"
 import type { GitHubApi } from "./botConnectors/github.ts"
 import type { LinearGraphQL } from "./botConnectors/linear.ts"
-import { makeEventsLayer } from "./Events.ts"
+import { Events, makeEventsLayer } from "./Events.ts"
 import { Secrets } from "./Secrets.ts"
 import { Threads } from "./Threads.ts"
 import { CommandError } from "./Git.ts"
@@ -728,6 +728,15 @@ layer(
       expect(labeled.threadId).not.toBe(asked.threadId)
       yield* Effect.sleep("300 millis")
       expect(prompts.filter((entry) => entry.prompt.includes("Ship the changelog"))).toHaveLength(1)
+
+      yield* rename(projectId, "Docs Helper")
+      yield* (yield* Events).publish({ type: "projects.changed" })
+      yield* Effect.sleep("300 millis")
+      githubComment("acme/app", 7, grace, "bot:docs-helper check the new name")
+      yield* eventually(() => asking("check the new name"))
+      yield* rename(projectId, "Release Helper")
+      yield* (yield* Events).publish({ type: "projects.changed" })
+      yield* Effect.sleep("300 millis")
 
       githubLabel("acme/app", 21, "Release the docs", grace, "bot:release-helper")
       for (let noise = 0; noise < 120; noise++) githubLabel("acme/app", 22, "Noise", grace, "triage")
