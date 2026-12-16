@@ -143,9 +143,10 @@ export const settingsPageOf = (id: string | undefined) =>
 export function useLeaveSettings() {
   const navigate = useNavigate()
   const { history } = useRouter()
+  const onSettings = () => history.location.pathname === "/settings"
   return () => {
-    if (history.canGoBack()) history.back()
-    else void navigate({ to: "/" })
+    while (onSettings() && history.canGoBack()) history.back()
+    if (onSettings()) void navigate({ to: "/" })
   }
 }
 
