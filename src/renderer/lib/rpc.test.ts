@@ -1,6 +1,7 @@
 import { AtomRegistry } from "effect/reactivity"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import {
+  botItemsAtom,
   branchPullRequestAtom,
   onPushEvent,
   pullRequestDetailAtom,
@@ -174,6 +175,31 @@ test("a pull request lookup reads again when main says that pull request changed
 
   push({ type: "github.pullRequest", url: "https://github.com/o/r/pull/2" })
   push({ type: "github.pullRequest", url: PULL_REQUEST.url })
+  await vi.waitFor(() => expect(lookups).toBe(2))
+
+  unmount()
+  registry.dispose()
+})
+
+test("a bot's items read again when its machine reconnects", async () => {
+  let lookups = 0
+  vi.stubGlobal(
+    "window",
+    Object.assign(new EventTarget(), {
+      hinacode: {
+        onEvent,
+        rpc: async () => {
+          lookups++
+          return { result: [] }
+        },
+      },
+    }),
+  )
+  const registry = AtomRegistry.make()
+  const unmount = registry.mount(botItemsAtom("machine-1", "bot-1"))
+  await vi.waitFor(() => expect(lookups).toBe(1))
+
+  push({ type: "environment.status", id: "machine-1", status: "connected" })
   await vi.waitFor(() => expect(lookups).toBe(2))
 
   unmount()
