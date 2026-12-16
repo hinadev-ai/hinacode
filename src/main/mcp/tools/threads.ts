@@ -118,7 +118,7 @@ export const ThreadTools = Toolkit.make(
   }),
   McpTool.make("settle_thread", {
     description:
-      "Settle this thread when your current turn ends, to move it out of the user's active threads once the work is finished and nothing waits on the user, such as when its pull request merged or the question is answered. Settling stops this thread's terminals, dev servers, background tasks and sub-agents. A new message from the user reopens it. Fails if the user pinned this thread. Nothing settles if another message starts a turn first.",
+      "Settle this thread when your current turn ends, to move it out of the user's active threads once the work is finished and nothing waits on the user, such as when its pull request merged or the question is answered. Settling stops this thread's terminals, dev servers, background tasks and sub-agents. A new message from the user reopens it. Fails in a side chat or if the user pinned this thread. Nothing settles if another message starts a turn first.",
   }),
 )
 
@@ -492,6 +492,11 @@ export const threadToolsLayer = ThreadTools.toLayer(
       settle_thread: () =>
         Effect.gen(function* () {
           const self = yield* threads.get(yield* McpTool.CallingThread)
+          if (self.sideOf !== null) {
+            return yield* Effect.fail({
+              message: "A side chat has nothing to settle. Only its main thread can settle.",
+            })
+          }
           if (self.pinnedAt !== null) {
             return yield* Effect.fail({ message: "The user pinned this thread, so it stays open." })
           }

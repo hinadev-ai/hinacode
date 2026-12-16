@@ -157,7 +157,7 @@ const make = Effect.gen(function* () {
       afterTurn,
       threadId,
       runner.turnEnded(threadId).pipe(
-        Effect.andThen(settleWhile(threadId, isSettleable)),
+        Effect.andThen(settleWhile(threadId, (thread) => isSettleable(thread) && thread.queue.length === 0)),
         Effect.catchCause((cause) => Effect.logWarning("settle after turn skipped a thread", threadId, cause)),
       ),
       { onlyIfMissing: true },
