@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto"
-import { Context, Effect, Layer, Option, Schema } from "effect"
+import { Context, Effect, Layer, Option, Schema, Semaphore } from "effect"
 import { SqlClient, SqlSchema } from "effect/sql"
 import { BotItem, BotItemStatus, isBotItemOpen } from "../../shared/domain.ts"
 import { AgentRunner, type SendError } from "./AgentRunner.ts"
 import { nowIso } from "./clock.ts"
 import { type CommandError } from "./Git.ts"
 import { Events } from "./Events.ts"
+import { Messages } from "./Messages.ts"
 import { type NotFoundError, type PersistenceError, persistence } from "./errors.ts"
 import { newThreadOptions, newThreadProvider } from "./newThread.ts"
 import { Settings } from "./Settings.ts"
@@ -29,6 +30,7 @@ export interface SaveBotItem {
 export interface BotAnswer {
   readonly projectId: string
   readonly number: number
+  readonly question: string
   readonly text: string
 }
 
@@ -77,6 +79,8 @@ const make = Effect.gen(function* () {
   const events = yield* Events
   const threads = yield* Threads
   const runner = yield* AgentRunner
+  const messages = yield* Messages
+  const answering = Semaphore.makeUnsafe(1)
   const settingsContext = yield* Effect.context<Settings>()
 
   const findAll = SqlSchema.findAll({
@@ -186,11 +190,26 @@ const make = Effect.gen(function* () {
       Effect.catchTag("NotFoundError", () => Effect.succeed(false)),
     )
 
-  const deliver = (item: BotItem, text: string) =>
+  const handedOver = (threadId: string, messageId: string) =>
+    threads.get(threadId).pipe(
+      Effect.flatMap(({ queue }) =>
+        queue.some((queued) => queued.id === messageId) ? Effect.succeed(true) : messages.has(messageId),
+      ),
+      Effect.catchTag("NotFoundError", () => Effect.succeed(false)),
+    )
+
+  const deliver = (item: BotItem, text: string, messageId: string) =>
     Effect.gen(function* () {
       if (
         item.threadId !== null &&
-        (yield* runner.steerWhen({ threadId: item.threadId, text, attachments: [], when: stillThere(item.threadId) }))
+        ((yield* handedOver(item.threadId, messageId)) ||
+          (yield* runner.steerWhen({
+            threadId: item.threadId,
+            text,
+            attachments: [],
+            messageId,
+            when: stillThere(item.threadId),
+          })))
       ) {
         return item.threadId
       }
@@ -205,22 +224,29 @@ const make = Effect.gen(function* () {
       return thread.id
     })
 
-  const answer = ({ projectId, number, text }: BotAnswer) =>
+  const answer = ({ projectId, number, question, text }: BotAnswer) =>
     Effect.gen(function* () {
       const item = yield* find(projectId, number)
       if (item.ask === null) {
         return yield* new BotItemError({ message: `Item #${number} is not waiting on you.` })
       }
-      const resumed: BotItem = { ...item, status: "in_progress", ask: null, updatedAt: yield* nowIso }
-      yield* write(resumed)
-      const threadId = yield* deliver(item, answerMessage(item, item.ask.question, text.trim())).pipe(
-        Effect.tapError(() => write(item)),
+      if (item.ask.question !== question) {
+        return yield* new BotItemError({ message: `Item #${number} asks something else now.` })
+      }
+      const messageId = `bot-answer-${item.id}-${item.updatedAt}`
+      const threadId = yield* deliver(item, answerMessage(item, question, text.trim()), messageId)
+      yield* sql`UPDATE bot_item SET ${sql.update({
+        threadId,
+        status: "in_progress",
+        question: null,
+        options: "[]",
+        updatedAt: yield* nowIso,
+      })} WHERE id = ${item.id} AND status = 'needs_you' AND question = ${question}`.pipe(
+        Effect.mapError(persistence("botItems.answer")),
       )
-      const answered = { ...resumed, threadId }
-      if (threadId !== item.threadId) yield* write(answered)
       yield* changed(projectId)
-      return answered
-    })
+      return yield* find(projectId, number)
+    }).pipe(Semaphore.withPermit(answering))
 
   return BotItems.of({ list, save, answer })
 })
