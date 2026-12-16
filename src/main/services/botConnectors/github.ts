@@ -6,7 +6,7 @@ import type { GitHub } from "../GitHub.ts"
 import {
   BotTransportError,
   type Inbound,
-  isSignedBy,
+  isBotReply,
   type ListenContext,
   triggerOf,
   signed,
@@ -244,7 +244,7 @@ export const github = (api: GitHubApi, { pollSeconds = 60 }: Omit<GitHubOptions,
       for (const comment of fresh) {
         const body = comment.body ?? ""
         if (comment.user === null || !triggerOf("bot:", context.bot).test(body)) continue
-        if (comment.user.login === me && isSignedBy(body, context.bot)) continue
+        if (comment.user.login === me && isBotReply(body)) continue
         const issue = yield* get(`repos/${repository}/issues/${issueNumber(comment.issue_url)}`, Issue)
         yield* context.emit(
           requestFrom(

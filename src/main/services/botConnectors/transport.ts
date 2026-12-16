@@ -67,7 +67,7 @@ export const signed = (text: string, bot: string) => `${text}\n\n${signature(bot
 
 const signature = (bot: string) => `— ${bot} via HinaCode`
 
-export const isSignedBy = (body: string, bot: string) => body.trimEnd().endsWith(signature(bot))
+export const isBotReply = (body: string) => /\n\n— [^\n]+ via HinaCode$/.test(body.trimEnd())
 
 export const withoutTrigger = (text: string, trigger: Trigger, bot: string) =>
   text.replace(new RegExp(`${triggerOf(trigger, bot).source}[ \\t]*`, "gi"), "").trim()

@@ -707,6 +707,7 @@ layer(
       })
 
       githubComment("acme/app", 7, github.me, `bot:release-helper I will look at it.${SIGNATURE}`)
+      githubComment("acme/app", 7, github.me, "Handing this to bot:release-helper\n\n— Scout via HinaCode")
       githubComment("acme/app", 7, grace, "thanks, I will wait")
       githubComment("acme/app", 7, grace, "@release-helper would ping someone")
       githubComment("acme/app", 7, grace, "bot:release-helper-two is another bot")
@@ -715,6 +716,7 @@ layer(
       expect(next.threadId).toBe(asked.threadId)
       expect(asking("I will look at it")).toBeUndefined()
       expect(asking("I will wait")).toBeUndefined()
+      expect(asking("Handing this to")).toBeUndefined()
       expect(asking("another bot")).toBeUndefined()
       expect(asking("done with the owner backlog")).toBeUndefined()
       expect(github.posted.filter((comment) => comment.number === 11)).toHaveLength(1)

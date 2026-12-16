@@ -6,7 +6,7 @@ import { linearRequest, type LinearRequestError } from "../Linear.ts"
 import {
   BotTransportError,
   type Inbound,
-  isSignedBy,
+  isBotReply,
   triggerOf,
   signed,
   type Transport,
@@ -238,7 +238,7 @@ export const linear = (
             if (comment.issue === null || comment.issue === undefined) return []
             if (comment.user === null || comment.user === undefined) return []
             if (!triggerOf("@", context.bot).test(comment.body)) return []
-            if (comment.user.id === me.id && isSignedBy(comment.body, context.bot)) return []
+            if (comment.user.id === me.id && isBotReply(comment.body)) return []
             const text = withoutTrigger(comment.body, "@", context.bot) || comment.issue.title
             return [
               {
