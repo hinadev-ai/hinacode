@@ -38,7 +38,7 @@ const adjustZoom = (window: BaseWindow | undefined, delta: number) => {
   contents.setZoomLevel(next)
 }
 
-const appMenu = (locale: Locale, appUrl: string, dataDir: string) => {
+const appMenu = (locale: Locale, appUrl: string, dataDir: string, requestQuit: () => void) => {
   const mac = process.platform === "darwin"
   const settings: MenuItemConstructorOptions = {
     label: m.menu_settings({}, { locale }),
@@ -66,7 +66,7 @@ const appMenu = (locale: Locale, appUrl: string, dataDir: string) => {
               { role: "hideOthers" },
               { role: "unhide" },
               { type: "separator" },
-              { role: "quit", label: m.menu_quit({}, { locale }) },
+              { label: m.menu_quit({}, { locale }), accelerator: "Cmd+Q", click: requestQuit },
             ],
           } satisfies MenuItemConstructorOptions,
         ]
@@ -194,15 +194,17 @@ const appMenu = (locale: Locale, appUrl: string, dataDir: string) => {
   ])
 }
 
-export const keepAppMenu = (appUrl: string, dataDir: string) =>
+export const keepAppMenu = (appUrl: string, dataDir: string, requestQuit: () => void) =>
   Effect.gen(function* () {
     const settings = yield* ClientSettings
     const changes = yield* settings.changes
     const { locale } = yield* settings.get
-    Menu.setApplicationMenu(appMenu(locale, appUrl, dataDir))
+    Menu.setApplicationMenu(appMenu(locale, appUrl, dataDir, requestQuit))
     yield* changes.pipe(
       Stream.map((next) => next.locale),
       Stream.changes,
-      Stream.runForEach((next) => Effect.sync(() => Menu.setApplicationMenu(appMenu(next, appUrl, dataDir)))),
+      Stream.runForEach((next) =>
+        Effect.sync(() => Menu.setApplicationMenu(appMenu(next, appUrl, dataDir, requestQuit))),
+      ),
     )
   }).pipe(Effect.scoped)

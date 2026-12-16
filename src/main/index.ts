@@ -432,16 +432,13 @@ app.whenReady().then(async () => {
   let runningCount = 0
   let quitGuardEnabled = true
   let disposed = false
+  const requestQuit = () => {
+    const decision = quitGuard.attemptQuit({ enabled: quitGuardEnabled, runningCount })
+    if (decision.allow) app.quit()
+    else sendToWindows({ type: "quit.armed", runningCount: decision.runningCount })
+  }
   app.on("before-quit", (event) => {
     if (disposed) return
-    if (BrowserWindow.getAllWindows().length > 0) {
-      const decision = quitGuard.attemptQuit({ enabled: quitGuardEnabled, runningCount })
-      if (!decision.allow) {
-        event.preventDefault()
-        sendToWindows({ type: "quit.armed", runningCount: decision.runningCount })
-        return
-      }
-    }
     event.preventDefault()
     disposed = true
     notifications.dispose()
@@ -479,7 +476,7 @@ app.whenReady().then(async () => {
     else createWindow(runtime)
   })
   createWindow(runtime)
-  runtime.runFork(keepAppMenu(appUrl, dataDir))
+  runtime.runFork(keepAppMenu(appUrl, dataDir, requestQuit))
   runtime.runFork(keepTraySettings(tray))
   runtime.runFork(
     keepQuitGuard((enabled) => {
