@@ -50,6 +50,7 @@ import * as PullRequests from "../services/PullRequests.ts"
 import { layer as linearLayer } from "../services/Linear.ts"
 import { layer as secretsLayer, safeStorageKeyring } from "../services/Secrets.ts"
 import * as Settings from "../services/Settings.ts"
+import { Settle } from "../services/Settle.ts"
 import * as Terminals from "../services/Terminals.ts"
 import { decodeTar, encodeTar } from "../services/tinyVm/tar.ts"
 import { FAKE_PNG, FakeSbxServer, fakeSbxLayer } from "../services/tinyVm/testing.ts"
@@ -244,7 +245,11 @@ const domain = Layer.mergeAll(
   RemoteAccessLayer.pipe(Layer.provide(core)),
 )
 const agents = BotItems.layer.pipe(Layer.provideMerge(runnerLayer.pipe(Layer.provideMerge(domain))))
-const testLayer = Layer.mergeAll(serverLayer.pipe(Layer.provide(Layer.mergeAll(agents, stubs))), agents, seeded).pipe(
+const testLayer = Layer.mergeAll(
+  serverLayer.pipe(Layer.provide(Layer.mergeAll(agents, stubs, Layer.mock(Settle, {})))),
+  agents,
+  seeded,
+).pipe(
   Layer.provideMerge(SourceControl.layer),
   Layer.provideMerge(Layer.mergeAll(stubs, Git.layer)),
   Layer.provideMerge(GitHub.layer.pipe(Layer.provide(stubs))),

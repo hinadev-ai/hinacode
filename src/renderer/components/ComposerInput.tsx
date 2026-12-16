@@ -272,7 +272,7 @@ export function ComposerInput({
 
   return (
     <>
-      <div ref={parentRef} className="flex min-h-0 flex-col text-sm" />
+      <div ref={parentRef} className="flex min-h-[calc(1lh+1rem)] flex-col text-sm" />
       {open && (
         <div
           id={listId}

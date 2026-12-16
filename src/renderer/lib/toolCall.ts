@@ -67,6 +67,7 @@ const ownToolLabels = new Map<string, () => string>([
   ["send_to_thread", m.tool_own_send_to_thread],
   ["wait_for_thread", m.tool_own_wait_for_thread],
   ["stop_thread", m.tool_own_stop_thread],
+  ["settle_thread", m.tool_own_settle_thread],
   ["list_terminals", m.tool_own_list_terminals],
   ["read_terminal", m.tool_own_read_terminal],
   ["link_pull_request", m.tool_own_link_pull_request],

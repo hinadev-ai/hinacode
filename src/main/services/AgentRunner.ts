@@ -225,6 +225,7 @@ export class AgentRunner extends Context.Service<
     readonly abort: (threadId: string, message: string) => Effect.Effect<void>
     readonly isBusy: (threadId: string) => Effect.Effect<boolean>
     readonly release: <A, E>(threadId: string, whileIdle: Effect.Effect<A, E>) => Effect.Effect<Option.Option<A>, E>
+    readonly turnEnded: (threadId: string) => Effect.Effect<void>
     readonly warm: (threadId: string) => Effect.Effect<void>
     readonly resumeAtReset: (
       threadId: string,
@@ -2035,6 +2036,7 @@ const make = Effect.gen(function* () {
     abort,
     isBusy: (threadId) => Effect.sync(() => isBusy(threadId)),
     release,
+    turnEnded,
     warm,
     setAccessMode: (threadId, accessMode) =>
       Effect.gen(function* () {
