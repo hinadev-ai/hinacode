@@ -72,6 +72,12 @@ const STATUS_ORDER: Record<BotItemStatus, number> = {
 export const answerMessage = (item: BotItem, question: string, answer: string) =>
   `[HinaCode] Your owner answered item #${item.number} "${item.title}".\nQuestion: ${question}\nAnswer: ${answer}`
 
+export const asksOwner = (sql: SqlClient.SqlClient, threadId: string) =>
+  sql`SELECT 1 FROM bot_item WHERE thread_id = ${threadId} AND status = 'needs_you' LIMIT 1`.pipe(
+    Effect.map((rows) => rows.length > 0),
+    Effect.mapError(persistence("botItems.asksOwner")),
+  )
+
 const blankToNull = (text: string | null | undefined) => (text?.trim() ? text.trim() : null)
 
 const make = Effect.gen(function* () {
