@@ -986,6 +986,8 @@
   "pr_comment_submit": "留言",
   "pr_comment_failed": "無法送出留言：{message}",
   "pr_submit_approve": "核准",
+  "pr_review_finish": "完成審查",
+  "pr_composer_open": "留言或審查",
   "pr_submit_request_changes": "要求修改",
   "pr_submit_review_failed": "無法送出審查：{message}",
   "pr_submitted_approve": "你已核准這個 PR",
