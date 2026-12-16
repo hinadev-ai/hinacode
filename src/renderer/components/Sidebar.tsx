@@ -44,6 +44,7 @@ import { NEW_THREAD_PREFIX, usePalette } from "../palette/usePalette.ts"
 import {
   lastActivity,
   selectArchivedThreads,
+  selectEarlierRunIds,
   selectInboxThreads,
   selectPinnedThreads,
   selectProjectThreads,
@@ -514,7 +515,8 @@ function InboxShelves({ query }: { query: Query }) {
   const now = useNow()
   const threads = useMatchingThreads(selectInboxThreads(now), query)
   const archived = useMatchingThreads(selectArchivedThreads, query)
-  const { settled } = useInboxGroups(threads)
+  const earlierRuns = useThreads(useShallow(selectEarlierRunIds))
+  const settled = useInboxGroups(threads).settled.filter((thread) => !earlierRuns.has(thread.id))
   if (settled.length === 0 && archived.length === 0) return null
   return (
     <div className="flex shrink-0 flex-col border-t border-sidebar-border py-1">

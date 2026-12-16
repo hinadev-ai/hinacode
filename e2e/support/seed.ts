@@ -20,6 +20,9 @@ export interface SeedThread {
   readonly provider?: "claude" | "codex"
   readonly worktreeId?: string | null
   readonly status?: "idle" | "running" | "archived"
+  readonly createdBy?: string
+  readonly createdAt?: string | null
+  readonly settledAt?: string | null
 }
 
 export class Seed {
@@ -50,17 +53,26 @@ export class Seed {
     return id
   }
 
-  thread({ projectId, title, provider = "claude", worktreeId = null, status = "idle" }: SeedThread): string {
+  thread({
+    projectId,
+    title,
+    provider = "claude",
+    worktreeId = null,
+    status = "idle",
+    createdBy = "user",
+    createdAt = null,
+    settledAt = null,
+  }: SeedThread): string {
     const id = randomUUID()
     this.#with((db) =>
       db
         .prepare(
-          `INSERT INTO thread (id, project_id, worktree_id, title, provider, model, provider_session_id, status, sort_index, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, 'claude-sonnet-5-5', NULL, ?,
+          `INSERT INTO thread (id, project_id, worktree_id, title, provider, model, provider_session_id, status, created_by, settled_at, sort_index, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'claude-sonnet-5-5', NULL, ?, ?, ?,
                    (SELECT COALESCE(MAX(sort_index) + 1, 0) FROM thread WHERE project_id = ?),
-                   strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
+                   COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')))`,
         )
-        .run(id, projectId, worktreeId, title, provider, status, projectId),
+        .run(id, projectId, worktreeId, title, provider, status, createdBy, settledAt, projectId, createdAt, createdAt),
     )
     return id
   }

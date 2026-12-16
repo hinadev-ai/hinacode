@@ -1261,6 +1261,11 @@ export const Routine = Schema.Struct({
 })
 export type Routine = typeof Routine.Type
 
+const ROUTINE_AUTHOR = "routine:"
+export const routineAuthor = (routineId: string) => `${ROUTINE_AUTHOR}${routineId}`
+export const routineIdOf = ({ createdBy }: Pick<Thread, "createdBy">) =>
+  createdBy.startsWith(ROUTINE_AUTHOR) ? createdBy.slice(ROUTINE_AUTHOR.length) : null
+
 export const BotItemStatus = Schema.Literals(["in_progress", "waiting", "needs_you", "done", "cancelled"])
 export type BotItemStatus = typeof BotItemStatus.Type
 

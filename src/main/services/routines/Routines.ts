@@ -6,6 +6,7 @@ import type { RoutineInput } from "../../../shared/contract.ts"
 import {
   isThreadBusy,
   type Routine,
+  routineAuthor,
   RoutineRun,
   type RoutineRunSource,
   type RoutineRunStatus,
@@ -276,7 +277,7 @@ const make = Effect.gen(function* () {
 
   const settleEarlierRuns = (routine: RoutineRow, latest: string) =>
     Effect.gen(function* () {
-      const earlier = yield* findUnrepliedRuns({ createdBy: `routine:${routine.id}`, latest })
+      const earlier = yield* findUnrepliedRuns({ createdBy: routineAuthor(routine.id), latest })
       yield* Effect.forEach(
         earlier,
         ({ id }) =>
@@ -310,7 +311,7 @@ const make = Effect.gen(function* () {
         provider: routine.provider,
         model: yield* modelFor(routine),
         effort: routine.effort,
-        createdBy: `routine:${routine.id}`,
+        createdBy: routineAuthor(routine.id),
       })
       yield* events.publish({ type: "thread.updated", thread })
       yield* sql`UPDATE routine_run SET thread_id = ${thread.id} WHERE id = ${runId}`
