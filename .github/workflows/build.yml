@@ -85,7 +85,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
-      - run: pnpm install --frozen-lockfile
+      # sherpa-onnx ships one package per platform, and pnpm installs only the one for this machine by default.
+      - run: pnpm install --frozen-lockfile --cpu=x64 --os=linux --os=win32
       - if: github.ref_type == 'tag'
         run: npm pkg set version="${GITHUB_REF_NAME#v}"
       - run: pnpm build && pnpm exec electron-builder --linux --win --publish ${{ github.ref_type == 'tag' && 'always' || 'never' }}

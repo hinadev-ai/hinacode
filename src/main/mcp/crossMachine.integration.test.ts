@@ -37,7 +37,7 @@ import { Messages } from "../services/Messages.ts"
 import { Settings } from "../services/Settings.ts"
 import { Threads } from "../services/Threads.ts"
 import { CHUNK_BYTES } from "../services/Files.ts"
-import { makeTestAppLayer } from "../testing.ts"
+import { makeTestAppLayer, noDictation } from "../testing.ts"
 import { McpCredentials } from "./credentials.ts"
 
 type IpcHandler = (event: { sender: object; senderFrame: Frame }, raw: unknown) => Promise<unknown>
@@ -226,7 +226,7 @@ beforeAll(async () => {
     expect((await cloud.runPromise(RemoteAccess.use((remote) => remote.status))).listening).toBe(true),
   )
   desktop = ManagedRuntime.make(makeDesktop(join(dir, "desktop", "hinacode.sqlite")))
-  registerIpc(desktop, appUrl, () => {})
+  registerIpc(desktop, appUrl, () => {}, noDictation)
   desktopMachine = await desktop.runPromise(RemoteAccess.use((remote) => Effect.succeed(remote.identity)))
 
   const pairing = await cloud.runPromise(RemoteAccess.use((remote) => remote.pairing))

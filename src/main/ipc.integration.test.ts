@@ -39,7 +39,7 @@ import { AntigravityProvider } from "./agents/antigravity/index.ts"
 import { MagpieProvider } from "./agents/magpie/index.ts"
 import { AgentError, type AgentProvider, type Wake } from "./agents/provider.ts"
 import { registerIpc } from "./ipc.ts"
-import { makeTestAppLayer } from "./testing.ts"
+import { makeTestAppLayer, noDictation } from "./testing.ts"
 import { Events } from "./services/Events.ts"
 import * as Messages from "./services/Messages.ts"
 import { privateAddresses } from "./network.ts"
@@ -396,7 +396,7 @@ beforeAll(async () => {
     "init",
   ])
   runtime = ManagedRuntime.make(makeLayer(join(dir, "hinacode.sqlite")))
-  registerIpc(runtime, appUrl, (threadId, url) => openedWindows.push({ threadId, url }))
+  registerIpc(runtime, appUrl, (threadId, url) => openedWindows.push({ threadId, url }), noDictation)
 })
 
 afterAll(async () => {

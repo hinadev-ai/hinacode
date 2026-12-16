@@ -49,7 +49,7 @@ import { registerIpc } from "../ipc.ts"
 import { RemoteAccess } from "../remote/access.ts"
 import { localAddresses } from "../network.ts"
 import { unusedLoopbackPort } from "../remote/testing.ts"
-import { makeTestAppLayer } from "../testing.ts"
+import { makeTestAppLayer, noDictation } from "../testing.ts"
 import { Artifacts } from "./Artifacts.ts"
 import { ClientSettings } from "./ClientSettings.ts"
 import { Environments, type ForwardedCall, LocalAddresses } from "./Environments.ts"
@@ -247,7 +247,7 @@ beforeAll(async () => {
       yield* Effect.never
     }).pipe(Effect.scoped),
   )
-  registerIpc(desktop, appUrl, () => {})
+  registerIpc(desktop, appUrl, () => {}, noDictation)
 })
 
 afterAll(async () => {

@@ -558,6 +558,11 @@ export const RpcMethods = {
     Schema.Struct({ title: Schema.String, body: Schema.String }),
     PermissionRequestOutcome,
   ),
+  "dictation.prepare": rpc(Schema.Void, Schema.Struct({ downloaded: Schema.Boolean })),
+  "dictation.transcribe": rpc(
+    Schema.Struct({ pcm: Schema.instanceOf(Float32Array) }),
+    Schema.Struct({ text: Schema.String }),
+  ),
   "settings.set": rpc(settingsPatch(Settings), Settings),
   "clientSettings.get": rpc(Schema.Void, ClientSettings),
   "clientSettings.set": rpc(settingsPatch(ClientSettings), ClientSettings),
@@ -1049,6 +1054,8 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "settings.get": "read",
   "notifications.permission": "read",
   "notifications.askPermission": "mutation",
+  "dictation.prepare": "mutation",
+  "dictation.transcribe": "read",
   "settings.set": "mutation",
   "clientSettings.get": "read",
   "clientSettings.set": "mutation",
@@ -1255,6 +1262,8 @@ export const desktopOnlyMethods: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "shell.download",
   "notifications.permission",
   "notifications.askPermission",
+  "dictation.prepare",
+  "dictation.transcribe",
   "fs.watch",
   "vm.files.drop",
   "remote.pairing",
@@ -1296,6 +1305,7 @@ export const desktopOnlyPushes: ReadonlySet<PushEvent["type"]> = new Set<PushEve
   "fs.changed",
   "environments.changed",
   "appConnections.changed",
+  "dictation.download",
 ])
 export type RpcRequest<M extends RpcMethod> = (typeof RpcMethods)[M]["request"]["Type"]
 export type RpcResponse<M extends RpcMethod> = (typeof RpcMethods)[M]["response"]["Type"]
@@ -1408,6 +1418,7 @@ export const PushEvent = Schema.Union([
     deviceId: DeviceId,
     action: AgentAction,
   }),
+  Schema.Struct({ type: Schema.Literal("dictation.download"), percent: Schema.Number }),
   Schema.Struct({ type: Schema.Literal("menu.command"), command: MenuCommand }),
 ])
 export type PushEvent = typeof PushEvent.Type

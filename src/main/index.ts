@@ -8,6 +8,7 @@ import { Effect, Layer, ManagedRuntime, Option, Schema } from "effect"
 import { makeAppLayer } from "./app.ts"
 import { electronArtifactInspector } from "./artifactInspector.ts"
 import { handleContextMenu } from "./contextMenu.ts"
+import { makeDictation } from "./dictation.ts"
 import { chromiumDir, moveLegacyProfile } from "./dataDir.ts"
 import { keepAppMenu } from "./appMenu.ts"
 import { bringToFront, registerIpc, sendToWindows } from "./ipc.ts"
@@ -337,7 +338,8 @@ app.whenReady().then(async () => {
     const timeout = new Promise((resolve) => setTimeout(resolve, QUIT_TIMEOUT_MS))
     void Promise.race([disposal, timeout]).then(() => app.quit())
   })
-  registerIpc(runtime, appUrl, openPullRequestWindow(runtime))
+  const dictation = makeDictation(dataDir, (percent) => sendToWindows({ type: "dictation.download", percent }))
+  registerIpc(runtime, appUrl, openPullRequestWindow(runtime), dictation)
   powerMonitor.on("resume", () =>
     runtime.runFork(Effect.flatMap(Environments.Environments, (environments) => environments.reconnectAll)),
   )

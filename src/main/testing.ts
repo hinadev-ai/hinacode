@@ -12,6 +12,7 @@ import * as AppConnections from "./apps/AppConnections.ts"
 import * as AppServer from "./apps/server.ts"
 import * as Db from "./db/client.ts"
 import { sendToWindows } from "./ipc.ts"
+import type { DictationCalls } from "./rpc.ts"
 import { answerAsksLayer } from "./environments/route.ts"
 import { hubClaimsLayer } from "./services/devices/hubClaims.ts"
 import * as Mcp from "./mcp/index.ts"
@@ -70,6 +71,11 @@ interface TestAppOptions {
   >
   readonly events?: Layer.Layer<Events | PushBroadcast | WindowPush>
   readonly relay?: Relay.RelayOptions
+}
+
+export const noDictation: DictationCalls = {
+  prepare: Effect.die("dictation is not part of this test"),
+  transcribe: () => Effect.die("dictation is not part of this test"),
 }
 
 export const makeTestAppLayer = (

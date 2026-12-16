@@ -92,6 +92,8 @@ export const routes: Record<RpcMethod, Route> = {
   "shell.download": client,
   "notifications.permission": client,
   "notifications.askPermission": client,
+  "dictation.prepare": client,
+  "dictation.transcribe": client,
   "clientSettings.get": client,
   "clientSettings.set": client,
   "environments.list": client,

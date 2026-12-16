@@ -6,7 +6,7 @@ import { exportArtifact } from "./artifactExport.ts"
 import { startFileDrag } from "./dragFile.ts"
 import { route } from "./environments/route.ts"
 import { askNotificationPermission, notificationPermission } from "./notificationPermission.ts"
-import type { AppServices, DesktopCalls } from "./rpc.ts"
+import type { AppServices, DesktopCalls, DictationCalls } from "./rpc.ts"
 import { listOpeners, openWith } from "./openers.ts"
 import { externalUrl, isTrustedSender } from "./security.ts"
 import { dispatchTouch, emulateTouch } from "./webviewTouch.ts"
@@ -24,7 +24,12 @@ const showOpenDialog = (window: BrowserWindow | null, options: Electron.OpenDial
 
 type OpenPullRequestWindow = (threadId: string, url: string) => void
 
-const desktopCalls = (window: BrowserWindow | null, openPullRequestWindow: OpenPullRequestWindow): DesktopCalls => ({
+const desktopCalls = (
+  window: BrowserWindow | null,
+  openPullRequestWindow: OpenPullRequestWindow,
+  dictation: DictationCalls,
+): DesktopCalls => ({
+  dictation,
   show: Effect.sync(() => window?.show()),
   focus: Effect.sync(() => {
     if (window) bringToFront(window)
@@ -87,10 +92,13 @@ export const registerIpc = (
   runtime: ManagedRuntime.ManagedRuntime<AppServices, unknown>,
   appUrl: string,
   openPullRequestWindow: OpenPullRequestWindow,
+  dictation: DictationCalls,
 ) => {
   ipcMain.handle(RPC_CHANNEL, (event, raw: unknown) =>
     isTrustedSender(event.senderFrame, appUrl)
-      ? runtime.runPromise(route(raw, desktopCalls(BrowserWindow.fromWebContents(event.sender), openPullRequestWindow)))
+      ? runtime.runPromise(
+          route(raw, desktopCalls(BrowserWindow.fromWebContents(event.sender), openPullRequestWindow, dictation)),
+        )
       : Promise.resolve(untrustedSender),
   )
 }

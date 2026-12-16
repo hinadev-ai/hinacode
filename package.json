@@ -167,7 +167,8 @@
   },
   "optionalDependencies": {
     "electron-liquid-glass": "1.1.1",
-    "node-mac-permissions": "github:codebytere/node-mac-permissions#7bdd039cc5bb0dd9c81540df4340b0c4bdb3be37"
+    "node-mac-permissions": "github:codebytere/node-mac-permissions#7bdd039cc5bb0dd9c81540df4340b0c4bdb3be37",
+    "sherpa-onnx-node": "2.0.4"
   },
   "engines": {
     "node": "^24.22.1 || >=26.12.1"
