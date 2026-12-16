@@ -390,28 +390,32 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       Effect.map(([row]) => row?.head ?? null),
     )
 
-  const restore = (id: string) =>
+  const restoreWhileExclusive = (id: string) =>
     Effect.gen(function* () {
       const worktree = yield* get(id)
       const head = yield* archivedHead(id)
       const present = fs.exists(worktree.path).pipe(Effect.orElseSucceed(() => true))
       if (worktree.status === "removed" ? head === null : yield* present) return worktree
-      const removal = removals.get(removalKey(worktree.projectId, worktree.branch))
-      if (removal) yield* Fiber.await(removal)
       const project = yield* projects.get(worktree.projectId)
       const rootPath = yield* resolve(project.rootPath)
       yield* git.run(rootPath, ["worktree", "prune"])
-      if (head !== null && !(yield* branchExists(rootPath, worktree.branch))) {
-        yield* git.run(rootPath, ["branch", worktree.branch, head])
-      }
-      yield* git.run(rootPath, yield* worktreeAddArgs(rootPath, worktree.path, worktree), { timeout: LONG_TIMEOUT })
+      const source = head === null ? worktree : { ...worktree, startPoint: head }
+      yield* git.run(rootPath, yield* worktreeAddArgs(rootPath, worktree.path, source), { timeout: LONG_TIMEOUT })
       yield* sql`UPDATE worktree SET archived_head = NULL WHERE id = ${id}`.pipe(
         Effect.mapError(persistence("worktrees.restore")),
       )
       const preparing = yield* setStatus(id, "preparing")
       setups.set(id, yield* Effect.forkDetach(setup(preparing, project)))
       return preparing
-    }).pipe(exclusive)
+    })
+
+  const restore = (id: string) =>
+    Effect.gen(function* () {
+      const { projectId, branch } = yield* get(id)
+      const removal = removals.get(removalKey(projectId, branch))
+      if (removal) yield* Fiber.await(removal)
+      return yield* exclusive(restoreWhileExclusive(id))
+    })
 
   const fetchPullRequest = (rootPath: string, head: PullRequestHead) =>
     Effect.gen(function* () {
