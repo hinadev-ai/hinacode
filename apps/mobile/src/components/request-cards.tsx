@@ -606,7 +606,7 @@ const styles = StyleSheet.create({
   header: { paddingHorizontal: CARD_PADDING, paddingTop: CARD_PADDING },
   body: { padding: CARD_PADDING, gap: 12 },
   head: { flexDirection: "row", alignItems: "center", gap: 8 },
-  headLabel: { flexShrink: 1, fontSize: 16, fontWeight: "600" },
+  headLabel: { flexShrink: 1, minWidth: 0, fontSize: 16, fontWeight: "600" },
   spacer: { flex: 1 },
   age: { flexDirection: "row", alignItems: "center", gap: 4 },
   ageText: { fontFamily: mono, fontSize: 13, fontVariant: ["tabular-nums"] },
@@ -624,7 +624,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: CONTROL_RADIUS,
   },
-  commandBody: { flex: 1 },
+  commandBody: { flex: 1, minWidth: 0 },
   commandText: { fontFamily: mono, fontSize: 14, lineHeight: 20 },
   decision: { flexDirection: "row", alignItems: "center", gap: 10 },
   deny: {
