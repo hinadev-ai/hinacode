@@ -96,6 +96,33 @@ index 4b2ad01589e62a7f443df66545a0d6d66d8432af..886b3e230013653e249d65102df37eb1
  fun AppCompatTextView.applySelectableState(selectable: Boolean) {
    if (isTextSelectable == selectable) return
    setTextIsSelectable(selectable)
+diff --git a/lib/module/web/renderers/BlockRenderers.js b/lib/module/web/renderers/BlockRenderers.js
+index dd70713b13f9727c69825b0128c1bb1b4f36b70b..bfb3fc810b4f2890afa1cbe05b5a320762bbc87d 100644
+--- a/lib/module/web/renderers/BlockRenderers.js
++++ b/lib/module/web/renderers/BlockRenderers.js
+@@ -6,10 +6,14 @@ import { KaTeXRenderer } from "./KaTeXRenderer.js";
+ import { ADMONITION_ICON_PATHS, ADMONITION_ICON_VIEWBOX, ADMONITION_TITLES } from "./admonitionIcons.js";
+ import { ENRM_ADMONITION_CLASS } from "../globalStyles.js";
+ import { Fragment as _Fragment, jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
++const LIST_ITEM_PARAGRAPH_STYLE = {
++  display: 'block'
++};
+ function ParagraphRenderer({
+   node,
+   styles,
+   parentType,
++  index,
+   renderChildren
+ }) {
+   const isImageOnly = node.children?.length === 1 && node.children[0]?.type === 'Image';
+@@ -24,6 +28,7 @@ function ParagraphRenderer({
+   }
+   if (parentType === 'ListItem') {
+     return /*#__PURE__*/_jsx("span", {
++      style: index ? LIST_ITEM_PARAGRAPH_STYLE : undefined,
+       children: renderChildren(node)
+     });
+   }
 diff --git a/postinstall.mjs b/postinstall.mjs
 index 8ae2eee851112137c62357af3324e1352a29a3e6..b4b690b6dd3885cd05b954bfdb5265d39082fad1 100644
 --- a/postinstall.mjs
