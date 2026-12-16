@@ -7,14 +7,21 @@ import { TerminalDrawer, TerminalToggle } from "../components/TerminalDrawer.tsx
 import { PanelToggle, ThreadSidePanel } from "../components/ThreadSidePanel.tsx"
 import { ActionsMenu, ThreadOverview } from "../components/ThreadOverview.tsx"
 import { ThreadView } from "../components/ThreadView.tsx"
+import { ThreadInOtherWindow, ThreadWindowButton } from "../components/ThreadWindowControls.tsx"
 import { Dialog, DialogPortal, DialogTitle } from "../components/ui/dialog.tsx"
 import { CONTENT_MIN_WIDTH, usePanelLayout } from "../lib/panelLayout.ts"
 import { m } from "../paraglide/messages.js"
 import { selectOpenableThread, useThreads } from "../stores/threads.ts"
 import { useSidePanelExpanded, useUi } from "../stores/ui.ts"
+import { useThreadWindows } from "../stores/threadWindows.ts"
 import { useUnseen } from "../stores/unseen.ts"
+import { inBrowser } from "../lib/runtime.ts"
+import { windowRole } from "../lib/windowEntry.ts"
+import { detectPlatform } from "@tanstack/react-hotkeys"
 
 const route = getRouteApi("/thread/$threadId")
+
+const besideTrafficLights = windowRole.kind === "thread" && detectPlatform() === "mac" && !inBrowser()
 
 function useMarkSeen(threadId: string) {
   useEffect(() => {
@@ -40,9 +47,11 @@ export function ThreadRoute() {
   const docked = usePanelLayout() === "wide"
   const expanded = useSidePanelExpanded()
   const toggleRef = useRef<HTMLButtonElement>(null)
+  const inOtherWindow = useThreadWindows((state) => state.threadIds.has(threadId))
   useMarkSeen(threadId)
   useVisit(threadId)
 
+  if (inOtherWindow) return <ThreadInOtherWindow threadId={threadId} />
   if (!thread) {
     return <p className="m-auto text-sm text-muted-foreground">{m.thread_not_found()}</p>
   }
@@ -58,6 +67,7 @@ export function ThreadRoute() {
           key={thread.id}
           thread={thread}
           agent={agent}
+          headerClassName={besideTrafficLights ? "ps-22" : undefined}
           overlay={
             <>
               {agent === undefined && <ThreadOverview thread={thread} />}
@@ -68,6 +78,7 @@ export function ThreadRoute() {
             <>
               <ThreadOpenWith thread={thread} />
               <ActionsMenu thread={thread} />
+              <ThreadWindowButton thread={thread} />
               <TerminalToggle threadId={thread.id} />
               {!docked && <PanelToggle buttonRef={toggleRef} expanded={overlayOpen} onToggle={togglePanel} />}
               {docked && !dockedOpen && <PanelToggle expanded={false} onToggle={togglePanel} className="-me-1" />}

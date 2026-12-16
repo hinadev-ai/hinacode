@@ -2,7 +2,14 @@ import { create } from "zustand"
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware"
 import type { Attachment, LineComment } from "../../shared/domain.ts"
 import { formatReplyQuote, type ReplyQuote } from "../lib/replyQuote.ts"
-import { windowEntry } from "../lib/windowEntry.ts"
+import {
+  storedEntries,
+  storedThreadEntry,
+  threadPartitionedStorage,
+  withForeignEntries,
+} from "../lib/threadStorage.ts"
+import { windowRole } from "../lib/windowEntry.ts"
+import { ownsThread } from "./threadWindows.ts"
 
 export type { LineComment }
 
@@ -18,7 +25,7 @@ const notStored: StateStorage = { getItem: () => null, setItem: () => undefined,
 
 const DRAFT_SAVE_DEBOUNCE_MS = 250
 
-function debouncedStorage(backing: Storage): StateStorage {
+function debouncedStorage(backing: StateStorage): StateStorage & { readonly flush: () => void } {
   const pending = new Map<string, string | null>()
   let timer: ReturnType<typeof setTimeout> | null = null
 
@@ -49,6 +56,7 @@ function debouncedStorage(backing: Storage): StateStorage {
   }
 
   return {
+    flush,
     getItem: (name) => (pending.has(name) ? (pending.get(name) ?? null) : backing.getItem(name)),
     setItem: (name, value) => {
       pending.set(name, value)
@@ -62,6 +70,15 @@ function debouncedStorage(backing: Storage): StateStorage {
     },
   }
 }
+
+const STORAGE_KEY = "hinacode.drafts"
+
+const storage =
+  windowRole.kind === "pullRequest" || typeof window === "undefined"
+    ? null
+    : debouncedStorage(threadPartitionedStorage(window.localStorage, "byThreadId", ownsThread))
+
+export const flushDrafts = () => storage?.flush()
 
 export const emptyDraft: Draft = { text: "", attachments: [], workspace: null, comments: [], quotes: [] }
 
@@ -180,12 +197,22 @@ export const useDrafts = create<DraftsState>()(
       }
     },
     {
-      name: "hinacode.drafts",
-      storage: createJSONStorage(() =>
-        windowEntry === null && typeof window !== "undefined" ? debouncedStorage(window.localStorage) : notStored,
-      ),
+      name: STORAGE_KEY,
+      storage: createJSONStorage(() => storage ?? notStored),
       partialize: (state) => ({ byThreadId: state.byThreadId }),
       merge: (persisted, current) => ({ ...current, byThreadId: restoredDrafts(persisted) }),
     },
   ),
 )
+
+export const reloadThreadDraft = (threadId: string) => {
+  const stored = restoredDrafts({ byThreadId: { [threadId]: storedThreadEntry(localStorage, STORAGE_KEY, "byThreadId", threadId) } })
+  useDrafts.setState((state) => ({ byThreadId: withDraft(state.byThreadId, threadId, stored[threadId] ?? emptyDraft) }))
+}
+
+if (storage !== null)
+  window.addEventListener("storage", ({ key, newValue }) => {
+    if (key !== STORAGE_KEY) return
+    const stored = restoredDrafts({ byThreadId: storedEntries(newValue, "byThreadId") })
+    useDrafts.setState((state) => ({ byThreadId: withForeignEntries(state.byThreadId, stored, ownsThread) }))
+  })

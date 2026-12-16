@@ -6,11 +6,11 @@ import { errorMessage } from "../lib/errorMessage.ts"
 import { patchLines } from "../lib/patchLines.ts"
 import { callPromise, type EnvironmentId } from "../lib/rpc.ts"
 import { cn } from "../lib/utils.ts"
-import { windowEntry } from "../lib/windowEntry.ts"
 import { m } from "../paraglide/messages.js"
 import { useDrafts } from "../stores/drafts.ts"
 import { LineCommentForm } from "./LineComment.tsx"
 import { Comment } from "./pullRequest/Comment.tsx"
+import { ownsThread } from "../stores/threadWindows.ts"
 import { Button } from "./ui/button.tsx"
 import { ChevronRightIcon } from "@hinacode/icons"
 
@@ -54,7 +54,7 @@ export const threadsOnLines = (threads: ReadonlyArray<ReviewThread>, path: strin
 }
 
 const addToThread = async (threadId: string, comment: LineComment) => {
-  if (windowEntry === null) useDrafts.getState().addComment(threadId, comment)
+  if (ownsThread(threadId)) useDrafts.getState().addComment(threadId, comment)
   else await callPromise("windows.addLineComment", { threadId, comment })
   toast.success(m.pr_review_comment_added())
 }

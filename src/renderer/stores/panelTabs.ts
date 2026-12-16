@@ -1,7 +1,9 @@
 import { Option, Schema } from "effect"
 import { create } from "zustand"
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware"
-import { windowEntry } from "../lib/windowEntry.ts"
+import { windowRole } from "../lib/windowEntry.ts"
+import { storedThreadEntry, threadPartitionedStorage } from "../lib/threadStorage.ts"
+import { ownsThread } from "./threadWindows.ts"
 import { isWithin } from "./explorer.ts"
 import type { SidePanelViewId } from "./ui.ts"
 
@@ -364,7 +366,9 @@ export const usePanelTabs = create<PanelTabsState>()(
     {
       name: STORAGE_KEY,
       version: 1,
-      storage: createJSONStorage(() => (windowEntry === null ? window.localStorage : notStored)),
+      storage: createJSONStorage(() =>
+        windowRole.kind === "pullRequest" ? notStored : threadPartitionedStorage(window.localStorage, "threads", ownsThread),
+      ),
       partialize: (state) => ({ threads: state.threads }),
       migrate: () => ({ threads: {} }),
       merge: (persisted, current) => ({
@@ -374,3 +378,8 @@ export const usePanelTabs = create<PanelTabsState>()(
     },
   ),
 )
+
+export const reloadThreadTabs = (threadId: string) => {
+  const stored = normalizeThreads({ [threadId]: storedThreadEntry(window.localStorage, STORAGE_KEY, "threads", threadId) })
+  usePanelTabs.setState((state) => ({ threads: { ...state.threads, [threadId]: stored[threadId] ?? NO_TABS } }))
+}

@@ -48,9 +48,10 @@ interface ThreadViewProps {
   readonly agent?: string
   readonly actions?: ReactNode
   readonly overlay?: ReactNode
+  readonly headerClassName?: string | undefined
 }
 
-export function ThreadView({ thread, agent, actions, overlay }: ThreadViewProps) {
+export function ThreadView({ thread, agent, actions, overlay, headerClassName }: ThreadViewProps) {
   const repository = AsyncResult.getOrElse(useAtomValue(repositoryAtom(thread.projectId)), () => null)
   const folder = useThreadRoot(thread)?.path ?? null
   const regionRef = useRef<HTMLDivElement>(null)
@@ -77,7 +78,12 @@ export function ThreadView({ thread, agent, actions, overlay }: ThreadViewProps)
   )
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="@container/thread flex min-h-12 shrink-0 flex-wrap items-center gap-2 px-3 py-2 window-drag">
+      <header
+        className={cn(
+          "@container/thread flex min-h-12 shrink-0 flex-wrap items-center gap-2 px-3 py-2 window-drag",
+          headerClassName,
+        )}
+      >
         <ThreadBreadcrumb thread={thread} agent={agent} />
         {actions}
       </header>

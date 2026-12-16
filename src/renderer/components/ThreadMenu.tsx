@@ -27,6 +27,8 @@ import { useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
 import { ArchiveDialog, useActiveWorktree } from "./ArchiveDialog.tsx"
 import { snoozeThread } from "./SnoozeDialog.tsx"
+import { opensInWindow } from "./ThreadWindowControls.tsx"
+import { openThreadWindow } from "../lib/threadWindow.ts"
 import { Button } from "./ui/button.tsx"
 import { Checkbox } from "./ui/checkbox.tsx"
 import {
@@ -49,6 +51,7 @@ import {
   ForkIcon,
   PencilIcon,
   PinIcon,
+  PipIcon,
   RefreshIcon,
   SnoozeIcon,
   TrashIcon,
@@ -228,8 +231,14 @@ export function ThreadMenu({ thread, menu, trigger, children, align, deleteSide 
         <DropdownMenuTrigger ref={triggerRef} render={trigger}>
           {children}
         </DropdownMenuTrigger>
-        <DropdownMenuContent align={align} className="w-44">
+        <DropdownMenuContent align={align} className="w-48">
           <DropdownMenuGroup>
+            {opensInWindow(thread) && (
+              <DropdownMenuItem onClick={() => void openThreadWindow(thread.id)}>
+                <PipIcon aria-hidden />
+                {m.thread_open_window()}
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem onClick={enter("renaming")}>
               <PencilIcon aria-hidden />
               {m.sidebar_thread_rename()}
