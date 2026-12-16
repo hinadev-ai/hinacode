@@ -19,6 +19,12 @@ const AuthTest = Schema.Struct({
   ...Answer.fields,
   team: Schema.optional(Schema.String),
   user_id: Schema.optional(Schema.String),
+  bot_id: Schema.optional(Schema.String),
+})
+
+const BotsInfo = Schema.Struct({
+  ...Answer.fields,
+  bot: Schema.optional(Schema.Struct({ app_id: Schema.optional(Schema.String) })),
 })
 
 const ConnectionsOpen = Schema.Struct({ ...Answer.fields, url: Schema.optional(Schema.String) })
@@ -52,6 +58,7 @@ const Envelope = Schema.fromJsonString(
   Schema.Struct({
     type: Schema.String,
     envelope_id: Schema.optional(Schema.String),
+    connection_info: Schema.optional(Schema.Struct({ app_id: Schema.optional(Schema.String) })),
     payload: Schema.optional(Schema.Struct({ event: Schema.optional(SlackEvent) })),
   }),
 )
@@ -154,6 +161,16 @@ export const slack = ({ api = SLACK_API }: { readonly api?: string | undefined }
       return opened.url
     })
 
+  const appOf = (credentials: Credentials, botId: string | undefined) =>
+    botId === undefined
+      ? Effect.succeed(undefined)
+      : Effect.flatMap(requireToken(credentials), (token) =>
+          call(token, "bot token", "bots.info", { bot: botId }, BotsInfo),
+        ).pipe(
+          Effect.map(({ bot }) => bot?.app_id),
+          Effect.orElseSucceed(() => undefined),
+        )
+
   const userName = (credentials: Credentials, userId: string) =>
     Effect.flatMap(requireToken(credentials), (token) =>
       call(token, "bot token", "users.info", { user: userId }, UsersInfo),
@@ -184,6 +201,7 @@ export const slack = ({ api = SLACK_API }: { readonly api?: string | undefined }
       Effect.gen(function* () {
         const auth = yield* authTest(credentials)
         const botUserId = auth.user_id ?? ""
+        const botApp = yield* appOf(credentials, auth.bot_id)
         const { signals, ack } = yield* socketSignals(yield* openConnection(credentials))
         while (true) {
           const signal = yield* Queue.take(signals)
@@ -192,8 +210,14 @@ export const slack = ({ api = SLACK_API }: { readonly api?: string | undefined }
           }
           const envelope = Schema.decodeUnknownOption(Envelope)(signal.raw)
           if (envelope._tag === "None") continue
-          const { type, envelope_id, payload } = envelope.value
+          const { type, envelope_id, connection_info, payload } = envelope.value
           if (envelope_id !== undefined) ack(envelope_id)
+          const socketApp = connection_info?.app_id
+          if (type === "hello" && botApp !== undefined && socketApp !== undefined && socketApp !== botApp) {
+            return yield* new BotTransportError({
+              message: "The bot token and the app token come from different Slack apps. Copy both from the same app.",
+            })
+          }
           if (type === "hello") yield* context.healthy
           if (type === "disconnect") return
           const request =

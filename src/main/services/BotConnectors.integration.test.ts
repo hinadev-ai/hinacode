@@ -148,6 +148,7 @@ const slack = {
   acks: [] as Array<string>,
   sockets: new Set<import("ws").WebSocket>(),
   nextEnvelope: 1,
+  socketApp: "A1",
 }
 
 const slackSocket = new WebSocketServer({ port: 0, host: "127.0.0.1" })
@@ -156,7 +157,7 @@ slackSocket.on("connection", (socket) => {
   slack.sockets.add(socket)
   socket.on("message", (raw) => slack.acks.push((JSON.parse(String(raw)) as { envelope_id: string }).envelope_id))
   socket.on("close", () => slack.sockets.delete(socket))
-  socket.send(JSON.stringify({ type: "hello" }))
+  socket.send(JSON.stringify({ type: "hello", connection_info: { app_id: slack.socketApp } }))
 })
 
 const slackServer = createServer(async (request, response) => {
@@ -168,7 +169,8 @@ const slackServer = createServer(async (request, response) => {
     return sendJson(response, { ok: true, url: `ws://127.0.0.1:${(slackSocket.address() as AddressInfo).port}` })
   }
   if (token !== SLACK_BOT_TOKEN) return sendJson(response, { ok: false, error: "invalid_auth" })
-  if (method === "auth.test") return sendJson(response, { ok: true, team: "Acme", user_id: "UBOT" })
+  if (method === "auth.test") return sendJson(response, { ok: true, team: "Acme", user_id: "UBOT", bot_id: "B0" })
+  if (method === "bots.info") return sendJson(response, { ok: true, bot: { id: fields["bot"], app_id: "A1" } })
   if (method === "users.info")
     return sendJson(response, { ok: true, user: { name: "grace", profile: { display_name: "Grace Hopper" } } })
   if (method === "chat.postMessage") {
@@ -637,6 +639,23 @@ layer(
       yield* eventually(() => slack.acks.includes(redelivered))
       yield* Effect.sleep("300 millis")
       expect(prompts.filter((entry) => entry.prompt.includes("and the changelog"))).toHaveLength(1)
+    }),
+  )
+
+  it.effect("Slack tokens from two different apps are refused", () =>
+    Effect.gen(function* () {
+      const connectors = yield* BotConnectors
+      const { projectId } = yield* seedBot
+      slack.socketApp = "A2"
+      const connector = yield* connectors.connect({
+        projectId,
+        config: { kind: "slack" },
+        secrets: { token: SLACK_BOT_TOKEN, appToken: SLACK_APP_TOKEN },
+      })
+      const error = yield* eventually(() => Effect.runSync(connectors.list(projectId))[0]?.error ?? undefined)
+      expect(error).toContain("different Slack apps")
+      yield* connectors.disconnect({ projectId, connectorId: connector.id })
+      slack.socketApp = "A1"
     }),
   )
 
