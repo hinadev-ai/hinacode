@@ -189,7 +189,12 @@ function ConnectorCard({ connector, botName, environment }: ConnectorCardProps) 
                   </Button>
                   <Button
                     size="sm"
-                    action={() => allow({ ...target, senderId: request.id }).then(() => undefined, toastError)}
+                    action={() =>
+                      allow({ ...target, senderId: request.id, requestId: request.requestId }).then(
+                        () => undefined,
+                        toastError,
+                      )
+                    }
                   >
                     {m.bot_connection_allow()}
                   </Button>

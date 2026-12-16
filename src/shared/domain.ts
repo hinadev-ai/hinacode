@@ -1305,6 +1305,7 @@ export type BotSender = typeof BotSender.Type
 
 export const BotPendingRequest = Schema.Struct({
   ...BotSender.fields,
+  requestId: Schema.String,
   text: Schema.String,
   conversation: Schema.String,
   at: Timestamp,

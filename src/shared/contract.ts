@@ -885,7 +885,12 @@ export const RpcMethods = {
   ),
   "bots.disconnect": rpc(Schema.Struct({ projectId: Schema.String, connectorId: Schema.String }), Schema.Void),
   "bots.allow": rpc(
-    Schema.Struct({ projectId: Schema.String, connectorId: Schema.String, senderId: Schema.String }),
+    Schema.Struct({
+      projectId: Schema.String,
+      connectorId: Schema.String,
+      senderId: Schema.String,
+      requestId: Schema.String,
+    }),
     BotConnector,
   ),
   "bots.forget": rpc(

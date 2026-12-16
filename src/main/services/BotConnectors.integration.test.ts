@@ -448,10 +448,23 @@ layer(
       expect(prompts).toStrictEqual([])
 
       telegramMessage(ada, "Please?")
-      yield* eventually(() => Effect.runSync(connectors.list(projectId))[0]?.pending[0]?.text === "Please?")
+      const latest = yield* eventually(() =>
+        Effect.runSync(connectors.list(projectId))[0]?.pending.find((request) => request.text === "Please?"),
+      )
       expect(telegram.sent.filter((message) => message.chat_id === 42)).toHaveLength(1)
 
-      const allowed = yield* connectors.allow({ projectId, connectorId: connector.id, senderId: "42" })
+      const stale = yield* Effect.flip(
+        connectors.allow({ projectId, connectorId: connector.id, senderId: "42", requestId: pending.requestId }),
+      )
+      expect(stale.message).toContain("no longer waiting")
+      expect(prompts).toStrictEqual([])
+
+      const allowed = yield* connectors.allow({
+        projectId,
+        connectorId: connector.id,
+        senderId: "42",
+        requestId: latest.requestId,
+      })
       expect(allowed).toMatchObject({ allowed: [{ id: "42", name: "Ada" }], pending: [] })
       const asked = yield* eventually(() => prompts.find((entry) => entry.prompt.includes("Please?")))
       expect(asked.prompt).toBe("[HinaCode: Ada asked through Telegram]\n```text\nPlease?\n```")
@@ -525,7 +538,13 @@ layer(
       ])
 
       slackEvent({ type: "message", subtype: "bot_message", bot_id: "B1", text: "noise", channel: "C1", ts: "1" })
-      yield* connectors.allow({ projectId, connectorId: connector.id, senderId: "UGRACE" })
+      const [waiting] = Effect.runSync(connectors.list(projectId))[0]?.pending ?? []
+      yield* connectors.allow({
+        projectId,
+        connectorId: connector.id,
+        senderId: "UGRACE",
+        requestId: waiting?.requestId ?? "",
+      })
       const asked = yield* eventually(() => prompts.find((entry) => entry.prompt.includes("ship the release notes")))
       expect(asked.prompt.startsWith("[HinaCode: Grace Hopper asked through Slack]\n")).toBe(true)
       const reply = yield* eventually(() =>
@@ -599,7 +618,7 @@ layer(
       expect(notice.body.endsWith(SIGNATURE)).toBe(true)
       expect(asking("please fix the login test")).toBeUndefined()
 
-      yield* connectors.allow({ projectId, connectorId: connector.id, senderId: "501" })
+      yield* connectors.allow({ projectId, connectorId: connector.id, senderId: "501", requestId: pending.requestId })
       const asked = yield* eventually(() => asking("please fix the login test"))
       expect(asked.prompt).toBe(
         "[HinaCode: grace asked through GitHub]\nOn acme/app#7: Login is flaky (https://github.com/acme/app/issues/7)\n```text\nplease fix the login test\n```",
@@ -677,7 +696,12 @@ layer(
       expect(notice.body.endsWith(SIGNATURE)).toBe(true)
       expect(asking("please fix the Linear login test")).toBeUndefined()
 
-      yield* connectors.allow({ projectId, connectorId: connector.id, senderId: "user-grace" })
+      yield* connectors.allow({
+        projectId,
+        connectorId: connector.id,
+        senderId: "user-grace",
+        requestId: pending.requestId,
+      })
       const asked = yield* eventually(() => asking("please fix the Linear login test"))
       expect(asked.prompt).toBe(
         "[HinaCode: grace asked through Linear]\nOn ENG-7: Login is flaky (https://linear.app/acme/issue/ENG-7)\n```text\nplease fix the Linear login test\n```",

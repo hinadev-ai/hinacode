@@ -53,6 +53,10 @@ export interface SenderChange {
   readonly senderId: string
 }
 
+export interface AllowRequest extends SenderChange {
+  readonly requestId: string
+}
+
 type ConnectorError = PersistenceError | BotConnectorError
 
 export class BotConnectors extends Context.Service<
@@ -65,7 +69,7 @@ export class BotConnectors extends Context.Service<
       readonly connectorId: string
     }) => Effect.Effect<void, ConnectorError>
     readonly allow: (
-      input: SenderChange,
+      input: AllowRequest,
     ) => Effect.Effect<BotConnector, ConnectorError | NotFoundError | CommandError | SendError>
     readonly forget: (input: SenderChange) => Effect.Effect<BotConnector, ConnectorError>
   }
@@ -137,6 +141,9 @@ export const requestPrompt = (name: string, service: string, text: string, about
 const approvalNotice = (name: string, bot: string) =>
   `Hi ${name}. ${bot} only takes requests from people its owner allows. Your request is waiting for their approval.`
 
+const failureNotice = (bot: string) =>
+  `Sorry, ${bot} could not start on this request. Its owner can see why in HinaCode. Please try again later.`
+
 const titleFrom = (text: string) => {
   const line = text.trim().split("\n")[0]?.trim() ?? ""
   return line.length > TITLE_LIMIT ? `${line.slice(0, TITLE_LIMIT - 1).trimEnd()}…` : line
@@ -186,6 +193,7 @@ const make = (options: BotConnectorsOptions) =>
     const listening = new Set<string>()
     const statuses = new Map<string, string>()
     const lock = yield* Semaphore.make(1)
+    const delivering = yield* Semaphore.make(1)
     const posting = yield* Semaphore.make(1)
 
     const findRow = SqlSchema.findOneOption({
@@ -329,7 +337,7 @@ const make = (options: BotConnectorsOptions) =>
         yield* events.publish({ type: "thread.updated", thread })
         yield* runner.send(thread.id, prompt, [], { messageId })
         return thread.id
-      })
+      }).pipe(delivering.withPermit)
 
     const receive = (connectorId: string, transport: Transport, credentials: Credentials) => (inbound: Inbound) =>
       Effect.gen(function* () {
@@ -342,6 +350,7 @@ const make = (options: BotConnectorsOptions) =>
             const known = row.pending.some((request) => request.id === inbound.sender.id)
             const request: StoredPending = {
               ...inbound.sender,
+              requestId: randomUUID(),
               text: inbound.text,
               conversation: inbound.conversation,
               at: yield* nowIso,
@@ -358,12 +367,18 @@ const make = (options: BotConnectorsOptions) =>
           }),
         )
         if (outcome === undefined) return
+        const bot = yield* projects.get(outcome.row.projectId)
         if (outcome.allowed) {
-          yield* deliver(outcome.row, transport, inbound)
+          yield* deliver(outcome.row, transport, inbound).pipe(
+            Effect.catch((error) =>
+              recordError(outcome.row, `A request could not start. ${error.message}`).pipe(
+                Effect.andThen(transport.reply(credentials, inbound.replyTo, failureNotice(bot.name), bot.name)),
+              ),
+            ),
+          )
           return
         }
         if (!outcome.notify) return
-        const bot = yield* projects.get(outcome.row.projectId)
         yield* transport.reply(credentials, inbound.replyTo, approvalNotice(inbound.sender.name, bot.name), bot.name)
       }).pipe(Effect.catchCause((cause) => Effect.logWarning("a bot request was not handled", cause)))
 
@@ -544,32 +559,35 @@ const make = (options: BotConnectorsOptions) =>
         yield* changed(projectId)
       })
 
-    const allow = ({ projectId, connectorId, senderId }: SenderChange) =>
+    const allow = ({ projectId, connectorId, senderId, requestId }: AllowRequest) =>
       Effect.gen(function* () {
-        const { row, request } = yield* lock.withPermit(
-          Effect.gen(function* () {
-            const current = yield* loadIn(projectId, connectorId)
-            const waiting = current.pending.find((candidate) => candidate.id === senderId)
-            if (waiting === undefined) {
-              return yield* new BotConnectorError({ message: "No request from that person is waiting." })
-            }
-            const allowed = [
-              ...current.allowed.filter((sender) => sender.id !== senderId),
-              { id: waiting.id, name: waiting.name },
-            ]
-            const pending = current.pending.filter((candidate) => candidate.id !== senderId)
-            yield* writeSenders(connectorId, allowed, pending)
-            return { row: { ...current, allowed, pending }, request: waiting }
-          }),
-        )
-        yield* changed(projectId)
-        yield* deliver(row, transportOf(row.config), {
+        const current = yield* loadIn(projectId, connectorId)
+        const request = current.pending.find((candidate) => candidate.requestId === requestId)
+        if (request === undefined || request.id !== senderId) {
+          return yield* new BotConnectorError({
+            message: "That request is no longer waiting. Read the latest one before you allow it.",
+          })
+        }
+        yield* deliver(current, transportOf(current.config), {
           conversation: request.conversation,
           sender: { id: request.id, name: request.name },
           text: request.text,
           replyTo: request.replyTo,
           about: request.about,
         })
+        const row = yield* lock.withPermit(
+          Effect.gen(function* () {
+            const latest = yield* loadIn(projectId, connectorId)
+            const allowed = [
+              ...latest.allowed.filter((sender) => sender.id !== senderId),
+              { id: request.id, name: request.name },
+            ]
+            const pending = latest.pending.filter((candidate) => candidate.requestId !== requestId)
+            yield* writeSenders(connectorId, allowed, pending)
+            return { ...latest, allowed, pending }
+          }),
+        )
+        yield* changed(projectId)
         return toConnector(row)
       })
 
