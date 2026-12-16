@@ -62,6 +62,12 @@ export function NewThreadSheet({
   return <NewThreadSheetBody onClose={onClose} title={title} header={header} draft={draft} />
 }
 
+const isDraftOf = (thread: Thread, project: Project | undefined) =>
+  thread.status === "draft" && thread.createdBy === "user" && thread.projectId === project?.id
+
+const withUnsent = (draft: string, unsent: string) =>
+  unsent.includes(draft) ? unsent : [draft, unsent].filter((text) => text !== "").join("\n")
+
 function NewThreadSheetBody({
   onClose,
   title,
@@ -92,14 +98,21 @@ function NewThreadSheetBody({
     servers[0]
   const serverProjects = byActivity.filter((item) => item.environmentId === server?.id)
   const project = serverProjects.find((item) => item.id === pickedProject) ?? serverProjects[0]
-  const prompt = typed ?? draft ?? ""
   const projectDraft = useProjectDraft(project, true, setError)
+  const draftId = projectDraft?.id ?? Object.values(byId).find((thread) => isDraftOf(thread, project))?.id
+  const unsent = useDrafts((state) => (draftId === undefined ? undefined : state.byThreadId[draftId])) ?? ""
+  const prompt = typed ?? withUnsent(draft ?? "", unsent)
 
-  const close = () => {
+  const dismiss = () => {
     setError(null)
     setPicking(null)
     setTyped(null)
     onClose()
+  }
+
+  const close = () => {
+    if (typed !== null && draftId !== undefined) useDrafts.getState().setText(draftId, typed)
+    dismiss()
   }
 
   const start = async () => {
@@ -107,10 +120,11 @@ function NewThreadSheetBody({
     setCreating(true)
     setError(null)
     const pendingThread = projectDraft ?? createThread(project)
+    const edited = typed !== null || prompt !== ""
     try {
       const thread = await pendingThread
-      if (prompt.trim() !== "") useDrafts.getState().setText(thread.id, prompt)
-      close()
+      if (edited) useDrafts.getState().setText(thread.id, prompt)
+      dismiss()
       openThread(thread.id)
     } catch (cause) {
       setError(errorText(cause))
@@ -119,7 +133,7 @@ function NewThreadSheetBody({
   }
 
   const addProject = () => {
-    close()
+    dismiss()
     router.push({ pathname: "/project/new", params: prompt.trim() === "" ? {} : { draft: prompt } })
   }
 
