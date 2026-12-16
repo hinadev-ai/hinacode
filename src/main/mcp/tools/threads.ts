@@ -133,7 +133,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
       Effect.gen(function* () {
         if ((yield* projects.get(caller.projectId)).kind !== "bot") return new Set([`thread:${caller.id}`])
         const chats = all.filter((thread) => thread.projectId === caller.projectId)
-        return new Set(chats.map((chat) => `thread:${chat.id}`))
+        return new Set([caller, ...chats].map((chat) => `thread:${chat.id}`))
       })
 
     const projectThread = (targetId: string) =>
