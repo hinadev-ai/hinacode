@@ -259,8 +259,8 @@ const commentEntries = ({ comments, reviewThreads }: PullRequestDetail): Readonl
       .map((comment): CommentEntry => ({ kind: "comment", at: comment.createdAt, comment })),
     ...reviewThreads
       .filter((thread) => thread.comments.length > 0)
-      .map((thread): CommentEntry => ({ kind: "thread", at: thread.comments[0]!.createdAt, thread })),
-  ].toSorted((a, b) => a.at.localeCompare(b.at))
+      .map((thread): CommentEntry => ({ kind: "thread", at: thread.comments.at(-1)!.createdAt, thread })),
+  ].toSorted((a, b) => b.at.localeCompare(a.at))
 
 function CommentsSection({ pullRequest }: { pullRequest: PullRequestDetail }) {
   const entries = commentEntries(pullRequest)
@@ -270,6 +270,7 @@ function CommentsSection({ pullRequest }: { pullRequest: PullRequestDetail }) {
       title={m.pr_comments()}
       summary={<span className="font-normal tabular-nums">{entries.length}</span>}
     >
+      <CommentComposer pullRequest={pullRequest} />
       {entries.length === 0 ? (
         <p className="text-xs text-muted-foreground">{m.pr_comments_empty()}</p>
       ) : (
@@ -283,7 +284,6 @@ function CommentsSection({ pullRequest }: { pullRequest: PullRequestDetail }) {
           )}
         </ol>
       )}
-      <CommentComposer pullRequest={pullRequest} />
     </Section>
   )
 }
@@ -443,7 +443,7 @@ function CommentComposer({ pullRequest }: { pullRequest: PullRequestDetail }) {
   const submit = () => (drafts.length > 0 ? review("comment") : post())
 
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="mb-3 flex flex-col gap-1.5">
       <Textarea
         value={body}
         onChange={(event) => updatePullRequestView(url, { comment: event.target.value })}
