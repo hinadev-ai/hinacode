@@ -215,19 +215,21 @@ function RoutineForm({ state, projects, onDone }: RoutineFormProps) {
               effort={draft.effort}
               onChange={patch}
             />
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              aria-pressed={draft.workspace === "worktree"}
-              onClick={() =>
-                startTransition(() => patch({ workspace: draft.workspace === "worktree" ? "local" : "worktree" }))
-              }
-              className="text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
-            >
-              <BranchIcon aria-hidden />
-              {m.thread_worktree_toggle()}
-            </Button>
+            {project?.kind === "folder" && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                aria-pressed={draft.workspace === "worktree"}
+                onClick={() =>
+                  startTransition(() => patch({ workspace: draft.workspace === "worktree" ? "local" : "worktree" }))
+                }
+                className="text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
+              >
+                <BranchIcon aria-hidden />
+                {m.thread_worktree_toggle()}
+              </Button>
+            )}
           </div>
         )}
       </div>

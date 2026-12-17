@@ -681,6 +681,24 @@ describe("projects, threads and settings over rpc", () => {
     expect(result(await invoke("threads.draft", { projectId: project.id })).id).not.toBe(draft.id)
   })
 
+  test("scheduling a draft's first message turns it into a listed thread", async () => {
+    const project = result(await invoke("projects.list", undefined))[0]!
+    const draft = result(await invoke("threads.draft", { projectId: project.id }))
+
+    result(
+      await invoke("threads.schedule", {
+        threadId: draft.id,
+        text: "nightly cleanup",
+        attachments: [],
+        sendAt: "2999-01-01T09:00:00.000Z",
+      }),
+    )
+
+    const scheduled = result(await invoke("threads.list", undefined)).find((listed) => listed.id === draft.id)
+    expect(scheduled).toMatchObject({ status: "idle", scheduled: [{ text: "nightly cleanup" }] })
+    expect(result(await invoke("threads.draft", { projectId: project.id })).id).not.toBe(draft.id)
+  })
+
   test("two New thread clicks at once open the same draft", async () => {
     const project = result(await invoke("projects.list", undefined))[0]!
     const [first, second] = await Promise.all([
