@@ -1285,6 +1285,7 @@ export const BotItem = Schema.Struct({
   status: BotItemStatus,
   note: Schema.NullOr(Schema.String),
   ask: Schema.NullOr(BotAsk),
+  workers: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   createdAt: Timestamp,
   updatedAt: Timestamp,
 })

@@ -25,6 +25,7 @@ export interface SaveBotItem {
   readonly note?: string | null | undefined
   readonly question?: string | undefined
   readonly options?: ReadonlyArray<string> | undefined
+  readonly workers?: ReadonlyArray<string> | undefined
 }
 
 export interface BotAnswer {
@@ -54,6 +55,7 @@ const BotItemRow = Schema.Struct({
   ...itemFields,
   question: Schema.NullOr(Schema.String),
   options: Schema.fromJsonString(Schema.Array(Schema.String)),
+  workers: Schema.fromJsonString(Schema.Array(Schema.String)),
 })
 
 const fromRow = ({ question, options, ...row }: typeof BotItemRow.Type): BotItem => ({
@@ -78,6 +80,11 @@ export const asksOwner = (sql: SqlClient.SqlClient, threadId: string) =>
     Effect.mapError(persistence("botItems.asksOwner")),
   )
 
+const selectItems = (sql: SqlClient.SqlClient) =>
+  sql`SELECT bot_item.*, (
+    SELECT json_group_array(thread_id ORDER BY created_at, rowid) FROM bot_item_worker WHERE item_id = bot_item.id
+  ) AS workers FROM bot_item`
+
 const blankToNull = (text: string | null | undefined) => (text?.trim() ? text.trim() : null)
 
 const make = Effect.gen(function* () {
@@ -92,13 +99,12 @@ const make = Effect.gen(function* () {
   const findAll = SqlSchema.findAll({
     Request: Schema.String,
     Result: BotItemRow,
-    execute: (projectId) => sql`SELECT * FROM bot_item WHERE project_id = ${projectId} ORDER BY number`,
+    execute: (projectId) => sql`${selectItems(sql)} WHERE project_id = ${projectId} ORDER BY number`,
   })
   const findOne = SqlSchema.findOneOption({
     Request: Schema.Struct({ projectId: Schema.String, number: Schema.Number }),
     Result: BotItemRow,
-    execute: ({ projectId, number }) =>
-      sql`SELECT * FROM bot_item WHERE project_id = ${projectId} AND number = ${number}`,
+    execute: ({ projectId, number }) => sql`${selectItems(sql)} WHERE project_id = ${projectId} AND number = ${number}`,
   })
   const nextNumber = SqlSchema.findOne({
     Request: Schema.String,
@@ -106,6 +112,28 @@ const make = Effect.gen(function* () {
     execute: (projectId) =>
       sql`SELECT COALESCE(MAX(number), 0) + 1 AS next FROM bot_item WHERE project_id = ${projectId}`,
   })
+
+  const startedByBot = SqlSchema.findAll({
+    Request: Schema.Struct({ projectId: Schema.String, threadIds: Schema.Array(Schema.String) }),
+    Result: Schema.Struct({ id: Schema.String }),
+    execute: ({ projectId, threadIds }) =>
+      sql`SELECT worker.id FROM thread worker JOIN thread chat ON worker.created_by = 'thread:' || chat.id
+        WHERE chat.project_id = ${projectId} AND ${sql.in("worker.id", threadIds)}`,
+  })
+
+  const checkWorkers = (projectId: string, threadIds: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      if (threadIds.length === 0) return
+      const started = yield* startedByBot({ projectId, threadIds }).pipe(
+        Effect.mapError(persistence("botItems.checkWorkers")),
+      )
+      const stranger = threadIds.find((id) => !started.some((thread) => thread.id === id))
+      if (stranger !== undefined) {
+        return yield* new BotItemError({
+          message: `Thread ${stranger} is not a worker you started. Pass the thread id that create_thread returned when you started the worker.`,
+        })
+      }
+    })
 
   const changed = (projectId: string) => events.publish({ type: "bot.items.changed", projectId })
 
@@ -129,7 +157,27 @@ const make = Effect.gen(function* () {
       question: item.ask?.question ?? null,
       options: JSON.stringify(item.ask?.options ?? []),
       updatedAt: item.updatedAt,
-    })} WHERE id = ${item.id}`.pipe(Effect.mapError(persistence("botItems.write")))
+    })} WHERE id = ${item.id}`
+
+  const insert = (item: BotItem) =>
+    Effect.gen(function* () {
+      const { next } = yield* nextNumber(item.projectId)
+      const inserted = { ...item, number: next }
+      const { ask, workers: _workers, ...row } = inserted
+      yield* sql`INSERT INTO bot_item ${sql.insert({
+        ...row,
+        question: ask?.question ?? null,
+        options: JSON.stringify(ask?.options ?? []),
+      })}`
+      return inserted
+    })
+
+  const link = (itemId: string, threadIds: ReadonlyArray<string>, createdAt: string) =>
+    threadIds.length === 0
+      ? Effect.void
+      : sql`INSERT OR IGNORE INTO bot_item_worker ${sql.insert(
+          threadIds.map((threadId) => ({ itemId, threadId, createdAt })),
+        )}`.pipe(Effect.asVoid)
 
   const list = (projectId: string, { all = false }: { readonly all?: boolean } = {}) =>
     findAll(projectId).pipe(
@@ -156,6 +204,8 @@ const make = Effect.gen(function* () {
       if (status === "needs_you" && asked === undefined) {
         return yield* new BotItemError({ message: "Needs you needs a question for your owner." })
       }
+      const workers = [...new Set(input.workers ?? [])].filter((id) => !current?.workers.includes(id))
+      yield* checkWorkers(input.projectId, workers)
       const options =
         input.options?.flatMap((option) => blankToNull(option) ?? []) ??
         (question === null ? (current?.ask?.options ?? []) : [])
@@ -169,23 +219,15 @@ const make = Effect.gen(function* () {
         status,
         note: input.note === undefined ? (current?.note ?? null) : blankToNull(input.note),
         ask: asked === undefined ? null : { question: asked, options },
+        workers: [...new Set([...(current?.workers ?? []), ...workers])],
         createdAt: current?.createdAt ?? now,
         updatedAt: now,
       }
-      const saved =
-        current === undefined
-          ? yield* Effect.gen(function* () {
-              const { next } = yield* nextNumber(input.projectId)
-              const inserted = { ...item, number: next }
-              const { ask, ...row } = inserted
-              yield* sql`INSERT INTO bot_item ${sql.insert({
-                ...row,
-                question: ask?.question ?? null,
-                options: JSON.stringify(ask?.options ?? []),
-              })}`
-              return inserted
-            }).pipe(sql.withTransaction, Effect.mapError(persistence("botItems.create")))
-          : yield* Effect.as(write(item), item)
+      const saved = yield* (current === undefined ? insert(item) : Effect.as(write(item), item)).pipe(
+        Effect.tap(({ id }) => link(id, workers, now)),
+        sql.withTransaction,
+        Effect.mapError(persistence("botItems.save")),
+      )
       yield* changed(input.projectId)
       return saved
     })

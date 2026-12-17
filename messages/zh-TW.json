@@ -2422,6 +2422,7 @@
   "bot_items_answer_label": "回答事項 {item}",
   "bot_items_answer_placeholder": "用你自己的話回答",
   "bot_items_send": "送出",
+  "bot_items_workers": "負責 {item} 的執行緒",
   "artifacts_back": "返回成品列表",
   "artifacts_rename": "重新命名",
   "artifacts_rename_label": "「{title}」的新名稱",

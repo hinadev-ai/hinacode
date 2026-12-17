@@ -2449,6 +2449,7 @@
   "bot_items_answer_label": "Answer for item {item}",
   "bot_items_answer_placeholder": "Answer in your own words",
   "bot_items_send": "Send",
+  "bot_items_workers": "Workers on {item}",
   "artifacts_back": "Back to artifacts",
   "artifacts_rename": "Rename",
   "artifacts_rename_label": "New name for {title}",

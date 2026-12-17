@@ -695,9 +695,9 @@ const useThreadBranch = (thread: Thread, worktree: Worktree | undefined) => {
   return worksInRoot ? root : (worktree?.branch ?? "")
 }
 
-export function StatusIndicator({ state }: { state: RowState }): ReactNode {
+export function StatusIndicator({ state, fallback = null }: { state: RowState; fallback?: ReactNode }): ReactNode {
   const status = statusIcons[state]
-  if (!status) return null
+  if (!status) return fallback
   const { label, Icon, className } = status
   return (
     <span title={label()} className={cn("relative flex shrink-0 items-center", className)}>

@@ -2440,6 +2440,7 @@
   "bot_items_answer_label": "回答事项 {item}",
   "bot_items_answer_placeholder": "用你自己的话回答",
   "bot_items_send": "发送",
+  "bot_items_workers": "负责 {item} 的线程",
   "artifacts_back": "返回成品列表",
   "artifacts_rename": "重命名",
   "artifacts_rename_label": "“{title}”的新名称",

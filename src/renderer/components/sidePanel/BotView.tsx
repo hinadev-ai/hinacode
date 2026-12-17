@@ -1,17 +1,31 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react"
+import { Link } from "@tanstack/react-router"
 import { AsyncResult } from "effect/reactivity"
 import { type KeyboardEvent, startTransition, useActionState, useState } from "react"
-import { type BotItem, type BotItemStatus, isBotItemOpen, type Thread } from "../../../shared/domain.ts"
+import {
+  type BotItem,
+  type BotItemStatus,
+  isBotItemOpen,
+  type PullRequestLink,
+  type Thread,
+} from "../../../shared/domain.ts"
+import { useShallow } from "zustand/react/shallow"
 import { useThreadEnvironment } from "../../lib/environments.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
-import { answerBotAtom, botItemsAtom, type EnvironmentId } from "../../lib/rpc.ts"
+import { projectNameOf } from "../../lib/projectName.ts"
+import { answerBotAtom, botItemsAtom, type EnvironmentId, projectsAtom } from "../../lib/rpc.ts"
+import { cn } from "../../lib/utils.ts"
 import { m } from "../../paraglide/messages.js"
+import { usePullRequests } from "../../stores/pullRequests.ts"
+import { useThreads } from "../../stores/threads.ts"
+import { SidebarPullRequests } from "../SidebarPullRequests.tsx"
+import { StatusIndicator, useThreadRowState } from "../SidebarThreadList.tsx"
 import { Button } from "../ui/button.tsx"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx"
 import { FieldError } from "../ui/field.tsx"
 import { Textarea } from "../ui/textarea.tsx"
 import { Section, ViewBody } from "./Section.tsx"
-import { ChevronRightIcon } from "@hinacode/icons"
+import { BranchIcon, ChevronRightIcon } from "@hinacode/icons"
 
 const noItems: ReadonlyArray<BotItem> = []
 
@@ -87,7 +101,55 @@ function ItemRow({ item }: { item: BotItem }) {
     <div className="flex flex-col gap-0.5">
       <ItemTitle item={item} />
       {item.note && <p className="text-xs text-muted-foreground">{item.note}</p>}
+      <Workers item={item} />
     </div>
+  )
+}
+
+function Workers({ item }: { item: BotItem }) {
+  const workers = useThreads(useShallow((state) => item.workers.flatMap((id) => state.byId[id] ?? [])))
+  const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
+  if (workers.length === 0) return null
+  return (
+    <ul aria-label={m.bot_items_workers({ item: `#${item.number}` })} className="mt-1 flex flex-col gap-0.5">
+      {workers.map((worker) => (
+        <WorkerRow key={worker.id} worker={worker} project={projectNameOf(projects, worker.projectId)} />
+      ))}
+    </ul>
+  )
+}
+
+const noLinks: ReadonlyArray<PullRequestLink> = []
+
+function WorkerRow({ worker, project }: { worker: Thread; project: string | undefined }) {
+  const state = useThreadRowState(worker)
+  const environment = useThreadEnvironment(worker.id)
+  const links = usePullRequests((pullRequests) => pullRequests.byThreadId[worker.id]) ?? noLinks
+  const archived = worker.status === "archived"
+  return (
+    <li className="flex min-w-0 items-center gap-2 text-xs">
+      <Link
+        to="/thread/$threadId"
+        params={{ threadId: worker.id }}
+        className={cn(
+          "-mx-1 flex min-w-0 flex-1 items-center gap-1.5 rounded-sm px-1 py-0.5 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring",
+          archived && "text-muted-foreground",
+        )}
+      >
+        <span className="flex size-3.5 shrink-0">
+          <StatusIndicator
+            state={state}
+            fallback={<BranchIcon aria-hidden className="size-3.5 text-muted-foreground" />}
+          />
+        </span>
+        <span dir="auto" title={worker.title} className="min-w-0 flex-1 truncate">
+          {worker.title}
+        </span>
+        {project && <span className="max-w-32 shrink-0 truncate text-muted-foreground">{project}</span>}
+        {archived && <span className="shrink-0 text-muted-foreground">{m.thread_status_archived()}</span>}
+      </Link>
+      {links.length > 0 && <SidebarPullRequests threadId={worker.id} links={links} environment={environment} />}
+    </li>
   )
 }
 
@@ -129,6 +191,7 @@ function AskCard({ item, ask, environment }: AskCardProps) {
     <div className="flex flex-col gap-2 rounded-lg border border-attention/40 bg-attention/5 p-3">
       <ItemTitle item={item} />
       {item.note && <p className="text-xs text-muted-foreground">{item.note}</p>}
+      <Workers item={item} />
       <p className="text-sm font-medium">{ask.question}</p>
       {ask.options.length > 0 && (
         <div className="flex flex-wrap gap-2">

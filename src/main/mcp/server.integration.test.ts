@@ -1582,6 +1582,27 @@ layer(testLayer)("bot items", (it) => {
     }),
   )
 
+  it.effect("a bot links the worker it started to an item, and lists it with the item", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { b } = yield* Seeded
+      const bot = (yield* seedBot).threadId
+      const project = (yield* threads.get(b)).projectId
+      const created = yield* callFrom(bot, "create_thread", { title: "Fix login", prompt: "Fix it", project })
+      const worker = createdThreadId(created.text)!
+      yield* (yield* AgentRunner).interrupt(worker)
+      yield* callFrom(bot, "save_bot_item", { title: "Fix login" })
+
+      const linked = yield* callFrom(bot, "save_bot_item", { number: 1, workers: [worker] })
+      const stranger = yield* callFrom(bot, "save_bot_item", { number: 1, workers: [b] })
+
+      expect(linked.isError).toBe(false)
+      expect(stranger).toMatchObject({ isError: true, text: expect.stringContaining("create_thread") })
+      const [item] = JSON.parse((yield* callFrom(bot, "list_bot_items")).text) as Array<Record<string, unknown>>
+      expect(item).toMatchObject({ number: 1, workers: [worker] })
+    }),
+  )
+
   it.effect("bot item tools refuse a thread outside a bot", () =>
     Effect.gen(function* () {
       const { a } = yield* Seeded

@@ -2350,6 +2350,7 @@
   "bot_items_answer_label": "項目 {item} への回答",
   "bot_items_answer_placeholder": "自分の言葉で回答",
   "bot_items_send": "送信",
+  "bot_items_workers": "{item} を担当するスレッド",
   "artifacts_back": "アーティファクト一覧に戻る",
   "artifacts_rename": "名前を変更",
   "artifacts_rename_label": "「{title}」の新しい名前",

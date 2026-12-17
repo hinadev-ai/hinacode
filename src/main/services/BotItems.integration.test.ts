@@ -76,6 +76,14 @@ const recordedEvents = Layer.mergeAll(
 
 const seedBot = Effect.suspend(() => seedThread({ rootPath: mkdtempSync(join(base, "bot-")), kind: "bot" }))
 
+const seedWorker = (createdBy: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const { threadId } = yield* seedThread({ rootPath: mkdtempSync(join(base, "repo-")) })
+    yield* sql`UPDATE thread SET created_by = ${`thread:${createdBy}`} WHERE id = ${threadId}`
+    return threadId
+  })
+
 layer(makeTestAppLayer(join(base, "hinacode.sqlite"), { providers, events: recordedEvents }), {
   excludeTestServices: true,
 })("BotItems", (it) => {
@@ -92,6 +100,55 @@ layer(makeTestAppLayer(join(base, "hinacode.sqlite"), { providers, events: recor
       expect([one.number, two.number, other.number]).toStrictEqual([1, 2, 1])
       expect(one).toMatchObject({ threadId: first.threadId, status: "in_progress", note: null, ask: null })
       expect(pushes).toContainEqual({ type: "bot.items.changed", projectId: first.projectId })
+    }),
+  )
+
+  it.effect("links each worker the bot started once, and lists them oldest first", () =>
+    Effect.gen(function* () {
+      const items = yield* BotItems
+      const { projectId, threadId } = yield* seedBot
+      const { threadId: otherChat } = yield* seedThread({ rootPath: "/unused", projectId })
+      const first = yield* seedWorker(threadId)
+      const second = yield* seedWorker(otherChat)
+      const { number } = yield* items.save({ projectId, threadId, title: "Fix login", workers: [first] })
+      pushes.length = 0
+
+      const saved = yield* items.save({ projectId, threadId, number, workers: [second, first] })
+
+      expect(saved.workers).toStrictEqual([first, second])
+      expect((yield* items.list(projectId))[0]?.workers).toStrictEqual([first, second])
+      expect(pushes).toContainEqual({ type: "bot.items.changed", projectId })
+    }),
+  )
+
+  it.effect("refuses to link a thread this bot did not start", () =>
+    Effect.gen(function* () {
+      const items = yield* BotItems
+      const { projectId, threadId } = yield* seedBot
+      const other = yield* seedBot
+      const theirs = yield* seedWorker(other.threadId)
+      const { threadId: unrelated } = yield* seedThread({ rootPath: mkdtempSync(join(base, "repo-")) })
+      const { number } = yield* items.save({ projectId, threadId, title: "Fix login" })
+
+      for (const worker of [theirs, unrelated, "missing"]) {
+        const refused = yield* Effect.flip(items.save({ projectId, threadId, number, workers: [worker] }))
+        expect(refused).toMatchObject({ _tag: "BotItemError", message: expect.stringContaining(worker) })
+      }
+      expect((yield* items.list(projectId))[0]?.workers).toStrictEqual([])
+    }),
+  )
+
+  it.effect("deleting a worker thread drops its link", () =>
+    Effect.gen(function* () {
+      const items = yield* BotItems
+      const sql = yield* SqlClient.SqlClient
+      const { projectId, threadId } = yield* seedBot
+      const worker = yield* seedWorker(threadId)
+      yield* items.save({ projectId, threadId, title: "Fix login", workers: [worker] })
+
+      yield* sql`DELETE FROM thread WHERE id = ${worker}`
+
+      expect((yield* items.list(projectId))[0]?.workers).toStrictEqual([])
     }),
   )
 

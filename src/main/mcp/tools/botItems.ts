@@ -9,7 +9,7 @@ import * as McpTool from "./tool.ts"
 export const BotItemTools = Toolkit.make(
   McpTool.make("list_bot_items", {
     description:
-      "List this bot's items: each piece of work or decision it tracks for its owner, with number, title, status, note, and the open question with its suggested answers. Call it at the start of a chat to see what is in flight before you create an item. Returns open items, or every item with `all`.",
+      "List this bot's items: each piece of work or decision it tracks for its owner, with number, title, status, note, the open question with its suggested answers, and the ids of the worker threads doing it. Call it at the start of a chat to see what is in flight before you create an item. Returns open items, or every item with `all`.",
     parameters: Schema.Struct({
       all: Schema.optionalKey(Schema.Boolean.annotate({ description: "Include done and cancelled items." })),
     }),
@@ -41,17 +41,24 @@ export const BotItemTools = Toolkit.make(
           description: "A few short suggested answers to the question. The owner can also answer in their own words.",
         }),
       ),
+      workers: Schema.optionalKey(
+        Schema.Array(Schema.String).annotate({
+          description:
+            "Ids of worker threads doing this item, as `create_thread` returned them. Adds links and never removes them, so the owner sees who is doing it.",
+        }),
+      ),
     }),
   }),
 )
 
-const listed = ({ number, title, status, note, ask, threadId }: BotItem) => ({
+const listed = ({ number, title, status, note, ask, threadId, workers }: BotItem) => ({
   number,
   title,
   status,
   ...(note === null ? {} : { note }),
   ...(ask === null ? {} : { question: ask.question, options: ask.options }),
   threadId,
+  ...(workers.length === 0 ? {} : { workers }),
 })
 
 export const botItemToolsLayer = BotItemTools.toLayer(
