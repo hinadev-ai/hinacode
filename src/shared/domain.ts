@@ -1292,6 +1292,10 @@ export type BotItem = typeof BotItem.Type
 
 export const isBotItemOpen = (item: Pick<BotItem, "status">) => item.status !== "done" && item.status !== "cancelled"
 
+export const BOT_MEMORY_LINE_CAP = 200
+
+export const botMemoryLineCount = (memory: string) => memory.trimEnd().split("\n").length
+
 export const NativeSessionId = Schema.String.check(
   Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i),
 )

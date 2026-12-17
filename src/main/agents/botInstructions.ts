@@ -1,12 +1,10 @@
-import type { Project } from "../../shared/domain.ts"
+import { BOT_MEMORY_LINE_CAP, type Project } from "../../shared/domain.ts"
 
 const NO_DESCRIPTION = "No description yet."
 
 export const botSoulStarter = (name: string, purpose: string) => `# ${name}\n\n${purpose.trim() || NO_DESCRIPTION}\n`
 
 export const botMemoryStarter = "# Memory\n"
-
-const MEMORY_LINE_CAP = 200
 
 export interface BotContext {
   readonly name: string
@@ -17,9 +15,9 @@ export interface BotContext {
 
 const capped = (memory: string) => {
   const lines = memory.trimEnd().split("\n")
-  if (lines.length <= MEMORY_LINE_CAP) return lines.join("\n")
-  const omitted = lines.length - MEMORY_LINE_CAP
-  return [...lines.slice(0, MEMORY_LINE_CAP), `(${omitted} more lines in MEMORY.md not loaded)`].join("\n")
+  if (lines.length <= BOT_MEMORY_LINE_CAP) return lines.join("\n")
+  const omitted = lines.length - BOT_MEMORY_LINE_CAP
+  return [...lines.slice(0, BOT_MEMORY_LINE_CAP), `(${omitted} more lines in MEMORY.md not loaded)`].join("\n")
 }
 
 const quoted = (text: string | null) => {
