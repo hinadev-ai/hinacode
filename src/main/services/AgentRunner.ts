@@ -1543,7 +1543,7 @@ const make = Effect.gen(function* () {
 
   const schedule = ({ threadId, text, attachments, workspace, sendAt }: ScheduleInput) =>
     Effect.gen(function* () {
-      const thread = yield* threads.get(threadId)
+      const thread = yield* threads.promoteDraft(threadId)
       const message: ScheduledMessage = { id: randomUUID(), text, attachments, sendAt, ...(workspace && { workspace }) }
       yield* updateThread({ id: threadId, scheduled: bySendAt([...thread.scheduled, message]) })
     }).pipe(exclusive(threadId))
