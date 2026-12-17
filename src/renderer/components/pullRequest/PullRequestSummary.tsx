@@ -246,8 +246,8 @@ const commentEntries = ({ comments, reviewThreads }: PullRequestDetail): Readonl
       .map((comment): CommentEntry => ({ kind: "comment", at: comment.createdAt, comment })),
     ...reviewThreads
       .filter((thread) => thread.comments.length > 0)
-      .map((thread): CommentEntry => ({ kind: "thread", at: thread.comments[0]!.createdAt, thread })),
-  ].toSorted((a, b) => a.at.localeCompare(b.at))
+      .map((thread): CommentEntry => ({ kind: "thread", at: thread.comments.at(-1)!.createdAt, thread })),
+  ].toSorted((a, b) => b.at.localeCompare(a.at))
 
 function CommentsSection({ pullRequest }: { pullRequest: PullRequestDetail }) {
   const entries = commentEntries(pullRequest)

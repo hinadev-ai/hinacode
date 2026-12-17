@@ -42,5 +42,6 @@ export async function moveDraftTo(thread: Thread, target: Thread, navigate: Retu
   useDrafts.getState().restore(target.id, { ...emptyDraft, text, comments })
   await navigate({ to: "/thread/$threadId", params: { threadId: target.id }, replace: true })
   useUi.getState().requestComposerFocus()
-  if (thread.status !== "draft") await callPromise("threads.delete", { id: thread.id, removeWorktree: false })
+  if (thread.status !== "draft" && thread.scheduled.length === 0)
+    await callPromise("threads.delete", { id: thread.id, removeWorktree: false })
 }

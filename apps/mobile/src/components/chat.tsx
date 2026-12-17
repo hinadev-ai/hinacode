@@ -840,6 +840,7 @@ const styles = StyleSheet.create({
   userGroup: { alignSelf: "flex-end", maxWidth: "85%", alignItems: "flex-end", gap: 6 },
   userAttachments: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "flex-end", gap: 8 },
   user: {
+    maxWidth: "100%",
     gap: 6,
     borderRadius: radius.xl,
     paddingHorizontal: 16,

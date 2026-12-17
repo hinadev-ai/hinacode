@@ -604,6 +604,10 @@ export const RpcMethods = {
     Schema.Struct({ endpoint: Schema.NullOr(Schema.String), key: Schema.NullOr(Schema.String) }),
     Schema.Void,
   ),
+  "sakana.test": rpc(
+    Schema.Struct({ key: Schema.NullOr(Schema.String) }),
+    Schema.Struct({ models: Schema.Number, source: Schema.Literals(["apiKey", "cli"]) }),
+  ),
   "agents.update": rpc(Schema.Struct({ provider: UpdatableProviderId }), Schema.String),
   "limits.list": rpc(Schema.Void, Schema.Array(AccountLimits)),
   "accounts.list": rpc(Schema.Void, Schema.Array(AgentProfile)),
@@ -864,7 +868,12 @@ export const RpcMethods = {
   "routines.list": rpc(Schema.Void, Schema.Array(Routine)),
   "bots.items": rpc(Schema.Struct({ projectId: Schema.String }), Schema.Array(BotItem)),
   "bots.answer": rpc(
-    Schema.Struct({ projectId: Schema.String, number: Schema.Number, text: Schema.String.check(Schema.isNonEmpty()) }),
+    Schema.Struct({
+      projectId: Schema.String,
+      number: Schema.Number,
+      question: Schema.String,
+      text: Schema.String.check(Schema.isNonEmpty()),
+    }),
     BotItem,
   ),
   "artifacts.list": rpc(Schema.Void, Schema.Array(Artifact)),
@@ -1082,6 +1091,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "agents.binaries": "read",
   "magpie.test": "read",
   "magpie.saveKey": "mutation",
+  "sakana.test": "read",
   "agents.update": "mutation",
   "limits.list": "read",
   "accounts.list": "read",

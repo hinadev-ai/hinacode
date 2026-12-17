@@ -103,11 +103,20 @@ const modelOf = (id: string): ModelInfo => ({
   autoMode: false,
 })
 const listing = Array.from({ length: 30 }, (_, index) => modelOf(`m${index}`))
-const noPresets = { claude: [], codex: [], muse: [], opencode: [], magpie: [], pi: [], antigravity: [] }
+const noPresets = { claude: [], codex: [], muse: [], opencode: [], magpie: [], pi: [], antigravity: [], sakana: [] }
 
 test("offers the first 20 listed models of magpie, opencode and pi until the user picks some", () => {
   const choices = subagentChoices(
-    { claude: null, codex: null, muse: null, opencode: listing, magpie: listing, pi: listing, antigravity: listing },
+    {
+      claude: null,
+      codex: null,
+      muse: null,
+      opencode: listing,
+      magpie: listing,
+      pi: listing,
+      antigravity: listing,
+      sakana: listing,
+    },
     { ...noPresets, magpie: ["m25"], pi: ["m1", "m2"] },
     ["opencode", "magpie", "pi"],
   )
@@ -128,6 +137,7 @@ test("leaves disabled providers out of the choices", () => {
       magpie: null,
       pi: null,
       antigravity: null,
+      sakana: null,
     },
     noPresets,
     ["codex"],

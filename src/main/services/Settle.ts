@@ -1,6 +1,8 @@
-import { Clock, Context, Effect, Layer, Option, Schedule } from "effect"
+import { Clock, Context, Effect, FiberMap, Layer, Option, Schedule } from "effect"
+import { SqlClient } from "effect/sql"
 import { isThreadBusy, type PullRequest, type PullRequestLink, type Thread } from "../../shared/domain.ts"
 import { AgentRunner } from "./AgentRunner.ts"
+import { asksOwner } from "./BotItems.ts"
 import { ThreadBusyError, type NotFoundError, type PersistenceError } from "./errors.ts"
 import { Events } from "./Events.ts"
 import { SourceControl } from "./SourceControl.ts"
@@ -19,6 +21,7 @@ export class Settle extends Context.Service<
   Settle,
   {
     readonly settle: (threadId: string) => Effect.Effect<Thread, PersistenceError | NotFoundError | ThreadBusyError>
+    readonly settleAfterTurn: (threadId: string) => Effect.Effect<void>
     readonly sweep: Effect.Effect<void>
   }
 >()("hinacode/Settle") {}
@@ -40,8 +43,10 @@ const lastActivity = (thread: Thread) =>
 
 const olderThan = (timestamp: string, days: number, now: number) => now - Date.parse(timestamp) >= days * DAY_MS
 
+const isSettleable = (thread: Thread) => canAutoSettle(thread) && thread.status === "idle"
+
 const isIdleFor = (thread: Thread, days: number, now: number) =>
-  canAutoSettle(thread) && thread.status === "idle" && olderThan(lastActivity(thread), days, now)
+  isSettleable(thread) && olderThan(lastActivity(thread), days, now)
 
 const isSettledFor = (thread: Thread, days: number, now: number) =>
   (thread.status === "idle" || thread.status === "interrupted") &&
@@ -53,6 +58,7 @@ const isOpen = (pullRequest: PullRequest) => pullRequest.status === "open" || pu
 
 const make = Effect.gen(function* () {
   const settings = yield* Settings
+  const sql = yield* SqlClient.SqlClient
   const threads = yield* Threads
   const pullRequests = yield* PullRequests
   const sourceControl = yield* SourceControl
@@ -62,15 +68,20 @@ const make = Effect.gen(function* () {
   const terminals = yield* Terminals
   const ports = yield* Ports
   const scratch = yield* Scratch
+  const afterTurn = yield* FiberMap.make<string>()
 
   const stopProcesses = (threadId: string) =>
     terminals.closeThread(threadId).pipe(Effect.andThen(ports.closeThread(threadId)))
 
-  const hasAgentWork = (threadId: string) =>
+  const hasOpenWork = (threadId: string) =>
     Effect.gen(function* () {
       const tasks = yield* runner.backgroundTasks(threadId)
       const subagents = yield* runner.subagents(threadId)
-      return tasks.length > 0 || subagents.some((subagent) => subagent.status === "running")
+      return (
+        tasks.length > 0 ||
+        subagents.some((subagent) => subagent.status === "running") ||
+        (yield* asksOwner(sql, threadId))
+      )
     })
 
   const hasListeningPort = (threadId: string) =>
@@ -93,6 +104,21 @@ const make = Effect.gen(function* () {
       return settled.value
     })
 
+  const settleWhile = (threadId: string, isStillDue: (thread: Thread) => boolean) =>
+    Effect.gen(function* () {
+      if (!isStillDue(yield* threads.get(threadId))) return
+      const settled = Option.flatten(
+        yield* runner.release(
+          threadId,
+          stopProcesses(threadId).pipe(
+            Effect.andThen(threads.settleIf(threadId, isStillDue)),
+            Effect.tap(Option.match({ onNone: () => Effect.void, onSome: () => scratch.removeTmp(threadId) })),
+          ),
+        ),
+      )
+      if (Option.isSome(settled)) yield* events.publish({ type: "thread.updated", thread: settled.value })
+    })
+
   const ownBranch = (worktreeId: string | null) =>
     Effect.gen(function* () {
       if (worktreeId === null) return null
@@ -103,7 +129,7 @@ const make = Effect.gen(function* () {
   const settleIfDone = (threadId: string, links: ReadonlyArray<PullRequestLink>) =>
     Effect.gen(function* () {
       const thread = yield* threads.get(threadId)
-      if (!canAutoSettle(thread) || (yield* hasAgentWork(threadId))) return
+      if (!canAutoSettle(thread) || (yield* hasOpenWork(threadId))) return
       const branch = yield* ownBranch(thread.worktreeId)
       const found = yield* Effect.forEach(links, (link) => sourceControl.pullRequest(link.url), { concurrency: 4 })
       const isOwn = (pullRequest: PullRequest) =>
@@ -117,7 +143,7 @@ const make = Effect.gen(function* () {
       const isStillDone = (latest: Thread, workStartedAt: string | null) =>
         Effect.gen(function* () {
           if (latest.updatedAt !== thread.updatedAt || !canAutoSettle(latest)) return false
-          return ownMergedSince(workStartedAt) && !(yield* hasAgentWork(threadId))
+          return ownMergedSince(workStartedAt) && !(yield* hasOpenWork(threadId))
         })
       const settled = yield* threads.settleMerged(threadId, isStillDone)
       if (Option.isNone(settled)) return
@@ -127,22 +153,22 @@ const make = Effect.gen(function* () {
 
   const settleIfIdle = (thread: Thread, links: ReadonlyArray<PullRequestLink>, days: number, now: number) =>
     Effect.gen(function* () {
-      if (!isIdleFor(thread, days, now) || (yield* hasAgentWork(thread.id))) return
+      if (!isIdleFor(thread, days, now) || (yield* hasOpenWork(thread.id))) return
       const found = yield* Effect.forEach(links, (link) => sourceControl.pullRequest(link.url), { concurrency: 4 })
       if (found.some(isOpen) || (yield* hasListeningPort(thread.id))) return
-      const isStillIdle = (latest: Thread) => latest.updatedAt === thread.updatedAt && isIdleFor(latest, days, now)
-      if (!isStillIdle(yield* threads.get(thread.id))) return
-      const settled = Option.flatten(
-        yield* runner.release(
-          thread.id,
-          stopProcesses(thread.id).pipe(
-            Effect.andThen(threads.settleIf(thread.id, isStillIdle)),
-            Effect.tap(Option.match({ onNone: () => Effect.void, onSome: () => scratch.removeTmp(thread.id) })),
-          ),
-        ),
-      )
-      if (Option.isSome(settled)) yield* events.publish({ type: "thread.updated", thread: settled.value })
+      yield* settleWhile(thread.id, (latest) => latest.updatedAt === thread.updatedAt && isIdleFor(latest, days, now))
     }).pipe(Effect.catchCause((cause) => Effect.logWarning("idle settle skipped a thread", thread.id, cause)))
+
+  const settleAfterTurn = (threadId: string) =>
+    FiberMap.run(
+      afterTurn,
+      threadId,
+      runner.turnEnded(threadId).pipe(
+        Effect.andThen(settleWhile(threadId, (thread) => isSettleable(thread) && thread.queue.length === 0)),
+        Effect.catchCause((cause) => Effect.logWarning("settle after turn skipped a thread", threadId, cause)),
+      ),
+      { onlyIfMissing: true },
+    ).pipe(Effect.asVoid)
 
   const losesUncommittedWork = (thread: Thread) =>
     Effect.gen(function* () {
@@ -203,7 +229,7 @@ const make = Effect.gen(function* () {
 
   yield* Effect.schedule(sweep, Schedule.spaced(SWEEP_INTERVAL)).pipe(Effect.forkScoped)
 
-  return Settle.of({ settle, sweep })
+  return Settle.of({ settle, settleAfterTurn, sweep })
 })
 
 export const layer = Layer.effect(Settle, make)
