@@ -1,9 +1,16 @@
-import { type FormEvent, type MouseEvent, startTransition, useActionState, useId, useState } from "react"
+import { type FormEvent, type MouseEvent, startTransition, useActionState, useId } from "react"
 import { m as Motion } from "motion/react"
 import type { Question, QuestionAnswers, QuestionRequest } from "../../shared/agent.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { callPromise } from "../lib/rpc.ts"
 import { m } from "../paraglide/messages.js"
+import {
+  type AnswerDraft,
+  forgetQuestionDraft,
+  setQuestionAnswer,
+  setQuestionStep,
+  useQuestionDraft,
+} from "../stores/questionDrafts.ts"
 import { Badge } from "./ui/badge.tsx"
 import { Button } from "./ui/button.tsx"
 import { Checkbox } from "./ui/checkbox.tsx"
@@ -21,14 +28,12 @@ import { Input } from "./ui/input.tsx"
 import { RadioGroup, RadioGroupItem } from "./ui/radio-group.tsx"
 import { CheckIcon, QuestionIcon } from "@hinacode/icons"
 
-type Draft = { readonly picked: ReadonlyArray<string>; readonly text: string }
+const EMPTY_DRAFT: AnswerDraft = { picked: [], text: "" }
 
-const EMPTY_DRAFT: Draft = { picked: [], text: "" }
-
-const draftFor = (drafts: Readonly<Record<string, Draft>>, id: string): Draft =>
+const draftFor = (drafts: Readonly<Record<string, AnswerDraft>>, id: string): AnswerDraft =>
   Object.hasOwn(drafts, id) ? (drafts[id] ?? EMPTY_DRAFT) : EMPTY_DRAFT
 
-const draftAnswer = (draft: Draft) => {
+const draftAnswer = (draft: AnswerDraft) => {
   const text = draft.text.trim()
   return text === "" ? draft.picked : [...draft.picked, text]
 }
@@ -36,6 +41,7 @@ const draftAnswer = (draft: Draft) => {
 export function QuestionRequestCard({ request, providerLabel }: { request: QuestionRequest; providerLabel: string }) {
   return (
     <QuestionCard
+      id={request.id}
       questions={request.questions}
       providerLabel={providerLabel}
       onAnswer={(answers) => callPromise("questions.respond", { requestId: request.id, answers })}
@@ -44,16 +50,19 @@ export function QuestionRequestCard({ request, providerLabel }: { request: Quest
 }
 
 export function PostedQuestionsCard({
+  messageId,
   threadId,
   questions,
   providerLabel,
 }: {
+  messageId: string
   threadId: string
   questions: ReadonlyArray<Question>
   providerLabel: string
 }) {
   return (
     <QuestionCard
+      id={messageId}
       questions={questions}
       providerLabel={providerLabel}
       onAnswer={(answers) => callPromise("threads.steer", { threadId, text: answerText(questions, answers) })}
@@ -70,20 +79,22 @@ export const answerText = (questions: ReadonlyArray<Question>, answers: Question
     .join("\n\n")
 
 function QuestionCard({
+  id,
   questions,
   providerLabel,
   onAnswer,
 }: {
+  id: string
   questions: ReadonlyArray<Question>
   providerLabel: string
   onAnswer: (answers: QuestionAnswers) => Promise<void>
 }) {
   const titleId = useId()
-  const [drafts, setDrafts] = useState<Readonly<Record<string, Draft>>>({})
-  const [step, setStep] = useState(0)
+  const { answers: drafts, step } = useQuestionDraft(id)
   const [error, respond, isPending] = useActionState(async (_: string | null, answers: QuestionAnswers) => {
     try {
       await onAnswer(answers)
+      forgetQuestionDraft(id)
       return null
     } catch (cause) {
       return errorMessage(cause)
@@ -99,7 +110,7 @@ function QuestionCard({
   const single = questions.length === 1
   const last = step >= questions.length - 1
   const question = questions[step]
-  const goTo = (next: number) => startTransition(() => setStep(next))
+  const goTo = (next: number) => setQuestionStep(id, next)
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -139,14 +150,14 @@ function QuestionCard({
               headerShown={single}
               draft={draftFor(drafts, question.id)}
               disabled={isPending}
-              onChange={(draft) => setDrafts((current) => ({ ...current, [question.id]: draft }))}
+              onChange={(draft) => setQuestionAnswer(id, question.id, draft)}
               onPointerPick={last ? undefined : () => goTo(step + 1)}
             />
           </div>
         )}
         <div className="flex flex-wrap items-center gap-2">
           {step > 0 && (
-            <Button type="button" size="sm" variant="ghost" disabled={isPending} action={() => setStep(step - 1)}>
+            <Button type="button" size="sm" variant="ghost" disabled={isPending} onClick={() => goTo(step - 1)}>
               {m.question_back()}
             </Button>
           )}
@@ -226,9 +237,9 @@ function QuestionField({
 }: {
   question: Question
   headerShown: boolean
-  draft: Draft
+  draft: AnswerDraft
   disabled: boolean
-  onChange: (draft: Draft) => void
+  onChange: (draft: AnswerDraft) => void
   onPointerPick: (() => void) | undefined
 }) {
   const textId = useId()
