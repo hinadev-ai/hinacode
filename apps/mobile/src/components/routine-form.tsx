@@ -193,12 +193,14 @@ export function RoutineForm({
               onError={setError}
             />
           )}
-          <SwitchRow
-            icon="Branch"
-            label={copy("mobile_workspace_new_worktree")}
-            value={draft.workspace === "worktree"}
-            onChange={(on) => patch({ workspace: on ? "worktree" : "local" })}
-          />
+          {project?.kind === "folder" && (
+            <SwitchRow
+              icon="Branch"
+              label={copy("mobile_workspace_new_worktree")}
+              value={draft.workspace === "worktree"}
+              onChange={(on) => patch({ workspace: on ? "worktree" : "local" })}
+            />
+          )}
           <SwitchRow
             icon="Play"
             label={copy("routines_enabled_label")}
