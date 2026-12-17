@@ -110,8 +110,13 @@ function NewThreadSheetBody({
     onClose()
   }
 
-  const close = () => {
+  const keepTyped = () => {
     if (typed !== null && draftId !== undefined) useDrafts.getState().setText(draftId, typed)
+    setTyped(null)
+  }
+
+  const close = () => {
+    keepTyped()
     dismiss()
   }
 
@@ -138,11 +143,13 @@ function NewThreadSheetBody({
   }
 
   const pickProject = (next: Project) => {
+    if (next.id !== project?.id) keepTyped()
     setPickedProject(next.id)
     setPicking(null)
   }
 
   const pickServer = (serverId: string) => {
+    if (serverId !== server?.id) keepTyped()
     setPickedServer(serverId)
     setPickedProject(null)
     setPicking(null)
