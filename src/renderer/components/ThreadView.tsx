@@ -90,7 +90,7 @@ export function ThreadView({ thread, agent, actions, overlay, headerClassName }:
         )}
       >
         <ThreadBreadcrumb thread={thread} agent={agent} />
-        {actions}
+        <div className="ms-auto flex shrink-0 items-center gap-2 empty:hidden">{actions}</div>
       </header>
       <div
         ref={regionRef}
@@ -157,14 +157,18 @@ function ThreadBreadcrumb({ thread, agent }: { thread: Thread; agent: string | u
     (candidate) => candidate.id === thread.projectId,
   )
   return (
-    <nav aria-label={m.thread_breadcrumb()} className="min-w-0 flex-1">
+    <nav aria-label={m.thread_breadcrumb()} className="min-w-40 flex-1">
       <ol className="flex min-w-0 items-center gap-1.5 text-sm">
         <li title={providerLabel[thread.provider]()} className="flex shrink-0">
           <ProviderIcon provider={thread.provider} />
           <span className="sr-only">{providerLabel[thread.provider]()}</span>
         </li>
         {project && project.kind !== "bot" && (
-          <li dir="auto" className="max-w-48 shrink-0 truncate text-muted-foreground" title={projectName(project)}>
+          <li
+            dir="auto"
+            className="max-w-48 min-w-8 shrink-[100] truncate text-muted-foreground"
+            title={projectName(project)}
+          >
             {projectName(project)}
           </li>
         )}
