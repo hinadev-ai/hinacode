@@ -478,6 +478,41 @@ describe("Threads", () => {
     }).pipe(Effect.provide(threadsLayer)),
   )
 
+  it.effect("a bot keeps one active chat through archiving and reopening", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { projectId, threadId: oldest } = yield* seedThread({ rootPath: "/bot-one-chat", kind: "bot" })
+      const options = { projectId, title: "Bot", provider: "claude", model: "claude-opus-5-5" } as const
+      const statusOf = (id: string) => Effect.map(threads.get(id), ({ status }) => status)
+      const newest = (yield* threads.create(options)).id
+
+      yield* threads.archive(newest)
+      expect(yield* statusOf(oldest)).toBe("archived")
+
+      const fresh = yield* threads.latestActiveOrDraft(options)
+      expect(fresh.status).toBe("draft")
+      yield* threads.promoteDraft(fresh.id)
+      expect((yield* threads.latestActiveOrDraft(options)).id).toBe(fresh.id)
+
+      yield* threads.unarchive(newest)
+      expect(yield* statusOf(fresh.id)).toBe("archived")
+      expect(yield* statusOf(newest)).toBe("idle")
+    }).pipe(Effect.provide(threadsLayer)),
+  )
+
+  it.effect("a bot's chat is not archived while a message waits in it", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { threadId } = yield* seedThread({ rootPath: "/bot-pending", kind: "bot" })
+      yield* threads.update({ id: threadId, queue: [{ id: "waiting", text: "Later", attachments: [] }] })
+
+      const error = yield* threads.archive(threadId).pipe(Effect.flip)
+
+      expect(error._tag).toBe("BotChatPendingError")
+      expect((yield* threads.get(threadId)).status).toBe("idle")
+    }).pipe(Effect.provide(threadsLayer)),
+  )
+
   it.effect("archiveIf leaves a thread and its scratch folder alone once the thread no longer qualifies", () =>
     Effect.gen(function* () {
       const threads = yield* Threads

@@ -244,6 +244,36 @@ describe("routine scheduling", () => {
     ),
   )
 
+  it.effect("a bot's runs share its one chat, and a run still queued there is not queued twice", () =>
+    withApp(({ projectId, jobs }) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`UPDATE project SET kind = 'bot' WHERE id = ${projectId}`
+        const routine = yield* createRoutine(projectId)
+
+        const first = yield* Routines.use((routines) => routines.run(routine.id, "manual", null))
+        const chat = yield* finished(first.threadId)
+        const second = yield* Routines.use((routines) => routines.run(routine.id, "manual", null))
+        yield* settled(second.threadId)
+        expect(second.threadId).toBe(chat.id)
+        expect(chat.settledAt).toBeNull()
+
+        yield* Threads.Threads.use((threads) =>
+          threads.update({ id: chat.id, queue: [{ id: "typed", text: routine.prompt, attachments: [] }] }),
+        )
+        yield* fireDueSlot(jobs, routine.id)
+        const [third] = yield* runsOf(routine.id)
+        expect(third).toMatchObject({ status: "started" })
+        yield* settled(chat.id)
+
+        const queued = { id: third!.id, text: routine.prompt, attachments: [] }
+        yield* Threads.Threads.use((threads) => threads.update({ id: chat.id, queue: [queued] }))
+        yield* fireDueSlot(jobs, routine.id)
+        expect((yield* runsOf(routine.id))[0]).toMatchObject({ status: "skipped" })
+      }),
+    ),
+  )
+
   it.effect("rejects an empty name or prompt and an unknown project", () =>
     withApp(({ projectId }) =>
       Effect.gen(function* () {

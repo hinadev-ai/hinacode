@@ -292,6 +292,7 @@ const createWindow = (runtime: AppRuntime, entry?: string, bounds: WindowBounds 
     ...(liquidGlass ? { transparent: true, backgroundColor: "#00000000" } : { backgroundColor: "#0a0a0a" }),
     title: "HinaCode",
     icon,
+    autoHideMenuBar: true,
     ...(process.platform === "darwin" && { titleBarStyle: "hidden", trafficLightPosition: { x: 14, y: 13 } }),
     webPreferences: {
       preload: join(import.meta.dirname, "../preload/index.cjs"),

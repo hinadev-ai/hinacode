@@ -50,6 +50,7 @@ import { Routines } from "./services/routines/Routines.ts"
 import { Linear } from "./services/Linear.ts"
 import { AppConnections } from "./apps/AppConnections.ts"
 import { McpCredentials } from "./mcp/index.ts"
+import { botChat } from "./services/botChat.ts"
 import { newThreadOptions, newThreadProvider } from "./services/newThread.ts"
 import { Ports } from "./services/Ports.ts"
 import { networkAddresses } from "./network.ts"
@@ -248,7 +249,15 @@ const handlers: Handlers = {
   "projects.createBot": (input) => Bots.use((bots) => bots.create(input)),
   "projects.clone": (input) => Projects.use((projects) => projects.clone(input)),
   "projects.cancelClone": ({ cloneId }) => Projects.use((projects) => projects.cancelClone(cloneId)),
-  "projects.update": (input) => Projects.use((projects) => projects.update(input)),
+  "projects.update": (input) =>
+    Effect.gen(function* () {
+      const project = yield* Projects.use((projects) => projects.update(input))
+      if (project.kind === "bot" && input.name !== undefined) {
+        const { id } = yield* botChat(project)
+        yield* announceThread(yield* Threads.use((threads) => threads.update({ id, title: project.name })))
+      }
+      return project
+    }),
   "projects.delete": ({ id }) =>
     Effect.gen(function* () {
       const threads = (yield* Threads.use((service) => service.list)).filter((thread) => thread.projectId === id)
@@ -282,6 +291,8 @@ const handlers: Handlers = {
     }),
   "threads.draft": ({ projectId }) =>
     Effect.gen(function* () {
+      const project = yield* Projects.use((projects) => projects.get(projectId))
+      if (project.kind === "bot") return yield* botChat(project)
       const provider = yield* newThreadProvider
       const options = yield* newThreadOptions(provider)
       const thread = yield* Threads.use((threads) =>

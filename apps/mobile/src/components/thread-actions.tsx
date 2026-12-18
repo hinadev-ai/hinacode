@@ -18,6 +18,7 @@ import { notifySuccess } from "@/lib/haptics"
 import { leaveThread, openThread } from "@/lib/navigation"
 import {
   actionGroups,
+  botChatActions,
   isServerAction,
   leavesThread,
   requestThreadAction,
@@ -72,6 +73,9 @@ export function useThreadActions(thread: Thread) {
   const navigation = useNavigationContainerRef()
   const isOpen = () =>
     (navigation.getCurrentRoute() as { params?: { id?: string } } | undefined)?.params?.id === thread.id
+  const isBot = useThreads((state) =>
+    state.projects.some((project) => project.id === thread.projectId && project.kind === "bot"),
+  )
   const [running, setRunning] = useState<ThreadActionName | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [renaming, setRenaming] = useState(false)
@@ -137,7 +141,7 @@ export function useThreadActions(thread: Thread) {
   }
 
   return {
-    actions: threadActions(thread),
+    actions: isBot ? botChatActions(thread) : threadActions(thread),
     running,
     error,
     renaming,
