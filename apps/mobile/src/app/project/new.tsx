@@ -108,6 +108,7 @@ export default function AddProjectScreen() {
               onChange={(id) => {
                 setChosen(id)
                 setCloneTo(null)
+                setError(null)
                 added.current = null
               }}
             />
@@ -120,6 +121,7 @@ export default function AddProjectScreen() {
           onChangeText={(text) => {
             setSource(text)
             setCloneTo(null)
+            setError(null)
             added.current = null
           }}
           placeholder={copy("mobile_project_source_placeholder")}
@@ -143,7 +145,10 @@ export default function AddProjectScreen() {
             id="project-clone-to"
             label={copy("mobile_project_clone_to")}
             value={cloneFolder}
-            onChangeText={setCloneTo}
+            onChangeText={(text) => {
+              setCloneTo(text)
+              setError(null)
+            }}
             hint={copy("mobile_project_clone_hint")}
             monospace
             editable={!busy}

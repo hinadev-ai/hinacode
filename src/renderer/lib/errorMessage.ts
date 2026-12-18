@@ -24,6 +24,7 @@ const byTag: Readonly<Record<string, (detail: string) => string>> = {
   PortsError: (detail) => m.error_ports({ detail }),
   TerminalError: (detail) => m.error_terminal({ detail }),
   ThreadBusyError: () => m.error_thread_busy(),
+  BotChatPendingError: () => m.error_bot_chat_pending(),
   FsAccessError: () => m.error_fs_access(),
   FolderMissingError: () => m.error_folder_missing(),
   EnvironmentUnauthorized: () => m.error_environment_unauthorized(),

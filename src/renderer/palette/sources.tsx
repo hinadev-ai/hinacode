@@ -11,8 +11,10 @@ import { useUi } from "../stores/ui.ts"
 import { useWorktrees } from "../stores/worktrees.ts"
 import { type Project, threadFolder, Thread } from "../../shared/domain.ts"
 import type { PaletteContext, PaletteItem, PaletteSource } from "./types.ts"
-import { FileTextIcon, FolderAddIcon, PlusIcon } from "@hinacode/icons"
+import { FileTextIcon, FolderAddIcon, PlusIcon, RobotIcon } from "@hinacode/icons"
 import { projectName } from "../lib/projectName.ts"
+
+const isNotBot = (project: Project) => project.kind !== "bot"
 
 const iconClass = "size-3.5 shrink-0 text-muted-foreground"
 
@@ -24,7 +26,7 @@ const cloudOf = (project: Project, ctx: PaletteContext): Pick<PaletteItem, "clou
 export const threadsSource: PaletteSource = {
   group: "threads",
   items: (_query, ctx) =>
-    ctx.projects.flatMap((project) =>
+    ctx.projects.filter(isNotBot).flatMap((project) =>
       selectProjectThreads(project.id)({ byId: ctx.threads }).map((thread): PaletteItem => ({
         id: `thread:${thread.id}`,
         group: "threads",
@@ -43,9 +45,13 @@ export const projectsSource: PaletteSource = {
     ctx.projects.map((project): PaletteItem => ({
       id: `project:${project.id}`,
       group: "projects",
-      title: m.sidebar_new_thread_in({ project: projectName(project) }),
-      subtitle: project.rootPath,
-      icon: <PlusIcon aria-hidden className={iconClass} />,
+      title: isNotBot(project) ? m.sidebar_new_thread_in({ project: projectName(project) }) : project.name,
+      ...(isNotBot(project) ? { subtitle: project.rootPath } : {}),
+      icon: isNotBot(project) ? (
+        <PlusIcon aria-hidden className={iconClass} />
+      ) : (
+        <RobotIcon aria-hidden className={iconClass} />
+      ),
       ...cloudOf(project, ctx),
       run: () => void startThread(project, ctx.navigate),
     })),
@@ -54,7 +60,7 @@ export const projectsSource: PaletteSource = {
 export const newThreadSource: PaletteSource = {
   group: "projects",
   items: (_query, ctx) => {
-    const items = ctx.projects.map((project, index): PaletteItem => ({
+    const items = ctx.projects.filter(isNotBot).map((project, index): PaletteItem => ({
       id: `new-thread:${project.id}`,
       group: "projects",
       title: projectName(project),

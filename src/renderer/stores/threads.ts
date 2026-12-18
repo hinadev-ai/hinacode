@@ -73,6 +73,20 @@ export const selectProjectListThreads =
   (state: Pick<ThreadsState, "byId">) =>
     selectProjectThreads(...projectIds)(state).filter((thread) => !isPinned(thread) && thread.settledAt === null)
 
+export const selectBotChat = (botId: string) => (state: Pick<ThreadsState, "byId">) =>
+  selectProjectThreads(botId)(state).toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
+
+export const selectThreadsStartedByBot = (botId: string) => (state: Pick<ThreadsState, "byId" | "sidechats">) => {
+  const creators = new Set(
+    [...Object.values(state.byId), ...Object.values(state.sidechats)]
+      .filter((thread) => thread.projectId === botId)
+      .map((thread) => `thread:${thread.id}`),
+  )
+  return Object.values(state.byId)
+    .filter((thread) => isActive(thread) && thread.projectId !== botId && creators.has(thread.createdBy))
+    .toSorted((a, b) => lastActivity(b).localeCompare(lastActivity(a)))
+}
+
 export const selectInboxThreads = (now: number) => (state: Pick<ThreadsState, "byId">) =>
   Object.values(state.byId)
     .filter((thread) => isActive(thread) && !isPinned(thread) && !isSnoozed(thread, now))

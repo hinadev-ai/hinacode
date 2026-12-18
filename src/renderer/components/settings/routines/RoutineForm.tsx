@@ -204,30 +204,34 @@ function RoutineForm({ state, projects, onDone }: RoutineFormProps) {
             projectId={draft.projectId}
           />
         </Suspense>
-        <div className="flex flex-wrap items-center gap-1 p-1.5">
-          <AgentFields
-            environment={environment}
-            providers={enabledProviders(settings, installed)}
-            provider={provider}
-            defaultModel={settings.defaultModel[provider]}
-            model={draft.model}
-            effort={draft.effort}
-            onChange={patch}
-          />
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            aria-pressed={draft.workspace === "worktree"}
-            onClick={() =>
-              startTransition(() => patch({ workspace: draft.workspace === "worktree" ? "local" : "worktree" }))
-            }
-            className="text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
-          >
-            <BranchIcon aria-hidden />
-            {m.thread_worktree_toggle()}
-          </Button>
-        </div>
+        {project?.kind !== "bot" && (
+          <div className="flex flex-wrap items-center gap-1 p-1.5">
+            <AgentFields
+              environment={environment}
+              providers={enabledProviders(settings, installed)}
+              provider={provider}
+              defaultModel={settings.defaultModel[provider]}
+              model={draft.model}
+              effort={draft.effort}
+              onChange={patch}
+            />
+            {project?.kind === "folder" && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                aria-pressed={draft.workspace === "worktree"}
+                onClick={() =>
+                  startTransition(() => patch({ workspace: draft.workspace === "worktree" ? "local" : "worktree" }))
+                }
+                className="text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
+              >
+                <BranchIcon aria-hidden />
+                {m.thread_worktree_toggle()}
+              </Button>
+            )}
+          </div>
+        )}
       </div>
       {error && <FieldError>{error}</FieldError>}
       {/* oxlint-disable-next-line hinacode/no-viewport-breakpoint */}

@@ -109,7 +109,13 @@ type InEnvironment<T> = T & { readonly environment: EnvironmentId }
 export const botItemsAtom = familyOf((environment: EnvironmentId, projectId: string) =>
   Atom.make((get) => {
     get.addFinalizer(
-      onPushEvent((event) => event.type === "bot.items.changed" && event.projectId === projectId && get.refreshSelf()),
+      onPushEvent(
+        (event) =>
+          ((event.type === "bot.items.changed" && event.projectId === projectId) ||
+            event.type === "environment.status" ||
+            event.type === "environments.changed") &&
+          get.refreshSelf(),
+      ),
     )
     return call("bots.items", { projectId }, { environment })
   }).pipe(Atom.keepAlive),
@@ -117,15 +123,18 @@ export const botItemsAtom = familyOf((environment: EnvironmentId, projectId: str
 
 const noItems: ReadonlyArray<BotItem> = []
 
-export const askingThreadsAtom = Atom.make((get): ReadonlySet<string> => {
+export const askingBotsAtom = Atom.make((get): ReadonlySet<string> => {
   const projects = AsyncResult.getOrElse(get(projectsAtom), () => [])
   return new Set(
     projects
-      .filter((project) => project.kind === "bot")
-      .flatMap((project) =>
-        AsyncResult.getOrElse(get(botItemsAtom(project.environmentId ?? null, project.id)), () => noItems),
+      .filter(
+        (project) =>
+          project.kind === "bot" &&
+          AsyncResult.getOrElse(get(botItemsAtom(project.environmentId ?? null, project.id)), () => noItems).some(
+            (item) => item.status === "needs_you",
+          ),
       )
-      .flatMap((item) => (item.status === "needs_you" && item.threadId !== null ? [item.threadId] : [])),
+      .map((project) => project.id),
   )
 })
 

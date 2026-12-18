@@ -38,7 +38,7 @@ import { formatSnoozeTime } from "../lib/snooze.ts"
 import { nestChildren } from "../lib/threadTree.ts"
 import { pullRequestDetail, type RowDetail, rowDetail } from "../lib/rowDetail.ts"
 import {
-  askingThreadsAtom,
+  askingBotsAtom,
   callPromise,
   currentBranchAtom,
   type EnvironmentId,
@@ -58,6 +58,7 @@ import { lastActivity, useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
 import { SidebarRow, SidebarRowPresence } from "./SidebarRowMotion.tsx"
 import { useUnseen } from "../stores/unseen.ts"
+import { threadTab, useWorkspaceTabs } from "../stores/workspaceTabs.ts"
 import { ProjectIcon } from "./ProjectIcon.tsx"
 import { ThreadProviderIcon } from "./ProviderIcon.tsx"
 import { SidebarPullRequests } from "./SidebarPullRequests.tsx"
@@ -83,6 +84,7 @@ import {
   XCircleIcon,
 } from "@hinacode/icons"
 import { projectNameOf } from "../lib/projectName.ts"
+import { useBotName } from "../lib/useIsChat.ts"
 
 type DragDropPlugins = NonNullable<ComponentProps<typeof DragDropProvider>["plugins"]>
 
@@ -525,6 +527,11 @@ const ThreadRow = memo(function ThreadRow({
               event.preventDefault()
               menu.setOpen(true)
             }}
+            onAuxClick={(event) => {
+              if (event.button !== 1) return
+              event.preventDefault()
+              useWorkspaceTabs.getState().open(threadTab(thread.id), { activate: false })
+            }}
             data-reorderable={reorderable}
             className={rowLinkClassName}
           >
@@ -677,7 +684,7 @@ export function useThreadRowState(thread: Thread): RowState {
     useBackgroundTasks((state) => (state.byThreadId[thread.id]?.length ?? 0) > 0),
     useUnseen((unseen) => unseen.byThreadId[thread.id]),
     usePullRequestAttention(thread),
-    useAtomValue(askingThreadsAtom).has(thread.id),
+    useAtomValue(askingBotsAtom).has(thread.projectId) && thread.status !== "archived",
   )
 }
 
@@ -710,8 +717,9 @@ export function StatusIndicator({ state }: { state: RowState }): ReactNode {
 function useThreadMeta(thread: Thread, showProject: boolean) {
   const links = usePullRequests((state) => state.byThreadId[thread.id]) ?? noLinks
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
+  const isBot = useBotName(thread.projectId) !== null
   return {
-    project: showProject ? (projectNameOf(projects, thread.projectId) ?? null) : null,
+    project: showProject && !isBot ? (projectNameOf(projects, thread.projectId) ?? null) : null,
     links,
     provider: thread.provider,
     model: thread.model,
@@ -810,7 +818,7 @@ function stopTitle(row: HTMLElement) {
   for (const animation of titleText(row)?.getAnimations() ?? []) animation.cancel()
 }
 
-function ActivityTime({ updatedAt, snoozedUntil }: { updatedAt: string; snoozedUntil: string | null }) {
+export function ActivityTime({ updatedAt, snoozedUntil }: { updatedAt: string; snoozedUntil: string | null }) {
   return snoozedUntil === null ? <LastActive updatedAt={updatedAt} /> : <WakeTime snoozedUntil={snoozedUntil} />
 }
 

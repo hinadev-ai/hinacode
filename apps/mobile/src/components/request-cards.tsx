@@ -25,6 +25,12 @@ import { copy, locale } from "@/lib/copy"
 import { errorText } from "@/lib/error-text"
 import { motion } from "@/lib/motion"
 import { relativeTime } from "@/lib/relative-time"
+import {
+  forgetQuestionDraft,
+  type QuestionDraft,
+  updateQuestionDraft,
+  useQuestionDraft,
+} from "@/stores/question-drafts"
 import { useThreads } from "@/stores/threads"
 
 export function useAction() {
@@ -203,24 +209,27 @@ export function ApprovalCard({
           <Icon name="ChevronRight" size={14} color={theme.textMuted} />
         </Rotate>
       </Pressable>
-      {moreShown && (
+      {(moreShown || note.trim() !== "") && (
         <Disclosure style={styles.moreOptions}>
           <TextInput
             accessibilityLabel={copy("mobile_chat_approval_note_label")}
             value={note}
             onChangeText={setNote}
+            onFocus={() => setMoreShown(true)}
             editable={!busy}
             placeholder={copy("mobile_chat_approval_note_placeholder")}
             placeholderTextColor={theme.textMuted}
             style={[styles.answer, { color: theme.text, backgroundColor: theme.surface, borderColor: theme.border }]}
           />
-          <Button
-            testID="approval-allow-session"
-            label={copy("mobile_chat_allow_session")}
-            disabled={busy}
-            onPress={respond("allow_for_session")}
-            style={styles.pillButton}
-          />
+          {moreShown && (
+            <Button
+              testID="approval-allow-session"
+              label={copy("mobile_chat_allow_session")}
+              disabled={busy}
+              onPress={respond("allow_for_session")}
+              style={styles.pillButton}
+            />
+          )}
         </Disclosure>
       )}
       {error !== null && (
@@ -436,9 +445,8 @@ export function QuestionCard({
 }) {
   const theme = useTheme()
   const { busy, error, run } = useAction()
-  const [picked, setPicked] = useState<Readonly<Record<string, readonly string[]>>>({})
-  const [typed, setTyped] = useState<Readonly<Record<string, string>>>({})
-  const [step, setStep] = useState(0)
+  const { picked, typed, step } = useQuestionDraft(request.id)
+  const update = (change: Partial<QuestionDraft>) => updateQuestionDraft(request.id, change)
 
   const answers: QuestionAnswers = Object.fromEntries(
     request.questions
@@ -450,17 +458,9 @@ export function QuestionCard({
       .filter(([, answer]) => answer.length > 0),
   )
   const respond = (value: QuestionAnswers) =>
-    void run(() => call("questions.respond", { requestId: request.id, answers: value }))
-
-  const toggle = (question: Question, label: string) =>
-    setPicked((current) => {
-      const selected = current[question.id] ?? []
-      const next = question.multiSelect
-        ? selected.includes(label)
-          ? selected.filter((item) => item !== label)
-          : [...selected, label]
-        : [label]
-      return { ...current, [question.id]: next }
+    void run(async () => {
+      await call("questions.respond", { requestId: request.id, answers: value })
+      forgetQuestionDraft(request.id)
     })
 
   const total = request.questions.length
@@ -470,16 +470,24 @@ export function QuestionCard({
   const skipLabel = single ? copy("mobile_chat_skip") : copy("mobile_chat_skip_all")
 
   const pick = (question: Question, label: string) => {
-    toggle(question, label)
+    if (question.multiSelect) {
+      const selected = picked[question.id] ?? []
+      const next = selected.includes(label) ? selected.filter((item) => item !== label) : [...selected, label]
+      return update({ picked: { ...picked, [question.id]: next } })
+    }
     const typedNothing = (typed[question.id]?.trim() ?? "") === ""
-    if (question.multiSelect) return
-    setTyped((current) => ({ ...current, [question.id]: "" }))
-    if (!last && typedNothing) setStep(step + 1)
+    update({
+      picked: { ...picked, [question.id]: [label] },
+      typed: { ...typed, [question.id]: "" },
+      step: !last && typedNothing ? step + 1 : step,
+    })
   }
 
   const type = (question: Question, text: string) => {
-    setTyped((current) => ({ ...current, [question.id]: text }))
-    if (!question.multiSelect) setPicked((current) => ({ ...current, [question.id]: [] }))
+    update({
+      typed: { ...typed, [question.id]: text },
+      ...(!question.multiSelect && { picked: { ...picked, [question.id]: [] } }),
+    })
   }
 
   return (
@@ -547,7 +555,7 @@ export function QuestionCard({
             testID="question-back"
             label={copy("mobile_chat_back")}
             disabled={busy}
-            onPress={() => setStep(step - 1)}
+            onPress={() => update({ step: step - 1 })}
             style={styles.pillButton}
           />
         )}
@@ -567,7 +575,7 @@ export function QuestionCard({
             label={copy("mobile_chat_next")}
             variant="primary"
             disabled={busy}
-            onPress={() => setStep(step + 1)}
+            onPress={() => update({ step: step + 1 })}
             style={styles.approve}
           />
         )}

@@ -1,6 +1,8 @@
 import { Clock, Context, Effect, FiberMap, Layer, Option, Schedule } from "effect"
+import { SqlClient } from "effect/sql"
 import { isThreadBusy, type PullRequest, type PullRequestLink, type Thread } from "../../shared/domain.ts"
 import { AgentRunner } from "./AgentRunner.ts"
+import { asksOwner } from "./BotItems.ts"
 import { ThreadBusyError, type NotFoundError, type PersistenceError } from "./errors.ts"
 import { Events } from "./Events.ts"
 import { SourceControl } from "./SourceControl.ts"
@@ -9,6 +11,7 @@ import { PullRequests } from "./PullRequests.ts"
 import { Scratch } from "./Scratch.ts"
 import { Settings } from "./Settings.ts"
 import { Terminals } from "./Terminals.ts"
+import { Projects } from "./Projects.ts"
 import { Threads } from "./Threads.ts"
 import { forkPullRequestBranch, Worktrees } from "./Worktrees.ts"
 
@@ -56,7 +59,9 @@ const isOpen = (pullRequest: PullRequest) => pullRequest.status === "open" || pu
 
 const make = Effect.gen(function* () {
   const settings = yield* Settings
+  const sql = yield* SqlClient.SqlClient
   const threads = yield* Threads
+  const projects = yield* Projects
   const pullRequests = yield* PullRequests
   const sourceControl = yield* SourceControl
   const events = yield* Events
@@ -70,11 +75,15 @@ const make = Effect.gen(function* () {
   const stopProcesses = (threadId: string) =>
     terminals.closeThread(threadId).pipe(Effect.andThen(ports.closeThread(threadId)))
 
-  const hasAgentWork = (threadId: string) =>
+  const hasOpenWork = (threadId: string) =>
     Effect.gen(function* () {
       const tasks = yield* runner.backgroundTasks(threadId)
       const subagents = yield* runner.subagents(threadId)
-      return tasks.length > 0 || subagents.some((subagent) => subagent.status === "running")
+      return (
+        tasks.length > 0 ||
+        subagents.some((subagent) => subagent.status === "running") ||
+        (yield* asksOwner(sql, threadId))
+      )
     })
 
   const hasListeningPort = (threadId: string) =>
@@ -122,7 +131,7 @@ const make = Effect.gen(function* () {
   const settleIfDone = (threadId: string, links: ReadonlyArray<PullRequestLink>) =>
     Effect.gen(function* () {
       const thread = yield* threads.get(threadId)
-      if (!canAutoSettle(thread) || (yield* hasAgentWork(threadId))) return
+      if (!canAutoSettle(thread) || (yield* hasOpenWork(threadId))) return
       const branch = yield* ownBranch(thread.worktreeId)
       const found = yield* Effect.forEach(links, (link) => sourceControl.pullRequest(link.url), { concurrency: 4 })
       const isOwn = (pullRequest: PullRequest) =>
@@ -136,7 +145,7 @@ const make = Effect.gen(function* () {
       const isStillDone = (latest: Thread, workStartedAt: string | null) =>
         Effect.gen(function* () {
           if (latest.updatedAt !== thread.updatedAt || !canAutoSettle(latest)) return false
-          return ownMergedSince(workStartedAt) && !(yield* hasAgentWork(threadId))
+          return ownMergedSince(workStartedAt) && !(yield* hasOpenWork(threadId))
         })
       const settled = yield* threads.settleMerged(threadId, isStillDone)
       if (Option.isNone(settled)) return
@@ -146,7 +155,7 @@ const make = Effect.gen(function* () {
 
   const settleIfIdle = (thread: Thread, links: ReadonlyArray<PullRequestLink>, days: number, now: number) =>
     Effect.gen(function* () {
-      if (!isIdleFor(thread, days, now) || (yield* hasAgentWork(thread.id))) return
+      if (!isIdleFor(thread, days, now) || (yield* hasOpenWork(thread.id))) return
       const found = yield* Effect.forEach(links, (link) => sourceControl.pullRequest(link.url), { concurrency: 4 })
       if (found.some(isOpen) || (yield* hasListeningPort(thread.id))) return
       yield* settleWhile(thread.id, (latest) => latest.updatedAt === thread.updatedAt && isIdleFor(latest, days, now))
@@ -216,7 +225,12 @@ const make = Effect.gen(function* () {
       )
     }
     if (archive.archiveAfterSettledDays !== null) {
-      yield* Effect.forEach(all, (thread) => archiveIfSettledLong(thread, now), { discard: true })
+      const bots = new Set((yield* projects.list).filter(({ kind }) => kind === "bot").map(({ id }) => id))
+      yield* Effect.forEach(
+        all.filter((thread) => !bots.has(thread.projectId)),
+        (thread) => archiveIfSettledLong(thread, now),
+        { discard: true },
+      )
     }
   }).pipe(Effect.catchCause((cause) => Effect.logWarning("auto settle sweep failed", cause)))
 

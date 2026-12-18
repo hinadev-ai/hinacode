@@ -40,6 +40,7 @@ import {
   persistence,
   PullRequestElsewhereError,
   type RootBusyError,
+  BotChatPendingError,
   ThreadBusyError,
   ThreadStartedError,
   type WorktreeBusyError,
@@ -135,6 +136,14 @@ const startsWork = (from: ThreadStatus, to: ThreadStatus) =>
 const onlyArranges = (input: UpdateThread) =>
   Object.entries(input).every(([key, value]) => arranging.has(key) || value === undefined)
 
+type ArchiveError =
+  | PersistenceError
+  | NotFoundError
+  | CommandError
+  | WorktreeBusyError
+  | ThreadBusyError
+  | BotChatPendingError
+
 export class Threads extends Context.Service<
   Threads,
   {
@@ -160,6 +169,10 @@ export class Threads extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<string>, PersistenceError | NotFoundError | FolderMissingError | CommandError>
     readonly started: (id: string) => Effect.Effect<boolean, PersistenceError>
     readonly draft: (input: DraftThread) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError>
+    readonly latestActive: (projectId: string) => Effect.Effect<Option.Option<Thread>, PersistenceError>
+    readonly latestActiveOrDraft: (
+      input: DraftThread,
+    ) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError>
     readonly promoteDraft: (id: string) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly prepareWorkspace: (
       id: string,
@@ -175,10 +188,7 @@ export class Threads extends Context.Service<
       | PullRequestElsewhereError
       | RootBusyError
     >
-    readonly archive: (
-      id: string,
-      options?: ArchiveOptions,
-    ) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError | WorktreeBusyError | ThreadBusyError>
+    readonly archive: (id: string, options?: ArchiveOptions) => Effect.Effect<Thread, ArchiveError>
     readonly archiveIf: <E>(
       id: string,
       stillDue: (thread: Thread) => Effect.Effect<boolean, E>,
@@ -187,7 +197,7 @@ export class Threads extends Context.Service<
       Option.Option<Thread>,
       E | PersistenceError | NotFoundError | CommandError | WorktreeBusyError | ThreadBusyError
     >
-    readonly unarchive: (id: string) => Effect.Effect<Thread, PersistenceError | NotFoundError>
+    readonly unarchive: (id: string) => Effect.Effect<Thread, ArchiveError>
     readonly settle: (id: string) => Effect.Effect<Thread, PersistenceError | NotFoundError | ThreadBusyError>
     readonly settleIf: (
       id: string,
@@ -274,6 +284,23 @@ const make = Effect.gen(function* () {
     Result: ThreadRow,
     execute: (projectId) =>
       sql`SELECT * FROM thread WHERE project_id = ${projectId} AND status = 'draft' AND created_by = 'user' ORDER BY created_at DESC LIMIT 1`,
+  })
+  const findLatestActive = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: ThreadRow,
+    execute: (projectId) => sql`
+      SELECT * FROM thread
+      WHERE project_id = ${projectId} AND side_of IS NULL AND status NOT IN ('draft', 'archived')
+      ORDER BY created_at DESC, rowid DESC LIMIT 1
+    `,
+  })
+  const findOtherBotChats = SqlSchema.findAll({
+    Request: Schema.Struct({ id: Schema.String, projectId: Schema.String }),
+    Result: ThreadRow,
+    execute: ({ id, projectId }) => sql`
+      SELECT * FROM thread
+      WHERE project_id = ${projectId} AND id != ${id} AND side_of IS NULL AND status NOT IN ('draft', 'archived')
+    `,
   })
   const findSidechat = SqlSchema.findOneOption({
     Request: Schema.String,
@@ -395,7 +422,7 @@ const make = Effect.gen(function* () {
 
   const drafting = Semaphore.makeUnsafe(1)
 
-  const draft = (input: DraftThread) =>
+  const writeDraft = (input: DraftThread) =>
     Effect.gen(function* () {
       const existing = yield* findDraft(input.projectId).pipe(Effect.mapError(persistence("threads.draft")))
       if (Option.isNone(existing)) return yield* insertThread({ ...input, createdBy: "user" }, "draft")
@@ -409,7 +436,18 @@ const make = Effect.gen(function* () {
         accessMode: defaultAccessMode,
         accountId: defaultAccount[input.provider],
       })
-    }).pipe(drafting.withPermits(1))
+    })
+
+  const draft = (input: DraftThread) => writeDraft(input).pipe(drafting.withPermits(1))
+
+  const latestActive = (projectId: string) =>
+    findLatestActive(projectId).pipe(Effect.mapError(persistence("threads.latestActive")))
+
+  const latestActiveOrDraft = (input: DraftThread) =>
+    Effect.flatMap(
+      latestActive(input.projectId),
+      Option.match({ onNone: () => writeDraft(input), onSome: (thread) => Effect.succeed(thread) }),
+    ).pipe(drafting.withPermits(1))
 
   const promoteDraft = (id: string) =>
     Effect.gen(function* () {
@@ -867,8 +905,42 @@ const make = Effect.gen(function* () {
       }),
     )
 
+  const isBotChat = (thread: Thread) =>
+    thread.sideOf === null
+      ? Effect.map(projects.get(thread.projectId), ({ kind }) => kind === "bot")
+      : Effect.succeed(false)
+
+  const archiveBotChat = (id: string, options?: ArchiveOptions) =>
+    archiveIf(
+      id,
+      ({ queue, scheduled }) =>
+        queue.length + scheduled.length > 0 ? new BotChatPendingError({ id }) : Effect.succeed(true),
+      options,
+    ).pipe(Effect.map(Option.getOrThrow))
+
+  const archiveOtherBotChats = (thread: Thread) =>
+    findOtherBotChats(thread).pipe(
+      Effect.mapError(persistence("threads.archive")),
+      Effect.flatMap(
+        Effect.forEach(
+          ({ id }) =>
+            archiveBotChat(id).pipe(
+              Effect.flatMap((archived) => events.publish({ type: "thread.updated", thread: archived })),
+            ),
+          { discard: true },
+        ),
+      ),
+    )
+
   const archive = (id: string, options?: ArchiveOptions) =>
-    archiveIf(id, () => Effect.succeed(true), options).pipe(Effect.map(Option.getOrThrow))
+    Effect.gen(function* () {
+      const thread = yield* get(id)
+      if (!(yield* isBotChat(thread))) {
+        return yield* archiveIf(id, () => Effect.succeed(true), options).pipe(Effect.map(Option.getOrThrow))
+      }
+      yield* archiveOtherBotChats(thread)
+      return yield* archiveBotChat(id, options)
+    })
 
   const restoreWorktree = (worktreeId: string) =>
     worktrees.restore(worktreeId).pipe(
@@ -885,6 +957,7 @@ const make = Effect.gen(function* () {
   const unarchive = (id: string) =>
     Effect.gen(function* () {
       const thread = yield* get(id)
+      if (thread.status === "archived" && (yield* isBotChat(thread))) yield* archiveOtherBotChats(thread)
       if (thread.status === "archived" && thread.worktreeId !== null) yield* restoreWorktree(thread.worktreeId)
       yield* syncChatFolder(thread, true)
       const now = yield* nowIso
@@ -971,6 +1044,8 @@ const make = Effect.gen(function* () {
     rebaseSidechat,
     started,
     draft,
+    latestActive,
+    latestActiveOrDraft,
     promoteDraft,
     prepareWorkspace,
     listFiles,

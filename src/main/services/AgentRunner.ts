@@ -1260,10 +1260,11 @@ const make = Effect.gen(function* () {
     })
 
   const nameThreadWithPullRequestScope = (thread: Thread, prompt: string) =>
-    pullRequests.list(thread.id).pipe(
-      Effect.flatMap((links) => naming.nameFromPrompt(thread, prompt, links.length === 0 ? "titleAndBranch" : "title")),
-      Effect.catch((error) => Effect.logWarning("thread naming failed", error)),
-    )
+    Effect.gen(function* () {
+      if ((yield* projects.get(thread.projectId)).kind === "bot") return
+      const links = yield* pullRequests.list(thread.id)
+      yield* naming.nameFromPrompt(thread, prompt, links.length === 0 ? "titleAndBranch" : "title")
+    }).pipe(Effect.catch((error) => Effect.logWarning("thread naming failed", error)))
 
   const startTurn = (
     threadId: string,
@@ -1543,7 +1544,7 @@ const make = Effect.gen(function* () {
 
   const schedule = ({ threadId, text, attachments, workspace, sendAt }: ScheduleInput) =>
     Effect.gen(function* () {
-      const thread = yield* threads.get(threadId)
+      const thread = yield* threads.promoteDraft(threadId)
       const message: ScheduledMessage = { id: randomUUID(), text, attachments, sendAt, ...(workspace && { workspace }) }
       yield* updateThread({ id: threadId, scheduled: bySendAt([...thread.scheduled, message]) })
     }).pipe(exclusive(threadId))

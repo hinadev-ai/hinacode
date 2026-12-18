@@ -4,6 +4,7 @@ import { toast } from "sonner"
 import type { Message } from "../../shared/domain.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { callPromise } from "../lib/rpc.ts"
+import { useBotName } from "../lib/useIsChat.ts"
 import { m } from "../paraglide/messages.js"
 import { useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
@@ -17,7 +18,9 @@ const messageText = (message: Message) =>
 export function MessageActions({ message, className }: { message: Message; className?: string }) {
   const navigate = useNavigate()
   const text = messageText(message)
-  const forkPoint = message.completedAt === null ? null : message.forkPoint
+  const projectId = useThreads((state) => state.byId[message.threadId]?.projectId ?? "")
+  const isBot = useBotName(projectId) !== null
+  const forkPoint = message.completedAt === null || isBot ? null : message.forkPoint
 
   const fork = async () => {
     try {

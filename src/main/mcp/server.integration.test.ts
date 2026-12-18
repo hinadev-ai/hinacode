@@ -1450,6 +1450,17 @@ layer(testLayer)("bot workers", (it) => {
         project: `demo (${repoB})`,
       })
       expect(listed.some((thread) => thread.id === b)).toBe(false)
+
+      yield* threads.archive(bot)
+      const { projectId } = yield* threads.get(bot)
+      const fresh = yield* threads.create({
+        projectId,
+        title: "After a reset",
+        provider: "claude",
+        model: "claude-opus-5-5",
+      })
+      expect((yield* callFrom(fresh.id, "list_threads")).text).toContain(worker)
+      expect((yield* callFrom(fresh.id, "stop_thread", { threadId: worker })).isError).toBe(false)
       yield* (yield* AgentRunner).interrupt(worker)
     }),
   )
@@ -1471,6 +1482,10 @@ layer(testLayer)("bot workers", (it) => {
       })
       expect(notFolder.isError).toBe(true)
       expect(notFolder.text).toContain("not a folder project")
+
+      const unplaced = yield* callFrom(bot.threadId, "create_thread", { title: "t", prompt: "p" })
+      expect(unplaced.isError).toBe(true)
+      expect(unplaced.text).toContain("Pass `project`")
 
       const missing = yield* callFrom(bot.threadId, "create_thread", {
         title: "t",
@@ -1509,6 +1524,31 @@ layer(testLayer)("bot workers", (it) => {
       expect(sent.text).toBe(`Started a new turn on thread ${worker}.`)
       const stopped = yield* callFrom(bot, "stop_thread", { threadId: worker })
       expect(stopped.text).toBe(`Interrupted thread ${worker}.`)
+    }),
+  )
+
+  it.effect("another chat of the same bot lists, sends to and stops a worker an earlier chat created", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { b } = yield* Seeded
+      const first = yield* seedBot
+      const { threadId: later } = yield* seedThread({ rootPath: "/unused", projectId: first.projectId })
+      const otherBot = (yield* seedBot).threadId
+      const created = yield* callFrom(first.threadId, "create_thread", {
+        title: "Handed over",
+        prompt: "Reply Done.",
+        project: (yield* threads.get(b)).projectId,
+      })
+      const worker = createdThreadId(created.text)!
+      yield* (yield* AgentRunner).interrupt(worker)
+
+      const listed = JSON.parse((yield* callFrom(later, "list_threads")).text) as Array<{ id: string }>
+      expect(listed.some((thread) => thread.id === worker)).toBe(true)
+      expect((yield* callFrom(later, "send_to_thread", { threadId: worker, prompt: "Go on" })).isError).toBe(false)
+      expect((yield* callFrom(later, "stop_thread", { threadId: worker })).isError).toBe(false)
+
+      const outsider = yield* callFrom(otherBot, "send_to_thread", { threadId: worker, prompt: "x" })
+      expect(outsider).toMatchObject({ isError: true, text: `Thread ${worker} is not in this project.` })
     }),
   )
 

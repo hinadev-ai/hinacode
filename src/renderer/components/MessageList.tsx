@@ -465,7 +465,12 @@ function QuestionsPart({ message, part }: { message: Message; part: Extract<Mess
   const lastMessageId = use(LastMessageContext)
   const { providerLabel } = use(TranscriptContext)
   return message.id === lastMessageId ? (
-    <PostedQuestionsCard threadId={message.threadId} questions={part.questions} providerLabel={providerLabel} />
+    <PostedQuestionsCard
+      messageId={message.id}
+      threadId={message.threadId}
+      questions={part.questions}
+      providerLabel={providerLabel}
+    />
   ) : (
     <MessagePartView part={part} />
   )

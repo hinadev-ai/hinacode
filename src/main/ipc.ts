@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from "electro
 import { Effect, type ManagedRuntime } from "effect"
 import { EVENT_CHANNEL, RPC_CHANNEL } from "../shared/channels.ts"
 import type { PushEvent, RpcEnvelope } from "../shared/contract.ts"
+import type { NativeNotification, TrayThreadItem } from "../shared/domain.ts"
 import { exportArtifact } from "./artifactExport.ts"
 import { startFileDrag } from "./dragFile.ts"
 import { route } from "./environments/route.ts"
@@ -24,7 +25,22 @@ const showOpenDialog = (window: BrowserWindow | null, options: Electron.OpenDial
 
 type OpenPullRequestWindow = (threadId: string, url: string) => void
 
-const desktopCalls = (window: BrowserWindow | null, openPullRequestWindow: OpenPullRequestWindow): DesktopCalls => ({
+export interface DesktopHooks {
+  readonly syncTray?: (payload: {
+    readonly attentionCount: number
+    readonly runningCount: number
+    readonly items: ReadonlyArray<TrayThreadItem>
+  }) => void
+  readonly showNotification?: (request: NativeNotification) => boolean
+  readonly closeNotification?: (threadId: string) => void
+  readonly testNotification?: (title: string, body: string) => boolean
+}
+
+const desktopCalls = (
+  window: BrowserWindow | null,
+  openPullRequestWindow: OpenPullRequestWindow,
+  hooks?: DesktopHooks,
+): DesktopCalls => ({
   show: Effect.sync(() => window?.show()),
   focus: Effect.sync(() => {
     if (window) bringToFront(window)
@@ -35,6 +51,13 @@ const desktopCalls = (window: BrowserWindow | null, openPullRequestWindow: OpenP
     Effect.sync(() => {
       nativeTheme.themeSource = scheme
     }),
+  setWindowTitle: (title, representedFilename) =>
+    Effect.sync(() => {
+      if (window === null || window.isDestroyed()) return
+      window.setTitle(title)
+      if (process.platform === "darwin") window.setRepresentedFilename(representedFilename ?? "")
+    }),
+  syncTray: (payload) => Effect.sync(() => hooks?.syncTray?.(payload)),
   emulateTouch: (webContentsId, enabled) =>
     window === null
       ? Effect.void
@@ -77,6 +100,9 @@ const desktopCalls = (window: BrowserWindow | null, openPullRequestWindow: OpenP
     }),
   notificationPermission,
   askNotificationPermission,
+  showNotification: (request) => Effect.sync(() => hooks?.showNotification?.(request) ?? false),
+  closeNotification: (threadId) => Effect.sync(() => hooks?.closeNotification?.(threadId)),
+  testNotification: (title, body) => Effect.sync(() => hooks?.testNotification?.(title, body) ?? false),
 })
 
 const untrustedSender: RpcEnvelope<never> = {
@@ -87,10 +113,13 @@ export const registerIpc = (
   runtime: ManagedRuntime.ManagedRuntime<AppServices, unknown>,
   appUrl: string,
   openPullRequestWindow: OpenPullRequestWindow,
+  hooks?: DesktopHooks,
 ) => {
   ipcMain.handle(RPC_CHANNEL, (event, raw: unknown) =>
     isTrustedSender(event.senderFrame, appUrl)
-      ? runtime.runPromise(route(raw, desktopCalls(BrowserWindow.fromWebContents(event.sender), openPullRequestWindow)))
+      ? runtime.runPromise(
+          route(raw, desktopCalls(BrowserWindow.fromWebContents(event.sender), openPullRequestWindow, hooks)),
+        )
       : Promise.resolve(untrustedSender),
   )
 }

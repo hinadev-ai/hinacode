@@ -2,7 +2,7 @@ import { useAtomRefresh, useAtomSet, useAtomValue } from "@effect/atom-react"
 import { useNavigate } from "@tanstack/react-router"
 import { AsyncResult, Atom } from "effect/reactivity"
 import { type ReactNode, useEffect, useId } from "react"
-import type { AgentAccount, ProviderId } from "../../shared/agent.ts"
+import { type AgentAccount, ProviderId } from "../../shared/agent.ts"
 import { enabledProviders } from "../../shared/domain.ts"
 import { ChordKeys } from "../components/ChordKeys.tsx"
 import { MachineApprovalNotices } from "../components/CloudNotice.tsx"
@@ -14,8 +14,10 @@ import { useKeymap } from "../keybindings/useKeybindings.ts"
 import { accountAtom, binariesAtom, familyOf, projectsAtom, refreshAccountAtom } from "../lib/rpc.ts"
 import { inBrowser } from "../lib/runtime.ts"
 import { useInstalledProviders, useSettings } from "../lib/settings.ts"
+import { conjunctionFormat } from "../lib/toolCall.ts"
 import { cn } from "../lib/utils.ts"
 import { m } from "../paraglide/messages.js"
+import { getLocale } from "../paraglide/runtime.js"
 import { NEW_THREAD_PREFIX, usePalette } from "../palette/usePalette.ts"
 import { useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
@@ -241,7 +243,13 @@ function AgentChecklist({ agents }: { agents: ReadonlyArray<AgentRow> | null }) 
       {agents === null ? (
         <Skeleton className="h-4 w-48 bg-foreground/10" />
       ) : agents.length === 0 ? (
-        <p className="text-sm text-pretty text-attention">{m.home_setup_agent_none()}</p>
+        <p className="text-sm text-pretty text-attention">
+          {m.home_setup_agent_none({
+            agents: conjunctionFormat(getLocale()).format(
+              ProviderId.literals.map((provider) => providerLabel[provider]()),
+            ),
+          })}
+        </p>
       ) : (
         <ul aria-label={m.home_setup_agents()} className="flex flex-col gap-1.5">
           {agents.map((agent) => (
