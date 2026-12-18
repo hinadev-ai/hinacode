@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react"
 import { threadIdOfWindowEntry } from "../../shared/threadWindows.ts"
 import { useKeybindings } from "../keybindings/useKeybindings.ts"
 import { callPromise } from "../lib/rpc.ts"
+import { dismissThreadNotification } from "../lib/threadNotifications.ts"
 import { useThreads } from "../stores/threads.ts"
 import { CloseTabsDialog } from "./sidePanel/CloseTabsDialog.tsx"
 import { SnoozeDialog } from "./SnoozeDialog.tsx"
@@ -28,6 +29,12 @@ export function ThreadWindowShell({ threadId }: { threadId: string }) {
   useKeybindings()
   useStayOnThread(threadId)
   const thread = useThreads((state) => state.byId[threadId])
+  useEffect(() => {
+    dismissThreadNotification(threadId)
+    const onFocus = () => dismissThreadNotification(threadId)
+    window.addEventListener("focus", onFocus)
+    return () => window.removeEventListener("focus", onFocus)
+  }, [threadId])
   const shown = useRef(false)
   useEffect(() => {
     if (thread === undefined ? shown.current : thread.status === "archived") window.close()

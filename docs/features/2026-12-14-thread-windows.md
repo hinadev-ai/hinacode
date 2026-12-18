@@ -49,7 +49,7 @@ All four are desktop only. The phone and the web client never call or receive th
 
 Exactly one window owns each thread: a thread window owns its thread, the main window owns every thread without a window, and a pull request window owns none. Ownership decides:
 
-- Notifications. Every window receives `thread.event`, but only the owner records the unseen outcome and raises the toast or desktop notification. A thread window raises a desktop notification when it is not focused, and clicking it focuses that window. This also stops pull request windows from repeating the main window's notification.
+- Notifications. Every window receives `thread.event`, but only the owner records the unseen outcome and raises the toast or desktop notification. A thread window raises a desktop notification when it is not focused, and clicking it focuses that window. A reply or action typed into the notification is handled by the owner too, so a reply answers the question that window shows. This also stops pull request windows from repeating the main window's notification.
 - Drafts and side panel tabs. Both stores persist to `localStorage`, which all windows share. A window writes only the entries it changed itself, and only for threads it owns, keeping every other stored entry. A side chat belongs to the owner of its parent thread. The main window flushes its pending draft writes before it asks for a thread window, and rereads the thread's draft and tabs when the window closes.
 - `thread.reveal` and `artifact.opened`. The main window forwards a reveal of a thread that has a window to `windows.openThread`, which focuses it, and the owner opens the artifact.
 

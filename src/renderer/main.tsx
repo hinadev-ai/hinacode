@@ -8,7 +8,7 @@ import { createRoot } from "react-dom/client"
 import { domMax, LazyMotion, MotionConfig } from "motion/react"
 import { toast } from "sonner"
 import type { SetupNotice } from "../shared/domain.ts"
-import { DockBadge } from "./components/DockBadge.tsx"
+import { DockBadge, handleNotificationAction, handleNotificationReply } from "./components/DockBadge.tsx"
 import { ImageEditorHost } from "./components/imageEditor/ImageEditorHost.tsx"
 import { Toaster } from "./components/ui/sonner.tsx"
 import { TooltipProvider } from "./components/ui/tooltip.tsx"
@@ -141,6 +141,12 @@ onPushEvent((event) => {
       return void callPromise("app.focus", undefined)
     case "artifact.opened":
       return void revealArtifact(event.threadId, event.id)
+    case "notification.reply":
+      if (!ownsThread(event.threadId)) return
+      return handleNotificationReply(event.threadId, event.reply)
+    case "notification.action":
+      if (!ownsThread(event.threadId)) return
+      return handleNotificationAction(event.threadId, event.actionIndex)
     case "thread.lineComment":
       if (!ownsThread(event.threadId)) return
       return useDrafts.getState().addComment(event.threadId, event.comment)
