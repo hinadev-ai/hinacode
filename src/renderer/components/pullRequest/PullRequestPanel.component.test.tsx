@@ -173,7 +173,9 @@ test("a moved head blocks merging and reviewing until the new commits are loaded
 
 test("an unsent comment survives leaving the pull request, and Mod+Shift+Enter does not send it", async () => {
   await renderPanels([drafted])
+  const openComposer = page.getByRole("button", { name: "Comment or review" })
   const composer = page.getByRole("textbox", { name: "Leave a comment on GitHub" })
+  await openComposer.click()
   await composer.fill("Looks good so far")
   await userEvent.keyboard("{Control>}{Shift>}{Enter}{/Shift}{/Control}")
   await userEvent.keyboard("{Meta>}{Shift>}{Enter}{/Shift}{/Meta}")
@@ -181,6 +183,7 @@ test("an unsent comment survives leaving the pull request, and Mod+Shift+Enter d
   await page.getByRole("button", { name: "Hide" }).click()
   await expect.element(composer).not.toBeInTheDocument()
   await page.getByRole("button", { name: `Show ${drafted}` }).click()
+  await openComposer.click()
 
   await expect.element(composer).toHaveValue(expect.stringContaining("Looks good so far"))
   expect(posted).toStrictEqual([])

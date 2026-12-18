@@ -6,6 +6,9 @@ import type { RpcRequest } from "../../shared/contract.ts"
 import { threadDeviceId } from "../../shared/device.ts"
 import { type ClientSettings, type ExperimentalSettings, Locale, type Project } from "../../shared/domain.ts"
 import { registry } from "../lib/registry.ts"
+import { openThreadWindow } from "../lib/threadWindow.ts"
+import { inBrowser } from "../lib/runtime.ts"
+import { windowRole } from "../lib/windowEntry.ts"
 import { callPromise, projectsAtom, threadDevicesAtom } from "../lib/rpc.ts"
 import {
   COMMAND_PREFIX,
@@ -53,10 +56,14 @@ export interface Command {
   readonly run: (ctx: CommandContext) => void
   readonly when?: When
   readonly experiment?: keyof ExperimentalSettings
+  readonly mainWindowOnly?: true
+  readonly desktopOnly?: true
 }
 
 export const isCommandAvailable = (command: Command, experimental: ExperimentalSettings) =>
-  command.experiment === undefined || experimental[command.experiment]
+  (command.experiment === undefined || experimental[command.experiment]) &&
+  (windowRole.kind === "main" || command.mainWindowOnly !== true) &&
+  (command.desktopOnly !== true || !inBrowser())
 
 const threadsInSidebarOrder = (projects: ReadonlyArray<Project>) => {
   const state = useThreads.getState()
@@ -215,6 +222,7 @@ const selectAdjacentTab = (ctx: CommandContext, step: 1 | -1) => {
 export const commands = [
   {
     id: "palette.open",
+    mainWindowOnly: true,
     defaultKeys: "mod+p",
     title: m.command_palette_open,
     run: () => usePalette.getState().show(""),
@@ -222,36 +230,42 @@ export const commands = [
   },
   {
     id: "palette.commands",
+    mainWindowOnly: true,
     defaultKeys: "mod+shift+p",
     title: m.command_palette_commands,
     run: () => usePalette.getState().show(COMMAND_PREFIX),
   },
   {
     id: "settings.open",
+    mainWindowOnly: true,
     defaultKeys: "mod+,",
     title: m.command_settings_open,
     run: (ctx) => void ctx.navigate({ to: "/settings" }),
   },
   {
     id: "pullRequests.open",
+    mainWindowOnly: true,
     defaultKeys: "",
     title: m.pr_page_command_open,
     run: (ctx) => void ctx.navigate({ to: "/pull-requests" }),
   },
   {
     id: "resources.show",
+    mainWindowOnly: true,
     defaultKeys: "",
     title: m.command_resources_show,
     run: () => useUi.getState().setResourcesOpen(true),
   },
   {
     id: "shortcuts.show",
+    mainWindowOnly: true,
     defaultKeys: "mod+/",
     title: m.command_shortcuts_show,
     run: () => useUi.getState().setShortcutsOpen(!useUi.getState().shortcutsOpen),
   },
   {
     id: "thread.new",
+    mainWindowOnly: true,
     defaultKeys: "mod+n",
     title: m.command_thread_new,
     run: openNewThreadOrProject,
@@ -259,18 +273,21 @@ export const commands = [
   },
   {
     id: "session.import",
+    mainWindowOnly: true,
     defaultKeys: "",
     title: m.command_session_import,
     run: () => usePalette.getState().show(IMPORT_SESSION_PREFIX),
   },
   {
     id: "project.add",
+    mainWindowOnly: true,
     defaultKeys: "mod+shift+n",
     title: m.command_project_add,
     run: () => useUi.getState().setAddProjectOpen(true),
   },
   {
     id: "sidebar.toggle",
+    mainWindowOnly: true,
     defaultKeys: "mod+b",
     title: m.command_sidebar_toggle,
     run: () => useUi.getState().toggleSidebar(),
@@ -565,15 +582,27 @@ export const commands = [
   },
   {
     id: "thread.next",
+    mainWindowOnly: true,
     defaultKeys: "mod+shift+]",
     title: m.command_thread_next,
     run: (ctx) => goToSiblingThread(ctx, 1),
   },
   {
     id: "thread.previous",
+    mainWindowOnly: true,
     defaultKeys: "mod+shift+[",
     title: m.command_thread_previous,
     run: (ctx) => goToSiblingThread(ctx, -1),
+  },
+  {
+    id: "thread.openWindow",
+    mainWindowOnly: true,
+    desktopOnly: true,
+    defaultKeys: "mod+alt+o",
+    title: m.command_thread_open_window,
+    run: (ctx) => {
+      if (ctx.threadId) void openThreadWindow(ctx.threadId)
+    },
   },
   {
     id: "thread.snooze",
@@ -585,18 +614,21 @@ export const commands = [
   },
   {
     id: "thread.switchRecent",
+    mainWindowOnly: true,
     defaultKeys: "Control+Tab",
     title: m.command_thread_switch_recent,
     run: (ctx) => cycleRecentThreads(ctx, 1),
   },
   {
     id: "thread.switchRecentBack",
+    mainWindowOnly: true,
     defaultKeys: "Control+Shift+Tab",
     title: m.command_thread_switch_recent_back,
     run: (ctx) => cycleRecentThreads(ctx, -1),
   },
   {
     id: "navigation.back",
+    mainWindowOnly: true,
     defaultKeys: "mod+[",
     title: m.command_navigation_back,
     run: (ctx) => ctx.history.back(),
@@ -604,6 +636,7 @@ export const commands = [
   },
   {
     id: "navigation.forward",
+    mainWindowOnly: true,
     defaultKeys: "mod+]",
     title: m.command_navigation_forward,
     run: (ctx) => ctx.history.forward(),
@@ -620,6 +653,7 @@ export const commands = [
   },
   {
     id: "search.global",
+    mainWindowOnly: true,
     defaultKeys: "mod+shift+f",
     title: m.command_search_global,
     run: () => usePalette.getState().show(SEARCH_PREFIX),
@@ -663,6 +697,7 @@ export const commands = [
   },
   {
     id: "language.switch",
+    mainWindowOnly: true,
     defaultKeys: "",
     title: m.command_language_switch,
     run: (ctx) => {

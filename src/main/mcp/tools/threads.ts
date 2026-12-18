@@ -20,6 +20,7 @@ import {
   type Place,
   projectLabels,
   ReadLimit,
+  readRemoteThread,
   readWhenIdle,
   readWhenRemoteIdle,
   renderThread,
@@ -135,11 +136,12 @@ export const threadToolsLayer = ThreadTools.toLayer(
     const peers = yield* Peers
     const { identity } = yield* RemoteAccess
 
-    const createdByCaller = (caller: Thread, all: ReadonlyArray<Thread>) =>
+    const startedBy = (caller: Thread) =>
       Effect.gen(function* () {
-        if ((yield* projects.get(caller.projectId)).kind !== "bot") return new Set([`thread:${caller.id}`])
-        const chats = all.filter((thread) => thread.projectId === caller.projectId)
-        return new Set([caller, ...chats].map((chat) => `thread:${chat.id}`))
+        const isBot = (yield* projects.get(caller.projectId)).kind === "bot"
+        const chats = isBot ? (yield* threads.list).filter(({ projectId }) => projectId === caller.projectId) : []
+        const creators = new Set([caller, ...chats].map(({ id }) => `thread:${id}`))
+        return (thread: Thread) => creators.has(thread.createdBy)
       })
 
     const projectThread = (targetId: string) =>
@@ -150,10 +152,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
           .pipe(
             Effect.catchTag("NotFoundError", () => Effect.fail({ message: `Thread ${targetId} no longer exists.` })),
           )
-        if (
-          target.projectId !== caller.projectId &&
-          !(yield* createdByCaller(caller, yield* threads.list)).has(target.createdBy)
-        ) {
+        if (target.projectId !== caller.projectId && !(yield* startedBy(caller))(target)) {
           return yield* Effect.fail({ message: `Thread ${targetId} is not in this project.` })
         }
         return target
@@ -267,28 +266,15 @@ export const threadToolsLayer = ThreadTools.toLayer(
     const readThread = (targetId: string, limit: number | undefined) =>
       Effect.gen(function* () {
         const { thread: target, place } = yield* locate(targetId, "anyProject")
+        if (!place.here) return yield* readRemoteThread(peers, target, place, limit)
         const { worktreeId } = target
-        const [transcript, worktree, links] = place.here
-          ? yield* Effect.all([
-              runner.transcript(targetId),
-              worktreeId === null
-                ? Effect.succeed(null)
-                : worktrees.get(worktreeId).pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null))),
-              pullRequests.list(targetId),
-            ])
-          : yield* Effect.all(
-              [
-                peers.ask("threads.transcript", { threadId: targetId, compact: true }),
-                worktreeId === null
-                  ? Effect.succeed(null)
-                  : Effect.map(
-                      peers.ask("worktrees.list", undefined),
-                      (all) => all.find((worktree) => worktree.id === worktreeId) ?? null,
-                    ),
-                peers.ask("pullRequests.list", { threadId: targetId }),
-              ],
-              { concurrency: "unbounded" },
-            )
+        const [transcript, worktree, links] = yield* Effect.all([
+          runner.transcript(targetId),
+          worktreeId === null
+            ? Effect.succeed(null)
+            : worktrees.get(worktreeId).pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null))),
+          pullRequests.list(targetId),
+        ])
         return renderThread({
           thread: target,
           place,
@@ -355,6 +341,11 @@ export const threadToolsLayer = ThreadTools.toLayer(
             )
             return `Created thread ${thread.id} "${thread.title}" on ${target.name} and sent it the prompt.`
           }
+          if (project === undefined && (yield* projects.get(caller.projectId)).kind === "bot") {
+            return yield* Effect.fail({
+              message: "Pass `project` with the id of the project this work is for, from your <bot> instructions.",
+            })
+          }
           const thread = yield* threads.create({
             projectId: project === undefined ? caller.projectId : yield* workerProject(caller, project),
             ...options,
@@ -388,10 +379,8 @@ export const threadToolsLayer = ThreadTools.toLayer(
               .filter((worktree) => worktree.status !== "removed")
               .map((worktree) => [worktree.id, worktree.branch]),
           )
-          const createdHere = yield* createdByCaller(caller, all)
-          const local = all.filter(
-            (thread) => thread.projectId === caller.projectId || createdHere.has(thread.createdBy),
-          )
+          const startedHere = yield* startedBy(caller)
+          const local = all.filter((thread) => thread.projectId === caller.projectId || startedHere(thread))
           const labels = local.some((thread) => thread.projectId !== caller.projectId)
             ? yield* projectLabels(projects)
             : new Map<string, string>()

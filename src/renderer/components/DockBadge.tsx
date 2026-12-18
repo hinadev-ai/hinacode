@@ -7,10 +7,9 @@ import { threadFolder, type TrayThreadItem } from "../../shared/domain.ts"
 import { needsAttention, rowEmphasis, rowState } from "../../shared/threadStatus.ts"
 import { environmentOf } from "../lib/environments.ts"
 import { rowDetail } from "../lib/rowDetail.ts"
-import { callPromise, onPushEvent, projectsAtom, pullRequestAttentionsAtom } from "../lib/rpc.ts"
+import { askingBotsAtom, callPromise, onPushEvent, projectsAtom, pullRequestAttentionsAtom } from "../lib/rpc.ts"
 import { inBrowser } from "../lib/runtime.ts"
 import { dismissThreadNotification } from "../lib/threadNotifications.ts"
-import { useAskingThreads } from "../lib/useAskingThreads.ts"
 import { useNow } from "../lib/useNow.ts"
 import { m } from "../paraglide/messages.js"
 import { router } from "../router.tsx"
@@ -49,7 +48,7 @@ const useTraySummary = () => {
   const links = usePullRequests((state) => state.byThreadId)
   const locale = useLocale((state) => state.locale)
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
-  const asking = useAskingThreads()
+  const asking = useAtomValue(askingBotsAtom)
   const pullRequests = useAtomValue(
     pullRequestAttentionsAtom(
       threads.map((thread) => [
@@ -71,7 +70,7 @@ const useTraySummary = () => {
       (background[thread.id]?.length ?? 0) > 0,
       unseen[thread.id],
       pullRequests[index],
-      asking.has(thread.id),
+      asking.has(thread.projectId),
     )
     const emphasis = rowEmphasis[state]
     if (emphasis !== "attention" && emphasis !== "working") continue
@@ -118,7 +117,7 @@ export function useAttentionCount() {
   return useTraySummary().attentionCount
 }
 
-const handleNotificationReply = (threadId: string, reply: string) => {
+export const handleNotificationReply = (threadId: string, reply: string) => {
   const history = useMessages.getState().byThread[threadId]
   const pendingQuestion =
     history?.status === "ready" && history.questions.length === 1 ? history.questions[0] : undefined
@@ -134,7 +133,7 @@ const handleNotificationReply = (threadId: string, reply: string) => {
   void callPromise("threads.send", { threadId, prompt: reply }).catch(() => undefined)
 }
 
-const handleNotificationAction = (threadId: string, actionIndex: number) => {
+export const handleNotificationAction = (threadId: string, actionIndex: number) => {
   if (actionIndex === 0) {
     void router.navigate({ to: "/thread/$threadId", params: { threadId } })
     return
@@ -205,9 +204,7 @@ export function DockBadge() {
   useEffect(
     () =>
       onPushEvent((event) => {
-        if (event.type === "notification.reply") handleNotificationReply(event.threadId, event.reply)
-        else if (event.type === "notification.action") handleNotificationAction(event.threadId, event.actionIndex)
-        else if (event.type === "quit.armed") {
+        if (event.type === "quit.armed") {
           toast.warning(m.quit_guard_prompt({ count: String(event.runningCount) }), {
             id: "quit-guard",
             duration: 1800,

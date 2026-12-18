@@ -1,6 +1,7 @@
 import { Duration, Effect, Option, Schema } from "effect"
 import type { RpcResponse } from "../../../shared/contract.ts"
 import type { Machine, Message, Thread, ThreadStatus, Worktree } from "../../../shared/domain.ts"
+import type { Peers } from "../../remote/peers.ts"
 import type { AgentRunner } from "../../services/AgentRunner.ts"
 import type { Projects } from "../../services/Projects.ts"
 import type { Search } from "../../services/Search.ts"
@@ -142,6 +143,37 @@ export const renderThread = (input: {
     messages.length === 0 ? "No messages yet." : messages.map(renderMessage).join("\n\n"),
   ].join("\n")
 }
+
+export const readRemoteThread = (
+  peers: typeof Peers.Service,
+  thread: Thread,
+  place: Place,
+  limit: number | undefined,
+) =>
+  Effect.gen(function* () {
+    const { worktreeId } = thread
+    const [transcript, worktree, links] = yield* Effect.all(
+      [
+        peers.ask("threads.transcript", { threadId: thread.id, compact: true }),
+        worktreeId === null
+          ? Effect.succeed(null)
+          : Effect.map(
+              peers.ask("worktrees.list", undefined),
+              (all) => all.find((worktree) => worktree.id === worktreeId) ?? null,
+            ),
+        peers.ask("pullRequests.list", { threadId: thread.id }),
+      ],
+      { concurrency: "unbounded" },
+    )
+    return renderThread({
+      thread,
+      place,
+      transcript,
+      worktree,
+      pullRequestUrls: links.map((link) => link.url),
+      limit,
+    })
+  })
 
 const readAfter = <E1, R1, E2, R2>(
   idle: Effect.Effect<void, E1, R1>,

@@ -375,6 +375,9 @@ export const RpcMethods = {
   "app.focus": rpc(Schema.Void, Schema.Void),
   "windows.openPullRequest": rpc(Schema.Struct({ threadId: Schema.String, url: Schema.String }), Schema.Void),
   "windows.addLineComment": rpc(Schema.Struct({ threadId: Schema.String, comment: LineComment }), Schema.Void),
+  "windows.openThread": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Void),
+  "windows.closeThread": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Void),
+  "windows.threads": rpc(Schema.Void, Schema.Array(Schema.String)),
   "app.setBadgeCount": rpc(Schema.Struct({ count: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }), Schema.Void),
   "app.setColorScheme": rpc(Schema.Literals(["dark", "light", "system"]), Schema.Void),
   "app.setWindowTitle": rpc(
@@ -1027,6 +1030,9 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "app.focus": "mutation",
   "windows.openPullRequest": "mutation",
   "windows.addLineComment": "mutation",
+  "windows.openThread": "mutation",
+  "windows.closeThread": "mutation",
+  "windows.threads": "read",
   "app.setBadgeCount": "mutation",
   "app.setColorScheme": "mutation",
   "app.setWindowTitle": "mutation",
@@ -1279,6 +1285,9 @@ export const desktopOnlyMethods: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "app.focus",
   "windows.openPullRequest",
   "windows.addLineComment",
+  "windows.openThread",
+  "windows.closeThread",
+  "windows.threads",
   "app.setBadgeCount",
   "app.setColorScheme",
   "app.setWindowTitle",
@@ -1338,6 +1347,7 @@ export const machineOnlyMethods: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "remote.devices.remove",
 ])
 export const desktopOnlyPushes: ReadonlySet<PushEvent["type"]> = new Set<PushEvent["type"]>([
+  "windows.threads",
   "remote.devices.changed",
   "fs.changed",
   "notification.reply",
@@ -1472,6 +1482,7 @@ export const PushEvent = Schema.Union([
   }),
   Schema.Struct({ type: Schema.Literal("dictation.download"), percent: Schema.Number }),
   Schema.Struct({ type: Schema.Literal("menu.command"), command: MenuCommand }),
+  Schema.Struct({ type: Schema.Literal("windows.threads"), threadIds: Schema.Array(Schema.String) }),
   Schema.Struct({ type: Schema.Literal("notification.reply"), threadId: Schema.String, reply: Schema.String }),
   Schema.Struct({
     type: Schema.Literal("notification.action"),

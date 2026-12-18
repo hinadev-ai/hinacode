@@ -1,7 +1,7 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import { Cause } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { lazy, Suspense, useEffect } from "react"
+import { lazy, Suspense, useEffect, useState, useTransition } from "react"
 import type { PullRequestDetail } from "../../../shared/domain.ts"
 import { codeHostOfUrl } from "../../../shared/codeHost.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
@@ -22,6 +22,7 @@ import { Tabs, TabsList, TabsTrigger } from "../ui/tabs.tsx"
 import { NumberLink, PullRequestHeader, UnlinkButton } from "./PullRequestHeader.tsx"
 import { PullRequestSummary } from "./PullRequestSummary.tsx"
 import { PullRequestTimeline } from "./PullRequestTimeline.tsx"
+import { ReviewComposer } from "./ReviewComposer.tsx"
 import { PanelScopeContext, useCanWrite, useLoadedHead, usePanelScope } from "./panelScope.ts"
 
 const PullRequestCode = lazy(() =>
@@ -73,6 +74,8 @@ function PullRequestArticle({ pullRequest }: { pullRequest: PullRequestDetail })
   const [chosenTab, setTab] = useDetailTab(url)
   const tab = tabs.includes(chosenTab) ? chosenTab : "summary"
   const { head, stale } = useRememberedHead(pullRequest)
+  const [composing, setComposing] = useState(false)
+  const [, startTransition] = useTransition()
 
   useEffect(() => {
     recordPullRequestMeta([[url, { status: pullRequest.status, title: pullRequest.title, checks: pullRequest.checks }]])
@@ -80,7 +83,7 @@ function PullRequestArticle({ pullRequest }: { pullRequest: PullRequestDetail })
 
   return (
     <article aria-label={pullRequest.title} className="flex flex-col gap-4">
-      <PullRequestHeader pullRequest={pullRequest} />
+      <PullRequestHeader pullRequest={pullRequest} onFinishReview={() => startTransition(() => setComposing(true))} />
       {reviewableInApp && <PullRequestMetadata pullRequest={pullRequest} />}
       <NewCommitsBanner pullRequest={pullRequest} />
       <Tabs value={tab} changeAction={(value: PullRequestDetailTab) => setTab(value)}>
@@ -105,6 +108,11 @@ function PullRequestArticle({ pullRequest }: { pullRequest: PullRequestDetail })
           />
         </Suspense>
       )}
+      <ReviewComposer
+        pullRequest={pullRequest}
+        open={composing}
+        onOpenChange={(next) => startTransition(() => setComposing(next))}
+      />
     </article>
   )
 }

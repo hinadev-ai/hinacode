@@ -1,9 +1,21 @@
-import { existsSync, mkdirSync, renameSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { ARTIFACT_HEADERS, fileResponse } from "@hinacode/artifacts"
-import { app, BrowserWindow, dialog, net, powerMonitor, protocol, safeStorage, screen, session, shell } from "electron"
+import {
+  app,
+  autoUpdater,
+  BrowserWindow,
+  dialog,
+  net,
+  powerMonitor,
+  protocol,
+  safeStorage,
+  screen,
+  session,
+  shell,
+} from "electron"
 import { Effect, Layer, ManagedRuntime, Option, Schema, Stream } from "effect"
 import { makeAppLayer } from "./app.ts"
 import { electronArtifactInspector } from "./artifactInspector.ts"
@@ -15,8 +27,9 @@ import { bringToFront, registerIpc, sendToWindows } from "./ipc.ts"
 import { createNativeNotificationManager } from "./notifications.ts"
 import { pullRequestWindows } from "./pullRequestWindows.ts"
 import { createQuitGuard } from "./quitGuard.ts"
+import { parseSavedThreadWindows, threadWindows } from "./threadWindows.ts"
 import { createTrayController, keepTraySettings } from "./tray.ts"
-import { loadWindowBounds, trackWindowBounds } from "./windowBounds.ts"
+import { clampWindowBounds, loadWindowBounds, trackWindowBounds, type WindowBounds } from "./windowBounds.ts"
 import {
   artifactRequest,
   attachmentRequest,
@@ -40,6 +53,7 @@ import {
 } from "../shared/channels.ts"
 import { prepareArtifactHtml } from "../shared/artifactHtml.ts"
 import { parseArtifactTheme } from "../shared/artifactTheme.ts"
+import { threadWindowEntry } from "../shared/threadWindows.ts"
 import { type PushEvent, RpcMethods } from "../shared/contract.ts"
 import * as Artifacts from "./services/Artifacts.ts"
 import * as Attachments from "./services/Attachments.ts"
@@ -264,17 +278,14 @@ const limitBrowserPermissions = () => {
 
 let mainWindow: BrowserWindow | null = null
 
-const createWindow = (runtime: AppRuntime, entry?: string) => {
+const workAreas = () => screen.getAllDisplays().map((display) => display.workArea)
+
+const createWindow = (runtime: AppRuntime, entry?: string, bounds: WindowBounds | null = null) => {
   const isMain = entry === undefined
-  const savedBounds = isMain
-    ? loadWindowBounds(
-        dataDir,
-        screen.getAllDisplays().map((display) => display.workArea),
-      )
-    : null
+  const savedBounds = isMain ? loadWindowBounds(dataDir, workAreas()) : bounds
   const window = new BrowserWindow({
-    width: entry ? 1200 : (savedBounds?.width ?? 1280),
-    height: entry ? 880 : (savedBounds?.height ?? 820),
+    width: savedBounds?.width ?? (entry ? 1200 : 1280),
+    height: savedBounds?.height ?? (entry ? 880 : 820),
     ...(savedBounds !== null ? { x: savedBounds.x, y: savedBounds.y } : {}),
     minWidth: 720,
     minHeight: 480,
@@ -282,6 +293,7 @@ const createWindow = (runtime: AppRuntime, entry?: string) => {
     ...(liquidGlass ? { transparent: true, backgroundColor: "#00000000" } : { backgroundColor: "#0a0a0a" }),
     title: "HinaCode",
     icon,
+    autoHideMenuBar: true,
     ...(process.platform === "darwin" && { titleBarStyle: "hidden", trafficLightPosition: { x: 14, y: 13 } }),
     webPreferences: {
       preload: join(import.meta.dirname, "../preload/index.cjs"),
@@ -383,6 +395,24 @@ const openPullRequestWindow = (runtime: AppRuntime) =>
     focus: bringToFront,
   })
 
+const threadWindowsPath = join(dataDir, "thread-windows.json")
+
+const savedThreadWindows = () =>
+  parseSavedThreadWindows(existsSync(threadWindowsPath) ? readFileSync(threadWindowsPath, "utf8") : "")
+
+const openThreadWindow = (runtime: AppRuntime) =>
+  threadWindows({
+    open: (threadId, bounds) =>
+      createWindow(
+        runtime,
+        threadWindowEntry(threadId),
+        bounds && clampWindowBounds({ ...bounds, maximized: false }, workAreas()),
+      ),
+    focus: bringToFront,
+    save: (windows) => writeFileSync(threadWindowsPath, JSON.stringify(windows)),
+    announce: (threadIds) => sendToWindows({ type: "windows.threads", threadIds: [...threadIds] }),
+  })
+
 app.whenReady().then(async () => {
   const sbxConfigPath = join(app.getPath("appData"), "sbx", "config.json")
   const dbPath = join(dataDir, "hinacode.sqlite")
@@ -398,7 +428,7 @@ app.whenReady().then(async () => {
       sbxConfigPath,
       keyring: safeStorageKeyring(safeStorage, process.platform),
       updates: Updater.layer,
-      toWindows: sendToWindows,
+      toWindows: (event) => (event.type === "thread.reveal" ? sendToMainWindow(runtime, event) : sendToWindows(event)),
       artifactInspector: electronArtifactInspector,
     }).pipe(Layer.provide(Layer.effectDiscard(Effect.promise(() => shellPath.ready)))),
   )
@@ -448,16 +478,29 @@ app.whenReady().then(async () => {
     const timeout = new Promise((resolve) => setTimeout(resolve, QUIT_TIMEOUT_MS))
     void Promise.race([disposal, timeout]).then(() => app.quit())
   })
-  registerIpc(runtime, appUrl, openPullRequestWindow(runtime), {
-    dictation: makeDictation(dataDir, (percent) => sendToWindows({ type: "dictation.download", percent })),
-    syncTray: (payload) => {
-      runningCount = payload.runningCount
-      tray.sync(payload)
+  const threads = openThreadWindow(runtime)
+  app.on("before-quit", threads.quit)
+  autoUpdater.on("before-quit-for-update", threads.quit)
+  registerIpc(
+    runtime,
+    appUrl,
+    {
+      openPullRequest: openPullRequestWindow(runtime),
+      openThread: threads.open,
+      closeThread: threads.close,
+      threadIds: threads.threadIds,
     },
-    showNotification: (request) => notifications.show(request),
-    closeNotification: (threadId) => notifications.close(threadId),
-    testNotification: (title, body) => notifications.test(title, body),
-  })
+    {
+      dictation: makeDictation(dataDir, (percent) => sendToWindows({ type: "dictation.download", percent })),
+      syncTray: (payload) => {
+        runningCount = payload.runningCount
+        tray.sync(payload)
+      },
+      showNotification: (request) => notifications.show(request),
+      closeNotification: (threadId) => notifications.close(threadId),
+      testNotification: (title, body) => notifications.test(title, body),
+    },
+  )
   powerMonitor.on("resume", () =>
     runtime.runFork(Effect.flatMap(Environments.Environments, (environments) => environments.reconnectAll)),
   )
@@ -470,14 +513,11 @@ app.whenReady().then(async () => {
   serveExternalImages()
   limitBrowserPermissions()
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow(runtime)
+    if (mainWindow === null) createWindow(runtime)
   })
-  app.on("second-instance", () => {
-    const [window] = BrowserWindow.getAllWindows()
-    if (window) bringToFront(window)
-    else createWindow(runtime)
-  })
+  app.on("second-instance", () => ensureMainWindow(runtime))
   createWindow(runtime)
+  threads.restore(savedThreadWindows())
   runtime.runFork(keepAppMenu(appUrl, dataDir, requestQuit))
   runtime.runFork(keepTraySettings(tray))
   runtime.runFork(

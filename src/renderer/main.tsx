@@ -8,7 +8,7 @@ import { createRoot } from "react-dom/client"
 import { domMax, LazyMotion, MotionConfig } from "motion/react"
 import { toast } from "sonner"
 import type { SetupNotice } from "../shared/domain.ts"
-import { DockBadge } from "./components/DockBadge.tsx"
+import { DockBadge, handleNotificationAction, handleNotificationReply } from "./components/DockBadge.tsx"
 import { ImageEditorHost } from "./components/imageEditor/ImageEditorHost.tsx"
 import { Toaster } from "./components/ui/sonner.tsx"
 import { TooltipProvider } from "./components/ui/tooltip.tsx"
@@ -17,16 +17,19 @@ import { registry } from "./lib/registry.ts"
 import { artifactsAtom, callPromise, clientSettingsAtom, onPushEvent, projectsAtom, settingsAtom } from "./lib/rpc.ts"
 import { terminalExited, writeTerminal } from "./lib/terminalScreens.ts"
 import { useClientSettings } from "./lib/settings.ts"
-import { windowEntry } from "./lib/windowEntry.ts"
+import { windowRole } from "./lib/windowEntry.ts"
+import { inBrowser } from "./lib/runtime.ts"
 import { notifyThreadEvent, recordUnseenOutcome } from "./lib/threadNotifications.ts"
 import { notifyDevicesChanged } from "./lib/deviceNotifications.ts"
 import { m } from "./paraglide/messages.js"
 import { router } from "./router.tsx"
 import { pullRequestWindowRouter } from "./pullRequestWindowRouter.ts"
 import { openArtifact, useArtifacts } from "./stores/artifacts.ts"
+import { reloadThreadTabs } from "./stores/panelTabs.ts"
+import { ownsThread, useThreadWindows } from "./stores/threadWindows.ts"
 import { useBackgroundTasks } from "./stores/backgroundTasks.ts"
 import { useActivity } from "./stores/activity.ts"
-import { useDrafts } from "./stores/drafts.ts"
+import { reloadThreadDraft, useDrafts } from "./stores/drafts.ts"
 import { useLocale } from "./stores/locale.ts"
 import { useMessages } from "./stores/messages.ts"
 import { usePullRequestGuides } from "./stores/pullRequestGuides.ts"
@@ -43,7 +46,7 @@ import { useWorktrees } from "./stores/worktrees.ts"
 
 if (window.hinacode.liquidGlass) document.documentElement.dataset.glass = ""
 
-const activeRouter = windowEntry === null ? router : pullRequestWindowRouter(windowEntry)
+const activeRouter = windowRole.kind === "pullRequest" ? pullRequestWindowRouter(windowRole.entry) : router
 
 const setupNoticeMessage = {
   backgroundOutput: m.panel_setup_background_output,
@@ -69,8 +72,8 @@ function App() {
       <MotionConfig reducedMotion="user">
         <TooltipProvider key={locale}>
           <RouterProvider router={activeRouter} />
-          {windowEntry === null && <DockBadge />}
-          {windowEntry === null && <ImageEditorHost />}
+          {windowRole.kind === "main" && <DockBadge />}
+          {windowRole.kind !== "pullRequest" && <ImageEditorHost />}
           <Toaster position="top-right" offset={{ top: "3.5rem", right: "3.5rem" }} theme={theme.scheme} />
         </TooltipProvider>
       </MotionConfig>
@@ -86,7 +89,7 @@ async function loadLists() {
 }
 
 async function revealArtifact(threadId: string, id: string) {
-  if (windowEntry !== null) return
+  if (!ownsThread(threadId)) return
   registry.refresh(artifactsAtom)
   await Effect.runPromise(Effect.ignore(AtomRegistry.getResult(registry, artifactsAtom, { suspendOnWaiting: true })))
   const onScreen = router.matchRoute({ to: "/thread/$threadId", params: { threadId } }) !== false
@@ -118,6 +121,7 @@ onPushEvent((event) => {
     case "thread.event": {
       useActivity.getState().receive(event.threadId, event.event)
       useMessages.getState().receive(event)
+      if (!ownsThread(event.threadId)) return
       recordUnseenOutcome(event.threadId, event.event)
       const settings = AsyncResult.getOrElse(registry.get(clientSettingsAtom), () => null)
       return settings && notifyThreadEvent(event.threadId, event.event, settings.notifications)
@@ -131,12 +135,20 @@ onPushEvent((event) => {
     case "thread.pullRequests":
       return usePullRequests.getState().replace(event.threadId, event.links)
     case "thread.reveal":
-      if (windowEntry !== null) return
+      if (windowRole.kind !== "main") return
+      if (!ownsThread(event.threadId)) return void callPromise("windows.openThread", { threadId: event.threadId })
       void router.navigate({ to: "/thread/$threadId", params: { threadId: event.threadId } })
       return void callPromise("app.focus", undefined)
     case "artifact.opened":
       return void revealArtifact(event.threadId, event.id)
+    case "notification.reply":
+      if (!ownsThread(event.threadId)) return
+      return handleNotificationReply(event.threadId, event.reply)
+    case "notification.action":
+      if (!ownsThread(event.threadId)) return
+      return handleNotificationAction(event.threadId, event.actionIndex)
     case "thread.lineComment":
+      if (!ownsThread(event.threadId)) return
       return useDrafts.getState().addComment(event.threadId, event.comment)
     case "pullRequest.guide":
       return usePullRequestGuides.getState().replace(event.url, event.state)
@@ -164,8 +176,17 @@ onPushEvent((event) => {
       return void loadLists()
     case "projects.changed":
       return registry.refresh(projectsAtom)
+    case "windows.threads":
+      if (windowRole.kind !== "main") return
+      for (const threadId of useThreadWindows.getState().replace(event.threadIds)) {
+        reloadThreadDraft(threadId)
+        reloadThreadTabs(threadId)
+        const sidechat = useThreads.getState().sidechats[threadId]
+        if (sidechat !== undefined) reloadThreadDraft(sidechat.id)
+      }
+      return
     case "remote.devices.changed": {
-      if (windowEntry !== null) return
+      if (windowRole.kind !== "main") return
       const settings = AsyncResult.getOrElse(registry.get(clientSettingsAtom), () => null)
       return settings && notifyDevicesChanged(event, settings.notifications)
     }
@@ -211,6 +232,11 @@ const [settings] = await Promise.all([
   Effect.runPromise(AtomRegistry.getResult(registry, clientSettingsAtom)),
   loadLists(),
   Effect.runPromise(Effect.ignore(AtomRegistry.getResult(registry, settingsAtom(null)))),
+  windowRole.kind === "main" && !inBrowser()
+    ? callPromise("windows.threads", undefined)
+        .then(useThreadWindows.getState().replace)
+        .catch((cause: unknown) => console.error(`Could not list thread windows: ${errorMessage(cause)}`))
+    : undefined,
 ])
 await useLocale.getState().apply(settings.locale)
 applyAppearance(settings.appearance)

@@ -1,5 +1,5 @@
 import { create } from "zustand"
-import { BotItem, routineIdOf, type Thread } from "../../shared/domain.ts"
+import { routineIdOf, type Thread } from "../../shared/domain.ts"
 
 export interface ThreadsState {
   readonly byId: Readonly<Record<string, Thread>>
@@ -73,14 +73,19 @@ export const selectProjectListThreads =
   (state: Pick<ThreadsState, "byId">) =>
     selectProjectThreads(...projectIds)(state).filter((thread) => !isPinned(thread) && thread.settledAt === null)
 
-export const selectAskingThreads =
-  (questions: ReadonlyArray<Pick<BotItem, "projectId" | "threadId">>) => (state: Pick<ThreadsState, "byId">) =>
-    questions.flatMap(({ projectId, threadId }) => {
-      const asking = threadId === null ? undefined : state.byId[threadId]
-      if (asking !== undefined && isActive(asking)) return [asking.id]
-      const latest = inProjects(state, [projectId]).filter(isActive).toSorted(newestFirst)[0]
-      return latest === undefined ? [] : [latest.id]
-    })
+export const selectBotChat = (botId: string) => (state: Pick<ThreadsState, "byId">) =>
+  selectProjectThreads(botId)(state).toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
+
+export const selectThreadsStartedByBot = (botId: string) => (state: Pick<ThreadsState, "byId" | "sidechats">) => {
+  const creators = new Set(
+    [...Object.values(state.byId), ...Object.values(state.sidechats)]
+      .filter((thread) => thread.projectId === botId)
+      .map((thread) => `thread:${thread.id}`),
+  )
+  return Object.values(state.byId)
+    .filter((thread) => isActive(thread) && thread.projectId !== botId && creators.has(thread.createdBy))
+    .toSorted((a, b) => lastActivity(b).localeCompare(lastActivity(a)))
+}
 
 export const selectInboxThreads = (now: number) => (state: Pick<ThreadsState, "byId">) =>
   Object.values(state.byId)

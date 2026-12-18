@@ -4,6 +4,7 @@ import { useHotkey } from "@tanstack/react-hotkeys"
 import { useNavigate, useSearch } from "@tanstack/react-router"
 import { AsyncResult } from "effect/reactivity"
 import { type ComponentType, type ReactNode, useState } from "react"
+import { AppConnectionsSettings } from "../components/settings/AppConnectionsSettings.tsx"
 import { AppearanceSettings } from "../components/settings/AppearanceSettings.tsx"
 import { EnvironmentSettings } from "../components/settings/EnvironmentSettings.tsx"
 import { ExperimentalSettings } from "../components/settings/ExperimentalSettings.tsx"
@@ -61,6 +62,7 @@ const components: Record<string, ComponentType> = {
   integrations: IntegrationSettings,
   routines: RoutineSettings,
   connections: ConnectionSettings,
+  apps: AppConnectionsSettings,
   experimental: ExperimentalSettings,
 }
 

@@ -50,6 +50,7 @@ import { Routines } from "./services/routines/Routines.ts"
 import { Linear } from "./services/Linear.ts"
 import { AppConnections } from "./apps/AppConnections.ts"
 import { McpCredentials } from "./mcp/index.ts"
+import { botChat } from "./services/botChat.ts"
 import { newThreadOptions, newThreadProvider } from "./services/newThread.ts"
 import { Ports } from "./services/Ports.ts"
 import { networkAddresses } from "./network.ts"
@@ -135,6 +136,9 @@ export interface DesktopCalls {
   readonly show: Effect.Effect<void>
   readonly focus: Effect.Effect<void>
   readonly openPullRequestWindow: (threadId: string, url: string) => Effect.Effect<void>
+  readonly openThreadWindow: (threadId: string) => Effect.Effect<void>
+  readonly closeThreadWindow: (threadId: string) => Effect.Effect<void>
+  readonly threadWindows: Effect.Effect<ReadonlyArray<string>>
   readonly setBadgeCount: (count: number) => Effect.Effect<void>
   readonly setColorScheme: (scheme: "dark" | "light" | "system") => Effect.Effect<void>
   readonly setWindowTitle: (title: string, representedFilename: string | null) => Effect.Effect<void>
@@ -238,6 +242,9 @@ const handlers: Handlers = {
   "app.focus": (_, desktop) => desktop?.focus ?? Effect.void,
   "windows.openPullRequest": ({ threadId, url }, desktop) =>
     desktop?.openPullRequestWindow(threadId, url) ?? Effect.void,
+  "windows.openThread": ({ threadId }, desktop) => desktop?.openThreadWindow(threadId) ?? Effect.void,
+  "windows.closeThread": ({ threadId }, desktop) => desktop?.closeThreadWindow(threadId) ?? Effect.void,
+  "windows.threads": (_, desktop) => desktop?.threadWindows ?? Effect.succeed([]),
   "windows.addLineComment": ({ threadId, comment }) =>
     Events.use((events) => events.publish({ type: "thread.lineComment", threadId, comment })),
   "app.setBadgeCount": ({ count }, desktop) => desktop?.setBadgeCount(count) ?? Effect.void,
@@ -250,7 +257,15 @@ const handlers: Handlers = {
   "projects.createBot": (input) => Bots.use((bots) => bots.create(input)),
   "projects.clone": (input) => Projects.use((projects) => projects.clone(input)),
   "projects.cancelClone": ({ cloneId }) => Projects.use((projects) => projects.cancelClone(cloneId)),
-  "projects.update": (input) => Projects.use((projects) => projects.update(input)),
+  "projects.update": (input) =>
+    Effect.gen(function* () {
+      const project = yield* Projects.use((projects) => projects.update(input))
+      if (project.kind === "bot" && input.name !== undefined) {
+        const { id } = yield* botChat(project)
+        yield* announceThread(yield* Threads.use((threads) => threads.update({ id, title: project.name })))
+      }
+      return project
+    }),
   "projects.delete": ({ id }) =>
     Effect.gen(function* () {
       const threads = (yield* Threads.use((service) => service.list)).filter((thread) => thread.projectId === id)
@@ -284,6 +299,8 @@ const handlers: Handlers = {
     }),
   "threads.draft": ({ projectId }) =>
     Effect.gen(function* () {
+      const project = yield* Projects.use((projects) => projects.get(projectId))
+      if (project.kind === "bot") return yield* botChat(project)
       const provider = yield* newThreadProvider
       const options = yield* newThreadOptions(provider)
       const thread = yield* Threads.use((threads) =>

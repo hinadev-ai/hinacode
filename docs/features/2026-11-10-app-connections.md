@@ -10,11 +10,11 @@ Running something inside the other app's sandbox does not work either. Those san
 
 ## User flow
 
-1. The machine is linked to the relay (`2026-10-24-relay.md`). Settings > Connections > **Apps** shows the URL `https://<hostname>/mcp`, a **Copy URL** button and one line: copy the URL, add it to your app as a custom MCP connector, then approve the request here.
-2. **Copy URL** copies it and makes HinaCode wait ten minutes for an app to sign in. The developer adds it in Grok Bot, Claude, ChatGPT or any app that takes a remote MCP server with OAuth.
+1. The machine is linked to the relay (`2026-10-24-relay.md`). Settings > **Apps** lets the developer pick an app (Claude, ChatGPT, Grok Bot, Claude Code, Codex, Hermes Agent or another MCP app).
+2. Each choice starts a ten-minute waiting window and hands the URL off in the way that app expects: Claude opens its prefilled custom connector form, ChatGPT copies the URL and opens `chatgpt.com/plugins`, Grok Bot copies a setup message and opens `x.ai/bot`, CLI apps show their `mcp add` and `mcp login` commands, and other apps show the URL with **Copy URL**. While waiting, the page shows a live countdown.
 3. The app registers and sends the developer's browser to the authorize page, which the developer's own machine serves through the tunnel. It names the app, lists what approving lets it do, and offers **Sign in to approve**.
-4. The developer either signs in on the relay, which returns to the page with Approve and Deny and "Signed in as <email>", or answers `<app> wants to connect` in Settings. The page refreshes every two seconds until one of them answers.
-5. After Approve, the page redirects to the app's callback with an authorization code. The app exchanges it, and appears in the list with when it was last used. Remove ends its access at once.
+4. The developer either signs in on the relay, which returns to the page with Approve and Deny and "Signed in as <email>", or answers `<app> wants to connect` in Settings > Apps. The page refreshes every two seconds until one of them answers.
+5. After Approve, the page redirects to the app's callback with an authorization code. The app exchanges it, and appears in the Connected apps list with when it was last used and which linked machines it reaches. Remove ends its access at once.
 6. The app can now list projects and threads, read a thread, start one, send to one and stop one.
 
 Without a relay the section says to sign in to the relay first. Apps connected earlier stay listed, so they can still be removed.
@@ -108,13 +108,14 @@ The app server is its own authorization server, as the MCP authorization spec ex
 
 They share the rendering of the thread server's tools and not their scoping: there is no calling thread, so `create_thread` names its project and threads are created with `created_by = app:<connection id>`.
 
+One URL reaches every machine. An app connects to one machine, and the tools reach the others the same way an agent's do (`2026-10-26-cross-machine-threads.md`): a desktop asks its clouds, and a cloud asks the desktop that holds it as a hub. `list_projects` and `list_threads` add the other machines' projects and threads with a `machine` name, and every other tool finds a thread or project id there when this machine does not hold it. Unlike an agent's tools, they are not limited to the same repository, because the app acts for the developer, not for one project. A machine that is out of reach drops out of the lists rather than failing them.
+
 ## Out of scope
 
 - Answering approvals, questions and secret requests from the other app. `read_thread` says what a thread waits on.
-- Threads on the developer's other machines. Each machine has its own URL.
+- Searching the developer's other machines. `search_threads` reads this machine's index only, because adding a method to the closed `ask` list would make an older desktop drop the connection.
 - Read-only connections, per-project access and token expiry.
 - Approving from the phone app.
-- Per-app buttons that open each app's connector form. Settings shows one instruction for every app.
 
 ## Verify
 

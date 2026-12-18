@@ -1,13 +1,14 @@
 import { expect, test } from "@effect/vitest"
 import type { Thread } from "../../shared/domain.ts"
 import {
-  selectAskingThreads,
   selectAwakeThreads,
   selectOpenableThread,
   selectInboxThreads,
   selectPinnedThreads,
   selectSnoozedThreads,
+  selectBotChat,
   selectProjectListThreads,
+  selectThreadsStartedByBot,
   useThreads,
 } from "./threads.ts"
 
@@ -88,6 +89,31 @@ test("a project's list leaves out settled threads, which the Inbox shelves", () 
   expect(ids(selectProjectListThreads("p1")(settled))).toStrictEqual(["open"])
 })
 
+test("a bot has one chat, and lists the threads it started elsewhere, latest first", () => {
+  const byId = {
+    chat: thread("chat", { projectId: "bot", updatedAt: "2026-10-14T01:00:00.000Z" }),
+    archivedChat: thread("archivedChat", { projectId: "bot", status: "archived" }),
+    worker: thread("worker", { createdBy: "thread:chat", updatedAt: "2026-10-14T01:00:00.000Z" }),
+    workerOfArchived: thread("workerOfArchived", {
+      createdBy: "thread:archivedChat",
+      updatedAt: "2026-10-14T02:00:00.000Z",
+    }),
+    archivedWorker: thread("archivedWorker", { createdBy: "thread:chat", status: "archived" }),
+    sidechatWorker: thread("sidechatWorker", {
+      createdBy: "thread:sidechat",
+      updatedAt: "2026-10-14T03:00:00.000Z",
+    }),
+    unrelated: thread("unrelated", {}),
+  }
+  const sidechats = { chat: thread("sidechat", { projectId: "bot", sideOf: "chat" }) }
+  expect(selectBotChat("bot")({ byId })?.id).toBe("chat")
+  expect(ids(selectThreadsStartedByBot("bot")({ byId, sidechats }))).toStrictEqual([
+    "sidechatWorker",
+    "workerOfArchived",
+    "worker",
+  ])
+})
+
 test("awake threads are the active ones not snoozed, pinned or not, which the Dock badge counts", () => {
   expect(ids(selectAwakeThreads(now)(state)).toSorted()).toStrictEqual([
     "new",
@@ -96,16 +122,6 @@ test("awake threads are the active ones not snoozed, pinned or not, which the Do
     "pinnedLater",
     "woke",
   ])
-})
-
-test("a question whose chat is gone or archived shows on the bot's latest active thread", () => {
-  const questions = [
-    { projectId: "p1", threadId: "old" },
-    { projectId: "p2", threadId: null },
-    { projectId: "p1", threadId: "archived" },
-    { projectId: "p-empty", threadId: null },
-  ]
-  expect(selectAskingThreads(questions)(state)).toStrictEqual(["old", "new", "pinnedLater"])
 })
 
 test("keeps side chats apart from the thread list and drops them with their parent", () => {
