@@ -1,4 +1,4 @@
-import { Effect, Option, Schema, SchemaAST } from "effect"
+import { Effect, Exit, Option, Schema, SchemaAST } from "effect"
 import { create } from "zustand"
 import {
   mutations,
@@ -393,14 +393,48 @@ function responseDecoder(schema: Schema.Top) {
   }
 }
 
+interface RpcCodec {
+  readonly encodeRequest: (input: unknown) => Effect.Effect<unknown, Schema.SchemaError>
+  readonly decodeResponse: ReturnType<typeof responseDecoder>
+}
+
+const codecs = new Map<RpcMethod, RpcCodec>()
+
+function codecFor(method: RpcMethod): RpcCodec {
+  const cached = codecs.get(method)
+  if (cached !== undefined) return cached
+  const spec = RpcMethods[method]
+  const codec: RpcCodec = {
+    encodeRequest: Schema.encodeEffect(spec.request) as (input: unknown) => Effect.Effect<unknown, Schema.SchemaError>,
+    decodeResponse: responseDecoder(spec.response),
+  }
+  codecs.set(method, codec)
+  return codec
+}
+
+export function readRememberedList<M extends "projects.list" | "worktrees.list" | "threads.list">(
+  method: M,
+): RpcResponse<M> | null {
+  let found = false
+  const items: unknown[] = []
+  for (const server of useConnection.getState().servers) {
+    const entry = remembered.get(server.id)?.[method]
+    if (entry?.payload === "null" && Array.isArray(entry.result)) {
+      found = true
+      items.push(...entry.result)
+    }
+  }
+  if (!found) return null
+  const decoded = Effect.runSyncExit(codecFor(method).decodeResponse(items))
+  return Exit.isSuccess(decoded) ? (decoded.value as RpcResponse<M>) : null
+}
+
 export function request<M extends RpcMethod>(
   method: M,
   payload: RpcRequest<M>,
   options?: { readonly server?: string },
 ): Effect.Effect<RpcResponse<M>, RpcError> {
-  const spec = RpcMethods[method]
-  const encodeRequest = Schema.encodeEffect(spec.request)
-  const decodeResponse = responseDecoder(spec.response)
+  const { encodeRequest, decodeResponse } = codecFor(method)
   return Effect.gen(function* () {
     const encoded = yield* encodeRequest(payload)
     const envelope = yield* Effect.tryPromise({
