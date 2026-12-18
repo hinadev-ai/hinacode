@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test"
 import type { AgentEvent } from "../../src/shared/agent.ts"
 import { defaultClientSettings } from "../../src/shared/domain.ts"
+import type { HinacodeApp as App } from "../support/app.ts"
 import { Given, Then, When } from "../support/fixtures.ts"
 import { rpc } from "../support/rpc.ts"
 
@@ -48,10 +49,12 @@ const eventsByType = (threadId: string): Record<string, AgentEvent> => ({
   turn_limited: { type: "turn_limited", limit: { kind: "usage", message: "You've hit your limit", reset: null } },
 })
 
-const captured = (page: Page) =>
-  page.evaluate(() =>
+const captured = async (app: App): Promise<ReadonlyArray<Captured>> => [
+  ...(await app.page.evaluate(() =>
     (window.captured ?? []).map((notification): Captured => ({ title: notification.title, body: notification.body })),
-  )
+  )),
+  ...(await app.nativeNotifications()),
+]
 
 Given("every notification kind is turned on", async ({ app }) => {
   await rpc(app.page, "clientSettings.set", { notifications: defaultClientSettings.notifications })
@@ -59,6 +62,7 @@ Given("every notification kind is turned on", async ({ app }) => {
 })
 
 Given("desktop notifications are captured", async ({ app }) => {
+  await app.captureNativeNotifications()
   await app.page.evaluate(() => {
     const notifications: Array<Notification> = []
     window.captured = notifications
@@ -98,11 +102,12 @@ When("the agent in {string} emits {string}", async ({ app, threadIds }, title: s
 })
 
 When("I click the notification for {string}", async ({ app, names }, title: string) => {
-  await expect.poll(() => captured(app.page)).toContainEqual(expect.objectContaining({ title: names.of(title) }))
+  await expect.poll(() => captured(app)).toContainEqual(expect.objectContaining({ title: names.of(title) }))
   await app.page.evaluate((name) => {
     const notification = window.captured?.find((candidate) => candidate.title === name)
     notification?.dispatchEvent(new Event("click"))
   }, names.of(title))
+  await app.clickNativeNotification(names.of(title))
 })
 
 When("I turn off the setting {string}", async ({ app }, label: string) => {
@@ -114,7 +119,7 @@ When("I turn off the setting {string}", async ({ app }, label: string) => {
 Then(
   "the only notification is for {string} and reads {string}",
   async ({ app, names }, title: string, body: string) => {
-    await expect.poll(() => captured(app.page)).toEqual([{ title: names.of(title), body }])
+    await expect.poll(() => captured(app)).toEqual([{ title: names.of(title), body }])
   },
 )
 
@@ -127,7 +132,7 @@ Then("the only toast is for {string} and reads {string}", async ({ app, names },
 })
 
 Then("no desktop notification was shown", async ({ app }) => {
-  expect(await captured(app.page)).toEqual([])
+  expect(await captured(app)).toEqual([])
 })
 
 When("I open the toast for {string}", async ({ app, names }, title: string) => {

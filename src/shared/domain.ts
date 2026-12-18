@@ -697,8 +697,36 @@ export const NotificationSettings = Schema.Struct({
   needsInput: Schema.Boolean,
   failed: Schema.Boolean,
   sound: Schema.Boolean,
+  dockBounce: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
+  mutedUntil: Schema.NullOr(Timestamp).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
 })
 export type NotificationSettings = typeof NotificationSettings.Type
+
+export const TrayThreadStatus = Schema.Literals(["attention", "working"])
+export type TrayThreadStatus = typeof TrayThreadStatus.Type
+
+export const TrayThreadItem = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  project: Schema.String,
+  status: TrayThreadStatus,
+  detail: Schema.NullOr(Schema.String),
+})
+export type TrayThreadItem = typeof TrayThreadItem.Type
+
+export const NativeNotification = Schema.Struct({
+  id: Schema.String,
+  threadId: Schema.String,
+  title: Schema.String,
+  subtitle: Schema.NullOr(Schema.String),
+  body: Schema.String,
+  kind: ThreadAlert,
+  sound: Schema.Boolean,
+  bounce: Schema.Boolean,
+  replyPlaceholder: Schema.NullOr(Schema.String),
+  actions: Schema.Array(Schema.String),
+})
+export type NativeNotification = typeof NativeNotification.Type
 
 export const NotificationPermission = Schema.Literals(["granted", "denied", "notDetermined", "unknown"])
 export type NotificationPermission = typeof NotificationPermission.Type
@@ -835,6 +863,8 @@ export const ClientSettings = Schema.Struct({
   appearance: Appearance,
   notifications: NotificationSettings,
   sidebarGroups: SidebarGroups,
+  menuBarIcon: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
+  quitGuard: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
 })
 export type ClientSettings = typeof ClientSettings.Type
 
@@ -843,8 +873,10 @@ export const defaultClientSettings: ClientSettings = {
   openWith: null,
   keybindings: {},
   appearance: { theme: "system", fontSize: 16, uiFont: null, monoFont: null, contrast: 0 },
-  notifications: { completed: true, needsInput: true, failed: true, sound: true },
+  notifications: { completed: true, needsInput: true, failed: true, sound: true, dockBounce: true, mutedUntil: null },
   sidebarGroups: { groups: [], groupOf: {} },
+  menuBarIcon: true,
+  quitGuard: true,
 }
 
 // FIXME: Claude Code ignores an auto-compact window outside this range

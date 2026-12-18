@@ -58,6 +58,7 @@ import { lastActivity, useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
 import { SidebarRow, SidebarRowPresence } from "./SidebarRowMotion.tsx"
 import { useUnseen } from "../stores/unseen.ts"
+import { threadTab, useWorkspaceTabs } from "../stores/workspaceTabs.ts"
 import { ProjectIcon } from "./ProjectIcon.tsx"
 import { ThreadProviderIcon } from "./ProviderIcon.tsx"
 import { SidebarPullRequests } from "./SidebarPullRequests.tsx"
@@ -524,6 +525,11 @@ const ThreadRow = memo(function ThreadRow({
             onContextMenu={(event) => {
               event.preventDefault()
               menu.setOpen(true)
+            }}
+            onAuxClick={(event) => {
+              if (event.button !== 1) return
+              event.preventDefault()
+              useWorkspaceTabs.getState().open(threadTab(thread.id), { activate: false })
             }}
             data-reorderable={reorderable}
             className={rowLinkClassName}

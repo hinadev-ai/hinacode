@@ -1,27 +1,124 @@
+import { AsyncResult } from "effect/reactivity"
 import type { AgentEvent } from "../../shared/agent.ts"
-import type { NotificationSettings, ThreadAlert } from "../../shared/domain.ts"
+import type { NotificationSettings, Thread, ThreadAlert } from "../../shared/domain.ts"
+import { outcomeOf } from "../../shared/threadStatus.ts"
 import { m } from "../paraglide/messages.js"
 import { router } from "../router.tsx"
+import { useLocale } from "../stores/locale.ts"
+import { useMessages } from "../stores/messages.ts"
 import { useThreads } from "../stores/threads.ts"
-import { outcomeOf } from "../../shared/threadStatus.ts"
 import { useUnseen } from "../stores/unseen.ts"
+import { useWorktrees } from "../stores/worktrees.ts"
 import { notify, type Surface } from "./notify.ts"
+import { registry } from "./registry.ts"
+import { callPromise, projectsAtom } from "./rpc.ts"
+import { inBrowser } from "./runtime.ts"
 
-const alertFor = (event: AgentEvent): { readonly alert: ThreadAlert; readonly body: string } | undefined => {
+const MAX_DETAIL_CHARS = 120
+const MAX_DURATION_MS = 24 * 60 * 60 * 1000
+const turnStartedAt = new Map<string, number>()
+
+const firstLine = (text: string) =>
+  text
+    .split("\n")
+    .map((line) => line.trim())
+    .find((line) => line !== "") ?? ""
+
+const truncate = (value: string, maxLength: number) =>
+  value.length <= maxLength ? value : `${value.slice(0, maxLength - 1)}…`
+
+const formatUnit = (value: number, unit: "second" | "minute" | "hour", locale: string) =>
+  new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "narrow" }).format(value)
+
+const formatDuration = (ms: number, locale: string) => {
+  const totalSeconds = Math.round(ms / 1000)
+  if (totalSeconds < 60) return formatUnit(totalSeconds, "second", locale)
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  if (minutes < 60) {
+    const minutesText = formatUnit(minutes, "minute", locale)
+    return seconds === 0 ? minutesText : `${minutesText} ${formatUnit(seconds, "second", locale)}`
+  }
+  const hours = Math.floor(minutes / 60)
+  const remainingMinutes = minutes % 60
+  const hoursText = formatUnit(hours, "hour", locale)
+  return remainingMinutes === 0 ? hoursText : `${hoursText} ${formatUnit(remainingMinutes, "minute", locale)}`
+}
+
+const completedDurationMs = (threadId: string): number | null => {
+  const trackedStart = turnStartedAt.get(threadId)
+  if (trackedStart !== undefined) {
+    const elapsed = Date.now() - trackedStart
+    if (elapsed >= 1000 && elapsed < MAX_DURATION_MS) return elapsed
+  }
+  const history = useMessages.getState().byThread[threadId]
+  if (history?.status === "ready") {
+    const lastAssistant = history.messages.findLast((message) => message.role === "assistant")
+    const started = lastAssistant ? Date.parse(lastAssistant.createdAt) : Number.NaN
+    if (Number.isFinite(started)) {
+      const elapsed = Date.now() - started
+      if (elapsed >= 1000 && elapsed < MAX_DURATION_MS) return elapsed
+    }
+  }
+  return null
+}
+
+const subtitleFor = (thread: Thread): string | null => {
+  const projects = AsyncResult.getOrElse(registry.get(projectsAtom), () => [])
+  const project = projects.find((candidate) => candidate.id === thread.projectId)
+  if (project === undefined) return null
+  const worktree = thread.worktreeId ? useWorktrees.getState().byId[thread.worktreeId] : undefined
+  if (worktree !== undefined && worktree.status !== "removed" && worktree.branch !== "") {
+    return `${project.name} · ${worktree.branch}`
+  }
+  return project.name
+}
+
+interface RaisedAlert {
+  readonly alert: ThreadAlert
+  readonly body: string
+  readonly nativeBody: string
+}
+
+const alertFor = (threadId: string, event: AgentEvent): RaisedAlert | undefined => {
   switch (event.type) {
-    case "turn_completed":
-      return { alert: "completed", body: m.notification_completed() }
-    case "approval_requested":
-      return { alert: "needsInput", body: m.notification_approval() }
-    case "question_requested":
-      return { alert: "needsInput", body: m.notification_question() }
+    case "turn_completed": {
+      const elapsed = completedDurationMs(threadId)
+      const body = m.notification_completed()
+      if (elapsed === null) return { alert: "completed", body, nativeBody: body }
+      const duration = formatDuration(elapsed, useLocale.getState().locale)
+      return { alert: "completed", body, nativeBody: m.notification_completed_duration({ duration }) }
+    }
+    case "approval_requested": {
+      const body = m.notification_approval()
+      const detail = firstLine(event.request.detail) || event.request.title
+      return {
+        alert: "needsInput",
+        body,
+        nativeBody:
+          detail === "" ? body : m.notification_approval_detail({ detail: truncate(detail, MAX_DETAIL_CHARS) }),
+      }
+    }
+    case "question_requested": {
+      const body = m.notification_question()
+      const first = event.request.questions[0]
+      const detail = firstLine(first?.question ?? "") || (first?.header ?? "")
+      return {
+        alert: "needsInput",
+        body,
+        nativeBody:
+          detail === "" ? body : m.notification_question_detail({ detail: truncate(detail, MAX_DETAIL_CHARS) }),
+      }
+    }
     case "secret_requested":
-      return { alert: "needsInput", body: m.notification_secret() }
-    case "turn_failed":
+      return { alert: "needsInput", body: m.notification_secret(), nativeBody: m.notification_secret() }
+    case "turn_failed": {
       if (event.stopped) return undefined
-      return { alert: "failed", body: m.notification_failed({ message: event.message.split("\n")[0] ?? "" }) }
+      const body = m.notification_failed({ message: firstLine(event.message) })
+      return { alert: "failed", body, nativeBody: body }
+    }
     case "turn_limited":
-      return { alert: "failed", body: m.notification_limited() }
+      return { alert: "failed", body: m.notification_limited(), nativeBody: m.notification_limited() }
     default:
       return undefined
   }
@@ -45,18 +142,74 @@ export const recordUnseenOutcome = (threadId: string, event: AgentEvent) => {
 
 const openThread = (threadId: string) => void router.navigate({ to: "/thread/$threadId", params: { threadId } })
 
+export const dismissThreadNotification = (threadId: string) => {
+  if (inBrowser()) return
+  void callPromise("notifications.close", { threadId }).catch(() => undefined)
+}
+
+const trackTurnLifecycle = (threadId: string, event: AgentEvent) => {
+  if (event.type === "turn_completed" || event.type === "turn_failed" || event.type === "turn_limited") {
+    return () => {
+      turnStartedAt.delete(threadId)
+    }
+  }
+  if (!turnStartedAt.has(threadId)) turnStartedAt.set(threadId, Date.now())
+  return () => undefined
+}
+
+export const isNotificationsMuted = (settings: Pick<NotificationSettings, "mutedUntil">, now = Date.now()): boolean => {
+  if (settings.mutedUntil === null) return false
+  const timestamp = Date.parse(settings.mutedUntil)
+  return Number.isFinite(timestamp) && timestamp > now
+}
+
 export const notifyThreadEvent = (threadId: string, event: AgentEvent, settings: NotificationSettings) => {
-  const raised = alertFor(event)
+  const finish = trackTurnLifecycle(threadId, event)
+  const raised = alertFor(threadId, event)
+  finish()
   const thread = useThreads.getState().byId[threadId]
-  if (raised === undefined || thread === undefined || !settings[raised.alert] || continuesFromQueue(threadId, event))
+  if (
+    raised === undefined ||
+    thread === undefined ||
+    !settings[raised.alert] ||
+    isNotificationsMuted(settings) ||
+    continuesFromQueue(threadId, event)
+  )
     return
   const surface = surfaceFor(threadId)
   if (surface === null) return
-  notify(surface, {
-    ...raised,
-    title: thread.title,
-    sound: settings.sound,
-    tag: threadId,
-    onClick: () => openThread(threadId),
-  })
+  const fallback = () =>
+    notify(surface, {
+      alert: raised.alert,
+      body: raised.body,
+      title: thread.title,
+      sound: settings.sound,
+      tag: threadId,
+      onClick: () => openThread(threadId),
+    })
+  if (surface === "desktop" && !inBrowser()) {
+    const supportsReply = event.type === "question_requested" || event.type === "turn_completed"
+    const actions =
+      raised.alert === "completed"
+        ? [m.notification_action_open(), m.notification_action_snooze()]
+        : [m.notification_action_open()]
+    void callPromise("notifications.show", {
+      id: crypto.randomUUID(),
+      threadId,
+      title: thread.title,
+      subtitle: subtitleFor(thread),
+      body: raised.nativeBody,
+      kind: raised.alert,
+      sound: settings.sound,
+      bounce: settings.dockBounce,
+      replyPlaceholder: supportsReply ? m.notification_reply_placeholder() : null,
+      actions,
+    })
+      .then((shown) => {
+        if (!shown) fallback()
+      })
+      .catch(() => fallback())
+    return
+  }
+  fallback()
 }
