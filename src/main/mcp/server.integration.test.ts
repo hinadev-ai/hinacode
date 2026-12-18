@@ -26,6 +26,7 @@ import { MuseProvider } from "../agents/muse/index.ts"
 import { OpencodeProvider } from "../agents/opencode/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
+import { SakanaProvider } from "../agents/sakana/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import type { AgentProvider } from "../agents/provider.ts"
 import * as Db from "../db/client.ts"
@@ -49,6 +50,7 @@ import * as PullRequests from "../services/PullRequests.ts"
 import { layer as linearLayer } from "../services/Linear.ts"
 import { layer as secretsLayer, safeStorageKeyring } from "../services/Secrets.ts"
 import * as Settings from "../services/Settings.ts"
+import { Settle } from "../services/Settle.ts"
 import * as Terminals from "../services/Terminals.ts"
 import { decodeTar, encodeTar } from "../services/tinyVm/tar.ts"
 import { FAKE_PNG, FakeSbxServer, fakeSbxLayer } from "../services/tinyVm/testing.ts"
@@ -197,6 +199,7 @@ const stubs = Layer.mergeAll(
   Layer.succeed(MagpieProvider, fakeProvider("magpie")),
   Layer.succeed(PiProvider, fakeProvider("pi")),
   Layer.succeed(AntigravityProvider, fakeProvider("antigravity")),
+  Layer.succeed(SakanaProvider, fakeProvider("sakana")),
   Layer.succeed(Events, { publish: (event) => Effect.sync(() => void pushes.push(event)) }),
   Layer.succeed(PushBroadcast, { subscribe: () => Effect.void }),
   Layer.mock(Environments, { list: Effect.succeed({ clouds: [] }), owner: () => undefined, deviceKey: "" }),
@@ -242,7 +245,11 @@ const domain = Layer.mergeAll(
   RemoteAccessLayer.pipe(Layer.provide(core)),
 )
 const agents = BotItems.layer.pipe(Layer.provideMerge(runnerLayer.pipe(Layer.provideMerge(domain))))
-const testLayer = Layer.mergeAll(serverLayer.pipe(Layer.provide(Layer.mergeAll(agents, stubs))), agents, seeded).pipe(
+const testLayer = Layer.mergeAll(
+  serverLayer.pipe(Layer.provide(Layer.mergeAll(agents, stubs, Layer.mock(Settle, {})))),
+  agents,
+  seeded,
+).pipe(
   Layer.provideMerge(SourceControl.layer),
   Layer.provideMerge(Layer.mergeAll(stubs, Git.layer)),
   Layer.provideMerge(GitHub.layer.pipe(Layer.provide(stubs))),
@@ -1502,6 +1509,31 @@ layer(testLayer)("bot workers", (it) => {
       expect(sent.text).toBe(`Started a new turn on thread ${worker}.`)
       const stopped = yield* callFrom(bot, "stop_thread", { threadId: worker })
       expect(stopped.text).toBe(`Interrupted thread ${worker}.`)
+    }),
+  )
+
+  it.effect("another chat of the same bot lists, sends to and stops a worker an earlier chat created", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { b } = yield* Seeded
+      const first = yield* seedBot
+      const { threadId: later } = yield* seedThread({ rootPath: "/unused", projectId: first.projectId })
+      const otherBot = (yield* seedBot).threadId
+      const created = yield* callFrom(first.threadId, "create_thread", {
+        title: "Handed over",
+        prompt: "Reply Done.",
+        project: (yield* threads.get(b)).projectId,
+      })
+      const worker = createdThreadId(created.text)!
+      yield* (yield* AgentRunner).interrupt(worker)
+
+      const listed = JSON.parse((yield* callFrom(later, "list_threads")).text) as Array<{ id: string }>
+      expect(listed.some((thread) => thread.id === worker)).toBe(true)
+      expect((yield* callFrom(later, "send_to_thread", { threadId: worker, prompt: "Go on" })).isError).toBe(false)
+      expect((yield* callFrom(later, "stop_thread", { threadId: worker })).isError).toBe(false)
+
+      const outsider = yield* callFrom(otherBot, "send_to_thread", { threadId: worker, prompt: "x" })
+      expect(outsider).toMatchObject({ isError: true, text: `Thread ${worker} is not in this project.` })
     }),
   )
 

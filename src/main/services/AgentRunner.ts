@@ -67,6 +67,7 @@ import { MuseProvider } from "../agents/muse/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import { OpencodeProvider } from "../agents/opencode/index.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
+import { SakanaProvider } from "../agents/sakana/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
 import { McpCredentials } from "../mcp/credentials.ts"
 import {
@@ -224,6 +225,7 @@ export class AgentRunner extends Context.Service<
     readonly abort: (threadId: string, message: string) => Effect.Effect<void>
     readonly isBusy: (threadId: string) => Effect.Effect<boolean>
     readonly release: <A, E>(threadId: string, whileIdle: Effect.Effect<A, E>) => Effect.Effect<Option.Option<A>, E>
+    readonly turnEnded: (threadId: string) => Effect.Effect<void>
     readonly warm: (threadId: string) => Effect.Effect<void>
     readonly resumeAtReset: (
       threadId: string,
@@ -406,6 +408,7 @@ const make = Effect.gen(function* () {
     magpie: yield* MagpieProvider,
     pi: yield* PiProvider,
     antigravity: yield* AntigravityProvider,
+    sakana: yield* SakanaProvider,
   }
 
   const listedModels = (provider: AgentProvider) =>
@@ -1555,7 +1558,7 @@ const make = Effect.gen(function* () {
 
   const schedule = ({ threadId, text, attachments, workspace, sendAt }: ScheduleInput) =>
     Effect.gen(function* () {
-      const thread = yield* threads.get(threadId)
+      const thread = yield* threads.promoteDraft(threadId)
       const message: ScheduledMessage = { id: randomUUID(), text, attachments, sendAt, ...(workspace && { workspace }) }
       yield* updateThread({ id: threadId, scheduled: bySendAt([...thread.scheduled, message]) })
     }).pipe(exclusive(threadId))
@@ -2048,6 +2051,7 @@ const make = Effect.gen(function* () {
     abort,
     isBusy: (threadId) => Effect.sync(() => isBusy(threadId)),
     release,
+    turnEnded,
     warm,
     setAccessMode: (threadId, accessMode) =>
       Effect.gen(function* () {

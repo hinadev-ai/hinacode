@@ -41,7 +41,7 @@ const renderCard = () => {
   responded = null
   return render(
     <QuestionRequestCard
-      request={{ id: "request", threadId: "thread", provider: "claude", questions }}
+      request={{ id: crypto.randomUUID(), threadId: "thread", provider: "claude", questions }}
       providerLabel="Claude"
     />,
   )

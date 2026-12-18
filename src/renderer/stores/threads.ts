@@ -1,5 +1,5 @@
 import { create } from "zustand"
-import type { Thread } from "../../shared/domain.ts"
+import { BotItem, routineIdOf, type Thread } from "../../shared/domain.ts"
 
 export interface ThreadsState {
   readonly byId: Readonly<Record<string, Thread>>
@@ -73,6 +73,15 @@ export const selectProjectListThreads =
   (state: Pick<ThreadsState, "byId">) =>
     selectProjectThreads(...projectIds)(state).filter((thread) => !isPinned(thread) && thread.settledAt === null)
 
+export const selectAskingThreads =
+  (questions: ReadonlyArray<Pick<BotItem, "projectId" | "threadId">>) => (state: Pick<ThreadsState, "byId">) =>
+    questions.flatMap(({ projectId, threadId }) => {
+      const asking = threadId === null ? undefined : state.byId[threadId]
+      if (asking !== undefined && isActive(asking)) return [asking.id]
+      const latest = inProjects(state, [projectId]).filter(isActive).toSorted(newestFirst)[0]
+      return latest === undefined ? [] : [latest.id]
+    })
+
 export const selectInboxThreads = (now: number) => (state: Pick<ThreadsState, "byId">) =>
   Object.values(state.byId)
     .filter((thread) => isActive(thread) && !isPinned(thread) && !isSnoozed(thread, now))
@@ -90,6 +99,25 @@ export const selectPinnedThreads = (state: Pick<ThreadsState, "byId">) =>
   Object.values(state.byId)
     .filter((thread) => isActive(thread) && isPinned(thread))
     .toSorted((a, b) => (a.pinnedAt ?? "").localeCompare(b.pinnedAt ?? ""))
+
+const newestRunFirst = (a: Thread, b: Thread) => b.createdAt.localeCompare(a.createdAt)
+
+export const selectRoutineRuns = (routineId: string) => (state: Pick<ThreadsState, "byId">) =>
+  Object.values(state.byId)
+    .filter((thread) => routineIdOf(thread) === routineId)
+    .toSorted(newestRunFirst)
+
+export const selectEarlierRunIds = (state: Pick<ThreadsState, "byId">): ReadonlySet<string> => {
+  const runs = Object.values(state.byId).filter((thread) => isActive(thread) && routineIdOf(thread) !== null)
+  return new Set(
+    [...Map.groupBy(runs, routineIdOf).values()].flatMap((sameRoutine) =>
+      sameRoutine
+        .toSorted(newestRunFirst)
+        .slice(1)
+        .map((run) => run.id),
+    ),
+  )
+}
 
 export const selectArchivedThreads = (state: Pick<ThreadsState, "byId">) =>
   Object.values(state.byId)

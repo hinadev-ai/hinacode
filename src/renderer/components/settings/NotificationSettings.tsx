@@ -1,22 +1,39 @@
+import { VolumeUpIcon } from "@hinacode/icons"
 import { useAtomRefresh, useAtomSet, useAtomValue } from "@effect/atom-react"
 import { AsyncResult } from "effect/reactivity"
 import { type ReactNode, useEffect, useState } from "react"
-import type { ClientSettings } from "../../../shared/domain.ts"
+import { toast } from "sonner"
+import type { ClientSettings, ThreadAlert } from "../../../shared/domain.ts"
 import { errorMessage, toastError } from "../../lib/errorMessage.ts"
-import { notify } from "../../lib/notify.ts"
+import { notify, playChime } from "../../lib/notify.ts"
 import { callPromise, notificationPermissionAtom, updateClientSettingsAtom } from "../../lib/rpc.ts"
+import { inBrowser } from "../../lib/runtime.ts"
 import { useClientSettings } from "../../lib/settings.ts"
+import { isNotificationsMuted } from "../../lib/threadNotifications.ts"
+import { useNow } from "../../lib/useNow.ts"
 import { m } from "../../paraglide/messages.js"
+import { useLocale } from "../../stores/locale.ts"
 import { Button } from "../ui/button.tsx"
-import { Field, FieldContent, FieldDescription, FieldError, FieldLabel } from "../ui/field.tsx"
+import { Field, FieldContent, FieldDescription, FieldError, FieldLabel, FieldTitle } from "../ui/field.tsx"
 import { Switch } from "../ui/switch.tsx"
 import { SettingsGroup, SettingsPageAction, SettingsSection } from "./SettingsSection.tsx"
-import { inBrowser } from "../../lib/runtime.ts"
 
 type Notifications = ClientSettings["notifications"]
 
+const ONE_HOUR_MS = 60 * 60 * 1000
+const FOUR_HOURS_MS = 4 * ONE_HOUR_MS
+
+const chimePreviews: ReadonlyArray<{
+  readonly alert: ThreadAlert
+  readonly label: () => string
+}> = [
+  { alert: "completed", label: m.settings_notification_chime_completed },
+  { alert: "needsInput", label: m.settings_notification_chime_input },
+  { alert: "failed", label: m.settings_notification_chime_failed },
+]
+
 const toggles: ReadonlyArray<{
-  readonly key: keyof Notifications
+  readonly key: keyof Pick<Notifications, "completed" | "needsInput" | "failed">
   readonly label: () => string
   readonly hint: () => string
 }> = [
@@ -34,9 +51,19 @@ const toggles: ReadonlyArray<{
 ]
 
 export function NotificationSettings() {
-  const { notifications } = useClientSettings()
+  const { notifications, menuBarIcon, quitGuard } = useClientSettings()
+  const locale = useLocale((state) => state.locale)
+  const now = useNow()
   const updateClientSettings = useAtomSet(updateClientSettingsAtom, { mode: "promise" })
   const [error, setError] = useState<string | null>(null)
+  const desktop = !inBrowser()
+  const muted = isNotificationsMuted(notifications, now)
+  const mutedUntilTime =
+    muted && notifications.mutedUntil !== null
+      ? new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(
+          new Date(notifications.mutedUntil),
+        )
+      : null
 
   const save = async (patch: Partial<Notifications>) => {
     setError(null)
@@ -47,24 +74,68 @@ export function NotificationSettings() {
     }
   }
 
-  const sendTest = () =>
-    notify("desktop", {
-      alert: "completed",
-      title: "HinaCode",
-      body: m.notification_test(),
-      sound: notifications.sound,
-    })
+  const saveClient = async (patch: Partial<Pick<ClientSettings, "menuBarIcon" | "quitGuard">>) => {
+    setError(null)
+    try {
+      await updateClientSettings(patch)
+    } catch (cause) {
+      setError(errorMessage(cause))
+    }
+  }
+
+  const muteFor = (durationMs: number) => save({ mutedUntil: new Date(Date.now() + durationMs).toISOString() })
+
+  const sendTest = async () => {
+    const title = m.app_name()
+    const body = m.notification_test()
+    if (desktop) {
+      const shown = await callPromise("notifications.test", { title, body })
+      if (!shown) {
+        notify("desktop", { alert: "completed", title, body, sound: notifications.sound })
+      }
+      toast.success(m.settings_notification_test_sent())
+      return
+    }
+    notify("desktop", { alert: "completed", title, body, sound: notifications.sound })
+    toast.success(m.settings_notification_test_sent())
+  }
 
   return (
     <SettingsSection>
-      {import.meta.env.DEV && (
-        <SettingsPageAction>
-          <Button variant="outline" size="sm" onClick={sendTest}>
-            {m.settings_notifications_test()}
-          </Button>
-        </SettingsPageAction>
-      )}
+      <SettingsPageAction>
+        <Button variant="outline" size="sm" action={() => sendTest().catch(toastError)}>
+          {m.settings_notification_test_button()}
+        </Button>
+      </SettingsPageAction>
       <PermissionNotice />
+      <SettingsGroup>
+        <Field orientation="horizontal">
+          <FieldContent>
+            <FieldTitle>
+              <span>{m.settings_notification_mute_title()}</span>
+              {mutedUntilTime !== null && (
+                <span className="inline-flex items-center rounded-full bg-attention/15 px-2 py-0.5 text-xs font-medium text-attention">
+                  {m.tray_muted_until({ time: mutedUntilTime })}
+                </span>
+              )}
+            </FieldTitle>
+            <FieldDescription>{m.settings_notification_mute_hint()}</FieldDescription>
+          </FieldContent>
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            <Button variant="outline" size="sm" action={() => muteFor(ONE_HOUR_MS)}>
+              {m.settings_notification_mute_1h()}
+            </Button>
+            <Button variant="outline" size="sm" action={() => muteFor(FOUR_HOURS_MS)}>
+              {m.settings_notification_mute_4h()}
+            </Button>
+            {muted && (
+              <Button variant="default" size="sm" action={() => save({ mutedUntil: null })}>
+                {m.settings_notification_unmute()}
+              </Button>
+            )}
+          </div>
+        </Field>
+      </SettingsGroup>
       <SettingsGroup>
         {toggles.map(({ key, label, hint }) => (
           <ToggleField
@@ -85,6 +156,52 @@ export function NotificationSettings() {
           checked={notifications.sound}
           onChange={(sound) => void save({ sound })}
         />
+        <Field orientation="horizontal">
+          <FieldContent>
+            <FieldTitle>{m.settings_notification_chime_preview()}</FieldTitle>
+          </FieldContent>
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            {chimePreviews.map(({ alert, label }) => (
+              <Button
+                key={alert}
+                variant="outline"
+                size="xs"
+                className="rounded-full px-2.5"
+                onClick={() => playChime(alert)}
+              >
+                <VolumeUpIcon aria-hidden className="size-3" />
+                {label()}
+              </Button>
+            ))}
+          </div>
+        </Field>
+        {desktop && (
+          <ToggleField
+            id="settings-notifications-dock-bounce"
+            label={m.settings_notification_dock_bounce()}
+            hint={m.settings_notification_dock_bounce_hint()}
+            checked={notifications.dockBounce}
+            onChange={(dockBounce) => void save({ dockBounce })}
+          />
+        )}
+        {desktop && (
+          <ToggleField
+            id="settings-menu-bar-icon"
+            label={m.settings_menu_bar_icon()}
+            hint={m.settings_menu_bar_icon_hint()}
+            checked={menuBarIcon}
+            onChange={(next) => void saveClient({ menuBarIcon: next })}
+          />
+        )}
+        {desktop && (
+          <ToggleField
+            id="settings-quit-guard"
+            label={m.settings_quit_guard()}
+            hint={m.settings_quit_guard_hint()}
+            checked={quitGuard}
+            onChange={(next) => void saveClient({ quitGuard: next })}
+          />
+        )}
       </SettingsGroup>
       {error && <FieldError>{error}</FieldError>}
     </SettingsSection>
@@ -96,17 +213,18 @@ const PERMISSION_POLL_MS = 2000
 function PermissionNotice() {
   const permission = AsyncResult.getOrElse(useAtomValue(notificationPermissionAtom), () => "unknown" as const)
   const refresh = useAtomRefresh(notificationPermissionAtom)
-  // FIXME: macOS can refuse to ask, as for an app on an external volume, and still report "not determined"
   const [askRefused, setAskRefused] = useState(false)
 
   const ask = async () => {
-    const outcome = await callPromise("notifications.askPermission", { title: "HinaCode", body: m.notification_test() })
+    const outcome = await callPromise("notifications.askPermission", {
+      title: m.app_name(),
+      body: m.notification_test(),
+    })
     if (outcome === "refused") setAskRefused(true)
     refresh()
   }
   const blocked = permission === "denied" || permission === "notDetermined"
 
-  // FIXME: neither the macOS prompt nor System Settings refocuses the window, so poll until it resolves
   useEffect(() => {
     if (!blocked) return
     const timer = setInterval(refresh, PERMISSION_POLL_MS)

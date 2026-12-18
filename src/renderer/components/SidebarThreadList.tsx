@@ -38,7 +38,6 @@ import { formatSnoozeTime } from "../lib/snooze.ts"
 import { nestChildren } from "../lib/threadTree.ts"
 import { pullRequestDetail, type RowDetail, rowDetail } from "../lib/rowDetail.ts"
 import {
-  askingThreadsAtom,
   callPromise,
   currentBranchAtom,
   type EnvironmentId,
@@ -47,6 +46,7 @@ import {
 } from "../lib/rpc.ts"
 import { type Cloud, isStale, useCloud, useThreadEnvironment } from "../lib/environments.ts"
 import { cn } from "../lib/utils.ts"
+import { useAskingThreads } from "../lib/useAskingThreads.ts"
 import { useNow } from "../lib/useNow.ts"
 import { m } from "../paraglide/messages.js"
 import { getLocale } from "../paraglide/runtime.js"
@@ -58,6 +58,7 @@ import { lastActivity, useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
 import { SidebarRow, SidebarRowPresence } from "./SidebarRowMotion.tsx"
 import { useUnseen } from "../stores/unseen.ts"
+import { threadTab, useWorkspaceTabs } from "../stores/workspaceTabs.ts"
 import { ProjectIcon } from "./ProjectIcon.tsx"
 import { ThreadProviderIcon } from "./ProviderIcon.tsx"
 import { SidebarPullRequests } from "./SidebarPullRequests.tsx"
@@ -525,6 +526,11 @@ const ThreadRow = memo(function ThreadRow({
               event.preventDefault()
               menu.setOpen(true)
             }}
+            onAuxClick={(event) => {
+              if (event.button !== 1) return
+              event.preventDefault()
+              useWorkspaceTabs.getState().open(threadTab(thread.id), { activate: false })
+            }}
             data-reorderable={reorderable}
             className={rowLinkClassName}
           >
@@ -677,7 +683,7 @@ export function useThreadRowState(thread: Thread): RowState {
     useBackgroundTasks((state) => (state.byThreadId[thread.id]?.length ?? 0) > 0),
     useUnseen((unseen) => unseen.byThreadId[thread.id]),
     usePullRequestAttention(thread),
-    useAtomValue(askingThreadsAtom).has(thread.id),
+    useAskingThreads().has(thread.id),
   )
 }
 

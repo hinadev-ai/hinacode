@@ -26,12 +26,12 @@ stateDiagram-v2
   direction LR
   [*] --> draft: New thread
   [*] --> idle: agent, automation or import
-  draft --> idle: first send
+  draft --> idle: first send or schedule
   idle --> running: send
 ```
 
 - `threads.draft({ projectId })` returns the project's draft created by `user`, or creates it. A reused draft takes the remembered new-thread options again, so it starts as the last new thread was set up.
-- `AgentRunner` turns a draft into an `idle` thread inside the first send's lock, before workspace preparation. The thread takes the project's next sort index and a new `createdAt`, so it lands where a brand new thread would.
+- `AgentRunner` turns a draft into an `idle` thread inside the first send's lock, before workspace preparation. Scheduling the first message does the same, so the thread is listed while it waits. The thread takes the project's next sort index and a new `createdAt`, so it lands where a brand new thread would.
 - Only `threads.draft` makes drafts. Automations, imports, forks and `create_thread` still create `idle` threads.
 - `threads.list` still returns drafts, so other clients can open them. The desktop keeps them in a separate `drafts` map beside `byId` and `sidechats`, so every list, the palette, mentions and the thread switcher leave them out. The phone filters them with `listedThreads`. `list_threads` and mention candidates skip them.
 - Moving a draft to another project carries its text and comments to that project's draft and leaves the first one empty. Its workspace and attachments stay behind, because they belong to the first project.

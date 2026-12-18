@@ -16,7 +16,7 @@ export const BotItemTools = Toolkit.make(
   }),
   McpTool.make("save_bot_item", {
     description:
-      "Create or update one of this bot's items, which the owner sees in the Bot tab. Leave out `number` to create an item for a new deliverable or decision; this chat becomes the one the owner's answer goes to. Pass `number` to update it: change its status as work moves, set `question` when only the owner can decide, which sets Needs you, and set status done or cancelled when it ends. Changing status away from needs_you clears the question.",
+      "Create or update one of this bot's items, which the owner sees in the Bot tab. Leave out `number` to create an item for a new deliverable or decision. Pass `number` to update it: change its status as work moves, set `question` when only the owner can decide, which sets Needs you and sends the owner's answer to this chat, and set status done or cancelled when it ends. Changing status away from needs_you clears the question.",
     parameters: Schema.Struct({
       number: Schema.optionalKey(Schema.Number.annotate({ description: "The item to update. Leave out to create." })),
       title: Schema.optionalKey(Schema.String.annotate({ description: "Short name of the work. Needed to create." })),
@@ -81,7 +81,7 @@ export const botItemToolsLayer = BotItemTools.toLayer(
           const { id, projectId } = yield* botThread
           const item = yield* items.save({ ...input, projectId, threadId: id })
           const verb = input.number === undefined ? "Created" : "Updated"
-          return `${verb} item #${item.number} "${item.title}", now ${item.status}.${item.ask === null ? "" : " The owner sees your question in the Bot tab, and their answer comes to the chat that created the item."}`
+          return `${verb} item #${item.number} "${item.title}", now ${item.status}.${item.ask === null ? "" : " The owner sees your question in the Bot tab, and their answer comes to this chat."}`
         }),
     })
   }),

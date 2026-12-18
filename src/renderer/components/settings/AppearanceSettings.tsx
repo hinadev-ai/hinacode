@@ -95,7 +95,7 @@ function ThemePicker({ current, onPick }: { current: ThemeId; onPick: (theme: Th
       <FieldLegend variant="label">{m.settings_theme()}</FieldLegend>
       <div className="grid grid-cols-3 gap-3">
         {ThemeId.literals.map((id) => (
-          <label key={id} className="group/theme flex cursor-pointer flex-col gap-1.5">
+          <label key={id} className="group/theme relative flex cursor-pointer flex-col gap-1.5">
             <input
               type="radio"
               name="theme"

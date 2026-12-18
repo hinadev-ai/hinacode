@@ -112,6 +112,13 @@ export const makeBrowserAnswers = (context: BrowserContext) => {
     "app.setBadgeCount": ({ count }: { count: number }) => {
       document.title = count > 0 ? `(${count}) ${pageTitle}` : pageTitle
     },
+    "app.setWindowTitle": ({ title }: { title: string }) => {
+      document.title = title
+    },
+    "app.syncTray": () => undefined,
+    "notifications.show": () => false,
+    "notifications.close": () => undefined,
+    "notifications.test": () => false,
     "clientSettings.get": () => encodeSettings(readSettings()),
     "clientSettings.set": (patch: SettingsPatch<typeof ClientSettings.Encoded>) => {
       const next = applySettingsPatch(encodeSettings(readSettings()), patch)

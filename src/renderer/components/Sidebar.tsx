@@ -27,7 +27,8 @@ import { projectsAtom } from "../lib/rpc.ts"
 import { arrangeRows, deleteGroup, moveGroup, renameGroup, setGroupCollapsed } from "../lib/sidebarGroups.ts"
 import { useSidebarGroups } from "../lib/useSidebarGroups.ts"
 import { type InboxGroup, inboxGroup, rowState } from "../../shared/threadStatus.ts"
-import { askingThreadsAtom, pullRequestAttentionsAtom } from "../lib/rpc.ts"
+import { pullRequestAttentionsAtom } from "../lib/rpc.ts"
+import { useAskingThreads } from "../lib/useAskingThreads.ts"
 import { useBackgroundTasks } from "../stores/backgroundTasks.ts"
 import { useSending } from "../stores/sending.ts"
 import { type Draft, hasContent, useDrafts } from "../stores/drafts.ts"
@@ -44,6 +45,7 @@ import { NEW_THREAD_PREFIX, usePalette } from "../palette/usePalette.ts"
 import {
   lastActivity,
   selectArchivedThreads,
+  selectEarlierRunIds,
   selectInboxThreads,
   selectPinnedThreads,
   selectProjectThreads,
@@ -488,7 +490,7 @@ function useInboxGroups(threads: ReadonlyArray<Thread>) {
     return [environmentOf(project), (links[thread.id] ?? []).map((link) => link.url)] as const
   })
   const attentions = useAtomValue(pullRequestAttentionsAtom(lookups))
-  const asking = useAtomValue(askingThreadsAtom)
+  const asking = useAskingThreads()
   const entries = threads.map((thread, index) => {
     const state = rowState(
       thread.status,
@@ -514,7 +516,8 @@ function InboxShelves({ query }: { query: Query }) {
   const now = useNow()
   const threads = useMatchingThreads(selectInboxThreads(now), query)
   const archived = useMatchingThreads(selectArchivedThreads, query)
-  const { settled } = useInboxGroups(threads)
+  const earlierRuns = useThreads(useShallow(selectEarlierRunIds))
+  const settled = useInboxGroups(threads).settled.filter((thread) => !earlierRuns.has(thread.id))
   if (settled.length === 0 && archived.length === 0) return null
   return (
     <div className="flex shrink-0 flex-col border-t border-sidebar-border py-1">
