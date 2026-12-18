@@ -13,6 +13,9 @@ const question = (id: string) => ({ id }) as QuestionRequest
 const history = (approvals: readonly ApprovalRequest[], questions: readonly QuestionRequest[] = []): ThreadHistory => ({
   status: "ready",
   messages: [],
+  messageIds: [],
+  byId: {},
+  todoVersion: 0,
   hasEarlier: false,
   loadingEarlier: false,
   approvals,
