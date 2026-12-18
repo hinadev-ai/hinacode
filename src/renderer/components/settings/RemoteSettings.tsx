@@ -38,7 +38,6 @@ import { Button } from "../ui/button.tsx"
 import { Field, FieldContent, FieldDescription, FieldError, FieldLabel } from "../ui/field.tsx"
 import { Input } from "../ui/input.tsx"
 import { Switch } from "../ui/switch.tsx"
-import { AppConnectionsSettings } from "./AppConnectionsSettings.tsx"
 import { BindHostSelect, LOOPBACK } from "./BindHostSelect.tsx"
 import { CopyField } from "./CopyField.tsx"
 import { SelfHostedRelaySettings } from "./SelfHostedRelaySettings.tsx"
@@ -91,7 +90,6 @@ export function RemoteSettings() {
       {error && <FieldError>{error}</FieldError>}
       {onThisMachine && remote.enabled && <PairPhone />}
       {onThisMachine && <DevicesSection />}
-      {onThisMachine && <AppConnectionsSettings />}
     </>
   )
 }
