@@ -107,9 +107,41 @@ const filesAtom = familyOf((source: FilesSource) =>
 )
 
 const noFilesAtom: Atom.Atom<AsyncResult.AsyncResult<readonly string[], RpcError>> = Atom.make(AsyncResult.initial())
+const noCommands: readonly AgentCommand[] = []
+const noFiles: readonly string[] = []
 const noImages: readonly DraftImage[] = []
 const noThreads = { sameMachine: [] as readonly Thread[], otherMachines: [] as readonly Thread[] }
 const emptySet = new Set<string>()
+const combinedCommandsCache = new WeakMap<readonly AgentCommand[], readonly AgentCommand[]>()
+const commandNamesCache = new WeakMap<readonly AgentCommand[], ReadonlySet<string>>()
+const fileNamesCache = new WeakMap<readonly string[], ReadonlySet<string>>()
+
+function withArtifactSkills(listed: readonly AgentCommand[]): readonly AgentCommand[] {
+  if (listed.length === 0) return artifactSkillCommands
+  const cached = combinedCommandsCache.get(listed)
+  if (cached !== undefined) return cached
+  const combined = [...artifactSkillCommands, ...listed]
+  combinedCommandsCache.set(listed, combined)
+  return combined
+}
+
+function commandNameSet(commands: readonly AgentCommand[]): ReadonlySet<string> {
+  if (commands.length === 0) return emptySet
+  const cached = commandNamesCache.get(commands)
+  if (cached !== undefined) return cached
+  const names = new Set(commands.map((command) => command.trigger + command.name))
+  commandNamesCache.set(commands, names)
+  return names
+}
+
+function fileNameSet(files: readonly string[]): ReadonlySet<string> {
+  if (files.length === 0) return emptySet
+  const cached = fileNamesCache.get(files)
+  if (cached !== undefined) return cached
+  const names = new Set(files)
+  fileNamesCache.set(files, names)
+  return names
+}
 
 function useCompletions(
   thread: Thread,
@@ -127,15 +159,15 @@ function useCompletions(
     worktreeId: thread.worktreeId,
     busy,
   })
-  const listedCommands = AsyncResult.getOrElse(useAtomValue(commands), (): readonly AgentCommand[] => [])
+  const listedCommands = AsyncResult.getOrElse(useAtomValue(commands), () => noCommands)
   useAtomSubscribe(commands, reportFailure((message) => onError(copy("mobile_composer_commands_failed", { message }))))
 
   const files = wantsFiles ? filesAtom({ threadId: thread.id, worktreeId: thread.worktreeId, busy }) : noFilesAtom
-  const listedFiles = Option.getOrElse(AsyncResult.value(useAtomValue(files)), (): readonly string[] => [])
+  const listedFiles = Option.getOrElse(AsyncResult.value(useAtomValue(files)), () => noFiles)
   useAtomSubscribe(files, reportFailure((message) => onError(copy("mobile_composer_files_failed", { message }))))
 
   const threads = hasMention ? mentionableThreads(thread, Object.values(byId), projects) : noThreads
-  return { commands: [...artifactSkillCommands, ...listedCommands], files: listedFiles, threads }
+  return { commands: withArtifactSkills(listedCommands), files: listedFiles, threads }
 }
 
 // oxlint-disable-next-line hinacode/no-comments
@@ -330,8 +362,8 @@ function ComposerDraftShell({
   const completions = useCompletions(thread, busy, hasMention, wantsFiles, onError)
   const { commands, files, threads } = completions
   const known = {
-    commands: new Set(commands.map((command) => command.trigger + command.name)),
-    files: files.length === 0 ? emptySet : new Set(files),
+    commands: commandNameSet(commands),
+    files: fileNameSet(files),
     threads: hasMention ? new Set([...threads.sameMachine, ...threads.otherMachines].map((other) => other.id)) : emptySet,
     terminals: emptySet,
     artifacts: emptySet,

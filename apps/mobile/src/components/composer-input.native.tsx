@@ -15,6 +15,7 @@ const formatLabels = {
   emphasis: "mobile_composer_format_italic",
   link: "mobile_composer_format_link",
 } as const
+const formatActions = formats.map((format) => ({ id: format, label: copy(formatLabels[format]) }))
 
 export function ComposerInput({
   ref,
@@ -62,7 +63,7 @@ export function ComposerInput({
       paddingVertical={typeof paddingVertical === "number" ? paddingVertical : undefined}
       style={{ minHeight, maxHeight }}
       selection={formatted ?? selection}
-      formatActions={formats.map((format) => ({ id: format, label: copy(formatLabels[format]) }))}
+      formatActions={formatActions}
       onFormat={(action, range) => {
         const next = formatSelection(value, range, action as TextFormat)
         setFormatted(next.selection)

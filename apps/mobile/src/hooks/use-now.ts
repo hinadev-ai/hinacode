@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react"
 import { createStore } from "zustand"
-import type { ActiveSignal } from "@/hooks/use-active"
+import { type ActiveSignal, gatedSubscribe } from "@/hooks/use-active"
 
 const noopSubscribe = () => () => {}
 
@@ -42,26 +42,7 @@ export function useNow(
     ? noopSubscribe
     : signal === undefined
       ? store.subscribe
-      : (onChange: () => void) => {
-          let dirty = false
-          const unsubStore = store.subscribe(() => {
-            if (signal.isActive()) {
-              dirty = false
-              onChange()
-            } else {
-              dirty = true
-            }
-          })
-          const unsubResume = signal.onResume(() => {
-            if (!dirty) return
-            dirty = false
-            onChange()
-          })
-          return () => {
-            unsubStore()
-            unsubResume()
-          }
-        }
+      : gatedSubscribe(store.subscribe, signal)
   return useSyncExternalStore(
     subscribe,
     () => store.getState().now,
