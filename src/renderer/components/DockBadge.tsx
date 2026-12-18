@@ -117,7 +117,7 @@ export function useAttentionCount() {
   return useTraySummary().attentionCount
 }
 
-const handleNotificationReply = (threadId: string, reply: string) => {
+export const handleNotificationReply = (threadId: string, reply: string) => {
   const history = useMessages.getState().byThread[threadId]
   const pendingQuestion =
     history?.status === "ready" && history.questions.length === 1 ? history.questions[0] : undefined
@@ -133,7 +133,7 @@ const handleNotificationReply = (threadId: string, reply: string) => {
   void callPromise("threads.send", { threadId, prompt: reply }).catch(() => undefined)
 }
 
-const handleNotificationAction = (threadId: string, actionIndex: number) => {
+export const handleNotificationAction = (threadId: string, actionIndex: number) => {
   if (actionIndex === 0) {
     void router.navigate({ to: "/thread/$threadId", params: { threadId } })
     return
@@ -204,9 +204,7 @@ export function DockBadge() {
   useEffect(
     () =>
       onPushEvent((event) => {
-        if (event.type === "notification.reply") handleNotificationReply(event.threadId, event.reply)
-        else if (event.type === "notification.action") handleNotificationAction(event.threadId, event.actionIndex)
-        else if (event.type === "quit.armed") {
+        if (event.type === "quit.armed") {
           toast.warning(m.quit_guard_prompt({ count: String(event.runningCount) }), {
             id: "quit-guard",
             duration: 1800,

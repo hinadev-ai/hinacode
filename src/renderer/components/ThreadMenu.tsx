@@ -29,6 +29,9 @@ import { useUi } from "../stores/ui.ts"
 import { threadTab, useWorkspaceTabs } from "../stores/workspaceTabs.ts"
 import { ArchiveDialog, useActiveWorktree } from "./ArchiveDialog.tsx"
 import { snoozeThread } from "./SnoozeDialog.tsx"
+import { opensInWindow } from "./ThreadWindowControls.tsx"
+import { openThreadWindow } from "../lib/threadWindow.ts"
+import { windowRole } from "../lib/windowEntry.ts"
 import { Button } from "./ui/button.tsx"
 import { Checkbox } from "./ui/checkbox.tsx"
 import {
@@ -51,6 +54,7 @@ import {
   ForkIcon,
   PencilIcon,
   PinIcon,
+  PipIcon,
   PlusIcon,
   RefreshIcon,
   SnoozeIcon,
@@ -233,14 +237,22 @@ export function ThreadMenu({ thread, menu, trigger, children, align, deleteSide 
         <DropdownMenuTrigger ref={triggerRef} render={trigger}>
           {children}
         </DropdownMenuTrigger>
-        <DropdownMenuContent align={align} className="w-44">
+        <DropdownMenuContent align={align} className="w-48">
           <DropdownMenuGroup>
-            <DropdownMenuItem
-              onClick={() => useWorkspaceTabs.getState().open(threadTab(thread.id), { activate: false })}
-            >
-              <PlusIcon aria-hidden />
-              {m.workspace_tab_open_new()}
-            </DropdownMenuItem>
+            {opensInWindow(thread) && (
+              <DropdownMenuItem onClick={() => void openThreadWindow(thread.id)}>
+                <PipIcon aria-hidden />
+                {m.thread_open_window()}
+              </DropdownMenuItem>
+            )}
+            {windowRole.kind === "main" && (
+              <DropdownMenuItem
+                onClick={() => useWorkspaceTabs.getState().open(threadTab(thread.id), { activate: false })}
+              >
+                <PlusIcon aria-hidden />
+                {m.workspace_tab_open_new()}
+              </DropdownMenuItem>
+            )}
             {!isBot && (
               <>
                 <DropdownMenuItem onClick={enter("renaming")}>
