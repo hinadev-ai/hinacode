@@ -36,10 +36,11 @@ import { MuseProvider } from "./agents/muse/index.ts"
 import { OpencodeProvider } from "./agents/opencode/index.ts"
 import { PiProvider } from "./agents/pi/index.ts"
 import { AntigravityProvider } from "./agents/antigravity/index.ts"
+import { SakanaProvider } from "./agents/sakana/index.ts"
 import { MagpieProvider } from "./agents/magpie/index.ts"
 import { AgentError, type AgentProvider, type Wake } from "./agents/provider.ts"
 import { registerIpc } from "./ipc.ts"
-import { makeTestAppLayer, noDictation } from "./testing.ts"
+import { makeTestAppLayer } from "./testing.ts"
 import { Events } from "./services/Events.ts"
 import * as Messages from "./services/Messages.ts"
 import { privateAddresses } from "./network.ts"
@@ -331,6 +332,7 @@ const providers = Layer.mergeAll(
   Layer.succeed(MagpieProvider, scriptedProvider("magpie")),
   Layer.succeed(PiProvider, scriptedProvider("pi")),
   Layer.succeed(AntigravityProvider, scriptedProvider("antigravity")),
+  Layer.succeed(SakanaProvider, scriptedProvider("sakana")),
 )
 
 const makeLayer = (dbPath: string) => makeTestAppLayer(dbPath, { providers })
@@ -396,7 +398,7 @@ beforeAll(async () => {
     "init",
   ])
   runtime = ManagedRuntime.make(makeLayer(join(dir, "hinacode.sqlite")))
-  registerIpc(runtime, appUrl, (threadId, url) => openedWindows.push({ threadId, url }), noDictation)
+  registerIpc(runtime, appUrl, (threadId, url) => openedWindows.push({ threadId, url }))
 })
 
 afterAll(async () => {
@@ -676,6 +678,24 @@ describe("projects, threads and settings over rpc", () => {
     result(await invoke("threads.send", { threadId: draft.id, prompt: "hi" }))
     const sent = result(await invoke("threads.list", undefined)).find((listed) => listed.id === draft.id)
     expect(sent?.status).not.toBe("draft")
+    expect(result(await invoke("threads.draft", { projectId: project.id })).id).not.toBe(draft.id)
+  })
+
+  test("scheduling a draft's first message turns it into a listed thread", async () => {
+    const project = result(await invoke("projects.list", undefined))[0]!
+    const draft = result(await invoke("threads.draft", { projectId: project.id }))
+
+    result(
+      await invoke("threads.schedule", {
+        threadId: draft.id,
+        text: "nightly cleanup",
+        attachments: [],
+        sendAt: "2999-01-01T09:00:00.000Z",
+      }),
+    )
+
+    const scheduled = result(await invoke("threads.list", undefined)).find((listed) => listed.id === draft.id)
+    expect(scheduled).toMatchObject({ status: "idle", scheduled: [{ text: "nightly cleanup" }] })
     expect(result(await invoke("threads.draft", { projectId: project.id })).id).not.toBe(draft.id)
   })
 
@@ -1084,6 +1104,7 @@ describe("plan limits over rpc", () => {
       { provider: "magpie", accountId: null, limits: null },
       { provider: "pi", accountId: null, limits: null },
       { provider: "antigravity", accountId: null, limits: null },
+      { provider: "sakana", accountId: null, limits: null },
     ])
   })
 })

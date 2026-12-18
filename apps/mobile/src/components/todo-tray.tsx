@@ -124,6 +124,6 @@ const styles = StyleSheet.create({
   list: { paddingHorizontal: 12, paddingBottom: 8 },
   row: { minHeight: ROW_HEIGHT, flexDirection: "row", alignItems: "flex-start", gap: 8, paddingVertical: 4 },
   rowIcon: { height: 18, justifyContent: "center" },
-  rowText: { flexShrink: 1, fontSize: 13, lineHeight: 18 },
+  rowText: { flexShrink: 1, minWidth: 0, fontSize: 13, lineHeight: 18 },
   struck: { textDecorationLine: "line-through" },
 })

@@ -16,7 +16,6 @@ import {
   useEffectEvent,
   useRef,
   useState,
-  useTransition,
 } from "react"
 import { useShallow } from "zustand/react/shallow"
 import { cn } from "../lib/utils.ts"
@@ -123,6 +122,20 @@ const deliver = (
   )
 }
 
+// FIXME: React keeps an async transition pending until every pending one in the app settles, so a send waiting on another thread's setup script would hold this composer on Stop
+const usePending = () => {
+  const [count, setCount] = useState(0)
+  const track = async (work: () => Promise<void>) => {
+    setCount((current) => current + 1)
+    try {
+      await work()
+    } finally {
+      setCount((current) => current - 1)
+    }
+  }
+  return [count > 0, track] as const
+}
+
 const sourceOf = async (file: File): Promise<StageSource> => {
   const path = window.hinacode.pathForFile(file)
   if (path !== "") return { path }
@@ -153,8 +166,8 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const choosesWorkspace = unstarted && !isChat && inRepository
   const environment = useThreadEnvironment(thread.id)
   const [error, setError] = useState<string | null>(null)
-  const [isSending, startSending] = useTransition()
-  const [isStaging, startStaging] = useTransition()
+  const [isSending, trackSending] = usePending()
+  const [isStaging, trackStaging] = usePending()
   const inputRef = useRef<ComposerInputHandle>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const key = completionKey(thread)
@@ -206,7 +219,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     const prompt = promptWithComments(promptWithQuotes(sent.text, sent.quotes), sent.comments)
     const question = isSidechat ? null : sidechatQuestion(prompt)
     setError(null)
-    startSending(async () => {
+    void trackSending(async () => {
       const delivered =
         question === null
           ? deliver(thread.id, prompt, sent, { busy, choosesWorkspace, delivery })
@@ -222,7 +235,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const stage = (sources: ReadonlyArray<Promise<StageSource> | StageSource>) => {
     if (sources.length === 0) return
     setError(null)
-    startStaging(async () => {
+    void trackStaging(async () => {
       const results = await Promise.allSettled(
         sources.map(async (source) => callPromise("attachments.stage", { threadId: thread.id, source: await source })),
       )
@@ -244,7 +257,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
 
   const attach = () => {
     if (inBrowser()) fileInputRef.current?.click()
-    else startStaging(pickFiles)
+    else void trackStaging(pickFiles)
   }
 
   const stagePicked = (event: ChangeEvent<HTMLInputElement>) => {

@@ -194,7 +194,13 @@ const dial = (url: string, credentials: Credentials, handlers: DialHandlers): Li
   socket.on("upgrade", (response) => {
     localAddress = response.socket.localAddress
   })
-  socket.on("open", () => session.start())
+  const refuse = () => {
+    refused = true
+    socket.terminate()
+  }
+  socket.on("open", () => {
+    if (!session.start()) refuse()
+  })
   socket.on("message", (raw, isBinary) => {
     const received = session.receive(isBinary ? binary(raw) : String(raw))
     switch (received.type) {
@@ -205,8 +211,7 @@ const dial = (url: string, credentials: Credentials, handlers: DialHandlers): Li
       case "frame":
         return handlers.onFrame(received.frame)
       case "refused":
-        refused = true
-        return socket.terminate()
+        return refuse()
       case "broken":
         handlers.onBroken?.()
         return socket.terminate()

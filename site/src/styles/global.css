@@ -29,6 +29,7 @@
   --color-merged: oklch(0.5 0.17 300);
   --color-provider-claude: oklch(0.597 0.135 39.865);
   --color-provider-muse: oklch(0.533 0.205 258.81);
+  --color-provider-sakana: oklch(0.555 0.22 27);
 
   --shadow-window:
     0 0 0 1px oklch(0 0 0 / 0.07), 0 1px 2px oklch(0 0 0 / 0.04), 0 12px 32px -8px oklch(0.32 0.026 196 / 0.14),

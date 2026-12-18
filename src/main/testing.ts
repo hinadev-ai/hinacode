@@ -8,11 +8,11 @@ import type { MagpieProvider } from "./agents/magpie/index.ts"
 import type { OpencodeProvider } from "./agents/opencode/index.ts"
 import type { AntigravityProvider } from "./agents/antigravity/index.ts"
 import type { PiProvider } from "./agents/pi/index.ts"
+import type { SakanaProvider } from "./agents/sakana/index.ts"
 import * as AppConnections from "./apps/AppConnections.ts"
 import * as AppServer from "./apps/server.ts"
 import * as Db from "./db/client.ts"
 import { sendToWindows } from "./ipc.ts"
-import type { DictationCalls } from "./rpc.ts"
 import { answerAsksLayer } from "./environments/route.ts"
 import { hubClaimsLayer } from "./services/devices/hubClaims.ts"
 import * as Mcp from "./mcp/index.ts"
@@ -67,15 +67,17 @@ const updatesStub = Layer.succeed(Updates, unsupported("0.0.0"))
 
 interface TestAppOptions {
   readonly providers: Layer.Layer<
-    ClaudeProvider | CodexProvider | MuseProvider | OpencodeProvider | MagpieProvider | PiProvider | AntigravityProvider
+    | ClaudeProvider
+    | CodexProvider
+    | MuseProvider
+    | OpencodeProvider
+    | MagpieProvider
+    | PiProvider
+    | AntigravityProvider
+    | SakanaProvider
   >
   readonly events?: Layer.Layer<Events | PushBroadcast | WindowPush>
   readonly relay?: Relay.RelayOptions
-}
-
-export const noDictation: DictationCalls = {
-  prepare: Effect.die("dictation is not part of this test"),
-  transcribe: () => Effect.die("dictation is not part of this test"),
 }
 
 export const makeTestAppLayer = (

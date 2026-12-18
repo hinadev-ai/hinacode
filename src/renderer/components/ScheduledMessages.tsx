@@ -1,6 +1,6 @@
 import { useAutoAnimate } from "@formkit/auto-animate/react"
 import { startTransition, useState, useTransition } from "react"
-import { type ScheduledMessage, type Thread, toCheckoutTarget } from "../../shared/domain.ts"
+import { checkoutRef, type ScheduledMessage, type Thread, toCheckoutTarget } from "../../shared/domain.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { promptWithComments } from "../lib/lineComments.ts"
 import { promptWithQuotes } from "../lib/replyQuote.ts"
@@ -161,7 +161,9 @@ export function ScheduledBar({
       useDrafts.getState().restore(thread.id, {
         text: message.text,
         attachments: message.attachments,
-        workspace: null,
+        workspace: message.workspace
+          ? { mode: message.workspace.mode, ref: checkoutRef(message.workspace.target) }
+          : null,
         comments: [],
         quotes: [],
       })

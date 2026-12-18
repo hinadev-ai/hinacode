@@ -43,13 +43,14 @@ import { MuseProvider } from "../agents/muse/index.ts"
 import { OpencodeProvider } from "../agents/opencode/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
+import { SakanaProvider } from "../agents/sakana/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import type { AgentProvider } from "../agents/provider.ts"
 import { registerIpc } from "../ipc.ts"
 import { RemoteAccess } from "../remote/access.ts"
 import { localAddresses } from "../network.ts"
 import { unusedLoopbackPort } from "../remote/testing.ts"
-import { makeTestAppLayer, noDictation } from "../testing.ts"
+import { makeTestAppLayer } from "../testing.ts"
 import { Artifacts } from "./Artifacts.ts"
 import { ClientSettings } from "./ClientSettings.ts"
 import { Environments, type ForwardedCall, LocalAddresses } from "./Environments.ts"
@@ -120,6 +121,7 @@ const providers = Layer.mergeAll(
   Layer.succeed(MagpieProvider, provider("magpie")),
   Layer.succeed(PiProvider, provider("pi")),
   Layer.succeed(AntigravityProvider, provider("antigravity")),
+  Layer.succeed(SakanaProvider, provider("sakana")),
 )
 
 const makeCloudEvents = () => {
@@ -247,7 +249,7 @@ beforeAll(async () => {
       yield* Effect.never
     }).pipe(Effect.scoped),
   )
-  registerIpc(desktop, appUrl, () => {}, noDictation)
+  registerIpc(desktop, appUrl, () => {})
 })
 
 afterAll(async () => {

@@ -13,7 +13,7 @@ function rank(label: string) {
 export function ChordKeys({ chord }: { chord: string }) {
   const keys = formatForDisplay(chord, { parts: true }).toSorted((a, b) => rank(a) - rank(b))
   return (
-    <KbdGroup>
+    <KbdGroup className="relative">
       <span className="sr-only">{formatForDisplay(chord, { useSymbols: false })}</span>
       {keys.map((label) => (
         <Kbd key={label} aria-hidden>

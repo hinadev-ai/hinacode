@@ -1,5 +1,14 @@
+import { SpinnerIcon, UploadIcon } from "@hinacode/icons"
 import { cn } from "cn"
-import { type KeyboardEvent, type PointerEvent, type RefObject, useEffect, useRef } from "react"
+import {
+  type DragEvent,
+  type KeyboardEvent,
+  type PointerEvent,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from "react"
 import type {
   AgentAction,
   DeviceCommand,
@@ -21,6 +30,10 @@ const pointOf = (event: Pick<MouseEvent, "offsetX" | "offsetY">, canvas: HTMLCan
 
 const delta = (value: number) => Math.min(10000, Math.max(-10000, value))
 
+const carriesFiles = (event: DragEvent<HTMLElement>) => event.dataTransfer.types.includes("Files")
+
+const isInstallablePath = (path: string) => /\.(app|apk)\/?$/i.test(path)
+
 interface DeviceScreenProps {
   readonly canvasRef: RefObject<HTMLCanvasElement | null>
   readonly onCanvas: (canvas: HTMLCanvasElement | null) => void
@@ -33,11 +46,13 @@ interface DeviceScreenProps {
   readonly hardwareKeyboard: boolean
   readonly stalled: boolean
   readonly picking: boolean
+  readonly installing?: boolean
   readonly hintId: string
   readonly agentAction: ShownAgentAction | null
   readonly agentWaiting: AgentAction | null
   readonly onPick: (x: number, y: number) => void
   readonly onCancelPick: () => void
+  readonly onInstallPath?: (path: string) => void
 }
 
 export function DeviceScreen({
@@ -52,17 +67,21 @@ export function DeviceScreen({
   hardwareKeyboard,
   stalled,
   picking,
+  installing = false,
   hintId,
   agentAction,
   agentWaiting,
   onPick,
   onCancelPick,
+  onInstallPath,
 }: DeviceScreenProps) {
   const regionRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const pointerDown = useRef(false)
   const composing = useRef(false)
   const pressed = useRef(new Set<string>())
+  const dragDepth = useRef(0)
+  const [fileDrag, setFileDrag] = useState(false)
   const orientation = shape?.orientation ?? "portrait"
   const send = (command: DeviceCommand) => sessionRef.current?.command(command)
 
@@ -144,12 +163,43 @@ export function DeviceScreen({
     if (chunk) send({ kind: "text", text: chunk })
   }
 
+  const dropTarget = {
+    onDragEnter: (event: DragEvent<HTMLDivElement>) => {
+      if (!onInstallPath || !carriesFiles(event)) return
+      dragDepth.current += 1
+      setFileDrag(true)
+    },
+    onDragLeave: (event: DragEvent<HTMLDivElement>) => {
+      if (!onInstallPath || !carriesFiles(event)) return
+      dragDepth.current -= 1
+      if (dragDepth.current <= 0) {
+        dragDepth.current = 0
+        setFileDrag(false)
+      }
+    },
+    onDragOver: (event: DragEvent<HTMLDivElement>) => {
+      if (onInstallPath && carriesFiles(event)) event.preventDefault()
+    },
+    onDrop: (event: DragEvent<HTMLDivElement>) => {
+      if (!onInstallPath || !carriesFiles(event)) return
+      event.preventDefault()
+      dragDepth.current = 0
+      setFileDrag(false)
+      const paths = [...event.dataTransfer.files]
+        .map((file) => window.hinacode.pathForFile(file))
+        .filter((path) => path !== "")
+      const candidate = paths.find(isInstallablePath) ?? paths[0]
+      if (candidate) onInstallPath(candidate)
+    },
+  }
+
   return (
     <div
       ref={regionRef}
       role="application"
       aria-label={m.devices_screen({ name })}
       aria-describedby={hintId}
+      {...dropTarget}
       className={cn(
         "relative min-h-0 flex-1 rounded-xl outline-offset-2",
         control === "user" && "outline-2 outline-working",
@@ -179,6 +229,18 @@ export function DeviceScreen({
           </output>
         )}
       </DeviceFrame>
+      {fileDrag && (
+        <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 rounded-xl bg-background/85 p-6 text-center outline-2 -outline-offset-6 outline-working outline-dashed">
+          <UploadIcon aria-hidden className="size-6 text-foreground" />
+          <p className="text-sm text-pretty text-foreground">{m.devices_drop_install({ name })}</p>
+        </div>
+      )}
+      {!fileDrag && installing && (
+        <output className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 rounded-xl bg-background/75 p-6 text-center">
+          <SpinnerIcon aria-hidden className="size-5 animate-spin text-foreground motion-reduce:animate-none" />
+          <span className="text-xs text-foreground">{m.devices_installing_app({ name })}</span>
+        </output>
+      )}
       {/* FIXME: Chromium turns off non-Latin input methods in a password field */}
       <input
         ref={inputRef}

@@ -12,6 +12,7 @@ import { MuseProvider } from "../agents/muse/index.ts"
 import { OpencodeProvider } from "../agents/opencode/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
+import { SakanaProvider } from "../agents/sakana/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import type { AgentProvider } from "../agents/provider.ts"
 import * as Db from "../db/client.ts"
@@ -160,6 +161,7 @@ const agents = runnerLayer.pipe(
       Layer.succeed(MagpieProvider, provider("magpie")),
       Layer.succeed(PiProvider, provider("pi")),
       Layer.succeed(AntigravityProvider, provider("antigravity")),
+      Layer.succeed(SakanaProvider, provider("sakana")),
       Secrets.layer.pipe(Layer.provide(Secrets.noKeyring)),
       Layer.succeed(ThreadNaming, { nameFromPrompt: () => Effect.void, regenerateTitle: () => Effect.die("unused") }),
     ),

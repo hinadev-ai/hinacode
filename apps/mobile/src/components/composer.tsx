@@ -138,6 +138,10 @@ function useCompletions(
   return { commands: [...artifactSkillCommands, ...listedCommands], files: listedFiles, threads }
 }
 
+// oxlint-disable-next-line hinacode/no-comments
+// Stop takes the place of Send as soon as the turn starts, so the second tap of a double tap lands on it.
+const DOUBLE_TAP_MS = 500
+
 export function Composer({ thread }: { thread: Thread }) {
   const theme = useTheme()
   const hasText = useDrafts((state) => (state.byThreadId[thread.id] ?? "").trim() !== "")
@@ -146,6 +150,7 @@ export function Composer({ thread }: { thread: Thread }) {
   const [staging, setStaging] = useState(false)
   const connected = useConnection((state) => state.status === "connected")
   const [focused, setFocused] = useState(false)
+  const sentAt = useRef(0)
   const [error, setError] = useState<string | null>(null)
   const unstarted = useUnstarted(thread)
   const server = useThreadServer(thread.id)?.id
@@ -158,6 +163,7 @@ export function Composer({ thread }: { thread: Thread }) {
   useAtomSubscribe(modelsLoadAtom(server, thread.provider), reportFailure(setError))
 
   const stop = async () => {
+    if (Date.now() - sentAt.current < DOUBLE_TAP_MS) return
     setError(null)
     try {
       await call("threads.interrupt", { threadId: thread.id })
@@ -172,6 +178,7 @@ export function Composer({ thread }: { thread: Thread }) {
     const sent = useDrafts.getState().take(thread.id)
     const prompt = sent.text.trim()
     if (prompt === "" && sent.images.length === 0) return useDrafts.getState().restore(thread.id, sent)
+    sentAt.current = Date.now()
     const attachments = sent.images.map((image) => image.attachment)
     const workspace = unstarted ? useDrafts.getState().workspaces[thread.id] : undefined
     const sendingLabel = prompt || attachments.map(({ name }) => name).join(", ")
@@ -645,6 +652,7 @@ export const providers: Record<ProviderId, { label: string; icon: IconName }> = 
   magpie: { label: copy("mobile_provider_magpie"), icon: "MagpieMark" },
   pi: { label: copy("mobile_provider_pi"), icon: "PiMark" },
   antigravity: { label: copy("mobile_provider_antigravity"), icon: "AntigravityMark" },
+  sakana: { label: copy("mobile_provider_sakana"), icon: "SakanaMark" },
 }
 
 const effortLabels: Record<string, string> = {

@@ -363,7 +363,7 @@ export function FileChangeRow({ path }: { path: string }) {
 
 const styles = StyleSheet.create({
   row: { minHeight: ROW_HEIGHT, flexDirection: "row", alignItems: "center", gap: 8 },
-  groupRow: { minHeight: ROW_HEIGHT, flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 6 },
+  groupRow: { minHeight: ROW_HEIGHT, flexDirection: "row", alignItems: "center", alignSelf: "flex-start", maxWidth: "100%", gap: 6 },
   label: { flexShrink: 1, fontSize: 13 },
   duration: { fontSize: 13 },
   tabular: { fontVariant: ["tabular-nums"] },
@@ -382,7 +382,7 @@ const styles = StyleSheet.create({
   block: { borderRadius: radius.sm, padding: 8 },
   codeHeader: { flexDirection: "row", alignItems: "flex-start", gap: 6 },
   outputHeader: { flexDirection: "row", alignItems: "center", gap: 6 },
-  codeFlex: { flex: 1 },
+  codeFlex: { flex: 1, minWidth: 0 },
   code: { fontFamily: mono, fontSize: 12, lineHeight: 17 },
   commandOutput: { marginTop: 8 },
   reasoning: { fontSize: 13, lineHeight: 19 },

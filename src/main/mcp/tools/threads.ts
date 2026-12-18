@@ -9,6 +9,7 @@ import { Events } from "../../services/Events.ts"
 import { Projects } from "../../services/Projects.ts"
 import { PullRequests } from "../../services/PullRequests.ts"
 import { Search } from "../../services/Search.ts"
+import { Settle } from "../../services/Settle.ts"
 import { Threads } from "../../services/Threads.ts"
 import { Worktrees } from "../../services/Worktrees.ts"
 import {
@@ -31,7 +32,7 @@ export const WAIT_LIMIT = Duration.minutes(4)
 
 const TargetThreadId = Schema.String.annotate({
   description:
-    "Id of a thread in this project, on this machine or on another of the user's machines, or of a thread this thread created in another project on this machine.",
+    "Id of a thread in this project, on this machine or on another of the user's machines, or of a thread that this thread, or in a bot any of its chats, created in another project on this machine.",
 })
 const AnyThreadId = Schema.String.annotate({
   description: "Id of a thread in any project on this machine, or in this project on another of the user's machines.",
@@ -74,7 +75,7 @@ export const ThreadTools = Toolkit.make(
   }),
   McpTool.make("list_threads", {
     description:
-      "List the threads in this project that are not archived: id, title, status, provider, model, who created it, and its worktree branch. `self` marks this thread. Threads this thread created in other projects on this machine are included, with their `project`. Threads of the same GitHub repository on the user's other machines are included, with the `machine` they run on.",
+      "List the threads in this project that are not archived: id, title, status, provider, model, who created it, and its worktree branch. `self` marks this thread. Threads that this thread, or in a bot any of its chats, created in other projects on this machine are included, with their `project`. Threads of the same GitHub repository on the user's other machines are included, with the `machine` they run on.",
   }),
   McpTool.make("search_threads", {
     description:
@@ -102,7 +103,7 @@ export const ThreadTools = Toolkit.make(
   }),
   McpTool.make("send_to_thread", {
     description:
-      "Send a message to another thread of this project, on this machine or on another of the user's machines, or to a thread this thread created in another project. A running thread gets it as steering input in its current turn; an idle one starts a new turn with it. Call wait_for_thread for its reply. `effort` applies from this message on. `model` can only change before the thread's first turn starts.",
+      "Send a message to another thread of this project, on this machine or on another of the user's machines, or to a thread that this thread, or in a bot any of its chats, created in another project. A running thread gets it as steering input in its current turn; an idle one starts a new turn with it. Call wait_for_thread for its reply. `effort` applies from this message on. `model` can only change before the thread's first turn starts.",
     parameters: Schema.Struct({
       threadId: TargetThreadId,
       prompt: Schema.String.annotate({ description: "The user message to send." }),
@@ -112,8 +113,12 @@ export const ThreadTools = Toolkit.make(
   }),
   McpTool.make("stop_thread", {
     description:
-      "Interrupt the running turn of another thread in this project, on this machine or on another of the user's machines, or of a thread this thread created in another project. Does nothing if it is idle.",
+      "Interrupt the running turn of another thread in this project, on this machine or on another of the user's machines, or of a thread that this thread, or in a bot any of its chats, created in another project. Does nothing if it is idle.",
     parameters: Schema.Struct({ threadId: TargetThreadId }),
+  }),
+  McpTool.make("settle_thread", {
+    description:
+      "Settle this thread when your current turn ends, to move it out of the user's active threads once the work is finished and nothing waits on the user, such as when its pull request merged or the question is answered. Settling stops this thread's terminals, dev servers, background tasks and sub-agents. A new message from the user reopens it. Fails in a side chat or if the user pinned this thread. Nothing settles if another message starts a turn first.",
   }),
 )
 
@@ -126,8 +131,16 @@ export const threadToolsLayer = ThreadTools.toLayer(
     const pullRequests = yield* PullRequests
     const projects = yield* Projects
     const search = yield* Search
+    const settle = yield* Settle
     const peers = yield* Peers
     const { identity } = yield* RemoteAccess
+
+    const createdByCaller = (caller: Thread, all: ReadonlyArray<Thread>) =>
+      Effect.gen(function* () {
+        if ((yield* projects.get(caller.projectId)).kind !== "bot") return new Set([`thread:${caller.id}`])
+        const chats = all.filter((thread) => thread.projectId === caller.projectId)
+        return new Set([caller, ...chats].map((chat) => `thread:${chat.id}`))
+      })
 
     const projectThread = (targetId: string) =>
       Effect.gen(function* () {
@@ -137,7 +150,10 @@ export const threadToolsLayer = ThreadTools.toLayer(
           .pipe(
             Effect.catchTag("NotFoundError", () => Effect.fail({ message: `Thread ${targetId} no longer exists.` })),
           )
-        if (target.projectId !== caller.projectId && target.createdBy !== `thread:${caller.id}`) {
+        if (
+          target.projectId !== caller.projectId &&
+          !(yield* createdByCaller(caller, yield* threads.list)).has(target.createdBy)
+        ) {
           return yield* Effect.fail({ message: `Thread ${targetId} is not in this project.` })
         }
         return target
@@ -372,9 +388,9 @@ export const threadToolsLayer = ThreadTools.toLayer(
               .filter((worktree) => worktree.status !== "removed")
               .map((worktree) => [worktree.id, worktree.branch]),
           )
-          const createdHere = `thread:${threadId}`
+          const createdHere = yield* createdByCaller(caller, all)
           const local = all.filter(
-            (thread) => thread.projectId === caller.projectId || thread.createdBy === createdHere,
+            (thread) => thread.projectId === caller.projectId || createdHere.has(thread.createdBy),
           )
           const labels = local.some((thread) => thread.projectId !== caller.projectId)
             ? yield* projectLabels(projects)
@@ -482,6 +498,20 @@ export const threadToolsLayer = ThreadTools.toLayer(
           } = yield* peerThread(targetId)
           yield* here ? runner.interrupt(targetId) : peers.ask("threads.interrupt", { threadId: targetId })
           return `Interrupted thread ${targetId}.`
+        }),
+      settle_thread: () =>
+        Effect.gen(function* () {
+          const self = yield* threads.get(yield* McpTool.CallingThread)
+          if (self.sideOf !== null) {
+            return yield* Effect.fail({
+              message: "A side chat has nothing to settle. Only its main thread can settle.",
+            })
+          }
+          if (self.pinnedAt !== null) {
+            return yield* Effect.fail({ message: "The user pinned this thread, so it stays open." })
+          }
+          yield* settle.settleAfterTurn(self.id)
+          return "This thread settles when your turn ends."
         }),
     })
   }),

@@ -238,7 +238,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 6,
   },
-  callText: { flex: 1, fontFamily: mono, fontSize: 13 },
+  callText: { flex: 1, minWidth: 0, fontFamily: mono, fontSize: 13 },
   header: { minHeight: LINE_HEIGHT, flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 12, paddingRight: 8 },
   progress: { fontSize: 13, fontVariant: ["tabular-nums"] },
   newest: { flex: 1, minWidth: 0, fontSize: 13 },
