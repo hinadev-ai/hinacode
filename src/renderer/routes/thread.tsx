@@ -55,6 +55,7 @@ export function ThreadRoute() {
   const expanded = useSidePanelExpanded()
   const toggleRef = useRef<HTMLButtonElement>(null)
   const inOtherWindow = useThreadWindows((state) => state.threadIds.has(threadId))
+  const splitInOtherWindow = useThreadWindows((state) => splitThreadId !== null && state.threadIds.has(splitThreadId))
   const splitContainerRef = useRef<HTMLDivElement>(null)
   const [draggingSplit, setDraggingSplit] = useState(false)
   useMarkSeen(threadId)
@@ -65,7 +66,7 @@ export function ThreadRoute() {
     return <p className="m-auto text-sm text-muted-foreground">{m.thread_not_found()}</p>
   }
 
-  const splitActive = !expanded && splitThread !== undefined && splitThread.id !== thread.id
+  const splitActive = !expanded && splitThread !== undefined && splitThread.id !== thread.id && !splitInOtherWindow
 
   const ratioForClientX = (clientX: number): number | null => {
     const rect = splitContainerRef.current?.getBoundingClientRect()

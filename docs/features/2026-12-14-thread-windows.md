@@ -59,7 +59,7 @@ Approvals, questions and queued messages need no change. They are thread state o
 
 ## Out of scope
 
-- Several threads in one secondary window. One thread per window covers the multi-monitor case with the least new UI.
+- Several threads in one secondary window. One thread per window covers the multi-monitor case with the least new UI. Workspace tabs and the split view stay in the main window, which hides the split pane while its thread is popped out.
 - Popping out a draft thread that has not been sent yet. It exists only in the main window's memory, so the menu item and header button stay hidden until the first message.
 - The phone app and the web client. They keep their single view.
 
