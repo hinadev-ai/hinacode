@@ -123,14 +123,19 @@ export const botItemsAtom = familyOf((environment: EnvironmentId, projectId: str
 
 const noItems: ReadonlyArray<BotItem> = []
 
-export const askingItemsAtom = Atom.make((get): ReadonlyArray<BotItem> => {
+export const askingBotsAtom = Atom.make((get): ReadonlySet<string> => {
   const projects = AsyncResult.getOrElse(get(projectsAtom), () => [])
-  return projects
-    .filter((project) => project.kind === "bot")
-    .flatMap((project) =>
-      AsyncResult.getOrElse(get(botItemsAtom(project.environmentId ?? null, project.id)), () => noItems),
-    )
-    .filter((item) => item.status === "needs_you")
+  return new Set(
+    projects
+      .filter(
+        (project) =>
+          project.kind === "bot" &&
+          AsyncResult.getOrElse(get(botItemsAtom(project.environmentId ?? null, project.id)), () => noItems).some(
+            (item) => item.status === "needs_you",
+          ),
+      )
+      .map((project) => project.id),
+  )
 })
 
 export const answerBotAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"bots.answer">>) =>

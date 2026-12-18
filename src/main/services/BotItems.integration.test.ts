@@ -20,6 +20,7 @@ import { seedThread } from "../db/testing.ts"
 import { makeTestAppLayer } from "../testing.ts"
 import { BotItems } from "./BotItems.ts"
 import { Events, PushBroadcast, WindowPush } from "./Events.ts"
+import { Settle } from "./Settle.ts"
 import { Threads } from "./Threads.ts"
 
 const base = mkdtempSync(join(tmpdir(), "kk-bot-items-"))
@@ -125,7 +126,7 @@ layer(makeTestAppLayer(join(base, "hinacode.sqlite"), { providers, events: recor
     }),
   )
 
-  it.effect("an answer resumes the item and reaches the thread that asked", () =>
+  it.effect("an answer resumes the item and reaches the bot's chat", () =>
     Effect.gen(function* () {
       const items = yield* BotItems
       const { projectId, threadId } = yield* seedBot
@@ -166,13 +167,13 @@ layer(makeTestAppLayer(join(base, "hinacode.sqlite"), { providers, events: recor
     }),
   )
 
-  it.effect("an answer goes to a new chat in the bot when the thread that asked is gone", () =>
+  it.effect("an answer opens a fresh chat after a reset", () =>
     Effect.gen(function* () {
       const items = yield* BotItems
       const sql = yield* SqlClient.SqlClient
       const { projectId, threadId } = yield* seedBot
       const { number } = yield* items.save({ projectId, threadId, title: "Rename", question: "Which name?" })
-      yield* sql`DELETE FROM thread WHERE id = ${threadId}`
+      yield* sql`UPDATE thread SET status = 'archived' WHERE id = ${threadId}`
 
       const answered = yield* items.answer({ projectId, number, question: "Which name?", text: "Orca" })
 
@@ -181,6 +182,24 @@ layer(makeTestAppLayer(join(base, "hinacode.sqlite"), { providers, events: recor
       expect(received.threadId).not.toBe(threadId)
       expect(answered.threadId).toBe(received.threadId)
       expect((yield* (yield* Threads).get(received.threadId)).projectId).toBe(projectId)
+    }),
+  )
+
+  it.effect("a reset keeps the new chat out of Settled while the question is open, and the answer reaches it", () =>
+    Effect.gen(function* () {
+      const items = yield* BotItems
+      const sql = yield* SqlClient.SqlClient
+      const { projectId, threadId } = yield* seedBot
+      const { number } = yield* items.save({ projectId, threadId, title: "Rename", question: "Which name?" })
+      yield* sql`UPDATE thread SET status = 'archived' WHERE id = ${threadId}`
+      const { threadId: current } = yield* seedThread({ rootPath: "/unused", projectId })
+      yield* sql`UPDATE thread SET updated_at = ${"2020-01-01T00:00:00.000Z"} WHERE id = ${current}`
+
+      yield* Settle.use((settle) => settle.sweep)
+      expect((yield* (yield* Threads).get(current)).settledAt).toBeNull()
+
+      yield* items.answer({ projectId, number, question: "Which name?", text: "Orca" })
+      expect((yield* Queue.take(delivered)).threadId).toBe(current)
     }),
   )
 

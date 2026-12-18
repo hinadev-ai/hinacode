@@ -20,6 +20,7 @@ import { callPromise } from "../lib/rpc.ts"
 import { type Cloud, isStale, useCloud, useThreadEnvironment } from "../lib/environments.ts"
 import { useSettings } from "../lib/settings.ts"
 import { useNow } from "../lib/useNow.ts"
+import { useBotName } from "../lib/useIsChat.ts"
 import { m } from "../paraglide/messages.js"
 import { useDrafts } from "../stores/drafts.ts"
 import { usePullRequests } from "../stores/pullRequests.ts"
@@ -221,6 +222,7 @@ export function ThreadMenu({ thread, menu, trigger, children, align, deleteSide 
   const links = usePullRequests((state) => state.byThreadId[thread.id]) ?? noLinks
   const snoozedUntil = useSnoozedUntil(thread)
   const busy = isThreadBusy(thread.status)
+  const isBot = useBotName(thread.projectId) !== null
   const { archived, reopenable, pinned, worktree, triggerRef } = menu
   const watched = links.filter((link) => link.watch !== null)
   const enter = (next: ThreadMenuMode) => () => menu.setMode(next)
@@ -239,15 +241,19 @@ export function ThreadMenu({ thread, menu, trigger, children, align, deleteSide 
               <PlusIcon aria-hidden />
               {m.workspace_tab_open_new()}
             </DropdownMenuItem>
-            <DropdownMenuItem onClick={enter("renaming")}>
-              <PencilIcon aria-hidden />
-              {m.sidebar_thread_rename()}
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => void menu.regenerateTitle()}>
-              <RefreshIcon aria-hidden />
-              {m.sidebar_thread_regenerate_title()}
-            </DropdownMenuItem>
-            {forksSessions[thread.provider] && (
+            {!isBot && (
+              <>
+                <DropdownMenuItem onClick={enter("renaming")}>
+                  <PencilIcon aria-hidden />
+                  {m.sidebar_thread_rename()}
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => void menu.regenerateTitle()}>
+                  <RefreshIcon aria-hidden />
+                  {m.sidebar_thread_regenerate_title()}
+                </DropdownMenuItem>
+              </>
+            )}
+            {!isBot && forksSessions[thread.provider] && (
               <DropdownMenuItem disabled={busy} onClick={() => void menu.fork()}>
                 <ForkIcon aria-hidden />
                 {m.sidebar_thread_fork()}
@@ -314,18 +320,22 @@ export function ThreadMenu({ thread, menu, trigger, children, align, deleteSide 
                 {m.sidebar_thread_settle()}
               </DropdownMenuItem>
             )}
-            {!archived && (
+            {!archived && !isBot && (
               <DropdownMenuItem disabled={busy} onClick={() => void menu.archive()}>
                 <ArchiveIcon aria-hidden />
                 {m.sidebar_thread_archive()}
               </DropdownMenuItem>
             )}
           </DropdownMenuGroup>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem variant="destructive" disabled={busy || isStale(cloud)} onClick={enter("delete")}>
-            <TrashIcon aria-hidden />
-            {m.sidebar_thread_delete()}
-          </DropdownMenuItem>
+          {(!isBot || archived) && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="destructive" disabled={busy || isStale(cloud)} onClick={enter("delete")}>
+                <TrashIcon aria-hidden />
+                {m.sidebar_thread_delete()}
+              </DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       <DeleteThreadPopover

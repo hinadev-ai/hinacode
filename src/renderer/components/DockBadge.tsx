@@ -7,10 +7,9 @@ import { threadFolder, type TrayThreadItem } from "../../shared/domain.ts"
 import { needsAttention, rowEmphasis, rowState } from "../../shared/threadStatus.ts"
 import { environmentOf } from "../lib/environments.ts"
 import { rowDetail } from "../lib/rowDetail.ts"
-import { callPromise, onPushEvent, projectsAtom, pullRequestAttentionsAtom } from "../lib/rpc.ts"
+import { askingBotsAtom, callPromise, onPushEvent, projectsAtom, pullRequestAttentionsAtom } from "../lib/rpc.ts"
 import { inBrowser } from "../lib/runtime.ts"
 import { dismissThreadNotification } from "../lib/threadNotifications.ts"
-import { useAskingThreads } from "../lib/useAskingThreads.ts"
 import { useNow } from "../lib/useNow.ts"
 import { m } from "../paraglide/messages.js"
 import { router } from "../router.tsx"
@@ -49,7 +48,7 @@ const useTraySummary = () => {
   const links = usePullRequests((state) => state.byThreadId)
   const locale = useLocale((state) => state.locale)
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
-  const asking = useAskingThreads()
+  const asking = useAtomValue(askingBotsAtom)
   const pullRequests = useAtomValue(
     pullRequestAttentionsAtom(
       threads.map((thread) => [
@@ -71,7 +70,7 @@ const useTraySummary = () => {
       (background[thread.id]?.length ?? 0) > 0,
       unseen[thread.id],
       pullRequests[index],
-      asking.has(thread.id),
+      asking.has(thread.projectId),
     )
     const emphasis = rowEmphasis[state]
     if (emphasis !== "attention" && emphasis !== "working") continue

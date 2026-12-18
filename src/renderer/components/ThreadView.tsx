@@ -23,6 +23,7 @@ import { ApprovalCard } from "./ApprovalCard.tsx"
 import { CloudNotice } from "./CloudNotice.tsx"
 import { Composer, ComposerNotices } from "./Composer.tsx"
 import { ThreadEnvironmentSwitch, ThreadProjectSwitch } from "./ComposerControls.tsx"
+import { BotQuestions } from "./sidePanel/BotView.tsx"
 import { FindBar } from "./FindBar.tsx"
 import { FindPatternContext } from "./FindHighlight.tsx"
 import { EmptyThread, MessageList } from "./MessageList.tsx"
@@ -70,9 +71,11 @@ export function ThreadView({ thread, agent, actions, overlay }: ThreadViewProps)
     const history = state.byThread[thread.id]
     return agent === undefined && history?.status === "ready" && history.messages.length === 0
   })
+  const botName = useBotName(thread.projectId)
   const notices = (
     <>
       <PendingRequests thread={thread} />
+      {botName !== null && <BotQuestions thread={thread} />}
       <ThreadStateNotice key={thread.id} thread={thread} />
       <CloudNotice threadId={thread.id} />
     </>
@@ -154,14 +157,18 @@ function ThreadBreadcrumb({ thread, agent }: { thread: Thread; agent: string | u
           <ProviderIcon provider={thread.provider} />
           <span className="sr-only">{providerLabel[thread.provider]()}</span>
         </li>
-        {project && (
+        {project && project.kind !== "bot" && (
           <li dir="auto" className="max-w-48 shrink-0 truncate text-muted-foreground" title={projectName(project)}>
             {projectName(project)}
           </li>
         )}
         <li className="flex min-w-0 items-center gap-1.5">
-          {project && <Separator />}
-          {thread.status === "draft" ? (
+          {project && project.kind !== "bot" && <Separator />}
+          {project?.kind === "bot" ? (
+            <h1 dir="auto" className="truncate text-base font-semibold" title={project.name}>
+              {project.name}
+            </h1>
+          ) : thread.status === "draft" ? (
             <h1 dir="auto" className="truncate text-base font-semibold">
               {m.thread_draft_title()}
             </h1>

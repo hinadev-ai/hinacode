@@ -27,8 +27,7 @@ import { projectsAtom } from "../lib/rpc.ts"
 import { arrangeRows, deleteGroup, moveGroup, renameGroup, setGroupCollapsed } from "../lib/sidebarGroups.ts"
 import { useSidebarGroups } from "../lib/useSidebarGroups.ts"
 import { type InboxGroup, inboxGroup, rowState } from "../../shared/threadStatus.ts"
-import { pullRequestAttentionsAtom } from "../lib/rpc.ts"
-import { useAskingThreads } from "../lib/useAskingThreads.ts"
+import { askingBotsAtom, pullRequestAttentionsAtom } from "../lib/rpc.ts"
 import { useBackgroundTasks } from "../stores/backgroundTasks.ts"
 import { useSending } from "../stores/sending.ts"
 import { type Draft, hasContent, useDrafts } from "../stores/drafts.ts"
@@ -58,7 +57,7 @@ import { returnFocus, type SidebarTab, useUi } from "../stores/ui.ts"
 import { CloudMark } from "./CloudMark.tsx"
 import { GroupNameDialog } from "./GroupNameDialog.tsx"
 import { WorkspaceSash } from "./WorkspaceSash.tsx"
-import { BotDialog } from "./BotDialog.tsx"
+import { BotList } from "./bots/BotList.tsx"
 import { ProjectDialog } from "./ProjectDialog.tsx"
 import { ProjectIcon } from "./ProjectIcon.tsx"
 import {
@@ -136,8 +135,6 @@ export function Sidebar({
   const setQuery = useUi((state) => state.setSidebarQuery)
   const setSidebarWidth = useUi((state) => state.setSidebarWidth)
   const addProjectButtonRef = useRef<HTMLButtonElement>(null)
-  const newBotButtonRef = useRef<HTMLButtonElement>(null)
-  const [newBotOpen, setNewBotOpen] = useState(false)
   const router = useRouter()
 
   useEffect(() => router.subscribe("onResolved", () => setOverlayOpen(false)), [router, setOverlayOpen])
@@ -202,6 +199,7 @@ export function Sidebar({
             >
               <InboxTabTrigger />
               <SidebarTabTrigger value="threads" icon={ChatIcon} label={m.sidebar_tab_threads()} />
+              <SidebarTabTrigger value="bots" icon={RobotIcon} label={m.sidebar_tab_bots()} />
             </TabsList>
             <Link to="/settings" search={{ page: "routines" }} className={cn(sidebarTabClass, "flex items-center")}>
               <BoltIcon aria-hidden className="shrink-0" />
@@ -227,27 +225,15 @@ export function Sidebar({
               <SectionHeading
                 title={m.sidebar_projects()}
                 action={
-                  <>
-                    <Button
-                      ref={newBotButtonRef}
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={m.sidebar_new_bot()}
-                      title={m.sidebar_new_bot()}
-                      onClick={() => setNewBotOpen(true)}
-                    >
-                      <RobotIcon aria-hidden />
-                    </Button>
-                    <Button
-                      ref={addProjectButtonRef}
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={m.sidebar_add_project()}
-                      onClick={() => setAddProjectOpen(true)}
-                    >
-                      <FolderAddIcon aria-hidden />
-                    </Button>
-                  </>
+                  <Button
+                    ref={addProjectButtonRef}
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={m.sidebar_add_project()}
+                    onClick={() => setAddProjectOpen(true)}
+                  >
+                    <FolderAddIcon aria-hidden />
+                  </Button>
                 }
               />
               <ProjectList
@@ -255,6 +241,9 @@ export function Sidebar({
                 onAddProject={() => setAddProjectOpen(true)}
                 focusAfterDelete={addProjectButtonRef}
               />
+            </TabsContent>
+            <TabsContent value="bots" className="flex flex-col">
+              <BotList query={query.trim().toLocaleLowerCase()} />
             </TabsContent>
           </div>
         </ScrollArea>
@@ -267,7 +256,6 @@ export function Sidebar({
         environment={addProjectEnvironment}
         finalFocus={returnFocus}
       />
-      <BotDialog open={newBotOpen} onOpenChange={setNewBotOpen} finalFocus={newBotButtonRef} />
       {!compact && sidebarOpen && !replaced && (
         <WorkspaceSash
           label={m.sidebar_resize()}
@@ -490,14 +478,14 @@ function useInboxGroups(threads: ReadonlyArray<Thread>) {
     return [environmentOf(project), (links[thread.id] ?? []).map((link) => link.url)] as const
   })
   const attentions = useAtomValue(pullRequestAttentionsAtom(lookups))
-  const asking = useAskingThreads()
+  const asking = useAtomValue(askingBotsAtom)
   const entries = threads.map((thread, index) => {
     const state = rowState(
       thread.status,
       (background[thread.id]?.length ?? 0) > 0 || sending.has(thread.id),
       unseen[thread.id],
       attentions[index],
-      asking.has(thread.id),
+      asking.has(thread.projectId),
     )
     return { thread, group: inboxGroup(state, thread.settledAt) }
   })
@@ -814,7 +802,9 @@ function ProjectList({ query, onAddProject, focusAfterDelete }: ProjectListProps
   const projects = useAtomValue(projectsAtom)
   const refresh = useAtomRefresh(projectsAtom)
   const [listRef] = useAutoAnimate<HTMLUListElement>(projectListMotion)
-  const groups = groupProjects(useFilteredProjects(AsyncResult.getOrElse(projects, () => [])))
+  const groups = groupProjects(
+    useFilteredProjects(AsyncResult.getOrElse(projects, () => []).filter((project) => project.kind !== "bot")),
+  )
   const draftTitles = useDraftTitles()
   const shownKeys = useThreads(
     useShallow((state) =>
@@ -1035,8 +1025,6 @@ function ProjectGroup({ group, query, nested, focusAfterDelete }: ProjectGroupPr
               <CloudMark cloud={cloud} id={cloudMarkId} className="size-4" />
             ) : first.kind === "chats" ? (
               <ChatIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-            ) : first.kind === "bot" ? (
-              <RobotIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
             ) : (
               <FolderIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
             )}
