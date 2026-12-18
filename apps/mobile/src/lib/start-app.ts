@@ -6,6 +6,7 @@ import {
   networkChanged,
   onEvent,
   onRemembered,
+  readRememberedList,
   restoreAnswers,
   setDevice,
   setForeground,
@@ -15,8 +16,20 @@ import {
   useConnection,
 } from "@/lib/connection"
 import { deviceName, provideRandomValues } from "@/lib/device"
-import { clearAnswers, loadAnswers, loadDeviceKey, loadServers, saveAnswers, saveServers } from "@/lib/storage"
-import { addPairing, newServerId } from "@/lib/stored-target"
+import {
+  clearAnswers,
+  flushAnswers,
+  flushDocumentStorage,
+  loadAnswersSync,
+  loadDeviceKey,
+  loadDeviceKeySync,
+  loadPreferencesSync,
+  loadServers,
+  loadServersSync,
+  saveAnswers,
+  saveServers,
+} from "@/lib/storage"
+import { addPairing, newServerId, type StoredServer } from "@/lib/stored-target"
 import { isTranscriptPush, useMessages } from "@/stores/messages"
 import { usePreferences } from "@/stores/preferences"
 import { usePullRequests } from "@/stores/pull-requests"
@@ -42,21 +55,36 @@ export function renameServer(id: string, name: string) {
 }
 
 let started: Promise<void> | undefined
+let ready = false
 
-export const startApp = () => (started ??= start())
+export const isAppStarted = () => ready
 
-async function start() {
+export function startAppSync(): boolean {
+  if (ready) return true
+  if (started !== undefined) return false
   provideRandomValues()
+  const servers = loadServersSync()
+  const deviceKey = loadDeviceKeySync()
+  const preferences = loadPreferencesSync()
+  if (servers === null || deviceKey === null || preferences === null) return false
+  usePreferences.setState(preferences)
   followForeground()
-  const [servers, deviceKey] = await Promise.all([
-    loadServers(),
-    loadDeviceKey(),
-    usePreferences.getState().restore(),
-  ])
+  finishStart(servers, deviceKey)
+  ready = true
+  started = Promise.resolve()
+  return true
+}
+
+export const startApp = () => {
+  if (startAppSync()) return started!
+  return (started ??= start())
+}
+
+function finishStart(servers: readonly StoredServer[], deviceKey: Awaited<ReturnType<typeof loadDeviceKey>>) {
   setDevice({ key: deviceKey, name: deviceName })
   if (useConnection.getState().servers.length === 0) {
     setServers(servers)
-    void showLastLists(servers.map((server) => server.id))
+    showLastLists(servers.map((server) => server.id))
   }
   saveServerChanges()
   onRemembered((serverId, answers) => void saveAnswers(serverId, answers))
@@ -68,6 +96,18 @@ async function start() {
     if (state.watched !== previous.watched) setWatching([...state.watched])
   })
   pairFromLinks()
+}
+
+async function start() {
+  provideRandomValues()
+  followForeground()
+  const [servers, deviceKey] = await Promise.all([
+    loadServers(),
+    loadDeviceKey(),
+    usePreferences.getState().restore(),
+  ])
+  finishStart(servers, deviceKey)
+  ready = true
 }
 
 function saveServerChanges() {
@@ -86,6 +126,10 @@ function followForeground() {
   AppState.addEventListener("change", (state) => {
     if (state === "active" || state === "background") setForeground(state === "active")
     if (state === "active") void useRelayAccount.getState().sync()
+    else {
+      flushDocumentStorage()
+      flushAnswers()
+    }
   })
 }
 
@@ -134,14 +178,22 @@ function pairFromLinks() {
   Linking.addEventListener("url", ({ url }) => pairFrom(url))
 }
 
-async function showLastLists(serverIds: readonly string[]) {
-  const saved = await Promise.all(serverIds.map(loadAnswers))
-  serverIds.forEach((id, index) => {
-    const answers = saved[index]
-    if (answers) restoreAnswers(id, answers)
-  })
-  if (!saved.some(Boolean) || useThreads.getState().status === "ready") return
-  void useThreads.getState().load()
+function showLastLists(serverIds: readonly string[]) {
+  let restoredAny = false
+  for (const id of serverIds) {
+    const answers = loadAnswersSync(id)
+    if (answers === null) continue
+    restoreAnswers(id, answers)
+    restoredAny = true
+  }
+  if (!restoredAny) return
+  const projects = readRememberedList("projects.list")
+  const worktrees = readRememberedList("worktrees.list")
+  const threads = readRememberedList("threads.list")
+  if (projects !== null && worktrees !== null && threads !== null) {
+    useThreads.getState().hydrate(projects, worktrees, threads)
+  }
+  if (useThreads.getState().status === "loading") void useThreads.getState().load()
   void usePullRequests.getState().load()
 }
 
