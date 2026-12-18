@@ -7,6 +7,7 @@ import { m } from "../paraglide/messages.js"
 
 const LONGEST_RECORDING_MS = 5 * 60_000
 const HOLD_MS = 300
+const REMOUNT_GRACE_MS = 1000
 
 export type Dictation = { readonly threadId: string } & (
   | { readonly phase: "preparing"; readonly downloadPercent: number | null }
@@ -24,6 +25,19 @@ interface Session {
 export const useDictation = create<{ readonly current: Dictation | null }>()(() => ({ current: null }))
 
 let session: Session | null = null
+const shownComposers = new Map<string, number>()
+
+export const showComposer = (threadId: string) => {
+  shownComposers.set(threadId, (shownComposers.get(threadId) ?? 0) + 1)
+  return () => {
+    const left = (shownComposers.get(threadId) ?? 1) - 1
+    if (left > 0) return void shownComposers.set(threadId, left)
+    shownComposers.delete(threadId)
+    setTimeout(() => {
+      if (!shownComposers.has(threadId) && session?.threadId === threadId) void finishDictation()
+    }, REMOUNT_GRACE_MS)
+  }
+}
 
 const show = (current: Dictation | null) => useDictation.setState({ current })
 

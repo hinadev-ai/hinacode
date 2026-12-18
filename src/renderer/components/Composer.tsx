@@ -45,7 +45,7 @@ import { askSidechat, sidechatCommand, sidechatQuestion } from "../lib/sidechat.
 import { useDictationEnabled } from "../lib/settings.ts"
 import { useIsChat } from "../lib/useIsChat.ts"
 import { m } from "../paraglide/messages.js"
-import { finishDictation, startDictation, useDictation } from "../stores/dictation.ts"
+import { finishDictation, showComposer, startDictation, useDictation } from "../stores/dictation.ts"
 import { type Draft, emptyDraft, useDrafts } from "../stores/drafts.ts"
 import { trackSend } from "../stores/sending.ts"
 import { useMessages } from "../stores/messages.ts"
@@ -320,7 +320,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
       onError: setError,
     })
   }
-  useDictationRequests(thread.id, isSidechat, dictate)
+  useDictationRequests(thread.id, dictate)
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -339,7 +339,12 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   return (
     <div className="flex min-h-0 flex-col px-3 pb-3">
       <ComposerNotices>{children}</ComposerNotices>
-      <form data-composer-form onSubmit={onSubmit} className="flex max-h-[60cqh] min-h-0 shrink-0 flex-col">
+      <form
+        data-composer-form
+        data-thread-id={thread.id}
+        onSubmit={onSubmit}
+        className="flex max-h-[60cqh] min-h-0 shrink-0 flex-col"
+      >
         <ComposerRoot className="mx-auto flex min-h-0 max-w-3xl flex-col [--composer-edge:color-mix(in_oklab,var(--border)_60%,transparent)] has-[[data-slot=composer-bar]:focus-within]:[--composer-edge:var(--ring)]">
           <ActivityIndicator thread={thread}>
             <QueueBar thread={thread} onEdit={() => inputRef.current?.focus()} onError={setError} />
@@ -483,21 +488,16 @@ function useComposerRequests(
   return focusWhenReady
 }
 
-function useDictationRequests(threadId: string, isSidechat: boolean, onRequest: () => void) {
+function useDictationRequests(threadId: string, onRequest: () => void) {
   const dictate = useEffectEvent(onRequest)
   useEffect(
     () =>
       useUi.subscribe(({ dictationRequest }, previous) => {
-        if (dictationRequest !== previous.dictationRequest && dictationRequest?.inSidechat === isSidechat) dictate()
+        if (dictationRequest !== previous.dictationRequest && dictationRequest?.threadId === threadId) dictate()
       }),
-    [isSidechat],
-  )
-  useEffect(
-    () => () => {
-      if (useDictation.getState().current?.threadId === threadId) void finishDictation()
-    },
     [threadId],
   )
+  useEffect(() => showComposer(threadId), [threadId])
 }
 
 function DraftPreview({ text, placeholder }: { text: string; placeholder: string }) {

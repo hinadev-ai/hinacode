@@ -120,7 +120,7 @@ export interface UiState {
   readonly setGitGraphSplit: (split: number, persist?: boolean) => void
   readonly composerFocusRequest: number
   readonly interruptRequest: number
-  readonly dictationRequest: { readonly inSidechat: boolean } | null
+  readonly dictationRequest: { readonly threadId: string } | null
   readonly pickerRequest: { readonly picker: ComposerPicker; readonly inSidechat: boolean } | null
   readonly addProjectOpen: boolean
   readonly resourcesOpen: boolean
@@ -155,7 +155,7 @@ export interface UiState {
   readonly setChangesPath: (path: string | null) => void
   readonly requestComposerFocus: () => void
   readonly requestInterrupt: () => void
-  readonly requestDictation: () => void
+  readonly requestDictation: (threadId: string) => void
   readonly requestPicker: (picker: ComposerPicker) => void
   readonly setAddProjectOpen: (open: boolean, environment?: EnvironmentId) => void
   readonly setResourcesOpen: (open: boolean) => void
@@ -341,8 +341,7 @@ export const useUi = create<UiState>()((set, get) => ({
   setChangesPath: (changesPath) => set({ changesPath }),
   requestComposerFocus: () => set((state) => ({ composerFocusRequest: state.composerFocusRequest + 1 })),
   requestInterrupt: () => set((state) => ({ interruptRequest: state.interruptRequest + 1 })),
-  requestDictation: () =>
-    set({ dictationRequest: { inSidechat: document.activeElement?.closest("[data-sidechat]") != null } }),
+  requestDictation: (threadId) => set({ dictationRequest: { threadId } }),
   requestPicker: (picker) => {
     rememberOpener()
     set({ pickerRequest: { picker, inSidechat: document.activeElement?.closest("[data-sidechat]") != null } })

@@ -295,7 +295,10 @@ export const commands = [
     title: m.command_composer_dictate,
     run: (ctx) => {
       if (useDictation.getState().current !== null) return void finishDictation()
-      useUi.getState().requestDictation()
+      const focused = document.activeElement?.closest<HTMLElement>("[data-composer-form]")?.dataset["threadId"]
+      const threadId = focused ?? ctx.threadId
+      if (threadId === null) return
+      useUi.getState().requestDictation(threadId)
       if (!ctx.fromPalette) finishDictationOnRelease()
     },
     experiment: "dictation",
