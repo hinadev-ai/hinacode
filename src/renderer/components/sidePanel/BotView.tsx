@@ -102,7 +102,13 @@ function AskCard({ item, ask, environment }: AskCardProps) {
   const [text, setText] = useState("")
   const [error, answer, isPending] = useActionState(async (_: string | null, reply: string) => {
     try {
-      await answerBot({ environment, projectId: item.projectId, number: item.number, text: reply })
+      await answerBot({
+        environment,
+        projectId: item.projectId,
+        number: item.number,
+        question: ask.question,
+        text: reply,
+      })
       setText("")
       return null
     } catch (cause) {

@@ -11,21 +11,6 @@ const decodeSaved = Schema.decodeUnknownOption(Schema.fromJsonString(SavedThread
 export const parseSavedThreadWindows = (text: string): ReadonlyArray<SavedThreadWindow> =>
   Option.getOrElse(decodeSaved(text), () => [])
 
-const MIN_VISIBLE_PX = 64
-
-const overlap = (start: number, length: number, otherStart: number, otherLength: number) =>
-  Math.min(start + length, otherStart + otherLength) - Math.max(start, otherStart)
-
-export const reachableBounds = (bounds: Bounds | null, workAreas: ReadonlyArray<Bounds>): Bounds | null =>
-  bounds !== null &&
-  workAreas.some(
-    (area) =>
-      overlap(bounds.x, bounds.width, area.x, area.width) >= MIN_VISIBLE_PX &&
-      overlap(bounds.y, bounds.height, area.y, area.height) >= MIN_VISIBLE_PX,
-  )
-    ? bounds
-    : null
-
 interface ThreadWindow {
   isDestroyed(): boolean
   getNormalBounds(): Bounds

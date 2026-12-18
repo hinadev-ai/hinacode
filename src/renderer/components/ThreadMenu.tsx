@@ -25,6 +25,7 @@ import { useDrafts } from "../stores/drafts.ts"
 import { usePullRequests } from "../stores/pullRequests.ts"
 import { useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
+import { threadTab, useWorkspaceTabs } from "../stores/workspaceTabs.ts"
 import { ArchiveDialog, useActiveWorktree } from "./ArchiveDialog.tsx"
 import { snoozeThread } from "./SnoozeDialog.tsx"
 import { opensInWindow } from "./ThreadWindowControls.tsx"
@@ -52,6 +53,7 @@ import {
   PencilIcon,
   PinIcon,
   PipIcon,
+  PlusIcon,
   RefreshIcon,
   SnoozeIcon,
   TrashIcon,
@@ -69,6 +71,7 @@ const forksSessions = {
   magpie: true,
   pi: false,
   antigravity: false,
+  sakana: true,
 } satisfies Record<ProviderId, boolean>
 
 const noLinks: ReadonlyArray<PullRequestLink> = []
@@ -239,6 +242,12 @@ export function ThreadMenu({ thread, menu, trigger, children, align, deleteSide 
                 {m.thread_open_window()}
               </DropdownMenuItem>
             )}
+            <DropdownMenuItem
+              onClick={() => useWorkspaceTabs.getState().open(threadTab(thread.id), { activate: false })}
+            >
+              <PlusIcon aria-hidden />
+              {m.workspace_tab_open_new()}
+            </DropdownMenuItem>
             <DropdownMenuItem onClick={enter("renaming")}>
               <PencilIcon aria-hidden />
               {m.sidebar_thread_rename()}

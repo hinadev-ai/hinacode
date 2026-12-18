@@ -12,6 +12,7 @@ const snapshot = (seq: number, ids: readonly string[]) => ({
   messages: ids.map((id) => message(id)),
   approvals: [],
   questions: [],
+  secretRequests: [],
 })
 const created = (seq: number, id: string) => ({ type: "message.created" as const, seq, message: message(id) })
 const history = () => useMessages.getState().byThread.t1

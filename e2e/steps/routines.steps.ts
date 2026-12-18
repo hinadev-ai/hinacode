@@ -1,18 +1,20 @@
 import { expect, type Page } from "@playwright/test"
-import { Then, When, type Names } from "../support/fixtures.ts"
+import { Given, Then, When, type Names } from "../support/fixtures.ts"
+import { routineAuthor } from "../../src/shared/domain.ts"
 import { rpc } from "../support/rpc.ts"
+import { SEEDED_AT } from "../support/seed.ts"
 
 const routineRow = (page: Page, names: Names, name: string) =>
   page.getByRole("listitem").filter({ has: page.getByText(names.of(name), { exact: true }) })
 
-const routineId = async (page: Page, names: Names, name: string) => {
+const findRoutine = async (page: Page, names: Names, name: string) => {
   const routine = (await rpc(page, "routines.list", undefined)).find((item) => item.name === names.of(name))
   if (!routine) throw new Error(`no routine named ${name} was created in this scenario`)
-  return routine.id
+  return routine
 }
 
 const deliver = async (page: Page, names: Names, name: string, secret: string) => {
-  const { url } = await rpc(page, "routines.webhook", { id: await routineId(page, names, name) })
+  const { url } = await rpc(page, "routines.webhook", { id: (await findRoutine(page, names, name)).id })
   const response = await fetch(url, {
     method: "POST",
     headers: { authorization: `Bearer ${secret}`, "content-type": "text/plain" },
@@ -75,6 +77,43 @@ Then("the run history of {string} links to the thread it started", async ({ app,
   await runs.getByRole("link", { name: "Open thread" }).first().click()
   await expect(app.page.getByRole("combobox", { name: "Message", exact: true })).toBeVisible()
 })
+
+Given(
+  "the routine {string} has the settled runs {string} and {string}",
+  async ({ app, names, seed, threadIds }, name: string, earlier: string, newest: string) => {
+    const routine = await findRoutine(app.page, names, name)
+    const run = { projectId: routine.projectId, createdBy: routineAuthor(routine.id), settledAt: SEEDED_AT }
+    threadIds.set(earlier, seed.thread({ ...run, title: names.of(earlier), createdAt: SEEDED_AT }))
+    threadIds.set(newest, seed.thread({ ...run, title: names.of(newest) }))
+    await app.page.evaluate(() => localStorage.setItem("hinacode.location", "/"))
+    await app.setWindow({ width: 1920, height: 1000, zoom: 1 })
+    await app.page.setViewportSize({ width: 1920, height: 1000 })
+    await app.reload()
+  },
+)
+
+const overviewRuns = (page: Page) =>
+  page.getByRole("complementary", { name: "Overview" }).getByRole("region", { name: "Runs" })
+
+const overviewRun = (page: Page, position: number) =>
+  overviewRuns(page)
+    .getByRole("listitem")
+    .nth(position - 1)
+    .getByRole("link")
+
+When("I open run {int} from the overview", async ({ app }, position: number) => {
+  await overviewRun(app.page, position).click()
+})
+
+Then(
+  "the overview lists {int} runs of {string}, with run {int} open",
+  async ({ app, names }, count: number, name: string, position: number) => {
+    const runs = overviewRuns(app.page)
+    await expect(runs.getByRole("listitem")).toHaveCount(count)
+    await expect(runs.getByRole("link", { name: names.of(name) })).toBeVisible()
+    await expect(overviewRun(app.page, position)).toHaveAttribute("aria-current", "page")
+  },
+)
 
 When("I get a new webhook secret for {string}", async ({ app, names, webhook }, name: string) => {
   const page = app.page

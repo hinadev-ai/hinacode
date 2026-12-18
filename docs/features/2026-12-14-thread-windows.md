@@ -18,8 +18,8 @@ A developer who runs several agents in parallel can watch only one thread at a t
 4. While a thread has its own window, the main window shows a placeholder in its place with two actions: "Show window" brings the window forward, and "Move back" closes it. The sidebar keeps listing the thread with its status.
 5. Closing a thread window returns the thread to the main window with its unsent draft.
 6. Archiving or deleting the thread closes its window. A restored window whose thread has not loaded yet, such as one on a remote machine that is still connecting, stays open until the thread arrives.
-7. Quitting HinaCode keeps the open thread windows. The next launch reopens them at the same position and size, unless the display they were on is gone, in which case they open at the default size.
-8. On Windows and Linux, closing the main window quits the app, and the thread windows come back on the next launch. On macOS the app stays running with the thread windows, as macOS apps do, and clicking the Dock icon reopens the main window.
+7. Quitting HinaCode keeps the open thread windows. The next launch reopens them at the same position and size, moved onto a display when the one they were on is gone.
+8. Closing the main window leaves the thread windows open. The tray's Show HinaCode item, the Dock icon on macOS, or launching HinaCode again reopens the main window.
 
 Keyboard path: `Mod+Alt+O` pops the current thread out. Inside a thread window the thread shortcuts work as in the main window (composer focus, side panel views, terminal, find, interrupt), and `Mod+W` closes the shown panel tab while focus is in the side panel, and the window otherwise, as in the main window. Shortcuts that switch threads or open app pages (palette, settings, next thread) do nothing in a thread window.
 
@@ -32,7 +32,7 @@ Keyboard path: `Mod+Alt+O` pops the current thread out. Inside a thread window t
 SavedThreadWindow = { threadId: string; bounds: { x; y; width; height } | null }
 ```
 
-The main process owns the registry of thread windows, keyed by thread id, built on the same open or focus pattern as `pullRequestWindows.ts`. It writes the file when a window opens, when the user closes one, and at quit or before an update installs, with the current bounds. Closing at quit leaves the file as it was, so the next launch can restore it. The file is decoded with a schema, and saved bounds are used only when they overlap a current display.
+The main process owns the registry of thread windows, keyed by thread id, built on the same open or focus pattern as `pullRequestWindows.ts`. It writes the file when a window opens, when the user closes one, and at quit or before an update installs, with the current bounds. Closing at quit leaves the file as it was, so the next launch can restore it. The file is decoded with a schema, and saved bounds are clamped onto a current display the same way as the main window's.
 
 A renderer learns its role from the `entry` query parameter the main process already passes to secondary windows: no entry is the main window, `/thread/<id>` is a thread window, `/thread/<id>/pull-request` is a pull request window.
 
@@ -59,13 +59,12 @@ Approvals, questions and queued messages need no change. They are thread state o
 
 ## Out of scope
 
-- Several threads in one secondary window, or a tiled multi-thread view. One thread per window covers the multi-monitor case with the least new UI.
-- Popping out a draft thread that has not been sent yet. It exists only in the main window's memory, so the menu item is disabled until the first message.
-- Restoring the main window's own position. It is unchanged by this feature.
+- Several threads in one secondary window. One thread per window covers the multi-monitor case with the least new UI.
+- Popping out a draft thread that has not been sent yet. It exists only in the main window's memory, so the menu item and header button stay hidden until the first message.
 - The phone app and the web client. They keep their single view.
 
 ## Verification
 
-- `src/main/threadWindows.test.ts` covers one window per thread, focus on reopen, persistence on open, close and quit, and the display check for saved bounds.
+- `src/main/threadWindows.test.ts` covers one window per thread, focus on reopen, persistence on open, close and quit, and restoring the saved list.
 - Renderer tests cover the draft partitioning across windows, the main window placeholder, and the menu item.
 - In the real app: pop a thread out, send a message and approve a request from the thread window, queue a message, close the window and see the draft back in the main window, quit and relaunch to see the window restored.

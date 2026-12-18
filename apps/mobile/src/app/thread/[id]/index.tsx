@@ -26,6 +26,7 @@ import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
 import { relativeTime } from "@/lib/relative-time"
 import type { Thread, ThreadStatus } from "@shared/domain.ts"
+import { pendingRequestCount } from "@shared/pendingRequests.ts"
 import { useMessages } from "@/stores/messages"
 import { useThreads } from "@/stores/threads"
 import { useUnseen } from "@/stores/unseen"
@@ -40,7 +41,7 @@ export default function ThreadScreen() {
   const thread = useThreads((state) => state.byId[id])
   const waiting = useMessages((state) => {
     const history = state.byThread[id]
-    return history?.status === "ready" && (history.approvals.length > 0 || history.questions.length > 0)
+    return history?.status === "ready" && pendingRequestCount(history) > 0
   })
   const loaded = useThreads((state) => state.status === "ready")
   const status = useThreadConnection(id)

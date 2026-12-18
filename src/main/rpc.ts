@@ -3,11 +3,13 @@ import { Cause, Effect, Option, Schema } from "effect"
 import { availableUpdates, installUpdate } from "./agents/updates.ts"
 import { binaryStatuses } from "./agents/binary.ts"
 import { bindKey, keyFor, probe } from "./agents/magpie/gateway.ts"
-import { MAGPIE_KEY_SECRET } from "../shared/providers.ts"
+import { probe as probeSakana } from "./agents/sakana/client.ts"
+import { MAGPIE_KEY_SECRET, SAKANA_KEY_SECRET } from "../shared/providers.ts"
 import { AgentError } from "./agents/provider.ts"
 import { compactMessage, previewTranscriptMessage, transcriptPage } from "../shared/compactTranscript.ts"
 import { compactSubagentWork, previewSubagentWork } from "../shared/subagents.ts"
 import type {
+  NativeNotification,
   NotificationPermission,
   Opener,
   OpenerId,
@@ -17,6 +19,7 @@ import type {
   PullRequestDetail,
   PullRequestListItem,
   Thread,
+  TrayThreadItem,
   WorkspaceChoice,
 } from "../shared/domain.ts"
 import { type RpcEnvelope, type RpcMethod, RpcMethods, type RpcRequest, type RpcResponse } from "../shared/contract.ts"
@@ -132,6 +135,12 @@ export interface DesktopCalls {
   readonly threadWindows: Effect.Effect<ReadonlyArray<string>>
   readonly setBadgeCount: (count: number) => Effect.Effect<void>
   readonly setColorScheme: (scheme: "dark" | "light" | "system") => Effect.Effect<void>
+  readonly setWindowTitle: (title: string, representedFilename: string | null) => Effect.Effect<void>
+  readonly syncTray: (payload: {
+    readonly attentionCount: number
+    readonly runningCount: number
+    readonly items: ReadonlyArray<TrayThreadItem>
+  }) => Effect.Effect<void>
   readonly emulateTouch: (webContentsId: number, enabled: boolean) => Effect.Effect<void>
   readonly touch: (webContentsId: number, touch: BrowserTouch) => Effect.Effect<void>
   readonly reveal: (path: string) => Effect.Effect<void>
@@ -145,6 +154,9 @@ export interface DesktopCalls {
   readonly exportArtifact: (request: ArtifactExportRequest) => Effect.Effect<string | null, HandlerError>
   readonly notificationPermission: Effect.Effect<NotificationPermission>
   readonly askNotificationPermission: (title: string, body: string) => Effect.Effect<PermissionRequestOutcome>
+  readonly showNotification: (request: NativeNotification) => Effect.Effect<boolean>
+  readonly closeNotification: (threadId: string) => Effect.Effect<void>
+  readonly testNotification: (title: string, body: string) => Effect.Effect<boolean>
 }
 
 type Handlers = {
@@ -228,6 +240,9 @@ const handlers: Handlers = {
     Events.use((events) => events.publish({ type: "thread.lineComment", threadId, comment })),
   "app.setBadgeCount": ({ count }, desktop) => desktop?.setBadgeCount(count) ?? Effect.void,
   "app.setColorScheme": (scheme, desktop) => desktop?.setColorScheme(scheme) ?? Effect.void,
+  "app.setWindowTitle": ({ title, representedFilename }, desktop) =>
+    desktop?.setWindowTitle(title, representedFilename) ?? Effect.void,
+  "app.syncTray": (payload, desktop) => desktop?.syncTray(payload) ?? Effect.void,
   "projects.list": () => Projects.use((projects) => projects.listWithRepositories),
   "projects.create": (input) => Projects.use((projects) => projects.create(input)),
   "projects.createBot": (input) => Bots.use((bots) => bots.create(input)),
@@ -441,6 +456,9 @@ const handlers: Handlers = {
   "notifications.permission": (_, desktop) => desktop?.notificationPermission ?? Effect.succeed("unknown" as const),
   "notifications.askPermission": ({ title, body }, desktop) =>
     desktop?.askNotificationPermission(title, body) ?? Effect.succeed("noAnswer" as const),
+  "notifications.show": (request, desktop) => desktop?.showNotification(request) ?? Effect.succeed(false),
+  "notifications.close": ({ threadId }, desktop) => desktop?.closeNotification(threadId) ?? Effect.void,
+  "notifications.test": ({ title, body }, desktop) => desktop?.testNotification(title, body) ?? Effect.succeed(false),
 
   "models.list": ({ provider }) => AgentRunner.use((runner) => runner.listModels(provider)),
   "agents.account": ({ provider, accountId, refresh }) =>
@@ -461,6 +479,11 @@ const handlers: Handlers = {
         if (keyFor(endpoint, saved) === null) yield* secrets.clear(MAGPIE_KEY_SECRET)
       }),
     ),
+  "sakana.test": ({ key }) =>
+    Effect.gen(function* () {
+      const saved = key === null ? yield* Secrets.use((secrets) => secrets.get(SAKANA_KEY_SECRET)) : Option.none()
+      return yield* probeSakana({ savedKey: Option.getOrNull(saved), typedKey: key })
+    }).pipe(Effect.mapError((error) => new AgentError({ provider: "sakana", message: error.message }))),
   "limits.list": () => AgentRunner.use((runner) => runner.limits),
   "accounts.list": () => AgentAccounts.use((accounts) => accounts.list),
   "accounts.create": (input) => AgentAccounts.use((accounts) => accounts.create(input)),

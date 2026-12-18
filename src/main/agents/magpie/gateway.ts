@@ -3,6 +3,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { Data, Effect, Option, Schema } from "effect"
 import { CLAUDE_EFFORT_LEVELS, type ModelInfo } from "../../../shared/agent.ts"
+import { claudeProxyEnv } from "../claude/gatewayEnv.ts"
 
 const DEFAULT_PORT = 3425
 const REQUEST_TIMEOUT_MS = 3000
@@ -161,56 +162,17 @@ export const magpieModelInfos = (models: ReadonlyArray<GatewayModel>): ReadonlyA
   )
 }
 
-const CLAUDE_TIER_VARIABLES = [
-  "ANTHROPIC_DEFAULT_OPUS_MODEL",
-  "ANTHROPIC_DEFAULT_SONNET_MODEL",
-  "ANTHROPIC_DEFAULT_HAIKU_MODEL",
-  "ANTHROPIC_DEFAULT_FABLE_MODEL",
-  "ANTHROPIC_SMALL_FAST_MODEL",
-  "CLAUDE_CODE_SUBAGENT_MODEL",
-]
-
-const CLAUDE_BYPASS_VARIABLES = [
-  "ANTHROPIC_API_KEY",
-  "CLAUDE_CODE_USE_BEDROCK",
-  "CLAUDE_CODE_USE_VERTEX",
-  "CLAUDE_CODE_USE_FOUNDRY",
-  "CLAUDE_CODE_USE_ANTHROPIC_AWS",
-  "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
-  "CLAUDE_CODE_USE_MANTLE",
-]
-
-const capabilities = (efforts: ReadonlyArray<string>) => [
-  "effort",
-  ...(efforts.includes("xhigh") ? ["xhigh_effort"] : []),
-  ...(efforts.includes("max") ? ["max_effort"] : []),
-]
-
-const ExtraBody = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
-
-const extraBody = (inherited: string | undefined, fast: boolean): Record<string, string> => {
-  const { speed: _, ...fields }: Readonly<Record<string, unknown>> = Option.getOrElse(
-    Schema.decodeUnknownOption(ExtraBody)(inherited),
-    () => ({}),
-  )
-  return { CLAUDE_CODE_EXTRA_BODY: JSON.stringify(fast ? { ...fields, speed: "fast" } : fields) }
-}
-
 export const claudeGatewayEnv = (
   { origin, key }: Pick<Connection, "origin" | "key">,
   model: GatewayModel,
   fast: boolean,
   inherited: string | undefined = process.env["CLAUDE_CODE_EXTRA_BODY"],
-): Record<string, string> => {
-  const efforts = claudeEfforts(model)
-  return {
-    ...Object.fromEntries(CLAUDE_BYPASS_VARIABLES.map((variable) => [variable, ""])),
-    ANTHROPIC_BASE_URL: origin,
-    ANTHROPIC_AUTH_TOKEN: key,
-    ...Object.fromEntries(CLAUDE_TIER_VARIABLES.map((variable) => [variable, model.id])),
-    ...(efforts.length > 0 && {
-      CLAUDE_CODE_MODEL_CAPABILITIES: `${model.id.toLowerCase()}=${capabilities(efforts).join(",")}`,
-    }),
-    ...extraBody(inherited, fast && hasFastMode(model)),
-  }
-}
+): Record<string, string> =>
+  claudeProxyEnv({
+    origin,
+    key,
+    model: model.id,
+    efforts: claudeEfforts(model),
+    fastMode: fast && hasFastMode(model),
+    inheritedExtraBody: inherited,
+  })

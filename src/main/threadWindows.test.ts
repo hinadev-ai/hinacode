@@ -1,11 +1,5 @@
 import { expect, test } from "@effect/vitest"
-import {
-  type Bounds,
-  parseSavedThreadWindows,
-  reachableBounds,
-  type SavedThreadWindow,
-  threadWindows,
-} from "./threadWindows.ts"
+import { type Bounds, parseSavedThreadWindows, type SavedThreadWindow, threadWindows } from "./threadWindows.ts"
 
 const PLACED: Bounds = { x: 1920, y: 40, width: 1000, height: 800 }
 const DISPLAY: Bounds = { x: 0, y: 0, width: 1920, height: 1080 }
@@ -87,13 +81,6 @@ test("restoring reopens each saved window where it was", () => {
     ["a", PLACED],
     ["b", null],
   ])
-})
-
-test("saved bounds are kept only while a display still shows the window", () => {
-  expect(reachableBounds(PLACED, [DISPLAY, { x: 1920, y: 0, width: 2560, height: 1440 }])).toBe(PLACED)
-  expect(reachableBounds(PLACED, [DISPLAY])).toBeNull()
-  expect(reachableBounds({ x: 1900, y: 40, width: 1000, height: 800 }, [DISPLAY])).toBeNull()
-  expect(reachableBounds(null, [DISPLAY])).toBeNull()
 })
 
 test("a missing or damaged save restores nothing", () => {

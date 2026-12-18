@@ -44,10 +44,10 @@ When("I compose the draft {string}", async ({ app }, text: string) => {
   await app.page.getByLabel("Message", { exact: true }).fill(text)
 })
 
-When("I steer the queued message now", async ({ app }) => {
+When("I send the queued message now", async ({ app }) => {
   await app.page
     .getByRole("list", { name: "Queued messages", exact: true })
-    .getByRole("button", { name: "Steer now", exact: true })
+    .getByRole("button", { name: "Send now", exact: true })
     .click()
 })
 

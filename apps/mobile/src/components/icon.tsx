@@ -92,9 +92,20 @@ import {
   XCircleFillIcon,
   XCircleIcon,
   type IconComponent,
+  type IconProps,
   Path,
   Svg,
 } from "@hinacode/icons"
+
+function SakanaMarkIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <Path d="M2.5 8.2C7.5 4.8 14.5 2.4 22.2 4.8C20.5 11.4 16.2 16.5 8.5 20.6" />
+      <Path d="M8.3 5.2C10.5 10.2 8.7 15.6 4.3 19.2" />
+      <Path d="M1.6 13.1C6.5 11.1 11.2 12.8 13.8 17.4" />
+    </Svg>
+  )
+}
 
 const hinacode = {
   Alert: AlertIcon,
@@ -160,6 +171,7 @@ const hinacode = {
   Question: QuestionIcon,
   Refresh: RefreshIcon,
   Robot: RobotIcon,
+  SakanaMark: SakanaMarkIcon,
   Search: SearchIcon,
   Settings: SettingsIcon,
   Shield: ShieldIcon,

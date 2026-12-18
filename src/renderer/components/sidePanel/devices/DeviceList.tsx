@@ -6,6 +6,7 @@ import {
   type Device,
   type DeviceHolder,
   type DeviceHost,
+  type DeviceLocale,
   type DevicePlatform,
   type Requirement,
   type SimulatorModel,
@@ -28,16 +29,47 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "../../ui/dropdown-menu.tsx"
+import { Input } from "../../ui/input.tsx"
 import { SkeletonList } from "../../ui/skeleton.tsx"
 import { IconAction, useVmAction } from "../TinyVmView.tsx"
 import { DeleteDeviceDialog } from "./DeleteDeviceDialog.tsx"
 import { DeviceChecklist } from "./DeviceChecklist.tsx"
 import { lastValue, useDeviceHub } from "./deviceHub.ts"
-import { ChevronDownIcon, PlusIcon, RefreshIcon, StopCircleIcon, TrashIcon } from "@hinacode/icons"
+import {
+  ChevronDownIcon,
+  CloseIcon,
+  GlobeIcon,
+  PlusIcon,
+  RefreshIcon,
+  SearchIcon,
+  StopCircleIcon,
+  TrashIcon,
+} from "@hinacode/icons"
 
 const STALE_HOLDER_MS = 2 * 60 * 1000
+
+const SIMULATOR_LOCALES: ReadonlyArray<DeviceLocale> = ["en-US", "ja-JP", "zh-TW", "zh-CN", "de-DE", "fr-FR", "es-ES"]
+
+function localeDisplayName(code: DeviceLocale) {
+  try {
+    return new Intl.DisplayNames([getLocale()], { type: "language" }).of(code) ?? code
+  } catch {
+    return code
+  }
+}
+
+const matchesQuery = (device: Device, needle: string) => {
+  if (needle === "") return true
+  return `${device.name} ${device.osVersion} ${device.platform}`.toLowerCase().includes(needle)
+}
 
 const stateOrder: Record<Device["state"], number> = { booted: 0, booting: 1, shutdown: 2 }
 
@@ -64,6 +96,7 @@ export function DeviceList({ thread }: { thread: Thread }) {
     if (!attached.has(device.id)) run(() => callPromise("device.attach", { threadId: thread.id, deviceId: device.id }))
   }
   const [deleting, setDeleting] = useState<Device | null>(null)
+  const [query, setQuery] = useState("")
   const remove = (device: Device) =>
     run(async () => {
       await callPromise("device.delete", { threadId: thread.id, deviceId: device.id })
@@ -74,12 +107,13 @@ export function DeviceList({ thread }: { thread: Thread }) {
       await callPromise("device.shutdown", { threadId: thread.id, deviceId: device.id })
       refresh()
     })
-  const create = (model: SimulatorModel) => {
+  const create = (model: SimulatorModel, locale?: DeviceLocale) => {
     select("new")
     run(async () => {
       const created = await callPromise("device.create", {
         threadId: thread.id,
         model: { deviceType: model.deviceType, runtime: model.runtime },
+        ...(locale !== undefined ? { locale } : {}),
       })
       const deviceId = threadDeviceId(created)
       if (deviceId && useDeviceTabs.getState().selected[thread.id] === "new") select(deviceId)
@@ -96,12 +130,42 @@ export function DeviceList({ thread }: { thread: Thread }) {
     })
   const hubOffline = useDeviceHub(thread.id)?.offline === true
   const lastHost = lastValue(host)
-  const sections = (value: DeviceHost) =>
-    (["ios", "android"] as const).map((platform) => (
+  const needle = query.trim().toLowerCase()
+  const sections = (value: DeviceHost) => {
+    if (needle !== "") {
+      const matching = (["ios", "android"] as const).filter(
+        (platform) =>
+          value[platform].kind === "ready" &&
+          value.devices.some((device) => device.platform === platform && matchesQuery(device, needle)),
+      )
+      if (matching.length === 0) {
+        return <p className="px-3 py-6 text-center text-xs text-muted-foreground">{m.devices_search_empty()}</p>
+      }
+      return matching.map((platform) => (
+        <PlatformSection
+          key={platform}
+          platform={platform}
+          host={value}
+          query={needle}
+          threadId={thread.id}
+          attached={attached}
+          pending={pending}
+          rechecking={host.waiting}
+          onAttach={attach}
+          onShutdown={shutdown}
+          onDelete={setDeleting}
+          onRelease={release}
+          onSetup={setUp}
+          onRecheck={refresh}
+        />
+      ))
+    }
+    return (["ios", "android"] as const).map((platform) => (
       <PlatformSection
         key={platform}
         platform={platform}
         host={value}
+        query=""
         threadId={thread.id}
         attached={attached}
         pending={pending}
@@ -114,6 +178,7 @@ export function DeviceList({ thread }: { thread: Thread }) {
         onRecheck={refresh}
       />
     ))
+  }
 
   return (
     <div className="flex min-h-0 flex-1 scrollbar-gutter-stable flex-col overflow-y-auto">
@@ -123,6 +188,27 @@ export function DeviceList({ thread }: { thread: Thread }) {
         )}
         <div className="flex-1" />
         <IconAction icon={RefreshIcon} label={m.devices_refresh()} onClick={refresh} disabled={host.waiting} />
+      </div>
+      <div className="relative flex shrink-0 items-center border-b border-border px-3 py-1.5">
+        <SearchIcon aria-hidden className="pointer-events-none absolute left-5 size-3.5 text-muted-foreground" />
+        <Input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          aria-label={m.devices_search_placeholder()}
+          placeholder={m.devices_search_placeholder()}
+          className="h-7 px-7 text-xs"
+        />
+        {query !== "" && (
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label={m.devices_remove()}
+            onClick={() => setQuery("")}
+            className="absolute right-4"
+          >
+            <CloseIcon aria-hidden />
+          </Button>
+        )}
       </div>
       {error && (
         <p role="alert" className="border-b border-border px-3 py-1.5 text-xs text-destructive">
@@ -164,8 +250,9 @@ function NewSimulatorMenu({
 }: {
   models: ReadonlyArray<SimulatorModel>
   disabled: boolean
-  onCreate: (model: SimulatorModel) => void
+  onCreate: (model: SimulatorModel, locale?: DeviceLocale) => void
 }) {
+  const [locale, setLocale] = useState<"" | DeviceLocale>("")
   const families = Map.groupBy(models, (model) => model.family)
   return (
     <DropdownMenu>
@@ -179,11 +266,38 @@ function NewSimulatorMenu({
         }
       />
       <DropdownMenuContent className="w-72">
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>
+            <GlobeIcon aria-hidden />
+            <span className="min-w-0 flex-1 truncate">{m.devices_locale_label()}</span>
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {locale === "" ? m.devices_locale_default() : locale}
+            </span>
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="w-56">
+            <DropdownMenuRadioGroup
+              value={locale}
+              onValueChange={(value) => setLocale(value === "" ? "" : (value as DeviceLocale))}
+            >
+              <DropdownMenuRadioItem value="">{m.devices_locale_default()}</DropdownMenuRadioItem>
+              {SIMULATOR_LOCALES.map((code) => (
+                <DropdownMenuRadioItem key={code} value={code}>
+                  <span className="min-w-0 flex-1 truncate">{localeDisplayName(code)}</span>
+                  <span className="shrink-0 font-mono text-2xs text-muted-foreground">{code}</span>
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+        <DropdownMenuSeparator />
         {[...families].map(([family, members]) => (
           <DropdownMenuGroup key={family}>
             {family && <DropdownMenuLabel>{family}</DropdownMenuLabel>}
             {members.map((model) => (
-              <DropdownMenuItem key={model.deviceType} onClick={() => onCreate(model)}>
+              <DropdownMenuItem
+                key={model.deviceType}
+                onClick={() => onCreate(model, locale === "" ? undefined : locale)}
+              >
                 <span className="min-w-0 flex-1 truncate">{model.name}</span>
                 <span className="shrink-0 text-xs text-muted-foreground">
                   {m.devices_model_os({ version: model.osVersion })}
@@ -200,6 +314,7 @@ function NewSimulatorMenu({
 interface PlatformSectionProps {
   readonly platform: DevicePlatform
   readonly host: DeviceHost
+  readonly query: string
   readonly threadId: string
   readonly attached: ReadonlySet<string>
   readonly pending: boolean
@@ -215,6 +330,7 @@ interface PlatformSectionProps {
 function PlatformSection({
   platform,
   host,
+  query,
   threadId,
   attached,
   pending,
@@ -227,11 +343,13 @@ function PlatformSection({
   onRecheck,
 }: PlatformSectionProps) {
   const listable = host[platform].kind === "ready"
-  const devices = host.devices.filter((device) => device.platform === platform).toSorted(byState)
+  const devices = host.devices
+    .filter((device) => device.platform === platform && matchesQuery(device, query))
+    .toSorted(byState)
   const running = devices.filter((device) => device.state !== "shutdown")
   const shutdown = devices.filter((device) => device.state === "shutdown")
   const [showShutdown, setShowShutdown] = useState(false)
-  const shown = showShutdown || running.length === 0 ? devices : running
+  const shown = query !== "" || showShutdown || running.length === 0 ? devices : running
   const titleId = `devices-${platform}-${threadId}`
 
   return (
@@ -239,13 +357,15 @@ function PlatformSection({
       <h3 id={titleId} className="px-3 py-1 text-xs font-medium text-muted-foreground">
         {platform === "ios" ? m.devices_ios() : m.devices_android()}
       </h3>
-      <DeviceChecklist
-        checks={host.checks}
-        platform={platform}
-        rechecking={rechecking}
-        onSetup={onSetup}
-        onRecheck={onRecheck}
-      />
+      {query === "" && (
+        <DeviceChecklist
+          checks={host.checks}
+          platform={platform}
+          rechecking={rechecking}
+          onSetup={onSetup}
+          onRecheck={onRecheck}
+        />
+      )}
       {!listable ? null : devices.length === 0 ? (
         <p className="px-3 py-1 text-xs text-pretty text-muted-foreground">
           {platform === "ios" ? m.devices_ios_empty() : m.devices_android_empty()}
@@ -267,7 +387,7 @@ function PlatformSection({
               />
             ))}
           </ul>
-          {running.length > 0 && shutdown.length > 0 && (
+          {query === "" && running.length > 0 && shutdown.length > 0 && (
             <Button
               variant="ghost"
               size="xs"

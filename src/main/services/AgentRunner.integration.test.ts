@@ -27,6 +27,7 @@ import { MuseProvider } from "../agents/muse/index.ts"
 import { OpencodeProvider } from "../agents/opencode/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
+import { SakanaProvider } from "../agents/sakana/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import { AgentError, type AgentProvider, type SessionInput, type SteerPriority, type Wake } from "../agents/provider.ts"
 import * as Db from "../db/client.ts"
@@ -190,6 +191,7 @@ const withPreparingThread = async (
     magpie: wakeQueue(),
     pi: wakeQueue(),
     antigravity: wakeQueue(),
+    sakana: wakeQueue(),
   }
   const domain = Layer.mergeAll(
     Threads.layer.pipe(
@@ -461,6 +463,7 @@ const withPreparingThread = async (
             Layer.succeed(MagpieProvider, provider("magpie")),
             Layer.succeed(PiProvider, provider("pi")),
             Layer.succeed(AntigravityProvider, provider("antigravity")),
+            Layer.succeed(SakanaProvider, provider("sakana")),
             Layer.succeed(Secrets, Context.get(context, Secrets)),
             Layer.succeed(McpCredentials, {
               connectionFor: () =>
@@ -1296,16 +1299,13 @@ it("forks a side chat from the last finished turn and hands it the running one",
 
 it("hands a recovered side chat its own conversation", async () => {
   await withPreparingThread(
-    async ({ runner, threads, thread, release, idle, turns, storedMessages }) => {
+    async ({ runner, threads, thread, release, idle, turns }) => {
       release()
       await Effect.runPromise(runner.send(thread.id, "accepted input", []))
       await idle
       const side = await Effect.runPromise(threads.sidechat(thread.id))
       await Effect.runPromise(runner.send(side.id, "first question accepted input", []))
-      await vi.waitFor(async () => {
-        const last = (await storedMessages(side.id)).filter((message) => message.role === "assistant").at(-1)
-        expect(last?.completedAt ?? null).not.toBeNull()
-      })
+      await vi.waitFor(async () => expect(await Effect.runPromise(runner.isBusy(side.id))).toBe(false))
 
       await Effect.runPromise(threads.update({ id: side.id, providerSessionId: null }))
       await Effect.runPromise(runner.send(side.id, "second question accepted input", []))
