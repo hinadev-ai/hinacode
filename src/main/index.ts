@@ -426,7 +426,7 @@ app.whenReady().then(async () => {
       sbxConfigPath,
       keyring: safeStorageKeyring(safeStorage, process.platform),
       updates: Updater.layer,
-      toWindows: sendToWindows,
+      toWindows: (event) => (event.type === "thread.reveal" ? sendToMainWindow(runtime, event) : sendToWindows(event)),
       artifactInspector: electronArtifactInspector,
     }).pipe(Layer.provide(Layer.effectDiscard(Effect.promise(() => shellPath.ready)))),
   )
