@@ -2,7 +2,7 @@ import type { LegendListRef } from "@legendapp/list/react"
 import { useAtomValue } from "@effect/atom-react"
 import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
-import { type ReactNode, type RefObject, useEffect, useRef } from "react"
+import { lazy, type ReactNode, type RefObject, Suspense, useEffect, useRef } from "react"
 import { useShallow } from "zustand/react/shallow"
 import type { AgentCommand } from "../../shared/agent.ts"
 import type { Thread } from "../../shared/domain.ts"
@@ -43,6 +43,7 @@ import { projectName } from "../lib/projectName.ts"
 import { ChevronDownIcon } from "@hinacode/icons"
 
 const FIND_DEBOUNCE_MS = 100
+const FloatingDevice = lazy(() => import("./sidePanel/devices/FloatingDevice.tsx"))
 
 interface ThreadViewProps {
   readonly thread: Thread
@@ -64,6 +65,7 @@ export function ThreadView({ thread, agent, actions, overlay }: ThreadViewProps)
       .catch(() => undefined)
   }, [thread.id])
   const findOpen = useUi((state) => state.findThreadId === thread.id)
+  const deviceFloating = useUi((state) => state.devicePlacements[thread.id] === "floating")
   const loaded = useMessages((state) => state.byThread[thread.id]?.status === "ready")
   const centered = useMessages((state) => {
     const history = state.byThread[thread.id]
@@ -106,6 +108,11 @@ export function ThreadView({ thread, agent, actions, overlay }: ThreadViewProps)
           )}
         >
           {overlay}
+          {agent === undefined && deviceFloating && (
+            <Suspense>
+              <FloatingDevice threadId={thread.id} />
+            </Suspense>
+          )}
         </div>
         <div
           ref={dockRef}

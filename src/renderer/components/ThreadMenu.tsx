@@ -26,6 +26,7 @@ import { useDrafts } from "../stores/drafts.ts"
 import { usePullRequests } from "../stores/pullRequests.ts"
 import { useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
+import { threadTab, useWorkspaceTabs } from "../stores/workspaceTabs.ts"
 import { ArchiveDialog, useActiveWorktree } from "./ArchiveDialog.tsx"
 import { snoozeThread } from "./SnoozeDialog.tsx"
 import { Button } from "./ui/button.tsx"
@@ -50,6 +51,7 @@ import {
   ForkIcon,
   PencilIcon,
   PinIcon,
+  PlusIcon,
   RefreshIcon,
   SnoozeIcon,
   TrashIcon,
@@ -233,6 +235,12 @@ export function ThreadMenu({ thread, menu, trigger, children, align, deleteSide 
         </DropdownMenuTrigger>
         <DropdownMenuContent align={align} className="w-44">
           <DropdownMenuGroup>
+            <DropdownMenuItem
+              onClick={() => useWorkspaceTabs.getState().open(threadTab(thread.id), { activate: false })}
+            >
+              <PlusIcon aria-hidden />
+              {m.workspace_tab_open_new()}
+            </DropdownMenuItem>
             {!isBot && (
               <>
                 <DropdownMenuItem onClick={enter("renaming")}>

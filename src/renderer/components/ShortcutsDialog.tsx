@@ -27,6 +27,7 @@ const groupOf = (command: Command): ShortcutGroupId => {
     return "panels"
   if (
     command.id.startsWith("thread.") ||
+    command.id.startsWith("workspaceTab.") ||
     command.id.startsWith("navigation.") ||
     command.id.startsWith("turn.") ||
     command.id.startsWith("composer.") ||

@@ -38,6 +38,7 @@ import { openSidechat } from "./lib/sidechat.ts"
 import { useDeviceActivity } from "./stores/deviceActivity.ts"
 import { selectThread, useThreads } from "./stores/threads.ts"
 import { useUnseen } from "./stores/unseen.ts"
+import { useWorkspaceTabs } from "./stores/workspaceTabs.ts"
 import { useWorktrees } from "./stores/worktrees.ts"
 
 if (window.hinacode.liquidGlass) document.documentElement.dataset.glass = ""
@@ -103,6 +104,7 @@ onPushEvent((event) => {
       useDrafts.getState().discard(event.id)
       useActivity.getState().forget(event.id)
       useUnseen.getState().clear(event.id)
+      useWorkspaceTabs.getState().removeThread(event.id)
       useMessages.getState().unload(event.id)
       return useThreads.getState().remove(event.id)
     }

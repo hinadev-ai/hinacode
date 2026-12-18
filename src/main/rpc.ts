@@ -9,6 +9,7 @@ import { AgentError } from "./agents/provider.ts"
 import { compactMessage, previewTranscriptMessage, transcriptPage } from "../shared/compactTranscript.ts"
 import { compactSubagentWork, previewSubagentWork } from "../shared/subagents.ts"
 import type {
+  NativeNotification,
   NotificationPermission,
   Opener,
   OpenerId,
@@ -18,6 +19,7 @@ import type {
   PullRequestDetail,
   PullRequestListItem,
   Thread,
+  TrayThreadItem,
   WorkspaceChoice,
 } from "../shared/domain.ts"
 import { type RpcEnvelope, type RpcMethod, RpcMethods, type RpcRequest, type RpcResponse } from "../shared/contract.ts"
@@ -131,6 +133,12 @@ export interface DesktopCalls {
   readonly openPullRequestWindow: (threadId: string, url: string) => Effect.Effect<void>
   readonly setBadgeCount: (count: number) => Effect.Effect<void>
   readonly setColorScheme: (scheme: "dark" | "light" | "system") => Effect.Effect<void>
+  readonly setWindowTitle: (title: string, representedFilename: string | null) => Effect.Effect<void>
+  readonly syncTray: (payload: {
+    readonly attentionCount: number
+    readonly runningCount: number
+    readonly items: ReadonlyArray<TrayThreadItem>
+  }) => Effect.Effect<void>
   readonly emulateTouch: (webContentsId: number, enabled: boolean) => Effect.Effect<void>
   readonly touch: (webContentsId: number, touch: BrowserTouch) => Effect.Effect<void>
   readonly reveal: (path: string) => Effect.Effect<void>
@@ -144,6 +152,9 @@ export interface DesktopCalls {
   readonly exportArtifact: (request: ArtifactExportRequest) => Effect.Effect<string | null, HandlerError>
   readonly notificationPermission: Effect.Effect<NotificationPermission>
   readonly askNotificationPermission: (title: string, body: string) => Effect.Effect<PermissionRequestOutcome>
+  readonly showNotification: (request: NativeNotification) => Effect.Effect<boolean>
+  readonly closeNotification: (threadId: string) => Effect.Effect<void>
+  readonly testNotification: (title: string, body: string) => Effect.Effect<boolean>
 }
 
 type Handlers = {
@@ -224,6 +235,9 @@ const handlers: Handlers = {
     Events.use((events) => events.publish({ type: "thread.lineComment", threadId, comment })),
   "app.setBadgeCount": ({ count }, desktop) => desktop?.setBadgeCount(count) ?? Effect.void,
   "app.setColorScheme": (scheme, desktop) => desktop?.setColorScheme(scheme) ?? Effect.void,
+  "app.setWindowTitle": ({ title, representedFilename }, desktop) =>
+    desktop?.setWindowTitle(title, representedFilename) ?? Effect.void,
+  "app.syncTray": (payload, desktop) => desktop?.syncTray(payload) ?? Effect.void,
   "projects.list": () => Projects.use((projects) => projects.listWithRepositories),
   "projects.create": (input) => Projects.use((projects) => projects.create(input)),
   "projects.createBot": (input) => Bots.use((bots) => bots.create(input)),
@@ -447,6 +461,9 @@ const handlers: Handlers = {
   "notifications.permission": (_, desktop) => desktop?.notificationPermission ?? Effect.succeed("unknown" as const),
   "notifications.askPermission": ({ title, body }, desktop) =>
     desktop?.askNotificationPermission(title, body) ?? Effect.succeed("noAnswer" as const),
+  "notifications.show": (request, desktop) => desktop?.showNotification(request) ?? Effect.succeed(false),
+  "notifications.close": ({ threadId }, desktop) => desktop?.closeNotification(threadId) ?? Effect.void,
+  "notifications.test": ({ title, body }, desktop) => desktop?.testNotification(title, body) ?? Effect.succeed(false),
 
   "models.list": ({ provider }) => AgentRunner.use((runner) => runner.listModels(provider)),
   "agents.account": ({ provider, accountId, refresh }) =>
