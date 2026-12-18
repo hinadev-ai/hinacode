@@ -412,16 +412,6 @@ function codecFor(method: RpcMethod): RpcCodec {
   return codec
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-
-function looksLikeRememberedItem(method: "projects.list" | "worktrees.list" | "threads.list", item: unknown): boolean {
-  if (!isRecord(item) || typeof item.id !== "string") return false
-  if (method === "projects.list") return typeof item.name === "string" && typeof item.rootPath === "string"
-  if (method === "worktrees.list") return typeof item.path === "string" && typeof item.branch === "string"
-  return typeof item.projectId === "string" && typeof item.status === "string" && typeof item.updatedAt === "string"
-}
-
 export function readRememberedList<M extends "projects.list" | "worktrees.list" | "threads.list">(
   method: M,
 ): RpcResponse<M> | null {
@@ -435,7 +425,6 @@ export function readRememberedList<M extends "projects.list" | "worktrees.list" 
     }
   }
   if (!found) return null
-  if (items.every((item) => looksLikeRememberedItem(method, item))) return items as unknown as RpcResponse<M>
   const decoded = Effect.runSyncExit(codecFor(method).decodeResponse(items))
   return Exit.isSuccess(decoded) ? (decoded.value as RpcResponse<M>) : null
 }

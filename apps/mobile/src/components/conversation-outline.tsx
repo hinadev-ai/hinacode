@@ -1,5 +1,5 @@
 import type { Message, Thread } from "@shared/domain.ts"
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { Pressable, StyleSheet, Text, View } from "react-native"
 import { GroupedCard } from "@/components/grouped-card"
 import { SearchField } from "@/components/search-field"
@@ -55,9 +55,6 @@ function ConversationOutlineSheet({
 }) {
   const theme = useTheme()
   const history = useMessages((state) => state.byThread[thread.id])
-  useEffect(() => {
-    useMessages.getState().flush(thread.id)
-  }, [thread.id])
   const [query, setQuery] = useState("")
   const needle = query.trim().toLowerCase()
   const agent = copy(`mobile_provider_${thread.provider}`)

@@ -13,12 +13,8 @@ export function loadServersSync(): readonly StoredServer[] | null {
   if (!canReadSecureStoreSync()) return null
   try {
     const raw = SecureStore.getItem(SERVERS_KEY)
-    const legacy = raw === null ? SecureStore.getItem(LEGACY_KEY) : null
-    const servers = parseStoredServers(raw, legacy, newServerId)
-    if (legacy !== null) {
-      void saveServers(servers).then(() => SecureStore.deleteItemAsync(LEGACY_KEY))
-    }
-    return servers
+    if (raw === null && SecureStore.getItem(LEGACY_KEY) !== null) return null
+    return parseStoredServers(raw, null, newServerId)
   } catch {
     return null
   }
@@ -27,11 +23,7 @@ export function loadServersSync(): readonly StoredServer[] | null {
 export function loadDeviceKeySync() {
   if (!canReadSecureStoreSync()) return null
   try {
-    const stored = readDeviceKey(SecureStore.getItem(DEVICE_KEY))
-    if (stored !== null) return stored
-    const created = newDeviceKey()
-    void SecureStore.setItemAsync(DEVICE_KEY, created.stored)
-    return created.key
+    return readDeviceKey(SecureStore.getItem(DEVICE_KEY))
   } catch {
     return null
   }
@@ -210,9 +202,9 @@ export const documentStorage: StateStorage = {
         const pending = dirtyDocuments.get(name)
         if (pending === undefined) return
         dirtyDocuments.delete(name)
-        void Promise.resolve()
-          .then(() => documentFile(name).write(pending))
-          .catch(() => {})
+        try {
+          documentFile(name).writeSync(pending)
+        } catch {}
       }, DOCUMENT_SAVE_DELAY_MS),
     )
   },
