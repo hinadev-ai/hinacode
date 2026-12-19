@@ -21,6 +21,7 @@ import { flushSync } from "react-dom"
 import { RiGitPullRequestLine, RiLayoutColumnFill, RiLayoutColumnLine } from "react-icons/ri"
 import type { Project, PullRequestLink, Thread } from "../../shared/domain.ts"
 import { type RowState, rowEmphasis } from "../../shared/threadStatus.ts"
+import { keepSelectedTabInView } from "../lib/keepSelectedTabInView.ts"
 import { projectNameOf } from "../lib/projectName.ts"
 import { registry } from "../lib/registry.ts"
 import { rowDetail } from "../lib/rowDetail.ts"
@@ -197,6 +198,7 @@ export function WorkspaceTabBar() {
   const modJumpActive = useModJumpActive()
   const [menuFor, setMenuFor] = useState<string | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  useEffect(() => keepSelectedTabInView(listRef.current), [])
 
   const syncLocation = useEffectEvent((path: string) => {
     const tab = tabForLocation(path)
