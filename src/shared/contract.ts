@@ -14,6 +14,7 @@ import {
   WhiteboardSaveResult,
   WhiteboardScene,
 } from "./artifact.ts"
+import { ArtifactSnapshot, ShareLink } from "./artifactShare.ts"
 import { ArtifactTheme } from "./artifactTheme.ts"
 import { GITHUB_ASSET_ID } from "./channels.ts"
 import {
@@ -599,6 +600,9 @@ export const RpcMethods = {
   "relayAccount.machines": rpc(Schema.Void, Schema.Array(RelayHost)),
   "relayAccount.setShown": rpc(Schema.Struct({ id: Schema.String, enabled: Schema.Boolean }), Schema.Array(RelayHost)),
   "relayAccount.removeMachine": rpc(Schema.Struct({ id: Schema.String }), Schema.Array(RelayHost)),
+  "artifactShares.get": rpc(Schema.Struct({ artifactId: Schema.String }), Schema.NullOr(ShareLink)),
+  "artifactShares.publish": rpc(Schema.Struct({ artifactId: Schema.String, snapshot: ArtifactSnapshot }), ShareLink),
+  "artifactShares.stop": rpc(Schema.Struct({ artifactId: Schema.String }), Schema.Void),
   "relay.useSelfHosted": rpc(Schema.Struct({ url: Schema.String, token: Schema.String }), Schema.Void),
   "relay.stopSelfHosted": rpc(Schema.Void, Schema.Void),
   "appConnections.status": rpc(Schema.Void, AppConnectionsStatus),
@@ -902,6 +906,7 @@ export const RpcMethods = {
     Schema.Struct({ dataUrl: Schema.String }),
   ),
   "artifacts.export": rpc(ArtifactExportRequest, Schema.NullOr(Schema.String)),
+  "artifacts.openSnapshot": rpc(ArtifactSnapshot, Schema.Void),
   "artifacts.delete": rpc(Schema.Struct({ id: Schema.String }), Schema.Void),
   "artifacts.readDocument": rpc(Schema.Struct({ id: Schema.String }), DocumentContent),
   "artifacts.saveDocument": rpc(
@@ -1107,6 +1112,9 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "relayAccount.machines": "read",
   "relayAccount.setShown": "mutation",
   "relayAccount.removeMachine": "mutation",
+  "artifactShares.get": "read",
+  "artifactShares.publish": "mutation",
+  "artifactShares.stop": "mutation",
   "relay.useSelfHosted": "mutation",
   "relay.stopSelfHosted": "mutation",
   "appConnections.status": "read",
@@ -1230,6 +1238,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "artifacts.list": "read",
   "artifacts.file": "read",
   "artifacts.export": "mutation",
+  "artifacts.openSnapshot": "mutation",
   "artifacts.delete": "mutation",
   "artifacts.readDocument": "read",
   "artifacts.saveDocument": "mutation",
@@ -1290,6 +1299,7 @@ export const desktopOnlyMethods: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "dialog.pickFolder",
   "dialog.pickFiles",
   "artifacts.export",
+  "artifacts.openSnapshot",
   "artifacts.setTheme",
   "shell.reveal",
   "shell.openers",
@@ -1324,6 +1334,9 @@ export const desktopOnlyMethods: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "relayAccount.machines",
   "relayAccount.setShown",
   "relayAccount.removeMachine",
+  "artifactShares.get",
+  "artifactShares.publish",
+  "artifactShares.stop",
   "relay.useSelfHosted",
   "relay.stopSelfHosted",
   "appConnections.status",

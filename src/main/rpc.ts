@@ -24,6 +24,7 @@ import type {
 } from "../shared/domain.ts"
 import { type RpcEnvelope, type RpcMethod, RpcMethods, type RpcRequest, type RpcResponse } from "../shared/contract.ts"
 import type { ArtifactExportRequest } from "../shared/artifact.ts"
+import type { ArtifactSnapshot } from "../shared/artifactShare.ts"
 import type { BrowserTouch } from "../shared/browser.ts"
 import { downloadProjectFile, localFileOf } from "./projectFileCopy.ts"
 import { AgentAccounts } from "./services/AgentAccounts.ts"
@@ -153,6 +154,7 @@ export interface DesktopCalls {
   readonly pickFolder: Effect.Effect<string | null>
   readonly pickFiles: Effect.Effect<ReadonlyArray<string>>
   readonly exportArtifact: (request: ArtifactExportRequest) => Effect.Effect<string | null, HandlerError>
+  readonly openArtifactSnapshot: (snapshot: ArtifactSnapshot) => Effect.Effect<void, HandlerError>
   readonly notificationPermission: Effect.Effect<NotificationPermission>
   readonly askNotificationPermission: (title: string, body: string) => Effect.Effect<PermissionRequestOutcome>
   readonly showNotification: (request: NativeNotification) => Effect.Effect<boolean>
@@ -458,6 +460,10 @@ const handlers: Handlers = {
   "relayAccount.machines": () => RelayAccount.use((account) => account.machines),
   "relayAccount.setShown": (input) => RelayAccount.use((account) => account.setShown(input)),
   "relayAccount.removeMachine": (input) => RelayAccount.use((account) => account.removeMachine(input)),
+  "artifactShares.get": ({ artifactId }) => RelayAccount.use((account) => account.shareLink(artifactId)),
+  "artifactShares.publish": ({ artifactId, snapshot }) =>
+    RelayAccount.use((account) => account.publishShare(artifactId, snapshot)),
+  "artifactShares.stop": ({ artifactId }) => RelayAccount.use((account) => account.stopSharing(artifactId)),
   "relay.useSelfHosted": (input) => Relay.use((relay) => relay.useSelfHosted(input)),
   "relay.stopSelfHosted": () => Relay.use((relay) => relay.stopSelfHosted),
   "appConnections.status": () => AppConnections.use((connections) => connections.status),
@@ -728,6 +734,7 @@ const handlers: Handlers = {
   "artifacts.rename": ({ id, title }) => Artifacts.use((artifacts) => artifacts.rename(id, title)),
   "artifacts.setTheme": (theme) => ArtifactInspector.use((inspector) => inspector.setTheme(theme)),
   "artifacts.export": (request, desktop) => desktop?.exportArtifact(request) ?? Effect.succeed(null),
+  "artifacts.openSnapshot": (snapshot, desktop) => desktop?.openArtifactSnapshot(snapshot) ?? Effect.void,
   "routines.create": (input) => Routines.use((routines) => routines.create(input)),
   "routines.update": (input) => Routines.use((routines) => routines.update(input)),
   "routines.delete": ({ id }) => Routines.use((routines) => routines.remove(id)),

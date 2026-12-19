@@ -49,6 +49,7 @@ import { SkeletonList } from "../ui/skeleton.tsx"
 import { liveDocument, liveDocumentKey } from "../documentEditor/liveDocuments.ts"
 import { Section, ViewBody } from "./Section.tsx"
 import { ArtifactKindIcon } from "./ArtifactKindIcon.tsx"
+import { ArtifactSharePopover } from "./ArtifactSharePopover.tsx"
 import { useArtifactData } from "./artifactDataBridge.ts"
 import { resourceUrl, servedSandbox } from "../../lib/resourceUrl.ts"
 import { inBrowser } from "../../lib/runtime.ts"
@@ -112,6 +113,7 @@ export function ArtifactsHeader({ thread }: { thread: Thread }) {
           <AtIcon aria-hidden />
         </Button>
       )}
+      {!inBrowser() && <ArtifactSharePopover artifact={selected} />}
       {!inBrowser() && exportable(selected) && <ExportMenu artifact={selected} />}
     </div>
   )

@@ -4,6 +4,7 @@ import { EVENT_CHANNEL, RPC_CHANNEL } from "../shared/channels.ts"
 import type { PushEvent, RpcEnvelope } from "../shared/contract.ts"
 import type { NativeNotification, TrayThreadItem } from "../shared/domain.ts"
 import { exportArtifact } from "./artifactExport.ts"
+import { openArtifactSnapshot } from "./artifactSnapshot.ts"
 import { startFileDrag } from "./dragFile.ts"
 import { route } from "./environments/route.ts"
 import { askNotificationPermission, notificationPermission } from "./notificationPermission.ts"
@@ -101,6 +102,11 @@ const desktopCalls = (window: BrowserWindow | null, windows: SecondaryWindows, h
     Effect.tryPromise({
       try: () => exportArtifact(window, request),
       catch: (cause) => ({ _tag: "ExportFailed", message: cause instanceof Error ? cause.message : String(cause) }),
+    }),
+  openArtifactSnapshot: (snapshot) =>
+    Effect.tryPromise({
+      try: () => openArtifactSnapshot(snapshot),
+      catch: (cause) => ({ _tag: "OpenFailed", message: cause instanceof Error ? cause.message : String(cause) }),
     }),
   notificationPermission,
   askNotificationPermission,

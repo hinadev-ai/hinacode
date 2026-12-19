@@ -1,6 +1,7 @@
 import { Duration, Effect, Option, Schedule, Schema } from "effect"
 import { AsyncResult, Atom } from "effect/reactivity"
 import { ProviderId } from "../../shared/agent.ts"
+import type { ArtifactSnapshot } from "../../shared/artifactShare.ts"
 import {
   PushEvent,
   type RpcMethod,
@@ -258,6 +259,22 @@ const relayAccountAction = <A>(effect: Effect.Effect<A, RpcError>) =>
   )
 
 export const signInRelayAtom = Atom.fn(() => relayAccountAction(call("relayAccount.signIn", undefined)))
+
+export const shareLinkAtom = Atom.family((artifactId: string) => Atom.make(call("artifactShares.get", { artifactId })))
+
+export const publishShareAtom = Atom.family((artifactId: string) =>
+  Atom.fn((snapshot: ArtifactSnapshot) =>
+    call("artifactShares.publish", { artifactId, snapshot }).pipe(
+      Effect.tap(() => Atom.refresh(shareLinkAtom(artifactId))),
+    ),
+  ),
+)
+
+export const stopSharingAtom = Atom.family((artifactId: string) =>
+  Atom.fn(() =>
+    call("artifactShares.stop", { artifactId }).pipe(Effect.tap(() => Atom.refresh(shareLinkAtom(artifactId)))),
+  ),
+)
 
 export const signOutRelayAtom = Atom.fn(() => relayAccountAction(call("relayAccount.signOut", undefined)))
 
