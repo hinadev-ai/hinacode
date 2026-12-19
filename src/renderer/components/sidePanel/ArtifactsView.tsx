@@ -24,7 +24,7 @@ import { environmentName, useClouds, useThreadEnvironment } from "../../lib/envi
 import { errorMessage } from "../../lib/errorMessage.ts"
 import { formatRelativeTime } from "../../lib/relativeTime.ts"
 import { useArtifactTheme } from "../../lib/artifactTheme.ts"
-import { artifactsAtom, callPromise } from "../../lib/rpc.ts"
+import { artifactsAtom, callPromise, relayAccountAtom } from "../../lib/rpc.ts"
 import { useNow } from "../../lib/useNow.ts"
 import { m } from "../../paraglide/messages.js"
 import { getLocale } from "../../paraglide/runtime.js"
@@ -478,12 +478,16 @@ function ArtifactRow({ threadId, artifact }: { threadId: string; artifact: Artif
   const readable = useReadableByAgent(threadId, artifact)
   const now = useNow()
   const updated = formatRelativeTime(artifact.updatedAt, now, getLocale())
-  const remove = () =>
-    callPromise("artifacts.delete", { id: artifact.id }, { environment: artifact.environmentId })
-      .then(() => toast(m.artifacts_deleted({ title: artifact.title })))
-      .catch((cause: unknown) =>
-        toast.error(m.artifacts_delete_failed({ title: artifact.title, message: errorMessage(cause) })),
-      )
+  const signedIn = AsyncResult.getOrElse(useAtomValue(relayAccountAtom), () => null)?.state === "signedIn"
+  const remove = async () => {
+    try {
+      if (signedIn) await callPromise("artifactShares.stop", { artifactId: artifact.id })
+      await callPromise("artifacts.delete", { id: artifact.id }, { environment: artifact.environmentId })
+      toast(m.artifacts_deleted({ title: artifact.title }))
+    } catch (cause) {
+      toast.error(m.artifacts_delete_failed({ title: artifact.title, message: errorMessage(cause) }))
+    }
+  }
   return (
     <ContextMenu>
       <ContextMenuTrigger render={<li />}>
