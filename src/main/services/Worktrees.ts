@@ -38,6 +38,7 @@ import { type CommandError, Git, LONG_TIMEOUT } from "./Git.ts"
 import type { PullRequestHead } from "./GitHub.ts"
 import { SourceControl, type SourceControlError } from "./SourceControl.ts"
 import { Projects } from "./Projects.ts"
+import { readRepoConfigWithFallback, resolveSettleScript, resolveSetupScript } from "./projectConfig.ts"
 import { Settings } from "./Settings.ts"
 import { diffWorkingTree } from "./workingTree.ts"
 
@@ -112,6 +113,8 @@ export class Worktrees extends Context.Service<
     readonly fetch: (projectId: string) => Effect.Effect<number, Failure>
     readonly whenPrepared: (id: string) => Effect.Effect<Worktree, PersistenceError | NotFoundError>
     readonly stopSetup: (id: string) => Effect.Effect<void>
+    readonly retrySetup: (id: string) => Effect.Effect<Worktree, PersistenceError | NotFoundError>
+    readonly runSettleScript: (id: string) => Effect.Effect<void>
   }
 >()("hinacode/Worktrees") {}
 
@@ -279,7 +282,8 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
 
   const setup = (worktree: Worktree, project: Project) =>
     Effect.gen(function* () {
-      const script = project.setupScript?.trim()
+      const repoConfig = yield* readRepoConfigWithFallback(fs, worktree.path, project.rootPath)
+      const script = resolveSetupScript(project, repoConfig)
       if (!script) return yield* setStatus(worktree.id, "ready")
       const finished = yield* runSetupScript(worktree, project, script).pipe(Effect.timeoutOption(setupTiming.timeout))
       if (Option.isNone(finished)) {
@@ -322,6 +326,52 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
     const running = setups.get(id)
     return running === undefined ? Effect.void : Fiber.interrupt(running)
   }
+
+  const retrySetup = (id: string) =>
+    Effect.gen(function* () {
+      const worktree = yield* get(id)
+      if (worktree.status === "preparing") return worktree
+      if (worktree.status === "removed") return worktree
+      if (!(yield* fs.exists(worktree.path).pipe(Effect.orElseSucceed(() => false)))) return worktree
+      const project = yield* projects.get(worktree.projectId)
+      yield* sql`UPDATE worktree SET status = 'preparing', setup_log = '' WHERE id = ${id}`.pipe(
+        Effect.mapError(persistence("worktrees.retrySetup")),
+      )
+      const preparing: Worktree = { ...worktree, status: "preparing", setupLog: "" }
+      yield* events.publish({ type: "worktree.updated", worktree: preparing })
+      setups.set(id, yield* Effect.forkDetach(setup(preparing, project)))
+      return preparing
+    }).pipe(exclusive)
+
+  const runSettleScript = (id: string) =>
+    Effect.gen(function* () {
+      const worktree = yield* get(id)
+      if (worktree.status === "removed") return
+      if (!(yield* fs.exists(worktree.path).pipe(Effect.orElseSucceed(() => false)))) return
+      const project = yield* projects.get(worktree.projectId)
+      const repoConfig = yield* readRepoConfigWithFallback(fs, worktree.path, project.rootPath)
+      const script = resolveSettleScript(repoConfig)
+      if (!script) return
+      const shell = yield* Effect.promise(scriptShell)
+      if (shell === undefined) return
+      const handle = yield* spawner.spawn(
+        ChildProcess.make(shell, ["-lc", script], {
+          cwd: worktree.path,
+          env: {
+            HINACODE_ROOT_PATH: project.rootPath,
+            HINACODE_WORKTREE_PATH: worktree.path,
+            HINACODE_BRANCH: worktree.branch,
+          },
+          extendEnv: true,
+          stdin: "ignore",
+          forceKillAfter: setupTiming.forceKillAfter,
+        }),
+      )
+      yield* handle.exitCode.pipe(Effect.timeoutOption("30 seconds"))
+    }).pipe(
+      Effect.scoped,
+      Effect.catchCause((cause) => Effect.logWarning("worktree settle script failed", id, cause)),
+    )
 
   const removals = new Map<string, Fiber.Fiber<void>>()
 
@@ -711,6 +761,8 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
     renameBranch,
     whenPrepared,
     stopSetup,
+    retrySetup,
+    runSettleScript,
   })
 })
 

@@ -104,6 +104,10 @@ export const familyOf = <Args extends ReadonlyArray<unknown>, A extends object>(
 
 export const projectsAtom = Atom.make(call("projects.list", undefined)).pipe(Atom.keepAlive)
 
+export const projectRepoConfigAtom = Atom.family((projectId: string) =>
+  Atom.make(call("projects.repoConfig", { id: projectId })),
+)
+
 type InEnvironment<T> = T & { readonly environment: EnvironmentId }
 
 export const botItemsAtom = familyOf((environment: EnvironmentId, projectId: string) =>

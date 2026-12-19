@@ -340,6 +340,7 @@
   "panel_setup_none": "出力はありません。",
   "panel_setup_failed": "セットアップスクリプトが失敗したか、停止されました。ログの末尾を確認してください。",
   "panel_setup_stop": "セットアップを停止",
+  "panel_setup_retry": "セットアップを再試行",
   "panel_setup_background_output": "{branch} のセットアップは完了しましたが、起動したバックグラウンドプロセスが出力を開いたままでした。HinaCode がそのプロセスを停止しました。",
   "panel_setup_timed_out": "{branch} のセットアップがタイムアウトしたため停止しました。セットアップログを確認してください。",
   "panel_restore_failed": "{branch} のワークツリーを復元できませんでした。以降の実行にはプロジェクトルートが使用されます。",

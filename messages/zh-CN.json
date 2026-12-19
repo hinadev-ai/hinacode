@@ -331,6 +331,7 @@
   "panel_setup_none": "没有输出。",
   "panel_setup_failed": "设置脚本运行失败或被停止。详见日志末尾。",
   "panel_setup_stop": "停止设置",
+  "panel_setup_retry": "重试设置",
   "panel_setup_background_output": "{branch} 的设置已完成，但它启动的后台进程一直占用输出。HinaCode 已停止该进程。",
   "panel_setup_timed_out": "{branch} 的设置超时，已停止。详见设置日志。",
   "panel_restore_failed": "无法恢复 {branch} 的工作树，之后的运行会使用项目根目录。",

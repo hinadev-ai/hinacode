@@ -54,6 +54,16 @@ export function WorktreeSetupLog({ worktree }: { worktree: Worktree }) {
           {m.panel_setup_stop()}
         </Button>
       )}
+      {worktree.status === "failed" && (
+        <Button
+          variant="outline"
+          size="xs"
+          className="self-start"
+          action={() => callPromise("worktrees.retrySetup", { id: worktree.id }).then(() => undefined, toastError)}
+        >
+          {m.panel_setup_retry()}
+        </Button>
+      )}
     </div>
   )
 }

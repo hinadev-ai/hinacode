@@ -34,6 +34,13 @@ export const BotName = Schema.String.check(
 export const ProjectAction = Schema.Struct({ name: Schema.String, command: Schema.String })
 export type ProjectAction = typeof ProjectAction.Type
 
+export const RepoConfig = Schema.Struct({
+  setupScript: Schema.optional(Schema.String),
+  settleScript: Schema.optional(Schema.String),
+  actions: Schema.optional(Schema.Array(ProjectAction)),
+})
+export type RepoConfig = typeof RepoConfig.Type
+
 export const Project = Schema.Struct({
   id: Schema.String,
   name: Schema.String,

@@ -1248,6 +1248,36 @@ describe("thread changes", () => {
       }),
     ),
   )
+
+  it.live("runs hinacode.json setupScript and settleScript and retries failed setup in place", () =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const flagFile = join(root, "allow-setup")
+        writeFileSync(
+          join(root, "hinacode.json"),
+          JSON.stringify({
+            setupScript: `test -f "${flagFile}" && echo "ok" > setup-ran.txt`,
+            settleScript: `rm -f setup-ran.txt && echo "settled" > settled.txt`,
+          }),
+        )
+        const worktrees = yield* Worktrees
+        const created = yield* worktrees.create({ projectId, branch: "feat/repo-config", baseRef: "HEAD" })
+        const first = yield* worktrees.whenPrepared(created.id)
+        expect(first.status).toBe("failed")
+
+        writeFileSync(flagFile, "1")
+        const retried = yield* worktrees.retrySetup(created.id)
+        expect(retried.status).toBe("preparing")
+        const ready = yield* worktrees.whenPrepared(created.id)
+        expect(ready.status).toBe("ready")
+        expect(readFileSync(join(ready.path, "setup-ran.txt"), "utf8").trim()).toBe("ok")
+
+        yield* worktrees.runSettleScript(created.id)
+        expect(existsSync(join(ready.path, "setup-ran.txt"))).toBe(false)
+        expect(readFileSync(join(ready.path, "settled.txt"), "utf8").trim()).toBe("settled")
+      }),
+    ),
+  )
 })
 
 const endTurn = (threadId: string, cwd: string) =>
