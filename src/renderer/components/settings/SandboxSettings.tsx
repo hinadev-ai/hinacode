@@ -38,11 +38,38 @@ import {
 import { Button } from "../ui/button.tsx"
 import { Field, FieldError, FieldGroup, FieldLabel } from "../ui/field.tsx"
 import { Input } from "../ui/input.tsx"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx"
 import { SecretField } from "./IntegrationSettings.tsx"
 import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog.tsx"
 import { SettingsGroup, settingsGroupClass, SettingsPageAction } from "./SettingsSection.tsx"
 
 const PROVIDERS: ReadonlyArray<SandboxProvider> = ["boat", "instabox"]
+const PAGE_SIZE = 50
+const NAME_TAIL = 8
+
+type StateFilter = SandboxState | "all"
+const STATE_FILTERS: ReadonlyArray<StateFilter> = [
+  "all",
+  "running",
+  "starting",
+  "paused",
+  "stopping",
+  "stopped",
+  "failed",
+]
+
+interface SandboxFilter {
+  readonly query: string
+  readonly state: StateFilter
+}
+
+const matches = (sandbox: Sandbox, filter: SandboxFilter, clouds: ReturnType<typeof useClouds>) => {
+  if (filter.state !== "all" && sandbox.state !== filter.state) return false
+  const query = filter.query.trim().toLocaleLowerCase()
+  if (query === "") return true
+  const machine = sandbox.environmentId === null ? "" : environmentName(sandbox.environmentId, clouds)
+  return [sandbox.name, sandbox.id, machine].some((text) => text.toLocaleLowerCase().includes(query))
+}
 
 export function SandboxSettings() {
   const result = useAtomValue(sandboxAccountsAtom)
@@ -53,16 +80,61 @@ export function SandboxSettings() {
       return PROVIDERS.map((provider): SandboxAccount => ({ provider, status: "failed", message }))
     })
     .orElse(() => PROVIDERS.map(() => null))
+  const [filter, setFilter] = useState<SandboxFilter>({ query: "", state: "all" })
+  const hasSandboxes = accounts.some((account) => account?.status === "ready" && account.sandboxes.length > 0)
 
   return (
-    <div className="flex flex-col gap-12">
+    <div className="flex flex-col gap-6">
       <SettingsPageAction>
         <RefreshButton />
       </SettingsPageAction>
-      {accounts.map((account, index) => {
-        const provider = account?.provider ?? PROVIDERS[index]!
-        return <ProviderSection key={provider} provider={provider} account={account} />
-      })}
+      {hasSandboxes && <SandboxFilterBar filter={filter} onChange={setFilter} />}
+      <div className="flex flex-col gap-12">
+        {accounts.map((account, index) => {
+          const provider = account?.provider ?? PROVIDERS[index]!
+          return <ProviderSection key={provider} provider={provider} account={account} filter={filter} />
+        })}
+      </div>
+    </div>
+  )
+}
+
+function SandboxFilterBar({ filter, onChange }: { filter: SandboxFilter; onChange: (next: SandboxFilter) => void }) {
+  const items = STATE_FILTERS.map((value) => ({
+    value,
+    label: value === "all" ? m.sandboxes_state_all() : stateLabel[value](),
+  }))
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Input
+        type="search"
+        value={filter.query}
+        onChange={(event) => onChange({ ...filter, query: event.target.value })}
+        aria-label={m.sandboxes_search()}
+        placeholder={m.sandboxes_search()}
+        spellCheck={false}
+        autoComplete="off"
+        className="min-w-48 flex-1"
+      />
+      <Select
+        items={items}
+        value={filter.state}
+        onValueChange={(next) => {
+          const state = STATE_FILTERS.find((value) => value === next)
+          if (state !== undefined) onChange({ ...filter, state })
+        }}
+      >
+        <SelectTrigger aria-label={m.sandboxes_state_filter()} className="w-auto">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {items.map((item) => (
+            <SelectItem key={item.value} value={item.value}>
+              {item.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
     </div>
   )
 }
@@ -77,7 +149,15 @@ function RefreshButton() {
   )
 }
 
-function ProviderSection({ provider, account }: { provider: SandboxProvider; account: SandboxAccount | null }) {
+function ProviderSection({
+  provider,
+  account,
+  filter,
+}: {
+  provider: SandboxProvider
+  account: SandboxAccount | null
+  filter: SandboxFilter
+}) {
   const headingId = useId()
   const keyField = (
     <SettingsGroup>
@@ -87,7 +167,7 @@ function ProviderSection({ provider, account }: { provider: SandboxProvider; acc
 
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-4">
-      <header className="flex items-start gap-4">
+      <header className="sticky top-0 z-10 flex items-start gap-4 bg-background py-2">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <h2 id={headingId} className="text-base font-semibold">
             <SandboxProviderLabel provider={provider} />
@@ -100,7 +180,7 @@ function ProviderSection({ provider, account }: { provider: SandboxProvider; acc
       </header>
       {account?.status === "ready" ? (
         <>
-          <SandboxList sandboxes={account.sandboxes} />
+          <SandboxList key={`${filter.state}\0${filter.query}`} sandboxes={account.sandboxes} filter={filter} />
           {keyField}
         </>
       ) : (
@@ -143,14 +223,37 @@ function ProviderKeyField({ provider }: { provider: SandboxProvider }) {
   )
 }
 
-function SandboxList({ sandboxes }: { sandboxes: ReadonlyArray<Sandbox> }) {
+function SandboxList({ sandboxes, filter }: { sandboxes: ReadonlyArray<Sandbox>; filter: SandboxFilter }) {
+  const clouds = useClouds()
+  const [limit, setLimit] = useState(PAGE_SIZE)
   if (sandboxes.length === 0) return <p className="text-sm text-muted-foreground">{m.sandboxes_empty()}</p>
+  const matching = sandboxes.filter((sandbox) => matches(sandbox, filter, clouds))
+  if (matching.length === 0) return <p className="text-sm text-muted-foreground">{m.sandboxes_no_match()}</p>
+  const hidden = matching.length - limit
   return (
-    <ul aria-label={m.settings_sandboxes()} className={settingsGroupClass}>
-      {sandboxes.map((sandbox) => (
-        <SandboxRow key={sandbox.id} sandbox={sandbox} />
-      ))}
-    </ul>
+    <div className="flex flex-col gap-2">
+      <ul aria-label={m.settings_sandboxes()} className={settingsGroupClass}>
+        {matching.slice(0, limit).map((sandbox) => (
+          <SandboxRow key={sandbox.id} sandbox={sandbox} />
+        ))}
+      </ul>
+      {hidden > 0 && (
+        <Button variant="ghost" size="sm" className="self-start" action={() => setLimit(limit + PAGE_SIZE)}>
+          {m.sandboxes_show_more({ count: String(Math.min(hidden, PAGE_SIZE)) })}
+        </Button>
+      )}
+    </div>
+  )
+}
+
+function SandboxName({ name }: { name: string }) {
+  const characters = Array.from(name)
+  const split = characters.length > NAME_TAIL * 3
+  return (
+    <span className="flex min-w-0 text-sm font-medium" title={name}>
+      <span className="truncate">{split ? characters.slice(0, -NAME_TAIL).join("") : name}</span>
+      {split && <span className="shrink-0 whitespace-pre">{characters.slice(-NAME_TAIL).join("")}</span>}
+    </span>
   )
 }
 
@@ -203,9 +306,7 @@ function SandboxRow({ sandbox }: { sandbox: Sandbox }) {
     <li className="flex flex-col gap-1">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="flex min-w-48 flex-1 flex-col gap-0.5">
-          <span className="truncate text-sm font-medium" title={sandbox.name}>
-            {sandbox.name}
-          </span>
+          <SandboxName name={sandbox.name} />
           <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
             <span className="flex items-center gap-1.5 whitespace-nowrap">
               <span aria-hidden className={cn("size-1.5 rounded-full", stateDot[sandbox.state])} />
@@ -298,7 +399,9 @@ function DeleteSandboxButton({
       <AlertDialog open={open} onOpenChange={setOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{m.sandboxes_delete_title({ name: sandbox.name })}</AlertDialogTitle>
+            <AlertDialogTitle className="wrap-anywhere">
+              {m.sandboxes_delete_title({ name: sandbox.name })}
+            </AlertDialogTitle>
             <AlertDialogDescription>
               {sandbox.environmentId === null ? m.sandboxes_delete_body() : m.sandboxes_delete_body_machine()}
             </AlertDialogDescription>
