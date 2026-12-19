@@ -13,12 +13,19 @@ import type {
 } from "../../../shared/domain.ts"
 import { environmentName, useClouds } from "../../lib/environments.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
-import { actOnSandboxAtom, connectSandboxMachineAtom, sandboxAccountsAtom, sandboxKeySecret } from "../../lib/rpc.ts"
+import {
+  actOnSandboxAtom,
+  connectSandboxMachineAtom,
+  sandboxAccountsAtom,
+  sandboxKeySecret,
+  saveSandboxSnapshotAtom,
+} from "../../lib/rpc.ts"
 import { m } from "../../paraglide/messages.js"
 import { useUi } from "../../stores/ui.ts"
 import {
   type ConfiguredSandboxOptions,
   newSandboxSpec,
+  rememberSandboxSpec,
   sandboxCreateOf,
   SandboxOptions,
   SandboxProviderLabel,
@@ -36,9 +43,10 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog.tsx"
 import { Button } from "../ui/button.tsx"
-import { Field, FieldError, FieldGroup, FieldLabel } from "../ui/field.tsx"
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "../ui/field.tsx"
 import { Input } from "../ui/input.tsx"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx"
+import { rememberStartFrom } from "../BoatSpecFields.tsx"
 import { SecretField } from "./IntegrationSettings.tsx"
 import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog.tsx"
 import { SettingsGroup, settingsGroupClass, SettingsPageAction } from "./SettingsSection.tsx"
@@ -336,6 +344,7 @@ function SandboxRow({ sandbox }: { sandbox: Sandbox }) {
               {m.sandboxes_connect()}
             </Button>
           )}
+          {sandbox.provider === "boat" && <SaveSnapshotButton sandbox={sandbox} disabled={pending} />}
           {canDelete(sandbox.state) && (
             <DeleteSandboxButton
               sandbox={sandbox}
@@ -423,6 +432,70 @@ function DeleteSandboxButton({
   )
 }
 
+function SaveSnapshotButton({ sandbox, disabled }: { sandbox: Sandbox; disabled: boolean }) {
+  const save = useAtomSet(saveSandboxSnapshotAtom, { mode: "promise" })
+  const [open, setOpen] = useState(false)
+  const [name, setName] = useState("")
+  const [error, setError] = useState<string | null>(null)
+  const [saved, setSaved] = useState<string | null>(null)
+  const [pending, startSave] = useTransition()
+  const inputId = useId()
+  const snapshotName = name.trim()
+
+  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (snapshotName === "") return
+    startSave(async () => {
+      setError(null)
+      setSaved(null)
+      try {
+        await save({ sandbox: { provider: sandbox.provider, id: sandbox.id }, name: snapshotName })
+        rememberStartFrom(snapshotName)
+        setSaved(snapshotName)
+      } catch (cause) {
+        setError(errorMessage(cause))
+      }
+    })
+  }
+
+  return (
+    <>
+      <Button variant="ghost" size="sm" disabled={disabled} action={() => setOpen(true)}>
+        {m.boat_snapshot_save()}
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="wrap-anywhere">{m.boat_snapshot_title_of({ name: sandbox.name })}</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={onSubmit} className="flex min-w-0 flex-col gap-4">
+            <FieldDescription>{m.boat_snapshot_hint()}</FieldDescription>
+            <Field>
+              <FieldLabel htmlFor={inputId}>{m.boat_snapshot_name()}</FieldLabel>
+              <Input
+                id={inputId}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                spellCheck={false}
+                autoComplete="off"
+                className="w-full"
+              />
+            </Field>
+            {error && <FieldError className="whitespace-pre-wrap">{error}</FieldError>}
+            <output className="text-sm empty:hidden">{saved && m.boat_snapshot_saved({ name: saved })}</output>
+            <DialogFooter>
+              <DialogClose render={<Button variant="outline" />}>{m.common_close()}</DialogClose>
+              <Button type="submit" disabled={pending || snapshotName === ""}>
+                {pending ? m.boat_snapshot_saving() : m.boat_snapshot_save()}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
+  )
+}
+
 function NewMachineButton({ provider }: { provider: SandboxProvider }) {
   const [open, setOpen] = useState(false)
   return (
@@ -463,6 +536,7 @@ function NewMachineForm({ options, onClose }: { options: ConfiguredSandboxOption
       setAdded(null)
       try {
         setAdded(await connect({ create }))
+        rememberSandboxSpec(spec)
       } catch (cause) {
         setError(errorMessage(cause))
       }

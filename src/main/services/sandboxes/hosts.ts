@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { Effect, Option, Schema } from "effect"
 import {
   type Sandbox,
@@ -27,6 +28,7 @@ export const USE_LABEL = "hinacode"
 
 const ONE_SHOT_DELETE_AFTER_SECONDS = 86_400
 const SETUP_SCRIPT_TIMEOUT_SECONDS = 600
+const EXTRACT_TIMEOUT_SECONDS = 120
 
 export type ListedSandbox = Omit<Sandbox, "environmentId">
 
@@ -46,6 +48,8 @@ export interface SandboxHost<Create> {
   readonly remove: (id: string) => Effect.Effect<void, SandboxError>
   readonly exec: (id: string, script: string, timeoutSeconds: number) => Effect.Effect<SandboxExec, SandboxError>
   readonly writeFile: (id: string, path: string, bytes: Uint8Array) => Effect.Effect<void, SandboxError>
+  readonly extractInHome: (id: string, tar: Uint8Array) => Effect.Effect<void, SandboxError>
+  readonly saveSnapshot: ((id: string, name: string) => Effect.Effect<void, SandboxError>) | null
   readonly publish: (id: string, port: number) => Effect.Effect<string, SandboxError>
   readonly nameOf: (id: string) => Effect.Effect<string, SandboxError>
   readonly serveHost: string | null
@@ -137,6 +141,8 @@ export const boatHost = (client: BoatClient): BoatHost => ({
       })),
     ),
   writeFile: (id, path, bytes) => asSandboxError(client.writeFileBytes(id, path, bytes)),
+  extractInHome: (id, tar) => asSandboxError(client.putFiles(id, "~", tar)),
+  saveSnapshot: (id, name) => asSandboxError(client.saveSnapshot(id, name)),
   publish: (id, port) => asSandboxError(client.hostPort(id, port, { public: true, localhost: true })),
   nameOf: (id) => asSandboxError(client.getSandbox(id)).pipe(Effect.map((sandbox) => sandbox.name || id)),
   serveHost: "127.0.0.1",
@@ -238,6 +244,17 @@ export const instaboxHost = (client: InstaboxClient): InstaboxHost => {
     remove,
     exec,
     writeFile: (id, path, bytes) => asSandboxError(client.writeFile(id, path, bytes)),
+    extractInHome: (id, tar) =>
+      Effect.gen(function* () {
+        const path = `/tmp/.hinacode-${randomUUID()}.tar`
+        yield* asSandboxError(client.writeFile(id, path, tar))
+        const result = yield* exec(id, `tar -xf ${path} -C ~; rc=$?; rm -f ${path}; exit $rc`, EXTRACT_TIMEOUT_SECONDS)
+        if (result.exitCode !== 0)
+          return yield* new SandboxError({
+            message: `tar exited ${result.exitCode}: ${result.stderr.trim().slice(-600)}`,
+          })
+      }),
+    saveSnapshot: null,
     publish: (id, port) => asSandboxError(client.publish(id, port)),
     nameOf: (id) => asSandboxError(client.get(id)).pipe(Effect.map((machine) => machine.name)),
     serveHost: null,

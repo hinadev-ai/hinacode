@@ -35,7 +35,7 @@ test("logging out ends this browser's sign-in on the relay and with Clerk", asyn
   const credential = await browserCredential(page)
   await page.getByRole("button", { name: "Account", exact: true }).click()
   await expect(page.getByText("Web E2E", { exact: true })).toBeVisible()
-  await page.getByRole("menuitem", { name: "Logout", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Sign out", exact: true }).click()
   await page.getByRole("alertdialog").getByRole("button", { name: "Sign out", exact: true }).click()
   await expect(page.getByRole("button", { name: "Continue with GitHub", exact: true })).toBeVisible()
   expect(web.relay.deviceName(credential)).toBeUndefined()
@@ -166,7 +166,7 @@ test("a browser the relay does not list joins once its code is entered on the ma
   await stack.machine.start()
   await openSignedIn(page, stack)
   await page.getByRole("button", { name: "Account", exact: true }).click()
-  await page.getByRole("menuitem", { name: "Connected Devices", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Connected devices", exact: true }).click()
   const prompt = page.getByText(/^Enter [0-9A-Z]{3}-[0-9A-Z]{3} on Web E2E Machine, in Settings, Connections\.$/)
   await expect(prompt).toBeVisible({ timeout: 20_000 })
   const [code] = /[0-9A-Z]{3}-[0-9A-Z]{3}/.exec((await prompt.textContent()) ?? "") ?? []
@@ -179,7 +179,7 @@ test("a browser the relay does not list joins once its code is entered on the ma
 test("a machine renamed in Settings keeps its name after the page reloads", async ({ page, web }) => {
   await openSignedIn(page, web)
   await page.getByRole("button", { name: "Account", exact: true }).click()
-  await page.getByRole("menuitem", { name: "Connected Devices", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Connected devices", exact: true }).click()
   await page.getByRole("button", { name: "Rename", exact: true }).click()
   const dialog = page.getByRole("dialog")
   await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue(web.machine.name)

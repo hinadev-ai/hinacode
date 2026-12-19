@@ -3,6 +3,7 @@ import UIKit
 extension NSAttributedString.Key {
   static let composerChip = NSAttributedString.Key("composerChip")
   static let composerChipIcon = NSAttributedString.Key("composerChipIcon")
+  static let composerMentionLabel = NSAttributedString.Key("composerMentionLabel")
 }
 
 /// Paints chip pills behind the text and each chip's icon over its transparent trigger character.
@@ -23,6 +24,30 @@ final class ChipLayoutManager: NSLayoutManager {
     let bold = UIFont.systemFont(ofSize: font.pointSize, weight: .semibold)
     storage.addAttributes([.font: bold, .foregroundColor: color, .composerChip: background], range: range)
     if let icon { markIcon(icon, at: range.location, in: storage, font: bold) }
+  }
+
+  /**
+   Styles `range` as a chip that shows `icon` and `label` instead of its own characters. The characters stay in the
+   text but are hidden: the inner ones shrink to nothing and the first one's kern makes the run as wide as the chip.
+   The last one keeps the chip's font so the caret after the chip has the line's height.
+   */
+  static func styleMention(
+    _ range: NSRange, icon: String?, label: String, in storage: NSTextStorage, font: UIFont, color: UIColor,
+    background: UIColor
+  ) {
+    styleChip(range, icon: icon, in: storage, font: font, color: color, background: background)
+    let bold = UIFont.systemFont(ofSize: font.pointSize, weight: .semibold)
+    let title = NSAttributedString(string: label, attributes: [.font: bold, .foregroundColor: color])
+    let first = NSRange(location: range.location, length: 1)
+    storage.addAttribute(.foregroundColor, value: UIColor.clear, range: range)
+    storage.removeAttribute(.kern, range: first)
+    if range.length > 2 {
+      storage.addAttribute(
+        .font, value: UIFont.systemFont(ofSize: 0.01), range: NSRange(location: range.location + 1, length: range.length - 2))
+    }
+    let width = (icon == nil ? 0 : iconAdvance(bold)) + title.size().width
+    storage.addAttributes(
+      [.composerMentionLabel: title, .kern: width - storage.attributedSubstring(from: range).size().width], range: first)
   }
 
   /// Hides the chip's trigger character at `index` and widens it to make room for the icon drawn over it.
@@ -104,6 +129,16 @@ final class ChipLayoutManager: NSLayoutManager {
     storage.enumerateAttribute(.composerChipIcon, in: characters) { value, range, _ in
       guard let name = value as? String, let rect = iconRect(forCharacterAt: range.location) else { return }
       image(name, size: rect.width)?.draw(at: rect.offsetBy(dx: origin.x, dy: origin.y).origin)
+    }
+    storage.enumerateAttribute(.composerMentionLabel, in: characters) { value, range, _ in
+      guard let title = value as? NSAttributedString,
+        let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? UIFont
+      else { return }
+      let glyph = glyphIndexForCharacter(at: range.location)
+      let line = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+      let baseline = location(forGlyphAt: glyph)
+      let icon = storage.attribute(.composerChipIcon, at: range.location, effectiveRange: nil) == nil ? 0 : Self.iconAdvance(font)
+      title.draw(at: CGPoint(x: origin.x + line.minX + baseline.x + icon, y: origin.y + line.minY + baseline.y - font.ascender))
     }
   }
 }

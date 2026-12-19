@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { readFile } from "node:fs/promises"
+import { homedir } from "node:os"
 import { Context, Effect, Exit, Layer, Option, Schema } from "effect"
 import { SqlClient, SqlSchema } from "effect/sql"
 import type { PushEvent, RpcMethod } from "../../../shared/contract.ts"
@@ -13,6 +14,7 @@ import {
   type SandboxMachineConnect,
   SandboxProvider,
   type SandboxRef,
+  type SandboxSnapshotSave,
   type SandboxThread,
   SandboxUse,
   Thread,
@@ -26,11 +28,14 @@ import {
   type ForwardedCall,
   type InvalidPairingUrl,
 } from "../Environments.ts"
+import { skillEntries } from "../boat/skills.ts"
+import { encodeTar } from "../tinyVm/tar.ts"
 import { type PersistenceError, persistence } from "../errors.ts"
 import {
   type AnyHost,
   hostOf,
   type ListedSandbox,
+  PROVIDER_NAMES,
   SandboxError,
   type SandboxHosts,
   sandboxHosts,
@@ -112,12 +117,14 @@ export class Sandboxes extends Context.Service<
     readonly act: (sandbox: SandboxRef, action: SandboxAction) => Effect.Effect<void, SetupError>
     readonly connect: (input: SandboxMachineConnect) => Effect.Effect<Environment, SetupError>
     readonly forThread: (input: SandboxThread) => Effect.Effect<Thread, SetupError>
+    readonly saveSnapshot: (input: SandboxSnapshotSave) => Effect.Effect<void, SandboxError | SandboxNotConfiguredError>
   }
 >()("hinacode/Sandboxes") {}
 
 const make = (env: Readonly<Record<string, string | undefined>>) =>
   Effect.gen(function* () {
     const devPackage = env["HINACODE_BOAT_PACKAGE"] || undefined
+    const home = env["HOME"] || homedir()
     const sql = yield* SqlClient.SqlClient
     const hosts: SandboxHosts = yield* sandboxHosts
     const environments = yield* Environments
@@ -182,8 +189,16 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
       }
     }
 
+    const copySkills = (host: AnyHost, id: string) =>
+      Effect.gen(function* () {
+        const entries = yield* skillEntries(home)
+        if (entries.length > 0) yield* host.extractInHome(id, encodeTar(entries))
+      }).pipe(quietly("could not copy the desktop's skills into a sandbox"))
+
     const createdSandbox = (create: SandboxCreate, use: SandboxUse) =>
-      removedOnFailure(createIn(create, use), ({ host, id }) => host.remove(id))
+      removedOnFailure(createIn(create, use), ({ host, id }) => host.remove(id)).pipe(
+        Effect.tap(({ host, id }) => copySkills(host, id)),
+      )
 
     const install = (host: AnyHost, id: string) =>
       Effect.gen(function* () {
@@ -340,7 +355,16 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         wakeThreadMachine(environmentId).pipe(quietly("could not resume a thread's sandbox")),
     })
 
-    return Sandboxes.of({ list, options, act, connect, forThread })
+    const saveSnapshot = ({ sandbox, name }: SandboxSnapshotSave) =>
+      Effect.flatMap(hostOf(hosts, sandbox.provider), (host) =>
+        host.saveSnapshot === null
+          ? Effect.fail(
+              new SandboxError({ message: `HinaCode cannot save ${PROVIDER_NAMES[host.provider]} snapshots yet.` }),
+            )
+          : host.saveSnapshot(sandbox.id, name),
+      )
+
+    return Sandboxes.of({ list, options, act, connect, forThread, saveSnapshot })
   })
 
 export const layer = (env: Readonly<Record<string, string | undefined>>) => Layer.effect(Sandboxes, make(env))

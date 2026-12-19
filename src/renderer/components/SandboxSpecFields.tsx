@@ -12,6 +12,7 @@ import {
   BoatSpecFields,
   type ConfiguredBoatOptions,
   newBoatSpec,
+  rememberStartFrom,
 } from "./BoatSpecFields.tsx"
 import {
   type ConfiguredInstaboxOptions,
@@ -62,6 +63,10 @@ export const sandboxCreateOf = (value: SandboxSpec, name: string): SandboxCreate
   }
   const create = instaboxCreateOf(value.spec, name)
   return create && { provider: "instabox", ...create }
+}
+
+export const rememberSandboxSpec = (value: SandboxSpec) => {
+  if (value.provider === "boat") rememberStartFrom(value.spec.from)
 }
 
 export function SandboxOptions({

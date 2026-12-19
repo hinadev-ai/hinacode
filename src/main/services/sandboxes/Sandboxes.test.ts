@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { NodeServices } from "@effect/platform-node"
@@ -28,6 +28,7 @@ import {
   withFakeInstabox,
 } from "../instabox/testing.ts"
 import * as Secrets from "../Secrets.ts"
+import { decodeTar } from "../tinyVm/tar.ts"
 import { Sandboxes, layer as sandboxesLayer } from "./Sandboxes.ts"
 
 const HOST_KEY = encodeKey(generateKeyPair().publicKey)
@@ -166,8 +167,18 @@ const fakeEnvironments = (cloud: FakeCloud) =>
     }),
   )
 
-const boatEnv = (fake: FakeBoat) => ({ BOAT_API_KEY: API_KEY, BOAT_API_BASE: fake.baseUrl })
-const instaboxEnv = (fake: FakeInstabox) => ({ INSTABOX_API_KEY, INSTABOX_API_BASE: fake.baseUrl })
+const emptyHome = mkdtempSync(join(tmpdir(), "hinacode-sandboxes-home-"))
+const boatEnv = (fake: FakeBoat, home = emptyHome) => ({
+  BOAT_API_KEY: API_KEY,
+  BOAT_API_BASE: fake.baseUrl,
+  HOME: home,
+})
+const instaboxEnv = (fake: FakeInstabox) => ({ INSTABOX_API_KEY, INSTABOX_API_BASE: fake.baseUrl, HOME: emptyHome })
+
+const skill = (dir: string) => {
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, "SKILL.md"), "---\nname: x\n---\n")
+}
 
 const runSandboxes = <A, E>(
   env: Readonly<Record<string, string>>,
@@ -383,6 +394,32 @@ describe("Sandboxes on boat", () => {
       expect(accounts.find((account) => account.provider === "boat")).toMatchObject({
         sandboxes: [{ id: "sb-created-1", use: "thread", environmentId: CLOUD_ID }],
       })
+    })
+  })
+
+  it("gives a new thread sandbox the desktop's own skills, following linked skill folders", async () => {
+    await withFake(async (fake) => {
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      const home = mkdtempSync(join(tmpdir(), "hinacode-skills-home-"))
+      skill(join(home, ".claude/skills/review"))
+      skill(join(home, "elsewhere/shipping"))
+      symlinkSync(join(home, "elsewhere/shipping"), join(home, ".claude/skills/shipping"))
+      symlinkSync(join(home, "missing"), join(home, ".claude/skills/broken"))
+      mkdirSync(join(home, ".claude/skills/notes"))
+      skill(join(home, ".agents/skills/design"))
+
+      await runSandboxes(boatEnv(fake, home), (sandboxes) => sandboxes.forThread(threadInput()))
+
+      const [tar] = [...fake.files].filter(([path]) => path.endsWith(".tar")).map(([, bytes]) => bytes)
+      const files = decodeTar(tar ?? new Uint8Array())
+        .filter((entry) => entry.type === "file")
+        .map((entry) => entry.path)
+      expect(files.toSorted()).toEqual([
+        ".agents/skills/design/SKILL.md",
+        ".claude/skills/review/SKILL.md",
+        ".claude/skills/shipping/SKILL.md",
+      ])
+      expect(fake.commands.some((command) => command.includes("-C '/home/user'"))).toBe(true)
     })
   })
 

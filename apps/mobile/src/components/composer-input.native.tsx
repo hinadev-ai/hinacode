@@ -1,5 +1,5 @@
 import { ComposerEditor, type ComposerEditorHandle, iconPaths } from "@hinacode/composer-editor"
-import { skillIconShape, slashIconShape } from "@hinacode/icons"
+import { chatIconShape, skillIconShape, slashIconShape } from "@hinacode/icons"
 import { useImperativeHandle, useRef, useState } from "react"
 import { StyleSheet } from "react-native"
 import type { ComposerInputProps } from "@/components/composer-input.types"
@@ -7,7 +7,11 @@ import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
 import { composerDecorations, formatSelection, type TextFormat } from "@/lib/composer-text"
 
-const icons = { skill: iconPaths(skillIconShape), slash: iconPaths(slashIconShape) }
+const icons = {
+  skill: iconPaths(skillIconShape),
+  slash: iconPaths(slashIconShape),
+  thread: iconPaths(chatIconShape),
+}
 
 const formats: readonly TextFormat[] = ["strong", "emphasis", "link"]
 const formatLabels = {
@@ -22,6 +26,7 @@ export function ComposerInput({
   value,
   commands,
   known,
+  mentionLabels,
   selection,
   placeholder,
   style,
@@ -44,7 +49,7 @@ export function ComposerInput({
       testID={testID}
       accessibilityLabel={accessibilityLabel}
       value={value}
-      decorations={composerDecorations(value, commands, known)}
+      decorations={composerDecorations(value, commands, known, mentionLabels)}
       icons={icons}
       theme={{
         text: theme.text,

@@ -782,6 +782,12 @@ export type SandboxAction = typeof SandboxAction.Type
 export const SandboxRef = Schema.Struct({ provider: SandboxProvider, id: Schema.String })
 export type SandboxRef = typeof SandboxRef.Type
 
+export const SandboxSnapshotSave = Schema.Struct({
+  sandbox: SandboxRef,
+  name: Schema.String.check(Schema.isNonEmpty()),
+})
+export type SandboxSnapshotSave = typeof SandboxSnapshotSave.Type
+
 export const Sandbox = Schema.Struct({
   ...SandboxRef.fields,
   name: Schema.String,

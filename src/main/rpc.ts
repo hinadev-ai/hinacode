@@ -437,6 +437,7 @@ const handlers: Handlers = {
   "sandboxes.act": ({ sandbox, action }) => Sandboxes.use((sandboxes) => sandboxes.act(sandbox, action)),
   "sandboxes.connect": (input) => Sandboxes.use((sandboxes) => sandboxes.connect(input)),
   "sandboxes.forThread": (input) => Sandboxes.use((sandboxes) => sandboxes.forThread(input)),
+  "sandboxes.saveSnapshot": (input) => Sandboxes.use((sandboxes) => sandboxes.saveSnapshot(input)),
   "relayAccount.status": () => RelayAccount.use((account) => account.status),
   "relayAccount.signIn": (_, desktop) =>
     Effect.gen(function* () {

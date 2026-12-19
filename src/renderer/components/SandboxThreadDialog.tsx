@@ -19,6 +19,7 @@ import { PlainSelect } from "./BoatSpecFields.tsx"
 import {
   type ConfiguredSandboxOptions,
   newSandboxSpec,
+  rememberSandboxSpec,
   sandboxCreateOf,
   SandboxOptions,
   SandboxProviderLabel,
@@ -166,6 +167,7 @@ function SandboxThreadForm({
           setupScript: project.setupScript,
           create,
         })
+        rememberSandboxSpec(spec)
         await moveDraftTo(thread, draft, navigate)
         onDone()
       } catch (cause) {

@@ -115,6 +115,7 @@ export const routes: Record<RpcMethod, Route> = {
   "sandboxes.act": client,
   "sandboxes.connect": client,
   "sandboxes.forThread": client,
+  "sandboxes.saveSnapshot": client,
   "relayAccount.status": client,
   "relayAccount.signIn": client,
   "relayAccount.signOut": client,
