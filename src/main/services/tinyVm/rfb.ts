@@ -1,5 +1,6 @@
 import type { Socket } from "node:net"
 import { Effect, Schema } from "effect"
+import { characterKeysym } from "../../../shared/keysym.ts"
 
 export type MouseButton = "left" | "middle" | "right"
 export type ScrollDirection = "up" | "down" | "left" | "right"
@@ -109,14 +110,6 @@ const NAMED_KEYS: Record<string, number> = {
   grave: 0x60,
   ...Object.fromEntries(Array.from({ length: 12 }, (_, index) => [`f${index + 1}`, 0xffbe + index])),
   ...MODIFIERS,
-}
-
-// FIXME: Latin-1 characters are their own keysym; Xvnc adds any other Unicode keysym to its keymap
-const characterKeysym = (character: string) => {
-  const codePoint = character.codePointAt(0)!
-  return (codePoint >= 0x20 && codePoint <= 0x7e) || (codePoint >= 0xa0 && codePoint <= 0xff)
-    ? codePoint
-    : 0x01000000 + codePoint
 }
 
 export const unknownKey = (name: string, chord: string) =>
