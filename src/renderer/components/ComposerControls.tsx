@@ -80,6 +80,7 @@ import {
   BranchIcon,
   CheckIcon,
   type IconComponent,
+  PlusIcon,
   ShieldIcon,
   ShieldUserIcon,
   UnlockIcon,
@@ -253,8 +254,16 @@ function AltKey({ children, className }: { children: string; className?: string 
   )
 }
 
-export function ThreadPicker({ thread, canSwitchAgent, onError }: ControlProps & { canSwitchAgent: boolean }) {
+const EMPTY_CONTENDERS: Draft["raceContenders"] = []
+
+export function ThreadPicker({
+  thread,
+  canSwitchAgent,
+  canRace = false,
+  onError,
+}: ControlProps & { canSwitchAgent: boolean; canRace?: boolean }) {
   const environment = useThreadEnvironment(thread.id)
+  const raceContenders = useDrafts((state) => state.byThreadId[thread.id]?.raceContenders ?? EMPTY_CONTENDERS)
   const current = useThreadModel(thread)
   const selected = current ?? unlistedModel(thread.model, thread.provider)
   const tabs = useAgentTabs(thread, canSwitchAgent)
@@ -526,17 +535,61 @@ export function ThreadPicker({ thread, canSwitchAgent, onError }: ControlProps &
               aria-label={m.thread_model_picker()}
               className="col-start-1 row-start-1 flex min-h-0 scroll-fade-y scroll-py-1 scrollbar-gutter-stable flex-col gap-0.5 overflow-y-auto"
             >
-              {(model: ModelInfo) => (
-                <Combobox.Item
-                  key={model.id}
-                  value={model}
-                  aria-disabled={picking}
-                  className="group flex h-8 shrink-0 cursor-default items-center gap-2 rounded-md px-2 text-sm outline-none select-none aria-disabled:opacity-50 aria-selected:font-medium data-highlighted:bg-accent data-disabled:opacity-50"
-                >
-                  <span className="min-w-0 flex-1 truncate">{model.label}</span>
-                  <CheckIcon aria-hidden className="invisible size-4 shrink-0 group-aria-selected:visible" />
-                </Combobox.Item>
-              )}
+              {(model: ModelInfo) => {
+                const isPrimary = tab.provider === thread.provider && model.id === thread.model
+                const contender = { provider: tab.provider, model: model.id, accountId: tab.accountId ?? null }
+                const inRace = raceContenders.some(
+                  (candidate) =>
+                    candidate.provider === contender.provider &&
+                    candidate.model === contender.model &&
+                    (candidate.accountId ?? null) === contender.accountId,
+                )
+                const showRaceToggle = canRace && !isPrimary && (inRace || raceContenders.length < 3)
+                return (
+                  <Combobox.Item
+                    key={model.id}
+                    value={model}
+                    aria-disabled={picking}
+                    className="group flex h-8 shrink-0 cursor-default items-center gap-2 rounded-md px-2 text-sm outline-none select-none aria-disabled:opacity-50 aria-selected:font-medium data-highlighted:bg-accent data-disabled:opacity-50"
+                  >
+                    <span className="min-w-0 flex-1 truncate">{model.label}</span>
+                    {showRaceToggle && (
+                      <button
+                        type="button"
+                        aria-label={
+                          inRace
+                            ? m.composer_race_remove({ model: model.label })
+                            : m.composer_race_add({ model: model.label })
+                        }
+                        title={
+                          inRace
+                            ? m.composer_race_remove({ model: model.label })
+                            : m.composer_race_add({ model: model.label })
+                        }
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          event.preventDefault()
+                          useDrafts.getState().toggleRaceContender(thread.id, contender)
+                        }}
+                        className={cn(
+                          "inline-flex size-5 shrink-0 items-center justify-center rounded-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          inRace
+                            ? "bg-primary/15 text-primary"
+                            : "text-muted-foreground opacity-0 group-hover:opacity-100 group-data-highlighted:opacity-100 hover:bg-foreground/10 hover:text-foreground focus-visible:opacity-100",
+                        )}
+                      >
+                        {inRace ? (
+                          <CheckIcon aria-hidden className="size-3.5" />
+                        ) : (
+                          <PlusIcon aria-hidden className="size-3.5" />
+                        )}
+                      </button>
+                    )}
+                    <CheckIcon aria-hidden className="invisible size-4 shrink-0 group-aria-selected:visible" />
+                  </Combobox.Item>
+                )
+              }}
             </Combobox.List>
             <Combobox.Empty className="col-start-1 row-start-1 self-start px-2 py-1.5 text-sm text-muted-foreground empty:hidden">
               {models.length > 0 ? m.thread_model_no_match() : emptyListNotice(listing)}

@@ -361,6 +361,8 @@ const handlers: Handlers = {
   "threads.changes": ({ threadId, scope }) => Threads.use((threads) => threads.changes(threadId, scope)),
   "threads.undoTurn": ({ threadId }) => Threads.use((threads) => threads.undoTurn(threadId)),
   "threads.rewind": (input) => AgentRunner.use((runner) => runner.rewind(input)),
+  "threads.race": (input) => AgentRunner.use((runner) => runner.race(input)),
+  "threads.pickRaceWinner": ({ threadId }) => AgentRunner.use((runner) => runner.pickRaceWinner(threadId)),
   "threads.archive": ({ threadId, discardChanges }) =>
     Threads.use((threads) => threads.archive(threadId, { discardChanges })).pipe(Effect.tap(announceThread)),
   "threads.unarchive": ({ threadId }) =>

@@ -2540,3 +2540,47 @@ it("refuses file restore while another busy thread shares the same workspace, bu
     await Effect.runPromise(runner.stop(sibling.id))
   })
 })
+
+it("races multiple models in isolated worktrees and archives losing contenders when picking a winner", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, turns }) => {
+    release()
+    const lead = await Effect.runPromise(
+      threads.create({
+        projectId: thread.projectId,
+        title: "Compare approaches",
+        provider: "claude",
+        model: "claude-opus-5-5",
+      }),
+    )
+    const participants = await Effect.runPromise(
+      runner.race({
+        threadId: lead.id,
+        prompt: "race accepted input",
+        attachments: [],
+        contenders: [{ provider: "codex", model: "gpt-6.3-astra" }],
+      }),
+    )
+
+    expect(participants).toHaveLength(2)
+    const [first, second] = participants
+    expect(first!.raceId).toBeTruthy()
+    expect(second!.raceId).toBe(first!.raceId)
+    expect(second!.provider).toBe("codex")
+    expect(second!.model).toBe("gpt-6.3-astra")
+
+    await vi.waitFor(() => expect(turns).toHaveLength(2))
+    await Effect.runPromise(runner.turnEnded(first!.id))
+    await Effect.runPromise(runner.turnEnded(second!.id))
+    const refreshedFirst = await Effect.runPromise(threads.get(first!.id))
+    const refreshedSecond = await Effect.runPromise(threads.get(second!.id))
+    expect(refreshedFirst.worktreeId).not.toBeNull()
+    expect(refreshedSecond.worktreeId).not.toBeNull()
+    expect(refreshedFirst.worktreeId).not.toBe(refreshedSecond.worktreeId)
+
+    const picked = await Effect.runPromise(runner.pickRaceWinner(second!.id))
+    expect(picked.winner.id).toBe(second!.id)
+    expect(picked.winner.raceId).toBeNull()
+    expect(picked.archived.map((retired) => retired.id)).toStrictEqual([first!.id])
+    expect((await Effect.runPromise(threads.get(first!.id))).status).toBe("archived")
+  })
+})

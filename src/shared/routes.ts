@@ -217,6 +217,8 @@ export const routes: Record<RpcMethod, Route> = {
   "threads.changes": thread,
   "threads.undoTurn": thread,
   "threads.rewind": thread,
+  "threads.race": thread,
+  "threads.pickRaceWinner": thread,
   "threads.fork": thread,
   "threads.sidechat": thread,
   "sessions.listExternal": owner("project", "projectId"),

@@ -97,9 +97,11 @@ interface CreateThread {
   readonly worktree?: { readonly branch: string; readonly baseRef: string } | undefined
   readonly createdBy?: string | undefined
   readonly parentId?: string | undefined
+  readonly raceId?: string | null | undefined
+  readonly accountId?: string | null | undefined
 }
 
-type DraftThread = Omit<CreateThread, "accessMode" | "worktree" | "createdBy" | "parentId">
+type DraftThread = Omit<CreateThread, "accessMode" | "worktree" | "createdBy" | "parentId" | "raceId" | "accountId">
 
 export interface ArchiveOptions {
   readonly discardChanges?: boolean
@@ -159,6 +161,8 @@ export class Threads extends Context.Service<
   Threads,
   {
     readonly list: Effect.Effect<ReadonlyArray<Thread>, PersistenceError>
+    readonly listByRace: (raceId: string) => Effect.Effect<ReadonlyArray<Thread>, PersistenceError>
+    readonly setRaceId: (id: string, raceId: string | null) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly onAccount: (accountId: string) => Effect.Effect<ReadonlyArray<Thread>, PersistenceError>
     readonly get: (id: string) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly create: (input: CreateThread) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError>
@@ -299,6 +303,11 @@ const make = Effect.gen(function* () {
     Result: ThreadRow,
     execute: () =>
       sql`SELECT * FROM thread WHERE side_of IS NULL AND ${sql.in("provider", [...ProviderId.literals])} ORDER BY project_id, sort_index`,
+  })
+  const findByRace = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: ThreadRow,
+    execute: (raceId) => sql`SELECT * FROM thread WHERE race_id = ${raceId} ORDER BY created_at, rowid`,
   })
   const findOnAccount = SqlSchema.findAll({
     Request: Schema.String,
@@ -463,6 +472,8 @@ const make = Effect.gen(function* () {
       fastMode = false,
       accessMode,
       parentId,
+      raceId = null,
+      accountId,
       ...input
     }: CreateThread,
     status: "draft" | "idle",
@@ -483,11 +494,12 @@ const make = Effect.gen(function* () {
         effort,
         fastMode,
         accessMode: accessMode ?? defaultAccessMode,
-        accountId: defaultAccount[input.provider],
+        accountId: accountId === undefined ? defaultAccount[input.provider] : accountId,
         providerSessionId: null,
         forkedFrom: null,
         sideOf: null,
         parentId: parent === undefined ? null : (parent.parentId ?? parent.id),
+        raceId,
         status,
         usageLimit: null,
         sortIndex: next,
@@ -590,6 +602,7 @@ const make = Effect.gen(function* () {
         forkedFrom,
         sideOf: null,
         parentId: null,
+        raceId: null,
         status: "idle",
         usageLimit: null,
         sortIndex: next,
@@ -636,6 +649,7 @@ const make = Effect.gen(function* () {
         forkedFrom: null,
         sideOf: parent.id,
         parentId: null,
+        raceId: null,
         status: "idle",
         usageLimit: null,
         pinnedAt: null,
@@ -1235,8 +1249,22 @@ const make = Effect.gen(function* () {
       yield* secrets.clearUnder(threadSecretPrefix(id))
     })
 
+  const setRaceId = (id: string, raceId: string | null) =>
+    Effect.gen(function* () {
+      const current = yield* get(id)
+      const now = yield* nowIso
+      yield* sql`UPDATE thread SET race_id = ${raceId}, updated_at = ${now} WHERE id = ${id}`.pipe(
+        Effect.mapError(persistence("threads.setRaceId")),
+      )
+      const next: Thread = { ...current, raceId, updatedAt: now }
+      yield* PubSub.publish(written, next)
+      return next
+    })
+
   return Threads.of({
     list: findAll(undefined).pipe(Effect.mapError(persistence("threads.list"))),
+    listByRace: (raceId) => findByRace(raceId).pipe(Effect.mapError(persistence("threads.listByRace"))),
+    setRaceId,
     onAccount: (accountId) => findOnAccount(accountId).pipe(Effect.mapError(persistence("threads.onAccount"))),
     get,
     create,

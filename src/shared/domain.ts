@@ -589,6 +589,7 @@ export const Thread = Schema.Struct({
   forkedFrom: Schema.NullOr(ForkPoint).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   sideOf: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   parentId: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  raceId: Schema.optional(Schema.NullOr(Schema.String)),
   status: ThreadStatus,
   usageLimit: Schema.NullOr(UsageLimit),
   sortIndex: Schema.Number,
@@ -675,6 +676,21 @@ export const RewoundTurn = Schema.Struct({
   removedMessageIds: Schema.Array(Schema.String),
 })
 export type RewoundTurn = typeof RewoundTurn.Type
+
+export const RaceContender = Schema.Struct({
+  provider: ProviderId,
+  model: Schema.String,
+  effort: Schema.optional(Schema.NullOr(Schema.String)),
+  fastMode: Schema.optional(Schema.Boolean),
+  accountId: Schema.optional(Schema.NullOr(Schema.String)),
+})
+export type RaceContender = typeof RaceContender.Type
+
+export const RaceWinnerResult = Schema.Struct({
+  winner: Thread,
+  archived: Schema.Array(Thread),
+})
+export type RaceWinnerResult = typeof RaceWinnerResult.Type
 
 export const Locale = Schema.Literals(["en", "zh-TW", "zh-CN", "ja"])
 export type Locale = typeof Locale.Type

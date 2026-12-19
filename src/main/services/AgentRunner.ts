@@ -45,6 +45,8 @@ import type {
   ExperimentalSettings,
   Message,
   QueuedMessage,
+  RaceContender,
+  RaceWinnerResult,
   RewindFilesMode,
   RewoundTurn,
   ScheduledMessage,
@@ -88,6 +90,7 @@ import { nowIso } from "./clock.ts"
 import { type Deadline, earliest, runAtDeadlines } from "./deadlines.ts"
 import { makeDeltaCoalescer } from "./coalesceDeltas.ts"
 import {
+  type BotChatPendingError,
   type CheckpointExpiredError,
   type FolderMissingError,
   NotFoundError,
@@ -98,6 +101,7 @@ import {
   type RootBusyError,
   ThreadBusyError,
   ThreadStartedError,
+  type WorktreeBusyError,
   WorkspaceSharedError,
 } from "./errors.ts"
 import { Git, type CommandError } from "./Git.ts"
@@ -261,6 +265,19 @@ export class AgentRunner extends Context.Service<
       readonly messageId: string
       readonly files: RewindFilesMode
     }) => Effect.Effect<RewoundTurn, RewindError>
+    readonly race: (input: {
+      readonly threadId: string
+      readonly prompt: string
+      readonly attachments: ReadonlyArray<Attachment>
+      readonly workspace?: WorkspaceChoice | undefined
+      readonly contenders: ReadonlyArray<RaceContender>
+    }) => Effect.Effect<ReadonlyArray<Thread>, SendError | ThreadBusyError>
+    readonly pickRaceWinner: (
+      threadId: string,
+    ) => Effect.Effect<
+      RaceWinnerResult,
+      PersistenceError | NotFoundError | CommandError | WorktreeBusyError | ThreadBusyError | BotChatPendingError
+    >
     readonly setAccessMode: (threadId: string, accessMode: AccessMode) => Effect.Effect<void, AgentError>
     readonly respondApproval: (
       requestId: string,
@@ -1830,6 +1847,79 @@ const make = Effect.gen(function* () {
       return rewound
     }).pipe(exclusive(threadId))
 
+  const race: typeof AgentRunner.Service.race = ({ threadId, prompt, attachments, workspace, contenders }) =>
+    Effect.gen(function* () {
+      if (contenders.length === 0 || contenders.length > 3) {
+        return yield* new AgentError({
+          provider: "hinacode",
+          message: "Pick between 1 and 3 extra models to race against this thread.",
+        })
+      }
+      if (busyThreads.has(threadId)) return yield* new ThreadBusyError({ id: threadId })
+      const current = yield* threads.get(threadId)
+      if (current.status === "archived") {
+        return yield* new AgentError({ provider: "hinacode", message: "Cannot race an archived thread" })
+      }
+      if (current.sideOf !== null || (yield* projects.get(current.projectId)).kind !== "folder") {
+        return yield* new AgentError({
+          provider: "hinacode",
+          message: "Parallel model racing requires a project repository.",
+        })
+      }
+      if (yield* threads.started(threadId)) {
+        return yield* new ThreadStartedError({ id: threadId })
+      }
+      const raceId = randomUUID()
+      const target = workspace?.target ?? {
+        _tag: "branch" as const,
+        ref: yield* worktrees.defaultBranch(current.projectId),
+      }
+      const raceWorkspace: WorkspaceChoice = { mode: "worktree", target }
+      const lead = yield* threads.setRaceId(threadId, raceId)
+      yield* push.publish({ type: "thread.updated", thread: lead })
+      const created = yield* Effect.forEach(contenders, (contender) =>
+        threads
+          .create({
+            projectId: lead.projectId,
+            title: lead.title,
+            provider: contender.provider,
+            model: contender.model,
+            effort: contender.effort ?? null,
+            fastMode: contender.fastMode ?? false,
+            accessMode: lead.accessMode,
+            accountId: contender.accountId,
+            raceId,
+          })
+          .pipe(Effect.tap((thread) => push.publish({ type: "thread.updated", thread }))),
+      )
+      const participants = [lead, ...created]
+      yield* Effect.forEach(
+        participants,
+        (participant) => send(participant.id, prompt, attachments, { workspace: raceWorkspace }),
+        { concurrency: "unbounded", discard: true },
+      )
+      return participants
+    })
+
+  const pickRaceWinner: typeof AgentRunner.Service.pickRaceWinner = (threadId) =>
+    Effect.gen(function* () {
+      const winner = yield* threads.get(threadId)
+      if (!winner.raceId) return { winner, archived: [] }
+      const siblings = (yield* threads.listByRace(winner.raceId)).filter(
+        (candidate) => candidate.id !== winner.id && candidate.status !== "archived",
+      )
+      const archived: Array<Thread> = []
+      for (const loser of siblings) {
+        yield* interrupt(loser.id).pipe(Effect.andThen(turnEnded(loser.id)))
+        const retired = yield* threads.archive(loser.id, { discardChanges: true })
+        yield* push.publish({ type: "thread.updated", thread: retired })
+        archived.push(retired)
+      }
+      const cleared = yield* threads.setRaceId(winner.id, null)
+      yield* push.publish({ type: "thread.updated", thread: cleared })
+      return { winner: cleared, archived }
+    })
+
   const threadWrites = yield* threads.writes
   yield* runAtDeadlines(runDue, Stream.map(threadWrites, nextDeadline)).pipe(Effect.forkIn(scope))
 
@@ -2100,6 +2190,8 @@ const make = Effect.gen(function* () {
     removeAccount,
     switchAgent,
     rewind,
+    race,
+    pickRaceWinner,
     steer: (threadId, text, attachments) =>
       steerWhen({ threadId, text, attachments, when: Effect.succeed(true) }).pipe(Effect.asVoid),
     steerWhen,
