@@ -221,6 +221,10 @@ export const boatThreadMachineAtom = Atom.fn((input: RpcRequest<"boatMachines.fo
   ),
 )
 
+export const saveBoatSnapshotAtom = Atom.fn((input: RpcRequest<"boatMachines.saveSnapshot">) =>
+  call("boatMachines.saveSnapshot", input).pipe(Effect.tap(() => Atom.refresh(boatMachineOptionsAtom))),
+)
+
 export const connectBoatMachineAtom = Atom.fn((input: RpcRequest<"boatMachines.connect">) =>
   call("boatMachines.connect", input).pipe(
     Effect.tap(() => Atom.refresh(environmentsAtom)),
