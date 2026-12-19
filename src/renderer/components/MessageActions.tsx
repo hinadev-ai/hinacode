@@ -1,5 +1,5 @@
 import { useAtomRefresh } from "@effect/atom-react"
-import { ForkIcon, UndoIcon } from "@hinacode/icons"
+import { ChatIcon, ForkIcon, UndoIcon } from "@hinacode/icons"
 import { useNavigate } from "@tanstack/react-router"
 import { cn } from "cn"
 import { useState } from "react"
@@ -96,7 +96,7 @@ export function MessageActions({ message, className }: { message: Message; class
               </Button>
             }
           />
-          <PopoverContent align="end" side="top" className="w-64">
+          <PopoverContent align="end" side="top" className="w-80 max-w-[calc(100vw-2rem)] p-3">
             <PopoverHeader>
               <PopoverTitle>{m.message_rewind_title()}</PopoverTitle>
               <PopoverDescription>
@@ -104,39 +104,36 @@ export function MessageActions({ message, className }: { message: Message; class
               </PopoverDescription>
             </PopoverHeader>
             <div className="flex flex-col gap-1.5">
-              {message.hasCheckpoint ? (
-                <>
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    size="sm"
-                    className="w-full justify-start"
-                    disabled={busy}
-                    action={() => rewind("restore")}
-                  >
-                    {m.message_rewind_chat_and_files()}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="w-full justify-start"
-                    disabled={busy}
-                    action={() => rewind("keep")}
-                  >
-                    {m.message_rewind_chat_only()}
-                  </Button>
-                </>
-              ) : (
-                <Button
-                  type="button"
-                  variant="destructive"
-                  size="sm"
-                  className="w-full justify-start"
-                  disabled={busy}
-                  action={() => rewind("keep")}
-                >
+              <Button
+                variant="outline"
+                className="h-auto w-full items-start justify-start gap-2 py-2 text-start whitespace-normal"
+                disabled={busy}
+                aria-label={m.message_rewind_chat_only()}
+                aria-description={message.hasCheckpoint ? m.rewind_keep_files() : undefined}
+                action={() => rewind("keep")}
+              >
+                <ChatIcon aria-hidden className="mt-0.5" />
+                <span>
                   {m.message_rewind_chat_only()}
+                  {message.hasCheckpoint && (
+                    <span className="block text-xs font-normal text-muted-foreground">{m.rewind_keep_files()}</span>
+                  )}
+                </span>
+              </Button>
+              {message.hasCheckpoint && (
+                <Button
+                  variant="destructive"
+                  className="h-auto w-full items-start justify-start gap-2 py-2 text-start whitespace-normal"
+                  disabled={busy}
+                  aria-label={m.message_rewind_chat_and_files()}
+                  aria-description={m.rewind_file_warning()}
+                  action={() => rewind("restore")}
+                >
+                  <UndoIcon aria-hidden className="mt-0.5" />
+                  <span>
+                    {m.message_rewind_chat_and_files()}
+                    <span className="block text-xs font-normal text-foreground">{m.rewind_file_warning()}</span>
+                  </span>
                 </Button>
               )}
             </div>

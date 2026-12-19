@@ -1,3 +1,4 @@
+import { RefreshIcon } from "@hinacode/icons"
 import { useLayoutEffect, useRef } from "react"
 import type { Worktree } from "../../shared/domain.ts"
 import { toastError } from "../lib/errorMessage.ts"
@@ -25,9 +26,20 @@ export function WorktreeSetupLog({ worktree }: { worktree: Worktree }) {
   return (
     <div className="flex flex-col gap-2">
       {worktree.status === "failed" && (
-        <p role="alert" className="rounded-md bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
-          {m.panel_setup_failed()}
-        </p>
+        <div className="flex flex-wrap items-center gap-2 rounded-lg bg-destructive/10 p-2.5">
+          <p role="alert" className="flex-1 basis-36 text-xs text-destructive">
+            {m.panel_setup_failed()}
+          </p>
+          <Button
+            variant="outline"
+            size="xs"
+            className="self-start"
+            action={() => callPromise("worktrees.retrySetup", { id: worktree.id }).then(() => undefined, toastError)}
+          >
+            <RefreshIcon aria-hidden />
+            {m.panel_setup_retry()}
+          </Button>
+        </div>
       )}
       {setupLog === "" ? (
         <p className="text-xs text-muted-foreground">
@@ -52,16 +64,6 @@ export function WorktreeSetupLog({ worktree }: { worktree: Worktree }) {
           action={() => callPromise("worktrees.stopSetup", { id: worktree.id }).catch(toastError)}
         >
           {m.panel_setup_stop()}
-        </Button>
-      )}
-      {worktree.status === "failed" && (
-        <Button
-          variant="outline"
-          size="xs"
-          className="self-start"
-          action={() => callPromise("worktrees.retrySetup", { id: worktree.id }).then(() => undefined, toastError)}
-        >
-          {m.panel_setup_retry()}
         </Button>
       )}
     </div>

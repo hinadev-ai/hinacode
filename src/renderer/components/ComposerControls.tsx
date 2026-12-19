@@ -566,6 +566,7 @@ export function ThreadPicker({
                             ? m.composer_race_remove({ model: model.label })
                             : m.composer_race_add({ model: model.label })
                         }
+                        aria-pressed={inRace}
                         onPointerDown={(event) => event.stopPropagation()}
                         onClick={(event) => {
                           event.stopPropagation()
@@ -573,10 +574,10 @@ export function ThreadPicker({
                           useDrafts.getState().toggleRaceContender(thread.id, contender)
                         }}
                         className={cn(
-                          "inline-flex size-5 shrink-0 items-center justify-center rounded-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          "inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                           inRace
                             ? "bg-primary/15 text-primary"
-                            : "text-muted-foreground opacity-0 group-hover:opacity-100 group-data-highlighted:opacity-100 hover:bg-foreground/10 hover:text-foreground focus-visible:opacity-100",
+                            : "text-muted-foreground hover:bg-foreground/10 hover:text-foreground",
                         )}
                       >
                         {inRace ? (
@@ -596,6 +597,12 @@ export function ThreadPicker({
             </Combobox.Empty>
           </div>
         </Combobox.Root>
+        {canRace && (
+          <div className="flex items-center justify-between gap-2 px-2 text-xs text-muted-foreground">
+            {m.race_hint()}
+            <span className="tabular-nums">{raceContenders.length + 1} / 4</span>
+          </div>
+        )}
         <div className="flex shrink-0 flex-col gap-3 border-t border-border px-1 pt-3">
           {current !== undefined && current.efforts.length > 0 && (
             <EffortSlider
@@ -1057,8 +1064,9 @@ export function WorkspacePicker({ thread, workspace }: { thread: Thread; workspa
   const currentBranch = AsyncResult.getOrElse(useAtomValue(currentBranchAtom(thread.projectId)), () => "")
   const defaultBranch = AsyncResult.getOrElse(useAtomValue(defaultBranchAtom(thread.projectId)), () => "main")
   const setWorkspace = (next: Draft["workspace"]) => useDrafts.getState().setWorkspace(thread.id, next)
+  const extraModels = useDrafts((state) => state.byThreadId[thread.id]?.raceContenders.length ?? 0)
   const mode = workspace?.mode ?? "local"
-  const ref = workspace?.ref ?? currentBranch
+  const ref = workspace?.ref ?? (extraModels > 0 ? defaultBranch : currentBranch)
   const RefIcon = parsePullRequestSelector(ref) ? RiGitPullRequestLine : BranchIcon
 
   return (
@@ -1072,13 +1080,17 @@ export function WorkspacePicker({ thread, workspace }: { thread: Thread; workspa
           <RefInput projectId={thread.projectId} value={ref} onChange={(next) => setWorkspace({ mode, ref: next })} />
         </div>
         <div aria-hidden className="h-4 w-px shrink-0 bg-border" />
-        <label className="flex h-full cursor-pointer items-center gap-1.5 rounded-r-full pr-3 pl-2 hover:text-foreground">
-          <Checkbox
-            checked={mode === "worktree"}
-            onCheckedChange={(checked) => setWorkspace(checked ? { mode: "worktree", ref: defaultBranch } : null)}
-          />
-          {m.thread_worktree_toggle()}
-        </label>
+        {extraModels > 0 ? (
+          <span className="shrink-0 px-2.5">{m.race_worktrees({ count: extraModels + 1 })}</span>
+        ) : (
+          <label className="flex h-full cursor-pointer items-center gap-1.5 rounded-r-full pr-3 pl-2 hover:text-foreground">
+            <Checkbox
+              checked={mode === "worktree"}
+              onCheckedChange={(checked) => setWorkspace(checked ? { mode: "worktree", ref: defaultBranch } : null)}
+            />
+            {m.thread_worktree_toggle()}
+          </label>
+        )}
       </fieldset>
     </div>
   )

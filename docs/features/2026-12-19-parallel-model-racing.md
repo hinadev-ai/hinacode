@@ -12,7 +12,7 @@ When a task has multiple plausible approaches, comparing two or three models req
 2. Selected contenders appear as removable chips above the composer input.
 3. Sending the prompt creates one isolated worktree per contender from the same base branch, links all contenders with a shared `raceId`, and starts all runs in parallel.
 4. Every contender thread displays a compact **RaceBar** below its header showing every model's live status and letting the developer switch between contenders in one click.
-5. Clicking **Pick winner** stops any still-running losing contenders, archives them with worktree cleanup, and clears `raceId` on the chosen thread.
+5. Clicking **Pick winner** lists the runs that will be archived. Confirming with **Keep this run** stops any still-running losing contenders, archives them with worktree cleanup, and clears `raceId` on the chosen thread.
 
 ## Design
 
@@ -24,4 +24,4 @@ When a task has multiple plausible approaches, comparing two or three models req
 
 - Migration test verifies clean upgrade to migration 63 (`src/main/db/migrator.integration.test.ts`).
 - Integration test in `src/main/services/AgentRunner.integration.test.ts` runs `threads.race` across two providers in separate worktrees, then verifies `pickRaceWinner` clears `raceId` and archives the loser.
-- Chromium component test in `src/renderer/components/RaceBar.component.test.tsx` renders contenders and verifies clicking **Pick winner** updates the store.
+- Chromium component test in `src/renderer/components/RaceBar.component.test.tsx` renders contenders and verifies cancelling leaves the race intact and confirming updates the store.

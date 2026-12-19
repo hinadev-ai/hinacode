@@ -76,6 +76,11 @@ test("shows all race contenders and archives losers when picking a winner", asyn
 
   await page.getByRole("button", { name: "Pick winner" }).click()
 
+  await expect.element(page.getByRole("alertdialog").getByText(second.model)).toBeVisible()
+  await page.getByRole("button", { name: "Cancel" }).click()
+  expect(picked).toStrictEqual([])
+  await page.getByRole("button", { name: "Pick winner" }).click()
+  await page.getByRole("button", { name: "Keep this run" }).click()
   expect(picked).toStrictEqual([{ threadId: "t-1" }])
   expect(useThreads.getState().byId["t-1"]?.raceId).toBeNull()
   expect(useThreads.getState().byId["t-2"]?.status).toBe("archived")
