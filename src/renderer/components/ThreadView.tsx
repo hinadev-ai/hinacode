@@ -2,7 +2,7 @@ import type { LegendListRef } from "@legendapp/list/react"
 import { useAtomValue } from "@effect/atom-react"
 import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
-import { lazy, type ReactNode, type RefObject, Suspense, useEffect, useRef } from "react"
+import { lazy, type ReactNode, type RefObject, Suspense, useEffect, useEffectEvent, useRef } from "react"
 import { useShallow } from "zustand/react/shallow"
 import type { AgentCommand } from "../../shared/agent.ts"
 import type { Thread } from "../../shared/domain.ts"
@@ -18,7 +18,7 @@ import { useDrafts } from "../stores/drafts.ts"
 import { useMessages } from "../stores/messages.ts"
 import { useTerminals } from "../stores/terminals.ts"
 import { useWorktrees } from "../stores/worktrees.ts"
-import { useUi } from "../stores/ui.ts"
+import { type ThreadAction, useUi } from "../stores/ui.ts"
 import { ApprovalCard } from "./ApprovalCard.tsx"
 import { CloudNotice } from "./CloudNotice.tsx"
 import { Composer, ComposerNotices } from "./Composer.tsx"
@@ -191,6 +191,26 @@ function ThreadBreadcrumb({ thread, agent }: { thread: Thread; agent: string | u
 
 function ThreadTitle({ thread }: { thread: Thread }) {
   const menu = useThreadMenu(thread, { settled: thread.settledAt !== null })
+  const runAction = useEffectEvent((action: ThreadAction) => {
+    const actions: Record<ThreadAction, () => unknown> = {
+      rename: () => menu.setMode("renaming"),
+      regenerateTitle: menu.regenerateTitle,
+      fork: menu.fork,
+      pin: menu.togglePin,
+      settle: menu.settle,
+      reopen: menu.reopen,
+      archive: menu.archive,
+    }
+    void actions[action]()
+  })
+  useEffect(
+    () =>
+      useUi.subscribe((state, previous) => {
+        const request = state.threadActionRequest
+        if (request !== previous.threadActionRequest && request?.threadId === thread.id) runAction(request.action)
+      }),
+    [thread.id],
+  )
   if (menu.mode === "renaming") {
     return (
       <ThreadTitleInput

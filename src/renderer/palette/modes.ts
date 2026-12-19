@@ -7,6 +7,7 @@ import {
   importSessionSource,
   newThreadSource,
   projectsSource,
+  threadActionsSource,
   threadsSource,
 } from "./sources.tsx"
 import type { PaletteGroup, PaletteMode } from "./types.ts"
@@ -24,7 +25,7 @@ const paletteModes: ReadonlyArray<PaletteMode> = [
     id: "commands",
     prefix: COMMAND_PREFIX,
     placeholder: m.palette_commands_placeholder,
-    sources: [commandsSource],
+    sources: [threadActionsSource, commandsSource],
     groupOrder: ["thread", "navigate", "view", "tabs", "terminal", "settings"],
   },
   {

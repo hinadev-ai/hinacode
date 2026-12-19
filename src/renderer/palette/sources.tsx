@@ -7,11 +7,28 @@ import { callPromise } from "../lib/rpc.ts"
 import { startThread } from "../lib/startThread.ts"
 import { m } from "../paraglide/messages.js"
 import { selectProjectThreads } from "../stores/threads.ts"
-import { useUi } from "../stores/ui.ts"
+import { type ThreadAction, useUi } from "../stores/ui.ts"
 import { useWorktrees } from "../stores/worktrees.ts"
-import { type Project, threadFolder, Thread } from "../../shared/domain.ts"
+import { isThreadBusy, type Project, threadFolder, Thread } from "../../shared/domain.ts"
 import type { PaletteContext, PaletteItem, PaletteSource } from "./types.ts"
-import { FileTextIcon, FolderAddIcon, PlusIcon, RobotIcon } from "@hinacode/icons"
+import {
+  ArchiveIcon,
+  CheckIcon,
+  CopyIcon,
+  FileTextIcon,
+  FolderAddIcon,
+  ForkIcon,
+  PencilIcon,
+  PinIcon,
+  PlusIcon,
+  RefreshIcon,
+  RobotIcon,
+  UnarchiveIcon,
+  UnpinIcon,
+} from "@hinacode/icons"
+import { toast } from "sonner"
+import { forksSessions } from "../components/ThreadMenu.tsx"
+import { toastError } from "../lib/errorMessage.ts"
 import { projectName } from "../lib/projectName.ts"
 
 const isNotBot = (project: Project) => project.kind !== "bot"
@@ -168,4 +185,48 @@ const threadFiles = (threadId: string, ctx: PaletteContext) => {
 export const filesSource: PaletteSource = {
   group: "files",
   items: (query, ctx) => (ctx.threadId && query.trim() !== "" ? threadFiles(ctx.threadId, ctx) : []),
+}
+
+export const threadActionsSource: PaletteSource = {
+  group: "thread",
+  items: (_query, ctx) => {
+    const thread = ctx.threadId ? ctx.threads[ctx.threadId] : undefined
+    const project = thread && ctx.projects.find((candidate) => candidate.id === thread.projectId)
+    if (!thread || !project || project.kind === "bot" || thread.status === "draft") return []
+    const busy = isThreadBusy(thread.status)
+    const archived = thread.status === "archived"
+    const pinned = thread.pinnedAt !== null
+    const action = (id: ThreadAction, title: string, Icon: typeof PencilIcon): PaletteItem => ({
+      id: `thread-action:${id}`,
+      group: "thread",
+      title,
+      icon: <Icon aria-hidden className={iconClass} />,
+      run: () => useUi.getState().requestThreadAction(thread.id, id),
+    })
+    return [
+      action("rename", m.sidebar_thread_rename(), PencilIcon),
+      action("regenerateTitle", m.sidebar_thread_regenerate_title(), RefreshIcon),
+      ...(forksSessions[thread.provider] && !busy ? [action("fork", m.sidebar_thread_fork(), ForkIcon)] : []),
+      ...(archived
+        ? []
+        : [action("pin", pinned ? m.sidebar_thread_unpin() : m.sidebar_thread_pin(), pinned ? UnpinIcon : PinIcon)]),
+      ...(archived || thread.settledAt !== null
+        ? [action("reopen", m.sidebar_thread_unarchive(), UnarchiveIcon)]
+        : busy
+          ? []
+          : [action("settle", m.sidebar_thread_settle(), CheckIcon)]),
+      ...(archived || busy ? [] : [action("archive", m.sidebar_thread_archive(), ArchiveIcon)]),
+      {
+        id: "thread-action:copyId",
+        group: "thread",
+        title: m.sidebar_thread_copy_id(),
+        icon: <CopyIcon aria-hidden className={iconClass} />,
+        run: () =>
+          void navigator.clipboard
+            .writeText(thread.id)
+            .then(() => toast.success(m.common_copied()))
+            .catch(toastError),
+      },
+    ]
+  },
 }
