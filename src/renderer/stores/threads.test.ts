@@ -32,6 +32,7 @@ const thread = (id: string, patch: Partial<Thread>): Thread => ({
   sortIndex: 0,
   pinnedAt: null,
   settledAt: null,
+  turnEndedAt: null,
   snoozedUntil: null,
   queue: [],
   scheduled: [],

@@ -60,6 +60,7 @@ import botProjectKind from "./migrations/0058_bot_project_kind.ts"
 import botItem from "./migrations/0059_bot_item.ts"
 import worktreeArchivedHead from "./migrations/0060_worktree_archived_head.ts"
 import sakanaProvider from "./migrations/0061_sakana_provider.ts"
+import threadTurnEndedAt from "./migrations/0062_thread_turn_ended_at.ts"
 
 const run = Migrator.make({})
 
@@ -125,6 +126,7 @@ export const runMigrations = run({
     "59_bot_item": botItem,
     "60_worktree_archived_head": worktreeArchivedHead,
     "61_sakana_provider": sakanaProvider,
+    "62_thread_turn_ended_at": threadTurnEndedAt,
   }),
 }).pipe(
   Effect.tap((ran) =>
