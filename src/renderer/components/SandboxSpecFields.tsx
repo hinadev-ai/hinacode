@@ -20,6 +20,8 @@ import {
   InstaboxSpecFields,
   newInstaboxSpec,
 } from "./InstaboxSpecFields.tsx"
+import { BoatLogoIcon } from "./icons/BoatLogoIcon.tsx"
+import { InstaboxLogoIcon } from "./icons/InstaboxLogoIcon.tsx"
 import { FieldError } from "./ui/field.tsx"
 
 export const sandboxProviderName: Record<SandboxProvider, string> = {
@@ -27,6 +29,19 @@ export const sandboxProviderName: Record<SandboxProvider, string> = {
   boat: "boat.dev",
   // oxlint-disable-next-line hinacode/no-hardcoded-copy
   instabox: "InstaBox",
+}
+
+export function SandboxProviderLabel({ provider }: { provider: SandboxProvider }) {
+  return (
+    <span className="flex items-center gap-2">
+      {provider === "boat" ? (
+        <BoatLogoIcon className="size-[1.25em] shrink-0 text-provider-boat" />
+      ) : (
+        <InstaboxLogoIcon className="size-[1.25em] shrink-0" />
+      )}
+      {sandboxProviderName[provider]}
+    </span>
+  )
 }
 
 export type ConfiguredSandboxOptions = Extract<SandboxCreateOptions, { configured: true }>

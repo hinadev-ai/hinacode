@@ -200,7 +200,7 @@ export function PlainSelect({
   onChange,
 }: {
   id: string
-  items: ReadonlyArray<{ readonly value: string; readonly label: string }>
+  items: ReadonlyArray<{ readonly value: string; readonly label: ReactNode }>
   value: string
   onChange: (value: string) => void
 }) {

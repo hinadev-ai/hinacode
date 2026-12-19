@@ -21,6 +21,7 @@ import {
   newSandboxSpec,
   sandboxCreateOf,
   SandboxOptions,
+  SandboxProviderLabel,
   sandboxProviderName,
   SandboxSpecFields,
 } from "../SandboxSpecFields.tsx"
@@ -89,7 +90,7 @@ function ProviderSection({ provider, account }: { provider: SandboxProvider; acc
       <header className="flex items-start gap-4">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <h2 id={headingId} className="text-base font-semibold">
-            {sandboxProviderName[provider]}
+            <SandboxProviderLabel provider={provider} />
           </h2>
           <p aria-live="polite" className="text-xs text-muted-foreground tabular-nums">
             <AccountStatus provider={provider} account={account} />

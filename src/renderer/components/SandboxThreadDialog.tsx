@@ -21,7 +21,7 @@ import {
   newSandboxSpec,
   sandboxCreateOf,
   SandboxOptions,
-  sandboxProviderName,
+  SandboxProviderLabel,
   SandboxSpecFields,
 } from "./SandboxSpecFields.tsx"
 import { buttonVariants, Button } from "./ui/button.tsx"
@@ -117,7 +117,7 @@ function ProviderPicker({
 }) {
   const [selection, setSelection] = useState<string>()
   const provider = providers.find((item) => item === selection) ?? providers[0]!
-  const items = providers.map((value) => ({ value, label: sandboxProviderName[value] }))
+  const items = providers.map((value) => ({ value, label: <SandboxProviderLabel provider={value} /> }))
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
