@@ -28,6 +28,7 @@ import { FindBar } from "./FindBar.tsx"
 import { FindPatternContext } from "./FindHighlight.tsx"
 import { EmptyThread, MessageList } from "./MessageList.tsx"
 import { QuestionRequestCard } from "./QuestionCard.tsx"
+import { RaceBar } from "./RaceBar.tsx"
 import { SecretRequestCard } from "./SecretRequestCard.tsx"
 import { SubagentTranscript, useSubagentLabel } from "./SubagentView.tsx"
 import { ThreadMenu, ThreadTitleInput, useThreadMenu } from "./ThreadMenu.tsx"
@@ -92,6 +93,7 @@ export function ThreadView({ thread, agent, actions, overlay, headerClassName }:
         <ThreadBreadcrumb thread={thread} agent={agent} />
         {actions}
       </header>
+      {agent === undefined && <RaceBar thread={thread} />}
       <div
         ref={regionRef}
         className={cn(

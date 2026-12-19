@@ -61,6 +61,9 @@ describe("runMigrations", () => {
       yield* sql`DROP TABLE app_connection`
       yield* sql`DROP TABLE remote_device`
       yield* sql`DROP TABLE bot_item`
+      yield* sql`DROP TABLE turn_checkpoint`
+      yield* sql`DROP INDEX IF EXISTS thread_race_idx`
+      yield* sql`ALTER TABLE thread DROP COLUMN race_id`
       yield* sql`ALTER TABLE environment DROP COLUMN host_key`
       yield* sql`ALTER TABLE environment DROP COLUMN verified`
       yield* sql`ALTER TABLE worktree DROP COLUMN archived_head`
@@ -91,6 +94,8 @@ describe("runMigrations", () => {
         [59, "bot_item"],
         [60, "worktree_archived_head"],
         [61, "sakana_provider"],
+        [62, "turn_checkpoints"],
+        [63, "thread_race"],
       ])
       expect(yield* columnsOf("pull_request_link")).not.toContain("observed_status")
       expect(yield* sql`SELECT name FROM effect_sql_migrations WHERE migration_id = 40`).toStrictEqual([
@@ -120,7 +125,7 @@ describe("runMigrations", () => {
 
       expect(upgraded.thread).toStrictEqual({ title: "t", provider: "claude" })
       expect(upgraded.ids.slice(0, 4)).toStrictEqual([1, 2, 3, 4])
-      expect(upgraded.ids.at(-1)).toBe(61)
+      expect(upgraded.ids.at(-1)).toBe(63)
       expect(upgraded.projectColumns).toContain("trusted")
     }),
   )
@@ -166,7 +171,7 @@ describe("runMigrations", () => {
           const sql = yield* SqlClient.SqlClient
           const seeded = yield* seedThread({ rootPath: "/repo" })
           yield* sql`ALTER TABLE thread ADD COLUMN from_the_future TEXT NOT NULL DEFAULT 'kept'`
-          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (62, 'from_the_future')`
+          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (64, 'from_the_future')`
           return seeded
         }),
       )
@@ -186,7 +191,7 @@ describe("runMigrations", () => {
         ran: [],
         thread: { title: "t", provider: "claude" },
         future: { fromTheFuture: "kept" },
-        ids: expect.arrayContaining([61, 62]),
+        ids: expect.arrayContaining([63, 64]),
       })
     }),
   )

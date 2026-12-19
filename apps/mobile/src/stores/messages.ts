@@ -316,9 +316,13 @@ export const loadHistoryAtom = loaderFamily(async (threadId: string) => {
 })
 
 export const isTranscriptPush = (event: { readonly type: string }): event is TranscriptPush =>
-  event.type === "thread.event" || event.type === "message.created" || event.type === "message.updated"
+  event.type === "thread.event" ||
+  event.type === "message.created" ||
+  event.type === "message.updated" ||
+  event.type === "transcript.truncated"
 
-const pushThreadId = (push: TranscriptPush) => (push.type === "thread.event" ? push.threadId : push.message.threadId)
+const pushThreadId = (push: TranscriptPush) =>
+  push.type === "thread.event" || push.type === "transcript.truncated" ? push.threadId : push.message.threadId
 const deltaType = (push: TranscriptPush) =>
   push.type === "thread.event" && (push.event.type === "text_delta" || push.event.type === "reasoning_delta")
     ? push.event.type
@@ -404,6 +408,21 @@ function applyPush(history: ReadyHistory, push: TranscriptPush): ReadyHistory {
         messages: history.messages.map((existing, i) => (i === index ? push.message : existing)),
         byId: { ...history.byId, [push.message.id]: push.message },
         todoVersion: affectsTodos ? history.todoVersion + 1 : history.todoVersion,
+      }
+    }
+    case "transcript.truncated": {
+      const index = history.messages.findIndex((existing) => existing.id === push.beforeMessageId)
+      if (index === -1) return history
+      const messages = history.messages.slice(0, index)
+      return {
+        ...history,
+        messages,
+        messageIds: buildMessageIds(messages),
+        byId: buildById(messages),
+        approvals: [],
+        questions: [],
+        secretRequests: [],
+        todoVersion: history.todoVersion + 1,
       }
     }
     case "thread.event": {

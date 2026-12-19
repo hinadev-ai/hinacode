@@ -34,6 +34,13 @@ export const BotName = Schema.String.check(
 export const ProjectAction = Schema.Struct({ name: Schema.String, command: Schema.String })
 export type ProjectAction = typeof ProjectAction.Type
 
+export const RepoConfig = Schema.Struct({
+  setupScript: Schema.optional(Schema.String),
+  settleScript: Schema.optional(Schema.String),
+  actions: Schema.optional(Schema.Array(ProjectAction)),
+})
+export type RepoConfig = typeof RepoConfig.Type
+
 export const Project = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
@@ -104,6 +111,9 @@ export const UndoneTurn = Schema.Struct({
   kept: Schema.Array(Schema.String),
 })
 export type UndoneTurn = typeof UndoneTurn.Type
+
+export const RewindFilesMode = Schema.Literals(["restore", "keep"])
+export type RewindFilesMode = typeof RewindFilesMode.Type
 
 export const ChangesScope = Schema.Literals(["worktree", "turn"])
 export type ChangesScope = typeof ChangesScope.Type
@@ -579,6 +589,7 @@ export const Thread = Schema.Struct({
   forkedFrom: Schema.NullOr(ForkPoint).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   sideOf: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   parentId: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  raceId: Schema.optional(Schema.NullOr(Schema.String)),
   status: ThreadStatus,
   usageLimit: Schema.NullOr(UsageLimit),
   sortIndex: Schema.Number,
@@ -654,8 +665,32 @@ export const Message = Schema.Struct({
   completedAt: Schema.NullOr(Timestamp),
   usage: Schema.NullOr(TokenUsage),
   forkPoint: Schema.NullOr(ForkPoint).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  hasCheckpoint: Schema.optional(Schema.Boolean),
 })
 export type Message = typeof Message.Type
+
+export const RewoundTurn = Schema.Struct({
+  thread: Thread,
+  restoredPrompt: Schema.String,
+  restoredFiles: Schema.Array(Schema.String),
+  removedMessageIds: Schema.Array(Schema.String),
+})
+export type RewoundTurn = typeof RewoundTurn.Type
+
+export const RaceContender = Schema.Struct({
+  provider: ProviderId,
+  model: Schema.String,
+  effort: Schema.optional(Schema.NullOr(Schema.String)),
+  fastMode: Schema.optional(Schema.Boolean),
+  accountId: Schema.optional(Schema.NullOr(Schema.String)),
+})
+export type RaceContender = typeof RaceContender.Type
+
+export const RaceWinnerResult = Schema.Struct({
+  winner: Thread,
+  archived: Schema.Array(Thread),
+})
+export type RaceWinnerResult = typeof RaceWinnerResult.Type
 
 export const Locale = Schema.Literals(["en", "zh-TW", "zh-CN", "ja"])
 export type Locale = typeof Locale.Type
