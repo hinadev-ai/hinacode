@@ -9,6 +9,7 @@ import { DeviceTools, deviceToolsLayer } from "./devices.ts"
 import { LinearTools, linearToolsLayer } from "./linear.ts"
 import { PullRequestTools, pullRequestToolsLayer } from "./pullRequests.ts"
 import { ReviewTools, reviewToolsLayer } from "./reviewChanges.ts"
+import { RoutineTools, routineToolsLayer } from "./routines.ts"
 import { SecretTools, secretToolsLayer } from "./secrets.ts"
 import { TerminalTools, terminalToolsLayer } from "./terminals.ts"
 import { ThreadTools, threadToolsLayer } from "./threads.ts"
@@ -29,6 +30,7 @@ export const layer = Layer.effectDiscard(
         PullRequestTools,
         LinearTools,
         TerminalTools,
+        RoutineTools,
       ),
     )
     yield* registerArtifactTools
@@ -52,6 +54,7 @@ export const layer = Layer.effectDiscard(
       pullRequestToolsLayer,
       linearToolsLayer,
       terminalToolsLayer,
+      routineToolsLayer,
       vmToolsLayer,
       deviceToolsLayer,
     ),
