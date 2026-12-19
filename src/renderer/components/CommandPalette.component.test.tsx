@@ -91,15 +91,16 @@ test("a short title stays whole and its long path gives way", async () => {
   expect(title.element().scrollWidth).toBeLessThanOrEqual(title.element().clientWidth)
 })
 
-test("offers one Chats entry across machines and hides its folder", async () => {
+test("offers one New chat command across machines and hides its folder", async () => {
   useThreads.setState({ byId: {}, drafts: {}, sidechats: {} } as never)
   usePalette.getState().show(NEW_THREAD_PREFIX)
   const rootRoute = createRootRoute({ component: CommandPalette })
   const router = createRouter({ routeTree: rootRoute, history: createMemoryHistory() })
   await render(<RouterProvider router={router} />)
 
-  const chats = page.getByRole("option", { name: /^Chats/ })
+  const chats = page.getByRole("option", { name: /^New chat/ })
   await expect.element(chats).toBeVisible()
   expect(chats.elements()).toHaveLength(1)
+  expect(chats.element().closest('[role="group"]')?.textContent).toContain("Commands")
   expect(page.getByRole("listbox").element().textContent).not.toContain("/data/hinacode/chats")
 })

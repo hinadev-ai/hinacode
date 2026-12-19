@@ -18,8 +18,6 @@ import { projectName } from "../lib/projectName.ts"
 
 const isNotBot = (project: Project) => project.kind !== "bot"
 
-const folderPath = (project: Project) => (project.kind === "folder" ? { subtitle: project.rootPath } : {})
-
 const currentProject = (ctx: PaletteContext) => {
   const thread =
     ctx.threadId && selectOpenableThread(ctx.threadId)({ byId: ctx.threads, drafts: useThreads.getState().drafts })
@@ -58,22 +56,35 @@ export const threadsSource: PaletteSource = {
     ),
 }
 
+function startItem(project: Project, ctx: PaletteContext, picker: boolean): PaletteItem {
+  const base = {
+    id: `${picker ? "new-thread" : "project"}:${project.id}`,
+    run: () => void startThread(project, ctx.navigate),
+    ...cloudOf(project, ctx),
+  }
+  if (project.kind === "chats") {
+    return {
+      ...base,
+      group: "commands",
+      title: m.new_chat(),
+      keywords: [m.sidebar_chats(), ...(base.keywords ?? [])],
+      icon: <ChatIcon aria-hidden className={iconClass} />,
+    }
+  }
+  if (project.kind === "bot")
+    return { ...base, group: "projects", title: project.name, icon: <RobotIcon aria-hidden className={iconClass} /> }
+  return {
+    ...base,
+    group: "projects",
+    title: picker ? project.name : m.sidebar_new_thread_in({ project: project.name }),
+    subtitle: project.rootPath,
+    icon: picker ? <ProjectIcon projectId={project.id} /> : <PlusIcon aria-hidden className={iconClass} />,
+  }
+}
+
 export const projectsSource: PaletteSource = {
   group: "projects",
-  items: (_query, ctx) =>
-    startableProjects(ctx).map((project): PaletteItem => ({
-      id: `project:${project.id}`,
-      group: "projects",
-      title: isNotBot(project) ? m.sidebar_new_thread_in({ project: projectName(project) }) : project.name,
-      ...folderPath(project),
-      icon: isNotBot(project) ? (
-        <PlusIcon aria-hidden className={iconClass} />
-      ) : (
-        <RobotIcon aria-hidden className={iconClass} />
-      ),
-      ...cloudOf(project, ctx),
-      run: () => void startThread(project, ctx.navigate),
-    })),
+  items: (_query, ctx) => startableProjects(ctx).map((project) => startItem(project, ctx, false)),
 }
 
 export const newThreadSource: PaletteSource = {
@@ -91,24 +102,10 @@ export const newThreadSource: PaletteSource = {
       : ctx.projects.find((project) => project.id === newest?.projectId)
     const isCurrent = (project: Project) =>
       project.id === preferred?.id || (project.kind === "chats" && preferred?.kind === "chats")
-    const items = projects.map((project, index) => {
-      const item: PaletteItem = {
-        id: `new-thread:${project.id}`,
-        group: "projects",
-        title: projectName(project),
-        ...folderPath(project),
-        icon:
-          project.kind === "chats" ? (
-            <ChatIcon aria-hidden className={iconClass} />
-          ) : (
-            <ProjectIcon projectId={project.id} />
-          ),
-        ...cloudOf(project, ctx),
-        ...(index < 9 ? { chord: `Mod+${index + 1}` } : {}),
-        run: () => void startThread(project, ctx.navigate),
-      }
-      return { project, item }
-    })
+    const items = projects.map((project, index) => ({
+      project,
+      item: { ...startItem(project, ctx, true), ...(index < 9 ? { chord: `Mod+${index + 1}` } : {}) },
+    }))
     const addProject: PaletteItem = {
       id: "new-thread:add-project",
       group: "commands",
