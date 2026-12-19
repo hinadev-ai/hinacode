@@ -7,6 +7,8 @@ import {
   importSessionSource,
   newThreadSource,
   projectsSource,
+  settingsPagesSource,
+  themesSource,
   threadActionsSource,
   threadsSource,
 } from "./sources.tsx"
@@ -25,8 +27,8 @@ const paletteModes: ReadonlyArray<PaletteMode> = [
     id: "commands",
     prefix: COMMAND_PREFIX,
     placeholder: m.palette_commands_placeholder,
-    sources: [threadActionsSource, commandsSource],
-    groupOrder: ["thread", "navigate", "view", "tabs", "terminal", "settings"],
+    sources: [threadActionsSource, commandsSource, settingsPagesSource, themesSource],
+    groupOrder: ["thread", "navigate", "view", "tabs", "terminal", "settings", "appearance"],
   },
   {
     id: "search",
@@ -72,4 +74,5 @@ export const groupLabels: Record<PaletteGroup, () => string> = {
   tabs: m.palette_group_tabs,
   terminal: m.palette_group_terminal,
   settings: m.palette_group_settings,
+  appearance: m.settings_appearance,
 }

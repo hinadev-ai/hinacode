@@ -406,6 +406,7 @@
   "palette_group_tabs": "タブ",
   "palette_group_terminal": "ターミナル",
   "palette_group_settings": "設定",
+  "palette_current": "現在",
   "palette_empty": "該当する結果がありません",
   "command_search_find": "スレッド内を検索",
   "command_search_global": "スレッドとファイルを検索",

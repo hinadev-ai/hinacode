@@ -1,5 +1,6 @@
 import { ProjectIcon } from "../components/ProjectIcon.tsx"
 import { ProviderIcon } from "../components/ProviderIcon.tsx"
+import { ThemeSwatch } from "../components/ThemeScope.tsx"
 import { openFileTab } from "../components/sidePanel/surfaces.ts"
 import { commands, isCommandAvailable } from "../keybindings/commands.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
@@ -9,7 +10,7 @@ import { m } from "../paraglide/messages.js"
 import { selectProjectThreads } from "../stores/threads.ts"
 import { type ThreadAction, useUi } from "../stores/ui.ts"
 import { useWorktrees } from "../stores/worktrees.ts"
-import { isThreadBusy, type Project, threadFolder, Thread } from "../../shared/domain.ts"
+import { isThreadBusy, type Project, ThemeId, threadFolder, Thread } from "../../shared/domain.ts"
 import type { PaletteContext, PaletteItem, PaletteSource } from "./types.ts"
 import {
   ArchiveIcon,
@@ -28,6 +29,8 @@ import {
 } from "@hinacode/icons"
 import { toast } from "sonner"
 import { forksSessions } from "../components/ThreadMenu.tsx"
+import { visibleSettingsPages } from "../components/settings/SettingsNav.tsx"
+import { themes } from "../lib/appearance.ts"
 import { toastError } from "../lib/errorMessage.ts"
 import { projectName } from "../lib/projectName.ts"
 
@@ -229,4 +232,31 @@ export const threadActionsSource: PaletteSource = {
       },
     ]
   },
+}
+
+export const settingsPagesSource: PaletteSource = {
+  group: "settings",
+  items: (_query, ctx) =>
+    visibleSettingsPages().map((page): PaletteItem => ({
+      id: `settings:${page.id}`,
+      group: "settings",
+      title: page.label(),
+      keywords: [m.palette_group_settings(), ...page.keywords.map((keyword) => keyword())],
+      icon: <page.icon aria-hidden className={iconClass} />,
+      run: () => void ctx.navigate({ to: "/settings", search: { page: page.id } }),
+    })),
+}
+
+export const themesSource: PaletteSource = {
+  group: "appearance",
+  items: (_query, ctx) =>
+    ThemeId.literals.map((theme): PaletteItem => ({
+      id: `theme:${theme}`,
+      group: "appearance",
+      title: themes[theme].label(),
+      keywords: [m.settings_theme()],
+      icon: <ThemeSwatch id={theme} />,
+      checked: theme === ctx.theme,
+      run: () => void ctx.updateClientSettings({ appearance: { theme } }).catch(toastError),
+    })),
 }

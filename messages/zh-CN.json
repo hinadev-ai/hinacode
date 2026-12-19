@@ -397,6 +397,7 @@
   "palette_group_tabs": "标签页",
   "palette_group_terminal": "终端",
   "palette_group_settings": "设置",
+  "palette_current": "当前",
   "palette_empty": "没有结果",
   "command_search_find": "在对话中查找",
   "command_search_global": "搜索对话和文件",

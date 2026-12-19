@@ -406,6 +406,7 @@
   "palette_group_tabs": "分頁",
   "palette_group_terminal": "終端機",
   "palette_group_settings": "設定",
+  "palette_current": "目前",
   "palette_empty": "沒有結果",
   "command_search_find": "在對話串中尋找",
   "command_search_global": "搜尋對話串和檔案",
