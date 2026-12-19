@@ -27,7 +27,7 @@ import { projectsAtom } from "../lib/rpc.ts"
 import { arrangeRows, deleteGroup, moveGroup, renameGroup, setGroupCollapsed } from "../lib/sidebarGroups.ts"
 import { useSidebarGroups } from "../lib/useSidebarGroups.ts"
 import { type InboxGroup, inboxGroup, rowState } from "../../shared/threadStatus.ts"
-import { askingBotsAtom, pullRequestAttentionsAtom } from "../lib/rpc.ts"
+import { pullRequestAttentionsAtom } from "../lib/rpc.ts"
 import { useBackgroundTasks } from "../stores/backgroundTasks.ts"
 import { useSending } from "../stores/sending.ts"
 import { type Draft, hasContent, useDrafts } from "../stores/drafts.ts"
@@ -57,7 +57,6 @@ import { returnFocus, type SidebarTab, useUi } from "../stores/ui.ts"
 import { CloudMark } from "./CloudMark.tsx"
 import { GroupNameDialog } from "./GroupNameDialog.tsx"
 import { WorkspaceSash } from "./WorkspaceSash.tsx"
-import { BotList } from "./bots/BotList.tsx"
 import { ProjectDialog } from "./ProjectDialog.tsx"
 import { ProjectIcon } from "./ProjectIcon.tsx"
 import {
@@ -79,13 +78,12 @@ import {
   MoreIcon,
   PencilIcon,
   PlusIcon,
-  RobotIcon,
   SearchIcon,
   TrashIcon,
 } from "@hinacode/icons"
 import { ProjectMenu } from "./ProjectMenu.tsx"
 import { ChordKeys } from "./ChordKeys.tsx"
-import { useAttentionCount } from "./DockBadge.tsx"
+import { useInboxCount } from "./DockBadge.tsx"
 import {
   DraftRows,
   ARCHIVED_GROUP,
@@ -199,7 +197,6 @@ export function Sidebar({
             >
               <InboxTabTrigger />
               <SidebarTabTrigger value="threads" icon={ChatIcon} label={m.sidebar_tab_threads()} />
-              <SidebarTabTrigger value="bots" icon={RobotIcon} label={m.sidebar_tab_bots()} />
             </TabsList>
             <Link to="/settings" search={{ page: "routines" }} className={cn(sidebarTabClass, "flex items-center")}>
               <BoltIcon aria-hidden className="shrink-0" />
@@ -241,9 +238,6 @@ export function Sidebar({
                 onAddProject={() => setAddProjectOpen(true)}
                 focusAfterDelete={addProjectButtonRef}
               />
-            </TabsContent>
-            <TabsContent value="bots" className="flex flex-col">
-              <BotList query={query.trim().toLocaleLowerCase()} />
             </TabsContent>
           </div>
         </ScrollArea>
@@ -392,7 +386,7 @@ function ComposeButton() {
 }
 
 function InboxTabTrigger() {
-  const count = useAttentionCount()
+  const count = useInboxCount()
   return <SidebarTabTrigger value="inbox" icon={RiInbox2Line} label={m.sidebar_tab_inbox()} count={count} />
 }
 
@@ -478,14 +472,12 @@ function useInboxGroups(threads: ReadonlyArray<Thread>) {
     return [environmentOf(project), (links[thread.id] ?? []).map((link) => link.url)] as const
   })
   const attentions = useAtomValue(pullRequestAttentionsAtom(lookups))
-  const asking = useAtomValue(askingBotsAtom)
   const entries = threads.map((thread, index) => {
     const state = rowState(
       thread.status,
       (background[thread.id]?.length ?? 0) > 0 || sending.has(thread.id),
       unseen[thread.id],
       attentions[index],
-      asking.has(thread.projectId),
     )
     return { thread, group: inboxGroup(state, thread.settledAt) }
   })
@@ -697,7 +689,9 @@ function useFilteredProjects(projects: ReadonlyArray<Project>) {
 }
 
 function SidebarFilterMenu() {
-  const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
+  const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => []).filter(
+    (project) => project.kind !== "bot",
+  )
   const { environments, hidden } = useHiddenEnvironments(projects)
   const ids = useUi((state) => state.sidebarProjectIds)
   const setIds = useUi((state) => state.setSidebarProjectIds)
@@ -802,9 +796,7 @@ function ProjectList({ query, onAddProject, focusAfterDelete }: ProjectListProps
   const projects = useAtomValue(projectsAtom)
   const refresh = useAtomRefresh(projectsAtom)
   const [listRef] = useAutoAnimate<HTMLUListElement>(projectListMotion)
-  const groups = groupProjects(
-    useFilteredProjects(AsyncResult.getOrElse(projects, () => []).filter((project) => project.kind !== "bot")),
-  )
+  const groups = groupProjects(useFilteredProjects(AsyncResult.getOrElse(projects, () => [])))
   const draftTitles = useDraftTitles()
   const shownKeys = useThreads(
     useShallow((state) =>

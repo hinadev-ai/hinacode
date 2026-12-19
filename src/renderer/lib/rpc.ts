@@ -104,6 +104,10 @@ export const familyOf = <Args extends ReadonlyArray<unknown>, A extends object>(
 
 export const projectsAtom = Atom.make(call("projects.list", undefined)).pipe(Atom.keepAlive)
 
+export const botProjectsAtom = Atom.make((get) =>
+  AsyncResult.getOrElse(get(projectsAtom), () => []).filter((project) => project.kind === "bot"),
+)
+
 type InEnvironment<T> = T & { readonly environment: EnvironmentId }
 
 export const botItemsAtom = familyOf((environment: EnvironmentId, projectId: string) =>
@@ -124,18 +128,12 @@ export const botItemsAtom = familyOf((environment: EnvironmentId, projectId: str
 const noItems: ReadonlyArray<BotItem> = []
 
 export const askingBotsAtom = Atom.make((get): ReadonlySet<string> => {
-  const projects = AsyncResult.getOrElse(get(projectsAtom), () => [])
-  return new Set(
-    projects
-      .filter(
-        (project) =>
-          project.kind === "bot" &&
-          AsyncResult.getOrElse(get(botItemsAtom(project.environmentId ?? null, project.id)), () => noItems).some(
-            (item) => item.status === "needs_you",
-          ),
-      )
-      .map((project) => project.id),
-  )
+  const asking = new Set<string>()
+  for (const bot of get(botProjectsAtom)) {
+    const items = AsyncResult.getOrElse(get(botItemsAtom(bot.environmentId ?? null, bot.id)), () => noItems)
+    if (items.some((item) => item.status === "needs_you")) asking.add(bot.id)
+  }
+  return asking
 })
 
 export const answerBotAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"bots.answer">>) =>
