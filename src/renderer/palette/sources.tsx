@@ -68,7 +68,7 @@ export const newThreadSource: PaletteSource = {
       icon: <ProjectIcon projectId={project.id} />,
       ...cloudOf(project, ctx),
       ...(index < 9 ? { chord: `Mod+${index + 1}` } : {}),
-      run: () => void startThread(project, ctx.navigate),
+      run: () => void startThread(project, ctx.navigate, "new-tab"),
     }))
     const newest = Object.values(ctx.threads)
       .filter((thread) => thread.createdBy === "user")
