@@ -47,4 +47,41 @@ describe("ArtifactInspector", () => {
       expect(most).toBe(2)
     }).pipe(Effect.provide(layerWith(inspectPage)))
   })
+
+  it.effect("shares the render permit pool between inspections and preview captures", () => {
+    const open: Array<() => void> = []
+    let rendering = 0
+    let most = 0
+    const shot = { data: new Uint8Array([1, 2]), mimeType: "image/jpeg" }
+    const capturePreview = () =>
+      new Promise<typeof shot>((resolve) => {
+        rendering += 1
+        most = Math.max(most, rendering)
+        open.push(() => {
+          rendering -= 1
+          resolve(shot)
+        })
+      })
+
+    return Effect.gen(function* () {
+      const inspector = yield* ArtifactInspector
+      const previews = yield* Effect.forEach(
+        ["a", "b", "c", "d"],
+        (id) => inspector.capturePreview(id, "index.html", "dark"),
+        { concurrency: "unbounded" },
+      ).pipe(Effect.forkChild)
+
+      yield* letFibersRun
+      expect(rendering).toBe(2)
+
+      while (open.length > 0) {
+        for (const close of open.splice(0)) close()
+        yield* letFibersRun
+      }
+      const results = yield* Fiber.join(previews)
+
+      expect(results).toEqual(Array.from({ length: 4 }, () => shot))
+      expect(most).toBe(2)
+    }).pipe(Effect.provide(layerWith(() => Promise.resolve(inspection), capturePreview)))
+  })
 })
