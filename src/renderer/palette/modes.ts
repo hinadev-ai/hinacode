@@ -20,7 +20,13 @@ const goTo: PaletteMode = {
 }
 
 const paletteModes: ReadonlyArray<PaletteMode> = [
-  { id: "commands", prefix: COMMAND_PREFIX, placeholder: m.palette_commands_placeholder, sources: [commandsSource] },
+  {
+    id: "commands",
+    prefix: COMMAND_PREFIX,
+    placeholder: m.palette_commands_placeholder,
+    sources: [commandsSource],
+    groupOrder: ["thread", "navigate", "view", "tabs", "terminal", "settings"],
+  },
   {
     id: "search",
     prefix: SEARCH_PREFIX,
@@ -59,4 +65,10 @@ export const groupLabels: Record<PaletteGroup, () => string> = {
   projects: m.palette_group_projects,
   files: m.palette_group_files,
   commands: m.palette_group_commands,
+  thread: m.palette_group_thread,
+  navigate: m.palette_group_navigate,
+  view: m.palette_group_view,
+  tabs: m.palette_group_tabs,
+  terminal: m.palette_group_terminal,
+  settings: m.palette_group_settings,
 }

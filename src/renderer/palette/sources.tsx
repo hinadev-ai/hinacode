@@ -114,11 +114,11 @@ export const commandsSource: PaletteSource = {
   items: (_query, ctx) =>
     commands
       .filter((command) => isCommandAvailable(command, ctx.experimental))
-      .map((command) => {
+      .map((command): PaletteItem => {
         const chord = ctx.keymap[command.id]
         return {
           id: `command:${command.id}`,
-          group: "commands",
+          group: command.section,
           title: command.title(),
           ...(chord ? { chord } : {}),
           run: () => command.run({ ...ctx, fromPalette: true }),

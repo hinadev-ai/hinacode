@@ -1,10 +1,10 @@
 import type { ReactNode } from "react"
 import type { Thread } from "../../shared/domain.ts"
-import type { CommandContext, Keymap } from "../keybindings/commands.ts"
+import type { CommandContext, CommandSection, Keymap } from "../keybindings/commands.ts"
 import type { Cloud } from "../lib/environments.ts"
 import type { RankedGroup } from "./rank.ts"
 
-export type PaletteGroup = "commands" | "threads" | "projects" | "files"
+export type PaletteGroup = "commands" | "threads" | "projects" | "files" | CommandSection
 
 export interface PaletteItem {
   readonly id: string
@@ -39,4 +39,5 @@ export interface PaletteMode {
   readonly sources: ReadonlyArray<PaletteSource>
   readonly rank?: (items: ReadonlyArray<PaletteItem>, query: string) => ReadonlyArray<RankedGroup>
   readonly runsChords?: boolean
+  readonly groupOrder?: ReadonlyArray<PaletteGroup>
 }

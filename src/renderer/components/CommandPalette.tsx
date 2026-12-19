@@ -110,7 +110,9 @@ function PaletteBody({ onChoose }: { onChoose: (item: PaletteItem, remember: boo
   const { mode, query: modeQuery } = modeOf(query)
   const search = useDeferredValue(modeQuery)
   const items = useSourceItems(mode.sources, search, ctx)
-  const groups = mode.rank ? mode.rank(items, search) : rankPalette(items, search, recent)
+  const ranked = mode.rank ? mode.rank(items, search) : rankPalette(items, search, recent)
+  const order = search === "" ? mode.groupOrder : undefined
+  const groups = order ? ranked.toSorted((a, b) => order.indexOf(a.group) - order.indexOf(b.group)) : ranked
   const choose = (item: PaletteItem) => onChoose(item, mode.rank === undefined)
   useHotkeys(
     mode.runsChords
