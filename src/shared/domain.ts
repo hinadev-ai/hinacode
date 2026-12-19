@@ -780,6 +780,12 @@ export const BoatThreadMachine = Schema.Struct({
 })
 export type BoatThreadMachine = typeof BoatThreadMachine.Type
 
+export const BoatSnapshotSave = Schema.Struct({
+  sandboxId: Schema.String,
+  name: Schema.String.check(Schema.isNonEmpty()),
+})
+export type BoatSnapshotSave = typeof BoatSnapshotSave.Type
+
 export const BoatSandboxSummary = Schema.Struct({
   id: Schema.String,
   name: Schema.String,

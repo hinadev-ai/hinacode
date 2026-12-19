@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto"
 import { readFile } from "node:fs/promises"
+import { homedir } from "node:os"
 import { Context, Effect, Exit, Layer, Option, Schema } from "effect"
 import type { PushEvent, RpcMethod } from "../../../shared/contract.ts"
 import {
   type BoatMachineConnect,
   type BoatMachineCreate,
   type BoatMachineOptions,
+  type BoatSnapshotSave,
   type BoatThreadMachine,
   type Environment,
   Project,
@@ -22,6 +24,7 @@ import {
 } from "../Environments.ts"
 import type { PersistenceError } from "../errors.ts"
 import type { SandboxGoneError } from "../tinyVm/sbx.ts"
+import { encodeTar } from "../tinyVm/tar.ts"
 import {
   Boat,
   type BoatClient,
@@ -31,6 +34,7 @@ import {
   isBoatReady,
 } from "./Boat.ts"
 import { DEV_PACKAGE_PATH, machineScript } from "./machineScript.ts"
+import { skillEntries } from "./skills.ts"
 
 export class BoatMachineError extends Schema.TaggedError<BoatMachineError>()("BoatMachineError", {
   message: Schema.String,
@@ -144,12 +148,16 @@ export class BoatMachines extends Context.Service<
     >
     readonly connect: (input: BoatMachineConnect) => Effect.Effect<Environment, ConnectError>
     readonly forThread: (input: BoatThreadMachine) => Effect.Effect<Thread, ConnectError>
+    readonly saveSnapshot: (
+      input: BoatSnapshotSave,
+    ) => Effect.Effect<void, BoatError | BoatNotConfiguredError | BoatSnapshotExpiredError | SandboxGoneError>
   }
 >()("hinacode/BoatMachines") {}
 
 const make = (env: Readonly<Record<string, string | undefined>>) =>
   Effect.gen(function* () {
     const devPackage = env["HINACODE_BOAT_PACKAGE"] || undefined
+    const home = env["HOME"] || homedir()
     const boat = yield* Boat
     const configured = Effect.match(boat.client, { onFailure: () => false, onSuccess: () => true })
     const environments = yield* Environments
@@ -172,6 +180,15 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         snapshots: snapshots.filter((snapshot) => snapshot.status === "ready").map((snapshot) => snapshot.name),
       } as const
     })
+
+    const copySkills = (client: BoatClient, id: string) =>
+      Effect.gen(function* () {
+        const entries = yield* skillEntries(home)
+        if (entries.length > 0) yield* client.putFiles(id, "~", encodeTar(entries))
+      }).pipe(quietly("could not copy the desktop's skills into a boat sandbox"))
+
+    const newSandbox = (client: BoatClient, create: BoatMachineCreate, kind: string) =>
+      createdSandbox(client, create, kind).pipe(Effect.tap(({ id }) => copySkills(client, id)))
 
     const pair = (client: BoatClient, id: string) =>
       Effect.gen(function* () {
@@ -207,7 +224,7 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         const client = yield* boat.client
         const { id } =
           "create" in input.sandbox
-            ? yield* createdSandbox(client, input.sandbox.create, "machine")
+            ? yield* newSandbox(client, input.sandbox.create, "machine")
             : yield* wake(client, input.sandbox.id)
         return yield* pair(client, id)
       }).pipe(Effect.scoped)
@@ -219,7 +236,7 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         if (repository === undefined)
           return yield* new BoatMachineError({ message: "A boat sandbox needs a project with a GitHub repository." })
         const client = yield* boat.client
-        const { id } = yield* createdSandbox(client, input.create, THREAD_LABEL)
+        const { id } = yield* newSandbox(client, input.create, THREAD_LABEL)
         const environment = yield* pairedOnce(client, id)
         const project = yield* forwarded(
           environment.id,
@@ -300,7 +317,10 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         wakeThreadMachine(environmentId).pipe(quietly("could not resume a thread's boat sandbox")),
     })
 
-    return BoatMachines.of({ options, connect, forThread })
+    const saveSnapshot = ({ sandboxId, name }: BoatSnapshotSave) =>
+      Effect.flatMap(boat.client, (client) => client.saveSnapshot(sandboxId, name))
+
+    return BoatMachines.of({ options, connect, forThread, saveSnapshot })
   })
 
 export const layer = (env: Readonly<Record<string, string | undefined>>) => Layer.effect(BoatMachines, make(env))

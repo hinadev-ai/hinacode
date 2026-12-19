@@ -327,6 +327,24 @@ describe("boatClient", () => {
     })
   })
 
+  it("saves a sandbox under a name and answers once the saved snapshot is ready", async () => {
+    await withFake(async (fake) => {
+      const client = makeClient(fake)
+      await runEffect(client.saveSnapshot("sb-1", "my-setup"))
+      expect(fake.savedSnapshotBodies).toEqual([{ sandboxId: "sb-1", name: "my-setup" }])
+      const ready = await runEffect(client.savedSnapshots())
+      expect(ready.find((snapshot) => snapshot.name === "my-setup")?.status).toBe("ready")
+    })
+  })
+
+  it("names the plan boat asks for when it refuses to save a snapshot", async () => {
+    await withFake(async (fake) => {
+      fake.refuseSavedSnapshots()
+      const error = await runFlip(makeClient(fake).saveSnapshot("sb-1", "my-setup"))
+      expect(error.message).toContain("$100 plan")
+    })
+  })
+
   it("limits and status have the expected shapes", async () => {
     await withFake(async (fake) => {
       fake.seedSandbox("sb-1", "ready")
