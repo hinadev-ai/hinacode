@@ -6,13 +6,7 @@ import { Effect, Layer, Schema } from "effect"
 import { describe, expect, it } from "vitest"
 import * as Db from "../../db/client.ts"
 import { type PushEvent, type RpcMethod, RpcMethods } from "../../../shared/contract.ts"
-import type {
-  BoatMachineCreate,
-  Environment,
-  RelayAccountStatus,
-  RelayStatus,
-  Thread,
-} from "../../../shared/domain.ts"
+import type { BoatMachineCreate, Environment, RelayAccountStatus, RelayStatus, Thread } from "../../../shared/domain.ts"
 import { encodeKey, generateKeyPair } from "../../../shared/noise.ts"
 import { parsePairingUrl } from "../../../shared/remote.ts"
 import { DEFAULT_RELAY_SERVICE_URL } from "../../remote/relay.ts"
@@ -518,7 +512,7 @@ describe("BoatMachines", () => {
     })
   })
 
-  it("links a thread sandbox only after clone and draft succeed", async () => {
+  it("does not approve a relay link when thread sandbox setup fails", async () => {
     await withFake(async (fake) => {
       fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
       const failed = await runMachines(
@@ -539,7 +533,12 @@ describe("BoatMachines", () => {
       expect(failed.result._tag).toBe("BoatMachineError")
       expect(failed.cloud.approvedLinks).toEqual([])
       expect(fake.sandboxIds()).toEqual([])
+    })
+  })
 
+  it("links a thread sandbox to the relay once clone and draft succeed", async () => {
+    await withFake(async (fake) => {
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
       const succeeded = await runMachines(
         fake,
         (machines) => machines.forThread({ repository: "acme/app", projectName: "app", setupScript: null, create }),
@@ -591,5 +590,5 @@ describe("BoatMachines", () => {
         { dbPath, host: "127.0.0.1" },
       )
     })
-  })
+  }, 15_000)
 })

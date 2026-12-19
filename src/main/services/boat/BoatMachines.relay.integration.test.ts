@@ -96,7 +96,10 @@ const startRelayServer = async () => {
   const deviceCredential = "device-alice"
   const deviceKeys = new Map<string, string>()
   const pairingPublished = Promise.withResolvers<void>()
-  const links = new Map<string, { deviceCode: string; userCode: string; environmentId: string; name: string; approved: boolean }>()
+  const links = new Map<
+    string,
+    { deviceCode: string; userCode: string; environmentId: string; name: string; approved: boolean }
+  >()
   const hosts = new Map<
     string,
     {
@@ -312,9 +315,7 @@ describe("BoatMachines relay integration", () => {
         RemoteAccess.RemoteAccess.use((access) => Effect.succeed(access.identity)),
       )
       const sandboxPairing = await sandboxRuntime.runPromise(RemoteAccess.RemoteAccess.use((access) => access.pairing))
-      const relayFiber = await sandboxRuntime.runPromise(
-        Effect.forkDetach(applyServeRelay("on", () => Effect.void)),
-      )
+      const relayFiber = await sandboxRuntime.runPromise(Effect.forkDetach(applyServeRelay("on", () => Effect.void)))
 
       const desktopCore = Environments.layer.pipe(
         Layer.provideMerge(RemoteAccess.layer),
@@ -357,10 +358,7 @@ describe("BoatMachines relay integration", () => {
 
         const desktopLayer = boatMachinesLayer({}).pipe(
           Layer.provide(
-            Layer.mergeAll(
-              boatLayer({ BOAT_API_KEY: API_KEY, BOAT_API_BASE: fake.baseUrl }),
-              rewrittenEnvironments,
-            ),
+            Layer.mergeAll(boatLayer({ BOAT_API_KEY: API_KEY, BOAT_API_BASE: fake.baseUrl }), rewrittenEnvironments),
           ),
           Layer.provideMerge(desktopBase),
         )

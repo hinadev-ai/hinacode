@@ -179,7 +179,9 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
     const configured = Effect.match(boat.client, { onFailure: () => false, onSuccess: () => true })
     const environments = yield* Environments
     const relayAccount = yield* RelayAccount
-    const threadSandboxes = yield* sql<{ value: string }>`SELECT value FROM setting WHERE key = ${THREAD_SANDBOXES_KEY}`.pipe(
+    const threadSandboxes = yield* sql<{
+      value: string
+    }>`SELECT value FROM setting WHERE key = ${THREAD_SANDBOXES_KEY}`.pipe(
       Effect.map((rows) => {
         const raw = rows[0]?.value
         const parsed =
@@ -203,14 +205,13 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
       }).pipe(quietly("could not save boat thread sandboxes"))
 
     const relayConfig = relayAccount.status.pipe(
-      Effect.map(
-        (status): MachineRelay =>
-          status.state === "signedIn"
-            ? {
-                mode: "relay",
-                ...(status.serviceUrl !== DEFAULT_RELAY_SERVICE_URL && { serviceUrl: status.serviceUrl }),
-              }
-            : { mode: "off" },
+      Effect.map((status): MachineRelay =>
+        status.state === "signedIn"
+          ? {
+              mode: "relay",
+              ...(status.serviceUrl !== DEFAULT_RELAY_SERVICE_URL && { serviceUrl: status.serviceUrl }),
+            }
+          : { mode: "off" },
       ),
     )
 
@@ -253,11 +254,13 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
       removedOnFailure(pair(client, id, relay), (environment) => environments.remove(environment.id))
 
     const remoteRelay = (environmentId: string) =>
-      environments.forward(environmentId, { method: "remote.status", payload: undefined }).pipe(
-        Effect.map((envelope) =>
-          "error" in envelope ? undefined : Option.getOrUndefined(decodeRemoteRelay(envelope.result))?.relay,
-        ),
-      )
+      environments
+        .forward(environmentId, { method: "remote.status", payload: undefined })
+        .pipe(
+          Effect.map((envelope) =>
+            "error" in envelope ? undefined : Option.getOrUndefined(decodeRemoteRelay(envelope.result))?.relay,
+          ),
+        )
 
     const linkRelay = (environmentId: string) =>
       Effect.gen(function* () {

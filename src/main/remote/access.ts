@@ -94,7 +94,10 @@ export class RemoteAccess extends Context.Service<
 const MAX_MACHINE_NAME_LENGTH = 64
 
 export const machineName = (env: NodeJS.ProcessEnv = process.env, fallback: string = hostname()) => {
-  const configured = env["HINACODE_MACHINE_NAME"]?.replace(/[\r\n\0]/g, "").trim().slice(0, MAX_MACHINE_NAME_LENGTH)
+  const configured = env["HINACODE_MACHINE_NAME"]
+    ?.replace(/[\r\n\0]/g, "")
+    .trim()
+    .slice(0, MAX_MACHINE_NAME_LENGTH)
   return configured ? configured : fallback
 }
 
