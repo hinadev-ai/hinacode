@@ -6,15 +6,34 @@ import { errorMessage } from "../lib/errorMessage.ts"
 import { callPromise } from "../lib/rpc.ts"
 import { startThread } from "../lib/startThread.ts"
 import { m } from "../paraglide/messages.js"
-import { selectProjectThreads } from "../stores/threads.ts"
+import { selectOpenableThread, selectProjectThreads, useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
 import { useWorktrees } from "../stores/worktrees.ts"
 import { type Project, threadFolder, Thread } from "../../shared/domain.ts"
 import type { PaletteContext, PaletteItem, PaletteSource } from "./types.ts"
-import { FileTextIcon, FolderAddIcon, PlusIcon, RobotIcon } from "@hinacode/icons"
+import { ChatIcon, FileTextIcon, FolderAddIcon, PlusIcon, RobotIcon } from "@hinacode/icons"
+import { pickChats } from "../lib/chats.ts"
+import { environmentOf } from "../lib/environments.ts"
 import { projectName } from "../lib/projectName.ts"
 
 const isNotBot = (project: Project) => project.kind !== "bot"
+
+const folderPath = (project: Project) => (project.kind === "folder" ? { subtitle: project.rootPath } : {})
+
+const currentProject = (ctx: PaletteContext) => {
+  const thread =
+    ctx.threadId && selectOpenableThread(ctx.threadId)({ byId: ctx.threads, drafts: useThreads.getState().drafts })
+  return thread ? ctx.projects.find((project) => project.id === thread.projectId) : undefined
+}
+
+const startableProjects = (ctx: PaletteContext) => {
+  const chats = pickChats(ctx.projects, ctx.clouds, environmentOf(currentProject(ctx)))
+  const firstChats = ctx.projects.find((project) => project.kind === "chats")
+  return ctx.projects.flatMap((project) => {
+    if (project.kind !== "chats") return [project]
+    return project === firstChats && chats ? [chats] : []
+  })
+}
 
 const iconClass = "size-3.5 shrink-0 text-muted-foreground"
 
@@ -42,11 +61,11 @@ export const threadsSource: PaletteSource = {
 export const projectsSource: PaletteSource = {
   group: "projects",
   items: (_query, ctx) =>
-    ctx.projects.map((project): PaletteItem => ({
+    startableProjects(ctx).map((project): PaletteItem => ({
       id: `project:${project.id}`,
       group: "projects",
       title: isNotBot(project) ? m.sidebar_new_thread_in({ project: projectName(project) }) : project.name,
-      ...(isNotBot(project) ? { subtitle: project.rootPath } : {}),
+      ...folderPath(project),
       icon: isNotBot(project) ? (
         <PlusIcon aria-hidden className={iconClass} />
       ) : (
@@ -60,25 +79,36 @@ export const projectsSource: PaletteSource = {
 export const newThreadSource: PaletteSource = {
   group: "projects",
   items: (_query, ctx) => {
-    const items = ctx.projects.filter(isNotBot).map((project, index): PaletteItem => ({
-      id: `new-thread:${project.id}`,
-      group: "projects",
-      title: projectName(project),
-      subtitle: project.rootPath,
-      icon: <ProjectIcon projectId={project.id} />,
-      ...cloudOf(project, ctx),
-      ...(index < 9 ? { chord: `Mod+${index + 1}` } : {}),
-      run: () => void startThread(project, ctx.navigate),
-    }))
+    const projects = startableProjects(ctx).filter(isNotBot)
     const newest = Object.values(ctx.threads)
       .filter((thread) => thread.createdBy === "user")
       .reduce<Thread | undefined>(
         (latest, thread) => (latest && latest.createdAt > thread.createdAt ? latest : thread),
         undefined,
       )
-    const preferred = ctx.threadId ? ctx.threads[ctx.threadId]?.projectId : newest?.projectId
-    const current = `new-thread:${preferred}`
-    const isCurrent = (item: PaletteItem) => item.id === current
+    const preferred = ctx.threadId
+      ? currentProject(ctx)
+      : ctx.projects.find((project) => project.id === newest?.projectId)
+    const isCurrent = (project: Project) =>
+      project.id === preferred?.id || (project.kind === "chats" && preferred?.kind === "chats")
+    const items = projects.map((project, index) => {
+      const item: PaletteItem = {
+        id: `new-thread:${project.id}`,
+        group: "projects",
+        title: projectName(project),
+        ...folderPath(project),
+        icon:
+          project.kind === "chats" ? (
+            <ChatIcon aria-hidden className={iconClass} />
+          ) : (
+            <ProjectIcon projectId={project.id} />
+          ),
+        ...cloudOf(project, ctx),
+        ...(index < 9 ? { chord: `Mod+${index + 1}` } : {}),
+        run: () => void startThread(project, ctx.navigate),
+      }
+      return { project, item }
+    })
     const addProject: PaletteItem = {
       id: "new-thread:add-project",
       group: "commands",
@@ -86,7 +116,9 @@ export const newThreadSource: PaletteSource = {
       icon: <FolderAddIcon aria-hidden className={iconClass} />,
       run: () => useUi.getState().setAddProjectOpen(true),
     }
-    return [...items.filter(isCurrent), ...items.filter((item) => !isCurrent(item)), addProject]
+    return [...items.filter(({ project }) => isCurrent(project)), ...items.filter(({ project }) => !isCurrent(project))]
+      .map(({ item }) => item)
+      .concat(addProject)
   },
 }
 

@@ -6,7 +6,7 @@ import { render } from "vitest-browser-react"
 import { type HinacodeBridge, RpcMethods } from "../../shared/contract.ts"
 import { defaultClientSettings } from "../../shared/domain.ts"
 import "../index.css"
-import { usePalette } from "../palette/usePalette.ts"
+import { NEW_THREAD_PREFIX, usePalette } from "../palette/usePalette.ts"
 import { useThreads } from "../stores/threads.ts"
 import { CommandPalette } from "./CommandPalette.tsx"
 
@@ -28,6 +28,16 @@ const bridge: HinacodeBridge = {
             createdAt: "2026-11-01T00:00:00.000Z",
             updatedAt: "2026-11-01T00:00:00.000Z",
           },
+          ...[undefined, "gpu"].map((environmentId) => ({
+            id: `chats-${environmentId ?? "local"}`,
+            name: "Chats",
+            rootPath: "/data/hinacode/chats",
+            setupScript: null,
+            kind: "chats",
+            createdAt: "2026-11-01T00:00:00.000Z",
+            updatedAt: "2026-11-01T00:00:00.000Z",
+            ...(environmentId === undefined ? {} : { environmentId }),
+          })),
         ],
       } as never
     }
@@ -79,4 +89,17 @@ test("a short title stays whole and its long path gives way", async () => {
   const path = page.getByText("/home/dev/code/clients/acme/monorepo/packages/desktop-shell/hinacode").element()
   expect(path.scrollWidth).toBeGreaterThan(path.clientWidth)
   expect(title.element().scrollWidth).toBeLessThanOrEqual(title.element().clientWidth)
+})
+
+test("offers one Chats entry across machines and hides its folder", async () => {
+  useThreads.setState({ byId: {}, drafts: {}, sidechats: {} } as never)
+  usePalette.getState().show(NEW_THREAD_PREFIX)
+  const rootRoute = createRootRoute({ component: CommandPalette })
+  const router = createRouter({ routeTree: rootRoute, history: createMemoryHistory() })
+  await render(<RouterProvider router={router} />)
+
+  const chats = page.getByRole("option", { name: /^Chats/ })
+  await expect.element(chats).toBeVisible()
+  expect(chats.elements()).toHaveLength(1)
+  expect(page.getByRole("listbox").element().textContent).not.toContain("/data/hinacode/chats")
 })

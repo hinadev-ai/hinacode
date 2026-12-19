@@ -10,6 +10,7 @@ import { RiGitPullRequestLine, RiInbox2Line, RiPulseLine } from "react-icons/ri"
 import { useShallow } from "zustand/react/shallow"
 import type { Project, SidebarGroup, Thread } from "../../shared/domain.ts"
 import { pickedEnvironmentIds, pickEnvironment } from "../../shared/environmentFilter.ts"
+import { pickChats } from "../lib/chats.ts"
 import { environmentName, environmentOf, isStale, statusLabel, useCloud, useClouds } from "../lib/environments.ts"
 import {
   filterSidebarProjects,
@@ -222,21 +223,23 @@ export function Sidebar({
               <InboxList query={query.trim().toLocaleLowerCase()} />
             </TabsContent>
             <TabsContent value="threads" className="flex flex-col">
-              <SectionHeading
-                title={m.sidebar_projects()}
-                action={
-                  <Button
-                    ref={addProjectButtonRef}
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label={m.sidebar_add_project()}
-                    onClick={() => setAddProjectOpen(true)}
-                  >
-                    <FolderAddIcon aria-hidden />
-                  </Button>
-                }
-              />
               <ProjectList
+                heading={
+                  <SectionHeading
+                    title={m.sidebar_projects()}
+                    action={
+                      <Button
+                        ref={addProjectButtonRef}
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={m.sidebar_add_project()}
+                        onClick={() => setAddProjectOpen(true)}
+                      >
+                        <FolderAddIcon aria-hidden />
+                      </Button>
+                    }
+                  />
+                }
                 query={query.trim().toLocaleLowerCase()}
                 onAddProject={() => setAddProjectOpen(true)}
                 focusAfterDelete={addProjectButtonRef}
@@ -702,7 +705,7 @@ function SidebarFilterMenu() {
   const ids = useUi((state) => state.sidebarProjectIds)
   const setIds = useUi((state) => state.setSidebarProjectIds)
   const picked = new Set(ids)
-  const shownGroups = groupProjects(projects).filter((group) =>
+  const shownGroups = groupProjects(projects.filter((project) => project.kind !== "chats")).filter((group) =>
     group.projects.some((project) => !hidden.has(environmentOf(project))),
   )
   const projectsPicked = shownGroups.some((group) => group.projects.some((project) => picked.has(project.id)))
@@ -791,6 +794,7 @@ function EnvironmentFilterItems({ environments }: { environments: ReadonlyArray<
 }
 
 interface ProjectListProps {
+  readonly heading: ReactNode
   readonly query: Query
   readonly onAddProject: () => void
   readonly focusAfterDelete: RefObject<HTMLElement | null>
@@ -798,7 +802,7 @@ interface ProjectListProps {
 
 const projectListMotion = listMotionPausedWhile(() => useUi.getState().sidebarQuery !== "")
 
-function ProjectList({ query, onAddProject, focusAfterDelete }: ProjectListProps) {
+function ProjectList({ heading, query, onAddProject, focusAfterDelete }: ProjectListProps) {
   const projects = useAtomValue(projectsAtom)
   const refresh = useAtomRefresh(projectsAtom)
   const [listRef] = useAutoAnimate<HTMLUListElement>(projectListMotion)
@@ -819,8 +823,12 @@ function ProjectList({ query, onAddProject, focusAfterDelete }: ProjectListProps
     ),
   )
   const shown = groups.filter((group) => shownKeys.includes(group.key))
+  const chats = shown.find((group) => group.projects[0].kind === "chats")
   const [sidebarGroups] = useSidebarGroups()
-  const { grouped, ungrouped } = arrangeRows(shown, sidebarGroups)
+  const { grouped, ungrouped } = arrangeRows(
+    shown.filter((group) => group !== chats),
+    sidebarGroups,
+  )
   const projectRow = (group: Group, nested = false) => (
     <ProjectGroup key={group.key} group={group} query={query} nested={nested} focusAfterDelete={focusAfterDelete} />
   )
@@ -845,7 +853,7 @@ function ProjectList({ query, onAddProject, focusAfterDelete }: ProjectListProps
     ...ungrouped.map((row) => projectRow(row)),
   ]
 
-  return AsyncResult.builder(projects)
+  const body = AsyncResult.builder(projects)
     .onInitial(() => <p className="animate-reveal px-3 py-2 text-xs text-muted-foreground">{m.sidebar_loading()}</p>)
     .onSuccess((list) => (
       <>
@@ -875,6 +883,15 @@ function ProjectList({ query, onAddProject, focusAfterDelete }: ProjectListProps
         </Button>
       </div>
     ))
+
+  const onlyChats = !isFullList(query) && chats !== undefined && shown.length === 1
+  return (
+    <>
+      {chats && <ul className="mb-3 flex flex-col gap-0.5 px-2">{projectRow(chats)}</ul>}
+      {!onlyChats && heading}
+      {!onlyChats && body}
+    </>
+  )
 }
 
 interface GroupHeaderProps {
@@ -1028,7 +1045,7 @@ function ProjectGroup({ group, query, nested, focusAfterDelete }: ProjectGroupPr
             ) : (
               <FolderIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
             )}
-            <span className="truncate font-medium" title={first.rootPath}>
+            <span className="truncate font-medium" title={first.kind === "folder" ? first.rootPath : undefined}>
               {projectName(first)}
             </span>
           </CollapsibleTrigger>
@@ -1069,7 +1086,9 @@ interface NewThreadButtonProps {
 function NewThreadButton({ projects, buttonRef, onNewThread }: NewThreadButtonProps) {
   const clouds = useClouds()
   const project =
-    projects.find((member) => !isStale(clouds.find((cloud) => cloud.id === environmentOf(member)))) ?? projects[0]
+    (projects[0].kind === "chats"
+      ? pickChats(projects, clouds)
+      : projects.find((member) => !isStale(clouds.find((cloud) => cloud.id === environmentOf(member))))) ?? projects[0]
   return (
     <Button
       ref={buttonRef}
