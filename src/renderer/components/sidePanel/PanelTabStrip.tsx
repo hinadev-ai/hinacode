@@ -2,6 +2,7 @@ import { cn } from "cn"
 import { createElement, type KeyboardEvent, useEffect, useRef, useState } from "react"
 import { flushSync } from "react-dom"
 import type { Thread } from "../../../shared/domain.ts"
+import { keepSelectedTabInView } from "../../lib/keepSelectedTabInView.ts"
 import { usePanelLayout } from "../../lib/panelLayout.ts"
 import { m } from "../../paraglide/messages.js"
 import { useExplorer } from "../../stores/explorer.ts"
@@ -74,6 +75,7 @@ function TabList({ threadId, host }: { threadId: string; host: SidePanelViewId }
   const selectedId = selected[host]
   const [menuFor, setMenuFor] = useState<string | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  useEffect(() => keepSelectedTabInView(listRef.current), [])
   const colliding = collidingLabels(tabs)
   const menuSurface = tabs.find((surface) => surface.id === menuFor)
   const tabbableId = tabs.some((surface) => surface.id === selectedId) ? selectedId : tabs[0]?.id
