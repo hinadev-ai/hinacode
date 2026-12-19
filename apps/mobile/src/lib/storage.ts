@@ -7,7 +7,7 @@ import { parseRelayAccount, RELAY_ACCOUNT_KEY, type RelayAccount } from "./relay
 import { parsePreferences, PREFERENCES_KEY, type Preferences } from "./preferences"
 import { LEGACY_KEY, newServerId, parseStoredServers, SERVERS_KEY, type StoredServer } from "./stored-target"
 
-export const canReadSecureStoreSync = () => typeof SecureStore.getItem === "function"
+const canReadSecureStoreSync = () => typeof SecureStore.getItem === "function"
 
 export function loadServersSync(): readonly StoredServer[] | null {
   if (!canReadSecureStoreSync()) return null
