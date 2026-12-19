@@ -38,9 +38,11 @@ export function filterSidebarProjects(
   projectIds: ReadonlyArray<string>,
 ): ReadonlyArray<Project> {
   const shown = projects.filter((project) => !hidden.has(environmentOf(project)))
-  const picked = filterPickedProjects(
-    shown.filter((project) => project.kind !== "chats"),
-    projectIds,
+  const picked = new Set(
+    filterPickedProjects(
+      shown.filter((project) => project.kind !== "chats"),
+      projectIds,
+    ),
   )
-  return shown.filter((project) => project.kind === "chats" || picked.includes(project))
+  return shown.filter((project) => project.kind === "chats" || picked.has(project))
 }
