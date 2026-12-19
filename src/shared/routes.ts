@@ -33,6 +33,8 @@ export const routes: Record<RpcMethod, Route> = {
   "browser.close": thread,
   "browser.emulateTouch": client,
   "browser.touch": client,
+  "browser.profiles": client,
+  "browser.importProfile": client,
   "devices.list": threadDevice,
   "devices.checks": named,
   "devices.hubs": named,

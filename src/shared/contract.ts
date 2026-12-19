@@ -143,11 +143,13 @@ import { GitHubRepository, GitRefName, RepositoryPath, RepositoryVisibility } fr
 import { RelayHost } from "./relayMachines.ts"
 import {
   BrowserCommand,
+  BrowserProfile,
   BrowserSession,
   BrowserSnapshot,
   BrowserTouch,
   BrowserUrl,
   BrowserViewport,
+  InstalledBrowser,
 } from "./browser.ts"
 import {
   AgentAction,
@@ -416,6 +418,11 @@ export const RpcMethods = {
   "browser.close": rpc(BrowserSession, Schema.Void),
   "browser.emulateTouch": rpc(Schema.Struct({ webContentsId: Schema.Int, enabled: Schema.Boolean }), Schema.Void),
   "browser.touch": rpc(Schema.Struct({ webContentsId: Schema.Int, ...BrowserTouch.fields }), Schema.Void),
+  "browser.profiles": rpc(Schema.Void, Schema.Array(BrowserProfile)),
+  "browser.importProfile": rpc(
+    Schema.Struct({ browser: InstalledBrowser, directory: Schema.String }),
+    Schema.Struct({ cookies: Schema.Int }),
+  ),
   "projects.list": rpc(Schema.Void, Schema.Array(Project)),
   "projects.create": rpc(
     Schema.Struct({
@@ -1000,6 +1007,8 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "browser.close": "mutation",
   "browser.emulateTouch": "mutation",
   "browser.touch": "mutation",
+  "browser.profiles": "read",
+  "browser.importProfile": "mutation",
   "devices.list": "read",
   "devices.checks": "read",
   "devices.hubs": "read",
@@ -1299,6 +1308,8 @@ export const desktopOnlyMethods: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "app.syncTray",
   "browser.emulateTouch",
   "browser.touch",
+  "browser.profiles",
+  "browser.importProfile",
   "dialog.pickFolder",
   "dialog.pickFiles",
   "artifacts.export",

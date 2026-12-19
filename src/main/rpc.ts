@@ -25,7 +25,7 @@ import type {
 import { type RpcEnvelope, type RpcMethod, RpcMethods, type RpcRequest, type RpcResponse } from "../shared/contract.ts"
 import type { ArtifactExportRequest } from "../shared/artifact.ts"
 import type { ArtifactSnapshot } from "../shared/artifactShare.ts"
-import type { BrowserTouch } from "../shared/browser.ts"
+import type { BrowserProfile, BrowserTouch } from "../shared/browser.ts"
 import { downloadProjectFile, localFileOf } from "./projectFileCopy.ts"
 import { AgentAccounts } from "./services/AgentAccounts.ts"
 import { AgentLogins } from "./services/AgentLogins.ts"
@@ -145,6 +145,10 @@ export interface DesktopCalls {
   }) => Effect.Effect<void>
   readonly emulateTouch: (webContentsId: number, enabled: boolean) => Effect.Effect<void>
   readonly touch: (webContentsId: number, touch: BrowserTouch) => Effect.Effect<void>
+  readonly browserProfiles: Effect.Effect<ReadonlyArray<BrowserProfile>>
+  readonly importBrowserProfile: (
+    profile: RpcRequest<"browser.importProfile">,
+  ) => Effect.Effect<RpcResponse<"browser.importProfile">, HandlerError>
   readonly reveal: (path: string) => Effect.Effect<void>
   readonly openers: Effect.Effect<ReadonlyArray<Opener>>
   readonly openWith: (path: string, opener: OpenerId) => Effect.Effect<void, HandlerError>
@@ -232,6 +236,9 @@ const handlers: Handlers = {
   "browser.emulateTouch": ({ webContentsId, enabled }, desktop) =>
     desktop?.emulateTouch(webContentsId, enabled) ?? Effect.void,
   "browser.touch": ({ webContentsId, ...touch }, desktop) => desktop?.touch(webContentsId, touch) ?? Effect.void,
+  "browser.profiles": (_, desktop) => desktop?.browserProfiles ?? Effect.succeed([]),
+  "browser.importProfile": (profile, desktop) =>
+    desktop?.importBrowserProfile(profile) ?? Effect.succeed({ cookies: 0 }),
   "app.ready": (_, desktop) => desktop?.show ?? Effect.void,
   "app.focus": (_, desktop) => desktop?.focus ?? Effect.void,
   "windows.openPullRequest": ({ threadId, url }, desktop) =>
