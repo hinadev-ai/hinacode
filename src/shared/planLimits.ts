@@ -1,5 +1,5 @@
 import type { AccountLimits, AgentProfile, ProviderId } from "./agent.ts"
-import type { LimitWindow } from "./limits.ts"
+import type { LimitWindow, LimitWindowKind, LimitWindowPeriod } from "./limits.ts"
 
 const minuteMs = 60_000
 const hourMinutes = 60
@@ -20,6 +20,82 @@ export function formatMinutes(total: number, locale: string): string {
 export const formatResetIn = (resetsAt: string, now: number, locale: string) =>
   formatMinutes(Math.max(0, Math.floor((Date.parse(resetsAt) - now) / minuteMs)), locale)
 
+export const formatResetCountdown = (resetsAt: string | null, now: number, locale: string): string | null => {
+  if (resetsAt === null) return null
+  const at = Date.parse(resetsAt)
+  if (!Number.isFinite(at) || at <= now) return null
+  return formatMinutes(Math.floor((at - now) / minuteMs), locale)
+}
+
+export const clampPercent = (value: number): number => (Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : 0)
+
+export const remainingPercent = (window: Pick<LimitWindow, "usedPercent">): number =>
+  Math.round(100 - clampPercent(window.usedPercent))
+
+export type UsageTone = "healthy" | "attention" | "danger"
+
+export const usageTone = (remaining: number): UsageTone =>
+  remaining <= 0 ? "danger" : remaining <= 15 ? "attention" : "healthy"
+
+const compactPeriod = (period: LimitWindowPeriod, locale: string, fallback?: string): string | null => {
+  switch (period) {
+    case "session":
+      return unit(locale, 5, "hour")
+    case "weekly":
+      return unit(locale, 7, "day")
+    case "monthly":
+      return unit(locale, 30, "day")
+    case "other":
+      return fallback ?? null
+  }
+}
+
+export const compactWindowLabel = (window: LimitWindowKind, locale: string): string => {
+  switch (window.kind) {
+    case "session":
+      return unit(locale, 5, "hour")
+    case "weekly":
+      return unit(locale, 7, "day")
+    case "monthly":
+      return unit(locale, 30, "day")
+    case "model":
+      return `${unit(locale, 7, "day")} · ${window.name}`
+    case "scoped": {
+      const suffix = compactPeriod(window.period, locale, window.label)
+      return suffix === null ? window.scope : `${window.scope} · ${suffix}`
+    }
+    case "minutes":
+      if (window.minutes > 0 && window.minutes % dayMinutes === 0) {
+        return unit(locale, window.minutes / dayMinutes, "day")
+      }
+      if (window.minutes > 0 && window.minutes % hourMinutes === 0) {
+        return unit(locale, window.minutes / hourMinutes, "hour")
+      }
+      return formatMinutes(window.minutes, locale)
+  }
+}
+
+export const usageProviderOrder: ReadonlyArray<ProviderId> = [
+  "claude",
+  "antigravity",
+  "codex",
+  "muse",
+  "opencode",
+  "magpie",
+  "pi",
+]
+
+export const sortAccountLimits = (entries: ReadonlyArray<AccountLimits>): ReadonlyArray<AccountLimits> =>
+  entries
+    .filter((entry) => entry.limits !== null && entry.limits.windows.length > 0)
+    .sort((a, b) => {
+      const rank = usageProviderOrder.indexOf(a.provider) - usageProviderOrder.indexOf(b.provider)
+      if (rank !== 0) return rank
+      if (a.accountId === null && b.accountId !== null) return -1
+      if (a.accountId !== null && b.accountId === null) return 1
+      return (a.accountId ?? "").localeCompare(b.accountId ?? "")
+    })
+
 export const msUntilNextReset = (limits: ReadonlyArray<AccountLimits>, now: number): number | undefined => {
   const ahead = limits
     .flatMap((entry) => entry.limits?.windows ?? [])
@@ -34,9 +110,20 @@ export const mostUsed = (windows: ReadonlyArray<LimitWindow>) =>
     undefined,
   )
 
-const blocks = (window: LimitWindow, model: string) =>
-  window.usedPercent >= 100 &&
-  (window.window.kind !== "model" || model.toLowerCase().includes(window.window.name.toLowerCase()))
+const blocks = (window: LimitWindow, model: string) => {
+  if (window.usedPercent < 100) return false
+  switch (window.window.kind) {
+    case "model":
+      return model.toLowerCase().includes(window.window.name.toLowerCase())
+    case "scoped":
+      return model.toLowerCase().includes(window.window.scope.toLowerCase())
+    case "session":
+    case "weekly":
+    case "monthly":
+    case "minutes":
+      return true
+  }
+}
 
 const resetsLater = (a: LimitWindow, b: LimitWindow) =>
   a.resetsAt === null || (b.resetsAt !== null && a.resetsAt > b.resetsAt)

@@ -12,6 +12,7 @@ import { SectionLabel, ThreadRow } from "@/components/thread-row"
 import { resetThreadFilter, ThreadFilterPill } from "@/components/thread-filter"
 import { SearchResults } from "@/components/thread-search"
 import { Button, EmptyState, IconButton, Notice, type Tab, UnderlineTabs } from "@/components/ui"
+import { UsageSheet } from "@/components/usage-sheet"
 import { cssEase, duration, listEntering, listExiting, listLayout } from "@/constants/motion"
 import { HIT, radius } from "@/constants/theme"
 import { useActiveSignal, useThreadsActive } from "@/hooks/use-active"
@@ -37,8 +38,15 @@ import {
 } from "@/stores/threads"
 
 export function HomeActions({ onNewThread }: { onNewThread: () => void }) {
+  const [usageOpen, setUsageOpen] = useState(false)
   return (
     <View style={styles.actions}>
+      <IconButton
+        testID="usage-button"
+        icon="RiProgress4Line"
+        accessibilityLabel={copy("usage_title")}
+        onPress={() => setUsageOpen(true)}
+      />
       <IconButton
         testID="pull-requests-button"
         icon="RiGitPullRequestLine"
@@ -57,6 +65,7 @@ export function HomeActions({ onNewThread }: { onNewThread: () => void }) {
         accessibilityLabel={copy("mobile_settings_title")}
         onPress={() => router.dismissTo("/settings")}
       />
+      <UsageSheet open={usageOpen} onClose={() => setUsageOpen(false)} />
     </View>
   )
 }

@@ -20,10 +20,20 @@ export const resetHasPassed = (at: string, now: number): boolean => {
   return Number.isFinite(resetAt) && resetAt + resumeGraceMs <= now
 }
 
+export const LimitWindowPeriod = Schema.Literals(["session", "weekly", "monthly", "other"])
+export type LimitWindowPeriod = typeof LimitWindowPeriod.Type
+
 export const LimitWindowKind = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("session") }),
   Schema.Struct({ kind: Schema.Literal("weekly") }),
+  Schema.Struct({ kind: Schema.Literal("monthly") }),
   Schema.Struct({ kind: Schema.Literal("model"), name: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("scoped"),
+    scope: Schema.String,
+    period: LimitWindowPeriod,
+    label: Schema.optionalKey(Schema.String),
+  }),
   Schema.Struct({ kind: Schema.Literal("minutes"), minutes: Schema.Number }),
 ])
 export type LimitWindowKind = typeof LimitWindowKind.Type
@@ -35,5 +45,9 @@ export const LimitWindow = Schema.Struct({
 })
 export type LimitWindow = typeof LimitWindow.Type
 
-export const PlanLimits = Schema.Struct({ windows: Schema.Array(LimitWindow), readAt: Schema.String })
+export const PlanLimits = Schema.Struct({
+  windows: Schema.Array(LimitWindow),
+  readAt: Schema.String,
+  plan: Schema.optionalKey(Schema.String),
+})
 export type PlanLimits = typeof PlanLimits.Type
