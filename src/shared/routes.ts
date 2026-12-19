@@ -113,6 +113,7 @@ export const routes: Record<RpcMethod, Route> = {
   "boatMachines.options": client,
   "boatMachines.connect": client,
   "boatMachines.forThread": client,
+  "boatMachines.saveSnapshot": client,
   "relayAccount.status": client,
   "relayAccount.signIn": client,
   "relayAccount.signOut": client,

@@ -31,9 +31,18 @@ const SIZES: ReadonlyArray<{ readonly value: BoatVmSize; readonly cpus: number; 
 
 const isSize = (value: unknown): value is BoatVmSize => SIZES.some((size) => size.value === value)
 
+const START_FROM_KEY = "boat.startFrom"
+
+export const rememberStartFrom = (snapshot: string) => localStorage.setItem(START_FROM_KEY, snapshot)
+
+const rememberedStartFrom = (options: ConfiguredBoatOptions) => {
+  const snapshot = localStorage.getItem(START_FROM_KEY) ?? ""
+  return options.snapshots.includes(snapshot) ? snapshot : ""
+}
+
 export const newBoatSpec = (options: ConfiguredBoatOptions, hours: number): BoatSpec => ({
   type: "small",
-  from: "",
+  from: rememberedStartFrom(options),
   shareCode: "",
   environment: options.environments.find((environment) => environment.isDefault)?.name ?? "",
   hours: String(hours),

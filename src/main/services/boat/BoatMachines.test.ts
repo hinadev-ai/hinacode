@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { NodeServices } from "@effect/platform-node"
@@ -11,6 +11,7 @@ import { encodeKey, generateKeyPair } from "../../../shared/noise.ts"
 import { parsePairingUrl } from "../../../shared/remote.ts"
 import { type CloudHooks, Environments, type ForwardedCall } from "../Environments.ts"
 import * as Secrets from "../Secrets.ts"
+import { decodeTar } from "../tinyVm/tar.ts"
 import { layer as boatLayer } from "./Boat.ts"
 import { BoatMachines, layer as boatMachinesLayer } from "./BoatMachines.ts"
 import { API_KEY, type FakeBoat, withFake } from "./testing.ts"
@@ -133,6 +134,11 @@ const runMachines = <A, E>(
   return Effect.runPromise(BoatMachines.use((machines) => use(machines, cloud)).pipe(Effect.provide(layer))).then(
     (result) => ({ result, added: cloud.added, cloud }),
   )
+}
+
+const skill = (dir: string) => {
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, "SKILL.md"), "---\nname: x\n---\n")
 }
 
 const settledPush = (fields: Partial<Thread>) =>
@@ -316,6 +322,37 @@ describe("BoatMachines", () => {
       expect(result).toMatchObject({ id: "draft-2", projectId: "project-2" })
       expect(cloud.removed).toEqual([])
       expect(fake.sandboxIds()).toEqual(["sb-created-1"])
+    })
+  })
+
+  it("gives a new thread sandbox the desktop's own skills, following linked skill folders", async () => {
+    await withFake(async (fake) => {
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      const home = mkdtempSync(join(tmpdir(), "hinacode-skills-home-"))
+      skill(join(home, ".claude/skills/review"))
+      skill(join(home, "elsewhere/shipping"))
+      symlinkSync(join(home, "elsewhere/shipping"), join(home, ".claude/skills/shipping"))
+      symlinkSync(join(home, "missing"), join(home, ".claude/skills/broken"))
+      mkdirSync(join(home, ".claude/skills/notes"))
+      skill(join(home, ".agents/skills/design"))
+
+      await runMachines(
+        fake,
+        (machines) => machines.forThread({ repository: "acme/app", projectName: "app", setupScript: null, create }),
+        undefined,
+        { HOME: home },
+      )
+
+      const [tar] = [...fake.files].filter(([path]) => path.endsWith(".tar")).map(([, bytes]) => bytes)
+      const files = decodeTar(tar ?? new Uint8Array())
+        .filter((entry) => entry.type === "file")
+        .map((entry) => entry.path)
+      expect(files.toSorted()).toEqual([
+        ".agents/skills/design/SKILL.md",
+        ".claude/skills/review/SKILL.md",
+        ".claude/skills/shipping/SKILL.md",
+      ])
+      expect(fake.commands.some((command) => command.includes("-C '/home/user'"))).toBe(true)
     })
   })
 

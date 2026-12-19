@@ -435,6 +435,7 @@ const handlers: Handlers = {
   "boatMachines.options": () => BoatMachines.use((machines) => machines.options),
   "boatMachines.connect": (input) => BoatMachines.use((machines) => machines.connect(input)),
   "boatMachines.forThread": (input) => BoatMachines.use((machines) => machines.forThread(input)),
+  "boatMachines.saveSnapshot": (input) => BoatMachines.use((machines) => machines.saveSnapshot(input)),
   "relayAccount.status": () => RelayAccount.use((account) => account.status),
   "relayAccount.signIn": (_, desktop) =>
     Effect.gen(function* () {
