@@ -181,7 +181,6 @@ export function Composer({ thread }: { thread: Thread }) {
   const images = useDrafts((state) => state.images[thread.id]) ?? noImages
   const [staging, setStaging] = useState(false)
   const connected = useConnection((state) => state.status === "connected")
-  const [focused, setFocused] = useState(false)
   const sentAt = useRef(0)
   const [error, setError] = useState<string | null>(null)
   const unstarted = useUnstarted(thread)
@@ -189,7 +188,6 @@ export function Composer({ thread }: { thread: Thread }) {
   const busy = isThreadBusy(thread.status)
   const steers = providerInfo[thread.provider].steersRunningTurn
   const hasDraft = hasText || images.length > 0
-  const compact = !focused && !hasDraft && !staging
 
   useAtomMount(modelsLoadAtom(server, thread.provider))
   useAtomSubscribe(modelsLoadAtom(server, thread.provider), reportFailure(setError))
@@ -246,38 +244,23 @@ export function Composer({ thread }: { thread: Thread }) {
 
   const attachImages = async () => stageImages(await pickImages())
 
-  const leading = (
-    <>
-      {images.length > 0 && (
-        <DraftImages images={images} onRemove={(id) => useDrafts.getState().removeImage(thread.id, id)} />
-      )}
-      {compact && <AttachButton staging={staging} onPress={() => void attachImages()} />}
-    </>
+  const leading = images.length > 0 && (
+    <DraftImages images={images} onRemove={(id) => useDrafts.getState().removeImage(thread.id, id)} />
   )
 
-  const trailing = compact ? (
-    <SendButton
-      busy={busy}
-      steers={steers}
-      hasDraft={false}
-      onSend={() => void send()}
-      onStop={() => void stop()}
-    />
-  ) : (
+  const trailing = (
     <View style={styles.toolbar}>
       <View style={styles.chips}>
         <AttachButton staging={staging} onPress={() => void attachImages()} />
         <SettingsChip thread={thread} onError={setError} />
       </View>
-      <View style={styles.chips}>
-        <SendButton
-          busy={busy}
-          steers={steers}
-          hasDraft={hasDraft && !staging}
-          onSend={() => void send()}
-          onStop={() => void stop()}
-        />
-      </View>
+      <SendButton
+        busy={busy}
+        steers={steers}
+        hasDraft={hasDraft && !staging}
+        onSend={() => void send()}
+        onStop={() => void stop()}
+      />
     </View>
   )
 
@@ -303,10 +286,6 @@ export function Composer({ thread }: { thread: Thread }) {
         thread={thread}
         busy={busy}
         steers={steers}
-        compact={compact}
-        focused={focused}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
         onPasteImages={(pasted) => void stageImages(pasted)}
         onError={setError}
         leading={leading}
@@ -330,10 +309,6 @@ function ComposerDraftShell({
   thread,
   busy,
   steers,
-  compact,
-  focused,
-  onFocus,
-  onBlur,
   onPasteImages,
   onError,
   leading,
@@ -342,10 +317,6 @@ function ComposerDraftShell({
   thread: Thread
   busy: boolean
   steers: boolean
-  compact: boolean
-  focused: boolean
-  onFocus: () => void
-  onBlur: () => void
   onPasteImages: (images: readonly Parameters<typeof stageImage>[1][]) => void
   onError: OnError
   leading: ReactNode
@@ -353,6 +324,7 @@ function ComposerDraftShell({
 }) {
   const theme = useTheme()
   const text = useDrafts((state) => state.byThreadId[thread.id] ?? "")
+  const [focused, setFocused] = useState(false)
   const [caret, setCaret] = useState(0)
   const [placedCaret, setPlacedCaret] = useState<{ start: number } | undefined>()
   const inputRef = useRef<ComposerInputHandle>(null)
@@ -393,7 +365,6 @@ function ComposerDraftShell({
       <View
         style={[
           styles.bar,
-          compact && styles.compactBar,
           {
             backgroundColor: liquidGlass ? "transparent" : theme.background,
             borderColor: focused ? theme.primary : theme.border,
@@ -404,38 +375,36 @@ function ComposerDraftShell({
       >
         <GlassFill style={styles.barGlass} />
         {leading}
-        <View style={compact && styles.compactInput}>
-          <ComposerInput
-            ref={inputRef}
-            testID="composer-input"
-            accessibilityLabel={copy("mobile_composer_message")}
-            value={text}
-            commands={commands}
-            known={known}
-            selection={placedCaret && { start: placedCaret.start, end: placedCaret.start }}
-            onChangeText={(typed) => {
-              const next = keepSkillWhole(text, typed, commands)
-              const position = caretAfterEdit(text, next)
-              // FIXME: The native input leaves the caret where a whole-skill deletion happened, so it is put back explicitly.
-              setPlacedCaret(next === typed ? undefined : { start: position })
-              setCaret(position)
-              useDrafts.getState().setText(thread.id, next)
-            }}
-            onChangeSelection={(selection) => {
-              setCaret(selection.end)
-              if (selection.end !== placedCaret?.start) setPlacedCaret(undefined)
-            }}
-            onFocus={onFocus}
-            onBlur={onBlur}
-            onPasteImages={onPasteImages}
-            placeholder={
-              busy
-                ? copy(steers ? "mobile_composer_steer_placeholder" : "mobile_composer_queue_placeholder")
-                : copy("mobile_composer_placeholder")
-            }
-            style={styles.input}
-          />
-        </View>
+        <ComposerInput
+          ref={inputRef}
+          testID="composer-input"
+          accessibilityLabel={copy("mobile_composer_message")}
+          value={text}
+          commands={commands}
+          known={known}
+          selection={placedCaret && { start: placedCaret.start, end: placedCaret.start }}
+          onChangeText={(typed) => {
+            const next = keepSkillWhole(text, typed, commands)
+            const position = caretAfterEdit(text, next)
+            // FIXME: The native input leaves the caret where a whole-skill deletion happened, so it is put back explicitly.
+            setPlacedCaret(next === typed ? undefined : { start: position })
+            setCaret(position)
+            useDrafts.getState().setText(thread.id, next)
+          }}
+          onChangeSelection={(selection) => {
+            setCaret(selection.end)
+            if (selection.end !== placedCaret?.start) setPlacedCaret(undefined)
+          }}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          onPasteImages={onPasteImages}
+          placeholder={
+            busy
+              ? copy(steers ? "mobile_composer_steer_placeholder" : "mobile_composer_queue_placeholder")
+              : copy("mobile_composer_placeholder")
+          }
+          style={styles.input}
+        />
         {trailing}
       </View>
     </>
@@ -961,8 +930,6 @@ function ToggleRow({
 const styles = StyleSheet.create({
   composer: { paddingHorizontal: 12, paddingBottom: 12, paddingTop: 4, gap: 6 },
   bar: { borderRadius: COMPOSER_RADIUS, borderWidth: StyleSheet.hairlineWidth, padding: 10, paddingTop: 12, gap: 10 },
-  compactBar: { flexDirection: "row", alignItems: "center", padding: 8, paddingTop: 8 },
-  compactInput: { flex: 1 },
   raised: { boxShadow: "0 4px 16px rgba(0, 0, 0, 0.06)" },
   barGlass: { borderRadius: COMPOSER_RADIUS, overflow: "hidden" },
   input: {
