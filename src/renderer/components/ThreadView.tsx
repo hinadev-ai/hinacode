@@ -176,7 +176,7 @@ function ThreadBreadcrumb({ thread, agent }: { thread: Thread; agent: string | u
             </h1>
           ) : thread.status === "draft" ? (
             <h1 dir="auto" className="truncate text-base font-semibold">
-              {m.thread_draft_title()}
+              {project?.kind === "chats" ? m.new_chat() : m.thread_draft_title()}
             </h1>
           ) : (
             <ThreadTitle thread={thread} />
