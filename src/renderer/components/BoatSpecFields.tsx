@@ -1,5 +1,5 @@
 import type { ReactNode } from "react"
-import type { BoatMachineCreate, BoatMachineOptions, BoatVmSize } from "../../shared/domain.ts"
+import type { BoatMachineCreate, BoatVmSize, SandboxCreateOptions } from "../../shared/domain.ts"
 import { m } from "../paraglide/messages.js"
 import { Field, FieldContent, FieldDescription, FieldLabel } from "./ui/field.tsx"
 import { Input } from "./ui/input.tsx"
@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Switch } from "./ui/switch.tsx"
 import { Textarea } from "./ui/textarea.tsx"
 
-export type ConfiguredBoatOptions = Extract<BoatMachineOptions, { configured: true }>
+export type ConfiguredBoatOptions = Extract<SandboxCreateOptions, { provider: "boat"; configured: true }>
 
 export interface BoatSpec {
   readonly type: BoatVmSize
@@ -220,7 +220,7 @@ export function PlainSelect({
   )
 }
 
-function ToggleField({
+export function ToggleField({
   id,
   label,
   hint,

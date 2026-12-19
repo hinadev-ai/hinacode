@@ -1,0 +1,411 @@
+import { useAtomRefresh, useAtomSet, useAtomValue } from "@effect/atom-react"
+import { cn } from "cn"
+import { Cause } from "effect"
+import { AsyncResult } from "effect/reactivity"
+import { type FormEvent, startTransition, useActionState, useId, useState, useTransition } from "react"
+import type {
+  Environment,
+  Sandbox,
+  SandboxAccount,
+  SandboxAction,
+  SandboxProvider,
+  SandboxState,
+} from "../../../shared/domain.ts"
+import { environmentName, useClouds } from "../../lib/environments.ts"
+import { errorMessage } from "../../lib/errorMessage.ts"
+import { actOnSandboxAtom, connectSandboxMachineAtom, sandboxAccountsAtom, sandboxKeySecret } from "../../lib/rpc.ts"
+import { m } from "../../paraglide/messages.js"
+import { useUi } from "../../stores/ui.ts"
+import {
+  type ConfiguredSandboxOptions,
+  newSandboxSpec,
+  sandboxCreateOf,
+  SandboxOptions,
+  sandboxProviderName,
+  SandboxSpecFields,
+} from "../SandboxSpecFields.tsx"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "../ui/alert-dialog.tsx"
+import { Button } from "../ui/button.tsx"
+import { Field, FieldError, FieldGroup, FieldLabel } from "../ui/field.tsx"
+import { Input } from "../ui/input.tsx"
+import { SecretField } from "./IntegrationSettings.tsx"
+import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog.tsx"
+import { SettingsGroup, settingsGroupClass, SettingsPageAction } from "./SettingsSection.tsx"
+
+const PROVIDERS: ReadonlyArray<SandboxProvider> = ["boat", "instabox"]
+
+export function SandboxSettings() {
+  const result = useAtomValue(sandboxAccountsAtom)
+  const accounts: ReadonlyArray<SandboxAccount | null> = AsyncResult.builder(result)
+    .onSuccess((value): ReadonlyArray<SandboxAccount | null> => value)
+    .onFailure((cause) => {
+      const message = errorMessage(Cause.squash(cause))
+      return PROVIDERS.map((provider): SandboxAccount => ({ provider, status: "failed", message }))
+    })
+    .orElse(() => PROVIDERS.map(() => null))
+
+  return (
+    <div className="flex flex-col gap-12">
+      <SettingsPageAction>
+        <RefreshButton />
+      </SettingsPageAction>
+      {accounts.map((account, index) => {
+        const provider = account?.provider ?? PROVIDERS[index]!
+        return <ProviderSection key={provider} provider={provider} account={account} />
+      })}
+    </div>
+  )
+}
+
+function RefreshButton() {
+  const refresh = useAtomRefresh(sandboxAccountsAtom)
+  const waiting = useAtomValue(sandboxAccountsAtom).waiting
+  return (
+    <Button variant="ghost" size="sm" disabled={waiting} onClick={refresh}>
+      {m.environment_relay_refresh()}
+    </Button>
+  )
+}
+
+function ProviderSection({ provider, account }: { provider: SandboxProvider; account: SandboxAccount | null }) {
+  const headingId = useId()
+  const keyField = (
+    <SettingsGroup>
+      <ProviderKeyField provider={provider} />
+    </SettingsGroup>
+  )
+
+  return (
+    <section aria-labelledby={headingId} className="flex flex-col gap-4">
+      <header className="flex items-start gap-4">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <h2 id={headingId} className="text-base font-semibold">
+            {sandboxProviderName[provider]}
+          </h2>
+          <p aria-live="polite" className="text-xs text-muted-foreground tabular-nums">
+            <AccountStatus provider={provider} account={account} />
+          </p>
+        </div>
+        {account?.status === "ready" && <NewMachineButton provider={provider} />}
+      </header>
+      {account?.status === "ready" ? (
+        <>
+          <SandboxList sandboxes={account.sandboxes} />
+          {keyField}
+        </>
+      ) : (
+        keyField
+      )}
+    </section>
+  )
+}
+
+function AccountStatus({ provider, account }: { provider: SandboxProvider; account: SandboxAccount | null }) {
+  if (account === null) return m.sandboxes_loading({ provider: sandboxProviderName[provider] })
+  switch (account.status) {
+    case "notConfigured":
+      return m.sandboxes_no_key()
+    case "failed":
+      return <span className="text-destructive">{account.message}</span>
+    case "ready":
+      return m.sandboxes_count({
+        running: String(account.sandboxes.filter((sandbox) => sandbox.state === "running").length),
+        total: String(account.sandboxes.length),
+      })
+  }
+}
+
+function ProviderKeyField({ provider }: { provider: SandboxProvider }) {
+  return provider === "boat" ? (
+    <SecretField
+      name={sandboxKeySecret.boat}
+      label={m.settings_boat_key_label()}
+      placeholder={m.settings_boat_key_placeholder()}
+      hint={m.settings_boat_key_hint()}
+    />
+  ) : (
+    <SecretField
+      name={sandboxKeySecret.instabox}
+      label={m.sandboxes_instabox_key_label()}
+      placeholder={m.sandboxes_instabox_key_placeholder()}
+      hint={m.sandboxes_instabox_key_hint()}
+    />
+  )
+}
+
+function SandboxList({ sandboxes }: { sandboxes: ReadonlyArray<Sandbox> }) {
+  if (sandboxes.length === 0) return <p className="text-sm text-muted-foreground">{m.sandboxes_empty()}</p>
+  return (
+    <ul aria-label={m.settings_sandboxes()} className={settingsGroupClass}>
+      {sandboxes.map((sandbox) => (
+        <SandboxRow key={sandbox.id} sandbox={sandbox} />
+      ))}
+    </ul>
+  )
+}
+
+const stateLabel: Record<SandboxState, () => string> = {
+  starting: m.sandboxes_state_starting,
+  running: m.sandboxes_state_running,
+  paused: m.sandboxes_state_paused,
+  stopping: m.sandboxes_state_stopping,
+  stopped: m.sandboxes_state_stopped,
+  failed: m.sandboxes_state_failed,
+}
+
+const stateDot: Record<SandboxState, string> = {
+  starting: "bg-attention",
+  running: "bg-success",
+  paused: "bg-muted-foreground/50",
+  stopping: "bg-attention",
+  stopped: "bg-muted-foreground/50",
+  failed: "bg-destructive",
+}
+
+const gigabytes = (mebibytes: number) => String(Number((mebibytes / 1024).toFixed(1)))
+
+const canStart = (state: SandboxState) => state === "stopped" || state === "paused"
+const canConnect = (sandbox: Sandbox) =>
+  sandbox.environmentId === null &&
+  (sandbox.use === null || sandbox.use === "machine") &&
+  (sandbox.state === "running" || canStart(sandbox.state))
+const canDelete = (state: SandboxState) => state !== "starting" && state !== "stopping"
+
+function SandboxRow({ sandbox }: { sandbox: Sandbox }) {
+  const act = useAtomSet(actOnSandboxAtom, { mode: "promise" })
+  const connect = useAtomSet(connectSandboxMachineAtom, { mode: "promise" })
+  const [error, setError] = useState<string | null>(null)
+  const [pending, startAction] = useTransition()
+  const ref = { provider: sandbox.provider, id: sandbox.id }
+
+  const run = (action: () => Promise<unknown>) =>
+    startAction(async () => {
+      setError(null)
+      try {
+        await action()
+      } catch (cause) {
+        setError(errorMessage(cause))
+      }
+    })
+  const onAct = (action: SandboxAction) => run(() => act({ sandbox: ref, action }))
+
+  return (
+    <li className="flex flex-col gap-1">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="flex min-w-48 flex-1 flex-col gap-0.5">
+          <span className="truncate text-sm font-medium" title={sandbox.name}>
+            {sandbox.name}
+          </span>
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+            <span className="flex items-center gap-1.5 whitespace-nowrap">
+              <span aria-hidden className={cn("size-1.5 rounded-full", stateDot[sandbox.state])} />
+              {stateLabel[sandbox.state]()}
+            </span>
+            {sandbox.cpus !== null && sandbox.memoryMiB !== null && (
+              <span className="whitespace-nowrap tabular-nums">
+                {m.sandboxes_size({ cpus: String(sandbox.cpus), memory: gigabytes(sandbox.memoryMiB) })}
+              </span>
+            )}
+            <SandboxPurpose sandbox={sandbox} />
+          </span>
+        </div>
+        <div className="flex max-w-full flex-wrap items-center gap-2">
+          {canStart(sandbox.state) && (
+            <Button variant="outline" size="sm" disabled={pending} onClick={() => onAct("start")}>
+              {m.sandboxes_start()}
+            </Button>
+          )}
+          {sandbox.state === "running" && (
+            <Button variant="outline" size="sm" disabled={pending} onClick={() => onAct("stop")}>
+              {m.sandboxes_stop()}
+            </Button>
+          )}
+          {canConnect(sandbox) && (
+            <Button variant="outline" size="sm" disabled={pending} onClick={() => run(() => connect({ sandbox: ref }))}>
+              {m.sandboxes_connect()}
+            </Button>
+          )}
+          {canDelete(sandbox.state) && (
+            <DeleteSandboxButton
+              sandbox={sandbox}
+              disabled={pending}
+              onDelete={() => act({ sandbox: ref, action: "delete" })}
+            />
+          )}
+        </div>
+      </div>
+      {error && <FieldError>{error}</FieldError>}
+    </li>
+  )
+}
+
+function SandboxPurpose({ sandbox }: { sandbox: Sandbox }) {
+  const clouds = useClouds()
+  if (sandbox.environmentId !== null) {
+    const name = environmentName(sandbox.environmentId, clouds)
+    return (
+      <span className="min-w-0 truncate" title={name}>
+        {m.sandboxes_machine({ name })}
+      </span>
+    )
+  }
+  switch (sandbox.use) {
+    case "thread":
+    case "oneShot":
+      return <span className="whitespace-nowrap">{m.sandboxes_orphan()}</span>
+    case "machine":
+      return <span className="whitespace-nowrap">{m.sandboxes_machine_not_connected()}</span>
+    case null:
+      return null
+  }
+}
+
+function DeleteSandboxButton({
+  sandbox,
+  disabled,
+  onDelete,
+}: {
+  sandbox: Sandbox
+  disabled: boolean
+  onDelete: () => Promise<void>
+}) {
+  const [open, setOpen] = useState(false)
+  const [error, remove, isPending] = useActionState<string | null>(async () => {
+    try {
+      await onDelete()
+    } catch (cause) {
+      return errorMessage(cause)
+    }
+    setOpen(false)
+    return null
+  }, null)
+
+  return (
+    <>
+      <Button variant="ghost" size="sm" disabled={disabled || isPending} action={() => setOpen(true)}>
+        {m.sandboxes_delete()}
+      </Button>
+      <AlertDialog open={open} onOpenChange={setOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{m.sandboxes_delete_title({ name: sandbox.name })}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {sandbox.environmentId === null ? m.sandboxes_delete_body() : m.sandboxes_delete_body_machine()}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel>{m.common_cancel()}</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" disabled={isPending} action={remove}>
+              {m.sandboxes_delete()}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  )
+}
+
+function NewMachineButton({ provider }: { provider: SandboxProvider }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <Button variant="outline" size="sm" action={() => setOpen(true)}>
+        {m.sandboxes_new_machine()}
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{m.sandboxes_new_machine_title({ provider: sandboxProviderName[provider] })}</DialogTitle>
+          </DialogHeader>
+          <SandboxOptions provider={provider}>
+            {(options) => <NewMachineForm options={options} onClose={() => startTransition(() => setOpen(false))} />}
+          </SandboxOptions>
+        </DialogContent>
+      </Dialog>
+    </>
+  )
+}
+
+function NewMachineForm({ options, onClose }: { options: ConfiguredSandboxOptions; onClose: () => void }) {
+  const connect = useAtomSet(connectSandboxMachineAtom, { mode: "promise" })
+  const setAddProjectOpen = useUi((state) => state.setAddProjectOpen)
+  const idPrefix = `sandbox-machine-${options.provider}`
+  const [name, setName] = useState("")
+  const [spec, setSpec] = useState(() => newSandboxSpec(options, 1))
+  const [error, setError] = useState<string | null>(null)
+  const [added, setAdded] = useState<Environment | null>(null)
+  const [pending, startConnect] = useTransition()
+  const create = sandboxCreateOf(spec, name)
+
+  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (create === null) return
+    startConnect(async () => {
+      setError(null)
+      setAdded(null)
+      try {
+        setAdded(await connect({ create }))
+      } catch (cause) {
+        setError(errorMessage(cause))
+      }
+    })
+  }
+
+  if (added !== null)
+    return (
+      <div className="flex flex-col gap-4">
+        <output className="text-sm">{m.environment_added({ name: added.name })}</output>
+        <DialogFooter>
+          <DialogClose render={<Button variant="outline" />}>{m.common_close()}</DialogClose>
+          <Button
+            onClick={() => {
+              onClose()
+              setAddProjectOpen(true, added.id)
+            }}
+          >
+            {m.environment_add_project_on({ name: added.name })}
+          </Button>
+        </DialogFooter>
+      </div>
+    )
+
+  return (
+    <form onSubmit={onSubmit} className="flex min-w-0 flex-col gap-4">
+      <FieldGroup>
+        <Field>
+          <FieldLabel htmlFor={`${idPrefix}-name`}>{m.environment_name_label()}</FieldLabel>
+          <Input
+            id={`${idPrefix}-name`}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            spellCheck={false}
+            autoComplete="off"
+            className="w-full"
+          />
+        </Field>
+        <SandboxSpecFields idPrefix={idPrefix} value={spec} onChange={setSpec} canNeverStop />
+      </FieldGroup>
+      {error && <FieldError className="whitespace-pre-wrap">{error}</FieldError>}
+      <DialogFooter>
+        <DialogClose render={<Button variant="outline" disabled={pending} />}>{m.common_cancel()}</DialogClose>
+        <Button type="submit" disabled={pending || create === null}>
+          {pending ? m.boat_machine_setting_up() : m.boat_machine_create()}
+        </Button>
+      </DialogFooter>
+    </form>
+  )
+}

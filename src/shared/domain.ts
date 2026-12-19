@@ -767,37 +767,98 @@ export const BoatMachineCreate = Schema.Struct({
 })
 export type BoatMachineCreate = typeof BoatMachineCreate.Type
 
-export const BoatMachineConnect = Schema.Struct({
-  sandbox: Schema.Union([Schema.Struct({ id: Schema.String }), Schema.Struct({ create: BoatMachineCreate })]),
-})
-export type BoatMachineConnect = typeof BoatMachineConnect.Type
+export const SandboxProvider = Schema.Literals(["boat", "instabox"])
+export type SandboxProvider = typeof SandboxProvider.Type
 
-export const BoatThreadMachine = Schema.Struct({
+export const SandboxUse = Schema.Literals(["machine", "thread", "oneShot"])
+export type SandboxUse = typeof SandboxUse.Type
+
+export const SandboxState = Schema.Literals(["starting", "running", "paused", "stopping", "stopped", "failed"])
+export type SandboxState = typeof SandboxState.Type
+
+export const SandboxAction = Schema.Literals(["start", "stop", "delete"])
+export type SandboxAction = typeof SandboxAction.Type
+
+export const SandboxRef = Schema.Struct({ provider: SandboxProvider, id: Schema.String })
+export type SandboxRef = typeof SandboxRef.Type
+
+export const Sandbox = Schema.Struct({
+  ...SandboxRef.fields,
+  name: Schema.String,
+  state: SandboxState,
+  cpus: Schema.NullOr(Schema.Number),
+  memoryMiB: Schema.NullOr(Schema.Number),
+  use: Schema.NullOr(SandboxUse),
+  environmentId: Schema.NullOr(Schema.String),
+})
+export type Sandbox = typeof Sandbox.Type
+
+export const SandboxAccount = Schema.Union([
+  Schema.Struct({ provider: SandboxProvider, status: Schema.Literal("notConfigured") }),
+  Schema.Struct({ provider: SandboxProvider, status: Schema.Literal("failed"), message: Schema.String }),
+  Schema.Struct({ provider: SandboxProvider, status: Schema.Literal("ready"), sandboxes: Schema.Array(Sandbox) }),
+])
+export type SandboxAccount = typeof SandboxAccount.Type
+
+export const InstaboxSource = Schema.Union([
+  Schema.Struct({ template: Schema.String }),
+  Schema.Struct({ snapshot: Schema.String }),
+])
+export type InstaboxSource = typeof InstaboxSource.Type
+
+export const InstaboxMachineCreate = Schema.Struct({
+  name: Schema.String,
+  from: InstaboxSource,
+  secrets: Schema.Boolean,
+  setupScript: Schema.String,
+})
+export type InstaboxMachineCreate = typeof InstaboxMachineCreate.Type
+
+export const SandboxCreate = Schema.Union([
+  Schema.Struct({ provider: Schema.Literal("boat"), ...BoatMachineCreate.fields }),
+  Schema.Struct({ provider: Schema.Literal("instabox"), ...InstaboxMachineCreate.fields }),
+])
+export type SandboxCreate = typeof SandboxCreate.Type
+
+export const SandboxMachineConnect = Schema.Union([
+  Schema.Struct({ sandbox: SandboxRef }),
+  Schema.Struct({ create: SandboxCreate }),
+])
+export type SandboxMachineConnect = typeof SandboxMachineConnect.Type
+
+export const SandboxThreadCreate = Schema.Union([
+  Schema.Struct({ provider: Schema.Literal("boat"), ...BoatMachineCreate.fields, autoStopHours: BoatAutoStopHours }),
+  Schema.Struct({ provider: Schema.Literal("instabox"), ...InstaboxMachineCreate.fields }),
+])
+export type SandboxThreadCreate = typeof SandboxThreadCreate.Type
+
+export const SandboxThread = Schema.Struct({
+  use: Schema.Literals(["thread", "oneShot"]),
   repository: Schema.String,
   projectName: Schema.String,
   setupScript: Schema.NullOr(Schema.String),
-  create: Schema.Struct({ ...BoatMachineCreate.fields, autoStopHours: BoatAutoStopHours }),
+  create: SandboxThreadCreate,
 })
-export type BoatThreadMachine = typeof BoatThreadMachine.Type
+export type SandboxThread = typeof SandboxThread.Type
 
-export const BoatSandboxSummary = Schema.Struct({
-  id: Schema.String,
-  name: Schema.String,
-  state: Schema.String,
-  type: Schema.String,
-})
-export type BoatSandboxSummary = typeof BoatSandboxSummary.Type
-
-export const BoatMachineOptions = Schema.Union([
-  Schema.Struct({ configured: Schema.Literal(false) }),
+export const SandboxCreateOptions = Schema.Union([
+  Schema.Struct({ provider: SandboxProvider, configured: Schema.Literal(false) }),
   Schema.Struct({
+    provider: Schema.Literal("boat"),
     configured: Schema.Literal(true),
-    sandboxes: Schema.Array(BoatSandboxSummary),
     environments: Schema.Array(Schema.Struct({ name: Schema.String, isDefault: Schema.Boolean })),
     snapshots: Schema.Array(Schema.String),
   }),
+  Schema.Struct({
+    provider: Schema.Literal("instabox"),
+    configured: Schema.Literal(true),
+    templates: Schema.Array(
+      Schema.Struct({ id: Schema.String, description: Schema.String, isDefault: Schema.Boolean }),
+    ),
+    snapshots: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+  }),
 ])
-export type BoatMachineOptions = typeof BoatMachineOptions.Type
+export type SandboxCreateOptions = typeof SandboxCreateOptions.Type
 
 export const ExperimentalSettings = Schema.Struct({
   tinyVm: Schema.Boolean,
