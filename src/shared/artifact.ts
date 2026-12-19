@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { DocumentOutline } from "./documentOutline.ts"
 
 export const ArtifactFile = Schema.Struct({ path: Schema.String, type: Schema.String, size: Schema.Number })
 export type ArtifactFile = typeof ArtifactFile.Type
@@ -164,3 +165,51 @@ export type ArtifactFeedback = typeof ArtifactFeedback.Type
 
 export const waitingOnDeveloper = (comment: ArtifactComment) =>
   !comment.resolved && comment.messages.at(-1)?.author.kind === "agent"
+
+export const WhiteboardPreviewBox = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("shape"),
+    shape: Schema.Literals(["rectangle", "ellipse", "diamond", "frame"]),
+    x: Schema.Number,
+    y: Schema.Number,
+    width: Schema.Number,
+    height: Schema.Number,
+    stroke: Schema.optionalKey(Schema.String),
+    fill: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("line"),
+    x1: Schema.Number,
+    y1: Schema.Number,
+    x2: Schema.Number,
+    y2: Schema.Number,
+    arrow: Schema.Boolean,
+    stroke: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("text"),
+    x: Schema.Number,
+    y: Schema.Number,
+    width: Schema.Number,
+    height: Schema.Number,
+  }),
+])
+export type WhiteboardPreviewBox = typeof WhiteboardPreviewBox.Type
+
+export const ArtifactPreview = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("page"),
+    dataUrl: Schema.NullOr(Schema.String),
+    summary: Schema.NullOr(Schema.String),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("document"),
+    outline: DocumentOutline,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("whiteboard"),
+    boxes: Schema.Array(WhiteboardPreviewBox),
+    elementCount: Schema.Number,
+  }),
+])
+export type ArtifactPreview = typeof ArtifactPreview.Type

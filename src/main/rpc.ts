@@ -719,6 +719,12 @@ const handlers: Handlers = {
   "bots.answer": (input) => BotItems.use((items) => items.answer(input)),
   "artifacts.list": () => Artifacts.use((artifacts) => artifacts.list),
   "artifacts.file": ({ id, path }) => Artifacts.use((artifacts) => artifacts.preview(id, path)),
+  "artifacts.preview": ({ id, scheme }) =>
+    Effect.gen(function* () {
+      const artifacts = yield* Artifacts
+      const inspector = yield* ArtifactInspector
+      return yield* artifacts.artifactPreview(id, scheme, (entry) => inspector.capturePreview(id, entry, scheme))
+    }),
   "artifacts.delete": ({ id }) => Artifacts.use((artifacts) => artifacts.remove(id)),
   "artifacts.readDocument": ({ id }) => Artifacts.use((artifacts) => artifacts.readDocument(id)),
   "artifacts.saveDocument": (input) => Artifacts.use((artifacts) => artifacts.saveDocument(input)),
