@@ -19,6 +19,7 @@ export interface ComposerInputProps {
   readonly value: string
   readonly commands: readonly AgentCommand[]
   readonly known: KnownTokens
+  readonly mentionLabels: ReadonlyMap<string, string>
   readonly selection?: ComposerSelection
   readonly placeholder: string
   readonly style: StyleProp<TextStyle>

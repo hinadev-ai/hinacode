@@ -1,13 +1,18 @@
-import { FileTextIcon, FlowIcon, LayoutIcon } from "@hinacode/icons"
+import type { ReactNode } from "react"
+import { FileTextIcon, fileTextIconShape, FlowIcon, flowIconShape, LayoutIcon, layoutIconShape } from "@hinacode/icons"
 import type { Artifact } from "../../../shared/artifact.ts"
 
 const icons = {
-  page: LayoutIcon,
-  document: FileTextIcon,
-  whiteboard: FlowIcon,
-} satisfies Record<NonNullable<Artifact["kind"]>, typeof LayoutIcon>
+  page: { Icon: LayoutIcon, shape: layoutIconShape },
+  document: { Icon: FileTextIcon, shape: fileTextIconShape },
+  whiteboard: { Icon: FlowIcon, shape: flowIconShape },
+} satisfies Record<NonNullable<Artifact["kind"]>, { Icon: typeof LayoutIcon; shape: ReactNode }>
+
+const iconOf = (artifact: Pick<Artifact, "kind">) => icons[artifact.kind ?? "page"]
+
+export const artifactKindIconShape = (artifact: Pick<Artifact, "kind">) => iconOf(artifact).shape
 
 export function ArtifactKindIcon({ artifact, className }: { artifact: Artifact; className?: string }) {
-  const Icon = icons[artifact.kind ?? "page"]
+  const { Icon } = iconOf(artifact)
   return <Icon aria-hidden className={className} />
 }

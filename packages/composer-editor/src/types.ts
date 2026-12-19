@@ -3,6 +3,13 @@ import type { StyleProp, ViewStyle } from "react-native"
 export type Decoration =
   | { readonly kind: "chip"; readonly start: number; readonly end: number; readonly icon: string }
   | {
+      readonly kind: "mention"
+      readonly start: number
+      readonly end: number
+      readonly icon: string
+      readonly label: string
+    }
+  | {
       readonly kind: "token" | "code" | "muted" | "strong" | "emphasis" | "link"
       readonly start: number
       readonly end: number

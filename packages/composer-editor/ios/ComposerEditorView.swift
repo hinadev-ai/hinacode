@@ -34,6 +34,13 @@ func parseCssColor(_ css: String) -> UIColor? {
 /// A text view that takes Paste when the pasteboard holds images but no text, which UITextView refuses by default.
 final class ImagePastingTextView: UITextView {
   var onPasteImages: (([URL]) -> Void)?
+  /// What VoiceOver reads instead of the raw text, so a mention chip is read as its label rather than its token.
+  var spokenText: String?
+
+  override var accessibilityValue: String? {
+    get { spokenText ?? super.accessibilityValue }
+    set { super.accessibilityValue = newValue }
+  }
 
   private var pastesImages: Bool { UIPasteboard.general.hasImages && !UIPasteboard.general.hasStrings }
 
@@ -74,6 +81,7 @@ class ComposerEditorView: ExpoView, UITextViewDelegate {
   private var contentHeight: CGFloat = -1
   private var requestedSelection: NSRange?
   private var formatActions: [(id: String, label: String)] = []
+  private var previousSelection = NSRange(location: 0, length: 0)
 
   required init(appContext: AppContext? = nil) {
     let storage = NSTextStorage()
@@ -214,6 +222,7 @@ class ComposerEditorView: ExpoView, UITextViewDelegate {
   func textViewDidChange(_ textView: UITextView) {
     placeholderLabel.isHidden = !textView.text.isEmpty
     if applying { return }
+    self.textView.spokenText = nil
     eventCount += 1
     let selection = textView.selectedRange
     onEditorChange([
@@ -225,7 +234,12 @@ class ComposerEditorView: ExpoView, UITextViewDelegate {
 
   func textViewDidChangeSelection(_ textView: UITextView) {
     if applying { return }
-    let selection = textView.selectedRange
+    let selection = outsideMentions(textView.selectedRange)
+    if selection != textView.selectedRange { withoutEvents { textView.selectedRange = selection } }
+    if selection.length == 0, mentions.contains(where: { NSMaxRange($0) == selection.location }) {
+      textView.typingAttributes = baseAttributes
+    }
+    previousSelection = selection
     onEditorSelection(["start": selection.location, "end": selection.location + selection.length])
   }
 
@@ -235,6 +249,37 @@ class ComposerEditorView: ExpoView, UITextViewDelegate {
 
   func textViewDidEndEditing(_ textView: UITextView) {
     onEditorBlur()
+  }
+
+  /// The mentions in the text, or none while JS has not yet decorated the latest edit.
+  private var mentions: [NSRange] {
+    guard let document, document.value == textView.text else { return [] }
+    return document.decorations.compactMap { decoration in
+      guard decoration["kind"] as? String == "mention", let start = decoration["start"] as? Int,
+        let end = decoration["end"] as? Int, end > start
+      else { return nil }
+      return NSRange(location: start, length: end - start)
+    }
+  }
+
+  /// Moves a caret inside a mention to an edge, the one it was heading for, and grows a selection to whole mentions.
+  private func outsideMentions(_ selection: NSRange) -> NSRange {
+    var start = selection.location
+    var end = NSMaxRange(selection)
+    for mention in mentions {
+      let edges = (start: mention.location, end: NSMaxRange(mention))
+      if selection.length == 0 {
+        guard start > edges.start, start < edges.end else { continue }
+        let previous = previousSelection.location
+        let forward = previous <= edges.start || (previous < edges.end && start - edges.start > edges.end - start)
+        start = forward ? edges.end : edges.start
+        end = start
+      } else {
+        if start > edges.start, start < edges.end { start = edges.start }
+        if end > edges.start, end < edges.end { end = edges.end }
+      }
+    }
+    return NSRange(location: start, length: end - start)
   }
 
   private func withoutEvents(_ block: () -> Void) {
@@ -296,6 +341,23 @@ class ComposerEditorView: ExpoView, UITextViewDelegate {
       storage.endEditing()
       textView.selectedRange = selection
     }
+    textView.spokenText = spokenText(document)
+  }
+
+  private func spokenText(_ document: (value: String, decorations: [[String: Any]], eventCount: Int)) -> String? {
+    let labels = document.decorations.compactMap { decoration -> (range: NSRange, label: String)? in
+      guard decoration["kind"] as? String == "mention", let label = decoration["label"] as? String,
+        let start = decoration["start"] as? Int, let end = decoration["end"] as? Int
+      else { return nil }
+      return (NSRange(location: start, length: end - start), label)
+    }
+    guard !labels.isEmpty else { return nil }
+    let text = NSMutableString(string: document.value)
+    for mention in labels.sorted(by: { $0.range.location > $1.range.location })
+    where mention.range.location >= 0 && mention.range.length > 0 && NSMaxRange(mention.range) <= text.length {
+      text.replaceCharacters(in: mention.range, with: "@" + mention.label)
+    }
+    return text as String
   }
 
   private func add(_ decoration: [String: Any], to storage: NSTextStorage) {
@@ -321,6 +383,11 @@ class ComposerEditorView: ExpoView, UITextViewDelegate {
       let icon = (decoration["icon"] as? String).flatMap { layoutManager.icons[$0] == nil ? nil : $0 }
       ChipLayoutManager.styleChip(
         range, icon: icon, in: storage, font: font, color: theme.token, background: theme.tokenBackground)
+    case "mention":
+      let icon = (decoration["icon"] as? String).flatMap { layoutManager.icons[$0] == nil ? nil : $0 }
+      ChipLayoutManager.styleMention(
+        range, icon: icon, label: decoration["label"] as? String ?? "", in: storage, font: font, color: theme.token,
+        background: theme.tokenBackground)
     default:
       break
     }

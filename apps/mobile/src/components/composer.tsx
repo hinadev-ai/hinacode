@@ -11,7 +11,7 @@ import { completionAt, type Suggestion, suggestionsFor } from "@shared/composerS
 import { isThreadBusy, type Settings, type Thread, toCheckoutTarget } from "@shared/domain.ts"
 import { type AccountOption, accountOptions, formatResetIn } from "@shared/planLimits.ts"
 import { providerInfo } from "@shared/providers.ts"
-import { mentionableThreads } from "@shared/mentions.ts"
+import { mentionableThreads, threadMention } from "@shared/mentions.ts"
 import { Effect, Option } from "effect"
 import { AsyncResult, Atom } from "effect/reactivity"
 import { type ReactNode, useEffect, useRef, useState } from "react"
@@ -44,7 +44,7 @@ import { useThreadServer } from "@/hooks/use-server"
 import { useScheme, useTheme } from "@/hooks/use-theme"
 import { call, request, type RpcError, useConnection } from "@/lib/connection"
 import { artifactSkillCommands } from "@/lib/artifact-skills"
-import { keepSkillWhole } from "@/lib/composer-text"
+import { composerDecorations, keepMentionsWhole, keepSkillWhole } from "@/lib/composer-text"
 import { copy, locale } from "@/lib/copy"
 import { errorText } from "@/lib/error-text"
 import { impactLight } from "@/lib/haptics"
@@ -333,13 +333,15 @@ function ComposerDraftShell({
   const wantsFiles = completion?.trigger === "@"
   const completions = useCompletions(thread, busy, hasMention, wantsFiles, onError)
   const { commands, files, threads } = completions
+  const mentioned = [...threads.sameMachine, ...threads.otherMachines]
   const known = {
     commands: commandNameSet(commands),
     files: fileNameSet(files),
-    threads: hasMention ? new Set([...threads.sameMachine, ...threads.otherMachines].map((other) => other.id)) : emptySet,
+    threads: hasMention ? new Set(mentioned.map((other) => other.id)) : emptySet,
     terminals: emptySet,
     artifacts: emptySet,
   }
+  const mentionLabels = new Map(mentioned.map((other) => [threadMention(other.id), other.title]))
 
   useEffect(() => {
     if (Platform.OS !== "android") return
@@ -382,11 +384,13 @@ function ComposerDraftShell({
           value={text}
           commands={commands}
           known={known}
+          mentionLabels={mentionLabels}
           selection={placedCaret && { start: placedCaret.start, end: placedCaret.start }}
           onChangeText={(typed) => {
-            const next = keepSkillWhole(text, typed, commands)
+            const decorations = composerDecorations(text, commands, known, mentionLabels)
+            const next = keepMentionsWhole(text, keepSkillWhole(text, typed, commands), decorations)
             const position = caretAfterEdit(text, next)
-            // FIXME: The native input leaves the caret where a whole-skill deletion happened, so it is put back explicitly.
+            // FIXME: The native input leaves the caret where a whole-chip deletion happened, so it is put back explicitly.
             setPlacedCaret(next === typed ? undefined : { start: position })
             setCaret(position)
             useDrafts.getState().setText(thread.id, next)

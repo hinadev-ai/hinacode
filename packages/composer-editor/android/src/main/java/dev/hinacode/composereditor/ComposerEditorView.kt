@@ -296,6 +296,17 @@ class ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(co
         val icon = icons[decoration.optString("icon")]
         if (icon != null) editable.setSpan(ChipIconSpan(icon, theme.token), start, start + 1, flags)
       }
+      "mention" -> {
+        val label = decoration.optString("label")
+        val icon = icons[decoration.optString("icon")]
+        editable.setSpan(
+          MentionSpan(icon, label, theme.token, theme.tokenBackground, editor.pillInset, editor.pillRadius),
+          start,
+          end,
+          flags,
+        )
+        editable.setSpan(MentionSpeechSpan(label), start, end, flags)
+      }
       "strong" -> editable.setSpan(FontStyleSpan.bold, start, end, flags)
       "emphasis" -> editable.setSpan(FontStyleSpan.italic, start, end, flags)
       "link" -> {
@@ -319,8 +330,9 @@ class DecoratedEditText(context: Context) : EditText(context) {
   internal var onSelection: ((Int, Int) -> Unit)? = null
   private val pill = Paint(Paint.ANTI_ALIAS_FLAG)
   private val bounds = RectF()
-  private val radius = 4 * resources.displayMetrics.density
-  private val inset = 2 * resources.displayMetrics.density
+  internal val pillRadius = 4 * resources.displayMetrics.density
+  internal val pillInset = 2 * resources.displayMetrics.density
+  private var lastCaret = -1
 
   /** API 31+ advertises the receive listener's MIME types to the keyboard itself; older versions need this wrapper. */
   override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
@@ -331,7 +343,36 @@ class DecoratedEditText(context: Context) : EditText(context) {
     return InputConnectionCompat.createWrapper(this, connection, outAttrs)
   }
 
+  /**
+   * Keeps the selection off a mention's hidden characters: a caret inside one moves to an edge, in the direction it
+   * was moving, and a selection that covers part of one grows to cover all of it.
+   */
   override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+    val text = text
+    if (text != null) {
+      var low = minOf(selStart, selEnd)
+      var high = maxOf(selStart, selEnd)
+      for (mention in text.getSpans(low, high, MentionSpan::class.java)) {
+        val start = text.getSpanStart(mention)
+        val end = text.getSpanEnd(mention)
+        if (low == high && low in start + 1 until end) {
+          low = when (lastCaret) {
+            start -> end
+            end -> start
+            else -> if (low - start < end - low) start else end
+          }
+          high = low
+        } else {
+          if (low in start + 1 until end) low = start
+          if (high in start + 1 until end) high = end
+        }
+      }
+      if (low != minOf(selStart, selEnd) || high != maxOf(selStart, selEnd)) {
+        if (selStart <= selEnd) setSelection(low, high) else setSelection(high, low)
+        return
+      }
+    }
+    lastCaret = if (selStart == selEnd) selStart else -1
     super.onSelectionChanged(selStart, selEnd)
     onSelection?.invoke(selStart, selEnd)
   }
@@ -354,8 +395,8 @@ class DecoratedEditText(context: Context) : EditText(context) {
           val right = if (line == lastLine) layout.getPrimaryHorizontal(end) else layout.getLineRight(line)
           if (right <= left) continue
           val baseline = layout.getLineBaseline(line).toFloat()
-          bounds.set(left - inset, baseline + metrics.ascent, right + inset, baseline + metrics.descent)
-          canvas.drawRoundRect(bounds, radius, radius, pill)
+          bounds.set(left - pillInset, baseline + metrics.ascent, right + pillInset, baseline + metrics.descent)
+          canvas.drawRoundRect(bounds, pillRadius, pillRadius, pill)
         }
       }
       canvas.restore()
