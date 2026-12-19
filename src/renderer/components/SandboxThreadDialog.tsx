@@ -115,7 +115,8 @@ function ProviderPicker({
   project: Project
   onDone: () => void
 }) {
-  const [provider, setProvider] = useState(providers[0]!)
+  const [selection, setSelection] = useState<string>()
+  const provider = providers.find((item) => item === selection) ?? providers[0]!
   const items = providers.map((value) => ({ value, label: sandboxProviderName[value] }))
 
   return (
@@ -123,12 +124,7 @@ function ProviderPicker({
       {providers.length > 1 && (
         <Field>
           <FieldLabel htmlFor="sandbox-thread-provider">{m.sandbox_thread_provider()}</FieldLabel>
-          <PlainSelect
-            id="sandbox-thread-provider"
-            items={items}
-            value={provider}
-            onChange={(value) => setProvider(providers.find((item) => item === value) ?? provider)}
-          />
+          <PlainSelect id="sandbox-thread-provider" items={items} value={provider} onChange={setSelection} />
         </Field>
       )}
       <SandboxOptions key={provider} provider={provider}>
