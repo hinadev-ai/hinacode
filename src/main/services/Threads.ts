@@ -406,6 +406,7 @@ const make = Effect.gen(function* () {
         pinnedAt: null,
         snoozedUntil: null,
         settledAt: null,
+        turnEndedAt: null,
         queue: [],
         scheduled: [],
         createdBy,
@@ -508,6 +509,7 @@ const make = Effect.gen(function* () {
         pinnedAt: null,
         snoozedUntil: null,
         settledAt: null,
+        turnEndedAt: null,
         queue: [],
         scheduled: [],
         createdBy: "user",
@@ -553,6 +555,7 @@ const make = Effect.gen(function* () {
         pinnedAt: null,
         snoozedUntil: null,
         settledAt: null,
+        turnEndedAt: null,
         queue: [],
         scheduled: [],
         createdBy: "user",
@@ -850,7 +853,10 @@ const make = Effect.gen(function* () {
     )
 
   const recordTurnEnd: typeof Threads.Service.recordTurnEnd = ({ threadId, tree }) =>
-    sql`UPDATE thread SET turn_end_tree = ${tree} WHERE id = ${threadId}`.pipe(
+    nowIso.pipe(
+      Effect.flatMap(
+        (now) => sql`UPDATE thread SET turn_end_tree = ${tree}, turn_ended_at = ${now} WHERE id = ${threadId}`,
+      ),
       Effect.mapError(persistence("threads.recordTurnEnd")),
       Effect.asVoid,
     )

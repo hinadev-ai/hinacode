@@ -58,6 +58,7 @@ const threadWith = (id: string, status: Thread["status"]): Thread => ({
   sortIndex: 0,
   pinnedAt: null,
   settledAt: null,
+  turnEndedAt: null,
   snoozedUntil: null,
   queue: [],
   scheduled: [],
