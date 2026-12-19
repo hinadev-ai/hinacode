@@ -19,6 +19,7 @@ import {
   type IconComponent,
   KeyboardIcon,
   LinkIcon,
+  PackageIcon,
   PaletteIcon,
   PlugIcon,
   ServerIcon,
@@ -130,6 +131,15 @@ const settingsPages: ReadonlyArray<SettingsPage> = [
     description: m.environments_description,
     icon: ServerIcon,
     keywords: [m.environment_relay_title, m.environment_pairing_url_label, m.settings_remote, m.remote_enable_label],
+  },
+  {
+    id: "sandboxes",
+    scope: "app",
+    desktopOnly: true,
+    label: m.settings_sandboxes,
+    description: m.sandboxes_description,
+    icon: PackageIcon,
+    keywords: [m.settings_boat_key_label, m.sandboxes_instabox_key_label, m.sandboxes_new_machine],
   },
   {
     id: "apps",

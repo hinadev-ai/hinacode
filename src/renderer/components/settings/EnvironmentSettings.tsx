@@ -15,7 +15,6 @@ import {
 import type { Environment, RelayAccountStatus } from "../../../shared/domain.ts"
 import type { RelayHost } from "../../../shared/relayMachines.ts"
 import { errorMessage, toastError } from "../../lib/errorMessage.ts"
-import { BoatMachineForm } from "./BoatMachineForm.tsx"
 import { RelaySignOutDialog } from "./RelaySignOutDialog.tsx"
 import {
   approvalText,
@@ -87,7 +86,6 @@ export function EnvironmentSettings() {
         </ul>
       )}
       {!inBrowser() && <AddEnvironmentForm />}
-      {!inBrowser() && <BoatMachineForm />}
     </SettingsSection>
   )
 }

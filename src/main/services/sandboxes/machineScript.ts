@@ -2,15 +2,18 @@ export const MACHINE_PORT = 48081
 
 export const DEV_PACKAGE_PATH = "/tmp/hinacode-dev.tgz"
 
-const unit = (devPackage: boolean) => `[Unit]
+const serveFlags = (serveHost: string | null) =>
+  `${serveHost === null ? "" : `--host ${serveHost} `}--port ${MACHINE_PORT}`
+
+const unit = (devPackage: boolean, serveHost: string | null) => `[Unit]
 Description=HinaCode cloud
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-User=user
-WorkingDirectory=/home/user
-${devPackage ? "Environment=HINACODE_SERVE_AUTO_UPDATE=0\n" : ""}ExecStart=/bin/bash -lc "exec hinacode serve --host 127.0.0.1 --port ${MACHINE_PORT}"
+User=$(id -un)
+WorkingDirectory=~
+${devPackage ? "Environment=HINACODE_SERVE_AUTO_UPDATE=0\n" : ""}ExecStart=/bin/bash -lc "exec hinacode serve ${serveFlags(serveHost)}"
 Restart=always
 RestartSec=2
 
@@ -27,15 +30,15 @@ restart=1`
 fi
 restart=0`
 
-export const machineScript = (devPackage: boolean) => `set -eu
+export const machineScript = (devPackage: boolean, serveHost: string | null) => `set -eu
 ${install(devPackage)}
-sudo tee /etc/systemd/system/hinacode.service >/dev/null <<'UNIT'
-${unit(devPackage)}UNIT
+sudo tee /etc/systemd/system/hinacode.service >/dev/null <<UNIT
+${unit(devPackage, serveHost)}UNIT
 sudo systemctl daemon-reload
 sudo systemctl enable --now hinacode >&2
 if [ "$restart" = 1 ]; then sudo systemctl restart hinacode >&2; fi
 for attempt in $(seq 1 60); do
-  if ss -Hltn "sport = :${MACHINE_PORT}" | grep -q "127.0.0.1:${MACHINE_PORT}" && pairing=$(hinacode pair 2>/dev/null); then
+  if ss -Hltn "sport = :${MACHINE_PORT}" | grep -q ":${MACHINE_PORT}" && pairing=$(hinacode pair 2>/dev/null); then
     printf '%s\\n' "$pairing"
     exit 0
   fi
