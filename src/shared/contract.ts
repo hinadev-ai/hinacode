@@ -66,6 +66,8 @@ import {
   BotItem,
   Changes,
   UndoneTurn,
+  RewindFilesMode,
+  RewoundTurn,
   ChangesScope,
   RoutineRun,
   FileSearchHit,
@@ -508,6 +510,10 @@ export const RpcMethods = {
   "worktrees.pullRequest": rpc(Schema.Struct({ id: Schema.String }), Schema.NullOr(PullRequest)),
   "threads.changes": rpc(Schema.Struct({ threadId: Schema.String, scope: ChangesScope }), Schema.NullOr(Changes)),
   "threads.undoTurn": rpc(Schema.Struct({ threadId: Schema.String }), UndoneTurn),
+  "threads.rewind": rpc(
+    Schema.Struct({ threadId: Schema.String, messageId: Schema.String, files: RewindFilesMode }),
+    RewoundTurn,
+  ),
   "threads.fork": rpc(Schema.Struct({ threadId: Schema.String, messageId: Schema.optional(Schema.String) }), Thread),
   "threads.sidechat": rpc(Schema.Struct({ threadId: Schema.String }), Thread),
   "sessions.listExternal": rpc(
@@ -1056,6 +1062,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "worktrees.pullRequest": "read",
   "threads.changes": "read",
   "threads.undoTurn": "mutation",
+  "threads.rewind": "mutation",
   "threads.fork": "mutation",
   "threads.sidechat": "mutation",
   "sessions.listExternal": "read",
@@ -1368,6 +1375,12 @@ export const TranscriptPush = Schema.Union([
   }),
   Schema.Struct({ type: Schema.Literal("message.created"), seq: Schema.Number, message: Message }),
   Schema.Struct({ type: Schema.Literal("message.updated"), seq: Schema.Number, message: Message }),
+  Schema.Struct({
+    type: Schema.Literal("transcript.truncated"),
+    seq: Schema.Number,
+    threadId: Schema.String,
+    beforeMessageId: Schema.String,
+  }),
 ])
 export type TranscriptPush = typeof TranscriptPush.Type
 

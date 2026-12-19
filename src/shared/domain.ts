@@ -105,6 +105,9 @@ export const UndoneTurn = Schema.Struct({
 })
 export type UndoneTurn = typeof UndoneTurn.Type
 
+export const RewindFilesMode = Schema.Literals(["restore", "keep"])
+export type RewindFilesMode = typeof RewindFilesMode.Type
+
 export const ChangesScope = Schema.Literals(["worktree", "turn"])
 export type ChangesScope = typeof ChangesScope.Type
 
@@ -654,8 +657,17 @@ export const Message = Schema.Struct({
   completedAt: Schema.NullOr(Timestamp),
   usage: Schema.NullOr(TokenUsage),
   forkPoint: Schema.NullOr(ForkPoint).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  hasCheckpoint: Schema.optional(Schema.Boolean),
 })
 export type Message = typeof Message.Type
+
+export const RewoundTurn = Schema.Struct({
+  thread: Thread,
+  restoredPrompt: Schema.String,
+  restoredFiles: Schema.Array(Schema.String),
+  removedMessageIds: Schema.Array(Schema.String),
+})
+export type RewoundTurn = typeof RewoundTurn.Type
 
 export const Locale = Schema.Literals(["en", "zh-TW", "zh-CN", "ja"])
 export type Locale = typeof Locale.Type

@@ -51,7 +51,7 @@ export const callPromise = <M extends RpcMethod>(method: M, payload: RpcRequest<
 const decodePushEvent = Schema.decodeUnknownSync(PushEvent)
 const decodeTranscriptAddress = Schema.decodeUnknownOption(
   Schema.Union([
-    Schema.Struct({ type: Schema.Literal("thread.event"), threadId: Schema.String }),
+    Schema.Struct({ type: Schema.Literals(["thread.event", "transcript.truncated"]), threadId: Schema.String }),
     Schema.Struct({
       type: Schema.Literals(["message.created", "message.updated"]),
       message: Schema.Struct({ threadId: Schema.String }),

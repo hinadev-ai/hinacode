@@ -12,6 +12,7 @@ import {
   FileSystem,
   Layer,
   Option,
+  type PlatformError,
   Predicate,
   Record,
   type Schema,
@@ -44,6 +45,8 @@ import type {
   ExperimentalSettings,
   Message,
   QueuedMessage,
+  RewindFilesMode,
+  RewoundTurn,
   ScheduledMessage,
   Thread,
   WorkspaceChoice,
@@ -85,6 +88,7 @@ import { nowIso } from "./clock.ts"
 import { type Deadline, earliest, runAtDeadlines } from "./deadlines.ts"
 import { makeDeltaCoalescer } from "./coalesceDeltas.ts"
 import {
+  type CheckpointExpiredError,
   type FolderMissingError,
   NotFoundError,
   AccountInUseError,
@@ -92,7 +96,9 @@ import {
   persistence,
   type PullRequestElsewhereError,
   type RootBusyError,
+  ThreadBusyError,
   ThreadStartedError,
+  WorkspaceSharedError,
 } from "./errors.ts"
 import { Git, type CommandError } from "./Git.ts"
 import type { GitHubError, PullRequestUrlInvalidError } from "./GitHub.ts"
@@ -151,6 +157,17 @@ export type SendError =
   | PullRequestElsewhereError
   | PullRequestUrlInvalidError
   | RootBusyError
+
+export type RewindError =
+  | AgentError
+  | PersistenceError
+  | NotFoundError
+  | FolderMissingError
+  | CommandError
+  | PlatformError.PlatformError
+  | ThreadBusyError
+  | WorkspaceSharedError
+  | CheckpointExpiredError
 
 const resumeAt = (thread: Thread): Deadline => {
   const reset = thread.usageLimit?.reset
@@ -239,6 +256,11 @@ export class AgentRunner extends Context.Service<
     ) => Effect.Effect<Thread, SendError>
     readonly removeAccount: (accountId: string) => Effect.Effect<void, SendError | AccountInUseError>
     readonly switchAgent: (input: UpdateThread & { readonly provider: ProviderId }) => Effect.Effect<Thread, SendError>
+    readonly rewind: (input: {
+      readonly threadId: string
+      readonly messageId: string
+      readonly files: RewindFilesMode
+    }) => Effect.Effect<RewoundTurn, RewindError>
     readonly setAccessMode: (threadId: string, accessMode: AccessMode) => Effect.Effect<void, AgentError>
     readonly respondApproval: (
       requestId: string,
@@ -303,6 +325,7 @@ const userMessage = (
   attachments: ReadonlyArray<Attachment>,
   now: string,
   id: string = randomUUID(),
+  hasCheckpoint = false,
 ): Message => ({
   id,
   threadId,
@@ -315,6 +338,7 @@ const userMessage = (
   completedAt: now,
   usage: null,
   forkPoint: null,
+  ...(hasCheckpoint ? { hasCheckpoint: true } : {}),
 })
 
 const openAssistantMessage = (threadId: string, now: string): Message => ({
@@ -724,6 +748,7 @@ const make = Effect.gen(function* () {
     home: AccountHome | null,
     initial: Message,
     stop: Deferred.Deferred<void>,
+    checkpointMessageId?: string,
   ) => {
     let turnMessages: ReadonlyArray<Message> = [initial]
     let state = initialTurnState(thread.providerSessionId)
@@ -787,7 +812,9 @@ const make = Effect.gen(function* () {
 
     const recordTurnEnd = threads
       .captureWorkingTree(cwd)
-      .pipe(Effect.flatMap((tree) => threads.recordTurnEnd({ threadId: thread.id, tree })))
+      .pipe(
+        Effect.flatMap((tree) => threads.recordTurnEnd({ threadId: thread.id, tree, messageId: checkpointMessageId })),
+      )
 
     const perform = (effect: TurnEffect) => {
       switch (effect.type) {
@@ -1341,11 +1368,19 @@ const make = Effect.gen(function* () {
             yield* threads.recordTurnBase({ threadId, tree })
             const agentPrompt = yield* promptForSession(thread, expandDocumentCommand(expandArtifactSkill(prompt)))
             const now = yield* nowIso
-            const user = userMessage(threadId, prompt, attachments, now, options.messageId ?? options.scheduledId)
+            const user = userMessage(
+              threadId,
+              prompt,
+              attachments,
+              now,
+              options.messageId ?? options.scheduledId,
+              tree !== null,
+            )
             const assistant = openAssistantMessage(threadId, now)
             const running = yield* inTransaction(
               Effect.gen(function* () {
                 yield* messages.insert(user)
+                if (tree !== null) yield* threads.recordTurnCheckpoint({ threadId, messageId: user.id, baseTree: tree })
                 if (options.scheduledId !== undefined) yield* removeScheduled(threadId, options.scheduledId)
                 yield* messages.insert(assistant)
                 const { queue } = yield* threads.get(threadId)
@@ -1359,7 +1394,12 @@ const make = Effect.gen(function* () {
             yield* publishTranscript({ type: "message.created", message: user })
             yield* publishTranscript({ type: "message.created", message: assistant })
             yield* push.publish({ type: "thread.updated", thread: running })
-            return { thread, environment, agentPrompt, turn: makeTurn(thread, provider, cwd, home, assistant, stop) }
+            return {
+              thread,
+              environment,
+              agentPrompt,
+              turn: makeTurn(thread, provider, cwd, home, assistant, stop, user.id),
+            }
           }),
         )
         if (admitted === null) return false
@@ -1760,6 +1800,36 @@ const make = Effect.gen(function* () {
       return thread
     }).pipe(exclusive(input.id))
 
+  const rewind: typeof AgentRunner.Service.rewind = ({ threadId, messageId, files }) =>
+    Effect.gen(function* () {
+      if (busyThreads.has(threadId)) return yield* new ThreadBusyError({ id: threadId })
+      const thread = yield* threads.get(threadId)
+      if (thread.status === "archived") {
+        return yield* new AgentError({ provider: "hinacode", message: "Cannot rewind an archived thread" })
+      }
+      if ((yield* projects.get(thread.projectId)).kind === "bot") {
+        return yield* new AgentError({ provider: "hinacode", message: "Bot conversations cannot be rewound" })
+      }
+      const runRewind = Effect.gen(function* () {
+        if (files === "restore") {
+          const { cwd } = yield* activeWorkspace(threadId)
+          for (const otherId of busyThreads) {
+            if (otherId === threadId) continue
+            const other = yield* activeWorkspace(otherId).pipe(Effect.option)
+            if (Option.isSome(other) && other.value.cwd === cwd) {
+              return yield* new WorkspaceSharedError({ path: cwd })
+            }
+          }
+        }
+        yield* closeProviderSession(thread)
+        return yield* threads.rewind({ threadId, messageId, files })
+      })
+      const rewound = yield* files === "restore" ? worktrees.exclusive(runRewind) : runRewind
+      yield* publishTranscript({ type: "transcript.truncated", threadId, beforeMessageId: messageId })
+      yield* push.publish({ type: "thread.updated", thread: rewound.thread })
+      return rewound
+    }).pipe(exclusive(threadId))
+
   const threadWrites = yield* threads.writes
   yield* runAtDeadlines(runDue, Stream.map(threadWrites, nextDeadline)).pipe(Effect.forkIn(scope))
 
@@ -2029,6 +2099,7 @@ const make = Effect.gen(function* () {
     switchAccount,
     removeAccount,
     switchAgent,
+    rewind,
     steer: (threadId, text, attachments) =>
       steerWhen({ threadId, text, attachments, when: Effect.succeed(true) }).pipe(Effect.asVoid),
     steerWhen,

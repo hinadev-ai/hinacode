@@ -16,6 +16,8 @@ import * as AgentAccounts from "./AgentAccounts.ts"
 import { Events } from "./Events.ts"
 import * as Git from "./Git.ts"
 import * as GitHub from "./GitHub.ts"
+import { Messages } from "./Messages.ts"
+import * as MessagesLayer from "./Messages.ts"
 import { Projects } from "./Projects.ts"
 import * as ProjectsLayer from "./Projects.ts"
 import * as Terminals from "./Terminals.ts"
@@ -30,7 +32,7 @@ import * as Secrets from "./Secrets.ts"
 
 const git = (cwd: string, ...args: Array<string>) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" })
 
-type Services = Threads | Worktrees | Projects | Settings | SqlClient.SqlClient | Pushes
+type Services = Threads | Messages | Worktrees | Projects | Settings | SqlClient.SqlClient | Pushes
 
 class Pushes extends Context.Service<Pushes, PubSub.PubSub<PushEvent>>()("test/Pushes") {}
 
@@ -46,6 +48,7 @@ const makeLayer = (
     Layer.provide(Terminals.layer),
     Layer.provideMerge(WorktreesLayer.layerWithSetupTiming(setupTiming)),
     Layer.provideMerge(ProjectsLayer.layer),
+    Layer.provideMerge(MessagesLayer.layer),
     Layer.provide(AgentAccounts.layer),
     Layer.provideMerge(SettingsLayer.layer(dirname(dbPath))),
     Layer.provide(
@@ -1067,6 +1070,181 @@ describe("thread changes", () => {
         expect(readFileSync(join(root, "config", "app.json"), "utf8")).toBe("{}\n")
         expect(existsSync(join(root, "added.txt"))).toBe(false)
         expect(yield* Threads.use((threads) => threads.changes(thread.id, "turn"))).toBeNull()
+      }),
+    ),
+  )
+
+  it.live(
+    "rewinding across multiple turns restores earlier files, preserves gitignored files, and restores prior turn diff",
+    () =>
+      withRepo(({ root, projectId }) =>
+        Effect.gen(function* () {
+          const thread = yield* createThread(projectId, "rewind-multi")
+          const threads = yield* Threads
+          const messages = yield* Messages
+          writeFileSync(join(root, ".gitignore"), "ignored.log\n")
+          writeFileSync(join(root, "app.ts"), "v0\n")
+          writeFileSync(join(root, "keep.ts"), "orig\n")
+          git(root, "add", ".gitignore", "app.ts", "keep.ts")
+          writeFileSync(join(root, "ignored.log"), "runtime cache\n")
+
+          const t1Base = yield* threads.captureWorkingTree(root)
+          yield* messages.insert({
+            id: "u1",
+            threadId: thread.id,
+            role: "user",
+            parts: [{ type: "text", text: "first turn prompt" }],
+            createdAt: "2026-12-19T00:00:01.000Z",
+            completedAt: "2026-12-19T00:00:01.000Z",
+            usage: null,
+            forkPoint: null,
+          })
+          yield* threads.recordTurnBase({ threadId: thread.id, tree: t1Base })
+          yield* threads.recordTurnCheckpoint({ threadId: thread.id, messageId: "u1", baseTree: t1Base! })
+          writeFileSync(join(root, "app.ts"), "v1\n")
+          const t1End = yield* threads.captureWorkingTree(root)
+          yield* threads.recordTurnEnd({ threadId: thread.id, tree: t1End, messageId: "u1" })
+          yield* messages.insert({
+            id: "a1",
+            threadId: thread.id,
+            role: "assistant",
+            parts: [{ type: "text", text: "done 1" }],
+            createdAt: "2026-12-19T00:00:02.000Z",
+            completedAt: "2026-12-19T00:00:02.000Z",
+            usage: null,
+            forkPoint: null,
+          })
+
+          const t2Base = yield* threads.captureWorkingTree(root)
+          yield* messages.insert({
+            id: "u2",
+            threadId: thread.id,
+            role: "user",
+            parts: [{ type: "text", text: "second turn prompt" }],
+            createdAt: "2026-12-19T00:00:03.000Z",
+            completedAt: "2026-12-19T00:00:03.000Z",
+            usage: null,
+            forkPoint: null,
+          })
+          yield* threads.recordTurnBase({ threadId: thread.id, tree: t2Base })
+          yield* threads.recordTurnCheckpoint({ threadId: thread.id, messageId: "u2", baseTree: t2Base! })
+          writeFileSync(join(root, "app.ts"), "v2\n")
+          rmSync(join(root, "keep.ts"))
+          writeFileSync(join(root, "added-in-t2.ts"), "bad\n")
+          const t2End = yield* threads.captureWorkingTree(root)
+          yield* threads.recordTurnEnd({ threadId: thread.id, tree: t2End, messageId: "u2" })
+          yield* messages.insert({
+            id: "a2",
+            threadId: thread.id,
+            role: "assistant",
+            parts: [{ type: "text", text: "done 2" }],
+            createdAt: "2026-12-19T00:00:04.000Z",
+            completedAt: "2026-12-19T00:00:04.000Z",
+            usage: null,
+            forkPoint: null,
+          })
+
+          const t3Base = yield* threads.captureWorkingTree(root)
+          yield* messages.insert({
+            id: "u3",
+            threadId: thread.id,
+            role: "user",
+            parts: [{ type: "text", text: "third turn prompt" }],
+            createdAt: "2026-12-19T00:00:05.000Z",
+            completedAt: "2026-12-19T00:00:05.000Z",
+            usage: null,
+            forkPoint: null,
+          })
+          yield* threads.recordTurnBase({ threadId: thread.id, tree: t3Base })
+          yield* threads.recordTurnCheckpoint({ threadId: thread.id, messageId: "u3", baseTree: t3Base! })
+          writeFileSync(join(root, "app.ts"), "v3\n")
+          writeFileSync(join(root, "added-in-t3.ts"), "worse\n")
+          const t3End = yield* threads.captureWorkingTree(root)
+          yield* threads.recordTurnEnd({ threadId: thread.id, tree: t3End, messageId: "u3" })
+
+          const beforeList = yield* messages.list(thread.id)
+          expect(beforeList.filter((m) => m.hasCheckpoint).map((m) => m.id)).toStrictEqual(["u1", "u2", "u3"])
+
+          const rewound = yield* threads.rewind({ threadId: thread.id, messageId: "u2", files: "restore" })
+
+          expect(rewound.restoredPrompt).toBe("second turn prompt")
+          expect(rewound.removedMessageIds).toStrictEqual(["u2", "a2", "u3"])
+          expect(rewound.restoredFiles.toSorted()).toStrictEqual([
+            "added-in-t2.ts",
+            "added-in-t3.ts",
+            "app.ts",
+            "keep.ts",
+          ])
+          expect(readFileSync(join(root, "app.ts"), "utf8")).toBe("v1\n")
+          expect(readFileSync(join(root, "keep.ts"), "utf8")).toBe("orig\n")
+          expect(existsSync(join(root, "added-in-t2.ts"))).toBe(false)
+          expect(existsSync(join(root, "added-in-t3.ts"))).toBe(false)
+          expect(readFileSync(join(root, "ignored.log"), "utf8")).toBe("runtime cache\n")
+          expect((yield* messages.list(thread.id)).map((m) => m.id)).toStrictEqual(["u1", "a1"])
+          const turnChanges = yield* threads.changes(thread.id, "turn")
+          expect(turnChanges?.files.map((file) => file.path)).toStrictEqual(["app.ts"])
+        }),
+      ),
+  )
+
+  it.live("rewinding chat only preserves workspace edits while truncating the transcript", () =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const thread = yield* createThread(projectId, "rewind-keep")
+        const threads = yield* Threads
+        const messages = yield* Messages
+        writeFileSync(join(root, "app.ts"), "v0\n")
+        git(root, "add", "app.ts")
+        const base = yield* threads.captureWorkingTree(root)
+        yield* messages.insert({
+          id: "u1",
+          threadId: thread.id,
+          role: "user",
+          parts: [{ type: "text", text: "try this" }],
+          createdAt: "2026-12-19T00:00:01.000Z",
+          completedAt: "2026-12-19T00:00:01.000Z",
+          usage: null,
+          forkPoint: null,
+        })
+        yield* threads.recordTurnCheckpoint({ threadId: thread.id, messageId: "u1", baseTree: base! })
+        writeFileSync(join(root, "app.ts"), "v1\n")
+
+        const rewound = yield* threads.rewind({ threadId: thread.id, messageId: "u1", files: "keep" })
+
+        expect(rewound.restoredPrompt).toBe("try this")
+        expect(rewound.restoredFiles).toStrictEqual([])
+        expect(readFileSync(join(root, "app.ts"), "utf8")).toBe("v1\n")
+        expect(yield* messages.list(thread.id)).toStrictEqual([])
+      }),
+    ),
+  )
+
+  it.live("fails with CheckpointExpiredError and leaves messages intact when the stored tree is missing", () =>
+    withRepo(({ projectId }) =>
+      Effect.gen(function* () {
+        const thread = yield* createThread(projectId, "rewind-expired")
+        const threads = yield* Threads
+        const messages = yield* Messages
+        yield* messages.insert({
+          id: "u1",
+          threadId: thread.id,
+          role: "user",
+          parts: [{ type: "text", text: "old prompt" }],
+          createdAt: "2026-12-19T00:00:01.000Z",
+          completedAt: "2026-12-19T00:00:01.000Z",
+          usage: null,
+          forkPoint: null,
+        })
+        yield* threads.recordTurnCheckpoint({
+          threadId: thread.id,
+          messageId: "u1",
+          baseTree: "0000000000000000000000000000000000000000",
+        })
+
+        const error = yield* Effect.flip(threads.rewind({ threadId: thread.id, messageId: "u1", files: "restore" }))
+
+        expect(error._tag).toBe("CheckpointExpiredError")
+        expect((yield* messages.list(thread.id)).map((m) => m.id)).toStrictEqual(["u1"])
       }),
     ),
   )

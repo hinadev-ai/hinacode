@@ -5,9 +5,11 @@ import { page } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import type { Artifact } from "../../shared/artifact.ts"
 import { type HinacodeBridge, RpcMethods } from "../../shared/contract.ts"
-import { defaultClientSettings, type Message, type TerminalSession } from "../../shared/domain.ts"
+import { defaultClientSettings, type Message, type TerminalSession, type Thread } from "../../shared/domain.ts"
 import { useArtifacts } from "../stores/artifacts.ts"
+import { useDrafts } from "../stores/drafts.ts"
 import { useTerminals } from "../stores/terminals.ts"
+import { useThreads } from "../stores/threads.ts"
 import "../index.css"
 import { MessageList } from "./MessageList.tsx"
 
@@ -23,11 +25,53 @@ const plan: Artifact = {
   threadId: "t-1",
 }
 
+let rewindCalls: Array<unknown> = []
+
+const stubThread: Thread = {
+  id: "t-1",
+  projectId: "p-1",
+  worktreeId: null,
+  title: "Test",
+  provider: "claude",
+  accountId: null,
+  model: "claude-opus-5-5",
+  effort: null,
+  fastMode: false,
+  accessMode: "auto",
+  providerSessionId: null,
+  forkedFrom: null,
+  sideOf: null,
+  parentId: null,
+  status: "idle",
+  usageLimit: null,
+  sortIndex: 0,
+  pinnedAt: null,
+  snoozedUntil: null,
+  settledAt: null,
+  queue: [],
+  scheduled: [],
+  createdBy: "user",
+  createdAt: "2026-11-01T00:00:00.000Z",
+  updatedAt: "2026-11-01T00:00:00.000Z",
+}
+
 const bridge: HinacodeBridge = {
-  rpc: async (method) => {
+  rpc: async (method, payload) => {
     if (method === "clientSettings.get")
       return { result: Schema.encodeSync(RpcMethods["clientSettings.get"].response)(defaultClientSettings) }
     if (method === "artifacts.list") return { result: [plan] }
+    if (method === "threads.changes") return { result: null }
+    if (method === "threads.rewind") {
+      rewindCalls.push(payload)
+      return {
+        result: {
+          thread: stubThread,
+          restoredPrompt: "edit me again",
+          restoredFiles: ["app.ts"],
+          removedMessageIds: ["m-user"],
+        },
+      }
+    }
     return { error: { tag: "NotStubbed", message: method } }
   },
   onEvent: () => () => {},
@@ -121,4 +165,27 @@ test("an artifact mention shows its title and opens it beside the thread", async
 
   await page.getByRole("button", { name: "@Login plan" }).last().click()
   expect(useArtifacts.getState().selected["t-1"]).toBe("plan-1")
+})
+
+test("rewinding a user message offers chat and files when checkpointed and restores the prompt into the composer", async () => {
+  rewindCalls = []
+  useDrafts.getState().discard("t-1")
+  useThreads.getState().upsert(stubThread)
+  await render(
+    <Suspense>
+      <div style={{ height: 400, display: "flex", flexDirection: "column" }}>
+        <MessageList
+          messages={[{ ...sent("edit me again"), hasCheckpoint: true }, sent("I changed app.ts", "assistant")]}
+          providerLabel="Claude"
+        />
+      </div>
+    </Suspense>,
+  )
+
+  await page.getByRole("button", { name: "Rewind and edit from here" }).click()
+  await expect.element(page.getByRole("button", { name: "Rewind chat only" })).toBeVisible()
+  await page.getByRole("button", { name: "Rewind chat and files" }).click()
+
+  expect(rewindCalls).toStrictEqual([{ threadId: "t-1", messageId: "m-user", files: "restore" }])
+  expect(useDrafts.getState().byThreadId["t-1"]?.text).toBe("edit me again")
 })
