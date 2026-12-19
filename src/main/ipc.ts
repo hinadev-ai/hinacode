@@ -7,7 +7,7 @@ import { exportArtifact } from "./artifactExport.ts"
 import { startFileDrag } from "./dragFile.ts"
 import { route } from "./environments/route.ts"
 import { askNotificationPermission, notificationPermission } from "./notificationPermission.ts"
-import type { AppServices, DesktopCalls } from "./rpc.ts"
+import type { AppServices, DesktopCalls, DictationCalls } from "./rpc.ts"
 import { listOpeners, openWith } from "./openers.ts"
 import { externalUrl, isTrustedSender } from "./security.ts"
 import { dispatchTouch, emulateTouch } from "./webviewTouch.ts"
@@ -39,9 +39,11 @@ export interface DesktopHooks {
   readonly showNotification?: (request: NativeNotification) => boolean
   readonly closeNotification?: (threadId: string) => void
   readonly testNotification?: (title: string, body: string) => boolean
+  readonly dictation?: DictationCalls
 }
 
 const desktopCalls = (window: BrowserWindow | null, windows: SecondaryWindows, hooks?: DesktopHooks): DesktopCalls => ({
+  dictation: hooks?.dictation,
   show: Effect.sync(() => window?.show()),
   focus: Effect.sync(() => {
     if (window) bringToFront(window)

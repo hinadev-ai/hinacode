@@ -575,6 +575,11 @@ export const RpcMethods = {
     Schema.Struct({ title: Schema.String, body: Schema.String }),
     PermissionRequestOutcome,
   ),
+  "dictation.prepare": rpc(Schema.Void, Schema.Struct({ downloaded: Schema.Boolean })),
+  "dictation.transcribe": rpc(
+    Schema.Struct({ pcm: Schema.instanceOf(Float32Array) }),
+    Schema.Struct({ text: Schema.String }),
+  ),
   "notifications.show": rpc(NativeNotification, Schema.Boolean),
   "notifications.close": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Void),
   "notifications.test": rpc(Schema.Struct({ title: Schema.String, body: Schema.String }), Schema.Boolean),
@@ -1083,6 +1088,8 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "settings.get": "read",
   "notifications.permission": "read",
   "notifications.askPermission": "mutation",
+  "dictation.prepare": "mutation",
+  "dictation.transcribe": "read",
   "notifications.show": "mutation",
   "notifications.close": "mutation",
   "notifications.test": "mutation",
@@ -1298,6 +1305,8 @@ export const desktopOnlyMethods: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "shell.download",
   "notifications.permission",
   "notifications.askPermission",
+  "dictation.prepare",
+  "dictation.transcribe",
   "notifications.show",
   "notifications.close",
   "notifications.test",
@@ -1346,6 +1355,7 @@ export const desktopOnlyPushes: ReadonlySet<PushEvent["type"]> = new Set<PushEve
   "quit.armed",
   "environments.changed",
   "appConnections.changed",
+  "dictation.download",
 ])
 export type RpcRequest<M extends RpcMethod> = (typeof RpcMethods)[M]["request"]["Type"]
 export type RpcResponse<M extends RpcMethod> = (typeof RpcMethods)[M]["response"]["Type"]
@@ -1470,6 +1480,7 @@ export const PushEvent = Schema.Union([
     deviceId: DeviceId,
     action: AgentAction,
   }),
+  Schema.Struct({ type: Schema.Literal("dictation.download"), percent: Schema.Number }),
   Schema.Struct({ type: Schema.Literal("menu.command"), command: MenuCommand }),
   Schema.Struct({ type: Schema.Literal("windows.threads"), threadIds: Schema.Array(Schema.String) }),
   Schema.Struct({ type: Schema.Literal("notification.reply"), threadId: Schema.String, reply: Schema.String }),

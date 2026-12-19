@@ -808,6 +808,7 @@ export const ExperimentalSettings = Schema.Struct({
   tinyVmEnv: Schema.Record(Schema.String, Schema.String),
   tinyVmSetupScript: Schema.String,
   devices: Schema.Boolean,
+  dictation: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   devicesOn: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
 })
 export type ExperimentalSettings = typeof ExperimentalSettings.Type
@@ -1013,6 +1014,7 @@ export const defaultSettings: Settings = {
     tinyVmTemplate: "default",
     tinyVmProfile: false,
     devices: false,
+    dictation: false,
     devicesOn: null,
     tinyVmEnv: {},
     tinyVmSetupScript: "",
