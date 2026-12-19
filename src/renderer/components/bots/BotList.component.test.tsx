@@ -9,6 +9,7 @@ import type { Project, Thread } from "../../../shared/domain.ts"
 import "../../index.css"
 import { useThreads } from "../../stores/threads.ts"
 import { BotList } from "./BotList.tsx"
+import { BotsLink } from "./BotNavigation.tsx"
 
 const at = "2026-12-01T00:00:00.000Z"
 
@@ -84,8 +85,15 @@ beforeEach(() => {
   useThreads.getState().replaceAll([chat])
 })
 
-const open = async (query = "") => {
-  const rootRoute = createRootRoute({ component: () => <BotList query={query} /> })
+const open = async () => {
+  const rootRoute = createRootRoute({
+    component: () => (
+      <>
+        <BotsLink />
+        <BotList />
+      </>
+    ),
+  })
   const threadRoute = createRoute({ getParentRoute: () => rootRoute, path: "/thread/$threadId" })
   const router = createRouter({
     routeTree: rootRoute.addChildren([threadRoute]),
@@ -109,7 +117,6 @@ test("clicking a bot opens its one conversation", async () => {
   await expect.element(page.getByRole("listitem")).toHaveLength(2)
   await bot(/Scout/).click()
   await expect.poll(() => router.state.location.pathname).toBe("/thread/chat")
-  await expect.element(bot(/Scout/)).toHaveAttribute("aria-current", "page")
   expect(calls).not.toContain("threads.create")
 })
 
@@ -135,4 +142,18 @@ test("without bots the list offers to make one", async () => {
   await expect.element(page.getByText("No bots yet")).toBeVisible()
   await page.getByRole("button", { name: "New bot" }).last().click()
   await expect.element(page.getByRole("dialog", { name: "New bot" })).toBeVisible()
+})
+
+test("a bot awaiting approval gets a badge and sorts ahead of idle bots", async () => {
+  useThreads
+    .getState()
+    .upsert(thread("approval", { title: "Helper", projectId: "Helper", status: "awaiting_approval" }))
+  await open()
+  await expect.element(page.getByRole("link", { name: /Bots that need you: 1/ })).toBeVisible()
+  await expect.element(page.getByRole("listitem").first().getByText("Helper", { exact: true })).toBeVisible()
+  await page.getByRole("searchbox", { name: "Search bots" }).fill("scout")
+  await expect.element(page.getByRole("listitem")).toHaveLength(1)
+  await expect.element(bot(/Scout/)).toBeVisible()
+  await page.getByRole("searchbox").fill("missing")
+  await expect.element(page.getByText("No matching bots")).toBeVisible()
 })

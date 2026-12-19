@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react"
 import { AsyncResult } from "effect/reactivity"
-import { projectsAtom } from "./rpc.ts"
+import { botProjectsAtom, projectsAtom } from "./rpc.ts"
 
 export function useIsChat(projectId: string) {
   return AsyncResult.getOrElse(useAtomValue(projectsAtom), () => []).some(
@@ -8,10 +8,6 @@ export function useIsChat(projectId: string) {
   )
 }
 
-export function useBotName(projectId: string) {
-  return (
-    AsyncResult.getOrElse(useAtomValue(projectsAtom), () => []).find(
-      (project) => project.id === projectId && project.kind === "bot",
-    )?.name ?? null
-  )
+export function useBotName(projectId: string | undefined) {
+  return useAtomValue(botProjectsAtom).find((bot) => bot.id === projectId)?.name ?? null
 }
