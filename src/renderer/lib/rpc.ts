@@ -863,6 +863,15 @@ export const documentAtom = familyOf((environment: EnvironmentId, id: string) =>
   Atom.make(call("artifacts.readDocument", { id }, { environment })),
 )
 
+export const artifactPreviewAtom = familyOf(
+  (environment: EnvironmentId, id: string, version: number, scheme: "light" | "dark") =>
+    Atom.make(call("artifacts.preview", { id, scheme }, { environment })).pipe(Atom.setIdleTTL("5 minutes")),
+)
+
+export const artifactFileAtom = familyOf((environment: EnvironmentId, id: string, version: number, path: string) =>
+  Atom.make(call("artifacts.file", { id, path }, { environment })).pipe(Atom.setIdleTTL("5 minutes")),
+)
+
 export const ROUTINE_RUN_HISTORY = 200
 
 export const routineRunsAtom = Atom.family((routineId: string) =>

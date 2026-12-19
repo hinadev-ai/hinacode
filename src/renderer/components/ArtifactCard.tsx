@@ -1,108 +1,44 @@
-import { FlowIcon } from "@hinacode/icons"
+import { useAtomValue } from "@effect/atom-react"
+import { AsyncResult } from "effect/reactivity"
 import { publishedArtifact, publishedKind, publishedTitle, toolArgument } from "../../shared/agent.ts"
-import type { ArtifactKind } from "../../shared/artifact.ts"
+import type { ArtifactKind, ArtifactPreview, WhiteboardElement } from "../../shared/artifact.ts"
 import type { MessagePart } from "../../shared/domain.ts"
 import { documentOutline, type OutlineBlock, outlineSections } from "../../shared/documentOutline.ts"
-import {
-  linePath,
-  THUMBNAIL_HEIGHT,
-  THUMBNAIL_WIDTH,
-  type ThumbnailInk,
-  type ThumbnailMark,
-  thumbnailMarks,
-} from "../../shared/documentThumbnail.ts"
-import { cn } from "../lib/utils.ts"
+import { pageSummary } from "../../shared/pageSummary.ts"
+import { whiteboardPreview } from "../../shared/whiteboardThumbnail.ts"
+import { useTheme } from "../lib/appearance.ts"
+import { artifactPreviewAtom, type EnvironmentId } from "../lib/rpc.ts"
+import { useClientSettings } from "../lib/settings.ts"
 import { m } from "../paraglide/messages.js"
 import { getLocale } from "../paraglide/runtime.js"
+import { ArtifactPreviewThumb } from "./ArtifactPreviewThumb.tsx"
 import { Highlighted } from "./FindHighlight.tsx"
 
 type ToolCall = Extract<MessagePart, { type: "tool_call" }>
-
-const inkColor = {
-  ink: "currentColor",
-  chart: "var(--graph-lane-1)",
-  note: "var(--graph-lane-1)",
-  tip: "var(--graph-lane-2)",
-  important: "var(--callout-important)",
-  warning: "var(--attention)",
-  caution: "var(--destructive)",
-} satisfies Record<ThumbnailInk, string>
 
 const stringArgument = (input: unknown, key: string) => {
   const value = toolArgument(input, key)
   return typeof value === "string" && value !== "" ? value : null
 }
 
-function ThumbnailMarkView({ mark }: { mark: ThumbnailMark }) {
-  const color = inkColor[mark.ink]
-  switch (mark.kind) {
-    case "rect":
-      return (
-        <rect
-          x={mark.x}
-          y={mark.y}
-          width={mark.width}
-          height={mark.height}
-          rx={mark.radius}
-          fill={color}
-          fillOpacity={mark.opacity}
-        />
-      )
-    case "outline":
-      return (
-        <rect
-          x={mark.x}
-          y={mark.y}
-          width={mark.width}
-          height={mark.height}
-          rx={mark.radius}
-          fill="none"
-          stroke={color}
-          strokeOpacity={mark.opacity}
-          strokeWidth={mark.strokeWidth}
-        />
-      )
-    case "dot":
-      return <circle cx={mark.cx} cy={mark.cy} r={mark.r} fill={color} fillOpacity={mark.opacity} />
-    case "line":
-      return (
-        <path
-          d={linePath(mark)}
-          fill="none"
-          stroke={color}
-          strokeOpacity={mark.opacity}
-          strokeWidth={mark.strokeWidth}
-        />
-      )
-  }
+const inlinePageHtml = (input: unknown) => {
+  const files = toolArgument(input, "files")
+  if (!Array.isArray(files)) return null
+  const entry = stringArgument(input, "entry") ?? "index.html"
+  const match = files.find(
+    (file): file is Record<string, unknown> =>
+      typeof file === "object" && file !== null && (file as Record<string, unknown>)["path"] === entry,
+  )
+  const content = match?.["content"]
+  return typeof content === "string" && content !== "" ? content : null
 }
 
-function PagePreview({
-  kind,
-  blocks,
-  publishing,
-}: {
-  kind: ArtifactKind
-  blocks: ReadonlyArray<OutlineBlock> | null
-  publishing: boolean
-}) {
-  return (
-    <span
-      className={cn(
-        "relative block h-18.5 w-14 shrink-0 overflow-clip rounded-md bg-background text-foreground shadow-xs ring-1 ring-foreground/10 transition-[translate,box-shadow] duration-150 ease-out group-hover/card:shadow-md motion-safe:group-hover/card:-translate-y-0.5 dark:bg-foreground/8",
-        publishing && "surface-shimmer",
-      )}
-    >
-      {kind !== "whiteboard" ? (
-        <svg aria-hidden viewBox={`0 0 ${THUMBNAIL_WIDTH} ${THUMBNAIL_HEIGHT}`} className="size-full">
-          {thumbnailMarks(blocks).map((mark, index) => (
-            <ThumbnailMarkView key={index} mark={mark} />
-          ))}
-        </svg>
-      ) : (
-        <FlowIcon aria-hidden className="absolute inset-0 m-auto size-6 text-muted-foreground" />
-      )}
-    </span>
+const inlineWhiteboardElements = (input: unknown): ReadonlyArray<WhiteboardElement> => {
+  const elements = toolArgument(input, "elements")
+  if (!Array.isArray(elements)) return []
+  return elements.filter(
+    (element): element is WhiteboardElement =>
+      typeof element === "object" && element !== null && typeof (element as Record<string, unknown>)["id"] === "string",
   )
 }
 
@@ -134,17 +70,21 @@ const cardContent = (call: ToolCall, result: string | null) => {
   const isDocument = kind === "document"
   const markdown = isDocument ? stringArgument(call.input, "markdown") : null
   const outline = markdown === null ? null : documentOutline(markdown)
+  const html = kind === "page" ? inlinePageHtml(call.input) : null
+  const whiteboard = kind === "whiteboard" ? whiteboardPreview(inlineWhiteboardElements(call.input)) : null
   const untitled = isDocument ? m.documents_untitled() : m.artifact_untitled()
   return {
     kind,
-    blocks: isDocument ? (outline?.blocks ?? []) : null,
+    blocks: isDocument ? (outline?.blocks ?? null) : null,
+    whiteboardBoxes: whiteboard?.boxes,
     published: result === null ? null : publishedArtifact(result),
     title:
       stringArgument(call.input, "title") ??
       outline?.title ??
       (result === null ? null : publishedTitle(result)) ??
       untitled,
-    summary: outline === null ? null : (outline.lede ?? sectionsLine(outline.blocks)),
+    summary:
+      outline !== null ? (outline.lede ?? sectionsLine(outline.blocks)) : html !== null ? pageSummary(html) : null,
   }
 }
 
@@ -162,37 +102,156 @@ function CardMeta({ kind, publishing, version }: { kind: ArtifactKind; publishin
   )
 }
 
-export function ArtifactCard({
-  call,
-  result,
-  onOpen,
+function CardFrame({
+  kind,
+  blocks,
+  whiteboardBoxes,
+  preview,
+  loading,
+  publishing,
+  version,
+  title,
+  summary,
+  onClick,
 }: {
-  call: ToolCall
-  result: string | null
-  onOpen: (id: string | null) => void
+  kind: ArtifactKind
+  blocks: ReadonlyArray<OutlineBlock> | null
+  whiteboardBoxes: ReturnType<typeof whiteboardPreview>["boxes"] | undefined
+  preview: ArtifactPreview | null
+  loading: boolean
+  publishing: boolean
+  version: number | null
+  title: string
+  summary: string | null
+  onClick: () => void
 }) {
-  const { kind, blocks, published, title, summary } = cardContent(call, result)
-  const publishing = call.status === "running"
+  const resolvedSummary =
+    summary ??
+    (preview?.kind === "page"
+      ? preview.summary
+      : preview?.kind === "document"
+        ? (preview.outline.lede ?? sectionsLine(preview.outline.blocks))
+        : null)
 
   return (
     <button
       type="button"
-      onClick={() => onOpen(published?.id ?? null)}
+      onClick={onClick}
       aria-label={m.artifact_open({ title })}
       className="group/card my-2 flex w-full max-w-md min-w-0 items-center gap-3.5 rounded-xl bg-muted/50 p-2.5 pe-4 text-start pressable outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
     >
-      <PagePreview kind={kind} blocks={blocks} publishing={publishing} />
+      <ArtifactPreviewThumb
+        kind={kind}
+        variant="compact"
+        preview={preview}
+        blocks={blocks}
+        whiteboardBoxes={whiteboardBoxes}
+        loading={publishing || loading}
+      />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <CardMeta kind={kind} publishing={publishing} version={published?.version ?? null} />
+        <CardMeta kind={kind} publishing={publishing} version={version} />
         <span dir="auto" className="truncate text-sm font-medium text-artifact-title" title={title}>
           <Highlighted text={title} />
         </span>
-        {summary !== null && (
+        {resolvedSummary !== null && (
           <span dir="auto" className="line-clamp-2 text-xs/relaxed text-pretty text-muted-foreground">
-            {summary}
+            {resolvedSummary}
           </span>
         )}
       </span>
     </button>
+  )
+}
+
+function PublishedArtifactCard({
+  environment,
+  id,
+  version,
+  kind,
+  blocks,
+  whiteboardBoxes,
+  publishing,
+  title,
+  summary,
+  onClick,
+}: {
+  environment: EnvironmentId
+  id: string
+  version: number
+  kind: ArtifactKind
+  blocks: ReadonlyArray<OutlineBlock> | null
+  whiteboardBoxes: ReturnType<typeof whiteboardPreview>["boxes"] | undefined
+  publishing: boolean
+  title: string
+  summary: string | null
+  onClick: () => void
+}) {
+  const { scheme } = useTheme(useClientSettings().appearance.theme)
+  const result = useAtomValue(artifactPreviewAtom(environment, id, version, scheme))
+  const preview = AsyncResult.getOrElse(result, () => null)
+  const loading = AsyncResult.isInitial(result) && kind === "page"
+  return (
+    <CardFrame
+      kind={kind}
+      blocks={blocks}
+      whiteboardBoxes={whiteboardBoxes}
+      preview={preview}
+      loading={loading}
+      publishing={publishing}
+      version={version}
+      title={title}
+      summary={summary}
+      onClick={onClick}
+    />
+  )
+}
+
+const hasBridge = () => typeof window !== "undefined" && typeof window.hinacode?.rpc === "function"
+
+export function ArtifactCard({
+  call,
+  result,
+  environment = null,
+  onOpen,
+}: {
+  call: ToolCall
+  result: string | null
+  environment?: EnvironmentId
+  onOpen: (id: string | null) => void
+}) {
+  const { kind, blocks, whiteboardBoxes, published, title, summary } = cardContent(call, result)
+  const publishing = call.status === "running"
+  const open = () => onOpen(published?.id ?? null)
+
+  if (published !== null && !publishing && hasBridge()) {
+    return (
+      <PublishedArtifactCard
+        environment={environment}
+        id={published.id}
+        version={published.version}
+        kind={kind}
+        blocks={blocks}
+        whiteboardBoxes={whiteboardBoxes}
+        publishing={publishing}
+        title={title}
+        summary={summary}
+        onClick={open}
+      />
+    )
+  }
+
+  return (
+    <CardFrame
+      kind={kind}
+      blocks={blocks}
+      whiteboardBoxes={whiteboardBoxes}
+      preview={null}
+      loading={false}
+      publishing={publishing}
+      version={published?.version ?? null}
+      title={title}
+      summary={summary}
+      onClick={open}
+    />
   )
 }

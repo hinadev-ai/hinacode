@@ -60,6 +60,7 @@ import { useSubagentByCallId } from "../stores/subagents.ts"
 import { providerInfo } from "../../shared/providers.ts"
 import { useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
+import { useThreadEnvironment } from "../lib/environments.ts"
 import { ArtifactCard } from "./ArtifactCard.tsx"
 import { VmHandOverCard } from "./VmHandOverCard.tsx"
 import { ActivityImageThumbnail, AttachmentView, formatBytes } from "./AttachmentView.tsx"
@@ -293,10 +294,12 @@ type ToolCall = Extract<MessagePart, { type: "tool_call" }>
 
 function ArtifactCallPart({ part }: { part: ToolCall }) {
   const { threadId } = use(PartMessage)
+  const environment = useThreadEnvironment(threadId)
   return (
     <ArtifactCard
       call={part}
       result={part.output === undefined ? null : formatOutput(part.output)}
+      environment={environment}
       onOpen={(id) => openArtifact(threadId, id)}
     />
   )
