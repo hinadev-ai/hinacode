@@ -150,7 +150,8 @@ const settingsPages: ReadonlyArray<SettingsPage> = [
   },
 ]
 
-export const visibleSettingsPages = () => (inBrowser() ? settingsPages.filter((page) => !page.desktopOnly) : settingsPages)
+export const visibleSettingsPages = () =>
+  inBrowser() ? settingsPages.filter((page) => !page.desktopOnly) : settingsPages
 
 export const settingsPageOf = (id: string | undefined) => {
   const pages = visibleSettingsPages()
