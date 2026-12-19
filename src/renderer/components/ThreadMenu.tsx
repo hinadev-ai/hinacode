@@ -65,7 +65,7 @@ import {
 
 type ThreadMenuMode = "idle" | "renaming" | "archive" | "delete"
 
-const forksSessions = {
+export const forksSessions = {
   claude: true,
   codex: true,
   muse: false,
