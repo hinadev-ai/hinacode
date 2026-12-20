@@ -39,6 +39,20 @@ type SignInCode = typeof SignInCode.Type
 
 const HostOfUser = Schema.Struct({ id: Schema.String, userId: Schema.String })
 
+const Share = Schema.Struct({
+  id: Schema.String,
+  userId: Schema.String,
+  artifactId: Schema.String,
+  title: Schema.String,
+  entry: Schema.String,
+  revision: Schema.Number,
+  createdAt: Schema.Number,
+  updatedAt: Schema.Number,
+})
+export type Share = typeof Share.Type
+
+const ShareOfArtifact = Schema.Struct({ userId: Schema.String, artifactId: Schema.String })
+
 const makeStore = Effect.gen(function* () {
   const sql = yield* D1Client.D1Client
 
@@ -169,6 +183,35 @@ const makeStore = Effect.gen(function* () {
       Request: Schema.String,
       Result: SignInCode,
       execute: (codeHash) => sql`DELETE FROM sign_in_code WHERE code_hash = ${codeHash} RETURNING *`,
+    }),
+
+    shareOfArtifact: SqlSchema.findOneOption({
+      Request: ShareOfArtifact,
+      Result: Share,
+      execute: ({ userId, artifactId }) =>
+        sql`SELECT * FROM share WHERE user_id = ${userId} AND artifact_id = ${artifactId}`,
+    }),
+    shareById: SqlSchema.findOneOption({
+      Request: Schema.String,
+      Result: Share,
+      execute: (id) => sql`SELECT * FROM share WHERE id = ${id}`,
+    }),
+    createShare: (share: Share) =>
+      sql`INSERT INTO share ${sql.insert(share)} ON CONFLICT (user_id, artifact_id) DO NOTHING RETURNING id`.pipe(
+        Effect.map((rows) => rows.length > 0),
+      ),
+    replaceShare: (share: Pick<Share, "id" | "title" | "entry" | "revision" | "updatedAt">, previousRevision: number) =>
+      sql`
+        UPDATE share
+        SET title = ${share.title}, entry = ${share.entry}, revision = ${share.revision}, updated_at = ${share.updatedAt}
+        WHERE id = ${share.id} AND revision = ${previousRevision}
+        RETURNING id
+      `.pipe(Effect.map((rows) => rows.length > 0)),
+    deleteShare: SqlSchema.findOneOption({
+      Request: ShareOfArtifact,
+      Result: Schema.Struct({ id: Schema.String }),
+      execute: ({ userId, artifactId }) =>
+        sql`DELETE FROM share WHERE user_id = ${userId} AND artifact_id = ${artifactId} RETURNING id`,
     }),
   }
 })

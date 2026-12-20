@@ -33,6 +33,15 @@ const bridge: HinacodeBridge = {
             createdAt: "2026-11-01T00:00:00.000Z",
             updatedAt: "2026-11-01T00:00:00.000Z",
           },
+          {
+            id: "chats",
+            kind: "chats",
+            name: "Chats",
+            rootPath: "/data/chats",
+            setupScript: null,
+            createdAt: "2026-11-01T00:00:00.000Z",
+            updatedAt: "2026-11-01T00:00:00.000Z",
+          },
         ],
       } as never
     }
@@ -117,6 +126,16 @@ beforeEach(async () => {
     drafts: {},
     sidechats: {},
   })
+})
+
+test("a chat draft uses the action label instead of the generated thread name", async () => {
+  const draft = { ...makeThread("draft", "thread-12345", "draft"), projectId: "chats" }
+  useThreads.setState({ drafts: { draft } })
+  await render(<RouterProvider router={makeRouter("/thread/draft")} />)
+
+  await expect.element(tabByName("New chat")).toHaveAttribute("aria-selected", "true")
+  await page.getByRole("button", { name: "All open tabs" }).click()
+  await expect.element(page.getByRole("menuitem", { name: /New chat/ })).toBeVisible()
 })
 
 test("opens tabs as navigation resolves and marks the current route tab selected", async () => {

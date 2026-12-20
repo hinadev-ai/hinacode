@@ -60,4 +60,16 @@ describe("filterSidebarProjects", () => {
       "old",
     ])
   })
+
+  test("keeps Chats through a project pick and ignores a saved Chats pick", () => {
+    const withChats = [...projects, { ...project("chats"), kind: "chats" as const }]
+    const hidden = hiddenEnvironmentIds(environments, allEnvironments)
+    expect(ids(filterSidebarProjects(withChats, hidden, ["gpu-web"]))).toStrictEqual(["gpu-web", "chats"])
+    expect(ids(filterSidebarProjects(withChats, hidden, ["chats"]))).toStrictEqual([
+      "mac-web",
+      "gpu-web",
+      "work-api",
+      "chats",
+    ])
+  })
 })

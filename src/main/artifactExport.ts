@@ -5,8 +5,7 @@ import { pathToFileURL } from "node:url"
 import { app, type BrowserWindow, dialog, net } from "electron"
 import { artifactUrl } from "../shared/channels.ts"
 import type { ArtifactExportRequest } from "../shared/artifact.ts"
-import { injectArtifactTheme, parseArtifactTheme } from "../shared/artifactTheme.ts"
-import { documentPrintHtml } from "../shared/documentPrint.ts"
+import { themedDocumentHtml } from "../shared/documentPrint.ts"
 import { withArtifactPage } from "./artifactPage.ts"
 
 type ExportFormat = ArtifactExportRequest["format"]
@@ -29,15 +28,9 @@ const fetchText = async (url: string) => {
 
 const renderPdf = (url: string) => withArtifactPage({ url }, (page) => page.printToPDF({ printBackground: true }))
 
-const printedDocument = (title: string, body: string, theme: string) => {
-  const page = documentPrintHtml(title, body)
-  const parsed = parseArtifactTheme(theme)
-  return parsed === undefined ? page : injectArtifactTheme(page, parsed)
-}
-
 const renderDocumentPdf = async (title: string, body: string, theme: string) => {
   const file = join(app.getPath("temp"), `hinacode-print-${randomUUID()}.html`)
-  await writeFile(file, printedDocument(title, body, theme))
+  await writeFile(file, themedDocumentHtml(title, body, theme))
   try {
     return await renderPdf(pathToFileURL(file).href)
   } finally {

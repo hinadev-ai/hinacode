@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { Context, Duration, Effect, Exit, Fiber, FiberHandle, Layer, Option, Schedule, Semaphore } from "effect"
+import type { ArtifactSnapshot, ShareLink } from "../../shared/artifactShare.ts"
 import type { RelayAccountStatus } from "../../shared/domain.ts"
 import type { RelayHost, RelayMachine } from "../../shared/relayMachines.ts"
 import { RemoteAccess } from "../remote/access.ts"
@@ -35,6 +36,12 @@ export class RelayAccount extends Context.Service<
       readonly id: string
     }) => Effect.Effect<ReadonlyArray<RelayHost>, RelayError | PersistenceError>
     readonly approveOwnLink: (userCode: string) => Effect.Effect<boolean>
+    readonly shareLink: (artifactId: string) => Effect.Effect<ShareLink | null, RelayError | PersistenceError>
+    readonly publishShare: (
+      artifactId: string,
+      snapshot: ArtifactSnapshot,
+    ) => Effect.Effect<ShareLink, RelayError | PersistenceError>
+    readonly stopSharing: (artifactId: string) => Effect.Effect<void, RelayError | PersistenceError>
   }
 >()("hinacode/RelayAccount") {}
 
@@ -291,6 +298,10 @@ const make = ({ serviceUrl, fetch = globalThis.fetch }: RelayAccountOptions) =>
       setShown,
       removeMachine,
       approveOwnLink,
+      shareLink: (artifactId) => Effect.flatMap(storedCredential, (token) => service.shareLink(token, artifactId)),
+      publishShare: (artifactId, snapshot) =>
+        Effect.flatMap(storedCredential, (token) => service.publishShare(token, artifactId, snapshot)),
+      stopSharing: (artifactId) => Effect.flatMap(storedCredential, (token) => service.stopSharing(token, artifactId)),
     })
   })
 

@@ -13,10 +13,11 @@ import {
   usePullRequestViews,
 } from "../../stores/pullRequestViews.ts"
 import { type PullRequestSection, useUi } from "../../stores/ui.ts"
+import { Markdown } from "../Markdown.tsx"
 import { Button } from "../ui/button.tsx"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx"
 import { ChevronRightIcon } from "@hinacode/icons"
-import { Comment, commentLocation, FoldedMarkdown } from "./Comment.tsx"
+import { Comment, commentLocation } from "./Comment.tsx"
 import { checkRunIndicator, ChecksIndicator } from "./indicators.tsx"
 import { usePanelScope } from "./panelScope.ts"
 
@@ -30,7 +31,7 @@ export function PullRequestSummary({ pullRequest }: { pullRequest: PullRequestDe
         {pullRequest.body.trim() === "" ? (
           <p className="text-xs text-muted-foreground">{m.pr_description_empty()}</p>
         ) : (
-          <FoldedMarkdown text={pullRequest.body} className="prose-sm" foldedClassName="max-h-48" />
+          <Markdown text={pullRequest.body} className="prose-sm" />
         )}
       </Section>
       <CommentsSection pullRequest={pullRequest} />

@@ -3,9 +3,9 @@ import { cn } from "cn"
 import { Cause } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { type FormEvent, type ReactNode, useState, useTransition } from "react"
-import type { Environment } from "../../../shared/domain.ts"
+import type { BoatSandboxSummary, Environment } from "../../../shared/domain.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
-import { boatMachineOptionsAtom, connectBoatMachineAtom } from "../../lib/rpc.ts"
+import { boatMachineOptionsAtom, connectBoatMachineAtom, saveBoatSnapshotAtom } from "../../lib/rpc.ts"
 import { m } from "../../paraglide/messages.js"
 import { useUi } from "../../stores/ui.ts"
 import {
@@ -14,9 +14,10 @@ import {
   type ConfiguredBoatOptions,
   newBoatSpec,
   PlainSelect,
+  rememberStartFrom,
 } from "../BoatSpecFields.tsx"
 import { Button } from "../ui/button.tsx"
-import { Field, FieldError, FieldGroup, FieldLabel } from "../ui/field.tsx"
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "../ui/field.tsx"
 import { Input } from "../ui/input.tsx"
 import { SecretField } from "./IntegrationSettings.tsx"
 import { settingsSurfaceClass } from "./SettingsSection.tsx"
@@ -49,7 +50,14 @@ export function BoatMachineForm() {
       <h3 id="environment-boat-title" className="text-sm font-medium">
         {m.boat_machine_title()}
       </h3>
-      <BoatOptions>{(options) => <BoatMachineFields options={options} />}</BoatOptions>
+      <BoatOptions>
+        {(options) => (
+          <>
+            <BoatMachineFields options={options} />
+            {options.sandboxes.length > 0 && <BoatSnapshotForm sandboxes={options.sandboxes} />}
+          </>
+        )}
+      </BoatOptions>
     </section>
   )
 }
@@ -74,6 +82,7 @@ function BoatMachineFields({ options }: { options: ConfiguredBoatOptions }) {
       setAdded(null)
       try {
         setAdded(await connect({ sandbox: creating && create !== null ? { create } : { id: sandbox } }))
+        if (creating) rememberStartFrom(spec.from)
       } catch (cause) {
         setError(errorMessage(cause))
       }
@@ -124,6 +133,73 @@ function BoatMachineFields({ options }: { options: ConfiguredBoatOptions }) {
             </>
           )}
         </output>
+      </div>
+    </form>
+  )
+}
+
+function BoatSnapshotForm({ sandboxes }: { sandboxes: ReadonlyArray<BoatSandboxSummary> }) {
+  const save = useAtomSet(saveBoatSnapshotAtom, { mode: "promise" })
+  const [chosen, setChosen] = useState("")
+  const [name, setName] = useState("")
+  const [error, setError] = useState<string | null>(null)
+  const [saved, setSaved] = useState<string | null>(null)
+  const [pending, startSave] = useTransition()
+  const sandboxId = sandboxes.some((sandbox) => sandbox.id === chosen) ? chosen : (sandboxes[0]?.id ?? "")
+  const snapshotName = name.trim()
+
+  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (snapshotName === "") return
+    startSave(async () => {
+      setError(null)
+      setSaved(null)
+      try {
+        await save({ sandboxId, name: snapshotName })
+        rememberStartFrom(snapshotName)
+        setSaved(snapshotName)
+      } catch (cause) {
+        setError(errorMessage(cause))
+      }
+    })
+  }
+
+  return (
+    <form onSubmit={onSubmit} aria-labelledby="boat-snapshot-title" className="flex flex-col gap-4 border-t pt-4">
+      <div className="flex flex-col gap-1">
+        <h4 id="boat-snapshot-title" className="text-sm font-medium">
+          {m.boat_snapshot_title()}
+        </h4>
+        <FieldDescription>{m.boat_snapshot_hint()}</FieldDescription>
+      </div>
+      <FieldGroup>
+        <Field>
+          <FieldLabel htmlFor="boat-snapshot-sandbox">{m.boat_machine_sandbox()}</FieldLabel>
+          <PlainSelect
+            id="boat-snapshot-sandbox"
+            items={sandboxes.map((item) => ({ value: item.id, label: `${item.name || item.id} (${item.state})` }))}
+            value={sandboxId}
+            onChange={setChosen}
+          />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="boat-snapshot-name">{m.boat_snapshot_name()}</FieldLabel>
+          <Input
+            id="boat-snapshot-name"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            spellCheck={false}
+            autoComplete="off"
+            className="w-64"
+          />
+        </Field>
+      </FieldGroup>
+      {error && <FieldError className="whitespace-pre-wrap">{error}</FieldError>}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <Button type="submit" variant="outline" disabled={pending || snapshotName === ""}>
+          {pending ? m.boat_snapshot_saving() : m.boat_snapshot_save()}
+        </Button>
+        <output className="text-sm">{saved && m.boat_snapshot_saved({ name: saved })}</output>
       </div>
     </form>
   )

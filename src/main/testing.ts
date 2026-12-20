@@ -149,7 +149,7 @@ export const makeTestAppLayer = (
     Layer.provide(Layer.mergeAll(Secrets.layer, agents)),
   )
   const boatMachines = BoatMachines.layer({}).pipe(
-    Layer.provide(Layer.mergeAll(Boat.layer({}).pipe(Layer.provide(Secrets.layer)), agents)),
+    Layer.provide(Layer.mergeAll(Boat.layer({}).pipe(Layer.provide(Secrets.layer)), environments, agents)),
   )
   const base = Layer.mergeAll(
     agents,
