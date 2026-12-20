@@ -9,9 +9,11 @@ import { isSkeleton, mergeRemote, planRemote, type Snapshot, stableLabelIds } fr
 
 const asBindingTarget = (element: WhiteboardElement, present: ReadonlySet<string>) => {
   if (element["type"] !== "frame" && element["type"] !== "magicframe") return element
-  if (!isSkeleton(element)) return { ...element, children: [] }
-  const children = element["children"]
-  return Array.isArray(children) ? { ...element, children: children.filter((child) => present.has(child)) } : element
+  const children =
+    isSkeleton(element) && Array.isArray(element["children"])
+      ? element["children"].filter((child) => typeof child === "string" && child !== element.id && present.has(child))
+      : []
+  return { ...element, children }
 }
 
 const withWhiteboardFont = (element: WhiteboardElement) => {
