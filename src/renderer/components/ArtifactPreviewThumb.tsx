@@ -83,75 +83,81 @@ function LandscapePageWireframe() {
   )
 }
 
+function WhiteboardShapeView({ box }: { box: Extract<WhiteboardPreviewBox, { kind: "shape" }> }) {
+  const stroke = box.stroke ?? "currentColor"
+  const strokeOpacity = box.stroke === undefined ? 0.55 : 0.85
+  const fill = box.fill ?? (box.shape === "frame" ? "none" : "currentColor")
+  const fillOpacity = box.shape === "frame" ? 0 : box.fill === undefined ? 0.08 : 0.22
+  if (box.shape === "ellipse") {
+    return (
+      <ellipse
+        cx={box.x + box.width / 2}
+        cy={box.y + box.height / 2}
+        rx={box.width / 2}
+        ry={box.height / 2}
+        fill={fill}
+        fillOpacity={fillOpacity}
+        stroke={stroke}
+        strokeOpacity={strokeOpacity}
+        strokeWidth={1.1}
+      />
+    )
+  }
+  if (box.shape === "diamond") {
+    const cx = box.x + box.width / 2
+    const cy = box.y + box.height / 2
+    const points = `${cx},${box.y} ${box.x + box.width},${cy} ${cx},${box.y + box.height} ${box.x},${cy}`
+    return (
+      <polygon
+        points={points}
+        fill={fill}
+        fillOpacity={fillOpacity}
+        stroke={stroke}
+        strokeOpacity={strokeOpacity}
+        strokeWidth={1.1}
+        strokeLinejoin="round"
+      />
+    )
+  }
+  return (
+    <rect
+      x={box.x}
+      y={box.y}
+      width={box.width}
+      height={box.height}
+      rx={box.shape === "frame" ? 2.5 : 2}
+      fill={fill}
+      fillOpacity={fillOpacity}
+      stroke={stroke}
+      strokeOpacity={box.shape === "frame" ? 0.3 : strokeOpacity}
+      strokeWidth={box.shape === "frame" ? 0.8 : 1.1}
+      strokeDasharray={box.shape === "frame" ? "2.2 1.8" : undefined}
+    />
+  )
+}
+
+function WhiteboardLineView({ box }: { box: Extract<WhiteboardPreviewBox, { kind: "line" }> }) {
+  const stroke = box.stroke ?? "currentColor"
+  const angle = Math.atan2(box.y2 - box.y1, box.x2 - box.x1)
+  const head = 2.6
+  const ax = box.x2 - head * Math.cos(angle - Math.PI / 6)
+  const ay = box.y2 - head * Math.sin(angle - Math.PI / 6)
+  const bx = box.x2 - head * Math.cos(angle + Math.PI / 6)
+  const by = box.y2 - head * Math.sin(angle + Math.PI / 6)
+  return (
+    <g stroke={stroke} strokeOpacity={box.stroke === undefined ? 0.45 : 0.8} strokeWidth={1}>
+      <line x1={box.x1} y1={box.y1} x2={box.x2} y2={box.y2} strokeLinecap="round" />
+      {box.arrow && <path d={`M${ax} ${ay}L${box.x2} ${box.y2}L${bx} ${by}`} fill="none" strokeLinecap="round" />}
+    </g>
+  )
+}
+
 function WhiteboardBoxView({ box }: { box: WhiteboardPreviewBox }) {
   switch (box.kind) {
-    case "shape": {
-      const stroke = box.stroke ?? "currentColor"
-      const strokeOpacity = box.stroke === undefined ? 0.55 : 0.85
-      const fill = box.fill ?? (box.shape === "frame" ? "none" : "currentColor")
-      const fillOpacity = box.shape === "frame" ? 0 : box.fill === undefined ? 0.08 : 0.22
-      if (box.shape === "ellipse") {
-        return (
-          <ellipse
-            cx={box.x + box.width / 2}
-            cy={box.y + box.height / 2}
-            rx={box.width / 2}
-            ry={box.height / 2}
-            fill={fill}
-            fillOpacity={fillOpacity}
-            stroke={stroke}
-            strokeOpacity={strokeOpacity}
-            strokeWidth={1.1}
-          />
-        )
-      }
-      if (box.shape === "diamond") {
-        const cx = box.x + box.width / 2
-        const cy = box.y + box.height / 2
-        const points = `${cx},${box.y} ${box.x + box.width},${cy} ${cx},${box.y + box.height} ${box.x},${cy}`
-        return (
-          <polygon
-            points={points}
-            fill={fill}
-            fillOpacity={fillOpacity}
-            stroke={stroke}
-            strokeOpacity={strokeOpacity}
-            strokeWidth={1.1}
-            strokeLinejoin="round"
-          />
-        )
-      }
-      return (
-        <rect
-          x={box.x}
-          y={box.y}
-          width={box.width}
-          height={box.height}
-          rx={box.shape === "frame" ? 2.5 : 2}
-          fill={fill}
-          fillOpacity={fillOpacity}
-          stroke={stroke}
-          strokeOpacity={box.shape === "frame" ? 0.3 : strokeOpacity}
-          strokeWidth={box.shape === "frame" ? 0.8 : 1.1}
-          strokeDasharray={box.shape === "frame" ? "2.2 1.8" : undefined}
-        />
-      )
-    }
-    case "line": {
-      const stroke = box.stroke ?? "currentColor"
-      const angle = Math.atan2(box.y2 - box.y1, box.x2 - box.x1)
-      const head = 2.6
-      const ax = box.x2 - head * Math.cos(angle - Math.PI / 6)
-      const ay = box.y2 - head * Math.sin(angle - Math.PI / 6)
-      const bx = box.x2 - head * Math.cos(angle + Math.PI / 6)
-      const by = box.y2 - head * Math.sin(angle + Math.PI / 6)
-      return (
-        <g stroke={stroke} strokeOpacity={box.stroke === undefined ? 0.45 : 0.8} strokeWidth={1}>
-          <line x1={box.x1} y1={box.y1} x2={box.x2} y2={box.y2} strokeLinecap="round" />
-          {box.arrow && <path d={`M${ax} ${ay}L${box.x2} ${box.y2}L${bx} ${by}`} fill="none" strokeLinecap="round" />}
-        </g>
-      )
-    }
+    case "shape":
+      return <WhiteboardShapeView box={box} />
+    case "line":
+      return <WhiteboardLineView box={box} />
     case "text":
       return (
         <rect
@@ -188,61 +194,67 @@ const SAFE_IMAGE_DATA_URL = /^data:image\/(?:png|jpeg|webp|gif)(?:;charset=utf-8
 
 const safeImageDataUrl = (url: string | null) => (url !== null && SAFE_IMAGE_DATA_URL.test(url) ? url : null)
 
-export function ArtifactPreviewThumb({
+function CompactArtifactThumb({
   kind,
-  variant,
-  preview,
+  pageImage,
   blocks,
-  whiteboardBoxes,
-  loading = false,
+  boxes,
+  loading,
 }: {
   kind: ArtifactKind
-  variant: "compact" | "card"
-  preview?: ArtifactPreview | null
-  blocks?: ReadonlyArray<OutlineBlock> | null
-  whiteboardBoxes?: ReadonlyArray<WhiteboardPreviewBox>
-  loading?: boolean
+  pageImage: string | null
+  blocks: ReadonlyArray<OutlineBlock> | null
+  boxes: ReadonlyArray<WhiteboardPreviewBox>
+  loading: boolean
 }) {
-  const pageImage = safeImageDataUrl(preview?.kind === "page" ? preview.dataUrl : null)
-  const resolvedBlocks = preview?.kind === "document" ? preview.outline.blocks : (blocks ?? null)
-  const resolvedBoxes = preview?.kind === "whiteboard" ? preview.boxes : (whiteboardBoxes ?? [])
-
-  if (variant === "compact") {
-    if (kind === "document") {
-      return (
-        <span
-          className={cn(
-            "relative block h-18.5 w-14 shrink-0 overflow-clip rounded-md bg-background text-foreground shadow-xs ring-1 ring-foreground/10 transition-[translate,box-shadow] duration-150 ease-out group-hover/card:shadow-md motion-safe:group-hover/card:-translate-y-0.5 dark:bg-foreground/8",
-            loading && "surface-shimmer",
-          )}
-        >
-          <svg aria-hidden viewBox={`0 0 ${THUMBNAIL_WIDTH} ${THUMBNAIL_HEIGHT}`} className="size-full">
-            {thumbnailMarks(resolvedBlocks).map((mark, index) => (
-              <ThumbnailMarkView key={index} mark={mark} />
-            ))}
-          </svg>
-        </span>
-      )
-    }
-
+  if (kind === "document") {
     return (
       <span
         className={cn(
-          "relative block h-15 w-24 shrink-0 overflow-clip rounded-md bg-background text-foreground shadow-xs ring-1 ring-foreground/10 transition-[translate,box-shadow] duration-150 ease-out group-hover/card:shadow-md motion-safe:group-hover/card:-translate-y-0.5 dark:bg-foreground/8",
+          "relative block h-18.5 w-14 shrink-0 overflow-clip rounded-md bg-background text-foreground shadow-xs ring-1 ring-foreground/10 transition-[translate,box-shadow] duration-150 ease-out group-hover/card:shadow-md motion-safe:group-hover/card:-translate-y-0.5 dark:bg-foreground/8",
           loading && "surface-shimmer",
         )}
       >
-        {kind === "whiteboard" ? (
-          <WhiteboardMiniCanvas boxes={resolvedBoxes} compact />
-        ) : pageImage !== null ? (
-          <img src={pageImage} alt="" className="size-full animate-fade-in object-cover object-top" draggable={false} />
-        ) : (
-          <LandscapePageWireframe />
-        )}
+        <svg aria-hidden viewBox={`0 0 ${THUMBNAIL_WIDTH} ${THUMBNAIL_HEIGHT}`} className="size-full">
+          {thumbnailMarks(blocks).map((mark, index) => (
+            <ThumbnailMarkView key={index} mark={mark} />
+          ))}
+        </svg>
       </span>
     )
   }
 
+  return (
+    <span
+      className={cn(
+        "relative block h-15 w-24 shrink-0 overflow-clip rounded-md bg-background text-foreground shadow-xs ring-1 ring-foreground/10 transition-[translate,box-shadow] duration-150 ease-out group-hover/card:shadow-md motion-safe:group-hover/card:-translate-y-0.5 dark:bg-foreground/8",
+        loading && "surface-shimmer",
+      )}
+    >
+      {kind === "whiteboard" ? (
+        <WhiteboardMiniCanvas boxes={boxes} compact />
+      ) : pageImage !== null ? (
+        <img src={pageImage} alt="" className="size-full animate-fade-in object-cover object-top" draggable={false} />
+      ) : (
+        <LandscapePageWireframe />
+      )}
+    </span>
+  )
+}
+
+function CardArtifactThumb({
+  kind,
+  pageImage,
+  blocks,
+  boxes,
+  loading,
+}: {
+  kind: ArtifactKind
+  pageImage: string | null
+  blocks: ReadonlyArray<OutlineBlock> | null
+  boxes: ReadonlyArray<WhiteboardPreviewBox>
+  loading: boolean
+}) {
   return (
     <span
       className={cn(
@@ -267,7 +279,7 @@ export function ArtifactPreviewThumb({
         <span className="flex size-full items-start justify-center px-5 pt-3">
           <span className="block h-full w-28 overflow-clip rounded-t-md bg-background shadow-xs ring-1 ring-foreground/10 transition-transform duration-200 ease-out motion-safe:group-hover/card:-translate-y-0.5 dark:bg-foreground/8">
             <svg aria-hidden viewBox={`0 0 ${THUMBNAIL_WIDTH} ${THUMBNAIL_HEIGHT}`} className="w-full">
-              {thumbnailMarks(resolvedBlocks).map((mark, index) => (
+              {thumbnailMarks(blocks).map((mark, index) => (
                 <ThumbnailMarkView key={index} mark={mark} />
               ))}
             </svg>
@@ -275,9 +287,51 @@ export function ArtifactPreviewThumb({
         </span>
       ) : (
         <span className="block size-full bg-background/70">
-          <WhiteboardMiniCanvas boxes={resolvedBoxes} compact={false} />
+          <WhiteboardMiniCanvas boxes={boxes} compact={false} />
         </span>
       )}
     </span>
+  )
+}
+
+export function ArtifactPreviewThumb({
+  kind,
+  variant,
+  preview,
+  blocks,
+  whiteboardBoxes,
+  loading = false,
+}: {
+  kind: ArtifactKind
+  variant: "compact" | "card"
+  preview?: ArtifactPreview | null
+  blocks?: ReadonlyArray<OutlineBlock> | null
+  whiteboardBoxes?: ReadonlyArray<WhiteboardPreviewBox>
+  loading?: boolean
+}) {
+  const pageImage = safeImageDataUrl(preview?.kind === "page" ? preview.dataUrl : null)
+  const resolvedBlocks = preview?.kind === "document" ? preview.outline.blocks : (blocks ?? null)
+  const resolvedBoxes = preview?.kind === "whiteboard" ? preview.boxes : (whiteboardBoxes ?? [])
+
+  if (variant === "compact") {
+    return (
+      <CompactArtifactThumb
+        kind={kind}
+        pageImage={pageImage}
+        blocks={resolvedBlocks}
+        boxes={resolvedBoxes}
+        loading={loading}
+      />
+    )
+  }
+
+  return (
+    <CardArtifactThumb
+      kind={kind}
+      pageImage={pageImage}
+      blocks={resolvedBlocks}
+      boxes={resolvedBoxes}
+      loading={loading}
+    />
   )
 }

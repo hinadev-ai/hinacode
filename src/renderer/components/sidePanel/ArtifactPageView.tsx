@@ -231,7 +231,7 @@ export function ArtifactPageView({
 }) {
   const [mode, setMode] = useState<PageViewMode>("preview")
   const [viewport, setViewport] = useState<ViewportPreset>("fit")
-  const [activeFile, setActiveFile] = useState(artifact.entry)
+  const [activeFile, setActiveFile] = useState<string | null>(null)
   const [reloadNonce, setReloadNonce] = useState(0)
   const [problemState, setProblemState] = useState<{
     readonly version: number
@@ -246,7 +246,8 @@ export function ArtifactPageView({
   const actions = useFeedbackActions(artifact)
   const openCount = loadedFeedback(feedback).comments.filter((comment) => !comment.resolved).length
 
-  const selectedFile = artifact.files.some((file) => file.path === activeFile) ? activeFile : artifact.entry
+  const selectedFile =
+    activeFile !== null && artifact.files.some((file) => file.path === activeFile) ? activeFile : artifact.entry
   const problems = problemState.version === artifact.version ? problemState.items : []
 
   const reload = () => {
