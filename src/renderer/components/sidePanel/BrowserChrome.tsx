@@ -1,20 +1,25 @@
 import { useAtomValue } from "@effect/atom-react"
 import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
-import { threadPortsAtom } from "../../lib/rpc.ts"
+import { useState } from "react"
+import { toast } from "sonner"
+import type { BrowserProfile, InstalledBrowser } from "../../../shared/browser.ts"
+import { errorMessage } from "../../lib/errorMessage.ts"
+import { callPromise, threadPortsAtom } from "../../lib/rpc.ts"
 import { m } from "../../paraglide/messages.js"
 import { Button } from "../ui/button.tsx"
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu.tsx"
-import { ComputerIcon, GlobeIcon, PhoneIcon, TabletIcon, WarningIcon } from "@hinacode/icons"
+import { ComputerIcon, GlobeIcon, KeyIcon, PhoneIcon, TabletIcon, WarningIcon } from "@hinacode/icons"
 
 export interface Device {
   readonly name: string
@@ -100,6 +105,54 @@ function DeviceGroup({ label, devices }: { label: string; devices: ReadonlyArray
         ))}
       </DropdownMenuGroup>
     </>
+  )
+}
+
+const BROWSER_NAMES: Record<InstalledBrowser, string> = {
+  chrome: "Google Chrome",
+  arc: "Arc",
+  brave: "Brave",
+  edge: "Microsoft Edge",
+  vivaldi: "Vivaldi",
+  chromium: "Chromium",
+}
+
+const profileLabel = (profile: BrowserProfile) => `${BROWSER_NAMES[profile.browser]} (${profile.name})`
+
+export function ProfileImportMenu({ onImported }: { onImported: () => void }) {
+  const [profiles, setProfiles] = useState<ReadonlyArray<BrowserProfile> | null>(null)
+  const load = (open: boolean) => {
+    if (open) callPromise("browser.profiles", undefined).then(setProfiles, () => setProfiles([]))
+  }
+  const importFrom = (profile: BrowserProfile) => {
+    const label = profileLabel(profile)
+    const copying = callPromise("browser.importProfile", { browser: profile.browser, directory: profile.directory })
+    void copying.then(onImported, () => {})
+    toast.promise(copying, {
+      loading: m.browser_import_pending({ profile: label }),
+      success: ({ cookies }) => m.browser_import_done({ count: cookies, profile: label }),
+      error: (cause) => m.browser_import_failed({ message: errorMessage(cause) }),
+    })
+  }
+  return (
+    <DropdownMenu onOpenChange={load}>
+      <DropdownMenuTrigger
+        render={<Button variant="ghost" size="icon-sm" aria-label={m.browser_import()} title={m.browser_import()} />}
+      >
+        <KeyIcon aria-hidden />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-auto min-w-56">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>{m.browser_import_label()}</DropdownMenuLabel>
+          {profiles?.length === 0 && <DropdownMenuItem disabled>{m.browser_import_none()}</DropdownMenuItem>}
+          {profiles?.map((profile) => (
+            <DropdownMenuItem key={`${profile.browser}/${profile.directory}`} onClick={() => importFrom(profile)}>
+              {profileLabel(profile)}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 

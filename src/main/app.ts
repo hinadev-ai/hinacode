@@ -261,20 +261,25 @@ export const makeAppLayer = ({
   const agents = BotItems.layer.pipe(
     Layer.provideMerge(AgentRunner.layer.pipe(Layer.provideMerge(Layer.mergeAll(domain, features)))),
   )
+  const relayAccount = RelayAccount.layer({ serviceUrl: relayServiceUrl }).pipe(Layer.provide(Secrets.layer))
   const services = Layer.mergeAll(
-    Routines.layer.pipe(Layer.provide(Scheduler.layer)),
     ArtifactFeedback.layer,
     PullRequestWatcher.layer,
     providers.simulated ? PullRequestGuides.idleLayer : PullRequestGuides.layer,
     updates,
-    Mcp.serverLayer.pipe(Layer.provideMerge(Settle.layer)),
+    Mcp.serverLayer.pipe(
+      Layer.provideMerge(Layer.mergeAll(Settle.layer, Routines.layer.pipe(Layer.provide(Scheduler.layer)))),
+    ),
     AgentLogins.layer(join(userData, "cache")),
     SessionImports.layer,
-    RelayAccount.layer({ serviceUrl: relayServiceUrl }).pipe(Layer.provide(Secrets.layer)),
     AppConnections.followRelayLayer,
     AppServer.layer.pipe(Layer.provide(Secrets.layer)),
     process.env["HINACODE_MEMORY_GUARD"] === "0" ? Layer.empty : memoryGuardLayer,
-  ).pipe(Layer.provideMerge(BoatMachines.layer(process.env).pipe(Layer.provide(boat))), Layer.provideMerge(agents))
+  ).pipe(
+    Layer.provideMerge(BoatMachines.layer(process.env).pipe(Layer.provide(boat))),
+    Layer.provideMerge(relayAccount),
+    Layer.provideMerge(agents),
+  )
   return Layer.mergeAll(RemoteServer.layer, CliSocket.layer(userData), answerAsksLayer, hubClaimsLayer).pipe(
     Layer.provideMerge(Layer.effectDiscard(serve ? applyServeConfig(serve) : Effect.void)),
     Layer.provideMerge(services),

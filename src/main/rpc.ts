@@ -24,7 +24,8 @@ import type {
 } from "../shared/domain.ts"
 import { type RpcEnvelope, type RpcMethod, RpcMethods, type RpcRequest, type RpcResponse } from "../shared/contract.ts"
 import type { ArtifactExportRequest } from "../shared/artifact.ts"
-import type { BrowserTouch } from "../shared/browser.ts"
+import type { ArtifactSnapshot } from "../shared/artifactShare.ts"
+import type { BrowserProfile, BrowserTouch } from "../shared/browser.ts"
 import { downloadProjectFile, localFileOf } from "./projectFileCopy.ts"
 import { AgentAccounts } from "./services/AgentAccounts.ts"
 import { AgentLogins } from "./services/AgentLogins.ts"
@@ -144,6 +145,10 @@ export interface DesktopCalls {
   }) => Effect.Effect<void>
   readonly emulateTouch: (webContentsId: number, enabled: boolean) => Effect.Effect<void>
   readonly touch: (webContentsId: number, touch: BrowserTouch) => Effect.Effect<void>
+  readonly browserProfiles: Effect.Effect<ReadonlyArray<BrowserProfile>>
+  readonly importBrowserProfile: (
+    profile: RpcRequest<"browser.importProfile">,
+  ) => Effect.Effect<RpcResponse<"browser.importProfile">, HandlerError>
   readonly reveal: (path: string) => Effect.Effect<void>
   readonly openers: Effect.Effect<ReadonlyArray<Opener>>
   readonly openWith: (path: string, opener: OpenerId) => Effect.Effect<void, HandlerError>
@@ -153,6 +158,7 @@ export interface DesktopCalls {
   readonly pickFolder: Effect.Effect<string | null>
   readonly pickFiles: Effect.Effect<ReadonlyArray<string>>
   readonly exportArtifact: (request: ArtifactExportRequest) => Effect.Effect<string | null, HandlerError>
+  readonly openArtifactSnapshot: (snapshot: ArtifactSnapshot) => Effect.Effect<void, HandlerError>
   readonly notificationPermission: Effect.Effect<NotificationPermission>
   readonly askNotificationPermission: (title: string, body: string) => Effect.Effect<PermissionRequestOutcome>
   readonly showNotification: (request: NativeNotification) => Effect.Effect<boolean>
@@ -230,6 +236,9 @@ const handlers: Handlers = {
   "browser.emulateTouch": ({ webContentsId, enabled }, desktop) =>
     desktop?.emulateTouch(webContentsId, enabled) ?? Effect.void,
   "browser.touch": ({ webContentsId, ...touch }, desktop) => desktop?.touch(webContentsId, touch) ?? Effect.void,
+  "browser.profiles": (_, desktop) => desktop?.browserProfiles ?? Effect.succeed([]),
+  "browser.importProfile": (profile, desktop) =>
+    desktop?.importBrowserProfile(profile) ?? Effect.succeed({ cookies: 0 }),
   "app.ready": (_, desktop) => desktop?.show ?? Effect.void,
   "app.focus": (_, desktop) => desktop?.focus ?? Effect.void,
   "windows.openPullRequest": ({ threadId, url }, desktop) =>
@@ -435,6 +444,7 @@ const handlers: Handlers = {
   "boatMachines.options": () => BoatMachines.use((machines) => machines.options),
   "boatMachines.connect": (input) => BoatMachines.use((machines) => machines.connect(input)),
   "boatMachines.forThread": (input) => BoatMachines.use((machines) => machines.forThread(input)),
+  "boatMachines.saveSnapshot": (input) => BoatMachines.use((machines) => machines.saveSnapshot(input)),
   "relayAccount.status": () => RelayAccount.use((account) => account.status),
   "relayAccount.signIn": (_, desktop) =>
     Effect.gen(function* () {
@@ -458,6 +468,10 @@ const handlers: Handlers = {
   "relayAccount.machines": () => RelayAccount.use((account) => account.machines),
   "relayAccount.setShown": (input) => RelayAccount.use((account) => account.setShown(input)),
   "relayAccount.removeMachine": (input) => RelayAccount.use((account) => account.removeMachine(input)),
+  "artifactShares.get": ({ artifactId }) => RelayAccount.use((account) => account.shareLink(artifactId)),
+  "artifactShares.publish": ({ artifactId, snapshot }) =>
+    RelayAccount.use((account) => account.publishShare(artifactId, snapshot)),
+  "artifactShares.stop": ({ artifactId }) => RelayAccount.use((account) => account.stopSharing(artifactId)),
   "relay.useSelfHosted": (input) => Relay.use((relay) => relay.useSelfHosted(input)),
   "relay.stopSelfHosted": () => Relay.use((relay) => relay.stopSelfHosted),
   "appConnections.status": () => AppConnections.use((connections) => connections.status),
@@ -728,6 +742,7 @@ const handlers: Handlers = {
   "artifacts.rename": ({ id, title }) => Artifacts.use((artifacts) => artifacts.rename(id, title)),
   "artifacts.setTheme": (theme) => ArtifactInspector.use((inspector) => inspector.setTheme(theme)),
   "artifacts.export": (request, desktop) => desktop?.exportArtifact(request) ?? Effect.succeed(null),
+  "artifacts.openSnapshot": (snapshot, desktop) => desktop?.openArtifactSnapshot(snapshot) ?? Effect.void,
   "routines.create": (input) => Routines.use((routines) => routines.create(input)),
   "routines.update": (input) => Routines.use((routines) => routines.update(input)),
   "routines.delete": ({ id }) => Routines.use((routines) => routines.remove(id)),

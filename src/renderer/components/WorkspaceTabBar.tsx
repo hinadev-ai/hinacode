@@ -21,7 +21,7 @@ import { flushSync } from "react-dom"
 import { RiGitPullRequestLine, RiLayoutColumnFill, RiLayoutColumnLine } from "react-icons/ri"
 import type { Project, PullRequestLink, Thread } from "../../shared/domain.ts"
 import type { RowState } from "../../shared/threadStatus.ts"
-import { projectNameOf } from "../lib/projectName.ts"
+import { projectName as projectLabel } from "../lib/projectName.ts"
 import { registry } from "../lib/registry.ts"
 import { rowDetail } from "../lib/rowDetail.ts"
 import { projectsAtom, pullRequestAttentionAtom } from "../lib/rpc.ts"
@@ -578,6 +578,11 @@ function AllTabsDropdown({
   )
 }
 
+function threadTabLabel(thread: Thread | undefined, project: Project | undefined) {
+  if (thread?.status === "draft") return project?.kind === "chats" ? m.new_chat() : m.thread_draft_title()
+  return thread?.title || m.mobile_notify_untitled()
+}
+
 function TabMenuRow({
   tab,
   projects,
@@ -592,13 +597,13 @@ function TabMenuRow({
   readonly onClick: () => void
 }) {
   const thread = useThreads(tab.kind === "thread" ? selectOpenableThread(tab.threadId) : () => undefined)
+  const project = thread && projects.find((candidate) => candidate.id === thread.projectId)
   const label =
     tab.kind === "home"
       ? m.workspace_tab_home()
       : tab.kind === "pull-requests"
         ? m.workspace_tab_pull_requests()
-        : thread?.title || m.mobile_notify_untitled()
-  const projectName = tab.kind === "thread" && thread ? projectNameOf(projects, thread.projectId) : undefined
+        : threadTabLabel(thread, project)
 
   return (
     <DropdownMenuItem onClick={onClick} className="gap-2">
@@ -613,7 +618,7 @@ function TabMenuRow({
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-xs font-medium">{label}</span>
-        {projectName && <span className="truncate text-2xs text-muted-foreground">{projectName}</span>}
+        {project && <span className="truncate text-2xs text-muted-foreground">{projectLabel(project)}</span>}
       </span>
       {isSplit && <RiLayoutColumnLine aria-hidden className="size-3.5 shrink-0 text-working" />}
       {selected && <CheckIcon aria-hidden className="size-3.5 shrink-0 text-foreground" />}
@@ -647,8 +652,9 @@ function WorkspaceTabItem(props: WorkspaceTabItemProps) {
 
 function ThreadWorkspaceTabItem({ thread, ...props }: WorkspaceTabItemProps & { readonly thread: Thread }) {
   const rowState = useThreadRowState(thread)
-  const label = thread.title || m.mobile_notify_untitled()
-  const projectName = projectNameOf(props.projects, thread.projectId)
+  const project = props.projects.find((candidate) => candidate.id === thread.projectId)
+  const label = threadTabLabel(thread, project)
+  const projectName = project && projectLabel(project)
   const tooltip = projectName ? `${label} · ${projectName}` : label
 
   return (
@@ -658,7 +664,13 @@ function ThreadWorkspaceTabItem({ thread, ...props }: WorkspaceTabItemProps & { 
       tooltip={tooltip}
       leading={statusDotClass(rowState) === null ? null : <StatusDot state={rowState} />}
       hoverPreview={
-        <ThreadTabHoverPreview thread={thread} rowState={rowState} projectName={projectName} onSplit={props.onSplit} />
+        <ThreadTabHoverPreview
+          label={label}
+          thread={thread}
+          rowState={rowState}
+          projectName={projectName}
+          onSplit={props.onSplit}
+        />
       }
     />
   )
@@ -683,12 +695,14 @@ function StaticWorkspaceTabItem(props: WorkspaceTabItemProps) {
 }
 
 function ThreadTabHoverPreview({
+  label,
   thread,
   rowState,
   projectName,
   onSplit,
 }: {
   readonly thread: Thread
+  readonly label: string
   readonly rowState: RowState
   readonly projectName: string | undefined
   readonly onSplit: () => void
@@ -721,9 +735,7 @@ function ThreadTabHoverPreview({
       <div className="flex items-start gap-2">
         <StatusDot state={rowState} className="mt-1.5" />
         <div className="min-w-0 flex-1">
-          <p className="line-clamp-2 text-xs font-medium text-foreground">
-            {thread.title || m.mobile_notify_untitled()}
-          </p>
+          <p className="line-clamp-2 text-xs font-medium text-foreground">{label}</p>
           {(projectName || branch) && (
             <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
               {projectName && <span className="truncate">{projectName}</span>}

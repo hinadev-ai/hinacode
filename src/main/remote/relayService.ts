@@ -1,4 +1,5 @@
 import { Duration, Effect, Option, Predicate, Schema } from "effect"
+import { type ArtifactSnapshot, ShareLink } from "../../shared/artifactShare.ts"
 import { RelayHostList, RelayMachineList } from "../../shared/relayMachines.ts"
 
 export const EXPIRED = "The sign-in link expired. Link this machine again."
@@ -70,6 +71,8 @@ const succeeded = (action: string) => (answer: { status: number; body: unknown }
   answer.status < 300 ? Effect.void : Effect.fail(failed(action, answer))
 
 const linkPath = (userCode: string) => `/v1/links/${encodeURIComponent(userCode)}`
+
+const sharePath = (artifactId: string) => `/v1/shares/${encodeURIComponent(artifactId)}`
 
 export const relayService = (fetch: Fetch, serviceUrl: string) => {
   const call = (action: string, method: string, path: string, options: { body?: unknown; credential?: string }) =>
@@ -198,6 +201,20 @@ export const relayService = (fetch: Fetch, serviceUrl: string) => {
     removeHost: (credential: string, id: string) =>
       asAccount("remove the machine", "DELETE", `/v1/hosts/${encodeURIComponent(id)}`, credential).pipe(
         Effect.flatMap(succeeded("remove the machine")),
+      ),
+    shareLink: (credential: string, artifactId: string) =>
+      asAccount("read the public link", "GET", sharePath(artifactId), credential).pipe(
+        Effect.flatMap((answer) =>
+          answer.status === 404 ? Effect.succeed(null) : decode("read the public link", ShareLink, answer),
+        ),
+      ),
+    publishShare: (credential: string, artifactId: string, snapshot: ArtifactSnapshot) =>
+      asAccount("publish the link", "PUT", sharePath(artifactId), credential, snapshot).pipe(
+        Effect.flatMap((answer) => decode("publish the link", ShareLink, answer)),
+      ),
+    stopSharing: (credential: string, artifactId: string) =>
+      asAccount("stop sharing", "DELETE", sharePath(artifactId), credential).pipe(
+        Effect.flatMap(succeeded("stop sharing")),
       ),
     approveLink: (credential: string, userCode: string) =>
       asAccount("approve the link", "POST", linkPath(userCode), credential).pipe(

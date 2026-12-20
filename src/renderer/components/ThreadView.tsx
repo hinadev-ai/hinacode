@@ -87,7 +87,7 @@ export function ThreadView({ thread, agent, actions, overlay, headerClassName }:
         )}
       >
         <ThreadBreadcrumb thread={thread} agent={agent} />
-        {actions}
+        <div className="ms-auto flex shrink-0 items-center gap-2 empty:hidden">{actions}</div>
       </header>
       <div
         ref={regionRef}
@@ -154,7 +154,7 @@ function ThreadBreadcrumb({ thread, agent }: { thread: Thread; agent: string | u
     (candidate) => candidate.id === thread.projectId,
   )
   return (
-    <nav aria-label={m.thread_breadcrumb()} className="min-w-0 flex-1">
+    <nav aria-label={m.thread_breadcrumb()} className="min-w-40 flex-1">
       <ol className="flex min-w-0 items-center gap-1.5 text-sm">
         {project?.kind === "bot" ? (
           <li className="grid size-8 shrink-0 place-items-center rounded-lg bg-sidebar-accent text-sidebar-foreground">
@@ -167,7 +167,11 @@ function ThreadBreadcrumb({ thread, agent }: { thread: Thread; agent: string | u
           </li>
         )}
         {project && project.kind !== "bot" && (
-          <li dir="auto" className="max-w-48 shrink-0 truncate text-muted-foreground" title={projectName(project)}>
+          <li
+            dir="auto"
+            className="max-w-48 min-w-8 shrink-[100] truncate text-muted-foreground"
+            title={projectName(project)}
+          >
             {projectName(project)}
           </li>
         )}
@@ -179,7 +183,7 @@ function ThreadBreadcrumb({ thread, agent }: { thread: Thread; agent: string | u
             </h1>
           ) : thread.status === "draft" ? (
             <h1 dir="auto" className="truncate text-base font-semibold">
-              {m.thread_draft_title()}
+              {project?.kind === "chats" ? m.new_chat() : m.thread_draft_title()}
             </h1>
           ) : (
             <ThreadTitle thread={thread} />

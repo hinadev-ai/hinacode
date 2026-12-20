@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { NodeServices } from "@effect/platform-node"
@@ -6,11 +6,14 @@ import { Effect, Layer, Schema } from "effect"
 import { describe, expect, it } from "vitest"
 import * as Db from "../../db/client.ts"
 import { type PushEvent, type RpcMethod, RpcMethods } from "../../../shared/contract.ts"
-import type { BoatMachineCreate, Environment, Thread } from "../../../shared/domain.ts"
+import type { BoatMachineCreate, Environment, RelayAccountStatus, RelayStatus, Thread } from "../../../shared/domain.ts"
 import { encodeKey, generateKeyPair } from "../../../shared/noise.ts"
 import { parsePairingUrl } from "../../../shared/remote.ts"
+import { DEFAULT_RELAY_SERVICE_URL } from "../../remote/relay.ts"
 import { type CloudHooks, Environments, type ForwardedCall } from "../Environments.ts"
+import { RelayAccount } from "../RelayAccount.ts"
 import * as Secrets from "../Secrets.ts"
+import { decodeTar } from "../tinyVm/tar.ts"
 import { layer as boatLayer } from "./Boat.ts"
 import { BoatMachines, layer as boatMachinesLayer } from "./BoatMachines.ts"
 import { API_KEY, type FakeBoat, withFake } from "./testing.ts"
@@ -43,10 +46,27 @@ interface FakeCloud {
   readonly forwarded: Array<ForwardedCall>
   readonly reconnected: Array<string>
   readonly removed: Array<string>
+  readonly approvedLinks: Array<string>
+  host: string | null
   failing: RpcMethod | null
   hooks: CloudHooks | null
   threads: ReadonlyArray<Partial<Thread>>
+  relayStatus: RelayStatus
+  approveResult: boolean
+  onApproveLink?: (userCode: string, cloud: FakeCloud) => void
 }
+
+const signedInStatus = (serviceUrl = DEFAULT_RELAY_SERVICE_URL): RelayAccountStatus => ({
+  state: "signedIn",
+  serviceUrl,
+  environmentId: "desktop-1",
+  name: "Kalan",
+  email: "kalan@example.com",
+  avatar: null,
+  machines: 0,
+  syncedAt: null,
+  error: null,
+})
 
 const threadOf = (fields: Partial<Thread>) => ({
   id: "thread-1",
@@ -80,11 +100,16 @@ const fakeEnvironments = (fake: FakeBoat, cloud: FakeCloud) =>
         return Effect.succeed({ id: CLOUD_ID, name: input.name } as Environment)
       },
       list: Effect.sync(() => ({
-        clouds: [{ id: CLOUD_ID, host: `${fake.lastCreatedId() ?? "sb-thread"}-48081.boat.dev` }],
+        clouds: [{ id: CLOUD_ID, host: cloud.host ?? `${fake.lastCreatedId() ?? "sb-thread"}-48081.boat.dev` }],
       })),
       forward: (_id: string, call: ForwardedCall) => {
         cloud.forwarded.push(call)
         if (call.method === cloud.failing) return Effect.succeed({ error: { code: "failed", message: "boom" } })
+        if (call.method === "remote.status") {
+          return Effect.succeed({
+            result: { listening: true, listenError: null, connected: 1, relay: cloud.relayStatus },
+          })
+        }
         if (call.method === "threads.draft")
           return Effect.succeed({ result: threadOf({ id: "draft-2", projectId: "project-2", status: "draft" }) })
         if (call.method === "threads.list") return Effect.succeed({ result: cloud.threads.map(threadOf) })
@@ -109,30 +134,72 @@ const fakeEnvironments = (fake: FakeBoat, cloud: FakeCloud) =>
     } as unknown as typeof Environments.Service),
   )
 
+const fakeRelayAccount = (status: RelayAccountStatus, cloud: FakeCloud) =>
+  Layer.succeed(
+    RelayAccount,
+    RelayAccount.of({
+      status: Effect.succeed(status),
+      approveOwnLink: (userCode: string) =>
+        Effect.sync(() => {
+          cloud.approvedLinks.push(userCode)
+          if (cloud.approveResult) cloud.onApproveLink?.(userCode, cloud)
+          return cloud.approveResult
+        }),
+    } as unknown as typeof RelayAccount.Service),
+  )
+
+interface RunOptions {
+  readonly env?: Readonly<Record<string, string>>
+  readonly machinesEnv?: Readonly<Record<string, string>>
+  readonly relayAccount?: RelayAccountStatus
+  readonly relayStatus?: RelayStatus
+  readonly approveResult?: boolean
+  readonly onApproveLink?: (userCode: string, cloud: FakeCloud) => void
+  readonly dbPath?: string
+  readonly host?: string | null
+}
+
 const runMachines = <A, E>(
   fake: FakeBoat,
   use: (machines: typeof BoatMachines.Service, cloud: FakeCloud) => Effect.Effect<A, E>,
   env: Readonly<Record<string, string>> = { BOAT_API_KEY: API_KEY, BOAT_API_BASE: fake.baseUrl },
   machinesEnv: Readonly<Record<string, string>> = {},
+  options: Omit<RunOptions, "env" | "machinesEnv"> = {},
 ) => {
   const cloud: FakeCloud = {
     added: [],
     forwarded: [],
     reconnected: [],
     removed: [],
+    approvedLinks: [],
+    host: options.host ?? null,
     failing: null,
     hooks: null,
     threads: [],
+    relayStatus: options.relayStatus ?? { state: "off" },
+    approveResult: options.approveResult ?? true,
+    onApproveLink: options.onApproveLink,
   }
   const layer = boatMachinesLayer(machinesEnv).pipe(
-    Layer.provide(Layer.mergeAll(fakeEnvironments(fake, cloud), boatLayer(env))),
+    Layer.provide(
+      Layer.mergeAll(
+        fakeEnvironments(fake, cloud),
+        fakeRelayAccount(options.relayAccount ?? { state: "signedOut" }, cloud),
+        boatLayer(env),
+      ),
+    ),
     Layer.provide(Secrets.layer),
-    Layer.provide(Db.layer(":memory:")),
+    Layer.provide(Db.layer(options.dbPath ?? ":memory:")),
     Layer.provide(Layer.mergeAll(NodeServices.layer, Secrets.noKeyring)),
   )
   return Effect.runPromise(BoatMachines.use((machines) => use(machines, cloud)).pipe(Effect.provide(layer))).then(
     (result) => ({ result, added: cloud.added, cloud }),
   )
+}
+
+const skill = (dir: string) => {
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, "SKILL.md"), "---\nname: x\n---\n")
 }
 
 const settledPush = (fields: Partial<Thread>) =>
@@ -319,6 +386,37 @@ describe("BoatMachines", () => {
     })
   })
 
+  it("gives a new thread sandbox the desktop's own skills, following linked skill folders", async () => {
+    await withFake(async (fake) => {
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      const home = mkdtempSync(join(tmpdir(), "hinacode-skills-home-"))
+      skill(join(home, ".claude/skills/review"))
+      skill(join(home, "elsewhere/shipping"))
+      symlinkSync(join(home, "elsewhere/shipping"), join(home, ".claude/skills/shipping"))
+      symlinkSync(join(home, "missing"), join(home, ".claude/skills/broken"))
+      mkdirSync(join(home, ".claude/skills/notes"))
+      skill(join(home, ".agents/skills/design"))
+
+      await runMachines(
+        fake,
+        (machines) => machines.forThread({ repository: "acme/app", projectName: "app", setupScript: null, create }),
+        undefined,
+        { HOME: home },
+      )
+
+      const [tar] = [...fake.files].filter(([path]) => path.endsWith(".tar")).map(([, bytes]) => bytes)
+      const files = decodeTar(tar ?? new Uint8Array())
+        .filter((entry) => entry.type === "file")
+        .map((entry) => entry.path)
+      expect(files.toSorted()).toEqual([
+        ".agents/skills/design/SKILL.md",
+        ".claude/skills/review/SKILL.md",
+        ".claude/skills/shipping/SKILL.md",
+      ])
+      expect(fake.commands.some((command) => command.includes("-C '/home/user'"))).toBe(true)
+    })
+  })
+
   it("refuses a thread machine for a project without a GitHub repository", async () => {
     await withFake(async (fake) => {
       const { result } = await runMachines(fake, (machines) =>
@@ -385,4 +483,149 @@ describe("BoatMachines", () => {
       expect(cloud.reconnected).toEqual([CLOUD_ID])
     })
   })
+
+  it("links a new sandbox to the relay when the user is signed in", async () => {
+    await withFake(async (fake) => {
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      const { added, cloud } = await runMachines(
+        fake,
+        (machines) => machines.connect({ sandbox: { create } }),
+        undefined,
+        {},
+        {
+          relayAccount: signedInStatus("https://relay.example.com"),
+          relayStatus: { state: "linking", url: "https://relay.example.com/link?code=CODE-1", userCode: "CODE-1" },
+          onApproveLink: (_, stub) => {
+            stub.relayStatus = { state: "connecting", hostname: "abc123.hinacode.app", error: null }
+          },
+        },
+      )
+      const script = fake.commands.find((command) => command.includes("hinacode pair")) ?? ""
+      expect(script).toContain("hinacode serve --host 127.0.0.1 --port 48081 --relay")
+      expect(script).toContain('Environment="HINACODE_RELAY_URL=https://relay.example.com"')
+      expect(script).toContain('Environment="HINACODE_MACHINE_NAME=created"')
+      expect(cloud.approvedLinks).toEqual(["CODE-1"])
+      expect(added).toHaveLength(1)
+    })
+  })
+
+  it("does not re-approve an existing sandbox that is already linked to the relay", async () => {
+    await withFake(async (fake) => {
+      fake.seedSandbox("sb-linked", "ready")
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      const { cloud } = await runMachines(
+        fake,
+        (machines) => machines.connect({ sandbox: { id: "sb-linked" } }),
+        undefined,
+        {},
+        {
+          relayAccount: signedInStatus(),
+          relayStatus: { state: "connected", hostname: "abc123.hinacode.app" },
+        },
+      )
+      expect(cloud.approvedLinks).toEqual([])
+      expect(cloud.forwarded.some((call) => call.method === "remote.status")).toBe(true)
+    })
+  })
+
+  it("keeps the paired sandbox when relay approval is refused", async () => {
+    await withFake(async (fake) => {
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      const { result, added, cloud } = await runMachines(
+        fake,
+        (machines) => machines.connect({ sandbox: { create } }),
+        undefined,
+        {},
+        {
+          relayAccount: signedInStatus(),
+          relayStatus: { state: "linking", url: "https://relay.hinacode.app/link?code=LIMIT", userCode: "LIMIT" },
+          approveResult: false,
+        },
+      )
+      expect(result).toMatchObject({ id: CLOUD_ID, name: "created" })
+      expect(cloud.approvedLinks).toEqual(["LIMIT"])
+      expect(added).toHaveLength(1)
+      expect(fake.sandboxIds()).toEqual(["sb-created-1"])
+    })
+  })
+
+  it("does not approve a relay link when thread sandbox setup fails", async () => {
+    await withFake(async (fake) => {
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      const failed = await runMachines(
+        fake,
+        (machines, stub) => {
+          stub.failing = "projects.clone"
+          return Effect.flip(
+            machines.forThread({ repository: "acme/app", projectName: "app", setupScript: null, create }),
+          )
+        },
+        undefined,
+        {},
+        {
+          relayAccount: signedInStatus(),
+          relayStatus: { state: "linking", url: "https://relay.hinacode.app/link?code=NOPE", userCode: "NOPE" },
+        },
+      )
+      expect(failed.result._tag).toBe("BoatMachineError")
+      expect(failed.cloud.approvedLinks).toEqual([])
+      expect(fake.sandboxIds()).toEqual([])
+    })
+  })
+
+  it("links a thread sandbox to the relay once clone and draft succeed", async () => {
+    await withFake(async (fake) => {
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      const succeeded = await runMachines(
+        fake,
+        (machines) => machines.forThread({ repository: "acme/app", projectName: "app", setupScript: null, create }),
+        undefined,
+        {},
+        {
+          relayAccount: signedInStatus(),
+          relayStatus: { state: "linking", url: "https://relay.hinacode.app/link?code=OK-1", userCode: "OK-1" },
+          onApproveLink: (_, stub) => {
+            stub.relayStatus = { state: "connecting", hostname: "thread1.hinacode.app", error: null }
+          },
+        },
+      )
+      expect(succeeded.result).toMatchObject({ id: "draft-2" })
+      expect(succeeded.cloud.approvedLinks).toEqual(["OK-1"])
+    })
+  })
+
+  it("still stops and wakes a thread sandbox across restarts after relay sync replaces its host", async () => {
+    await withFake(async (fake) => {
+      const dbPath = join(mkdtempSync(join(tmpdir(), "hinacode-boat-db-")), "hinacode.sqlite")
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      await runMachines(
+        fake,
+        (machines) => machines.forThread({ repository: "acme/app", projectName: "app", setupScript: null, create }),
+        undefined,
+        {},
+        {
+          dbPath,
+          relayAccount: signedInStatus(),
+          relayStatus: { state: "connected", hostname: "thread1.hinacode.app" },
+        },
+      )
+      const createdId = fake.lastCreatedId()!
+
+      await runMachines(
+        fake,
+        (_, stub) =>
+          Effect.gen(function* () {
+            stub.threads = [{ settledAt: "2026-11-07T01:00:00.000Z" }]
+            yield* stub.hooks!.answered(CLOUD_ID, "threads.settle")
+            expect(fake.stopped).toEqual([createdId])
+            yield* stub.hooks!.offlineMutation(CLOUD_ID)
+            expect(fake.resumed).toEqual([{}])
+            expect(stub.reconnected).toEqual([CLOUD_ID])
+          }),
+        undefined,
+        {},
+        { dbPath, host: "127.0.0.1" },
+      )
+    })
+  }, 15_000)
 })

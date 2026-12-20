@@ -96,6 +96,7 @@ function RootWorkspace({ thread, canReveal }: { thread: Thread; canReveal: boole
   const project = AsyncResult.getOrElse(projects, () => []).find((candidate) => candidate.id === thread.projectId)
   const folder = project && threadFolder(project, thread.id)
 
+  if (project?.kind === "chats") return folder && canReveal ? <RevealButton path={folder} /> : null
   return (
     <div className="flex flex-col gap-2">
       <p className="text-sm">{m.panel_workspace_root()}</p>

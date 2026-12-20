@@ -230,10 +230,18 @@ export function ThreadMenu({ thread, menu, trigger, children, align, deleteSide 
   const { archived, reopenable, pinned, worktree, triggerRef } = menu
   const watched = links.filter((link) => link.watch !== null)
   const enter = (next: ThreadMenuMode) => () => menu.setMode(next)
+  const renameOnClose = useRef(false)
+
+  // FIXME: Base UI returns focus a frame after the menu closes. The rename field replaces the trigger, so that focus would fall back to an element from an earlier popup and blur the field.
+  const renameAfterClose = (open: boolean) => {
+    if (open || !renameOnClose.current) return
+    renameOnClose.current = false
+    requestAnimationFrame(() => menu.setMode("renaming"))
+  }
 
   return (
     <>
-      <DropdownMenu open={menu.open} onOpenChange={menu.setOpen}>
+      <DropdownMenu open={menu.open} onOpenChange={menu.setOpen} onOpenChangeComplete={renameAfterClose}>
         <DropdownMenuTrigger ref={triggerRef} render={trigger}>
           {children}
         </DropdownMenuTrigger>
@@ -253,7 +261,7 @@ export function ThreadMenu({ thread, menu, trigger, children, align, deleteSide 
             )}
             {!isBot && (
               <>
-                <DropdownMenuItem onClick={enter("renaming")}>
+                <DropdownMenuItem onClick={() => (renameOnClose.current = true)}>
                   <PencilIcon aria-hidden />
                   {m.sidebar_thread_rename()}
                 </DropdownMenuItem>
