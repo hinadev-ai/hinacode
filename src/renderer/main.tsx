@@ -113,6 +113,7 @@ onPushEvent((event) => {
     }
     case "message.created":
     case "message.updated":
+    case "transcript.truncated":
       return useMessages.getState().receive(event)
     case "transcript.lost":
       return void useMessages.getState().reload(event.threadId)

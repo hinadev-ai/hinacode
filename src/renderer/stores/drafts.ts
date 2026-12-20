@@ -1,6 +1,6 @@
 import { create } from "zustand"
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware"
-import type { Attachment, LineComment } from "../../shared/domain.ts"
+import type { Attachment, LineComment, RaceContender } from "../../shared/domain.ts"
 import { formatReplyQuote, type ReplyQuote } from "../lib/replyQuote.ts"
 import { storedEntries, storedThreadEntry, threadPartitionedStorage, withForeignEntries } from "../lib/threadStorage.ts"
 import { windowRole } from "../lib/windowEntry.ts"
@@ -14,6 +14,7 @@ export interface Draft {
   readonly workspace: { readonly mode: "local" | "worktree"; readonly ref: string } | null
   readonly comments: ReadonlyArray<LineComment>
   readonly quotes: ReadonlyArray<ReplyQuote>
+  readonly raceContenders: ReadonlyArray<RaceContender>
 }
 
 const notStored: StateStorage = { getItem: () => null, setItem: () => undefined, removeItem: () => undefined }
@@ -75,7 +76,19 @@ const storage =
 
 export const flushDrafts = () => storage?.flush()
 
-export const emptyDraft: Draft = { text: "", attachments: [], workspace: null, comments: [], quotes: [] }
+export const emptyDraft: Draft = {
+  text: "",
+  attachments: [],
+  workspace: null,
+  comments: [],
+  quotes: [],
+  raceContenders: [],
+}
+
+const sameContender = (a: RaceContender, b: RaceContender) =>
+  a.provider === b.provider && a.model === b.model && (a.accountId ?? null) === (b.accountId ?? null)
+
+const MAX_RACE_CONTENDERS = 3
 
 export const hasContent = (draft: Draft) =>
   draft.text.trim() !== "" || draft.attachments.length > 0 || draft.comments.length > 0 || draft.quotes.length > 0
@@ -95,8 +108,13 @@ interface DraftsState {
   readonly removeComment: (threadId: string, commentId: string) => void
   readonly addQuote: (threadId: string, text: string) => void
   readonly removeQuote: (threadId: string, quoteId: string) => void
+  readonly toggleRaceContender: (threadId: string, contender: RaceContender) => void
+  readonly removeRaceContender: (threadId: string, contender: RaceContender) => void
   readonly take: (threadId: string) => Draft
-  readonly restore: (threadId: string, draft: Draft) => void
+  readonly restore: (
+    threadId: string,
+    draft: Omit<Draft, "raceContenders"> & { readonly raceContenders?: Draft["raceContenders"] },
+  ) => void
   readonly discard: (threadId: string) => void
 }
 
@@ -106,7 +124,8 @@ const withDraft = (byThreadId: Readonly<Record<string, Draft>>, threadId: string
     draft.attachments.length === 0 &&
     draft.workspace === null &&
     draft.comments.length === 0 &&
-    draft.quotes.length === 0
+    draft.quotes.length === 0 &&
+    draft.raceContenders.length === 0
     ? rest
     : { ...rest, [threadId]: draft }
 }
@@ -175,6 +194,23 @@ export const useDrafts = create<DraftsState>()(
         },
         removeQuote: (threadId, quoteId) =>
           update(threadId, (draft) => ({ ...draft, quotes: draft.quotes.filter((quote) => quote.id !== quoteId) })),
+        toggleRaceContender: (threadId, contender) =>
+          update(threadId, (draft) => {
+            const exists = draft.raceContenders.some((existing) => sameContender(existing, contender))
+            if (exists) {
+              return {
+                ...draft,
+                raceContenders: draft.raceContenders.filter((existing) => !sameContender(existing, contender)),
+              }
+            }
+            if (draft.raceContenders.length >= MAX_RACE_CONTENDERS) return draft
+            return { ...draft, raceContenders: [...draft.raceContenders, contender] }
+          }),
+        removeRaceContender: (threadId, contender) =>
+          update(threadId, (draft) => ({
+            ...draft,
+            raceContenders: draft.raceContenders.filter((existing) => !sameContender(existing, contender)),
+          })),
         take: (threadId) => {
           const draft = get().byThreadId[threadId] ?? emptyDraft
           update(threadId, () => emptyDraft)
@@ -187,6 +223,7 @@ export const useDrafts = create<DraftsState>()(
             workspace: draft.workspace ?? sent.workspace,
             comments: [...sent.comments, ...draft.comments],
             quotes: [...sent.quotes, ...draft.quotes],
+            raceContenders: [...(sent.raceContenders ?? []), ...draft.raceContenders],
           })),
         discard: (threadId) => update(threadId, () => emptyDraft),
       }
