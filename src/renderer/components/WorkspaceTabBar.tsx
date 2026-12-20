@@ -198,7 +198,6 @@ export function WorkspaceTabBar() {
   const modJumpActive = useModJumpActive()
   const [menuFor, setMenuFor] = useState<string | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
-  useEffect(() => keepSelectedTabInView(listRef.current), [])
 
   const syncLocation = useEffectEvent((path: string) => {
     const tab = tabForLocation(path)
@@ -372,7 +371,10 @@ export function WorkspaceTabBar() {
             onContextMenu={(event) => setMenuFor(tabIdAt(event.target) ?? null)}
             render={
               <div
-                ref={listRef}
+                ref={(list) => {
+                  listRef.current = list
+                  return keepSelectedTabInView(list)
+                }}
                 role="tablist"
                 aria-label={m.workspace_tabs_label()}
                 className="relative flex h-full min-w-0 flex-1 scrollbar-none items-end gap-0.5 overflow-x-auto pt-1.5"
