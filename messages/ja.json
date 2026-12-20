@@ -1363,6 +1363,21 @@
   "browser_pick": "要素を選択 (インスペクト)",
   "browser_pick_cancel": "選択を解除",
   "browser_viewport": "表示サイズ",
+  "browser_import": "ブラウザのプロファイルでログイン",
+  "browser_import_label": "ログイン情報のコピー元",
+  "browser_import_none": "Chrome、Arc、Brave、Edge、Vivaldi のプロファイルが見つかりません",
+  "browser_import_pending": "{profile} からログイン情報をコピーしています。macOS に確認されたらキーチェーンへのアクセスを許可してください。",
+  "browser_import_done": [
+    {
+      "declarations": ["input count", "input profile", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{profile} から {count} 件の Cookie をコピーしました",
+        "countPlural=other": "{profile} から {count} 件の Cookie をコピーしました"
+      }
+    }
+  ],
+  "browser_import_failed": "ログイン情報をコピーできませんでした: {message}",
   "browser_viewport_responsive": "パネルに合わせる",
   "browser_viewport_mobile": "モバイル",
   "browser_viewport_tablet": "タブレット",

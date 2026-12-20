@@ -1363,6 +1363,21 @@
   "browser_pick": "Select element",
   "browser_pick_cancel": "Stop selecting",
   "browser_viewport": "Viewport size",
+  "browser_import": "Sign in with a browser profile",
+  "browser_import_label": "Copy logins from",
+  "browser_import_none": "No Chrome, Arc, Brave, Edge or Vivaldi profile found",
+  "browser_import_pending": "Copying logins from {profile}. Allow Keychain access if macOS asks.",
+  "browser_import_done": [
+    {
+      "declarations": ["input count", "input profile", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Copied {count} cookie from {profile}",
+        "countPlural=other": "Copied {count} cookies from {profile}"
+      }
+    }
+  ],
+  "browser_import_failed": "Couldn't copy logins: {message}",
   "browser_viewport_responsive": "Fit panel",
   "browser_viewport_mobile": "Mobile",
   "browser_viewport_tablet": "Tablet",

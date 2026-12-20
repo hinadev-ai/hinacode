@@ -1354,6 +1354,21 @@
   "browser_pick": "选择元素",
   "browser_pick_cancel": "停止选择",
   "browser_viewport": "视口大小",
+  "browser_import": "用浏览器配置文件登录",
+  "browser_import_label": "复制登录信息自",
+  "browser_import_none": "找不到 Chrome、Arc、Brave、Edge 或 Vivaldi 的配置文件",
+  "browser_import_pending": "正在从 {profile} 复制登录信息。macOS 询问时，请允许访问钥匙串。",
+  "browser_import_done": [
+    {
+      "declarations": ["input count", "input profile", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "已从 {profile} 复制 {count} 个 Cookie",
+        "countPlural=other": "已从 {profile} 复制 {count} 个 Cookie"
+      }
+    }
+  ],
+  "browser_import_failed": "无法复制登录信息：{message}",
   "browser_viewport_responsive": "适应面板",
   "browser_viewport_mobile": "手机",
   "browser_viewport_tablet": "平板",

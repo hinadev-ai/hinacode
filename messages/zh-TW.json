@@ -1336,6 +1336,21 @@
   "browser_pick": "選取元素",
   "browser_pick_cancel": "停止選取",
   "browser_viewport": "視窗大小",
+  "browser_import": "用瀏覽器設定檔登入",
+  "browser_import_label": "複製登入資訊自",
+  "browser_import_none": "找不到 Chrome、Arc、Brave、Edge 或 Vivaldi 的設定檔",
+  "browser_import_pending": "正在從 {profile} 複製登入資訊。macOS 詢問時，請允許存取鑰匙圈。",
+  "browser_import_done": [
+    {
+      "declarations": ["input count", "input profile", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "已從 {profile} 複製 {count} 個 Cookie",
+        "countPlural=other": "已從 {profile} 複製 {count} 個 Cookie"
+      }
+    }
+  ],
+  "browser_import_failed": "無法複製登入資訊：{message}",
   "browser_viewport_responsive": "符合面板",
   "browser_viewport_mobile": "手機",
   "browser_viewport_tablet": "平板",
