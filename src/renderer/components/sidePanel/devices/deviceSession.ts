@@ -1,22 +1,35 @@
-import type { DeviceCommand, DeviceFrame, DeviceId } from "../../../../shared/device.ts"
+import { type DeviceCommand, type DeviceFrame, type DeviceId, deviceDriverOf } from "../../../../shared/device.ts"
 import { errorMessage } from "../../../lib/errorMessage.ts"
 import { callPromise } from "../../../lib/rpc.ts"
+import { LimrunSession } from "./limrunSession.ts"
 
 export type FrameShape = Pick<DeviceFrame, "width" | "height" | "orientation" | "posture" | "screen" | "unfolded">
 
-interface DeviceCallbacks {
+export interface DeviceCallbacks {
   readonly onShape: (shape: FrameShape) => void
   readonly onStalled: (stalled: boolean) => void
   readonly onCommandError: (message: string) => void
   readonly onFrameError: (message: string | null) => void
 }
 
+export interface ScreenSession {
+  readonly setCanvas: (canvas: HTMLCanvasElement | null) => void
+  readonly setVisible: (visible: boolean) => void
+  readonly command: (command: DeviceCommand) => void
+  readonly dispose: () => void
+}
+
+export const openDeviceSession = (threadId: string, deviceId: DeviceId, callbacks: DeviceCallbacks): ScreenSession =>
+  deviceDriverOf(deviceId) === "limrun"
+    ? new LimrunSession(threadId, deviceId, callbacks)
+    : new DeviceSession(threadId, deviceId, callbacks)
+
 const HIDDEN_POLL_MS = 2000
 const STALL_MS = 5000
 const MAX_BATCH = 128
 const FAILURES_SHOWN_AFTER = 3
 
-export class DeviceSession {
+class DeviceSession implements ScreenSession {
   private readonly threadId: string
   private readonly deviceId: DeviceId
   private canvas: HTMLCanvasElement | null = null

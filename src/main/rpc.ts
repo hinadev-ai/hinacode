@@ -673,6 +673,7 @@ const handlers: Handlers = {
   "device.delete": ({ threadId, deviceId }) => Devices.use((devices) => devices.delete(threadId, deviceId)),
   "device.shutdown": ({ deviceId }) => Devices.use((devices) => devices.shutdown(deviceId)),
   "device.frame": (input) => Devices.use((devices) => devices.frame(input)),
+  "device.stream": ({ threadId, deviceId }) => Devices.use((devices) => devices.stream(threadId, deviceId)),
   "device.command": (input) => Devices.use((devices) => devices.command(input)),
   "device.control": ({ threadId, deviceId, control }) =>
     Devices.use((devices) => devices.control(threadId, deviceId, control)),

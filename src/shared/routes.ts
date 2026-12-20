@@ -45,6 +45,7 @@ export const routes: Record<RpcMethod, Route> = {
   "device.delete": threadDevice,
   "device.shutdown": threadDevice,
   "device.frame": threadDevice,
+  "device.stream": threadDevice,
   "device.command": threadDevice,
   "device.control": threadDevice,
   "device.pick": threadDevice,

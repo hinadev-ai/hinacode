@@ -179,6 +179,7 @@ import {
   SimulatorModelId,
   DeviceControl,
   DeviceFrame,
+  DeviceStreamTicket,
   DeviceCheck,
   DeviceHost,
   DeviceId,
@@ -250,6 +251,7 @@ export const RpcMethods = {
     }),
     Schema.Struct({ frame: Schema.NullOr(DeviceFrame) }),
   ),
+  "device.stream": rpc(Schema.Struct({ threadId: Schema.String, deviceId: DeviceId }), DeviceStreamTicket),
   "device.command": rpc(
     Schema.Struct({
       threadId: Schema.String,
@@ -1077,6 +1079,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "device.delete": "mutation",
   "device.shutdown": "mutation",
   "device.frame": "read",
+  "device.stream": "read",
   "device.command": "mutation",
   "device.control": "mutation",
   "device.pick": "mutation",
