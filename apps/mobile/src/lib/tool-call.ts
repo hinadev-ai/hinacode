@@ -106,6 +106,7 @@ const todoLabels = new Map<string, () => string>([
   ["TodoWrite", () => copy("tool_todos_update")],
   ["write_todos", () => copy("tool_todos_update")],
   ["update_plan", () => copy("tool_todos_update")],
+  ["update_steps", () => copy("tool_todos_update")],
   ["TaskCreate", () => copy("tool_task_add")],
   ["TaskUpdate", () => copy("tool_task_update")],
 ])
@@ -336,6 +337,7 @@ const toolIcons: Record<string, IconName> = {
   TodoWrite: "CheckCircle",
   write_todos: "CheckCircle",
   update_plan: "CheckCircle",
+  update_steps: "CheckCircle",
   TaskCreate: "CheckCircle",
   TaskUpdate: "CheckCircle",
   link_pull_request: "RiGitPullRequestLine",

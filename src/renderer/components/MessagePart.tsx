@@ -159,6 +159,7 @@ const toolIcons: Record<string, IconComponent> = {
   TodoWrite: CheckCircleIcon,
   write_todos: CheckCircleIcon,
   update_plan: CheckCircleIcon,
+  update_steps: CheckCircleIcon,
   TaskCreate: CheckCircleIcon,
   TaskUpdate: CheckCircleIcon,
   link_pull_request: RiGitPullRequestLine,
