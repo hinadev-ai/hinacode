@@ -7,10 +7,11 @@ import type { Project, Thread } from "../../../shared/domain.ts"
 import { environmentOf } from "../../lib/environments.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
 import { callPromise, updateProjectAtom } from "../../lib/rpc.ts"
-import { startThread } from "../../lib/startThread.ts"
 import { useProjectBusy } from "../../lib/useProjectBusy.ts"
 import { m } from "../../paraglide/messages.js"
 import { useThreads } from "../../stores/threads.ts"
+import { useUi } from "../../stores/ui.ts"
+import { useWorkspaceTabs } from "../../stores/workspaceTabs.ts"
 import { OpenWithSubmenu } from "../OpenWith.tsx"
 import { RenameDialog } from "../RenameDialog.tsx"
 import { Button } from "../ui/button.tsx"
@@ -30,20 +31,25 @@ export function BotMenu({ bot, chat, open, onOpenChange, onDelete }: BotMenuProp
   const updateProject = useAtomSet(updateProjectAtom, { mode: "promise" })
   const busy = useProjectBusy(bot.id)
 
-  const restore = async (threadId: string) => {
+  const restore = async (chatId: string, draftId: string) => {
     try {
-      useThreads.getState().upsert(await callPromise("threads.unarchive", { threadId }))
-      await startThread(bot, navigate)
+      useWorkspaceTabs.getState().replaceThread(draftId, chatId)
+      await navigate({ to: "/thread/$threadId", params: { threadId: chatId } })
+      useThreads.getState().upsert(await callPromise("threads.unarchive", { threadId: chatId }))
     } catch (cause) {
       toast.error(m.bots_reset_failed({ message: errorMessage(cause) }))
     }
   }
-  const reset = async (threadId: string) => {
+  const reset = async (chatId: string) => {
     try {
-      useThreads.getState().upsert(await callPromise("threads.archive", { threadId }))
-      await startThread(bot, navigate)
+      useThreads.getState().upsert(await callPromise("threads.archive", { threadId: chatId }))
+      const draft = await callPromise("threads.draft", { projectId: bot.id })
+      useThreads.getState().upsert(draft)
+      useWorkspaceTabs.getState().replaceThread(chatId, draft.id)
+      await navigate({ to: "/thread/$threadId", params: { threadId: draft.id } })
+      useUi.getState().requestComposerFocus()
       toast(m.bots_reset_done({ bot: bot.name }), {
-        action: { label: m.common_undo(), onClick: () => void restore(threadId) },
+        action: { label: m.common_undo(), onClick: () => void restore(chatId, draft.id) },
       })
     } catch (cause) {
       toast.error(m.bots_reset_failed({ message: errorMessage(cause) }))
