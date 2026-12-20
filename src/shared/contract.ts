@@ -64,6 +64,10 @@ import {
   BotItem,
   Changes,
   UndoneTurn,
+  RewindFilesMode,
+  RewoundTurn,
+  RaceContender,
+  RaceWinnerResult,
   ChangesScope,
   RoutineRun,
   FileSearchHit,
@@ -89,6 +93,7 @@ import {
   CloneProgress,
   Project,
   ProjectAction,
+  RepoConfig,
   GitHubAuth,
   GitHubRateLimit,
   Issue,
@@ -147,11 +152,13 @@ import { GitHubRepository, GitRefName, RepositoryPath, RepositoryVisibility } fr
 import { RelayHost } from "./relayMachines.ts"
 import {
   BrowserCommand,
+  BrowserProfile,
   BrowserSession,
   BrowserSnapshot,
   BrowserTouch,
   BrowserUrl,
   BrowserViewport,
+  InstalledBrowser,
 } from "./browser.ts"
 import {
   AgentAction,
@@ -420,6 +427,11 @@ export const RpcMethods = {
   "browser.close": rpc(BrowserSession, Schema.Void),
   "browser.emulateTouch": rpc(Schema.Struct({ webContentsId: Schema.Int, enabled: Schema.Boolean }), Schema.Void),
   "browser.touch": rpc(Schema.Struct({ webContentsId: Schema.Int, ...BrowserTouch.fields }), Schema.Void),
+  "browser.profiles": rpc(Schema.Void, Schema.Array(BrowserProfile)),
+  "browser.importProfile": rpc(
+    Schema.Struct({ browser: InstalledBrowser, directory: Schema.String }),
+    Schema.Struct({ cookies: Schema.Int }),
+  ),
   "projects.list": rpc(Schema.Void, Schema.Array(Project)),
   "projects.create": rpc(
     Schema.Struct({
@@ -511,9 +523,25 @@ export const RpcMethods = {
   "worktrees.checkouts": rpc(Schema.Void, Schema.Array(WorktreeCheckout)),
   "worktrees.checkoutState": rpc(Schema.Struct({ id: Schema.String }), CheckoutState),
   "worktrees.stopSetup": rpc(Schema.Struct({ id: Schema.String }), Schema.Void),
+  "worktrees.retrySetup": rpc(Schema.Struct({ id: Schema.String }), Worktree),
   "worktrees.pullRequest": rpc(Schema.Struct({ id: Schema.String }), Schema.NullOr(PullRequest)),
   "threads.changes": rpc(Schema.Struct({ threadId: Schema.String, scope: ChangesScope }), Schema.NullOr(Changes)),
   "threads.undoTurn": rpc(Schema.Struct({ threadId: Schema.String }), UndoneTurn),
+  "threads.rewind": rpc(
+    Schema.Struct({ threadId: Schema.String, messageId: Schema.String, files: RewindFilesMode }),
+    RewoundTurn,
+  ),
+  "threads.race": rpc(
+    Schema.Struct({
+      threadId: Schema.String,
+      prompt: Schema.String,
+      attachments: Schema.Array(Attachment),
+      workspace: Schema.optional(WorkspaceChoice),
+      contenders: Schema.Array(RaceContender),
+    }),
+    Schema.Array(Thread),
+  ),
+  "threads.pickRaceWinner": rpc(Schema.Struct({ threadId: Schema.String }), RaceWinnerResult),
   "threads.fork": rpc(Schema.Struct({ threadId: Schema.String, messageId: Schema.optional(Schema.String) }), Thread),
   "threads.sidechat": rpc(Schema.Struct({ threadId: Schema.String }), Thread),
   "sessions.listExternal": rpc(
@@ -556,6 +584,7 @@ export const RpcMethods = {
   ),
   "projects.fetch": rpc(Schema.Struct({ id: Schema.String }), Schema.Number),
   "projects.icon": rpc(Schema.Struct({ id: Schema.String }), Schema.NullOr(Schema.String)),
+  "projects.repoConfig": rpc(Schema.Struct({ id: Schema.String }), Schema.NullOr(RepoConfig)),
   "git.log": rpc(
     Schema.Struct({
       root: Schema.String,
@@ -1006,6 +1035,8 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "browser.close": "mutation",
   "browser.emulateTouch": "mutation",
   "browser.touch": "mutation",
+  "browser.profiles": "read",
+  "browser.importProfile": "mutation",
   "devices.list": "read",
   "devices.checks": "read",
   "devices.hubs": "read",
@@ -1066,9 +1097,13 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "worktrees.checkouts": "read",
   "worktrees.checkoutState": "read",
   "worktrees.stopSetup": "mutation",
+  "worktrees.retrySetup": "mutation",
   "worktrees.pullRequest": "read",
   "threads.changes": "read",
   "threads.undoTurn": "mutation",
+  "threads.rewind": "mutation",
+  "threads.race": "mutation",
+  "threads.pickRaceWinner": "mutation",
   "threads.fork": "mutation",
   "threads.sidechat": "mutation",
   "sessions.listExternal": "read",
@@ -1086,6 +1121,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "projects.searchPullRequests": "read",
   "projects.fetch": "mutation",
   "projects.icon": "read",
+  "projects.repoConfig": "read",
   "git.log": "read",
   "git.show": "read",
   "shell.reveal": "mutation",
@@ -1307,6 +1343,8 @@ export const desktopOnlyMethods: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "app.syncTray",
   "browser.emulateTouch",
   "browser.touch",
+  "browser.profiles",
+  "browser.importProfile",
   "dialog.pickFolder",
   "dialog.pickFiles",
   "artifacts.export",
@@ -1395,6 +1433,12 @@ export const TranscriptPush = Schema.Union([
   }),
   Schema.Struct({ type: Schema.Literal("message.created"), seq: Schema.Number, message: Message }),
   Schema.Struct({ type: Schema.Literal("message.updated"), seq: Schema.Number, message: Message }),
+  Schema.Struct({
+    type: Schema.Literal("transcript.truncated"),
+    seq: Schema.Number,
+    threadId: Schema.String,
+    beforeMessageId: Schema.String,
+  }),
 ])
 export type TranscriptPush = typeof TranscriptPush.Type
 

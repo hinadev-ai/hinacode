@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from "electron"
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, session, shell } from "electron"
 import { Effect, type ManagedRuntime } from "effect"
 import { EVENT_CHANNEL, RPC_CHANNEL } from "../shared/channels.ts"
 import type { PushEvent, RpcEnvelope } from "../shared/contract.ts"
@@ -7,10 +7,11 @@ import { exportArtifact } from "./artifactExport.ts"
 import { openArtifactSnapshot } from "./artifactSnapshot.ts"
 import { startFileDrag } from "./dragFile.ts"
 import { route } from "./environments/route.ts"
+import { APPLICATION_SUPPORT, importProfile, listProfiles } from "./browserProfiles.ts"
 import { askNotificationPermission, notificationPermission } from "./notificationPermission.ts"
 import type { AppServices, DesktopCalls } from "./rpc.ts"
 import { listOpeners, openWith } from "./openers.ts"
-import { externalUrl, isTrustedSender } from "./security.ts"
+import { BROWSER_PARTITION, externalUrl, isTrustedSender } from "./security.ts"
 import { dispatchTouch, emulateTouch } from "./webviewTouch.ts"
 
 export const bringToFront = (window: BrowserWindow) => {
@@ -73,6 +74,13 @@ const desktopCalls = (window: BrowserWindow | null, windows: SecondaryWindows, h
     window === null
       ? Effect.void
       : Effect.tryPromise(() => dispatchTouch(window.webContents, webContentsId, touch)).pipe(Effect.ignore),
+  browserProfiles:
+    process.platform === "darwin" ? Effect.promise(() => listProfiles(APPLICATION_SUPPORT)) : Effect.succeed([]),
+  importBrowserProfile: (profile) =>
+    Effect.tryPromise({
+      try: async () => ({ cookies: await importProfile(session.fromPartition(BROWSER_PARTITION), profile) }),
+      catch: (cause) => ({ _tag: "ImportFailed", message: cause instanceof Error ? cause.message : String(cause) }),
+    }),
   reveal: (path) => Effect.sync(() => shell.showItemInFolder(path)),
   openExternal: (url) => {
     const allowed = externalUrl(url)

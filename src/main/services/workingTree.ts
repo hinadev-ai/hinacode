@@ -60,3 +60,40 @@ export const diffWorkingTree = <E, R>(cwd: string, base: Effect.Effect<string, E
     const [baseTree, tree] = yield* Effect.all([base, snapshotWorkingTree(cwd)], { concurrency: "unbounded" })
     return yield* diffTrees(cwd, baseTree, tree)
   })
+
+export const hasTreeObject = (cwd: string, tree: string) =>
+  Effect.gen(function* () {
+    const git = yield* Git
+    const kind = yield* git.run(cwd, ["cat-file", "-t", tree]).pipe(
+      Effect.map((output) => output.trim()),
+      Effect.orElseSucceed(() => ""),
+    )
+    return kind === "tree"
+  })
+
+export const restoreWorkingTree = (cwd: string, targetTree: string) =>
+  Effect.gen(function* () {
+    const git = yield* Git
+    const fs = yield* FileSystem.FileSystem
+    const currentTree = yield* snapshotWorkingTree(cwd)
+    const { files } = yield* diffTrees(cwd, targetTree, currentTree)
+    if (files.length === 0) return []
+    const root = (yield* git.run(cwd, ["rev-parse", "--show-toplevel"])).trim()
+    const added = files.filter((file) => file.status === "added")
+    yield* Effect.forEach(added, (file) => fs.remove(join(root, file.path), { force: true }), { discard: true })
+    const restored = files.filter((file) => file.status !== "added").map((file) => file.path)
+    if (restored.length > 0) {
+      yield* git.run(root, ["restore", `--source=${targetTree}`, "--worktree", "--", ...restored], {
+        env: { GIT_LITERAL_PATHSPECS: "1" },
+      })
+      const missing = yield* Effect.filter(restored, (path) =>
+        fs.exists(join(root, path)).pipe(Effect.map((exists) => !exists)),
+      )
+      if (missing.length > 0) {
+        yield* git.run(root, ["restore", `--source=${targetTree}`, "--worktree", "--", ...missing], {
+          env: { GIT_LITERAL_PATHSPECS: "1" },
+        })
+      }
+    }
+    return files.map((file) => file.path)
+  })
