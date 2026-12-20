@@ -218,6 +218,7 @@ export const boatThreadMachineAtom = Atom.fn((input: RpcRequest<"boatMachines.fo
   call("boatMachines.forThread", input).pipe(
     Effect.tap(() => Atom.refresh(environmentsAtom)),
     Effect.tap(() => Atom.refresh(projectsAtom)),
+    Effect.tap(() => Atom.refresh(relayMachinesAtom)),
   ),
 )
 
@@ -229,6 +230,7 @@ export const connectBoatMachineAtom = Atom.fn((input: RpcRequest<"boatMachines.c
   call("boatMachines.connect", input).pipe(
     Effect.tap(() => Atom.refresh(environmentsAtom)),
     Effect.tap(() => Atom.refresh(boatMachineOptionsAtom)),
+    Effect.tap(() => Atom.refresh(relayMachinesAtom)),
   ),
 )
 
