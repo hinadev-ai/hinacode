@@ -17,10 +17,17 @@ The web app at `code.hinacode.app` calls the owner routes from the browser, as a
 3. Set `CLOUDFLARE_ACCOUNT_ID` to the account that owns the zone and the tunnels.
 4. Create an API token with two permissions: Account, Cloudflare Tunnel, Edit, and Zone, DNS, Edit on the tunnel zone. Store it with `pnpm exec wrangler secret put CLOUDFLARE_API_TOKEN`.
 5. Create a Clerk application with Google and GitHub sign-in. Store its keys with `pnpm exec wrangler secret put CLERK_PUBLISHABLE_KEY` and `pnpm exec wrangler secret put CLERK_SECRET_KEY`. A production instance needs its own Google and GitHub OAuth credentials and DNS records, both set in the Clerk dashboard.
+6. Create the bucket for shared artifacts with `pnpm exec wrangler r2 bucket create hinacode-shares`. Set `SHARE_ORIGIN` to the origin of the second route in `wrangler.jsonc`.
 
 The link page signs in through Clerk. The desktop and phone apps open `GET /sign-in`, which redirects back to them with a code they exchange, with their PKCE verifier, for a credential of their own (`docs/features/2026-11-06-sign-in-redirect.md`). The web app signs in with Clerk on its own page and trades the session for a credential with `POST /v1/devices`. D1 keeps only the credential's hash. **Sign out all devices** on the page ends every credential on the account.
 
 The variables live in `vars` in `wrangler.jsonc`. The secrets never go in the config. `secrets.required` only names them, so `wrangler types` and `wrangler dev` know about them.
+
+## Shared artifacts
+
+A signed-in desktop publishes a static copy of an artifact with `PUT /v1/shares/:artifactId`, reads its link with `GET`, and revokes it with `DELETE`. One artifact of one account has at most one link, and publishing again replaces the files behind the same URL. The files live in R2 under `<share id>/<revision>/`, and D1 holds which revision is current, so a visitor sees the old copy or the new one, never a mix. Revoking deletes the row and the files, and publishing after that makes a new URL.
+
+Anyone with `SHARE_ORIGIN/s/<share id>/` can open the copy. The id is 16 random bytes and is the only secret. The Worker serves shares only on `SHARE_ORIGIN` and serves nothing else there, so an artifact never runs on the host that serves sign-in. Every file goes out with `Content-Security-Policy: sandbox allow-scripts`: the page runs in an opaque origin, so it cannot read or set cookies for `.hinacode.app`, which the next section depends on.
 
 ## Tunnel hostnames
 
@@ -36,8 +43,10 @@ Whoever links a machine controls every response served from its hostname. With t
 2. Run `pnpm exec wrangler d1 migrations apply DB --local` once.
 3. Run `pnpm dev`. The service listens on `http://localhost:8787`. Point HinaCode at it with `HINACODE_RELAY_URL=http://localhost:8787`.
 
+`wrangler dev` hands the Worker every request under one host, so a local relay serves either the API or shared artifacts. To view a share locally, run a second `wrangler dev --local-upstream share.local --port 8788` with `--var SHARE_ORIGIN:http://share.local` against the same `--persist-to` directory.
+
 `pnpm test` runs the handlers against real D1 in workerd, with a fake Cloudflare API and a fake session. `pnpm check` regenerates `worker-configuration.d.ts` and type-checks.
 
 ## Deploy
 
-Run `pnpm db:migrate` when `migrations/` changed, then `pnpm deploy`. Machines linked before Clerk belong to the user id `owner`. To keep them, sign in once and run `pnpm exec wrangler d1 execute DB --remote --command "UPDATE host SET user_id = '<clerk user id>' WHERE user_id = 'owner'"`. Then choose Login on each desktop and phone. `pnpm deploy:dry-run` builds the Worker without uploading it, as CI does.
+Run `pnpm db:migrate` when `migrations/` changed, then `pnpm deploy`. The first deploy with shares needs the `hinacode-shares` bucket from step 6 of the setup. Machines linked before Clerk belong to the user id `owner`. To keep them, sign in once and run `pnpm exec wrangler d1 execute DB --remote --command "UPDATE host SET user_id = '<clerk user id>' WHERE user_id = 'owner'"`. Then choose Login on each desktop and phone. `pnpm deploy:dry-run` builds the Worker without uploading it, as CI does.

@@ -40,6 +40,10 @@ Artifacts:
 - \`${artifactMention("<id>")}\` in a user message names an artifact. Call \`read_artifact\` with that id before you act on it.
 - To point the user at an artifact, write \`${artifactMention("<id>")}\` in your reply. HinaCode turns it into a link that opens it beside the thread.
 
+Routines:
+- When the user wants something done on a schedule, such as every weekday morning, create a routine with the hinacode \`save_routine\` tool instead of cron, a loop, or your own scheduling tools. Each run starts a new thread of this project with the routine's prompt, and routines keep running after this thread ends.
+- Write the prompt so it stands alone, because a run sees nothing of this thread. Call \`run_routine\` to try it once when the user wants to see it work.
+
 Scratch directory:
 - Put temporary files, experiments, downloads and throwaway scripts in the scratch directory that \`<environment>\` names, not in \`/tmp\`.
 - HinaCode deletes it when this thread is archived or deleted, so keep anything that must outlive the thread somewhere else.

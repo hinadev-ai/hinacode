@@ -13,6 +13,7 @@ const known = {
   terminals: new Set<string>(),
   artifacts: new Set<string>(),
 }
+const noLabels = new Map<string, string>()
 
 describe("composerSpans", () => {
   it("marks a leading skill, known mentions and code, and keeps every character", () => {
@@ -56,7 +57,7 @@ describe("keepSkillWhole", () => {
 describe("composerDecorations", () => {
   it("draws commands and skills as chips with the desktop's icon, over the same offsets as the text", () => {
     const text = "/triage-issue run /compact on @src/login.ts and `npm test`"
-    expect(composerDecorations(text, commands, known)).toEqual([
+    expect(composerDecorations(text, commands, known, noLabels)).toEqual([
       { kind: "chip", start: 0, end: 13, icon: "skill" },
       { kind: "chip", start: 18, end: 26, icon: "slash" },
       { kind: "token", start: 30, end: 43 },
@@ -67,7 +68,7 @@ describe("composerDecorations", () => {
 
 describe("composerDecorations for prose", () => {
   const kinds = (text: string) =>
-    composerDecorations(text, commands, known).map((d) => `${d.kind}:${text.slice(d.start, d.end)}`)
+    composerDecorations(text, commands, known, noLabels).map((d) => `${d.kind}:${text.slice(d.start, d.end)}`)
 
   it("bolds between muted markers", () => {
     expect(kinds("a **big** deal")).toEqual(["muted:**", "strong:big", "muted:**"])

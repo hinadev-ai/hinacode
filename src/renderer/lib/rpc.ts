@@ -1,6 +1,7 @@
 import { Duration, Effect, Option, Schedule, Schema } from "effect"
 import { AsyncResult, Atom } from "effect/reactivity"
 import { ProviderId } from "../../shared/agent.ts"
+import type { ArtifactSnapshot } from "../../shared/artifactShare.ts"
 import {
   PushEvent,
   type RpcMethod,
@@ -10,7 +11,7 @@ import {
   transcriptThreadId,
 } from "../../shared/contract.ts"
 import { looksLikeDirectoryPath } from "../../shared/directoryPath.ts"
-import type { BotItem, Thread } from "../../shared/domain.ts"
+import type { BotItem, SandboxProvider, Thread } from "../../shared/domain.ts"
 import { PULL_REQUEST_REFRESH } from "../../shared/github.ts"
 import { msUntilNextReset } from "../../shared/planLimits.ts"
 import { pullRequestAttention } from "../../shared/threadStatus.ts"
@@ -51,7 +52,7 @@ export const callPromise = <M extends RpcMethod>(method: M, payload: RpcRequest<
 const decodePushEvent = Schema.decodeUnknownSync(PushEvent)
 const decodeTranscriptAddress = Schema.decodeUnknownOption(
   Schema.Union([
-    Schema.Struct({ type: Schema.Literal("thread.event"), threadId: Schema.String }),
+    Schema.Struct({ type: Schema.Literals(["thread.event", "transcript.truncated"]), threadId: Schema.String }),
     Schema.Struct({
       type: Schema.Literals(["message.created", "message.updated"]),
       message: Schema.Struct({ threadId: Schema.String }),
@@ -104,6 +105,10 @@ export const familyOf = <Args extends ReadonlyArray<unknown>, A extends object>(
 
 export const projectsAtom = Atom.make(call("projects.list", undefined)).pipe(Atom.keepAlive)
 
+export const projectRepoConfigAtom = Atom.family((projectId: string) =>
+  Atom.make(call("projects.repoConfig", { id: projectId })),
+)
+
 type InEnvironment<T> = T & { readonly environment: EnvironmentId }
 
 export const botItemsAtom = familyOf((environment: EnvironmentId, projectId: string) =>
@@ -123,14 +128,19 @@ export const botItemsAtom = familyOf((environment: EnvironmentId, projectId: str
 
 const noItems: ReadonlyArray<BotItem> = []
 
-export const askingItemsAtom = Atom.make((get): ReadonlyArray<BotItem> => {
+export const askingBotsAtom = Atom.make((get): ReadonlySet<string> => {
   const projects = AsyncResult.getOrElse(get(projectsAtom), () => [])
-  return projects
-    .filter((project) => project.kind === "bot")
-    .flatMap((project) =>
-      AsyncResult.getOrElse(get(botItemsAtom(project.environmentId ?? null, project.id)), () => noItems),
-    )
-    .filter((item) => item.status === "needs_you")
+  return new Set(
+    projects
+      .filter(
+        (project) =>
+          project.kind === "bot" &&
+          AsyncResult.getOrElse(get(botItemsAtom(project.environmentId ?? null, project.id)), () => noItems).some(
+            (item) => item.status === "needs_you",
+          ),
+      )
+      .map((project) => project.id),
+  )
 })
 
 export const answerBotAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"bots.answer">>) =>
@@ -203,22 +213,53 @@ export const addEnvironmentAtom = Atom.fn((input: RpcRequest<"environments.add">
   call("environments.add", input).pipe(Effect.tap(() => Atom.refresh(environmentsAtom))),
 )
 
-export const boatMachineOptionsAtom = Atom.make((get) => {
-  get(secretStoredAtom(null, "boat.apiKey"))
-  return call("boatMachines.options", undefined)
+export const sandboxKeySecret = { boat: "boat.apiKey", instabox: "instabox.apiKey" } as const satisfies Record<
+  SandboxProvider,
+  string
+>
+
+export const sandboxAccountsAtom = Atom.make((get) => {
+  get(secretStoredAtom(null, sandboxKeySecret.boat))
+  get(secretStoredAtom(null, sandboxKeySecret.instabox))
+  return call("sandboxes.list", undefined)
 })
 
-export const boatThreadMachineAtom = Atom.fn((input: RpcRequest<"boatMachines.forThread">) =>
-  call("boatMachines.forThread", input).pipe(
+export const sandboxOptionsAtom = Atom.family((provider: SandboxProvider) =>
+  Atom.make((get) => {
+    get(secretStoredAtom(null, sandboxKeySecret[provider]))
+    return call("sandboxes.options", { provider })
+  }),
+)
+
+export const actOnSandboxAtom = Atom.fn((input: RpcRequest<"sandboxes.act">) =>
+  call("sandboxes.act", input).pipe(
+    Effect.tap(() => Atom.refresh(sandboxAccountsAtom)),
     Effect.tap(() => Atom.refresh(environmentsAtom)),
     Effect.tap(() => Atom.refresh(projectsAtom)),
+    Effect.tap(() => Atom.refresh(relayMachinesAtom)),
   ),
 )
 
-export const connectBoatMachineAtom = Atom.fn((input: RpcRequest<"boatMachines.connect">) =>
-  call("boatMachines.connect", input).pipe(
+export const saveSandboxSnapshotAtom = Atom.fn((input: RpcRequest<"sandboxes.saveSnapshot">) =>
+  call("sandboxes.saveSnapshot", input).pipe(
+    Effect.tap(() => Atom.refresh(sandboxOptionsAtom(input.sandbox.provider))),
+  ),
+)
+
+export const connectSandboxMachineAtom = Atom.fn((input: RpcRequest<"sandboxes.connect">) =>
+  call("sandboxes.connect", input).pipe(
+    Effect.tap(() => Atom.refresh(sandboxAccountsAtom)),
     Effect.tap(() => Atom.refresh(environmentsAtom)),
-    Effect.tap(() => Atom.refresh(boatMachineOptionsAtom)),
+    Effect.tap(() => Atom.refresh(relayMachinesAtom)),
+  ),
+)
+
+export const sandboxThreadAtom = Atom.fn((input: RpcRequest<"sandboxes.forThread">) =>
+  call("sandboxes.forThread", input).pipe(
+    Effect.tap(() => Atom.refresh(sandboxAccountsAtom)),
+    Effect.tap(() => Atom.refresh(environmentsAtom)),
+    Effect.tap(() => Atom.refresh(projectsAtom)),
+    Effect.tap(() => Atom.refresh(relayMachinesAtom)),
   ),
 )
 
@@ -253,6 +294,22 @@ const relayAccountAction = <A>(effect: Effect.Effect<A, RpcError>) =>
   )
 
 export const signInRelayAtom = Atom.fn(() => relayAccountAction(call("relayAccount.signIn", undefined)))
+
+export const shareLinkAtom = Atom.family((artifactId: string) => Atom.make(call("artifactShares.get", { artifactId })))
+
+export const publishShareAtom = Atom.family((artifactId: string) =>
+  Atom.fn((snapshot: ArtifactSnapshot) =>
+    call("artifactShares.publish", { artifactId, snapshot }).pipe(
+      Effect.tap(() => Atom.refresh(shareLinkAtom(artifactId))),
+    ),
+  ),
+)
+
+export const stopSharingAtom = Atom.family((artifactId: string) =>
+  Atom.fn(() =>
+    call("artifactShares.stop", { artifactId }).pipe(Effect.tap(() => Atom.refresh(shareLinkAtom(artifactId)))),
+  ),
+)
 
 export const signOutRelayAtom = Atom.fn(() => relayAccountAction(call("relayAccount.signOut", undefined)))
 

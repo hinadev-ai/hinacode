@@ -6,6 +6,9 @@ import type { RpcRequest } from "../../shared/contract.ts"
 import { threadDeviceId } from "../../shared/device.ts"
 import { type ClientSettings, type ExperimentalSettings, Locale, type Project } from "../../shared/domain.ts"
 import { registry } from "../lib/registry.ts"
+import { openThreadWindow } from "../lib/threadWindow.ts"
+import { inBrowser } from "../lib/runtime.ts"
+import { windowRole } from "../lib/windowEntry.ts"
 import { callPromise, projectsAtom, threadDevicesAtom } from "../lib/rpc.ts"
 import {
   COMMAND_PREFIX,
@@ -45,17 +48,24 @@ export const whenHolds = (when: When | undefined, context: KeyContext) => {
   return context[(negated ? when.slice(1) : when) as keyof KeyContext] !== negated
 }
 
+export type CommandSection = "thread" | "navigate" | "view" | "tabs" | "terminal" | "settings"
+
 export interface Command {
   readonly id: string
+  readonly section: CommandSection
   readonly defaultKeys: string
   readonly title: () => string
   readonly run: (ctx: CommandContext) => void
   readonly when?: When
   readonly experiment?: keyof ExperimentalSettings
+  readonly mainWindowOnly?: true
+  readonly desktopOnly?: true
 }
 
 export const isCommandAvailable = (command: Command, experimental: ExperimentalSettings) =>
-  command.experiment === undefined || experimental[command.experiment]
+  (command.experiment === undefined || experimental[command.experiment]) &&
+  (windowRole.kind === "main" || command.mainWindowOnly !== true) &&
+  (command.desktopOnly !== true || !inBrowser())
 
 const threadsInSidebarOrder = (projects: ReadonlyArray<Project>) => {
   const state = useThreads.getState()
@@ -214,6 +224,8 @@ const selectAdjacentTab = (ctx: CommandContext, step: 1 | -1) => {
 export const commands = [
   {
     id: "palette.open",
+    section: "navigate",
+    mainWindowOnly: true,
     defaultKeys: "mod+p",
     title: m.command_palette_open,
     run: () => usePalette.getState().show(""),
@@ -221,24 +233,32 @@ export const commands = [
   },
   {
     id: "palette.commands",
+    section: "navigate",
+    mainWindowOnly: true,
     defaultKeys: "mod+shift+p",
     title: m.command_palette_commands,
     run: () => usePalette.getState().show(COMMAND_PREFIX),
   },
   {
     id: "settings.open",
+    section: "settings",
+    mainWindowOnly: true,
     defaultKeys: "mod+,",
     title: m.command_settings_open,
     run: (ctx) => void ctx.navigate({ to: "/settings" }),
   },
   {
     id: "pullRequests.open",
+    section: "navigate",
+    mainWindowOnly: true,
     defaultKeys: "",
     title: m.pr_page_command_open,
     run: (ctx) => void ctx.navigate({ to: "/pull-requests" }),
   },
   {
     id: "resources.show",
+    section: "settings",
+    mainWindowOnly: true,
     defaultKeys: "",
     title: m.command_resources_show,
     run: () => useUi.getState().setResourcesOpen(true),
@@ -251,12 +271,16 @@ export const commands = [
   },
   {
     id: "shortcuts.show",
+    section: "settings",
+    mainWindowOnly: true,
     defaultKeys: "mod+/",
     title: m.command_shortcuts_show,
     run: () => useUi.getState().setShortcutsOpen(!useUi.getState().shortcutsOpen),
   },
   {
     id: "thread.new",
+    section: "thread",
+    mainWindowOnly: true,
     defaultKeys: "mod+n",
     title: m.command_thread_new,
     run: openNewThreadOrProject,
@@ -264,18 +288,24 @@ export const commands = [
   },
   {
     id: "session.import",
+    section: "thread",
+    mainWindowOnly: true,
     defaultKeys: "",
     title: m.command_session_import,
     run: () => usePalette.getState().show(IMPORT_SESSION_PREFIX),
   },
   {
     id: "project.add",
+    section: "thread",
+    mainWindowOnly: true,
     defaultKeys: "mod+shift+n",
     title: m.command_project_add,
     run: () => useUi.getState().setAddProjectOpen(true),
   },
   {
     id: "sidebar.toggle",
+    section: "view",
+    mainWindowOnly: true,
     defaultKeys: "mod+b",
     title: m.command_sidebar_toggle,
     run: () => useUi.getState().toggleSidebar(),
@@ -283,12 +313,14 @@ export const commands = [
   },
   {
     id: "sidePanel.toggle",
+    section: "view",
     defaultKeys: "mod+.",
     title: m.command_side_panel_toggle,
     run: () => useUi.getState().toggleSidePanel(),
   },
   {
     id: "composer.focus",
+    section: "thread",
     defaultKeys: "mod+l",
     title: m.command_composer_focus,
     run: () => useUi.getState().requestComposerFocus(),
@@ -296,12 +328,14 @@ export const commands = [
   },
   {
     id: "composer.model",
+    section: "thread",
     defaultKeys: detectPlatform() === "mac" ? "mod+ctrl+m" : "mod+alt+m",
     title: m.command_composer_model,
     run: () => useUi.getState().requestPicker("model"),
   },
   {
     id: "composer.effort",
+    section: "thread",
     defaultKeys: "mod+alt+,",
     title: m.command_composer_effort,
     run: () => useUi.getState().requestPicker("effort"),
@@ -309,36 +343,42 @@ export const commands = [
   // FIXME: Electron's default menu takes mod+shift+r and mod+shift+i before the page sees them
   {
     id: "view.details",
+    section: "view",
     defaultKeys: "mod+shift+o",
     title: m.command_view_details,
     run: (ctx) => showView(ctx, "details"),
   },
   {
     id: "view.files",
+    section: "view",
     defaultKeys: "mod+shift+e",
     title: m.command_view_files,
     run: (ctx) => showView(ctx, "files"),
   },
   {
     id: "view.changes",
+    section: "view",
     defaultKeys: "mod+shift+d",
     title: m.command_view_changes,
     run: (ctx) => showView(ctx, "changes"),
   },
   {
     id: "view.git",
+    section: "view",
     defaultKeys: "mod+shift+g",
     title: m.command_view_git,
     run: (ctx) => showView(ctx, "git"),
   },
   {
     id: "view.pullRequests",
+    section: "view",
     defaultKeys: "mod+shift+m",
     title: m.command_view_pull_requests,
     run: (ctx) => showView(ctx, "pullRequests"),
   },
   {
     id: "view.agents",
+    section: "view",
     defaultKeys: "mod+shift+a",
     title: m.command_view_agents,
     run: (ctx) => showView(ctx, "agents"),
@@ -346,30 +386,35 @@ export const commands = [
   },
   {
     id: "view.sidechat",
+    section: "view",
     defaultKeys: "",
     title: m.command_view_sidechat,
     run: (ctx) => showView(ctx, "sidechat"),
   },
   {
     id: "view.browser",
+    section: "view",
     defaultKeys: "mod+shift+b",
     title: m.command_view_browser,
     run: (ctx) => showView(ctx, "browser"),
   },
   {
     id: "view.artifacts",
+    section: "view",
     defaultKeys: "",
     title: m.command_view_artifacts,
     run: (ctx) => showView(ctx, "artifacts"),
   },
   {
     id: "view.bot",
+    section: "view",
     defaultKeys: "",
     title: m.command_view_bot,
     run: (ctx) => showView(ctx, "bot"),
   },
   {
     id: "browser.newTab",
+    section: "view",
     defaultKeys: "",
     title: m.command_browser_new_tab,
     run: (ctx) => {
@@ -383,6 +428,7 @@ export const commands = [
   },
   {
     id: "workspaceTab.new",
+    section: "tabs",
     defaultKeys: "mod+t",
     title: m.command_workspace_tab_new,
     run: (ctx) => {
@@ -400,6 +446,7 @@ export const commands = [
   },
   {
     id: "workspaceTab.close",
+    section: "tabs",
     defaultKeys: "",
     title: m.command_workspace_tab_close,
     run: (ctx) => {
@@ -408,6 +455,7 @@ export const commands = [
   },
   {
     id: "workspaceTab.reopen",
+    section: "tabs",
     defaultKeys: "",
     title: m.command_workspace_tab_reopen,
     run: (ctx) => {
@@ -417,18 +465,21 @@ export const commands = [
   },
   {
     id: "workspaceTab.next",
+    section: "tabs",
     defaultKeys: "mod+alt+arrowright",
     title: m.command_workspace_tab_next,
     run: (ctx) => selectAdjacentWorkspaceTab(ctx, 1),
   },
   {
     id: "workspaceTab.previous",
+    section: "tabs",
     defaultKeys: "mod+alt+arrowleft",
     title: m.command_workspace_tab_previous,
     run: (ctx) => selectAdjacentWorkspaceTab(ctx, -1),
   },
   {
     id: "workspaceTab.split",
+    section: "tabs",
     defaultKeys: "mod+\\",
     title: m.command_workspace_tab_split,
     run: toggleWorkspaceSplit,
@@ -436,6 +487,7 @@ export const commands = [
   },
   {
     id: "workspaceTab.jump1",
+    section: "tabs",
     defaultKeys: "mod+1",
     title: () => m.command_workspace_tab_jump({ index: "1" }),
     run: (ctx) => jumpToWorkspaceTab(ctx, 0),
@@ -443,6 +495,7 @@ export const commands = [
   },
   {
     id: "workspaceTab.jump2",
+    section: "tabs",
     defaultKeys: "mod+2",
     title: () => m.command_workspace_tab_jump({ index: "2" }),
     run: (ctx) => jumpToWorkspaceTab(ctx, 1),
@@ -450,6 +503,7 @@ export const commands = [
   },
   {
     id: "workspaceTab.jump3",
+    section: "tabs",
     defaultKeys: "mod+3",
     title: () => m.command_workspace_tab_jump({ index: "3" }),
     run: (ctx) => jumpToWorkspaceTab(ctx, 2),
@@ -457,6 +511,7 @@ export const commands = [
   },
   {
     id: "workspaceTab.jump4",
+    section: "tabs",
     defaultKeys: "mod+4",
     title: () => m.command_workspace_tab_jump({ index: "4" }),
     run: (ctx) => jumpToWorkspaceTab(ctx, 3),
@@ -464,6 +519,7 @@ export const commands = [
   },
   {
     id: "workspaceTab.jump5",
+    section: "tabs",
     defaultKeys: "mod+5",
     title: () => m.command_workspace_tab_jump({ index: "5" }),
     run: (ctx) => jumpToWorkspaceTab(ctx, 4),
@@ -471,6 +527,7 @@ export const commands = [
   },
   {
     id: "workspaceTab.jump6",
+    section: "tabs",
     defaultKeys: "mod+6",
     title: () => m.command_workspace_tab_jump({ index: "6" }),
     run: (ctx) => jumpToWorkspaceTab(ctx, 5),
@@ -478,6 +535,7 @@ export const commands = [
   },
   {
     id: "workspaceTab.jump7",
+    section: "tabs",
     defaultKeys: "mod+7",
     title: () => m.command_workspace_tab_jump({ index: "7" }),
     run: (ctx) => jumpToWorkspaceTab(ctx, 6),
@@ -485,6 +543,7 @@ export const commands = [
   },
   {
     id: "workspaceTab.jump8",
+    section: "tabs",
     defaultKeys: "mod+8",
     title: () => m.command_workspace_tab_jump({ index: "8" }),
     run: (ctx) => jumpToWorkspaceTab(ctx, 7),
@@ -492,6 +551,7 @@ export const commands = [
   },
   {
     id: "workspaceTab.jump9",
+    section: "tabs",
     defaultKeys: "mod+9",
     title: () => m.command_workspace_tab_jump({ index: "9" }),
     run: (ctx) => jumpToWorkspaceTab(ctx, 8),
@@ -499,6 +559,7 @@ export const commands = [
   },
   {
     id: "panelTab.close",
+    section: "tabs",
     defaultKeys: "mod+w",
     title: m.command_panel_tab_close,
     run: closePanelTabOrWindow,
@@ -506,12 +567,14 @@ export const commands = [
   },
   {
     id: "panelTab.reopen",
+    section: "tabs",
     defaultKeys: "mod+shift+t",
     title: m.command_panel_tab_reopen,
     run: reopenTabOrPanel,
   },
   {
     id: "panelTab.next",
+    section: "tabs",
     defaultKeys: "Control+PageDown",
     title: m.command_panel_tab_next,
     run: (ctx) => selectAdjacentTab(ctx, 1),
@@ -519,6 +582,7 @@ export const commands = [
   },
   {
     id: "panelTab.previous",
+    section: "tabs",
     defaultKeys: "Control+PageUp",
     title: m.command_panel_tab_previous,
     run: (ctx) => selectAdjacentTab(ctx, -1),
@@ -526,6 +590,7 @@ export const commands = [
   },
   {
     id: "panelTab.keep",
+    section: "tabs",
     defaultKeys: "",
     title: m.command_panel_tab_keep,
     run: (ctx) => {
@@ -535,6 +600,7 @@ export const commands = [
   },
   {
     id: "view.tinyVm",
+    section: "view",
     defaultKeys: "",
     title: m.command_view_tiny_vm,
     run: (ctx) => showView(ctx, "tinyVm"),
@@ -542,6 +608,7 @@ export const commands = [
   },
   {
     id: "view.devices",
+    section: "view",
     defaultKeys: "",
     title: m.command_view_devices,
     run: (ctx) => showView(ctx, "devices"),
@@ -549,6 +616,7 @@ export const commands = [
   },
   {
     id: "turn.interrupt",
+    section: "thread",
     defaultKeys: "mod+shift+c",
     title: m.command_turn_interrupt,
     run: () => useUi.getState().requestInterrupt(),
@@ -556,18 +624,34 @@ export const commands = [
   },
   {
     id: "thread.next",
+    section: "navigate",
+    mainWindowOnly: true,
     defaultKeys: "mod+shift+]",
     title: m.command_thread_next,
     run: (ctx) => goToSiblingThread(ctx, 1),
   },
   {
     id: "thread.previous",
+    section: "navigate",
+    mainWindowOnly: true,
     defaultKeys: "mod+shift+[",
     title: m.command_thread_previous,
     run: (ctx) => goToSiblingThread(ctx, -1),
   },
   {
+    id: "thread.openWindow",
+    section: "thread",
+    mainWindowOnly: true,
+    desktopOnly: true,
+    defaultKeys: "mod+alt+o",
+    title: m.command_thread_open_window,
+    run: (ctx) => {
+      if (ctx.threadId) void openThreadWindow(ctx.threadId)
+    },
+  },
+  {
     id: "thread.snooze",
+    section: "thread",
     defaultKeys: "mod+shift+s",
     title: m.command_thread_snooze,
     run: (ctx) => {
@@ -576,18 +660,24 @@ export const commands = [
   },
   {
     id: "thread.switchRecent",
+    section: "navigate",
+    mainWindowOnly: true,
     defaultKeys: "Control+Tab",
     title: m.command_thread_switch_recent,
     run: (ctx) => cycleRecentThreads(ctx, 1),
   },
   {
     id: "thread.switchRecentBack",
+    section: "navigate",
+    mainWindowOnly: true,
     defaultKeys: "Control+Shift+Tab",
     title: m.command_thread_switch_recent_back,
     run: (ctx) => cycleRecentThreads(ctx, -1),
   },
   {
     id: "navigation.back",
+    section: "navigate",
+    mainWindowOnly: true,
     defaultKeys: "mod+[",
     title: m.command_navigation_back,
     run: (ctx) => ctx.history.back(),
@@ -595,6 +685,8 @@ export const commands = [
   },
   {
     id: "navigation.forward",
+    section: "navigate",
+    mainWindowOnly: true,
     defaultKeys: "mod+]",
     title: m.command_navigation_forward,
     run: (ctx) => ctx.history.forward(),
@@ -602,6 +694,7 @@ export const commands = [
   },
   {
     id: "search.find",
+    section: "thread",
     defaultKeys: "mod+f",
     title: m.command_search_find,
     run: (ctx) => {
@@ -611,12 +704,15 @@ export const commands = [
   },
   {
     id: "search.global",
+    section: "navigate",
+    mainWindowOnly: true,
     defaultKeys: "mod+shift+f",
     title: m.command_search_global,
     run: () => usePalette.getState().show(SEARCH_PREFIX),
   },
   {
     id: "terminal.toggle",
+    section: "terminal",
     defaultKeys: "mod+j",
     title: m.command_terminal_toggle,
     run: (ctx) => {
@@ -628,6 +724,7 @@ export const commands = [
   },
   {
     id: "terminal.new",
+    section: "terminal",
     defaultKeys: "mod+shift+`",
     title: m.command_terminal_new,
     run: (ctx) => {
@@ -637,6 +734,7 @@ export const commands = [
 
   {
     id: "notifications.mute1h",
+    section: "settings",
     defaultKeys: "",
     title: m.command_notifications_mute_1h,
     run: (ctx) => {
@@ -646,6 +744,7 @@ export const commands = [
   },
   {
     id: "notifications.unmute",
+    section: "settings",
     defaultKeys: "",
     title: m.command_notifications_unmute,
     run: (ctx) => {
@@ -654,6 +753,8 @@ export const commands = [
   },
   {
     id: "language.switch",
+    section: "settings",
+    mainWindowOnly: true,
     defaultKeys: "",
     title: m.command_language_switch,
     run: (ctx) => {
@@ -664,6 +765,7 @@ export const commands = [
   },
   {
     id: "updates.check",
+    section: "settings",
     defaultKeys: "",
     title: m.update_check,
     run: () => void callPromise("updates.check", undefined),

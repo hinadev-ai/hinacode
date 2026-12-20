@@ -3,6 +3,7 @@ import { Effect, Stream } from "effect"
 import { EVENT_CHANNEL } from "../shared/channels.ts"
 import type { MenuCommand, PushEvent } from "../shared/contract.ts"
 import type { Locale } from "../shared/domain.ts"
+import { threadIdOfWindowEntry } from "../shared/threadWindows.ts"
 import * as m from "../renderer/paraglide/messages.js"
 import { isAppDocument } from "./security.ts"
 import { ClientSettings } from "./services/ClientSettings.ts"
@@ -16,13 +17,14 @@ const run = (command: MenuCommand) => (_item: unknown, window: BaseWindow | unde
   if (window instanceof BrowserWindow) window.webContents.send(EVENT_CHANNEL, event)
 }
 
-const isMainWindow = (window: BrowserWindow, appUrl: string) => {
+const hasPanelTabs = (window: BrowserWindow, appUrl: string) => {
   const url = window.webContents.getURL()
-  return isAppDocument(url, appUrl) && URL.parse(url)?.searchParams.has("entry") === false
+  const entry = URL.parse(url)?.searchParams.get("entry") ?? null
+  return isAppDocument(url, appUrl) && (entry === null || threadIdOfWindowEntry(entry) !== null)
 }
 
 const closeTabOrWindow = (appUrl: string) => (item: unknown, window: BaseWindow | undefined) => {
-  if (window instanceof BrowserWindow && isMainWindow(window, appUrl)) run("panelTab.close")(item, window)
+  if (window instanceof BrowserWindow && hasPanelTabs(window, appUrl)) run("panelTab.close")(item, window)
   else window?.close()
 }
 

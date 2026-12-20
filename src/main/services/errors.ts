@@ -22,6 +22,8 @@ export class NotFoundError extends Schema.TaggedError<NotFoundError>()("NotFound
     "artifact",
     "document",
     "whiteboard",
+    "message",
+    "checkpoint",
   ]),
   id: Schema.String,
 }) {
@@ -151,6 +153,30 @@ export class ThreadBusyError extends Schema.TaggedError<ThreadBusyError>()("Thre
 }) {
   override get message(): string {
     return "This thread is still running. Stop it or wait for it to finish."
+  }
+}
+
+export class WorkspaceSharedError extends Schema.TaggedError<WorkspaceSharedError>()("WorkspaceSharedError", {
+  path: Schema.String,
+}) {
+  override get message(): string {
+    return `Cannot restore files in ${this.path}: another thread is still running in this workspace. Rewind chat only, or wait for it to finish.`
+  }
+}
+
+export class CheckpointExpiredError extends Schema.TaggedError<CheckpointExpiredError>()("CheckpointExpiredError", {
+  messageId: Schema.String,
+}) {
+  override get message(): string {
+    return "The file snapshot for this turn is no longer available in git history. Rewind chat only instead."
+  }
+}
+
+export class BotChatPendingError extends Schema.TaggedError<BotChatPendingError>()("BotChatPendingError", {
+  id: Schema.String,
+}) {
+  override get message(): string {
+    return "Messages are still queued or scheduled in this conversation. Send or remove them first."
   }
 }
 

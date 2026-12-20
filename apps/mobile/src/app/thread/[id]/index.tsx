@@ -70,7 +70,10 @@ export default function ThreadScreen() {
   }
   const chat = useRef<ChatHandle>(null)
   const [outlineOpen, setOutlineOpen] = useState(false)
-  const openOutline = () => setOutlineOpen(true)
+  const openOutline = () => {
+    useMessages.getState().flush(id)
+    setOutlineOpen(true)
+  }
   const jumpToMessage = (messageId: string) => {
     select("chat")
     chat.current?.jumpTo(messageId)

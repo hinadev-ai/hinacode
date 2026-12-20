@@ -3,7 +3,7 @@ import { Hono, type Context } from "hono"
 import { cors } from "hono/cors"
 import { CloudflareError, makeCloudflare, type Fetch } from "./cloudflare"
 import { linkPage, signedInPage, signInPage } from "./page"
-import { type Host, type Link, runStore } from "./store"
+import { type Host, type Link, runStore, type Share } from "./store"
 
 export type { Fetch } from "./cloudflare"
 
@@ -61,6 +61,71 @@ const DeviceKey = Schema.Struct({ key: PublicKey })
 const StoredPairing = Schema.fromJsonString(Pairing)
 const HostChange = Schema.Struct({ enabled: Schema.Boolean })
 
+const ARTIFACT_ID = /^[A-Za-z0-9_-]{1,64}$/
+const MAX_SHARE_BYTES = 25 * 1024 * 1024
+const BASE64_GROWTH = 4 / 3
+const MAX_SHARE_BODY_BYTES = Math.ceil(MAX_SHARE_BYTES * BASE64_GROWTH) + 1024 * 1024
+const SEND_SNAPSHOT =
+  "Send title (1 to 200 characters), entry (one of the file paths) and files (1 to 200 of { path, type, base64 }). Each path is relative, unique, at most 512 characters, with no backslash and no empty, . or .. segment."
+const SHARE_TOO_LARGE = "The artifact is larger than 25 MiB. Remove some files and share it again."
+const Snapshot = Schema.Struct({
+  title: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(200)),
+  entry: Schema.String,
+  files: Schema.NonEmptyArray(
+    Schema.Struct({
+      path: Schema.String.check(Schema.isMaxLength(512)),
+      type: Schema.String.check(Schema.isMaxLength(200), Schema.isPattern(/^[\w.+-]+\/[\w.+-]+(;[ -~]*)?$/)),
+      base64: Schema.String,
+    }),
+  ).check(Schema.isMaxLength(200)),
+})
+const SHARED_FILE_HEADERS = {
+  "Content-Security-Policy": "sandbox allow-scripts",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+  "X-Robots-Tag": "noindex, nofollow",
+  "Cache-Control": "no-cache",
+}
+
+const isSharePath = (path: string) =>
+  !path.includes("\\") && path.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..")
+
+const decodeBase64 = (base64: string) => {
+  try {
+    return Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))
+  } catch {
+    return null
+  }
+}
+
+const decodeFiles = (snapshot: typeof Snapshot.Type) => {
+  const paths = snapshot.files.map((file) => file.path)
+  if (!paths.every(isSharePath) || new Set(paths).size !== paths.length || !paths.includes(snapshot.entry)) return null
+  const files = []
+  for (const { path, type, base64 } of snapshot.files) {
+    const bytes = decodeBase64(base64)
+    if (!bytes) return null
+    files.push({ path, type, bytes })
+  }
+  return files
+}
+
+const decodePath = (segments: string[]) => {
+  try {
+    return segments.map(decodeURIComponent).join("/")
+  } catch {
+    return null
+  }
+}
+
+const deleteObjects = async (bucket: R2Bucket, prefix: string) => {
+  for (;;) {
+    const listed = await bucket.list({ prefix })
+    if (listed.objects.length > 0) await bucket.delete(listed.objects.map((object) => object.key))
+    if (!listed.truncated) return
+  }
+}
+
 export const bearer = (request: Request) => /^Bearer (\S+)$/.exec(request.headers.get("Authorization") ?? "")?.[1]
 
 const toHex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")
@@ -96,7 +161,7 @@ const page = (c: Context, html: string) => {
 
 const hostnameOf = (env: Env, host: Pick<Host, "id">) => `${host.id}.${env.TUNNEL_ZONE_NAME}`
 
-const fail = (c: Context, status: 400 | 401 | 403 | 404 | 409 | 410, error: string) => c.json({ error }, status)
+const fail = (c: Context, status: 400 | 401 | 403 | 404 | 409 | 410 | 413, error: string) => c.json({ error }, status)
 
 const body = async <A>(c: Context, schema: Schema.Decoder<A>) =>
   Schema.decodeUnknownOption(schema)(await c.req.json().catch(() => undefined))
@@ -143,6 +208,13 @@ export const makeApp = (deps: Deps) => {
     if (host.tunnelId) await api.deleteTunnel(host.tunnelId)
     await runStore(env.DB, (store) => store.deleteHost(host.id))
   }
+
+  app.use("*", async (c, next) => {
+    const url = new URL(c.req.url)
+    const onShareHost = url.origin === c.env.SHARE_ORIGIN
+    if (onShareHost !== url.pathname.startsWith("/s/")) return c.text("Not found", 404)
+    await next()
+  })
 
   app.use("/v1/*", (c, next) =>
     cors({
@@ -492,6 +564,98 @@ export const makeApp = (deps: Deps) => {
     const credentialHash = await sha256(credential)
     const set = await runStore(c.env.DB, (store) => store.setDeviceKey(credentialHash, input.value.key))
     return set ? c.body(null, 204) : fail(c, 401, "Sign in first.")
+  })
+
+  const shareLink = (c: Context<App>, share: Pick<Share, "id" | "updatedAt">) => ({
+    url: new URL(`/s/${share.id}/`, c.env.SHARE_ORIGIN).href,
+    updatedAt: new Date(share.updatedAt).toISOString(),
+  })
+
+  const sharedArtifact = async (c: Context<App>) => {
+    const userId = await verifyUser(c)
+    if (!userId) return fail(c, 401, "Sign in first.")
+    const artifactId = c.req.param("artifactId") ?? ""
+    if (!ARTIFACT_ID.test(artifactId)) return fail(c, 400, "Send an artifact id of 1 to 64 letters, digits, _ or -.")
+    return { userId, artifactId }
+  }
+
+  app.get("/v1/shares/:artifactId", async (c) => {
+    const artifact = await sharedArtifact(c)
+    if (artifact instanceof Response) return artifact
+    const share = await runStore(c.env.DB, (store) => store.shareOfArtifact(artifact))
+    if (Option.isNone(share)) return fail(c, 404, "This artifact is not shared.")
+    return c.json(shareLink(c, share.value))
+  })
+
+  app.put("/v1/shares/:artifactId", async (c) => {
+    const artifact = await sharedArtifact(c)
+    if (artifact instanceof Response) return artifact
+    if (Number(c.req.header("Content-Length") ?? 0) > MAX_SHARE_BODY_BYTES) return fail(c, 413, SHARE_TOO_LARGE)
+    const input = await body(c, Snapshot)
+    if (Option.isNone(input)) return fail(c, 400, SEND_SNAPSHOT)
+    const files = decodeFiles(input.value)
+    if (!files) return fail(c, 400, SEND_SNAPSHOT)
+    if (files.reduce((total, file) => total + file.bytes.length, 0) > MAX_SHARE_BYTES) {
+      return fail(c, 413, SHARE_TOO_LARGE)
+    }
+
+    const existing = Option.getOrNull(await runStore(c.env.DB, (store) => store.shareOfArtifact(artifact)))
+    const now = deps.now()
+    const share = {
+      id: existing?.id ?? toBase64Url(deps.random(16)),
+      title: input.value.title,
+      entry: input.value.entry,
+      revision: deps.random(6).reduce((value, byte) => value * 256 + byte, 0),
+      updatedAt: now,
+    }
+    const prefix = `${share.id}/${share.revision}/`
+    try {
+      await Promise.all(
+        files.map((file) =>
+          c.env.SHARES.put(prefix + file.path, file.bytes, { httpMetadata: { contentType: file.type } }),
+        ),
+      )
+    } catch (error) {
+      await deleteObjects(c.env.SHARES, prefix)
+      throw error
+    }
+    const stored = await runStore(c.env.DB, (store) =>
+      existing
+        ? store.replaceShare(share, existing.revision)
+        : store.createShare({ ...share, ...artifact, createdAt: now }),
+    )
+    if (!stored) {
+      await deleteObjects(c.env.SHARES, prefix)
+      return fail(c, 409, "The share changed while this upload ran. Share the artifact again.")
+    }
+    if (existing) await deleteObjects(c.env.SHARES, `${share.id}/${existing.revision}/`)
+    return c.json(shareLink(c, share))
+  })
+
+  app.delete("/v1/shares/:artifactId", async (c) => {
+    const artifact = await sharedArtifact(c)
+    if (artifact instanceof Response) return artifact
+    const deleted = await runStore(c.env.DB, (store) => store.deleteShare(artifact))
+    if (Option.isSome(deleted)) await deleteObjects(c.env.SHARES, `${deleted.value.id}/`)
+    return c.body(null, 204)
+  })
+
+  app.get("/s/:id", (c) => c.redirect(`${new URL(c.req.url).pathname}/`, 308))
+
+  app.get("/s/:id/*", async (c) => {
+    const [, , id = "", ...segments] = new URL(c.req.url).pathname.split("/")
+    const path = decodePath(segments)
+    const share = Option.getOrNull(await runStore(c.env.DB, (store) => store.shareById(id)))
+    if (!share || path === null) return c.text("Not found", 404)
+    const key = `${share.id}/${share.revision}/${path === "" ? share.entry : path}`
+    const object = await c.env.SHARES.get(key, { onlyIf: c.req.raw.headers })
+    if (!object) return c.text("Not found", 404)
+    const headers = {
+      ...SHARED_FILE_HEADERS,
+      "Content-Type": object.httpMetadata?.contentType ?? "application/octet-stream",
+      ETag: object.httpEtag,
+    }
+    return "body" in object ? new Response(object.body, { headers }) : new Response(null, { status: 304, headers })
   })
 
   app.get("/v1/config", (c) => c.json({ clerkPublishableKey: c.env.CLERK_PUBLISHABLE_KEY }))

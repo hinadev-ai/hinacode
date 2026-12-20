@@ -35,6 +35,7 @@ describe("useDrafts", () => {
       workspace: null,
       comments: [],
       quotes: [],
+      raceContenders: [],
     })
     expect(draftOf("b")).toStrictEqual(emptyDraft)
   })
@@ -76,6 +77,7 @@ describe("useDrafts", () => {
       workspace: null,
       comments: [],
       quotes: [],
+      raceContenders: [],
     })
     expect(draftOf("a")).toStrictEqual(emptyDraft)
   })
@@ -102,6 +104,7 @@ describe("useDrafts", () => {
       workspace: null,
       comments: [],
       quotes: [],
+      raceContenders: [],
     })
   })
 

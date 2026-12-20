@@ -163,6 +163,7 @@ const turnHomes: Array<AccountHome | null> = []
 const turnResumes: Array<{ readonly resumeSessionId: string | null; readonly forkAt: string | null }> = []
 const turnPrompts: Array<string> = []
 const openedWindows: Array<{ readonly threadId: string; readonly url: string }> = []
+const threadWindows = new Set<string>()
 
 let copySessionFails = false
 let copySessionPause: {
@@ -398,7 +399,12 @@ beforeAll(async () => {
     "init",
   ])
   runtime = ManagedRuntime.make(makeLayer(join(dir, "hinacode.sqlite")))
-  registerIpc(runtime, appUrl, (threadId, url) => openedWindows.push({ threadId, url }))
+  registerIpc(runtime, appUrl, {
+    openPullRequest: (threadId, url) => openedWindows.push({ threadId, url }),
+    openThread: (threadId) => threadWindows.add(threadId),
+    closeThread: (threadId) => threadWindows.delete(threadId),
+    threadIds: () => [...threadWindows],
+  })
 })
 
 afterAll(async () => {
@@ -487,6 +493,13 @@ describe("rpc contract", () => {
       failure(await invoke("windows.openPullRequest", payload, { url: "https://evil.example/", parent: null })).tag,
     ).toBe("UntrustedSender")
     expect(openedWindows).toStrictEqual([payload])
+  })
+
+  test("opens, lists and closes a thread window", async () => {
+    result(await invoke("windows.openThread", { threadId: "t1" }))
+    expect(result(await invoke("windows.threads", undefined))).toStrictEqual(["t1"])
+    result(await invoke("windows.closeThread", { threadId: "t1" }))
+    expect(result(await invoke("windows.threads", undefined))).toStrictEqual([])
   })
 
   test("answers an unknown method and a payload outside the contract with a schema error", async () => {

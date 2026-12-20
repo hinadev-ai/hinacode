@@ -25,6 +25,7 @@ export const thread: Thread = {
   sortIndex: 0,
   pinnedAt: null,
   settledAt: null,
+  turnEndedAt: null,
   snoozedUntil: null,
   queue: [],
   scheduled: [],

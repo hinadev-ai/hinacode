@@ -77,7 +77,11 @@ function stripIndent(line: string, indent: number) {
   return line.slice(start)
 }
 
+const REWRITE_CACHE_LIMIT = 256
+const rewriteCache = new Map<string, string>()
+
 function liftFencesOutOfLists(markdown: string) {
+  if (!markdown.includes("```") && !markdown.includes("~~~")) return markdown
   if (!INDENTED_FENCE.test(markdown)) return markdown
   let inList = false
   let fence: { marker: string; indent: number } | null = null
@@ -104,14 +108,26 @@ function liftFencesOutOfLists(markdown: string) {
 }
 
 export function rewriteMarkdownExtras(text: string) {
+  const cached = rewriteCache.get(text)
+  if (cached !== undefined) {
+    rewriteCache.delete(text)
+    rewriteCache.set(text, cached)
+    return cached
+  }
   const markdown = liftFencesOutOfLists(text)
   const hasBareUrls = /https?:\/\//i.test(markdown)
-  const labelsFences = BARE_FENCE.test(markdown)
+  const labelsFences = (markdown.includes("```") || markdown.includes("~~~")) && BARE_FENCE.test(markdown)
   const rewritten =
     hasBareUrls || labelsFences
       ? mapProseLines(markdown, (line) => (hasBareUrls ? outsideCode(line, rewriteBareUrls) : line), labelBareFence)
       : markdown
-  return rewriteKeysAndFootnotes(rewritten)
+  const result = rewriteKeysAndFootnotes(rewritten)
+  if (rewriteCache.size >= REWRITE_CACHE_LIMIT) {
+    const oldest = rewriteCache.keys().next().value
+    if (oldest !== undefined) rewriteCache.delete(oldest)
+  }
+  rewriteCache.set(text, result)
+  return result
 }
 
 function rewriteKeysAndFootnotes(markdown: string) {

@@ -24,7 +24,7 @@ import { environmentName, useClouds, useThreadEnvironment } from "../../lib/envi
 import { errorMessage } from "../../lib/errorMessage.ts"
 import { formatRelativeTime } from "../../lib/relativeTime.ts"
 import { useArtifactTheme } from "../../lib/artifactTheme.ts"
-import { artifactsAtom, callPromise } from "../../lib/rpc.ts"
+import { artifactsAtom, callPromise, relayAccountAtom } from "../../lib/rpc.ts"
 import { useNow } from "../../lib/useNow.ts"
 import { m } from "../../paraglide/messages.js"
 import { getLocale } from "../../paraglide/runtime.js"
@@ -49,6 +49,7 @@ import { SkeletonList } from "../ui/skeleton.tsx"
 import { liveDocument, liveDocumentKey } from "../documentEditor/liveDocuments.ts"
 import { Section, ViewBody } from "./Section.tsx"
 import { ArtifactKindIcon } from "./ArtifactKindIcon.tsx"
+import { ArtifactSharePopover } from "./ArtifactSharePopover.tsx"
 import { useArtifactData } from "./artifactDataBridge.ts"
 import { resourceUrl, servedSandbox } from "../../lib/resourceUrl.ts"
 import { inBrowser } from "../../lib/runtime.ts"
@@ -112,6 +113,7 @@ export function ArtifactsHeader({ thread }: { thread: Thread }) {
           <AtIcon aria-hidden />
         </Button>
       )}
+      {!inBrowser() && <ArtifactSharePopover artifact={selected} />}
       {!inBrowser() && exportable(selected) && <ExportMenu artifact={selected} />}
     </div>
   )
@@ -476,12 +478,16 @@ function ArtifactRow({ threadId, artifact }: { threadId: string; artifact: Artif
   const readable = useReadableByAgent(threadId, artifact)
   const now = useNow()
   const updated = formatRelativeTime(artifact.updatedAt, now, getLocale())
-  const remove = () =>
-    callPromise("artifacts.delete", { id: artifact.id }, { environment: artifact.environmentId })
-      .then(() => toast(m.artifacts_deleted({ title: artifact.title })))
-      .catch((cause: unknown) =>
-        toast.error(m.artifacts_delete_failed({ title: artifact.title, message: errorMessage(cause) })),
-      )
+  const signedIn = AsyncResult.getOrElse(useAtomValue(relayAccountAtom), () => null)?.state === "signedIn"
+  const remove = async () => {
+    try {
+      if (signedIn) await callPromise("artifactShares.stop", { artifactId: artifact.id })
+      await callPromise("artifacts.delete", { id: artifact.id }, { environment: artifact.environmentId })
+      toast(m.artifacts_deleted({ title: artifact.title }))
+    } catch (cause) {
+      toast.error(m.artifacts_delete_failed({ title: artifact.title, message: errorMessage(cause) }))
+    }
+  }
   return (
     <ContextMenu>
       <ContextMenuTrigger render={<li />}>

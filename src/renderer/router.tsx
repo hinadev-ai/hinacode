@@ -7,15 +7,22 @@ import {
 } from "@tanstack/react-router"
 import { Schema } from "effect"
 import { ProviderId } from "../shared/agent.ts"
+import { threadWindowEntry } from "../shared/threadWindows.ts"
 import { AppShell } from "./components/AppShell.tsx"
+import { ThreadWindowShell } from "./components/ThreadWindowShell.tsx"
 import { registry } from "./lib/registry.ts"
 import { settingsAtom } from "./lib/rpc.ts"
+import { windowRole } from "./lib/windowEntry.ts"
 import { HomeRoute } from "./routes/home.tsx"
 import { ThreadRoute } from "./routes/thread.tsx"
 
 const isProviderId = Schema.is(ProviderId)
 
-const rootRoute = createRootRoute({ component: AppShell })
+const threadWindowId = windowRole.kind === "thread" ? windowRole.threadId : null
+
+const ThreadWindowRoot = () => (threadWindowId === null ? null : <ThreadWindowShell threadId={threadWindowId} />)
+
+const rootRoute = createRootRoute({ component: threadWindowId === null ? AppShell : ThreadWindowRoot })
 
 const homeRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: HomeRoute })
 
@@ -53,10 +60,15 @@ const LOCATION_KEY = "hinacode.location"
 
 export const router = createRouter({
   routeTree: rootRoute.addChildren([homeRoute, threadRoute, settingsRoute, pullRequestsRoute]),
-  history: createMemoryHistory({ initialEntries: [localStorage.getItem(LOCATION_KEY) ?? "/"] }),
+  history: createMemoryHistory({
+    initialEntries: [
+      threadWindowId === null ? (localStorage.getItem(LOCATION_KEY) ?? "/") : threadWindowEntry(threadWindowId),
+    ],
+  }),
 })
 
-router.subscribe("onResolved", ({ toLocation }) => localStorage.setItem(LOCATION_KEY, toLocation.href))
+if (threadWindowId === null)
+  router.subscribe("onResolved", ({ toLocation }) => localStorage.setItem(LOCATION_KEY, toLocation.href))
 
 declare module "@tanstack/react-router" {
   interface Register {

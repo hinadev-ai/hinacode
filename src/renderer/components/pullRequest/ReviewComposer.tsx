@@ -17,9 +17,9 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "../ui/alert-dialog.tsx"
+import { ChordKeys } from "../ChordKeys.tsx"
 import { Button } from "../ui/button.tsx"
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx"
-import { Textarea } from "../ui/textarea.tsx"
 import { ChatIcon, CheckIcon } from "@hinacode/icons"
 import { useCanWrite, useGitHubLogin, useLoadedHead, usePanelScope } from "./panelScope.ts"
 
@@ -129,7 +129,11 @@ export function ReviewComposer({
             </span>
           )}
         </PopoverTrigger>
-        <PopoverContent side="top" align="end" className="w-96 max-w-[calc(100vw-2rem)]">
+        <PopoverContent
+          side="top"
+          align="end"
+          className="w-md max-w-[calc(100vw-2rem)] gap-0 rounded-2xl p-0 has-[textarea:focus-visible]:ring-ring/60"
+        >
           <CommentComposer pullRequest={pullRequest} onSent={() => onOpenChange(false)} />
         </PopoverContent>
       </Popover>
@@ -190,8 +194,8 @@ function CommentComposer({ pullRequest, onSent }: { pullRequest: PullRequestDeta
   const submit = () => (drafts.length > 0 ? review("comment") : post())
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <Textarea
+    <div className="flex flex-col">
+      <textarea
         value={body}
         onChange={(event) => updatePullRequestView(url, { comment: event.target.value })}
         onKeyDown={(event) => {
@@ -201,19 +205,17 @@ function CommentComposer({ pullRequest, onSent }: { pullRequest: PullRequestDeta
         }}
         placeholder={placeholder}
         aria-label={placeholder}
-        className="max-h-48 text-xs"
+        className="field-sizing-content max-h-64 min-h-[calc(3lh+1.25rem)] w-full resize-none bg-transparent px-3.5 pt-3 pb-2 text-sm outline-none placeholder:text-muted-foreground/70"
       />
       {error && (
-        <p role="alert" className="text-xs wrap-anywhere text-destructive">
+        <p role="alert" className="px-3.5 pb-2 text-xs wrap-anywhere text-destructive">
           {error}
         </p>
       )}
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        {drafts.length > 0 && (
-          <>
-            <span className="me-auto text-xs text-muted-foreground tabular-nums">
-              {m.pr_review_pending_count({ count: drafts.length })}
-            </span>
+      <div className="flex flex-wrap items-center justify-end gap-1.5 px-2.5 pb-2.5">
+        {drafts.length > 0 ? (
+          <span className="me-auto flex items-center gap-0.5 ps-1 text-xs text-muted-foreground">
+            <span className="tabular-nums">{m.pr_review_pending_count({ count: drafts.length })}</span>
             <Button
               size="xs"
               variant="ghost"
@@ -222,13 +224,17 @@ function CommentComposer({ pullRequest, onSent }: { pullRequest: PullRequestDeta
             >
               {m.pr_review_discard()}
             </Button>
-          </>
+          </span>
+        ) : (
+          <span className="me-auto ps-1">
+            <ChordKeys chord="Mod+Enter" />
+          </span>
         )}
         {canReview && (
           <>
             <Button
               size="xs"
-              variant="outline"
+              variant="ghost"
               disabled={empty || pending || stale}
               onClick={() => review("requestChanges")}
             >
@@ -240,11 +246,11 @@ function CommentComposer({ pullRequest, onSent }: { pullRequest: PullRequestDeta
           </>
         )}
         {drafts.length > 0 ? (
-          <Button size="xs" disabled={pending} onClick={() => review("comment")}>
+          <Button size="xs" disabled={pending} onClick={() => review("comment")} title={m.comment_submit_hint()}>
             {m.pr_submit_review()}
           </Button>
         ) : (
-          <Button size="xs" disabled={empty || pending} onClick={post}>
+          <Button size="xs" disabled={empty || pending} onClick={post} title={m.comment_submit_hint()}>
             {m.pr_comment_submit()}
           </Button>
         )}

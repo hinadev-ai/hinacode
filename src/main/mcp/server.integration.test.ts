@@ -1,4 +1,5 @@
 import * as SourceControl from "../services/SourceControl.ts"
+import { execFileSync } from "node:child_process"
 import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { readFile, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -38,6 +39,8 @@ import * as Artifacts from "../services/Artifacts.ts"
 import * as Attachments from "../services/Attachments.ts"
 import * as AgentAccounts from "../services/AgentAccounts.ts"
 import * as BotItems from "../services/BotItems.ts"
+import * as Routines from "../services/routines/Routines.ts"
+import { Scheduler } from "../services/Scheduler.ts"
 import { AgentRunner, layer as runnerLayer } from "../services/AgentRunner.ts"
 import { ThreadNaming } from "../services/ThreadNaming.ts"
 import { Events, PushBroadcast } from "../services/Events.ts"
@@ -244,7 +247,10 @@ const domain = Layer.mergeAll(
   linearLayer.pipe(Layer.provide(core)),
   RemoteAccessLayer.pipe(Layer.provide(core)),
 )
-const agents = BotItems.layer.pipe(Layer.provideMerge(runnerLayer.pipe(Layer.provideMerge(domain))))
+const idleScheduler = Layer.succeed(Scheduler, { put: () => Effect.void, remove: () => Effect.void })
+const agents = Layer.mergeAll(BotItems.layer, Routines.layer.pipe(Layer.provide(idleScheduler))).pipe(
+  Layer.provideMerge(runnerLayer.pipe(Layer.provideMerge(domain))),
+)
 const testLayer = Layer.mergeAll(
   serverLayer.pipe(Layer.provide(Layer.mergeAll(agents, stubs, Layer.mock(Settle, {})))),
   agents,
@@ -1450,6 +1456,17 @@ layer(testLayer)("bot workers", (it) => {
         project: `demo (${repoB})`,
       })
       expect(listed.some((thread) => thread.id === b)).toBe(false)
+
+      yield* threads.archive(bot)
+      const { projectId } = yield* threads.get(bot)
+      const fresh = yield* threads.create({
+        projectId,
+        title: "After a reset",
+        provider: "claude",
+        model: "claude-opus-5-5",
+      })
+      expect((yield* callFrom(fresh.id, "list_threads")).text).toContain(worker)
+      expect((yield* callFrom(fresh.id, "stop_thread", { threadId: worker })).isError).toBe(false)
       yield* (yield* AgentRunner).interrupt(worker)
     }),
   )
@@ -1471,6 +1488,10 @@ layer(testLayer)("bot workers", (it) => {
       })
       expect(notFolder.isError).toBe(true)
       expect(notFolder.text).toContain("not a folder project")
+
+      const unplaced = yield* callFrom(bot.threadId, "create_thread", { title: "t", prompt: "p" })
+      expect(unplaced.isError).toBe(true)
+      expect(unplaced.text).toContain("Pass `project`")
 
       const missing = yield* callFrom(bot.threadId, "create_thread", {
         title: "t",
@@ -1593,6 +1614,70 @@ layer(testLayer)("bot items", (it) => {
         expect(result.isError).toBe(true)
         expect(result.text).toContain("only in a bot")
       }
+    }),
+  )
+})
+
+const seedGitThread = Effect.suspend(() => {
+  const rootPath = mkdtempSync(join(repos, "git-"))
+  const git = (...args: Array<string>) => execFileSync("git", ["-C", rootPath, ...args])
+  git("init", "-q")
+  git("-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "init")
+  return seedThread({ rootPath })
+})
+
+const listRoutinesFrom = (threadId: string) =>
+  Effect.map(callFrom(threadId, "list_routines"), ({ text }) => JSON.parse(text) as Array<Record<string, unknown>>)
+
+layer(testLayer)("routines", (it) => {
+  it.effect("a thread schedules a routine in its project with its own model, then changes, runs and deletes it", () =>
+    Effect.gen(function* () {
+      const { b } = yield* Seeded
+      const a = (yield* seedGitThread).threadId
+      const created = yield* callFrom(a, "save_routine", {
+        name: "Morning CI",
+        prompt: "Reply green",
+        cron: "0 9 * * 1-5",
+        timezone: "Asia/Tokyo",
+      })
+      expect(created.isError).toBe(false)
+
+      const [routine] = yield* listRoutinesFrom(a)
+      expect(routine).toMatchObject({
+        name: "Morning CI",
+        enabled: true,
+        provider: "claude",
+        model: "m",
+        schedule: { cron: "0 9 * * 1-5", timezone: "Asia/Tokyo" },
+        nextRunAt: expect.any(String),
+      })
+      const id = String(routine?.["id"])
+      expect(yield* listRoutinesFrom(b)).toStrictEqual([])
+      for (const [name, args] of [
+        ["save_routine", { id, enabled: false }],
+        ["run_routine", { id }],
+        ["delete_routine", { id }],
+      ] as const) {
+        expect(yield* callFrom(b, name, args)).toMatchObject({ isError: true, text: expect.stringContaining(id) })
+      }
+
+      yield* callFrom(a, "save_routine", { id, cron: null })
+      expect(yield* listRoutinesFrom(a)).toStrictEqual([expect.objectContaining({ schedule: null, nextRunAt: null })])
+
+      const ran = yield* callFrom(a, "run_routine", { id })
+      expect(ran).toMatchObject({ isError: false, text: expect.stringContaining("@thread:") })
+
+      yield* callFrom(a, "delete_routine", { id })
+      expect(yield* listRoutinesFrom(a)).toStrictEqual([])
+    }),
+  )
+
+  it.effect("refuses a schedule that never runs and names the problem", () =>
+    Effect.gen(function* () {
+      const { a } = yield* Seeded
+      const result = yield* callFrom(a, "save_routine", { name: "Never", prompt: "x", cron: "0 9 31 2 *" })
+      expect(result).toMatchObject({ isError: true, text: expect.stringContaining("0 9 31 2 *") })
+      expect(yield* listRoutinesFrom(a)).not.toContainEqual(expect.objectContaining({ name: "Never" }))
     }),
   )
 })

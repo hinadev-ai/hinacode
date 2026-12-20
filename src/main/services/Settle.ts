@@ -11,6 +11,7 @@ import { PullRequests } from "./PullRequests.ts"
 import { Scratch } from "./Scratch.ts"
 import { Settings } from "./Settings.ts"
 import { Terminals } from "./Terminals.ts"
+import { Projects } from "./Projects.ts"
 import { Threads } from "./Threads.ts"
 import { forkPullRequestBranch, Worktrees } from "./Worktrees.ts"
 
@@ -60,6 +61,7 @@ const make = Effect.gen(function* () {
   const settings = yield* Settings
   const sql = yield* SqlClient.SqlClient
   const threads = yield* Threads
+  const projects = yield* Projects
   const pullRequests = yield* PullRequests
   const sourceControl = yield* SourceControl
   const events = yield* Events
@@ -92,10 +94,12 @@ const make = Effect.gen(function* () {
 
   const settle = (threadId: string) =>
     Effect.gen(function* () {
-      if (isThreadBusy((yield* threads.get(threadId)).status)) return yield* new ThreadBusyError({ id: threadId })
+      const current = yield* threads.get(threadId)
+      if (isThreadBusy(current.status)) return yield* new ThreadBusyError({ id: threadId })
       const settled = yield* runner.release(
         threadId,
         stopProcesses(threadId).pipe(
+          Effect.andThen(current.worktreeId === null ? Effect.void : worktrees.runSettleScript(current.worktreeId)),
           Effect.andThen(threads.settle(threadId)),
           Effect.tap(() => scratch.removeTmp(threadId)),
         ),
@@ -106,11 +110,13 @@ const make = Effect.gen(function* () {
 
   const settleWhile = (threadId: string, isStillDue: (thread: Thread) => boolean) =>
     Effect.gen(function* () {
-      if (!isStillDue(yield* threads.get(threadId))) return
+      const current = yield* threads.get(threadId)
+      if (!isStillDue(current)) return
       const settled = Option.flatten(
         yield* runner.release(
           threadId,
           stopProcesses(threadId).pipe(
+            Effect.andThen(current.worktreeId === null ? Effect.void : worktrees.runSettleScript(current.worktreeId)),
             Effect.andThen(threads.settleIf(threadId, isStillDue)),
             Effect.tap(Option.match({ onNone: () => Effect.void, onSome: () => scratch.removeTmp(threadId) })),
           ),
@@ -223,7 +229,12 @@ const make = Effect.gen(function* () {
       )
     }
     if (archive.archiveAfterSettledDays !== null) {
-      yield* Effect.forEach(all, (thread) => archiveIfSettledLong(thread, now), { discard: true })
+      const bots = new Set((yield* projects.list).filter(({ kind }) => kind === "bot").map(({ id }) => id))
+      yield* Effect.forEach(
+        all.filter((thread) => !bots.has(thread.projectId)),
+        (thread) => archiveIfSettledLong(thread, now),
+        { discard: true },
+      )
     }
   }).pipe(Effect.catchCause((cause) => Effect.logWarning("auto settle sweep failed", cause)))
 

@@ -2,6 +2,7 @@ import { useNavigate, useRouter, useSearch } from "@tanstack/react-router"
 import { useState } from "react"
 import { usePanelLayout } from "../../lib/panelLayout.ts"
 import { SIDEBAR_BOUNDS, SIDEBAR_DEFAULT_WIDTH } from "../../lib/panelSize.ts"
+import { inBrowser } from "../../lib/runtime.ts"
 import { m } from "../../paraglide/messages.js"
 import { useUi } from "../../stores/ui.ts"
 import { WorkspaceSash } from "../WorkspaceSash.tsx"
@@ -17,6 +18,8 @@ import {
   FlaskIcon,
   type IconComponent,
   KeyboardIcon,
+  LinkIcon,
+  PackageIcon,
   PaletteIcon,
   PlugIcon,
   ServerIcon,
@@ -31,6 +34,7 @@ interface SettingsPage {
   readonly icon: IconComponent
   readonly keywords: ReadonlyArray<() => string>
   readonly fill?: boolean
+  readonly desktopOnly?: boolean
 }
 
 const settingsPages: ReadonlyArray<SettingsPage> = [
@@ -129,6 +133,24 @@ const settingsPages: ReadonlyArray<SettingsPage> = [
     keywords: [m.environment_relay_title, m.environment_pairing_url_label, m.settings_remote, m.remote_enable_label],
   },
   {
+    id: "sandboxes",
+    scope: "app",
+    desktopOnly: true,
+    label: m.settings_sandboxes,
+    description: m.sandboxes_description,
+    icon: PackageIcon,
+    keywords: [m.settings_boat_key_label, m.sandboxes_instabox_key_label, m.sandboxes_new_machine],
+  },
+  {
+    id: "apps",
+    scope: "app",
+    desktopOnly: true,
+    label: m.apps_title,
+    description: m.apps_description,
+    icon: LinkIcon,
+    keywords: [m.apps_url_label, m.apps_connect_title, m.apps_connected_title],
+  },
+  {
     id: "experimental",
     scope: "environment",
     label: m.settings_experimental,
@@ -138,8 +160,13 @@ const settingsPages: ReadonlyArray<SettingsPage> = [
   },
 ]
 
-export const settingsPageOf = (id: string | undefined) =>
-  settingsPages.find((page) => page.id === id) ?? settingsPages[0]!
+export const visibleSettingsPages = () =>
+  inBrowser() ? settingsPages.filter((page) => !page.desktopOnly) : settingsPages
+
+export const settingsPageOf = (id: string | undefined) => {
+  const pages = visibleSettingsPages()
+  return pages.find((page) => page.id === id) ?? pages[0]!
+}
 
 export function useLeaveSettings() {
   const navigate = useNavigate()
@@ -156,9 +183,9 @@ interface SearchResult {
   readonly setting?: string
 }
 
-const search = (query: string): ReadonlyArray<SearchResult> => {
+const search = (pages: ReadonlyArray<SettingsPage>, query: string): ReadonlyArray<SearchResult> => {
   const matches = (text: string) => text.toLocaleLowerCase().includes(query)
-  return settingsPages.flatMap((page) =>
+  return pages.flatMap((page) =>
     matches(page.label())
       ? [{ page }]
       : page.keywords
@@ -181,8 +208,8 @@ export function SettingsNav() {
   const setSidebarWidth = useUi((state) => state.setSidebarWidth)
   const [query, setQuery] = useState("")
   const trimmed = query.trim().toLocaleLowerCase()
-  const results: ReadonlyArray<SearchResult> =
-    trimmed === "" ? settingsPages.map((page) => ({ page })) : search(trimmed)
+  const pages = visibleSettingsPages()
+  const results: ReadonlyArray<SearchResult> = trimmed === "" ? pages.map((page) => ({ page })) : search(pages, trimmed)
 
   return (
     <nav

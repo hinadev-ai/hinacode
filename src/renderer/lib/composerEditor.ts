@@ -8,19 +8,24 @@ import {
   type ViewUpdate,
   WidgetType,
 } from "@codemirror/view"
+import type { ReactNode } from "react"
 import type { AgentCommand } from "../../shared/agent.ts"
 import { type KnownTokens, quoteContentStart } from "../../shared/composerSyntax.ts"
-import { chipIconClass, chipIconShape, commandChipClass } from "../components/CommandChip.tsx"
+import { type Mention, type MentionKind, mentionToken } from "../../shared/mentions.ts"
+import { chipClass, chipIconClass, chipIconShape } from "../components/CommandChip.tsx"
 import { codeRuns, highlighterFor, type Loaded } from "./codeTokens.ts"
 import { composerMarks } from "./composerMarks.ts"
 import { iconDom } from "./iconDom.ts"
 
+export interface MentionChip extends Mention {
+  readonly label: string
+  readonly icon: ReactNode
+}
+
 interface ComposerConfig {
   readonly commands: ReadonlyArray<AgentCommand>
   readonly files: ReadonlyArray<string>
-  readonly threadIds: ReadonlyArray<string>
-  readonly terminalIds: ReadonlyArray<string>
-  readonly artifactIds: ReadonlyArray<string>
+  readonly mentions: ReadonlyArray<MentionChip>
   readonly placeholder: string
   readonly codeTheme: string | undefined
   readonly scheme: "dark" | "light"
@@ -28,21 +33,34 @@ interface ComposerConfig {
 
 interface Config extends ComposerConfig {
   readonly known: KnownTokens
+  readonly mentionsByToken: ReadonlyMap<string, MentionChip>
 }
+
+const mentionIds = (mentions: ReadonlyArray<MentionChip>, kind: MentionKind) =>
+  new Set(mentions.filter((mention) => mention.kind === kind).map((mention) => mention.id))
 
 const withKnown = (config: ComposerConfig): Config => ({
   ...config,
   known: {
     commands: new Set(config.commands.map((command) => command.trigger + command.name)),
     files: new Set(config.files),
-    threads: new Set(config.threadIds),
-    terminals: new Set(config.terminalIds),
-    artifacts: new Set(config.artifactIds),
+    threads: mentionIds(config.mentions, "thread"),
+    terminals: mentionIds(config.mentions, "terminal"),
+    artifacts: mentionIds(config.mentions, "artifact"),
   },
+  mentionsByToken: new Map(config.mentions.map((mention) => [mentionToken(mention), mention])),
 })
 
-const sameStrings = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
-  a === b || (a.length === b.length && a.every((item, index) => item === b[index]))
+const sameMentions = (a: ReadonlyArray<MentionChip>, b: ReadonlyArray<MentionChip>) =>
+  a === b ||
+  (a.length === b.length &&
+    a.every(
+      (item, index) =>
+        item.kind === b[index]?.kind &&
+        item.id === b[index]?.id &&
+        item.label === b[index]?.label &&
+        item.icon === b[index]?.icon,
+    ))
 
 const sameCommands = (a: ReadonlyArray<AgentCommand>, b: ReadonlyArray<AgentCommand>) =>
   a === b ||
@@ -61,9 +79,7 @@ const sameConfig = (a: ComposerConfig, b: ComposerConfig) =>
   a.placeholder === b.placeholder &&
   a.codeTheme === b.codeTheme &&
   a.scheme === b.scheme &&
-  sameStrings(a.threadIds, b.threadIds) &&
-  sameStrings(a.terminalIds, b.terminalIds) &&
-  sameStrings(a.artifactIds, b.artifactIds) &&
+  sameMentions(a.mentions, b.mentions) &&
   sameCommands(a.commands, b.commands)
 
 const setConfig = StateEffect.define<ComposerConfig>()
@@ -74,9 +90,7 @@ const configField = StateField.define<Config>({
     withKnown({
       commands: [],
       files: [],
-      threadIds: [],
-      terminalIds: [],
-      artifactIds: [],
+      mentions: [],
       placeholder: "",
       codeTheme: undefined,
       scheme: "dark",
@@ -89,32 +103,57 @@ export function setComposerConfig(view: EditorView, config: ComposerConfig) {
   if (!sameConfig(view.state.field(configField), config)) view.dispatch({ effects: setConfig.of(config) })
 }
 
-class ChipWidget extends WidgetType {
-  readonly command: AgentCommand
+interface Chip {
+  readonly kind: "command" | "mention"
+  readonly icon: ReactNode
+  readonly trigger: string
+  readonly label: string
+}
 
-  constructor(command: AgentCommand) {
+const commandChip = (command: AgentCommand): Chip => ({
+  kind: "command",
+  icon: chipIconShape(command),
+  trigger: command.trigger,
+  label: command.label ?? command.name,
+})
+
+const mentionChip = (mention: MentionChip): Chip => ({
+  kind: "mention",
+  icon: mention.icon,
+  trigger: "@",
+  label: mention.label,
+})
+
+class ChipWidget extends WidgetType {
+  readonly chip: Chip
+
+  constructor(chip: Chip) {
     super()
-    this.command = command
+    this.chip = chip
   }
 
   override eq(other: ChipWidget) {
     return (
-      other.command.trigger === this.command.trigger &&
-      other.command.name === this.command.name &&
-      other.command.label === this.command.label &&
-      other.command.builtin === this.command.builtin
+      other.chip.kind === this.chip.kind &&
+      other.chip.icon === this.chip.icon &&
+      other.chip.trigger === this.chip.trigger &&
+      other.chip.label === this.chip.label
     )
   }
 
   toDOM() {
     const chip = document.createElement("span")
-    chip.className = commandChipClass
-    chip.dataset["kind"] = "command"
-    const icon = iconDom(chipIconShape(this.command), { "aria-hidden": "true", className: chipIconClass })
+    chip.className = `${chipClass} max-w-64`
+    chip.dataset["kind"] = this.chip.kind
+    chip.title = this.chip.label
+    const icon = iconDom(this.chip.icon, { "aria-hidden": "true", className: chipIconClass })
     const trigger = document.createElement("span")
     trigger.className = "sr-only"
-    trigger.textContent = this.command.trigger
-    chip.append(icon, trigger, this.command.label ?? this.command.name)
+    trigger.textContent = this.chip.trigger
+    const label = document.createElement("span")
+    label.className = "truncate"
+    label.textContent = this.chip.label
+    chip.append(icon, trigger, label)
     return chip
   }
 }
@@ -171,10 +210,15 @@ function build(view: EditorView) {
   const chips: Array<Range<Decoration>> = []
   const atomic: Array<Range<Decoration>> = []
   for (const mark of composerMarks(text, config.known, config.commands, main.empty ? main.head : null)) {
+    const mention = mark.kind === "mention" ? config.mentionsByToken.get(text.slice(mark.from, mark.to)) : undefined
     if (mark.kind === "chip") {
-      const chip = Decoration.replace({ widget: new ChipWidget(mark.command) }).range(mark.from, mark.to)
+      const chip = Decoration.replace({ widget: new ChipWidget(commandChip(mark.command)) }).range(mark.from, mark.to)
       decorations.push(chip)
       chips.push(chip)
+      atomic.push(chip)
+    } else if (mark.kind === "mention" && mention !== undefined) {
+      const chip = Decoration.replace({ widget: new ChipWidget(mentionChip(mention)) }).range(mark.from, mark.to)
+      decorations.push(chip)
       atomic.push(chip)
     } else if (mark.kind === "dot") {
       const replaced = Decoration.replace({ widget: dot }).range(mark.from, mark.to)

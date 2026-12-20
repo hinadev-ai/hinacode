@@ -23,7 +23,10 @@ import {
   type ChangesScope,
   chatFolder,
   isThreadBusy,
+  MessagePart,
   QueuedMessage,
+  type RewindFilesMode,
+  type RewoundTurn,
   ScheduledMessage,
   Thread,
   type ThreadStatus,
@@ -34,12 +37,14 @@ import {
 import { parseGitHubRepository } from "../../shared/github.ts"
 import { nowIso } from "./clock.ts"
 import {
+  CheckpointExpiredError,
   type FolderMissingError,
   NotFoundError,
   type PersistenceError,
   persistence,
   PullRequestElsewhereError,
   type RootBusyError,
+  BotChatPendingError,
   ThreadBusyError,
   ThreadStartedError,
   type WorktreeBusyError,
@@ -53,7 +58,14 @@ import { GitHub, type GitHubError } from "./GitHub.ts"
 import { Projects } from "./Projects.ts"
 import { Scratch } from "./Scratch.ts"
 import { Secrets, threadSecretPrefix } from "./Secrets.ts"
-import { changedPaths, diffTrees, diffWorkingTree, snapshotWorkingTree } from "./workingTree.ts"
+import {
+  changedPaths,
+  diffTrees,
+  diffWorkingTree,
+  hasTreeObject,
+  restoreWorkingTree,
+  snapshotWorkingTree,
+} from "./workingTree.ts"
 import { Settings } from "./Settings.ts"
 import { Terminals } from "./Terminals.ts"
 import { makeActiveWorkspace } from "./workspace.ts"
@@ -85,9 +97,11 @@ interface CreateThread {
   readonly worktree?: { readonly branch: string; readonly baseRef: string } | undefined
   readonly createdBy?: string | undefined
   readonly parentId?: string | undefined
+  readonly raceId?: string | null | undefined
+  readonly accountId?: string | null | undefined
 }
 
-type DraftThread = Omit<CreateThread, "accessMode" | "worktree" | "createdBy" | "parentId">
+type DraftThread = Omit<CreateThread, "accessMode" | "worktree" | "createdBy" | "parentId" | "raceId" | "accountId">
 
 export interface ArchiveOptions {
   readonly discardChanges?: boolean
@@ -135,10 +149,20 @@ const startsWork = (from: ThreadStatus, to: ThreadStatus) =>
 const onlyArranges = (input: UpdateThread) =>
   Object.entries(input).every(([key, value]) => arranging.has(key) || value === undefined)
 
+type ArchiveError =
+  | PersistenceError
+  | NotFoundError
+  | CommandError
+  | WorktreeBusyError
+  | ThreadBusyError
+  | BotChatPendingError
+
 export class Threads extends Context.Service<
   Threads,
   {
     readonly list: Effect.Effect<ReadonlyArray<Thread>, PersistenceError>
+    readonly listByRace: (raceId: string) => Effect.Effect<ReadonlyArray<Thread>, PersistenceError>
+    readonly setRaceId: (id: string, raceId: string | null) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly onAccount: (accountId: string) => Effect.Effect<ReadonlyArray<Thread>, PersistenceError>
     readonly get: (id: string) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly create: (input: CreateThread) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError>
@@ -160,6 +184,10 @@ export class Threads extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<string>, PersistenceError | NotFoundError | FolderMissingError | CommandError>
     readonly started: (id: string) => Effect.Effect<boolean, PersistenceError>
     readonly draft: (input: DraftThread) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError>
+    readonly latestActive: (projectId: string) => Effect.Effect<Option.Option<Thread>, PersistenceError>
+    readonly latestActiveOrDraft: (
+      input: DraftThread,
+    ) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError>
     readonly promoteDraft: (id: string) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly prepareWorkspace: (
       id: string,
@@ -175,10 +203,7 @@ export class Threads extends Context.Service<
       | PullRequestElsewhereError
       | RootBusyError
     >
-    readonly archive: (
-      id: string,
-      options?: ArchiveOptions,
-    ) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError | WorktreeBusyError | ThreadBusyError>
+    readonly archive: (id: string, options?: ArchiveOptions) => Effect.Effect<Thread, ArchiveError>
     readonly archiveIf: <E>(
       id: string,
       stillDue: (thread: Thread) => Effect.Effect<boolean, E>,
@@ -187,7 +212,7 @@ export class Threads extends Context.Service<
       Option.Option<Thread>,
       E | PersistenceError | NotFoundError | CommandError | WorktreeBusyError | ThreadBusyError
     >
-    readonly unarchive: (id: string) => Effect.Effect<Thread, PersistenceError | NotFoundError>
+    readonly unarchive: (id: string) => Effect.Effect<Thread, ArchiveError>
     readonly settle: (id: string) => Effect.Effect<Thread, PersistenceError | NotFoundError | ThreadBusyError>
     readonly settleIf: (
       id: string,
@@ -221,14 +246,34 @@ export class Threads extends Context.Service<
       | PlatformError.PlatformError
       | ThreadBusyError
     >
+    readonly rewind: (input: {
+      readonly threadId: string
+      readonly messageId: string
+      readonly files: RewindFilesMode
+    }) => Effect.Effect<
+      RewoundTurn,
+      | PersistenceError
+      | NotFoundError
+      | FolderMissingError
+      | CommandError
+      | PlatformError.PlatformError
+      | ThreadBusyError
+      | CheckpointExpiredError
+    >
     readonly captureWorkingTree: (cwd: string) => Effect.Effect<string | null>
     readonly recordTurnBase: (input: {
       readonly threadId: string
       readonly tree: string | null
     }) => Effect.Effect<void, PersistenceError>
+    readonly recordTurnCheckpoint: (input: {
+      readonly threadId: string
+      readonly messageId: string
+      readonly baseTree: string
+    }) => Effect.Effect<void, PersistenceError>
     readonly recordTurnEnd: (input: {
       readonly threadId: string
       readonly tree: string | null
+      readonly messageId?: string | undefined
     }) => Effect.Effect<void, PersistenceError>
     readonly resetInterrupted: Effect.Effect<void, PersistenceError>
   }
@@ -259,6 +304,11 @@ const make = Effect.gen(function* () {
     execute: () =>
       sql`SELECT * FROM thread WHERE side_of IS NULL AND ${sql.in("provider", [...ProviderId.literals])} ORDER BY project_id, sort_index`,
   })
+  const findByRace = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: ThreadRow,
+    execute: (raceId) => sql`SELECT * FROM thread WHERE race_id = ${raceId} ORDER BY created_at, rowid`,
+  })
   const findOnAccount = SqlSchema.findAll({
     Request: Schema.String,
     Result: ThreadRow,
@@ -274,6 +324,23 @@ const make = Effect.gen(function* () {
     Result: ThreadRow,
     execute: (projectId) =>
       sql`SELECT * FROM thread WHERE project_id = ${projectId} AND status = 'draft' AND created_by = 'user' ORDER BY created_at DESC LIMIT 1`,
+  })
+  const findLatestActive = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: ThreadRow,
+    execute: (projectId) => sql`
+      SELECT * FROM thread
+      WHERE project_id = ${projectId} AND side_of IS NULL AND status NOT IN ('draft', 'archived')
+      ORDER BY created_at DESC, rowid DESC LIMIT 1
+    `,
+  })
+  const findOtherBotChats = SqlSchema.findAll({
+    Request: Schema.Struct({ id: Schema.String, projectId: Schema.String }),
+    Result: ThreadRow,
+    execute: ({ id, projectId }) => sql`
+      SELECT * FROM thread
+      WHERE project_id = ${projectId} AND id != ${id} AND side_of IS NULL AND status NOT IN ('draft', 'archived')
+    `,
   })
   const findSidechat = SqlSchema.findOneOption({
     Request: Schema.String,
@@ -306,6 +373,63 @@ const make = Effect.gen(function* () {
     Request: Schema.String,
     Result: Schema.Struct({ turnBaseTree: Schema.NullOr(Schema.String), turnEndTree: Schema.NullOr(Schema.String) }),
     execute: (id) => sql`SELECT turn_base_tree, turn_end_tree FROM thread WHERE id = ${id}`,
+  })
+
+  const findUserMessage = SqlSchema.findOneOption({
+    Request: Schema.Struct({ threadId: Schema.String, messageId: Schema.String }),
+    Result: Schema.Struct({
+      id: Schema.String,
+      createdAt: Schema.String,
+      rowid: Schema.Number,
+      parts: Schema.fromJsonString(Schema.Array(MessagePart)),
+    }),
+    execute: ({ threadId, messageId }) => sql`
+      SELECT id, created_at, rowid, parts FROM message
+      WHERE thread_id = ${threadId} AND id = ${messageId} AND role = 'user'
+    `,
+  })
+
+  const findCheckpoint = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: Schema.Struct({ baseTree: Schema.String, endTree: Schema.NullOr(Schema.String) }),
+    execute: (messageId) => sql`SELECT base_tree, end_tree FROM turn_checkpoint WHERE message_id = ${messageId}`,
+  })
+
+  const findForkPointsBefore = SqlSchema.findAll({
+    Request: Schema.Struct({ threadId: Schema.String, createdAt: Schema.String, rowid: Schema.Number }),
+    Result: Schema.Struct({ id: Schema.String, forkPoint: Schema.fromJsonString(ForkPoint) }),
+    execute: ({ threadId, createdAt, rowid }) => sql`
+      SELECT id, fork_point FROM message
+      WHERE thread_id = ${threadId}
+        AND fork_point IS NOT NULL
+        AND (created_at < ${createdAt} OR (created_at = ${createdAt} AND rowid < ${rowid}))
+      ORDER BY created_at DESC, rowid DESC
+    `,
+  })
+
+  const findMessagesFrom = SqlSchema.findAll({
+    Request: Schema.Struct({ threadId: Schema.String, createdAt: Schema.String, rowid: Schema.Number }),
+    Result: Schema.Struct({ id: Schema.String }),
+    execute: ({ threadId, createdAt, rowid }) => sql`
+      SELECT id FROM message
+      WHERE thread_id = ${threadId}
+        AND (created_at > ${createdAt} OR (created_at = ${createdAt} AND rowid >= ${rowid}))
+      ORDER BY created_at, rowid
+    `,
+  })
+
+  const findLatestCheckpointBefore = SqlSchema.findOneOption({
+    Request: Schema.Struct({ threadId: Schema.String, createdAt: Schema.String, rowid: Schema.Number }),
+    Result: Schema.Struct({ baseTree: Schema.String, endTree: Schema.NullOr(Schema.String) }),
+    execute: ({ threadId, createdAt, rowid }) => sql`
+      SELECT tc.base_tree, tc.end_tree
+      FROM turn_checkpoint tc
+      JOIN message m ON m.id = tc.message_id
+      WHERE tc.thread_id = ${threadId}
+        AND (m.created_at < ${createdAt} OR (m.created_at = ${createdAt} AND m.rowid < ${rowid}))
+      ORDER BY m.created_at DESC, m.rowid DESC
+      LIMIT 1
+    `,
   })
 
   const findStarted = SqlSchema.findOne({
@@ -348,6 +472,8 @@ const make = Effect.gen(function* () {
       fastMode = false,
       accessMode,
       parentId,
+      raceId = null,
+      accountId,
       ...input
     }: CreateThread,
     status: "draft" | "idle",
@@ -368,17 +494,19 @@ const make = Effect.gen(function* () {
         effort,
         fastMode,
         accessMode: accessMode ?? defaultAccessMode,
-        accountId: defaultAccount[input.provider],
+        accountId: accountId === undefined ? defaultAccount[input.provider] : accountId,
         providerSessionId: null,
         forkedFrom: null,
         sideOf: null,
         parentId: parent === undefined ? null : (parent.parentId ?? parent.id),
+        raceId,
         status,
         usageLimit: null,
         sortIndex: next,
         pinnedAt: null,
         snoozedUntil: null,
         settledAt: null,
+        turnEndedAt: null,
         queue: [],
         scheduled: [],
         createdBy,
@@ -395,7 +523,7 @@ const make = Effect.gen(function* () {
 
   const drafting = Semaphore.makeUnsafe(1)
 
-  const draft = (input: DraftThread) =>
+  const writeDraft = (input: DraftThread) =>
     Effect.gen(function* () {
       const existing = yield* findDraft(input.projectId).pipe(Effect.mapError(persistence("threads.draft")))
       if (Option.isNone(existing)) return yield* insertThread({ ...input, createdBy: "user" }, "draft")
@@ -409,7 +537,18 @@ const make = Effect.gen(function* () {
         accessMode: defaultAccessMode,
         accountId: defaultAccount[input.provider],
       })
-    }).pipe(drafting.withPermits(1))
+    })
+
+  const draft = (input: DraftThread) => writeDraft(input).pipe(drafting.withPermits(1))
+
+  const latestActive = (projectId: string) =>
+    findLatestActive(projectId).pipe(Effect.mapError(persistence("threads.latestActive")))
+
+  const latestActiveOrDraft = (input: DraftThread) =>
+    Effect.flatMap(
+      latestActive(input.projectId),
+      Option.match({ onNone: () => writeDraft(input), onSome: (thread) => Effect.succeed(thread) }),
+    ).pipe(drafting.withPermits(1))
 
   const promoteDraft = (id: string) =>
     Effect.gen(function* () {
@@ -464,12 +603,14 @@ const make = Effect.gen(function* () {
         forkedFrom,
         sideOf: null,
         parentId: null,
+        raceId: null,
         status: "idle",
         usageLimit: null,
         sortIndex: next,
         pinnedAt: null,
         snoozedUntil: null,
         settledAt: null,
+        turnEndedAt: null,
         queue: [],
         scheduled: [],
         createdBy: "user",
@@ -510,11 +651,13 @@ const make = Effect.gen(function* () {
         forkedFrom: null,
         sideOf: parent.id,
         parentId: null,
+        raceId: null,
         status: "idle",
         usageLimit: null,
         pinnedAt: null,
         snoozedUntil: null,
         settledAt: null,
+        turnEndedAt: null,
         queue: [],
         scheduled: [],
         createdBy: "user",
@@ -799,6 +942,111 @@ const make = Effect.gen(function* () {
       }
     })
 
+  const rewind: typeof Threads.Service.rewind = ({ threadId, messageId, files }) =>
+    Effect.gen(function* () {
+      const thread = yield* get(threadId)
+      if (isThreadBusy(thread.status)) return yield* new ThreadBusyError({ id: threadId })
+      const targetOption = yield* findUserMessage({ threadId, messageId }).pipe(
+        Effect.mapError(persistence("threads.rewind")),
+      )
+      if (Option.isNone(targetOption)) return yield* new NotFoundError({ entity: "message", id: messageId })
+      const target = targetOption.value
+      const restoredPrompt = target.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n\n")
+
+      let restoredFiles: ReadonlyArray<string> = []
+      if (files === "restore") {
+        const checkpoint = yield* findCheckpoint(messageId).pipe(Effect.mapError(persistence("threads.rewind")))
+        if (Option.isNone(checkpoint)) return yield* new NotFoundError({ entity: "checkpoint", id: messageId })
+        const { cwd } = yield* activeWorkspace(threadId)
+        const exists = yield* hasTreeObject(cwd, checkpoint.value.baseTree).pipe(Effect.provideContext(gitContext))
+        if (!exists) return yield* new CheckpointExpiredError({ messageId })
+        restoredFiles = yield* restoreWorkingTree(cwd, checkpoint.value.baseTree).pipe(
+          Effect.provideContext(gitContext),
+        )
+      }
+
+      const priorPoints = yield* findForkPointsBefore({
+        threadId,
+        createdAt: target.createdAt,
+        rowid: target.rowid,
+      }).pipe(Effect.mapError(persistence("threads.rewind")))
+      const matched = priorPoints.find(
+        (point) => (point.forkPoint.owner?.provider ?? thread.provider) === thread.provider,
+      )
+      let forkedFrom: Thread["forkedFrom"] = null
+      let accountId = thread.accountId
+      if (matched !== undefined) {
+        const { owner, ...point } = matched.forkPoint
+        const ownerAccount = owner?.accountId ?? thread.accountId
+        const accountValid =
+          ownerAccount === null
+            ? true
+            : yield* accounts.get(ownerAccount).pipe(
+                Effect.as(true),
+                Effect.catchTag("NotFoundError", () => Effect.succeed(false)),
+              )
+        if (accountValid) {
+          forkedFrom = point
+          accountId = ownerAccount
+        }
+      }
+
+      const now = yield* nowIso
+      const result = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const toRemove = yield* findMessagesFrom({
+              threadId,
+              createdAt: target.createdAt,
+              rowid: target.rowid,
+            })
+            const priorCheckpoint = yield* findLatestCheckpointBefore({
+              threadId,
+              createdAt: target.createdAt,
+              rowid: target.rowid,
+            })
+            yield* sql`
+              DELETE FROM message
+              WHERE thread_id = ${threadId}
+                AND (created_at > ${target.createdAt} OR (created_at = ${target.createdAt} AND rowid >= ${target.rowid}))
+            `
+            const nextBaseTree = Option.isSome(priorCheckpoint) ? priorCheckpoint.value.baseTree : null
+            const nextEndTree = Option.isSome(priorCheckpoint) ? priorCheckpoint.value.endTree : null
+            const nextThread: Thread = {
+              ...thread,
+              providerSessionId: null,
+              forkedFrom,
+              accountId,
+              status: "idle",
+              usageLimit: null,
+              updatedAt: now,
+            }
+            const encoded = yield* encodeRow(nextThread)
+            yield* sql`
+              UPDATE thread
+              SET provider_session_id = ${encoded.providerSessionId},
+                  forked_from = ${encoded.forkedFrom},
+                  account_id = ${encoded.accountId},
+                  status = ${encoded.status},
+                  usage_limit = ${encoded.usageLimit},
+                  turn_base_tree = ${nextBaseTree},
+                  turn_end_tree = ${nextEndTree},
+                  updated_at = ${encoded.updatedAt}
+              WHERE id = ${threadId}
+            `
+            return {
+              thread: nextThread,
+              restoredPrompt,
+              restoredFiles,
+              removedMessageIds: toRemove.map((row) => row.id),
+            }
+          }),
+        )
+        .pipe(Effect.mapError(persistence("threads.rewind")))
+      yield* PubSub.publish(written, result.thread)
+      return result
+    })
+
   const captureWorkingTree = (cwd: string) =>
     snapshotWorkingTree(cwd).pipe(
       Effect.provideContext(gitContext),
@@ -811,11 +1059,23 @@ const make = Effect.gen(function* () {
       Effect.asVoid,
     )
 
-  const recordTurnEnd: typeof Threads.Service.recordTurnEnd = ({ threadId, tree }) =>
-    sql`UPDATE thread SET turn_end_tree = ${tree} WHERE id = ${threadId}`.pipe(
-      Effect.mapError(persistence("threads.recordTurnEnd")),
-      Effect.asVoid,
-    )
+  const recordTurnCheckpoint: typeof Threads.Service.recordTurnCheckpoint = ({ threadId, messageId, baseTree }) =>
+    Effect.gen(function* () {
+      const now = yield* nowIso
+      yield* sql`
+        INSERT OR REPLACE INTO turn_checkpoint (message_id, thread_id, base_tree, end_tree, created_at)
+        VALUES (${messageId}, ${threadId}, ${baseTree}, NULL, ${now})
+      `
+    }).pipe(Effect.mapError(persistence("threads.recordTurnCheckpoint")), Effect.asVoid)
+
+  const recordTurnEnd: typeof Threads.Service.recordTurnEnd = ({ threadId, tree, messageId }) =>
+    Effect.gen(function* () {
+      const now = yield* nowIso
+      yield* sql`UPDATE thread SET turn_end_tree = ${tree}, turn_ended_at = ${now} WHERE id = ${threadId}`
+      if (messageId !== undefined && tree !== null) {
+        yield* sql`UPDATE turn_checkpoint SET end_tree = ${tree} WHERE message_id = ${messageId}`
+      }
+    }).pipe(Effect.mapError(persistence("threads.recordTurnEnd")), Effect.asVoid)
 
   const detachChildren = (parentId: string) =>
     Effect.gen(function* () {
@@ -867,8 +1127,42 @@ const make = Effect.gen(function* () {
       }),
     )
 
+  const isBotChat = (thread: Thread) =>
+    thread.sideOf === null
+      ? Effect.map(projects.get(thread.projectId), ({ kind }) => kind === "bot")
+      : Effect.succeed(false)
+
+  const archiveBotChat = (id: string, options?: ArchiveOptions) =>
+    archiveIf(
+      id,
+      ({ queue, scheduled }) =>
+        queue.length + scheduled.length > 0 ? new BotChatPendingError({ id }) : Effect.succeed(true),
+      options,
+    ).pipe(Effect.map(Option.getOrThrow))
+
+  const archiveOtherBotChats = (thread: Thread) =>
+    findOtherBotChats(thread).pipe(
+      Effect.mapError(persistence("threads.archive")),
+      Effect.flatMap(
+        Effect.forEach(
+          ({ id }) =>
+            archiveBotChat(id).pipe(
+              Effect.flatMap((archived) => events.publish({ type: "thread.updated", thread: archived })),
+            ),
+          { discard: true },
+        ),
+      ),
+    )
+
   const archive = (id: string, options?: ArchiveOptions) =>
-    archiveIf(id, () => Effect.succeed(true), options).pipe(Effect.map(Option.getOrThrow))
+    Effect.gen(function* () {
+      const thread = yield* get(id)
+      if (!(yield* isBotChat(thread))) {
+        return yield* archiveIf(id, () => Effect.succeed(true), options).pipe(Effect.map(Option.getOrThrow))
+      }
+      yield* archiveOtherBotChats(thread)
+      return yield* archiveBotChat(id, options)
+    })
 
   const restoreWorktree = (worktreeId: string) =>
     worktrees.restore(worktreeId).pipe(
@@ -885,6 +1179,7 @@ const make = Effect.gen(function* () {
   const unarchive = (id: string) =>
     Effect.gen(function* () {
       const thread = yield* get(id)
+      if (thread.status === "archived" && (yield* isBotChat(thread))) yield* archiveOtherBotChats(thread)
       if (thread.status === "archived" && thread.worktreeId !== null) yield* restoreWorktree(thread.worktreeId)
       yield* syncChatFolder(thread, true)
       const now = yield* nowIso
@@ -958,8 +1253,22 @@ const make = Effect.gen(function* () {
       yield* secrets.clearUnder(threadSecretPrefix(id))
     })
 
+  const setRaceId = (id: string, raceId: string | null) =>
+    Effect.gen(function* () {
+      const current = yield* get(id)
+      const now = yield* nowIso
+      yield* sql`UPDATE thread SET race_id = ${raceId}, updated_at = ${now} WHERE id = ${id}`.pipe(
+        Effect.mapError(persistence("threads.setRaceId")),
+      )
+      const next: Thread = { ...current, raceId, updatedAt: now }
+      yield* PubSub.publish(written, next)
+      return next
+    })
+
   return Threads.of({
     list: findAll(undefined).pipe(Effect.mapError(persistence("threads.list"))),
+    listByRace: (raceId) => findByRace(raceId).pipe(Effect.mapError(persistence("threads.listByRace"))),
+    setRaceId,
     onAccount: (accountId) => findOnAccount(accountId).pipe(Effect.mapError(persistence("threads.onAccount"))),
     get,
     create,
@@ -971,13 +1280,17 @@ const make = Effect.gen(function* () {
     rebaseSidechat,
     started,
     draft,
+    latestActive,
+    latestActiveOrDraft,
     promoteDraft,
     prepareWorkspace,
     listFiles,
     changes,
     undoTurn,
+    rewind,
     captureWorkingTree,
     recordTurnBase,
+    recordTurnCheckpoint,
     recordTurnEnd,
     archive,
     archiveIf,

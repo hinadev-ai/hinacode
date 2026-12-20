@@ -10,7 +10,16 @@ import { RiGitPullRequestLine, RiInbox2Line, RiPulseLine } from "react-icons/ri"
 import { useShallow } from "zustand/react/shallow"
 import type { Project, SidebarGroup, Thread } from "../../shared/domain.ts"
 import { pickedEnvironmentIds, pickEnvironment } from "../../shared/environmentFilter.ts"
-import { environmentName, environmentOf, isStale, statusLabel, useCloud, useClouds } from "../lib/environments.ts"
+import { pickChats } from "../lib/chats.ts"
+import {
+  environmentName,
+  environmentOf,
+  isStale,
+  statusLabel,
+  useCloud,
+  useClouds,
+  useOpenThreadEnvironment,
+} from "../lib/environments.ts"
 import {
   filterSidebarProjects,
   hiddenEnvironmentIds,
@@ -27,8 +36,7 @@ import { projectsAtom } from "../lib/rpc.ts"
 import { arrangeRows, deleteGroup, moveGroup, renameGroup, setGroupCollapsed } from "../lib/sidebarGroups.ts"
 import { useSidebarGroups } from "../lib/useSidebarGroups.ts"
 import { type InboxGroup, inboxGroup, rowState } from "../../shared/threadStatus.ts"
-import { pullRequestAttentionsAtom } from "../lib/rpc.ts"
-import { useAskingThreads } from "../lib/useAskingThreads.ts"
+import { askingBotsAtom, pullRequestAttentionsAtom } from "../lib/rpc.ts"
 import { useBackgroundTasks } from "../stores/backgroundTasks.ts"
 import { useSending } from "../stores/sending.ts"
 import { type Draft, hasContent, useDrafts } from "../stores/drafts.ts"
@@ -58,7 +66,7 @@ import { returnFocus, type SidebarTab, useUi } from "../stores/ui.ts"
 import { CloudMark } from "./CloudMark.tsx"
 import { GroupNameDialog } from "./GroupNameDialog.tsx"
 import { WorkspaceSash } from "./WorkspaceSash.tsx"
-import { BotDialog } from "./BotDialog.tsx"
+import { BotList } from "./bots/BotList.tsx"
 import { ProjectDialog } from "./ProjectDialog.tsx"
 import { ProjectIcon } from "./ProjectIcon.tsx"
 import {
@@ -135,9 +143,6 @@ export function Sidebar({
   const query = useUi((state) => state.sidebarQuery)
   const setQuery = useUi((state) => state.setSidebarQuery)
   const setSidebarWidth = useUi((state) => state.setSidebarWidth)
-  const addProjectButtonRef = useRef<HTMLButtonElement>(null)
-  const newBotButtonRef = useRef<HTMLButtonElement>(null)
-  const [newBotOpen, setNewBotOpen] = useState(false)
   const router = useRouter()
 
   useEffect(() => router.subscribe("onResolved", () => setOverlayOpen(false)), [router, setOverlayOpen])
@@ -202,6 +207,7 @@ export function Sidebar({
             >
               <InboxTabTrigger />
               <SidebarTabTrigger value="threads" icon={ChatIcon} label={m.sidebar_tab_threads()} />
+              <SidebarTabTrigger value="bots" icon={RobotIcon} label={m.sidebar_tab_bots()} />
             </TabsList>
             <Link to="/settings" search={{ page: "routines" }} className={cn(sidebarTabClass, "flex items-center")}>
               <BoltIcon aria-hidden className="shrink-0" />
@@ -224,37 +230,10 @@ export function Sidebar({
               <InboxList query={query.trim().toLocaleLowerCase()} />
             </TabsContent>
             <TabsContent value="threads" className="flex flex-col">
-              <SectionHeading
-                title={m.sidebar_projects()}
-                action={
-                  <>
-                    <Button
-                      ref={newBotButtonRef}
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={m.sidebar_new_bot()}
-                      title={m.sidebar_new_bot()}
-                      onClick={() => setNewBotOpen(true)}
-                    >
-                      <RobotIcon aria-hidden />
-                    </Button>
-                    <Button
-                      ref={addProjectButtonRef}
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={m.sidebar_add_project()}
-                      onClick={() => setAddProjectOpen(true)}
-                    >
-                      <FolderAddIcon aria-hidden />
-                    </Button>
-                  </>
-                }
-              />
-              <ProjectList
-                query={query.trim().toLocaleLowerCase()}
-                onAddProject={() => setAddProjectOpen(true)}
-                focusAfterDelete={addProjectButtonRef}
-              />
+              <ProjectList query={query.trim().toLocaleLowerCase()} onAddProject={() => setAddProjectOpen(true)} />
+            </TabsContent>
+            <TabsContent value="bots" className="flex flex-col">
+              <BotList query={query.trim().toLocaleLowerCase()} />
             </TabsContent>
           </div>
         </ScrollArea>
@@ -267,7 +246,6 @@ export function Sidebar({
         environment={addProjectEnvironment}
         finalFocus={returnFocus}
       />
-      <BotDialog open={newBotOpen} onOpenChange={setNewBotOpen} finalFocus={newBotButtonRef} />
       {!compact && sidebarOpen && !replaced && (
         <WorkspaceSash
           label={m.sidebar_resize()}
@@ -331,20 +309,28 @@ function PinnedThreads({ query }: { query: Query }) {
       className="flex flex-col border-b border-sidebar-border pb-3"
       render={<section aria-label={m.sidebar_pinned()} />}
     >
-      <CollapsibleTrigger className="group/heading mx-2 flex h-7 items-center gap-0.5 rounded-md px-2.5 text-xs font-medium text-sidebar-meta outline-none hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-inset">
-        <h2>{m.sidebar_pinned()}</h2>
-        <ChevronDownIcon
-          aria-hidden
-          className="size-4 -rotate-90 transition-transform group-data-panel-open/heading:rotate-0 motion-reduce:transition-none cjk:translate-y-[-0.04em]"
-        />
-        <span aria-hidden className="ms-auto font-normal tabular-nums">
-          {threads.length}
-        </span>
-      </CollapsibleTrigger>
+      <SectionTrigger title={m.sidebar_pinned()} count={threads.length} />
       <CollapsibleContent>
         <SidebarThreadList group="pinned" threads={threads} reorderable={false} showProject className="px-2" />
       </CollapsibleContent>
     </Collapsible>
+  )
+}
+
+function SectionTrigger({ title, count }: { title: string; count?: number }) {
+  return (
+    <CollapsibleTrigger className="group/heading mx-2 flex h-7 items-center gap-0.5 rounded-md px-2.5 text-xs font-medium text-sidebar-meta outline-none hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-inset">
+      <h2>{title}</h2>
+      <ChevronDownIcon
+        aria-hidden
+        className="size-4 -rotate-90 transition-transform group-data-panel-open/heading:rotate-0 motion-reduce:transition-none cjk:translate-y-[-0.04em]"
+      />
+      {count !== undefined && (
+        <span aria-hidden className="ms-auto font-normal tabular-nums">
+          {count}
+        </span>
+      )}
+    </CollapsibleTrigger>
   )
 }
 
@@ -490,14 +476,14 @@ function useInboxGroups(threads: ReadonlyArray<Thread>) {
     return [environmentOf(project), (links[thread.id] ?? []).map((link) => link.url)] as const
   })
   const attentions = useAtomValue(pullRequestAttentionsAtom(lookups))
-  const asking = useAskingThreads()
+  const asking = useAtomValue(askingBotsAtom)
   const entries = threads.map((thread, index) => {
     const state = rowState(
       thread.status,
       (background[thread.id]?.length ?? 0) > 0 || sending.has(thread.id),
       unseen[thread.id],
       attentions[index],
-      asking.has(thread.id),
+      asking.has(thread.projectId),
     )
     return { thread, group: inboxGroup(state, thread.settledAt) }
   })
@@ -714,7 +700,7 @@ function SidebarFilterMenu() {
   const ids = useUi((state) => state.sidebarProjectIds)
   const setIds = useUi((state) => state.setSidebarProjectIds)
   const picked = new Set(ids)
-  const shownGroups = groupProjects(projects).filter((group) =>
+  const shownGroups = groupProjects(projects.filter((project) => project.kind !== "chats")).filter((group) =>
     group.projects.some((project) => !hidden.has(environmentOf(project))),
   )
   const projectsPicked = shownGroups.some((group) => group.projects.some((project) => picked.has(project.id)))
@@ -802,19 +788,18 @@ function EnvironmentFilterItems({ environments }: { environments: ReadonlyArray<
   )
 }
 
-interface ProjectListProps {
-  readonly query: Query
-  readonly onAddProject: () => void
-  readonly focusAfterDelete: RefObject<HTMLElement | null>
-}
+const sidebarActionClass = cn(sidebarTabClass, "mx-2 w-auto")
 
 const projectListMotion = listMotionPausedWhile(() => useUi.getState().sidebarQuery !== "")
 
-function ProjectList({ query, onAddProject, focusAfterDelete }: ProjectListProps) {
+function ProjectList({ query, onAddProject }: { query: Query; onAddProject: () => void }) {
+  const addProjectButtonRef = useRef<HTMLButtonElement>(null)
   const projects = useAtomValue(projectsAtom)
   const refresh = useAtomRefresh(projectsAtom)
   const [listRef] = useAutoAnimate<HTMLUListElement>(projectListMotion)
-  const groups = groupProjects(useFilteredProjects(AsyncResult.getOrElse(projects, () => [])))
+  const groups = groupProjects(
+    useFilteredProjects(AsyncResult.getOrElse(projects, () => []).filter((project) => project.kind !== "bot")),
+  )
   const draftTitles = useDraftTitles()
   const shownKeys = useThreads(
     useShallow((state) =>
@@ -829,10 +814,14 @@ function ProjectList({ query, onAddProject, focusAfterDelete }: ProjectListProps
     ),
   )
   const shown = groups.filter((group) => shownKeys.includes(group.key))
+  const chats = shown.find((group) => group.projects[0].kind === "chats")
   const [sidebarGroups] = useSidebarGroups()
-  const { grouped, ungrouped } = arrangeRows(shown, sidebarGroups)
+  const { grouped, ungrouped } = arrangeRows(
+    shown.filter((group) => group.projects[0].kind === "folder"),
+    sidebarGroups,
+  )
   const projectRow = (group: Group, nested = false) => (
-    <ProjectGroup key={group.key} group={group} query={query} nested={nested} focusAfterDelete={focusAfterDelete} />
+    <ProjectGroup key={group.key} group={group} query={query} nested={nested} focusAfterDelete={addProjectButtonRef} />
   )
   const groupItems = (group: SidebarGroup, rows: ReadonlyArray<Group>) => {
     const open = !group.collapsed || query !== ""
@@ -857,26 +846,43 @@ function ProjectList({ query, onAddProject, focusAfterDelete }: ProjectListProps
 
   return AsyncResult.builder(projects)
     .onInitial(() => <p className="animate-reveal px-3 py-2 text-xs text-muted-foreground">{m.sidebar_loading()}</p>)
-    .onSuccess((list) => (
-      <>
-        {list.every((project) => project.kind !== "folder") && (
-          <div className="flex flex-col items-start gap-2 px-3 py-4">
-            <p className="text-sm font-medium">{m.sidebar_empty_title()}</p>
-            <p className="text-xs text-muted-foreground">{m.sidebar_empty_hint()}</p>
-            <Button variant="outline" size="sm" onClick={onAddProject}>
+    .onSuccess((list) => {
+      const chatSection = chats && <ChatsSection group={chats} query={query} />
+      if (!isFullList(query) && items.length === 0)
+        return chatSection ?? <p className="px-3.5 py-2 text-xs text-muted-foreground">{m.sidebar_no_matches()}</p>
+
+      return (
+        <>
+          {chatSection}
+          {list.some((project) => project.kind === "folder") || items.length > 0 ? (
+            <>
+              <SectionHeading
+                title={m.sidebar_projects()}
+                action={
+                  <Button
+                    ref={addProjectButtonRef}
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={m.sidebar_add_project()}
+                    onClick={onAddProject}
+                  >
+                    <FolderAddIcon aria-hidden />
+                  </Button>
+                }
+              />
+              <ul ref={listRef} className="flex flex-col gap-0.5 px-2">
+                {items}
+              </ul>
+            </>
+          ) : (
+            <Button ref={addProjectButtonRef} variant="ghost" className={sidebarActionClass} onClick={onAddProject}>
               <FolderAddIcon aria-hidden />
               {m.sidebar_add_project()}
             </Button>
-          </div>
-        )}
-        <ul ref={listRef} className="flex flex-col gap-0.5 px-2">
-          {shown.length === 0 && (
-            <li className="px-1.5 py-2 text-xs text-muted-foreground">{m.sidebar_no_matches()}</li>
           )}
-          {items}
-        </ul>
-      </>
-    ))
+        </>
+      )
+    })
     .orElse(() => (
       <div role="alert" className="flex flex-col items-start gap-2 px-3 py-2">
         <p className="text-xs text-destructive">{m.sidebar_load_failed()}</p>
@@ -987,6 +993,66 @@ function GroupMenu({ group, open, onOpenChange }: GroupMenuProps) {
   )
 }
 
+function ChatsSection({ group, query }: { group: Group; query: Query }) {
+  const navigate = useNavigate()
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(true)
+  const threads = useThreads(useShallow((state) => projectThreads(state, group.projects, query)))
+  const drafts = useWrittenDrafts(group.projects, query)
+  const target = pickChats(group.projects, useClouds(), useOpenThreadEnvironment())
+  const create = () => {
+    if (target) void startThread(target, navigate)
+  }
+
+  if (threads.length === 0 && drafts.length === 0) {
+    return target ? (
+      <Button ref={buttonRef} variant="ghost" className={cn(sidebarActionClass, "mb-0.5")} onClick={create}>
+        <ChatIcon aria-hidden />
+        {m.new_chat()}
+      </Button>
+    ) : null
+  }
+
+  return (
+    <Collapsible
+      open={open || query !== ""}
+      onOpenChange={setOpen}
+      className="mb-3"
+      render={<section aria-label={m.sidebar_chats()} />}
+    >
+      <div className="flex items-center justify-between pe-4.5">
+        {isFullList(query) ? (
+          <SectionTrigger title={m.sidebar_chats()} />
+        ) : (
+          <SectionHeading title={m.sidebar_chats()} />
+        )}
+        {target && (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button ref={buttonRef} variant="ghost" size="icon-xs" aria-label={m.new_chat()} onClick={create} />
+              }
+            >
+              <PlusIcon aria-hidden />
+            </TooltipTrigger>
+            <TooltipContent>{m.new_chat()}</TooltipContent>
+          </Tooltip>
+        )}
+      </div>
+      <CollapsibleContent>
+        <SidebarThreadList
+          group={group.key}
+          threads={threads}
+          reorderable={isFullList(query)}
+          newThreadButtonRef={buttonRef}
+          className="px-2"
+        />
+        {drafts.length > 0 && <DraftRows drafts={drafts} className="px-2" />}
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
 interface ProjectGroupProps {
   readonly group: Group
   readonly query: Query
@@ -1033,10 +1099,6 @@ function ProjectGroup({ group, query, nested, focusAfterDelete }: ProjectGroupPr
             />
             {cloud ? (
               <CloudMark cloud={cloud} id={cloudMarkId} className="size-4" />
-            ) : first.kind === "chats" ? (
-              <ChatIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-            ) : first.kind === "bot" ? (
-              <RobotIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
             ) : (
               <FolderIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
             )}
@@ -1045,16 +1107,14 @@ function ProjectGroup({ group, query, nested, focusAfterDelete }: ProjectGroupPr
             </span>
           </CollapsibleTrigger>
           <NewThreadButton projects={projects} buttonRef={newThreadButtonRef} onNewThread={newThread} />
-          {first.kind !== "chats" && (
-            <ProjectMenu
-              rowKey={group.key}
-              projects={projects}
-              open={menuOpen}
-              onOpenChange={setMenuOpen}
-              onNewThread={newThread}
-              focusAfterDelete={focusAfterDelete}
-            />
-          )}
+          <ProjectMenu
+            rowKey={group.key}
+            projects={projects}
+            open={menuOpen}
+            onOpenChange={setMenuOpen}
+            onNewThread={newThread}
+            focusAfterDelete={focusAfterDelete}
+          />
         </div>
         <CollapsibleContent>
           <SidebarThreadList
