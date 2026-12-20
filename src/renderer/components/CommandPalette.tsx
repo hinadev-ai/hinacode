@@ -9,13 +9,14 @@ import type { PaletteContext, PaletteItem, PaletteSource } from "../palette/type
 import { COMMAND_PREFIX, NEW_THREAD_PREFIX, SEARCH_PREFIX, usePalette } from "../palette/usePalette.ts"
 import { m } from "../paraglide/messages.js"
 import { useClouds } from "../lib/environments.ts"
+import { useClientSettings } from "../lib/settings.ts"
 import { useThreads } from "../stores/threads.ts"
 import { returnFocus } from "../stores/ui.ts"
 import { ChordKeys } from "./ChordKeys.tsx"
 import { CloudMark } from "./CloudMark.tsx"
 import { Dialog, DialogOverlay, DialogPortal } from "./ui/dialog.tsx"
 import { Kbd } from "./ui/kbd.tsx"
-import { SearchIcon } from "@hinacode/icons"
+import { CheckIcon, SearchIcon } from "@hinacode/icons"
 
 type SourceResult = ReturnType<PaletteSource["items"]>
 
@@ -76,7 +77,7 @@ function PaletteResult({ entry, onChoose }: { entry: RankedItem; onChoose: (item
       onClick={() => onChoose(item)}
       className="flex min-h-9 cursor-default [scroll-margin-block:0.25rem] items-center gap-2.5 rounded-lg px-2.5 text-sm outline-none select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-highlighted:inset-ring data-highlighted:inset-ring-ring/50"
     >
-      <span className="flex size-4 shrink-0 items-center justify-center">{item.icon}</span>
+      <span className="flex h-4 min-w-4 shrink-0 items-center justify-center">{item.icon}</span>
       <span className="flex min-w-0 flex-1 items-baseline gap-2">
         <span className="min-w-0 truncate">
           <Highlighted text={item.title} matches={entry.titleMatches} />
@@ -94,6 +95,7 @@ function PaletteResult({ entry, onChoose }: { entry: RankedItem; onChoose: (item
         )}
       </span>
       {item.chord && <ChordKeys chord={item.chord} />}
+      {item.checked && <CheckIcon aria-label={m.palette_current()} className="size-4 shrink-0 text-muted-foreground" />}
     </Autocomplete.Item>
   )
 }
@@ -105,12 +107,15 @@ function PaletteBody({ onChoose }: { onChoose: (item: PaletteItem, remember: boo
   const keymap = useKeymap()
   const threads = useThreads((state) => state.byId)
   const clouds = useClouds()
-  const ctx = { ...commandContext, keymap, threads, clouds }
+  const { appearance } = useClientSettings()
+  const ctx = { ...commandContext, keymap, threads, clouds, theme: appearance.theme }
 
   const { mode, query: modeQuery } = modeOf(query)
   const search = useDeferredValue(modeQuery)
   const items = useSourceItems(mode.sources, search, ctx)
-  const groups = mode.rank ? mode.rank(items, search) : rankPalette(items, search, recent)
+  const ranked = mode.rank ? mode.rank(items, search) : rankPalette(items, search, recent)
+  const order = search === "" ? mode.groupOrder : undefined
+  const groups = order ? ranked.toSorted((a, b) => order.indexOf(a.group) - order.indexOf(b.group)) : ranked
   const choose = (item: PaletteItem) => onChoose(item, mode.rank === undefined)
   useHotkeys(
     mode.runsChords
