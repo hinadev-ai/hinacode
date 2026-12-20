@@ -35,7 +35,8 @@ import * as ArtifactInspector from "./services/ArtifactInspector.ts"
 import * as Artifacts from "./services/Artifacts.ts"
 import * as Attachments from "./services/Attachments.ts"
 import * as Boat from "./services/boat/Boat.ts"
-import * as BoatMachines from "./services/boat/BoatMachines.ts"
+import * as Instabox from "./services/instabox/Instabox.ts"
+import * as Sandboxes from "./services/sandboxes/Sandboxes.ts"
 import * as Settle from "./services/Settle.ts"
 import * as Browser from "./services/Browser.ts"
 import * as Routines from "./services/routines/Routines.ts"
@@ -276,7 +277,11 @@ export const makeAppLayer = ({
     AppServer.layer.pipe(Layer.provide(Secrets.layer)),
     process.env["HINACODE_MEMORY_GUARD"] === "0" ? Layer.empty : memoryGuardLayer,
   ).pipe(
-    Layer.provideMerge(BoatMachines.layer(process.env).pipe(Layer.provide(boat))),
+    Layer.provideMerge(
+      Sandboxes.layer(process.env).pipe(
+        Layer.provide(Layer.mergeAll(boat, Instabox.layer(process.env).pipe(Layer.provide(Secrets.layer)))),
+      ),
+    ),
     Layer.provideMerge(relayAccount),
     Layer.provideMerge(agents),
   )

@@ -62,6 +62,7 @@ import worktreeArchivedHead from "./migrations/0060_worktree_archived_head.ts"
 import sakanaProvider from "./migrations/0061_sakana_provider.ts"
 import turnCheckpoints from "./migrations/0062_turn_checkpoints.ts"
 import threadRace from "./migrations/0063_thread_race.ts"
+import sandboxMachine from "./migrations/0064_sandbox_machine.ts"
 
 const run = Migrator.make({})
 
@@ -129,6 +130,7 @@ export const runMigrations = run({
     "61_sakana_provider": sakanaProvider,
     "62_turn_checkpoints": turnCheckpoints,
     "63_thread_race": threadRace,
+    "64_sandbox_machine": sandboxMachine,
   }),
 }).pipe(
   Effect.tap((ran) =>

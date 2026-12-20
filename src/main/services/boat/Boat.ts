@@ -12,7 +12,7 @@ export class BoatError extends Schema.TaggedError<BoatError>()("BoatError", { me
 
 export class BoatNotConfiguredError extends Schema.TaggedError<BoatNotConfiguredError>()("BoatNotConfiguredError", {}) {
   override get message(): string {
-    return "No boat API key. Add one in Settings > Experimental, or set BOAT_API_KEY."
+    return "No boat API key. Add one in Settings > Sandboxes, or set BOAT_API_KEY."
   }
 }
 
@@ -47,6 +47,17 @@ export interface BoatCreateOptions {
   readonly monitoring?: boolean
   readonly setupScript?: string
 }
+
+export const BOAT_SIZES: ReadonlyArray<{
+  readonly name: BoatVmSize
+  readonly cpus: number
+  readonly memoryMiB: number
+}> = [
+  { name: "small", cpus: 2, memoryMiB: 4096 },
+  { name: "default", cpus: 4, memoryMiB: 8192 },
+  { name: "large", cpus: 8, memoryMiB: 16384 },
+  { name: "xlarge", cpus: 16, memoryMiB: 32768 },
+]
 
 const BOAT_READY_STATES: ReadonlyArray<string> = ["ready", "idle", "running"]
 export const isBoatReady = (state: string) => BOAT_READY_STATES.includes(state)
@@ -257,7 +268,7 @@ const errorOf = (status: number, body: string, sandboxId: string | undefined) =>
   if (status === 404 && sandboxId !== undefined) return new SandboxGoneError({ id: sandboxId })
   if (status === 409 && rawCode === "snapshot_data_expired") return new BoatSnapshotExpiredError()
   if (status === 401)
-    return new BoatError({ message: "boat rejected the API key. Replace it in Settings > Experimental." })
+    return new BoatError({ message: "boat rejected the API key. Replace it in Settings > Sandboxes." })
   if (status === 402 || (rawCode !== undefined && BILLING_CODES.has(rawCode)))
     return new BoatError({
       message: `boat billing needs attention before it starts sandboxes. Add a payment method or top up at boat.dev, then try again.${suffix}`,
@@ -784,12 +795,7 @@ export const boatClient = (input: {
     return { sandboxes, maxSandboxes: lim.maxSandboxes || sandboxes }
   })
 
-  const templates = Effect.succeed([
-    { name: "small", cpus: 2, memoryMiB: 4096 },
-    { name: "default", cpus: 4, memoryMiB: 8192 },
-    { name: "large", cpus: 8, memoryMiB: 16384 },
-    { name: "xlarge", cpus: 16, memoryMiB: 32768 },
-  ])
+  const templates = Effect.succeed(BOAT_SIZES)
 
   return {
     url: base,
