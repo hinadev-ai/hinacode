@@ -265,6 +265,8 @@ export const commands = [
   },
   {
     id: "usage.show",
+    section: "settings",
+    mainWindowOnly: true,
     defaultKeys: "",
     title: m.command_usage_show,
     run: () => useUi.getState().setUsageOpen(true),
