@@ -20,6 +20,7 @@ import {
   type Place,
   projectLabels,
   ReadLimit,
+  readRemoteThread,
   readWhenIdle,
   readWhenRemoteIdle,
   renderThread,
@@ -265,28 +266,15 @@ export const threadToolsLayer = ThreadTools.toLayer(
     const readThread = (targetId: string, limit: number | undefined) =>
       Effect.gen(function* () {
         const { thread: target, place } = yield* locate(targetId, "anyProject")
+        if (!place.here) return yield* readRemoteThread(peers, target, place, limit)
         const { worktreeId } = target
-        const [transcript, worktree, links] = place.here
-          ? yield* Effect.all([
-              runner.transcript(targetId),
-              worktreeId === null
-                ? Effect.succeed(null)
-                : worktrees.get(worktreeId).pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null))),
-              pullRequests.list(targetId),
-            ])
-          : yield* Effect.all(
-              [
-                peers.ask("threads.transcript", { threadId: targetId, compact: true }),
-                worktreeId === null
-                  ? Effect.succeed(null)
-                  : Effect.map(
-                      peers.ask("worktrees.list", undefined),
-                      (all) => all.find((worktree) => worktree.id === worktreeId) ?? null,
-                    ),
-                peers.ask("pullRequests.list", { threadId: targetId }),
-              ],
-              { concurrency: "unbounded" },
-            )
+        const [transcript, worktree, links] = yield* Effect.all([
+          runner.transcript(targetId),
+          worktreeId === null
+            ? Effect.succeed(null)
+            : worktrees.get(worktreeId).pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null))),
+          pullRequests.list(targetId),
+        ])
         return renderThread({
           thread: target,
           place,

@@ -229,3 +229,44 @@ describe("draftThread", () => {
     expect(draftThread({ d: draft }, undefined)).toBeUndefined()
   })
 })
+
+describe("hydrate and batched branches", () => {
+  it("hydrates cached lists while loading and does not overwrite live state once ready", () => {
+    const p1 = { id: "p1", name: "app" } as unknown as Project
+    const w1 = { id: "w1", path: "/repo-w1", branch: "feat", status: "ready" } as Worktree
+    useThreads.getState().hydrate([p1], [w1], [thread("a", EARLY, "cached")])
+
+    expect(useThreads.getState().status).toBe("ready")
+    expect(titles()).toEqual({ a: "cached" })
+    expect(useThreads.getState().worktrees.w1?.branch).toBe("feat")
+
+    useThreads.getState().hydrate([], [], [thread("b", LATE, "stale")])
+    expect(titles()).toEqual({ a: "cached" })
+  })
+
+  it("applies initial project branch reads in a single store update", async () => {
+    const loading = useThreads.getState().load()
+    calls.find((pending) => pending.method === "projects.list")!.resolve([
+      { id: "p1", name: "one" },
+      { id: "p2", name: "two" },
+    ])
+    calls.find((pending) => pending.method === "worktrees.list")!.resolve([])
+    calls.find((pending) => pending.method === "threads.list")!.resolve([])
+    await loading
+
+    let updates = 0
+    const unsubscribe = useThreads.subscribe(() => {
+      updates += 1
+    })
+    try {
+      const branchCalls = calls.filter((pending) => pending.method === "projects.currentBranch")
+      expect(branchCalls).toHaveLength(2)
+      branchCalls[0]!.resolve("main")
+      branchCalls[1]!.resolve("dev")
+      await vi.waitFor(() => expect(useThreads.getState().branches).toEqual({ p1: "main", p2: "dev" }))
+      expect(updates).toBe(1)
+    } finally {
+      unsubscribe()
+    }
+  })
+})

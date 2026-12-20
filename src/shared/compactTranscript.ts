@@ -181,6 +181,7 @@ export const previewTranscriptMessage = (message: Message): Message =>
     : { ...message, parts: message.parts.filter((part) => !settledSubagentCall(part)).map(previewPart) }
 
 export function previewPush(push: TranscriptPush): TranscriptPush {
+  if (push.type === "transcript.truncated") return push
   if (push.type !== "thread.event") return { ...push, message: previewMessage(push.message) }
   if (push.event.type !== "tool_call_finished") return push
   const preview = outputPreview(push.event.output)

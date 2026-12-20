@@ -21,7 +21,7 @@ describe("boatClient", () => {
       const error = await runFlip(client.limits())
       expect(error._tag).toBe("BoatError")
       expect(error.message).toContain("boat rejected the API key")
-      expect(error.message).toContain("Settings > Experimental")
+      expect(error.message).toContain("Settings > Sandboxes")
       expect(error.message).not.toContain(wrongKey)
     })
   })
@@ -324,6 +324,24 @@ describe("boatClient", () => {
       expect(fake.resumed).toEqual([{}])
       await runEffect(client.hostPort("sb-1", 48081, { public: true, localhost: true }))
       expect(fake.hostBodies).toEqual([{ port: 48081, public: true, localhost: true }])
+    })
+  })
+
+  it("saves a sandbox under a name and answers once the saved snapshot is ready", async () => {
+    await withFake(async (fake) => {
+      const client = makeClient(fake)
+      await runEffect(client.saveSnapshot("sb-1", "my-setup"))
+      expect(fake.savedSnapshotBodies).toEqual([{ sandboxId: "sb-1", name: "my-setup" }])
+      const ready = await runEffect(client.savedSnapshots())
+      expect(ready.find((snapshot) => snapshot.name === "my-setup")?.status).toBe("ready")
+    })
+  })
+
+  it("names the plan boat asks for when it refuses to save a snapshot", async () => {
+    await withFake(async (fake) => {
+      fake.refuseSavedSnapshots()
+      const error = await runFlip(makeClient(fake).saveSnapshot("sb-1", "my-setup"))
+      expect(error.message).toContain("$100 plan")
     })
   })
 

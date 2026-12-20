@@ -15,6 +15,7 @@ export default defineConfig({
           TUNNEL_ZONE_ID: "zone",
           TUNNEL_ZONE_NAME: "tunnels.test",
           WEB_ORIGINS: "https://code.test,http://localhost:4420",
+          SHARE_ORIGIN: "https://share.test",
         },
       },
     })),

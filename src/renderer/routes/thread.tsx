@@ -8,16 +8,23 @@ import { TerminalDrawer, TerminalToggle } from "../components/TerminalDrawer.tsx
 import { PanelToggle, ThreadSidePanel } from "../components/ThreadSidePanel.tsx"
 import { ActionsMenu, RunsMenu, ThreadOverview } from "../components/ThreadOverview.tsx"
 import { ThreadView } from "../components/ThreadView.tsx"
+import { ThreadInOtherWindow, ThreadWindowButton } from "../components/ThreadWindowControls.tsx"
 import { Dialog, DialogPortal, DialogTitle } from "../components/ui/dialog.tsx"
 import { CONTENT_MIN_WIDTH, usePanelLayout } from "../lib/panelLayout.ts"
 import { cn } from "../lib/utils.ts"
 import { m } from "../paraglide/messages.js"
 import { selectOpenableThread, useThreads } from "../stores/threads.ts"
 import { useSidePanelExpanded, useUi } from "../stores/ui.ts"
+import { useThreadWindows } from "../stores/threadWindows.ts"
 import { useUnseen } from "../stores/unseen.ts"
+import { inBrowser } from "../lib/runtime.ts"
+import { windowRole } from "../lib/windowEntry.ts"
+import { detectPlatform } from "@tanstack/react-hotkeys"
 import { useWorkspaceTabs } from "../stores/workspaceTabs.ts"
 
 const route = getRouteApi("/thread/$threadId")
+
+const besideTrafficLights = windowRole.kind === "thread" && detectPlatform() === "mac" && !inBrowser()
 
 function useMarkSeen(threadId: string) {
   useEffect(() => {
@@ -47,16 +54,19 @@ export function ThreadRoute() {
   const docked = usePanelLayout() === "wide"
   const expanded = useSidePanelExpanded()
   const toggleRef = useRef<HTMLButtonElement>(null)
+  const inOtherWindow = useThreadWindows((state) => state.threadIds.has(threadId))
+  const splitInOtherWindow = useThreadWindows((state) => splitThreadId !== null && state.threadIds.has(splitThreadId))
   const splitContainerRef = useRef<HTMLDivElement>(null)
   const [draggingSplit, setDraggingSplit] = useState(false)
   useMarkSeen(threadId)
   useVisit(threadId)
 
+  if (inOtherWindow) return <ThreadInOtherWindow threadId={threadId} />
   if (!thread) {
     return <p className="m-auto text-sm text-muted-foreground">{m.thread_not_found()}</p>
   }
 
-  const splitActive = !expanded && splitThread !== undefined && splitThread.id !== thread.id
+  const splitActive = !expanded && splitThread !== undefined && splitThread.id !== thread.id && !splitInOtherWindow
 
   const ratioForClientX = (clientX: number): number | null => {
     const rect = splitContainerRef.current?.getBoundingClientRect()
@@ -120,6 +130,7 @@ export function ThreadRoute() {
             key={thread.id}
             thread={thread}
             agent={agent}
+            headerClassName={besideTrafficLights ? "ps-22" : undefined}
             overlay={
               <>
                 {agent === undefined && !splitActive && <ThreadOverview thread={thread} />}
@@ -131,6 +142,7 @@ export function ThreadRoute() {
                 <ThreadOpenWith thread={thread} />
                 <RunsMenu thread={thread} />
                 <ActionsMenu thread={thread} />
+                <ThreadWindowButton thread={thread} />
                 <TerminalToggle threadId={thread.id} />
                 {!docked && <PanelToggle buttonRef={toggleRef} expanded={overlayOpen} onToggle={togglePanel} />}
                 {docked && !dockedOpen && <PanelToggle expanded={false} onToggle={togglePanel} className="-me-1" />}

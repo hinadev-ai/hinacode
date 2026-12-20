@@ -2,7 +2,7 @@ import type { LegendListRef } from "@legendapp/list/react"
 import { useAtomValue } from "@effect/atom-react"
 import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
-import { lazy, type ReactNode, type RefObject, Suspense, useEffect, useRef } from "react"
+import { lazy, type ReactNode, type RefObject, Suspense, useEffect, useEffectEvent, useRef } from "react"
 import { useShallow } from "zustand/react/shallow"
 import type { AgentCommand } from "../../shared/agent.ts"
 import type { Thread } from "../../shared/domain.ts"
@@ -18,7 +18,7 @@ import { useDrafts } from "../stores/drafts.ts"
 import { useMessages } from "../stores/messages.ts"
 import { useTerminals } from "../stores/terminals.ts"
 import { useWorktrees } from "../stores/worktrees.ts"
-import { useUi } from "../stores/ui.ts"
+import { type ThreadAction, useUi } from "../stores/ui.ts"
 import { ApprovalCard } from "./ApprovalCard.tsx"
 import { CloudNotice } from "./CloudNotice.tsx"
 import { Composer, ComposerNotices } from "./Composer.tsx"
@@ -28,6 +28,7 @@ import { FindBar } from "./FindBar.tsx"
 import { FindPatternContext } from "./FindHighlight.tsx"
 import { EmptyThread, MessageList } from "./MessageList.tsx"
 import { QuestionRequestCard } from "./QuestionCard.tsx"
+import { RaceBar } from "./RaceBar.tsx"
 import { SecretRequestCard } from "./SecretRequestCard.tsx"
 import { SubagentTranscript, useSubagentLabel } from "./SubagentView.tsx"
 import { ThreadMenu, ThreadTitleInput, useThreadMenu } from "./ThreadMenu.tsx"
@@ -50,9 +51,10 @@ interface ThreadViewProps {
   readonly agent?: string
   readonly actions?: ReactNode
   readonly overlay?: ReactNode
+  readonly headerClassName?: string | undefined
 }
 
-export function ThreadView({ thread, agent, actions, overlay }: ThreadViewProps) {
+export function ThreadView({ thread, agent, actions, overlay, headerClassName }: ThreadViewProps) {
   const repository = AsyncResult.getOrElse(useAtomValue(repositoryAtom(thread.projectId)), () => null)
   const folder = useThreadRoot(thread)?.path ?? null
   const regionRef = useRef<HTMLDivElement>(null)
@@ -82,10 +84,16 @@ export function ThreadView({ thread, agent, actions, overlay }: ThreadViewProps)
   )
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="@container/thread flex min-h-12 shrink-0 flex-wrap items-center gap-2 px-3 py-2 window-drag">
+      <header
+        className={cn(
+          "@container/thread flex min-h-12 shrink-0 flex-wrap items-center gap-2 px-3 py-2 window-drag",
+          headerClassName,
+        )}
+      >
         <ThreadBreadcrumb thread={thread} agent={agent} />
-        {actions}
+        <div className="ms-auto flex shrink-0 items-center gap-2 empty:hidden">{actions}</div>
       </header>
+      {agent === undefined && <RaceBar thread={thread} />}
       <div
         ref={regionRef}
         className={cn(
@@ -151,14 +159,18 @@ function ThreadBreadcrumb({ thread, agent }: { thread: Thread; agent: string | u
     (candidate) => candidate.id === thread.projectId,
   )
   return (
-    <nav aria-label={m.thread_breadcrumb()} className="min-w-0 flex-1">
+    <nav aria-label={m.thread_breadcrumb()} className="min-w-40 flex-1">
       <ol className="flex min-w-0 items-center gap-1.5 text-sm">
         <li title={providerLabel[thread.provider]()} className="flex shrink-0">
           <ProviderIcon provider={thread.provider} />
           <span className="sr-only">{providerLabel[thread.provider]()}</span>
         </li>
         {project && project.kind !== "bot" && (
-          <li dir="auto" className="max-w-48 shrink-0 truncate text-muted-foreground" title={projectName(project)}>
+          <li
+            dir="auto"
+            className="max-w-48 min-w-8 shrink-[100] truncate text-muted-foreground"
+            title={projectName(project)}
+          >
             {projectName(project)}
           </li>
         )}
@@ -170,7 +182,7 @@ function ThreadBreadcrumb({ thread, agent }: { thread: Thread; agent: string | u
             </h1>
           ) : thread.status === "draft" ? (
             <h1 dir="auto" className="truncate text-base font-semibold">
-              {m.thread_draft_title()}
+              {project?.kind === "chats" ? m.new_chat() : m.thread_draft_title()}
             </h1>
           ) : (
             <ThreadTitle thread={thread} />
@@ -185,6 +197,26 @@ function ThreadBreadcrumb({ thread, agent }: { thread: Thread; agent: string | u
 
 function ThreadTitle({ thread }: { thread: Thread }) {
   const menu = useThreadMenu(thread, { settled: thread.settledAt !== null })
+  const runAction = useEffectEvent((action: ThreadAction) => {
+    const actions: Record<ThreadAction, () => unknown> = {
+      rename: () => menu.setMode("renaming"),
+      regenerateTitle: menu.regenerateTitle,
+      fork: menu.fork,
+      pin: menu.togglePin,
+      settle: menu.settle,
+      reopen: menu.reopen,
+      archive: menu.archive,
+    }
+    void actions[action]()
+  })
+  useEffect(
+    () =>
+      useUi.subscribe((state, previous) => {
+        const request = state.threadActionRequest
+        if (request !== previous.threadActionRequest && request?.threadId === thread.id) runAction(request.action)
+      }),
+    [thread.id],
+  )
   if (menu.mode === "renaming") {
     return (
       <ThreadTitleInput

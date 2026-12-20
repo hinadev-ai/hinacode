@@ -35,7 +35,8 @@ import * as ArtifactInspector from "./services/ArtifactInspector.ts"
 import * as Artifacts from "./services/Artifacts.ts"
 import * as Attachments from "./services/Attachments.ts"
 import * as Boat from "./services/boat/Boat.ts"
-import * as BoatMachines from "./services/boat/BoatMachines.ts"
+import * as Instabox from "./services/instabox/Instabox.ts"
+import * as Sandboxes from "./services/sandboxes/Sandboxes.ts"
 import * as Settle from "./services/Settle.ts"
 import * as Browser from "./services/Browser.ts"
 import * as Routines from "./services/routines/Routines.ts"
@@ -262,20 +263,29 @@ export const makeAppLayer = ({
   const agents = Layer.mergeAll(BotItems.layer, BotConnectors.layer()).pipe(
     Layer.provideMerge(AgentRunner.layer.pipe(Layer.provideMerge(Layer.mergeAll(domain, features)))),
   )
+  const relayAccount = RelayAccount.layer({ serviceUrl: relayServiceUrl }).pipe(Layer.provide(Secrets.layer))
   const services = Layer.mergeAll(
-    Routines.layer.pipe(Layer.provide(Scheduler.layer)),
     ArtifactFeedback.layer,
     PullRequestWatcher.layer,
     providers.simulated ? PullRequestGuides.idleLayer : PullRequestGuides.layer,
     updates,
-    Mcp.serverLayer.pipe(Layer.provideMerge(Settle.layer)),
+    Mcp.serverLayer.pipe(
+      Layer.provideMerge(Layer.mergeAll(Settle.layer, Routines.layer.pipe(Layer.provide(Scheduler.layer)))),
+    ),
     AgentLogins.layer(join(userData, "cache")),
     SessionImports.layer,
-    RelayAccount.layer({ serviceUrl: relayServiceUrl }).pipe(Layer.provide(Secrets.layer)),
     AppConnections.followRelayLayer,
     AppServer.layer.pipe(Layer.provide(Secrets.layer)),
     process.env["HINACODE_MEMORY_GUARD"] === "0" ? Layer.empty : memoryGuardLayer,
-  ).pipe(Layer.provideMerge(BoatMachines.layer(process.env).pipe(Layer.provide(boat))), Layer.provideMerge(agents))
+  ).pipe(
+    Layer.provideMerge(
+      Sandboxes.layer(process.env).pipe(
+        Layer.provide(Layer.mergeAll(boat, Instabox.layer(process.env).pipe(Layer.provide(Secrets.layer)))),
+      ),
+    ),
+    Layer.provideMerge(relayAccount),
+    Layer.provideMerge(agents),
+  )
   return Layer.mergeAll(RemoteServer.layer, CliSocket.layer(userData), answerAsksLayer, hubClaimsLayer).pipe(
     Layer.provideMerge(Layer.effectDiscard(serve ? applyServeConfig(serve) : Effect.void)),
     Layer.provideMerge(services),

@@ -66,7 +66,10 @@ export function useKeybindings() {
     const binding = bound.find(({ hotkey }) => matchesKeyboardEvent(event, hotkey))
     if (binding && runFromKeydown(binding.command, event, ctx)) event.stopPropagation()
   })
-  const runFromMenu = useEffectEvent((id: string) => commands.find((command) => command.id === id)?.run(ctx))
+  const runFromMenu = useEffectEvent((id: string) => {
+    const command = commands.find((candidate) => candidate.id === id)
+    if (command && isCommandAvailable(command, ctx.experimental)) command.run(ctx)
+  })
   useEffect(
     () =>
       onPushEvent((event) => {

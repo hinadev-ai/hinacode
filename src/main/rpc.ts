@@ -24,7 +24,8 @@ import type {
 } from "../shared/domain.ts"
 import { type RpcEnvelope, type RpcMethod, RpcMethods, type RpcRequest, type RpcResponse } from "../shared/contract.ts"
 import type { ArtifactExportRequest } from "../shared/artifact.ts"
-import type { BrowserTouch } from "../shared/browser.ts"
+import type { ArtifactSnapshot } from "../shared/artifactShare.ts"
+import type { BrowserProfile, BrowserTouch } from "../shared/browser.ts"
 import { downloadProjectFile, localFileOf } from "./projectFileCopy.ts"
 import { AgentAccounts } from "./services/AgentAccounts.ts"
 import { AgentLogins } from "./services/AgentLogins.ts"
@@ -36,7 +37,7 @@ import { Attachments } from "./services/Attachments.ts"
 import { Browser } from "./services/Browser.ts"
 import { UnknownRootError } from "./services/errors.ts"
 import { ClientSettings } from "./services/ClientSettings.ts"
-import { BoatMachines } from "./services/boat/BoatMachines.ts"
+import { Sandboxes } from "./services/sandboxes/Sandboxes.ts"
 import { Environments } from "./services/Environments.ts"
 import { Events } from "./services/Events.ts"
 import { Files } from "./services/Files.ts"
@@ -84,7 +85,7 @@ export type AppServices =
   | BotItems
   | BotConnectors
   | AppConnections
-  | BoatMachines
+  | Sandboxes
   | AgentLogins
   | SessionImports
   | Projects
@@ -133,6 +134,9 @@ export interface DesktopCalls {
   readonly show: Effect.Effect<void>
   readonly focus: Effect.Effect<void>
   readonly openPullRequestWindow: (threadId: string, url: string) => Effect.Effect<void>
+  readonly openThreadWindow: (threadId: string) => Effect.Effect<void>
+  readonly closeThreadWindow: (threadId: string) => Effect.Effect<void>
+  readonly threadWindows: Effect.Effect<ReadonlyArray<string>>
   readonly setBadgeCount: (count: number) => Effect.Effect<void>
   readonly setColorScheme: (scheme: "dark" | "light" | "system") => Effect.Effect<void>
   readonly setWindowTitle: (title: string, representedFilename: string | null) => Effect.Effect<void>
@@ -143,6 +147,10 @@ export interface DesktopCalls {
   }) => Effect.Effect<void>
   readonly emulateTouch: (webContentsId: number, enabled: boolean) => Effect.Effect<void>
   readonly touch: (webContentsId: number, touch: BrowserTouch) => Effect.Effect<void>
+  readonly browserProfiles: Effect.Effect<ReadonlyArray<BrowserProfile>>
+  readonly importBrowserProfile: (
+    profile: RpcRequest<"browser.importProfile">,
+  ) => Effect.Effect<RpcResponse<"browser.importProfile">, HandlerError>
   readonly reveal: (path: string) => Effect.Effect<void>
   readonly openers: Effect.Effect<ReadonlyArray<Opener>>
   readonly openWith: (path: string, opener: OpenerId) => Effect.Effect<void, HandlerError>
@@ -152,6 +160,7 @@ export interface DesktopCalls {
   readonly pickFolder: Effect.Effect<string | null>
   readonly pickFiles: Effect.Effect<ReadonlyArray<string>>
   readonly exportArtifact: (request: ArtifactExportRequest) => Effect.Effect<string | null, HandlerError>
+  readonly openArtifactSnapshot: (snapshot: ArtifactSnapshot) => Effect.Effect<void, HandlerError>
   readonly notificationPermission: Effect.Effect<NotificationPermission>
   readonly askNotificationPermission: (title: string, body: string) => Effect.Effect<PermissionRequestOutcome>
   readonly showNotification: (request: NativeNotification) => Effect.Effect<boolean>
@@ -229,10 +238,16 @@ const handlers: Handlers = {
   "browser.emulateTouch": ({ webContentsId, enabled }, desktop) =>
     desktop?.emulateTouch(webContentsId, enabled) ?? Effect.void,
   "browser.touch": ({ webContentsId, ...touch }, desktop) => desktop?.touch(webContentsId, touch) ?? Effect.void,
+  "browser.profiles": (_, desktop) => desktop?.browserProfiles ?? Effect.succeed([]),
+  "browser.importProfile": (profile, desktop) =>
+    desktop?.importBrowserProfile(profile) ?? Effect.succeed({ cookies: 0 }),
   "app.ready": (_, desktop) => desktop?.show ?? Effect.void,
   "app.focus": (_, desktop) => desktop?.focus ?? Effect.void,
   "windows.openPullRequest": ({ threadId, url }, desktop) =>
     desktop?.openPullRequestWindow(threadId, url) ?? Effect.void,
+  "windows.openThread": ({ threadId }, desktop) => desktop?.openThreadWindow(threadId) ?? Effect.void,
+  "windows.closeThread": ({ threadId }, desktop) => desktop?.closeThreadWindow(threadId) ?? Effect.void,
+  "windows.threads": (_, desktop) => desktop?.threadWindows ?? Effect.succeed([]),
   "windows.addLineComment": ({ threadId, comment }) =>
     Events.use((events) => events.publish({ type: "thread.lineComment", threadId, comment })),
   "app.setBadgeCount": ({ count }, desktop) => desktop?.setBadgeCount(count) ?? Effect.void,
@@ -352,9 +367,13 @@ const handlers: Handlers = {
   "worktrees.checkouts": () => Worktrees.use((worktrees) => worktrees.checkouts),
   "worktrees.checkoutState": ({ id }) => Worktrees.use((worktrees) => worktrees.checkoutState(id)),
   "worktrees.stopSetup": ({ id }) => Worktrees.use((worktrees) => worktrees.stopSetup(id)),
+  "worktrees.retrySetup": ({ id }) => Worktrees.use((worktrees) => worktrees.retrySetup(id)),
   "worktrees.pullRequest": ({ id }) => Worktrees.use((worktrees) => worktrees.pullRequest(id)),
   "threads.changes": ({ threadId, scope }) => Threads.use((threads) => threads.changes(threadId, scope)),
   "threads.undoTurn": ({ threadId }) => Threads.use((threads) => threads.undoTurn(threadId)),
+  "threads.rewind": (input) => AgentRunner.use((runner) => runner.rewind(input)),
+  "threads.race": (input) => AgentRunner.use((runner) => runner.race(input)),
+  "threads.pickRaceWinner": ({ threadId }) => AgentRunner.use((runner) => runner.pickRaceWinner(threadId)),
   "threads.archive": ({ threadId, discardChanges }) =>
     Threads.use((threads) => threads.archive(threadId, { discardChanges })).pipe(Effect.tap(announceThread)),
   "threads.unarchive": ({ threadId }) =>
@@ -404,6 +423,7 @@ const handlers: Handlers = {
       }),
     ),
   "projects.icon": ({ id }) => Projects.use((projects) => projects.icon(id)),
+  "projects.repoConfig": ({ id }) => Projects.use((projects) => projects.repoConfig(id)),
   "git.log": ({ root, limit = 200 }) => knownRoot(root).pipe(Effect.andThen(Git.use((git) => git.log(root, limit)))),
   "git.show": ({ root, hash }) => knownRoot(root).pipe(Effect.andThen(Git.use((git) => git.show(root, hash)))),
   "shell.reveal": ({ path }, desktop) => desktop?.reveal(path) ?? Effect.void,
@@ -428,9 +448,12 @@ const handlers: Handlers = {
   "environments.confirmHost": ({ id, accepted }) =>
     Environments.use((environments) => environments.confirmHost(id, accepted)),
   "environments.repair": ({ id }) => Environments.use((environments) => environments.repair(id)),
-  "boatMachines.options": () => BoatMachines.use((machines) => machines.options),
-  "boatMachines.connect": (input) => BoatMachines.use((machines) => machines.connect(input)),
-  "boatMachines.forThread": (input) => BoatMachines.use((machines) => machines.forThread(input)),
+  "sandboxes.list": () => Sandboxes.use((sandboxes) => sandboxes.list),
+  "sandboxes.options": ({ provider }) => Sandboxes.use((sandboxes) => sandboxes.options(provider)),
+  "sandboxes.act": ({ sandbox, action }) => Sandboxes.use((sandboxes) => sandboxes.act(sandbox, action)),
+  "sandboxes.connect": (input) => Sandboxes.use((sandboxes) => sandboxes.connect(input)),
+  "sandboxes.forThread": (input) => Sandboxes.use((sandboxes) => sandboxes.forThread(input)),
+  "sandboxes.saveSnapshot": (input) => Sandboxes.use((sandboxes) => sandboxes.saveSnapshot(input)),
   "relayAccount.status": () => RelayAccount.use((account) => account.status),
   "relayAccount.signIn": (_, desktop) =>
     Effect.gen(function* () {
@@ -454,6 +477,10 @@ const handlers: Handlers = {
   "relayAccount.machines": () => RelayAccount.use((account) => account.machines),
   "relayAccount.setShown": (input) => RelayAccount.use((account) => account.setShown(input)),
   "relayAccount.removeMachine": (input) => RelayAccount.use((account) => account.removeMachine(input)),
+  "artifactShares.get": ({ artifactId }) => RelayAccount.use((account) => account.shareLink(artifactId)),
+  "artifactShares.publish": ({ artifactId, snapshot }) =>
+    RelayAccount.use((account) => account.publishShare(artifactId, snapshot)),
+  "artifactShares.stop": ({ artifactId }) => RelayAccount.use((account) => account.stopSharing(artifactId)),
   "relay.useSelfHosted": (input) => Relay.use((relay) => relay.useSelfHosted(input)),
   "relay.stopSelfHosted": () => Relay.use((relay) => relay.stopSelfHosted),
   "appConnections.status": () => AppConnections.use((connections) => connections.status),
@@ -729,6 +756,7 @@ const handlers: Handlers = {
   "artifacts.rename": ({ id, title }) => Artifacts.use((artifacts) => artifacts.rename(id, title)),
   "artifacts.setTheme": (theme) => ArtifactInspector.use((inspector) => inspector.setTheme(theme)),
   "artifacts.export": (request, desktop) => desktop?.exportArtifact(request) ?? Effect.succeed(null),
+  "artifacts.openSnapshot": (snapshot, desktop) => desktop?.openArtifactSnapshot(snapshot) ?? Effect.void,
   "routines.create": (input) => Routines.use((routines) => routines.create(input)),
   "routines.update": (input) => Routines.use((routines) => routines.update(input)),
   "routines.delete": ({ id }) => Routines.use((routines) => routines.remove(id)),

@@ -82,7 +82,7 @@ export const dataFailure = (request: number, error: string, current?: ArtifactRe
 
 export const dataChanged = () => ({ type: DATA_TYPE, changed: true })
 
-const CLIENT = `(() => {
+const client = (seed: ReadonlyArray<ArtifactRecord> | undefined) => `(() => {
   const TYPE = "${DATA_TYPE}"
   const named = (name, what) => {
     if (typeof name !== "string" || name.length < 1 || name.length > ${MAX_NAME_LENGTH}) {
@@ -131,8 +131,8 @@ const CLIENT = `(() => {
   }
   const refreshAll = () => subscriptions.forEach(refresh)
 
-  const inMemory = () => {
-    let records = []
+  const inMemory = (seed) => {
+    let records = seed
     const replace = (next) => {
       records = next
       refreshAll()
@@ -182,7 +182,8 @@ const CLIENT = `(() => {
       })
   }
 
-  const send = window.parent === window ? inMemory() : throughParent()
+  const seed = ${seed === undefined ? "undefined" : scriptJson(seed)}
+  const send = seed !== undefined ? inMemory(seed) : window.parent === window ? inMemory([]) : throughParent()
 
   const withVersion = (options) =>
     options !== undefined && options.ifVersion !== undefined ? { ifVersion: options.ifVersion } : {}
@@ -211,8 +212,10 @@ const CLIENT = `(() => {
   window.hinacode = { data }
 })()`
 
-export const injectDataClient = (html: string) =>
-  insertAtHeadStart(html, `<script id="hinacode-data">${CLIENT}</script>`)
+const scriptJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c")
+
+export const injectDataClient = (html: string, seed?: ReadonlyArray<ArtifactRecord>) =>
+  insertAtHeadStart(html, `<script id="hinacode-data">${client(seed)}</script>`)
 
 export const ARTIFACT_DATA_GUIDE = `To keep what the developer enters, use window.hinacode.data. It saves records with the artifact: JSON objects named by a collection and a key. They survive reloads and new versions you publish, and read_artifact_data shows them to you.
 - data.subscribe(collection, (records) => ...) calls back with the collection's records now and after every change, whoever made it, and returns a function that stops it. Render from it.

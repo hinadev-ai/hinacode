@@ -2,7 +2,7 @@ import { create } from "zustand"
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware"
 import type { ChecksStatus, PullRequestStatus } from "../../shared/domain.ts"
 import { type PullRequestDetailTab, pullRequestDetailTabs } from "../lib/pullRequestSurface.ts"
-import { windowEntry } from "../lib/windowEntry.ts"
+import { type WindowRole, windowRole } from "../lib/windowEntry.ts"
 
 export interface PullRequestView {
   readonly detailTab: PullRequestDetailTab
@@ -31,6 +31,12 @@ const emptyView: PullRequestView = {
 const REMEMBERED_URLS = 50
 
 const notStored: StateStorage = { getItem: () => null, setItem: () => undefined, removeItem: () => undefined }
+
+const storageFor: Record<WindowRole["kind"], () => StateStorage> = {
+  main: () => window.localStorage,
+  thread: () => ({ getItem: (name) => window.localStorage.getItem(name), setItem: () => {}, removeItem: () => {} }),
+  pullRequest: () => notStored,
+}
 
 interface PullRequestViewsState {
   readonly byUrl: Readonly<Record<string, PullRequestView>>
@@ -97,7 +103,7 @@ export const usePullRequestViews = create<PullRequestViewsState>()(
     }),
     {
       name: "hinacode.pullRequestPanels",
-      storage: createJSONStorage(() => (windowEntry === null ? window.localStorage : notStored)),
+      storage: createJSONStorage(() => storageFor[windowRole.kind]()),
       partialize: (state) => ({ byUrl: storedViews(state.byUrl) }),
       merge: (persisted, current) => ({ ...current, byUrl: { ...restoredViews(persisted), ...current.byUrl } }),
     },

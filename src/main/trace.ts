@@ -1,5 +1,6 @@
-import { createWriteStream } from "node:fs"
-import { type Exit, Layer, Option, Tracer } from "effect"
+import { createWriteStream, type WriteStream } from "node:fs"
+import { finished } from "node:stream/promises"
+import { Effect, type Exit, Layer, Option, Tracer } from "effect"
 
 const QUERY_TEXT = "db.query.text"
 const PREVIEW_CHARS = 200
@@ -50,9 +51,7 @@ export class SpanLedger {
   }
 }
 
-export const traceLayer = (file: string | undefined, ledger: SpanLedger) => {
-  const out = file ? createWriteStream(file, { flags: "a" }) : undefined
-
+const makeTracer = (ledger: SpanLedger, out?: WriteStream) => {
   class RecordedSpan extends Tracer.NativeSpan {
     constructor(options: ConstructorParameters<typeof Tracer.NativeSpan>[0]) {
       super(options)
@@ -76,5 +75,17 @@ export const traceLayer = (file: string | undefined, ledger: SpanLedger) => {
     }
   }
 
-  return Layer.succeed(Tracer.Tracer, Tracer.make({ span: (options) => new RecordedSpan(options) }))
+  return Tracer.make({ span: (options) => new RecordedSpan(options) })
+}
+
+export const traceLayer = (file: string | undefined, ledger: SpanLedger) => {
+  if (!file) return Layer.succeed(Tracer.Tracer, makeTracer(ledger))
+  const stream = Effect.acquireRelease(
+    Effect.sync(() => createWriteStream(file, { flags: "a" })),
+    (out) => Effect.promise(() => finished(out.end())),
+  )
+  return Layer.effect(
+    Tracer.Tracer,
+    Effect.map(stream, (out) => makeTracer(ledger, out)),
+  )
 }

@@ -29,6 +29,9 @@ import { useUi } from "../stores/ui.ts"
 import { threadTab, useWorkspaceTabs } from "../stores/workspaceTabs.ts"
 import { ArchiveDialog, useActiveWorktree } from "./ArchiveDialog.tsx"
 import { snoozeThread } from "./SnoozeDialog.tsx"
+import { opensInWindow } from "./ThreadWindowControls.tsx"
+import { openThreadWindow } from "../lib/threadWindow.ts"
+import { windowRole } from "../lib/windowEntry.ts"
 import { Button } from "./ui/button.tsx"
 import { Checkbox } from "./ui/checkbox.tsx"
 import {
@@ -51,6 +54,7 @@ import {
   ForkIcon,
   PencilIcon,
   PinIcon,
+  PipIcon,
   PlusIcon,
   RefreshIcon,
   SnoozeIcon,
@@ -61,7 +65,7 @@ import {
 
 type ThreadMenuMode = "idle" | "renaming" | "archive" | "delete"
 
-const forksSessions = {
+export const forksSessions = {
   claude: true,
   codex: true,
   muse: false,
@@ -226,24 +230,40 @@ export function ThreadMenu({ thread, menu, trigger, children, align, deleteSide 
   const { archived, reopenable, pinned, worktree, triggerRef } = menu
   const watched = links.filter((link) => link.watch !== null)
   const enter = (next: ThreadMenuMode) => () => menu.setMode(next)
+  const renameOnClose = useRef(false)
+
+  // FIXME: Base UI returns focus a frame after the menu closes. The rename field replaces the trigger, so that focus would fall back to an element from an earlier popup and blur the field.
+  const renameAfterClose = (open: boolean) => {
+    if (open || !renameOnClose.current) return
+    renameOnClose.current = false
+    requestAnimationFrame(() => menu.setMode("renaming"))
+  }
 
   return (
     <>
-      <DropdownMenu open={menu.open} onOpenChange={menu.setOpen}>
+      <DropdownMenu open={menu.open} onOpenChange={menu.setOpen} onOpenChangeComplete={renameAfterClose}>
         <DropdownMenuTrigger ref={triggerRef} render={trigger}>
           {children}
         </DropdownMenuTrigger>
-        <DropdownMenuContent align={align} className="w-44">
+        <DropdownMenuContent align={align} className="w-48">
           <DropdownMenuGroup>
-            <DropdownMenuItem
-              onClick={() => useWorkspaceTabs.getState().open(threadTab(thread.id), { activate: false })}
-            >
-              <PlusIcon aria-hidden />
-              {m.workspace_tab_open_new()}
-            </DropdownMenuItem>
+            {opensInWindow(thread) && (
+              <DropdownMenuItem onClick={() => void openThreadWindow(thread.id)}>
+                <PipIcon aria-hidden />
+                {m.thread_open_window()}
+              </DropdownMenuItem>
+            )}
+            {windowRole.kind === "main" && (
+              <DropdownMenuItem
+                onClick={() => useWorkspaceTabs.getState().open(threadTab(thread.id), { activate: false })}
+              >
+                <PlusIcon aria-hidden />
+                {m.workspace_tab_open_new()}
+              </DropdownMenuItem>
+            )}
             {!isBot && (
               <>
-                <DropdownMenuItem onClick={enter("renaming")}>
+                <DropdownMenuItem onClick={() => (renameOnClose.current = true)}>
                   <PencilIcon aria-hidden />
                   {m.sidebar_thread_rename()}
                 </DropdownMenuItem>

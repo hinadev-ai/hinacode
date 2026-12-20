@@ -177,6 +177,7 @@ const threadSnapshot = (
   pinnedAt: null,
   snoozedUntil: null,
   settledAt: patch.settledAt ?? null,
+  turnEndedAt: null,
   queue: [],
   scheduled: [],
   createdBy: "user",

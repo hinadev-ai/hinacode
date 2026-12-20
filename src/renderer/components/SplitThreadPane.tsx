@@ -98,7 +98,7 @@ export function SplitThreadPane({ threadId, primaryThreadId, style, className }:
         <SplitStatusDot thread={splitThread} />
         <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs">
           {projectName && (
-            <span className="max-w-28 shrink-0 truncate text-muted-foreground" title={projectName}>
+            <span className="max-w-28 min-w-8 shrink-[100] truncate text-muted-foreground" title={projectName}>
               {projectName}
             </span>
           )}

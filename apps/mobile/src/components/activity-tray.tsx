@@ -1,6 +1,6 @@
 import { isThreadBusy, type Thread } from "@shared/domain.ts"
 import { inFlight } from "@shared/subagents.ts"
-import { type Todo, visibleTodos } from "@shared/todos.ts"
+import { visibleTodos } from "@shared/todos.ts"
 import { useState } from "react"
 import { StyleSheet, View } from "react-native"
 import { SubagentActivity } from "@/components/subagents"
@@ -13,18 +13,23 @@ import { useThreadSubagents } from "@/stores/subagents"
 
 type Line = "subagents" | "todos"
 
+const readThreadMessages = (threadId: string, version: number) => {
+  if (version < 0) return undefined
+  const history = useMessages.getState().byThread[threadId]
+  return history?.status === "ready" ? history.messages : undefined
+}
+
 export function ActivityTray({ thread }: { thread: Thread }) {
   const theme = useTheme()
   const [open, setOpen] = useState<Line | null>(null)
   const subagents = inFlight(useThreadSubagents(thread.id))
   const busy = isThreadBusy(thread.status)
-  const todosKey = useMessages((state) => {
+  const todoVersion = useMessages((state) => {
     const history = state.byThread[thread.id]
-    if (history?.status !== "ready") return ""
-    const list = visibleTodos(history.messages, thread)
-    return list.length === 0 ? "" : JSON.stringify(list)
+    return history?.status === "ready" ? history.todoVersion : -1
   })
-  const todos: readonly Todo[] = todosKey === "" ? [] : (JSON.parse(todosKey) as readonly Todo[])
+  const messages = readThreadMessages(thread.id, todoVersion)
+  const todos = messages === undefined ? [] : visibleTodos(messages, thread)
   if (subagents.length === 0 && todos.length === 0) return null
   const toggle = (line: Line) => setOpen(open === line ? null : line)
 

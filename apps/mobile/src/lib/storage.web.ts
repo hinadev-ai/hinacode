@@ -5,6 +5,15 @@ import { parseRelayAccount, RELAY_ACCOUNT_KEY, type RelayAccount } from "./relay
 import { parsePreferences, PREFERENCES_KEY, type Preferences } from "./preferences"
 import { LEGACY_KEY, newServerId, parseStoredServers, SERVERS_KEY, type StoredServer } from "./stored-target"
 
+export function loadServersSync(): readonly StoredServer[] | null {
+  if (localStorage.getItem(LEGACY_KEY) !== null) return null
+  return parseStoredServers(localStorage.getItem(SERVERS_KEY), null, newServerId)
+}
+
+export const loadDeviceKeySync = () => readDeviceKey(localStorage.getItem(DEVICE_KEY))
+
+export const loadPreferencesSync = () => parsePreferences(localStorage.getItem(PREFERENCES_KEY))
+
 export async function loadServers() {
   const legacy = localStorage.getItem(LEGACY_KEY)
   const servers = parseStoredServers(localStorage.getItem(SERVERS_KEY), legacy, newServerId)
@@ -40,13 +49,15 @@ export const clearRelayAccount = async () => localStorage.removeItem(RELAY_ACCOU
 
 const answersKey = (serverId: string) => `hinacode.answers.${serverId}`
 
-export async function loadAnswers(serverId: string): Promise<RememberedAnswers | null> {
+export function loadAnswersSync(serverId: string): RememberedAnswers | null {
   try {
     return JSON.parse(localStorage.getItem(answersKey(serverId)) ?? "null") as RememberedAnswers | null
   } catch {
     return null
   }
 }
+
+export const loadAnswers = async (serverId: string) => loadAnswersSync(serverId)
 
 export async function saveAnswers(serverId: string, answers: RememberedAnswers) {
   try {
@@ -58,3 +69,6 @@ export async function saveAnswers(serverId: string, answers: RememberedAnswers) 
 export const clearAnswers = async (serverId: string) => localStorage.removeItem(answersKey(serverId))
 
 export const documentStorage: StateStorage = localStorage
+
+export const flushAnswers = () => {}
+export const flushDocumentStorage = () => {}
