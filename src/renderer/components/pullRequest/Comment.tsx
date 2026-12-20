@@ -12,15 +12,7 @@ import { TrashIcon } from "@hinacode/icons"
 
 const LONG_TEXT = 600
 
-export function FoldedMarkdown({
-  text,
-  className,
-  foldedClassName,
-}: {
-  text: string
-  className: string
-  foldedClassName: string
-}) {
+function FoldedMarkdown({ text }: { text: string }) {
   const [expanded, setExpanded] = useState(false)
   const [, startTransition] = useTransition()
   const long = text.length > LONG_TEXT
@@ -28,7 +20,7 @@ export function FoldedMarkdown({
     <>
       <Markdown
         text={text}
-        className={cn(className, long && !expanded && cn("overflow-hidden mask-b-from-50%", foldedClassName))}
+        className={cn("prose-sm text-xs", long && !expanded && "max-h-32 overflow-hidden mask-b-from-50%")}
       />
       {long && (
         <Button
@@ -115,7 +107,7 @@ export function Comment({
           {where}
         </p>
       )}
-      <FoldedMarkdown text={comment.body} className="prose-sm text-xs" foldedClassName="max-h-32" />
+      <FoldedMarkdown text={comment.body} />
     </li>
   )
 }

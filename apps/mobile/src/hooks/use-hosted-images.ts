@@ -19,6 +19,8 @@ const urlOf = (get: Atom.FnContext, source: HostedSource): string | undefined =>
     ? AsyncResult.getOrElse(AsyncResult.map(get(preview(source.root, source.path)), (found) => found.dataUrl), () => undefined)
     : (AsyncResult.getOrElse(get(githubAsset(source.id)), () => null) ?? undefined)
 
+const emptyUrlsAtom = Atom.make<readonly (string | undefined)[]>([])
+
 const loadedUrls = familyOf((sources: readonly HostedSource[]) =>
   Atom.make((get) => sources.map((source) => urlOf(get, source))),
 )
@@ -61,7 +63,8 @@ const escapeAlt = (alt: string) => alt.replace(/[[\]\\]/g, "\\$&")
 
 export function useHostedImages(text: string, root: string | null, folder: string | undefined): string {
   const images = hostedImages(text, root, folder)
-  const urls = useAtomValue(loadedUrls(images.map((image) => image.source)))
+  const urls = useAtomValue(images.length === 0 ? emptyUrlsAtom : loadedUrls(images.map((image) => image.source)))
+  if (images.length === 0) return text
   return images.reduce((markdown, image, index) => {
     const url = urls[index]
     return url === undefined ? markdown : markdown.split(image.raw).join(`![${escapeAlt(image.alt)}](${url})`)

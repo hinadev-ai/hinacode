@@ -4,7 +4,8 @@ import { extname, isAbsolute, join, resolve, sep } from "node:path"
 import { Cache, Context, Deferred, Effect, FileSystem, Layer, Option, Schema } from "effect"
 import type { PlatformError } from "effect/PlatformError"
 import { SqlClient, SqlError, SqlSchema } from "effect/sql"
-import { BotName, Project, ProjectAction, type ProjectKind } from "../../shared/domain.ts"
+import { BotName, Project, ProjectAction, type ProjectKind, type RepoConfig } from "../../shared/domain.ts"
+import { readRepoConfig } from "./projectConfig.ts"
 import { type GitHubRepository, parseGitHubRepository, type RepositoryVisibility } from "../../shared/github.ts"
 import { nowIso } from "./clock.ts"
 import {
@@ -73,6 +74,7 @@ export class Projects extends Context.Service<
       readonly rootPath: string
     }) => Effect.Effect<Project, WriteError>
     readonly icon: (id: string) => Effect.Effect<string | null, PersistenceError | NotFoundError>
+    readonly repoConfig: (id: string) => Effect.Effect<RepoConfig | null, PersistenceError | NotFoundError>
   }
 >()("hinacode/Projects") {}
 
@@ -356,6 +358,12 @@ const make = Effect.gen(function* () {
     cancelClone,
     update,
     icon,
+    repoConfig: (id) =>
+      get(id).pipe(
+        Effect.flatMap((project) =>
+          project.kind === "folder" ? readRepoConfig(fs, project.rootPath) : Effect.succeed(null),
+        ),
+      ),
     ensureChats,
     insertBot: ({ name, rootPath }) => insert({ name, rootPath, setupScript: null }, "bot"),
     remove: (id) =>

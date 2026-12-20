@@ -4,14 +4,15 @@ import { useFocusEffect } from "expo-router"
 import { type StyleProp, StyleSheet, Text, type TextStyle, View } from "react-native"
 import { Icon } from "@/components/icon"
 import { indicatorGlyph } from "@/constants/theme"
+import { useActiveSignal, useConnectionActive, usePullRequestsActive } from "@/hooks/use-active"
 import { useTheme } from "@/hooks/use-theme"
-import { useConnection } from "@/lib/connection"
 import { statusGlyph } from "@/lib/pull-request-labels"
 import { type PullRequestSummary, usePullRequests } from "@/stores/pull-requests"
 
 export function usePullRequestSummary(url: string | null): PullRequestSummary | null {
-  const remote = usePullRequests((state) => (url === null ? undefined : state.summaries[url]))
-  const generation = useConnection((state) => state.generation)
+  const signal = useActiveSignal()
+  const remote = usePullRequestsActive((state) => (url === null ? undefined : state.summaries[url]), signal)
+  const generation = useConnectionActive((state) => state.generation, signal)
   useFocusEffect(() => {
     if (url !== null && generation > 0) usePullRequests.getState().ensureSummary(url)
   })
@@ -19,15 +20,18 @@ export function usePullRequestSummary(url: string | null): PullRequestSummary | 
 }
 
 export function usePullRequestAttention(links: readonly PullRequestLink[]): PullRequestAttention | undefined {
-  const attention = usePullRequests((state) =>
-    pullRequestAttention(
-      links.map((link) => {
-        const remote = state.summaries[link.url]
-        return remote?.status === "ready" ? remote.value : undefined
-      }),
-    ),
+  const signal = useActiveSignal()
+  const attention = usePullRequestsActive(
+    (state) =>
+      pullRequestAttention(
+        links.map((link) => {
+          const remote = state.summaries[link.url]
+          return remote?.status === "ready" ? remote.value : undefined
+        }),
+      ),
+    signal,
   )
-  const generation = useConnection((state) => state.generation)
+  const generation = useConnectionActive((state) => state.generation, signal)
   useFocusEffect(() => {
     if (generation === 0) return
     for (const link of links) usePullRequests.getState().ensureSummary(link.url)

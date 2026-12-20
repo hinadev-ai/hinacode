@@ -1,7 +1,7 @@
 import { requireNativeView } from "expo"
-import { type Ref, useImperativeHandle, useRef, useState } from "react"
+import { type Ref, useImperativeHandle, useMemo, useRef, useState } from "react"
 import type { NativeSyntheticEvent, StyleProp, ViewStyle } from "react-native"
-import type { ComposerEditorHandle, ComposerEditorProps, PastedImage, Selection } from "./types.ts"
+import type { ComposerEditorHandle, ComposerEditorProps, FormatAction, PastedImage, Selection } from "./types.ts"
 
 interface NativeChange {
   readonly text: string
@@ -40,6 +40,7 @@ interface NativeHandle {
 }
 
 const NativeEditor = requireNativeView<NativeProps>("ComposerEditor")
+const emptyFormatActions: readonly FormatAction[] = []
 
 export function ComposerEditor({
   ref,
@@ -52,7 +53,7 @@ export function ComposerEditor({
   lineHeight = 0,
   editable = true,
   selection,
-  formatActions = [],
+  formatActions = emptyFormatActions,
   onFormat,
   paddingHorizontal = 0,
   paddingVertical = 0,
@@ -67,6 +68,31 @@ export function ComposerEditor({
   const native = useRef<NativeHandle>(null)
   const [eventCount, setEventCount] = useState(0)
   const [contentHeight, setContentHeight] = useState<number>()
+  const serializedIcons = useMemo(() => JSON.stringify(icons), [icons])
+  const serializedTheme = useMemo(
+    () =>
+      JSON.stringify({
+        text: theme.text,
+        placeholder: theme.placeholder,
+        token: theme.token,
+        tokenBackground: theme.tokenBackground,
+        codeBackground: theme.codeBackground,
+        muted: theme.muted,
+        link: theme.link,
+        caret: theme.caret,
+      }),
+    [
+      theme.text,
+      theme.placeholder,
+      theme.token,
+      theme.tokenBackground,
+      theme.codeBackground,
+      theme.muted,
+      theme.link,
+      theme.caret,
+    ],
+  )
+  const serializedFormatActions = useMemo(() => JSON.stringify(formatActions), [formatActions])
   useImperativeHandle(ref, () => ({
     focus: () => void native.current?.focus(),
     blur: () => void native.current?.blur(),
@@ -76,15 +102,15 @@ export function ComposerEditor({
       ref={native}
       {...rest}
       document={JSON.stringify({ value, decorations, eventCount, selection: selection ?? null })}
-      icons={JSON.stringify(icons)}
-      theme={JSON.stringify(theme)}
+      icons={serializedIcons}
+      theme={serializedTheme}
       placeholder={placeholder}
       fontSize={fontSize}
       lineHeight={lineHeight}
       editable={editable}
       paddingHorizontal={paddingHorizontal}
       paddingVertical={paddingVertical}
-      formatActions={JSON.stringify(formatActions)}
+      formatActions={serializedFormatActions}
       style={[{ height: contentHeight }, style]}
       onEditorChange={({ nativeEvent }) => {
         setEventCount(nativeEvent.eventCount)

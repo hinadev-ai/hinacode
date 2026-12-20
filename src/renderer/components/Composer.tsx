@@ -77,7 +77,8 @@ import { FieldError } from "./ui/field.tsx"
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
 import { useModifierHeld } from "../lib/useModifierHeld.ts"
 import type { SendGlyphMode } from "./icons/SendGlyph.tsx"
-import { UploadIcon } from "@hinacode/icons"
+import { CloseIcon, UploadIcon } from "@hinacode/icons"
+import { ProviderIcon } from "./ProviderIcon.tsx"
 import { ChordKeys } from "./ChordKeys.tsx"
 import { useKeymap } from "../keybindings/useKeybindings.ts"
 import { readAsDataUrl } from "../lib/dataUrl.ts"
@@ -117,6 +118,19 @@ const deliver = (
     choosesWorkspace && sent.workspace
       ? { mode: sent.workspace.mode, target: toCheckoutTarget(sent.workspace.ref) }
       : undefined
+  if (choosesWorkspace && sent.raceContenders.length > 0) {
+    return trackSend(threadId, async () => {
+      const participants = await callPromise("threads.race", {
+        threadId,
+        prompt,
+        attachments: sent.attachments,
+        workspace,
+        contenders: sent.raceContenders,
+      })
+      const store = useThreads.getState()
+      for (const participant of participants) store.upsert(participant)
+    })
+  }
   return trackSend(threadId, () =>
     callPromise("threads.send", { threadId, prompt, attachments: sent.attachments, workspace }),
   )
@@ -143,7 +157,7 @@ const sourceOf = async (file: File): Promise<StageSource> => {
 }
 
 export function Composer({ thread, children }: { thread: Thread; children?: ReactNode }) {
-  const { hasText, hasMention, attachments, workspace, comments, quotes } = useDrafts(
+  const { hasText, hasMention, attachments, workspace, comments, quotes, raceContenders } = useDrafts(
     useShallow((state) => {
       const draft = state.byThreadId[thread.id] ?? emptyDraft
       return {
@@ -153,6 +167,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
         workspace: draft.workspace,
         comments: draft.comments,
         quotes: draft.quotes,
+        raceContenders: draft.raceContenders,
       }
     }),
   )
@@ -402,6 +417,31 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
                 ))}
               </ul>
             )}
+            {choosesWorkspace && raceContenders.length > 0 && (
+              <section
+                aria-label={m.race_bar_label()}
+                className="flex flex-wrap items-center gap-1.5 px-1 pt-1.5 text-xs text-muted-foreground"
+              >
+                <span>{m.composer_race_vs()}</span>
+                {raceContenders.map((contender) => (
+                  <span
+                    key={`${contender.provider}:${contender.model}:${contender.accountId ?? ""}`}
+                    className="inline-flex max-w-48 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-foreground"
+                  >
+                    <ProviderIcon provider={contender.provider} className="size-3 shrink-0" />
+                    <span className="truncate">{contender.model}</span>
+                    <button
+                      type="button"
+                      aria-label={m.composer_race_remove({ model: contender.model })}
+                      onClick={() => useDrafts.getState().removeRaceContender(thread.id, contender)}
+                      className="rounded-full p-0.5 text-muted-foreground hover:text-foreground"
+                    >
+                      <CloseIcon aria-hidden className="size-3" />
+                    </button>
+                  </span>
+                ))}
+              </section>
+            )}
             <DraftComposerInput
               threadId={thread.id}
               inputRef={inputRef}
@@ -425,7 +465,12 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
                 <input ref={fileInputRef} type="file" multiple hidden onChange={stagePicked} />
                 {dictationEnabled && <DictateButton dictation={dictation} onStart={dictate} />}
                 {dictation === null ? (
-                  <ThreadPicker thread={thread} canSwitchAgent={!busy && !isSidechat} onError={setError} />
+                  <ThreadPicker
+                    thread={thread}
+                    canSwitchAgent={!busy && !isSidechat}
+                    canRace={choosesWorkspace}
+                    onError={setError}
+                  />
                 ) : (
                   <DictationStatus dictation={dictation} />
                 )}

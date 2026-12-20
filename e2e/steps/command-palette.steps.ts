@@ -20,7 +20,7 @@ Then("the first palette result reads {string}", async ({ app }, text: string) =>
 })
 
 Then("the new thread picker lists the projects", async ({ app }) => {
-  await expect(paletteInput(app.page)).toHaveAttribute("placeholder", "Pick a project for the new thread")
+  await expect(paletteInput(app.page)).toHaveAttribute("placeholder", "Start a chat or choose a project")
   await expect(app.page.getByRole("option").first()).toBeVisible()
 })
 

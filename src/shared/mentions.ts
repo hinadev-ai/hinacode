@@ -8,11 +8,13 @@ export interface Mention {
   readonly id: string
 }
 
-export const threadMention = (threadId: string) => `@thread:${threadId}`
+export const mentionToken = ({ kind, id }: Mention) => `@${kind}:${id}`
 
-export const terminalMention = (terminalId: string) => `@terminal:${terminalId}`
+export const threadMention = (threadId: string) => mentionToken({ kind: "thread", id: threadId })
 
-export const artifactMention = (artifactId: string) => `@artifact:${artifactId}`
+export const terminalMention = (terminalId: string) => mentionToken({ kind: "terminal", id: terminalId })
+
+export const artifactMention = (artifactId: string) => mentionToken({ kind: "artifact", id: artifactId })
 
 export const MENTION = /@(thread|terminal|artifact):([\w-]+)/g
 

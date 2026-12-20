@@ -1,8 +1,38 @@
+import { DEFAULT_RELAY_SERVICE_URL } from "../../remote/relay.ts"
+
 export const MACHINE_PORT = 48081
 
 export const DEV_PACKAGE_PATH = "/tmp/hinacode-dev.tgz"
 
-const unit = (devPackage: boolean) => `[Unit]
+export type MachineRelay =
+  | { readonly mode: "off" }
+  | { readonly mode: "relay"; readonly serviceUrl?: string | undefined }
+
+export interface MachineScriptOptions {
+  readonly devPackage: boolean
+  readonly relay: MachineRelay
+  readonly machineName?: string | undefined
+}
+
+const MAX_MACHINE_NAME_LENGTH = 64
+
+const systemdEnv = (key: string, value: string) => {
+  const sanitized = value.replace(/[\r\n\0]/g, "").trim()
+  if (sanitized === "") return ""
+  const escaped = sanitized.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/%/g, "%%")
+  return `Environment="${key}=${escaped}"\n`
+}
+
+const unit = ({ devPackage, relay, machineName }: MachineScriptOptions) => {
+  const envLines = [
+    devPackage ? "Environment=HINACODE_SERVE_AUTO_UPDATE=0\n" : "",
+    machineName !== undefined ? systemdEnv("HINACODE_MACHINE_NAME", machineName.slice(0, MAX_MACHINE_NAME_LENGTH)) : "",
+    relay.mode === "relay" && relay.serviceUrl !== undefined && relay.serviceUrl !== DEFAULT_RELAY_SERVICE_URL
+      ? systemdEnv("HINACODE_RELAY_URL", relay.serviceUrl)
+      : "",
+  ].join("")
+  const relayFlag = relay.mode === "relay" ? " --relay" : ""
+  return `[Unit]
 Description=HinaCode cloud
 After=network-online.target
 Wants=network-online.target
@@ -10,13 +40,14 @@ Wants=network-online.target
 [Service]
 User=user
 WorkingDirectory=/home/user
-${devPackage ? "Environment=HINACODE_SERVE_AUTO_UPDATE=0\n" : ""}ExecStart=/bin/bash -lc "exec hinacode serve --host 127.0.0.1 --port ${MACHINE_PORT}"
+${envLines}ExecStart=/bin/bash -lc "exec hinacode serve --host 127.0.0.1 --port ${MACHINE_PORT}${relayFlag}"
 Restart=always
 RestartSec=2
 
 [Install]
 WantedBy=multi-user.target
 `
+}
 
 const install = (devPackage: boolean) =>
   devPackage
@@ -27,10 +58,16 @@ restart=1`
 fi
 restart=0`
 
-export const machineScript = (devPackage: boolean) => `set -eu
-${install(devPackage)}
-sudo tee /etc/systemd/system/hinacode.service >/dev/null <<'UNIT'
-${unit(devPackage)}UNIT
+export const machineScript = (options: MachineScriptOptions) => `set -eu
+${install(options.devPackage)}
+unit_tmp=$(mktemp)
+cat <<'UNIT' > "$unit_tmp"
+${unit(options)}UNIT
+if ! sudo cmp -s "$unit_tmp" /etc/systemd/system/hinacode.service; then
+  sudo install -m 644 "$unit_tmp" /etc/systemd/system/hinacode.service
+  restart=1
+fi
+rm -f "$unit_tmp"
 sudo systemctl daemon-reload
 sudo systemctl enable --now hinacode >&2
 if [ "$restart" = 1 ]; then sudo systemctl restart hinacode >&2; fi

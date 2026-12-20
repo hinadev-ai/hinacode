@@ -1,18 +1,23 @@
 import { randomUUID } from "node:crypto"
 import { readFile } from "node:fs/promises"
-import { Context, Effect, Exit, Layer, Option, Schema } from "effect"
+import { homedir } from "node:os"
+import { Clock, Context, Duration, Effect, Exit, Layer, Option, Schema } from "effect"
+import { SqlClient } from "effect/sql"
 import type { PushEvent, RpcMethod } from "../../../shared/contract.ts"
 import {
   type BoatMachineConnect,
   type BoatMachineCreate,
   type BoatMachineOptions,
+  type BoatSnapshotSave,
   type BoatThreadMachine,
   type Environment,
   Project,
+  RelayStatus,
   Thread,
 } from "../../../shared/domain.ts"
 import { GitHubRepository } from "../../../shared/github.ts"
 import { pairingUrl, parsePairingUrl } from "../../../shared/remote.ts"
+import { DEFAULT_RELAY_SERVICE_URL } from "../../remote/relay.ts"
 import {
   type EnvironmentUnauthorized,
   type ForwardedCall,
@@ -20,8 +25,10 @@ import {
   Environments,
   type InvalidPairingUrl,
 } from "../Environments.ts"
+import { RelayAccount } from "../RelayAccount.ts"
 import type { PersistenceError } from "../errors.ts"
 import type { SandboxGoneError } from "../tinyVm/sbx.ts"
+import { encodeTar } from "../tinyVm/tar.ts"
 import {
   Boat,
   type BoatClient,
@@ -30,7 +37,8 @@ import {
   type BoatSnapshotExpiredError,
   isBoatReady,
 } from "./Boat.ts"
-import { DEV_PACKAGE_PATH, machineScript } from "./machineScript.ts"
+import { DEV_PACKAGE_PATH, type MachineRelay, machineScript } from "./machineScript.ts"
+import { skillEntries } from "./skills.ts"
 
 export class BoatMachineError extends Schema.TaggedError<BoatMachineError>()("BoatMachineError", {
   message: Schema.String,
@@ -38,6 +46,10 @@ export class BoatMachineError extends Schema.TaggedError<BoatMachineError>()("Bo
 
 const MACHINE_SCRIPT_TIMEOUT_SECONDS = 300
 const OUTPUT_TAIL_CHARS = 600
+const LINK_POLL_INTERVAL = Duration.millis(500)
+const LINK_DISCOVER_DEADLINE = Duration.seconds(15)
+const LINK_FINISH_DEADLINE = Duration.seconds(20)
+const THREAD_SANDBOXES_KEY = "boat.threadSandboxes"
 
 const STOPPED_STATES = ["archived", "archiving", "stopped"]
 
@@ -51,7 +63,11 @@ const ThreadEnd = Schema.Struct({
 })
 type ThreadEnd = typeof ThreadEnd.Type
 
+const RemoteRelayStatus = Schema.Struct({ relay: RelayStatus })
+const StoredThreadSandboxes = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String))
+
 const decodeThreadEnds = Schema.decodeUnknownOption(Schema.Array(ThreadEnd))
+const decodeRemoteRelay = Schema.decodeUnknownOption(RemoteRelayStatus)
 const decodeProject = Schema.decodeUnknownOption(Project)
 const decodeThread = Schema.decodeUnknownOption(Thread)
 const decodeRepository = Schema.decodeUnknownOption(GitHubRepository)
@@ -84,11 +100,23 @@ const uploadDevPackage = (client: BoatClient, id: string, path: string) =>
 
 const withoutSecrets = (output: string) => output.replace(/(token|secret)=[^&\s]+/g, "$1=REDACTED")
 
-const install = (client: BoatClient, id: string, devPackage: string | undefined) =>
+const install = (
+  client: BoatClient,
+  id: string,
+  options: {
+    readonly devPackage: string | undefined
+    readonly relay: MachineRelay
+    readonly machineName: string
+  },
+) =>
   Effect.gen(function* () {
-    if (devPackage !== undefined) yield* uploadDevPackage(client, id, devPackage)
+    if (options.devPackage !== undefined) yield* uploadDevPackage(client, id, options.devPackage)
     const result = yield* client.exec(id, {
-      script: machineScript(devPackage !== undefined),
+      script: machineScript({
+        devPackage: options.devPackage !== undefined,
+        relay: options.relay,
+        machineName: options.machineName,
+      }),
       timeoutSeconds: MACHINE_SCRIPT_TIMEOUT_SECONDS,
     })
     const pairing = parsePairingUrl(text.decode(result.stdout))
@@ -144,17 +172,56 @@ export class BoatMachines extends Context.Service<
     >
     readonly connect: (input: BoatMachineConnect) => Effect.Effect<Environment, ConnectError>
     readonly forThread: (input: BoatThreadMachine) => Effect.Effect<Thread, ConnectError>
+    readonly saveSnapshot: (
+      input: BoatSnapshotSave,
+    ) => Effect.Effect<void, BoatError | BoatNotConfiguredError | BoatSnapshotExpiredError | SandboxGoneError>
   }
 >()("hinacode/BoatMachines") {}
 
 const make = (env: Readonly<Record<string, string | undefined>>) =>
   Effect.gen(function* () {
     const devPackage = env["HINACODE_BOAT_PACKAGE"] || undefined
+    const sql = yield* SqlClient.SqlClient
+    const home = env["HOME"] || homedir()
     const boat = yield* Boat
     const configured = Effect.match(boat.client, { onFailure: () => false, onSuccess: () => true })
     const environments = yield* Environments
-    const threadSandboxes = new Map<string, string>()
+    const relayAccount = yield* RelayAccount
+    const threadSandboxes = yield* sql<{
+      value: string
+    }>`SELECT value FROM setting WHERE key = ${THREAD_SANDBOXES_KEY}`.pipe(
+      Effect.map((rows) => {
+        const raw = rows[0]?.value
+        const parsed =
+          raw === undefined ? undefined : Option.getOrUndefined(Schema.decodeUnknownOption(StoredThreadSandboxes)(raw))
+        return new Map<string, string>(parsed === undefined ? [] : Object.entries(parsed))
+      }),
+      Effect.catchCause((cause) =>
+        Effect.as(Effect.logWarning("could not load boat thread sandboxes", cause), new Map<string, string>()),
+      ),
+    )
     const waking = new Set<string>()
+
+    const rememberThreadSandbox = (environmentId: string, sandboxId: string) =>
+      Effect.gen(function* () {
+        threadSandboxes.set(environmentId, sandboxId)
+        const json = yield* Schema.encodeEffect(StoredThreadSandboxes)(Object.fromEntries(threadSandboxes))
+        yield* sql`
+          INSERT INTO setting (key, value) VALUES (${THREAD_SANDBOXES_KEY}, ${json})
+          ON CONFLICT (key) DO UPDATE SET value = excluded.value
+        `
+      }).pipe(quietly("could not save boat thread sandboxes"))
+
+    const relayConfig = relayAccount.status.pipe(
+      Effect.map((status): MachineRelay =>
+        status.state === "signedIn"
+          ? {
+              mode: "relay",
+              ...(status.serviceUrl !== DEFAULT_RELAY_SERVICE_URL && { serviceUrl: status.serviceUrl }),
+            }
+          : { mode: "off" },
+      ),
+    )
 
     const options = Effect.gen(function* () {
       if (!(yield* configured)) return { configured: false } as const
@@ -173,22 +240,71 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
       } as const
     })
 
-    const pair = (client: BoatClient, id: string) =>
+    const copySkills = (client: BoatClient, id: string) =>
       Effect.gen(function* () {
-        const { port, key, secret } = yield* install(client, id, devPackage)
-        const hosted = yield* client.hostPort(id, port, { public: true, localhost: true })
-        const relay = URL.parse(hosted)?.hostname
-        if (relay === undefined)
-          return yield* new BoatMachineError({ message: "boat answered an unexpected public URL for the machine." })
+        const entries = yield* skillEntries(home)
+        if (entries.length > 0) yield* client.putFiles(id, "~", encodeTar(entries))
+      }).pipe(quietly("could not copy the desktop's skills into a boat sandbox"))
+
+    const newSandbox = (client: BoatClient, create: BoatMachineCreate, kind: string) =>
+      createdSandbox(client, create, kind).pipe(Effect.tap(({ id }) => copySkills(client, id)))
+
+    const pair = (client: BoatClient, id: string, relay: MachineRelay) =>
+      Effect.gen(function* () {
         const sandbox = yield* client.getSandbox(id)
+        const { port, key, secret } = yield* install(client, id, {
+          devPackage,
+          relay,
+          machineName: sandbox.name,
+        })
+        const hosted = yield* client.hostPort(id, port, { public: true, localhost: true })
+        const host = URL.parse(hosted)?.hostname
+        if (host === undefined)
+          return yield* new BoatMachineError({ message: "boat answered an unexpected public URL for the machine." })
         return yield* environments.add({
           name: sandbox.name,
-          pairingUrl: pairingUrl({ hosts: [relay], port: 443, relay, key, secret }),
+          pairingUrl: pairingUrl({ hosts: [host], port: 443, relay: host, key, secret }),
         })
       })
 
-    const pairedOnce = (client: BoatClient, id: string) =>
-      removedOnFailure(pair(client, id), (environment) => environments.remove(environment.id))
+    const pairedOnce = (client: BoatClient, id: string, relay: MachineRelay) =>
+      removedOnFailure(pair(client, id, relay), (environment) => environments.remove(environment.id))
+
+    const remoteRelay = (environmentId: string) =>
+      environments
+        .forward(environmentId, { method: "remote.status", payload: undefined })
+        .pipe(
+          Effect.map((envelope) =>
+            "error" in envelope ? undefined : Option.getOrUndefined(decodeRemoteRelay(envelope.result))?.relay,
+          ),
+        )
+
+    const linkRelay = (environmentId: string) =>
+      Effect.gen(function* () {
+        let approvedCode: string | null = null
+        let deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(LINK_DISCOVER_DEADLINE)
+        for (;;) {
+          const relay = yield* remoteRelay(environmentId)
+          if (relay !== undefined) {
+            if (relay.state === "connected" || relay.state === "connecting" || relay.state === "paused") return true
+            if (relay.state === "linking" && relay.userCode !== approvedCode) {
+              const approved = yield* relayAccount.approveOwnLink(relay.userCode)
+              if (!approved) return false
+              approvedCode = relay.userCode
+              deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(LINK_FINISH_DEADLINE)
+            }
+          }
+          if ((yield* Clock.currentTimeMillis) >= deadline) {
+            yield* Effect.logWarning("boat sandbox did not finish linking to the relay in time", environmentId)
+            return false
+          }
+          yield* Effect.sleep(LINK_POLL_INTERVAL)
+        }
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.as(Effect.logWarning("could not link the boat sandbox to the relay", cause), false),
+        ),
+      )
 
     const forwarded = <A>(environmentId: string, call: ForwardedCall, decode: (u: unknown) => Option.Option<A>) =>
       Effect.gen(function* () {
@@ -205,11 +321,14 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
     const connect = (input: BoatMachineConnect) =>
       Effect.gen(function* () {
         const client = yield* boat.client
+        const relay = yield* relayConfig
         const { id } =
           "create" in input.sandbox
-            ? yield* createdSandbox(client, input.sandbox.create, "machine")
+            ? yield* newSandbox(client, input.sandbox.create, "machine")
             : yield* wake(client, input.sandbox.id)
-        return yield* pair(client, id)
+        const environment = yield* pair(client, id, relay)
+        if (relay.mode === "relay") yield* linkRelay(environment.id)
+        return environment
       }).pipe(Effect.scoped)
 
     const forThread = (input: BoatThreadMachine) =>
@@ -219,8 +338,9 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         if (repository === undefined)
           return yield* new BoatMachineError({ message: "A boat sandbox needs a project with a GitHub repository." })
         const client = yield* boat.client
-        const { id } = yield* createdSandbox(client, input.create, THREAD_LABEL)
-        const environment = yield* pairedOnce(client, id)
+        const relay = yield* relayConfig
+        const { id } = yield* newSandbox(client, input.create, THREAD_LABEL)
+        const environment = yield* pairedOnce(client, id, relay)
         const project = yield* forwarded(
           environment.id,
           {
@@ -240,7 +360,8 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
           { method: "threads.draft", payload: { projectId: project.id } },
           decodeThread,
         )
-        threadSandboxes.set(environment.id, id)
+        yield* rememberThreadSandbox(environment.id, id)
+        if (relay.mode === "relay") yield* linkRelay(environment.id)
         return draft
       }).pipe(Effect.scoped)
 
@@ -258,7 +379,7 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
             sandbox.subdomain !== "" &&
             host.startsWith(`${sandbox.subdomain}-`),
         )
-        if (found !== undefined) threadSandboxes.set(environmentId, found.id)
+        if (found !== undefined) yield* rememberThreadSandbox(environmentId, found.id)
         return found?.id
       })
 
@@ -300,7 +421,10 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         wakeThreadMachine(environmentId).pipe(quietly("could not resume a thread's boat sandbox")),
     })
 
-    return BoatMachines.of({ options, connect, forThread })
+    const saveSnapshot = ({ sandboxId, name }: BoatSnapshotSave) =>
+      Effect.flatMap(boat.client, (client) => client.saveSnapshot(sandboxId, name))
+
+    return BoatMachines.of({ options, connect, forThread, saveSnapshot })
   })
 
 export const layer = (env: Readonly<Record<string, string | undefined>>) => Layer.effect(BoatMachines, make(env))

@@ -6,7 +6,13 @@ import { errorMessage } from "../lib/errorMessage.ts"
 import { boatThreadMachineAtom } from "../lib/rpc.ts"
 import { moveDraftTo } from "../lib/startThread.ts"
 import { m } from "../paraglide/messages.js"
-import { boatCreateOf, BoatSpecFields, type ConfiguredBoatOptions, newBoatSpec } from "./BoatSpecFields.tsx"
+import {
+  boatCreateOf,
+  BoatSpecFields,
+  type ConfiguredBoatOptions,
+  newBoatSpec,
+  rememberStartFrom,
+} from "./BoatSpecFields.tsx"
 import { BoatOptions } from "./settings/BoatMachineForm.tsx"
 import { Button } from "./ui/button.tsx"
 import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog.tsx"
@@ -73,6 +79,7 @@ function BoatThreadForm({
           setupScript: project.setupScript,
           create: { ...create, autoStopHours },
         })
+        rememberStartFrom(spec.from)
         await moveDraftTo(thread, draft, navigate)
         onDone()
       } catch (cause) {

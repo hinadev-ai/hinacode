@@ -14,6 +14,7 @@ import {
   WhiteboardSaveResult,
   WhiteboardScene,
 } from "./artifact.ts"
+import { ArtifactSnapshot, ShareLink } from "./artifactShare.ts"
 import { ArtifactTheme } from "./artifactTheme.ts"
 import { GITHUB_ASSET_ID } from "./channels.ts"
 import {
@@ -54,6 +55,7 @@ import {
   ClientSettings,
   BoatMachineConnect,
   BoatMachineOptions,
+  BoatSnapshotSave,
   BoatThreadMachine,
   Environment,
   Environments,
@@ -66,6 +68,10 @@ import {
   BotItem,
   Changes,
   UndoneTurn,
+  RewindFilesMode,
+  RewoundTurn,
+  RaceContender,
+  RaceWinnerResult,
   ChangesScope,
   RoutineRun,
   FileSearchHit,
@@ -91,6 +97,7 @@ import {
   CloneProgress,
   Project,
   ProjectAction,
+  RepoConfig,
   GitHubAuth,
   GitHubRateLimit,
   Issue,
@@ -141,11 +148,13 @@ import { GitHubRepository, GitRefName, RepositoryPath, RepositoryVisibility } fr
 import { RelayHost } from "./relayMachines.ts"
 import {
   BrowserCommand,
+  BrowserProfile,
   BrowserSession,
   BrowserSnapshot,
   BrowserTouch,
   BrowserUrl,
   BrowserViewport,
+  InstalledBrowser,
 } from "./browser.ts"
 import {
   AgentAction,
@@ -414,6 +423,11 @@ export const RpcMethods = {
   "browser.close": rpc(BrowserSession, Schema.Void),
   "browser.emulateTouch": rpc(Schema.Struct({ webContentsId: Schema.Int, enabled: Schema.Boolean }), Schema.Void),
   "browser.touch": rpc(Schema.Struct({ webContentsId: Schema.Int, ...BrowserTouch.fields }), Schema.Void),
+  "browser.profiles": rpc(Schema.Void, Schema.Array(BrowserProfile)),
+  "browser.importProfile": rpc(
+    Schema.Struct({ browser: InstalledBrowser, directory: Schema.String }),
+    Schema.Struct({ cookies: Schema.Int }),
+  ),
   "projects.list": rpc(Schema.Void, Schema.Array(Project)),
   "projects.create": rpc(
     Schema.Struct({
@@ -505,9 +519,25 @@ export const RpcMethods = {
   "worktrees.checkouts": rpc(Schema.Void, Schema.Array(WorktreeCheckout)),
   "worktrees.checkoutState": rpc(Schema.Struct({ id: Schema.String }), CheckoutState),
   "worktrees.stopSetup": rpc(Schema.Struct({ id: Schema.String }), Schema.Void),
+  "worktrees.retrySetup": rpc(Schema.Struct({ id: Schema.String }), Worktree),
   "worktrees.pullRequest": rpc(Schema.Struct({ id: Schema.String }), Schema.NullOr(PullRequest)),
   "threads.changes": rpc(Schema.Struct({ threadId: Schema.String, scope: ChangesScope }), Schema.NullOr(Changes)),
   "threads.undoTurn": rpc(Schema.Struct({ threadId: Schema.String }), UndoneTurn),
+  "threads.rewind": rpc(
+    Schema.Struct({ threadId: Schema.String, messageId: Schema.String, files: RewindFilesMode }),
+    RewoundTurn,
+  ),
+  "threads.race": rpc(
+    Schema.Struct({
+      threadId: Schema.String,
+      prompt: Schema.String,
+      attachments: Schema.Array(Attachment),
+      workspace: Schema.optional(WorkspaceChoice),
+      contenders: Schema.Array(RaceContender),
+    }),
+    Schema.Array(Thread),
+  ),
+  "threads.pickRaceWinner": rpc(Schema.Struct({ threadId: Schema.String }), RaceWinnerResult),
   "threads.fork": rpc(Schema.Struct({ threadId: Schema.String, messageId: Schema.optional(Schema.String) }), Thread),
   "threads.sidechat": rpc(Schema.Struct({ threadId: Schema.String }), Thread),
   "sessions.listExternal": rpc(
@@ -550,6 +580,7 @@ export const RpcMethods = {
   ),
   "projects.fetch": rpc(Schema.Struct({ id: Schema.String }), Schema.Number),
   "projects.icon": rpc(Schema.Struct({ id: Schema.String }), Schema.NullOr(Schema.String)),
+  "projects.repoConfig": rpc(Schema.Struct({ id: Schema.String }), Schema.NullOr(RepoConfig)),
   "git.log": rpc(
     Schema.Struct({
       root: Schema.String,
@@ -597,6 +628,7 @@ export const RpcMethods = {
   "boatMachines.options": rpc(Schema.Void, BoatMachineOptions),
   "boatMachines.connect": rpc(BoatMachineConnect, Environment),
   "boatMachines.forThread": rpc(BoatThreadMachine, Thread),
+  "boatMachines.saveSnapshot": rpc(BoatSnapshotSave, Schema.Void),
   "relayAccount.status": rpc(Schema.Void, RelayAccountStatus),
   "relayAccount.signIn": rpc(Schema.Void, RelayAccountStatus),
   "relayAccount.signOut": rpc(Schema.Void, RelayAccountStatus),
@@ -604,6 +636,9 @@ export const RpcMethods = {
   "relayAccount.machines": rpc(Schema.Void, Schema.Array(RelayHost)),
   "relayAccount.setShown": rpc(Schema.Struct({ id: Schema.String, enabled: Schema.Boolean }), Schema.Array(RelayHost)),
   "relayAccount.removeMachine": rpc(Schema.Struct({ id: Schema.String }), Schema.Array(RelayHost)),
+  "artifactShares.get": rpc(Schema.Struct({ artifactId: Schema.String }), Schema.NullOr(ShareLink)),
+  "artifactShares.publish": rpc(Schema.Struct({ artifactId: Schema.String, snapshot: ArtifactSnapshot }), ShareLink),
+  "artifactShares.stop": rpc(Schema.Struct({ artifactId: Schema.String }), Schema.Void),
   "relay.useSelfHosted": rpc(Schema.Struct({ url: Schema.String, token: Schema.String }), Schema.Void),
   "relay.stopSelfHosted": rpc(Schema.Void, Schema.Void),
   "appConnections.status": rpc(Schema.Void, AppConnectionsStatus),
@@ -907,6 +942,7 @@ export const RpcMethods = {
     Schema.Struct({ dataUrl: Schema.String }),
   ),
   "artifacts.export": rpc(ArtifactExportRequest, Schema.NullOr(Schema.String)),
+  "artifacts.openSnapshot": rpc(ArtifactSnapshot, Schema.Void),
   "artifacts.delete": rpc(Schema.Struct({ id: Schema.String }), Schema.Void),
   "artifacts.readDocument": rpc(Schema.Struct({ id: Schema.String }), DocumentContent),
   "artifacts.saveDocument": rpc(
@@ -998,6 +1034,8 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "browser.close": "mutation",
   "browser.emulateTouch": "mutation",
   "browser.touch": "mutation",
+  "browser.profiles": "read",
+  "browser.importProfile": "mutation",
   "devices.list": "read",
   "devices.checks": "read",
   "devices.hubs": "read",
@@ -1058,9 +1096,13 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "worktrees.checkouts": "read",
   "worktrees.checkoutState": "read",
   "worktrees.stopSetup": "mutation",
+  "worktrees.retrySetup": "mutation",
   "worktrees.pullRequest": "read",
   "threads.changes": "read",
   "threads.undoTurn": "mutation",
+  "threads.rewind": "mutation",
+  "threads.race": "mutation",
+  "threads.pickRaceWinner": "mutation",
   "threads.fork": "mutation",
   "threads.sidechat": "mutation",
   "sessions.listExternal": "read",
@@ -1078,6 +1120,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "projects.searchPullRequests": "read",
   "projects.fetch": "mutation",
   "projects.icon": "read",
+  "projects.repoConfig": "read",
   "git.log": "read",
   "git.show": "read",
   "shell.reveal": "mutation",
@@ -1107,6 +1150,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "boatMachines.options": "read",
   "boatMachines.connect": "mutation",
   "boatMachines.forThread": "mutation",
+  "boatMachines.saveSnapshot": "mutation",
   "relayAccount.status": "read",
   "relayAccount.signIn": "mutation",
   "relayAccount.signOut": "mutation",
@@ -1114,6 +1158,9 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "relayAccount.machines": "read",
   "relayAccount.setShown": "mutation",
   "relayAccount.removeMachine": "mutation",
+  "artifactShares.get": "read",
+  "artifactShares.publish": "mutation",
+  "artifactShares.stop": "mutation",
   "relay.useSelfHosted": "mutation",
   "relay.stopSelfHosted": "mutation",
   "appConnections.status": "read",
@@ -1237,6 +1284,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "artifacts.list": "read",
   "artifacts.file": "read",
   "artifacts.export": "mutation",
+  "artifacts.openSnapshot": "mutation",
   "artifacts.delete": "mutation",
   "artifacts.readDocument": "read",
   "artifacts.saveDocument": "mutation",
@@ -1294,9 +1342,12 @@ export const desktopOnlyMethods: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "app.syncTray",
   "browser.emulateTouch",
   "browser.touch",
+  "browser.profiles",
+  "browser.importProfile",
   "dialog.pickFolder",
   "dialog.pickFiles",
   "artifacts.export",
+  "artifacts.openSnapshot",
   "artifacts.setTheme",
   "shell.reveal",
   "shell.openers",
@@ -1326,6 +1377,7 @@ export const desktopOnlyMethods: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "boatMachines.options",
   "boatMachines.connect",
   "boatMachines.forThread",
+  "boatMachines.saveSnapshot",
   "relayAccount.status",
   "relayAccount.signIn",
   "relayAccount.signOut",
@@ -1333,6 +1385,9 @@ export const desktopOnlyMethods: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "relayAccount.machines",
   "relayAccount.setShown",
   "relayAccount.removeMachine",
+  "artifactShares.get",
+  "artifactShares.publish",
+  "artifactShares.stop",
   "relay.useSelfHosted",
   "relay.stopSelfHosted",
   "appConnections.status",
@@ -1378,6 +1433,12 @@ export const TranscriptPush = Schema.Union([
   }),
   Schema.Struct({ type: Schema.Literal("message.created"), seq: Schema.Number, message: Message }),
   Schema.Struct({ type: Schema.Literal("message.updated"), seq: Schema.Number, message: Message }),
+  Schema.Struct({
+    type: Schema.Literal("transcript.truncated"),
+    seq: Schema.Number,
+    threadId: Schema.String,
+    beforeMessageId: Schema.String,
+  }),
 ])
 export type TranscriptPush = typeof TranscriptPush.Type
 

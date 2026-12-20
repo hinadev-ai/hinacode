@@ -10,6 +10,7 @@ import { GroupedCard } from "@/components/grouped-card"
 import { RenameForm } from "@/components/rename-form"
 import { ActionRow, Sheet, sheetStyles } from "@/components/sheet"
 import { Notice } from "@/components/ui"
+import { useActiveSignal, useThreadsActive } from "@/hooks/use-active"
 import { useTheme } from "@/hooks/use-theme"
 import { call } from "@/lib/connection"
 import { copy } from "@/lib/copy"
@@ -73,8 +74,9 @@ export function useThreadActions(thread: Thread) {
   const navigation = useNavigationContainerRef()
   const isOpen = () =>
     (navigation.getCurrentRoute() as { params?: { id?: string } } | undefined)?.params?.id === thread.id
-  const isBot = useThreads((state) =>
-    state.projects.some((project) => project.id === thread.projectId && project.kind === "bot"),
+  const isBot = useThreadsActive(
+    (state) => state.projects.some((project) => project.id === thread.projectId && project.kind === "bot"),
+    useActiveSignal(),
   )
   const [running, setRunning] = useState<ThreadActionName | null>(null)
   const [error, setError] = useState<string | null>(null)

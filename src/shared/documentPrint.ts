@@ -1,6 +1,8 @@
+import { injectArtifactTheme, parseArtifactTheme } from "./artifactTheme.ts"
+
 const entities: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }
 
-const escapeText = (text: string) => text.replace(/[&<>"']/g, (character) => entities[character] ?? character)
+export const escapeText = (text: string) => text.replace(/[&<>"']/g, (character) => entities[character] ?? character)
 
 const CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:"
 
@@ -52,3 +54,9 @@ img { max-width: 100%; }
 
 export const documentPrintHtml = (title: string, body: string) =>
   `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${CONTENT_SECURITY_POLICY}"><title>${escapeText(title)}</title><style>${PRINT_STYLE}</style></head><body><main class="document">${body}</main></body></html>`
+
+export const themedDocumentHtml = (title: string, body: string, theme: string) => {
+  const page = documentPrintHtml(title, body)
+  const parsed = parseArtifactTheme(theme)
+  return parsed === undefined ? page : injectArtifactTheme(page, parsed)
+}

@@ -94,10 +94,12 @@ const make = Effect.gen(function* () {
 
   const settle = (threadId: string) =>
     Effect.gen(function* () {
-      if (isThreadBusy((yield* threads.get(threadId)).status)) return yield* new ThreadBusyError({ id: threadId })
+      const current = yield* threads.get(threadId)
+      if (isThreadBusy(current.status)) return yield* new ThreadBusyError({ id: threadId })
       const settled = yield* runner.release(
         threadId,
         stopProcesses(threadId).pipe(
+          Effect.andThen(current.worktreeId === null ? Effect.void : worktrees.runSettleScript(current.worktreeId)),
           Effect.andThen(threads.settle(threadId)),
           Effect.tap(() => scratch.removeTmp(threadId)),
         ),
@@ -108,11 +110,13 @@ const make = Effect.gen(function* () {
 
   const settleWhile = (threadId: string, isStillDue: (thread: Thread) => boolean) =>
     Effect.gen(function* () {
-      if (!isStillDue(yield* threads.get(threadId))) return
+      const current = yield* threads.get(threadId)
+      if (!isStillDue(current)) return
       const settled = Option.flatten(
         yield* runner.release(
           threadId,
           stopProcesses(threadId).pipe(
+            Effect.andThen(current.worktreeId === null ? Effect.void : worktrees.runSettleScript(current.worktreeId)),
             Effect.andThen(threads.settleIf(threadId, isStillDue)),
             Effect.tap(Option.match({ onNone: () => Effect.void, onSome: () => scratch.removeTmp(threadId) })),
           ),

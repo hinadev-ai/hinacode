@@ -1,6 +1,7 @@
 import { Duration, Effect, Option, Schedule, Schema } from "effect"
 import { AsyncResult, Atom } from "effect/reactivity"
 import { ProviderId } from "../../shared/agent.ts"
+import type { ArtifactSnapshot } from "../../shared/artifactShare.ts"
 import {
   PushEvent,
   type RpcMethod,
@@ -51,7 +52,7 @@ export const callPromise = <M extends RpcMethod>(method: M, payload: RpcRequest<
 const decodePushEvent = Schema.decodeUnknownSync(PushEvent)
 const decodeTranscriptAddress = Schema.decodeUnknownOption(
   Schema.Union([
-    Schema.Struct({ type: Schema.Literal("thread.event"), threadId: Schema.String }),
+    Schema.Struct({ type: Schema.Literals(["thread.event", "transcript.truncated"]), threadId: Schema.String }),
     Schema.Struct({
       type: Schema.Literals(["message.created", "message.updated"]),
       message: Schema.Struct({ threadId: Schema.String }),
@@ -103,6 +104,10 @@ export const familyOf = <Args extends ReadonlyArray<unknown>, A extends object>(
 }
 
 export const projectsAtom = Atom.make(call("projects.list", undefined)).pipe(Atom.keepAlive)
+
+export const projectRepoConfigAtom = Atom.family((projectId: string) =>
+  Atom.make(call("projects.repoConfig", { id: projectId })),
+)
 
 type InEnvironment<T> = T & { readonly environment: EnvironmentId }
 
@@ -217,13 +222,19 @@ export const boatThreadMachineAtom = Atom.fn((input: RpcRequest<"boatMachines.fo
   call("boatMachines.forThread", input).pipe(
     Effect.tap(() => Atom.refresh(environmentsAtom)),
     Effect.tap(() => Atom.refresh(projectsAtom)),
+    Effect.tap(() => Atom.refresh(relayMachinesAtom)),
   ),
+)
+
+export const saveBoatSnapshotAtom = Atom.fn((input: RpcRequest<"boatMachines.saveSnapshot">) =>
+  call("boatMachines.saveSnapshot", input).pipe(Effect.tap(() => Atom.refresh(boatMachineOptionsAtom))),
 )
 
 export const connectBoatMachineAtom = Atom.fn((input: RpcRequest<"boatMachines.connect">) =>
   call("boatMachines.connect", input).pipe(
     Effect.tap(() => Atom.refresh(environmentsAtom)),
     Effect.tap(() => Atom.refresh(boatMachineOptionsAtom)),
+    Effect.tap(() => Atom.refresh(relayMachinesAtom)),
   ),
 )
 
@@ -258,6 +269,22 @@ const relayAccountAction = <A>(effect: Effect.Effect<A, RpcError>) =>
   )
 
 export const signInRelayAtom = Atom.fn(() => relayAccountAction(call("relayAccount.signIn", undefined)))
+
+export const shareLinkAtom = Atom.family((artifactId: string) => Atom.make(call("artifactShares.get", { artifactId })))
+
+export const publishShareAtom = Atom.family((artifactId: string) =>
+  Atom.fn((snapshot: ArtifactSnapshot) =>
+    call("artifactShares.publish", { artifactId, snapshot }).pipe(
+      Effect.tap(() => Atom.refresh(shareLinkAtom(artifactId))),
+    ),
+  ),
+)
+
+export const stopSharingAtom = Atom.family((artifactId: string) =>
+  Atom.fn(() =>
+    call("artifactShares.stop", { artifactId }).pipe(Effect.tap(() => Atom.refresh(shareLinkAtom(artifactId)))),
+  ),
+)
 
 export const signOutRelayAtom = Atom.fn(() => relayAccountAction(call("relayAccount.signOut", undefined)))
 

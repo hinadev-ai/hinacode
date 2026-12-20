@@ -303,8 +303,8 @@ test("suggests the thread's terminals for @ and inserts the picked one as a ment
   await press("Enter")
   await expect.poll(() => value).toBe("look at @terminal:term-b ")
   await expect
-    .poll(() => [...document.querySelectorAll(".cm-line .text-syntax-token")].map((mark) => mark.textContent))
-    .toStrictEqual(["@terminal:term-b"])
+    .poll(() => [...document.querySelectorAll(".cm-line [data-kind=mention]")].map((chip) => chip.textContent))
+    .toStrictEqual(["@pnpm dev"])
 })
 
 test("keeps a dismissed list closed only until its trigger is gone", async () => {
