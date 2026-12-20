@@ -24,6 +24,7 @@ const baseThread = (overrides: Partial<Thread> & { id: string }): Thread => ({
   raceId: "race-1",
   status: "idle",
   usageLimit: null,
+  turnEndedAt: null,
   sortIndex: 0,
   pinnedAt: null,
   snoozedUntil: null,

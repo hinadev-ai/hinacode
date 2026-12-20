@@ -506,6 +506,7 @@ const make = Effect.gen(function* () {
         pinnedAt: null,
         snoozedUntil: null,
         settledAt: null,
+        turnEndedAt: null,
         queue: [],
         scheduled: [],
         createdBy,
@@ -609,6 +610,7 @@ const make = Effect.gen(function* () {
         pinnedAt: null,
         snoozedUntil: null,
         settledAt: null,
+        turnEndedAt: null,
         queue: [],
         scheduled: [],
         createdBy: "user",
@@ -655,6 +657,7 @@ const make = Effect.gen(function* () {
         pinnedAt: null,
         snoozedUntil: null,
         settledAt: null,
+        turnEndedAt: null,
         queue: [],
         scheduled: [],
         createdBy: "user",
@@ -1067,7 +1070,8 @@ const make = Effect.gen(function* () {
 
   const recordTurnEnd: typeof Threads.Service.recordTurnEnd = ({ threadId, tree, messageId }) =>
     Effect.gen(function* () {
-      yield* sql`UPDATE thread SET turn_end_tree = ${tree} WHERE id = ${threadId}`
+      const now = yield* nowIso
+      yield* sql`UPDATE thread SET turn_end_tree = ${tree}, turn_ended_at = ${now} WHERE id = ${threadId}`
       if (messageId !== undefined && tree !== null) {
         yield* sql`UPDATE turn_checkpoint SET end_tree = ${tree} WHERE message_id = ${messageId}`
       }

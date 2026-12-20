@@ -44,6 +44,7 @@ const stubThread: Thread = {
   parentId: null,
   status: "idle",
   usageLimit: null,
+  turnEndedAt: null,
   sortIndex: 0,
   pinnedAt: null,
   snoozedUntil: null,
