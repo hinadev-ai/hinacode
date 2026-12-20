@@ -21,7 +21,7 @@ describe("boatClient", () => {
       const error = await runFlip(client.limits())
       expect(error._tag).toBe("BoatError")
       expect(error.message).toContain("boat rejected the API key")
-      expect(error.message).toContain("Settings > Experimental")
+      expect(error.message).toContain("Settings > Sandboxes")
       expect(error.message).not.toContain(wrongKey)
     })
   })

@@ -36,6 +36,7 @@ export type SidebarTab = (typeof sidebarTabs)[number]
 type VmPlacement = "panel" | "floating"
 type DevicePlacement = "panel" | "floating"
 export type ComposerPicker = "model" | "effort"
+export type ThreadAction = "rename" | "regenerateTitle" | "fork" | "pin" | "settle" | "reopen" | "archive"
 
 const pullRequestSections = ["links", "checks", "description", "comments"] as const
 export type PullRequestSection = (typeof pullRequestSections)[number]
@@ -120,6 +121,7 @@ export interface UiState {
   readonly setGitGraphSplit: (split: number, persist?: boolean) => void
   readonly composerFocusRequest: number
   readonly interruptRequest: number
+  readonly threadActionRequest: { readonly threadId: string; readonly action: ThreadAction } | null
   readonly pickerRequest: { readonly picker: ComposerPicker; readonly inSidechat: boolean } | null
   readonly addProjectOpen: boolean
   readonly resourcesOpen: boolean
@@ -154,6 +156,7 @@ export interface UiState {
   readonly setChangesPath: (path: string | null) => void
   readonly requestComposerFocus: () => void
   readonly requestInterrupt: () => void
+  readonly requestThreadAction: (threadId: string, action: ThreadAction) => void
   readonly requestPicker: (picker: ComposerPicker) => void
   readonly setAddProjectOpen: (open: boolean, environment?: EnvironmentId) => void
   readonly setResourcesOpen: (open: boolean) => void
@@ -258,6 +261,7 @@ export const useUi = create<UiState>()((set, get) => ({
   },
   composerFocusRequest: 0,
   interruptRequest: 0,
+  threadActionRequest: null,
   pickerRequest: null,
   addProjectOpen: false,
   resourcesOpen: false,
@@ -338,6 +342,7 @@ export const useUi = create<UiState>()((set, get) => ({
   setChangesPath: (changesPath) => set({ changesPath }),
   requestComposerFocus: () => set((state) => ({ composerFocusRequest: state.composerFocusRequest + 1 })),
   requestInterrupt: () => set((state) => ({ interruptRequest: state.interruptRequest + 1 })),
+  requestThreadAction: (threadId, action) => set({ threadActionRequest: { threadId, action } }),
   requestPicker: (picker) => {
     rememberOpener()
     set({ pickerRequest: { picker, inSidechat: document.activeElement?.closest("[data-sidechat]") != null } })

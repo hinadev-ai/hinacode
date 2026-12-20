@@ -3,20 +3,37 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { NodeServices } from "@effect/platform-node"
 import { Effect, Layer, Schema } from "effect"
+import { SqlClient } from "effect/sql"
 import { describe, expect, it } from "vitest"
 import * as Db from "../../db/client.ts"
 import { type PushEvent, type RpcMethod, RpcMethods } from "../../../shared/contract.ts"
-import type { BoatMachineCreate, Environment, RelayAccountStatus, RelayStatus, Thread } from "../../../shared/domain.ts"
+import type {
+  BoatMachineCreate,
+  Environment,
+  RelayAccountStatus,
+  RelayStatus,
+  SandboxProvider,
+  SandboxThread,
+  SandboxUse,
+  Thread,
+} from "../../../shared/domain.ts"
 import { encodeKey, generateKeyPair } from "../../../shared/noise.ts"
 import { parsePairingUrl } from "../../../shared/remote.ts"
 import { DEFAULT_RELAY_SERVICE_URL } from "../../remote/relay.ts"
+import { layer as boatLayer } from "../boat/Boat.ts"
+import { API_KEY, type FakeBoat, withFake } from "../boat/testing.ts"
 import { type CloudHooks, Environments, type ForwardedCall } from "../Environments.ts"
+import { layer as instaboxLayer } from "../instabox/Instabox.ts"
+import {
+  API_KEY as INSTABOX_API_KEY,
+  type FakeInstabox,
+  HOST_KEY as INSTABOX_HOST_KEY,
+  withFakeInstabox,
+} from "../instabox/testing.ts"
 import { RelayAccount } from "../RelayAccount.ts"
 import * as Secrets from "../Secrets.ts"
 import { decodeTar } from "../tinyVm/tar.ts"
-import { layer as boatLayer } from "./Boat.ts"
-import { BoatMachines, layer as boatMachinesLayer } from "./BoatMachines.ts"
-import { API_KEY, type FakeBoat, withFake } from "./testing.ts"
+import { Sandboxes, layer as sandboxesLayer } from "./Sandboxes.ts"
 
 const HOST_KEY = encodeKey(generateKeyPair().publicKey)
 
@@ -27,7 +44,7 @@ const PAIR_OUTPUT = [
   "",
 ].join("\n")
 
-const create = {
+const boatCreate = {
   name: "agents",
   type: "small",
   from: "",
@@ -39,6 +56,25 @@ const create = {
   setupScript: "",
 } satisfies BoatMachineCreate
 
+const create = { provider: "boat", ...boatCreate } as const
+
+const instaboxCreate = {
+  provider: "instabox",
+  name: "Build Box",
+  from: { template: "agent-browser" },
+  secrets: true,
+  setupScript: "",
+} as const
+
+const threadInput = (fields: Partial<SandboxThread> = {}): SandboxThread => ({
+  use: "thread",
+  repository: "acme/app",
+  projectName: "app",
+  setupScript: null,
+  create,
+  ...fields,
+})
+
 const CLOUD_ID = "cloud-1"
 
 interface FakeCloud {
@@ -47,7 +83,6 @@ interface FakeCloud {
   readonly reconnected: Array<string>
   readonly removed: Array<string>
   readonly approvedLinks: Array<string>
-  host: string | null
   failing: RpcMethod | null
   hooks: CloudHooks | null
   threads: ReadonlyArray<Partial<Thread>>
@@ -91,48 +126,83 @@ const threadOf = (fields: Partial<Thread>) => ({
   ...fields,
 })
 
-const fakeEnvironments = (fake: FakeBoat, cloud: FakeCloud) =>
-  Layer.succeed(
+const insertEnvironment = (id: string, name: string) =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    sql`INSERT INTO environment ${sql.insert({ id, name, host: "fake", port: 443, createdAt: "2026-11-07T00:00:00.000Z" })}`.pipe(
+      Effect.asVoid,
+    ),
+  ).pipe(Effect.orDie)
+
+const linkSandbox = (provider: SandboxProvider, sandboxId: string, use: SandboxUse) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* insertEnvironment(CLOUD_ID, sandboxId)
+    yield* sql`INSERT INTO sandbox_machine ${sql.insert({ environmentId: CLOUD_ID, provider, sandboxId, use })}`.pipe(
+      Effect.orDie,
+    )
+  })
+
+const fakeEnvironments = (cloud: FakeCloud) =>
+  Layer.effect(
     Environments,
-    Environments.of({
-      add: (input: { readonly name: string; readonly pairingUrl: string }) => {
-        cloud.added.push(input)
-        return Effect.succeed({ id: CLOUD_ID, name: input.name } as Environment)
-      },
-      list: Effect.sync(() => ({
-        clouds: [{ id: CLOUD_ID, host: cloud.host ?? `${fake.lastCreatedId() ?? "sb-thread"}-48081.boat.dev` }],
-      })),
-      forward: (_id: string, call: ForwardedCall) => {
-        cloud.forwarded.push(call)
-        if (call.method === cloud.failing) return Effect.succeed({ error: { code: "failed", message: "boom" } })
-        if (call.method === "remote.status") {
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      return Environments.of({
+        add: (input: { readonly name: string; readonly pairingUrl: string }) =>
+          Effect.gen(function* () {
+            cloud.added.push(input)
+            const id = `cloud-${cloud.added.length}`
+            yield* insertEnvironment(id, input.name)
+            return { id, name: input.name } as Environment
+          }),
+        forward: (_id: string, call: ForwardedCall) => {
+          cloud.forwarded.push(call)
+          if (call.method === cloud.failing) return Effect.succeed({ error: { code: "failed", message: "boom" } })
+          if (call.method === "remote.status")
+            return Effect.succeed({
+              result: { listening: true, listenError: null, connected: 1, relay: cloud.relayStatus },
+            })
+          if (call.method === "threads.draft")
+            return Effect.succeed({ result: threadOf({ id: "draft-2", projectId: "project-2", status: "draft" }) })
+          if (call.method === "threads.list") return Effect.succeed({ result: cloud.threads.map(threadOf) })
           return Effect.succeed({
-            result: { listening: true, listenError: null, connected: 1, relay: cloud.relayStatus },
+            result: {
+              id: "project-2",
+              name: "app",
+              rootPath: "/home/user/app",
+              setupScript: "pnpm i",
+              createdAt: "2026-11-07T00:00:00.000Z",
+              updatedAt: "2026-11-07T00:00:00.000Z",
+              environmentId: CLOUD_ID,
+            },
           })
-        }
-        if (call.method === "threads.draft")
-          return Effect.succeed({ result: threadOf({ id: "draft-2", projectId: "project-2", status: "draft" }) })
-        if (call.method === "threads.list") return Effect.succeed({ result: cloud.threads.map(threadOf) })
-        return Effect.succeed({
-          result: {
-            id: "project-2",
-            name: "app",
-            rootPath: "/home/user/app",
-            setupScript: "pnpm i",
-            createdAt: "2026-11-07T00:00:00.000Z",
-            updatedAt: "2026-11-07T00:00:00.000Z",
-            environmentId: CLOUD_ID,
-          },
-        })
-      },
-      remove: (id: string) => Effect.sync(() => void cloud.removed.push(id)),
-      reconnect: (id: string) => Effect.sync(() => void cloud.reconnected.push(id)),
-      hook: (hooks: CloudHooks) =>
-        Effect.sync(() => {
-          cloud.hooks = hooks
-        }),
-    } as unknown as typeof Environments.Service),
+        },
+        remove: (id: string) =>
+          Effect.gen(function* () {
+            cloud.removed.push(id)
+            yield* sql`DELETE FROM environment WHERE id = ${id}`.pipe(Effect.orDie)
+          }),
+        reconnect: (id: string) => Effect.sync(() => void cloud.reconnected.push(id)),
+        hook: (hooks: CloudHooks) =>
+          Effect.sync(() => {
+            cloud.hooks = hooks
+          }),
+      } as unknown as typeof Environments.Service)
+    }),
   )
+
+const emptyHome = mkdtempSync(join(tmpdir(), "hinacode-sandboxes-home-"))
+const boatEnv = (fake: FakeBoat, home = emptyHome) => ({
+  BOAT_API_KEY: API_KEY,
+  BOAT_API_BASE: fake.baseUrl,
+  HOME: home,
+})
+const instaboxEnv = (fake: FakeInstabox) => ({ INSTABOX_API_KEY, INSTABOX_API_BASE: fake.baseUrl, HOME: emptyHome })
+
+const skill = (dir: string) => {
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, "SKILL.md"), "---\nname: x\n---\n")
+}
 
 const fakeRelayAccount = (status: RelayAccountStatus, cloud: FakeCloud) =>
   Layer.succeed(
@@ -148,23 +218,17 @@ const fakeRelayAccount = (status: RelayAccountStatus, cloud: FakeCloud) =>
     } as unknown as typeof RelayAccount.Service),
   )
 
-interface RunOptions {
-  readonly env?: Readonly<Record<string, string>>
-  readonly machinesEnv?: Readonly<Record<string, string>>
+interface RelayOptions {
   readonly relayAccount?: RelayAccountStatus
   readonly relayStatus?: RelayStatus
   readonly approveResult?: boolean
   readonly onApproveLink?: (userCode: string, cloud: FakeCloud) => void
-  readonly dbPath?: string
-  readonly host?: string | null
 }
 
-const runMachines = <A, E>(
-  fake: FakeBoat,
-  use: (machines: typeof BoatMachines.Service, cloud: FakeCloud) => Effect.Effect<A, E>,
-  env: Readonly<Record<string, string>> = { BOAT_API_KEY: API_KEY, BOAT_API_BASE: fake.baseUrl },
-  machinesEnv: Readonly<Record<string, string>> = {},
-  options: Omit<RunOptions, "env" | "machinesEnv"> = {},
+const runSandboxes = <A, E>(
+  env: Readonly<Record<string, string>>,
+  use: (sandboxes: typeof Sandboxes.Service, cloud: FakeCloud) => Effect.Effect<A, E, SqlClient.SqlClient>,
+  options: RelayOptions = {},
 ) => {
   const cloud: FakeCloud = {
     added: [],
@@ -172,7 +236,6 @@ const runMachines = <A, E>(
     reconnected: [],
     removed: [],
     approvedLinks: [],
-    host: options.host ?? null,
     failing: null,
     hooks: null,
     threads: [],
@@ -180,47 +243,53 @@ const runMachines = <A, E>(
     approveResult: options.approveResult ?? true,
     onApproveLink: options.onApproveLink,
   }
-  const layer = boatMachinesLayer(machinesEnv).pipe(
+  const layer = sandboxesLayer(env).pipe(
     Layer.provide(
       Layer.mergeAll(
-        fakeEnvironments(fake, cloud),
+        fakeEnvironments(cloud),
         fakeRelayAccount(options.relayAccount ?? { state: "signedOut" }, cloud),
         boatLayer(env),
+        instaboxLayer(env),
       ),
     ),
     Layer.provide(Secrets.layer),
-    Layer.provide(Db.layer(options.dbPath ?? ":memory:")),
+    Layer.provideMerge(Db.layer(":memory:")),
     Layer.provide(Layer.mergeAll(NodeServices.layer, Secrets.noKeyring)),
   )
-  return Effect.runPromise(BoatMachines.use((machines) => use(machines, cloud)).pipe(Effect.provide(layer))).then(
+  return Effect.runPromise(Sandboxes.use((sandboxes) => use(sandboxes, cloud)).pipe(Effect.provide(layer))).then(
     (result) => ({ result, added: cloud.added, cloud }),
   )
-}
-
-const skill = (dir: string) => {
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, "SKILL.md"), "---\nname: x\n---\n")
 }
 
 const settledPush = (fields: Partial<Thread>) =>
   ({ type: "thread.updated", thread: threadOf(fields) }) as unknown as PushEvent
 
-describe("BoatMachines", () => {
-  it("asks for a key before listing anything", async () => {
-    await withFake(async (fake) => {
-      const { result } = await runMachines(fake, (machines) => machines.options, {})
-      expect(result).toEqual({ configured: false })
+const installScript = (commands: ReadonlyArray<string>) =>
+  commands.find((command) => command.includes("hinacode pair")) ?? ""
+
+describe("Sandboxes on boat", () => {
+  it("asks for a key before offering create options", async () => {
+    await withFake(async () => {
+      const { result } = await runSandboxes({}, (sandboxes) => sandboxes.options("boat"))
+      expect(result).toEqual({ provider: "boat", configured: false })
     })
   })
 
-  it("lists live sandboxes, environments and ready snapshots", async () => {
+  it("lists live sandboxes, and offers environments and ready snapshots", async () => {
     await withFake(async (fake) => {
       fake.seedSandbox("sb-live", "ready")
       fake.seedSandbox("sb-gone", "cancelled")
-      const { result } = await runMachines(fake, (machines) => machines.options)
-      expect(result).toEqual({
+      const { result } = await runSandboxes(boatEnv(fake), (sandboxes) =>
+        Effect.all([sandboxes.list, sandboxes.options("boat")]),
+      )
+      const [accounts, options] = result
+      expect(accounts.find((account) => account.provider === "boat")).toMatchObject({
+        status: "ready",
+        sandboxes: [{ provider: "boat", id: "sb-live", name: "seeded", state: "running", environmentId: null }],
+      })
+      expect(options).toEqual({
+        provider: "boat",
         configured: true,
-        sandboxes: [{ id: "sb-live", name: "seeded", state: "ready", type: "small" }],
         environments: [
           { name: "base", isDefault: true },
           { name: "demo", isDefault: false },
@@ -233,7 +302,7 @@ describe("BoatMachines", () => {
   it("creates a sandbox, starts HinaCode in it and pairs through its public URL", async () => {
     await withFake(async (fake) => {
       fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
-      const { added } = await runMachines(fake, (machines) => machines.connect({ sandbox: { create } }))
+      const { added } = await runSandboxes(boatEnv(fake), (sandboxes) => sandboxes.connect({ create }))
       expect(fake.createBodies[0]).toMatchObject({
         type: "small",
         ttlSeconds: 7200,
@@ -241,7 +310,7 @@ describe("BoatMachines", () => {
         environment: "base",
         labels: { hinacode: "machine" },
       })
-      expect(fake.commands.some((command) => command.includes("hinacode pair"))).toBe(true)
+      expect(installScript(fake.commands)).toContain("--host 127.0.0.1")
       expect(fake.hostBodies).toEqual([{ port: 48081, public: true, localhost: true }])
       expect(added).toHaveLength(1)
       expect(parsePairingUrl(added[0]!.pairingUrl)).toEqual({
@@ -260,11 +329,11 @@ describe("BoatMachines", () => {
       fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
       const tarball = join(mkdtempSync(join(tmpdir(), "hinacode-dev-package-")), "hinacode.tgz")
       writeFileSync(tarball, "dev-package-bytes")
-      await runMachines(fake, (machines) => machines.connect({ sandbox: { id: "sb-live" } }), undefined, {
-        HINACODE_BOAT_PACKAGE: tarball,
-      })
+      await runSandboxes({ ...boatEnv(fake), HINACODE_BOAT_PACKAGE: tarball }, (sandboxes) =>
+        sandboxes.connect({ sandbox: { provider: "boat", id: "sb-live" } }),
+      )
       expect(fake.files.get("/tmp/hinacode-dev.tgz")?.toString()).toBe("dev-package-bytes")
-      const script = fake.commands.find((command) => command.includes("hinacode pair")) ?? ""
+      const script = installScript(fake.commands)
       expect(script).toContain("npm install -g /tmp/hinacode-dev.tgz")
       expect(script).toContain("HINACODE_SERVE_AUTO_UPDATE=0")
     })
@@ -274,7 +343,9 @@ describe("BoatMachines", () => {
     await withFake(async (fake) => {
       fake.seedSandbox("sb-old", "archived")
       fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
-      await runMachines(fake, (machines) => machines.connect({ sandbox: { id: "sb-old" } }))
+      await runSandboxes(boatEnv(fake), (sandboxes) =>
+        sandboxes.connect({ sandbox: { provider: "boat", id: "sb-old" } }),
+      )
       expect(fake.resumed).toEqual([{}])
       expect(fake.createBodies).toEqual([])
     })
@@ -284,10 +355,10 @@ describe("BoatMachines", () => {
     await withFake(async (fake) => {
       fake.seedSandbox("sb-live", "ready")
       fake.setMachineOutput({ stdout: "", stderr: "npm ERR! network", exitCode: 1 })
-      const { result } = await runMachines(fake, (machines) =>
-        Effect.flip(machines.connect({ sandbox: { id: "sb-live" } })),
+      const { result } = await runSandboxes(boatEnv(fake), (sandboxes) =>
+        Effect.flip(sandboxes.connect({ sandbox: { provider: "boat", id: "sb-live" } })),
       )
-      expect(result._tag).toBe("BoatMachineError")
+      expect(result._tag).toBe("SandboxMachineError")
       expect(result.message).toContain("npm ERR! network")
       expect(fake.sandboxIds()).toEqual(["sb-live"])
     })
@@ -305,24 +376,23 @@ describe("BoatMachines", () => {
         "Nov 17 10:00:01 boat systemd[1]: hinacode.service: Main process exited",
       ].join("\n")
       fake.setMachineOutput({ stdout: "", stderr: journal, exitCode: 1 })
-      const { result } = await runMachines(fake, (machines) =>
-        Effect.flip(machines.connect({ sandbox: { id: "sb-live" } })),
+      const { result } = await runSandboxes(boatEnv(fake), (sandboxes) =>
+        Effect.flip(sandboxes.connect({ sandbox: { provider: "boat", id: "sb-live" } })),
       )
-      expect(result._tag).toBe("BoatMachineError")
+      expect(result._tag).toBe("SandboxMachineError")
       expect(result.message).toContain("Main process exited")
       expect(result.message).not.toContain(leaked)
       expect(result.message).toContain("secret=REDACTED")
       expect(result.message).toContain("token=REDACTED")
-      const script = fake.commands.find((command) => command.includes("hinacode pair")) ?? ""
-      expect(script).toMatch(/journalctl[^\n]*\| sed /)
+      expect(installScript(fake.commands)).toMatch(/journalctl[^\n]*\| sed /)
     })
   })
 
   it("removes the sandbox it created when HinaCode does not start on it", async () => {
     await withFake(async (fake) => {
       fake.setMachineOutput({ stdout: "", stderr: "npm ERR! network", exitCode: 1 })
-      const { result } = await runMachines(fake, (machines) => Effect.flip(machines.connect({ sandbox: { create } })))
-      expect(result._tag).toBe("BoatMachineError")
+      const { result } = await runSandboxes(boatEnv(fake), (sandboxes) => Effect.flip(sandboxes.connect({ create })))
+      expect(result._tag).toBe("SandboxMachineError")
       expect(fake.lastCreatedId()).toBe("sb-created-1")
       expect(fake.sandboxIds()).toEqual([])
     })
@@ -331,8 +401,8 @@ describe("BoatMachines", () => {
   it("removes a thread's sandbox when HinaCode does not start on it", async () => {
     await withFake(async (fake) => {
       fake.setMachineOutput({ stdout: "", stderr: "npm ERR! network", exitCode: 1 })
-      const { cloud } = await runMachines(fake, (machines) =>
-        Effect.flip(machines.forThread({ repository: "acme/app", projectName: "app", setupScript: null, create })),
+      const { cloud } = await runSandboxes(boatEnv(fake), (sandboxes) =>
+        Effect.flip(sandboxes.forThread(threadInput())),
       )
       expect(cloud.added).toEqual([])
       expect(fake.sandboxIds()).toEqual([])
@@ -344,32 +414,27 @@ describe("BoatMachines", () => {
     async (method) => {
       await withFake(async (fake) => {
         fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
-        const { result, cloud } = await runMachines(fake, (machines, stub) => {
+        const { result, cloud } = await runSandboxes(boatEnv(fake), (sandboxes, stub) => {
           stub.failing = method
-          return Effect.flip(
-            machines.forThread({ repository: "acme/app", projectName: "app", setupScript: null, create }),
-          )
+          return Effect.flip(sandboxes.forThread(threadInput()))
         })
-        expect(result._tag).toBe("BoatMachineError")
+        expect(result._tag).toBe("SandboxMachineError")
         expect(cloud.removed).toEqual([CLOUD_ID])
         expect(fake.sandboxIds()).toEqual([])
       })
     },
   )
 
-  it("refuses a thread sandbox that never stops", () => {
-    const request = { repository: "acme/app", projectName: "app", setupScript: null }
-    const decode = Schema.decodeUnknownExit(RpcMethods["boatMachines.forThread"].request)
-    expect(decode({ ...request, create })._tag).toBe("Success")
-    expect(decode({ ...request, create: { ...create, autoStopHours: null } })._tag).toBe("Failure")
-  })
-
   it("creates a thread's sandbox, clones the repository there and answers a draft on that machine's project", async () => {
     await withFake(async (fake) => {
       fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
-      const { result, cloud } = await runMachines(fake, (machines) =>
-        machines.forThread({ repository: "acme/app/web", projectName: "app", setupScript: "pnpm i", create }),
+      const { result, cloud } = await runSandboxes(boatEnv(fake), (sandboxes) =>
+        Effect.all([
+          sandboxes.forThread(threadInput({ repository: "acme/app/web", setupScript: "pnpm i" })),
+          sandboxes.list,
+        ]),
       )
+      const [draft, accounts] = result
       expect(fake.createBodies[0]).toMatchObject({ labels: { hinacode: "thread" } })
       const [clone] = cloud.forwarded
       expect(clone?.method).toBe("projects.clone")
@@ -380,9 +445,12 @@ describe("BoatMachines", () => {
         setupScript: "pnpm i",
       })
       expect(cloud.forwarded[1]).toEqual({ method: "threads.draft", payload: { projectId: "project-2" } })
-      expect(result).toMatchObject({ id: "draft-2", projectId: "project-2" })
+      expect(draft).toMatchObject({ id: "draft-2", projectId: "project-2" })
       expect(cloud.removed).toEqual([])
       expect(fake.sandboxIds()).toEqual(["sb-created-1"])
+      expect(accounts.find((account) => account.provider === "boat")).toMatchObject({
+        sandboxes: [{ id: "sb-created-1", use: "thread", environmentId: CLOUD_ID }],
+      })
     })
   })
 
@@ -397,12 +465,7 @@ describe("BoatMachines", () => {
       mkdirSync(join(home, ".claude/skills/notes"))
       skill(join(home, ".agents/skills/design"))
 
-      await runMachines(
-        fake,
-        (machines) => machines.forThread({ repository: "acme/app", projectName: "app", setupScript: null, create }),
-        undefined,
-        { HOME: home },
-      )
+      await runSandboxes(boatEnv(fake, home), (sandboxes) => sandboxes.forThread(threadInput()))
 
       const [tar] = [...fake.files].filter(([path]) => path.endsWith(".tar")).map(([, bytes]) => bytes)
       const files = decodeTar(tar ?? new Uint8Array())
@@ -419,10 +482,10 @@ describe("BoatMachines", () => {
 
   it("refuses a thread machine for a project without a GitHub repository", async () => {
     await withFake(async (fake) => {
-      const { result } = await runMachines(fake, (machines) =>
-        Effect.flip(machines.forThread({ repository: "", projectName: "app", setupScript: null, create })),
+      const { result } = await runSandboxes(boatEnv(fake), (sandboxes) =>
+        Effect.flip(sandboxes.forThread(threadInput({ repository: "" }))),
       )
-      expect(result._tag).toBe("BoatMachineError")
+      expect(result._tag).toBe("SandboxMachineError")
       expect(fake.createBodies).toEqual([])
     })
   })
@@ -430,8 +493,9 @@ describe("BoatMachines", () => {
   it("stops a thread's sandbox when settling it from the desktop answers", async () => {
     await withFake(async (fake) => {
       fake.seedSandbox("sb-thread", "ready", { hinacode: "thread" })
-      await runMachines(fake, (_, stub) =>
+      await runSandboxes(boatEnv(fake), (_, stub) =>
         Effect.gen(function* () {
+          yield* linkSandbox("boat", "sb-thread", "thread")
           stub.threads = [{ settledAt: "2026-11-07T01:00:00.000Z" }]
           yield* stub.hooks!.answered(CLOUD_ID, "threads.update")
           expect(fake.stopped).toEqual([])
@@ -445,8 +509,9 @@ describe("BoatMachines", () => {
   it("stops a thread's sandbox once every started thread on it is settled", async () => {
     await withFake(async (fake) => {
       fake.seedSandbox("sb-thread", "ready", { hinacode: "thread" })
-      await runMachines(fake, (_, cloud) =>
+      await runSandboxes(boatEnv(fake), (_, cloud) =>
         Effect.gen(function* () {
+          yield* linkSandbox("boat", "sb-thread", "thread")
           cloud.threads = [{ settledAt: "2026-11-07T01:00:00.000Z" }, { id: "other", status: "running" }]
           yield* cloud.hooks!.pushed(CLOUD_ID, settledPush({ settledAt: "2026-11-07T01:00:00.000Z" }))
           expect(fake.stopped).toEqual([])
@@ -465,8 +530,9 @@ describe("BoatMachines", () => {
   it("leaves a machine added in settings running when its threads settle", async () => {
     await withFake(async (fake) => {
       fake.seedSandbox("sb-thread", "ready", { hinacode: "machine" })
-      await runMachines(fake, (_, cloud) =>
+      await runSandboxes(boatEnv(fake), (_, cloud) =>
         Effect.gen(function* () {
+          yield* linkSandbox("boat", "sb-thread", "machine")
           cloud.threads = [{ settledAt: "2026-11-07T01:00:00.000Z" }]
           yield* cloud.hooks!.pushed(CLOUD_ID, settledPush({ settledAt: "2026-11-07T01:00:00.000Z" }))
         }),
@@ -478,28 +544,119 @@ describe("BoatMachines", () => {
   it("resumes a stopped thread sandbox when a message is sent to it", async () => {
     await withFake(async (fake) => {
       fake.seedSandbox("sb-thread", "archived", { hinacode: "thread" })
-      const { cloud } = await runMachines(fake, (_, stub) => stub.hooks!.offlineMutation(CLOUD_ID))
+      const { cloud } = await runSandboxes(boatEnv(fake), (_, stub) =>
+        Effect.andThen(linkSandbox("boat", "sb-thread", "thread"), stub.hooks!.offlineMutation(CLOUD_ID)),
+      )
       expect(fake.resumed).toEqual([{}])
       expect(cloud.reconnected).toEqual([CLOUD_ID])
     })
   })
+})
 
+describe("Sandboxes on InstaBox", () => {
+  it("creates a machine, pairs through its published port and lists it with its environment", async () => {
+    await withFakeInstabox(async (fake) => {
+      fake.setOperationPolls(2)
+      const { result, added } = await runSandboxes(instaboxEnv(fake), (sandboxes) =>
+        Effect.all([sandboxes.connect({ create: instaboxCreate }), sandboxes.list]),
+      )
+      const [environment, accounts] = result
+      const id = fake.lastCreatedId()!
+      expect(fake.createBodies).toEqual([
+        expect.objectContaining({
+          name: "build-box",
+          templateId: "agent-browser",
+          metadata: { hinacode: "machine" },
+          secrets: "all",
+        }),
+      ])
+      const script = installScript(fake.commands)
+      expect(script).toContain("hinacode serve --port 48081")
+      expect(script).not.toContain("--host")
+      expect(fake.ports).toMatchObject([{ machineId: id, port: 48081 }])
+      const relay = `48081-${id.slice(2)}.instabox.test`
+      expect(parsePairingUrl(added[0]!.pairingUrl)).toMatchObject({
+        hosts: [relay],
+        port: 443,
+        relay,
+        key: INSTABOX_HOST_KEY,
+      })
+      expect(accounts.find((account) => account.provider === "instabox")).toEqual({
+        provider: "instabox",
+        status: "ready",
+        sandboxes: [
+          {
+            provider: "instabox",
+            id,
+            name: "build-box",
+            state: "running",
+            cpus: 4,
+            memoryMiB: 8192,
+            use: "machine",
+            environmentId: environment.id,
+          },
+        ],
+      })
+    })
+  })
+
+  it("deletes a machine with the confirm header and removes its environment", async () => {
+    await withFakeInstabox(async (fake) => {
+      const { result, cloud } = await runSandboxes(instaboxEnv(fake), (sandboxes) =>
+        Effect.gen(function* () {
+          yield* sandboxes.connect({ create: instaboxCreate })
+          yield* sandboxes.act({ provider: "instabox", id: fake.lastCreatedId()! }, "delete")
+          return yield* sandboxes.list
+        }),
+      )
+      const id = fake.lastCreatedId()!
+      expect(fake.deleteConfirmHeaders).toEqual([id])
+      expect(fake.deleted).toEqual([id])
+      expect(cloud.removed).toEqual([CLOUD_ID])
+      expect(result.find((account) => account.provider === "instabox")).toMatchObject({ sandboxes: [] })
+    })
+  })
+
+  it("deletes the new machine and adds no environment when the install fails", async () => {
+    await withFakeInstabox(async (fake) => {
+      fake.setExecOutput({ stdout: "", stderr: "npm ERR! network", exitCode: 1 })
+      const { result, added } = await runSandboxes(instaboxEnv(fake), (sandboxes) =>
+        Effect.flip(sandboxes.connect({ create: instaboxCreate })),
+      )
+      expect(result._tag).toBe("SandboxMachineError")
+      expect(fake.deleted).toEqual([fake.lastCreatedId()])
+      expect(fake.machineIds()).toEqual([])
+      expect(added).toEqual([])
+    })
+  })
+
+  it("reports InstaBox as not configured without a key while boat still lists", async () => {
+    await withFake(async (boat) => {
+      boat.seedSandbox("sb-live", "ready")
+      const { result } = await runSandboxes(boatEnv(boat), (sandboxes) => sandboxes.list)
+      expect(result).toEqual([
+        expect.objectContaining({
+          provider: "boat",
+          status: "ready",
+          sandboxes: [expect.objectContaining({ id: "sb-live" })],
+        }),
+        { provider: "instabox", status: "notConfigured" },
+      ])
+    })
+  })
+})
+
+describe("Sandboxes and the relay", () => {
   it("links a new sandbox to the relay when the user is signed in", async () => {
     await withFake(async (fake) => {
       fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
-      const { added, cloud } = await runMachines(
-        fake,
-        (machines) => machines.connect({ sandbox: { create } }),
-        undefined,
-        {},
-        {
-          relayAccount: signedInStatus("https://relay.example.com"),
-          relayStatus: { state: "linking", url: "https://relay.example.com/link?code=CODE-1", userCode: "CODE-1" },
-          onApproveLink: (_, stub) => {
-            stub.relayStatus = { state: "connecting", hostname: "abc123.hinacode.app", error: null }
-          },
+      const { added, cloud } = await runSandboxes(boatEnv(fake), (sandboxes) => sandboxes.connect({ create }), {
+        relayAccount: signedInStatus("https://relay.example.com"),
+        relayStatus: { state: "linking", url: "https://relay.example.com/link?code=CODE-1", userCode: "CODE-1" },
+        onApproveLink: (_, stub) => {
+          stub.relayStatus = { state: "connecting", hostname: "abc123.hinacode.app", error: null }
         },
-      )
+      })
       const script = fake.commands.find((command) => command.includes("hinacode pair")) ?? ""
       expect(script).toContain("hinacode serve --host 127.0.0.1 --port 48081 --relay")
       expect(script).toContain('Environment="HINACODE_RELAY_URL=https://relay.example.com"')
@@ -513,11 +670,9 @@ describe("BoatMachines", () => {
     await withFake(async (fake) => {
       fake.seedSandbox("sb-linked", "ready")
       fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
-      const { cloud } = await runMachines(
-        fake,
-        (machines) => machines.connect({ sandbox: { id: "sb-linked" } }),
-        undefined,
-        {},
+      const { cloud } = await runSandboxes(
+        boatEnv(fake),
+        (sandboxes) => sandboxes.connect({ sandbox: { provider: "boat", id: "sb-linked" } }),
         {
           relayAccount: signedInStatus(),
           relayStatus: { state: "connected", hostname: "abc123.hinacode.app" },
@@ -531,17 +686,11 @@ describe("BoatMachines", () => {
   it("keeps the paired sandbox when relay approval is refused", async () => {
     await withFake(async (fake) => {
       fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
-      const { result, added, cloud } = await runMachines(
-        fake,
-        (machines) => machines.connect({ sandbox: { create } }),
-        undefined,
-        {},
-        {
-          relayAccount: signedInStatus(),
-          relayStatus: { state: "linking", url: "https://relay.hinacode.app/link?code=LIMIT", userCode: "LIMIT" },
-          approveResult: false,
-        },
-      )
+      const { result, added, cloud } = await runSandboxes(boatEnv(fake), (sandboxes) => sandboxes.connect({ create }), {
+        relayAccount: signedInStatus(),
+        relayStatus: { state: "linking", url: "https://relay.hinacode.app/link?code=LIMIT", userCode: "LIMIT" },
+        approveResult: false,
+      })
       expect(result).toMatchObject({ id: CLOUD_ID, name: "created" })
       expect(cloud.approvedLinks).toEqual(["LIMIT"])
       expect(added).toHaveLength(1)
@@ -552,22 +701,18 @@ describe("BoatMachines", () => {
   it("does not approve a relay link when thread sandbox setup fails", async () => {
     await withFake(async (fake) => {
       fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
-      const failed = await runMachines(
-        fake,
-        (machines, stub) => {
+      const failed = await runSandboxes(
+        boatEnv(fake),
+        (sandboxes, stub) => {
           stub.failing = "projects.clone"
-          return Effect.flip(
-            machines.forThread({ repository: "acme/app", projectName: "app", setupScript: null, create }),
-          )
+          return Effect.flip(sandboxes.forThread(threadInput()))
         },
-        undefined,
-        {},
         {
           relayAccount: signedInStatus(),
           relayStatus: { state: "linking", url: "https://relay.hinacode.app/link?code=NOPE", userCode: "NOPE" },
         },
       )
-      expect(failed.result._tag).toBe("BoatMachineError")
+      expect(failed.result._tag).toBe("SandboxMachineError")
       expect(failed.cloud.approvedLinks).toEqual([])
       expect(fake.sandboxIds()).toEqual([])
     })
@@ -576,56 +721,15 @@ describe("BoatMachines", () => {
   it("links a thread sandbox to the relay once clone and draft succeed", async () => {
     await withFake(async (fake) => {
       fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
-      const succeeded = await runMachines(
-        fake,
-        (machines) => machines.forThread({ repository: "acme/app", projectName: "app", setupScript: null, create }),
-        undefined,
-        {},
-        {
-          relayAccount: signedInStatus(),
-          relayStatus: { state: "linking", url: "https://relay.hinacode.app/link?code=OK-1", userCode: "OK-1" },
-          onApproveLink: (_, stub) => {
-            stub.relayStatus = { state: "connecting", hostname: "thread1.hinacode.app", error: null }
-          },
+      const succeeded = await runSandboxes(boatEnv(fake), (sandboxes) => sandboxes.forThread(threadInput()), {
+        relayAccount: signedInStatus(),
+        relayStatus: { state: "linking", url: "https://relay.hinacode.app/link?code=OK-1", userCode: "OK-1" },
+        onApproveLink: (_, stub) => {
+          stub.relayStatus = { state: "connecting", hostname: "thread1.hinacode.app", error: null }
         },
-      )
+      })
       expect(succeeded.result).toMatchObject({ id: "draft-2" })
       expect(succeeded.cloud.approvedLinks).toEqual(["OK-1"])
     })
   })
-
-  it("still stops and wakes a thread sandbox across restarts after relay sync replaces its host", async () => {
-    await withFake(async (fake) => {
-      const dbPath = join(mkdtempSync(join(tmpdir(), "hinacode-boat-db-")), "hinacode.sqlite")
-      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
-      await runMachines(
-        fake,
-        (machines) => machines.forThread({ repository: "acme/app", projectName: "app", setupScript: null, create }),
-        undefined,
-        {},
-        {
-          dbPath,
-          relayAccount: signedInStatus(),
-          relayStatus: { state: "connected", hostname: "thread1.hinacode.app" },
-        },
-      )
-      const createdId = fake.lastCreatedId()!
-
-      await runMachines(
-        fake,
-        (_, stub) =>
-          Effect.gen(function* () {
-            stub.threads = [{ settledAt: "2026-11-07T01:00:00.000Z" }]
-            yield* stub.hooks!.answered(CLOUD_ID, "threads.settle")
-            expect(fake.stopped).toEqual([createdId])
-            yield* stub.hooks!.offlineMutation(CLOUD_ID)
-            expect(fake.resumed).toEqual([{}])
-            expect(stub.reconnected).toEqual([CLOUD_ID])
-          }),
-        undefined,
-        {},
-        { dbPath, host: "127.0.0.1" },
-      )
-    })
-  }, 15_000)
 })

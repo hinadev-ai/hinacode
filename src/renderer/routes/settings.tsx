@@ -14,6 +14,7 @@ import { KeybindingSettings } from "../components/settings/KeybindingSettings.ts
 import { ModelSettings } from "../components/settings/ModelSettings.tsx"
 import { NotificationSettings } from "../components/settings/NotificationSettings.tsx"
 import { RemoteSettings } from "../components/settings/RemoteSettings.tsx"
+import { SandboxSettings } from "../components/settings/SandboxSettings.tsx"
 import { RoutineSettings } from "../components/settings/routines/RoutineSettings.tsx"
 import { SettingsNav, settingsPageOf, useLeaveSettings } from "../components/settings/SettingsNav.tsx"
 import {
@@ -62,6 +63,7 @@ const components: Record<string, ComponentType> = {
   integrations: IntegrationSettings,
   routines: RoutineSettings,
   connections: ConnectionSettings,
+  sandboxes: SandboxSettings,
   apps: AppConnectionsSettings,
   experimental: ExperimentalSettings,
 }

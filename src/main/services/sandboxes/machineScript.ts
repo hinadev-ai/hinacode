@@ -10,11 +10,13 @@ export type MachineRelay =
 
 export interface MachineScriptOptions {
   readonly devPackage: boolean
+  readonly serveHost: string | null
   readonly relay: MachineRelay
   readonly machineName?: string | undefined
 }
 
 const MAX_MACHINE_NAME_LENGTH = 64
+const USER_PLACEHOLDER = "@HINACODE_USER@"
 
 const systemdEnv = (key: string, value: string) => {
   const sanitized = value.replace(/[\r\n\0]/g, "").trim()
@@ -23,7 +25,10 @@ const systemdEnv = (key: string, value: string) => {
   return `Environment="${key}=${escaped}"\n`
 }
 
-const unit = ({ devPackage, relay, machineName }: MachineScriptOptions) => {
+const serveFlags = (serveHost: string | null, relay: MachineRelay) =>
+  `${serveHost === null ? "" : `--host ${serveHost} `}--port ${MACHINE_PORT}${relay.mode === "relay" ? " --relay" : ""}`
+
+const unit = ({ devPackage, serveHost, relay, machineName }: MachineScriptOptions) => {
   const envLines = [
     devPackage ? "Environment=HINACODE_SERVE_AUTO_UPDATE=0\n" : "",
     machineName !== undefined ? systemdEnv("HINACODE_MACHINE_NAME", machineName.slice(0, MAX_MACHINE_NAME_LENGTH)) : "",
@@ -31,16 +36,15 @@ const unit = ({ devPackage, relay, machineName }: MachineScriptOptions) => {
       ? systemdEnv("HINACODE_RELAY_URL", relay.serviceUrl)
       : "",
   ].join("")
-  const relayFlag = relay.mode === "relay" ? " --relay" : ""
   return `[Unit]
 Description=HinaCode cloud
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-User=user
-WorkingDirectory=/home/user
-${envLines}ExecStart=/bin/bash -lc "exec hinacode serve --host 127.0.0.1 --port ${MACHINE_PORT}${relayFlag}"
+User=${USER_PLACEHOLDER}
+WorkingDirectory=~
+${envLines}ExecStart=/bin/bash -lc "exec hinacode serve ${serveFlags(serveHost, relay)}"
 Restart=always
 RestartSec=2
 
@@ -63,6 +67,7 @@ ${install(options.devPackage)}
 unit_tmp=$(mktemp)
 cat <<'UNIT' > "$unit_tmp"
 ${unit(options)}UNIT
+sed -i "s/${USER_PLACEHOLDER}/$(id -un)/" "$unit_tmp"
 if ! sudo cmp -s "$unit_tmp" /etc/systemd/system/hinacode.service; then
   sudo install -m 644 "$unit_tmp" /etc/systemd/system/hinacode.service
   restart=1
@@ -72,7 +77,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now hinacode >&2
 if [ "$restart" = 1 ]; then sudo systemctl restart hinacode >&2; fi
 for attempt in $(seq 1 60); do
-  if ss -Hltn "sport = :${MACHINE_PORT}" | grep -q "127.0.0.1:${MACHINE_PORT}" && pairing=$(hinacode pair 2>/dev/null); then
+  if ss -Hltn "sport = :${MACHINE_PORT}" | grep -q ":${MACHINE_PORT}" && pairing=$(hinacode pair 2>/dev/null); then
     printf '%s\\n' "$pairing"
     exit 0
   fi

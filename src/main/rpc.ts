@@ -37,7 +37,7 @@ import { Attachments } from "./services/Attachments.ts"
 import { Browser } from "./services/Browser.ts"
 import { UnknownRootError } from "./services/errors.ts"
 import { ClientSettings } from "./services/ClientSettings.ts"
-import { BoatMachines } from "./services/boat/BoatMachines.ts"
+import { Sandboxes } from "./services/sandboxes/Sandboxes.ts"
 import { Environments } from "./services/Environments.ts"
 import { Events } from "./services/Events.ts"
 import { Files } from "./services/Files.ts"
@@ -83,7 +83,7 @@ export type AppServices =
   | Bots
   | BotItems
   | AppConnections
-  | BoatMachines
+  | Sandboxes
   | AgentLogins
   | SessionImports
   | Projects
@@ -446,10 +446,12 @@ const handlers: Handlers = {
   "environments.confirmHost": ({ id, accepted }) =>
     Environments.use((environments) => environments.confirmHost(id, accepted)),
   "environments.repair": ({ id }) => Environments.use((environments) => environments.repair(id)),
-  "boatMachines.options": () => BoatMachines.use((machines) => machines.options),
-  "boatMachines.connect": (input) => BoatMachines.use((machines) => machines.connect(input)),
-  "boatMachines.forThread": (input) => BoatMachines.use((machines) => machines.forThread(input)),
-  "boatMachines.saveSnapshot": (input) => BoatMachines.use((machines) => machines.saveSnapshot(input)),
+  "sandboxes.list": () => Sandboxes.use((sandboxes) => sandboxes.list),
+  "sandboxes.options": ({ provider }) => Sandboxes.use((sandboxes) => sandboxes.options(provider)),
+  "sandboxes.act": ({ sandbox, action }) => Sandboxes.use((sandboxes) => sandboxes.act(sandbox, action)),
+  "sandboxes.connect": (input) => Sandboxes.use((sandboxes) => sandboxes.connect(input)),
+  "sandboxes.forThread": (input) => Sandboxes.use((sandboxes) => sandboxes.forThread(input)),
+  "sandboxes.saveSnapshot": (input) => Sandboxes.use((sandboxes) => sandboxes.saveSnapshot(input)),
   "relayAccount.status": () => RelayAccount.use((account) => account.status),
   "relayAccount.signIn": (_, desktop) =>
     Effect.gen(function* () {
