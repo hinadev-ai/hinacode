@@ -365,9 +365,13 @@ const handlers: Handlers = {
   "worktrees.checkouts": () => Worktrees.use((worktrees) => worktrees.checkouts),
   "worktrees.checkoutState": ({ id }) => Worktrees.use((worktrees) => worktrees.checkoutState(id)),
   "worktrees.stopSetup": ({ id }) => Worktrees.use((worktrees) => worktrees.stopSetup(id)),
+  "worktrees.retrySetup": ({ id }) => Worktrees.use((worktrees) => worktrees.retrySetup(id)),
   "worktrees.pullRequest": ({ id }) => Worktrees.use((worktrees) => worktrees.pullRequest(id)),
   "threads.changes": ({ threadId, scope }) => Threads.use((threads) => threads.changes(threadId, scope)),
   "threads.undoTurn": ({ threadId }) => Threads.use((threads) => threads.undoTurn(threadId)),
+  "threads.rewind": (input) => AgentRunner.use((runner) => runner.rewind(input)),
+  "threads.race": (input) => AgentRunner.use((runner) => runner.race(input)),
+  "threads.pickRaceWinner": ({ threadId }) => AgentRunner.use((runner) => runner.pickRaceWinner(threadId)),
   "threads.archive": ({ threadId, discardChanges }) =>
     Threads.use((threads) => threads.archive(threadId, { discardChanges })).pipe(Effect.tap(announceThread)),
   "threads.unarchive": ({ threadId }) =>
@@ -417,6 +421,7 @@ const handlers: Handlers = {
       }),
     ),
   "projects.icon": ({ id }) => Projects.use((projects) => projects.icon(id)),
+  "projects.repoConfig": ({ id }) => Projects.use((projects) => projects.repoConfig(id)),
   "git.log": ({ root, limit = 200 }) => knownRoot(root).pipe(Effect.andThen(Git.use((git) => git.log(root, limit)))),
   "git.show": ({ root, hash }) => knownRoot(root).pipe(Effect.andThen(Git.use((git) => git.show(root, hash)))),
   "shell.reveal": ({ path }, desktop) => desktop?.reveal(path) ?? Effect.void,

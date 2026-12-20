@@ -130,7 +130,7 @@ export const noticeEvents: ReadonlySet<string> = new Set([
 ])
 
 const transcriptThreadId = (event: typeof PushEvent.Encoded) =>
-  event.type === "thread.event"
+  event.type === "thread.event" || event.type === "transcript.truncated"
     ? event.threadId
     : event.type === "message.created" || event.type === "message.updated"
       ? event.message.threadId

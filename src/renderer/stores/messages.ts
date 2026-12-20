@@ -191,6 +191,17 @@ function applyPush(history: ReadyHistory, push: TranscriptPush): ReadyHistory {
       const index = history.messages.findIndex((existing) => existing.id === push.message.id)
       return index === -1 ? history : { ...history, messages: history.messages.with(index, push.message) }
     }
+    case "transcript.truncated": {
+      const index = history.messages.findIndex((existing) => existing.id === push.beforeMessageId)
+      const messages = index === -1 ? history.messages : history.messages.slice(0, index)
+      return {
+        ...history,
+        messages,
+        approvals: [],
+        questions: [],
+        secretRequests: [],
+      }
+    }
     case "thread.event": {
       if (push.event.type === "tool_call_finished" && !holdsCall(history.messages, push.event.callId))
         return { ...history, missedFinishes: history.missedFinishes + 1 }

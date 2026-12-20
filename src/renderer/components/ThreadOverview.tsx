@@ -18,7 +18,14 @@ import { errorMessage } from "../lib/errorMessage.ts"
 import { useOpenSubagent } from "../lib/subagents.ts"
 import { environmentName, useCloud, useClouds, usePullRequestHref, useThreadEnvironment } from "../lib/environments.ts"
 import { useSettings } from "../lib/settings.ts"
-import { branchPullRequestAtom, callPromise, projectsAtom, pullRequestStatusAtom, routinesAtom } from "../lib/rpc.ts"
+import {
+  branchPullRequestAtom,
+  callPromise,
+  projectRepoConfigAtom,
+  projectsAtom,
+  pullRequestStatusAtom,
+  routinesAtom,
+} from "../lib/rpc.ts"
 import { lineCounts } from "../lib/patch.ts"
 import { openPullRequest } from "../lib/openPullRequest.ts"
 import { useThreadChanges } from "../lib/threadChanges.ts"
@@ -95,12 +102,24 @@ const useThreadProject = (thread: Thread) =>
 const runInTerminal = (threadId: string) => (command: TerminalCommand) =>
   void useTerminals.getState().openSession(threadId, command)
 
+function useRepoConfig(project: Project) {
+  const result = useAtomValue(projectRepoConfigAtom(project.id))
+  return project.kind === "folder" ? AsyncResult.getOrElse(result, () => null) : null
+}
+
 function useActionRows(thread: Thread, project: Project) {
   const globalActions = useSettings(useThreadEnvironment(thread.id)).actions
+  const repoConfig = useRepoConfig(project)
+  const localNames = new Set(project.actions.map((action) => action.name.trim().toLowerCase()))
+  const repoActions =
+    project.kind === "folder"
+      ? (repoConfig?.actions ?? []).filter((action) => !localNames.has(action.name.trim().toLowerCase()))
+      : []
   return [
     ...(project.kind === "folder"
       ? project.actions.map((action, index) => ({ action, scope: "project" as const, index }))
       : []),
+    ...repoActions.map((action, index) => ({ action, scope: "repo" as const, index })),
     ...globalActions.map((action, index) => ({ action, scope: "global" as const, index })),
   ]
 }
@@ -391,7 +410,8 @@ const SCRIPT_PREVIEW_LINES = 3
 
 function SetupScript({ thread, project, worktree, onRun }: WorkspaceProps & { onRun: RunCommand }) {
   const [editing, setEditing] = useState(false)
-  const script = project.setupScript
+  const repoConfig = useRepoConfig(project)
+  const script = project.setupScript ?? repoConfig?.setupScript ?? null
   const failed = worktree?.status === "failed"
   const edit = () => startTransition(() => setEditing(true))
 
@@ -710,15 +730,17 @@ function Actions({ thread, project, onRun }: { thread: Thread; project: Project;
                 </span>
               )}
             </button>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label={m.overview_action_edit({ name: action.name })}
-              className="mr-1 opacity-0 group-hover/action:opacity-100 focus-visible:opacity-100"
-              onClick={() => edit({ scope, index })}
-            >
-              <PencilIcon aria-hidden />
-            </Button>
+            {scope !== "repo" && (
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={m.overview_action_edit({ name: action.name })}
+                className="mr-1 opacity-0 group-hover/action:opacity-100 focus-visible:opacity-100"
+                onClick={() => edit({ scope, index })}
+              >
+                <PencilIcon aria-hidden />
+              </Button>
+            )}
           </li>
         ))}
       </ul>
