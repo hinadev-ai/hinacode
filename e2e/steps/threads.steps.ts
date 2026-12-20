@@ -16,6 +16,21 @@ const openThread = async (page: Page) => {
   return threads.find((thread) => thread.id === id)
 }
 
+When("I start a chat from the sidebar", async ({ app }) => {
+  await sidebar(app.page).getByRole("button", { name: "New chat", exact: true }).click()
+})
+
+Then("a new chat is open with the composer focused", async ({ app }) => {
+  await expect(app.page.getByRole("heading", { level: 1, name: "New chat", exact: true })).toBeVisible()
+  await expect(composer(app.page)).toBeFocused()
+})
+
+Then("the Chats section lists {string}", async ({ app }, title: string) => {
+  const chats = sidebar(app.page).getByRole("region", { name: "Chats" })
+  await expect(chats.getByRole("link", { name: title, exact: true })).toBeVisible()
+  await expect(chats.getByRole("button", { name: "New chat" })).toBeVisible()
+})
+
 Then("a new thread is open with the composer focused", async ({ app }) => {
   await expect(app.page.getByRole("heading", { level: 1, name: "New thread", exact: true })).toBeVisible()
   await expect(composer(app.page)).toBeFocused()

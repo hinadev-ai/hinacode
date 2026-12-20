@@ -10,6 +10,8 @@ import { type PushEvent, type RpcMethod, RpcMethods } from "../../../shared/cont
 import type {
   BoatMachineCreate,
   Environment,
+  RelayAccountStatus,
+  RelayStatus,
   SandboxProvider,
   SandboxThread,
   SandboxUse,
@@ -17,6 +19,7 @@ import type {
 } from "../../../shared/domain.ts"
 import { encodeKey, generateKeyPair } from "../../../shared/noise.ts"
 import { parsePairingUrl } from "../../../shared/remote.ts"
+import { DEFAULT_RELAY_SERVICE_URL } from "../../remote/relay.ts"
 import { layer as boatLayer } from "../boat/Boat.ts"
 import { API_KEY, type FakeBoat, withFake } from "../boat/testing.ts"
 import { type CloudHooks, Environments, type ForwardedCall } from "../Environments.ts"
@@ -27,6 +30,7 @@ import {
   HOST_KEY as INSTABOX_HOST_KEY,
   withFakeInstabox,
 } from "../instabox/testing.ts"
+import { RelayAccount } from "../RelayAccount.ts"
 import * as Secrets from "../Secrets.ts"
 import { decodeTar } from "../tinyVm/tar.ts"
 import { Sandboxes, layer as sandboxesLayer } from "./Sandboxes.ts"
@@ -78,10 +82,26 @@ interface FakeCloud {
   readonly forwarded: Array<ForwardedCall>
   readonly reconnected: Array<string>
   readonly removed: Array<string>
+  readonly approvedLinks: Array<string>
   failing: RpcMethod | null
   hooks: CloudHooks | null
   threads: ReadonlyArray<Partial<Thread>>
+  relayStatus: RelayStatus
+  approveResult: boolean
+  onApproveLink?: (userCode: string, cloud: FakeCloud) => void
 }
+
+const signedInStatus = (serviceUrl = DEFAULT_RELAY_SERVICE_URL): RelayAccountStatus => ({
+  state: "signedIn",
+  serviceUrl,
+  environmentId: "desktop-1",
+  name: "Kalan",
+  email: "kalan@example.com",
+  avatar: null,
+  machines: 0,
+  syncedAt: null,
+  error: null,
+})
 
 const threadOf = (fields: Partial<Thread>) => ({
   id: "thread-1",
@@ -138,6 +158,10 @@ const fakeEnvironments = (cloud: FakeCloud) =>
         forward: (_id: string, call: ForwardedCall) => {
           cloud.forwarded.push(call)
           if (call.method === cloud.failing) return Effect.succeed({ error: { code: "failed", message: "boom" } })
+          if (call.method === "remote.status")
+            return Effect.succeed({
+              result: { listening: true, listenError: null, connected: 1, relay: cloud.relayStatus },
+            })
           if (call.method === "threads.draft")
             return Effect.succeed({ result: threadOf({ id: "draft-2", projectId: "project-2", status: "draft" }) })
           if (call.method === "threads.list") return Effect.succeed({ result: cloud.threads.map(threadOf) })
@@ -180,21 +204,54 @@ const skill = (dir: string) => {
   writeFileSync(join(dir, "SKILL.md"), "---\nname: x\n---\n")
 }
 
+const fakeRelayAccount = (status: RelayAccountStatus, cloud: FakeCloud) =>
+  Layer.succeed(
+    RelayAccount,
+    RelayAccount.of({
+      status: Effect.succeed(status),
+      approveOwnLink: (userCode: string) =>
+        Effect.sync(() => {
+          cloud.approvedLinks.push(userCode)
+          if (cloud.approveResult) cloud.onApproveLink?.(userCode, cloud)
+          return cloud.approveResult
+        }),
+    } as unknown as typeof RelayAccount.Service),
+  )
+
+interface RelayOptions {
+  readonly relayAccount?: RelayAccountStatus
+  readonly relayStatus?: RelayStatus
+  readonly approveResult?: boolean
+  readonly onApproveLink?: (userCode: string, cloud: FakeCloud) => void
+}
+
 const runSandboxes = <A, E>(
   env: Readonly<Record<string, string>>,
   use: (sandboxes: typeof Sandboxes.Service, cloud: FakeCloud) => Effect.Effect<A, E, SqlClient.SqlClient>,
+  options: RelayOptions = {},
 ) => {
   const cloud: FakeCloud = {
     added: [],
     forwarded: [],
     reconnected: [],
     removed: [],
+    approvedLinks: [],
     failing: null,
     hooks: null,
     threads: [],
+    relayStatus: options.relayStatus ?? { state: "off" },
+    approveResult: options.approveResult ?? true,
+    onApproveLink: options.onApproveLink,
   }
   const layer = sandboxesLayer(env).pipe(
-    Layer.provide(Layer.mergeAll(fakeEnvironments(cloud), boatLayer(env), instaboxLayer(env))),
+    Layer.provide(
+      Layer.mergeAll(
+        fakeEnvironments(cloud),
+        fakeRelayAccount(options.relayAccount ?? { state: "signedOut" }, cloud),
+        boatLayer(env),
+        instaboxLayer(env),
+      ),
+    ),
     Layer.provide(Secrets.layer),
     Layer.provideMerge(Db.layer(":memory:")),
     Layer.provide(Layer.mergeAll(NodeServices.layer, Secrets.noKeyring)),
@@ -585,6 +642,94 @@ describe("Sandboxes on InstaBox", () => {
         }),
         { provider: "instabox", status: "notConfigured" },
       ])
+    })
+  })
+})
+
+describe("Sandboxes and the relay", () => {
+  it("links a new sandbox to the relay when the user is signed in", async () => {
+    await withFake(async (fake) => {
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      const { added, cloud } = await runSandboxes(boatEnv(fake), (sandboxes) => sandboxes.connect({ create }), {
+        relayAccount: signedInStatus("https://relay.example.com"),
+        relayStatus: { state: "linking", url: "https://relay.example.com/link?code=CODE-1", userCode: "CODE-1" },
+        onApproveLink: (_, stub) => {
+          stub.relayStatus = { state: "connecting", hostname: "abc123.hinacode.app", error: null }
+        },
+      })
+      const script = fake.commands.find((command) => command.includes("hinacode pair")) ?? ""
+      expect(script).toContain("hinacode serve --host 127.0.0.1 --port 48081 --relay")
+      expect(script).toContain('Environment="HINACODE_RELAY_URL=https://relay.example.com"')
+      expect(script).toContain('Environment="HINACODE_MACHINE_NAME=created"')
+      expect(cloud.approvedLinks).toEqual(["CODE-1"])
+      expect(added).toHaveLength(1)
+    })
+  })
+
+  it("does not re-approve an existing sandbox that is already linked to the relay", async () => {
+    await withFake(async (fake) => {
+      fake.seedSandbox("sb-linked", "ready")
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      const { cloud } = await runSandboxes(
+        boatEnv(fake),
+        (sandboxes) => sandboxes.connect({ sandbox: { provider: "boat", id: "sb-linked" } }),
+        {
+          relayAccount: signedInStatus(),
+          relayStatus: { state: "connected", hostname: "abc123.hinacode.app" },
+        },
+      )
+      expect(cloud.approvedLinks).toEqual([])
+      expect(cloud.forwarded.some((call) => call.method === "remote.status")).toBe(true)
+    })
+  })
+
+  it("keeps the paired sandbox when relay approval is refused", async () => {
+    await withFake(async (fake) => {
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      const { result, added, cloud } = await runSandboxes(boatEnv(fake), (sandboxes) => sandboxes.connect({ create }), {
+        relayAccount: signedInStatus(),
+        relayStatus: { state: "linking", url: "https://relay.hinacode.app/link?code=LIMIT", userCode: "LIMIT" },
+        approveResult: false,
+      })
+      expect(result).toMatchObject({ id: CLOUD_ID, name: "created" })
+      expect(cloud.approvedLinks).toEqual(["LIMIT"])
+      expect(added).toHaveLength(1)
+      expect(fake.sandboxIds()).toEqual(["sb-created-1"])
+    })
+  })
+
+  it("does not approve a relay link when thread sandbox setup fails", async () => {
+    await withFake(async (fake) => {
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      const failed = await runSandboxes(
+        boatEnv(fake),
+        (sandboxes, stub) => {
+          stub.failing = "projects.clone"
+          return Effect.flip(sandboxes.forThread(threadInput()))
+        },
+        {
+          relayAccount: signedInStatus(),
+          relayStatus: { state: "linking", url: "https://relay.hinacode.app/link?code=NOPE", userCode: "NOPE" },
+        },
+      )
+      expect(failed.result._tag).toBe("SandboxMachineError")
+      expect(failed.cloud.approvedLinks).toEqual([])
+      expect(fake.sandboxIds()).toEqual([])
+    })
+  })
+
+  it("links a thread sandbox to the relay once clone and draft succeed", async () => {
+    await withFake(async (fake) => {
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      const succeeded = await runSandboxes(boatEnv(fake), (sandboxes) => sandboxes.forThread(threadInput()), {
+        relayAccount: signedInStatus(),
+        relayStatus: { state: "linking", url: "https://relay.hinacode.app/link?code=OK-1", userCode: "OK-1" },
+        onApproveLink: (_, stub) => {
+          stub.relayStatus = { state: "connecting", hostname: "thread1.hinacode.app", error: null }
+        },
+      })
+      expect(succeeded.result).toMatchObject({ id: "draft-2" })
+      expect(succeeded.cloud.approvedLinks).toEqual(["OK-1"])
     })
   })
 })

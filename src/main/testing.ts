@@ -154,6 +154,7 @@ export const makeTestAppLayer = (
       Layer.mergeAll(
         Boat.layer({}).pipe(Layer.provide(Secrets.layer)),
         Instabox.layer({}).pipe(Layer.provide(Secrets.layer)),
+        environments,
         agents,
       ),
     ),

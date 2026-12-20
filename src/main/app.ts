@@ -262,6 +262,7 @@ export const makeAppLayer = ({
   const agents = BotItems.layer.pipe(
     Layer.provideMerge(AgentRunner.layer.pipe(Layer.provideMerge(Layer.mergeAll(domain, features)))),
   )
+  const relayAccount = RelayAccount.layer({ serviceUrl: relayServiceUrl }).pipe(Layer.provide(Secrets.layer))
   const services = Layer.mergeAll(
     Routines.layer.pipe(Layer.provide(Scheduler.layer)),
     ArtifactFeedback.layer,
@@ -271,7 +272,6 @@ export const makeAppLayer = ({
     Mcp.serverLayer.pipe(Layer.provideMerge(Settle.layer)),
     AgentLogins.layer(join(userData, "cache")),
     SessionImports.layer,
-    RelayAccount.layer({ serviceUrl: relayServiceUrl }).pipe(Layer.provide(Secrets.layer)),
     AppConnections.followRelayLayer,
     AppServer.layer.pipe(Layer.provide(Secrets.layer)),
     process.env["HINACODE_MEMORY_GUARD"] === "0" ? Layer.empty : memoryGuardLayer,
@@ -281,6 +281,7 @@ export const makeAppLayer = ({
         Layer.provide(Layer.mergeAll(boat, Instabox.layer(process.env).pipe(Layer.provide(Secrets.layer)))),
       ),
     ),
+    Layer.provideMerge(relayAccount),
     Layer.provideMerge(agents),
   )
   return Layer.mergeAll(RemoteServer.layer, CliSocket.layer(userData), answerAsksLayer, hubClaimsLayer).pipe(

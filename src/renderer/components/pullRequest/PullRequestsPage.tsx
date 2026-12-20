@@ -36,6 +36,7 @@ import { PullRequestPanel } from "./PullRequestPanel.tsx"
 import { PullRequestsPageRow, ROW_ATTRIBUTE } from "./PullRequestsPageRow.tsx"
 import { computeToolbarStats, PullRequestsPageActions, PullRequestsPageFilters } from "./PullRequestsPageToolbar.tsx"
 import { ArrowLeftIcon, CheckCircleIcon, WarningIcon } from "@hinacode/icons"
+import { isEditableTarget } from "../../lib/editableTarget.ts"
 
 interface PullRequestsPageProps {
   readonly url: string | undefined
@@ -55,12 +56,6 @@ const sourceProjects = (projects: ReadonlyArray<Project>) =>
 
 const focusRow = (url: string) =>
   document.querySelector<HTMLElement>(`[${ROW_ATTRIBUTE}="${CSS.escape(url)}"]`)?.focus()
-
-const isEditableTarget = (target: EventTarget | null) => {
-  if (!(target instanceof HTMLElement)) return false
-  const tag = target.tagName
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable
-}
 
 const collectRepositoryOptions = (
   projects: ReadonlyArray<Project>,

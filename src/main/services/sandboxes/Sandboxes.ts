@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
-import { Context, Effect, Exit, Layer, Option, Schema } from "effect"
+import { Clock, Context, Duration, Effect, Exit, Layer, Option, Schema } from "effect"
 import { SqlClient, SqlSchema } from "effect/sql"
 import type { PushEvent, RpcMethod } from "../../../shared/contract.ts"
 import {
   type Environment,
   Project,
+  RelayStatus,
   type SandboxAccount,
   type SandboxAction,
   type SandboxCreate,
@@ -21,6 +22,7 @@ import {
 } from "../../../shared/domain.ts"
 import { GitHubRepository } from "../../../shared/github.ts"
 import { pairingUrl, parsePairingUrl } from "../../../shared/remote.ts"
+import { DEFAULT_RELAY_SERVICE_URL } from "../../remote/relay.ts"
 import {
   type EnvironmentUnauthorized,
   type EnvironmentUnreachable,
@@ -31,6 +33,7 @@ import {
 import { skillEntries } from "../boat/skills.ts"
 import { encodeTar } from "../tinyVm/tar.ts"
 import { type PersistenceError, persistence } from "../errors.ts"
+import { RelayAccount } from "../RelayAccount.ts"
 import {
   type AnyHost,
   hostOf,
@@ -41,7 +44,7 @@ import {
   sandboxHosts,
   type SandboxNotConfiguredError,
 } from "./hosts.ts"
-import { DEV_PACKAGE_PATH, machineScript } from "./machineScript.ts"
+import { DEV_PACKAGE_PATH, type MachineRelay, machineScript } from "./machineScript.ts"
 
 export class SandboxMachineError extends Schema.TaggedError<SandboxMachineError>()("SandboxMachineError", {
   message: Schema.String,
@@ -50,6 +53,9 @@ export class SandboxMachineError extends Schema.TaggedError<SandboxMachineError>
 const PROVIDERS: ReadonlyArray<SandboxProvider> = ["boat", "instabox"]
 const MACHINE_SCRIPT_TIMEOUT_SECONDS = 300
 const OUTPUT_TAIL_CHARS = 600
+const LINK_POLL_INTERVAL = Duration.millis(500)
+const LINK_DISCOVER_DEADLINE = Duration.seconds(15)
+const LINK_FINISH_DEADLINE = Duration.seconds(20)
 
 const SandboxLink = Schema.Struct({
   environmentId: Schema.String,
@@ -66,6 +72,7 @@ const ThreadEnd = Schema.Struct({
 type ThreadEnd = typeof ThreadEnd.Type
 
 const decodeThreadEnds = Schema.decodeUnknownOption(Schema.Array(ThreadEnd))
+const decodeRemoteRelay = Schema.decodeUnknownOption(Schema.Struct({ relay: RelayStatus }))
 const decodeProject = Schema.decodeUnknownOption(Project)
 const decodeThread = Schema.decodeUnknownOption(Thread)
 const decodeRepository = Schema.decodeUnknownOption(GitHubRepository)
@@ -128,6 +135,7 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
     const sql = yield* SqlClient.SqlClient
     const hosts: SandboxHosts = yield* sandboxHosts
     const environments = yield* Environments
+    const relayAccount = yield* RelayAccount
     const waking = new Set<string>()
 
     const findLinks = SqlSchema.findAll({
@@ -200,12 +208,23 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         Effect.tap(({ host, id }) => copySkills(host, id)),
       )
 
-    const install = (host: AnyHost, id: string) =>
+    const relayConfig = relayAccount.status.pipe(
+      Effect.map((status): MachineRelay =>
+        status.state === "signedIn"
+          ? {
+              mode: "relay",
+              ...(status.serviceUrl !== DEFAULT_RELAY_SERVICE_URL && { serviceUrl: status.serviceUrl }),
+            }
+          : { mode: "off" },
+      ),
+    )
+
+    const install = (host: AnyHost, id: string, relay: MachineRelay, machineName: string) =>
       Effect.gen(function* () {
         if (devPackage !== undefined) yield* uploadDevPackage(host, id, devPackage)
         const result = yield* host.exec(
           id,
-          machineScript(devPackage !== undefined, host.serveHost),
+          machineScript({ devPackage: devPackage !== undefined, serveHost: host.serveHost, relay, machineName }),
           MACHINE_SCRIPT_TIMEOUT_SECONDS,
         )
         const pairing = parsePairingUrl(result.stdout)
@@ -216,22 +235,55 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         })
       })
 
-    const pair = (host: AnyHost, id: string, use: SandboxUse) =>
+    const pair = (host: AnyHost, id: string, use: SandboxUse, relay: MachineRelay) =>
       Effect.gen(function* () {
-        const { port, key, secret } = yield* install(host, id)
-        const relay = URL.parse(yield* host.publish(id, port))?.hostname
-        if (relay === undefined)
+        const name = yield* host.nameOf(id)
+        const { port, key, secret } = yield* install(host, id, relay, name)
+        const published = URL.parse(yield* host.publish(id, port))?.hostname
+        if (published === undefined)
           return yield* new SandboxMachineError({ message: "The sandbox answered an unexpected public URL." })
         const environment = yield* environments.add({
-          name: yield* host.nameOf(id),
-          pairingUrl: pairingUrl({ hosts: [relay], port: 443, relay, key, secret }),
+          name,
+          pairingUrl: pairingUrl({ hosts: [published], port: 443, relay: published, key, secret }),
         })
         yield* saveLink({ environmentId: environment.id, provider: host.provider, sandboxId: id, use })
         return environment
       })
 
-    const pairedOnce = (host: AnyHost, id: string, use: SandboxUse) =>
-      removedOnFailure(pair(host, id, use), (environment) => environments.remove(environment.id))
+    const pairedOnce = (host: AnyHost, id: string, use: SandboxUse, relay: MachineRelay) =>
+      removedOnFailure(pair(host, id, use, relay), (environment) => environments.remove(environment.id))
+
+    const remoteRelay = (environmentId: string) =>
+      environments
+        .forward(environmentId, { method: "remote.status", payload: undefined })
+        .pipe(
+          Effect.map((envelope) =>
+            "error" in envelope ? undefined : Option.getOrUndefined(decodeRemoteRelay(envelope.result))?.relay,
+          ),
+        )
+
+    const linkRelay = (environmentId: string) =>
+      Effect.gen(function* () {
+        let approvedCode: string | null = null
+        let deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(LINK_DISCOVER_DEADLINE)
+        for (;;) {
+          const relay = yield* remoteRelay(environmentId)
+          if (relay !== undefined) {
+            if (relay.state === "connected" || relay.state === "connecting" || relay.state === "paused") return
+            if (relay.state === "linking" && relay.userCode !== approvedCode) {
+              if (!(yield* relayAccount.approveOwnLink(relay.userCode))) return
+              approvedCode = relay.userCode
+              deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(LINK_FINISH_DEADLINE)
+            }
+          }
+          if ((yield* Clock.currentTimeMillis) >= deadline)
+            return yield* Effect.logWarning("a sandbox did not finish linking to the relay in time", environmentId)
+          yield* Effect.sleep(LINK_POLL_INTERVAL)
+        }
+      }).pipe(quietly("could not link a sandbox to the relay"))
+
+    const linkedToRelay = (relay: MachineRelay, environment: Environment) =>
+      relay.mode === "relay" ? Effect.as(linkRelay(environment.id), environment) : Effect.succeed(environment)
 
     const linkedTo = (sandbox: SandboxRef) =>
       Effect.map(links, (known) =>
@@ -240,13 +292,14 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
 
     const connect = (input: SandboxMachineConnect) =>
       Effect.gen(function* () {
+        const relay = yield* relayConfig
         if ("create" in input) {
           const { host, id } = yield* createdSandbox(input.create, "machine")
-          return yield* pair(host, id, "machine")
+          return yield* linkedToRelay(relay, yield* pair(host, id, "machine", relay))
         }
         const host = yield* hostOf(hosts, input.sandbox.provider)
         yield* host.wake(input.sandbox.id)
-        return yield* pair(host, input.sandbox.id, "machine")
+        return yield* linkedToRelay(relay, yield* pair(host, input.sandbox.id, "machine", relay))
       }).pipe(Effect.scoped)
 
     const act = (sandbox: SandboxRef, action: SandboxAction) =>
@@ -287,8 +340,9 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
           return yield* new SandboxMachineError({
             message: "A sandbox thread needs a project with a GitHub repository.",
           })
+        const relay = yield* relayConfig
         const { host, id } = yield* createdSandbox(input.create, input.use)
-        const environment = yield* pairedOnce(host, id, input.use)
+        const environment = yield* pairedOnce(host, id, input.use, relay)
         const project = yield* forwarded(
           environment.id,
           {
@@ -303,11 +357,13 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
           },
           decodeProject,
         )
-        return yield* forwarded(
+        const draft = yield* forwarded(
           environment.id,
           { method: "threads.draft", payload: { projectId: project.id } },
           decodeThread,
         )
+        if (relay.mode === "relay") yield* linkRelay(environment.id)
+        return draft
       }).pipe(Effect.scoped)
 
     const threadSandbox = (environmentId: string) =>
