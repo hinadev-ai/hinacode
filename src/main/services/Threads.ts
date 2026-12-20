@@ -1154,6 +1154,17 @@ const make = Effect.gen(function* () {
       ),
     )
 
+  const discardBotDraft = (projectId: string) =>
+    findDraft(projectId).pipe(
+      Effect.mapError(persistence("threads.unarchive")),
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.void,
+          onSome: ({ id }) => remove(id).pipe(Effect.andThen(events.publish({ type: "thread.removed", id }))),
+        }),
+      ),
+    )
+
   const archive = (id: string, options?: ArchiveOptions) =>
     Effect.gen(function* () {
       const thread = yield* get(id)
@@ -1179,7 +1190,10 @@ const make = Effect.gen(function* () {
   const unarchive = (id: string) =>
     Effect.gen(function* () {
       const thread = yield* get(id)
-      if (thread.status === "archived" && (yield* isBotChat(thread))) yield* archiveOtherBotChats(thread)
+      if (thread.status === "archived" && (yield* isBotChat(thread))) {
+        yield* archiveOtherBotChats(thread)
+        yield* discardBotDraft(thread.projectId)
+      }
       if (thread.status === "archived" && thread.worktreeId !== null) yield* restoreWorktree(thread.worktreeId)
       yield* syncChatFolder(thread, true)
       const now = yield* nowIso
