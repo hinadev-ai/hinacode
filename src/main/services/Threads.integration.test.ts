@@ -500,6 +500,21 @@ describe("Threads", () => {
     }).pipe(Effect.provide(threadsLayer)),
   )
 
+  it.effect("reopening a bot's chat drops the empty chat a reset started", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { projectId, threadId: chat } = yield* seedThread({ rootPath: "/bot-undo-reset", kind: "bot" })
+      const options = { projectId, title: "Bot", provider: "claude", model: "claude-opus-5-5" } as const
+      yield* threads.archive(chat)
+      const fresh = yield* threads.latestActiveOrDraft(options)
+
+      yield* threads.unarchive(chat)
+
+      expect((yield* threads.get(fresh.id).pipe(Effect.flip))._tag).toBe("NotFoundError")
+      expect((yield* threads.latestActiveOrDraft(options)).id).toBe(chat)
+    }).pipe(Effect.provide(threadsLayer)),
+  )
+
   it.effect("a bot's chat is not archived while a message waits in it", () =>
     Effect.gen(function* () {
       const threads = yield* Threads
