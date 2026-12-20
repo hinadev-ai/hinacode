@@ -43,6 +43,7 @@ export const threadPartitionedStorage = (
   owns: (threadId: string) => boolean,
 ): StateStorage => {
   let written: Entries = {}
+  let lastValue: string | null = null
   return {
     getItem: (name) => {
       const text = backing.getItem(name)
@@ -50,6 +51,8 @@ export const threadPartitionedStorage = (
       return text
     },
     setItem: (name, value) => {
+      if (value === lastValue) return
+      lastValue = value
       const next = parse(value)
       if (next === null) return backing.setItem(name, value)
       const mine = entriesOf(next, field)
