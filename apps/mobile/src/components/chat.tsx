@@ -356,7 +356,7 @@ export function Chat({
       )}
       {scrolledUp && status === "ready" && (
         <ScrollToLatestPill
-          streaming={busy}
+          streaming={busy && !awaitingInput}
           bottom={dockHeight + 12}
           onPress={jumpToLatest}
         />
