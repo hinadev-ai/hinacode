@@ -74,6 +74,7 @@ export const AvailableCommandsUpdate = Schema.Struct({
 
 export const ToolCallFields = Schema.Struct({
   toolCallId: Schema.String,
+  name: Schema.optional(Schema.NullOr(Schema.String)),
   title: Schema.optional(Schema.NullOr(Schema.String)),
   kind: Schema.optional(Schema.NullOr(Schema.String)),
   status: Schema.optional(Schema.NullOr(Schema.String)),
