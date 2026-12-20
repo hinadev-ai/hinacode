@@ -21,6 +21,7 @@ import { flushSync } from "react-dom"
 import { RiGitPullRequestLine, RiLayoutColumnFill, RiLayoutColumnLine } from "react-icons/ri"
 import type { Project, PullRequestLink, Thread } from "../../shared/domain.ts"
 import { type RowState, rowEmphasis } from "../../shared/threadStatus.ts"
+import { keepSelectedTabInView } from "../lib/keepSelectedTabInView.ts"
 import { projectName as projectLabel } from "../lib/projectName.ts"
 import { registry } from "../lib/registry.ts"
 import { rowDetail } from "../lib/rowDetail.ts"
@@ -370,7 +371,10 @@ export function WorkspaceTabBar() {
             onContextMenu={(event) => setMenuFor(tabIdAt(event.target) ?? null)}
             render={
               <div
-                ref={listRef}
+                ref={(list) => {
+                  listRef.current = list
+                  return keepSelectedTabInView(list)
+                }}
                 role="tablist"
                 aria-label={m.workspace_tabs_label()}
                 className="relative flex h-full min-w-0 flex-1 scrollbar-none items-end gap-0.5 overflow-x-auto pt-1.5"
