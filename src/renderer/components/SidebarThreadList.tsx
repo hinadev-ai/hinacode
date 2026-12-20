@@ -377,7 +377,6 @@ function useThreadTabActions(thread: Thread, isBot: boolean) {
     onClick(event: MouseEvent<HTMLAnchorElement>) {
       const ui = useUi.getState()
       if (ui.sidePanelOverlayOpen) ui.setSidePanelOverlayOpen(false)
-      if (ui.sidePanelExpanded) ui.toggleSidePanelExpanded()
       if (!event.metaKey && !event.ctrlKey) return
       event.preventDefault()
       const tab = threadTab(thread.id)
