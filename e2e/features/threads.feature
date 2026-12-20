@@ -5,6 +5,14 @@ Feature: Threads
   Background:
     Given a project "demo" for my repository
 
+  Scenario: Start a chat without picking a project
+    When I start a chat from the sidebar
+    Then a new chat is open with the composer focused
+    When I type "Plan the weekend" into the composer
+    Then the Chats section lists "Plan the weekend"
+    When I discard the unsent thread "Plan the weekend"
+    Then the sidebar does not list the thread "Plan the weekend"
+
   Scenario: An empty draft stays out of the sidebar, and one with content is listed, after a restart too, until it is emptied
     When I start a new thread in "demo"
     Then the sidebar does not list the open draft
