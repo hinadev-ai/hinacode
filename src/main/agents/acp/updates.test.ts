@@ -28,6 +28,23 @@ describe("makeUpdateMapper", () => {
     ])
   })
 
+  test("names an Antigravity tool by its name field rather than its Run title", () => {
+    const mapper = makeUpdateMapper("turn")
+    const steps = [{ status: "done", title: "Alpha" }]
+    expect(
+      mapper.apply({
+        sessionUpdate: "tool_call",
+        toolCallId: "call_1",
+        name: "update_steps",
+        args: { steps },
+        status: "in_progress",
+        kind: "other",
+        title: "Run update_steps",
+        rawInput: { steps },
+      }),
+    ).toStrictEqual([{ type: "tool_call_started", callId: "call_1", name: "update_steps", input: { steps } }])
+  })
+
   test("holds a pending opencode write until its input arrives, then finishes it with the file change", () => {
     const mapper = makeUpdateMapper("turn")
     const id = { sessionUpdate: "tool_call_update", toolCallId: "call_1" }

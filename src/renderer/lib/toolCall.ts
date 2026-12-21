@@ -145,6 +145,7 @@ const todoLabels = new Map<string, () => string>([
   ["TodoWrite", m.tool_todos_update],
   ["write_todos", m.tool_todos_update],
   ["update_plan", m.tool_todos_update],
+  ["update_steps", m.tool_todos_update],
   ["TaskCreate", m.tool_task_add],
   ["TaskUpdate", m.tool_task_update],
 ])
