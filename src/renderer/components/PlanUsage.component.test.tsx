@@ -133,10 +133,11 @@ test("opens the usage popover with provider cards, remaining percentages, and pe
 })
 
 test("groups multiple accounts under one provider card with account labels and scoped refresh", async () => {
-  listedAccounts = [
-    { id: "work-id", provider: "claude", name: "Work", configDir: "/tmp/work", binary: "claude" },
-  ]
-  settingsResponse = { ...defaultSettings, defaultAccountName: { ...defaultSettings.defaultAccountName, claude: "Personal" } }
+  listedAccounts = [{ id: "work-id", provider: "claude", name: "Work", configDir: "/tmp/work", binary: "claude" }]
+  settingsResponse = {
+    ...defaultSettings,
+    defaultAccountName: { ...defaultSettings.defaultAccountName, claude: "Personal" },
+  }
   listedLimits = [
     {
       provider: "claude",

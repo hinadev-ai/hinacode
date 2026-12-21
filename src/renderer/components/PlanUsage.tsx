@@ -250,12 +250,7 @@ function UsageCardList({
   return (
     <div className="space-y-2.5">
       {groups.map((group) => (
-        <UsageProviderCard
-          key={group.provider}
-          group={group}
-          refreshing={refreshing}
-          onRefresh={onRefresh}
-        />
+        <UsageProviderCard key={group.provider} group={group} refreshing={refreshing} onRefresh={onRefresh} />
       ))}
     </div>
   )
@@ -278,7 +273,8 @@ function UsageProviderCard({
   const providerKey = refreshKeyOf({ provider: group.provider })
   const singleKey =
     single !== undefined ? refreshKeyOf({ provider: group.provider, accountId: single.accountId }) : undefined
-  const headerSpinning = refreshing === "all" || refreshing === providerKey || (inlineAccount && refreshing === singleKey)
+  const headerSpinning =
+    refreshing === "all" || refreshing === providerKey || (inlineAccount && refreshing === singleKey)
   const headerTarget: RefreshTarget = inlineAccount
     ? { provider: group.provider, accountId: single.accountId }
     : { provider: group.provider }
@@ -310,10 +306,7 @@ function UsageProviderCard({
                 action={() => onRefresh(headerTarget)}
                 className="text-muted-foreground hover:text-foreground"
               >
-                <RefreshIcon
-                  aria-hidden
-                  className={cn(headerSpinning && "animate-spin motion-reduce:animate-none")}
-                />
+                <RefreshIcon aria-hidden className={cn(headerSpinning && "animate-spin motion-reduce:animate-none")} />
               </Button>
             }
           />
@@ -323,12 +316,7 @@ function UsageProviderCard({
       {inlineAccount ? (
         <div className="space-y-2">
           {single.limits.windows.map((window, index) => (
-            <UsageWindowRow
-              key={`${window.window.kind}-${index}`}
-              window={window}
-              now={now}
-              locale={locale}
-            />
+            <UsageWindowRow key={`${window.window.kind}-${index}`} window={window} now={now} locale={locale} />
           ))}
         </div>
       ) : (
