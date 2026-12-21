@@ -13,6 +13,7 @@ import { artifactSkillCommands } from "../lib/artifactSkills.ts"
 import { commandsAtom, completionKey, projectsAtom, repositoryAtom } from "../lib/rpc.ts"
 import { ThreadRepository } from "../lib/threadRepository.ts"
 import { ThreadFolder, useThreadRoot } from "../lib/threadRoot.ts"
+import { threadTitle } from "../lib/threadTitle.ts"
 import { m } from "../paraglide/messages.js"
 import { useDrafts } from "../stores/drafts.ts"
 import { useMessages } from "../stores/messages.ts"
@@ -179,13 +180,9 @@ function ThreadBreadcrumb({ thread, agent }: { thread: Thread; agent: string | u
         )}
         <li className="flex min-w-0 items-center gap-1.5">
           {project && project.kind !== "bot" && <Separator />}
-          {project?.kind === "bot" ? (
-            <h1 dir="auto" className="truncate text-base font-semibold" title={project.name}>
-              {project.name}
-            </h1>
-          ) : thread.status === "draft" ? (
-            <h1 dir="auto" className="truncate text-base font-semibold">
-              {project?.kind === "chats" ? m.new_chat() : m.thread_draft_title()}
+          {project?.kind === "bot" || thread.status === "draft" ? (
+            <h1 dir="auto" className="truncate text-base font-semibold" title={threadTitle(thread, project)}>
+              {threadTitle(thread, project)}
             </h1>
           ) : (
             <ThreadTitle key={thread.id} thread={thread} />

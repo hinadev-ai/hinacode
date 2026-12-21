@@ -6,8 +6,9 @@ import { type CSSProperties, useEffect } from "react"
 import { RiArrowLeftRightLine } from "react-icons/ri"
 import type { Project, Thread } from "../../shared/domain.ts"
 import type { RowState } from "../../shared/threadStatus.ts"
-import { projectNameOf } from "../lib/projectName.ts"
+import { projectName as projectLabel } from "../lib/projectName.ts"
 import { projectsAtom } from "../lib/rpc.ts"
+import { threadTitle } from "../lib/threadTitle.ts"
 import { cn } from "../lib/utils.ts"
 import { m } from "../paraglide/messages.js"
 import { selectOpenableThread, useThreads } from "../stores/threads.ts"
@@ -74,8 +75,9 @@ export function SplitThreadPane({ threadId, primaryThreadId, style, className }:
 
   if (!splitThread) return null
 
-  const projectName = projectNameOf(projects, splitThread.projectId)
-  const title = splitThread.title || m.mobile_notify_untitled()
+  const project = projects.find((candidate) => candidate.id === splitThread.projectId)
+  const projectName = project && project.kind !== "bot" ? projectLabel(project) : undefined
+  const title = threadTitle(splitThread, project)
 
   const handleSwap = () => {
     const nextThreadId = useWorkspaceTabs.getState().swapSplit(primaryThreadId)
