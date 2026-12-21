@@ -1,9 +1,11 @@
-import { Duration, Effect, Schema } from "effect"
+import { Clock, Duration, Effect, Schema } from "effect"
 import { Toolkit } from "effect/ai"
-import { ProviderId } from "../../../shared/agent.ts"
-import { isThreadBusy, type Thread } from "../../../shared/domain.ts"
+import { ApprovalDecision, ProviderId, QuestionAnswers } from "../../../shared/agent.ts"
+import { AccessMode, isThreadBusy, type Project, type Thread } from "../../../shared/domain.ts"
+import { threadMention } from "../../../shared/mentions.ts"
 import { RemoteAccess } from "../../remote/access.ts"
 import { Peers } from "../../remote/peers.ts"
+import { AgentAccounts } from "../../services/AgentAccounts.ts"
 import { AgentRunner } from "../../services/AgentRunner.ts"
 import { Events } from "../../services/Events.ts"
 import { Projects } from "../../services/Projects.ts"
@@ -13,9 +15,14 @@ import { Settle } from "../../services/Settle.ts"
 import { Threads } from "../../services/Threads.ts"
 import { Worktrees } from "../../services/Worktrees.ts"
 import {
+  DEFAULT_LIST_LIMIT,
   Effort,
   HERE,
+  isThreadAttention,
+  isThreadSnoozed,
   listedThread,
+  ListLimit,
+  matchesListStatus,
   NewWorktree,
   type Place,
   projectLabels,
@@ -26,6 +33,9 @@ import {
   renderThread,
   SearchLimit,
   searchThreads,
+  sortConductorThreads,
+  ThreadListScope,
+  ThreadListStatus,
 } from "./threadViews.ts"
 import * as McpTool from "./tool.ts"
 
@@ -33,10 +43,39 @@ export const WAIT_LIMIT = Duration.minutes(4)
 
 const TargetThreadId = Schema.String.annotate({
   description:
-    "Id of a thread in this project, on this machine or on another of the user's machines, or of a thread that this thread, or in a bot any of its chats, created in another project on this machine.",
+    "Id of a thread in this project, on this machine or on another of the user's machines, a thread created by this thread, or (for a bot thread) any non-bot thread on this machine.",
 })
 const AnyThreadId = Schema.String.annotate({
   description: "Id of a thread in any project on this machine, or in this project on another of the user's machines.",
+})
+
+const SendMode = Schema.Literals(["steer", "queue"]).annotate({
+  description:
+    "`steer` (default) delivers into a running turn or starts a new turn. `queue` queues the message to run after the current turn ends.",
+})
+
+const ManageThreadAction = Schema.Literals([
+  "settle",
+  "reopen",
+  "archive",
+  "snooze",
+  "unsnooze",
+  "pin",
+  "unpin",
+  "rename",
+  "continue",
+  "resume_at_reset",
+  "switch_account",
+  "switch_model",
+  "cancel_scheduled",
+]).annotate({
+  description:
+    "Action to run on the target thread: `settle` (move out of active threads and stop processes), `reopen` (unsettle or unarchive), `archive` (archive thread; fails if worktree is dirty unless `discardChanges` is true), `snooze` (pause until `until` ISO timestamp), `unsnooze`, `pin`, `unpin`, `rename` (with `title`), `continue` (continue an interrupted thread), `resume_at_reset` (enable/disable auto-resume on a quota-limited thread via `enabled`), `switch_account` (move to `accountId` or null for default, optionally `resend`), `switch_model` (update `provider`, `model`, `effort`, or `accessMode`), or `cancel_scheduled` (cancel `scheduledId`).",
+})
+
+const RespondKind = Schema.Literals(["approval", "question"]).annotate({
+  description:
+    "Whether you are responding to a pending `approval` or a pending `question` request shown by `read_thread`.",
 })
 
 export const ThreadTools = Toolkit.make(
@@ -76,7 +115,31 @@ export const ThreadTools = Toolkit.make(
   }),
   McpTool.make("list_threads", {
     description:
-      "List the threads in this project that are not archived: id, title, status, provider, model, who created it, and its worktree branch. `self` marks this thread. Threads that this thread, or in a bot any of its chats, created in other projects on this machine are included, with their `project`. Threads of the same GitHub repository on the user's other machines are included, with the `machine` they run on.",
+      "List threads and their status. Defaults to non-archived threads in this project plus workers started by this thread (or bot) and same-repository remote threads. Bot threads can pass `scope: 'all'` or `project` to inspect threads across all user projects, `status: 'attention'` to find threads waiting on approval/questions, quota-limited, or interrupted, `limit` to cap results, and `summary: true` to get compact counts by status and project plus the attention list for large workspaces (100+ threads).",
+    parameters: Schema.Struct({
+      scope: Schema.optionalKey(ThreadListScope),
+      project: Schema.optionalKey(
+        Schema.String.annotate({ description: "Only for a bot thread: filter to threads in this project id." }),
+      ),
+      status: Schema.optionalKey(ThreadListStatus),
+      includeSettled: Schema.optionalKey(
+        Schema.Boolean.annotate({
+          description: "Include settled threads. Defaults to true unless `status` excludes them.",
+        }),
+      ),
+      includeArchived: Schema.optionalKey(
+        Schema.Boolean.annotate({
+          description: "Include archived threads. Defaults to false unless `status` is `archived`.",
+        }),
+      ),
+      limit: Schema.optionalKey(ListLimit),
+      summary: Schema.optionalKey(
+        Schema.Boolean.annotate({
+          description:
+            "Return a compact fleet summary object (`total`, `counts`, `byProject`, and `attention` threads) instead of a flat list. Ideal when managing dozens or hundreds of threads.",
+        }),
+      ),
+    }),
   }),
   McpTool.make("search_threads", {
     description:
@@ -88,7 +151,7 @@ export const ThreadTools = Toolkit.make(
   }),
   McpTool.make("read_thread", {
     description:
-      "Read another thread, of any project on this machine or of this project on another of the user's machines: its status, agent and model, project and workspace, linked pull requests, whether it is waiting on the user, and its latest messages.",
+      "Read another thread, of any project on this machine or of this project on another of the user's machines: its status, agent, model, account, usage limit, scheduled messages, active todos, workspace, linked pull requests, pending approvals/questions/secrets (with request_id and question_id), and latest messages.",
     parameters: Schema.Struct({
       threadId: AnyThreadId,
       limit: Schema.optionalKey(ReadLimit),
@@ -104,18 +167,105 @@ export const ThreadTools = Toolkit.make(
   }),
   McpTool.make("send_to_thread", {
     description:
-      "Send a message to another thread of this project, on this machine or on another of the user's machines, or to a thread that this thread, or in a bot any of its chats, created in another project. A running thread gets it as steering input in its current turn; an idle one starts a new turn with it. Call wait_for_thread for its reply. `effort` applies from this message on. `model` can only change before the thread's first turn starts.",
+      "Send, queue, or schedule a message on another thread in this project, on another of the user's machines, or (for a bot thread) any non-bot thread on this machine. With `mode: 'steer'` (default), a running thread gets it as steering input and an idle one starts a new turn. With `mode: 'queue'`, it waits behind the current turn. With `sendAt` (ISO-8601 timestamp), HinaCode sends it at that time. `effort` applies from this message on. `model` can only change before the thread's first turn starts.",
     parameters: Schema.Struct({
       threadId: TargetThreadId,
       prompt: Schema.String.annotate({ description: "The user message to send." }),
+      mode: Schema.optionalKey(SendMode),
+      sendAt: Schema.optionalKey(
+        Schema.String.annotate({
+          description: "Optional ISO-8601 timestamp to schedule delivery for later instead of sending immediately.",
+        }),
+      ),
       model: Schema.optionalKey(Schema.String.annotate({ description: "Model id for the thread's provider." })),
       effort: Schema.optionalKey(Effort),
     }),
   }),
   McpTool.make("stop_thread", {
     description:
-      "Interrupt the running turn of another thread in this project, on this machine or on another of the user's machines, or of a thread that this thread, or in a bot any of its chats, created in another project. Does nothing if it is idle.",
+      "Interrupt the running turn of another thread in this project, on another of the user's machines, or (for a bot thread) any non-bot thread on this machine. Does nothing if it is idle.",
     parameters: Schema.Struct({ threadId: TargetThreadId }),
+  }),
+  McpTool.make("manage_thread", {
+    description:
+      "Perform a human-level lifecycle or recovery action on another thread (or any non-bot thread on this machine from a bot): settle, reopen (unsettle/unarchive), archive, snooze/unsnooze, pin/unpin, rename, continue an interrupted turn, enable/disable auto-resume at quota reset, switch account (to recover from quota limits), switch provider/model/effort/accessMode, or cancel a scheduled message.",
+    parameters: Schema.Struct({
+      threadId: TargetThreadId,
+      action: ManageThreadAction,
+      discardChanges: Schema.optionalKey(
+        Schema.Boolean.annotate({
+          description: "For `archive`: discard uncommitted worktree changes when archiving. Defaults to false.",
+        }),
+      ),
+      until: Schema.optionalKey(
+        Schema.String.annotate({ description: "For `snooze`: ISO-8601 timestamp in the future to snooze until." }),
+      ),
+      title: Schema.optionalKey(Schema.String.annotate({ description: "For `rename`: new thread title." })),
+      enabled: Schema.optionalKey(
+        Schema.Boolean.annotate({
+          description:
+            "For `resume_at_reset`: true to auto-resume when quota resets, false to cancel. Defaults to true.",
+        }),
+      ),
+      accountId: Schema.optionalKey(
+        Schema.NullOr(Schema.String).annotate({
+          description: "For `switch_account`: target account id from `list_accounts`, or null for the default account.",
+        }),
+      ),
+      resend: Schema.optionalKey(
+        Schema.Boolean.annotate({
+          description:
+            "For `switch_account`: resend the last user message immediately after switching. Defaults to true when the thread is quota-limited, false otherwise.",
+        }),
+      ),
+      provider: Schema.optionalKey(ProviderId),
+      model: Schema.optionalKey(Schema.String.annotate({ description: "For `switch_model`: target model id." })),
+      effort: Schema.optionalKey(
+        Schema.NullOr(Schema.String).annotate({
+          description: "For `switch_model`: reasoning effort, or null for the model default.",
+        }),
+      ),
+      accessMode: Schema.optionalKey(AccessMode),
+      scheduledId: Schema.optionalKey(
+        Schema.String.annotate({
+          description: "For `cancel_scheduled`: id of the scheduled message from `read_thread`.",
+        }),
+      ),
+    }),
+  }),
+  McpTool.make("respond_to_thread", {
+    description:
+      "Answer a pending approval or question on another thread (or any non-bot thread on this machine from a bot). Call `read_thread` first to inspect the exact `request_id`, approval details, or question `question_id` and options. Cannot answer secret requests: escalate those to the user instead.",
+    parameters: Schema.Struct({
+      threadId: TargetThreadId,
+      kind: RespondKind,
+      requestId: Schema.String.annotate({ description: "The pending `request_id` reported by `read_thread`." }),
+      decision: Schema.optionalKey(
+        ApprovalDecision.annotate({
+          description: "Required when `kind` is `approval`: `allow`, `allow_for_session`, or `deny`.",
+        }),
+      ),
+      note: Schema.optionalKey(
+        Schema.String.annotate({ description: "Optional note passed with an approval decision (especially on deny)." }),
+      ),
+      answers: Schema.optionalKey(
+        QuestionAnswers.annotate({
+          description:
+            "Required when `kind` is `question`: map from each `question_id` (from `read_thread`) to an array of selected option labels or free-text answers. Pass `{}` to skip.",
+        }),
+      ),
+    }),
+  }),
+  McpTool.make("list_accounts", {
+    description:
+      "List configured agent accounts and live provider quota/rate limits on this machine. Use this before `manage_thread` with `action: 'switch_account'` when a thread hits a usage limit.",
+  }),
+  McpTool.make("open_thread", {
+    description:
+      "Navigate the user's HinaCode desktop window directly to a thread and focus it. Use only when the user asks to jump to a thread or must act in that thread directly (such as entering a secret or reviewing a diff). For ordinary references, write `@thread:<id>` in your reply instead.",
+    parameters: Schema.Struct({
+      threadId: AnyThreadId,
+    }),
   }),
   McpTool.make("settle_thread", {
     description:
@@ -123,9 +273,12 @@ export const ThreadTools = Toolkit.make(
   }),
 )
 
+const failMessage = (error: { readonly message: string }) => ({ message: error.message })
+
 export const threadToolsLayer = ThreadTools.toLayer(
   Effect.gen(function* () {
     const runner = yield* AgentRunner
+    const accounts = yield* AgentAccounts
     const threads = yield* Threads
     const events = yield* Events
     const worktrees = yield* Worktrees
@@ -136,15 +289,16 @@ export const threadToolsLayer = ThreadTools.toLayer(
     const peers = yield* Peers
     const { identity } = yield* RemoteAccess
 
-    const startedBy = (caller: Thread) =>
+    const publishThread = (thread: Thread) => events.publish({ type: "thread.updated", thread })
+
+    const startedBy = (caller: Thread, isBot: boolean) =>
       Effect.gen(function* () {
-        const isBot = (yield* projects.get(caller.projectId)).kind === "bot"
         const chats = isBot ? (yield* threads.list).filter(({ projectId }) => projectId === caller.projectId) : []
         const creators = new Set([caller, ...chats].map(({ id }) => `thread:${id}`))
         return (thread: Thread) => creators.has(thread.createdBy)
       })
 
-    const projectThread = (targetId: string) =>
+    const manageableThread = (targetId: string) =>
       Effect.gen(function* () {
         const caller = yield* threads.get(yield* McpTool.CallingThread)
         const target = yield* threads
@@ -152,10 +306,16 @@ export const threadToolsLayer = ThreadTools.toLayer(
           .pipe(
             Effect.catchTag("NotFoundError", () => Effect.fail({ message: `Thread ${targetId} no longer exists.` })),
           )
-        if (target.projectId !== caller.projectId && !(yield* startedBy(caller))(target)) {
-          return yield* Effect.fail({ message: `Thread ${targetId} is not in this project.` })
+        if (target.projectId === caller.projectId) return target
+        const callerProject = yield* projects.get(caller.projectId)
+        const isBot = callerProject.kind === "bot"
+        if ((yield* startedBy(caller, isBot))(target)) return target
+        if (isBot) {
+          const targetProject = yield* projects.get(target.projectId)
+          if (targetProject.kind !== "bot") return target
+          return yield* Effect.fail({ message: `Thread ${targetId} belongs to another bot.` })
         }
-        return target
+        return yield* Effect.fail({ message: `Thread ${targetId} is not in this project.` })
       })
 
     const anyLocalThread = (targetId: string) =>
@@ -232,7 +392,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
           }))
       })
 
-    const locate = (targetId: string, scope: "project" | "anyProject") =>
+    const locate = (targetId: string, scope: "manageable" | "anyProject") =>
       Effect.gen(function* () {
         const here = yield* threads
           .get(targetId)
@@ -240,7 +400,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
         if (here !== undefined) {
           return scope === "anyProject"
             ? yield* anyLocalThread(targetId)
-            : { thread: yield* projectThread(targetId), place: HERE }
+            : { thread: yield* manageableThread(targetId), place: HERE }
         }
         const caller = yield* threads.get(yield* McpTool.CallingThread)
         const repository = yield* repositoryOf(caller.projectId)
@@ -260,7 +420,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
       Effect.flatMap(McpTool.CallingThread, (callerId) =>
         targetId === callerId
           ? Effect.fail({ message: "That is this thread. Use your own turn instead." })
-          : locate(targetId, "project"),
+          : locate(targetId, "manageable"),
       )
 
     const readThread = (targetId: string, limit: number | undefined) =>
@@ -369,24 +529,59 @@ export const threadToolsLayer = ThreadTools.toLayer(
             ...others.map(({ id, name, projectIds }) => ({ id, name, hasProject: projectIds.length > 0 })),
           ])
         }),
-      list_threads: () =>
+      list_threads: ({ scope, project, status, includeSettled, includeArchived = false, limit, summary = false }) =>
         Effect.gen(function* () {
           const threadId = yield* McpTool.CallingThread
           const caller = yield* threads.get(threadId)
+          const allProjects = yield* projects.list
+          const projectsById = new Map<string, Project>(allProjects.map((entry) => [entry.id, entry]))
+          const callerProject = projectsById.get(caller.projectId)
+          const isBot = callerProject?.kind === "bot"
+
+          if ((scope === "all" || project !== undefined) && !isBot) {
+            return yield* Effect.fail({
+              message: "Only a bot thread can list threads across other projects. Omit `scope` and `project`.",
+            })
+          }
+          if (project !== undefined) {
+            const targetProject = projectsById.get(project)
+            if (targetProject === undefined) {
+              return yield* Effect.fail({ message: `No project has id ${project}.` })
+            }
+            if (targetProject.kind === "bot" && targetProject.id !== caller.projectId) {
+              return yield* Effect.fail({ message: `Project ${project} belongs to another bot.` })
+            }
+          }
+
+          const nowMs = yield* Clock.currentTimeMillis
           const all = yield* threads.list
           const branches = new Map(
             (yield* worktrees.list)
               .filter((worktree) => worktree.status !== "removed")
               .map((worktree) => [worktree.id, worktree.branch]),
           )
-          const startedHere = yield* startedBy(caller)
-          const local = all.filter((thread) => thread.projectId === caller.projectId || startedHere(thread))
-          const labels = local.some((thread) => thread.projectId !== caller.projectId)
-            ? yield* projectLabels(projects)
-            : new Map<string, string>()
+          const startedHere = yield* startedBy(caller, isBot)
+          const effectiveScope = scope ?? (project !== undefined ? "all" : "mine")
+
+          const local =
+            effectiveScope === "all"
+              ? all.filter((thread) => {
+                  if (project !== undefined) return thread.projectId === project
+                  const ownerProject = projectsById.get(thread.projectId)
+                  return (
+                    thread.projectId === caller.projectId ||
+                    startedHere(thread) ||
+                    (ownerProject !== undefined && ownerProject.kind !== "bot")
+                  )
+                })
+              : all.filter((thread) => thread.projectId === caller.projectId || startedHere(thread))
+
+          const labels = new Map(allProjects.map((entry) => [entry.id, `${entry.name} (${entry.rootPath})`]))
           const repository = yield* repositoryOf(caller.projectId)
           const others =
-            repository === undefined ? [] : yield* elsewhere(repository).pipe(Effect.catch(() => Effect.succeed([])))
+            effectiveScope === "all" || repository === undefined
+              ? []
+              : yield* elsewhere(repository).pipe(Effect.catch(() => Effect.succeed([])))
           const otherBranches = new Map(
             others.length === 0
               ? []
@@ -395,40 +590,120 @@ export const threadToolsLayer = ThreadTools.toLayer(
                 ),
           )
           const localIds = new Set(all.map((thread) => thread.id))
-          const listed = [
-            ...local.map((thread): { thread: Thread; place: Place } => ({
+
+          const combined: Array<{ readonly thread: Thread; readonly place: Place }> = [
+            ...local.map((thread): { readonly thread: Thread; readonly place: Place } => ({
               thread,
               place:
                 thread.projectId === caller.projectId ? HERE : { here: true, project: labels.get(thread.projectId) },
             })),
             ...others
               .filter(({ thread }) => !localIds.has(thread.id))
-              .map(({ thread, machine }): { thread: Thread; place: Place } => ({
+              .map(({ thread, machine }): { readonly thread: Thread; readonly place: Place } => ({
                 thread,
                 place: { here: false, machine },
               })),
-          ]
-            .filter(({ thread }) => thread.status !== "archived" && thread.status !== "draft")
-            .map(({ thread, place }) => ({
-              ...listedThread(
-                thread,
-                thread.worktreeId && (place.here ? branches : otherBranches).get(thread.worktreeId),
+          ].filter(({ thread }) => thread.status !== "draft")
+
+          const formatEntry = ({ thread, place }: { readonly thread: Thread; readonly place: Place }) => ({
+            ...listedThread(
+              thread,
+              thread.worktreeId && (place.here ? branches : otherBranches).get(thread.worktreeId),
+              nowMs,
+            ),
+            ...(thread.id === threadId ? { self: true } : {}),
+            ...(place.here
+              ? place.project === undefined
+                ? {}
+                : { projectId: thread.projectId, project: place.project }
+              : { machine: place.machine ?? "another machine" }),
+          })
+
+          if (summary) {
+            const counts = {
+              running: 0,
+              awaiting_approval: 0,
+              limited: 0,
+              interrupted: 0,
+              idle: 0,
+              settled: 0,
+              snoozed: 0,
+              archived: 0,
+            }
+            const byProjectMap = new Map<
+              string,
+              { projectId: string; project: string; active: number; running: number; attention: number }
+            >()
+            for (const { thread } of combined) {
+              if (thread.status === "archived") {
+                counts.archived += 1
+                continue
+              }
+              if (thread.settledAt !== null) counts.settled += 1
+              if (isThreadSnoozed(thread, nowMs)) counts.snoozed += 1
+              if (thread.status === "running") counts.running += 1
+              else if (thread.status === "awaiting_approval") counts.awaiting_approval += 1
+              else if (thread.status === "limited") counts.limited += 1
+              else if (thread.status === "interrupted") counts.interrupted += 1
+              else if (thread.status === "idle") counts.idle += 1
+
+              if (thread.settledAt === null) {
+                const entry = byProjectMap.get(thread.projectId) ?? {
+                  projectId: thread.projectId,
+                  project: labels.get(thread.projectId) ?? thread.projectId,
+                  active: 0,
+                  running: 0,
+                  attention: 0,
+                }
+                entry.active += 1
+                if (thread.status === "running") entry.running += 1
+                if (isThreadAttention(thread)) entry.attention += 1
+                byProjectMap.set(thread.projectId, entry)
+              }
+            }
+            const attentionEntries = sortConductorThreads(
+              combined.filter(({ thread }) => isThreadAttention(thread) && thread.id !== threadId),
+            )
+            const cap = limit ?? DEFAULT_LIST_LIMIT
+            return JSON.stringify({
+              total: combined.filter(({ thread }) => thread.status !== "archived").length,
+              counts,
+              byProject: [...byProjectMap.values()].toSorted(
+                (a, b) => b.attention - a.attention || b.running - a.running || b.active - a.active,
               ),
-              ...(thread.id === threadId ? { self: true } : {}),
-              ...(place.here
-                ? place.project === undefined
-                  ? {}
-                  : { project: place.project }
-                : { machine: place.machine ?? "another machine" }),
-            }))
-          return JSON.stringify(listed)
+              attentionTotal: attentionEntries.length,
+              attention: attentionEntries.slice(0, cap).map(formatEntry),
+            })
+          }
+
+          const showArchived = includeArchived || status === "archived"
+          const showSettled = includeSettled ?? status !== "active"
+          const filtered = combined.filter(({ thread }) => {
+            if (!showArchived && thread.status === "archived") return false
+            if (status !== undefined) return matchesListStatus(thread, status, nowMs)
+            if (!showSettled && thread.settledAt !== null) return false
+            return true
+          })
+
+          const ordered =
+            effectiveScope === "all" || status !== undefined || limit !== undefined
+              ? sortConductorThreads(filtered)
+              : filtered
+          const capped =
+            limit !== undefined
+              ? ordered.slice(0, limit)
+              : effectiveScope === "all"
+                ? ordered.slice(0, DEFAULT_LIST_LIMIT)
+                : ordered
+
+          return JSON.stringify(capped.map(formatEntry))
         }),
       search_threads: ({ query, limit }) =>
         Effect.gen(function* () {
           const self = yield* McpTool.CallingThread
           const [all, labels] = yield* Effect.all([threads.list, projectLabels(projects)])
           return yield* searchThreads({ threads: all, labels, search }, query, { limit, self })
-        }).pipe(Effect.mapError((error) => ({ message: error.message }))),
+        }).pipe(Effect.mapError(failMessage)),
       read_thread: ({ threadId: targetId, limit }) => readThread(targetId, limit),
       wait_for_thread: ({ threadId: targetId, limit }) =>
         Effect.gen(function* () {
@@ -456,7 +731,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
             read: readThread(targetId, limit),
           })
         }),
-      send_to_thread: ({ threadId: targetId, prompt, model, effort }) =>
+      send_to_thread: ({ threadId: targetId, prompt, mode = "steer", sendAt, model, effort }) =>
         Effect.gen(function* () {
           const {
             thread: target,
@@ -467,11 +742,35 @@ export const threadToolsLayer = ThreadTools.toLayer(
               message: `Thread ${targetId} has started, so its model stays ${target.model}. Pass only \`effort\`.`,
             })
           }
+          if (sendAt !== undefined) {
+            if (!here) {
+              return yield* Effect.fail({
+                message: "Scheduling a message is only supported for threads on this machine.",
+              })
+            }
+            const parsed = Date.parse(sendAt)
+            if (!Number.isFinite(parsed)) {
+              return yield* Effect.fail({
+                message: `"${sendAt}" is not a valid ISO-8601 timestamp for \`sendAt\`.`,
+              })
+            }
+            yield* runner.schedule({ threadId: targetId, text: prompt, attachments: [], sendAt })
+            return `Scheduled message on thread ${targetId} for ${sendAt}.`
+          }
           if (model !== undefined || effort !== undefined) {
             const patch = { id: targetId, model, effort }
             yield* here
               ? threads.update(patch).pipe(Effect.tap((thread) => events.publish({ type: "thread.updated", thread })))
               : peers.ask("threads.update", patch)
+          }
+          if (mode === "queue") {
+            if (!here) {
+              return yield* Effect.fail({
+                message: "Queueing a message is only supported for threads on this machine.",
+              })
+            }
+            yield* runner.queue(targetId, prompt, [])
+            return `Queued message on thread ${targetId}.`
           }
           yield* here
             ? runner.steer(targetId, prompt, [])
@@ -479,7 +778,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
           return isThreadBusy(target.status)
             ? `Steered the running turn of thread ${targetId}.`
             : `Started a new turn on thread ${targetId}.`
-        }),
+        }).pipe(Effect.mapError(failMessage)),
       stop_thread: ({ threadId: targetId }) =>
         Effect.gen(function* () {
           const {
@@ -488,6 +787,236 @@ export const threadToolsLayer = ThreadTools.toLayer(
           yield* here ? runner.interrupt(targetId) : peers.ask("threads.interrupt", { threadId: targetId })
           return `Interrupted thread ${targetId}.`
         }),
+      manage_thread: ({
+        threadId: targetId,
+        action,
+        discardChanges,
+        until,
+        title,
+        enabled = true,
+        accountId,
+        resend,
+        provider,
+        model,
+        effort,
+        accessMode,
+        scheduledId,
+      }) =>
+        Effect.gen(function* () {
+          const {
+            thread: target,
+            place: { here },
+          } = yield* peerThread(targetId)
+
+          const requireLocal = (label: string) =>
+            here
+              ? Effect.void
+              : Effect.fail({ message: `Action \`${label}\` is only supported for threads on this machine.` })
+
+          switch (action) {
+            case "settle": {
+              yield* requireLocal("settle")
+              const updated = yield* settle.settle(targetId).pipe(Effect.tap(publishThread))
+              return `Settled thread ${updated.id} "${updated.title}".`
+            }
+            case "reopen": {
+              yield* requireLocal("reopen")
+              const updated = yield* (
+                target.status === "archived" ? threads.unarchive(targetId) : threads.unsettle(targetId)
+              ).pipe(Effect.tap(publishThread))
+              return `Reopened thread ${updated.id} "${updated.title}".`
+            }
+            case "archive": {
+              yield* requireLocal("archive")
+              const updated = yield* threads.archive(targetId, { discardChanges }).pipe(Effect.tap(publishThread))
+              return `Archived thread ${updated.id} "${updated.title}".`
+            }
+            case "snooze": {
+              if (until === undefined || !Number.isFinite(Date.parse(until))) {
+                return yield* Effect.fail({
+                  message: "Pass a valid ISO-8601 timestamp in `until` to snooze a thread.",
+                })
+              }
+              if (Date.parse(until) <= (yield* Clock.currentTimeMillis)) {
+                return yield* Effect.fail({ message: "`until` must be in the future." })
+              }
+              const patch = { id: targetId, snoozedUntil: until }
+              const updated = yield* here
+                ? threads.update(patch).pipe(Effect.tap(publishThread))
+                : peers.ask("threads.update", patch)
+              return `Snoozed thread ${updated.id} "${updated.title}" until ${until}.`
+            }
+            case "unsnooze": {
+              const patch = { id: targetId, snoozedUntil: null }
+              const updated = yield* here
+                ? threads.update(patch).pipe(Effect.tap(publishThread))
+                : peers.ask("threads.update", patch)
+              return `Unsnoozed thread ${updated.id} "${updated.title}".`
+            }
+            case "pin":
+            case "unpin": {
+              const pinned = action === "pin"
+              const patch = { id: targetId, pinned }
+              const updated = yield* here
+                ? threads.update(patch).pipe(Effect.tap(publishThread))
+                : peers.ask("threads.update", patch)
+              return `${pinned ? "Pinned" : "Unpinned"} thread ${updated.id} "${updated.title}".`
+            }
+            case "rename": {
+              const nextTitle = title?.trim() ?? ""
+              if (nextTitle === "") {
+                return yield* Effect.fail({ message: "Pass a non-empty `title` for `rename`." })
+              }
+              const patch = { id: targetId, title: nextTitle }
+              const updated = yield* here
+                ? threads.update(patch).pipe(Effect.tap(publishThread))
+                : peers.ask("threads.update", patch)
+              return `Renamed thread ${updated.id} to "${updated.title}".`
+            }
+            case "continue": {
+              yield* requireLocal("continue")
+              if (target.status !== "interrupted") {
+                return yield* Effect.fail({
+                  message: `Thread ${targetId} is ${target.status}, not interrupted. Use send_to_thread to send a prompt instead.`,
+                })
+              }
+              yield* runner.continueInterrupted(targetId)
+              return `Continued interrupted thread ${targetId}.`
+            }
+            case "resume_at_reset": {
+              yield* requireLocal("resume_at_reset")
+              const updated = yield* runner.resumeAtReset(targetId, enabled)
+              const at = updated.usageLimit?.reset?.at
+              return enabled
+                ? `Scheduled thread ${targetId} to auto-resume when its quota resets${at === undefined ? "" : ` (${at})`}.`
+                : `Cancelled auto-resume at quota reset for thread ${targetId}.`
+            }
+            case "switch_account": {
+              yield* requireLocal("switch_account")
+              if (accountId === undefined) {
+                return yield* Effect.fail({
+                  message: "Pass `accountId` (from `list_accounts`, or null for the default account).",
+                })
+              }
+              const shouldResend = resend ?? target.status === "limited"
+              const updated = yield* runner.switchAccount(targetId, accountId, { resend: shouldResend })
+              return `Switched thread ${updated.id} to account ${accountId ?? "default"}${shouldResend ? " and resent the last prompt" : ""}.`
+            }
+            case "switch_model": {
+              if (provider === undefined && model === undefined && effort === undefined && accessMode === undefined) {
+                return yield* Effect.fail({
+                  message: "Pass at least one of `provider`, `model`, `effort`, or `accessMode` for `switch_model`.",
+                })
+              }
+              const switchingProvider = provider !== undefined && provider !== target.provider
+              if (switchingProvider && model === undefined) {
+                return yield* Effect.fail({
+                  message: "Pass `model` when switching `provider`.",
+                })
+              }
+              if (
+                !switchingProvider &&
+                model !== undefined &&
+                model !== target.model &&
+                target.providerSessionId !== null
+              ) {
+                return yield* Effect.fail({
+                  message: `Thread ${targetId} has started, so its model stays ${target.model} on ${target.provider}. Pass \`provider\` and \`model\` to switch agents, or pass \`effort\` / \`accessMode\`.`,
+                })
+              }
+              const patch = {
+                id: targetId,
+                ...(provider === undefined ? {} : { provider }),
+                ...(model === undefined ? {} : { model }),
+                ...(effort === undefined ? {} : { effort }),
+                ...(accessMode === undefined ? {} : { accessMode }),
+              }
+              const updated = yield* here
+                ? (switchingProvider ? runner.switchAgent({ ...patch, provider }) : threads.update(patch)).pipe(
+                    Effect.tap((next) =>
+                      accessMode === undefined ? Effect.void : runner.setAccessMode(next.id, next.accessMode),
+                    ),
+                    Effect.tap(publishThread),
+                  )
+                : peers.ask("threads.update", patch)
+              return `Updated thread ${updated.id}: ${updated.provider} / ${updated.model} (effort: ${updated.effort ?? "default"}, access: ${updated.accessMode}).`
+            }
+            case "cancel_scheduled": {
+              yield* requireLocal("cancel_scheduled")
+              if (scheduledId === undefined || scheduledId.trim() === "") {
+                return yield* Effect.fail({
+                  message: "Pass `scheduledId` (from `read_thread`) for `cancel_scheduled`.",
+                })
+              }
+              const removed = yield* runner.unschedule(targetId, scheduledId)
+              if (removed === null) {
+                return yield* Effect.fail({
+                  message: `No scheduled message ${scheduledId} on thread ${targetId}.`,
+                })
+              }
+              return `Cancelled scheduled message ${scheduledId} on thread ${targetId}.`
+            }
+          }
+        }).pipe(Effect.mapError(failMessage)),
+      respond_to_thread: ({ threadId: targetId, kind, requestId, decision, note, answers }) =>
+        Effect.gen(function* () {
+          const {
+            place: { here },
+          } = yield* peerThread(targetId)
+          if (!here) {
+            return yield* Effect.fail({
+              message: "Responding to approvals or questions is only supported for threads on this machine.",
+            })
+          }
+          const transcript = yield* runner.transcript(targetId)
+
+          if (kind === "approval") {
+            if (decision === undefined) {
+              return yield* Effect.fail({
+                message: "Pass `decision` (`allow`, `allow_for_session`, or `deny`) when `kind` is `approval`.",
+              })
+            }
+            const pending = transcript.approvals.find((request) => request.id === requestId)
+            if (pending === undefined) {
+              return yield* Effect.fail({
+                message: `No pending approval ${requestId} on thread ${targetId}. Call read_thread to inspect current pending requests.`,
+              })
+            }
+            yield* runner.respondApproval(requestId, decision, note)
+            return `Responded to approval ${requestId} ("${pending.title}") on thread ${targetId} with ${decision}.`
+          }
+
+          if (answers === undefined) {
+            return yield* Effect.fail({
+              message:
+                "Pass `answers` (mapping each `question_id` to an array of strings, or `{}` to skip) when `kind` is `question`.",
+            })
+          }
+          const pending = transcript.questions.find((request) => request.id === requestId)
+          if (pending === undefined) {
+            return yield* Effect.fail({
+              message: `No pending question request ${requestId} on thread ${targetId}. Call read_thread to inspect current pending requests.`,
+            })
+          }
+          yield* runner.respondQuestion(requestId, answers)
+          return `Answered question request ${requestId} on thread ${targetId}.`
+        }).pipe(Effect.mapError(failMessage)),
+      list_accounts: () =>
+        Effect.gen(function* () {
+          const [configured, limits] = yield* Effect.all([accounts.list, runner.limits], {
+            concurrency: "unbounded",
+          })
+          return JSON.stringify({
+            accounts: configured.map(({ id, provider, name }) => ({ id, provider, name })),
+            limits,
+          })
+        }).pipe(Effect.mapError(failMessage)),
+      open_thread: ({ threadId: targetId }) =>
+        Effect.gen(function* () {
+          const { thread } = yield* locate(targetId, "anyProject")
+          yield* events.publish({ type: "thread.reveal", threadId: thread.id })
+          return `Opened ${threadMention(thread.id)} ("${thread.title}") in HinaCode.`
+        }).pipe(Effect.mapError(failMessage)),
       settle_thread: () =>
         Effect.gen(function* () {
           const self = yield* threads.get(yield* McpTool.CallingThread)
