@@ -13,7 +13,7 @@ Describing a bug or a plan to an agent takes a paragraph, and speaking one is fa
 3. Speak. The toolbar shows the level and the time. Press the shortcut again, the stop button or Enter to finish. Holding the shortcut for 300 ms or longer records until it is released.
 4. The text lands where the caret was. Nothing is sent, because the model mishears identifiers and the developer should read the text first.
 
-Escape discards the recording. Leaving the thread finishes it, and the text waits in that thread's draft. Swapping or promoting split panes keeps it going. Opening the thread in its own window finishes it first, so the text moves with the thread. A recording ends by itself after five minutes.
+Escape discards the recording, unless it closes a menu or popup first. Leaving the thread finishes it, and the text waits in that thread's draft. Swapping or promoting split panes keeps it going. Opening the thread in its own window finishes it first, so the text moves with the thread. A recording ends by itself after five minutes.
 
 With two panes open, the shortcut dictates into the composer that has focus, or the main pane when none does.
 

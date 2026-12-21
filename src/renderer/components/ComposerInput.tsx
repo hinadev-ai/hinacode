@@ -59,6 +59,15 @@ const mentionChips = (
   })),
 ]
 
+const changedRange = (before: string, after: string) => {
+  let from = 0
+  while (from < before.length && from < after.length && before[from] === after[from]) from++
+  let same = 0
+  while (same < before.length - from && same < after.length - from && before.at(-1 - same) === after.at(-1 - same))
+    same++
+  return { from, to: before.length - same, insert: after.slice(from, after.length - same) }
+}
+
 export interface ComposerInputHandle {
   focus(): void
   holdPlace(): (text: string) => boolean
@@ -318,7 +327,7 @@ export function ComposerInput({
     if (!switched && !needsDocUpdate) return
     view.dispatch({
       ...(needsDocUpdate
-        ? { changes: { from: 0, to: view.state.doc.length, insert: value }, selection: { anchor: value.length } }
+        ? { changes: changedRange(view.state.doc.toString(), value), selection: { anchor: value.length } }
         : {}),
       ...(switched ? { effects: historyCompartment.reconfigure(history()) } : {}),
     })

@@ -47,13 +47,12 @@ export function DictateButton({ dictation, onStart }: { dictation: Dictation | n
 export function DictationStatus({ dictation }: { dictation: Dictation }) {
   useEffect(() => {
     const discardOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.isComposing) return
+      if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return
       event.preventDefault()
-      event.stopPropagation()
       cancelDictation()
     }
-    window.addEventListener("keydown", discardOnEscape, { capture: true })
-    return () => window.removeEventListener("keydown", discardOnEscape, { capture: true })
+    window.addEventListener("keydown", discardOnEscape)
+    return () => window.removeEventListener("keydown", discardOnEscape)
   }, [])
 
   return (
