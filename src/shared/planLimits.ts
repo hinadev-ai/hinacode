@@ -1,4 +1,4 @@
-import type { AccountLimits, AgentProfile, ProviderId } from "./agent.ts"
+import { type AccountLimits, type AgentProfile, ProviderId } from "./agent.ts"
 import type { LimitWindow, LimitWindowKind, LimitWindowPeriod, PlanLimits } from "./limits.ts"
 
 const minuteMs = 60_000
@@ -86,9 +86,9 @@ const usageProviderRank: Record<ProviderId, number> = {
   sakana: 7,
 }
 
-export const usageProviderOrder: ReadonlyArray<ProviderId> = (
-  Object.keys(usageProviderRank) as ReadonlyArray<ProviderId>
-).sort((a, b) => usageProviderRank[a] - usageProviderRank[b])
+export const usageProviderOrder: ReadonlyArray<ProviderId> = [...ProviderId.literals].sort(
+  (a, b) => usageProviderRank[a] - usageProviderRank[b],
+)
 
 export const sortAccountLimits = (entries: ReadonlyArray<AccountLimits>): ReadonlyArray<AccountLimits> =>
   entries
