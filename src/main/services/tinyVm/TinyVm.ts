@@ -210,7 +210,7 @@ const acknowledge = (screen: Screen, offset: number) => {
 
 const toVmError = (error: { readonly message: string }) => new VmError({ message: error.message })
 
-const BOT_OWNER_PREFIX = "bot:"
+const BOT_OWNER_PREFIX = "bot-"
 
 const botOwnerOf = (projectId: string) => `${BOT_OWNER_PREFIX}${projectId}`
 
@@ -574,7 +574,7 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
           .createSandbox({
             type: size,
             env: configuredEnv,
-            name: `hinacode-vm-${threadId.replaceAll(/[^a-zA-Z0-9-]/g, "-")}`.slice(0, 120),
+            name: `hinacode-vm-${threadId}`.slice(0, 120),
             labels: { "hinacode-kind": "tiny-vm" },
           })
           .pipe(Effect.mapError(toVmError))

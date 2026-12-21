@@ -6,9 +6,9 @@ A bot is a standing agent that keeps a memory across conversations and hands cod
 
 ## Decision
 
-- A bot is a project with `kind = 'bot'`. Its `root_path` is its home folder under `<data dir>/bots/`, and it has one conversation, its newest thread that is not archived. Resetting a bot archives that thread and starts another. Routines on the bot's project are its automations.
+- A bot is a project with `kind = 'bot'`. Its `root_path` is its home folder under `<data dir>/bots/`, and it has one conversation, its newest thread that is not archived. Resetting a bot archives that thread and starts another. Routines on the bot's project are its automations, and its Tiny VM (keyed by `bot-<project id>`) persists across conversation resets.
 - The home folder's `SOUL.md` and `MEMORY.md` are the source of truth for who the bot is and what it remembers. Every turn in a bot thread reads them into a `<bot>` section of the agent instructions, so edits from the user or the bot reach running chats through the existing per-section instruction updates.
-- A bot reaches other projects only through MCP thread tools: `create_thread` with `project` starts a worker there, and a thread can steer the threads whose `createdBy` names it. Nothing else crosses a project boundary.
+- A bot acts as a conductor across non-bot projects on this machine through MCP thread and routine tools: it can list, inspect, steer, manage, and respond to approvals or questions on `folder` and `chats` threads, start workers via `create_thread` with `project`, and schedule routines across projects. Other bots' conversations and routines stay isolated, and secret requests stay human-only.
 
 ## Consequences
 

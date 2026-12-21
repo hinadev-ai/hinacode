@@ -477,15 +477,21 @@ function LinkedThreadPill({ thread }: { thread: Thread }) {
 }
 
 function ItemRow({ item }: { item: BotItem }) {
+  const seen = new Map<string, number>()
+  const keyedSteps = item.steps.map((step) => {
+    const count = (seen.get(step.text) ?? 0) + 1
+    seen.set(step.text, count)
+    return { key: count === 1 ? step.text : `${step.text}#${count}`, step }
+  })
   return (
     <div className="flex flex-col gap-0.5">
       <ItemTitle item={item} />
       {item.note && <p className="text-xs wrap-anywhere text-muted-foreground">{item.note}</p>}
       {item.targetThreadId !== null && <LinkedThreadChip threadId={item.targetThreadId} />}
-      {item.steps.length > 0 && (
+      {keyedSteps.length > 0 && (
         <ul className="mt-1.5 flex flex-col gap-1 text-xs">
-          {item.steps.map((step, index) => (
-            <TodoRow key={`${index}-${step.text}`} todo={step} busy={item.status === "in_progress"} />
+          {keyedSteps.map(({ key, step }) => (
+            <TodoRow key={key} todo={step} busy={item.status === "in_progress"} />
           ))}
         </ul>
       )}
