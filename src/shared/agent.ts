@@ -125,6 +125,22 @@ export const presetModels = (
   return preset.length === 0 || !picked.some((model) => model.id !== keep) ? listed : picked
 }
 
+export const shownModelIds = (listed: ReadonlyArray<string>, preset: ReadonlyArray<string>): ReadonlySet<string> => {
+  const kept = preset.filter((id) => listed.includes(id))
+  return new Set(kept.length === 0 ? listed : kept)
+}
+
+export const togglePreset = (
+  listed: ReadonlyArray<string>,
+  preset: ReadonlyArray<string>,
+  id: string,
+  show: boolean,
+): ReadonlyArray<string> => {
+  const shown = shownModelIds(listed, preset)
+  const next = listed.filter((other) => (other === id ? show : shown.has(other)))
+  return next.length === listed.length ? [] : next
+}
+
 export const AgentCommand = Schema.Struct({
   trigger: Schema.Literals(["/", "$"]),
   name: Schema.String,
