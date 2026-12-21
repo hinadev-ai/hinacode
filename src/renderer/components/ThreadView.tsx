@@ -2,7 +2,16 @@ import type { LegendListRef } from "@legendapp/list/react"
 import { useAtomValue } from "@effect/atom-react"
 import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
-import { lazy, type ReactNode, type RefObject, Suspense, useEffect, useEffectEvent, useRef } from "react"
+import {
+  lazy,
+  type ReactNode,
+  type RefObject,
+  Suspense,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+} from "react"
 import { useShallow } from "zustand/react/shallow"
 import type { AgentCommand } from "../../shared/agent.ts"
 import type { Thread } from "../../shared/domain.ts"
@@ -380,6 +389,37 @@ function useDockHeight(regionRef: RefObject<HTMLDivElement | null>, dockRef: Ref
   }, [regionRef, dockRef])
 }
 
+// oxlint-disable-next-line hinacode/no-comments
+// Focus the remaining cards, not the next Allow button, so a repeated Enter cannot approve an unread request.
+function useKeepFocusInPendingRequests() {
+  const containerRef = useRef<HTMLDivElement>(null)
+  const focusWasInside = useRef(false)
+
+  useEffect(() => {
+    const track = (event: FocusEvent) => {
+      focusWasInside.current = containerRef.current?.contains(event.target as Node) ?? false
+    }
+    document.addEventListener("focusin", track)
+    return () => document.removeEventListener("focusin", track)
+  }, [])
+
+  useLayoutEffect(() => {
+    const container = containerRef.current
+    const focusLost = document.activeElement === null || document.activeElement === document.body
+    if (!focusWasInside.current || !focusLost) return
+    focusWasInside.current = false
+    if (container === null) return
+    if (container.childElementCount > 0) container.focus()
+    else
+      container
+        .closest("[data-composer-dock]")
+        ?.querySelector<HTMLElement>("[data-composer-form] [contenteditable=true]")
+        ?.focus()
+  })
+
+  return containerRef
+}
+
 export function PendingRequests({ thread }: { thread: Thread }) {
   const requests = useMessages(
     useShallow((state) => {
@@ -393,9 +433,15 @@ export function PendingRequests({ thread }: { thread: Thread }) {
     }),
   )
   const label = providerLabel[thread.provider]()
+  const containerRef = useKeepFocusInPendingRequests()
   if (requests === null) return null
   return (
-    <div aria-live="polite" className="min-h-0 shrink scrollbar-gutter-auto overflow-auto empty:hidden">
+    <div
+      ref={containerRef}
+      tabIndex={-1}
+      aria-live="polite"
+      className="min-h-0 shrink scrollbar-gutter-auto overflow-auto outline-none empty:hidden"
+    >
       {requests.approvals.map((request) => (
         <ApprovalCard key={request.id} request={request} providerLabel={label} />
       ))}
