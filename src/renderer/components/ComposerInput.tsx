@@ -106,7 +106,7 @@ export function ComposerInput({
   const viewRef = useRef<EditorView | null>(null)
   const lastValueRef = useRef(value)
   const lastThreadIdRef = useRef(threadId)
-  const heldPlaceRef = useRef({ from: 0, to: 0 })
+  const heldPlaceRef = useRef<{ from: number; to: number } | null>(null)
   const [attributes] = useState(() => new Compartment())
   const [historyCompartment] = useState(() => new Compartment())
   const [caretState, setCaretState] = useState<{
@@ -202,8 +202,8 @@ export function ComposerInput({
   const changed = useEffectEvent((update: ViewUpdate) => {
     const text = update.state.doc.toString()
     if (update.docChanged) {
-      const at = update.changes.mapPos(heldPlaceRef.current.to, 1)
-      heldPlaceRef.current = { from: at, to: at }
+      const held = heldPlaceRef.current
+      if (held !== null) held.from = held.to = update.changes.mapPos(held.to, 1)
       lastValueRef.current = text
       if (text !== value) onValueChange(text)
     }
@@ -277,11 +277,11 @@ export function ComposerInput({
         const view = viewRef.current
         if (view === null) return () => false
         const { from, to } = view.state.selection.main
-        heldPlaceRef.current = { from, to }
+        const place = { from, to }
+        heldPlaceRef.current = place
         return (text) => {
-          if (viewRef.current !== view) return false
+          if (viewRef.current !== view || heldPlaceRef.current !== place) return false
           const { state } = view
-          const place = heldPlaceRef.current
           const insert = fitTranscript(state.sliceDoc(0, place.from), text, state.sliceDoc(place.to))
           const caretIsThere = state.selection.main.from === place.from && state.selection.main.to === place.to
           view.dispatch({
@@ -300,6 +300,7 @@ export function ComposerInput({
     if (view === null) return
     const switched = lastThreadIdRef.current !== threadId
     lastThreadIdRef.current = threadId
+    if (switched) heldPlaceRef.current = null
     const valueChanged = lastValueRef.current !== value
     lastValueRef.current = value
     if (!switched && !valueChanged) return

@@ -335,13 +335,15 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const dictate = () => {
     if (!dictationEnabled) return
     setError(null)
+    const threadId = thread.id
     const insertAtPlace = inputRef.current?.holdPlace()
     void startDictation({
-      threadId: thread.id,
+      threadId,
       insert: (text) => {
-        if (!insertAtPlace?.(text)) useDrafts.getState().appendText(thread.id, text)
+        if (!insertAtPlace?.(text)) useDrafts.getState().appendText(threadId, text)
       },
-      onError: setError,
+      onError: (message) =>
+        setErrorState((shown) => (shown !== null && shown.threadId !== threadId ? shown : { threadId, message })),
     })
   }
   useDictationRequests(thread.id, dictate)
