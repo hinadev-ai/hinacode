@@ -1,4 +1,4 @@
-import type { ModelInfo, ProviderId } from "@shared/agent.ts"
+import { type ModelInfo, type ProviderId, shownModelIds, togglePreset } from "@shared/agent.ts"
 import type { RpcRequest } from "@shared/contract.ts"
 import { AccessMode, applySettingsPatch, type Settings } from "@shared/domain.ts"
 import { useAtomMount, useAtomRefresh, useAtomValue } from "@effect/atom-react"
@@ -23,7 +23,7 @@ import {
 } from "@/components/settings-rows"
 import { ServerSelect } from "@/components/server-select"
 import { UsageSheet } from "@/components/usage-sheet"
-import { OptionRow, Sheet } from "@/components/sheet"
+import { OptionRow, Section, Sheet } from "@/components/sheet"
 import { Button, ConnectionBadge, Notice, SegmentedControl, type Segment } from "@/components/ui"
 import { serverName } from "@/hooks/use-server"
 import { useScheme, useTheme } from "@/hooks/use-theme"
@@ -302,10 +302,12 @@ function ServerPreferences({ server }: { server: Server | undefined }) {
   }
 
   const pickModel = (provider: ProviderId, id: string | null) => {
-    setPicking(null)
     if (settings.defaultModel[provider] === id) return
     write(settings, { defaultModel: { [provider]: id } })
   }
+
+  const showModel = (provider: ProviderId, listed: readonly string[], id: string, show: boolean) =>
+    write(settings, { modelPresets: { [provider]: togglePreset(listed, settings.modelPresets[provider], id, show) } })
 
   return (
     <>
@@ -336,7 +338,7 @@ function ServerPreferences({ server }: { server: Server | undefined }) {
           />
         ))}
       </SettingsGroup>
-      <SettingsGroup title={copy("mobile_settings_default_model")}>
+      <SettingsGroup title={copy("mobile_settings_models")}>
         {agents.map(({ provider, label, icon }) => (
           <DefaultModelRow
             key={provider}
@@ -370,8 +372,10 @@ function ServerPreferences({ server }: { server: Server | undefined }) {
         <ModelSheet
           provider={picking}
           current={settings.defaultModel[picking]}
+          preset={settings.modelPresets[picking]}
           server={server?.id}
           onPick={(id) => pickModel(picking, id)}
+          onShow={(listed, id, show) => showModel(picking, listed, id, show)}
           onClose={() => setPicking(null)}
         />
       )}
@@ -429,14 +433,18 @@ function DefaultModelRow({
 function ModelSheet({
   provider,
   current,
+  preset,
   server,
   onPick,
+  onShow,
   onClose,
 }: {
   provider: ProviderId
   current: string | null
+  preset: readonly string[]
   server: string | undefined
   onPick: (id: string | null) => void
+  onShow: (listed: readonly string[], id: string, show: boolean) => void
   onClose: () => void
 }) {
   const theme = useTheme()
@@ -447,7 +455,7 @@ function ModelSheet({
   const failure = AsyncResult.isFailure(loading) && !loading.waiting ? errorText(Cause.squash(loading.cause)) : null
   return (
     <Sheet title={copy("mobile_settings_model_sheet_title", { agent })} open onClose={onClose} fit>
-      <View>
+      <Section title={copy("mobile_settings_default_model")}>
         <OptionRow
           label={copy("mobile_settings_agent_default")}
           hint={copy("mobile_settings_agent_default_hint")}
@@ -462,7 +470,10 @@ function ModelSheet({
             onPress={() => onPick(model.id)}
           />
         ))}
-      </View>
+      </Section>
+      {models !== undefined && models.length > 1 && (
+        <ShownModels models={models} preset={preset} onShow={onShow} />
+      )}
       {failure !== null ? (
         <LoadFailed
           text={copy("mobile_settings_models_failed", { message: failure })}
@@ -477,6 +488,36 @@ function ModelSheet({
         )
       )}
     </Sheet>
+  )
+}
+
+function ShownModels({
+  models,
+  preset,
+  onShow,
+}: {
+  models: readonly ModelInfo[]
+  preset: readonly string[]
+  onShow: (listed: readonly string[], id: string, show: boolean) => void
+}) {
+  const listed = models.map((model) => model.id)
+  const shown = shownModelIds(listed, preset)
+  return (
+    <Section title={copy("mobile_settings_models_shown")} role="group">
+      {models.map((model) => {
+        const checked = shown.has(model.id)
+        return (
+          <OptionRow
+            key={model.id}
+            role="checkbox"
+            label={model.label}
+            selected={checked}
+            disabled={checked && shown.size === 1}
+            onPress={() => onShow(listed, model.id, !checked)}
+          />
+        )
+      })}
+    </Section>
   )
 }
 
