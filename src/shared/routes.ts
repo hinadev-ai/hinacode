@@ -307,6 +307,7 @@ export const routes: Record<RpcMethod, Route> = {
   "approvals.respond": owner("request", "requestId"),
   "questions.respond": owner("request", "requestId"),
   "secrets.respond": owner("request", "requestId"),
+  "secrets.attach": thread,
   "git.log": root,
   "git.show": root,
   "fs.list": root,

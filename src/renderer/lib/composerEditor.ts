@@ -11,11 +11,12 @@ import {
 import type { ReactNode } from "react"
 import type { AgentCommand } from "../../shared/agent.ts"
 import { type KnownTokens, quoteContentStart } from "../../shared/composerSyntax.ts"
-import { type Mention, type MentionKind, mentionToken } from "../../shared/mentions.ts"
+import { type Mention, type MentionKind, mentionToken, parseMention } from "../../shared/mentions.ts"
 import { chipClass, chipIconClass, chipIconShape } from "../components/CommandChip.tsx"
 import { codeRuns, highlighterFor, type Loaded } from "./codeTokens.ts"
 import { composerMarks } from "./composerMarks.ts"
 import { iconDom } from "./iconDom.ts"
+import { keyIconShape } from "@hinacode/icons"
 
 export interface MentionChip extends Mention {
   readonly label: string
@@ -117,6 +118,13 @@ const commandChip = (command: AgentCommand): Chip => ({
   label: command.label ?? command.name,
 })
 
+const mentionAt = (config: Config, token: string): MentionChip | undefined => {
+  const parsed = parseMention(token)
+  return parsed?.kind === "secret"
+    ? { ...parsed, label: parsed.id, icon: keyIconShape }
+    : config.mentionsByToken.get(token)
+}
+
 const mentionChip = (mention: MentionChip): Chip => ({
   kind: "mention",
   icon: mention.icon,
@@ -210,7 +218,7 @@ function build(view: EditorView) {
   const chips: Array<Range<Decoration>> = []
   const atomic: Array<Range<Decoration>> = []
   for (const mark of composerMarks(text, config.known, config.commands, main.empty ? main.head : null)) {
-    const mention = mark.kind === "mention" ? config.mentionsByToken.get(text.slice(mark.from, mark.to)) : undefined
+    const mention = mark.kind === "mention" ? mentionAt(config, text.slice(mark.from, mark.to)) : undefined
     if (mark.kind === "chip") {
       const chip = Decoration.replace({ widget: new ChipWidget(commandChip(mark.command)) }).range(mark.from, mark.to)
       decorations.push(chip)

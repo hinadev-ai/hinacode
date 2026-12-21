@@ -3,8 +3,8 @@ import type { Artifact } from "./artifact.ts"
 import type { PullRequestMatch, TerminalSession, Thread } from "./domain.ts"
 import {
   artifactMention,
+  type Mention,
   type MentionableThreads,
-  type MentionKind,
   parseMention,
   terminalMention,
   threadMention,
@@ -69,11 +69,8 @@ export const highlightedCommands = (text: string, commands: ReadonlySet<string>)
 
 const TRAILING_PUNCTUATION = /[,.;:!?)\]]+$/
 
-const knownIds = (known: KnownTokens) =>
-  ({ thread: known.threads, terminal: known.terminals, artifact: known.artifacts }) satisfies Record<
-    MentionKind,
-    ReadonlySet<string>
-  >
+const isKnownMention = ({ kind, id }: Mention, known: KnownTokens) =>
+  kind === "secret" || { thread: known.threads, terminal: known.terminals, artifact: known.artifacts }[kind].has(id)
 
 const classify = (token: string, known: KnownTokens): { kind: SyntaxKind; text: string } | null => {
   if (token.startsWith("`")) return { kind: "code", text: token }
@@ -81,7 +78,7 @@ const classify = (token: string, known: KnownTokens): { kind: SyntaxKind; text: 
   if (token.startsWith("@")) {
     const mention = token.replace(TRAILING_PUNCTUATION, "")
     const parsed = parseMention(mention)
-    const isKnown = parsed === null ? known.files.has(mention.slice(1)) : knownIds(known)[parsed.kind].has(parsed.id)
+    const isKnown = parsed === null ? known.files.has(mention.slice(1)) : isKnownMention(parsed, known)
     return isKnown ? { kind: "mention", text: mention } : null
   }
   return known.commands.has(token) ? { kind: "command", text: token } : null

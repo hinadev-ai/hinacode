@@ -152,6 +152,7 @@ import {
 } from "./domain.ts"
 import { GitHubRepository, GitRefName, RepositoryPath, RepositoryVisibility } from "./github.ts"
 import { RelayHost } from "./relayMachines.ts"
+import { SECRET_NAME } from "./mentions.ts"
 import {
   BrowserCommand,
   BrowserProfile,
@@ -798,6 +799,14 @@ export const RpcMethods = {
   "threads.usage": rpc(Schema.Struct({ threadId: Schema.String }), Schema.NullOr(ThreadUsage)),
   "threads.contextBreakdown": rpc(Schema.Struct({ threadId: Schema.String }), Schema.NullOr(ContextBreakdown)),
   "secrets.respond": rpc(Schema.Struct({ requestId: Schema.String, value: Schema.NullOr(Schema.String) }), Schema.Void),
+  "secrets.attach": rpc(
+    Schema.Struct({
+      threadId: Schema.String,
+      name: Schema.String.check(Schema.isPattern(SECRET_NAME)),
+      value: Schema.String.check(Schema.isNonEmpty()),
+    }),
+    Schema.Void,
+  ),
   "pullRequests.list": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Array(PullRequestLink)),
   "pullRequests.all": rpc(Schema.Void, Schema.Array(PullRequestLink)),
   "pullRequests.unlink": rpc(Schema.Struct({ threadId: Schema.String, url: Schema.String }), Schema.Void),
@@ -1265,6 +1274,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "threads.usage": "read",
   "threads.contextBreakdown": "read",
   "secrets.respond": "mutation",
+  "secrets.attach": "mutation",
   "pullRequests.list": "read",
   "pullRequests.all": "read",
   "pullRequests.unlink": "mutation",

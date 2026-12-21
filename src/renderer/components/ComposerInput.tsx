@@ -62,6 +62,7 @@ const mentionChips = (
 export interface ComposerInputHandle {
   focus(): void
   holdPlace(): (text: string) => boolean
+  insertToken(token: string): void
 }
 
 interface ComposerInputProps {
@@ -273,6 +274,15 @@ export function ComposerInput({
     ref,
     () => ({
       focus: () => viewRef.current?.focus(),
+      insertToken: (token) => {
+        const view = viewRef.current
+        if (view === null) return
+        const { from } = view.state.selection.main
+        const before = from === 0 ? "" : view.state.sliceDoc(from - 1, from)
+        const insert = `${before === "" || /\s/.test(before) ? "" : " "}${token} `
+        view.dispatch({ ...view.state.replaceSelection(insert), scrollIntoView: true, userEvent: "input" })
+        view.focus()
+      },
       holdPlace: () => {
         const view = viewRef.current
         if (view === null) return () => false

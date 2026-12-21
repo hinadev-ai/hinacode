@@ -307,6 +307,34 @@
   "secret_request_save": "保存",
   "secret_request_decline": "拒否",
   "secret_request_hint": "エージェントが読めるファイルに保存され、チャットには送信されません。",
+  "secret_paste_title": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "シークレット情報のようです",
+        "countPlural=other": "シークレット情報のようです"
+      }
+    }
+  ],
+  "secret_paste_name": "{masked} の名前",
+  "secret_paste_save": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "シークレットとして保存",
+        "countPlural=other": "シークレットとして保存"
+      }
+    }
+  ],
+  "secret_paste_keep": "テキストのまま残す",
+  "secret_name_invalid": "英数字、ハイフン、アンダースコアで 64 文字以内にしてください。",
+  "secret_name_taken": "同じ名前のシークレットがあります。",
+  "secret_attach": "シークレットを追加",
+  "secret_attach_name": "名前",
+  "secret_attach_value": "値",
+  "secret_attach_save": "追加",
   "common_retry": "再試行",
   "thread_worktree_label": "新しいワークツリーで実行",
   "panel_label": "スレッドの詳細",

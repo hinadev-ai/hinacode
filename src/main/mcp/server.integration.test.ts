@@ -774,6 +774,51 @@ layer(testLayer)("request_secret", (it) => {
   )
 })
 
+layer(testLayer)("secrets saved from the composer", (it) => {
+  const VALUE = "sk-live-pasted-into-the-composer"
+
+  it.effect("are sealed, stay off disk while the thread is idle, and reach the next turn", () =>
+    Effect.gen(function* () {
+      const runner = yield* AgentRunner
+      const sql = yield* SqlClient.SqlClient
+      const { a } = yield* Seeded
+      pushes.length = 0
+      turnInputs.length = 0
+      yield* runner.saveSecret(a, "OPENAI_API_KEY", VALUE)
+      const path = yield* secretPath(a, "OPENAI_API_KEY")
+      const fileContent = Effect.promise(() => readFile(path, "utf8").catch(() => null))
+      expect(existsSync(path)).toBe(false)
+      const rows = yield* sql<{ readonly value: string }>`
+        SELECT value FROM setting WHERE key = ${`secret.thread.${a}.OPENAI_API_KEY`}
+      `
+      expect(JSON.parse(rows[0]!.value)).toMatchObject({ encrypted: true })
+
+      yield* runner.send(a, "call the API with @secret:OPENAI_API_KEY", [])
+      expect(yield* until(fileContent.pipe(Effect.map(Option.fromNullishOr)))).toBe(VALUE)
+      yield* interruptTurn(a)
+      expect(existsSync(path)).toBe(false)
+
+      const prompts = turnInputs.map((input) => input.prompt)
+      expect(prompts).toEqual(["call the API with @secret:OPENAI_API_KEY"])
+      const transcript = yield* runner.transcript(a)
+      expect(JSON.stringify([pushes, transcript, prompts])).not.toContain(VALUE)
+    }),
+  )
+
+  it.effect("are on disk right away when saved during a turn, for a steered message", () =>
+    Effect.gen(function* () {
+      const runner = yield* AgentRunner
+      const { a } = yield* Seeded
+      yield* runner.send(a, "hi", [])
+      yield* runner.saveSecret(a, "STEERED_TOKEN", VALUE)
+      const path = yield* secretPath(a, "STEERED_TOKEN")
+      expect(yield* Effect.promise(() => readFile(path, "utf8"))).toBe(VALUE)
+      yield* interruptTurn(a)
+      expect(existsSync(path)).toBe(false)
+    }),
+  )
+})
+
 layer(testLayer)("run_agent", (it) => {
   it.effect("runs another provider in the caller's Agents tab and returns its reply", () =>
     Effect.gen(function* () {
