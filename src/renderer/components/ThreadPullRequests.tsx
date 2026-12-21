@@ -223,18 +223,14 @@ function LinkedPullRequestRow({ url, children }: { url: string; children: ReactN
         type="button"
         aria-current={selected || undefined}
         onClick={() => list.onSelect(url)}
-        className="relative isolate grid w-full grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 rounded-lg px-2 py-1.5 text-left text-xs outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-current:bg-muted"
+        className="@container/row relative isolate grid w-full grid-cols-[auto_minmax(0,1fr)] gap-x-2 rounded-lg px-2 py-1.5 text-left text-xs outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-current:bg-muted"
       >
-        <span className="row-span-2 flex pt-0.5">
+        <span className="flex h-5 items-center">
           <ChangingStatusIcon status={pullRequest?.status} />
         </span>
         <span className="flex min-w-0 items-center gap-1.5">
-          <HostMark host={host} />
-          <span className="shrink-0 font-mono text-muted-foreground">
-            {pullRequest ? pullRequestNumberLabel(host, pullRequest.number) : "…"}
-          </span>
-          <span className="min-w-0 truncate text-[0.8125rem] font-medium" title={pullRequest?.title}>
-            {pullRequest?.title}
+          <span className="min-w-0 flex-1 truncate text-[0.8125rem] leading-5 font-medium" title={pullRequest?.title}>
+            {pullRequest?.title ?? "…"}
           </span>
           {pullRequest?.checks && <ChecksIndicator checks={pullRequest.checks} />}
           {list.watched.has(url) && (
@@ -243,30 +239,37 @@ function LinkedPullRequestRow({ url, children }: { url: string; children: ReactN
               <span className="sr-only">{m.pr_watching()}</span>
             </span>
           )}
-          {pullRequest && (
+        </span>
+        {pullRequest && (
+          <span className="col-start-2 flex min-w-0 items-center gap-x-2 pt-0.5 text-muted-foreground">
+            <span className="flex shrink-0 items-center gap-1 font-mono tabular-nums">
+              <HostMark host={host} />
+              {pullRequestNumberLabel(host, pullRequest.number)}
+            </span>
+            <span className="flex max-w-36 min-w-0 items-center gap-1" title={pullRequest.author}>
+              <Avatar login={pullRequest.author} host={host} />
+              <span className="min-w-0 truncate">{pullRequest.author}</span>
+            </span>
+            <span
+              className="hidden min-w-0 shrink-2 truncate font-mono text-2xs @[24rem]/row:inline"
+              title={repositoryOfPullRequestUrl(url)}
+            >
+              {repositoryOfPullRequestUrl(url)}
+            </span>
+            <span
+              className="hidden min-w-0 flex-1 truncate font-mono text-2xs @[28rem]/row:inline"
+              title={`${pullRequest.baseRefName} ← ${pullRequest.headRefName}`}
+            >
+              {m.pr_branches_into({ base: pullRequest.baseRefName, head: pullRequest.headRefName })}
+            </span>
             <span className="ms-auto shrink-0">
               <LineCounts added={pullRequest.additions} removed={pullRequest.deletions} />
             </span>
-          )}
-        </span>
-        {pullRequest && (
-          <span className="col-start-2 overflow-hidden">
-            <span className="flex min-w-0 items-center gap-2.5 pt-1 text-muted-foreground">
-              {pullRequest.viewerReview && <ViewerReviewBadge review={pullRequest.viewerReview} />}
-              <span className="flex shrink-0 items-center gap-1.5">
-                <Avatar login={pullRequest.author} host={host} />
-                {pullRequest.author}
-              </span>
-              <span className="min-w-0 shrink-2 truncate font-mono" title={repositoryOfPullRequestUrl(url)}>
-                {repositoryOfPullRequestUrl(url)}
-              </span>
-              <span
-                className="min-w-0 truncate font-mono"
-                title={`${pullRequest.baseRefName} ← ${pullRequest.headRefName}`}
-              >
-                {m.pr_branches_into({ base: pullRequest.baseRefName, head: pullRequest.headRefName })}
-              </span>
-            </span>
+          </span>
+        )}
+        {pullRequest?.viewerReview && (
+          <span className="col-start-2 flex min-w-0 flex-wrap items-center gap-1.5 pt-1">
+            <ViewerReviewBadge review={pullRequest.viewerReview} />
           </span>
         )}
       </button>
