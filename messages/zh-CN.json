@@ -343,6 +343,7 @@
   "panel_resize": "调整对话详情宽度",
   "panel_workspace": "工作区",
   "panel_workspace_root": "在项目根目录运行",
+  "panel_workspace_new_worktree": "在发送时创建的新工作树中运行",
   "open_with": "打开方式",
   "open_in": "在 {app} 中打开",
   "open_with_failed": "无法在 {app} 中打开：{message}",

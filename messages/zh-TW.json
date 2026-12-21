@@ -352,6 +352,7 @@
   "panel_resize": "調整對話串詳細資訊寬度",
   "panel_workspace": "工作區",
   "panel_workspace_root": "在專案根目錄執行",
+  "panel_workspace_new_worktree": "在送出時建立的新工作樹中執行",
   "open_with": "開啟方式",
   "open_in": "在 {app} 中開啟",
   "open_with_failed": "無法在 {app} 中開啟：{message}",
