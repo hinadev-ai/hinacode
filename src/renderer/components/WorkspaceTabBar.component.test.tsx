@@ -138,7 +138,7 @@ test("a chat draft uses the action label instead of the generated thread name", 
   await expect.element(page.getByRole("menuitem", { name: /New chat/ })).toBeVisible()
 })
 
-test("opens tabs as navigation resolves and marks the current route tab selected", async () => {
+test("switching threads reuses the current tab and marks the current route tab selected", async () => {
   const router = makeRouter("/thread/t1")
   await render(<RouterProvider router={router} />)
 
@@ -147,7 +147,7 @@ test("opens tabs as navigation resolves and marks the current route tab selected
 
   await router.navigate({ to: "/thread/$threadId", params: { threadId: "t2" } })
   await expect.element(tabByName("Add workspace tabs")).toHaveAttribute("aria-selected", "true")
-  await expect.element(tabByName("Fix auth flow")).toHaveAttribute("aria-selected", "false")
+  await expect.element(tabByName("Fix auth flow")).not.toBeInTheDocument()
 
   await router.navigate({ to: "/pull-requests" })
   await expect.element(tabByName("Pull requests")).toHaveAttribute("aria-selected", "true")
