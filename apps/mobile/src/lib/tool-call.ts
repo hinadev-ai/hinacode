@@ -16,73 +16,7 @@ import {
 } from "@shared/toolActivity.ts"
 import { ownToolName, unwrapShell } from "@shared/toolNames.ts"
 import type { IconName } from "@/components/icon"
-import { copy, copyPlural, formatConjunction, locale } from "@/lib/copy"
-
-const ownTools = [
-  "create_thread",
-  "list_machines",
-  "list_threads",
-  "search_threads",
-  "read_thread",
-  "send_to_thread",
-  "wait_for_thread",
-  "stop_thread",
-  "settle_thread",
-  "list_terminals",
-  "read_terminal",
-  "link_pull_request",
-  "list_thread_pull_requests",
-  "unlink_pull_request",
-  "watch_pull_request",
-  "unwatch_pull_request",
-  "review_changes",
-  "request_secret",
-  "linear_get_issue",
-  "linear_search_issues",
-  "linear_create_comment",
-  "linear_update_issue_state",
-  "publish_artifact",
-  "publish_document",
-  "publish_whiteboard",
-  "comment_on_artifact",
-  "document_chart_guide",
-  "list_artifacts",
-  "read_artifact",
-  "read_artifact_data",
-  "write_artifact_data",
-  "run_agent",
-  "wait_agent",
-  "vm_screenshot",
-  "vm_click",
-  "vm_move",
-  "vm_drag",
-  "vm_scroll",
-  "vm_type",
-  "vm_key",
-  "vm_exec",
-  "vm_stop",
-  "vm_pull_file",
-  "vm_hand_over",
-  "device_screenshot",
-  "device_tap",
-  "device_swipe",
-  "device_type",
-  "device_button",
-  "device_launch",
-  "device_open_url",
-  "device_describe_ui",
-  "device_install",
-  "device_logs",
-  "device_key",
-  "device_keyboard",
-  "device_clipboard",
-  "device_create",
-] as const
-
-type OwnTool = (typeof ownTools)[number]
-
-const ownToolSet = new Set<string>(ownTools)
-const isOwnTool = (name: string): name is OwnTool => ownToolSet.has(name)
+import { copy, copyPlural, formatConjunction, locale, ownToolLabel } from "@/lib/copy"
 
 const OWN_SUMMARY_KEYS = ["title", "url", "query"] as const
 
@@ -126,13 +60,12 @@ export function describeToolCall(call: { readonly name: string; readonly input: 
     const server = String(Reflect.get(input, "server"))
     const tool = String(Reflect.get(input, "tool"))
     const args: unknown = Reflect.get(input, "arguments")
-    if (server === "hinacode" && isOwnTool(tool)) {
-      return { name: copy(`tool_own_${tool}`), summary: summarizeOwnInput(args) }
-    }
+    const label = server === "hinacode" ? ownToolLabel(tool) : null
+    if (label !== null) return { name: label, summary: summarizeOwnInput(args) }
     return { name: `${server}/${tool}`, summary: summarizeMcpInput(args) }
   }
-  const own = ownToolName(call.name)
-  if (isOwnTool(own)) return { name: copy(`tool_own_${own}`), summary: summarizeOwnInput(input) }
+  const ownLabel = ownToolLabel(ownToolName(call.name))
+  if (ownLabel !== null) return { name: ownLabel, summary: summarizeOwnInput(input) }
   const mcp = CLAUDE_MCP_TOOL.exec(call.name)
   if (mcp !== null) return { name: `${mcp[1]}/${mcp[2]}`, summary: summarizeMcpInput(input) }
   const summary = toolSummary(input)?.line ?? ""
