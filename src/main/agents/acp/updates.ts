@@ -1,5 +1,5 @@
 import { Option, Predicate, Schema } from "effect"
-import type { AgentEvent, ContextWindow } from "../../../shared/agent.ts"
+import type { AgentEvent, ContextWindow, Question } from "../../../shared/agent.ts"
 import { ToolCallFields } from "./protocol.ts"
 
 const TextChunk = Schema.Struct({
@@ -116,6 +116,36 @@ const fileChanges = (tool: ToolState): ReadonlyArray<string> => {
   return path === undefined ? [] : [path]
 }
 
+const AntigravityQuestions = Schema.Struct({
+  questions: Schema.Array(
+    Schema.Struct({
+      question: Schema.String,
+      options: Schema.Array(Schema.String),
+      is_multi_select: Schema.optional(Schema.Boolean),
+    }),
+  ),
+})
+const decodeAntigravityQuestions = Schema.decodeUnknownOption(AntigravityQuestions)
+
+const toQuestion = ({
+  question,
+  options,
+  is_multi_select,
+}: (typeof AntigravityQuestions.Type)["questions"][number]): Question => ({
+  id: question,
+  header: "",
+  question,
+  options: options.map((label) => ({ label, description: "" })),
+  multiSelect: is_multi_select ?? false,
+  allowsText: true,
+  secret: false,
+})
+
+const questionsText = (questions: ReadonlyArray<Question>) =>
+  questions
+    .map(({ question, options }) => [question, ...options.map(({ label }) => `- ${label}`)].join("\n"))
+    .join("\n\n")
+
 const isFinished = (status: string) => status === "completed" || status === "failed"
 
 export interface UpdateMapper {
@@ -129,8 +159,21 @@ export const makeUpdateMapper = (planIdPrefix: string): UpdateMapper => {
   const tools = new Map<string, ToolState>()
   let context: ContextWindow | undefined
   let planRevision = 0
+  const askedQuestions = new Set<string>()
+
+  const askQuestion = (
+    fields: typeof ToolCallUpdate.Type,
+    input: typeof AntigravityQuestions.Type,
+  ): ReadonlyArray<AgentEvent> => {
+    if (fields.status !== "pending" || askedQuestions.has(fields.toolCallId)) return []
+    askedQuestions.add(fields.toolCallId)
+    const questions = input.questions.map(toQuestion)
+    return [{ type: "questions_posted", text: questionsText(questions), questions }]
+  }
 
   const applyTool = (fields: typeof ToolCallUpdate.Type): ReadonlyArray<AgentEvent> => {
+    const asked = fields.name === "ask_question" ? decodeAntigravityQuestions(fields.rawInput) : Option.none()
+    if (Option.isSome(asked) && asked.value.questions.length > 0) return askQuestion(fields, asked.value)
     const tool: ToolState = tools.get(fields.toolCallId) ?? {
       id: fields.toolCallId,
       kind: null,
@@ -177,6 +220,8 @@ export const makeUpdateMapper = (planIdPrefix: string): UpdateMapper => {
       case "agent_thought_chunk": {
         const { text } = update.content
         if (update.content.type !== "text" || text === undefined || text === "") return []
+        // FIXME: Antigravity echoes its questions as plain text after asking, and the questions card already shows them
+        if (update.sessionUpdate === "agent_message_chunk" && askedQuestions.size > 0) return []
         return [{ type: update.sessionUpdate === "agent_message_chunk" ? "text_delta" : "reasoning_delta", text }]
       }
       case "tool_call":
