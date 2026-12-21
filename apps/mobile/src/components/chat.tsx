@@ -124,6 +124,7 @@ export function Chat({
   const [initialIds, setInitialIds] = useState<ReadonlySet<string> | null>(null)
   if (status === "ready" && initialIds === null) setInitialIds(new Set(messageIds))
   const [dockHeight, setDockHeight] = useState(0)
+  const [chatHeight, setChatHeight] = useState(0)
   const [handledFocus, setHandledFocus] = useState<string>()
   const [flashingId, setFlashingId] = useState<string>()
   const pendingFocus = focusMessageId !== undefined && focusMessageId !== handledFocus ? focusMessageId : undefined
@@ -291,7 +292,13 @@ export function Chat({
   )
 
   return (
-    <View style={styles.flex}>
+    <View
+      style={styles.flex}
+      onLayout={(event) => {
+        const measured = Math.round(event.nativeEvent.layout.height)
+        if (measured !== chatHeight) setChatHeight(measured)
+      }}
+    >
       {status === "error" ? (
         <View style={styles.centered}>
           <Notice text={errorMessage ?? ""} tone="danger" />
@@ -374,7 +381,7 @@ export function Chat({
           <ScrollView
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
-            style={styles.requests}
+            style={[styles.requests, chatHeight > 0 && { maxHeight: chatHeight * REQUESTS_MAX_SHARE }]}
             contentContainerStyle={styles.requestList}
           >
             {handOver !== undefined && <VmHandOverCard threadId={thread.id} request={handOver} />}
@@ -841,6 +848,7 @@ const compactionCopy = {
 const QUEUE_REMOVE_SIZE = 32
 const QUEUE_REMOVE_SLOP = (HIT - QUEUE_REMOVE_SIZE) / 2
 const QUEUE_MAX_HEIGHT = 168
+const REQUESTS_MAX_SHARE = 0.5
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
