@@ -19,6 +19,7 @@ import { Settings, layer as settingsLayer } from "../Settings.ts"
 import { Devices, devicesLayer } from "./Devices.ts"
 import type { DevicePlatformDriver } from "./platform.ts"
 import { unavailableDriver } from "./unavailable.ts"
+import { makeLimrunDriver } from "./limrun.ts"
 
 const USERS_DEVICE: DeviceId = "ios:11111111-1111-1111-1111-111111111111"
 const SECOND_DEVICE: DeviceId = "ios:33333333-3333-3333-3333-333333333333"
@@ -135,7 +136,11 @@ const ios: DevicePlatformDriver = {
 }
 
 const testLayer = devicesLayer({
-  drivers: { ios, android: unavailableDriver({ kind: "missing", tool: "androidSdk" }) },
+  drivers: {
+    ios,
+    android: unavailableDriver({ kind: "missing", tool: "androidSdk" }),
+    limrun: makeLimrunDriver(() => Promise.resolve(null)),
+  },
   uploadsDir: join(mkdtempSync(join(tmpdir(), "kk-devices-uploads-")), "uploads"),
 }).pipe(
   Layer.provideMerge(settingsLayer(mkdtempSync(join(tmpdir(), "kk-devices-settings-")))),
@@ -177,6 +182,7 @@ const threadSnapshot = (
   pinnedAt: null,
   snoozedUntil: null,
   settledAt: patch.settledAt ?? null,
+  turnEndedAt: null,
   queue: [],
   scheduled: [],
   createdBy: "user",

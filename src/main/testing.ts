@@ -32,7 +32,8 @@ import * as Browser from "./services/Browser.ts"
 import { Routines } from "./services/routines/Routines.ts"
 import * as ClientSettings from "./services/ClientSettings.ts"
 import * as Boat from "./services/boat/Boat.ts"
-import * as BoatMachines from "./services/boat/BoatMachines.ts"
+import * as Instabox from "./services/instabox/Instabox.ts"
+import * as Sandboxes from "./services/sandboxes/Sandboxes.ts"
 import * as Environments from "./services/Environments.ts"
 import { type Events, makeEventsLayer, type PushBroadcast, type WindowPush } from "./services/Events.ts"
 import * as Favicons from "./services/Favicons.ts"
@@ -44,6 +45,7 @@ import * as Linear from "./services/Linear.ts"
 import * as Messages from "./services/Messages.ts"
 import * as Ports from "./services/Ports.ts"
 import * as SystemResources from "./services/SystemResources.ts"
+import * as BotConnectors from "./services/BotConnectors.ts"
 import * as BotItems from "./services/BotItems.ts"
 import * as Bots from "./services/Bots.ts"
 import * as Projects from "./services/Projects.ts"
@@ -78,11 +80,12 @@ interface TestAppOptions {
   >
   readonly events?: Layer.Layer<Events | PushBroadcast | WindowPush>
   readonly relay?: Relay.RelayOptions
+  readonly bots?: BotConnectors.BotConnectorsOptions
 }
 
 export const makeTestAppLayer = (
   dbPath: string,
-  { providers, events = makeEventsLayer(sendToWindows), relay: relayOptions = {} }: TestAppOptions,
+  { providers, events = makeEventsLayer(sendToWindows), relay: relayOptions = {}, bots = {} }: TestAppOptions,
 ) => {
   const domain = Layer.mergeAll(
     Threads.layer.pipe(
@@ -127,7 +130,7 @@ export const makeTestAppLayer = (
     peers,
     unavailableDevicesLayer,
   ).pipe(Layer.provide(domain))
-  const agents = BotItems.layer.pipe(
+  const agents = Layer.mergeAll(BotItems.layer, BotConnectors.layer(bots)).pipe(
     Layer.provideMerge(
       AgentRunner.layer.pipe(
         Layer.provide(providers),
@@ -148,12 +151,19 @@ export const makeTestAppLayer = (
   const environments = RelayAccount.layer({ serviceUrl: Relay.DEFAULT_RELAY_SERVICE_URL }).pipe(
     Layer.provide(Layer.mergeAll(Secrets.layer, agents)),
   )
-  const boatMachines = BoatMachines.layer({}).pipe(
-    Layer.provide(Layer.mergeAll(Boat.layer({}).pipe(Layer.provide(Secrets.layer)), environments, agents)),
+  const sandboxes = Sandboxes.layer({}).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Boat.layer({}).pipe(Layer.provide(Secrets.layer)),
+        Instabox.layer({}).pipe(Layer.provide(Secrets.layer)),
+        environments,
+        agents,
+      ),
+    ),
   )
   const base = Layer.mergeAll(
     agents,
-    boatMachines,
+    sandboxes,
     routinesStub,
     updatesStub,
     logins,

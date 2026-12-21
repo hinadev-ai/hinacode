@@ -1,7 +1,7 @@
 import { join } from "node:path"
 import { ProviderId } from "../shared/agent.ts"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Option } from "effect"
 import { AgentBinaries } from "./agents/binary.ts"
 import * as ClaudeProvider from "./agents/claude/index.ts"
 import { mockScenarios, usageLimitLayer } from "./agents/claude/mock.ts"
@@ -35,7 +35,8 @@ import * as ArtifactInspector from "./services/ArtifactInspector.ts"
 import * as Artifacts from "./services/Artifacts.ts"
 import * as Attachments from "./services/Attachments.ts"
 import * as Boat from "./services/boat/Boat.ts"
-import * as BoatMachines from "./services/boat/BoatMachines.ts"
+import * as Instabox from "./services/instabox/Instabox.ts"
+import * as Sandboxes from "./services/sandboxes/Sandboxes.ts"
 import * as Settle from "./services/Settle.ts"
 import * as Browser from "./services/Browser.ts"
 import * as Routines from "./services/routines/Routines.ts"
@@ -51,6 +52,7 @@ import * as SourceControl from "./services/SourceControl.ts"
 import * as Linear from "./services/Linear.ts"
 import * as Messages from "./services/Messages.ts"
 import * as Ports from "./services/Ports.ts"
+import * as BotConnectors from "./services/BotConnectors.ts"
 import * as BotItems from "./services/BotItems.ts"
 import * as Bots from "./services/Bots.ts"
 import * as Projects from "./services/Projects.ts"
@@ -69,6 +71,8 @@ import * as TinyVm from "./services/tinyVm/TinyVm.ts"
 import type { Updates } from "./services/Updates.ts"
 import * as Worktrees from "./services/Worktrees.ts"
 import { makeAndroidDriver } from "./services/devices/android.ts"
+import { makeLimrunDriver } from "./services/devices/limrun.ts"
+import { LIMRUN_API_KEY_SECRET } from "../shared/device.ts"
 import { devicesLayer } from "./services/devices/Devices.ts"
 import { makeIosDriver } from "./services/devices/ios.ts"
 import { simhelperSources } from "./services/devices/simhelperSources.ts"
@@ -237,13 +241,20 @@ export const makeAppLayer = ({
     Layer.provideMerge(Environments.layer),
     Layer.provide(Layer.mergeAll(remoteAccess, Secrets.layer)),
   )
-  const devices = devicesLayer({
-    drivers: {
-      ios: makeIosDriver({ cacheDir: join(userData, "devices"), sources: simhelperSources }),
-      android: makeAndroidDriver(),
-    },
-    uploadsDir: join(userData, "devices", "uploads"),
-  })
+  const devices = Layer.unwrap(
+    Effect.gen(function* () {
+      const secrets = yield* Secrets.Secrets
+      const limrunKey = () => Effect.runPromise(secrets.get(LIMRUN_API_KEY_SECRET).pipe(Effect.map(Option.getOrNull)))
+      return devicesLayer({
+        drivers: {
+          ios: makeIosDriver({ cacheDir: join(userData, "devices"), sources: simhelperSources }),
+          android: makeAndroidDriver(),
+          limrun: makeLimrunDriver(limrunKey),
+        },
+        uploadsDir: join(userData, "devices", "uploads"),
+      })
+    }),
+  ).pipe(Layer.provide(Secrets.layer))
   const features = Layer.mergeAll(
     Mcp.credentialsLayer,
     Ports.layer,
@@ -258,7 +269,7 @@ export const makeAppLayer = ({
     devices,
     linearLayer(process.env),
   ).pipe(Layer.provide(domain))
-  const agents = BotItems.layer.pipe(
+  const agents = Layer.mergeAll(BotItems.layer, BotConnectors.layer()).pipe(
     Layer.provideMerge(AgentRunner.layer.pipe(Layer.provideMerge(Layer.mergeAll(domain, features)))),
   )
   const relayAccount = RelayAccount.layer({ serviceUrl: relayServiceUrl }).pipe(Layer.provide(Secrets.layer))
@@ -276,7 +287,11 @@ export const makeAppLayer = ({
     AppServer.layer.pipe(Layer.provide(Secrets.layer)),
     process.env["HINACODE_MEMORY_GUARD"] === "0" ? Layer.empty : memoryGuardLayer,
   ).pipe(
-    Layer.provideMerge(BoatMachines.layer(process.env).pipe(Layer.provide(boat))),
+    Layer.provideMerge(
+      Sandboxes.layer(process.env).pipe(
+        Layer.provide(Layer.mergeAll(boat, Instabox.layer(process.env).pipe(Layer.provide(Secrets.layer)))),
+      ),
+    ),
     Layer.provideMerge(relayAccount),
     Layer.provideMerge(agents),
   )

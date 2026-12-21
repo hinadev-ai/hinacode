@@ -37,7 +37,7 @@ import { Attachments } from "./services/Attachments.ts"
 import { Browser } from "./services/Browser.ts"
 import { UnknownRootError } from "./services/errors.ts"
 import { ClientSettings } from "./services/ClientSettings.ts"
-import { BoatMachines } from "./services/boat/BoatMachines.ts"
+import { Sandboxes } from "./services/sandboxes/Sandboxes.ts"
 import { Environments } from "./services/Environments.ts"
 import { Events } from "./services/Events.ts"
 import { Files } from "./services/Files.ts"
@@ -57,6 +57,7 @@ import { Ports } from "./services/Ports.ts"
 import { networkAddresses } from "./network.ts"
 import { RemoteAccess } from "./remote/access.ts"
 import { Relay } from "./remote/relay.ts"
+import { BotConnectors } from "./services/BotConnectors.ts"
 import { BotItems } from "./services/BotItems.ts"
 import { Bots } from "./services/Bots.ts"
 import { Projects } from "./services/Projects.ts"
@@ -82,8 +83,9 @@ export type AppServices =
   | AgentAccounts
   | Bots
   | BotItems
+  | BotConnectors
   | AppConnections
-  | BoatMachines
+  | Sandboxes
   | AgentLogins
   | SessionImports
   | Projects
@@ -457,10 +459,12 @@ const handlers: Handlers = {
   "environments.confirmHost": ({ id, accepted }) =>
     Environments.use((environments) => environments.confirmHost(id, accepted)),
   "environments.repair": ({ id }) => Environments.use((environments) => environments.repair(id)),
-  "boatMachines.options": () => BoatMachines.use((machines) => machines.options),
-  "boatMachines.connect": (input) => BoatMachines.use((machines) => machines.connect(input)),
-  "boatMachines.forThread": (input) => BoatMachines.use((machines) => machines.forThread(input)),
-  "boatMachines.saveSnapshot": (input) => BoatMachines.use((machines) => machines.saveSnapshot(input)),
+  "sandboxes.list": () => Sandboxes.use((sandboxes) => sandboxes.list),
+  "sandboxes.options": ({ provider }) => Sandboxes.use((sandboxes) => sandboxes.options(provider)),
+  "sandboxes.act": ({ sandbox, action }) => Sandboxes.use((sandboxes) => sandboxes.act(sandbox, action)),
+  "sandboxes.connect": (input) => Sandboxes.use((sandboxes) => sandboxes.connect(input)),
+  "sandboxes.forThread": (input) => Sandboxes.use((sandboxes) => sandboxes.forThread(input)),
+  "sandboxes.saveSnapshot": (input) => Sandboxes.use((sandboxes) => sandboxes.saveSnapshot(input)),
   "relayAccount.status": () => RelayAccount.use((account) => account.status),
   "relayAccount.signIn": (_, desktop) =>
     Effect.gen(function* () {
@@ -680,6 +684,7 @@ const handlers: Handlers = {
   "device.delete": ({ threadId, deviceId }) => Devices.use((devices) => devices.delete(threadId, deviceId)),
   "device.shutdown": ({ deviceId }) => Devices.use((devices) => devices.shutdown(deviceId)),
   "device.frame": (input) => Devices.use((devices) => devices.frame(input)),
+  "device.stream": ({ threadId, deviceId }) => Devices.use((devices) => devices.stream(threadId, deviceId)),
   "device.command": (input) => Devices.use((devices) => devices.command(input)),
   "device.control": ({ threadId, deviceId, control }) =>
     Devices.use((devices) => devices.control(threadId, deviceId, control)),
@@ -740,6 +745,11 @@ const handlers: Handlers = {
   "routines.list": () => Routines.use((routines) => routines.list),
   "bots.items": ({ projectId }) => BotItems.use((items) => items.list(projectId, { all: true })),
   "bots.answer": (input) => BotItems.use((items) => items.answer(input)),
+  "bots.connectors": ({ projectId }) => BotConnectors.use((connectors) => connectors.list(projectId)),
+  "bots.connect": (input) => BotConnectors.use((connectors) => connectors.connect(input)),
+  "bots.disconnect": (input) => BotConnectors.use((connectors) => connectors.disconnect(input)),
+  "bots.allow": (input) => BotConnectors.use((connectors) => connectors.allow(input)),
+  "bots.forget": (input) => BotConnectors.use((connectors) => connectors.forget(input)),
   "artifacts.list": () => Artifacts.use((artifacts) => artifacts.list),
   "artifacts.file": ({ id, path }) => Artifacts.use((artifacts) => artifacts.preview(id, path)),
   "artifacts.delete": ({ id }) => Artifacts.use((artifacts) => artifacts.remove(id)),

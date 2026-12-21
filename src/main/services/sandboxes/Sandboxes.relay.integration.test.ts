@@ -29,9 +29,9 @@ import { makeEventsLayer } from "../Events.ts"
 import * as RelayAccount from "../RelayAccount.ts"
 import * as Secrets from "../Secrets.ts"
 import * as Settings from "../Settings.ts"
-import { layer as boatLayer } from "./Boat.ts"
-import { BoatMachines, layer as boatMachinesLayer } from "./BoatMachines.ts"
-import { API_KEY, withFake } from "./testing.ts"
+import { layer as boatLayer } from "../boat/Boat.ts"
+import { API_KEY, withFake } from "../boat/testing.ts"
+import { Sandboxes, layer as sandboxesLayer } from "./Sandboxes.ts"
 
 vi.mock("electron", () => ({
   Notification: EventTarget,
@@ -279,7 +279,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-describe("BoatMachines relay integration", () => {
+describe("Sandboxes relay integration", () => {
   it("links a boat sandbox to the relay so mobile and another machine discover and connect to it without a code", async () => {
     const relayServer = await startRelayServer()
     const sandboxDir = tempDir("hinacode-boat-sandbox-")
@@ -356,7 +356,7 @@ describe("BoatMachines relay integration", () => {
           ),
         )
 
-        const desktopLayer = boatMachinesLayer({}).pipe(
+        const desktopLayer = sandboxesLayer({}).pipe(
           Layer.provide(
             Layer.mergeAll(boatLayer({ BOAT_API_KEY: API_KEY, BOAT_API_BASE: fake.baseUrl }), rewrittenEnvironments),
           ),
@@ -369,7 +369,7 @@ describe("BoatMachines relay integration", () => {
             Secrets.Secrets.use((secrets) => secrets.set("relay.deviceCredential", relayServer.deviceCredential)),
           )
           const added = await desktopRuntime.runPromise(
-            BoatMachines.use((machines) => machines.connect({ sandbox: { create: createSpec } })),
+            Sandboxes.use((sandboxes) => sandboxes.connect({ create: { provider: "boat", ...createSpec } })),
           )
           expect(added.id).toBe(sandboxIdentity.id)
 

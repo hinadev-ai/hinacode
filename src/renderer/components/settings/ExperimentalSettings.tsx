@@ -22,7 +22,6 @@ import { Textarea } from "../ui/textarea.tsx"
 import { VmTemplateSelect } from "../sidePanel/TinyVmView.tsx"
 import { readinessSummary } from "../sidePanel/devices/deviceHub.ts"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx"
-import { SecretField } from "./IntegrationSettings.tsx"
 import { SettingsGroup, SettingsSection } from "./SettingsSection.tsx"
 import { CheckCircleFillIcon } from "@hinacode/icons"
 import { withCode } from "../withCode.tsx"
@@ -116,7 +115,6 @@ function BoatVmFields({
 }) {
   return (
     <>
-      <BoatKeyField />
       <VmTemplateField
         id="settings-experimental-tiny-vm-boat-size"
         label={m.settings_tiny_vm_boat_size()}
@@ -241,17 +239,6 @@ function MachineReadiness({
 }) {
   const checks = AsyncResult.getOrElse(useAtomValue(deviceChecksAtom(environment, hub)), () => null)
   return checks === null ? name : m.settings_devices_on_option({ name, summary: readinessSummary(checks) })
-}
-
-function BoatKeyField() {
-  return (
-    <SecretField
-      name="boat.apiKey"
-      label={m.settings_boat_key_label()}
-      placeholder={m.settings_boat_key_placeholder()}
-      hint={m.settings_boat_key_hint()}
-    />
-  )
 }
 
 function VmSwitchField({

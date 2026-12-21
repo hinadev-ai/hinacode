@@ -5,7 +5,7 @@ import { machineScript } from "./machineScript.ts"
 
 describe("machineScript", () => {
   it("omits --relay when relay is off", () => {
-    const script = machineScript({ devPackage: false, relay: { mode: "off" } })
+    const script = machineScript({ devPackage: false, serveHost: "127.0.0.1", relay: { mode: "off" } })
     expect(script).toContain('ExecStart=/bin/bash -lc "exec hinacode serve --host 127.0.0.1 --port 48081"')
     expect(script).not.toContain("--relay")
     expect(script).not.toContain("HINACODE_RELAY_URL")
@@ -14,6 +14,7 @@ describe("machineScript", () => {
   it("passes --relay without HINACODE_RELAY_URL for the default relay", () => {
     const script = machineScript({
       devPackage: false,
+      serveHost: "127.0.0.1",
       relay: { mode: "relay", serviceUrl: DEFAULT_RELAY_SERVICE_URL },
     })
     expect(script).toContain('ExecStart=/bin/bash -lc "exec hinacode serve --host 127.0.0.1 --port 48081 --relay"')
@@ -23,6 +24,7 @@ describe("machineScript", () => {
   it("passes HINACODE_RELAY_URL for a non-default relay service", () => {
     const script = machineScript({
       devPackage: false,
+      serveHost: "127.0.0.1",
       relay: { mode: "relay", serviceUrl: "https://relay.example.com" },
     })
     expect(script).toContain('Environment="HINACODE_RELAY_URL=https://relay.example.com"')
@@ -32,6 +34,7 @@ describe("machineScript", () => {
   it("sanitizes and escapes HINACODE_MACHINE_NAME for systemd", () => {
     const script = machineScript({
       devPackage: false,
+      serveHost: "127.0.0.1",
       relay: { mode: "off" },
       machineName: 'box "a"\\b 100%\nExecStart=evil',
     })
@@ -39,7 +42,7 @@ describe("machineScript", () => {
   })
 
   it("restarts the systemd unit only when its contents change or a dev package is installed", () => {
-    const script = machineScript({ devPackage: false, relay: { mode: "relay" } })
+    const script = machineScript({ devPackage: false, serveHost: "127.0.0.1", relay: { mode: "relay" } })
     expect(script).toContain("if ! sudo cmp -s")
     expect(script).toContain("sudo install -m 644")
     expect(script).toContain("restart=1")

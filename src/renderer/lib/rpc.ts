@@ -11,7 +11,7 @@ import {
   transcriptThreadId,
 } from "../../shared/contract.ts"
 import { looksLikeDirectoryPath } from "../../shared/directoryPath.ts"
-import type { BotItem, Thread } from "../../shared/domain.ts"
+import type { BotItem, SandboxProvider, Thread } from "../../shared/domain.ts"
 import { PULL_REQUEST_REFRESH } from "../../shared/github.ts"
 import { msUntilNextReset } from "../../shared/planLimits.ts"
 import { pullRequestAttention } from "../../shared/threadStatus.ts"
@@ -149,6 +149,41 @@ export const answerBotAtom = Atom.fn(({ environment, ...input }: InEnvironment<R
   ),
 )
 
+export const botConnectorsAtom = familyOf((environment: EnvironmentId, projectId: string) =>
+  Atom.make((get) => {
+    get.addFinalizer(
+      onPushEvent(
+        (event) => event.type === "bot.connectors.changed" && event.projectId === projectId && get.refreshSelf(),
+      ),
+    )
+    return call("bots.connectors", { projectId }, { environment })
+  }).pipe(Atom.keepAlive),
+)
+
+export const connectBotAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"bots.connect">>) =>
+  call("bots.connect", input, { environment }).pipe(
+    Effect.tap(() => Atom.refresh(botConnectorsAtom(environment, input.projectId))),
+  ),
+)
+
+export const disconnectBotAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"bots.disconnect">>) =>
+  call("bots.disconnect", input, { environment }).pipe(
+    Effect.tap(() => Atom.refresh(botConnectorsAtom(environment, input.projectId))),
+  ),
+)
+
+export const allowBotSenderAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"bots.allow">>) =>
+  call("bots.allow", input, { environment }).pipe(
+    Effect.tap(() => Atom.refresh(botConnectorsAtom(environment, input.projectId))),
+  ),
+)
+
+export const forgetBotSenderAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"bots.forget">>) =>
+  call("bots.forget", input, { environment }).pipe(
+    Effect.tap(() => Atom.refresh(botConnectorsAtom(environment, input.projectId))),
+  ),
+)
+
 export const createProjectAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"projects.create">>) =>
   call("projects.create", input, { environment }).pipe(Effect.tap(() => Atom.refresh(projectsAtom))),
 )
@@ -213,27 +248,52 @@ export const addEnvironmentAtom = Atom.fn((input: RpcRequest<"environments.add">
   call("environments.add", input).pipe(Effect.tap(() => Atom.refresh(environmentsAtom))),
 )
 
-export const boatMachineOptionsAtom = Atom.make((get) => {
-  get(secretStoredAtom(null, "boat.apiKey"))
-  return call("boatMachines.options", undefined)
+export const sandboxKeySecret = { boat: "boat.apiKey", instabox: "instabox.apiKey" } as const satisfies Record<
+  SandboxProvider,
+  string
+>
+
+export const sandboxAccountsAtom = Atom.make((get) => {
+  get(secretStoredAtom(null, sandboxKeySecret.boat))
+  get(secretStoredAtom(null, sandboxKeySecret.instabox))
+  return call("sandboxes.list", undefined)
 })
 
-export const boatThreadMachineAtom = Atom.fn((input: RpcRequest<"boatMachines.forThread">) =>
-  call("boatMachines.forThread", input).pipe(
+export const sandboxOptionsAtom = Atom.family((provider: SandboxProvider) =>
+  Atom.make((get) => {
+    get(secretStoredAtom(null, sandboxKeySecret[provider]))
+    return call("sandboxes.options", { provider })
+  }),
+)
+
+export const actOnSandboxAtom = Atom.fn((input: RpcRequest<"sandboxes.act">) =>
+  call("sandboxes.act", input).pipe(
+    Effect.tap(() => Atom.refresh(sandboxAccountsAtom)),
     Effect.tap(() => Atom.refresh(environmentsAtom)),
     Effect.tap(() => Atom.refresh(projectsAtom)),
     Effect.tap(() => Atom.refresh(relayMachinesAtom)),
   ),
 )
 
-export const saveBoatSnapshotAtom = Atom.fn((input: RpcRequest<"boatMachines.saveSnapshot">) =>
-  call("boatMachines.saveSnapshot", input).pipe(Effect.tap(() => Atom.refresh(boatMachineOptionsAtom))),
+export const saveSandboxSnapshotAtom = Atom.fn((input: RpcRequest<"sandboxes.saveSnapshot">) =>
+  call("sandboxes.saveSnapshot", input).pipe(
+    Effect.tap(() => Atom.refresh(sandboxOptionsAtom(input.sandbox.provider))),
+  ),
 )
 
-export const connectBoatMachineAtom = Atom.fn((input: RpcRequest<"boatMachines.connect">) =>
-  call("boatMachines.connect", input).pipe(
+export const connectSandboxMachineAtom = Atom.fn((input: RpcRequest<"sandboxes.connect">) =>
+  call("sandboxes.connect", input).pipe(
+    Effect.tap(() => Atom.refresh(sandboxAccountsAtom)),
     Effect.tap(() => Atom.refresh(environmentsAtom)),
-    Effect.tap(() => Atom.refresh(boatMachineOptionsAtom)),
+    Effect.tap(() => Atom.refresh(relayMachinesAtom)),
+  ),
+)
+
+export const sandboxThreadAtom = Atom.fn((input: RpcRequest<"sandboxes.forThread">) =>
+  call("sandboxes.forThread", input).pipe(
+    Effect.tap(() => Atom.refresh(sandboxAccountsAtom)),
+    Effect.tap(() => Atom.refresh(environmentsAtom)),
+    Effect.tap(() => Atom.refresh(projectsAtom)),
     Effect.tap(() => Atom.refresh(relayMachinesAtom)),
   ),
 )

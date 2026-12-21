@@ -183,7 +183,7 @@ function JumpToLatest({
           atEnd && "pointer-events-none scale-90 opacity-0 motion-safe:translate-y-2",
         )}
       >
-        {streaming && (
+        {streaming && !atEnd && (
           <span
             aria-hidden
             className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary motion-reduce:animate-none"

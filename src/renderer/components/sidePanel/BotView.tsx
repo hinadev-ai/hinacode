@@ -6,7 +6,7 @@ import { type BotItem, type BotItemStatus, isBotItemOpen, type Thread } from "..
 import { useShallow } from "zustand/react/shallow"
 import { useThreadEnvironment } from "../../lib/environments.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
-import { answerBotAtom, botItemsAtom, type EnvironmentId } from "../../lib/rpc.ts"
+import { answerBotAtom, botItemsAtom, type EnvironmentId, projectsAtom } from "../../lib/rpc.ts"
 import { m } from "../../paraglide/messages.js"
 import { selectThreadsStartedByBot, useThreads } from "../../stores/threads.ts"
 import { useUi } from "../../stores/ui.ts"
@@ -16,6 +16,7 @@ import { Button } from "../ui/button.tsx"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx"
 import { FieldError } from "../ui/field.tsx"
 import { Textarea } from "../ui/textarea.tsx"
+import { BotConnections } from "./BotConnections.tsx"
 import { Section, ViewBody } from "./Section.tsx"
 import { ChevronRightIcon } from "@hinacode/icons"
 
@@ -33,6 +34,9 @@ export function BotView({ thread }: { thread: Thread }) {
   const refresh = useAtomRefresh(botItemsAtom(environment, thread.projectId))
   const items = AsyncResult.getOrElse(result, () => noItems)
   const started = useThreads(useShallow(selectThreadsStartedByBot(thread.projectId)))
+  const botName =
+    AsyncResult.getOrElse(useAtomValue(projectsAtom), () => []).find((project) => project.id === thread.projectId)
+      ?.name ?? ""
 
   return (
     <ViewBody>
@@ -63,6 +67,7 @@ export function BotView({ thread }: { thread: Thread }) {
           />
         </Section>
       )}
+      <BotConnections projectId={thread.projectId} botName={botName} environment={environment} />
     </ViewBody>
   )
 }
