@@ -8,6 +8,8 @@ import {
   mentionableArtifacts,
   mentionableThreads,
   parseMention,
+  SECRET_NAME,
+  secretMention,
   terminalMention,
   threadMention,
 } from "./mentions.ts"
@@ -111,6 +113,16 @@ describe("parseMention", () => {
     expect(parseMention("@src/main.ts")).toBeNull()
     expect(parseMention("@terminal:t-1.")).toBeNull()
     expect(parseMention(artifactMention("k3x9q2m7a1bz"))).toStrictEqual({ kind: "artifact", id: "k3x9q2m7a1bz" })
+    expect(parseMention(secretMention("OPENAI_API_KEY"))).toStrictEqual({ kind: "secret", id: "OPENAI_API_KEY" })
+  })
+
+  test("SECRET_NAME takes names the mention can carry whole", () => {
+    for (const name of ["OPENAI_API_KEY", "stripe-live", "a", "K".repeat(64)]) {
+      expect(SECRET_NAME.test(name)).toBe(true)
+      expect(parseMention(secretMention(name))?.id).toBe(name)
+    }
+    for (const name of ["", "_KEY", "has space", "demo.token", "K".repeat(65)])
+      expect(SECRET_NAME.test(name)).toBe(false)
   })
 
   test("MENTION finds both kinds in running text", () => {

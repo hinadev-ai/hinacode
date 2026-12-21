@@ -39,15 +39,19 @@ const threadIdFromPathname = (pathname: string): string | null => {
   }
 }
 
-const useTraySummary = () => {
+const useTraySummary = (scope: "app" | "inbox") => {
   const now = useNow()
-  const threads = useThreads(useShallow(selectAwakeThreads(now)))
+  const awake = useThreads(useShallow(selectAwakeThreads(now)))
   const unseen = useUnseen((state) => state.byThreadId)
   const background = useBackgroundTasks((state) => state.byThreadId)
   const activity = useActivity((state) => state.byThreadId)
   const links = usePullRequests((state) => state.byThreadId)
   const locale = useLocale((state) => state.locale)
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
+  const threads =
+    scope === "app"
+      ? awake
+      : awake.filter((thread) => projects.some((project) => project.id === thread.projectId && project.kind !== "bot"))
   const asking = useAtomValue(askingBotsAtom)
   const pullRequests = useAtomValue(
     pullRequestAttentionsAtom(
@@ -113,8 +117,8 @@ const useTraySummary = () => {
   }
 }
 
-export function useAttentionCount() {
-  return useTraySummary().attentionCount
+export function useInboxCount() {
+  return useTraySummary("inbox").attentionCount
 }
 
 export const handleNotificationReply = (threadId: string, reply: string) => {
@@ -145,7 +149,7 @@ export const handleNotificationAction = (threadId: string, actionIndex: number) 
 }
 
 export function DockBadge() {
-  const summary = useTraySummary()
+  const summary = useTraySummary("app")
   const count = summary.attentionCount
   const trayPayload = JSON.stringify(summary)
 

@@ -584,6 +584,8 @@ const handlers: Handlers = {
   "questions.respond": ({ requestId, answers }) =>
     AgentRunner.use((runner) => runner.respondQuestion(requestId, answers)),
   "secrets.respond": ({ requestId, value }) => AgentRunner.use((runner) => runner.respondSecret(requestId, value)),
+  "secrets.attach": ({ threadId, name, value }) =>
+    AgentRunner.use((runner) => Effect.asVoid(runner.saveSecret(threadId, name, value))),
 
   "secrets.has": ({ name }) => Secrets.use((secrets) => secrets.has(name)),
   "secrets.storage": () => Secrets.use((secrets) => Effect.succeed(secrets.backend)),
@@ -741,6 +743,12 @@ const handlers: Handlers = {
   "bots.forget": (input) => BotConnectors.use((connectors) => connectors.forget(input)),
   "artifacts.list": () => Artifacts.use((artifacts) => artifacts.list),
   "artifacts.file": ({ id, path }) => Artifacts.use((artifacts) => artifacts.preview(id, path)),
+  "artifacts.preview": ({ id, scheme }) =>
+    Effect.gen(function* () {
+      const artifacts = yield* Artifacts
+      const inspector = yield* ArtifactInspector
+      return yield* artifacts.artifactPreview(id, scheme, (entry) => inspector.capturePreview(id, entry, scheme))
+    }),
   "artifacts.delete": ({ id }) => Artifacts.use((artifacts) => artifacts.remove(id)),
   "artifacts.readDocument": ({ id }) => Artifacts.use((artifacts) => artifacts.readDocument(id)),
   "artifacts.saveDocument": (input) => Artifacts.use((artifacts) => artifacts.saveDocument(input)),

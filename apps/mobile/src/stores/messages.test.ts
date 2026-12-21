@@ -410,7 +410,7 @@ describe("earlier pages", () => {
 describe("streaming isolation and todo tracking", () => {
   watchThreadInEachTest()
 
-  it("keeps messageIds reference stable on in-place updates and defers continuation text deltas until flush or completion", async () => {
+  it("keeps messageIds reference stable on in-place updates and batches continuation text deltas on the 100 ms window", async () => {
     vi.useFakeTimers()
     try {
       await loadReadyPage(1, [{ ...assistant("a"), completedAt: null, parts: [] }], false)
@@ -440,35 +440,48 @@ describe("streaming isolation and todo tracking", () => {
         seq: 3,
         event: { type: "text_delta", text: " world" },
       })
-      vi.advanceTimersByTime(500)
+      vi.advanceTimersByTime(50)
 
       const whileBuffered = history()
       if (whileBuffered?.status !== "ready") throw new Error("expected ready")
       expect(whileBuffered.byId.a?.parts).toEqual([{ type: "text", text: "Hello" }])
 
-      useMessages.getState().flush("t1")
-      const afterFlush = history()
-      if (afterFlush?.status !== "ready") throw new Error("expected ready")
-      expect(afterFlush.messageIds).toBe(initialIds)
-      expect(afterFlush.byId.a?.parts).toEqual([{ type: "text", text: "Hello world" }])
+      vi.advanceTimersByTime(50)
+      const afterSecondWindow = history()
+      if (afterSecondWindow?.status !== "ready") throw new Error("expected ready")
+      expect(afterSecondWindow.messageIds).toBe(initialIds)
+      expect(afterSecondWindow.todoVersion).toBe(initialTodoVersion)
+      expect(afterSecondWindow.byId.a?.parts).toEqual([{ type: "text", text: "Hello world" }])
 
       useMessages.getState().receive({
         type: "thread.event",
         threadId: "t1",
         seq: 4,
+        event: { type: "text_delta", text: " again" },
+      })
+      useMessages.getState().flush("t1")
+      const afterFlush = history()
+      if (afterFlush?.status !== "ready") throw new Error("expected ready")
+      expect(afterFlush.messageIds).toBe(initialIds)
+      expect(afterFlush.byId.a?.parts).toEqual([{ type: "text", text: "Hello world again" }])
+
+      useMessages.getState().receive({
+        type: "thread.event",
+        threadId: "t1",
+        seq: 5,
         event: { type: "text_delta", text: "!" },
       })
       useMessages.getState().receive({
         type: "thread.event",
         threadId: "t1",
-        seq: 5,
+        seq: 6,
         event: { type: "turn_completed" },
       })
 
       const completed = history()
       if (completed?.status !== "ready") throw new Error("expected ready")
       expect(completed.messageIds).toBe(initialIds)
-      expect(completed.byId.a?.parts).toEqual([{ type: "text", text: "Hello world!" }])
+      expect(completed.byId.a?.parts).toEqual([{ type: "text", text: "Hello world again!" }])
       expect(completed.byId.a?.completedAt).not.toBeNull()
     } finally {
       vi.useRealTimers()

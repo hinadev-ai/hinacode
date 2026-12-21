@@ -32,23 +32,29 @@ export function ThreadSidePanel({ thread, compact = false }: { thread: Thread; c
   const views = useSidePanelViews(useThreadEnvironment(thread.id)).filter(
     (view) => view.visible === undefined || (project !== undefined && view.visible(project)),
   )
-  const view = viewById(views, useUi(selectSidePanelView(thread.id)))
+  const bot = project?.kind === "bot"
+  const view = viewById(
+    views,
+    useUi((state) => (bot ? (state.sidePanelViews[thread.id] ?? "bot") : selectSidePanelView(thread.id)(state))),
+  )
   const expanded = useSidePanelExpanded() && !compact
   const shown = compact || open
   const panelId = `side-panel-${thread.id}`
 
   return (
     <aside
+      hidden={bot && !shown}
       aria-label={m.panel_label()}
       data-side-panel
       className={cn(
         "relative z-10 flex min-h-0 min-w-0 bg-background",
         compact ? "w-full flex-1" : "border-l border-border",
         expanded && "flex-1",
+        bot && "bg-sidebar-tint",
       )}
     >
       {shown && <ViewContent thread={thread} view={view} panelId={panelId} compact={compact} expanded={expanded} />}
-      <ActivityBar threadId={thread.id} views={views} selected={shown ? view.id : null} panelId={panelId} />
+      {!bot && <ActivityBar threadId={thread.id} views={views} selected={shown ? view.id : null} panelId={panelId} />}
     </aside>
   )
 }
@@ -87,7 +93,7 @@ function ViewContent({ thread, view, panelId, compact, expanded }: ViewContentPr
     <section
       ref={setRef}
       id={panelId}
-      role="tabpanel"
+      role={viewId === "bot" ? "region" : "tabpanel"}
       tabIndex={-1}
       aria-label={view.title()}
       data-workspace-pane={fills ? undefined : "side-panel"}

@@ -1,14 +1,12 @@
 import type { Thread } from "../../shared/domain.ts"
 import { useKeymap } from "../keybindings/useKeybindings.ts"
 import { callPromise } from "../lib/rpc.ts"
-import { canOpenThreadWindow, openThreadWindow } from "../lib/threadWindow.ts"
+import { openThreadWindow, opensInWindow } from "../lib/threadWindow.ts"
 import { m } from "../paraglide/messages.js"
 import { ChordKeys } from "./ChordKeys.tsx"
 import { Button } from "./ui/button.tsx"
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
 import { PipExitIcon, PipIcon } from "@hinacode/icons"
-
-export const opensInWindow = (thread: Thread) => canOpenThreadWindow() && thread.status !== "draft"
 
 export function ThreadWindowButton({ thread }: { thread: Thread }) {
   const chord = useKeymap()["thread.openWindow"]

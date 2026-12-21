@@ -16,7 +16,7 @@ Feature: Streaming Markdown
 
       [earlier]: https://example.com/earlier
       """
-    Then the reply shows Writing while its trailing text is incomplete
+    Then the unresolved reference "[Forward][later]" is shown as text
     When the agent appends Markdown
       """
 
@@ -27,7 +27,8 @@ Feature: Streaming Markdown
 
       [Backward][earlier]
       """
-    Then the reply shows Writing while its trailing text is incomplete
+    Then the Markdown link "Forward" points to "https://example.com/later"
+    And the Markdown link "Backward" points to "https://example.com/earlier"
     When the agent finishes its reply
     Then the Markdown link "Forward" points to "https://example.com/later"
     And the Markdown link "Backward" points to "https://example.com/earlier"
@@ -39,7 +40,7 @@ Feature: Streaming Markdown
       ```ts
       const answer =
       """
-    Then the reply shows Writing while its trailing text is incomplete
+    Then the code block contains "const answer ="
     When the agent appends Markdown
       """
        42
@@ -47,21 +48,22 @@ Feature: Streaming Markdown
 
       | Name | Value |
       """
-    Then the reply shows Writing while its trailing text is incomplete
+    Then the code block contains "const answer = 42"
+    And there is no Markdown table yet
     When the agent appends Markdown
       """
 
       | --- | --- |
       | answer | 4
       """
-    Then the reply shows Writing while its trailing text is incomplete
+    Then the Markdown table has a row "answer" with value "4"
     When the agent appends Markdown
       """
       2 |
 
       Finished **exactly**.
       """
-    Then the reply shows Writing while its trailing text is incomplete
+    Then the Markdown table has a row "answer" with value "42"
     When the agent finishes its reply
     Then the code block contains "const answer = 42"
     And the Markdown table has a row "answer" with value "42"
