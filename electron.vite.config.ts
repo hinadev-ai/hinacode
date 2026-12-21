@@ -2,7 +2,6 @@ import { createRequire, isBuiltin } from "node:module"
 import { resolve } from "node:path"
 import tailwindcss from "@tailwindcss/vite"
 import { defineConfig } from "electron-vite"
-import { withoutExcalidrawMermaid } from "./vite.excalidraw.ts"
 import { lazyLocales, paraglide } from "./vite.paraglide.ts"
 import { react } from "./vite.react.ts"
 
@@ -35,6 +34,6 @@ export default defineConfig({
     build: { minify: true },
     worker: { format: "es" },
     esbuild: process.env.HINACODE_KEEP_NAMES ? { keepNames: true } : undefined,
-    plugins: [react(), tailwindcss(), paraglide(), lazyLocales(), withoutExcalidrawMermaid()],
+    plugins: [react(), tailwindcss(), paraglide(), lazyLocales()],
   },
 })

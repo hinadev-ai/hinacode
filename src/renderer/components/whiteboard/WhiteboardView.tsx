@@ -1,8 +1,3 @@
-import { WHITEBOARD_FONT } from "./whiteboardFonts.ts"
-import { CaptureUpdateAction, Excalidraw, exportToBlob } from "@excalidraw/excalidraw"
-import type { ExcalidrawImperativeAPI, UIOptions } from "@excalidraw/excalidraw/types"
-import "@excalidraw/excalidraw/index.css"
-import "./whiteboard.css"
 import { useAtomValue } from "@effect/atom-react"
 import { FeedbackIcon } from "@hinacode/icons"
 import { AsyncResult, Atom } from "effect/reactivity"
@@ -22,13 +17,16 @@ import { readAsDataUrl } from "../../lib/dataUrl.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
 import { call, callPromise, type EnvironmentId, familyOf, onPushEvent } from "../../lib/rpc.ts"
 import { useClientSettings } from "../../lib/settings.ts"
-import { m } from "../../paraglide/messages.js"
-import { getLocale } from "../../paraglide/runtime.js"
 import { cn } from "../../lib/utils.ts"
+import { m } from "../../paraglide/messages.js"
 import { CommentsPane } from "../artifactComments/CommentsPane.tsx"
 import { loadedFeedback, useFeedback, useFeedbackActions } from "../artifactComments/feedback.ts"
 import { Button } from "../ui/button.tsx"
 import { Textarea } from "../ui/textarea.tsx"
+import { exportToPngBlob } from "./engine/export.ts"
+import { WhiteboardController } from "./engine/store.ts"
+import type { WhiteboardApi } from "./engine/types.ts"
+import { WhiteboardCanvasStage } from "./WhiteboardCanvasStage.tsx"
 import { anchorIds, elementsWithLabels } from "./whiteboardScene.ts"
 import { createWhiteboardSync, type SaveStatus, type WhiteboardSync } from "./whiteboardSync.ts"
 
@@ -36,11 +34,9 @@ const whiteboardAtom = familyOf((environment: EnvironmentId, id: string) =>
   Atom.make(call("artifacts.readWhiteboard", { id }, { environment })),
 )
 
-const UI_OPTIONS: Partial<UIOptions> = {
-  canvasActions: { loadScene: false, saveToActiveFile: false, export: false, saveAsImage: false, toggleTheme: null },
-}
+let activeWhiteboardApi: WhiteboardApi | null = null
 
-const EXCALIDRAW_LANGUAGES: Record<string, string> = { ja: "ja-JP", "zh-TW": "zh-TW", "zh-CN": "zh-CN" }
+export const currentWhiteboardApi = () => activeWhiteboardApi
 
 const loadFailed = (message: string) => (
   <p role="alert" className="p-4 text-xs wrap-anywhere text-destructive">
@@ -66,13 +62,13 @@ const keepHandledKeys = (element: HTMLDivElement | null) => {
   return () => element?.removeEventListener("keydown", stopHandled)
 }
 
-const selectAndScrollTo = (api: ExcalidrawImperativeAPI, ids: ReadonlyArray<string>) => {
+const selectAndScrollTo = (api: WhiteboardApi, ids: ReadonlyArray<string>) => {
   const wanted = new Set(ids)
   const targets = api.getSceneElements().filter((element) => wanted.has(element.id))
   if (targets.length === 0) return
   api.updateScene({
     appState: { selectedElementIds: Object.fromEntries(targets.map((element) => [element.id, true as const])) },
-    captureUpdate: CaptureUpdateAction.NEVER,
+    recordHistory: false,
   })
   api.scrollToContent(targets, { fitToViewport: true, viewportZoomFactor: 0.6, maxZoom: 1, animate: true })
 }
@@ -91,26 +87,59 @@ function WhiteboardCanvas({
 }) {
   const [status, setStatus] = useState<SaveStatus>({ type: "saved" })
   const [selection, setSelection] = useState<ReadonlyArray<string>>([])
-  const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null)
-  const [fitted, setFitted] = useState(false)
   const [comments, setComments] = useState<{ open: boolean; focused: string | null }>({ open: false, focused: null })
   const canvasColumn = useRef<HTMLDivElement>(null)
+  const fittedRef = useRef(false)
   const elementsToShow = useRef<ReadonlyArray<string> | null>(null)
   const feedback = useFeedback(artifact)
   const actions = useFeedbackActions(artifact)
   const openCount = loadedFeedback(feedback).comments.filter((comment) => !comment.resolved).length
   const { scheme } = useTheme(useClientSettings().appearance.theme)
-  const [sync] = useState(() =>
-    createWhiteboardSync({
+
+  const [session] = useState(() => {
+    const sync = createWhiteboardSync({
       id: artifact.id,
       environment: artifact.environmentId ?? null,
       loaded,
       onStatus: setStatus,
-    }),
-  )
+    })
+    const controller = new WhiteboardController({
+      elements: sync.initial.elements,
+      files: sync.initial.files,
+      theme: scheme,
+    })
+    const api = controller.getApi()
+    return { sync, controller, api }
+  })
 
   useEffect(() => {
+    const { sync, controller, api } = session
+    activeWhiteboardApi = api
+    const fitIfReady = (elements: ReturnType<WhiteboardApi["getSceneElementsIncludingDeleted"]>, width: number) => {
+      if (!fittedRef.current && width > 0) {
+        fittedRef.current = true
+        api.scrollToContent(elements, {
+          fitToViewport: true,
+          viewportZoomFactor: 0.9,
+          maxZoom: 1,
+          animate: false,
+        })
+      }
+    }
+    controller.setChangeHandler((elements, appState, files) => {
+      fitIfReady(elements, appState.width)
+      const shown = elementsToShow.current
+      if (shown !== null && appState.width > 0) {
+        elementsToShow.current = null
+        selectAndScrollTo(api, shown)
+      }
+      sync.changed(elements, appState, files)
+      const selected = Object.keys(appState.selectedElementIds)
+      setSelection((current) => (sameIds(current, selected) ? current : selected))
+    })
     sync.open()
+    sync.attach(api)
+    fitIfReady(api.getSceneElementsIncludingDeleted(), api.getAppState().width)
     const stop = onPushEvent((event) => {
       if (event.type === "artifact.updated" && event.artifact.id === artifact.id)
         sync.published(event.artifact.revision)
@@ -118,12 +147,14 @@ function WhiteboardCanvas({
     return () => {
       stop()
       sync.close()
+      controller.destroy()
+      if (activeWhiteboardApi === api) activeWhiteboardApi = null
     }
-  }, [artifact.id, sync])
+  }, [artifact.id, session])
 
   const showElements = (comment: ArtifactComment) => {
-    if (api === null || comment.anchor.kind !== "elements") return
-    if (canvasColumn.current?.checkVisibility() === true) return selectAndScrollTo(api, comment.anchor.ids)
+    if (comment.anchor.kind !== "elements") return
+    if (canvasColumn.current?.checkVisibility() === true) return selectAndScrollTo(session.api, comment.anchor.ids)
     elementsToShow.current = comment.anchor.ids
     startTransition(() => setComments({ open: false, focused: null }))
   }
@@ -139,40 +170,7 @@ function WhiteboardCanvas({
           className={cn("relative min-h-0 min-w-0 flex-1", comments.open && "@max-2xl:hidden")}
         >
           <div data-whiteboard className="absolute inset-0 bg-background">
-            <Excalidraw
-              initialData={{
-                elements: sync.initial.elements,
-                files: sync.initial.files,
-                appState: { viewBackgroundColor: "transparent", currentItemFontFamily: WHITEBOARD_FONT },
-              }}
-              excalidrawAPI={(created) => {
-                sync.attach(created)
-                setApi(created)
-              }}
-              onChange={(elements, appState, files) => {
-                if (!fitted && api !== null && appState.width > 0) {
-                  api.scrollToContent(elements, {
-                    fitToViewport: true,
-                    viewportZoomFactor: 0.9,
-                    maxZoom: 1,
-                    animate: false,
-                  })
-                  setFitted(true)
-                }
-                const shown = elementsToShow.current
-                if (shown !== null && api !== null && appState.width > 0) {
-                  elementsToShow.current = null
-                  selectAndScrollTo(api, shown)
-                }
-                sync.changed(elements, appState, files)
-                const selected = Object.keys(appState.selectedElementIds)
-                setSelection((current) => (sameIds(current, selected) ? current : selected))
-              }}
-              theme={scheme}
-              langCode={EXCALIDRAW_LANGUAGES[getLocale()] ?? "en"}
-              UIOptions={UI_OPTIONS}
-              aiEnabled={false}
-            />
+            <WhiteboardCanvasStage title={artifact.title} controller={session.controller} theme={scheme} />
           </div>
         </div>
         {comments.open && (
@@ -204,8 +202,8 @@ function WhiteboardCanvas({
         threadId={threadId}
         artifact={artifact}
         status={status}
-        sync={sync}
-        api={selection.length === 0 ? null : api}
+        sync={session.sync}
+        api={selection.length === 0 ? null : session.api}
       />
     </div>
   )
@@ -234,25 +232,20 @@ const askAboutSelection = async ({
   threadId: string
   artifact: Artifact
   sync: WhiteboardSync
-  api: ExcalidrawImperativeAPI
+  api: WhiteboardApi
   body: string
 }) => {
   const elements = api.getSceneElementsIncludingDeleted()
   const ids = anchorIds(Object.keys(api.getAppState().selectedElementIds), elements)
   if (ids.length === 0) return
   if ((await sync.save()) === null) throw new Error(m.documents_not_saved())
-  const image = await exportToBlob({
+  const image = await exportToPngBlob({
     elements: elementsWithLabels(ids, elements),
-    appState: {
-      ...api.getAppState(),
-      exportBackground: true,
-      exportEmbedScene: false,
-      viewBackgroundColor: "#ffffff",
-      exportWithDarkMode: api.getAppState().theme === "dark",
-    },
     files: api.getFiles(),
-    mimeType: "image/png",
-    exportPadding: 16,
+    darkMode: api.getAppState().theme === "dark",
+    padding: 16,
+    exportBackground: true,
+    scale: 2,
   })
   const attachment = await callPromise("attachments.stage", {
     threadId: artifact.threadId ?? threadId,
@@ -284,7 +277,7 @@ function WhiteboardFooter({
   artifact: Artifact
   status: SaveStatus
   sync: WhiteboardSync
-  api: ExcalidrawImperativeAPI | null
+  api: WhiteboardApi | null
   comments: ReactNode
 }) {
   const [asking, setAsking] = useState(false)

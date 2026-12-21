@@ -1,5 +1,6 @@
 import { Schema } from "effect"
-import { FONT_FAMILY } from "@excalidraw/excalidraw"
+import { type CanvasAppState, resolveFontStack, WHITEBOARD_FONT } from "./engine/types.ts"
+import { currentWhiteboardApi } from "./WhiteboardView.tsx"
 import { beforeEach, expect, test, vi } from "vitest"
 import { cdp, page, userEvent } from "vitest/browser"
 import { StrictMode } from "react"
@@ -101,25 +102,15 @@ const push = (event: typeof PushEvent.Encoded) => {
   for (const listener of listeners) listener(event)
 }
 
-type Scene = ReadonlyArray<{
-  id: string
-  type: string
-  containerId?: string | null
-  isDeleted?: boolean
-  fontFamily?: number
-}>
-
-type ViewState = {
-  selectedElementIds: Record<string, true>
-  scrollX: number
-  scrollY: number
-  width: number
-  height: number
-  zoom: { value: number }
+const editor = () => {
+  const api = currentWhiteboardApi()
+  if (api === null) return undefined
+  return {
+    elements: api.getSceneElementsIncludingDeleted(),
+    state: api.getAppState(),
+    setState: (state: Partial<CanvasAppState>) => api.updateScene({ appState: state, recordHistory: false }),
+  }
 }
-type Editor = { elements: Scene; state: ViewState; setState: (state: Partial<ViewState>) => void }
-
-const editor = () => (window as unknown as { h?: Editor }).h
 
 const sceneOnCanvas = () => (editor()?.elements ?? []).filter((element) => !element.isDeleted)
 
@@ -152,8 +143,8 @@ const openBoard = async (width = 800) => {
 }
 
 const selectAll = async () => {
-  const canvas = document.querySelector("canvas.interactive")!.getBoundingClientRect()
-  await userEvent.click(page.elementLocator(document.querySelector("canvas.interactive")!), {
+  const canvas = document.querySelector("canvas[data-whiteboard-canvas]")!.getBoundingClientRect()
+  await userEvent.click(page.elementLocator(document.querySelector("canvas[data-whiteboard-canvas]")!), {
     position: { x: 30, y: canvas.height / 2 },
   })
   const mod = /Mac/.test(navigator.platform) ? 4 : 2
@@ -176,10 +167,8 @@ test("draws text in the app font and keeps Excalidraw's fonts off the page", asy
   await openBoard()
 
   const labels = sceneOnCanvas().filter((element) => element.type === "text")
-  expect(labels.map((label) => label.fontFamily)).toEqual([FONT_FAMILY.Helvetica, FONT_FAMILY.Helvetica])
-  const context = document.createElement("canvas").getContext("2d")!
-  context.font = "20px Helvetica, Xiaolai, Segoe UI Emoji"
-  expect(context.font).toContain("DM Sans Variable")
+  expect(labels.map((label) => label.fontFamily)).toEqual([WHITEBOARD_FONT, WHITEBOARD_FONT])
+  expect(resolveFontStack(WHITEBOARD_FONT)).toContain("DM Sans Variable")
   const families = [...document.fonts].map((face) => face.family.replaceAll('"', ""))
   expect(families).not.toContain("Excalifont")
   expect(families).not.toContain("Xiaolai")
@@ -415,7 +404,7 @@ test("scrolls a narrow board to a comment's elements after the comments make way
 })
 
 const drag = async (from: { x: number; y: number }, to: { x: number; y: number }) => {
-  const canvas = document.querySelector("canvas.interactive")!
+  const canvas = document.querySelector("canvas[data-whiteboard-canvas]")!
   const box = canvas.getBoundingClientRect()
   const at = ({ x, y }: { x: number; y: number }, buttons: number) => ({
     clientX: box.left + x,
@@ -446,7 +435,7 @@ test("opens an empty board at full size and saves the first drawing without movi
   expect(editor()?.state.zoom.value).toBe(1)
   const before = viewOf()
 
-  await userEvent.click(page.elementLocator(document.querySelector("canvas.interactive")!), {
+  await userEvent.click(page.elementLocator(document.querySelector("canvas[data-whiteboard-canvas]")!), {
     position: { x: 100, y: 100 },
   })
   await userEvent.keyboard("r")
@@ -456,4 +445,55 @@ test("opens an empty board at full size and saves the first drawing without movi
   expect(saves[0]?.baseRevision).toBe(1)
   expect(saves[0]?.scene.elements).toEqual([expect.objectContaining({ type: "rectangle", width: 160, height: 100 })])
   expect(viewOf()).toBe(before)
+})
+
+test("supports toolbar tools, inline text editing, style panel, undo/redo, grid toggle, and zoom controls", async () => {
+  stored = { version: 1, revision: 1, scene: { elements: [] } }
+  await render(
+    <div style={{ width: 960, height: 640, display: "flex", flexDirection: "column" }}>
+      <ArtifactsView thread={thread} />
+    </div>,
+  )
+  await expect.poll(() => editor()?.state.width ?? 0, { timeout: 15_000 }).toBeGreaterThan(0)
+
+  await page.getByRole("button", { name: "Rectangle" }).click()
+  await drag({ x: 260, y: 160 }, { x: 420, y: 260 })
+  await expect.poll(() => sceneOnCanvas().filter((el) => el.type === "rectangle").length).toBe(1)
+
+  await expect.element(page.getByRole("complementary", { name: "Style options" })).toBeInTheDocument()
+  await page.getByRole("button", { name: "#a5d8ff" }).click()
+  await page.getByRole("button", { name: "Hachure" }).click()
+  const rect = sceneOnCanvas().find((el) => el.type === "rectangle")!
+  expect(rect.backgroundColor).toBe("#a5d8ff")
+  expect(rect.fillStyle).toBe("hachure")
+
+  await page.getByRole("button", { name: "Undo" }).click()
+  expect(sceneOnCanvas().find((el) => el.type === "rectangle")?.fillStyle).toBe("solid")
+  await page.getByRole("button", { name: "Redo" }).click()
+  expect(sceneOnCanvas().find((el) => el.type === "rectangle")?.fillStyle).toBe("hachure")
+
+  await page.getByRole("button", { name: "Zoom in" }).click()
+  expect(editor()?.state.zoom.value).toBeGreaterThan(1)
+  await page.getByRole("button", { name: "Reset zoom" }).click()
+  expect(editor()?.state.zoom.value).toBe(1)
+
+  await page.getByRole("button", { name: "Toggle grid" }).click()
+  expect(editor()?.state.gridEnabled).toBe(true)
+
+  const canvas = document.querySelector("canvas[data-whiteboard-canvas]")!
+  const box = canvas.getBoundingClientRect()
+  canvas.dispatchEvent(
+    new MouseEvent("dblclick", {
+      clientX: box.left + 340,
+      clientY: box.top + 210,
+      bubbles: true,
+    }),
+  )
+  const textEditor = page.getByRole("textbox", { name: "Edit text" })
+  await expect.element(textEditor).toBeInTheDocument()
+  await userEvent.type(textEditor, "Checkout")
+  await userEvent.keyboard("{Escape}")
+  await expect
+    .poll(() => sceneOnCanvas().find((el) => el.type === "text" && el.containerId === rect.id))
+    .toMatchObject({ text: "Checkout" })
 })

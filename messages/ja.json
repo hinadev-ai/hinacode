@@ -116,8 +116,13 @@
   "scheduled_cancel": "予約を取り消す",
   "queue_attachments": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "添付ファイル {count} 件",
         "countPlural=other": "添付ファイル {count} 件"
@@ -642,8 +647,13 @@
   "explorer_delete_confirm": "削除",
   "agents_running_count": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 件実行中",
         "countPlural=other": "{count} 件実行中"
@@ -812,8 +822,13 @@
   "project_delete_title": "「{project}」を削除しますか？",
   "project_delete_body": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 件のスレッドが、メッセージ履歴およびリンクされたプルリクエストとともに削除されます。ディスク上のフォルダ自体は保持されます。この操作は取り消せません。",
         "countPlural=other": "{count} 件のスレッドが、メッセージ履歴およびリンクされたプルリクエストとともに削除されます。ディスク上のフォルダ自体は保持されます。この操作は取り消せません。"
@@ -823,8 +838,13 @@
   "project_delete_body_empty": "ディスク上のフォルダ自体は保持されます。この操作は取り消せません。",
   "project_delete_worktrees": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 個のワークツリーが存在します。",
         "countPlural=other": "{count} 個のワークツリーが存在します。"
@@ -850,8 +870,13 @@
   "worktree_remove_branch": "ブランチ {branch} は {base} にマージ済みの場合のみ削除されます。",
   "worktree_remove_threads": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 件のスレッドが使っています。メッセージは残り、次のターンからプロジェクトのフォルダで動きます。",
         "countPlural=other": "{count} 件のスレッドが使っています。メッセージは残り、次のターンからプロジェクトのフォルダで動きます。"
@@ -1007,8 +1032,13 @@
   "diff_large_show": "差分を表示",
   "diff_summary": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 個のファイルを変更",
         "countPlural=other": "{count} 個のファイルを変更"
@@ -1063,8 +1093,13 @@
   "pr_address_review": "エージェントに対応を依頼",
   "pr_checks_failing_count": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 件のチェックが失敗しています。",
         "countPlural=other": "{count} 件のチェックが失敗しています。"
@@ -1083,8 +1118,13 @@
   "pr_checks": "チェックステータス",
   "pr_checks_skipped_count": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 件スキップ",
         "countPlural=other": "{count} 件スキップ"
@@ -1197,8 +1237,13 @@
   "remote_status_listening_private": "ローカルネットワークと Tailscale のポート {port} で待機中",
   "remote_status_connected": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 台のデバイスが接続中",
         "countPlural=other": "{count} 台のデバイスが接続中"
@@ -1242,8 +1287,13 @@
   "remote_devices_empty": "ペアリング済みのデバイスはまだありません。",
   "remote_devices_waiting": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 台のデバイスが承認を待っています",
         "countPlural=other": "{count} 台のデバイスが承認を待っています"
@@ -1447,8 +1497,13 @@
   "activity_duration_hours": "{hours} 時間 {minutes} 分",
   "tool_commands_failed": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 件失敗",
         "countPlural=other": "{count} 件失敗"
@@ -1457,8 +1512,13 @@
   ],
   "tool_commands_denied": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 件拒否",
         "countPlural=other": "{count} 件拒否"
@@ -1717,8 +1777,13 @@
   "environment_relay_signing_in": "ブラウザで続行してください…",
   "environment_relay_machines": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 台のマシン",
         "countPlural=other": "{count} 台のマシン"
@@ -2307,8 +2372,13 @@
   "pr_code_too_large": "このプルリクエストは大きすぎて表示できません。GitHub は 20,000 行または 300 ファイルを超える差分を返さないため、ファイル一覧とガイドはありません。",
   "pr_code_summary": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 件のファイルを変更",
         "countPlural=other": "{count} 件のファイルを変更"
@@ -2330,8 +2400,13 @@
   "guide_written_by": "{model} が {commit} 時点で作成",
   "guide_group_files": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} ファイル",
         "countPlural=other": "{count} ファイル"
@@ -2365,8 +2440,13 @@
   "resources_disk": "ディスク",
   "resources_working": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 件のエージェントが作業中",
         "countPlural=other": "{count} 件のエージェントが作業中"
@@ -2376,8 +2456,13 @@
   "resources_idle": "作業中のエージェントなし",
   "resources_cores": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} コア",
         "countPlural=other": "{count} コア"
@@ -2418,8 +2503,13 @@
   "artifacts_version": "v{version}",
   "artifacts_problems": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "このページで {count} 件の問題",
         "countPlural=other": "このページで {count} 件の問題"
@@ -2487,8 +2577,13 @@
   "documents_chart_invalid": "このグラフは描画できません：{message}",
   "documents_chart_rows": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 行",
         "countPlural=other": "{count} 行"
@@ -2566,8 +2661,13 @@
   "comments_load_failed": "コメントを読み込めませんでした: {message}",
   "comments_elements": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 個の要素",
         "countPlural=other": "{count} 個の要素"
@@ -2581,8 +2681,13 @@
   "comments_empty": "コメントはまだありません",
   "comments_resolved": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "解決済み {count} 件",
         "countPlural=other": "解決済み {count} 件"
@@ -2747,8 +2852,13 @@
   "attachment_device_identifier": "識別子",
   "devices_slim_tooltip": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=other": "{count} 個のバックグラウンドサービスを停止済み"
       }
@@ -3089,8 +3199,13 @@
   "pr_submitted_comment": "レビューを送信しました",
   "pr_review_pending_count": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "保留中のコメント {count} 件",
         "countPlural=other": "保留中のコメント {count} 件"
@@ -3107,8 +3222,13 @@
   "pr_thread_resolved": "解決済み",
   "pr_thread_comment_count": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "コメント {count} 件",
         "countPlural=other": "コメント {count} 件"
@@ -3450,5 +3570,106 @@
   "settings_notification_chime_preview": "サウンドを試聴",
   "settings_notification_chime_completed": "完了",
   "settings_notification_chime_input": "入力待ち",
-  "settings_notification_chime_failed": "失敗"
+  "settings_notification_chime_failed": "失敗",
+  "whiteboard_toolbar": "ホワイトボードツール",
+  "whiteboard_tool_hand": "手のひら（パン）",
+  "whiteboard_tool_selection": "選択",
+  "whiteboard_tool_rectangle": "四角形",
+  "whiteboard_tool_diamond": "ひし形",
+  "whiteboard_tool_ellipse": "楕円",
+  "whiteboard_tool_arrow": "矢印",
+  "whiteboard_tool_line": "線",
+  "whiteboard_tool_freedraw": "フリーハンド",
+  "whiteboard_tool_text": "テキスト",
+  "whiteboard_tool_frame": "フレーム",
+  "whiteboard_tool_image": "画像を挿入",
+  "whiteboard_tool_eraser": "消しゴム",
+  "whiteboard_tool_lock": "選択中のツールを維持",
+  "whiteboard_style_panel": "スタイル設定",
+  "whiteboard_style_toggle": "スタイルパネル切替",
+  "whiteboard_style_stroke": "線色",
+  "whiteboard_style_fill": "背景色",
+  "whiteboard_style_fill_style": "塗りスタイル",
+  "whiteboard_style_fill_solid": "ベタ塗り",
+  "whiteboard_style_fill_hachure": "斜線",
+  "whiteboard_style_fill_cross_hatch": "網掛け",
+  "whiteboard_style_stroke_width": "線の太さ",
+  "whiteboard_style_stroke_thin": "細",
+  "whiteboard_style_stroke_medium": "中",
+  "whiteboard_style_stroke_bold": "太",
+  "whiteboard_style_stroke_style": "線種",
+  "whiteboard_style_solid": "実線",
+  "whiteboard_style_dashed": "破線",
+  "whiteboard_style_dotted": "点線",
+  "whiteboard_style_sloppiness": "手描き感",
+  "whiteboard_style_architect": "整然",
+  "whiteboard_style_artist": "手描き",
+  "whiteboard_style_cartoonist": "ラフ",
+  "whiteboard_style_edges": "角の丸み",
+  "whiteboard_style_sharp": "角張り",
+  "whiteboard_style_rounded": "角丸",
+  "whiteboard_style_arrow_type": "矢印の経路",
+  "whiteboard_style_arrow_straight": "直線",
+  "whiteboard_style_arrow_curved": "曲線",
+  "whiteboard_style_arrow_elbow": "折れ線",
+  "whiteboard_style_arrowheads": "矢印の先端",
+  "whiteboard_style_arrowhead_start": "始点",
+  "whiteboard_style_arrowhead_end": "終点",
+  "whiteboard_style_arrowhead_none": "なし",
+  "whiteboard_style_arrowhead_arrow": "矢印",
+  "whiteboard_style_arrowhead_triangle": "三角",
+  "whiteboard_style_arrowhead_bar": "バー",
+  "whiteboard_style_arrowhead_dot": "ドット",
+  "whiteboard_style_arrowhead_diamond": "ひし形",
+  "whiteboard_style_font_family": "フォント",
+  "whiteboard_style_font_sans": "ゴシック",
+  "whiteboard_style_font_hand": "手書き",
+  "whiteboard_style_font_mono": "等幅",
+  "whiteboard_style_font_size": "文字サイズ",
+  "whiteboard_style_text_align": "文字揃え",
+  "whiteboard_style_align_left": "左揃え",
+  "whiteboard_style_align_center": "中央揃え",
+  "whiteboard_style_align_right": "右揃え",
+  "whiteboard_style_opacity": "不透明度",
+  "whiteboard_style_layers": "重なり順",
+  "whiteboard_layer_back": "最背面へ",
+  "whiteboard_layer_backward": "背面へ",
+  "whiteboard_layer_forward": "前面へ",
+  "whiteboard_layer_front": "最前面へ",
+  "whiteboard_style_align": "整列",
+  "whiteboard_align_left": "左端揃え",
+  "whiteboard_align_center_x": "水平中央揃え",
+  "whiteboard_align_right": "右端揃え",
+  "whiteboard_align_top": "上端揃え",
+  "whiteboard_align_center_y": "垂直中央揃え",
+  "whiteboard_align_bottom": "下端揃え",
+  "whiteboard_distribute_h": "水平に均等配置",
+  "whiteboard_distribute_v": "垂直に均等配置",
+  "whiteboard_style_actions": "操作",
+  "whiteboard_action_group": "グループ化",
+  "whiteboard_action_ungroup": "グループ解除",
+  "whiteboard_action_lock": "ロック",
+  "whiteboard_action_unlock": "ロック解除",
+  "whiteboard_action_duplicate": "複製",
+  "whiteboard_action_delete": "削除",
+  "whiteboard_action_copy": "コピー",
+  "whiteboard_action_cut": "切り取り",
+  "whiteboard_action_paste": "貼り付け",
+  "whiteboard_action_select_all": "すべて選択",
+  "whiteboard_undo": "元に戻す",
+  "whiteboard_redo": "やり直す",
+  "whiteboard_zoom_out": "縮小",
+  "whiteboard_zoom_in": "拡大",
+  "whiteboard_zoom_reset": "ズームをリセット",
+  "whiteboard_fit_view": "全体を表示",
+  "whiteboard_toggle_grid": "グリッド表示",
+  "whiteboard_export": "エクスポート",
+  "whiteboard_export_png": "PNG で書き出し",
+  "whiteboard_export_svg": "SVG で書き出し",
+  "whiteboard_export_selection_png": "選択範囲を PNG で書き出し",
+  "whiteboard_export_selection_svg": "選択範囲を SVG で書き出し",
+  "whiteboard_custom_color": "カスタム色",
+  "whiteboard_transparent": "透明",
+  "whiteboard_canvas_label": "ホワイトボードキャンバス",
+  "whiteboard_edit_text": "テキストを編集"
 }

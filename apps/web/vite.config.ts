@@ -1,7 +1,6 @@
 import { resolve } from "node:path"
 import tailwindcss from "@tailwindcss/vite"
 import { defineConfig, type Plugin } from "vite"
-import { withoutExcalidrawMermaid } from "../../vite.excalidraw.ts"
 import { lazyLocales, paraglide } from "../../vite.paraglide.ts"
 import { react } from "../../vite.react.ts"
 
@@ -41,7 +40,7 @@ export default defineConfig({
   root: import.meta.dirname,
   envDir: import.meta.dirname,
   resolve: { alias: { "@": resolve(repo, "src/renderer") } },
-  plugins: [react(), tailwindcss(), paraglide(), lazyLocales(), withoutExcalidrawMermaid(), contentSecurityPolicy()],
+  plugins: [react(), tailwindcss(), paraglide(), lazyLocales(), contentSecurityPolicy()],
   build: { outDir: resolve(import.meta.dirname, "dist"), emptyOutDir: true, target: "es2024" },
   worker: { format: "es" },
   server: { host: true, port: 4420, strictPort: true, fs: { allow: [repo] } },

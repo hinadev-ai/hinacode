@@ -1,10 +1,8 @@
-import { CaptureUpdateAction, hashElementsVersion } from "@excalidraw/excalidraw"
-import type { OrderedExcalidrawElement } from "@excalidraw/excalidraw/element/types"
-import type { AppState, BinaryFileData, BinaryFiles, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types"
 import type { WhiteboardContent, WhiteboardScene } from "../../../shared/artifact.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
 import { callPromise, type EnvironmentId } from "../../lib/rpc.ts"
-import { mergeScene } from "./excalidrawScene.ts"
+import { hashElementsVersion, mergeScene } from "./engine/scene.ts"
+import type { BinaryFileData, BinaryFiles, BoardElement, CanvasAppState, WhiteboardApi } from "./engine/types.ts"
 import { EMPTY_SNAPSHOT, savedSnapshot, type Snapshot } from "./whiteboardScene.ts"
 
 const SAVE_DELAY_MS = 500
@@ -19,9 +17,9 @@ export type SaveStatus =
 
 export type WhiteboardSync = ReturnType<typeof createWhiteboardSync>
 
-type Board = { readonly elements: ReadonlyArray<OrderedExcalidrawElement>; readonly files: BinaryFiles }
+type Board = { readonly elements: readonly BoardElement[]; readonly files: BinaryFiles }
 
-type Canvas = Board & { readonly appState: AppState }
+type Canvas = Board & { readonly appState: CanvasAppState }
 
 type Draft = Board & {
   readonly revision: number
@@ -31,9 +29,9 @@ type Draft = Board & {
 
 const unsavedWhiteboards = new Map<string, Draft>()
 
-const filesOf = (scene: WhiteboardScene) => (scene.files ?? {}) as BinaryFiles
+const filesOf = (scene: WhiteboardScene): BinaryFiles => (scene.files ?? {}) as BinaryFiles
 
-const filesUsedBy = (elements: ReadonlyArray<OrderedExcalidrawElement>, files: BinaryFiles): BinaryFiles => {
+const filesUsedBy = (elements: readonly BoardElement[], files: BinaryFiles): BinaryFiles => {
   const used = new Set<string>(
     elements.flatMap((element) => (element.type === "image" && element.fileId !== null ? [element.fileId] : [])),
   )
@@ -54,7 +52,7 @@ export function createWhiteboardSync(options: {
   let snapshot = restored?.snapshot ?? loaded?.snapshot ?? EMPTY_SNAPSHOT
   let base = restored?.revision ?? options.loaded.revision
   let latest = Math.max(base, options.loaded.revision)
-  let api: ExcalidrawImperativeAPI | null = null
+  let api: WhiteboardApi | null = null
   let shown: Canvas | null = null
   let closed = false
   let applying = false
@@ -89,7 +87,7 @@ export function createWhiteboardSync(options: {
     })
   }
 
-  const show = (elements: ReadonlyArray<OrderedExcalidrawElement>, files: BinaryFiles) => {
+  const show = (elements: readonly BoardElement[], files: BinaryFiles) => {
     if (shown === null) return
     if (closed || api === null) {
       shown = { ...shown, elements, files: { ...shown.files, ...files } }
@@ -97,7 +95,7 @@ export function createWhiteboardSync(options: {
     }
     applying = true
     try {
-      api.updateScene({ elements, captureUpdate: CaptureUpdateAction.NEVER })
+      api.updateScene({ elements, recordHistory: false })
       api.addFiles(Object.values(files) as BinaryFileData[])
     } finally {
       applying = false
@@ -161,13 +159,13 @@ export function createWhiteboardSync(options: {
 
   return {
     initial,
-    attach: (created: ExcalidrawImperativeAPI) => {
+    attach: (created: WhiteboardApi) => {
       api = created
       shown = { ...initial, appState: created.getAppState() }
       if (edits !== savedEdits) void save()
       void catchUp(true)
     },
-    changed: (elements: ReadonlyArray<OrderedExcalidrawElement>, appState: AppState, files: BinaryFiles) => {
+    changed: (elements: readonly BoardElement[], appState: CanvasAppState, files: BinaryFiles) => {
       if (closed) return
       shown = { elements, appState, files }
       const version = hashElementsVersion(elements)

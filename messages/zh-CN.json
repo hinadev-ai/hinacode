@@ -633,8 +633,13 @@
   "explorer_delete_confirm": "删除",
   "agents_running_count": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 个运行中",
         "countPlural=other": "{count} 个运行中"
@@ -803,8 +808,13 @@
   "project_delete_title": "确定要删除「{project}」吗？",
   "project_delete_body": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "它的 {count} 个对话及其消息和关联的拉取请求都会被删除，磁盘上的文件夹会保留。此操作无法撤销。",
         "countPlural=other": "它的 {count} 个对话及其消息和关联的拉取请求都会被删除，磁盘上的文件夹会保留。此操作无法撤销。"
@@ -814,8 +824,13 @@
   "project_delete_body_empty": "磁盘上的文件夹会保留。此操作无法撤销。",
   "project_delete_worktrees": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "它有 {count} 个工作树。",
         "countPlural=other": "它有 {count} 个工作树。"
@@ -841,8 +856,13 @@
   "worktree_remove_branch": "分支 {branch} 会保留，除非它已合并到 {base}。",
   "worktree_remove_threads": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 个对话正在使用它。该对话会保留消息，并从下一轮起在项目文件夹中运行。",
         "countPlural=other": "{count} 个对话正在使用它。这些对话会保留消息，并从下一轮起在项目文件夹中运行。"
@@ -998,8 +1018,13 @@
   "diff_large_show": "显示差异",
   "diff_summary": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 个文件有变更",
         "countPlural=other": "{count} 个文件有变更"
@@ -1054,8 +1079,13 @@
   "pr_address_review": "让代理处理",
   "pr_checks_failing_count": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 项检查失败。",
         "countPlural=other": "{count} 项检查失败。"
@@ -1074,8 +1104,13 @@
   "pr_checks": "检查",
   "pr_checks_skipped_count": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 项已跳过",
         "countPlural=other": "{count} 项已跳过"
@@ -1188,8 +1223,13 @@
   "remote_status_listening_private": "正在局域网和 Tailscale 的 {port} 端口监听",
   "remote_status_connected": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "已连接 {count} 台设备",
         "countPlural=other": "已连接 {count} 台设备"
@@ -1233,8 +1273,13 @@
   "remote_devices_empty": "尚未配对任何设备。",
   "remote_devices_waiting": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "有 {count} 台设备正在等待批准",
         "countPlural=other": "有 {count} 台设备正在等待批准"
@@ -1383,8 +1428,13 @@
   "attachment_element_selector": "选择器",
   "tool_kind_command": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "运行了 {count} 条命令",
         "countPlural=other": "运行了 {count} 条命令"
@@ -1393,8 +1443,13 @@
   ],
   "tool_kind_read": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "读取了 {count} 个文件",
         "countPlural=other": "读取了 {count} 个文件"
@@ -1403,8 +1458,13 @@
   ],
   "tool_kind_edit": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "编辑了 {count} 个文件",
         "countPlural=other": "编辑了 {count} 个文件"
@@ -1413,8 +1473,13 @@
   ],
   "tool_kind_search": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "搜索了 {count} 次",
         "countPlural=other": "搜索了 {count} 次"
@@ -1423,8 +1488,13 @@
   ],
   "tool_kind_other": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "使用了 {count} 个工具",
         "countPlural=other": "使用了 {count} 个工具"
@@ -1433,8 +1503,13 @@
   ],
   "tool_kind_write": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "写入了 {count} 个文件",
         "countPlural=other": "写入了 {count} 个文件"
@@ -1443,8 +1518,13 @@
   ],
   "tool_kind_web_search": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "搜索了网络 {count} 次",
         "countPlural=other": "搜索了网络 {count} 次"
@@ -1453,8 +1533,13 @@
   ],
   "tool_kind_web_fetch": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "读取了 {count} 个网页",
         "countPlural=other": "读取了 {count} 个网页"
@@ -1463,8 +1548,13 @@
   ],
   "tool_kind_agent": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "运行了 {count} 个智能体",
         "countPlural=other": "运行了 {count} 个智能体"
@@ -1475,8 +1565,13 @@
   "tool_kind_tool_search": "加载了工具",
   "tool_kind_artifact": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "发布了 {count} 个成品",
         "countPlural=other": "发布了 {count} 个成品"
@@ -1486,8 +1581,13 @@
   "tool_kind_mcp": "使用了 {server}",
   "tool_kind_more": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "另外 {count} 个工具",
         "countPlural=other": "另外 {count} 个工具"
@@ -1537,8 +1637,13 @@
   "activity_duration_hours": "{hours} 小时 {minutes} 分",
   "tool_commands_failed": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 个失败",
         "countPlural=other": "{count} 个失败"
@@ -1547,8 +1652,13 @@
   ],
   "tool_commands_denied": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 个已拒绝",
         "countPlural=other": "{count} 个已拒绝"
@@ -1807,8 +1917,13 @@
   "environment_relay_signing_in": "请在浏览器中继续…",
   "environment_relay_machines": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 台机器",
         "countPlural=other": "{count} 台机器"
@@ -2397,8 +2512,13 @@
   "pr_code_too_large": "这个 PR 太大，无法在这里显示。GitHub 不提供超过 20,000 行或 300 个文件的差异，因此没有文件列表和解读。",
   "pr_code_summary": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 个文件有改动",
         "countPlural=other": "{count} 个文件有改动"
@@ -2420,8 +2540,13 @@
   "guide_written_by": "由 {model} 为 {commit} 撰写",
   "guide_group_files": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 个文件",
         "countPlural=other": "{count} 个文件"
@@ -2455,8 +2580,13 @@
   "resources_disk": "磁盘",
   "resources_working": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 个智能体正在工作",
         "countPlural=other": "{count} 个智能体正在工作"
@@ -2466,8 +2596,13 @@
   "resources_idle": "没有智能体在工作",
   "resources_cores": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 核",
         "countPlural=other": "{count} 核"
@@ -2508,8 +2643,13 @@
   "artifacts_version": "v{version}",
   "artifacts_problems": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "此页面有 {count} 个问题",
         "countPlural=other": "此页面有 {count} 个问题"
@@ -2577,8 +2717,13 @@
   "documents_chart_invalid": "无法绘制这个图表：{message}",
   "documents_chart_rows": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 行",
         "countPlural=other": "{count} 行"
@@ -2656,8 +2801,13 @@
   "comments_load_failed": "无法加载评论：{message}",
   "comments_elements": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 个元素",
         "countPlural=other": "{count} 个元素"
@@ -2671,8 +2821,13 @@
   "comments_empty": "还没有评论",
   "comments_resolved": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "已解决 {count} 条",
         "countPlural=other": "已解决 {count} 条"
@@ -2837,8 +2992,13 @@
   "attachment_device_identifier": "标识符",
   "devices_slim_tooltip": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "已关闭 {count} 个后台服务",
         "countPlural=other": "已关闭 {count} 个后台服务"
@@ -3180,8 +3340,13 @@
   "pr_submitted_comment": "你已提交审查",
   "pr_review_pending_count": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 条待提交的评论",
         "countPlural=other": "{count} 条待提交的评论"
@@ -3198,8 +3363,13 @@
   "pr_thread_resolved": "已解决",
   "pr_thread_comment_count": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "{count} 条评论",
         "countPlural=other": "{count} 条评论"
@@ -3223,8 +3393,13 @@
   "turn_changes_deleted": "删除了 {file}",
   "turn_changes_files": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "编辑了 {count} 个文件",
         "countPlural=other": "编辑了 {count} 个文件"
@@ -3235,8 +3410,13 @@
   "turn_changes_view": "查看更改",
   "turn_changes_undone": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "已撤销 {count} 个文件的更改",
         "countPlural=other": "已撤销 {count} 个文件的更改"
@@ -3250,8 +3430,13 @@
   "transcript_turn_jump": "跳到回合：{title}",
   "tool_kind_skill": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "使用了 {count} 个技能",
         "countPlural=other": "使用了 {count} 个技能"
@@ -3260,8 +3445,13 @@
   ],
   "tool_skill_used": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
       "match": {
         "countPlural=one": "使用技能 {skills}",
         "countPlural=other": "使用技能 {skills}"
@@ -3577,5 +3767,106 @@
   "settings_notification_chime_preview": "试听提示音",
   "settings_notification_chime_completed": "已完成",
   "settings_notification_chime_input": "待输入",
-  "settings_notification_chime_failed": "失败"
+  "settings_notification_chime_failed": "失败",
+  "whiteboard_toolbar": "白板工具",
+  "whiteboard_tool_hand": "抓手（平移）",
+  "whiteboard_tool_selection": "选择",
+  "whiteboard_tool_rectangle": "矩形",
+  "whiteboard_tool_diamond": "菱形",
+  "whiteboard_tool_ellipse": "椭圆",
+  "whiteboard_tool_arrow": "箭头",
+  "whiteboard_tool_line": "直线",
+  "whiteboard_tool_freedraw": "画笔",
+  "whiteboard_tool_text": "文本",
+  "whiteboard_tool_frame": "画框",
+  "whiteboard_tool_image": "插入图片",
+  "whiteboard_tool_eraser": "橡皮擦",
+  "whiteboard_tool_lock": "保持当前工具",
+  "whiteboard_style_panel": "样式选项",
+  "whiteboard_style_toggle": "切换样式面板",
+  "whiteboard_style_stroke": "描边",
+  "whiteboard_style_fill": "背景",
+  "whiteboard_style_fill_style": "填充样式",
+  "whiteboard_style_fill_solid": "实心",
+  "whiteboard_style_fill_hachure": "斜线",
+  "whiteboard_style_fill_cross_hatch": "交叉线",
+  "whiteboard_style_stroke_width": "线宽",
+  "whiteboard_style_stroke_thin": "细",
+  "whiteboard_style_stroke_medium": "中",
+  "whiteboard_style_stroke_bold": "粗",
+  "whiteboard_style_stroke_style": "线条样式",
+  "whiteboard_style_solid": "实线",
+  "whiteboard_style_dashed": "虚线",
+  "whiteboard_style_dotted": "点线",
+  "whiteboard_style_sloppiness": "手绘感",
+  "whiteboard_style_architect": "工整",
+  "whiteboard_style_artist": "手绘",
+  "whiteboard_style_cartoonist": "草图",
+  "whiteboard_style_edges": "边角",
+  "whiteboard_style_sharp": "直角",
+  "whiteboard_style_rounded": "圆角",
+  "whiteboard_style_arrow_type": "箭头路径",
+  "whiteboard_style_arrow_straight": "直线",
+  "whiteboard_style_arrow_curved": "曲线",
+  "whiteboard_style_arrow_elbow": "折线",
+  "whiteboard_style_arrowheads": "箭头端点",
+  "whiteboard_style_arrowhead_start": "起点",
+  "whiteboard_style_arrowhead_end": "终点",
+  "whiteboard_style_arrowhead_none": "无",
+  "whiteboard_style_arrowhead_arrow": "箭头",
+  "whiteboard_style_arrowhead_triangle": "实心三角",
+  "whiteboard_style_arrowhead_bar": "短线",
+  "whiteboard_style_arrowhead_dot": "圆点",
+  "whiteboard_style_arrowhead_diamond": "菱形",
+  "whiteboard_style_font_family": "字体",
+  "whiteboard_style_font_sans": "无衬线",
+  "whiteboard_style_font_hand": "手写",
+  "whiteboard_style_font_mono": "等宽",
+  "whiteboard_style_font_size": "字号",
+  "whiteboard_style_text_align": "文本对齐",
+  "whiteboard_style_align_left": "左对齐",
+  "whiteboard_style_align_center": "居中对齐",
+  "whiteboard_style_align_right": "右对齐",
+  "whiteboard_style_opacity": "不透明度",
+  "whiteboard_style_layers": "图层",
+  "whiteboard_layer_back": "置于底层",
+  "whiteboard_layer_backward": "下移一层",
+  "whiteboard_layer_forward": "上移一层",
+  "whiteboard_layer_front": "置于顶层",
+  "whiteboard_style_align": "对齐",
+  "whiteboard_align_left": "左对齐",
+  "whiteboard_align_center_x": "水平居中",
+  "whiteboard_align_right": "右对齐",
+  "whiteboard_align_top": "顶部对齐",
+  "whiteboard_align_center_y": "垂直居中",
+  "whiteboard_align_bottom": "底部对齐",
+  "whiteboard_distribute_h": "水平均匀分布",
+  "whiteboard_distribute_v": "垂直均匀分布",
+  "whiteboard_style_actions": "操作",
+  "whiteboard_action_group": "组合",
+  "whiteboard_action_ungroup": "取消组合",
+  "whiteboard_action_lock": "锁定",
+  "whiteboard_action_unlock": "解锁",
+  "whiteboard_action_duplicate": "复制副本",
+  "whiteboard_action_delete": "删除",
+  "whiteboard_action_copy": "复制",
+  "whiteboard_action_cut": "剪切",
+  "whiteboard_action_paste": "粘贴",
+  "whiteboard_action_select_all": "全选",
+  "whiteboard_undo": "撤销",
+  "whiteboard_redo": "重做",
+  "whiteboard_zoom_out": "缩小",
+  "whiteboard_zoom_in": "放大",
+  "whiteboard_zoom_reset": "重置缩放",
+  "whiteboard_fit_view": "适应视图",
+  "whiteboard_toggle_grid": "切换网格",
+  "whiteboard_export": "导出",
+  "whiteboard_export_png": "导出为 PNG",
+  "whiteboard_export_svg": "导出为 SVG",
+  "whiteboard_export_selection_png": "导出所选为 PNG",
+  "whiteboard_export_selection_svg": "导出所选为 SVG",
+  "whiteboard_custom_color": "自定义颜色",
+  "whiteboard_transparent": "透明",
+  "whiteboard_canvas_label": "白板画布",
+  "whiteboard_edit_text": "编辑文本"
 }
