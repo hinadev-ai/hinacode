@@ -56,6 +56,14 @@ import remoteDevice from "./migrations/0054_remote_device.ts"
 import environmentHostKey from "./migrations/0055_environment_host_key.ts"
 import remoteDeviceSource from "./migrations/0056_remote_device_source.ts"
 import antigravityProvider from "./migrations/0057_antigravity_provider.ts"
+import botProjectKind from "./migrations/0058_bot_project_kind.ts"
+import botItem from "./migrations/0059_bot_item.ts"
+import worktreeArchivedHead from "./migrations/0060_worktree_archived_head.ts"
+import sakanaProvider from "./migrations/0061_sakana_provider.ts"
+import turnCheckpoints from "./migrations/0062_turn_checkpoints.ts"
+import threadRace from "./migrations/0063_thread_race.ts"
+import sandboxMachine from "./migrations/0064_sandbox_machine.ts"
+import threadTurnEndedAt from "./migrations/0065_thread_turn_ended_at.ts"
 
 const run = Migrator.make({})
 
@@ -117,6 +125,14 @@ export const runMigrations = run({
     "55_environment_host_key": environmentHostKey,
     "56_remote_device_source": remoteDeviceSource,
     "57_antigravity_provider": antigravityProvider,
+    "58_bot_project_kind": botProjectKind,
+    "59_bot_item": botItem,
+    "60_worktree_archived_head": worktreeArchivedHead,
+    "61_sakana_provider": sakanaProvider,
+    "62_turn_checkpoints": turnCheckpoints,
+    "63_thread_race": threadRace,
+    "64_sandbox_machine": sandboxMachine,
+    "65_thread_turn_ended_at": threadTurnEndedAt,
   }),
 }).pipe(
   Effect.tap((ran) =>

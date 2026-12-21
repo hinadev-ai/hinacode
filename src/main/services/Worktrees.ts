@@ -38,6 +38,7 @@ import { type CommandError, Git, LONG_TIMEOUT } from "./Git.ts"
 import type { PullRequestHead } from "./GitHub.ts"
 import { SourceControl, type SourceControlError } from "./SourceControl.ts"
 import { Projects } from "./Projects.ts"
+import { readRepoConfigWithFallback, resolveSettleScript, resolveSetupScript } from "./projectConfig.ts"
 import { Settings } from "./Settings.ts"
 import { diffWorkingTree } from "./workingTree.ts"
 
@@ -50,6 +51,11 @@ interface CreateWorktree {
 }
 
 type DeleteBranch = "keep" | "ifMerged" | "force"
+
+interface RemoveOptions {
+  readonly keepChanges?: boolean
+  readonly restorable?: boolean
+}
 
 export interface SetupTiming {
   readonly timeout: Duration.Input
@@ -93,7 +99,7 @@ export class Worktrees extends Context.Service<
       id: string,
       deleteBranch: DeleteBranch,
       owner?: string,
-      options?: { readonly keepChanges?: boolean },
+      options?: RemoveOptions,
     ) => Effect.Effect<Worktree, Failure | WorktreeBusyError>
     readonly exclusive: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
     readonly renameBranch: (id: string, branch: string) => Effect.Effect<Worktree, Failure>
@@ -107,6 +113,8 @@ export class Worktrees extends Context.Service<
     readonly fetch: (projectId: string) => Effect.Effect<number, Failure>
     readonly whenPrepared: (id: string) => Effect.Effect<Worktree, PersistenceError | NotFoundError>
     readonly stopSetup: (id: string) => Effect.Effect<void>
+    readonly retrySetup: (id: string) => Effect.Effect<Worktree, PersistenceError | NotFoundError>
+    readonly runSettleScript: (id: string) => Effect.Effect<void>
   }
 >()("hinacode/Worktrees") {}
 
@@ -274,7 +282,8 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
 
   const setup = (worktree: Worktree, project: Project) =>
     Effect.gen(function* () {
-      const script = project.setupScript?.trim()
+      const repoConfig = yield* readRepoConfigWithFallback(fs, worktree.path, project.rootPath)
+      const script = resolveSetupScript(project, repoConfig)
       if (!script) return yield* setStatus(worktree.id, "ready")
       const finished = yield* runSetupScript(worktree, project, script).pipe(Effect.timeoutOption(setupTiming.timeout))
       if (Option.isNone(finished)) {
@@ -317,6 +326,52 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
     const running = setups.get(id)
     return running === undefined ? Effect.void : Fiber.interrupt(running)
   }
+
+  const retrySetup = (id: string) =>
+    Effect.gen(function* () {
+      const worktree = yield* get(id)
+      if (worktree.status === "preparing") return worktree
+      if (worktree.status === "removed") return worktree
+      if (!(yield* fs.exists(worktree.path).pipe(Effect.orElseSucceed(() => false)))) return worktree
+      const project = yield* projects.get(worktree.projectId)
+      yield* sql`UPDATE worktree SET status = 'preparing', setup_log = '' WHERE id = ${id}`.pipe(
+        Effect.mapError(persistence("worktrees.retrySetup")),
+      )
+      const preparing: Worktree = { ...worktree, status: "preparing", setupLog: "" }
+      yield* events.publish({ type: "worktree.updated", worktree: preparing })
+      setups.set(id, yield* Effect.forkDetach(setup(preparing, project)))
+      return preparing
+    }).pipe(exclusive)
+
+  const runSettleScript = (id: string) =>
+    Effect.gen(function* () {
+      const worktree = yield* get(id)
+      if (worktree.status === "removed") return
+      if (!(yield* fs.exists(worktree.path).pipe(Effect.orElseSucceed(() => false)))) return
+      const project = yield* projects.get(worktree.projectId)
+      const repoConfig = yield* readRepoConfigWithFallback(fs, worktree.path, project.rootPath)
+      const script = resolveSettleScript(repoConfig)
+      if (!script) return
+      const shell = yield* Effect.promise(scriptShell)
+      if (shell === undefined) return
+      const handle = yield* spawner.spawn(
+        ChildProcess.make(shell, ["-lc", script], {
+          cwd: worktree.path,
+          env: {
+            HINACODE_ROOT_PATH: project.rootPath,
+            HINACODE_WORKTREE_PATH: worktree.path,
+            HINACODE_BRANCH: worktree.branch,
+          },
+          extendEnv: true,
+          stdin: "ignore",
+          forceKillAfter: setupTiming.forceKillAfter,
+        }),
+      )
+      yield* handle.exitCode.pipe(Effect.timeoutOption("30 seconds"))
+    }).pipe(
+      Effect.scoped,
+      Effect.catchCause((cause) => Effect.logWarning("worktree settle script failed", id, cause)),
+    )
 
   const removals = new Map<string, Fiber.Fiber<void>>()
 
@@ -379,19 +434,38 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       return worktree
     }).pipe(exclusive)
 
-  const restore = (id: string) =>
+  const archivedHead = (id: string) =>
+    sql<{ readonly head: string | null }>`SELECT archived_head AS head FROM worktree WHERE id = ${id}`.pipe(
+      Effect.mapError(persistence("worktrees.restore")),
+      Effect.map(([row]) => row?.head ?? null),
+    )
+
+  const restoreWhileExclusive = (id: string) =>
     Effect.gen(function* () {
       const worktree = yield* get(id)
-      if (worktree.status === "removed" || (yield* fs.exists(worktree.path).pipe(Effect.orElseSucceed(() => true))))
-        return worktree
+      const head = yield* archivedHead(id)
+      const present = fs.exists(worktree.path).pipe(Effect.orElseSucceed(() => true))
+      if (worktree.status === "removed" ? head === null : yield* present) return worktree
       const project = yield* projects.get(worktree.projectId)
       const rootPath = yield* resolve(project.rootPath)
       yield* git.run(rootPath, ["worktree", "prune"])
-      yield* git.run(rootPath, yield* worktreeAddArgs(rootPath, worktree.path, worktree), { timeout: LONG_TIMEOUT })
+      const source = head === null ? worktree : { ...worktree, startPoint: head }
+      yield* git.run(rootPath, yield* worktreeAddArgs(rootPath, worktree.path, source), { timeout: LONG_TIMEOUT })
+      yield* sql`UPDATE worktree SET archived_head = NULL WHERE id = ${id}`.pipe(
+        Effect.mapError(persistence("worktrees.restore")),
+      )
       const preparing = yield* setStatus(id, "preparing")
       setups.set(id, yield* Effect.forkDetach(setup(preparing, project)))
       return preparing
-    }).pipe(exclusive)
+    })
+
+  const restore = (id: string) =>
+    Effect.gen(function* () {
+      const { projectId, branch } = yield* get(id)
+      const removal = removals.get(removalKey(projectId, branch))
+      if (removal) yield* Fiber.await(removal)
+      return yield* exclusive(restoreWhileExclusive(id))
+    })
 
   const fetchPullRequest = (rootPath: string, head: PullRequestHead) =>
     Effect.gen(function* () {
@@ -524,7 +598,7 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
     id: string,
     deleteBranch: DeleteBranch,
     owner?: string,
-    { keepChanges = false }: { readonly keepChanges?: boolean } = {},
+    { keepChanges = false, restorable = false }: RemoveOptions = {},
   ) =>
     Effect.gen(function* () {
       const worktree = yield* get(id)
@@ -535,6 +609,14 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       if (keepChanges && (yield* stateOf(stopped).pipe(Effect.orElseSucceed(() => "dirty" as const))) === "dirty")
         return stopped
       const { rootPath } = yield* projects.get(worktree.projectId)
+      if (restorable) {
+        const head = yield* git
+          .run(rootPath, ["rev-parse", "--verify", "--quiet", `refs/heads/${worktree.branch}`], { okExitCodes: [1] })
+          .pipe(Effect.map((output) => output.trim() || null))
+        yield* sql`UPDATE worktree SET archived_head = ${head} WHERE id = ${id}`.pipe(
+          Effect.mapError(persistence("worktrees.remove")),
+        )
+      }
       const removed = yield* setStatus(id, "removed")
       const deletion = yield* Effect.forkDetach(deleteFiles(rootPath, stopped, deleteBranch))
       removals.set(removalKey(worktree.projectId, worktree.branch), deletion)
@@ -679,6 +761,8 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
     renameBranch,
     whenPrepared,
     stopSetup,
+    retrySetup,
+    runSettleScript,
   })
 })
 

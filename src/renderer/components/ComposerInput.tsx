@@ -22,16 +22,41 @@ import {
 } from "../../shared/composerSyntax.ts"
 import { useTheme } from "../lib/appearance.ts"
 import { inlineFormatsOfClipboard } from "../lib/clipboardMarkdown.ts"
-import { atomicBefore, composerSyntax, setComposerConfig } from "../lib/composerEditor.ts"
+import { atomicBefore, composerSyntax, type MentionChip, setComposerConfig } from "../lib/composerEditor.ts"
 import { useClientSettings } from "../lib/settings.ts"
 import { usePullRequestSearch } from "../lib/usePullRequestSearch.ts"
 import { scrollIntoViewNearest } from "../lib/scrollIntoViewNearest.ts"
 import { cn } from "../lib/utils.ts"
 import { m } from "../paraglide/messages.js"
 import { ProviderIcon } from "./ProviderIcon.tsx"
-import { ArtifactKindIcon } from "./sidePanel/ArtifactKindIcon.tsx"
-import { FileIcon, SkillIcon, SlashIcon, TerminalIcon } from "@hinacode/icons"
+import { ArtifactKindIcon, artifactKindIconShape } from "./sidePanel/ArtifactKindIcon.tsx"
+import { chatIconShape, FileIcon, SkillIcon, SlashIcon, TerminalIcon, terminalIconShape } from "@hinacode/icons"
 import { StatusIcon } from "./ThreadPullRequests.tsx"
+
+const mentionChips = (
+  threads: MentionableThreads<Thread>,
+  terminals: ReadonlyArray<MentionableTerminal>,
+  artifacts: ReadonlyArray<Artifact>,
+): ReadonlyArray<MentionChip> => [
+  ...[...threads.sameMachine, ...threads.otherMachines].map((thread): MentionChip => ({
+    kind: "thread",
+    id: thread.id,
+    label: thread.title,
+    icon: chatIconShape,
+  })),
+  ...terminals.map(({ session, label }): MentionChip => ({
+    kind: "terminal",
+    id: session.id,
+    label,
+    icon: terminalIconShape,
+  })),
+  ...artifacts.map((artifact): MentionChip => ({
+    kind: "artifact",
+    id: artifact.id,
+    label: artifact.title,
+    icon: artifactKindIconShape(artifact),
+  })),
+]
 
 export interface ComposerInputHandle {
   focus(): void
@@ -245,9 +270,7 @@ export function ComposerInput({
     setComposerConfig(view, {
       commands,
       files,
-      threadIds: [...threads.sameMachine, ...threads.otherMachines].map((thread) => thread.id),
-      terminalIds: terminals.map((terminal) => terminal.session.id),
-      artifactIds: artifacts.map((artifact) => artifact.id),
+      mentions: mentionChips(threads, terminals, artifacts),
       placeholder,
       codeTheme,
       scheme,
@@ -272,7 +295,7 @@ export function ComposerInput({
 
   return (
     <>
-      <div ref={parentRef} className="flex min-h-0 flex-col text-sm" />
+      <div ref={parentRef} className="flex min-h-[calc(1lh+1rem)] flex-col text-sm" />
       {open && (
         <div
           id={listId}

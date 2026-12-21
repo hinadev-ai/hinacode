@@ -32,7 +32,15 @@ const forksSessions = {
   magpie: true,
   pi: false,
   antigravity: false,
+  sakana: true,
 } satisfies Record<ProviderId, boolean>
+
+const changesBotChat: ReadonlySet<ThreadActionName> = new Set(["rename", "fork", "archive", "delete"])
+
+export const botChatActions = (thread: Thread): readonly ThreadAction[] =>
+  thread.status === "archived"
+    ? threadActions(thread)
+    : threadActions(thread).filter(({ name }) => !changesBotChat.has(name))
 
 export function threadActions(thread: Thread): readonly ThreadAction[] {
   if (thread.status === "archived")

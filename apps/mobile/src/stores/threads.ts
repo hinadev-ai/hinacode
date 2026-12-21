@@ -13,6 +13,7 @@ interface ThreadsState {
   readonly runningSince: Readonly<Record<string, string>>
   readonly status: "loading" | "ready" | "error"
   readonly error: string | null
+  readonly hydrate: (projects: readonly Project[], worktrees: readonly Worktree[], threads: readonly Thread[]) => void
   readonly load: () => Promise<void>
   readonly upsert: (thread: Thread) => void
   readonly remove: (id: string) => void
@@ -26,9 +27,34 @@ export const useThreads = create<ThreadsState>()((set, get) => {
 
   const readBranch = (projectId: string) =>
     call("projects.currentBranch", { id: projectId }).then(
-      (branch) => set((state) => ({ branches: { ...state.branches, [projectId]: branch } })),
+      (branch) =>
+        set((state) => (state.branches[projectId] === branch ? state : { branches: { ...state.branches, [projectId]: branch } })),
       () => {},
     )
+
+  const readBranches = (projects: readonly Project[]) => {
+    if (projects.length === 0) return
+    void Promise.allSettled(
+      projects.map(async (project) => [project.id, await call("projects.currentBranch", { id: project.id })] as const),
+    ).then((results) => {
+      const updates: [string, string][] = []
+      for (const result of results) if (result.status === "fulfilled") updates.push([result.value[0], result.value[1]])
+      if (updates.length === 0) return
+      set((state) => {
+        let changed = false
+        for (const [id, branch] of updates) {
+          if (state.branches[id] !== branch) {
+            changed = true
+            break
+          }
+        }
+        if (!changed) return state
+        const branches = { ...state.branches }
+        for (const [id, branch] of updates) branches[id] = branch
+        return { branches }
+      })
+    })
+  }
 
   return {
     projects: [],
@@ -38,6 +64,18 @@ export const useThreads = create<ThreadsState>()((set, get) => {
     runningSince: {},
     status: "loading",
     error: null,
+    hydrate: (projects, worktrees, threads) => {
+      if (get().status !== "loading") return
+      const byId: Record<string, Thread> = Object.fromEntries(threads.map((thread) => [thread.id, thread]))
+      set({
+        projects,
+        worktrees: Object.fromEntries(worktrees.map((worktree) => [worktree.id, worktree])),
+        byId,
+        runningSince: trackRunningSince(get().runningSince, Object.values(byId)),
+        status: "ready",
+        error: null,
+      })
+    },
     load: async () => {
       const ownPushed = new Map<string, Thread | null>()
       const ownWorktrees = new Map<string, Worktree>()
@@ -66,7 +104,7 @@ export const useThreads = create<ThreadsState>()((set, get) => {
           status: "ready",
           error: null,
         })
-        for (const project of projects) void readBranch(project.id)
+        readBranches(projects)
       } catch (cause) {
         if (pushedDuringLoad === ownPushed) set({ status: "error", error: cause instanceof Error ? cause.message : String(cause) })
       } finally {
@@ -79,7 +117,15 @@ export const useThreads = create<ThreadsState>()((set, get) => {
       pushedDuringLoad?.set(thread.id, thread)
       set((state) => {
         const byId = { ...state.byId, [thread.id]: thread }
-        return { byId, runningSince: trackRunningSince(state.runningSince, Object.values(byId)) }
+        const busy = isThreadBusy(thread.status)
+        const tracked = state.runningSince[thread.id]
+        if (busy) {
+          if (tracked !== undefined) return { byId }
+          return { byId, runningSince: { ...state.runningSince, [thread.id]: thread.updatedAt } }
+        }
+        if (tracked === undefined) return { byId }
+        const { [thread.id]: _ended, ...runningSince } = state.runningSince
+        return { byId, runningSince }
       })
       const turnEnded = previous !== undefined && isThreadBusy(previous.status) && !isThreadBusy(thread.status)
       if (turnEnded && thread.worktreeId === null) void readBranch(thread.projectId)
@@ -92,7 +138,9 @@ export const useThreads = create<ThreadsState>()((set, get) => {
       pushedDuringLoad?.set(id, null)
       set((state) => {
         const { [id]: _removed, ...byId } = state.byId
-        return { byId }
+        if (state.runningSince[id] === undefined) return { byId }
+        const { [id]: _ended, ...runningSince } = state.runningSince
+        return { byId, runningSince }
       })
     },
     upsertWorktree: (worktree) => {

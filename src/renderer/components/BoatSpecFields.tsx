@@ -1,5 +1,5 @@
 import type { ReactNode } from "react"
-import type { BoatMachineCreate, BoatMachineOptions, BoatVmSize } from "../../shared/domain.ts"
+import type { BoatMachineCreate, BoatVmSize, SandboxCreateOptions } from "../../shared/domain.ts"
 import { m } from "../paraglide/messages.js"
 import { Field, FieldContent, FieldDescription, FieldLabel } from "./ui/field.tsx"
 import { Input } from "./ui/input.tsx"
@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Switch } from "./ui/switch.tsx"
 import { Textarea } from "./ui/textarea.tsx"
 
-export type ConfiguredBoatOptions = Extract<BoatMachineOptions, { configured: true }>
+export type ConfiguredBoatOptions = Extract<SandboxCreateOptions, { provider: "boat"; configured: true }>
 
 export interface BoatSpec {
   readonly type: BoatVmSize
@@ -31,9 +31,18 @@ const SIZES: ReadonlyArray<{ readonly value: BoatVmSize; readonly cpus: number; 
 
 const isSize = (value: unknown): value is BoatVmSize => SIZES.some((size) => size.value === value)
 
+const START_FROM_KEY = "boat.startFrom"
+
+export const rememberStartFrom = (snapshot: string) => localStorage.setItem(START_FROM_KEY, snapshot)
+
+const rememberedStartFrom = (options: ConfiguredBoatOptions) => {
+  const snapshot = localStorage.getItem(START_FROM_KEY) ?? ""
+  return options.snapshots.includes(snapshot) ? snapshot : ""
+}
+
 export const newBoatSpec = (options: ConfiguredBoatOptions, hours: number): BoatSpec => ({
   type: "small",
-  from: "",
+  from: rememberedStartFrom(options),
   shareCode: "",
   environment: options.environments.find((environment) => environment.isDefault)?.name ?? "",
   hours: String(hours),
@@ -200,7 +209,7 @@ export function PlainSelect({
   onChange,
 }: {
   id: string
-  items: ReadonlyArray<{ readonly value: string; readonly label: string }>
+  items: ReadonlyArray<{ readonly value: string; readonly label: ReactNode }>
   value: string
   onChange: (value: string) => void
 }) {
@@ -220,7 +229,7 @@ export function PlainSelect({
   )
 }
 
-function ToggleField({
+export function ToggleField({
   id,
   label,
   hint,

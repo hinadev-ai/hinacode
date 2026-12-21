@@ -1,9 +1,12 @@
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
+import { useAtomValue } from "@effect/atom-react"
 import { cn } from "cn"
+import { AsyncResult } from "effect/reactivity"
 import { createElement, type RefObject, Suspense, useEffect, useRef } from "react"
 import type { Thread } from "../../shared/domain.ts"
 import { useKeymap } from "../keybindings/useKeybindings.ts"
 import { usePanelLayout } from "../lib/panelLayout.ts"
+import { projectsAtom } from "../lib/rpc.ts"
 import { SIDE_PANEL_BOUNDS } from "../lib/panelSize.ts"
 import { m } from "../paraglide/messages.js"
 import { selectSidePanelView, useSidePanelExpanded, useUi } from "../stores/ui.ts"
@@ -23,7 +26,12 @@ const returnFocusToComposer = (panel: HTMLElement | null) => () => {
 export function ThreadSidePanel({ thread, compact = false }: { thread: Thread; compact?: boolean }) {
   const docked = usePanelLayout() === "wide"
   const open = useUi((state) => (docked ? state.sidePanelOpen : state.sidePanelOverlayOpen))
-  const views = useSidePanelViews(useThreadEnvironment(thread.id))
+  const project = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => []).find(
+    (candidate) => candidate.id === thread.projectId,
+  )
+  const views = useSidePanelViews(useThreadEnvironment(thread.id)).filter(
+    (view) => view.visible === undefined || (project !== undefined && view.visible(project)),
+  )
   const view = viewById(views, useUi(selectSidePanelView(thread.id)))
   const expanded = useSidePanelExpanded() && !compact
   const shown = compact || open

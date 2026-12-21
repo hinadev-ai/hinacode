@@ -1,4 +1,5 @@
 import { createContext, use, useEffect, useState, useSyncExternalStore } from "react"
+import { useConnection } from "@/lib/connection"
 import { useMessages } from "@/stores/messages"
 import { usePullRequests } from "@/stores/pull-requests"
 import { useThreads } from "@/stores/threads"
@@ -48,11 +49,19 @@ export function useActiveSource(active: boolean): ActiveSignal {
   return source.signal
 }
 
-function gatedSubscribe(
-  storeSubscribe: (listener: () => void) => () => void,
-  signal: ActiveSignal,
-) {
-  return (onChange: () => void) => {
+type StoreSubscribe = (listener: () => void) => () => void
+
+const gatedCache = new WeakMap<ActiveSignal, WeakMap<StoreSubscribe, StoreSubscribe>>()
+
+export function gatedSubscribe(storeSubscribe: StoreSubscribe, signal: ActiveSignal): StoreSubscribe {
+  let byStore = gatedCache.get(signal)
+  if (byStore === undefined) {
+    byStore = new WeakMap()
+    gatedCache.set(signal, byStore)
+  }
+  const cached = byStore.get(storeSubscribe)
+  if (cached !== undefined) return cached
+  const subscribe: StoreSubscribe = (onChange) => {
     let dirty = false
     const unsubStore = storeSubscribe(() => {
       if (signal.isActive()) {
@@ -72,6 +81,8 @@ function gatedSubscribe(
       unsubResume()
     }
   }
+  byStore.set(storeSubscribe, subscribe)
+  return subscribe
 }
 
 const noopSubscribe = () => () => {}
@@ -132,5 +143,17 @@ export function useUnseenActive<T>(
     subscribe,
     () => selector(useUnseen.getState()),
     () => selector(useUnseen.getState()),
+  )
+}
+
+export function useConnectionActive<T>(
+  selector: (state: ReturnType<typeof useConnection.getState>) => T,
+  signal: ActiveSignal,
+): T {
+  const subscribe = gatedSubscribe(useConnection.subscribe, signal)
+  return useSyncExternalStore(
+    subscribe,
+    () => selector(useConnection.getState()),
+    () => selector(useConnection.getState()),
   )
 }

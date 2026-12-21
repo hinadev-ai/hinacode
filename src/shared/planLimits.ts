@@ -27,8 +27,7 @@ export const formatResetCountdown = (resetsAt: string | null, now: number, local
   return formatMinutes(Math.floor((at - now) / minuteMs), locale)
 }
 
-export const clampPercent = (value: number): number =>
-  Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : 0
+export const clampPercent = (value: number): number => (Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : 0)
 
 export const remainingPercent = (window: Pick<LimitWindow, "usedPercent">): number =>
   Math.round(100 - clampPercent(window.usedPercent))
@@ -76,15 +75,20 @@ export const compactWindowLabel = (window: LimitWindowKind, locale: string): str
   }
 }
 
-export const usageProviderOrder: ReadonlyArray<ProviderId> = [
-  "claude",
-  "antigravity",
-  "codex",
-  "muse",
-  "opencode",
-  "magpie",
-  "pi",
-]
+const usageProviderRank: Record<ProviderId, number> = {
+  claude: 0,
+  antigravity: 1,
+  codex: 2,
+  muse: 3,
+  opencode: 4,
+  magpie: 5,
+  pi: 6,
+  sakana: 7,
+}
+
+export const usageProviderOrder: ReadonlyArray<ProviderId> = (
+  Object.keys(usageProviderRank) as ReadonlyArray<ProviderId>
+).sort((a, b) => usageProviderRank[a] - usageProviderRank[b])
 
 export const sortAccountLimits = (entries: ReadonlyArray<AccountLimits>): ReadonlyArray<AccountLimits> =>
   entries

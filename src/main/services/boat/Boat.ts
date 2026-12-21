@@ -12,7 +12,7 @@ export class BoatError extends Schema.TaggedError<BoatError>()("BoatError", { me
 
 export class BoatNotConfiguredError extends Schema.TaggedError<BoatNotConfiguredError>()("BoatNotConfiguredError", {}) {
   override get message(): string {
-    return "No boat API key. Add one in Settings > Experimental, or set BOAT_API_KEY."
+    return "No boat API key. Add one in Settings > Sandboxes, or set BOAT_API_KEY."
   }
 }
 
@@ -48,6 +48,17 @@ export interface BoatCreateOptions {
   readonly setupScript?: string
 }
 
+export const BOAT_SIZES: ReadonlyArray<{
+  readonly name: BoatVmSize
+  readonly cpus: number
+  readonly memoryMiB: number
+}> = [
+  { name: "small", cpus: 2, memoryMiB: 4096 },
+  { name: "default", cpus: 4, memoryMiB: 8192 },
+  { name: "large", cpus: 8, memoryMiB: 16384 },
+  { name: "xlarge", cpus: 16, memoryMiB: 32768 },
+]
+
 const BOAT_READY_STATES: ReadonlyArray<string> = ["ready", "idle", "running"]
 export const isBoatReady = (state: string) => BOAT_READY_STATES.includes(state)
 
@@ -56,6 +67,7 @@ const CLEANUP_TIMEOUT_SECONDS = 5
 const FILES_TIMEOUT_SECONDS = 300
 const WAIT_READY_POLL_SECONDS = 2
 const WAIT_READY_MAX_ATTEMPTS = 120
+const SAVE_SNAPSHOT_MAX_ATTEMPTS = 300
 const DESKTOP_MAX_ATTEMPTS = 5
 const DEFAULT_TTL_SECONDS = 7200
 const SIGNED_URL_TTL_SECONDS = 900
@@ -165,6 +177,7 @@ const ErrorEnvelope = Schema.Struct({
     }),
   ),
   requestId: Schema.optional(Schema.String),
+  requiredPlanDollars: Schema.optional(Schema.Number),
 })
 
 const decodeErrorEnvelope = Schema.decodeUnknownOption(Schema.fromJsonString(ErrorEnvelope))
@@ -255,7 +268,7 @@ const errorOf = (status: number, body: string, sandboxId: string | undefined) =>
   if (status === 404 && sandboxId !== undefined) return new SandboxGoneError({ id: sandboxId })
   if (status === 409 && rawCode === "snapshot_data_expired") return new BoatSnapshotExpiredError()
   if (status === 401)
-    return new BoatError({ message: "boat rejected the API key. Replace it in Settings > Experimental." })
+    return new BoatError({ message: "boat rejected the API key. Replace it in Settings > Sandboxes." })
   if (status === 402 || (rawCode !== undefined && BILLING_CODES.has(rawCode)))
     return new BoatError({
       message: `boat billing needs attention before it starts sandboxes. Add a payment method or top up at boat.dev, then try again.${suffix}`,
@@ -266,6 +279,13 @@ const errorOf = (status: number, body: string, sandboxId: string | undefined) =>
     (rawCode === "machine_not_running" || rawCode === "sandbox_not_ready")
   )
     return new SandboxGoneError({ id: sandboxId })
+  if (status === 403 && rawCode?.endsWith("plan_required"))
+    return new BoatError({
+      message:
+        envelope?.requiredPlanDollars === undefined
+          ? `Your boat plan does not include this. Upgrade it at boat.dev.${suffix}`
+          : `Your boat plan does not include this. It needs the $${envelope.requiredPlanDollars} plan or higher at boat.dev.${suffix}`,
+    })
   if (status === 429)
     return new BoatError({ message: `boat rate limited the request. Wait a moment and try again.${suffix}` })
   if (status >= 500) return new BoatError({ message: `boat is unavailable right now (HTTP ${status}).${suffix}` })
@@ -730,6 +750,25 @@ export const boatClient = (input: {
       Effect.map((response) => response.snapshots),
     )
 
+  const saveSnapshot = (sandboxId: string, name: string) => {
+    const poll = (attempt: number): Effect.Effect<void, BoatError | SandboxGoneError | BoatSnapshotExpiredError> =>
+      Effect.flatMap(savedSnapshots(), (snapshots) => {
+        const status = snapshots.find((snapshot) => snapshot.name === name)?.status
+        if (status === "ready") return Effect.void
+        if (status === "failed" || status === "error")
+          return Effect.fail(new BoatError({ message: `boat could not save the snapshot ${name}.` }))
+        if (attempt >= SAVE_SNAPSHOT_MAX_ATTEMPTS)
+          return Effect.fail(
+            new BoatError({ message: `boat is still saving the snapshot ${name}. It appears once it is ready.` }),
+          )
+        return Effect.sleep(`${pollSeconds} seconds`).pipe(Effect.andThen(poll(attempt + 1)))
+      })
+    return request("POST", "/saved-snapshots", { sandboxId, body: { sandboxId, name } }).pipe(
+      within(REQUEST_TIMEOUT_SECONDS),
+      Effect.andThen(poll(1)),
+    )
+  }
+
   const listAll = () =>
     Effect.gen(function* () {
       const all: Array<BoatSandbox> = []
@@ -756,12 +795,7 @@ export const boatClient = (input: {
     return { sandboxes, maxSandboxes: lim.maxSandboxes || sandboxes }
   })
 
-  const templates = Effect.succeed([
-    { name: "small", cpus: 2, memoryMiB: 4096 },
-    { name: "default", cpus: 4, memoryMiB: 8192 },
-    { name: "large", cpus: 8, memoryMiB: 16384 },
-    { name: "xlarge", cpus: 16, memoryMiB: 32768 },
-  ])
+  const templates = Effect.succeed(BOAT_SIZES)
 
   return {
     url: base,
@@ -783,6 +817,7 @@ export const boatClient = (input: {
     limits,
     environments,
     savedSnapshots,
+    saveSnapshot,
     getSandbox,
     waitReady,
   }

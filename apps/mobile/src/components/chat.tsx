@@ -1,6 +1,7 @@
 import { useAtomMount } from "@effect/atom-react"
 import { completedFold, ownParts, type TranscriptBlock, transcriptBlocks } from "@shared/activityFold.ts"
 import { formatWorkDuration } from "@shared/workDuration.ts"
+import { pendingRequestCount } from "@shared/pendingRequests.ts"
 import type { Compaction } from "@shared/agent.ts"
 import {
   isThreadBusy,
@@ -48,6 +49,7 @@ import {
   ApprovalCard,
   InterruptedCallout,
   QuestionCard,
+  SecretCard,
   UsageLimitCallout,
   useAction,
   VmHandOverCard,
@@ -67,6 +69,9 @@ const SCROLL_TO_LATEST_THRESHOLD = 160
 type CopyKey = Parameters<typeof copy>[0]
 
 const risesInFlippedCell = { ...rise.initial, y: -rise.initial.y }
+const emptyIds: readonly string[] = []
+const emptyList: readonly never[] = []
+const idKey = (id: string) => id
 
 export interface ChatHandle {
   readonly jumpTo: (messageId: string) => void
@@ -85,7 +90,27 @@ export function Chat({
 }) {
   const theme = useTheme()
   const reduced = useReducedMotion()
-  const history = useMessages((state) => state.byThread[thread.id])
+  const status = useMessages((state) => state.byThread[thread.id]?.status)
+  const errorMessage = useMessages((state) => {
+    const history = state.byThread[thread.id]
+    return history?.status === "error" ? history.message : undefined
+  })
+  const messageIds = useMessages((state) => {
+    const history = state.byThread[thread.id]
+    return history?.status === "ready" ? history.messageIds : emptyIds
+  })
+  const hasEarlier = useMessages((state) => {
+    const history = state.byThread[thread.id]
+    return history?.status === "ready" && history.hasEarlier
+  })
+  const loadingEarlier = useMessages((state) => {
+    const history = state.byThread[thread.id]
+    return history?.status === "ready" && history.loadingEarlier
+  })
+  const hasPending = useMessages((state) => {
+    const history = state.byThread[thread.id]
+    return history?.status === "ready" && pendingRequestCount(history) > 0
+  })
   const refreshing = useMessages((state) => state.refreshing.has(thread.id))
   const root = useThreadRoot(thread)
 
@@ -95,17 +120,15 @@ export function Chat({
   useAtomMount(loadHistoryAtom(thread.id))
   useAtomMount(loadSubagentsAtom(thread.id))
 
-  const messages = history?.status === "ready" ? history.messages : undefined
   const [initialIds, setInitialIds] = useState<ReadonlySet<string> | null>(null)
-  if (messages !== undefined && initialIds === null) setInitialIds(new Set(messages.map((message) => message.id)))
-  const newestFirst = messages === undefined ? [] : [...messages].reverse()
+  if (status === "ready" && initialIds === null) setInitialIds(new Set(messageIds))
   const [dockHeight, setDockHeight] = useState(0)
   const [handledFocus, setHandledFocus] = useState<string>()
   const [flashingId, setFlashingId] = useState<string>()
   const pendingFocus = focusMessageId !== undefined && focusMessageId !== handledFocus ? focusMessageId : undefined
   const [scrolledUp, setScrolledUp] = useState(false)
   const scrolledUpRef = useRef(false)
-  const transcript = useRef<FlatList<Message>>(null)
+  const transcript = useRef<FlatList<string>>(null)
   const cells = useRef(new Map<string, HostInstance>())
   const committedIds = useRef<readonly string[]>([])
   const scrollOffset = useRef(0)
@@ -113,9 +136,7 @@ export function Chat({
   const jumpTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const busy = isThreadBusy(thread.status)
-  const awaitingInput =
-    thread.status === "awaiting_approval" ||
-    (history?.status === "ready" && history.approvals.length + history.questions.length > 0)
+  const awaitingInput = thread.status === "awaiting_approval" || hasPending
   const previousBusy = useRef(busy)
   const previousAwaiting = useRef(awaitingInput)
 
@@ -134,8 +155,8 @@ export function Chat({
   }, [active, awaitingInput])
 
   useEffect(() => {
-    committedIds.current = messages === undefined ? [] : [...messages].reverse().map((message) => message.id)
-  }, [messages])
+    committedIds.current = messageIds
+  }, [messageIds])
 
   const stopJump = () => {
     jump.current = null
@@ -221,10 +242,10 @@ export function Chat({
     [],
   )
 
-  const focusIndex = pendingFocus === undefined ? -1 : newestFirst.findIndex((message) => message.id === pendingFocus)
+  const focusIndex = pendingFocus === undefined ? -1 : messageIds.indexOf(pendingFocus)
   const pageBeforeFocus =
-    pendingFocus !== undefined && focusIndex === -1 && history?.status === "ready" && !refreshing && history.hasEarlier
-      ? messages?.[0]?.id
+    pendingFocus !== undefined && focusIndex === -1 && status === "ready" && !refreshing && hasEarlier
+      ? messageIds.at(-1)
       : undefined
 
   useEffect(() => {
@@ -248,7 +269,7 @@ export function Chat({
     handOver !== undefined ||
     thread.status === "interrupted" ||
     thread.usageLimit !== null ||
-    (history?.status === "ready" && history.approvals.length + history.questions.length > 0)
+    hasPending
 
   const jumpToLatest = () => {
     selectionTap()
@@ -256,12 +277,13 @@ export function Chat({
     transcript.current?.scrollToOffset({ offset: 0, animated: !reduced })
   }
 
-  const renderMessage = ({ item, index }: { item: Message; index: number }) => (
+  const renderMessage = ({ item, index }: { item: string; index: number }) => (
     <TranscriptCell
-      message={item}
+      threadId={thread.id}
+      messageId={item}
       root={root}
-      animateEntry={initialIds !== null && !initialIds.has(item.id)}
-      flashing={item.id === flashingId}
+      animateEntry={initialIds !== null && !initialIds.has(item)}
+      flashing={item === flashingId}
       waitingOnUser={awaitingInput && index === 0}
       cells={cells}
     />
@@ -269,12 +291,12 @@ export function Chat({
 
   return (
     <View style={styles.flex}>
-      {history?.status === "error" ? (
+      {status === "error" ? (
         <View style={styles.centered}>
-          <Notice text={history.message} tone="danger" />
+          <Notice text={errorMessage ?? ""} tone="danger" />
           <Button label={copy("mobile_chat_retry")} onPress={() => void useMessages.getState().load(thread.id)} />
         </View>
-      ) : history?.status !== "ready" ? (
+      ) : status !== "ready" ? (
         <View style={styles.centered}>
           <ActivityIndicator color={theme.textMuted} accessibilityLabel={copy("mobile_chat_loading")} />
         </View>
@@ -285,11 +307,12 @@ export function Chat({
           accessibilityLabel={copy("mobile_chat_transcript")}
           style={styles.flex}
           inverted
-          data={newestFirst}
-          keyExtractor={(message) => message.id}
+          data={messageIds}
+          keyExtractor={idKey}
           renderItem={renderMessage}
-          initialNumToRender={4}
-          maxToRenderPerBatch={2}
+          initialNumToRender={6}
+          maxToRenderPerBatch={4}
+          updateCellsBatchingPeriod={16}
           windowSize={9}
           contentContainerStyle={[styles.transcript, liquidGlass && { paddingTop: dockHeight + 16 }]}
           scrollEventThrottle={16}
@@ -318,7 +341,7 @@ export function Chat({
           onEndReached={() => void useMessages.getState().loadEarlier(thread.id)}
           onEndReachedThreshold={1}
           ListFooterComponent={
-            history.loadingEarlier ? (
+            loadingEarlier ? (
               <ActivityIndicator
                 style={styles.earlier}
                 color={theme.textMuted}
@@ -331,7 +354,7 @@ export function Chat({
           }
         />
       )}
-      {scrolledUp && history?.status === "ready" && (
+      {scrolledUp && status === "ready" && (
         <ScrollToLatestPill
           streaming={busy}
           bottom={dockHeight + 12}
@@ -357,14 +380,7 @@ export function Chat({
             {thread.usageLimit !== null && (
               <UsageLimitCallout key={thread.id} thread={thread} limit={thread.usageLimit} />
             )}
-            {history?.status === "ready" &&
-              history.approvals.map((request) => (
-                <ApprovalCard key={request.id} request={request} since={thread.updatedAt} />
-              ))}
-            {history?.status === "ready" &&
-              history.questions.map((request) => (
-                <QuestionCard key={request.id} request={request} since={thread.updatedAt} />
-              ))}
+            {hasPending && <PendingRequestCards threadId={thread.id} since={thread.updatedAt} />}
           </ScrollView>
         )}
         <ActivityTray thread={thread} />
@@ -375,21 +391,56 @@ export function Chat({
   )
 }
 
+function PendingRequestCards({ threadId, since }: { threadId: string; since: string }) {
+  const approvals = useMessages((state) => {
+    const history = state.byThread[threadId]
+    return history?.status === "ready" ? history.approvals : emptyList
+  })
+  const questions = useMessages((state) => {
+    const history = state.byThread[threadId]
+    return history?.status === "ready" ? history.questions : emptyList
+  })
+  const secretRequests = useMessages((state) => {
+    const history = state.byThread[threadId]
+    return history?.status === "ready" ? history.secretRequests : emptyList
+  })
+  return (
+    <>
+      {approvals.map((request) => (
+        <ApprovalCard key={request.id} request={request} since={since} />
+      ))}
+      {questions.map((request) => (
+        <QuestionCard key={request.id} request={request} since={since} />
+      ))}
+      {secretRequests.map((request) => (
+        <SecretCard key={request.id} request={request} since={since} />
+      ))}
+    </>
+  )
+}
+
 function TranscriptCell({
-  message,
+  threadId,
+  messageId,
   root,
   animateEntry,
   flashing,
   waitingOnUser,
   cells,
 }: {
-  message: Message
+  threadId: string
+  messageId: string
   root: string | null
   animateEntry: boolean
   flashing: boolean
   waitingOnUser: boolean
   cells: RefObject<Map<string, HostInstance>>
 }) {
+  const message = useMessages((state) => {
+    const history = state.byThread[threadId]
+    return history?.status === "ready" ? history.byId[messageId] : undefined
+  })
+  if (message === undefined) return null
   const body = (
     <>
       {flashing && <Flash style={styles.focusFlash} />}
@@ -401,9 +452,9 @@ function TranscriptCell({
       collapsable={false}
       ref={(cell) => {
         if (cell === null) return
-        cells.current.set(message.id, cell)
+        cells.current.set(messageId, cell)
         return () => {
-          cells.current.delete(message.id)
+          cells.current.delete(messageId)
         }
       }}
     >
@@ -834,6 +885,7 @@ const styles = StyleSheet.create({
   userGroup: { alignSelf: "flex-end", maxWidth: "85%", alignItems: "flex-end", gap: 6 },
   userAttachments: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "flex-end", gap: 8 },
   user: {
+    maxWidth: "100%",
     gap: 6,
     borderRadius: radius.xl,
     paddingHorizontal: 16,

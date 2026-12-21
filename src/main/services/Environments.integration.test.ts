@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer as createHttpServer } from "node:http"
 import { createServer as createHttpsServer } from "node:https"
 import { tmpdir } from "node:os"
 import { type AddressInfo, createServer, type Socket } from "node:net"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import type { Duplex } from "node:stream"
 import { getCACertificates, setDefaultCACertificates } from "node:tls"
 import { afterAll, beforeAll, describe, expect, test } from "@effect/vitest"
@@ -43,6 +43,7 @@ import { MuseProvider } from "../agents/muse/index.ts"
 import { OpencodeProvider } from "../agents/opencode/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
+import { SakanaProvider } from "../agents/sakana/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import type { AgentProvider } from "../agents/provider.ts"
 import { registerIpc } from "../ipc.ts"
@@ -56,6 +57,7 @@ import { Environments, type ForwardedCall, LocalAddresses } from "./Environments
 import { Events, PushBroadcast, WindowPush } from "./Events.ts"
 import { Secrets } from "./Secrets.ts"
 import { Settings } from "./Settings.ts"
+import { Projects } from "./Projects.ts"
 import { Threads } from "./Threads.ts"
 
 type IpcHandler = (event: { sender: object; senderFrame: Frame }, raw: unknown) => Promise<unknown>
@@ -119,6 +121,7 @@ const providers = Layer.mergeAll(
   Layer.succeed(MagpieProvider, provider("magpie")),
   Layer.succeed(PiProvider, provider("pi")),
   Layer.succeed(AntigravityProvider, provider("antigravity")),
+  Layer.succeed(SakanaProvider, provider("sakana")),
 )
 
 const makeCloudEvents = () => {
@@ -246,7 +249,12 @@ beforeAll(async () => {
       yield* Effect.never
     }).pipe(Effect.scoped),
   )
-  registerIpc(desktop, appUrl, () => {})
+  registerIpc(desktop, appUrl, {
+    openPullRequest: () => {},
+    openThread: () => {},
+    closeThread: () => {},
+    threadIds: () => [],
+  })
 })
 
 afterAll(async () => {
@@ -532,6 +540,21 @@ describe("desktop environments", () => {
       await invoke("environments.remove", { id: "older-desk" })
       older.stop()
     }
+  })
+
+  test("a bot made on a cloud lives in the cloud's data dir, and its first chat opens there", async () => {
+    const bot = result(await invoke("projects.createBot", { name: "Ann", purpose: "" }, cloudId))
+    expect(bot.environmentId).toBe(cloudId)
+    expect(dirname(bot.rootPath)).toBe(join(dir, "cloud", "bots"))
+    expect(existsSync(join(bot.rootPath, "SOUL.md"))).toBe(true)
+
+    const draft = result(await invoke("threads.draft", { projectId: bot.id }))
+    expect(draft.projectId).toBe(bot.id)
+    result(await invoke("threads.delete", { id: draft.id, removeWorktree: false }))
+    result(await invoke("projects.delete", { id: bot.id }))
+    expect(await cloud.runPromise(Projects.use((projects) => projects.list))).not.toContainEqual(
+      expect.objectContaining({ id: bot.id }),
+    )
   })
 
   test("removing a cloud forgets it and its pairing secret", async () => {

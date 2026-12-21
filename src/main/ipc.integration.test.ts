@@ -36,6 +36,7 @@ import { MuseProvider } from "./agents/muse/index.ts"
 import { OpencodeProvider } from "./agents/opencode/index.ts"
 import { PiProvider } from "./agents/pi/index.ts"
 import { AntigravityProvider } from "./agents/antigravity/index.ts"
+import { SakanaProvider } from "./agents/sakana/index.ts"
 import { MagpieProvider } from "./agents/magpie/index.ts"
 import { AgentError, type AgentProvider, type Wake } from "./agents/provider.ts"
 import { registerIpc } from "./ipc.ts"
@@ -162,6 +163,7 @@ const turnHomes: Array<AccountHome | null> = []
 const turnResumes: Array<{ readonly resumeSessionId: string | null; readonly forkAt: string | null }> = []
 const turnPrompts: Array<string> = []
 const openedWindows: Array<{ readonly threadId: string; readonly url: string }> = []
+const threadWindows = new Set<string>()
 
 let copySessionFails = false
 let copySessionPause: {
@@ -331,6 +333,7 @@ const providers = Layer.mergeAll(
   Layer.succeed(MagpieProvider, scriptedProvider("magpie")),
   Layer.succeed(PiProvider, scriptedProvider("pi")),
   Layer.succeed(AntigravityProvider, scriptedProvider("antigravity")),
+  Layer.succeed(SakanaProvider, scriptedProvider("sakana")),
 )
 
 const makeLayer = (dbPath: string) => makeTestAppLayer(dbPath, { providers })
@@ -396,7 +399,12 @@ beforeAll(async () => {
     "init",
   ])
   runtime = ManagedRuntime.make(makeLayer(join(dir, "hinacode.sqlite")))
-  registerIpc(runtime, appUrl, (threadId, url) => openedWindows.push({ threadId, url }))
+  registerIpc(runtime, appUrl, {
+    openPullRequest: (threadId, url) => openedWindows.push({ threadId, url }),
+    openThread: (threadId) => threadWindows.add(threadId),
+    closeThread: (threadId) => threadWindows.delete(threadId),
+    threadIds: () => [...threadWindows],
+  })
 })
 
 afterAll(async () => {
@@ -485,6 +493,13 @@ describe("rpc contract", () => {
       failure(await invoke("windows.openPullRequest", payload, { url: "https://evil.example/", parent: null })).tag,
     ).toBe("UntrustedSender")
     expect(openedWindows).toStrictEqual([payload])
+  })
+
+  test("opens, lists and closes a thread window", async () => {
+    result(await invoke("windows.openThread", { threadId: "t1" }))
+    expect(result(await invoke("windows.threads", undefined))).toStrictEqual(["t1"])
+    result(await invoke("windows.closeThread", { threadId: "t1" }))
+    expect(result(await invoke("windows.threads", undefined))).toStrictEqual([])
   })
 
   test("answers an unknown method and a payload outside the contract with a schema error", async () => {
@@ -676,6 +691,24 @@ describe("projects, threads and settings over rpc", () => {
     result(await invoke("threads.send", { threadId: draft.id, prompt: "hi" }))
     const sent = result(await invoke("threads.list", undefined)).find((listed) => listed.id === draft.id)
     expect(sent?.status).not.toBe("draft")
+    expect(result(await invoke("threads.draft", { projectId: project.id })).id).not.toBe(draft.id)
+  })
+
+  test("scheduling a draft's first message turns it into a listed thread", async () => {
+    const project = result(await invoke("projects.list", undefined))[0]!
+    const draft = result(await invoke("threads.draft", { projectId: project.id }))
+
+    result(
+      await invoke("threads.schedule", {
+        threadId: draft.id,
+        text: "nightly cleanup",
+        attachments: [],
+        sendAt: "2999-01-01T09:00:00.000Z",
+      }),
+    )
+
+    const scheduled = result(await invoke("threads.list", undefined)).find((listed) => listed.id === draft.id)
+    expect(scheduled).toMatchObject({ status: "idle", scheduled: [{ text: "nightly cleanup" }] })
     expect(result(await invoke("threads.draft", { projectId: project.id })).id).not.toBe(draft.id)
   })
 
@@ -1084,6 +1117,7 @@ describe("plan limits over rpc", () => {
       { provider: "magpie", accountId: null, limits: null },
       { provider: "pi", accountId: null, limits: null },
       { provider: "antigravity", accountId: null, limits: null },
+      { provider: "sakana", accountId: null, limits: null },
     ])
 
     const refreshed = result(await invoke("limits.refresh", { provider: "claude", accountId: null }))

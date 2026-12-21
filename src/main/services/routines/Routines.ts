@@ -6,6 +6,7 @@ import type { RoutineInput } from "../../../shared/contract.ts"
 import {
   isThreadBusy,
   type Routine,
+  routineAuthor,
   RoutineRun,
   type RoutineRunSource,
   type RoutineRunStatus,
@@ -17,6 +18,7 @@ import {
   type WorkspaceChoice,
 } from "../../../shared/domain.ts"
 import { AgentRunner } from "../AgentRunner.ts"
+import { botChat } from "../botChat.ts"
 import { nowIso } from "../clock.ts"
 import { NotFoundError, type PersistenceError, persistence } from "../errors.ts"
 import { Events } from "../Events.ts"
@@ -144,6 +146,7 @@ const make = Effect.gen(function* () {
   const secrets = yield* Secrets
   const runner = yield* AgentRunner
   const events = yield* Events
+  const chatContext = yield* Effect.context<AgentRunner | Events | Settings | Threads>()
   const scheduler = yield* Scheduler
   const scope = yield* Effect.scope
 
@@ -180,11 +183,11 @@ const make = Effect.gen(function* () {
     Result: RoutineRun,
     execute: (id) => sql`SELECT ${sql.literal(RUN_COLUMNS)} FROM routine_run WHERE id = ${id}`,
   })
-  const findLastStartedThread = SqlSchema.findOneOption({
+  const findLastStarted = SqlSchema.findOneOption({
     Request: Schema.String,
-    Result: Schema.Struct({ threadId: Schema.String }),
+    Result: Schema.Struct({ id: Schema.String, threadId: Schema.String }),
     execute: (id) => sql`
-      SELECT thread_id FROM routine_run
+      SELECT id, thread_id FROM routine_run
       WHERE routine_id = ${id} AND status = 'started' AND thread_id IS NOT NULL
       ORDER BY created_at DESC, rowid DESC LIMIT 1
     `,
@@ -276,7 +279,7 @@ const make = Effect.gen(function* () {
 
   const settleEarlierRuns = (routine: RoutineRow, latest: string) =>
     Effect.gen(function* () {
-      const earlier = yield* findUnrepliedRuns({ createdBy: `routine:${routine.id}`, latest })
+      const earlier = yield* findUnrepliedRuns({ createdBy: routineAuthor(routine.id), latest })
       yield* Effect.forEach(
         earlier,
         ({ id }) =>
@@ -303,6 +306,12 @@ const make = Effect.gen(function* () {
 
   const createThread = (routine: RoutineRow, runId: string) =>
     Effect.gen(function* () {
+      const project = yield* projects.get(routine.projectId)
+      if (project.kind === "bot") {
+        const thread = yield* botChat(project).pipe(Effect.provide(chatContext))
+        yield* sql`UPDATE routine_run SET thread_id = ${thread.id} WHERE id = ${runId}`
+        return { thread, start: (prompt: string) => runner.queue(thread.id, prompt, [], { messageId: runId }) }
+      }
       const workspace = yield* workspaceFor(routine)
       const thread = yield* threads.create({
         projectId: routine.projectId,
@@ -310,12 +319,12 @@ const make = Effect.gen(function* () {
         provider: routine.provider,
         model: yield* modelFor(routine),
         effort: routine.effort,
-        createdBy: `routine:${routine.id}`,
+        createdBy: routineAuthor(routine.id),
       })
       yield* events.publish({ type: "thread.updated", thread })
       yield* sql`UPDATE routine_run SET thread_id = ${thread.id} WHERE id = ${runId}`
       yield* settleEarlierRuns(routine, thread.id)
-      return { thread, workspace }
+      return { thread, start: (prompt: string) => runner.send(thread.id, prompt, [], { workspace }) }
     })
 
   const recordSkip = (routine: RoutineRow, source: RoutineRunSource, eventKey: string | null, error: string) =>
@@ -355,8 +364,7 @@ const make = Effect.gen(function* () {
         Effect.catchCause((cause) => Effect.as(markFailed(routine, source, runId, cause), Option.none())),
       )
       if (Option.isNone(created)) return yield* findRun(runId)
-      const { thread, workspace } = created.value
-      yield* runner.send(thread.id, promptWithPayload(routine.prompt, payload), [], { workspace }).pipe(
+      yield* created.value.start(promptWithPayload(routine.prompt, payload)).pipe(
         Effect.catchCause((cause) => markFailed(routine, source, runId, cause)),
         Effect.catchCause((cause) => Effect.logError("could not record a failed routine run", routine.id, cause)),
         Effect.forkIn(scope),
@@ -364,12 +372,15 @@ const make = Effect.gen(function* () {
       return yield* publishRun(runId)
     }).pipe(Effect.uninterruptible, Effect.mapError(persistence("routines.run")))
 
-  const previousThreadBusy = (id: string) =>
+  const previousRunUnfinished = (routine: RoutineRow) =>
     Effect.gen(function* () {
-      const last = yield* findLastStartedThread(id)
+      const last = yield* findLastStarted(routine.id)
       if (Option.isNone(last)) return false
+      const { kind } = yield* projects.get(routine.projectId)
       return yield* threads.get(last.value.threadId).pipe(
-        Effect.map((thread) => isThreadBusy(thread.status)),
+        Effect.map((thread) =>
+          kind === "bot" ? thread.queue.some((queued) => queued.id === last.value.id) : isThreadBusy(thread.status),
+        ),
         Effect.catchTag("NotFoundError", () => Effect.succeed(false)),
       )
     })
@@ -382,7 +393,7 @@ const make = Effect.gen(function* () {
       `
       if (claimed.length === 0) return
       const routine = yield* getRow(id)
-      if (yield* previousThreadBusy(id)) {
+      if (yield* previousRunUnfinished(routine)) {
         yield* recordSkip(routine, "schedule", null, "The previous run is still working or waiting for you")
         return
       }

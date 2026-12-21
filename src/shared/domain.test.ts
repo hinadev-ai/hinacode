@@ -61,6 +61,7 @@ describe("enabledProviders", () => {
     magpie: false,
     pi: false,
     antigravity: false,
+    sakana: false,
   }
 
   it("leaves out an agent whose CLI is missing, whatever its switch says", () => {
@@ -76,6 +77,7 @@ describe("enabledProviders", () => {
       "magpie",
       "pi",
       "antigravity",
+      "sakana",
     ])
   })
 

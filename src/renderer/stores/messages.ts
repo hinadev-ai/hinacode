@@ -1,8 +1,9 @@
 import { create } from "zustand"
-import type { AgentEvent, ApprovalRequest, QuestionRequest, SecretRequest } from "../../shared/agent.ts"
+import type { ApprovalRequest, QuestionRequest, SecretRequest } from "../../shared/agent.ts"
 import { type TranscriptPush, transcriptThreadId } from "../../shared/contract.ts"
 import type { Message } from "../../shared/domain.ts"
 import { foldTranscript } from "../../shared/foldEvent.ts"
+import { foldPendingRequests } from "../../shared/pendingRequests.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { callPromise } from "../lib/rpc.ts"
 
@@ -190,65 +191,23 @@ function applyPush(history: ReadyHistory, push: TranscriptPush): ReadyHistory {
       const index = history.messages.findIndex((existing) => existing.id === push.message.id)
       return index === -1 ? history : { ...history, messages: history.messages.with(index, push.message) }
     }
+    case "transcript.truncated": {
+      const index = history.messages.findIndex((existing) => existing.id === push.beforeMessageId)
+      const messages = index === -1 ? history.messages : history.messages.slice(0, index)
+      return {
+        ...history,
+        messages,
+        approvals: [],
+        questions: [],
+        secretRequests: [],
+      }
+    }
     case "thread.event": {
       if (push.event.type === "tool_call_finished" && !holdsCall(history.messages, push.event.callId))
         return { ...history, missedFinishes: history.missedFinishes + 1 }
-      const approvals = foldApprovals(history.approvals, push.event)
-      const questions = foldQuestions(history.questions, push.event)
-      const secretRequests = foldSecretRequests(history.secretRequests, push.event)
+      const requests = foldPendingRequests(history, push.event)
       const messages = foldTranscript(history.messages, push.event, new Date().toISOString())
-      if (
-        approvals === history.approvals &&
-        questions === history.questions &&
-        secretRequests === history.secretRequests &&
-        messages === history.messages
-      ) {
-        return history
-      }
-      return { ...history, approvals, questions, secretRequests, messages }
+      return messages === requests.messages ? requests : { ...requests, messages }
     }
-  }
-}
-
-function foldApprovals(approvals: ReadonlyArray<ApprovalRequest>, event: AgentEvent): ReadonlyArray<ApprovalRequest> {
-  switch (event.type) {
-    case "approval_requested":
-      return [...approvals, event.request]
-    case "approval_resolved":
-      return approvals.filter((request) => request.id !== event.requestId)
-    case "turn_completed":
-    case "turn_failed":
-      return approvals.length === 0 ? approvals : []
-    default:
-      return approvals
-  }
-}
-
-function foldQuestions(questions: ReadonlyArray<QuestionRequest>, event: AgentEvent): ReadonlyArray<QuestionRequest> {
-  switch (event.type) {
-    case "question_requested":
-      return [...questions, event.request]
-    case "question_resolved":
-      return questions.filter((request) => request.id !== event.requestId)
-    case "turn_completed":
-    case "turn_failed":
-    case "turn_limited":
-      return questions.length === 0 ? questions : []
-    default:
-      return questions
-  }
-}
-
-function foldSecretRequests(requests: ReadonlyArray<SecretRequest>, event: AgentEvent): ReadonlyArray<SecretRequest> {
-  switch (event.type) {
-    case "secret_requested":
-      return [...requests, event.request]
-    case "secret_resolved":
-      return requests.filter((request) => request.id !== event.requestId)
-    case "turn_completed":
-    case "turn_failed":
-      return requests.length === 0 ? requests : []
-    default:
-      return requests
   }
 }

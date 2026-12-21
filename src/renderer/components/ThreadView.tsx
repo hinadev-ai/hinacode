@@ -2,13 +2,13 @@ import type { LegendListRef } from "@legendapp/list/react"
 import { useAtomValue } from "@effect/atom-react"
 import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
-import { type ReactNode, type RefObject, useEffect, useRef } from "react"
+import { lazy, type ReactNode, type RefObject, Suspense, useEffect, useEffectEvent, useRef } from "react"
 import { useShallow } from "zustand/react/shallow"
 import type { AgentCommand } from "../../shared/agent.ts"
 import type { Thread } from "../../shared/domain.ts"
 import { findPattern } from "../lib/find.ts"
 import { useDebouncedValue } from "../lib/useDebouncedValue.ts"
-import { useIsChat } from "../lib/useIsChat.ts"
+import { useBotName, useIsChat } from "../lib/useIsChat.ts"
 import { artifactSkillCommands } from "../lib/artifactSkills.ts"
 import { commandsAtom, completionKey, projectsAtom, repositoryAtom } from "../lib/rpc.ts"
 import { ThreadRepository } from "../lib/threadRepository.ts"
@@ -18,15 +18,17 @@ import { useDrafts } from "../stores/drafts.ts"
 import { useMessages } from "../stores/messages.ts"
 import { useTerminals } from "../stores/terminals.ts"
 import { useWorktrees } from "../stores/worktrees.ts"
-import { useUi } from "../stores/ui.ts"
+import { type ThreadAction, useUi } from "../stores/ui.ts"
 import { ApprovalCard } from "./ApprovalCard.tsx"
 import { CloudNotice } from "./CloudNotice.tsx"
 import { Composer, ComposerNotices } from "./Composer.tsx"
 import { ThreadEnvironmentSwitch, ThreadProjectSwitch } from "./ComposerControls.tsx"
+import { BotQuestions } from "./sidePanel/BotView.tsx"
 import { FindBar } from "./FindBar.tsx"
 import { FindPatternContext } from "./FindHighlight.tsx"
 import { EmptyThread, MessageList } from "./MessageList.tsx"
 import { QuestionRequestCard } from "./QuestionCard.tsx"
+import { RaceBar } from "./RaceBar.tsx"
 import { SecretRequestCard } from "./SecretRequestCard.tsx"
 import { SubagentTranscript, useSubagentLabel } from "./SubagentView.tsx"
 import { ThreadMenu, ThreadTitleInput, useThreadMenu } from "./ThreadMenu.tsx"
@@ -42,15 +44,17 @@ import { projectName } from "../lib/projectName.ts"
 import { ChevronDownIcon } from "@hinacode/icons"
 
 const FIND_DEBOUNCE_MS = 100
+const FloatingDevice = lazy(() => import("./sidePanel/devices/FloatingDevice.tsx"))
 
 interface ThreadViewProps {
   readonly thread: Thread
   readonly agent?: string
   readonly actions?: ReactNode
   readonly overlay?: ReactNode
+  readonly headerClassName?: string | undefined
 }
 
-export function ThreadView({ thread, agent, actions, overlay }: ThreadViewProps) {
+export function ThreadView({ thread, agent, actions, overlay, headerClassName }: ThreadViewProps) {
   const repository = AsyncResult.getOrElse(useAtomValue(repositoryAtom(thread.projectId)), () => null)
   const folder = useThreadRoot(thread)?.path ?? null
   const regionRef = useRef<HTMLDivElement>(null)
@@ -63,24 +67,33 @@ export function ThreadView({ thread, agent, actions, overlay }: ThreadViewProps)
       .catch(() => undefined)
   }, [thread.id])
   const findOpen = useUi((state) => state.findThreadId === thread.id)
+  const deviceFloating = useUi((state) => state.devicePlacements[thread.id] === "floating")
   const loaded = useMessages((state) => state.byThread[thread.id]?.status === "ready")
   const centered = useMessages((state) => {
     const history = state.byThread[thread.id]
     return agent === undefined && history?.status === "ready" && history.messages.length === 0
   })
+  const botName = useBotName(thread.projectId)
   const notices = (
     <>
       <PendingRequests thread={thread} />
+      {botName !== null && <BotQuestions thread={thread} />}
       <ThreadStateNotice key={thread.id} thread={thread} />
       <CloudNotice threadId={thread.id} />
     </>
   )
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="@container/thread flex min-h-12 shrink-0 flex-wrap items-center gap-2 px-3 py-2 window-drag">
+      <header
+        className={cn(
+          "@container/thread flex min-h-12 shrink-0 flex-wrap items-center gap-2 px-3 py-2 window-drag",
+          headerClassName,
+        )}
+      >
         <ThreadBreadcrumb thread={thread} agent={agent} />
-        {actions}
+        <div className="ms-auto flex shrink-0 items-center gap-2 empty:hidden">{actions}</div>
       </header>
+      {agent === undefined && <RaceBar thread={thread} />}
       <div
         ref={regionRef}
         className={cn(
@@ -103,6 +116,11 @@ export function ThreadView({ thread, agent, actions, overlay }: ThreadViewProps)
           )}
         >
           {overlay}
+          {agent === undefined && deviceFloating && (
+            <Suspense>
+              <FloatingDevice threadId={thread.id} />
+            </Suspense>
+          )}
         </div>
         <div
           ref={dockRef}
@@ -141,22 +159,30 @@ function ThreadBreadcrumb({ thread, agent }: { thread: Thread; agent: string | u
     (candidate) => candidate.id === thread.projectId,
   )
   return (
-    <nav aria-label={m.thread_breadcrumb()} className="min-w-0 flex-1">
+    <nav aria-label={m.thread_breadcrumb()} className="min-w-40 flex-1">
       <ol className="flex min-w-0 items-center gap-1.5 text-sm">
         <li title={providerLabel[thread.provider]()} className="flex shrink-0">
           <ProviderIcon provider={thread.provider} />
           <span className="sr-only">{providerLabel[thread.provider]()}</span>
         </li>
-        {project && (
-          <li dir="auto" className="max-w-48 shrink-0 truncate text-muted-foreground" title={projectName(project)}>
+        {project && project.kind !== "bot" && (
+          <li
+            dir="auto"
+            className="max-w-48 min-w-8 shrink-[100] truncate text-muted-foreground"
+            title={projectName(project)}
+          >
             {projectName(project)}
           </li>
         )}
         <li className="flex min-w-0 items-center gap-1.5">
-          {project && <Separator />}
-          {thread.status === "draft" ? (
+          {project && project.kind !== "bot" && <Separator />}
+          {project?.kind === "bot" ? (
+            <h1 dir="auto" className="truncate text-base font-semibold" title={project.name}>
+              {project.name}
+            </h1>
+          ) : thread.status === "draft" ? (
             <h1 dir="auto" className="truncate text-base font-semibold">
-              {m.thread_draft_title()}
+              {project?.kind === "chats" ? m.new_chat() : m.thread_draft_title()}
             </h1>
           ) : (
             <ThreadTitle thread={thread} />
@@ -171,6 +197,26 @@ function ThreadBreadcrumb({ thread, agent }: { thread: Thread; agent: string | u
 
 function ThreadTitle({ thread }: { thread: Thread }) {
   const menu = useThreadMenu(thread, { settled: thread.settledAt !== null })
+  const runAction = useEffectEvent((action: ThreadAction) => {
+    const actions: Record<ThreadAction, () => unknown> = {
+      rename: () => menu.setMode("renaming"),
+      regenerateTitle: menu.regenerateTitle,
+      fork: menu.fork,
+      pin: menu.togglePin,
+      settle: menu.settle,
+      reopen: menu.reopen,
+      archive: menu.archive,
+    }
+    void actions[action]()
+  })
+  useEffect(
+    () =>
+      useUi.subscribe((state, previous) => {
+        const request = state.threadActionRequest
+        if (request !== previous.threadActionRequest && request?.threadId === thread.id) runAction(request.action)
+      }),
+    [thread.id],
+  )
   if (menu.mode === "renaming") {
     return (
       <ThreadTitleInput
@@ -234,6 +280,7 @@ function Transcript({ thread, agent }: { thread: Thread; agent: string | undefin
     ...AsyncResult.getOrElse(agentCommands, (): ReadonlyArray<AgentCommand> => []),
   ]
   const isChat = useIsChat(thread.projectId)
+  const botName = useBotName(thread.projectId)
   const findOpen = useUi((state) => state.findThreadId === thread.id)
   const findQuery = useDebouncedValue(
     useUi((state) => state.findQuery),
@@ -287,6 +334,7 @@ function Transcript({ thread, agent }: { thread: Thread; agent: string | undefin
             <div className="mt-auto clear-overview">
               <EmptyThread
                 project={isChat ? null : <ThreadProjectSwitch thread={thread} />}
+                bot={botName}
                 environment={<ThreadEnvironmentSwitch thread={thread} />}
               />
             </div>

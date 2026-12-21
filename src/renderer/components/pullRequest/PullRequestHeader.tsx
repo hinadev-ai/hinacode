@@ -57,10 +57,17 @@ import {
   ViewerReviewBadge,
 } from "./indicators.tsx"
 import { useCanWrite, useLoadedHead, usePanelScope, useThreadLink } from "./panelScope.ts"
+import { ApproveButton } from "./ReviewComposer.tsx"
 
 type PendingAction = { type: "merge"; method: MergeMethod; auto: boolean } | { type: "close" }
 
-export function PullRequestHeader({ pullRequest }: { pullRequest: PullRequestDetail }) {
+export function PullRequestHeader({
+  pullRequest,
+  onFinishReview,
+}: {
+  pullRequest: PullRequestDetail
+  onFinishReview: () => void
+}) {
   const signedIn = useCanWrite(pullRequest.url)
   const { stale } = useLoadedHead(pullRequest)
   const host = codeHostOfUrl(pullRequest.url)
@@ -109,7 +116,7 @@ export function PullRequestHeader({ pullRequest }: { pullRequest: PullRequestDet
         </div>
         <h3 className="text-base/snug font-semibold text-pretty">{pullRequest.title}</h3>
       </div>
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
         <span className="flex min-w-4 items-center gap-2 text-xs">
           <Avatar login={pullRequest.author} host={host} />
           <span className="truncate font-medium">{pullRequest.author}</span>
@@ -129,6 +136,7 @@ export function PullRequestHeader({ pullRequest }: { pullRequest: PullRequestDet
         </span>
         {open && (
           <div className="ms-auto flex shrink-0 items-center gap-1">
+            <ApproveButton pullRequest={pullRequest} onFinishReview={onFinishReview} />
             {pullRequest.autoMerge ? (
               <AutoMergeOn url={pullRequest.url} disabled={!signedIn} />
             ) : (

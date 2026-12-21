@@ -1,12 +1,13 @@
 import { Schema } from "effect"
 import { expect, test } from "vitest"
-import { page } from "vitest/browser"
+import { page, userEvent } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import { type HinacodeBridge, RpcMethods } from "../../shared/contract.ts"
 import { defaultClientSettings, Thread } from "../../shared/domain.ts"
 import "../index.css"
 import { selectOpenableThread, useThreads } from "../stores/threads.ts"
 import { ThreadView } from "./ThreadView.tsx"
+import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover.tsx"
 
 const archived: Thread = {
   id: "t-archived",
@@ -28,6 +29,7 @@ const archived: Thread = {
   sortIndex: 0,
   pinnedAt: null,
   settledAt: null,
+  turnEndedAt: null,
   snoozedUntil: null,
   queue: [],
   scheduled: [],
@@ -82,3 +84,30 @@ test.each([
     await expect.element(page.getByRole("button", { name: "Reopen", exact: true })).not.toBeInTheDocument()
   },
 )
+
+test("renaming from the header keeps the field focused after another popup has closed", async () => {
+  const idle: Thread = { ...archived, id: "t-idle", status: "idle", title: "Fix the flaky test" }
+  useThreads.getState().upsert(idle)
+  await render(
+    <>
+      <Popover>
+        <PopoverTrigger>Machine resources</PopoverTrigger>
+        <PopoverContent>Last 10 minutes</PopoverContent>
+      </Popover>
+      <OpenThread id={idle.id} />
+    </>,
+  )
+  await page.getByRole("button", { name: "Machine resources" }).click()
+  await expect.element(page.getByText("Last 10 minutes")).toBeVisible()
+  await userEvent.keyboard("{Escape}")
+  await expect.element(page.getByText("Last 10 minutes")).not.toBeInTheDocument()
+
+  await page.getByRole("button", { name: `Actions for ${idle.title}` }).click()
+  await page.getByRole("menuitem", { name: "Rename" }).click()
+
+  const field = page.getByRole("textbox", { name: `New name for ${idle.title}` })
+  await expect.element(field).toHaveFocus()
+  await expect.element(page.getByRole("menu")).not.toBeInTheDocument()
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  await expect.element(field, { timeout: 0 }).toHaveFocus()
+})

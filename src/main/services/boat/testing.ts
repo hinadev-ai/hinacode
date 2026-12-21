@@ -27,6 +27,8 @@ export interface FakeBoat {
   readonly stopped: Array<string>
   readonly resumed: Array<Record<string, unknown>>
   readonly hostBodies: Array<Record<string, unknown>>
+  readonly savedSnapshotBodies: Array<Record<string, unknown>>
+  readonly refuseSavedSnapshots: () => void
   readonly setMachineOutput: (output: {
     readonly stdout: string
     readonly stderr: string
@@ -87,6 +89,12 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
     const stopped: Array<string> = []
     const resumed: Array<Record<string, unknown>> = []
     const hostBodies: Array<Record<string, unknown>> = []
+    const savedSnapshotBodies: Array<Record<string, unknown>> = []
+    const savedSnapshots = [
+      { name: "tpl", status: "ready", pendingLists: 0 },
+      { name: "wip", status: "saving", pendingLists: Number.POSITIVE_INFINITY },
+    ]
+    let savedSnapshotsRefused = false
     let machineOutput = { stdout: "", stderr: "", exitCode: 0 }
     const sockets = new Set<Socket>()
     let desktopCallCount = 0
@@ -235,13 +243,26 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
       }
 
       if (request.method === "GET" && route === "/saved-snapshots") {
-        return sendJson(response, 200, {
-          ok: true,
-          snapshots: [
-            { name: "tpl", status: "ready", sourceSandboxId: "sb-0", createdAt: "2026-11-07T00:00:00Z" },
-            { name: "wip", status: "saving", sourceSandboxId: "sb-0", createdAt: "2026-11-07T00:00:00Z" },
-          ],
-        })
+        const snapshots = savedSnapshots.map(({ name, status, pendingLists }) => ({
+          name,
+          status: pendingLists > 0 ? status : "ready",
+          sourceSandboxId: "sb-0",
+          createdAt: "2026-11-07T00:00:00Z",
+        }))
+        savedSnapshots.forEach((snapshot) => (snapshot.pendingLists -= 1))
+        return sendJson(response, 200, { ok: true, snapshots })
+      }
+
+      if (request.method === "POST" && route === "/saved-snapshots") {
+        savedSnapshotBodies.push(jsonBody)
+        if (savedSnapshotsRefused)
+          return sendJson(response, 403, {
+            ...errorEnvelope(403, "plan_required", "saving needs the $100 plan", "req_planrequired1"),
+            requiredPlanDollars: 100,
+          })
+        const name = typeof jsonBody["name"] === "string" ? jsonBody["name"] : ""
+        savedSnapshots.push({ name, status: "saving", pendingLists: 1 })
+        return sendJson(response, 202, { ok: true, name, status: "saving" })
       }
 
       if (request.method === "POST" && route === "/sandboxes") {
@@ -429,6 +450,10 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
         stopped,
         resumed,
         hostBodies,
+        savedSnapshotBodies,
+        refuseSavedSnapshots: () => {
+          savedSnapshotsRefused = true
+        },
         setMachineOutput: (output) => {
           machineOutput = output
         },

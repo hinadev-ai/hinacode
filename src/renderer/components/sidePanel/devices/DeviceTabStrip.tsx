@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react"
 import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
-import { type KeyboardEvent, useEffect, useRef, useState } from "react"
+import { type KeyboardEvent, startTransition, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { RiAndroidLine, RiAppleLine } from "react-icons/ri"
 import {
@@ -15,6 +15,7 @@ import {
 import type { Thread } from "../../../../shared/domain.ts"
 import { errorMessage } from "../../../lib/errorMessage.ts"
 import { callPromise, threadDevicesAtom } from "../../../lib/rpc.ts"
+import { keepSelectedTabInView } from "../../../lib/keepSelectedTabInView.ts"
 import { scrollIntoViewNearest } from "../../../lib/scrollIntoViewNearest.ts"
 import { m } from "../../../paraglide/messages.js"
 import {
@@ -24,9 +25,11 @@ import {
   useDeviceTabs,
   useShownDeviceTab,
 } from "../../../stores/deviceTabs.ts"
+import { useUi } from "../../../stores/ui.ts"
 import { Button } from "../../ui/button.tsx"
+import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip.tsx"
 import { DeleteDeviceDialog } from "./DeleteDeviceDialog.tsx"
-import { CloseIcon, PlusIcon, SpinnerIcon, WarningIcon } from "@hinacode/icons"
+import { CloseIcon, LayoutIcon, PlusIcon, SpinnerIcon, WarningIcon } from "@hinacode/icons"
 
 const NO_DEVICES: ThreadDevices = []
 
@@ -43,6 +46,9 @@ export function DeviceTabStrip({ thread }: { thread: Thread }) {
   const result = useAtomValue(threadDevicesAtom(threadId))
   const devices = AsyncResult.isSuccess(result) ? result.value : NO_DEVICES
   const shown = useShownDeviceTab(threadId, devices)
+  const deviceCompare = useUi((state) => state.deviceCompare)
+  const setDeviceCompare = useUi((state) => state.setDeviceCompare)
+  const readyCount = devices.filter((entry) => entry.phase === "ready").length
   const [deleting, setDeleting] = useState<ThreadDevice | null>(null)
   const keyboardMove = useRef(false)
 
@@ -97,6 +103,7 @@ export function DeviceTabStrip({ thread }: { thread: Thread }) {
       ) : (
         // oxlint-disable-next-line jsx-a11y/interactive-supports-focus -- in the WAI-ARIA tabs pattern the tabs take focus, not the list.
         <div
+          ref={keepSelectedTabInView}
           role="tablist"
           aria-label={m.devices_tabs()}
           onKeyDown={onKeyDown}
@@ -115,6 +122,25 @@ export function DeviceTabStrip({ thread }: { thread: Thread }) {
           ))}
         </div>
       )}
+      {readyCount >= 2 && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant={deviceCompare ? "secondary" : "ghost"}
+                size="icon-sm"
+                aria-label={deviceCompare ? m.devices_compare_single() : m.devices_compare_toggle()}
+                aria-pressed={deviceCompare}
+                onClick={() => setDeviceCompare(!deviceCompare)}
+                className={cn(deviceCompare && "text-primary")}
+              />
+            }
+          >
+            <LayoutIcon aria-hidden />
+          </TooltipTrigger>
+          <TooltipContent>{deviceCompare ? m.devices_compare_single() : m.devices_compare_toggle()}</TooltipContent>
+        </Tooltip>
+      )}
       <Button
         variant={shown === DEVICE_LIST_TAB ? "secondary" : "ghost"}
         size="icon-sm"
@@ -127,10 +153,10 @@ export function DeviceTabStrip({ thread }: { thread: Thread }) {
       </Button>
       <DeleteDeviceDialog
         device={deleting && { name: threadDeviceName(deleting), platform: platformOf(deleting), owned: true }}
-        onCancel={() => setDeleting(null)}
+        onCancel={() => startTransition(() => setDeleting(null))}
         onDelete={() => {
           if (deleting) detach(deleting)
-          setDeleting(null)
+          startTransition(() => setDeleting(null))
         }}
       />
     </div>

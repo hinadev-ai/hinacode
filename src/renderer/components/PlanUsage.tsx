@@ -179,9 +179,7 @@ function UsageEnvironmentView({
                 onClick={() => onSelectEnvironment(env.id)}
                 className={cn(
                   "shrink-0 rounded-md px-2 py-1 text-xs font-medium transition-colors",
-                  active
-                    ? "bg-muted text-foreground"
-                    : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                  active ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
                 )}
               >
                 {env.label}
@@ -209,9 +207,7 @@ function UsageEnvironmentView({
           />
         ) : AsyncResult.isFailure(result) ? (
           <div className="rounded-xl border border-border bg-popover p-4 text-center">
-            <p className="text-xs text-destructive">
-              {m.usage_failed({ message: errorMessage(result.cause) })}
-            </p>
+            <p className="text-xs text-destructive">{m.usage_failed({ message: errorMessage(result.cause) })}</p>
             <Button variant="outline" size="xs" className="mt-2.5" onClick={() => reload()}>
               {m.usage_retry()}
             </Button>
@@ -288,10 +284,7 @@ function UsageProviderCard({
     : { provider: group.provider }
 
   return (
-    <section
-      aria-label={baseLabel}
-      className="rounded-xl border border-border bg-popover px-3.5 py-3 shadow-2xs"
-    >
+    <section aria-label={baseLabel} className="rounded-xl border border-border bg-popover px-3.5 py-3 shadow-2xs">
       <div className="mb-2.5 flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <ProviderIcon provider={group.provider} className="size-4 shrink-0" />
@@ -404,10 +397,7 @@ function UsageAccountSection({
                 action={() => onRefresh({ provider, accountId: account.accountId })}
                 className="text-muted-foreground hover:text-foreground"
               >
-                <RefreshIcon
-                  aria-hidden
-                  className={cn(spinning && "animate-spin motion-reduce:animate-none")}
-                />
+                <RefreshIcon aria-hidden className={cn(spinning && "animate-spin motion-reduce:animate-none")} />
               </Button>
             }
           />
@@ -416,12 +406,7 @@ function UsageAccountSection({
       </div>
       <div className="space-y-2">
         {account.limits.windows.map((window, index) => (
-          <UsageWindowRow
-            key={`${window.window.kind}-${index}`}
-            window={window}
-            now={now}
-            locale={locale}
-          />
+          <UsageWindowRow key={`${window.window.kind}-${index}`} window={window} now={now} locale={locale} />
         ))}
       </div>
     </div>
@@ -464,9 +449,7 @@ function UsageWindowRow({ window, now, locale }: { window: LimitWindow; now: num
           style={{ width: `${remaining}%` }}
         />
       </div>
-      <span className={cn("w-9 shrink-0 text-right font-medium tabular-nums", textToneClass[tone])}>
-        {remaining}%
-      </span>
+      <span className={cn("w-9 shrink-0 text-right font-medium tabular-nums", textToneClass[tone])}>{remaining}%</span>
     </div>
   )
 }

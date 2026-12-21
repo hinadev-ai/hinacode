@@ -18,6 +18,7 @@ import { MuseProvider } from "../agents/muse/index.ts"
 import { OpencodeProvider } from "../agents/opencode/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
+import { SakanaProvider } from "../agents/sakana/index.ts"
 import type { AgentProvider } from "../agents/provider.ts"
 import { seedThread } from "../db/testing.ts"
 import { RemoteAccess } from "../remote/access.ts"
@@ -96,6 +97,7 @@ const providers = Layer.mergeAll(
   Layer.succeed(MagpieProvider, replyingProvider("magpie")),
   Layer.succeed(PiProvider, replyingProvider("pi")),
   Layer.succeed(AntigravityProvider, replyingProvider("antigravity")),
+  Layer.succeed(SakanaProvider, replyingProvider("sakana")),
 )
 
 const HOST_CREDENTIAL = "host-credential"
@@ -405,7 +407,7 @@ describe("app server", () => {
       expect(html).toContain("Chat &#60;b&#62;app&#60;/b&#62;")
       expect(html).not.toContain("<b>app</b>")
       expect(html).toContain("chat.example")
-      expect(html).toContain("run code on this machine")
+      expect(html).toContain("run code on those machines")
       expect(html).toContain('<meta http-equiv="refresh" content="2">')
       expect(html).not.toMatch(/<script|src=/)
       expect(html).toContain("Sign in to approve")
@@ -529,7 +531,7 @@ describe("app server", () => {
       const clientId = await registered(app)
       const early = await get(app, "/oauth/authorize", authorization(clientId))
       expect(early.status).toBe(409)
-      expect(await early.text()).toContain("Settings &#62; Connections &#62; Apps")
+      expect(await early.text()).toContain("Settings &#62; Apps")
       expect((await status(app)).requests).toEqual([])
     }))
 

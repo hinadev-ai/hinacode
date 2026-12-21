@@ -1,6 +1,9 @@
 import { create } from "zustand"
-import { persist } from "zustand/middleware"
+import { createJSONStorage, persist, type StateStorage } from "zustand/middleware"
+import { windowRole } from "../lib/windowEntry.ts"
 import type { Outcome } from "../../shared/threadStatus.ts"
+
+const notStored: StateStorage = { getItem: () => null, setItem: () => undefined, removeItem: () => undefined }
 
 interface UnseenState {
   readonly byThreadId: Readonly<Record<string, Outcome>>
@@ -20,6 +23,10 @@ export const useUnseen = create<UnseenState>()(
           return { byThreadId: rest }
         }),
     }),
-    { name: "hinacode.unseen", partialize: (state) => ({ byThreadId: state.byThreadId }) },
+    {
+      name: "hinacode.unseen",
+      storage: createJSONStorage(() => (windowRole.kind === "main" ? window.localStorage : notStored)),
+      partialize: (state) => ({ byThreadId: state.byThreadId }),
+    },
   ),
 )

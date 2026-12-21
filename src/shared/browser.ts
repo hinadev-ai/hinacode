@@ -85,6 +85,16 @@ export type BrowserFrame = typeof BrowserFrame.Type
 export const BrowserSnapshot = Schema.Struct({ state: BrowserState, frame: Schema.NullOr(BrowserFrame) })
 export type BrowserSnapshot = typeof BrowserSnapshot.Type
 
+export const InstalledBrowser = Schema.Literals(["chrome", "arc", "brave", "edge", "vivaldi", "chromium"])
+export type InstalledBrowser = typeof InstalledBrowser.Type
+
+export const BrowserProfile = Schema.Struct({
+  browser: InstalledBrowser,
+  directory: Schema.String,
+  name: Schema.String,
+})
+export type BrowserProfile = typeof BrowserProfile.Type
+
 export const PagePick = Schema.Struct({
   element: PickedElement,
   rect: Schema.Struct({ x: Schema.Number, y: Schema.Number, width: Schema.Number, height: Schema.Number }),

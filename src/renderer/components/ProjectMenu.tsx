@@ -2,9 +2,9 @@ import { Fragment, type RefObject, useState } from "react"
 import type { Project } from "../../shared/domain.ts"
 import { environmentName, environmentOf, useClouds } from "../lib/environments.ts"
 import { assignGroup, createGroup } from "../lib/sidebarGroups.ts"
+import { useProjectBusy } from "../lib/useProjectBusy.ts"
 import { useSidebarGroups } from "../lib/useSidebarGroups.ts"
 import { m } from "../paraglide/messages.js"
-import { useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
 import { DeleteProjectDialog } from "./DeleteProjectDialog.tsx"
 import { GroupNameDialog } from "./GroupNameDialog.tsx"
@@ -150,18 +150,15 @@ function MoveToGroupSubmenu({ rowKey, onNewGroup }: { rowKey: string; onNewGroup
 }
 
 function ProjectMenuItems({ project, onPick }: { project: Project; onPick: (picked: Picked) => void }) {
-  const busy = useThreads((state) =>
-    Object.values(state.byId).some(
-      (thread) =>
-        thread.projectId === project.id && (thread.status === "running" || thread.status === "awaiting_approval"),
-    ),
-  )
+  const busy = useProjectBusy(project.id)
   return (
     <>
-      <DropdownMenuItem onClick={() => onPick({ action: "edit", project })}>
-        <PencilIcon aria-hidden />
-        {m.sidebar_project_edit()}
-      </DropdownMenuItem>
+      {project.kind === "folder" && (
+        <DropdownMenuItem onClick={() => onPick({ action: "edit", project })}>
+          <PencilIcon aria-hidden />
+          {m.sidebar_project_edit()}
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem onClick={() => onPick({ action: "newThread", project })}>
         <PlusIcon aria-hidden />
         {m.sidebar_project_new_thread()}

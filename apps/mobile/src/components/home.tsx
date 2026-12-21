@@ -1,6 +1,6 @@
 import type { Project, Thread } from "@shared/domain.ts"
 import { router } from "expo-router"
-import { type ReactNode, useEffect, useRef, useState } from "react"
+import { type ReactElement, useEffect, useRef, useState } from "react"
 import { BackHandler, type FlatList, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import Animated, { LayoutAnimationConfig, useReducedMotion } from "react-native-reanimated"
 import { Icon, type IconName } from "@/components/icon"
@@ -330,7 +330,7 @@ function HomeList({
 }: {
   selectedId?: string
   nativeHeader?: boolean
-  header?: ReactNode
+  header?: ReactElement
   onScrollDirection?: (up: boolean) => void
 }) {
   const theme = useTheme()
@@ -388,7 +388,7 @@ function HomeList({
         }}
         scrollEventThrottle={16}
         contentContainerStyle={[styles.list, nativeHeader && styles.belowNewThread]}
-        ListHeaderComponent={<>{header}</>}
+        ListHeaderComponent={header}
         renderItem={({ item }) => (
           <HomeRow
             item={item}

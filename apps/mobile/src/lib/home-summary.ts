@@ -1,16 +1,18 @@
-import type { ApprovalRequest, QuestionRequest } from "@shared/agent.ts"
+import type { ApprovalRequest, QuestionRequest, SecretRequest } from "@shared/agent.ts"
 import type { Thread } from "@shared/domain.ts"
 import type { ThreadHistory } from "@/stores/messages"
 
 export type OpenRequest =
   | { readonly kind: "approval"; readonly request: ApprovalRequest }
   | { readonly kind: "question"; readonly request: QuestionRequest }
+  | { readonly kind: "secret"; readonly request: SecretRequest }
 
 export function openRequests(history: ThreadHistory | undefined): readonly OpenRequest[] {
   if (history?.status !== "ready") return []
   return [
     ...history.approvals.map((request) => ({ kind: "approval", request }) as const),
     ...history.questions.map((request) => ({ kind: "question", request }) as const),
+    ...history.secretRequests.map((request) => ({ kind: "secret", request }) as const),
   ]
 }
 
@@ -42,7 +44,8 @@ export function homeSummary(threads: readonly Thread[], requesting: string, now:
     waiting,
     running: threads.filter((thread) => thread.status === "running" && !waitingIds.has(thread.id)).sort(newestFirst),
     doneToday: threads.filter(
-      (thread) => thread.status === "idle" && sameLocalDay(new Date(thread.updatedAt), today),
+      (thread) =>
+        thread.status === "idle" && thread.turnEndedAt !== null && sameLocalDay(new Date(thread.turnEndedAt), today),
     ).length,
   }
 }

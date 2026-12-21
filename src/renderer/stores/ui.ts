@@ -29,11 +29,14 @@ export type SidePanelViewId =
   | "devices"
   | "sidechat"
   | "artifacts"
-const sidebarTabs = ["inbox", "threads"] as const
+  | "bot"
+const sidebarTabs = ["inbox", "threads", "bots"] as const
 export type SidebarTab = (typeof sidebarTabs)[number]
 
 type VmPlacement = "panel" | "floating"
+type DevicePlacement = "panel" | "floating"
 export type ComposerPicker = "model" | "effort"
+export type ThreadAction = "rename" | "regenerateTitle" | "fork" | "pin" | "settle" | "reopen" | "archive"
 
 const pullRequestSections = ["links", "checks", "description", "comments"] as const
 export type PullRequestSection = (typeof pullRequestSections)[number]
@@ -44,13 +47,18 @@ const SIDEBAR_WIDTH_KEY = "hinacode.sidebarWidth"
 const SIDEBAR_PROJECTS_KEY = "hinacode.sidebarProjects"
 const SIDEBAR_ENVIRONMENTS_KEY = "hinacode.sidebarEnvironments"
 const SIDEBAR_TAB_KEY = "hinacode.sidebarTab"
+const SPLIT_RATIO_KEY = "hinacode.splitRatio"
+const DEVICE_COMPARE_KEY = "hinacode.deviceCompare"
 const RECENT_THREADS_KEY = "hinacode.recentThreads"
 const COLLAPSED_PULL_REQUEST_SECTIONS_KEY = "hinacode.collapsedPullRequestSections"
 const VM_FLOATING_WIDTH_KEY = "hinacode.vmFloatingWidth"
+const DEVICE_FLOATING_WIDTH_KEY = "hinacode.deviceFloatingWidth"
 const FILE_TREE_HEIGHT_KEY = "hinacode.fileTreeHeight"
 const GIT_GRAPH_SPLIT_KEY = "hinacode.gitGraphSplit"
 export const VM_FLOATING_BOUNDS: SizeBounds = { min: 240, max: 960 }
 const VM_FLOATING_DEFAULT_WIDTH = 320
+export const DEVICE_FLOATING_BOUNDS: SizeBounds = { min: 220, max: 540 }
+const DEVICE_FLOATING_DEFAULT_WIDTH = 280
 
 function loadStrings(key: string): ReadonlyArray<string> {
   try {
@@ -66,6 +74,11 @@ const INBOX_ACTIVITY_KEY = "hinacode.inboxActivityShown"
 const loadSidebarTab = (): SidebarTab =>
   sidebarTabs.find((tab) => tab === localStorage.getItem(SIDEBAR_TAB_KEY)) ?? "threads"
 
+const loadSplitRatio = (): number => {
+  const raw = Number(localStorage.getItem(SPLIT_RATIO_KEY))
+  return Number.isFinite(raw) ? Math.min(70, Math.max(30, raw)) : 50
+}
+
 const isPullRequestSection = (value: string): value is PullRequestSection =>
   pullRequestSections.some((section) => section === value)
 
@@ -78,6 +91,8 @@ export interface UiState {
   readonly sidebarOverlayOpen: boolean
   readonly sidePanelOverlayOpen: boolean
   readonly sidebarTab: SidebarTab
+  readonly splitRatio: number
+  readonly deviceCompare: boolean
   readonly inboxActivityShown: boolean
   readonly linkedPullRequestsOpen: boolean
   readonly sidebarQuery: string
@@ -96,12 +111,17 @@ export interface UiState {
   readonly vmFloatingWidth: number
   readonly setVmPlacement: (threadId: string, placement: VmPlacement) => void
   readonly setVmFloatingWidth: (width: number | null) => void
+  readonly devicePlacements: Readonly<Record<string, DevicePlacement>>
+  readonly deviceFloatingWidth: number
+  readonly setDevicePlacement: (threadId: string, placement: DevicePlacement) => void
+  readonly setDeviceFloatingWidth: (width: number | null) => void
   readonly fileTreeHeight: number
   readonly setFileTreeHeight: (height: number, persist?: boolean) => void
   readonly gitGraphSplit: number
   readonly setGitGraphSplit: (split: number, persist?: boolean) => void
   readonly composerFocusRequest: number
   readonly interruptRequest: number
+  readonly threadActionRequest: { readonly threadId: string; readonly action: ThreadAction } | null
   readonly pickerRequest: { readonly picker: ComposerPicker; readonly inSidechat: boolean } | null
   readonly addProjectOpen: boolean
   readonly resourcesOpen: boolean
@@ -122,6 +142,8 @@ export interface UiState {
   readonly setSidebarOverlayOpen: (open: boolean) => void
   readonly setSidePanelOverlayOpen: (open: boolean) => void
   readonly setSidebarTab: (tab: SidebarTab) => void
+  readonly setSplitRatio: (ratio: number, persist?: boolean) => void
+  readonly setDeviceCompare: (compare: boolean) => void
   readonly setInboxActivityShown: (shown: boolean) => void
   readonly setLinkedPullRequestsOpen: (open: boolean) => void
   readonly setSidebarQuery: (query: string) => void
@@ -135,6 +157,7 @@ export interface UiState {
   readonly setChangesPath: (path: string | null) => void
   readonly requestComposerFocus: () => void
   readonly requestInterrupt: () => void
+  readonly requestThreadAction: (threadId: string, action: ThreadAction) => void
   readonly requestPicker: (picker: ComposerPicker) => void
   readonly setAddProjectOpen: (open: boolean, environment?: EnvironmentId) => void
   readonly setResourcesOpen: (open: boolean) => void
@@ -193,6 +216,8 @@ export const useUi = create<UiState>()((set, get) => ({
   sidebarOverlayOpen: false,
   sidePanelOverlayOpen: false,
   sidebarTab: loadSidebarTab(),
+  splitRatio: loadSplitRatio(),
+  deviceCompare: localStorage.getItem(DEVICE_COMPARE_KEY) === "true",
   inboxActivityShown: localStorage.getItem(INBOX_ACTIVITY_KEY) === "true",
   linkedPullRequestsOpen: false,
   sidebarQuery: "",
@@ -217,6 +242,15 @@ export const useUi = create<UiState>()((set, get) => ({
     saveSize(VM_FLOATING_WIDTH_KEY, clamped)
     set({ vmFloatingWidth: clamped ?? VM_FLOATING_DEFAULT_WIDTH })
   },
+  devicePlacements: {},
+  deviceFloatingWidth: loadSize(DEVICE_FLOATING_WIDTH_KEY, DEVICE_FLOATING_BOUNDS) ?? DEVICE_FLOATING_DEFAULT_WIDTH,
+  setDevicePlacement: (threadId, placement) =>
+    set((state) => ({ devicePlacements: { ...state.devicePlacements, [threadId]: placement } })),
+  setDeviceFloatingWidth: (width) => {
+    const clamped = width === null ? null : clampSize(DEVICE_FLOATING_BOUNDS, width)
+    saveSize(DEVICE_FLOATING_WIDTH_KEY, clamped)
+    set({ deviceFloatingWidth: clamped ?? DEVICE_FLOATING_DEFAULT_WIDTH })
+  },
   fileTreeHeight: loadSize(FILE_TREE_HEIGHT_KEY, FILE_TREE_HEIGHT_BOUNDS) ?? 240,
   setFileTreeHeight: (fileTreeHeight, persist = true) => {
     if (persist) saveSize(FILE_TREE_HEIGHT_KEY, fileTreeHeight)
@@ -229,6 +263,7 @@ export const useUi = create<UiState>()((set, get) => ({
   },
   composerFocusRequest: 0,
   interruptRequest: 0,
+  threadActionRequest: null,
   pickerRequest: null,
   addProjectOpen: false,
   resourcesOpen: false,
@@ -268,6 +303,15 @@ export const useUi = create<UiState>()((set, get) => ({
     localStorage.setItem(SIDEBAR_TAB_KEY, sidebarTab)
     set({ sidebarTab })
   },
+  setSplitRatio: (ratio, persist = true) => {
+    const splitRatio = Math.min(70, Math.max(30, Math.round(ratio)))
+    if (persist) localStorage.setItem(SPLIT_RATIO_KEY, String(splitRatio))
+    set({ splitRatio })
+  },
+  setDeviceCompare: (deviceCompare) => {
+    localStorage.setItem(DEVICE_COMPARE_KEY, String(deviceCompare))
+    set({ deviceCompare })
+  },
   setLinkedPullRequestsOpen: (linkedPullRequestsOpen) => set({ linkedPullRequestsOpen }),
   setSidebarQuery: (sidebarQuery) => set({ sidebarQuery }),
   setSidebarProjectIds: (sidebarProjectIds) => {
@@ -301,6 +345,7 @@ export const useUi = create<UiState>()((set, get) => ({
   setChangesPath: (changesPath) => set({ changesPath }),
   requestComposerFocus: () => set((state) => ({ composerFocusRequest: state.composerFocusRequest + 1 })),
   requestInterrupt: () => set((state) => ({ interruptRequest: state.interruptRequest + 1 })),
+  requestThreadAction: (threadId, action) => set({ threadActionRequest: { threadId, action } }),
   requestPicker: (picker) => {
     rememberOpener()
     set({ pickerRequest: { picker, inSidechat: document.activeElement?.closest("[data-sidechat]") != null } })

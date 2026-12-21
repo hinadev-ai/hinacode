@@ -4,10 +4,12 @@ import { extname, isAbsolute, join, resolve, sep } from "node:path"
 import { Cache, Context, Deferred, Effect, FileSystem, Layer, Option, Schema } from "effect"
 import type { PlatformError } from "effect/PlatformError"
 import { SqlClient, SqlError, SqlSchema } from "effect/sql"
-import { Project, ProjectAction } from "../../shared/domain.ts"
+import { BotName, Project, ProjectAction, type ProjectKind, type RepoConfig } from "../../shared/domain.ts"
+import { readRepoConfig } from "./projectConfig.ts"
 import { type GitHubRepository, parseGitHubRepository, type RepositoryVisibility } from "../../shared/github.ts"
 import { nowIso } from "./clock.ts"
 import {
+  BotNameInvalidError,
   NotFoundError,
   type PersistenceError,
   ProjectCloneCancelledError,
@@ -64,10 +66,15 @@ export class Projects extends Context.Service<
       input: CloneProject,
     ) => Effect.Effect<Project, WriteError | ProjectFolderNotEmptyError | ProjectCloneCancelledError | CommandError>
     readonly cancelClone: (cloneId: string) => Effect.Effect<void>
-    readonly update: (input: UpdateProject) => Effect.Effect<Project, WriteError | NotFoundError>
+    readonly update: (input: UpdateProject) => Effect.Effect<Project, WriteError | NotFoundError | BotNameInvalidError>
     readonly remove: (id: string) => Effect.Effect<void, PersistenceError>
     readonly ensureChats: (rootPath: string) => Effect.Effect<Project, PersistenceError | RootError>
+    readonly insertBot: (input: {
+      readonly name: string
+      readonly rootPath: string
+    }) => Effect.Effect<Project, WriteError>
     readonly icon: (id: string) => Effect.Effect<string | null, PersistenceError | NotFoundError>
+    readonly repoConfig: (id: string) => Effect.Effect<RepoConfig | null, PersistenceError | NotFoundError>
   }
 >()("hinacode/Projects") {}
 
@@ -173,14 +180,14 @@ const make = Effect.gen(function* () {
       yield* fs.makeDirectory(rootPath, { recursive: true })
     }).pipe(Effect.catchTag("PlatformError", (error) => Effect.fail(rootError(rootPath)(error))))
 
-  const insert = (input: CreateProject) =>
+  const insert = (input: CreateProject, kind: ProjectKind = "folder") =>
     Effect.gen(function* () {
       const now = yield* nowIso
       const { linearReview, actions, ...row }: Project = {
         id: randomUUID(),
         ...input,
         linearReview: false,
-        kind: "folder",
+        kind,
         actions: [],
         createdAt: now,
         updatedAt: now,
@@ -298,6 +305,8 @@ const make = Effect.gen(function* () {
   const update = (input: UpdateProject) =>
     Effect.gen(function* () {
       const current = yield* get(input.id)
+      if (current.kind === "bot" && input.name !== undefined && !Schema.is(BotName)(input.name))
+        return yield* new BotNameInvalidError({ name: input.name })
       const rootPath = input.rootPath === undefined ? current.rootPath : yield* resolveRoot(input.rootPath)
       if (rootPath !== current.rootPath) yield* ensureDirectory(rootPath)
       const next: Project = {
@@ -349,7 +358,14 @@ const make = Effect.gen(function* () {
     cancelClone,
     update,
     icon,
+    repoConfig: (id) =>
+      get(id).pipe(
+        Effect.flatMap((project) =>
+          project.kind === "folder" ? readRepoConfig(fs, project.rootPath) : Effect.succeed(null),
+        ),
+      ),
     ensureChats,
+    insertBot: ({ name, rootPath }) => insert({ name, rootPath, setupScript: null }, "bot"),
     remove: (id) =>
       sql`DELETE FROM project WHERE id = ${id}`.pipe(
         Effect.mapError(persistence("projects.delete")),

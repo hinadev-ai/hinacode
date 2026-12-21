@@ -27,6 +27,7 @@ import { MuseProvider } from "../agents/muse/index.ts"
 import { OpencodeProvider } from "../agents/opencode/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
+import { SakanaProvider } from "../agents/sakana/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import { AgentError, type AgentProvider, type SessionInput, type SteerPriority, type Wake } from "../agents/provider.ts"
 import * as Db from "../db/client.ts"
@@ -190,6 +191,7 @@ const withPreparingThread = async (
     magpie: wakeQueue(),
     pi: wakeQueue(),
     antigravity: wakeQueue(),
+    sakana: wakeQueue(),
   }
   const domain = Layer.mergeAll(
     Threads.layer.pipe(
@@ -461,6 +463,7 @@ const withPreparingThread = async (
             Layer.succeed(MagpieProvider, provider("magpie")),
             Layer.succeed(PiProvider, provider("pi")),
             Layer.succeed(AntigravityProvider, provider("antigravity")),
+            Layer.succeed(SakanaProvider, provider("sakana")),
             Layer.succeed(Secrets, Context.get(context, Secrets)),
             Layer.succeed(McpCredentials, {
               connectionFor: () =>
@@ -1296,16 +1299,13 @@ it("forks a side chat from the last finished turn and hands it the running one",
 
 it("hands a recovered side chat its own conversation", async () => {
   await withPreparingThread(
-    async ({ runner, threads, thread, release, idle, turns, storedMessages }) => {
+    async ({ runner, threads, thread, release, idle, turns }) => {
       release()
       await Effect.runPromise(runner.send(thread.id, "accepted input", []))
       await idle
       const side = await Effect.runPromise(threads.sidechat(thread.id))
       await Effect.runPromise(runner.send(side.id, "first question accepted input", []))
-      await vi.waitFor(async () => {
-        const last = (await storedMessages(side.id)).filter((message) => message.role === "assistant").at(-1)
-        expect(last?.completedAt ?? null).not.toBeNull()
-      })
+      await vi.waitFor(async () => expect(await Effect.runPromise(runner.isBusy(side.id))).toBe(false))
 
       await Effect.runPromise(threads.update({ id: side.id, providerSessionId: null }))
       await Effect.runPromise(runner.send(side.id, "second question accepted input", []))
@@ -1332,7 +1332,12 @@ it("numbers each thread's transcript pushes on its own", async () => {
       await Effect.runPromise(runner.send(side.id, "accepted input", []))
       const seqsOf = (threadId: string) =>
         transcript
-          .filter((push) => (push.type === "thread.event" ? push.threadId : push.message.threadId) === threadId)
+          .filter(
+            (push) =>
+              (push.type === "thread.event" || push.type === "transcript.truncated"
+                ? push.threadId
+                : push.message.threadId) === threadId,
+          )
           .map((push) => push.seq)
       await vi.waitFor(() =>
         expect(
@@ -2415,3 +2420,167 @@ it("steers a Claude turn that has not opened yet into that turn", async () => {
     { claude: claudeCli(() => steerAnswered.resolve()) },
   )
 }, 30_000)
+
+it("rewinding a forkable thread closes the session, forks from the prior turn, and emits transcript.truncated", async () => {
+  await withPreparingThread(
+    async ({ runner, threads, thread, release, idle, turns, calls, transcript, storedMessages }) => {
+      release()
+      await Effect.runPromise(runner.send(thread.id, "turn one accepted input", []))
+      await idle
+      await Effect.runPromise(runner.send(thread.id, "turn two accepted input", []))
+      await vi.waitFor(() => expect(turns).toHaveLength(2))
+      await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("idle"))
+
+      const before = await storedMessages(thread.id)
+      const secondUser = before.filter((message) => message.role === "user")[1]!
+      expect(secondUser.hasCheckpoint).toBe(true)
+
+      const rewound = await Effect.runPromise(
+        runner.rewind({ threadId: thread.id, messageId: secondUser.id, files: "keep" }),
+      )
+
+      expect(rewound.restoredPrompt).toBe("turn two accepted input")
+      expect(rewound.thread).toMatchObject({
+        providerSessionId: null,
+        forkedFrom: { sessionId: "claude-session", checkpoint: "turn-1" },
+      })
+      expect(calls).toContainEqual({ provider: "claude", call: "closeSession" })
+      expect(transcript).toContainEqual(
+        expect.objectContaining({
+          type: "transcript.truncated",
+          threadId: thread.id,
+          beforeMessageId: secondUser.id,
+        }),
+      )
+
+      await Effect.runPromise(runner.send(thread.id, "revised accepted input", []))
+      await vi.waitFor(() => expect(turns).toHaveLength(3))
+      expect(turns[2]).toMatchObject({
+        provider: "claude",
+        input: {
+          prompt: "revised accepted input",
+          resumeSessionId: "claude-session",
+          forkAt: "turn-1",
+        },
+      })
+    },
+    { forkable: true },
+  )
+})
+
+it("rewinding a provider without native fork hands off the remaining prefix on the next turn", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, idle, turns, storedMessages }) => {
+    release()
+    await Effect.runPromise(runner.send(thread.id, "first accepted input", []))
+    await idle
+    await Effect.runPromise(runner.send(thread.id, "second accepted input", []))
+    await vi.waitFor(() => expect(turns).toHaveLength(2))
+    await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("idle"))
+
+    const users = (await storedMessages(thread.id)).filter((message) => message.role === "user")
+    const rewound = await Effect.runPromise(
+      runner.rewind({ threadId: thread.id, messageId: users[1]!.id, files: "keep" }),
+    )
+    expect(rewound.thread).toMatchObject({ providerSessionId: null, forkedFrom: null })
+
+    await Effect.runPromise(runner.send(thread.id, "better second accepted input", []))
+    await vi.waitFor(() => expect(turns).toHaveLength(3))
+    await Effect.runPromise(runner.turnEnded(thread.id))
+    expect(turns[2]!.input.resumeSessionId).toBeNull()
+    expect(turns[2]!.input.forkAt).toBeNull()
+    expect(turns[2]!.input.prompt).toContain("<conversation_handoff>")
+    expect(turns[2]!.input.prompt).toContain("first accepted input")
+    expect(turns[2]!.input.prompt).toMatch(/<\/conversation_handoff>\n\nbetter second accepted input$/)
+
+    const firstRewound = await Effect.runPromise(
+      runner.rewind({ threadId: thread.id, messageId: users[0]!.id, files: "keep" }),
+    )
+    expect(firstRewound.restoredPrompt).toBe("first accepted input")
+    await Effect.runPromise(runner.send(thread.id, "fresh accepted input", []))
+    await vi.waitFor(() => expect(turns).toHaveLength(4))
+    expect(turns[3]!.input.prompt).toBe("fresh accepted input")
+  })
+})
+
+it("refuses file restore while another busy thread shares the same workspace, but allows chat-only rewind", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, storedMessages }) => {
+    release()
+    const first = await Effect.runPromise(
+      threads.create({
+        projectId: thread.projectId,
+        title: "first",
+        provider: "claude",
+        model: "m",
+      }),
+    )
+    await Effect.runPromise(runner.send(first.id, "turn one accepted input", []))
+    await Effect.runPromise(runner.turnEnded(first.id))
+    const firstUser = (await storedMessages(first.id)).find((message) => message.role === "user")!
+
+    const sibling = await Effect.runPromise(
+      threads.create({
+        projectId: thread.projectId,
+        title: "sibling",
+        provider: "claude",
+        model: "m",
+      }),
+    )
+    await Effect.runPromise(runner.send(sibling.id, "waits for Stop", []))
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.isBusy(sibling.id))).toBe(true))
+
+    const failure = await Effect.runPromise(
+      Effect.flip(runner.rewind({ threadId: first.id, messageId: firstUser.id, files: "restore" })),
+    )
+    expect(failure._tag).toBe("WorkspaceSharedError")
+
+    const chatOnly = await Effect.runPromise(
+      runner.rewind({ threadId: first.id, messageId: firstUser.id, files: "keep" }),
+    )
+    expect(chatOnly.restoredPrompt).toBe("turn one accepted input")
+    await Effect.runPromise(runner.stop(sibling.id))
+  })
+})
+
+it("races multiple models in isolated worktrees and archives losing contenders when picking a winner", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, turns }) => {
+    release()
+    const lead = await Effect.runPromise(
+      threads.create({
+        projectId: thread.projectId,
+        title: "Compare approaches",
+        provider: "claude",
+        model: "claude-opus-5-5",
+      }),
+    )
+    const participants = await Effect.runPromise(
+      runner.race({
+        threadId: lead.id,
+        prompt: "race accepted input",
+        attachments: [],
+        contenders: [{ provider: "codex", model: "gpt-6.3-astra" }],
+      }),
+    )
+
+    expect(participants).toHaveLength(2)
+    const [first, second] = participants
+    expect(first!.raceId).toBeTruthy()
+    expect(second!.raceId).toBe(first!.raceId)
+    expect(second!.provider).toBe("codex")
+    expect(second!.model).toBe("gpt-6.3-astra")
+
+    await vi.waitFor(() => expect(turns).toHaveLength(2))
+    await Effect.runPromise(runner.turnEnded(first!.id))
+    await Effect.runPromise(runner.turnEnded(second!.id))
+    const refreshedFirst = await Effect.runPromise(threads.get(first!.id))
+    const refreshedSecond = await Effect.runPromise(threads.get(second!.id))
+    expect(refreshedFirst.worktreeId).not.toBeNull()
+    expect(refreshedSecond.worktreeId).not.toBeNull()
+    expect(refreshedFirst.worktreeId).not.toBe(refreshedSecond.worktreeId)
+
+    const picked = await Effect.runPromise(runner.pickRaceWinner(second!.id))
+    expect(picked.winner.id).toBe(second!.id)
+    expect(picked.winner.raceId).toBeNull()
+    expect(picked.archived.map((retired) => retired.id)).toStrictEqual([first!.id])
+    expect((await Effect.runPromise(threads.get(first!.id))).status).toBe("archived")
+  })
+})

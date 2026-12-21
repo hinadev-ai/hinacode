@@ -54,6 +54,7 @@ const providerNames: Record<ProviderId, string> = {
   magpie: copy("mobile_provider_magpie"),
   pi: copy("mobile_provider_pi"),
   antigravity: copy("mobile_provider_antigravity"),
+  sakana: copy("mobile_provider_sakana"),
 }
 
 const barColorFor = (theme: Palette, tone: UsageTone) => {

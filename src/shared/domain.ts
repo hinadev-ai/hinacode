@@ -21,11 +21,25 @@ import { EntrySource } from "./relayMachines.ts"
 export const Timestamp = Schema.String
 export type Timestamp = typeof Timestamp.Type
 
-export const ProjectKind = Schema.Literals(["folder", "chats"])
+export const ProjectKind = Schema.Literals(["folder", "chats", "bot"])
 export type ProjectKind = typeof ProjectKind.Type
+
+export const BotName = Schema.String.check(
+  Schema.isTrimmed(),
+  Schema.isNonEmpty(),
+  Schema.isMaxLength(64),
+  Schema.isPattern(/^\P{Cc}*$/u),
+)
 
 export const ProjectAction = Schema.Struct({ name: Schema.String, command: Schema.String })
 export type ProjectAction = typeof ProjectAction.Type
+
+export const RepoConfig = Schema.Struct({
+  setupScript: Schema.optional(Schema.String),
+  settleScript: Schema.optional(Schema.String),
+  actions: Schema.optional(Schema.Array(ProjectAction)),
+})
+export type RepoConfig = typeof RepoConfig.Type
 
 export const Project = Schema.Struct({
   id: Schema.String,
@@ -54,7 +68,7 @@ export const threadFolder = (project: Pick<Project, "kind" | "rootPath">, thread
 export const WorktreeStatus = Schema.Literals(["preparing", "ready", "failed", "removed"])
 export type WorktreeStatus = typeof WorktreeStatus.Type
 
-export const SetupNotice = Schema.Literals(["backgroundOutput", "timedOut"])
+export const SetupNotice = Schema.Literals(["backgroundOutput", "timedOut", "restoreFailed"])
 export type SetupNotice = typeof SetupNotice.Type
 
 export const KeyringBackend = Schema.Literals(["keychain", "dpapi", "libsecret", "kwallet", "none"])
@@ -97,6 +111,9 @@ export const UndoneTurn = Schema.Struct({
   kept: Schema.Array(Schema.String),
 })
 export type UndoneTurn = typeof UndoneTurn.Type
+
+export const RewindFilesMode = Schema.Literals(["restore", "keep"])
+export type RewindFilesMode = typeof RewindFilesMode.Type
 
 export const ChangesScope = Schema.Literals(["worktree", "turn"])
 export type ChangesScope = typeof ChangesScope.Type
@@ -431,6 +448,8 @@ export const toCheckoutTarget = (ref: string): CheckoutTarget => {
   return selector === undefined ? { _tag: "branch", ref: ref.trim() } : { _tag: "pullRequest", selector }
 }
 
+export const checkoutRef = (target: CheckoutTarget) => (target._tag === "branch" ? target.ref : target.selector)
+
 export const WorkspaceChoice = Schema.Struct({
   mode: Schema.Literals(["local", "worktree"]),
   target: CheckoutTarget,
@@ -570,12 +589,14 @@ export const Thread = Schema.Struct({
   forkedFrom: Schema.NullOr(ForkPoint).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   sideOf: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   parentId: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  raceId: Schema.optional(Schema.NullOr(Schema.String)),
   status: ThreadStatus,
   usageLimit: Schema.NullOr(UsageLimit),
   sortIndex: Schema.Number,
   pinnedAt: Schema.NullOr(Timestamp),
   snoozedUntil: Schema.NullOr(Timestamp).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   settledAt: Schema.NullOr(Timestamp).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  turnEndedAt: Schema.NullOr(Timestamp).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   queue: Schema.Array(QueuedMessage),
   scheduled: Schema.Array(ScheduledMessage).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   createdBy: Schema.String,
@@ -645,8 +666,32 @@ export const Message = Schema.Struct({
   completedAt: Schema.NullOr(Timestamp),
   usage: Schema.NullOr(TokenUsage),
   forkPoint: Schema.NullOr(ForkPoint).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  hasCheckpoint: Schema.optional(Schema.Boolean),
 })
 export type Message = typeof Message.Type
+
+export const RewoundTurn = Schema.Struct({
+  thread: Thread,
+  restoredPrompt: Schema.String,
+  restoredFiles: Schema.Array(Schema.String),
+  removedMessageIds: Schema.Array(Schema.String),
+})
+export type RewoundTurn = typeof RewoundTurn.Type
+
+export const RaceContender = Schema.Struct({
+  provider: ProviderId,
+  model: Schema.String,
+  effort: Schema.optional(Schema.NullOr(Schema.String)),
+  fastMode: Schema.optional(Schema.Boolean),
+  accountId: Schema.optional(Schema.NullOr(Schema.String)),
+})
+export type RaceContender = typeof RaceContender.Type
+
+export const RaceWinnerResult = Schema.Struct({
+  winner: Thread,
+  archived: Schema.Array(Thread),
+})
+export type RaceWinnerResult = typeof RaceWinnerResult.Type
 
 export const Locale = Schema.Literals(["en", "zh-TW", "zh-CN", "ja"])
 export type Locale = typeof Locale.Type
@@ -688,8 +733,36 @@ export const NotificationSettings = Schema.Struct({
   needsInput: Schema.Boolean,
   failed: Schema.Boolean,
   sound: Schema.Boolean,
+  dockBounce: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
+  mutedUntil: Schema.NullOr(Timestamp).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
 })
 export type NotificationSettings = typeof NotificationSettings.Type
+
+export const TrayThreadStatus = Schema.Literals(["attention", "working"])
+export type TrayThreadStatus = typeof TrayThreadStatus.Type
+
+export const TrayThreadItem = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  project: Schema.String,
+  status: TrayThreadStatus,
+  detail: Schema.NullOr(Schema.String),
+})
+export type TrayThreadItem = typeof TrayThreadItem.Type
+
+export const NativeNotification = Schema.Struct({
+  id: Schema.String,
+  threadId: Schema.String,
+  title: Schema.String,
+  subtitle: Schema.NullOr(Schema.String),
+  body: Schema.String,
+  kind: ThreadAlert,
+  sound: Schema.Boolean,
+  bounce: Schema.Boolean,
+  replyPlaceholder: Schema.NullOr(Schema.String),
+  actions: Schema.Array(Schema.String),
+})
+export type NativeNotification = typeof NativeNotification.Type
 
 export const NotificationPermission = Schema.Literals(["granted", "denied", "notDetermined", "unknown"])
 export type NotificationPermission = typeof NotificationPermission.Type
@@ -730,37 +803,104 @@ export const BoatMachineCreate = Schema.Struct({
 })
 export type BoatMachineCreate = typeof BoatMachineCreate.Type
 
-export const BoatMachineConnect = Schema.Struct({
-  sandbox: Schema.Union([Schema.Struct({ id: Schema.String }), Schema.Struct({ create: BoatMachineCreate })]),
-})
-export type BoatMachineConnect = typeof BoatMachineConnect.Type
+export const SandboxProvider = Schema.Literals(["boat", "instabox"])
+export type SandboxProvider = typeof SandboxProvider.Type
 
-export const BoatThreadMachine = Schema.Struct({
+export const SandboxUse = Schema.Literals(["machine", "thread", "oneShot"])
+export type SandboxUse = typeof SandboxUse.Type
+
+export const SandboxState = Schema.Literals(["starting", "running", "paused", "stopping", "stopped", "failed"])
+export type SandboxState = typeof SandboxState.Type
+
+export const SandboxAction = Schema.Literals(["start", "stop", "delete"])
+export type SandboxAction = typeof SandboxAction.Type
+
+export const SandboxRef = Schema.Struct({ provider: SandboxProvider, id: Schema.String })
+export type SandboxRef = typeof SandboxRef.Type
+
+export const SandboxSnapshotSave = Schema.Struct({
+  sandbox: SandboxRef,
+  name: Schema.String.check(Schema.isNonEmpty()),
+})
+export type SandboxSnapshotSave = typeof SandboxSnapshotSave.Type
+
+export const Sandbox = Schema.Struct({
+  ...SandboxRef.fields,
+  name: Schema.String,
+  state: SandboxState,
+  cpus: Schema.NullOr(Schema.Number),
+  memoryMiB: Schema.NullOr(Schema.Number),
+  use: Schema.NullOr(SandboxUse),
+  environmentId: Schema.NullOr(Schema.String),
+})
+export type Sandbox = typeof Sandbox.Type
+
+export const SandboxAccount = Schema.Union([
+  Schema.Struct({ provider: SandboxProvider, status: Schema.Literal("notConfigured") }),
+  Schema.Struct({ provider: SandboxProvider, status: Schema.Literal("failed"), message: Schema.String }),
+  Schema.Struct({ provider: SandboxProvider, status: Schema.Literal("ready"), sandboxes: Schema.Array(Sandbox) }),
+])
+export type SandboxAccount = typeof SandboxAccount.Type
+
+export const InstaboxSource = Schema.Union([
+  Schema.Struct({ template: Schema.String }),
+  Schema.Struct({ snapshot: Schema.String }),
+])
+export type InstaboxSource = typeof InstaboxSource.Type
+
+export const InstaboxMachineCreate = Schema.Struct({
+  name: Schema.String,
+  from: InstaboxSource,
+  secrets: Schema.Boolean,
+  setupScript: Schema.String,
+})
+export type InstaboxMachineCreate = typeof InstaboxMachineCreate.Type
+
+export const SandboxCreate = Schema.Union([
+  Schema.Struct({ provider: Schema.Literal("boat"), ...BoatMachineCreate.fields }),
+  Schema.Struct({ provider: Schema.Literal("instabox"), ...InstaboxMachineCreate.fields }),
+])
+export type SandboxCreate = typeof SandboxCreate.Type
+
+export const SandboxMachineConnect = Schema.Union([
+  Schema.Struct({ sandbox: SandboxRef }),
+  Schema.Struct({ create: SandboxCreate }),
+])
+export type SandboxMachineConnect = typeof SandboxMachineConnect.Type
+
+export const SandboxThreadCreate = Schema.Union([
+  Schema.Struct({ provider: Schema.Literal("boat"), ...BoatMachineCreate.fields, autoStopHours: BoatAutoStopHours }),
+  Schema.Struct({ provider: Schema.Literal("instabox"), ...InstaboxMachineCreate.fields }),
+])
+export type SandboxThreadCreate = typeof SandboxThreadCreate.Type
+
+export const SandboxThread = Schema.Struct({
+  use: Schema.Literals(["thread", "oneShot"]),
   repository: Schema.String,
   projectName: Schema.String,
   setupScript: Schema.NullOr(Schema.String),
-  create: Schema.Struct({ ...BoatMachineCreate.fields, autoStopHours: BoatAutoStopHours }),
+  create: SandboxThreadCreate,
 })
-export type BoatThreadMachine = typeof BoatThreadMachine.Type
+export type SandboxThread = typeof SandboxThread.Type
 
-export const BoatSandboxSummary = Schema.Struct({
-  id: Schema.String,
-  name: Schema.String,
-  state: Schema.String,
-  type: Schema.String,
-})
-export type BoatSandboxSummary = typeof BoatSandboxSummary.Type
-
-export const BoatMachineOptions = Schema.Union([
-  Schema.Struct({ configured: Schema.Literal(false) }),
+export const SandboxCreateOptions = Schema.Union([
+  Schema.Struct({ provider: SandboxProvider, configured: Schema.Literal(false) }),
   Schema.Struct({
+    provider: Schema.Literal("boat"),
     configured: Schema.Literal(true),
-    sandboxes: Schema.Array(BoatSandboxSummary),
     environments: Schema.Array(Schema.Struct({ name: Schema.String, isDefault: Schema.Boolean })),
     snapshots: Schema.Array(Schema.String),
   }),
+  Schema.Struct({
+    provider: Schema.Literal("instabox"),
+    configured: Schema.Literal(true),
+    templates: Schema.Array(
+      Schema.Struct({ id: Schema.String, description: Schema.String, isDefault: Schema.Boolean }),
+    ),
+    snapshots: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+  }),
 ])
-export type BoatMachineOptions = typeof BoatMachineOptions.Type
+export type SandboxCreateOptions = typeof SandboxCreateOptions.Type
 
 export const ExperimentalSettings = Schema.Struct({
   tinyVm: Schema.Boolean,
@@ -826,6 +966,8 @@ export const ClientSettings = Schema.Struct({
   appearance: Appearance,
   notifications: NotificationSettings,
   sidebarGroups: SidebarGroups,
+  menuBarIcon: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
+  quitGuard: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
 })
 export type ClientSettings = typeof ClientSettings.Type
 
@@ -834,8 +976,10 @@ export const defaultClientSettings: ClientSettings = {
   openWith: null,
   keybindings: {},
   appearance: { theme: "system", fontSize: 16, uiFont: null, monoFont: null, contrast: 0 },
-  notifications: { completed: true, needsInput: true, failed: true, sound: true },
+  notifications: { completed: true, needsInput: true, failed: true, sound: true, dockBounce: true, mutedUntil: null },
   sidebarGroups: { groups: [], groupOf: {} },
+  menuBarIcon: true,
+  quitGuard: true,
 }
 
 // FIXME: Claude Code ignores an auto-compact window outside this range
@@ -858,6 +1002,7 @@ export const perProvider = <S extends Schema.Top>(value: S, fallback: S["Encoded
     magpie: field,
     pi: field,
     antigravity: field,
+    sakana: field,
   })
 }
 
@@ -869,6 +1014,7 @@ const eachProvider = <A>(value: A): Record<ProviderId, A> => ({
   magpie: value,
   pi: value,
   antigravity: value,
+  sakana: value,
 })
 
 export const DEFAULT_BRANCH_NAMING_INSTRUCTIONS = "Start with hinacode/."
@@ -1253,6 +1399,33 @@ export const Routine = Schema.Struct({
   updatedAt: Timestamp,
 })
 export type Routine = typeof Routine.Type
+
+const ROUTINE_AUTHOR = "routine:"
+export const routineAuthor = (routineId: string) => `${ROUTINE_AUTHOR}${routineId}`
+export const routineIdOf = ({ createdBy }: Pick<Thread, "createdBy">) =>
+  createdBy.startsWith(ROUTINE_AUTHOR) ? createdBy.slice(ROUTINE_AUTHOR.length) : null
+
+export const BotItemStatus = Schema.Literals(["in_progress", "waiting", "needs_you", "done", "cancelled"])
+export type BotItemStatus = typeof BotItemStatus.Type
+
+export const BotAsk = Schema.Struct({ question: Schema.String, options: Schema.Array(Schema.String) })
+export type BotAsk = typeof BotAsk.Type
+
+export const BotItem = Schema.Struct({
+  id: Schema.String,
+  projectId: Schema.String,
+  number: Schema.Number,
+  threadId: Schema.NullOr(Schema.String),
+  title: Schema.String,
+  status: BotItemStatus,
+  note: Schema.NullOr(Schema.String),
+  ask: Schema.NullOr(BotAsk),
+  createdAt: Timestamp,
+  updatedAt: Timestamp,
+})
+export type BotItem = typeof BotItem.Type
+
+export const isBotItemOpen = (item: Pick<BotItem, "status">) => item.status !== "done" && item.status !== "cancelled"
 
 export const NativeSessionId = Schema.String.check(
   Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i),

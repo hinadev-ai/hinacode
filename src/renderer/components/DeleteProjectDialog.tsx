@@ -6,7 +6,7 @@ import type { Project } from "../../shared/domain.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { callPromise, projectsAtom } from "../lib/rpc.ts"
 import { m } from "../paraglide/messages.js"
-import { useThreads } from "../stores/threads.ts"
+import { selectOpenableThread, useThreads } from "../stores/threads.ts"
 import { useWorktrees } from "../stores/worktrees.ts"
 import {
   AlertDialog,
@@ -31,6 +31,7 @@ interface DeleteProjectDialogProps {
 interface DeleteState {
   readonly error: string | null
   readonly deleted: boolean
+  readonly leaveThread: boolean
 }
 
 export function DeleteProjectDialog({ project, open, onOpenChange, focusAfterDelete }: DeleteProjectDialogProps) {
@@ -52,6 +53,9 @@ export function DeleteProjectDialog({ project, open, onOpenChange, focusAfterDel
 
   const [state, remove, isPending] = useActionState<DeleteState>(
     async () => {
+      const leaveThread =
+        openThreadId !== undefined &&
+        selectOpenableThread(openThreadId)(useThreads.getState())?.projectId === project.id
       try {
         if (removeWorktrees) {
           for (const worktree of worktrees) {
@@ -62,18 +66,20 @@ export function DeleteProjectDialog({ project, open, onOpenChange, focusAfterDel
         }
         await callPromise("projects.delete", { id: project.id })
       } catch (cause) {
-        return { error: errorMessage(cause), deleted: false }
+        return { error: errorMessage(cause), deleted: false, leaveThread: false }
       }
       onOpenChange(false)
-      return { error: null, deleted: true }
+      return { error: null, deleted: true, leaveThread }
     },
-    { error: null, deleted: false },
+    { error: null, deleted: false, leaveThread: false },
   )
 
   const dropProject = async () => {
-    if (threads.some((thread) => thread.id === openThreadId)) await navigate({ to: "/" })
-    const { remove: removeThread } = useThreads.getState()
-    threads.forEach((thread) => removeThread(thread.id))
+    if (state.leaveThread) await navigate({ to: "/" })
+    const { byId, drafts, remove: removeThread } = useThreads.getState()
+    Object.values({ ...byId, ...drafts })
+      .filter((thread) => thread.projectId === project.id)
+      .forEach((thread) => removeThread(thread.id))
     refreshProjects()
   }
 

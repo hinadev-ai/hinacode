@@ -25,6 +25,7 @@ import { MuseProvider } from "../agents/muse/index.ts"
 import { OpencodeProvider } from "../agents/opencode/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
+import { SakanaProvider } from "../agents/sakana/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import type { AgentProvider } from "../agents/provider.ts"
 import { registerIpc } from "../ipc.ts"
@@ -38,6 +39,7 @@ import { Settings } from "../services/Settings.ts"
 import { Threads } from "../services/Threads.ts"
 import { CHUNK_BYTES } from "../services/Files.ts"
 import { makeTestAppLayer } from "../testing.ts"
+import { AppConnections } from "../apps/AppConnections.ts"
 import { McpCredentials } from "./credentials.ts"
 
 type IpcHandler = (event: { sender: object; senderFrame: Frame }, raw: unknown) => Promise<unknown>
@@ -91,6 +93,7 @@ const providers = Layer.mergeAll(
   Layer.succeed(MagpieProvider, provider("magpie")),
   Layer.succeed(PiProvider, provider("pi")),
   Layer.succeed(AntigravityProvider, provider("antigravity")),
+  Layer.succeed(SakanaProvider, provider("sakana")),
 )
 
 const makeCloudEvents = () => {
@@ -226,7 +229,12 @@ beforeAll(async () => {
     expect((await cloud.runPromise(RemoteAccess.use((remote) => remote.status))).listening).toBe(true),
   )
   desktop = ManagedRuntime.make(makeDesktop(join(dir, "desktop", "hinacode.sqlite")))
-  registerIpc(desktop, appUrl, () => {})
+  registerIpc(desktop, appUrl, {
+    openPullRequest: () => {},
+    openThread: () => {},
+    closeThread: () => {},
+    threadIds: () => [],
+  })
   desktopMachine = await desktop.runPromise(RemoteAccess.use((remote) => Effect.succeed(remote.identity)))
 
   const pairing = await cloud.runPromise(RemoteAccess.use((remote) => remote.pairing))
@@ -521,6 +529,102 @@ describe("downloading a file of a cloud project", () => {
     const download = await invoke("shell.download", { root: cloudRepo, path: "missing.zip" })
     expect("error" in download && download.error.tag).toBe("FsAccessError")
     expect(existsSync(join(dir, "missing.zip"))).toBe(false)
+  })
+})
+
+const callAsApp = async (runtime: Runtime, name: string, args: Record<string, unknown> = {}) => {
+  const { port, token } = await runtime.runPromise(
+    Effect.gen(function* () {
+      yield* RemoteAccess.use((access) =>
+        access.report({ relay: { state: "connected", hostname: "desk.relay.example" } }),
+      )
+      const connections = yield* AppConnections
+      const { token } = yield* connections.connect("Chat app")
+      return { port: connections.port(), token }
+    }),
+  )
+  const client = new Client({ name: "test", version: "0" })
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
+      requestInit: { headers: { authorization: `Bearer ${token}` } },
+    }),
+  )
+  try {
+    const called = await client.callTool({ name, arguments: args })
+    const content = called.content as Array<{ text?: string }>
+    return { text: content.map((part) => part.text ?? "").join(""), isError: called.isError === true }
+  } finally {
+    await client.close()
+  }
+}
+
+describe("an app connected to one machine", () => {
+  test("lists the projects and threads of the other machines, named by machine", async () => {
+    const projects = JSON.parse((await callAsApp(desktop, "list_projects")).text) as Array<{
+      id: string
+      machine?: string
+    }>
+    expect(projects.find((project) => project.id === desktopProject)).not.toHaveProperty("machine")
+    expect(projects.find((project) => project.id === cloudProject)).toMatchObject({ machine: "cloud" })
+
+    const threads = JSON.parse((await callAsApp(desktop, "list_threads")).text) as Array<{
+      id: string
+      projectId: string
+      machine?: string
+    }>
+    expect(threads.find((thread) => thread.id === otherRepoThread)).not.toHaveProperty("machine")
+    expect(threads.find((thread) => thread.id === cloudThread)).toMatchObject({
+      projectId: cloudProject,
+      machine: "cloud",
+    })
+    const inCloudProject = JSON.parse(
+      (await callAsApp(desktop, "list_threads", { projectId: cloudProject })).text,
+    ) as Array<{ id: string }>
+    expect(inCloudProject.map((thread) => thread.id)).toEqual([cloudThread])
+  })
+
+  test("reads a thread on another machine", async () => {
+    const read = await callAsApp(desktop, "read_thread", { threadId: cloudThread })
+    expect(read.isError).toBe(false)
+    expect(read.text).toContain(onMachine({ id: cloudId, name: "cloud" }))
+    expect(read.text).toContain("hello from the cloud")
+  })
+
+  test("reads a desktop thread when connected to a cloud, through the hub", async () => {
+    const read = await callAsApp(cloud, "read_thread", { threadId: otherRepoThread })
+    expect(read.isError).toBe(false)
+    expect(read.text).toContain(onMachine(desktopMachine))
+  })
+
+  test("starts a thread in a project on another machine, then steers and stops it", async () => {
+    const projects = JSON.parse((await callAsApp(desktop, "list_projects")).text) as Array<{
+      id: string
+      name: string
+      machine?: string
+    }>
+    const cloudScratch = projects.find((project) => project.name === "scratch" && project.machine === "cloud")!
+    const created = await callAsApp(desktop, "create_thread", {
+      projectId: cloudScratch.id,
+      title: "From the chat app",
+      prompt: "start over there",
+    })
+    expect(created.text).toMatch(/^Created thread \S+ "From the chat app" on cloud and sent it the prompt\.$/)
+    const threadId = /^Created thread (\S+)/.exec(created.text)![1]!
+    const thread = await cloud.runPromise(Threads.use((threads) => threads.get(threadId)))
+    expect(thread).toMatchObject({ projectId: cloudScratch.id, createdBy: expect.stringMatching(/^app:/) })
+
+    expect((await callAsApp(desktop, "send_to_thread", { threadId, prompt: "and more" })).isError).toBe(false)
+    expect(await callAsApp(desktop, "stop_thread", { threadId })).toEqual({
+      isError: false,
+      text: `Interrupted thread ${threadId}.`,
+    })
+  })
+
+  test("refuses a project no machine has", async () => {
+    expect(await callAsApp(desktop, "create_thread", { projectId: "missing", title: "x", prompt: "y" })).toEqual({
+      isError: true,
+      text: "No project has id missing. Call list_projects for the ids.",
+    })
   })
 })
 

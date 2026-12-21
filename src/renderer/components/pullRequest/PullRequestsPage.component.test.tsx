@@ -3,11 +3,12 @@ import { createMemoryHistory, createRootRoute, createRoute, createRouter, Router
 import { Schema } from "effect"
 import { Suspense } from "react"
 import { beforeEach, expect, test } from "vitest"
-import { page } from "vitest/browser"
+import { cdp, page, userEvent } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import { type HinacodeBridge, RpcMethods } from "../../../shared/contract.ts"
 import type { Project, PullRequestListItem, RepositoryPullRequests } from "../../../shared/domain.ts"
 import "../../index.css"
+import { PULL_REQUEST_LIST_BOUNDS, SIDE_PANEL_BOUNDS } from "../../lib/panelSize.ts"
 import { defaultPullRequestFilters } from "../../lib/pullRequestFilters.ts"
 import { PullRequestsRoute } from "../../routes/pullRequests.tsx"
 import { usePullRequestPage } from "../../stores/pullRequestPage.ts"
@@ -100,6 +101,7 @@ beforeEach(async () => {
     views: [],
     groupBy: "repository",
     lens: "none",
+    listWidth: null,
   })
 })
 
@@ -217,4 +219,128 @@ test("triage grouping organizes pull requests by urgency across projects", async
   const drafts = page.getByRole("region", { name: /^Drafts/ })
   await expect.element(attention.getByRole("button", { name: /Bump dependencies/ })).toBeVisible()
   await expect.element(drafts.getByRole("button", { name: /Document the CLI/ })).toBeVisible()
+})
+
+const mouse = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number, y: number) =>
+  cdp().send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1 })
+
+test("dragging the list divider resizes the pull request sidebar and double-clicking resets it", async () => {
+  await openPage()
+  await expect.element(row("Fix login redirect")).toBeVisible()
+
+  const separator = page.getByRole("separator", { name: "Resize pull request list" })
+  const pane = separator.element().parentElement!
+  const initialWidth = Math.round(pane.getBoundingClientRect().width)
+  const rect = separator.element().getBoundingClientRect()
+  const x = rect.left + rect.width / 2
+  const y = rect.top + rect.height / 2
+
+  await mouse("mousePressed", x, y)
+  await mouse("mouseMoved", x + 120, y)
+  await mouse("mouseReleased", x + 120, y)
+
+  await expect.poll(() => Math.round(pane.getBoundingClientRect().width)).toBe(initialWidth + 120)
+  expect(localStorage.getItem("hinacode.pullRequestListWidth")).toBe(String(initialWidth + 120))
+
+  const nextRect = separator.element().getBoundingClientRect()
+  await mouse("mousePressed", nextRect.left + nextRect.width / 2, y)
+  await mouse("mouseMoved", 0, y)
+  await mouse("mouseReleased", 0, y)
+
+  await expect.poll(() => Math.round(pane.getBoundingClientRect().width)).toBe(PULL_REQUEST_LIST_BOUNDS.min)
+  expect(localStorage.getItem("hinacode.pullRequestListWidth")).toBe(String(PULL_REQUEST_LIST_BOUNDS.min))
+
+  await separator.dblClick()
+  await expect.poll(() => usePullRequestPage.getState().listWidth).toBeNull()
+  expect(localStorage.getItem("hinacode.pullRequestListWidth")).toBeNull()
+  await expect.poll(() => Math.round(pane.getBoundingClientRect().width)).toBe(initialWidth)
+
+  ;(separator.element() as HTMLElement).focus()
+  await userEvent.keyboard("{ArrowRight}")
+  await expect.poll(() => usePullRequestPage.getState().listWidth).toBe(initialWidth + 16)
+  await userEvent.keyboard("{Enter}")
+  await expect.poll(() => usePullRequestPage.getState().listWidth).toBeNull()
+  await expect.poll(() => Math.round(pane.getBoundingClientRect().width)).toBe(initialWidth)
+})
+
+test("list resize respects available detail pane space and switches to single pane when too narrow", async () => {
+  await page.viewport(800, 900)
+  await openPage()
+  await expect.element(row("Fix login redirect")).toBeVisible()
+
+  const separator = page.getByRole("separator", { name: "Resize pull request list" })
+  const maxWidth = 800 - SIDE_PANEL_BOUNDS.min
+  await expect.element(separator).toHaveAttribute("aria-valuemax", String(maxWidth))
+
+  const rect = separator.element().getBoundingClientRect()
+  const y = rect.top + rect.height / 2
+  await mouse("mousePressed", rect.left + rect.width / 2, y)
+  await mouse("mouseMoved", 790, y)
+  await mouse("mouseReleased", 790, y)
+
+  await expect.poll(() => usePullRequestPage.getState().listWidth).toBe(maxWidth)
+  expect(localStorage.getItem("hinacode.pullRequestListWidth")).toBe(String(maxWidth))
+
+  await page.viewport(500, 900)
+  await expect.element(separator).not.toBeInTheDocument()
+  await expect.element(row("Fix login redirect")).toBeVisible()
+})
+
+const openRepositoryFilter = async () => {
+  await page.getByRole("button", { name: "Filter pull requests", exact: true }).click()
+  await page.getByRole("menuitem", { name: /^Repository/ }).click()
+}
+
+test("repository filter narrows projects and sub-repos, carries into triage, and saves in views", async () => {
+  await openPage()
+  await expect.element(row("Document the CLI")).toBeVisible()
+
+  await openRepositoryFilter()
+  await page.getByRole("menuitemcheckbox", { name: /^mono\/app/ }).click()
+  await expect.element(row("Add billing page")).toBeVisible()
+  await expect.element(row("Document the CLI")).not.toBeInTheDocument()
+  await expect.element(projectGroup("web")).not.toBeInTheDocument()
+  await expect.element(projectGroup("api")).not.toBeInTheDocument()
+
+  await page.getByRole("menuitemcheckbox", { name: /^web/ }).click()
+  await expect.element(row("Fix login redirect")).toBeVisible()
+  await expect.element(row("Add billing page")).toBeVisible()
+  await expect.element(row("Document the CLI")).not.toBeInTheDocument()
+  await userEvent.keyboard("{Escape}{Escape}")
+  await expect.element(activeFilters().getByText("Repository: mono/app, web")).toBeVisible()
+
+  await page.getByRole("button", { name: "Views" }).click()
+  await page.getByRole("menuitem", { name: "Save current view" }).click()
+  await page.getByRole("textbox", { name: "Name" }).fill("Core repos")
+  await page.getByRole("button", { name: "Save", exact: true }).click()
+
+  await page.getByRole("button", { name: "Remove filter Repository: mono/app, web" }).click()
+  await expect.element(row("Document the CLI")).toBeVisible()
+
+  await page.getByRole("button", { name: "Views" }).click()
+  await page.getByRole("menuitemradio", { name: "Core repos" }).click()
+  await expect.element(row("Fix login redirect")).toBeVisible()
+  await expect.element(row("Add billing page")).toBeVisible()
+  await expect.element(row("Document the CLI")).not.toBeInTheDocument()
+
+  await page.getByRole("button", { name: "Group by: Repositories" }).click()
+  await page.getByRole("menuitemradio", { name: "Triage" }).click()
+  await expect.element(row("Bump dependencies")).toBeVisible()
+  await expect.element(row("Document the CLI")).not.toBeInTheDocument()
+
+  await openRepositoryFilter()
+  await page.getByRole("menuitem", { name: "All repositories" }).click()
+  await expect.element(row("Document the CLI")).toBeVisible()
+})
+
+test("a stale saved repository shows the empty filter state even when another project fails", async () => {
+  failing = new Set(["mono"])
+  usePullRequestPage.setState({
+    filters: { ...defaultPullRequestFilters, repositories: ["removed-project"] },
+  })
+  await openPage()
+
+  await expect.element(page.getByText("No pull requests match these filters")).toBeVisible()
+  await page.getByRole("button", { name: "Clear filters" }).click()
+  await expect.element(row("Fix login redirect")).toBeVisible()
 })

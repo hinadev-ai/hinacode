@@ -1,9 +1,8 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react"
-import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
 import { useId, useState } from "react"
 import { type Appearance, ThemeId } from "../../../shared/domain.ts"
-import { applyContrast, installedFontsAtom, isNeutralTheme, themes, useTheme } from "../../lib/appearance.ts"
+import { applyContrast, installedFontsAtom, themes } from "../../lib/appearance.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
 import { updateClientSettingsAtom } from "../../lib/rpc.ts"
 import { useClientSettings } from "../../lib/settings.ts"
@@ -12,6 +11,7 @@ import { Field, FieldContent, FieldDescription, FieldError, FieldLabel, FieldLeg
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx"
 import { SkeletonList } from "../ui/skeleton.tsx"
 import { Slider } from "../ui/slider.tsx"
+import { ThemeScope } from "../ThemeScope.tsx"
 import { SettingsGroup, SettingsSection } from "./SettingsSection.tsx"
 import { inBrowser } from "../../lib/runtime.ts"
 
@@ -95,7 +95,7 @@ function ThemePicker({ current, onPick }: { current: ThemeId; onPick: (theme: Th
       <FieldLegend variant="label">{m.settings_theme()}</FieldLegend>
       <div className="grid grid-cols-3 gap-3">
         {ThemeId.literals.map((id) => (
-          <label key={id} className="group/theme flex cursor-pointer flex-col gap-1.5">
+          <label key={id} className="group/theme relative flex cursor-pointer flex-col gap-1.5">
             <input
               type="radio"
               name="theme"
@@ -116,15 +116,10 @@ function ThemePicker({ current, onPick }: { current: ThemeId; onPick: (theme: Th
 }
 
 function ThemePreview({ id }: { id: ThemeId }) {
-  const theme = useTheme(id)
   return (
-    <div
-      data-theme={isNeutralTheme(theme.id) ? (theme.scheme === "light" ? "light" : undefined) : theme.id}
-      aria-hidden
-      className={cn(
-        theme.scheme === "dark" && "dark",
-        "flex h-20 overflow-hidden rounded-lg border border-border bg-background ring-offset-2 ring-offset-background transition-shadow duration-150 ease-out group-hover/theme:ring-2 group-hover/theme:ring-ring/40 peer-checked:ring-2 peer-checked:ring-ring peer-focus-visible:ring-2 peer-focus-visible:ring-ring",
-      )}
+    <ThemeScope
+      id={id}
+      className="flex h-20 overflow-hidden rounded-lg border border-border bg-background ring-offset-2 ring-offset-background transition-shadow duration-150 ease-out group-hover/theme:ring-2 group-hover/theme:ring-ring/40 peer-checked:ring-2 peer-checked:ring-ring peer-focus-visible:ring-2 peer-focus-visible:ring-ring"
     >
       <div className="flex w-1/3 flex-col gap-1.5 border-r border-border bg-sidebar p-2">
         <span className="h-1.5 w-3/4 rounded-full bg-muted-foreground/60" />
@@ -136,7 +131,7 @@ function ThemePreview({ id }: { id: ThemeId }) {
         <span className="h-1.5 w-4/5 rounded-full bg-muted-foreground/60" />
         <span className="mt-auto h-3 w-8 self-end rounded-sm bg-primary" />
       </div>
-    </div>
+    </ThemeScope>
   )
 }
 

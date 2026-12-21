@@ -1,7 +1,5 @@
 import { type ReactNode, useId, useLayoutEffect, useRef, useState, useTransition } from "react"
-import { toast } from "sonner"
-import type { PullRequestComment, PullRequestDetail, ReviewThread, ReviewVerdict } from "../../../shared/domain.ts"
-import { codeHostName, codeHostOfUrl } from "../../../shared/codeHost.ts"
+import type { PullRequestComment, PullRequestDetail, ReviewThread } from "../../../shared/domain.ts"
 import { addressReviewPrompt, fixChecksPrompt, resolveConflictsPrompt } from "../../../shared/pullRequestPrompts.ts"
 import { isOpen } from "../../../shared/threadStatus.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
@@ -15,23 +13,13 @@ import {
   usePullRequestViews,
 } from "../../stores/pullRequestViews.ts"
 import { type PullRequestSection, useUi } from "../../stores/ui.ts"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "../ui/alert-dialog.tsx"
+import { Markdown } from "../Markdown.tsx"
 import { Button } from "../ui/button.tsx"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx"
-import { Textarea } from "../ui/textarea.tsx"
 import { ChevronRightIcon } from "@hinacode/icons"
-import { Comment, commentLocation, FoldedMarkdown } from "./Comment.tsx"
+import { Comment, commentLocation } from "./Comment.tsx"
 import { checkRunIndicator, ChecksIndicator } from "./indicators.tsx"
-import { useCanWrite, useGitHubLogin, useLoadedHead, usePanelScope } from "./panelScope.ts"
+import { usePanelScope } from "./panelScope.ts"
 
 export function PullRequestSummary({ pullRequest }: { pullRequest: PullRequestDetail }) {
   const ref = useRestoredScroll(pullRequest.url)
@@ -43,7 +31,7 @@ export function PullRequestSummary({ pullRequest }: { pullRequest: PullRequestDe
         {pullRequest.body.trim() === "" ? (
           <p className="text-xs text-muted-foreground">{m.pr_description_empty()}</p>
         ) : (
-          <FoldedMarkdown text={pullRequest.body} className="prose-sm" foldedClassName="max-h-48" />
+          <Markdown text={pullRequest.body} className="prose-sm" />
         )}
       </Section>
       <CommentsSection pullRequest={pullRequest} />
@@ -259,8 +247,8 @@ const commentEntries = ({ comments, reviewThreads }: PullRequestDetail): Readonl
       .map((comment): CommentEntry => ({ kind: "comment", at: comment.createdAt, comment })),
     ...reviewThreads
       .filter((thread) => thread.comments.length > 0)
-      .map((thread): CommentEntry => ({ kind: "thread", at: thread.comments[0]!.createdAt, thread })),
-  ].toSorted((a, b) => a.at.localeCompare(b.at))
+      .map((thread): CommentEntry => ({ kind: "thread", at: thread.comments.at(-1)!.createdAt, thread })),
+  ].toSorted((a, b) => b.at.localeCompare(a.at))
 
 function CommentsSection({ pullRequest }: { pullRequest: PullRequestDetail }) {
   const entries = commentEntries(pullRequest)
@@ -283,7 +271,6 @@ function CommentsSection({ pullRequest }: { pullRequest: PullRequestDetail }) {
           )}
         </ol>
       )}
-      <CommentComposer pullRequest={pullRequest} />
     </Section>
   )
 }
@@ -378,146 +365,6 @@ function ThreadItem({ url, thread }: { url: string; thread: ReviewThread }) {
         </ol>
       )}
     </li>
-  )
-}
-
-const reviewSubmitted = {
-  comment: m.pr_submitted_comment,
-  approve: m.pr_submitted_approve,
-  requestChanges: m.pr_submitted_request_changes,
-} satisfies Record<ReviewVerdict, () => string>
-
-function CommentComposer({ pullRequest }: { pullRequest: PullRequestDetail }) {
-  const { url } = pullRequest
-  const { environment } = usePanelScope()
-  const signedIn = useCanWrite(url)
-  const gitHubLogin = useGitHubLogin()
-  const { head, stale } = useLoadedHead(pullRequest)
-  const canReview =
-    codeHostOfUrl(url) !== "gitlab" &&
-    isOpen(pullRequest.status) &&
-    gitHubLogin !== null &&
-    gitHubLogin !== pullRequest.author
-  const body = usePullRequestView(url, "comment")
-  const [error, setError] = useState<string | null>(null)
-  const [discarding, setDiscarding] = useState(false)
-  const [pending, startTransition] = useTransition()
-  const empty = body.trim() === ""
-  const drafts = pullRequest.reviewThreads.flatMap((thread) => thread.comments).filter((comment) => comment.pending)
-  const placeholder = m.pr_comment_placeholder({ host: codeHostName(codeHostOfUrl(url)) })
-
-  const post = () =>
-    startTransition(async () => {
-      setError(null)
-      try {
-        await callPromise("github.comment", { url, body }, { environment })
-        updatePullRequestView(url, { comment: "" })
-      } catch (cause) {
-        setError(m.pr_comment_failed({ message: errorMessage(cause) }))
-      }
-    })
-
-  const review = (verdict: ReviewVerdict) =>
-    startTransition(async () => {
-      setError(null)
-      try {
-        await callPromise("github.review", { url, review: { verdict, body }, head }, { environment })
-        updatePullRequestView(url, { comment: "" })
-        toast.success(reviewSubmitted[verdict]())
-      } catch (cause) {
-        setError(m.pr_submit_review_failed({ message: errorMessage(cause) }))
-      }
-    })
-
-  const discard = () =>
-    startTransition(async () => {
-      setError(null)
-      try {
-        await callPromise("github.discardReview", { url }, { environment })
-      } catch (cause) {
-        setError(m.pr_review_discard_failed({ message: errorMessage(cause) }))
-      }
-      setDiscarding(false)
-    })
-
-  const submit = () => (drafts.length > 0 ? review("comment") : post())
-
-  return (
-    <div className="flex flex-col gap-1.5">
-      <Textarea
-        value={body}
-        onChange={(event) => updatePullRequestView(url, { comment: event.target.value })}
-        onKeyDown={(event) => {
-          const submitting =
-            event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey
-          if (submitting && (!empty || drafts.length > 0) && !pending) submit()
-        }}
-        placeholder={placeholder}
-        aria-label={placeholder}
-        disabled={!signedIn}
-        className="max-h-48 text-xs"
-      />
-      {error && (
-        <p role="alert" className="text-xs wrap-anywhere text-destructive">
-          {error}
-        </p>
-      )}
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        {drafts.length > 0 && (
-          <>
-            <span className="me-auto text-xs text-muted-foreground tabular-nums">
-              {m.pr_review_pending_count({ count: drafts.length })}
-            </span>
-            <Button
-              size="xs"
-              variant="ghost"
-              disabled={pending}
-              onClick={() => startTransition(() => setDiscarding(true))}
-            >
-              {m.pr_review_discard()}
-            </Button>
-          </>
-        )}
-        {canReview && (
-          <>
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={empty || pending || stale}
-              onClick={() => review("requestChanges")}
-            >
-              {m.pr_submit_request_changes()}
-            </Button>
-            <Button size="xs" variant="outline" disabled={pending || stale} onClick={() => review("approve")}>
-              {m.pr_submit_approve()}
-            </Button>
-          </>
-        )}
-        {drafts.length > 0 ? (
-          <Button size="xs" disabled={!signedIn || pending} onClick={() => review("comment")}>
-            {m.pr_submit_review()}
-          </Button>
-        ) : (
-          <Button size="xs" disabled={!signedIn || empty || pending} onClick={post}>
-            {m.pr_comment_submit()}
-          </Button>
-        )}
-      </div>
-      <AlertDialog open={discarding} onOpenChange={(open) => !pending && setDiscarding(open)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{m.pr_review_discard_title()}</AlertDialogTitle>
-            <AlertDialogDescription>{m.pr_review_discard_description()}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={pending}>{m.comment_cancel()}</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" disabled={pending} onClick={discard}>
-              {m.pr_review_discard()}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </div>
   )
 }
 

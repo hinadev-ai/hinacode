@@ -1,4 +1,4 @@
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { ChecksStatus, type PullRequestListItem, ReviewStatus } from "../../shared/domain.ts"
 
 export const PullRequestInvolvement = Schema.Literals(["all", "reviewing", "authored"])
@@ -12,11 +12,18 @@ export type PullRequestLens = typeof PullRequestLens.Type
 
 export type PullRequestTriageBucket = "attention" | "ready" | "active" | "drafts"
 
+export interface PullRequestRepositoryOption {
+  readonly key: string
+  readonly label: string
+  readonly count: number
+}
+
 export const PullRequestFilters = Schema.Struct({
   involvement: PullRequestInvolvement,
   drafts: Schema.Literals(["all", "only", "hide"]),
   review: Schema.Union([Schema.Literals(["any", "none"]), ReviewStatus]),
   checks: Schema.Union([Schema.Literals(["any", "none"]), ChecksStatus]),
+  repositories: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   query: Schema.String,
 })
 export type PullRequestFilters = typeof PullRequestFilters.Type
@@ -33,8 +40,39 @@ export const defaultPullRequestFilters: PullRequestFilters = {
   drafts: "all",
   review: "any",
   checks: "any",
+  repositories: [],
   query: "",
 }
+
+export const repositoryFilterKey = (projectId: string, folder: string | null): string =>
+  folder === null ? projectId : `${projectId}:${folder}`
+
+export const matchesProjectRepositories = (projectId: string, repositories: ReadonlyArray<string>): boolean =>
+  repositories.length === 0 || repositories.some((key) => key === projectId || key.startsWith(`${projectId}:`))
+
+export const matchesRepository = (
+  projectId: string,
+  folder: string | null,
+  repositories: ReadonlyArray<string>,
+): boolean => repositories.length === 0 || repositories.includes(repositoryFilterKey(projectId, folder))
+
+export const toggleRepositoryFilter = (
+  repositories: ReadonlyArray<string>,
+  key: string,
+  selected: boolean,
+): ReadonlyArray<string> => {
+  const without = repositories.filter((entry) => entry !== key)
+  return selected ? [...without, key] : without
+}
+
+export const samePullRequestFilters = (left: PullRequestFilters, right: PullRequestFilters): boolean =>
+  left.involvement === right.involvement &&
+  left.drafts === right.drafts &&
+  left.review === right.review &&
+  left.checks === right.checks &&
+  left.query === right.query &&
+  left.repositories.length === right.repositories.length &&
+  left.repositories.every((key) => right.repositories.includes(key))
 
 export const needsAttention = (item: PullRequestListItem): boolean =>
   item.checks === "failing" || item.review === "changesRequested" || item.viewerReviewRequested

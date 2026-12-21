@@ -11,6 +11,7 @@ import { MagpieProvider } from "./agents/magpie/index.ts"
 import { OpencodeProvider } from "./agents/opencode/index.ts"
 import { AntigravityProvider } from "./agents/antigravity/index.ts"
 import { PiProvider } from "./agents/pi/index.ts"
+import { SakanaProvider } from "./agents/sakana/index.ts"
 import * as AppConnections from "./apps/AppConnections.ts"
 import * as AppServer from "./apps/server.ts"
 import * as Db from "./db/client.ts"
@@ -34,7 +35,8 @@ import * as ArtifactInspector from "./services/ArtifactInspector.ts"
 import * as Artifacts from "./services/Artifacts.ts"
 import * as Attachments from "./services/Attachments.ts"
 import * as Boat from "./services/boat/Boat.ts"
-import * as BoatMachines from "./services/boat/BoatMachines.ts"
+import * as Instabox from "./services/instabox/Instabox.ts"
+import * as Sandboxes from "./services/sandboxes/Sandboxes.ts"
 import * as Settle from "./services/Settle.ts"
 import * as Browser from "./services/Browser.ts"
 import * as Routines from "./services/routines/Routines.ts"
@@ -50,6 +52,8 @@ import * as SourceControl from "./services/SourceControl.ts"
 import * as Linear from "./services/Linear.ts"
 import * as Messages from "./services/Messages.ts"
 import * as Ports from "./services/Ports.ts"
+import * as BotItems from "./services/BotItems.ts"
+import * as Bots from "./services/Bots.ts"
 import * as Projects from "./services/Projects.ts"
 import * as PullRequestGuides from "./services/PullRequestGuides.ts"
 import * as PullRequestWatcher from "./services/PullRequestWatcher.ts"
@@ -125,6 +129,10 @@ export const agentProviders = (env: NodeJS.ProcessEnv) => {
           AntigravityProvider,
           ClaudeProvider.ClaudeProvider.useSync((claude) => ({ ...claude, id: "antigravity" })),
         ),
+        Layer.effect(
+          SakanaProvider,
+          ClaudeProvider.ClaudeProvider.useSync((claude) => ({ ...claude, id: "sakana" })),
+        ),
       ).pipe(Layer.provideMerge(everyAgent)),
     }
   const claude = simulatedClaude("HINACODE_MOCK_CLAUDE", env)
@@ -139,6 +147,7 @@ export const agentProviders = (env: NodeJS.ProcessEnv) => {
       MagpieProvider.layer,
       PiProvider.layer,
       AntigravityProvider.layer,
+      SakanaProvider.layer,
     ),
   }
 }
@@ -188,6 +197,7 @@ export const makeAppLayer = ({
           ],
         }),
       ),
+      Layer.provideMerge(Bots.layer(join(userData, "bots"))),
       Layer.provideMerge(Secrets.layer),
       Layer.provideMerge(Terminals.layer),
       Layer.provideMerge(Worktrees.layer),
@@ -249,22 +259,32 @@ export const makeAppLayer = ({
     devices,
     linearLayer(process.env),
   ).pipe(Layer.provide(domain))
-  const agents = AgentRunner.layer.pipe(Layer.provideMerge(Layer.mergeAll(domain, features)))
+  const agents = BotItems.layer.pipe(
+    Layer.provideMerge(AgentRunner.layer.pipe(Layer.provideMerge(Layer.mergeAll(domain, features)))),
+  )
+  const relayAccount = RelayAccount.layer({ serviceUrl: relayServiceUrl }).pipe(Layer.provide(Secrets.layer))
   const services = Layer.mergeAll(
-    Routines.layer.pipe(Layer.provide(Scheduler.layer)),
-    Settle.layer,
     ArtifactFeedback.layer,
     PullRequestWatcher.layer,
     providers.simulated ? PullRequestGuides.idleLayer : PullRequestGuides.layer,
     updates,
-    Mcp.serverLayer,
+    Mcp.serverLayer.pipe(
+      Layer.provideMerge(Layer.mergeAll(Settle.layer, Routines.layer.pipe(Layer.provide(Scheduler.layer)))),
+    ),
     AgentLogins.layer(join(userData, "cache")),
     SessionImports.layer,
-    RelayAccount.layer({ serviceUrl: relayServiceUrl }).pipe(Layer.provide(Secrets.layer)),
     AppConnections.followRelayLayer,
     AppServer.layer.pipe(Layer.provide(Secrets.layer)),
     process.env["HINACODE_MEMORY_GUARD"] === "0" ? Layer.empty : memoryGuardLayer,
-  ).pipe(Layer.provideMerge(BoatMachines.layer(process.env).pipe(Layer.provide(boat))), Layer.provideMerge(agents))
+  ).pipe(
+    Layer.provideMerge(
+      Sandboxes.layer(process.env).pipe(
+        Layer.provide(Layer.mergeAll(boat, Instabox.layer(process.env).pipe(Layer.provide(Secrets.layer)))),
+      ),
+    ),
+    Layer.provideMerge(relayAccount),
+    Layer.provideMerge(agents),
+  )
   return Layer.mergeAll(RemoteServer.layer, CliSocket.layer(userData), answerAsksLayer, hubClaimsLayer).pipe(
     Layer.provideMerge(Layer.effectDiscard(serve ? applyServeConfig(serve) : Effect.void)),
     Layer.provideMerge(services),

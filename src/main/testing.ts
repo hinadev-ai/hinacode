@@ -8,6 +8,7 @@ import type { MagpieProvider } from "./agents/magpie/index.ts"
 import type { OpencodeProvider } from "./agents/opencode/index.ts"
 import type { AntigravityProvider } from "./agents/antigravity/index.ts"
 import type { PiProvider } from "./agents/pi/index.ts"
+import type { SakanaProvider } from "./agents/sakana/index.ts"
 import * as AppConnections from "./apps/AppConnections.ts"
 import * as AppServer from "./apps/server.ts"
 import * as Db from "./db/client.ts"
@@ -31,7 +32,8 @@ import * as Browser from "./services/Browser.ts"
 import { Routines } from "./services/routines/Routines.ts"
 import * as ClientSettings from "./services/ClientSettings.ts"
 import * as Boat from "./services/boat/Boat.ts"
-import * as BoatMachines from "./services/boat/BoatMachines.ts"
+import * as Instabox from "./services/instabox/Instabox.ts"
+import * as Sandboxes from "./services/sandboxes/Sandboxes.ts"
 import * as Environments from "./services/Environments.ts"
 import { type Events, makeEventsLayer, type PushBroadcast, type WindowPush } from "./services/Events.ts"
 import * as Favicons from "./services/Favicons.ts"
@@ -43,6 +45,8 @@ import * as Linear from "./services/Linear.ts"
 import * as Messages from "./services/Messages.ts"
 import * as Ports from "./services/Ports.ts"
 import * as SystemResources from "./services/SystemResources.ts"
+import * as BotItems from "./services/BotItems.ts"
+import * as Bots from "./services/Bots.ts"
 import * as Projects from "./services/Projects.ts"
 import * as PullRequestGuides from "./services/PullRequestGuides.ts"
 import * as RelayAccount from "./services/RelayAccount.ts"
@@ -64,7 +68,14 @@ const updatesStub = Layer.succeed(Updates, unsupported("0.0.0"))
 
 interface TestAppOptions {
   readonly providers: Layer.Layer<
-    ClaudeProvider | CodexProvider | MuseProvider | OpencodeProvider | MagpieProvider | PiProvider | AntigravityProvider
+    | ClaudeProvider
+    | CodexProvider
+    | MuseProvider
+    | OpencodeProvider
+    | MagpieProvider
+    | PiProvider
+    | AntigravityProvider
+    | SakanaProvider
   >
   readonly events?: Layer.Layer<Events | PushBroadcast | WindowPush>
   readonly relay?: Relay.RelayOptions
@@ -77,6 +88,7 @@ export const makeTestAppLayer = (
   const domain = Layer.mergeAll(
     Threads.layer.pipe(
       Layer.provideMerge(Scratch.layer(join(dirname(dbPath), "scratch"), { tmpRoot: join(dirname(dbPath), "tmp") })),
+      Layer.provideMerge(Bots.layer(join(dirname(dbPath), "bots"))),
       Layer.provideMerge(Secrets.layer),
       Layer.provideMerge(Terminals.layer),
       Layer.provideMerge(Worktrees.layer),
@@ -116,12 +128,19 @@ export const makeTestAppLayer = (
     peers,
     unavailableDevicesLayer,
   ).pipe(Layer.provide(domain))
-  const agents = AgentRunner.layer.pipe(
-    Layer.provide(providers),
+  const agents = BotItems.layer.pipe(
     Layer.provideMerge(
-      Layer.succeed(ThreadNaming, { nameFromPrompt: () => Effect.void, regenerateTitle: () => Effect.die("unused") }),
+      AgentRunner.layer.pipe(
+        Layer.provide(providers),
+        Layer.provideMerge(
+          Layer.succeed(ThreadNaming, {
+            nameFromPrompt: () => Effect.void,
+            regenerateTitle: () => Effect.die("unused"),
+          }),
+        ),
+        Layer.provideMerge(Layer.mergeAll(domain, features)),
+      ),
     ),
-    Layer.provideMerge(Layer.mergeAll(domain, features)),
   )
   const logins = AgentLogins.layer(join(dirname(dbPath), "cache")).pipe(
     Layer.provide(Layer.mergeAll(providers, agents)),
@@ -130,12 +149,19 @@ export const makeTestAppLayer = (
   const environments = RelayAccount.layer({ serviceUrl: Relay.DEFAULT_RELAY_SERVICE_URL }).pipe(
     Layer.provide(Layer.mergeAll(Secrets.layer, agents)),
   )
-  const boatMachines = BoatMachines.layer({}).pipe(
-    Layer.provide(Layer.mergeAll(Boat.layer({}).pipe(Layer.provide(Secrets.layer)), agents)),
+  const sandboxes = Sandboxes.layer({}).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Boat.layer({}).pipe(Layer.provide(Secrets.layer)),
+        Instabox.layer({}).pipe(Layer.provide(Secrets.layer)),
+        environments,
+        agents,
+      ),
+    ),
   )
   const base = Layer.mergeAll(
     agents,
-    boatMachines,
+    sandboxes,
     routinesStub,
     updatesStub,
     logins,

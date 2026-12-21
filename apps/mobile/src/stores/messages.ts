@@ -1,20 +1,22 @@
 import { create } from "zustand"
-import type { AgentEvent, ApprovalRequest, QuestionRequest } from "@shared/agent.ts"
 import type { TranscriptPush } from "@shared/contract.ts"
 import type { Message, MessagePart } from "@shared/domain.ts"
 import { foldTranscript } from "@shared/foldEvent.ts"
+import { foldPendingRequests, type PendingRequests } from "@shared/pendingRequests.ts"
+import { isLeadTodoCall, isTodoTool } from "@shared/todos.ts"
 import { call } from "@/lib/connection"
 import { loaderFamily } from "@/lib/remote"
 
 const STREAM_PUBLICATION_INTERVAL_MS = 100
 
-type ReadyHistory = {
+type ReadyHistory = PendingRequests & {
   readonly status: "ready"
   readonly messages: readonly Message[]
+  readonly messageIds: readonly string[]
+  readonly byId: Readonly<Record<string, Message>>
+  readonly todoVersion: number
   readonly hasEarlier: boolean
   readonly loadingEarlier: boolean
-  readonly approvals: readonly ApprovalRequest[]
-  readonly questions: readonly QuestionRequest[]
 }
 
 export type ThreadHistory =
@@ -32,17 +34,18 @@ interface MessagesState {
   readonly reload: () => void
   readonly reset: () => void
   readonly receive: (push: TranscriptPush) => void
+  readonly flush: (threadId: string) => void
 }
 
 export const useMessages = create<MessagesState>()((set, get) => {
   const pendingDeltas = new Map<
     string,
-    { pushes: [TranscriptPush, ...TranscriptPush[]]; timer: ReturnType<typeof setTimeout> }
+    { pushes: [TranscriptPush, ...TranscriptPush[]]; timer: ReturnType<typeof setTimeout> | null }
   >()
   const takePending = (threadId: string) => {
     const pending = pendingDeltas.get(threadId)
     if (pending === undefined) return []
-    clearTimeout(pending.timer)
+    if (pending.timer !== null) clearTimeout(pending.timer)
     pendingDeltas.delete(threadId)
     return pending.pushes
   }
@@ -75,7 +78,7 @@ export const useMessages = create<MessagesState>()((set, get) => {
     pushesDuringReload.set(threadId, reload)
     setRefreshing(threadId, true)
     readPage(threadId).then(
-      ({ seq, messages, hasEarlier = false, approvals, questions }) => {
+      ({ seq, messages, hasEarlier = false, approvals, questions, secretRequests }) => {
         if (pushesDuringReload.get(threadId) !== reload) return
         pushesDuringReload.delete(threadId)
         pushesDuringEarlier.delete(threadId)
@@ -84,15 +87,24 @@ export const useMessages = create<MessagesState>()((set, get) => {
           const current = state.byThread[threadId]
           const next =
             current?.status === "ready"
-              ? reload.pushes
-                  .filter((push) => push.seq > seq)
-                  .reduce<ReadyHistory>(applyPush, {
-                    ...current,
-                    ...withSettledEarlier(current, { messages, hasEarlier }),
-                    loadingEarlier: false,
-                    approvals,
-                    questions,
-                  })
+              ? (() => {
+                  const settledPage = withSettledEarlier(current, { messages, hasEarlier })
+                  return reload.pushes
+                    .filter((push) => push.seq > seq)
+                    .reduce<ReadyHistory>(applyPush, {
+                      ...current,
+                      ...settledPage,
+                      messageIds: sameMessageIds(current.messageIds, settledPage.messages)
+                        ? current.messageIds
+                        : buildMessageIds(settledPage.messages),
+                      byId: buildById(settledPage.messages),
+                      todoVersion: current.todoVersion + 1,
+                      loadingEarlier: false,
+                      approvals,
+                      questions,
+                      secretRequests,
+                    })
+                })()
               : current
           const refreshing = new Set(state.refreshing)
           refreshing.delete(threadId)
@@ -126,17 +138,21 @@ export const useMessages = create<MessagesState>()((set, get) => {
         setHistory(threadId, (history) => (history?.status === "loading" ? update(history.pending) : history))
       }
       try {
-        const { seq, messages, hasEarlier = false, approvals, questions } = await readPage(threadId)
+        const { seq, messages, hasEarlier = false, approvals, questions, secretRequests } = await readPage(threadId)
         settleIfStillCurrent((pending) =>
           pending
             .filter((push) => push.seq > seq)
             .reduce<ReadyHistory>(applyPush, {
               status: "ready",
               messages,
+              messageIds: buildMessageIds(messages),
+              byId: buildById(messages),
+              todoVersion: 0,
               hasEarlier,
               loadingEarlier: false,
               approvals,
               questions,
+              secretRequests,
             }),
         )
       } catch (cause) {
@@ -204,9 +220,13 @@ export const useMessages = create<MessagesState>()((set, get) => {
           const replayed = request.pushes
             .filter((push) => push.seq > page.seq && push.type !== "message.created")
             .reduce(applyPush, { ...latest, messages: [...page.messages, ...latest.messages] })
+          const merged = [...replayed.messages.slice(0, page.messages.length), ...latest.messages]
           return {
             ...latest,
-            messages: [...replayed.messages.slice(0, page.messages.length), ...latest.messages],
+            messages: merged,
+            messageIds: sameMessageIds(latest.messageIds, merged) ? latest.messageIds : buildMessageIds(merged),
+            byId: buildById(merged),
+            todoVersion: latest.todoVersion + 1,
             hasEarlier: page.hasEarlier ?? false,
           }
         })
@@ -229,21 +249,23 @@ export const useMessages = create<MessagesState>()((set, get) => {
       pushesDuringEarlier.get(threadId)?.pushes.push(push)
       const type = deltaType(push)
       const pending = pendingDeltas.get(threadId)
-      if (get().byThread[threadId]?.status === "ready" && type !== undefined) {
+      const current = get().byThread[threadId]
+      if (current?.status === "ready" && type !== undefined) {
         if (pending !== undefined && deltaType(pending.pushes[0]) === type) {
           pending.pushes.push(push)
           return
         }
         if (pending === undefined) {
-          pendingDeltas.set(threadId, {
-            pushes: [push],
-            timer: setTimeout(() => {
-              const pushes = takePending(threadId)
-              setHistory(threadId, (history) =>
-                history?.status === "ready" ? pushes.reduce(applyPush, history) : history,
-              )
-            }, STREAM_PUBLICATION_INTERVAL_MS),
-          })
+          const timer =
+            type === "text_delta" && isStreamingTextTail(current)
+              ? null
+              : setTimeout(() => {
+                  const pushes = takePending(threadId)
+                  setHistory(threadId, (history) =>
+                    history?.status === "ready" ? pushes.reduce(applyPush, history) : history,
+                  )
+                }, STREAM_PUBLICATION_INTERVAL_MS)
+          pendingDeltas.set(threadId, { pushes: [push], timer })
           return
         }
       }
@@ -258,6 +280,12 @@ export const useMessages = create<MessagesState>()((set, get) => {
             return history
         }
       })
+    },
+
+    flush: (threadId) => {
+      const pushes = takePending(threadId)
+      if (pushes.length === 0) return
+      setHistory(threadId, (history) => (history?.status === "ready" ? pushes.reduce(applyPush, history) : history))
     },
   }
 })
@@ -288,59 +316,130 @@ export const loadHistoryAtom = loaderFamily(async (threadId: string) => {
 })
 
 export const isTranscriptPush = (event: { readonly type: string }): event is TranscriptPush =>
-  event.type === "thread.event" || event.type === "message.created" || event.type === "message.updated"
+  event.type === "thread.event" ||
+  event.type === "message.created" ||
+  event.type === "message.updated" ||
+  event.type === "transcript.truncated"
 
-const pushThreadId = (push: TranscriptPush) => (push.type === "thread.event" ? push.threadId : push.message.threadId)
+const pushThreadId = (push: TranscriptPush) =>
+  push.type === "thread.event" || push.type === "transcript.truncated" ? push.threadId : push.message.threadId
 const deltaType = (push: TranscriptPush) =>
   push.type === "thread.event" && (push.event.type === "text_delta" || push.event.type === "reasoning_delta")
     ? push.event.type
     : undefined
 
+const isStreamingTextTail = (history: ReadyHistory) => {
+  const last = history.messages.at(-1)
+  return (
+    last !== undefined &&
+    last.role === "assistant" &&
+    last.completedAt === null &&
+    last.parts.at(-1)?.type === "text"
+  )
+}
+
+function buildMessageIds(messages: readonly Message[]): readonly string[] {
+  const ids: string[] = []
+  for (let i = messages.length - 1; i >= 0; i--) ids.push(messages[i]!.id)
+  return ids
+}
+
+function buildById(messages: readonly Message[]): Record<string, Message> {
+  const map: Record<string, Message> = {}
+  for (const message of messages) map[message.id] = message
+  return map
+}
+
+function sameMessageIds(ids: readonly string[], messages: readonly Message[]): boolean {
+  if (ids.length !== messages.length) return false
+  for (let i = 0; i < messages.length; i++) {
+    if (ids[i] !== messages[messages.length - 1 - i]!.id) return false
+  }
+  return true
+}
+
+function updateChangedById(
+  prevById: Readonly<Record<string, Message>>,
+  prevMessages: readonly Message[],
+  nextMessages: readonly Message[],
+): Readonly<Record<string, Message>> {
+  let nextById: Record<string, Message> | undefined
+  for (let i = 0; i < nextMessages.length; i++) {
+    const message = nextMessages[i]!
+    if (message !== prevMessages[i]) {
+      nextById ??= { ...prevById }
+      nextById[message.id] = message
+    }
+  }
+  return nextById ?? prevById
+}
+
+function hasTodoCallId(messages: readonly Message[], callId: string): boolean {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]!
+    if (message.role !== "assistant") continue
+    for (const part of message.parts) {
+      if (isLeadTodoCall(part) && part.callId === callId) return true
+    }
+  }
+  return false
+}
+
 function applyPush(history: ReadyHistory, push: TranscriptPush): ReadyHistory {
   switch (push.type) {
-    case "message.created":
-      return { ...history, messages: [...history.messages, push.message] }
+    case "message.created": {
+      const affectsTodos =
+        push.message.role === "user" || push.message.parts.some(isLeadTodoCall)
+      return {
+        ...history,
+        messages: [...history.messages, push.message],
+        messageIds: [push.message.id, ...history.messageIds],
+        byId: { ...history.byId, [push.message.id]: push.message },
+        todoVersion: affectsTodos ? history.todoVersion + 1 : history.todoVersion,
+      }
+    }
     case "message.updated": {
       const index = history.messages.findIndex((existing) => existing.id === push.message.id)
-      return index === -1 ? history : { ...history, messages: history.messages.map((existing, i) => (i === index ? push.message : existing)) }
+      if (index === -1) return history
+      const affectsTodos =
+        push.message.parts.some(isLeadTodoCall) || history.messages[index]!.parts.some(isLeadTodoCall)
+      return {
+        ...history,
+        messages: history.messages.map((existing, i) => (i === index ? push.message : existing)),
+        byId: { ...history.byId, [push.message.id]: push.message },
+        todoVersion: affectsTodos ? history.todoVersion + 1 : history.todoVersion,
+      }
+    }
+    case "transcript.truncated": {
+      const index = history.messages.findIndex((existing) => existing.id === push.beforeMessageId)
+      if (index === -1) return history
+      const messages = history.messages.slice(0, index)
+      return {
+        ...history,
+        messages,
+        messageIds: buildMessageIds(messages),
+        byId: buildById(messages),
+        approvals: [],
+        questions: [],
+        secretRequests: [],
+        todoVersion: history.todoVersion + 1,
+      }
     }
     case "thread.event": {
-      const approvals = foldApprovals(history.approvals, push.event)
-      const questions = foldQuestions(history.questions, push.event)
+      const requests = foldPendingRequests(history, push.event)
       const messages = foldTranscript(history.messages, push.event, new Date().toISOString())
-      if (approvals === history.approvals && questions === history.questions && messages === history.messages) {
-        return history
+      if (messages === requests.messages) return requests
+      const affectsTodos =
+        (push.event.type === "tool_call_started" &&
+          push.event.parentCallId === undefined &&
+          isTodoTool(push.event.name)) ||
+        (push.event.type === "tool_call_finished" && hasTodoCallId(messages, push.event.callId))
+      return {
+        ...requests,
+        messages,
+        byId: updateChangedById(history.byId, history.messages, messages),
+        todoVersion: affectsTodos ? history.todoVersion + 1 : history.todoVersion,
       }
-      return { ...history, approvals, questions, messages }
     }
-  }
-}
-
-function foldApprovals(approvals: readonly ApprovalRequest[], event: AgentEvent): readonly ApprovalRequest[] {
-  switch (event.type) {
-    case "approval_requested":
-      return [...approvals, event.request]
-    case "approval_resolved":
-      return approvals.filter((request) => request.id !== event.requestId)
-    case "turn_completed":
-    case "turn_failed":
-      return approvals.length === 0 ? approvals : []
-    default:
-      return approvals
-  }
-}
-
-function foldQuestions(questions: readonly QuestionRequest[], event: AgentEvent): readonly QuestionRequest[] {
-  switch (event.type) {
-    case "question_requested":
-      return [...questions, event.request]
-    case "question_resolved":
-      return questions.filter((request) => request.id !== event.requestId)
-    case "turn_completed":
-    case "turn_failed":
-    case "turn_limited":
-      return questions.length === 0 ? questions : []
-    default:
-      return questions
   }
 }

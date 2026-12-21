@@ -40,18 +40,26 @@ const openFrame = (channel: Channel, ciphertext: Uint8Array) => {
   }
 }
 
+const initiateWith = (hostKey: Uint8Array, device: KeyPair) => {
+  try {
+    return initiate({
+      prologue: REMOTE_PROLOGUE,
+      local: device,
+      remoteStatic: hostKey,
+      payload: new Uint8Array(0),
+    })
+  } catch {
+    return null
+  }
+}
+
 export const clientSession = (input: {
   readonly hostKey: Uint8Array
   readonly device: KeyPair
   readonly hello: Hello
   readonly send: (data: Uint8Array) => void
 }) => {
-  const initiator = initiate({
-    prologue: REMOTE_PROLOGUE,
-    local: input.device,
-    remoteStatic: input.hostKey,
-    payload: new Uint8Array(0),
-  })
+  const initiator = initiateWith(input.hostKey, input.device)
   let channel: Channel | null = null
   let approval: { readonly committed: Uint8Array; readonly clientNonce: Uint8Array } | null = null
   let revealed = false
@@ -62,6 +70,7 @@ export const clientSession = (input: {
   }
 
   const finish = (reply: Uint8Array): Received => {
+    if (initiator === null) return { type: "refused" }
     try {
       channel = initiator.finish(reply).channel
     } catch {
@@ -93,7 +102,11 @@ export const clientSession = (input: {
   }
 
   return {
-    start: () => input.send(initiator.message),
+    start: () => {
+      if (initiator === null) return false
+      input.send(initiator.message)
+      return true
+    },
     receive,
     send,
     handshaken: () => channel !== null,
