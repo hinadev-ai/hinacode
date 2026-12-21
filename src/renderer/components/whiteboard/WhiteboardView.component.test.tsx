@@ -434,6 +434,22 @@ const drag = async (from: { x: number; y: number }, to: { x: number; y: number }
   window.dispatchEvent(new PointerEvent("pointerup", at(to, 0)))
 }
 
+test("opens a board containing a frame skeleton without children", async () => {
+  stored = {
+    version: 1,
+    revision: 1,
+    scene: {
+      elements: [
+        { id: "frame", type: "frame", x: -20, y: -20, width: 520, height: 140, name: "Pipeline" },
+        ...AGENT_SCENE,
+      ],
+    },
+  }
+  await openBoard()
+
+  expect(sceneOnCanvas().map((element) => element.id)).toContain("frame")
+})
+
 test("opens an empty board at full size and saves the first drawing without moving the view", async () => {
   stored = { version: 1, revision: 1, scene: { elements: [] } }
   await render(
