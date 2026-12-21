@@ -9,7 +9,7 @@ const github = `ghp_${random(36)}`
 const githubPat = `github_pat_${random(30)}`
 const slack = `xoxb-1234567890-${random(24)}`
 const google = `AIza${random(35)}`
-const aws = "AKIAQ3EGXK7Z2B4M9TRV"
+const aws = `AKIA${random(16).toUpperCase()}`
 const stripe = `sk_live_${random(24)}`
 const jwt = `eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.${random(43)}`
 
