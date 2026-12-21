@@ -1,4 +1,3 @@
-import { useAtomRefresh } from "@effect/atom-react"
 import { ChatIcon, ForkIcon, UndoIcon } from "@hinacode/icons"
 import { useNavigate } from "@tanstack/react-router"
 import { cn } from "cn"
@@ -6,6 +5,7 @@ import { useState } from "react"
 import { toast } from "sonner"
 import { isThreadBusy, type Message, type RewindFilesMode } from "../../shared/domain.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
+import { registry } from "../lib/registry.ts"
 import { callPromise, threadChangesAtom } from "../lib/rpc.ts"
 import { useBotName } from "../lib/useIsChat.ts"
 import { m } from "../paraglide/messages.js"
@@ -29,14 +29,13 @@ const messageText = (message: Message) =>
 export function MessageActions({ message, className }: { message: Message; className?: string }) {
   const navigate = useNavigate()
   const text = messageText(message)
-  const thread = useThreads((state) => state.byId[message.threadId])
-  const isBot = useBotName(thread?.projectId ?? "") !== null
-  const busy = isThreadBusy(thread?.status ?? "idle")
+  const projectId = useThreads((state) => state.byId[message.threadId]?.projectId)
+  const status = useThreads((state) => state.byId[message.threadId]?.status)
+  const isBot = useBotName(projectId ?? "") !== null
+  const busy = isThreadBusy(status ?? "idle")
   const forkPoint = message.completedAt === null || isBot ? null : message.forkPoint
-  const canRewind = message.role === "user" && !isBot && thread !== undefined && thread.status !== "archived"
+  const canRewind = message.role === "user" && !isBot && status !== undefined && status !== "archived"
   const [rewindOpen, setRewindOpen] = useState(false)
-  const refreshTurnChanges = useAtomRefresh(threadChangesAtom(`${message.threadId}\nturn`))
-  const refreshWorktreeChanges = useAtomRefresh(threadChangesAtom(`${message.threadId}\nworktree`))
 
   const fork = async () => {
     try {
@@ -58,8 +57,8 @@ export function MessageActions({ message, className }: { message: Message; class
       })
       setRewindOpen(false)
       useThreads.getState().upsert(result.thread)
-      refreshTurnChanges()
-      refreshWorktreeChanges()
+      registry.refresh(threadChangesAtom(`${message.threadId}\nturn`))
+      registry.refresh(threadChangesAtom(`${message.threadId}\nworktree`))
       if (result.restoredPrompt !== "") useDrafts.getState().setText(message.threadId, result.restoredPrompt)
       useUi.getState().requestComposerFocus()
       if (files === "restore" && result.restoredFiles.length > 0) {
