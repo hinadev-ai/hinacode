@@ -23,7 +23,6 @@ import { ApprovalCard } from "./ApprovalCard.tsx"
 import { CloudNotice } from "./CloudNotice.tsx"
 import { Composer, ComposerNotices } from "./Composer.tsx"
 import { ThreadEnvironmentSwitch, ThreadProjectSwitch } from "./ComposerControls.tsx"
-import { BotQuestions } from "./sidePanel/BotView.tsx"
 import { FindBar } from "./FindBar.tsx"
 import { FindPatternContext } from "./FindHighlight.tsx"
 import { EmptyThread, MessageList } from "./MessageList.tsx"
@@ -41,7 +40,7 @@ import { WorktreePreparation } from "./WorktreePreparation.tsx"
 import { Badge } from "./ui/badge.tsx"
 import { Button } from "./ui/button.tsx"
 import { projectName } from "../lib/projectName.ts"
-import { ChevronDownIcon } from "@hinacode/icons"
+import { ChevronDownIcon, RobotIcon } from "@hinacode/icons"
 
 const FIND_DEBOUNCE_MS = 100
 const FloatingDevice = lazy(() => import("./sidePanel/devices/FloatingDevice.tsx"))
@@ -73,11 +72,9 @@ export function ThreadView({ thread, agent, actions, overlay, headerClassName }:
     const history = state.byThread[thread.id]
     return agent === undefined && history?.status === "ready" && history.messages.length === 0
   })
-  const botName = useBotName(thread.projectId)
   const notices = (
     <>
       <PendingRequests thread={thread} />
-      {botName !== null && <BotQuestions thread={thread} />}
       <ThreadStateNotice key={thread.id} thread={thread} />
       <CloudNotice threadId={thread.id} />
     </>
@@ -161,10 +158,16 @@ function ThreadBreadcrumb({ thread, agent }: { thread: Thread; agent: string | u
   return (
     <nav aria-label={m.thread_breadcrumb()} className="min-w-40 flex-1">
       <ol className="flex min-w-0 items-center gap-1.5 text-sm">
-        <li title={providerLabel[thread.provider]()} className="flex shrink-0">
-          <ProviderIcon provider={thread.provider} />
-          <span className="sr-only">{providerLabel[thread.provider]()}</span>
-        </li>
+        {project?.kind === "bot" ? (
+          <li className="grid size-8 shrink-0 place-items-center rounded-lg bg-sidebar-accent text-sidebar-foreground">
+            <RobotIcon aria-hidden className="size-5" />
+          </li>
+        ) : (
+          <li title={providerLabel[thread.provider]()} className="flex shrink-0">
+            <ProviderIcon provider={thread.provider} />
+            <span className="sr-only">{providerLabel[thread.provider]()}</span>
+          </li>
+        )}
         {project && project.kind !== "bot" && (
           <li
             dir="auto"

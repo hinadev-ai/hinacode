@@ -50,10 +50,12 @@ export function BotView({ thread }: { thread: Thread }) {
             {m.common_retry()}
           </Button>
         </div>
+      ) : AsyncResult.isInitial(result) ? (
+        <output className="text-sm text-muted-foreground">{m.bots_loading()}</output>
       ) : (
-        <BotItemSections items={items} />
+        <BotItemSections items={items} environment={environment} />
       )}
-      {items.length === 0 && started.length === 0 && !AsyncResult.isFailure(result) && (
+      {items.length === 0 && started.length === 0 && AsyncResult.isSuccess(result) && (
         <p className="text-sm text-muted-foreground">{m.bot_items_empty()}</p>
       )}
       {started.length > 0 && (
@@ -72,19 +74,7 @@ export function BotView({ thread }: { thread: Thread }) {
   )
 }
 
-export function BotQuestions({ thread }: { thread: Thread }) {
-  const environment = useThreadEnvironment(thread.id)
-  const items = AsyncResult.getOrElse(useAtomValue(botItemsAtom(environment, thread.projectId)), () => noItems)
-  return (
-    <div aria-live="polite" className="min-h-0 shrink scrollbar-gutter-auto overflow-auto empty:hidden">
-      {items.map(
-        (item) => item.ask !== null && <AskCard key={item.id} item={item} ask={item.ask} environment={environment} />,
-      )}
-    </div>
-  )
-}
-
-function BotItemSections({ items }: { items: ReadonlyArray<BotItem> }) {
+function BotItemSections({ items, environment }: { items: ReadonlyArray<BotItem>; environment: EnvironmentId }) {
   const closed = items.filter((item) => !isBotItemOpen(item))
 
   return (
@@ -97,7 +87,11 @@ function BotItemSections({ items }: { items: ReadonlyArray<BotItem> }) {
               <ul className="flex flex-col gap-2">
                 {shown.map((item) => (
                   <li key={item.id}>
-                    <ItemRow item={item} />
+                    {item.ask ? (
+                      <AskCard key={item.ask.question} item={item} ask={item.ask} environment={environment} />
+                    ) : (
+                      <ItemRow item={item} />
+                    )}
                   </li>
                 ))}
               </ul>
@@ -131,7 +125,7 @@ function BotItemSections({ items }: { items: ReadonlyArray<BotItem> }) {
 
 function ItemTitle({ item }: { item: BotItem }) {
   return (
-    <p className="text-sm">
+    <p dir="auto" className="text-sm font-medium wrap-anywhere">
       <span className="text-muted-foreground tabular-nums">#{item.number}</span> {item.title}
       {item.status === "cancelled" && <span className="text-muted-foreground"> · {m.bot_items_cancelled()}</span>}
     </p>
@@ -142,8 +136,7 @@ function ItemRow({ item }: { item: BotItem }) {
   return (
     <div className="flex flex-col gap-0.5">
       <ItemTitle item={item} />
-      {item.note && <p className="text-xs text-muted-foreground">{item.note}</p>}
-      {item.ask && <p className="text-sm font-medium">{item.ask.question}</p>}
+      {item.note && <p className="text-xs wrap-anywhere text-muted-foreground">{item.note}</p>}
     </div>
   )
 }
@@ -166,6 +159,7 @@ function AskCard({ item, ask, environment }: AskCardProps) {
         question: ask.question,
         text: reply,
       })
+      useUi.getState().setSidePanelOverlayOpen(false)
       useUi.getState().requestComposerFocus()
       return null
     } catch (cause) {
@@ -185,32 +179,43 @@ function AskCard({ item, ask, environment }: AskCardProps) {
   return (
     <section
       aria-label={ask.question}
-      className="mx-auto mb-2 flex w-full max-w-3xl flex-col gap-2 rounded-xl border border-attention/40 bg-attention/5 p-3 transition-[opacity,translate] duration-200 ease-out starting:opacity-0 motion-safe:starting:translate-y-1"
+      className="flex min-w-0 flex-col gap-3 rounded-xl border border-attention/30 bg-attention/5 p-3"
     >
-      <ItemTitle item={item} />
-      {item.note && <p className="text-xs text-muted-foreground">{item.note}</p>}
-      <p className="text-sm font-medium">{ask.question}</p>
+      <ItemRow item={item} />
+      <p dir="auto" className="text-sm wrap-anywhere">
+        {ask.question}
+      </p>
       {ask.options.length > 0 && (
         <div className="flex flex-wrap gap-2">
           {ask.options.map((option) => (
-            <Button key={option} size="sm" variant="outline" disabled={isPending} onClick={() => send(option)}>
+            <Button
+              key={option}
+              size="sm"
+              variant="outline"
+              className="h-auto max-w-full py-1 text-start wrap-anywhere whitespace-normal"
+              disabled={isPending}
+              onClick={() => send(option)}
+            >
               {option}
             </Button>
           ))}
         </div>
       )}
-      <Textarea
-        aria-label={m.bot_items_answer_label({ item: `#${item.number}` })}
-        placeholder={m.bot_items_answer_placeholder()}
-        rows={1}
-        value={text}
-        disabled={isPending}
-        onChange={(event) => setText(event.target.value)}
-        onKeyDown={sendOnEnter}
-      />
-      <Button size="sm" className="self-end" disabled={text.trim() === "" || isPending} onClick={() => send(text)}>
-        {m.bot_items_send()}
-      </Button>
+      <div className="flex items-end gap-2">
+        <Textarea
+          className="min-h-8 flex-1 bg-background"
+          aria-label={m.bot_items_answer_label({ item: `#${item.number}` })}
+          placeholder={m.bot_items_answer_placeholder()}
+          rows={1}
+          value={text}
+          disabled={isPending}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={sendOnEnter}
+        />
+        <Button disabled={text.trim() === "" || isPending} onClick={() => send(text)}>
+          {m.bot_items_send()}
+        </Button>
+      </div>
       {error && <FieldError>{error}</FieldError>}
     </section>
   )

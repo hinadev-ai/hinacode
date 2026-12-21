@@ -36,6 +36,13 @@ describe("sidebarEnvironments", () => {
 })
 
 describe("filterSidebarProjects", () => {
+  test("bot conversations stay out of the sidebar even with a saved bot filter", () => {
+    const bot = { ...project("Scout"), kind: "bot" } as const
+    for (const picked of [[], [bot.id]]) {
+      expect(filterSidebarProjects([...projects, bot], new Set(), picked)).toStrictEqual(projects)
+    }
+  })
+
   test("lists every project with no filter", () => {
     expect(ids(filterSidebarProjects(projects, hiddenEnvironmentIds(environments, allEnvironments), []))).toStrictEqual(
       ["mac-web", "gpu-web", "work-api"],

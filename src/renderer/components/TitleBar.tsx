@@ -6,6 +6,7 @@ import { m } from "../paraglide/messages.js"
 import { inBrowser } from "../lib/runtime.ts"
 import { useUi } from "../stores/ui.ts"
 import { cn } from "../lib/utils.ts"
+import { BotsLink } from "./bots/BotNavigation.tsx"
 import { AccountMenu } from "./AccountMenu.tsx"
 import { ChordKeys } from "./ChordKeys.tsx"
 import { MachineResourcesButton } from "./MachineResources.tsx"
@@ -81,6 +82,7 @@ export function TitleBar({
         </TooltipContent>
       </Tooltip>
       <MachineResourcesButton />
+      {compact && <BotsLink />}
       <AccountMenu />
     </header>
   )

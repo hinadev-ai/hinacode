@@ -252,10 +252,8 @@ export function ThreadMenu({ thread, menu, trigger, children, align, deleteSide 
                 {m.thread_open_window()}
               </DropdownMenuItem>
             )}
-            {windowRole.kind === "main" && (
-              <DropdownMenuItem
-                onClick={() => useWorkspaceTabs.getState().open(threadTab(thread.id), { activate: false })}
-              >
+            {!isBot && windowRole.kind === "main" && (
+              <DropdownMenuItem onClick={() => useWorkspaceTabs.getState().open(threadTab(thread.id), "background")}>
                 <PlusIcon aria-hidden />
                 {m.workspace_tab_open_new()}
               </DropdownMenuItem>
