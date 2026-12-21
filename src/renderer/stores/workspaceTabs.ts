@@ -253,6 +253,19 @@ export const removeThreadTab = (
   return { state: { tabs, activeId: next?.id ?? null, closed, splitThreadId }, next, wasActive: true }
 }
 
+export const replaceThreadTab = (state: WorkspaceTabsData, from: string, to: string): WorkspaceTabsData => {
+  const fromId = threadTabId(from)
+  const leaving = state.tabs.find((tab) => tab.id === fromId)
+  if (leaving === undefined) return state
+  const toId = threadTabId(to)
+  const tabs = state.tabs
+    .filter((tab) => tab.id !== toId)
+    .map((tab) => (tab.id === fromId ? threadTab(to, leaving.pinned) : tab))
+  const activeId = state.activeId === fromId ? toId : state.activeId
+  const splitThreadId = state.splitThreadId === from ? to : retainSplit(tabs, state.splitThreadId)
+  return { ...state, tabs, activeId, splitThreadId }
+}
+
 export const openSplitTab = (state: WorkspaceTabsData, threadId: string): WorkspaceTabsData => {
   if (threadId === "") return state
   const withTab = openTab(state, threadTab(threadId), state.activeId === null ? "foreground" : "background")
@@ -366,6 +379,7 @@ interface WorkspaceTabsState extends WorkspaceTabsData {
   readonly togglePin: (id: string) => void
   readonly reorder: (fromId: string, toId: string) => void
   readonly removeThread: (threadId: string) => WorkspaceTab | null
+  readonly replaceThread: (from: string, to: string) => void
   readonly openSplit: (threadId: string) => void
   readonly closeSplit: () => void
   readonly swapSplit: (activeThreadId: string) => string | null
@@ -422,6 +436,7 @@ export const useWorkspaceTabs = create<WorkspaceTabsState>()(
         set(result.state)
         return result.wasActive ? result.next : null
       },
+      replaceThread: (from, to) => set((state) => replaceThreadTab(dataOf(state), from, to)),
       openSplit: (threadId) => set((state) => openSplitTab(dataOf(state), threadId)),
       closeSplit: () => set((state) => closeSplitTab(dataOf(state))),
       swapSplit: (activeThreadId) => {

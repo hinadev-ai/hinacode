@@ -24,7 +24,7 @@ import { notifyDevicesChanged } from "./lib/deviceNotifications.ts"
 import { m } from "./paraglide/messages.js"
 import { router } from "./router.tsx"
 import { pullRequestWindowRouter } from "./pullRequestWindowRouter.ts"
-import { openArtifact, useArtifacts } from "./stores/artifacts.ts"
+import { openArtifact, reloadThreadArtifact, useArtifacts } from "./stores/artifacts.ts"
 import { reloadThreadTabs } from "./stores/panelTabs.ts"
 import { ownsThread, useThreadWindows } from "./stores/threadWindows.ts"
 import { useBackgroundTasks } from "./stores/backgroundTasks.ts"
@@ -40,6 +40,7 @@ import { errorMessage } from "./lib/errorMessage.ts"
 import { openSidechat } from "./lib/sidechat.ts"
 import { useDeviceActivity } from "./stores/deviceActivity.ts"
 import { selectThread, useThreads } from "./stores/threads.ts"
+import { reloadThreadSidePanelView } from "./stores/ui.ts"
 import { useUnseen } from "./stores/unseen.ts"
 import { useWorkspaceTabs } from "./stores/workspaceTabs.ts"
 import { useWorktrees } from "./stores/worktrees.ts"
@@ -182,6 +183,8 @@ onPushEvent((event) => {
       for (const threadId of useThreadWindows.getState().replace(event.threadIds)) {
         reloadThreadDraft(threadId)
         reloadThreadTabs(threadId)
+        reloadThreadSidePanelView(threadId)
+        reloadThreadArtifact(threadId)
         const sidechat = useThreads.getState().sidechats[threadId]
         if (sidechat !== undefined) reloadThreadDraft(sidechat.id)
       }

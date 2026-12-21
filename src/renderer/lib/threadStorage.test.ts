@@ -61,3 +61,16 @@ test("a window follows another window's entries and keeps its own", () => {
     c: "theirs",
   })
 })
+
+test("saving the same state again leaves storage alone", () => {
+  const { storage } = memoryStorage()
+  let writes = 0
+  const counted = { ...storage, setItem: (key: string, value: string) => (writes++, storage.setItem(key, value)) }
+  const main = threadPartitionedStorage(counted as Storage, "byThreadId", () => true)
+
+  void main.setItem(KEY, write({ a: "files" }))
+  void main.setItem(KEY, write({ a: "files" }))
+  void main.setItem(KEY, write({ a: "changes" }))
+
+  expect(writes).toBe(2)
+})
