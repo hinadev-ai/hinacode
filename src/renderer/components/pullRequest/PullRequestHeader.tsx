@@ -409,18 +409,16 @@ function ConfirmDialog({
   const [error, setError] = useState<string | null>(null)
   const number = pullRequestNumberLabel(codeHostOfUrl(pullRequest.url), pullRequest.number)
   const host = codeHostName(codeHostOfUrl(pullRequest.url))
-  const [shown, setShown] = useState(action)
-  if (action !== null && action !== shown) setShown(action)
 
   const confirm = () =>
     startTransition(async () => {
-      if (!shown) return
+      if (!action) return
       setError(null)
       const mergeInput =
-        shown.type === "merge"
-          ? shown.auto
-            ? { url: pullRequest.url, method: shown.method, head, auto: true }
-            : { url: pullRequest.url, method: shown.method, head }
+        action.type === "merge"
+          ? action.auto
+            ? { url: pullRequest.url, method: action.method, head, auto: true }
+            : { url: pullRequest.url, method: action.method, head }
           : null
       try {
         if (mergeInput !== null) await callPromise("github.merge", mergeInput, { environment })
@@ -432,13 +430,19 @@ function ConfirmDialog({
     })
 
   const title =
-    shown?.type === "close"
+    action?.type === "close"
       ? m.pr_close_title({ number })
-      : shown?.auto
-        ? m.pr_merge_auto_title({ number, method: mergeLabel[shown.method]() })
-        : m.pr_merge_title({ number, method: shown ? mergeLabel[shown.method]() : "" })
+      : action?.auto
+        ? m.pr_merge_auto_title({ number, method: mergeLabel[action.method]() })
+        : m.pr_merge_title({ number, method: action ? mergeLabel[action.method]() : "" })
   const confirmLabel =
-    shown?.type === "close" ? m.pr_close() : shown?.auto ? m.pr_merge_auto() : shown ? mergeLabel[shown.method]() : null
+    action?.type === "close"
+      ? m.pr_close()
+      : action?.auto
+        ? m.pr_merge_auto()
+        : action
+          ? mergeLabel[action.method]()
+          : null
 
   return (
     <AlertDialog
@@ -452,7 +456,7 @@ function ConfirmDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>
-            {shown?.type === "close"
+            {action?.type === "close"
               ? m.pr_close_body({ host })
               : m.pr_merge_body({ head: pullRequest.headRef, base: pullRequest.baseRef, host })}
           </AlertDialogDescription>
@@ -465,7 +469,7 @@ function ConfirmDialog({
         <AlertDialogFooter>
           <AlertDialogCancel>{m.common_cancel()}</AlertDialogCancel>
           <AlertDialogAction
-            variant={shown?.type === "close" ? "destructive" : "default"}
+            variant={action?.type === "close" ? "destructive" : "default"}
             disabled={pending}
             onClick={confirm}
           >

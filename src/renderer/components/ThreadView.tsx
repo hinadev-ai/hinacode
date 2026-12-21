@@ -185,7 +185,7 @@ function ThreadBreadcrumb({ thread, agent }: { thread: Thread; agent: string | u
               {project?.kind === "chats" ? m.new_chat() : m.thread_draft_title()}
             </h1>
           ) : (
-            <ThreadTitle thread={thread} />
+            <ThreadTitle key={thread.id} thread={thread} />
           )}
           {putAway !== null && <Badge variant="secondary">{putAwayStates[putAway].label()}</Badge>}
         </li>
@@ -343,6 +343,7 @@ function Transcript({ thread, agent }: { thread: Thread; agent: string | undefin
         </>
       ) : (
         <MessageList
+          key={thread.id}
           messages={history.messages}
           providerLabel={label}
           commands={commands}
@@ -364,7 +365,13 @@ function useDockHeight(regionRef: RefObject<HTMLDivElement | null>, dockRef: Ref
     const region = regionRef.current
     const dock = dockRef.current
     if (!region || !dock) return
-    const observer = new ResizeObserver(() => region.style.setProperty("--dock-height", `${dock.offsetHeight}px`))
+    let lastHeight = -1
+    const observer = new ResizeObserver(() => {
+      const height = dock.offsetHeight
+      if (height === lastHeight) return
+      lastHeight = height
+      region.style.setProperty("--dock-height", `${height}px`)
+    })
     observer.observe(dock)
     return () => observer.disconnect()
   }, [regionRef, dockRef])
