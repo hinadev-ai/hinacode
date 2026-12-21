@@ -1,15 +1,6 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react"
 import { cn } from "cn"
-import {
-  createContext,
-  Fragment,
-  type ReactElement,
-  type ReactNode,
-  type RefObject,
-  use,
-  useRef,
-  useState,
-} from "react"
+import { createContext, Fragment, type ReactElement, type ReactNode, type RefObject, use, useRef } from "react"
 import type { AgentCommand } from "../../shared/agent.ts"
 import type { Message, MessagePart } from "../../shared/domain.ts"
 import { fenceCode, highlight, isUnorderedBullet, type KnownTokens, type Segment } from "../../shared/composerSyntax.ts"
@@ -24,6 +15,7 @@ import {
 import { useFollowLatest } from "../lib/followLatest.ts"
 import { faviconOrigins, linkify } from "../lib/linkify.ts"
 import { useThreadRepository } from "../lib/threadRepository.ts"
+import { useRevealedText } from "../lib/useRevealedText.ts"
 import { skillLabelsOf } from "../lib/toolCall.ts"
 import { m } from "../paraglide/messages.js"
 import { useUi } from "../stores/ui.ts"
@@ -183,7 +175,7 @@ function JumpToLatest({
           atEnd && "pointer-events-none scale-90 opacity-0 motion-safe:translate-y-2",
         )}
       >
-        {streaming && (
+        {streaming && !atEnd && (
           <span
             aria-hidden
             className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary motion-reduce:animate-none"
@@ -360,7 +352,6 @@ function AssistantBody({ message, showElapsedTime }: { message: Message; showEla
           {showElapsedTime && <RunningDuration startedAt={message.createdAt} />}
         </div>
       )}
-      {streaming && writingIndex !== undefined && <ShimmerText className="text-xs" text={m.message_writing()} />}
       {!streaming && <LatestTurnChanges message={message} />}
       {!streaming && <MessageActions message={message} className="-ml-2" />}
     </article>
@@ -450,7 +441,7 @@ function AssistantParts({
     return (
       <FindPartContext key={index} value={index}>
         {part.type === "text" ? (
-          <ReplyText text={part.text} done={index !== writingIndex} />
+          <ReplyText text={part.text} streaming={index === writingIndex} />
         ) : part.type === "questions" ? (
           <QuestionsPart message={message} part={part} />
         ) : (
@@ -476,10 +467,9 @@ function QuestionsPart({ message, part }: { message: Message; part: Extract<Mess
   )
 }
 
-function ReplyText({ text, done }: { text: string; done: boolean }) {
-  const [finishedOnScreen] = useState(!done)
-  if (!done) return null
-  return <Markdown text={text} quotable className={finishedOnScreen ? "animate-fade-in" : undefined} />
+function ReplyText({ text, streaming }: { text: string; streaming: boolean }) {
+  const revealed = useRevealedText(text, streaming)
+  return <Markdown text={revealed} streaming={streaming} quotable />
 }
 
 const PROJECT = "\uE000"

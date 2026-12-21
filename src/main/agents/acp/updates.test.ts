@@ -28,6 +28,23 @@ describe("makeUpdateMapper", () => {
     ])
   })
 
+  test("names an Antigravity tool by its name field rather than its Run title", () => {
+    const mapper = makeUpdateMapper("turn")
+    const steps = [{ status: "done", title: "Alpha" }]
+    expect(
+      mapper.apply({
+        sessionUpdate: "tool_call",
+        toolCallId: "call_1",
+        name: "update_steps",
+        args: { steps },
+        status: "in_progress",
+        kind: "other",
+        title: "Run update_steps",
+        rawInput: { steps },
+      }),
+    ).toStrictEqual([{ type: "tool_call_started", callId: "call_1", name: "update_steps", input: { steps } }])
+  })
+
   test("holds a pending opencode write until its input arrives, then finishes it with the file change", () => {
     const mapper = makeUpdateMapper("turn")
     const id = { sessionUpdate: "tool_call_update", toolCallId: "call_1" }
@@ -211,6 +228,71 @@ describe("makeUpdateMapper", () => {
       mapper.apply({ sessionUpdate: "usage_update", used: 20347, size: 200000, cost: { amount: 0, currency: "USD" } }),
     ).toStrictEqual([])
     expect(mapper.context()).toStrictEqual({ usedTokens: 20347, maxTokens: 200000 })
+  })
+
+  test("posts an Antigravity ask_question call as questions and leaves no tool call behind", () => {
+    const askQuestion = (status: string) => ({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "ask",
+      name: "ask_question",
+      status,
+      kind: "other",
+      title: "Run ask_question",
+      rawInput: {
+        questions: [
+          { is_multi_select: false, options: ["Red", "Blue"], question: "Pick a color" },
+          { is_multi_select: true, options: ["Tests", "Docs"], question: "What else?" },
+        ],
+      },
+    })
+    const asking = makeUpdateMapper("turn")
+    expect([
+      ...asking.apply({ ...askQuestion("in_progress"), sessionUpdate: "tool_call" }),
+      ...asking.apply(askQuestion("pending")),
+      ...asking.apply({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "\nPick a color\n- [1] Red\n- [2] Blue" },
+      }),
+    ]).toStrictEqual([
+      {
+        type: "questions_posted",
+        text: "Pick a color\n- Red\n- Blue\n\nWhat else?\n- Tests\n- Docs",
+        questions: [
+          {
+            id: "Pick a color",
+            header: "",
+            question: "Pick a color",
+            options: [
+              { label: "Red", description: "" },
+              { label: "Blue", description: "" },
+            ],
+            multiSelect: false,
+            allowsText: true,
+            secret: false,
+          },
+          {
+            id: "What else?",
+            header: "",
+            question: "What else?",
+            options: [
+              { label: "Tests", description: "" },
+              { label: "Docs", description: "" },
+            ],
+            multiSelect: true,
+            allowsText: true,
+            secret: false,
+          },
+        ],
+      },
+    ])
+    expect(asking.closeOpenTools("Turn ended")).toStrictEqual([])
+
+    const answered = makeUpdateMapper("next-turn")
+    expect([
+      ...answered.apply(askQuestion("in_progress")),
+      ...answered.apply(askQuestion("completed")),
+      ...answered.apply({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "You picked Blue." } }),
+    ]).toStrictEqual([{ type: "text_delta", text: "You picked Blue." }])
   })
 
   test("ignores updates it does not map", () => {

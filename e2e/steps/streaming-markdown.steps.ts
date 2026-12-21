@@ -90,16 +90,19 @@ When("the agent appends Markdown", async ({ app }, text: string) => {
   await app.pushEvents([eventPush(stream, { type: "text_delta", text })])
 })
 
-Then("the reply shows Writing while its trailing text is incomplete", async ({ app }) => {
-  await expect(article(app.page)).toHaveText("Writing…")
-  await expect(article(app.page).locator("pre code, table, a")).toHaveCount(0)
+Then("the unresolved reference {string} is shown as text", async ({ app }, text: string) => {
+  await expect(article(app.page)).toContainText(text)
+  await expect(article(app.page).getByRole("link", { name: "Forward", exact: true })).toHaveCount(0)
+})
+
+Then("there is no Markdown table yet", async ({ app }) => {
+  await expect(article(app.page).getByRole("table")).toHaveCount(0)
 })
 
 When("the agent finishes its reply", async ({ app }) => {
   const stream = streamOf(app)
   await app.pushEvents([eventPush(stream, { type: "turn_completed" })])
   await expect(article(app.page)).toHaveAttribute("aria-busy", "false")
-  await expect(article(app.page)).not.toContainText("Writing…")
 })
 
 Then("the Markdown link {string} points to {string}", async ({ app }, label: string, href: string) => {
@@ -170,27 +173,23 @@ When("I type, scroll and resize while the agent streams many Markdown blocks", a
     10,
   )
   try {
-    await expect(article(app.page)).toContainText("Writing…")
+    await expect(article(app.page)).toContainText("Live 0:")
     const composer = app.page.getByLabel("Message", { exact: true })
     await composer.pressSequentially("Keep this draft")
-    await expect(article(app.page)).not.toContainText("Live 0:")
     await composer.pressSequentially(" while output arrives")
     await expect.poll(() => composerText(composer)).toBe("Keep this draft while output arrives")
     await expect
       .poll(() => viewport.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
       .toBeLessThan(5)
-    await expect(article(app.page)).not.toContainText("Live 299:")
     const box = await viewport.boundingBox()
     if (!box) throw new Error("transcript viewport has no bounds")
     await app.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
     await app.page.mouse.wheel(0, -100_000)
     await expect.poll(() => viewport.evaluate((node) => node.scrollTop)).toBeLessThan(10)
-    await expect(article(app.page)).not.toContainText("Live 299:")
     stream.readingPosition = await viewport.evaluate((node) => node.scrollTop)
     await app.page.setViewportSize({ width: 1280, height: 760 })
     await production
-    await expect(article(app.page)).toContainText("Writing…")
-    await expect(article(app.page)).not.toContainText("Live 299:")
+    await expect(article(app.page)).toContainText("Live 299:")
   } finally {
     await production
   }
@@ -205,7 +204,7 @@ Then("my draft and reading position survive the continuing stream", async ({ app
   await expect.poll(() => scrollContainer(app.page).evaluate((node) => node.scrollTop)).toBe(stream.readingPosition)
   await expect(article(app.page)).toHaveAttribute("aria-busy", "true")
   await app.pushEvents([eventPush(stream, { type: "turn_completed" })])
+  await expect(article(app.page)).toHaveAttribute("aria-busy", "false")
   await expect(article(app.page)).toContainText("Live 299:")
-  await expect(article(app.page)).not.toContainText("Writing…")
   await expect.poll(() => scrollContainer(app.page).evaluate((node) => node.scrollTop)).toBe(stream.readingPosition)
 })

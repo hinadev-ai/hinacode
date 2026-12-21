@@ -46,7 +46,7 @@ import { DeviceLogsDrawer, useDeviceLogs } from "./DeviceLogsDrawer.tsx"
 import { DeviceScreen } from "./DeviceScreen.tsx"
 import { DeviceTelemetryPill } from "./DeviceTelemetryPill.tsx"
 import { DeviceToolsDrawer } from "./DeviceToolsDrawer.tsx"
-import { DeviceSession, type FrameShape } from "./deviceSession.ts"
+import { type FrameShape, openDeviceSession, type ScreenSession } from "./deviceSession.ts"
 import { DeviceSound } from "./deviceSound.ts"
 
 type ReadyDevice = Extract<ThreadDevice, { phase: "ready" }>
@@ -134,7 +134,7 @@ export function DeviceReady({
   const rootRef = useRef<HTMLDivElement | null>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
-  const sessionRef = useRef<DeviceSession | null>(null)
+  const sessionRef = useRef<ScreenSession | null>(null)
   const hintId = useId()
   const owned = device.ownerThreadId === threadId
   const deviceId = device.id
@@ -152,7 +152,7 @@ export function DeviceReady({
   }, [listening, threadId, deviceId])
 
   useEffect(() => {
-    const session = new DeviceSession(threadId, deviceId, {
+    const session = openDeviceSession(threadId, deviceId, {
       onShape: setShape,
       onStalled: setStalled,
       onCommandError: setCommandError,

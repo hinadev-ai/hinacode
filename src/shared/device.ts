@@ -10,10 +10,22 @@ export const DevicePlatform = Schema.Literals(["ios", "android"])
 export type DevicePlatform = typeof DevicePlatform.Type
 
 // FIXME: adb serials change across reboots, so Android ids use the AVD name
-export const DeviceId = Schema.String.check(Schema.isPattern(/^(ios:[0-9A-F-]{36}|android:[\w.-]{1,100})$/))
+export const DeviceId = Schema.String.check(
+  Schema.isPattern(/^(ios:[0-9A-F-]{36}|android:[\w.-]{1,100}|limrun:ios_[a-z0-9_]{1,100})$/),
+)
 export type DeviceId = typeof DeviceId.Type
 
-export const devicePlatformOf = (id: DeviceId): DevicePlatform => (id.startsWith("ios:") ? "ios" : "android")
+export type DeviceDriverKey = DevicePlatform | "limrun"
+
+export const devicePlatformOf = (id: DeviceId): DevicePlatform => (id.startsWith("android:") ? "android" : "ios")
+
+export const deviceDriverOf = (id: DeviceId): DeviceDriverKey =>
+  id.startsWith("limrun:") ? "limrun" : devicePlatformOf(id)
+
+export const LIMRUN_API_KEY_SECRET = "limrun.apiKey"
+
+export const DeviceStreamTicket = Schema.Struct({ url: Schema.String, token: Schema.String })
+export type DeviceStreamTicket = typeof DeviceStreamTicket.Type
 
 export const DeviceHolder = Schema.Struct({
   client: Schema.String,

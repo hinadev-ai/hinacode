@@ -29,8 +29,7 @@ import { useUi } from "../stores/ui.ts"
 import { threadTab, useWorkspaceTabs } from "../stores/workspaceTabs.ts"
 import { ArchiveDialog, useActiveWorktree } from "./ArchiveDialog.tsx"
 import { snoozeThread } from "./SnoozeDialog.tsx"
-import { opensInWindow } from "./ThreadWindowControls.tsx"
-import { openThreadWindow } from "../lib/threadWindow.ts"
+import { openThreadWindow, opensInWindow } from "../lib/threadWindow.ts"
 import { windowRole } from "../lib/windowEntry.ts"
 import { Button } from "./ui/button.tsx"
 import { Checkbox } from "./ui/checkbox.tsx"
@@ -253,10 +252,8 @@ export function ThreadMenu({ thread, menu, trigger, children, align, deleteSide 
                 {m.thread_open_window()}
               </DropdownMenuItem>
             )}
-            {windowRole.kind === "main" && (
-              <DropdownMenuItem
-                onClick={() => useWorkspaceTabs.getState().open(threadTab(thread.id), { activate: false })}
-              >
+            {!isBot && windowRole.kind === "main" && (
+              <DropdownMenuItem onClick={() => useWorkspaceTabs.getState().open(threadTab(thread.id), "background")}>
                 <PlusIcon aria-hidden />
                 {m.workspace_tab_open_new()}
               </DropdownMenuItem>

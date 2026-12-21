@@ -46,6 +46,7 @@ import {
   FileDiffIcon,
   HourglassIcon,
   MoreIcon,
+  SpinnerIcon,
   UnlinkIcon,
 } from "@hinacode/icons"
 import {
@@ -69,13 +70,16 @@ export function PullRequestHeader({
   onFinishReview: () => void
 }) {
   const signedIn = useCanWrite(pullRequest.url)
-  const { stale } = useLoadedHead(pullRequest)
+  const { environment } = usePanelScope()
+  const { stale, head } = useLoadedHead(pullRequest)
   const host = codeHostOfUrl(pullRequest.url)
   const mergeMethods = mergeMethodsFor(host)
   const [chosenMethod, setMethod] = useState<MergeMethod>("squash")
   const method = offeredMergeMethod(chosenMethod, mergeMethods)
   const [confirming, setConfirming] = useState<PendingAction | null>(null)
   const [, startTransition] = useTransition()
+  const [running, startRun] = useTransition()
+  const [runError, setRunError] = useState<string | null>(null)
   const open = isOpen(pullRequest.status)
   const blocker =
     pullRequest.status === "draft"
@@ -85,6 +89,26 @@ export function PullRequestHeader({
         : null
   const cautioned = pullRequest.checks === "failing" || pullRequest.review === "changesRequested"
   const merge = (auto: boolean) => startTransition(() => setConfirming({ type: "merge", method, auto }))
+
+  const run = (action: PendingAction) => {
+    setConfirming(null)
+    setRunError(null)
+    startRun(async () => {
+      try {
+        if (action.type === "close") await callPromise("github.close", { url: pullRequest.url }, { environment })
+        else
+          await callPromise(
+            "github.merge",
+            action.auto
+              ? { url: pullRequest.url, method: action.method, head, auto: true }
+              : { url: pullRequest.url, method: action.method, head },
+            { environment },
+          )
+      } catch (cause) {
+        setRunError(errorMessage(cause))
+      }
+    })
+  }
 
   return (
     <header className="flex flex-col gap-3">
@@ -111,7 +135,9 @@ export function PullRequestHeader({
           </span>
           <MoreMenu
             url={pullRequest.url}
-            onClose={open && signedIn ? () => startTransition(() => setConfirming({ type: "close" })) : null}
+            onClose={
+              open && signedIn && !running ? () => startTransition(() => setConfirming({ type: "close" })) : null
+            }
           />
         </div>
         <h3 className="text-base/snug font-semibold text-pretty">{pullRequest.title}</h3>
@@ -145,6 +171,7 @@ export function PullRequestHeader({
                 methods={mergeMethods}
                 onMethodChange={(next) => startTransition(() => setMethod(next))}
                 disabled={!signedIn || blocker !== null || stale}
+                running={running}
                 cautioned={cautioned}
                 onMerge={() => merge(false)}
                 onAutoMerge={pullRequest.checks === "pending" ? () => merge(true) : null}
@@ -155,10 +182,16 @@ export function PullRequestHeader({
         )}
       </div>
       {open && blocker && <p className="text-xs text-muted-foreground">{blocker}</p>}
+      {runError && (
+        <p role="alert" className="text-end text-xs wrap-anywhere text-destructive">
+          {runError}
+        </p>
+      )}
       <ConfirmDialog
         pullRequest={pullRequest}
         action={confirming}
-        onOpenChange={(next) => !next && setConfirming(null)}
+        onConfirm={run}
+        onCancel={() => setConfirming(null)}
       />
     </header>
   )
@@ -252,6 +285,7 @@ function MergeSplitButton({
   methods,
   onMethodChange,
   disabled,
+  running,
   cautioned,
   onMerge,
   onAutoMerge,
@@ -260,6 +294,7 @@ function MergeSplitButton({
   methods: ReadonlyArray<MergeMethod>
   onMethodChange: (method: MergeMethod) => void
   disabled: boolean
+  running: boolean
   cautioned: boolean
   onMerge: () => void
   onAutoMerge: (() => void) | null
@@ -273,11 +308,16 @@ function MergeSplitButton({
     >
       <button
         type="button"
-        disabled={disabled}
+        disabled={disabled || running}
+        aria-busy={running || undefined}
         onClick={onMerge}
         className={cn(mergeSegment, "gap-1.5 rounded-s-full ps-2.5 pe-2")}
       >
-        <MergeIcon aria-hidden className="size-3.5" />
+        {running ? (
+          <SpinnerIcon aria-hidden className="size-3.5 animate-spin motion-reduce:animate-none" />
+        ) : (
+          <MergeIcon aria-hidden className="size-3.5" />
+        )}
         {mergeLabel[method]()}
       </button>
       <span
@@ -291,7 +331,7 @@ function MergeSplitButton({
               type="button"
               aria-label={m.pr_merge_method()}
               title={m.pr_merge_method()}
-              disabled={disabled}
+              disabled={disabled || running}
               className={cn(mergeSegment, "rounded-e-full ps-1.5 pe-2")}
             />
           }
@@ -397,77 +437,48 @@ function WatchButton({ url }: { url: string }) {
 function ConfirmDialog({
   pullRequest,
   action,
-  onOpenChange,
+  onConfirm,
+  onCancel,
 }: {
   pullRequest: PullRequestDetail
   action: PendingAction | null
-  onOpenChange: (open: boolean) => void
+  onConfirm: (action: PendingAction) => void
+  onCancel: () => void
 }) {
-  const { environment } = usePanelScope()
-  const { head } = useLoadedHead(pullRequest)
-  const [pending, startTransition] = useTransition()
-  const [error, setError] = useState<string | null>(null)
   const number = pullRequestNumberLabel(codeHostOfUrl(pullRequest.url), pullRequest.number)
   const host = codeHostName(codeHostOfUrl(pullRequest.url))
-  const [shown, setShown] = useState(action)
-  if (action !== null && action !== shown) setShown(action)
-
-  const confirm = () =>
-    startTransition(async () => {
-      if (!shown) return
-      setError(null)
-      const mergeInput =
-        shown.type === "merge"
-          ? shown.auto
-            ? { url: pullRequest.url, method: shown.method, head, auto: true }
-            : { url: pullRequest.url, method: shown.method, head }
-          : null
-      try {
-        if (mergeInput !== null) await callPromise("github.merge", mergeInput, { environment })
-        else await callPromise("github.close", { url: pullRequest.url }, { environment })
-        onOpenChange(false)
-      } catch (cause) {
-        setError(errorMessage(cause))
-      }
-    })
 
   const title =
-    shown?.type === "close"
+    action?.type === "close"
       ? m.pr_close_title({ number })
-      : shown?.auto
-        ? m.pr_merge_auto_title({ number, method: mergeLabel[shown.method]() })
-        : m.pr_merge_title({ number, method: shown ? mergeLabel[shown.method]() : "" })
+      : action?.auto
+        ? m.pr_merge_auto_title({ number, method: mergeLabel[action.method]() })
+        : m.pr_merge_title({ number, method: action ? mergeLabel[action.method]() : "" })
   const confirmLabel =
-    shown?.type === "close" ? m.pr_close() : shown?.auto ? m.pr_merge_auto() : shown ? mergeLabel[shown.method]() : null
+    action?.type === "close"
+      ? m.pr_close()
+      : action?.auto
+        ? m.pr_merge_auto()
+        : action
+          ? mergeLabel[action.method]()
+          : null
 
   return (
-    <AlertDialog
-      open={action !== null}
-      onOpenChange={(open) => {
-        if (!open) setError(null)
-        onOpenChange(open)
-      }}
-    >
+    <AlertDialog open={action !== null} onOpenChange={(open) => !open && onCancel()}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>
-            {shown?.type === "close"
+            {action?.type === "close"
               ? m.pr_close_body({ host })
               : m.pr_merge_body({ head: pullRequest.headRef, base: pullRequest.baseRef, host })}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        {error && (
-          <p role="alert" className="text-sm wrap-anywhere text-destructive">
-            {error}
-          </p>
-        )}
         <AlertDialogFooter>
           <AlertDialogCancel>{m.common_cancel()}</AlertDialogCancel>
           <AlertDialogAction
-            variant={shown?.type === "close" ? "destructive" : "default"}
-            disabled={pending}
-            onClick={confirm}
+            variant={action?.type === "close" ? "destructive" : "default"}
+            onClick={() => action && onConfirm(action)}
           >
             {confirmLabel}
           </AlertDialogAction>

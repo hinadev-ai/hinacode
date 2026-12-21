@@ -64,6 +64,7 @@ import turnCheckpoints from "./migrations/0062_turn_checkpoints.ts"
 import threadRace from "./migrations/0063_thread_race.ts"
 import sandboxMachine from "./migrations/0064_sandbox_machine.ts"
 import threadTurnEndedAt from "./migrations/0065_thread_turn_ended_at.ts"
+import botConnector from "./migrations/0066_bot_connector.ts"
 
 const run = Migrator.make({})
 
@@ -133,6 +134,7 @@ export const runMigrations = run({
     "63_thread_race": threadRace,
     "64_sandbox_machine": sandboxMachine,
     "65_thread_turn_ended_at": threadTurnEndedAt,
+    "66_bot_connector": botConnector,
   }),
 }).pipe(
   Effect.tap((ran) =>

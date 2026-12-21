@@ -153,8 +153,9 @@ jobs:
       matrix:
         shard: [1, 2, 3]
     steps:
+      # FIXME: packages.microsoft.com answers 403 on some runners and apt then refuses every update, so drop that source; nothing here comes from it
       - name: Start installing ripgrep for the search tests
-        run: (status=0; sudo apt-get update && sudo apt-get install --yes ripgrep || status=$?; echo $status > "$RUNNER_TEMP/apt.exit") > "$RUNNER_TEMP/apt.log" 2>&1 &
+        run: (status=0; sudo grep -rlZ packages.microsoft.com /etc/apt/sources.list.d | sudo xargs -0r rm -f; sudo apt-get update && sudo apt-get install --yes ripgrep || status=$?; echo $status > "$RUNNER_TEMP/apt.exit") > "$RUNNER_TEMP/apt.log" 2>&1 &
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
@@ -252,7 +253,7 @@ jobs:
     steps:
       # Without a window manager, minimizing a window does nothing. Search runs ripgrep.
       - name: Start installing xvfb, openbox, ripgrep
-        run: (status=0; sudo apt-get update && sudo apt-get install --yes xvfb openbox ripgrep || status=$?; echo $status > "$RUNNER_TEMP/apt.exit") > "$RUNNER_TEMP/apt.log" 2>&1 &
+        run: (status=0; sudo grep -rlZ packages.microsoft.com /etc/apt/sources.list.d | sudo xargs -0r rm -f; sudo apt-get update && sudo apt-get install --yes xvfb openbox ripgrep || status=$?; echo $status > "$RUNNER_TEMP/apt.exit") > "$RUNNER_TEMP/apt.log" 2>&1 &
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7

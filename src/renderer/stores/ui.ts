@@ -30,7 +30,7 @@ export type SidePanelViewId =
   | "sidechat"
   | "artifacts"
   | "bot"
-const sidebarTabs = ["inbox", "threads", "bots"] as const
+const sidebarTabs = ["inbox", "threads"] as const
 export type SidebarTab = (typeof sidebarTabs)[number]
 
 type VmPlacement = "panel" | "floating"
@@ -331,7 +331,7 @@ export const useUi = create<UiState>()((set, get) => ({
   showView: (threadId, view, options) =>
     set((state) => ({
       sidePanelViews: { ...state.sidePanelViews, [threadId]: view },
-      lastSidePanelView: view === "browser" ? state.lastSidePanelView : view,
+      lastSidePanelView: view === "browser" || view === "bot" ? state.lastSidePanelView : view,
       viewFocusRequest: options?.focus ? view : null,
       ...showPanel(),
     })),

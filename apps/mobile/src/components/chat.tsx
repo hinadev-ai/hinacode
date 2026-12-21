@@ -40,6 +40,7 @@ import { ActivityGroup, FileChangeRow, ReasoningRow, ToolCallRow } from "@/compo
 import { Button, Notice } from "@/components/ui"
 import { duration, ease, rise } from "@/constants/motion"
 import { HIT, mono, radius } from "@/constants/theme"
+import { useRevealedText } from "@/hooks/use-revealed-text"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
 import { selectionTap } from "@/lib/haptics"
@@ -307,6 +308,7 @@ export function Chat({
           accessibilityLabel={copy("mobile_chat_transcript")}
           style={styles.flex}
           inverted
+          maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
           data={messageIds}
           keyExtractor={idKey}
           renderItem={renderMessage}
@@ -356,7 +358,7 @@ export function Chat({
       )}
       {scrolledUp && status === "ready" && (
         <ScrollToLatestPill
-          streaming={busy}
+          streaming={busy && !awaitingInput}
           bottom={dockHeight + 12}
           onPress={jumpToLatest}
         />
@@ -700,11 +702,8 @@ export function AssistantMessage({
         writingIndex={writingIndex}
         waitingOnUser={waitingOnUser}
       />
-      {streaming && (parts.length === 0 || writingIndex !== undefined) && (
-        <Pulse
-          text={copy(writingIndex !== undefined ? "mobile_chat_writing" : "mobile_chat_thinking")}
-          style={styles.pulse}
-        />
+      {streaming && parts.length === 0 && (
+        <Pulse text={copy("mobile_chat_thinking")} style={styles.pulse} />
       )}
     </View>
   )
@@ -747,7 +746,7 @@ function AssistantParts({
     }
     const { part } = block
     return part.type === "text" ? (
-      <ReplyText key={index} text={part.text} done={index !== writingIndex} root={root} threadId={threadId} />
+      <ReplyText key={index} text={part.text} streaming={index === writingIndex} root={root} threadId={threadId} />
     ) : (
       <PartView key={index} part={part} threadId={threadId} />
     )
@@ -756,22 +755,17 @@ function AssistantParts({
 
 function ReplyText({
   text,
-  done,
+  streaming,
   root,
   threadId,
 }: {
   text: string
-  done: boolean
+  streaming: boolean
   root: string | null
   threadId: string
 }) {
-  const [finishedOnScreen] = useState(!done)
-  if (!done) return null
-  return (
-    <FadeIn enabled={finishedOnScreen}>
-      <Markdown text={text} root={root} threadId={threadId} gutter={TRANSCRIPT_PADDING} />
-    </FadeIn>
-  )
+  const revealed = useRevealedText(text, streaming)
+  return <Markdown text={revealed} streaming={streaming} root={root} threadId={threadId} gutter={TRANSCRIPT_PADDING} />
 }
 
 function PartView({ part, threadId }: { part: MessagePart; threadId: string }) {

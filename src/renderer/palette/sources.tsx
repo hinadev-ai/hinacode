@@ -80,7 +80,7 @@ export const threadsSource: PaletteSource = {
 function startItem(project: Project, ctx: PaletteContext, picker: boolean): PaletteItem {
   const base = {
     id: `${picker ? "new-thread" : "project"}:${project.id}`,
-    run: () => void startThread(project, ctx.navigate),
+    run: () => void startThread(project, ctx.navigate, picker ? "new-tab" : undefined),
     ...cloudOf(project, ctx),
   }
   if (project.kind === "chats") {
@@ -217,6 +217,7 @@ const threadFiles = (threadId: string, ctx: PaletteContext) => {
 
 export const filesSource: PaletteSource = {
   group: "files",
+  usesQuery: true,
   items: (query, ctx) => (ctx.threadId && query.trim() !== "" ? threadFiles(ctx.threadId, ctx) : []),
 }
 

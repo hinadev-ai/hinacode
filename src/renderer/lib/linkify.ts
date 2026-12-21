@@ -39,6 +39,9 @@ export const linkify = (text: string, repository: GitHubRepository | null = null
 }
 
 const FAVICONS_PER_MESSAGE = 20
+const EMPTY_ORIGINS: ReadonlySet<string> = new Set()
+const ORIGIN_SET_CACHE_LIMIT = 64
+const originSetCache = new Map<string, ReadonlySet<string>>()
 
 export const faviconOrigins = (texts: ReadonlyArray<string>, limit = FAVICONS_PER_MESSAGE): ReadonlySet<string> => {
   const origins = new Set<string>()
@@ -47,5 +50,18 @@ export const faviconOrigins = (texts: ReadonlyArray<string>, limit = FAVICONS_PE
     const origin = segment.type === "link" ? URL.parse(segment.href)?.origin : undefined
     if (origin) origins.add(origin)
   }
+  if (origins.size === 0) return EMPTY_ORIGINS
+  const key = [...origins].join("\0")
+  const cached = originSetCache.get(key)
+  if (cached !== undefined) {
+    originSetCache.delete(key)
+    originSetCache.set(key, cached)
+    return cached
+  }
+  if (originSetCache.size >= ORIGIN_SET_CACHE_LIMIT) {
+    const oldest = originSetCache.keys().next().value
+    if (oldest !== undefined) originSetCache.delete(oldest)
+  }
+  originSetCache.set(key, origins)
   return origins
 }
