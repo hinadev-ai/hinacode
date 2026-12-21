@@ -106,3 +106,22 @@ test.each([
     expect(reference).not.toHaveAttribute("target")
   }
 })
+
+test("streams stabilized tail blocks and matches static completed DOM when finished", async () => {
+  const { rerender } = await render(<Markdown text={"## Section\n\nThis is **live"} streaming />)
+  await expect.element(page.getByText("live")).toBeVisible()
+  expect(document.querySelector("strong")?.textContent).toBe("live")
+
+  await rerender(<Markdown text={"## Section\n\nThis is **live**.\n\n| Name | Value |"} streaming />)
+  expect(document.querySelectorAll("table")).toHaveLength(0)
+
+  const finalMarkdown = "## Section\n\nThis is **live**.\n\n### Detail\n\n| Name | Value |\n| --- | --- |\n| a | 1 |"
+  await rerender(<Markdown text={finalMarkdown} streaming={false} />)
+  await expect.element(page.getByRole("table")).toBeVisible()
+  const streamedHtml = document.querySelector("[class*='prose-hina']")?.innerHTML
+
+  const staticRender = await render(<Markdown text={finalMarkdown} />)
+  const allProse = [...document.querySelectorAll("[class*='prose-hina']")]
+  expect(streamedHtml).toBe(allProse.at(-1)?.innerHTML)
+  await staticRender.unmount()
+})

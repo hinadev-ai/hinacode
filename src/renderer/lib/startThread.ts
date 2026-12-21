@@ -2,6 +2,7 @@ import type { useNavigate } from "@tanstack/react-router"
 import type { Project, Thread } from "../../shared/domain.ts"
 import { type Draft, emptyDraft, useDrafts } from "../stores/drafts.ts"
 import { useThreads } from "../stores/threads.ts"
+import { threadTab, useWorkspaceTabs } from "../stores/workspaceTabs.ts"
 import { useUi } from "../stores/ui.ts"
 import { environmentOf } from "./environments.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -18,13 +19,14 @@ async function pickRememberedWorkspace(thread: Thread, project: Project) {
 export async function startThread(
   project: Project,
   navigate: ReturnType<typeof useNavigate>,
-  workspace?: NonNullable<Draft["workspace"]>,
+  target?: NonNullable<Draft["workspace"]> | "new-tab",
 ) {
   try {
     const draft = await callPromise("threads.draft", { projectId: project.id })
     useThreads.getState().upsert(draft)
-    if (workspace) useDrafts.getState().setWorkspace(draft.id, workspace)
+    if (target && target !== "new-tab") useDrafts.getState().setWorkspace(draft.id, target)
     else await pickRememberedWorkspace(draft, project)
+    if (target === "new-tab" && project.kind !== "bot") useWorkspaceTabs.getState().open(threadTab(draft.id))
     await navigate({ to: "/thread/$threadId", params: { threadId: draft.id } })
     useUi.getState().requestComposerFocus()
   } catch (cause) {

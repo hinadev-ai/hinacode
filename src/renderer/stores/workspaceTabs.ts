@@ -29,6 +29,8 @@ export type HomeWorkspaceTab = typeof HomeWorkspaceTab.Type
 export const WorkspaceTab = Schema.Union([ThreadWorkspaceTab, PullRequestsWorkspaceTab, HomeWorkspaceTab])
 export type WorkspaceTab = typeof WorkspaceTab.Type
 
+export type WorkspaceTabIntent = "navigate" | "foreground" | "background"
+
 export interface WorkspaceTabsData {
   readonly tabs: ReadonlyArray<WorkspaceTab>
   readonly activeId: string | null
@@ -71,7 +73,7 @@ const partitionByPinned = (tabs: ReadonlyArray<WorkspaceTab>): ReadonlyArray<Wor
   ...tabs.filter((tab) => !tab.pinned),
 ]
 
-const activeTabOf = (state: WorkspaceTabsData): WorkspaceTab | null =>
+export const activeTabOf = (state: WorkspaceTabsData): WorkspaceTab | null =>
   state.activeId === null ? null : (state.tabs.find((tab) => tab.id === state.activeId) ?? null)
 
 const appendClosed = (
@@ -88,17 +90,7 @@ const retainSplit = (tabs: ReadonlyArray<WorkspaceTab>, splitThreadId: string | 
     ? splitThreadId
     : null
 
-export const openTab = (
-  state: WorkspaceTabsData,
-  tab: WorkspaceTab,
-  options?: { readonly activate?: boolean },
-): WorkspaceTabsData => {
-  const activate = options?.activate ?? true
-  const existing = state.tabs.find((candidate) => candidate.id === tab.id)
-  if (existing !== undefined) {
-    if (!activate || state.activeId === existing.id) return state
-    return { ...state, activeId: existing.id }
-  }
+const addTab = (state: WorkspaceTabsData, tab: WorkspaceTab, activate: boolean): WorkspaceTabsData => {
   const closed = state.closed.filter((candidate) => candidate.id !== tab.id)
   const tabs = tab.pinned
     ? [
@@ -110,16 +102,9 @@ export const openTab = (
   return { tabs, activeId: activate ? tab.id : state.activeId, closed, splitThreadId: state.splitThreadId }
 }
 
-export const followTab = (state: WorkspaceTabsData, tab: WorkspaceTab): WorkspaceTabsData => {
+const replaceActiveTab = (state: WorkspaceTabsData, tab: WorkspaceTab): WorkspaceTabsData => {
   const active = activeTabOf(state)
-  if (
-    tab.kind !== "thread" ||
-    active?.kind !== "thread" ||
-    active.pinned ||
-    state.tabs.some((candidate) => candidate.id === tab.id)
-  ) {
-    return openTab(state, tab, { activate: true })
-  }
+  if (tab.kind !== "thread" || active?.kind !== "thread" || active.pinned) return addTab(state, tab, true)
   const tabs = state.tabs.map((candidate) => (candidate.id === active.id ? tab : candidate))
   return {
     tabs,
@@ -127,6 +112,20 @@ export const followTab = (state: WorkspaceTabsData, tab: WorkspaceTab): Workspac
     closed: state.closed.filter((candidate) => candidate.id !== tab.id),
     splitThreadId: retainSplit(tabs, state.splitThreadId),
   }
+}
+
+export const openTab = (
+  state: WorkspaceTabsData,
+  tab: WorkspaceTab,
+  intent: WorkspaceTabIntent = "foreground",
+): WorkspaceTabsData => {
+  const existing = state.tabs.find((candidate) => candidate.id === tab.id)
+  if (existing !== undefined) {
+    if (intent === "background" || state.activeId === existing.id) return state
+    return { ...state, activeId: existing.id }
+  }
+  if (intent === "navigate") return replaceActiveTab(state, tab)
+  return addTab(state, tab, intent === "foreground")
 }
 
 export const activateTab = (state: WorkspaceTabsData, id: string): WorkspaceTabsData => {
@@ -201,7 +200,7 @@ export const reopenTab = (
 ): { readonly state: WorkspaceTabsData; readonly reopened: WorkspaceTab | null } => {
   const last = state.closed.at(-1)
   if (last === undefined) return { state, reopened: null }
-  const nextState = openTab({ ...state, closed: state.closed.slice(0, -1) }, last, { activate: true })
+  const nextState = openTab({ ...state, closed: state.closed.slice(0, -1) }, last)
   return { state: nextState, reopened: last }
 }
 
@@ -256,7 +255,7 @@ export const removeThreadTab = (
 
 export const openSplitTab = (state: WorkspaceTabsData, threadId: string): WorkspaceTabsData => {
   if (threadId === "") return state
-  const withTab = openTab(state, threadTab(threadId), { activate: state.activeId === null })
+  const withTab = openTab(state, threadTab(threadId), state.activeId === null ? "foreground" : "background")
   if (withTab.splitThreadId === threadId) return withTab
   return { ...withTab, splitThreadId: threadId }
 }
@@ -272,8 +271,8 @@ export const swapSplitTab = (
     return { state, nextThreadId: null }
   }
   const nextThreadId = state.splitThreadId
-  const withPrimary = openTab(state, threadTab(activeThreadId), { activate: false })
-  const withSwapped = openTab(withPrimary, threadTab(nextThreadId), { activate: true })
+  const withPrimary = openTab(state, threadTab(activeThreadId), "background")
+  const withSwapped = openTab(withPrimary, threadTab(nextThreadId))
   return { state: { ...withSwapped, splitThreadId: activeThreadId }, nextThreadId }
 }
 
@@ -357,8 +356,7 @@ export const normalizeWorkspaceTabs = (value: unknown): WorkspaceTabsData => {
 }
 
 interface WorkspaceTabsState extends WorkspaceTabsData {
-  readonly open: (tab: WorkspaceTab, options?: { readonly activate?: boolean }) => void
-  readonly follow: (tab: WorkspaceTab) => void
+  readonly open: (tab: WorkspaceTab, intent?: WorkspaceTabIntent) => void
   readonly activate: (id: string) => void
   readonly close: (id: string) => WorkspaceTab | null
   readonly closeOthers: (id: string) => WorkspaceTab | null
@@ -390,8 +388,7 @@ export const useWorkspaceTabs = create<WorkspaceTabsState>()(
   persist(
     (set, get) => ({
       ...EMPTY_WORKSPACE_TABS,
-      open: (tab, options) => set((state) => openTab(dataOf(state), tab, options)),
-      follow: (tab) => set((state) => followTab(dataOf(state), tab)),
+      open: (tab, intent) => set((state) => openTab(state, tab, intent)),
       activate: (id) => set((state) => activateTab(dataOf(state), id)),
       close: (id) => {
         const result = closeTab(dataOf(get()), id)

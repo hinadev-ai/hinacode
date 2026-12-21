@@ -80,7 +80,7 @@ export const threadsSource: PaletteSource = {
 function startItem(project: Project, ctx: PaletteContext, picker: boolean): PaletteItem {
   const base = {
     id: `${picker ? "new-thread" : "project"}:${project.id}`,
-    run: () => void startThread(project, ctx.navigate),
+    run: () => void startThread(project, ctx.navigate, picker ? "new-tab" : undefined),
     ...cloudOf(project, ctx),
   }
   if (project.kind === "chats") {

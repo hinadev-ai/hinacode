@@ -15,7 +15,9 @@ import { defaultClientSettings, type Thread } from "../../shared/domain.ts"
 import "../index.css"
 import { NEW_THREAD_PREFIX, usePalette } from "../palette/usePalette.ts"
 import { useThreads } from "../stores/threads.ts"
+import { useUi } from "../stores/ui.ts"
 import { EMPTY_WORKSPACE_TABS, pullRequestsTab, threadTab, useWorkspaceTabs } from "../stores/workspaceTabs.ts"
+import { DraftRows, SidebarThreadList } from "./SidebarThreadList.tsx"
 import { WorkspaceTabBar } from "./WorkspaceTabBar.tsx"
 
 const bridge: HinacodeBridge = {
@@ -29,6 +31,15 @@ const bridge: HinacodeBridge = {
             id: "project-1",
             name: "hinacode",
             rootPath: "/code/hinacode",
+            setupScript: null,
+            createdAt: "2026-11-01T00:00:00.000Z",
+            updatedAt: "2026-11-01T00:00:00.000Z",
+          },
+          {
+            id: "bot-project",
+            name: "Helper",
+            kind: "bot",
+            rootPath: "/bots/helper",
             setupScript: null,
             createdAt: "2026-11-01T00:00:00.000Z",
             updatedAt: "2026-11-01T00:00:00.000Z",
@@ -73,15 +84,24 @@ const makeThread = (id: string, title: string, status: Thread["status"] = "idle"
     updatedAt: "2026-11-01T00:00:00.000Z",
   }) as unknown as Thread
 
-const makeRouter = (initialPath: string) => {
-  const rootRoute = createRootRoute({
-    component: () => (
-      <div className="flex h-dvh flex-col">
-        <WorkspaceTabBar />
-        <Outlet />
-      </div>
-    ),
-  })
+function Shell({ sidebar }: { readonly sidebar: boolean }) {
+  const thread = useThreads((state) => state.byId["t3"])
+  const draft = useThreads((state) => state.drafts["draft"])
+  const botThread = useThreads((state) => state.byId["bot1"])
+  return (
+    <div className="flex h-dvh flex-col">
+      <WorkspaceTabBar />
+      {sidebar && thread && botThread && (
+        <SidebarThreadList group="test" reorderable={false} threads={[thread, botThread]} />
+      )}
+      {sidebar && draft && <DraftRows drafts={[{ thread: draft, title: draft.title }]} className="" />}
+      <Outlet />
+    </div>
+  )
+}
+
+const makeRouter = (initialPath: string, { sidebar = false } = {}) => {
+  const rootRoute = createRootRoute({ component: () => <Shell sidebar={sidebar} /> })
   const homeRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/",
@@ -122,6 +142,7 @@ beforeEach(async () => {
       t1: makeThread("t1", "Fix auth flow", "running"),
       t2: makeThread("t2", "Add workspace tabs", "awaiting_approval"),
       t3: makeThread("t3", "Clean up logs", "idle"),
+      bot1: { ...makeThread("bot1", "Ask the helper"), projectId: "bot-project" },
     },
     drafts: {},
     sidechats: {},
@@ -138,7 +159,10 @@ test("a chat draft uses the action label instead of the generated thread name", 
   await expect.element(page.getByRole("menuitem", { name: /New chat/ })).toBeVisible()
 })
 
-test("switching threads reuses the current tab and marks the current route tab selected", async () => {
+const tabIds = () => useWorkspaceTabs.getState().tabs.map((tab) => tab.id)
+
+test("navigation reuses the active thread tab in place and focuses open tabs", async () => {
+  useWorkspaceTabs.setState({ tabs: [threadTab("t3", true)], activeId: "thread:t3", closed: [] })
   const router = makeRouter("/thread/t1")
   await render(<RouterProvider router={router} />)
 
@@ -148,9 +172,94 @@ test("switching threads reuses the current tab and marks the current route tab s
   await router.navigate({ to: "/thread/$threadId", params: { threadId: "t2" } })
   await expect.element(tabByName("Add workspace tabs")).toHaveAttribute("aria-selected", "true")
   await expect.element(tabByName("Fix auth flow")).not.toBeInTheDocument()
+  expect(tabIds()).toStrictEqual(["thread:t3", "thread:t2"])
+
+  await router.navigate({ to: "/thread/$threadId", params: { threadId: "t3" } })
+  await expect.element(tabByName("Clean up logs")).toHaveAttribute("aria-selected", "true")
+  expect(tabIds()).toStrictEqual(["thread:t3", "thread:t2"])
+
+  await router.navigate({ to: "/thread/$threadId", params: { threadId: "t1" } })
+  await expect.element(tabByName("Fix auth flow")).toHaveAttribute("aria-selected", "true")
+  expect(tabIds()).toStrictEqual(["thread:t3", "thread:t2", "thread:t1"])
 
   await router.navigate({ to: "/pull-requests" })
   await expect.element(tabByName("Pull requests")).toHaveAttribute("aria-selected", "true")
+  expect(tabIds()).toStrictEqual(["thread:t3", "thread:t2", "thread:t1", "pull-requests"])
+})
+
+test("cancelling the new tab palette does not change how the next click opens", async () => {
+  const router = makeRouter("/thread/t1")
+  await render(<RouterProvider router={router} />)
+  await expect.element(tabByName("Fix auth flow")).toBeVisible()
+
+  await page.getByRole("button", { name: "New tab" }).click()
+  await expect.poll(() => usePalette.getState().open).toBe(true)
+  usePalette.getState().hide()
+  await router.navigate({ to: "/thread/$threadId", params: { threadId: "t3" } })
+  await expect.element(tabByName("Clean up logs")).toHaveAttribute("aria-selected", "true")
+  expect(tabIds()).toStrictEqual(["thread:t3"])
+})
+
+test("navigating to a bot thread leaves the tabs alone", async () => {
+  const router = makeRouter("/thread/t1")
+  await render(<RouterProvider router={router} />)
+  await expect.element(tabByName("Fix auth flow")).toBeVisible()
+  const seen = new Set<string>()
+  const unsubscribe = useWorkspaceTabs.subscribe((state) => state.tabs.forEach((tab) => seen.add(tab.id)))
+
+  await router.navigate({ to: "/thread/$threadId", params: { threadId: "bot1" } })
+  await expect.element(page.getByTestId("route")).toHaveTextContent("thread:bot1")
+  await router.navigate({ to: "/thread/$threadId", params: { threadId: "t2" } })
+  await expect.element(tabByName("Add workspace tabs")).toHaveAttribute("aria-selected", "true")
+  unsubscribe()
+  expect(seen.has("thread:bot1")).toBe(false)
+  expect(tabIds()).toStrictEqual(["thread:t2"])
+})
+
+test("mod-click on a sidebar thread opens and activates another tab", async () => {
+  const router = makeRouter("/thread/t1", { sidebar: true })
+  await render(<RouterProvider router={router} />)
+  await expect.element(tabByName("Fix auth flow")).toBeVisible()
+  const row = page.getByRole("link", { name: "Clean up logs" })
+
+  await userEvent.click(row, { button: "middle" })
+  expect(tabIds()).toStrictEqual(["thread:t1", "thread:t3"])
+  await expect.element(tabByName("Fix auth flow")).toHaveAttribute("aria-selected", "true")
+  useWorkspaceTabs.getState().close("thread:t3")
+
+  await userEvent.keyboard("{Control>}")
+  await row.click()
+  await userEvent.keyboard("{/Control}")
+  await expect.element(page.getByTestId("route")).toHaveTextContent("thread:t3")
+  await expect.element(tabByName("Clean up logs")).toHaveAttribute("aria-selected", "true")
+  expect(tabIds()).toStrictEqual(["thread:t1", "thread:t3"])
+
+  await userEvent.keyboard("{Meta>}")
+  await page.getByRole("link", { name: "Ask the helper" }).click()
+  await userEvent.keyboard("{/Meta}")
+  await expect.element(page.getByTestId("route")).toHaveTextContent("thread:bot1")
+  expect(tabIds()).toStrictEqual(["thread:t1", "thread:t3"])
+})
+
+test("following a worker thread reveals its conversation instead of leaving the work drawer over it", async () => {
+  const router = makeRouter("/thread/bot1", { sidebar: true })
+  await render(<RouterProvider router={router} />)
+  useUi.getState().setSidePanelOverlayOpen(true)
+  await page.getByRole("link", { name: "Clean up logs" }).click()
+  await expect.element(page.getByTestId("route")).toHaveTextContent("thread:t3")
+  expect(useUi.getState().sidePanelOverlayOpen).toBe(false)
+})
+
+test("Ctrl-click opens an unsent draft alongside the current thread", async () => {
+  useThreads.getState().upsert(makeThread("draft", "Unsent notes", "draft"))
+  const router = makeRouter("/thread/t1", { sidebar: true })
+  await render(<RouterProvider router={router} />)
+  await expect.element(tabByName("Fix auth flow")).toBeVisible()
+  await userEvent.keyboard("{Control>}")
+  await page.getByRole("link", { name: "Unsent notes" }).click()
+  await userEvent.keyboard("{/Control}")
+  await expect.element(tabByName("New thread")).toHaveAttribute("aria-selected", "true")
+  expect(tabIds()).toStrictEqual(["thread:t1", "thread:draft"])
 })
 
 test("visiting settings preserves open tabs and clicking a tab returns to it", async () => {

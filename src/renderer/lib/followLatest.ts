@@ -62,8 +62,10 @@ export function useFollowLatest(listRef: RefObject<LegendListRef | null>, messag
 
   const release = () => setFollowing(false)
 
+  const lastMessage = messages.at(-1)
+  const streaming = lastMessage?.role === "assistant" && lastMessage.completedAt === null
   const listProps = {
-    maintainScrollAtEnd: following ? { animated: true } : false,
+    maintainScrollAtEnd: following ? { animated: !streaming } : false,
     anchoredEndSpace:
       anchorIndex < 0 ? undefined : { anchorIndex, anchorOffset: ANCHOR_OFFSET, onReady: onAnchorReady },
     onScroll,

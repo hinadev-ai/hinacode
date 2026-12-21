@@ -11,9 +11,10 @@ const collectHeadings = (node: MdastNode, found: Array<MdastNode> = []) => {
   return found
 }
 
-export const remarkHeadingLevels = () => (tree: MdastNode) => {
+export const remarkHeadingLevels = (shallowestOverride?: number) => () => (tree: MdastNode) => {
   const headings = collectHeadings(tree)
-  const shallowest = Math.min(...headings.map((heading) => heading.depth ?? 1))
+  if (headings.length === 0) return
+  const shallowest = shallowestOverride ?? Math.min(...headings.map((heading) => heading.depth ?? 1))
   for (const heading of headings) {
     const level = Math.min(6, (heading.depth ?? 1) - shallowest + 2)
     heading.data = { ...heading.data, hProperties: { ...heading.data?.hProperties, "aria-level": level } }

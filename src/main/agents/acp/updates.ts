@@ -42,6 +42,7 @@ const decodeDiffContent = Schema.decodeUnknownOption(DiffContent)
 export interface ToolState {
   readonly id: string
   kind: string | null
+  name: string | null
   title: string
   status: string
   locations: ReadonlyArray<string>
@@ -73,7 +74,7 @@ const toolNames: Record<string, string> = {
 }
 
 export const toolName = (tool: ToolState) =>
-  toolNames[tool.kind ?? ""] ?? (tool.title === "" ? (tool.kind ?? "tool") : tool.title)
+  toolNames[tool.kind ?? ""] ?? tool.name ?? (tool.title === "" ? (tool.kind ?? "tool") : tool.title)
 
 export const toolInput = (tool: ToolState): unknown => {
   const input = record(tool.rawInput)
@@ -133,6 +134,7 @@ export const makeUpdateMapper = (planIdPrefix: string): UpdateMapper => {
     const tool: ToolState = tools.get(fields.toolCallId) ?? {
       id: fields.toolCallId,
       kind: null,
+      name: null,
       title: "",
       status: "pending",
       locations: [],
@@ -144,6 +146,7 @@ export const makeUpdateMapper = (planIdPrefix: string): UpdateMapper => {
     tools.set(tool.id, tool)
     if (isFinished(tool.status)) return []
     if (fields.kind != null) tool.kind = fields.kind
+    if (fields.name != null) tool.name = fields.name
     if (fields.title != null) tool.title = fields.title
     if (fields.status != null) tool.status = fields.status
     if (fields.locations != null && fields.locations.length > 0) tool.locations = fields.locations.map((l) => l.path)

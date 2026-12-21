@@ -10,7 +10,6 @@ import {
   closeTab,
   closeTabsToRight,
   EMPTY_WORKSPACE_TABS,
-  followTab,
   homeTab,
   normalizeWorkspaceTabs,
   openSplitTab,
@@ -63,48 +62,63 @@ describe("openTab", () => {
     expect(state.activeId).toBe("thread:c")
   })
 
-  test("respects activate: false without changing activeId", () => {
+  test("background adds the tab without changing activeId", () => {
     const initial = openAll(threadTab("a"))
-    const next = openTab(initial, threadTab("b"), { activate: false })
+    const next = openTab(initial, threadTab("b"), "background")
     expect(idsOf(next)).toStrictEqual(["thread:a", "thread:b"])
     expect(next.activeId).toBe("thread:a")
+    expect(openTab(next, threadTab("b"), "background")).toBe(next)
   })
 })
 
-describe("followTab", () => {
+describe("openTab with navigate intent", () => {
   test("replaces the active unpinned thread tab in place", () => {
-    const state = openTab(openAll(threadTab("a"), threadTab("b"), threadTab("c")), threadTab("b"))
-    const next = followTab(state, threadTab("d"))
+    const initial = activateTab(openAll(threadTab("a"), threadTab("b"), threadTab("c")), "thread:b")
+    const next = openTab(initial, threadTab("d"), "navigate")
     expect(idsOf(next)).toStrictEqual(["thread:a", "thread:d", "thread:c"])
     expect(next.activeId).toBe("thread:d")
     expect(next.closed).toStrictEqual([])
   })
 
-  test("activates a thread that already has a tab", () => {
-    const state = openTab(openAll(threadTab("a"), threadTab("b")), threadTab("a"))
-    const next = followTab(state, threadTab("b"))
+  test("focuses an open tab instead of replacing", () => {
+    const initial = openAll(threadTab("a"), threadTab("b"))
+    const next = openTab(initial, threadTab("a"), "navigate")
     expect(idsOf(next)).toStrictEqual(["thread:a", "thread:b"])
+    expect(next.activeId).toBe("thread:a")
+  })
+
+  test("keeps a pinned active tab and adds the thread after it", () => {
+    const next = openTab(openAll(threadTab("a", true)), threadTab("b"), "navigate")
+    expect(idsOf(next)).toStrictEqual(["thread:a*", "thread:b"])
     expect(next.activeId).toBe("thread:b")
   })
 
-  test("opens a new tab from a pinned thread, home or pull requests", () => {
-    for (const active of [threadTab("a", true), homeTab(), pullRequestsTab()]) {
-      const next = followTab(openAll(active), threadTab("d"))
-      expect(idsOf(next)).toStrictEqual([idsOf(openAll(active))[0], "thread:d"])
-      expect(next.activeId).toBe("thread:d")
-    }
+  test("adds a thread when home or pull requests is active", () => {
+    expect(idsOf(openTab(openAll(homeTab()), threadTab("a"), "navigate"))).toStrictEqual(["home", "thread:a"])
+    expect(idsOf(openTab(openAll(pullRequestsTab()), threadTab("a"), "navigate"))).toStrictEqual([
+      "pull-requests",
+      "thread:a",
+    ])
   })
 
-  test("opens home and pull requests in their own tabs", () => {
-    const next = followTab(openAll(threadTab("a")), homeTab())
-    expect(idsOf(next)).toStrictEqual(["thread:a", "home"])
+  test("adds non-thread tabs instead of replacing a thread", () => {
+    const next = openTab(openAll(threadTab("a")), pullRequestsTab(), "navigate")
+    expect(idsOf(next)).toStrictEqual(["thread:a", "pull-requests"])
+    expect(next.activeId).toBe("pull-requests")
   })
 
-  test("keeps the split thread when the primary tab is replaced", () => {
-    const state = openSplitTab(openAll(threadTab("a")), "b")
-    const next = followTab(state, threadTab("d"))
-    expect(idsOf(next)).toStrictEqual(["thread:d", "thread:b"])
-    expect(next.splitThreadId).toBe("b")
+  test("keeps the split thread when another tab is replaced", () => {
+    const split = openSplitTab(openAll(threadTab("a")), "s")
+    const next = openTab(split, threadTab("b"), "navigate")
+    expect(idsOf(next)).toStrictEqual(["thread:b", "thread:s"])
+    expect(next.splitThreadId).toBe("s")
+  })
+
+  test("removes the visited thread from the closed history", () => {
+    const initial = { ...openAll(threadTab("a")), closed: [threadTab("b"), threadTab("c")] }
+    const next = openTab(initial, threadTab("b"), "navigate")
+    expect(idsOf(next)).toStrictEqual(["thread:b"])
+    expect(next.closed.map((tab) => tab.id)).toStrictEqual(["thread:c"])
   })
 })
 
