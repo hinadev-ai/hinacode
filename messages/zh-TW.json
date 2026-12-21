@@ -3606,6 +3606,8 @@
   "settings_notification_test_sent": "已傳送測試通知",
   "settings_menu_bar_icon": "在選單列顯示",
   "settings_menu_bar_icon_hint": "在 macOS 選單列保留 HinaCode 狀態圖示，快速存取執行中與等待中的對話。",
+  "settings_tray_icon": "在系統匣顯示",
+  "settings_tray_icon_hint": "在系統匣保留 HinaCode 狀態圖示，快速存取執行中與等待中的對話。",
   "devices_search_placeholder": "篩選模擬器與仿真器…",
   "devices_search_empty": "沒有相符的裝置",
   "devices_locale_label": "地區與語言",

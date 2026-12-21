@@ -3679,6 +3679,8 @@
   "settings_notification_test_sent": "Test notification sent",
   "settings_menu_bar_icon": "Show in menu bar",
   "settings_menu_bar_icon_hint": "Keep a HinaCode status icon in the macOS menu bar for quick access to running and waiting threads.",
+  "settings_tray_icon": "Show in system tray",
+  "settings_tray_icon_hint": "Keep a HinaCode status icon in the system tray for quick access to running and waiting threads.",
   "devices_search_placeholder": "Filter simulators and emulators…",
   "devices_search_empty": "No matching devices",
   "devices_locale_label": "Locale",
