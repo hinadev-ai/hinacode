@@ -8,8 +8,10 @@ import type { LimitWindow } from "../../shared/limits.ts"
 import {
   compactWindowLabel,
   formatResetCountdown,
+  groupAccountLimits,
   remainingPercent,
-  sortAccountLimits,
+  type UsageAccountEntry,
+  type UsageProviderGroup,
   type UsageTone,
   usageTone,
 } from "../../shared/planLimits.ts"
@@ -17,6 +19,7 @@ import { errorMessage } from "../lib/errorMessage.ts"
 import { useClouds } from "../lib/environments.ts"
 import { accountsAtom, callPromise, type EnvironmentId, limitsAtom } from "../lib/rpc.ts"
 import { inBrowser } from "../lib/runtime.ts"
+import { useSettings } from "../lib/settings.ts"
 import { useNow } from "../lib/useNow.ts"
 import { cn } from "../lib/utils.ts"
 import { m } from "../paraglide/messages.js"
@@ -28,7 +31,16 @@ import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "./ui/popo
 import { Skeleton } from "./ui/skeleton.tsx"
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
 
-const entryKey = (provider: ProviderId, accountId: string | null) => `${provider}:${accountId ?? ""}`
+interface RefreshTarget {
+  readonly provider: ProviderId
+  readonly accountId?: string | null
+}
+
+const refreshKeyOf = (target?: RefreshTarget) => {
+  if (target === undefined) return "all"
+  if (target.accountId === undefined) return `provider:${target.provider}`
+  return `account:${target.provider}:${target.accountId ?? ""}`
+}
 
 const barToneClass: Record<UsageTone, string> = {
   healthy: "bg-success",
@@ -99,6 +111,7 @@ function UsageEnvironmentView({
   const result = useAtomValue(atom)
   const reload = useAtomRefresh(atom)
   const profiles = AsyncResult.getOrElse(useAtomValue(accountsAtom(environment)), (): ReadonlyArray<AgentProfile> => [])
+  const settings = useSettings(environment)
   const [fresh, setFresh] = useState<{
     readonly over: ReadonlyArray<AccountLimits> | undefined
     readonly value: ReadonlyArray<AccountLimits>
@@ -109,12 +122,18 @@ function UsageEnvironmentView({
   const loaded = AsyncResult.isSuccess(result) ? result.value : undefined
   const entries = fresh !== null && fresh.over === loaded ? fresh.value : loaded
 
-  const runRefresh = async (target?: { readonly provider: ProviderId; readonly accountId: string | null }) => {
-    const key = target === undefined ? "all" : entryKey(target.provider, target.accountId)
+  const runRefresh = async (target?: RefreshTarget) => {
+    const key = refreshKeyOf(target)
     setRefreshing(key)
     setRefreshError(null)
     try {
-      const next = await callPromise("limits.refresh", target ?? {}, { environment })
+      const payload =
+        target === undefined
+          ? {}
+          : target.accountId === undefined
+            ? { provider: target.provider }
+            : { provider: target.provider, accountId: target.accountId }
+      const next = await callPromise("limits.refresh", payload, { environment })
       setFresh({ over: loaded, value: next })
       reload()
     } catch (cause) {
@@ -184,8 +203,9 @@ function UsageEnvironmentView({
           <UsageCardList
             entries={entries}
             profiles={profiles}
+            defaultAccountNames={settings.defaultAccountName}
             refreshing={refreshing}
-            onRefreshProvider={(provider, accountId) => runRefresh({ provider, accountId })}
+            onRefresh={runRefresh}
           />
         ) : AsyncResult.isFailure(result) ? (
           <div className="rounded-xl border border-border bg-popover p-4 text-center">
@@ -207,16 +227,23 @@ function UsageEnvironmentView({
 function UsageCardList({
   entries,
   profiles,
+  defaultAccountNames,
   refreshing,
-  onRefreshProvider,
+  onRefresh,
 }: {
   entries: ReadonlyArray<AccountLimits>
   profiles: ReadonlyArray<AgentProfile>
+  defaultAccountNames: Partial<Record<ProviderId, string | null>>
   refreshing: string | null
-  onRefreshProvider: (provider: ProviderId, accountId: string | null) => Promise<void>
+  onRefresh: (target: RefreshTarget) => Promise<void>
 }) {
-  const visible = sortAccountLimits(entries)
-  if (visible.length === 0) {
+  const groups = groupAccountLimits({
+    entries,
+    profiles,
+    defaultAccountNames,
+    defaultLabel: m.account_default(),
+  })
+  if (groups.length === 0) {
     return (
       <div className="rounded-xl border border-border bg-popover px-4 py-6 text-center">
         <p className="text-sm font-medium text-foreground">{m.usage_empty()}</p>
@@ -224,62 +251,146 @@ function UsageCardList({
       </div>
     )
   }
-  const accountNames = new Map(profiles.map((profile) => [profile.id, profile.name]))
   return (
     <div className="space-y-2.5">
-      {visible.map((entry) => {
-        const key = entryKey(entry.provider, entry.accountId)
-        const accountName = entry.accountId !== null ? accountNames.get(entry.accountId) : undefined
-        return (
-          <UsageProviderCard
-            key={key}
-            entry={entry}
-            accountName={accountName}
-            spinning={refreshing === "all" || refreshing === key}
-            busy={refreshing !== null}
-            onRefresh={() => onRefreshProvider(entry.provider, entry.accountId)}
-          />
-        )
-      })}
+      {groups.map((group) => (
+        <UsageProviderCard
+          key={group.provider}
+          group={group}
+          refreshing={refreshing}
+          onRefresh={onRefresh}
+        />
+      ))}
     </div>
   )
 }
 
 function UsageProviderCard({
-  entry,
-  accountName,
-  spinning,
-  busy,
+  group,
+  refreshing,
   onRefresh,
 }: {
-  entry: AccountLimits
-  accountName: string | undefined
-  spinning: boolean
-  busy: boolean
-  onRefresh: () => Promise<void>
+  group: UsageProviderGroup
+  refreshing: string | null
+  onRefresh: (target: RefreshTarget) => Promise<void>
 }) {
   const now = useNow()
   const locale = getLocale()
-  const baseLabel = providerLabel[entry.provider]()
-  const title = accountName !== undefined ? `${baseLabel} · ${accountName}` : baseLabel
-  const plan = entry.limits?.plan
-  const windows = entry.limits?.windows ?? []
+  const baseLabel = providerLabel[group.provider]()
+  const single = group.accounts.length === 1 ? group.accounts[0] : undefined
+  const inlineAccount = single !== undefined && !single.showAccountName
+  const providerKey = refreshKeyOf({ provider: group.provider })
+  const singleKey =
+    single !== undefined ? refreshKeyOf({ provider: group.provider, accountId: single.accountId }) : undefined
+  const headerSpinning = refreshing === "all" || refreshing === providerKey || (inlineAccount && refreshing === singleKey)
+  const headerTarget: RefreshTarget = inlineAccount
+    ? { provider: group.provider, accountId: single.accountId }
+    : { provider: group.provider }
 
   return (
     <section
-      aria-label={title}
+      aria-label={baseLabel}
       className="rounded-xl border border-border bg-popover px-3.5 py-3 shadow-2xs"
     >
       <div className="mb-2.5 flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-baseline gap-2">
-          <span className="flex min-w-0 items-center gap-1.5">
-            <ProviderIcon provider={entry.provider} className="size-4" />
-            <span className="truncate text-sm font-semibold text-foreground" title={title}>
-              {title}
+        <div className="flex min-w-0 items-center gap-2">
+          <ProviderIcon provider={group.provider} className="size-4 shrink-0" />
+          <div className="flex min-w-0 items-baseline gap-2">
+            <span className="truncate text-sm leading-5 font-semibold text-foreground" title={baseLabel}>
+              {baseLabel}
             </span>
+            {inlineAccount && single.limits.plan !== undefined && (
+              <span className="shrink-0 truncate text-xs leading-5 font-medium text-muted-foreground">
+                {single.limits.plan}
+              </span>
+            )}
+          </div>
+        </div>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={m.usage_refresh_provider({ provider: baseLabel })}
+                disabled={refreshing !== null}
+                action={() => onRefresh(headerTarget)}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                <RefreshIcon
+                  aria-hidden
+                  className={cn(headerSpinning && "animate-spin motion-reduce:animate-none")}
+                />
+              </Button>
+            }
+          />
+          <TooltipContent side="left">{m.usage_refresh_provider({ provider: baseLabel })}</TooltipContent>
+        </Tooltip>
+      </div>
+      {inlineAccount ? (
+        <div className="space-y-2">
+          {single.limits.windows.map((window, index) => (
+            <UsageWindowRow
+              key={`${window.window.kind}-${index}`}
+              window={window}
+              now={now}
+              locale={locale}
+            />
+          ))}
+        </div>
+      ) : (
+        <div className="divide-y divide-border">
+          {group.accounts.map((account) => (
+            <UsageAccountSection
+              key={account.accountId ?? "default"}
+              provider={group.provider}
+              providerName={baseLabel}
+              account={account}
+              now={now}
+              locale={locale}
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+            />
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function UsageAccountSection({
+  provider,
+  providerName,
+  account,
+  now,
+  locale,
+  refreshing,
+  onRefresh,
+}: {
+  provider: ProviderId
+  providerName: string
+  account: UsageAccountEntry
+  now: number
+  locale: string
+  refreshing: string | null
+  onRefresh: (target: RefreshTarget) => Promise<void>
+}) {
+  const providerKey = refreshKeyOf({ provider })
+  const accountKey = refreshKeyOf({ provider, accountId: account.accountId })
+  const spinning = refreshing === "all" || refreshing === providerKey || refreshing === accountKey
+  const refreshLabel = m.usage_refresh_provider({ provider: `${providerName} · ${account.accountName}` })
+
+  return (
+    <div className="py-2 first:pt-0 last:pb-0">
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-baseline gap-2">
+          <span className="truncate text-xs leading-5 font-semibold text-foreground" title={account.accountName}>
+            {account.accountName}
           </span>
-          {plan !== undefined && (
-            <span className="shrink-0 truncate text-xs font-medium text-muted-foreground">{plan}</span>
+          {account.limits.plan !== undefined && (
+            <span className="shrink-0 truncate text-xs leading-5 font-medium text-muted-foreground">
+              {account.limits.plan}
+            </span>
           )}
         </div>
         <Tooltip>
@@ -288,9 +399,9 @@ function UsageProviderCard({
               <Button
                 variant="ghost"
                 size="icon-xs"
-                aria-label={m.usage_refresh_provider({ provider: title })}
-                disabled={busy}
-                action={onRefresh}
+                aria-label={refreshLabel}
+                disabled={refreshing !== null}
+                action={() => onRefresh({ provider, accountId: account.accountId })}
                 className="text-muted-foreground hover:text-foreground"
               >
                 <RefreshIcon
@@ -300,11 +411,11 @@ function UsageProviderCard({
               </Button>
             }
           />
-          <TooltipContent side="left">{m.usage_refresh_provider({ provider: title })}</TooltipContent>
+          <TooltipContent side="left">{refreshLabel}</TooltipContent>
         </Tooltip>
       </div>
       <div className="space-y-2">
-        {windows.map((window, index) => (
+        {account.limits.windows.map((window, index) => (
           <UsageWindowRow
             key={`${window.window.kind}-${index}`}
             window={window}
@@ -313,7 +424,7 @@ function UsageProviderCard({
           />
         ))}
       </div>
-    </section>
+    </div>
   )
 }
 

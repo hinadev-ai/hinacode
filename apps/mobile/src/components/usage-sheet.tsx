@@ -1,11 +1,14 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import type { AccountLimits, AgentProfile, ProviderId } from "@shared/agent.ts"
+import { defaultSettings, type Settings } from "@shared/domain.ts"
 import type { LimitWindow } from "@shared/limits.ts"
 import {
   compactWindowLabel,
   formatResetCountdown,
+  groupAccountLimits,
   remainingPercent,
-  sortAccountLimits,
+  type UsageAccountEntry,
+  type UsageProviderGroup,
   type UsageTone,
   usageTone,
 } from "@shared/planLimits.ts"
@@ -27,10 +30,21 @@ import { asLoaded, rpcFamily } from "@/lib/remote"
 
 const limitsAtom = rpcFamily("limits.list")
 const accountsAtom = rpcFamily("accounts.list")
+const settingsAtom = rpcFamily("settings.get")
 const noLimitsAtom = Atom.make(Effect.succeed<readonly AccountLimits[]>([]))
 const noAccountsAtom = Atom.make(Effect.succeed<readonly AgentProfile[]>([]))
+const noSettingsAtom = Atom.make(Effect.succeed<Settings>(defaultSettings))
 
-const entryKey = (provider: ProviderId, accountId: string | null) => `${provider}:${accountId ?? ""}`
+interface RefreshTarget {
+  readonly provider: ProviderId
+  readonly accountId?: string | null
+}
+
+const refreshKeyOf = (target?: RefreshTarget) => {
+  if (target === undefined) return "all"
+  if (target.accountId === undefined) return `provider:${target.provider}`
+  return `account:${target.provider}:${target.accountId ?? ""}`
+}
 
 const providerNames: Record<ProviderId, string> = {
   claude: copy("mobile_provider_claude"),
@@ -138,12 +152,14 @@ function UsageSheetContent({
   const connected = serverId !== undefined && serverStatus === "connected"
   const atom = connected ? limitsAtom(undefined, serverId) : noLimitsAtom
   const accountsQuery = connected ? accountsAtom(undefined, serverId) : noAccountsAtom
+  const settingsQuery = connected ? settingsAtom(undefined, serverId) : noSettingsAtom
   const result = useAtomValue(atom)
   const reload = useAtomRefresh(atom)
   const profiles = Option.getOrElse(
     AsyncResult.value(useAtomValue(accountsQuery)),
     (): readonly AgentProfile[] => [],
   )
+  const settings = Option.getOrElse(AsyncResult.value(useAtomValue(settingsQuery)), () => defaultSettings)
   const loaded = asLoaded(result)
 
   const [fresh, setFresh] = useState<{
@@ -162,12 +178,18 @@ function UsageSheetContent({
   const loadedValue = loaded !== null && "value" in loaded ? loaded.value : undefined
   const entries = fresh !== null && fresh.over === loadedValue ? fresh.value : loadedValue
 
-  const runRefresh = (target?: { readonly provider: ProviderId; readonly accountId: string | null }) => {
+  const runRefresh = (target?: RefreshTarget) => {
     if (!connected || refreshing !== null) return
-    const key = target === undefined ? "all" : entryKey(target.provider, target.accountId)
+    const key = refreshKeyOf(target)
     setRefreshing(key)
     setRefreshError(null)
-    void call("limits.refresh", target ?? {}, { server: serverId })
+    const payload =
+      target === undefined
+        ? {}
+        : target.accountId === undefined
+          ? { provider: target.provider }
+          : { provider: target.provider, accountId: target.accountId }
+    void call("limits.refresh", payload, { server: serverId })
       .then((next) => {
         setFresh({ over: loadedValue, value: next })
         reload()
@@ -183,7 +205,13 @@ function UsageSheetContent({
   const leading = (
     <View style={styles.leadingSlot}>
       {refreshing === "all" ? (
-        <View style={[styles.refreshButton, sheetStyles.round, { backgroundColor: theme.card, borderColor: theme.border }]}>
+        <View
+          style={[
+            styles.refreshButton,
+            sheetStyles.round,
+            { backgroundColor: theme.card, borderColor: theme.border },
+          ]}
+        >
           <Spinner color={theme.text} size={18} />
         </View>
       ) : (
@@ -223,7 +251,14 @@ function UsageSheetContent({
   )
 
   return (
-    <Sheet title={copy("usage_title")} open={open} onClose={onClose} leading={leading} header={serverPicker} action={doneButton}>
+    <Sheet
+      title={copy("usage_title")}
+      open={open}
+      onClose={onClose}
+      leading={leading}
+      header={serverPicker}
+      action={doneButton}
+    >
       {refreshError !== null && (
         <Notice tone="danger" text={copy("usage_failed", { message: refreshError })} />
       )}
@@ -235,9 +270,10 @@ function UsageSheetContent({
         <UsageCards
           entries={entries}
           profiles={profiles}
+          defaultAccountNames={settings.defaultAccountName}
           now={now}
           refreshing={refreshing}
-          onRefreshProvider={(provider, accountId) => runRefresh({ provider, accountId })}
+          onRefresh={runRefresh}
         />
       ) : loaded !== null && "error" in loaded ? (
         <View style={[styles.stateCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
@@ -259,19 +295,26 @@ function UsageSheetContent({
 function UsageCards({
   entries,
   profiles,
+  defaultAccountNames,
   now,
   refreshing,
-  onRefreshProvider,
+  onRefresh,
 }: {
   entries: readonly AccountLimits[]
   profiles: readonly AgentProfile[]
+  defaultAccountNames: Partial<Record<ProviderId, string | null>>
   now: number
   refreshing: string | null
-  onRefreshProvider: (provider: ProviderId, accountId: string | null) => void
+  onRefresh: (target: RefreshTarget) => void
 }) {
   const theme = useTheme()
-  const visible = sortAccountLimits(entries)
-  if (visible.length === 0) {
+  const groups = groupAccountLimits({
+    entries,
+    profiles,
+    defaultAccountNames,
+    defaultLabel: copy("mobile_thread_account_default"),
+  })
+  if (groups.length === 0) {
     return (
       <View style={[styles.stateCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
         <Text style={[styles.emptyTitle, { color: theme.text }]}>{copy("usage_empty")}</Text>
@@ -280,61 +323,168 @@ function UsageCards({
     )
   }
 
-  const accountNames = new Map(profiles.map((profile) => [profile.id, profile.name]))
   return (
     <View style={styles.cards}>
-      {visible.map((entry) => {
-        const key = entryKey(entry.provider, entry.accountId)
-        const accountName = entry.accountId !== null ? accountNames.get(entry.accountId) : undefined
-        const title =
-          accountName !== undefined ? `${providerNames[entry.provider]} · ${accountName}` : providerNames[entry.provider]
-        const plan = entry.limits?.plan
-        const windows = entry.limits?.windows ?? []
-        const cardSpinning = refreshing === "all" || refreshing === key
+      {groups.map((group) => (
+        <UsageProviderCard
+          key={group.provider}
+          group={group}
+          now={now}
+          refreshing={refreshing}
+          onRefresh={onRefresh}
+        />
+      ))}
+    </View>
+  )
+}
 
-        return (
-          <View
-            key={key}
-            style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}
-          >
-            <View style={styles.cardHeader}>
-              <View style={styles.cardTitleGroup}>
-                <ProviderMark provider={entry.provider} size={18} />
-                <Text numberOfLines={1} style={[styles.providerTitle, { color: theme.text }]}>
-                  {title}
-                </Text>
-                {plan !== undefined && (
-                  <Text numberOfLines={1} style={[styles.planLabel, { color: theme.textMuted }]}>
-                    {plan}
-                  </Text>
-                )}
-              </View>
-              {cardSpinning ? (
-                <View style={styles.cardRefreshSlot}>
-                  <Spinner color={theme.textMuted} size={15} />
-                </View>
-              ) : (
-                <Pressable
-                  testID={`usage-refresh-${key}`}
-                  accessibilityRole="button"
-                  accessibilityLabel={copy("usage_refresh_provider", { provider: title })}
-                  disabled={refreshing !== null}
-                  hitSlop={10}
-                  onPress={() => onRefreshProvider(entry.provider, entry.accountId)}
-                  style={({ pressed }) => [styles.cardRefreshSlot, pressed && { opacity: 0.55 }]}
-                >
-                  <Icon name="Refresh" size={16} color={theme.textMuted} />
-                </Pressable>
-              )}
-            </View>
-            <View style={styles.rows}>
-              {windows.map((window, index) => (
-                <UsageRow key={`${window.window.kind}-${index}`} window={window} now={now} />
-              ))}
-            </View>
+function UsageProviderCard({
+  group,
+  now,
+  refreshing,
+  onRefresh,
+}: {
+  group: UsageProviderGroup
+  now: number
+  refreshing: string | null
+  onRefresh: (target: RefreshTarget) => void
+}) {
+  const theme = useTheme()
+  const baseLabel = providerNames[group.provider]
+  const single = group.accounts.length === 1 ? group.accounts[0] : undefined
+  const inlineAccount = single !== undefined && !single.showAccountName
+  const providerKey = refreshKeyOf({ provider: group.provider })
+  const singleKey =
+    single !== undefined ? refreshKeyOf({ provider: group.provider, accountId: single.accountId }) : undefined
+  const headerSpinning = refreshing === "all" || refreshing === providerKey || (inlineAccount && refreshing === singleKey)
+  const headerTarget: RefreshTarget = inlineAccount
+    ? { provider: group.provider, accountId: single.accountId }
+    : { provider: group.provider }
+
+  return (
+    <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
+      <View style={styles.cardHeader}>
+        <View style={styles.cardTitleGroup}>
+          <ProviderMark provider={group.provider} size={18} />
+          <View style={styles.cardTitleText}>
+            <Text numberOfLines={1} style={[styles.providerTitle, { color: theme.text }]}>
+              {baseLabel}
+            </Text>
+            {inlineAccount && single.limits.plan !== undefined && (
+              <Text numberOfLines={1} style={[styles.planLabel, { color: theme.textMuted }]}>
+                {single.limits.plan}
+              </Text>
+            )}
           </View>
-        )
-      })}
+        </View>
+        {headerSpinning ? (
+          <View style={styles.cardRefreshSlot}>
+            <Spinner color={theme.textMuted} size={15} />
+          </View>
+        ) : (
+          <Pressable
+            testID={`usage-refresh-${group.provider}`}
+            accessibilityRole="button"
+            accessibilityLabel={copy("usage_refresh_provider", { provider: baseLabel })}
+            disabled={refreshing !== null}
+            hitSlop={10}
+            onPress={() => onRefresh(headerTarget)}
+            style={({ pressed }) => [styles.cardRefreshSlot, pressed && { opacity: 0.55 }]}
+          >
+            <Icon name="Refresh" size={16} color={theme.textMuted} />
+          </Pressable>
+        )}
+      </View>
+      {inlineAccount ? (
+        <View style={styles.rows}>
+          {single.limits.windows.map((window, index) => (
+            <UsageRow key={`${window.window.kind}-${index}`} window={window} now={now} />
+          ))}
+        </View>
+      ) : (
+        <View>
+          {group.accounts.map((account, index) => (
+            <UsageAccountSection
+              key={account.accountId ?? "default"}
+              provider={group.provider}
+              providerName={baseLabel}
+              account={account}
+              first={index === 0}
+              now={now}
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+            />
+          ))}
+        </View>
+      )}
+    </View>
+  )
+}
+
+function UsageAccountSection({
+  provider,
+  providerName,
+  account,
+  first,
+  now,
+  refreshing,
+  onRefresh,
+}: {
+  provider: ProviderId
+  providerName: string
+  account: UsageAccountEntry
+  first: boolean
+  now: number
+  refreshing: string | null
+  onRefresh: (target: RefreshTarget) => void
+}) {
+  const theme = useTheme()
+  const providerKey = refreshKeyOf({ provider })
+  const accountKey = refreshKeyOf({ provider, accountId: account.accountId })
+  const spinning = refreshing === "all" || refreshing === providerKey || refreshing === accountKey
+  const refreshLabel = copy("usage_refresh_provider", { provider: `${providerName} · ${account.accountName}` })
+
+  return (
+    <View
+      style={[
+        styles.accountSection,
+        !first && [styles.accountSectionDivider, { borderTopColor: theme.border }],
+      ]}
+    >
+      <View style={styles.accountHeader}>
+        <View style={styles.accountHeaderText}>
+          <Text numberOfLines={1} style={[styles.accountTitle, { color: theme.text }]}>
+            {account.accountName}
+          </Text>
+          {account.limits.plan !== undefined && (
+            <Text numberOfLines={1} style={[styles.planLabel, { color: theme.textMuted }]}>
+              {account.limits.plan}
+            </Text>
+          )}
+        </View>
+        {spinning ? (
+          <View style={styles.accountRefreshSlot}>
+            <Spinner color={theme.textMuted} size={14} />
+          </View>
+        ) : (
+          <Pressable
+            testID={`usage-refresh-${provider}-${account.accountId ?? "default"}`}
+            accessibilityRole="button"
+            accessibilityLabel={refreshLabel}
+            disabled={refreshing !== null}
+            hitSlop={10}
+            onPress={() => onRefresh({ provider, accountId: account.accountId })}
+            style={({ pressed }) => [styles.accountRefreshSlot, pressed && { opacity: 0.55 }]}
+          >
+            <Icon name="Refresh" size={14} color={theme.textMuted} />
+          </Pressable>
+        )}
+      </View>
+      <View style={styles.rows}>
+        {account.limits.windows.map((window, index) => (
+          <UsageRow key={`${window.window.kind}-${index}`} window={window} now={now} />
+        ))}
+      </View>
     </View>
   )
 }
@@ -418,19 +568,60 @@ const styles = StyleSheet.create({
     gap: 8,
     minWidth: 0,
   },
+  cardTitleText: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "baseline",
+    gap: 6,
+    minWidth: 0,
+  },
   providerTitle: {
     fontSize: 16,
+    lineHeight: 22,
     fontWeight: "600",
     flexShrink: 1,
   },
   planLabel: {
     fontSize: 13,
+    lineHeight: 18,
     fontWeight: "500",
     flexShrink: 0,
   },
   cardRefreshSlot: {
     width: 28,
     height: 28,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  accountSection: {
+    paddingVertical: 10,
+  },
+  accountSectionDivider: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  accountHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    marginBottom: 10,
+  },
+  accountHeaderText: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "baseline",
+    gap: 6,
+    minWidth: 0,
+  },
+  accountTitle: {
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: "600",
+    flexShrink: 1,
+  },
+  accountRefreshSlot: {
+    width: 24,
+    height: 24,
     alignItems: "center",
     justifyContent: "center",
   },

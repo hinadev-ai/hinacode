@@ -279,7 +279,10 @@ export const accountsAtom = Atom.family((environment: EnvironmentId) =>
 
 export const createAccountAtom = Atom.family((environment: EnvironmentId) =>
   Atom.fn((input: RpcRequest<"accounts.create">) =>
-    call("accounts.create", input, { environment }).pipe(Effect.tap(() => Atom.refresh(accountsAtom(environment)))),
+    call("accounts.create", input, { environment }).pipe(
+      Effect.tap(() => Atom.refresh(accountsAtom(environment))),
+      Effect.tap(() => Atom.refresh(limitsAtom(environment))),
+    ),
   ),
 )
 
@@ -293,6 +296,7 @@ export const deleteAccountAtom = Atom.family((environment: EnvironmentId) =>
   Atom.fn((id: string) =>
     call("accounts.delete", { id }, { environment }).pipe(
       Effect.tap(() => Atom.refresh(accountsAtom(environment))),
+      Effect.tap(() => Atom.refresh(limitsAtom(environment))),
       Effect.tap(() => Atom.refresh(settingsAtom(environment))),
     ),
   ),

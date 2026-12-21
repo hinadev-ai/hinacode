@@ -4,6 +4,7 @@ import {
   compactWindowLabel,
   formatResetCountdown,
   formatResetIn,
+  groupAccountLimits,
   msUntilNextReset,
   remainingPercent,
   sortAccountLimits,
@@ -150,5 +151,56 @@ describe("sortAccountLimits", () => {
       "antigravity:default",
       "codex:default",
     ])
+  })
+})
+
+describe("groupAccountLimits", () => {
+  test("groups multi-account providers with default account first and added profiles in order", () => {
+    const groups = groupAccountLimits({
+      entries: [
+        { provider: "codex", accountId: null, limits: limits(resetIn(hour)) },
+        { provider: "claude", accountId: "b", limits: limits(resetIn(hour)) },
+        { provider: "claude", accountId: null, limits: limits(resetIn(hour)) },
+        { provider: "claude", accountId: "a", limits: limits(resetIn(hour)) },
+        { provider: "antigravity", accountId: null, limits: limits(resetIn(hour)) },
+      ],
+      profiles: [
+        { id: "a", provider: "claude", name: "Work", configDir: "/tmp/a", binary: "claude" },
+        { id: "b", provider: "claude", name: "Team", configDir: "/tmp/b", binary: "claude" },
+      ],
+      defaultAccountNames: { claude: "Personal" },
+      defaultLabel: "Default",
+    })
+    expect(groups.map((group) => group.provider)).toStrictEqual(["claude", "antigravity", "codex"])
+    expect(
+      groups[0]?.accounts.map((account) => ({
+        id: account.accountId,
+        name: account.accountName,
+        show: account.showAccountName,
+      })),
+    ).toStrictEqual([
+      { id: null, name: "Personal", show: true },
+      { id: "a", name: "Work", show: true },
+      { id: "b", name: "Team", show: true },
+    ])
+    expect(groups[1]?.accounts[0]?.showAccountName).toBe(false)
+    expect(groups[2]?.accounts[0]?.showAccountName).toBe(false)
+  })
+
+  test("shows account name when a provider has added profiles even if only one has limits", () => {
+    const groups = groupAccountLimits({
+      entries: [
+        { provider: "claude", accountId: null, limits: null },
+        { provider: "claude", accountId: "work", limits: limits(resetIn(hour)) },
+      ],
+      profiles: [{ id: "work", provider: "claude", name: "Work", configDir: "/tmp/work", binary: "claude" }],
+      defaultAccountNames: {},
+      defaultLabel: "Default",
+    })
+    expect(groups[0]?.accounts[0]).toMatchObject({
+      accountId: "work",
+      accountName: "Work",
+      showAccountName: true,
+    })
   })
 })

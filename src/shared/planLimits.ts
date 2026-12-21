@@ -1,5 +1,5 @@
 import type { AccountLimits, AgentProfile, ProviderId } from "./agent.ts"
-import type { LimitWindow, LimitWindowKind, LimitWindowPeriod } from "./limits.ts"
+import type { LimitWindow, LimitWindowKind, LimitWindowPeriod, PlanLimits } from "./limits.ts"
 
 const minuteMs = 60_000
 const hourMinutes = 60
@@ -96,6 +96,77 @@ export const sortAccountLimits = (entries: ReadonlyArray<AccountLimits>): Readon
       if (a.accountId !== null && b.accountId === null) return 1
       return (a.accountId ?? "").localeCompare(b.accountId ?? "")
     })
+
+export interface UsageAccountEntry {
+  readonly accountId: string | null
+  readonly accountName: string
+  readonly showAccountName: boolean
+  readonly limits: PlanLimits
+}
+
+export interface UsageProviderGroup {
+  readonly provider: ProviderId
+  readonly accounts: ReadonlyArray<UsageAccountEntry>
+}
+
+export const groupAccountLimits = (input: {
+  readonly entries: ReadonlyArray<AccountLimits>
+  readonly profiles: ReadonlyArray<AgentProfile>
+  readonly defaultAccountNames: Partial<Record<ProviderId, string | null>>
+  readonly defaultLabel: string
+}): ReadonlyArray<UsageProviderGroup> => {
+  const profileOrder = new Map<string, number>()
+  const profileById = new Map<string, AgentProfile>()
+  for (const [index, profile] of input.profiles.entries()) {
+    profileOrder.set(profile.id, index)
+    profileById.set(profile.id, profile)
+  }
+
+  const byProvider = new Map<ProviderId, Array<AccountLimits>>()
+  for (const entry of input.entries) {
+    if (entry.limits === null || entry.limits.windows.length === 0) continue
+    const list = byProvider.get(entry.provider)
+    if (list === undefined) byProvider.set(entry.provider, [entry])
+    else list.push(entry)
+  }
+
+  const groups: Array<UsageProviderGroup> = []
+  for (const provider of usageProviderOrder) {
+    const providerEntries = byProvider.get(provider)
+    if (providerEntries === undefined || providerEntries.length === 0) continue
+
+    const ordered = [...providerEntries].sort((a, b) => {
+      if (a.accountId === null && b.accountId !== null) return -1
+      if (a.accountId !== null && b.accountId === null) return 1
+      if (a.accountId === null && b.accountId === null) return 0
+      const orderA = profileOrder.get(a.accountId!) ?? Number.MAX_SAFE_INTEGER
+      const orderB = profileOrder.get(b.accountId!) ?? Number.MAX_SAFE_INTEGER
+      if (orderA !== orderB) return orderA - orderB
+      return a.accountId!.localeCompare(b.accountId!)
+    })
+
+    const hasProfiles = input.profiles.some((profile) => profile.provider === provider)
+    const defaultName = input.defaultAccountNames[provider]?.trim() || input.defaultLabel
+    const multiple = ordered.length > 1 || hasProfiles
+
+    const accounts: ReadonlyArray<UsageAccountEntry> = ordered.flatMap((entry) => {
+      if (entry.limits === null) return []
+      const accountName =
+        entry.accountId === null ? defaultName : (profileById.get(entry.accountId)?.name ?? entry.accountId)
+      return [
+        {
+          accountId: entry.accountId,
+          accountName,
+          showAccountName: multiple || entry.accountId !== null,
+          limits: entry.limits,
+        },
+      ]
+    })
+
+    if (accounts.length > 0) groups.push({ provider, accounts })
+  }
+  return groups
+}
 
 export const msUntilNextReset = (limits: ReadonlyArray<AccountLimits>, now: number): number | undefined => {
   const ahead = limits

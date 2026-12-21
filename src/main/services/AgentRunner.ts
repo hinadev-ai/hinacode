@@ -2073,8 +2073,19 @@ const make = Effect.gen(function* () {
     refreshLimits: (target) =>
       Effect.gen(function* () {
         if (target?.provider !== undefined) {
-          const key: LimitsKey = { provider: target.provider, accountId: target.accountId ?? null }
-          yield* Cache.invalidate(cachedLimits, JSON.stringify(key))
+          if (target.accountId !== undefined) {
+            const key: LimitsKey = { provider: target.provider, accountId: target.accountId }
+            yield* Cache.invalidate(cachedLimits, JSON.stringify(key))
+          } else {
+            const added = yield* accounts.list
+            const keys: ReadonlyArray<LimitsKey> = [
+              { provider: target.provider, accountId: null },
+              ...added
+                .filter((account) => account.provider === target.provider)
+                .map((account) => ({ provider: target.provider!, accountId: account.id })),
+            ]
+            yield* Effect.forEach(keys, (key) => Cache.invalidate(cachedLimits, JSON.stringify(key)))
+          }
         } else {
           yield* Cache.invalidateAll(cachedLimits)
         }
