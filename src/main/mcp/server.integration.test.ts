@@ -17,6 +17,7 @@ import {
   createdThreadId,
   type McpConnection,
   type ProviderId,
+  type QuestionAnswers,
   type RunTurnInput,
 } from "../../shared/agent.ts"
 import type { PushEvent } from "../../shared/contract.ts"
@@ -83,7 +84,9 @@ const modelLookupStarted = Deferred.makeUnsafe<void>()
 const modelLookupResume = Deferred.makeUnsafe<void>()
 let holdModelLookup = false
 const approvalDecisions: Array<{ readonly requestId: string; readonly decision: ApprovalDecision }> = []
-const approvalAnswered = Deferred.makeUnsafe<void>()
+let approvalAnswered = Deferred.makeUnsafe<void>()
+const questionResponses: Array<{ readonly requestId: string; readonly answers: QuestionAnswers }> = []
+let questionAnswered = Deferred.makeUnsafe<void>()
 
 const repos = mkdtempSync(join(tmpdir(), "kk-mcp-repos-"))
 afterAll(() => rmSync(repos, { recursive: true, force: true }))
@@ -169,6 +172,35 @@ const fakeProvider = (id: ProviderId): AgentProvider => {
               Stream.concat(Stream.fromIterable(scriptedAgentTurn(asked))),
             )
           }
+          const questioned = /^Question, then reply (.+)$/.exec(input.prompt)?.[1]
+          if (questioned !== undefined) {
+            const question: AgentEvent = {
+              type: "question_requested",
+              request: {
+                id: "sub-question",
+                threadId: input.threadId,
+                provider: id,
+                questions: [
+                  {
+                    id: "q-deploy",
+                    header: "Deploy",
+                    question: "Which target?",
+                    multiSelect: false,
+                    allowsText: true,
+                    secret: false,
+                    options: [
+                      { label: "Staging", description: "Deploy to staging" },
+                      { label: "Production", description: "Deploy to prod" },
+                    ],
+                  },
+                ],
+              },
+            }
+            return Stream.make(question).pipe(
+              Stream.concat(Stream.fromEffect(Deferred.await(questionAnswered)).pipe(Stream.drain)),
+              Stream.concat(Stream.fromIterable(scriptedAgentTurn(questioned))),
+            )
+          }
           const reply = /^Reply (.+)$/.exec(input.prompt)?.[1]
           if (reply !== undefined) return Stream.fromIterable(scriptedAgentTurn(reply))
           turns.set(input.threadId, done)
@@ -183,9 +215,13 @@ const fakeProvider = (id: ProviderId): AgentProvider => {
     respondApproval: (requestId, decision) =>
       Effect.sync(() => void approvalDecisions.push({ requestId, decision })).pipe(
         Effect.andThen(Deferred.succeed(approvalAnswered, undefined)),
-        Effect.as(false),
+        Effect.as(true),
       ),
-    respondQuestion: () => Effect.void,
+    respondQuestion: (requestId, answers) =>
+      Effect.sync(() => void questionResponses.push({ requestId, answers })).pipe(
+        Effect.andThen(Deferred.succeed(questionAnswered, undefined)),
+        Effect.asVoid,
+      ),
     setAccessMode: () => Effect.void,
   }
 }
@@ -251,8 +287,18 @@ const idleScheduler = Layer.succeed(Scheduler, { put: () => Effect.void, remove:
 const agents = Layer.mergeAll(BotItems.layer, Routines.layer.pipe(Layer.provide(idleScheduler))).pipe(
   Layer.provideMerge(runnerLayer.pipe(Layer.provideMerge(domain))),
 )
+const testSettle = Layer.effect(
+  Settle,
+  Effect.map(Threads, (threads) =>
+    Settle.of({
+      settle: (threadId) => threads.settle(threadId),
+      settleAfterTurn: () => Effect.void,
+      sweep: Effect.void,
+    }),
+  ),
+)
 const testLayer = Layer.mergeAll(
-  serverLayer.pipe(Layer.provide(Layer.mergeAll(agents, stubs, Layer.mock(Settle, {})))),
+  serverLayer.pipe(Layer.provide(Layer.mergeAll(agents, stubs, testSettle.pipe(Layer.provide(agents))))),
   agents,
   seeded,
 ).pipe(
@@ -1598,20 +1644,318 @@ layer(testLayer)("bot workers", (it) => {
       expect((yield* callFrom(later, "send_to_thread", { threadId: worker, prompt: "Go on" })).isError).toBe(false)
       expect((yield* callFrom(later, "stop_thread", { threadId: worker })).isError).toBe(false)
 
-      const outsider = yield* callFrom(otherBot, "send_to_thread", { threadId: worker, prompt: "x" })
-      expect(outsider).toMatchObject({ isError: true, text: `Thread ${worker} is not in this project.` })
+      const peerBot = yield* callFrom(otherBot, "send_to_thread", { threadId: first.threadId, prompt: "x" })
+      expect(peerBot).toMatchObject({ isError: true, text: `Thread ${first.threadId} belongs to another bot.` })
     }),
   )
 
-  it.effect("a bot cannot steer a thread of another project that it did not create", () =>
+  it.effect("a bot can steer user folder threads as conductor, but cannot steer another bot", () =>
     Effect.gen(function* () {
       const { b } = yield* Seeded
       const bot = (yield* seedBot).threadId
+      const otherBot = (yield* seedBot).threadId
+
+      const steered = yield* callFrom(bot, "send_to_thread", { threadId: b, prompt: "Check status" })
+      expect(steered.isError).toBe(false)
+      const stopped = yield* callFrom(bot, "stop_thread", { threadId: b })
+      expect(stopped.isError).toBe(false)
+
       for (const name of ["send_to_thread", "stop_thread"]) {
-        const result = yield* callFrom(bot, name, { threadId: b, prompt: "x" })
+        const result = yield* callFrom(bot, name, { threadId: otherBot, prompt: "x" })
         expect(result.isError).toBe(true)
-        expect(result.text).toContain(`Thread ${b} is not in this project`)
+        expect(result.text).toContain(`Thread ${otherBot} belongs to another bot`)
       }
+    }),
+  )
+})
+
+layer(testLayer)("bot conductor", (it) => {
+  it.effect("lists workspace threads with summary and attention filters, and refuses scope all outside a bot", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { a, b } = yield* Seeded
+      const bot = (yield* seedBot).threadId
+      const targetProject = (yield* threads.get(b)).projectId
+
+      const refused = yield* callFrom(a, "list_threads", { scope: "all" })
+      expect(refused.isError).toBe(true)
+      expect(refused.text).toContain("Only a bot thread")
+
+      const limited = yield* threads.create({
+        projectId: targetProject,
+        title: "Quota hit worker",
+        provider: "claude",
+        model: "claude-opus-5-5",
+      })
+      yield* threads.update({
+        id: limited.id,
+        status: "limited",
+        usageLimit: {
+          kind: "usage",
+          message: "Rate limit reached",
+          reset: { at: "2026-12-22T00:00:00.000Z", autoResume: false },
+        },
+      })
+
+      const summary = JSON.parse((yield* callFrom(bot, "list_threads", { scope: "all", summary: true })).text) as {
+        total: number
+        counts: { limited: number }
+        attentionTotal: number
+        attention: Array<{ id: string; usageLimit?: { kind: string; resetAt: string | null } }>
+      }
+      expect(summary.total).toBeGreaterThanOrEqual(2)
+      expect(summary.counts.limited).toBeGreaterThanOrEqual(1)
+      expect(summary.attentionTotal).toBeGreaterThanOrEqual(1)
+      expect(summary.attention.find((entry) => entry.id === limited.id)).toMatchObject({
+        id: limited.id,
+        usageLimit: { kind: "usage", resetAt: "2026-12-22T00:00:00.000Z" },
+      })
+
+      const attentionOnly = JSON.parse(
+        (yield* callFrom(bot, "list_threads", { scope: "all", status: "attention", project: targetProject })).text,
+      ) as Array<{ id: string }>
+      expect(attentionOnly.some((entry) => entry.id === limited.id)).toBe(true)
+      expect(attentionOnly.some((entry) => entry.id === a)).toBe(false)
+    }),
+  )
+
+  it.effect("manages thread lifecycle, quota recovery, scheduling, accounts, and navigation", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const accounts = yield* AgentAccounts.AgentAccounts
+      const { b } = yield* Seeded
+      const bot = (yield* seedBot).threadId
+      const targetProject = (yield* threads.get(b)).projectId
+
+      const worker = yield* threads.create({
+        projectId: targetProject,
+        title: "Worker lifecycle",
+        provider: "claude",
+        model: "claude-opus-5-5",
+      })
+
+      const renamed = yield* callFrom(bot, "manage_thread", {
+        threadId: worker.id,
+        action: "rename",
+        title: "Renamed worker",
+      })
+      expect(renamed.isError).toBe(false)
+      expect((yield* threads.get(worker.id)).title).toBe("Renamed worker")
+
+      const pinned = yield* callFrom(bot, "manage_thread", { threadId: worker.id, action: "pin" })
+      expect(pinned.isError).toBe(false)
+      expect((yield* threads.get(worker.id)).pinnedAt).not.toBeNull()
+      expect((yield* callFrom(bot, "manage_thread", { threadId: worker.id, action: "unpin" })).isError).toBe(false)
+
+      const snoozeUntil = "2099-01-01T00:00:00.000Z"
+      expect(
+        (yield* callFrom(bot, "manage_thread", { threadId: worker.id, action: "snooze", until: snoozeUntil })).isError,
+      ).toBe(false)
+      expect((yield* threads.get(worker.id)).snoozedUntil).toBe(snoozeUntil)
+      expect((yield* callFrom(bot, "manage_thread", { threadId: worker.id, action: "unsnooze" })).isError).toBe(false)
+
+      expect((yield* callFrom(bot, "manage_thread", { threadId: worker.id, action: "settle" })).isError).toBe(false)
+      expect((yield* threads.get(worker.id)).settledAt).not.toBeNull()
+      expect((yield* callFrom(bot, "manage_thread", { threadId: worker.id, action: "reopen" })).isError).toBe(false)
+      expect((yield* threads.get(worker.id)).settledAt).toBeNull()
+
+      expect((yield* callFrom(bot, "manage_thread", { threadId: worker.id, action: "archive" })).isError).toBe(false)
+      expect((yield* threads.get(worker.id)).status).toBe("archived")
+      expect((yield* callFrom(bot, "manage_thread", { threadId: worker.id, action: "reopen" })).isError).toBe(false)
+      expect((yield* threads.get(worker.id)).status).toBe("idle")
+
+      const scheduled = yield* callFrom(bot, "send_to_thread", {
+        threadId: worker.id,
+        prompt: "Follow up later",
+        sendAt: "2099-02-01T09:00:00.000Z",
+      })
+      expect(scheduled.isError).toBe(false)
+      const scheduledId = (yield* threads.get(worker.id)).scheduled[0]?.id
+      expect(scheduledId).toBeDefined()
+      const readScheduled = yield* callFrom(bot, "read_thread", { threadId: worker.id })
+      expect(readScheduled.text).toContain("scheduled_messages:")
+      expect(readScheduled.text).toContain(scheduledId!)
+      expect(
+        (yield* callFrom(bot, "manage_thread", {
+          threadId: worker.id,
+          action: "cancel_scheduled",
+          scheduledId: scheduledId!,
+        })).isError,
+      ).toBe(false)
+      expect((yield* threads.get(worker.id)).scheduled).toHaveLength(0)
+
+      yield* threads.update({
+        id: worker.id,
+        status: "limited",
+        usageLimit: {
+          kind: "usage",
+          message: "Quota reached",
+          reset: { at: "2099-03-01T00:00:00.000Z", autoResume: false },
+        },
+      })
+      expect(
+        (yield* callFrom(bot, "manage_thread", { threadId: worker.id, action: "resume_at_reset", enabled: true }))
+          .isError,
+      ).toBe(false)
+      expect((yield* threads.get(worker.id)).usageLimit?.reset?.autoResume).toBe(true)
+
+      const spare = yield* accounts.create({
+        provider: "claude",
+        name: "Spare Claude",
+        configDir: "/tmp/spare-claude",
+        binary: "claude",
+      })
+      const listedAccounts = JSON.parse((yield* callFrom(bot, "list_accounts")).text) as {
+        accounts: Array<{ id: string; name: string }>
+      }
+      expect(listedAccounts.accounts.some((account) => account.id === spare.id)).toBe(true)
+
+      const switched = yield* callFrom(bot, "manage_thread", {
+        threadId: worker.id,
+        action: "switch_account",
+        accountId: spare.id,
+        resend: false,
+      })
+      expect(switched.isError).toBe(false)
+      expect((yield* threads.get(worker.id)).accountId).toBe(spare.id)
+      expect((yield* threads.get(worker.id)).status).toBe("idle")
+
+      const opened = yield* callFrom(bot, "open_thread", { threadId: worker.id })
+      expect(opened.isError).toBe(false)
+      expect(opened.text).toContain(`@thread:${worker.id}`)
+      expect(pushes).toContainEqual({ type: "thread.reveal", threadId: worker.id })
+    }),
+  )
+
+  it.effect("reads pending approval and question ids and responds with respond_to_thread", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const runner = yield* AgentRunner
+      const { a, b } = yield* Seeded
+      const bot = (yield* seedBot).threadId
+      const targetProject = (yield* threads.get(b)).projectId
+
+      approvalAnswered = Deferred.makeUnsafe<void>()
+      questionAnswered = Deferred.makeUnsafe<void>()
+      approvalDecisions.length = 0
+      questionResponses.length = 0
+
+      const approvalThread = yield* threads.create({
+        projectId: targetProject,
+        title: "Needs approval",
+        provider: "claude",
+        model: "claude-opus-5-5",
+        accessMode: "supervised",
+      })
+      yield* runner.send(approvalThread.id, "Ask, then reply Approved.", [])
+      yield* until(
+        runner.transcript(approvalThread.id).pipe(
+          Effect.map((t) => Option.liftPredicate(t, (v) => v.approvals.length > 0)),
+          Effect.orDie,
+        ),
+      )
+
+      const readApproval = yield* callFrom(bot, "read_thread", { threadId: approvalThread.id })
+      expect(readApproval.text).toContain("request_id: sub-approval")
+      expect(readApproval.text).toContain("detail: rm -rf build")
+
+      const wrongThread = yield* callFrom(bot, "respond_to_thread", {
+        threadId: a,
+        kind: "approval",
+        requestId: "sub-approval",
+        decision: "allow",
+      })
+      expect(wrongThread.isError).toBe(true)
+
+      const approved = yield* callFrom(bot, "respond_to_thread", {
+        threadId: approvalThread.id,
+        kind: "approval",
+        requestId: "sub-approval",
+        decision: "allow",
+      })
+      expect(approved.isError).toBe(false)
+      expect(approvalDecisions).toContainEqual({ requestId: "sub-approval", decision: "allow" })
+      yield* until(
+        threads.get(approvalThread.id).pipe(
+          Effect.map((thread) => Option.liftPredicate(thread, (t) => t.status === "idle")),
+          Effect.orDie,
+        ),
+      )
+
+      const questionThread = yield* threads.create({
+        projectId: targetProject,
+        title: "Has question",
+        provider: "claude",
+        model: "claude-opus-5-5",
+      })
+      yield* runner.send(questionThread.id, "Question, then reply Deployed.", [])
+      yield* until(
+        runner.transcript(questionThread.id).pipe(
+          Effect.map((t) => Option.liftPredicate(t, (v) => v.questions.length > 0)),
+          Effect.orDie,
+        ),
+      )
+
+      const readQuestion = yield* callFrom(bot, "read_thread", { threadId: questionThread.id })
+      expect(readQuestion.text).toContain("request_id: sub-question")
+      expect(readQuestion.text).toContain("question_id: q-deploy")
+      expect(readQuestion.text).toContain("Staging")
+
+      const answered = yield* callFrom(bot, "respond_to_thread", {
+        threadId: questionThread.id,
+        kind: "question",
+        requestId: "sub-question",
+        answers: { "q-deploy": ["Staging"] },
+      })
+      expect(answered.isError).toBe(false)
+      expect(questionResponses).toContainEqual({
+        requestId: "sub-question",
+        answers: { "q-deploy": ["Staging"] },
+      })
+      yield* until(
+        threads.get(questionThread.id).pipe(
+          Effect.map((thread) => Option.liftPredicate(thread, (t) => t.status === "idle")),
+          Effect.orDie,
+        ),
+      )
+    }),
+  )
+
+  it.effect("manages routines across user projects from a bot", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { a, b } = yield* Seeded
+      const bot = (yield* seedBot).threadId
+      const targetProject = (yield* threads.get(b)).projectId
+
+      const nonBot = yield* callFrom(a, "save_routine", {
+        project: targetProject,
+        name: "Forbidden",
+        prompt: "Check",
+      })
+      expect(nonBot.isError).toBe(true)
+      expect(nonBot.text).toContain("Only a bot thread")
+
+      const created = yield* callFrom(bot, "save_routine", {
+        project: targetProject,
+        name: "Nightly check",
+        prompt: "Run tests",
+        cron: "0 9 * * 1-5",
+        timezone: "UTC",
+      })
+      expect(created.isError).toBe(false)
+
+      const listed = JSON.parse((yield* callFrom(bot, "list_routines", { all: true })).text) as Array<{
+        id: string
+        name: string
+        projectId?: string
+      }>
+      const nightly = listed.find((routine) => routine.name === "Nightly check")
+      expect(nightly).toBeDefined()
+      expect(nightly?.projectId).toBe(targetProject)
+
+      const deleted = yield* callFrom(bot, "delete_routine", { id: nightly!.id })
+      expect(deleted.isError).toBe(false)
     }),
   )
 })
@@ -2222,6 +2566,30 @@ layer(testLayer)("tiny vm tools", (it) => {
       yield* until(Effect.sync(() => (fake.sandboxes.size === 0 ? Option.some(true) : Option.none())))
       expect(yield* vm.get(a)).toStrictEqual({ status: "none" })
       expect(yield* vm.get(b)).toStrictEqual({ status: "none" })
+    }),
+  )
+
+  it.effect("a bot keeps its running VM across conversation resets", () =>
+    Effect.gen(function* () {
+      const vm = yield* TinyVm
+      const threads = yield* Threads
+      const bot = yield* seedBot
+      yield* setTinyVm(true)
+      const started = yield* vm.start(bot.threadId)
+      expect(started.status).toBe("running")
+      if (started.status !== "running") return
+
+      yield* threads.archive(bot.threadId)
+      const fresh = yield* threads.create({
+        projectId: bot.projectId,
+        title: "Fresh bot chat",
+        provider: "claude",
+        model: "claude-opus-5-5",
+      })
+      expect(yield* vm.get(fresh.id)).toMatchObject({ status: "running", sandboxId: started.sandboxId })
+      yield* vm.stop(fresh.id)
+      expect(yield* vm.get(fresh.id)).toStrictEqual({ status: "none" })
+      yield* setTinyVm(false)
     }),
   )
 })

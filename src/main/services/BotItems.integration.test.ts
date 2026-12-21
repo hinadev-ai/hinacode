@@ -281,4 +281,50 @@ layer(makeTestAppLayer(join(base, "hinacode.sqlite"), { providers, events: recor
       })
     }),
   )
+
+  it.effect("links a target thread and persists plan steps on a bot item", () =>
+    Effect.gen(function* () {
+      const items = yield* BotItems
+      const { projectId, threadId } = yield* seedBot
+      const { threadId: worker } = yield* seedThread({ rootPath: mkdtempSync(join(base, "repo-")) })
+
+      const saved = yield* items.save({
+        projectId,
+        threadId,
+        title: "Roll out conductor",
+        targetThreadId: worker,
+        steps: [
+          { text: "Audit stuck threads", status: "completed" },
+          { text: "Switch quota-limited accounts", status: "in_progress" },
+          { text: "   ", status: "pending" },
+        ],
+      })
+      expect(saved).toMatchObject({
+        targetThreadId: worker,
+        steps: [
+          { text: "Audit stuck threads", status: "completed" },
+          { text: "Switch quota-limited accounts", status: "in_progress" },
+        ],
+      })
+
+      const kept = yield* items.save({ projectId, threadId, number: saved.number, note: "Checking limits" })
+      expect(kept.targetThreadId).toBe(worker)
+      expect(kept.steps).toHaveLength(2)
+
+      const cleared = yield* items.save({
+        projectId,
+        threadId,
+        number: saved.number,
+        targetThreadId: null,
+        steps: [],
+      })
+      expect(cleared.targetThreadId).toBeNull()
+      expect(cleared.steps).toStrictEqual([])
+
+      const missing = yield* Effect.flip(
+        items.save({ projectId, threadId, title: "Bad link", targetThreadId: "thread-missing" }),
+      )
+      expect(missing._tag).toBe("BotItemError")
+    }),
+  )
 })

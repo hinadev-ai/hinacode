@@ -1408,6 +1408,15 @@ export const routineIdOf = ({ createdBy }: Pick<Thread, "createdBy">) =>
 export const BotItemStatus = Schema.Literals(["in_progress", "waiting", "needs_you", "done", "cancelled"])
 export type BotItemStatus = typeof BotItemStatus.Type
 
+export const BotItemStepStatus = Schema.Literals(["pending", "in_progress", "completed", "cancelled"])
+export type BotItemStepStatus = typeof BotItemStepStatus.Type
+
+export const BotItemStep = Schema.Struct({
+  text: Schema.String,
+  status: BotItemStepStatus,
+})
+export type BotItemStep = typeof BotItemStep.Type
+
 export const BotAsk = Schema.Struct({ question: Schema.String, options: Schema.Array(Schema.String) })
 export type BotAsk = typeof BotAsk.Type
 
@@ -1416,10 +1425,12 @@ export const BotItem = Schema.Struct({
   projectId: Schema.String,
   number: Schema.Number,
   threadId: Schema.NullOr(Schema.String),
+  targetThreadId: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   title: Schema.String,
   status: BotItemStatus,
   note: Schema.NullOr(Schema.String),
   ask: Schema.NullOr(BotAsk),
+  steps: Schema.Array(BotItemStep).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   createdAt: Timestamp,
   updatedAt: Timestamp,
 })
