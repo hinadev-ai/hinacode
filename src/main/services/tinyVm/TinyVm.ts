@@ -17,7 +17,9 @@ import {
 } from "../../../shared/domain.ts"
 import { Boat, type BoatClient, BoatError, BoatSnapshotExpiredError, isBoatReady } from "../boat/Boat.ts"
 import { Events, PushBroadcast } from "../Events.ts"
+import { Projects } from "../Projects.ts"
 import { Settings } from "../Settings.ts"
+import { Threads } from "../Threads.ts"
 import { encodeAction, handshake, type VmAction, VmInputError, writeSteps } from "./rfb.ts"
 import {
   type ExecInput,
@@ -208,9 +210,18 @@ const acknowledge = (screen: Screen, offset: number) => {
 
 const toVmError = (error: { readonly message: string }) => new VmError({ message: error.message })
 
-const releasedThreadOf = (event: typeof PushEvent.Encoded) => {
-  if (event.type === "thread.removed") return event.id
-  if (event.type === "thread.updated" && event.thread.status === "archived") return event.thread.id
+const BOT_OWNER_PREFIX = "bot:"
+
+const botOwnerOf = (projectId: string) => `${BOT_OWNER_PREFIX}${projectId}`
+
+const botProjectIdOf = (owner: string) =>
+  owner.startsWith(BOT_OWNER_PREFIX) ? owner.slice(BOT_OWNER_PREFIX.length) : null
+
+const releasedEventOf = (event: typeof PushEvent.Encoded) => {
+  if (event.type === "thread.removed") return { kind: "removed" as const, threadId: event.id }
+  if (event.type === "thread.updated" && event.thread.status === "archived") {
+    return { kind: "archived" as const, threadId: event.thread.id, projectId: event.thread.projectId }
+  }
   return undefined
 }
 
@@ -248,6 +259,8 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
     const broadcast = yield* PushBroadcast
     const settings = yield* Settings
     const boatService = yield* Effect.serviceOption(Boat)
+    const threadsService = yield* Effect.serviceOption(Threads)
+    const projectsService = yield* Effect.serviceOption(Projects)
 
     const vms = new Map<string, ThreadVm>()
     const creations = new Map<string, Deferred.Deferred<ThreadVm>>()
@@ -271,20 +284,64 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
     const profileSaves = yield* Semaphore.make(1)
     const boatMapLock = yield* Semaphore.make(1)
 
-    const current = (threadId: string) => vms.get(threadId) ?? NONE
+    const current = (owner: string) => vms.get(owner) ?? NONE
 
     const runFork = Effect.runForkWith(yield* Effect.context<never>())
 
-    const setVm = (threadId: string, vm: ThreadVm) =>
-      Effect.suspend(() => {
-        if (vm.status === "none") vms.delete(threadId)
-        else vms.set(threadId, vm)
+    const isBotProject = (projectId: string): Effect.Effect<boolean> =>
+      Option.match(projectsService, {
+        onNone: () => Effect.succeed(false),
+        onSome: (projects) =>
+          projects.get(projectId).pipe(
+            Effect.map((project) => project.kind === "bot"),
+            Effect.catch(() => Effect.succeed(false)),
+          ),
+      })
+
+    const ownerOf = (threadId: string): Effect.Effect<string> => {
+      if (Option.isNone(threadsService) || Option.isNone(projectsService)) return Effect.succeed(threadId)
+      const threads = threadsService.value
+      const projects = projectsService.value
+      return threads.get(threadId).pipe(
+        Effect.flatMap((thread) =>
+          projects
+            .get(thread.projectId)
+            .pipe(Effect.map((project) => (project.kind === "bot" ? botOwnerOf(project.id) : threadId))),
+        ),
+        Effect.catch(() => Effect.succeed(threadId)),
+      )
+    }
+
+    const activeThreadsOfBot = (projectId: string): Effect.Effect<ReadonlyArray<string>> =>
+      Option.match(threadsService, {
+        onNone: () => Effect.succeed([]),
+        onSome: (threads) =>
+          threads.list.pipe(
+            Effect.map((all) =>
+              all.filter((thread) => thread.projectId === projectId && thread.status !== "archived").map((t) => t.id),
+            ),
+            Effect.catch(() => Effect.succeed([])),
+          ),
+      })
+
+    const setVm = (owner: string, vm: ThreadVm) =>
+      Effect.gen(function* () {
+        if (vm.status === "none") vms.delete(owner)
+        else vms.set(owner, vm)
         if (!(vm.status === "running" && vm.control === "user")) {
-          const handBack = handBacks.get(threadId)
-          handBacks.delete(threadId)
+          const handBack = handBacks.get(owner)
+          handBacks.delete(owner)
           if (handBack) Deferred.doneUnsafe(handBack, Exit.void)
         }
-        return events.publish({ type: "vm.updated", threadId, vm })
+        const botProjectId = botProjectIdOf(owner)
+        if (botProjectId === null) {
+          yield* events.publish({ type: "vm.updated", threadId: owner, vm })
+          return
+        }
+        const activeThreads = yield* activeThreadsOfBot(botProjectId)
+        yield* Effect.forEach(activeThreads, (threadId) => events.publish({ type: "vm.updated", threadId, vm }), {
+          discard: true,
+        })
       })
 
     const sbxClientEffect = readLogin(source).pipe(Effect.map(sbxClient), Effect.mapError(toVmError))
@@ -517,7 +574,7 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
           .createSandbox({
             type: size,
             env: configuredEnv,
-            name: `hinacode-vm-${threadId}`.slice(0, 120),
+            name: `hinacode-vm-${threadId.replaceAll(/[^a-zA-Z0-9-]/g, "-")}`.slice(0, 120),
             labels: { "hinacode-kind": "tiny-vm" },
           })
           .pipe(Effect.mapError(toVmError))
@@ -1185,9 +1242,35 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
         Effect.andThen(stop(threadId)),
       )
 
+    const releaseDeletedBots = Option.match(projectsService, {
+      onNone: () => Effect.void,
+      onSome: (projects) =>
+        Effect.gen(function* () {
+          const existing = new Set((yield* projects.list.pipe(Effect.catch(() => Effect.succeed([])))).map((p) => p.id))
+          const owners = [...new Set([...vms.keys(), ...creations.keys()])].filter((owner) => {
+            const botId = botProjectIdOf(owner)
+            return botId !== null && !existing.has(botId)
+          })
+          yield* Effect.forEach(owners, release, { concurrency: "unbounded", discard: true })
+        }),
+    })
+
     yield* broadcast.subscribe((event) => {
-      const threadId = releasedThreadOf(event)
-      if (threadId !== undefined) runFork(release(threadId))
+      if (event.type === "projects.changed") {
+        runFork(releaseDeletedBots)
+        return
+      }
+      const released = releasedEventOf(event)
+      if (released === undefined) return
+      if (released.kind === "archived") {
+        runFork(
+          isBotProject(released.projectId).pipe(
+            Effect.flatMap((isBot) => (isBot ? Effect.void : release(released.threadId))),
+          ),
+        )
+        return
+      }
+      runFork(release(released.threadId))
     })
 
     yield* (yield* settings.changes).pipe(
@@ -1234,21 +1317,21 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
 
     return TinyVm.of({
       enabled: () => enabled,
-      get: (threadId) => Effect.sync(() => current(threadId)),
-      start,
-      stop,
-      setControl: (threadId, control) => setControl(threadId, control),
-      handOver,
+      get: (threadId) => Effect.map(ownerOf(threadId), current),
+      start: (threadId, template) => Effect.flatMap(ownerOf(threadId), (owner) => start(owner, template)),
+      stop: (threadId) => Effect.flatMap(ownerOf(threadId), stop),
+      setControl: (threadId, control) => Effect.flatMap(ownerOf(threadId), (owner) => setControl(owner, control)),
+      handOver: (threadId, request) => Effect.flatMap(ownerOf(threadId), (owner) => handOver(owner, request)),
       host,
-      desktopUrl,
-      screenshot,
-      act,
-      exec,
-      dropFiles,
-      takeDropped,
-      pullFiles,
-      saveProfile,
-      openScreen,
+      desktopUrl: (threadId) => Effect.flatMap(ownerOf(threadId), desktopUrl),
+      screenshot: (threadId) => Effect.flatMap(ownerOf(threadId), screenshot),
+      act: (threadId, actions) => Effect.flatMap(ownerOf(threadId), (owner) => act(owner, actions)),
+      exec: (threadId, input) => Effect.flatMap(ownerOf(threadId), (owner) => exec(owner, input)),
+      dropFiles: (threadId, hostPaths) => Effect.flatMap(ownerOf(threadId), (owner) => dropFiles(owner, hostPaths)),
+      takeDropped: (threadId) => Effect.flatMap(ownerOf(threadId), takeDropped),
+      pullFiles: (threadId, guestPath) => Effect.flatMap(ownerOf(threadId), (owner) => pullFiles(owner, guestPath)),
+      saveProfile: (threadId) => Effect.flatMap(ownerOf(threadId), saveProfile),
+      openScreen: (threadId, streamId) => Effect.flatMap(ownerOf(threadId), (owner) => openScreen(owner, streamId)),
       readScreen,
       sendScreen,
       closeScreen,
