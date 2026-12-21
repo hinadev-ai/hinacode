@@ -565,6 +565,11 @@ const ThreadRow = memo(function ThreadRow({
               event.preventDefault()
               menu.setOpen(true)
             }}
+            onClick={(event) => {
+              if (!event.metaKey && !event.ctrlKey) return
+              event.preventDefault()
+              useWorkspaceTabs.getState().open(threadTab(thread.id), { activate: false })
+            }}
             onAuxClick={(event) => {
               if (event.button !== 1) return
               event.preventDefault()

@@ -110,6 +110,25 @@ export const openTab = (
   return { tabs, activeId: activate ? tab.id : state.activeId, closed, splitThreadId: state.splitThreadId }
 }
 
+export const followTab = (state: WorkspaceTabsData, tab: WorkspaceTab): WorkspaceTabsData => {
+  const active = activeTabOf(state)
+  if (
+    tab.kind !== "thread" ||
+    active?.kind !== "thread" ||
+    active.pinned ||
+    state.tabs.some((candidate) => candidate.id === tab.id)
+  ) {
+    return openTab(state, tab, { activate: true })
+  }
+  const tabs = state.tabs.map((candidate) => (candidate.id === active.id ? tab : candidate))
+  return {
+    tabs,
+    activeId: tab.id,
+    closed: state.closed.filter((candidate) => candidate.id !== tab.id),
+    splitThreadId: retainSplit(tabs, state.splitThreadId),
+  }
+}
+
 export const activateTab = (state: WorkspaceTabsData, id: string): WorkspaceTabsData => {
   if (state.activeId === id || !state.tabs.some((tab) => tab.id === id)) return state
   return { ...state, activeId: id }
@@ -339,6 +358,7 @@ export const normalizeWorkspaceTabs = (value: unknown): WorkspaceTabsData => {
 
 interface WorkspaceTabsState extends WorkspaceTabsData {
   readonly open: (tab: WorkspaceTab, options?: { readonly activate?: boolean }) => void
+  readonly follow: (tab: WorkspaceTab) => void
   readonly activate: (id: string) => void
   readonly close: (id: string) => WorkspaceTab | null
   readonly closeOthers: (id: string) => WorkspaceTab | null
@@ -371,6 +391,7 @@ export const useWorkspaceTabs = create<WorkspaceTabsState>()(
     (set, get) => ({
       ...EMPTY_WORKSPACE_TABS,
       open: (tab, options) => set((state) => openTab(dataOf(state), tab, options)),
+      follow: (tab) => set((state) => followTab(dataOf(state), tab)),
       activate: (id) => set((state) => activateTab(dataOf(state), id)),
       close: (id) => {
         const result = closeTab(dataOf(get()), id)

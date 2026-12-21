@@ -10,6 +10,7 @@ import {
   closeTab,
   closeTabsToRight,
   EMPTY_WORKSPACE_TABS,
+  followTab,
   homeTab,
   normalizeWorkspaceTabs,
   openSplitTab,
@@ -67,6 +68,43 @@ describe("openTab", () => {
     const next = openTab(initial, threadTab("b"), { activate: false })
     expect(idsOf(next)).toStrictEqual(["thread:a", "thread:b"])
     expect(next.activeId).toBe("thread:a")
+  })
+})
+
+describe("followTab", () => {
+  test("replaces the active unpinned thread tab in place", () => {
+    const state = openTab(openAll(threadTab("a"), threadTab("b"), threadTab("c")), threadTab("b"))
+    const next = followTab(state, threadTab("d"))
+    expect(idsOf(next)).toStrictEqual(["thread:a", "thread:d", "thread:c"])
+    expect(next.activeId).toBe("thread:d")
+    expect(next.closed).toStrictEqual([])
+  })
+
+  test("activates a thread that already has a tab", () => {
+    const state = openTab(openAll(threadTab("a"), threadTab("b")), threadTab("a"))
+    const next = followTab(state, threadTab("b"))
+    expect(idsOf(next)).toStrictEqual(["thread:a", "thread:b"])
+    expect(next.activeId).toBe("thread:b")
+  })
+
+  test("opens a new tab from a pinned thread, home or pull requests", () => {
+    for (const active of [threadTab("a", true), homeTab(), pullRequestsTab()]) {
+      const next = followTab(openAll(active), threadTab("d"))
+      expect(idsOf(next)).toStrictEqual([idsOf(openAll(active))[0], "thread:d"])
+      expect(next.activeId).toBe("thread:d")
+    }
+  })
+
+  test("opens home and pull requests in their own tabs", () => {
+    const next = followTab(openAll(threadTab("a")), homeTab())
+    expect(idsOf(next)).toStrictEqual(["thread:a", "home"])
+  })
+
+  test("keeps the split thread when the primary tab is replaced", () => {
+    const state = openSplitTab(openAll(threadTab("a")), "b")
+    const next = followTab(state, threadTab("d"))
+    expect(idsOf(next)).toStrictEqual(["thread:d", "thread:b"])
+    expect(next.splitThreadId).toBe("b")
   })
 })
 
