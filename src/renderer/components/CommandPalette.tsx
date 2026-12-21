@@ -252,7 +252,7 @@ export function CommandPalette() {
           <DialogPrimitive.Popup
             aria-label={m.palette_label()}
             finalFocus={returnFocus}
-            className="flex max-h-[min(30rem,76dvh)] w-full max-w-xl flex-col overflow-hidden rounded-xl bg-popover text-popover-foreground shadow-lg ring-1 ring-foreground/10 transition-[opacity,scale] duration-150 ease-out outline-none data-ending-style:scale-98 data-ending-style:opacity-0 data-ending-style:duration-100 data-starting-style:scale-98 data-starting-style:opacity-0"
+            className="flex max-h-[min(30rem,76dvh)] w-full max-w-xl flex-col overflow-hidden rounded-xl bg-popover text-popover-foreground shadow-lg ring-1 ring-foreground/10 outline-none"
           >
             <PaletteBody key={openRequest} onChoose={choose} />
           </DialogPrimitive.Popup>

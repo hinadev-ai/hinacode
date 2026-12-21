@@ -157,12 +157,12 @@ function EditorShell({
   return (
     <DialogPrimitive.Root open disablePointerDismissal onOpenChange={(open, details) => open || onDismiss(details)}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-neutral-950/94 backdrop-blur-sm transition-opacity duration-150 ease-out data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none" />
+        <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-neutral-950/94 backdrop-blur-sm" />
         <DialogPrimitive.Popup
           ref={popupRef}
           initialFocus={popupRef}
           onKeyDown={onKeyDown}
-          className="fixed inset-0 z-50 flex flex-col text-white transition-[opacity,scale] duration-150 ease-out outline-none data-ending-style:scale-99 data-ending-style:opacity-0 data-starting-style:scale-99 data-starting-style:opacity-0 motion-reduce:transition-none"
+          className="fixed inset-0 z-50 flex flex-col text-white outline-none"
         >
           <header className="flex h-14 shrink-0 items-center gap-3 px-4">
             <div className="flex min-w-0 flex-1 items-baseline gap-2">

@@ -210,7 +210,7 @@ export function DeviceAnnotator({ threadId, deviceName, snapshot, onClose }: Dev
     <dialog
       open
       aria-label={m.devices_annotate_title()}
-      className="absolute inset-0 z-30 m-0 flex size-full max-h-none max-w-none animate-fade-in flex-col border-0 bg-background/95 p-0 text-foreground backdrop-blur-sm"
+      className="absolute inset-0 z-30 m-0 flex size-full max-h-none max-w-none flex-col border-0 bg-background/95 p-0 text-foreground backdrop-blur-sm"
     >
       <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border px-2.5">
         <PencilIcon aria-hidden className="size-3.5 shrink-0 text-primary" />
