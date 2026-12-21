@@ -208,6 +208,8 @@
   --color-sidebar-row-hover: var(--sidebar-row-hover);
   --color-sidebar-row-selected: var(--sidebar-row-selected);
   --color-sidebar: var(--sidebar);
+  /* Half the sidebar over the page, but opaque, so a panel wearing it still covers what slides under it. */
+  --color-sidebar-tint: color-mix(in oklab, var(--sidebar) 50%, var(--background));
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-destructive: var(--destructive);
