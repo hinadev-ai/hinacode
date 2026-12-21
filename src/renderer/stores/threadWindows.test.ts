@@ -1,8 +1,10 @@
 import { beforeEach, expect, test } from "@effect/vitest"
 import { vi } from "vitest"
+import { reloadThreadArtifact, useArtifacts } from "./artifacts.ts"
 import { emptyDraft, flushDrafts, reloadThreadDraft, useDrafts } from "./drafts.ts"
 import { reloadThreadTabs, selectThreadTabs, usePanelTabs } from "./panelTabs.ts"
 import { ownsThread, useThreadWindows } from "./threadWindows.ts"
+import { reloadThreadSidePanelView, selectSidePanelView, useUi } from "./ui.ts"
 
 const values = vi.hoisted(() => {
   const stored = new Map<string, string>()
@@ -34,6 +36,8 @@ beforeEach(() => {
   useThreadWindows.getState().replace([])
   useDrafts.setState({ byThreadId: {} })
   usePanelTabs.setState({ threads: {} })
+  useUi.setState({ sidePanelViews: {} })
+  useArtifacts.setState({ selected: {} })
 })
 
 test("the main window owns every thread that has no window of its own", () => {
@@ -54,18 +58,25 @@ test("the main window saves its drafts without overwriting the one typed in a th
   expect(storedDrafts()["b"]?.text).toBe("typed in the main window")
 })
 
-test("a thread coming back to the main window brings its draft and tabs along", () => {
+test("a thread coming back to the main window brings its draft, tabs and side panel along", () => {
   useDrafts.getState().setText("a", "typed before the pop out")
+  useUi.setState({ sidePanelViews: { a: "details" } })
   useThreadWindows.getState().replace(["a"])
   typedInThreadWindow("a", "typed in the thread window")
   const tab = { kind: "pull-request", id: "pr:1", mode: "kept", url: "https://github.com/o/r/pull/1" }
   values.set(TABS, JSON.stringify({ state: { threads: { a: { tabs: [tab], selected: {}, closed: [] } } }, version: 1 }))
+  values.set("hinacode.sidePanelViews", JSON.stringify({ state: { sidePanelViews: { a: "artifacts" } }, version: 0 }))
+  values.set("hinacode.selectedArtifacts", JSON.stringify({ state: { selected: { a: "release-notes" } }, version: 0 }))
 
   for (const threadId of useThreadWindows.getState().replace([])) {
     reloadThreadDraft(threadId)
     reloadThreadTabs(threadId)
+    reloadThreadSidePanelView(threadId)
+    reloadThreadArtifact(threadId)
   }
 
   expect(useDrafts.getState().byThreadId["a"]?.text).toBe("typed in the thread window")
   expect(selectThreadTabs("a")(usePanelTabs.getState()).tabs.map(({ id }) => id)).toStrictEqual(["pr:1"])
+  expect(selectSidePanelView("a")(useUi.getState())).toBe("artifacts")
+  expect(useArtifacts.getState().selected["a"]).toBe("release-notes")
 })

@@ -1,10 +1,13 @@
-import { create } from "zustand"
+import { create, type StateCreator } from "zustand"
+import { createJSONStorage, persist as persistStore, type StateStorage } from "zustand/middleware"
 import type { ChangesScope } from "../../shared/domain.ts"
 import { type EnvironmentFilter, parseEnvironmentFilter } from "../../shared/environmentFilter.ts"
 import type { FindMatch, FindRevealRequest } from "../lib/find.ts"
 import { getPanelLayout, usePanelLayout } from "../lib/panelLayout.ts"
 import type { EnvironmentId } from "../lib/rpc.ts"
+import { storedThreadEntry, threadPartitionedStorage } from "../lib/threadStorage.ts"
 import { cycleSwitcher, type ThreadSwitcher, visitRecent } from "../lib/threadSwitcher.ts"
+import { windowRole } from "../lib/windowEntry.ts"
 import {
   clampSize,
   FILE_TREE_HEIGHT_BOUNDS,
@@ -16,20 +19,26 @@ import {
   SIDEBAR_DEFAULT_WIDTH,
   type SizeBounds,
 } from "../lib/panelSize.ts"
+import { ownsThread } from "./threadWindows.ts"
 
-export type SidePanelViewId =
-  | "details"
-  | "files"
-  | "changes"
-  | "git"
-  | "pullRequests"
-  | "agents"
-  | "browser"
-  | "tinyVm"
-  | "devices"
-  | "sidechat"
-  | "artifacts"
-  | "bot"
+const sidePanelViewIds = [
+  "details",
+  "files",
+  "changes",
+  "git",
+  "pullRequests",
+  "agents",
+  "browser",
+  "tinyVm",
+  "devices",
+  "sidechat",
+  "artifacts",
+  "bot",
+] as const
+export type SidePanelViewId = (typeof sidePanelViewIds)[number]
+
+const isSidePanelViewId = (value: unknown): value is SidePanelViewId => sidePanelViewIds.some((id) => id === value)
+
 const sidebarTabs = ["inbox", "threads"] as const
 export type SidebarTab = (typeof sidebarTabs)[number]
 
@@ -83,6 +92,16 @@ const isPullRequestSection = (value: string): value is PullRequestSection =>
   pullRequestSections.some((section) => section === value)
 
 const SIDE_PANEL_WIDTH_KEY = "hinacode.sidePanelWidth"
+const SIDE_PANEL_VIEWS_KEY = "hinacode.sidePanelViews"
+
+const storedSidePanelViews = (value: unknown): Record<string, SidePanelViewId> =>
+  typeof value === "object" && value !== null
+    ? Object.fromEntries(
+        Object.entries(value).filter((entry): entry is [string, SidePanelViewId] => isSidePanelViewId(entry[1])),
+      )
+    : {}
+
+const notStored: StateStorage = { getItem: () => null, setItem: () => undefined, removeItem: () => undefined }
 
 export interface UiState {
   readonly sidebarOpen: boolean
@@ -207,7 +226,7 @@ export const returnFocus = () => {
   return false
 }
 
-export const useUi = create<UiState>()((set, get) => ({
+const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get) => ({
   sidebarOpen: true,
   sidebarWidth: loadSize(SIDEBAR_WIDTH_KEY, SIDEBAR_BOUNDS) ?? SIDEBAR_DEFAULT_WIDTH,
   sidePanelOpen: true,
@@ -396,4 +415,28 @@ export const useUi = create<UiState>()((set, get) => ({
       threadSwitcher: cycleSwitcher(state.threadSwitcher, state.recentThreadIds.filter(existing), openThreadId, step),
     })),
   closeThreadSwitcher: () => set({ threadSwitcher: null }),
-}))
+})
+
+export const useUi = create<UiState>()(
+  persistStore(uiState, {
+    name: SIDE_PANEL_VIEWS_KEY,
+    storage: createJSONStorage(() =>
+      windowRole.kind === "pullRequest"
+        ? notStored
+        : threadPartitionedStorage(localStorage, "sidePanelViews", ownsThread),
+    ),
+    partialize: (state) => ({ sidePanelViews: state.sidePanelViews }),
+    merge: (persisted, current) => ({
+      ...current,
+      sidePanelViews: storedSidePanelViews((persisted as { sidePanelViews?: unknown } | undefined)?.sidePanelViews),
+    }),
+  }),
+)
+
+export const reloadThreadSidePanelView = (threadId: string) => {
+  const stored = storedThreadEntry(localStorage, SIDE_PANEL_VIEWS_KEY, "sidePanelViews", threadId)
+  useUi.setState((state) => {
+    const { [threadId]: _previous, ...others } = state.sidePanelViews
+    return { sidePanelViews: isSidePanelViewId(stored) ? { ...others, [threadId]: stored } : others }
+  })
+}
