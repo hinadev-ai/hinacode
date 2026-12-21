@@ -135,7 +135,9 @@ export function PullRequestHeader({
           </span>
           <MoreMenu
             url={pullRequest.url}
-            onClose={open && signedIn && !running ? () => startTransition(() => setConfirming({ type: "close" })) : null}
+            onClose={
+              open && signedIn && !running ? () => startTransition(() => setConfirming({ type: "close" })) : null
+            }
           />
         </div>
         <h3 className="text-base/snug font-semibold text-pretty">{pullRequest.title}</h3>
@@ -462,10 +464,7 @@ function ConfirmDialog({
           : null
 
   return (
-    <AlertDialog
-      open={action !== null}
-      onOpenChange={(open) => !open && onCancel()}
-    >
+    <AlertDialog open={action !== null} onOpenChange={(open) => !open && onCancel()}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
