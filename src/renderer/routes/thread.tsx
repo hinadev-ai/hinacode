@@ -127,7 +127,6 @@ export function ThreadRoute() {
           className={cn("flex min-h-0 min-w-0 flex-col", splitActive ? "shrink grow-0" : "flex-1")}
         >
           <ThreadView
-            key={thread.id}
             thread={thread}
             agent={agent}
             headerClassName={besideTrafficLights ? "ps-22" : undefined}
@@ -184,7 +183,7 @@ export function ThreadRoute() {
           </>
         )}
       </div>
-      {docked && <ThreadSidePanel key={thread.id} thread={thread} />}
+      {docked && <ThreadSidePanel thread={thread} />}
       {!docked && (
         <Dialog open={overlayOpen} onOpenChange={setOverlayOpen}>
           <DialogPortal>
@@ -194,7 +193,7 @@ export function ThreadRoute() {
               className="fixed top-titlebar right-0 bottom-0 z-50 flex w-[calc(24rem+2.75rem)] max-w-full flex-col overflow-hidden border-l border-border bg-background transition-transform duration-200 ease-drawer outline-none data-ending-style:translate-x-full data-ending-style:duration-150 data-starting-style:translate-x-full motion-reduce:transition-opacity motion-reduce:data-ending-style:translate-x-0 motion-reduce:data-ending-style:opacity-0 motion-reduce:data-starting-style:translate-x-0 motion-reduce:data-starting-style:opacity-0"
             >
               <DialogTitle className="sr-only">{m.panel_label()}</DialogTitle>
-              <ThreadSidePanel key={thread.id} thread={thread} compact />
+              <ThreadSidePanel thread={thread} compact />
             </DialogPrimitive.Popup>
           </DialogPortal>
         </Dialog>

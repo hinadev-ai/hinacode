@@ -65,6 +65,7 @@ export interface ComposerInputHandle {
 
 interface ComposerInputProps {
   readonly ref?: Ref<ComposerInputHandle>
+  readonly threadId?: string
   readonly value: string
   readonly onValueChange: (value: string) => void
   readonly commands: ReadonlyArray<AgentCommand>
@@ -83,6 +84,7 @@ interface ComposerInputProps {
 
 export function ComposerInput({
   ref,
+  threadId,
   value,
   onValueChange,
   commands,
@@ -102,10 +104,22 @@ export function ComposerInput({
   const parentRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const lastValueRef = useRef(value)
+  const lastThreadIdRef = useRef(threadId)
   const [attributes] = useState(() => new Compartment())
-  const [caret, setCaret] = useState<number | null>(null)
+  const [historyCompartment] = useState(() => new Compartment())
+  const [caretState, setCaretState] = useState<{
+    readonly threadId: string | undefined
+    readonly caret: number | null
+  }>({ threadId, caret: null })
   const [selected, setSelected] = useState({ start: -1, index: 0 })
-  const [dismissedAt, setDismissedAt] = useState<number | null>(null)
+  const [dismissedState, setDismissedState] = useState<{
+    readonly threadId: string | undefined
+    readonly at: number | null
+  }>({ threadId, at: null })
+  const caret = caretState.threadId === threadId ? caretState.caret : null
+  const dismissedAt = dismissedState.threadId === threadId ? dismissedState.at : null
+  const setCaret = (next: number | null) => setCaretState({ threadId, caret: next })
+  const setDismissedAt = (at: number | null) => setDismissedState({ threadId, at })
   const { codeTheme, scheme } = useTheme(useClientSettings().appearance.theme)
 
   const completion = caret === null ? null : completionAt(value, caret)
@@ -207,7 +221,7 @@ export function ComposerInput({
       state: EditorState.create({
         doc: initialText(),
         extensions: [
-          history(),
+          historyCompartment.of(history()),
           composerSyntax,
           attributes.of([]),
           Prec.highest(
@@ -250,7 +264,7 @@ export function ComposerInput({
       view.destroy()
       viewRef.current = null
     }
-  }, [attributes])
+  }, [attributes, historyCompartment])
   useImperativeHandle(
     ref,
     () => ({
@@ -270,14 +284,21 @@ export function ComposerInput({
 
   useEffect(() => {
     const view = viewRef.current
-    if (view === null || lastValueRef.current === value) return
+    if (view === null) return
+    const switched = lastThreadIdRef.current !== threadId
+    lastThreadIdRef.current = threadId
+    const valueChanged = lastValueRef.current !== value
     lastValueRef.current = value
-    if (view.state.doc.toString() === value) return
+    if (!switched && !valueChanged) return
+    const needsDocUpdate = view.state.doc.toString() !== value
+    if (!switched && !needsDocUpdate) return
     view.dispatch({
-      changes: { from: 0, to: view.state.doc.length, insert: value },
-      selection: { anchor: value.length },
+      ...(needsDocUpdate
+        ? { changes: { from: 0, to: view.state.doc.length, insert: value }, selection: { anchor: value.length } }
+        : {}),
+      ...(switched ? { effects: historyCompartment.reconfigure(history()) } : {}),
     })
-  }, [value])
+  }, [threadId, value, historyCompartment])
 
   const activeOptionId = open ? optionId(activeIndex) : ""
   useEffect(() => {

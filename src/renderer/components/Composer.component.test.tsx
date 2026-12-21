@@ -281,3 +281,19 @@ test("Enter does not send the pasted key while it is still being saved", async (
   attachGate = Promise.resolve()
   await expect.poll(() => draftText(thread.id)).toBe("try @secret:OPENAI_API_KEY")
 })
+
+test("a pasted key's review stays with its thread when the composer switches threads", async () => {
+  const first = threadWith("paste-first", "idle")
+  const second = threadWith("paste-second", "idle")
+  const screen = await render(<Composer thread={first} />)
+  await page.getByRole("combobox", { name: "Message" }).click()
+  pasteText(pastedKey)
+  await expect.element(page.getByText("This looks like a secret")).toBeVisible()
+
+  useDrafts.getState().setText(second.id, pastedKey)
+  await screen.rerender(<Composer thread={second} />)
+  await expect.element(page.getByText("This looks like a secret")).not.toBeInTheDocument()
+
+  await screen.rerender(<Composer thread={first} />)
+  await expect.element(page.getByText("This looks like a secret")).toBeVisible()
+})
