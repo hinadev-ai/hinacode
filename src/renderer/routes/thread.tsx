@@ -118,7 +118,8 @@ export function ThreadRoute() {
         ref={splitContainerRef}
         hidden={expanded}
         data-workspace-pane="content"
-        className="flex min-h-0 min-w-0 flex-1"
+        style={{ minWidth: splitActive ? `calc(2 * ${CONTENT_MIN_WIDTH} + 0.375rem)` : CONTENT_MIN_WIDTH }}
+        className="flex min-h-0 flex-1"
       >
         <div
           style={
