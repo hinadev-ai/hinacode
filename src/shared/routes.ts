@@ -321,6 +321,7 @@ export const routes: Record<RpcMethod, Route> = {
   "fs.watch": root,
   "fs.completeDirectory": named,
   "artifacts.file": owner("artifact", "id"),
+  "artifacts.preview": owner("artifact", "id"),
   "vm.screen.read": owner("stream", "streamId"),
   "vm.screen.send": owner("stream", "streamId"),
   "vm.screen.close": owner("stream", "streamId"),

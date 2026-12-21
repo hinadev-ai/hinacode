@@ -201,7 +201,7 @@ export function WorkspaceTabBar() {
 
   const syncLocation = useEffectEvent((path: string) => {
     const tab = tabForLocation(path)
-    if (tab !== null) useWorkspaceTabs.getState().open(tab, { activate: true })
+    if (tab !== null) useWorkspaceTabs.getState().follow(tab)
   })
 
   useEffect(() => {

@@ -1,4 +1,5 @@
 import { finishDictation } from "../stores/dictation.ts"
+import type { Thread } from "../../shared/domain.ts"
 import { flushDrafts } from "../stores/drafts.ts"
 import { useThreads } from "../stores/threads.ts"
 import { callPromise } from "./rpc.ts"
@@ -7,8 +8,12 @@ import { windowRole } from "./windowEntry.ts"
 
 export const canOpenThreadWindow = () => windowRole.kind === "main" && !inBrowser()
 
+export const opensInWindow = (thread: Thread) =>
+  canOpenThreadWindow() && thread.status !== "draft" && thread.status !== "archived"
+
 export const openThreadWindow = async (threadId: string) => {
-  if (!canOpenThreadWindow() || useThreads.getState().byId[threadId] === undefined) return
+  const thread = useThreads.getState().byId[threadId]
+  if (thread === undefined || !opensInWindow(thread)) return
   await finishDictation()
   flushDrafts()
   await callPromise("windows.openThread", { threadId })
