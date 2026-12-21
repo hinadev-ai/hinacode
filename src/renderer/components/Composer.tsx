@@ -24,7 +24,8 @@ import type { RpcRequest } from "../../shared/contract.ts"
 import { isThreadBusy, type Project, type Thread, toCheckoutTarget } from "../../shared/domain.ts"
 import { providerInfo } from "../../shared/providers.ts"
 import type { Artifact } from "../../shared/artifact.ts"
-import { mentionableArtifacts, mentionableThreads } from "../../shared/mentions.ts"
+import { mentionableArtifacts, mentionableThreads, secretMention } from "../../shared/mentions.ts"
+import { type DetectedSecret, detectSecrets } from "../../shared/secretDetection.ts"
 import { errorMessage, isFolderMissing } from "../lib/errorMessage.ts"
 import { promptWithComments } from "../lib/lineComments.ts"
 import { promptWithQuotes } from "../lib/replyQuote.ts"
@@ -62,6 +63,7 @@ import {
 } from "./assistant-ui/elements/composer.tsx"
 import { PendingAttachment } from "./AttachmentView.tsx"
 import { ThreadPicker, WorkspacePicker } from "./ComposerControls.tsx"
+import { AttachSecretButton, PastedSecretsReview } from "./ComposerSecrets.tsx"
 import { ComposerStatusLine } from "./ComposerStatusLine.tsx"
 import type { ComposerInputHandle } from "./ComposerInput.tsx"
 import { ContextRing } from "./ContextRing.tsx"
@@ -180,6 +182,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const [error, setError] = useState<string | null>(null)
   const [isSending, trackSending] = usePending()
   const [isStaging, trackStaging] = usePending()
+  const savingSecrets = useRef(0)
   const inputRef = useRef<ComposerInputHandle>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const key = completionKey(thread)
@@ -223,7 +226,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const sendMode: SendGlyphMode = !(busy || isSending) ? "send" : hasDraft ? clickDelivery : "stop"
 
   const send = (delivery: Delivery) => {
-    if (!canSend) return
+    if (!canSend || savingSecrets.current > 0) return
     const sent = useDrafts.getState().take(thread.id)
     const prompt = promptWithComments(promptWithQuotes(sent.text, sent.quotes), sent.comments)
     const question = isSidechat ? null : sidechatQuestion(prompt)
@@ -275,7 +278,48 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     stage(picked.map(sourceOf))
   }
 
+  const [pastedSecrets, setPastedSecrets] = useState<ReadonlyArray<DetectedSecret>>([])
+  const reviewing = useDrafts(
+    useShallow((state) => {
+      const text = state.byThreadId[thread.id]?.text ?? ""
+      return pastedSecrets.filter((secret) => text.includes(secret.match))
+    }),
+  )
+  const forgetPasted = (done: ReadonlyArray<DetectedSecret>) =>
+    setPastedSecrets((current) => current.filter((secret) => !done.some((other) => other.match === secret.match)))
+  const replacePasted = (saved: ReadonlyArray<DetectedSecret>) => {
+    const text = useDrafts.getState().byThreadId[thread.id]?.text ?? ""
+    useDrafts.getState().setText(
+      thread.id,
+      saved.reduce((next, secret) => next.replaceAll(secret.match, secretMention(secret.name)), text),
+    )
+    forgetPasted(saved)
+    inputRef.current?.focus()
+  }
+
+  const savePasted = async (named: ReadonlyArray<DetectedSecret>) => {
+    savingSecrets.current++
+    try {
+      const results = await Promise.allSettled(
+        named.map(({ name, value }) => callPromise("secrets.attach", { threadId: thread.id, name, value })),
+      )
+      replacePasted(named.filter((_, index) => results[index]?.status === "fulfilled"))
+      const failed = results.find((result) => result.status === "rejected")
+      return failed === undefined ? null : errorMessage(failed.reason)
+    } finally {
+      savingSecrets.current--
+    }
+  }
+
   const onPaste = (event: ClipboardEvent) => {
+    const found = detectSecrets(event.clipboardData?.getData("text/plain") ?? "")
+    if (found.length > 0)
+      startTransition(() =>
+        setPastedSecrets((current) => [
+          ...current,
+          ...found.filter((secret) => !current.some((other) => other.match === secret.match)),
+        ]),
+      )
     const images = [...(event.clipboardData?.files ?? [])].filter((file) => file.type.startsWith("image/"))
     if (images.length === 0) return
     event.preventDefault()
@@ -333,7 +377,19 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
 
   return (
     <div className="flex min-h-0 flex-col px-3 pb-3">
-      <ComposerNotices>{children}</ComposerNotices>
+      <ComposerNotices>
+        {children}
+        {reviewing.length > 0 && (
+          <PastedSecretsReview
+            secrets={reviewing}
+            onSave={savePasted}
+            onKeep={() => {
+              forgetPasted(reviewing)
+              inputRef.current?.focus()
+            }}
+          />
+        )}
+      </ComposerNotices>
       <form data-composer-form onSubmit={onSubmit} className="flex max-h-[60cqh] min-h-0 shrink-0 flex-col">
         <ComposerRoot className="mx-auto flex min-h-0 max-w-3xl flex-col [--composer-edge:color-mix(in_oklab,var(--border)_60%,transparent)] has-[[data-slot=composer-bar]:focus-within]:[--composer-edge:var(--ring)]">
           <ActivityIndicator thread={thread}>
@@ -438,6 +494,10 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
               <ComposerActions className="min-w-0 flex-1">
                 <AttachButton onClick={attach} disabled={isStaging} />
                 <input ref={fileInputRef} type="file" multiple hidden onChange={stagePicked} />
+                <AttachSecretButton
+                  threadId={thread.id}
+                  onAttached={(name) => inputRef.current?.insertToken(secretMention(name))}
+                />
                 <ThreadPicker
                   thread={thread}
                   canSwitchAgent={!busy && !isSidechat}

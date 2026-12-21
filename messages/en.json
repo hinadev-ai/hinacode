@@ -307,6 +307,34 @@
   "secret_request_save": "Save",
   "secret_request_decline": "Decline",
   "secret_request_hint": "Saved to a file the agent can read, not sent in the chat.",
+  "secret_paste_title": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "This looks like a secret",
+        "countPlural=other": "These look like secrets"
+      }
+    }
+  ],
+  "secret_paste_name": "Name for {masked}",
+  "secret_paste_save": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Save as secret",
+        "countPlural=other": "Save as secrets"
+      }
+    }
+  ],
+  "secret_paste_keep": "Keep as text",
+  "secret_name_invalid": "Use letters, digits, dashes and underscores, up to 64 characters.",
+  "secret_name_taken": "Another secret here has this name.",
+  "secret_attach": "Add a secret",
+  "secret_attach_name": "Name",
+  "secret_attach_value": "Value",
+  "secret_attach_save": "Add",
   "common_retry": "Retry",
   "thread_worktree_label": "Run in a new worktree",
   "panel_label": "Thread details",

@@ -307,6 +307,34 @@
   "secret_request_save": "儲存",
   "secret_request_decline": "拒絕",
   "secret_request_hint": "會存成代理可以讀取的檔案，不會傳送到對話中。",
+  "secret_paste_title": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "這看起來像機密資訊",
+        "countPlural=other": "這些看起來像機密資訊"
+      }
+    }
+  ],
+  "secret_paste_name": "{masked} 的名稱",
+  "secret_paste_save": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "儲存為機密",
+        "countPlural=other": "儲存為機密"
+      }
+    }
+  ],
+  "secret_paste_keep": "保留為文字",
+  "secret_name_invalid": "請使用英數字、連字號與底線，最多 64 個字元。",
+  "secret_name_taken": "已有其他機密使用這個名稱。",
+  "secret_attach": "新增機密",
+  "secret_attach_name": "名稱",
+  "secret_attach_value": "值",
+  "secret_attach_save": "新增",
   "common_retry": "重試",
   "thread_worktree_label": "在新的工作樹中執行",
   "panel_label": "對話串詳細資訊",
