@@ -70,9 +70,46 @@ const emptyWhiteboard: Artifact = {
   threadId: "t-1",
 }
 
+const previewImage =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+
+const fileContents: Record<string, string> = {
+  "newer:index.html": "<!doctype html><html><body><h1>Release Notes</h1></body></html>",
+  "multi:index.html": "<!doctype html><html><body><div id='app'></div></body></html>",
+  "multi:app.js": "export const answer = 42\n",
+}
+
+const textDataUrl = (text: string, type: string) => `data:${type};base64,${btoa(text)}`
+
 const bridge: HinacodeBridge = {
   rpc: async (method, payload, environment) => {
     if (method === "artifacts.list") return { result: artifacts }
+    if (method === "artifacts.file") {
+      const { id, path } = payload as { id: string; path: string }
+      const content = fileContents[`${id}:${path}`]
+      if (content !== undefined) {
+        return {
+          result: { dataUrl: textDataUrl(content, path.endsWith(".js") ? "text/javascript" : "text/html") },
+        }
+      }
+      return { error: { tag: "NotFoundError", message: path } }
+    }
+    if (method === "artifacts.preview") {
+      const { id } = payload as { id: string }
+      if (id === "newer") return { result: { kind: "page", dataUrl: previewImage, summary: "Release highlights." } }
+      if (id === "doc-1")
+        return {
+          result: {
+            kind: "document",
+            outline: {
+              title: "Release Plan",
+              lede: "Ship the new artifact workspace.",
+              blocks: [{ kind: "heading", level: 1, text: "Release Plan" }],
+            },
+          },
+        }
+      return { result: { kind: "page", dataUrl: null, summary: null } }
+    }
     if (method === "artifacts.delete") {
       deleted.push({ payload, environment })
       return { result: undefined }
@@ -357,4 +394,87 @@ test("reads a subscribed collection again when this artifact's data changes", as
   storedRecords = [vote("c")]
   for (const listener of listeners) listener({ type: "artifact.data", id: "newer" })
   await expect.poll(delivered).toEqual([[], [vote("c")]])
+})
+
+test("renders preview thumbnails, filters by kind and searches artifacts", async () => {
+  const previous = artifacts
+  onTestFinished(() => {
+    artifacts = previous
+  })
+  artifacts = [
+    artifact("newer", "Release notes", 2, "2026-11-01T02:00:00.000Z", "cloud-1"),
+    {
+      id: "doc-1",
+      kind: "document",
+      title: "Release Plan",
+      entry: "document.md",
+      version: 1,
+      revision: 1,
+      files: [{ path: "document.md", type: "text/markdown; charset=utf-8", size: 80 }],
+      createdAt: "2026-11-01T01:30:00.000Z",
+      updatedAt: "2026-11-01T01:30:00.000Z",
+      threadId: "t-1",
+    },
+    artifact("older", "Benchmark chart", 1, "2026-11-01T01:00:00.000Z"),
+    artifact("fourth", "Latency audit", 1, "2026-11-01T00:30:00.000Z"),
+  ]
+  for (const listener of listeners) listener({ type: "artifact.updated", artifact: artifacts[0]! })
+  useArtifacts.getState().select(thread.id, null)
+  await render(<ArtifactsView thread={thread} />)
+
+  await expect.element(page.getByText("Release highlights.")).toBeVisible()
+  await expect.element(page.getByText("Ship the new artifact workspace.")).toBeVisible()
+
+  await page.getByRole("button", { name: "Documents", exact: true }).click()
+  await expect.element(page.getByRole("listitem")).toMatchTextContent(/^Release Plan/)
+  expect(page.getByRole("listitem").elements()).toHaveLength(1)
+
+  await page.getByRole("button", { name: "All", exact: true }).click()
+  await page.getByRole("searchbox", { name: "Filter artifacts…" }).fill("latency")
+  await expect.element(page.getByRole("listitem")).toMatchTextContent(/^Latency audit/)
+  expect(page.getByRole("listitem").elements()).toHaveLength(1)
+})
+
+test("switches between Preview and Code views, browses files and opens comments on a page artifact", async () => {
+  const previous = artifacts
+  onTestFinished(() => {
+    artifacts = previous
+  })
+  const multi: Artifact = {
+    id: "multi",
+    kind: "page",
+    title: "Multi File App",
+    entry: "index.html",
+    version: 1,
+    files: [
+      { path: "index.html", type: "text/html; charset=utf-8", size: 61 },
+      { path: "app.js", type: "text/javascript; charset=utf-8", size: 25 },
+    ],
+    createdAt: "2026-11-01T04:00:00.000Z",
+    updatedAt: "2026-11-01T04:00:00.000Z",
+    threadId: "t-1",
+  }
+  artifacts = [multi, ...previous]
+  for (const listener of listeners) listener({ type: "artifact.updated", artifact: multi })
+  useArtifacts.getState().select(thread.id, "multi")
+
+  await render(
+    <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
+      <ArtifactsHeader thread={thread} />
+      <ArtifactsView thread={thread} />
+    </div>,
+  )
+
+  await expect.element(page.getByTitle("Multi File App")).toBeVisible()
+  await page.getByRole("tab", { name: "Code" }).click()
+  await expect.element(page.getByText(/<div id='app'>/)).toBeVisible()
+
+  await page.getByRole("button", { name: "app.js" }).click()
+  await expect.element(page.getByText(/export const answer = 42/)).toBeVisible()
+
+  await page.getByRole("tab", { name: "Preview" }).click()
+  await expect.element(page.getByTitle("Multi File App")).toBeVisible()
+
+  await page.getByRole("button", { name: "Comments" }).click()
+  await expect.element(page.getByRole("button", { name: "Comments" })).toHaveAttribute("aria-pressed", "true")
 })

@@ -134,7 +134,8 @@ const sensors = [
 
 interface SidebarThreadListProps {
   readonly group: string
-  readonly threads: ReadonlyArray<Thread>
+  readonly threads?: ReadonlyArray<Thread>
+  readonly threadKeys?: ReadonlyArray<string>
   readonly reorderable: boolean
   readonly showProject?: boolean
   readonly showEmptyHint?: boolean
@@ -143,9 +144,14 @@ interface SidebarThreadListProps {
   readonly pageSize?: number
 }
 
+export const encodeThreadKey = (id: string, nested: boolean) => (nested ? `1:${id}` : `0:${id}`)
+
+const decodeThreadKey = (entry: string) => ({ id: entry.slice(2), nested: entry.startsWith("1:") })
+
 export function SidebarThreadList({
   group,
   threads,
+  threadKeys,
   reorderable,
   showProject = false,
   showEmptyHint = false,
@@ -159,11 +165,14 @@ export function SidebarThreadList({
   const [dragging, setDragging] = useState(false)
   const DROP_ANIMATION_MS = 300
   const [reorderError, setReorderError] = useState<string | null>(null)
-  const entries = nestChildren(threads)
+  const items: ReadonlyArray<{ readonly id: string; readonly nested: boolean; readonly thread?: Thread }> =
+    threadKeys !== undefined
+      ? threadKeys.map(decodeThreadKey)
+      : nestChildren(threads ?? []).map(({ thread, nested }) => ({ id: thread.id, nested, thread }))
   const [shownCount, setShownCount] = useState(pageSize)
-  const shownEntries = entries.slice(0, shownCount)
+  const shownItems = items.slice(0, shownCount)
 
-  const save = async (ordered: ReadonlyArray<Thread>) => {
+  const save = async (ordered: ReadonlyArray<Thread>, previous: ReadonlyArray<Thread>) => {
     const moved = ordered.flatMap((thread, index) =>
       thread.sortIndex === index ? [] : [{ ...thread, sortIndex: index }],
     )
@@ -176,7 +185,7 @@ export function SidebarThreadList({
       saved.forEach(upsert)
       setReorderError(null)
     } catch (cause) {
-      threads.forEach(upsert)
+      previous.forEach(upsert)
       setReorderError(errorMessage(cause))
     }
   }
@@ -188,40 +197,59 @@ export function SidebarThreadList({
         sensors={sensors}
         onDragStart={() => setDragging(true)}
         onDragEnd={(event) => {
-          if (!event.canceled)
-            void save(
-              move(
-                entries.map((entry) => entry.thread),
-                event,
-              ),
-            )
+          if (!event.canceled) {
+            const byId = useThreads.getState().byId
+            const current = items.flatMap((item) => {
+              const thread = item.thread ?? byId[item.id]
+              return thread ? [thread] : []
+            })
+            void save(move(current, event), current)
+          }
           // FIXME: dnd-kit still plays its drop animation here, and a layout glide on top slides the row twice
           setTimeout(() => setDragging(false), DROP_ANIMATION_MS)
         }}
       >
         <ul className={cn("flex flex-col gap-1", className)}>
-          {threads.length === 0 && showEmptyHint && (
+          {items.length === 0 && showEmptyHint && (
             <li className="px-1.5 py-1 text-xs text-muted-foreground">{m.sidebar_no_threads()}</li>
           )}
-          <SidebarRowPresence placements={placementsOf("", shownEntries)} still={filtering || dragging}>
-            {shownEntries.map(({ thread, nested }, index) => (
-              <ThreadRow
-                key={thread.id}
-                thread={thread}
-                nested={nested}
-                index={index}
-                group={group}
-                reorderable={reorderable && !nested}
-                showProject={showProject}
-                showActivity={false}
-                linkRef={index === 0 ? firstRowRef : undefined}
-                focusAfterRemoval={focusAfterRemoval}
-              />
-            ))}
+          <SidebarRowPresence
+            placements={shownItems.map((item) => ({ id: item.id, section: "" }))}
+            still={filtering || dragging}
+          >
+            {shownItems.map(({ id, nested, thread }, index) =>
+              thread !== undefined ? (
+                <ThreadRow
+                  key={id}
+                  thread={thread}
+                  nested={nested}
+                  index={index}
+                  group={group}
+                  reorderable={reorderable && !nested}
+                  showProject={showProject}
+                  showActivity={false}
+                  linkRef={index === 0 ? firstRowRef : undefined}
+                  focusAfterRemoval={focusAfterRemoval}
+                />
+              ) : (
+                <ThreadRowById
+                  key={id}
+                  threadId={id}
+                  nested={nested}
+                  index={index}
+                  group={group}
+                  reorderable={reorderable && !nested}
+                  showProject={showProject}
+                  showActivity={false}
+                  linkRef={index === 0 ? firstRowRef : undefined}
+                  focusAfterRemoval={focusAfterRemoval}
+                />
+              ),
+            )}
           </SidebarRowPresence>
         </ul>
       </DragDropProvider>
-      {shownCount < entries.length && (
+      {shownCount < items.length && (
         <NextPageSentinel
           key={shownCount}
           onReached={() => startTransition(() => setShownCount((count) => count + pageSize))}
@@ -455,6 +483,16 @@ interface ThreadRowProps {
   readonly linkRef: RefObject<HTMLAnchorElement | null> | undefined
   readonly focusAfterRemoval: () => HTMLElement | null
 }
+
+// oxlint-disable-next-line hinacode/no-manual-memo
+const ThreadRowById = memo(function ThreadRowById({
+  threadId,
+  ...rest
+}: Omit<ThreadRowProps, "thread"> & { readonly threadId: string }) {
+  const thread = useThreads((state) => state.byId[threadId])
+  if (!thread) return null
+  return <ThreadRow thread={thread} {...rest} />
+})
 
 // oxlint-disable-next-line hinacode/no-manual-memo
 const ThreadRow = memo(function ThreadRow({

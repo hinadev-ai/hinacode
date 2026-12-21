@@ -44,6 +44,8 @@
     "test:e2e:web": "playwright test -c apps/web/e2e/playwright.config.ts"
   },
   "dependencies": {
+    "@limrun/api": "0.102.0",
+    "@limrun/ui": "0.32.0",
     "node-pty": "1.2.0-beta.15",
     "playwright-core": "1.64.0"
   },

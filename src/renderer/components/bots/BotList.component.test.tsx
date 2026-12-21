@@ -46,6 +46,7 @@ const thread = (id: string, fields: Partial<Thread>): Thread => ({
   pinnedAt: null,
   snoozedUntil: null,
   settledAt: null,
+  turnEndedAt: null,
   queue: [],
   scheduled: [],
   createdBy: "user",

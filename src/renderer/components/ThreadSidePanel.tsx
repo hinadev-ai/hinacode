@@ -69,8 +69,8 @@ interface ViewContentProps {
 
 function ViewContent({ thread, view, panelId, compact, expanded }: ViewContentProps) {
   const viewId = view.id
-  const content = createElement(view.component, { thread })
-  const header = view.header && createElement(view.header, { thread })
+  const content = createElement(view.component, { key: thread.id, thread })
+  const header = view.header && createElement(view.header, { key: thread.id, thread })
   const width = useUi((state) => state.sidePanelWidth)
   const setWidth = useUi((state) => state.setSidePanelWidth)
   const toggleSidePanel = useUi((state) => state.toggleSidePanel)

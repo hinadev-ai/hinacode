@@ -93,9 +93,11 @@ import {
 import { ProjectMenu } from "./ProjectMenu.tsx"
 import { ChordKeys } from "./ChordKeys.tsx"
 import { useInboxCount } from "./DockBadge.tsx"
+import { nestChildren } from "../lib/threadTree.ts"
 import {
   DraftRows,
   ARCHIVED_GROUP,
+  encodeThreadKey,
   READY_GROUP,
   SETTLED_GROUP,
   SidebarThreadList,
@@ -279,6 +281,9 @@ const projectThreads = (state: Pick<ThreadsState, "byId">, projects: ReadonlyArr
       includes(thread.title, query) ||
       projects.some((project) => project.id === thread.projectId && includes(projectName(project), query)),
   )
+
+const projectThreadKeys = (state: Pick<ThreadsState, "byId">, projects: ReadonlyArray<Project>, query: Query) =>
+  nestChildren(projectThreads(state, projects, query)).map(({ thread, nested }) => encodeThreadKey(thread.id, nested))
 
 function useMatchingThreads(select: (state: Pick<ThreadsState, "byId">) => ReadonlyArray<Thread>, query: Query) {
   const projects = useFilteredProjects(AsyncResult.getOrElse(useAtomValue(projectsAtom), () => []))
@@ -989,14 +994,14 @@ function ChatsSection({ group, query }: { group: Group; query: Query }) {
   const navigate = useNavigate()
   const buttonRef = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(true)
-  const threads = useThreads(useShallow((state) => projectThreads(state, group.projects, query)))
+  const threadKeys = useThreads(useShallow((state) => projectThreadKeys(state, group.projects, query)))
   const drafts = useWrittenDrafts(group.projects, query)
   const target = pickChats(group.projects, useClouds(), useOpenThreadEnvironment())
   const create = () => {
     if (target) void startThread(target, navigate)
   }
 
-  if (threads.length === 0 && drafts.length === 0) {
+  if (threadKeys.length === 0 && drafts.length === 0) {
     return target ? (
       <Button ref={buttonRef} variant="ghost" className={cn(sidebarActionClass, "mb-0.5")} onClick={create}>
         <ChatIcon aria-hidden />
@@ -1034,7 +1039,7 @@ function ChatsSection({ group, query }: { group: Group; query: Query }) {
       <CollapsibleContent>
         <SidebarThreadList
           group={group.key}
-          threads={threads}
+          threadKeys={threadKeys}
           reorderable={isFullList(query)}
           newThreadButtonRef={buttonRef}
           className="px-2"
@@ -1060,7 +1065,7 @@ function ProjectGroup({ group, query, nested, focusAfterDelete }: ProjectGroupPr
   const newThreadButtonRef = useRef<HTMLButtonElement>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [open, setOpen] = useState(true)
-  const threads: ReadonlyArray<Thread> = useThreads(useShallow((state) => projectThreads(state, projects, query)))
+  const threadKeys = useThreads(useShallow((state) => projectThreadKeys(state, projects, query)))
   const hasActiveThreads = useThreads(
     (state) => selectProjectThreads(...projects.map((project) => project.id))(state).length > 0,
   )
@@ -1111,7 +1116,7 @@ function ProjectGroup({ group, query, nested, focusAfterDelete }: ProjectGroupPr
         <CollapsibleContent>
           <SidebarThreadList
             group={group.key}
-            threads={threads}
+            threadKeys={threadKeys}
             reorderable={isFullList(query)}
             showEmptyHint={isFullList(query) && !hasActiveThreads && drafts.length === 0}
             newThreadButtonRef={newThreadButtonRef}

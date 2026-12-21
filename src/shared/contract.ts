@@ -3,6 +3,7 @@ import {
   Artifact,
   ArtifactExportRequest,
   ArtifactFeedback,
+  ArtifactPreview,
   ArtifactRecord,
   CommentAnchor,
   DataReadRequest,
@@ -62,6 +63,8 @@ import {
   ScheduledMessage,
   Routine,
   BotItem,
+  BotConnector,
+  BotConnectRequest,
   Changes,
   UndoneTurn,
   RewindFilesMode,
@@ -150,6 +153,7 @@ import {
 } from "./domain.ts"
 import { GitHubRepository, GitRefName, RepositoryPath, RepositoryVisibility } from "./github.ts"
 import { RelayHost } from "./relayMachines.ts"
+import { SECRET_NAME } from "./mentions.ts"
 import {
   BrowserCommand,
   BrowserProfile,
@@ -177,6 +181,7 @@ import {
   SimulatorModelId,
   DeviceControl,
   DeviceFrame,
+  DeviceStreamTicket,
   DeviceCheck,
   DeviceHost,
   DeviceId,
@@ -248,6 +253,7 @@ export const RpcMethods = {
     }),
     Schema.Struct({ frame: Schema.NullOr(DeviceFrame) }),
   ),
+  "device.stream": rpc(Schema.Struct({ threadId: Schema.String, deviceId: DeviceId }), DeviceStreamTicket),
   "device.command": rpc(
     Schema.Struct({
       threadId: Schema.String,
@@ -789,6 +795,14 @@ export const RpcMethods = {
   "threads.usage": rpc(Schema.Struct({ threadId: Schema.String }), Schema.NullOr(ThreadUsage)),
   "threads.contextBreakdown": rpc(Schema.Struct({ threadId: Schema.String }), Schema.NullOr(ContextBreakdown)),
   "secrets.respond": rpc(Schema.Struct({ requestId: Schema.String, value: Schema.NullOr(Schema.String) }), Schema.Void),
+  "secrets.attach": rpc(
+    Schema.Struct({
+      threadId: Schema.String,
+      name: Schema.String.check(Schema.isPattern(SECRET_NAME)),
+      value: Schema.String.check(Schema.isNonEmpty()),
+    }),
+    Schema.Void,
+  ),
   "pullRequests.list": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Array(PullRequestLink)),
   "pullRequests.all": rpc(Schema.Void, Schema.Array(PullRequestLink)),
   "pullRequests.unlink": rpc(Schema.Struct({ threadId: Schema.String, url: Schema.String }), Schema.Void),
@@ -937,10 +951,42 @@ export const RpcMethods = {
     }),
     BotItem,
   ),
+  "bots.connectors": rpc(Schema.Struct({ projectId: Schema.String }), Schema.Array(BotConnector)),
+  "bots.connect": rpc(
+    Schema.Struct({
+      projectId: Schema.String,
+      config: BotConnectRequest,
+      secrets: Schema.optional(
+        Schema.Struct({
+          token: Schema.optional(Schema.String.check(Schema.isNonEmpty())),
+          appToken: Schema.optional(Schema.String.check(Schema.isNonEmpty())),
+        }),
+      ),
+    }),
+    BotConnector,
+  ),
+  "bots.disconnect": rpc(Schema.Struct({ projectId: Schema.String, connectorId: Schema.String }), Schema.Void),
+  "bots.allow": rpc(
+    Schema.Struct({
+      projectId: Schema.String,
+      connectorId: Schema.String,
+      senderId: Schema.String,
+      requestId: Schema.String,
+    }),
+    BotConnector,
+  ),
+  "bots.forget": rpc(
+    Schema.Struct({ projectId: Schema.String, connectorId: Schema.String, senderId: Schema.String }),
+    BotConnector,
+  ),
   "artifacts.list": rpc(Schema.Void, Schema.Array(Artifact)),
   "artifacts.file": rpc(
     Schema.Struct({ id: Schema.String, path: Schema.String }),
     Schema.Struct({ dataUrl: Schema.String }),
+  ),
+  "artifacts.preview": rpc(
+    Schema.Struct({ id: Schema.String, scheme: Schema.Literals(["light", "dark"]) }),
+    ArtifactPreview,
   ),
   "artifacts.export": rpc(ArtifactExportRequest, Schema.NullOr(Schema.String)),
   "artifacts.openSnapshot": rpc(ArtifactSnapshot, Schema.Void),
@@ -1047,6 +1093,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "device.delete": "mutation",
   "device.shutdown": "mutation",
   "device.frame": "read",
+  "device.stream": "read",
   "device.command": "mutation",
   "device.control": "mutation",
   "device.pick": "mutation",
@@ -1225,6 +1272,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "threads.usage": "read",
   "threads.contextBreakdown": "read",
   "secrets.respond": "mutation",
+  "secrets.attach": "mutation",
   "pullRequests.list": "read",
   "pullRequests.all": "read",
   "pullRequests.unlink": "mutation",
@@ -1282,8 +1330,14 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "routines.list": "read",
   "bots.items": "read",
   "bots.answer": "mutation",
+  "bots.connectors": "read",
+  "bots.connect": "mutation",
+  "bots.disconnect": "mutation",
+  "bots.allow": "mutation",
+  "bots.forget": "mutation",
   "artifacts.list": "read",
   "artifacts.file": "read",
+  "artifacts.preview": "read",
   "artifacts.export": "mutation",
   "artifacts.openSnapshot": "mutation",
   "artifacts.delete": "mutation",
@@ -1479,6 +1533,7 @@ export const PushEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("project.cloneProgress"), cloneId: Schema.String, progress: CloneProgress }),
   Schema.Struct({ type: Schema.Literal("projects.changed") }),
   Schema.Struct({ type: Schema.Literal("bot.items.changed"), projectId: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("bot.connectors.changed"), projectId: Schema.String }),
   Schema.Struct({
     type: Schema.Literal("worktree.setupNotice"),
     id: Schema.String,

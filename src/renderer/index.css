@@ -1050,6 +1050,37 @@
   }
 }
 
+@utility artifact-load-bar {
+  overflow: clip;
+  background: color-mix(in oklab, var(--working) 18%, transparent);
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    left: 0;
+    width: 45%;
+    border-radius: 9999px;
+    background: var(--working);
+    animation: artifact-load-bar 1.1s var(--ease-in-out) infinite;
+
+    @media (prefers-reduced-motion: reduce) {
+      width: 100%;
+      opacity: 0.45;
+      animation: none;
+    }
+  }
+}
+
+@keyframes artifact-load-bar {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(325%);
+  }
+}
+
 /*
  * The send button: a conic gradient of the theme's --send-a to --send-d, under a layer of Perlin grain
  * (feTurbulence fractalNoise). The gradient turns while the pointer is over it.

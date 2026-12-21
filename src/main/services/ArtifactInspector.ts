@@ -2,12 +2,18 @@ import { Context, Effect, Layer, Semaphore } from "effect"
 import type { ArtifactTheme } from "../../shared/artifactTheme.ts"
 
 export const INSPECTION_VIEWPORT = { width: 400, height: 720 } as const
+export const PREVIEW_VIEWPORT = { width: 640, height: 400 } as const
+
+export interface ArtifactScreenshot {
+  readonly data: Uint8Array
+  readonly mimeType: string
+}
 
 export interface ArtifactInspection {
   readonly errors: ReadonlyArray<string>
   readonly pageWidth: number
   readonly pastTheEdge: ReadonlyArray<string>
-  readonly screenshot: { readonly data: Uint8Array; readonly mimeType: string }
+  readonly screenshot: ArtifactScreenshot
 }
 
 export class ArtifactInspector extends Context.Service<
@@ -15,14 +21,25 @@ export class ArtifactInspector extends Context.Service<
   {
     readonly setTheme: (theme: ArtifactTheme) => Effect.Effect<void>
     readonly inspect: (id: string, entry: string) => Effect.Effect<ArtifactInspection | null>
+    readonly capturePreview: (
+      id: string,
+      entry: string,
+      scheme: "light" | "dark",
+    ) => Effect.Effect<ArtifactScreenshot | null>
   }
 >()("hinacode/ArtifactInspector") {}
 
 export type InspectPage = (id: string, entry: string, theme: ArtifactTheme | undefined) => Promise<ArtifactInspection>
+export type CapturePreviewPage = (
+  id: string,
+  entry: string,
+  scheme: "light" | "dark",
+  theme: ArtifactTheme | undefined,
+) => Promise<ArtifactScreenshot>
 
 const MAX_PAGES_RENDERING = 2
 
-export const layerWith = (inspectPage: InspectPage) =>
+export const layerWith = (inspectPage: InspectPage, capturePreviewPage?: CapturePreviewPage) =>
   Layer.sync(ArtifactInspector, () => {
     let theme: ArtifactTheme | undefined
     const rendering = Semaphore.makeUnsafe(MAX_PAGES_RENDERING)
@@ -37,12 +54,26 @@ export const layerWith = (inspectPage: InspectPage) =>
           rendering.withPermits(1),
           Effect.catch((cause) => Effect.as(Effect.logWarning("could not inspect artifact", id, cause), null)),
         ),
+      capturePreview: (id, entry, scheme) =>
+        capturePreviewPage === undefined
+          ? Effect.succeed(null)
+          : Effect.tryPromise(() => capturePreviewPage(id, entry, scheme, theme)).pipe(
+              Effect.uninterruptible,
+              rendering.withPermits(1),
+              Effect.catch((cause) =>
+                Effect.as(Effect.logWarning("could not capture artifact preview", id, cause), null),
+              ),
+            ),
     })
   })
 
 export const unavailable = Layer.succeed(
   ArtifactInspector,
-  ArtifactInspector.of({ setTheme: () => Effect.void, inspect: () => Effect.succeed(null) }),
+  ArtifactInspector.of({
+    setTheme: () => Effect.void,
+    inspect: () => Effect.succeed(null),
+    capturePreview: () => Effect.succeed(null),
+  }),
 )
 
 const bullet = (line: string) => `- ${line}`

@@ -28,11 +28,13 @@ const byScore = (items: ReadonlyArray<PaletteItem>, query: string): ReadonlyArra
   }).map((result) => ({ item: result.obj, result }))
 }
 
+const NO_MATCHES: ReadonlyArray<number> = []
+
 // FIXME: fuzzysort computes `indexes` on every read, so only shown items read them
 const highlight = ({ item, result }: Match): RankedItem => ({
   item,
-  titleMatches: result?.[0]?.indexes ?? [],
-  subtitleMatches: result?.[1]?.indexes ?? [],
+  titleMatches: result?.[0]?.indexes ?? NO_MATCHES,
+  subtitleMatches: result?.[1]?.indexes ?? NO_MATCHES,
 })
 
 export function rankPalette(
