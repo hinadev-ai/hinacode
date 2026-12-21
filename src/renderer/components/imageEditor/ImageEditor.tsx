@@ -157,7 +157,7 @@ function EditorShell({
   return (
     <DialogPrimitive.Root open disablePointerDismissal onOpenChange={(open, details) => open || onDismiss(details)}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-neutral-950/94 backdrop-blur-sm" />
+        <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-neutral-950/94" />
         <DialogPrimitive.Popup
           ref={popupRef}
           initialFocus={popupRef}

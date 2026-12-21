@@ -1,7 +1,7 @@
 import { Autocomplete } from "@base-ui/react/autocomplete"
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import { formatForDisplay, normalizeHotkey, useHotkeys } from "@tanstack/react-hotkeys"
-import { useDeferredValue, useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useCommandContext, useKeymap } from "../keybindings/useKeybindings.ts"
 import { type RankedItem, rankPalette } from "../palette/rank.ts"
 import { groupLabels, modeOf } from "../palette/modes.ts"
@@ -18,30 +18,49 @@ import { Dialog, DialogOverlay, DialogPortal } from "./ui/dialog.tsx"
 import { Kbd } from "./ui/kbd.tsx"
 import { CheckIcon, SearchIcon } from "@hinacode/icons"
 
-type SourceResult = ReturnType<PaletteSource["items"]>
+type AsyncResult = Promise<ReadonlyArray<PaletteItem>>
 
-function useSourceItems(sources: ReadonlyArray<PaletteSource>, query: string, ctx: PaletteContext) {
-  const results = sources.map((source) => source.items(query, ctx))
-  const [settled, setSettled] = useState<ReadonlyMap<SourceResult, ReadonlyArray<PaletteItem>>>(new Map())
+function usePaletteContext(): PaletteContext {
+  const commandContext = useCommandContext()
+  const keymap = useKeymap()
+  const threads = useThreads((state) => state.byId)
+  const clouds = useClouds()
+  const { appearance } = useClientSettings()
+  return { ...commandContext, keymap, threads, clouds, theme: appearance.theme }
+}
+
+function useStaticPaletteItems(sources: ReadonlyArray<PaletteSource>) {
+  const ctx = usePaletteContext()
+  return sources.flatMap((source) => {
+    if (source.usesQuery) return []
+    const result = source.items("", ctx)
+    return result instanceof Promise ? [] : result
+  })
+}
+
+function useQuerySourceItems(sources: ReadonlyArray<PaletteSource>, query: string, ctx: PaletteContext) {
+  const results = sources.flatMap((source) => (source.usesQuery ? [source.items(query, ctx)] : []))
+  const [settled, setSettled] = useState<ReadonlyMap<AsyncResult, ReadonlyArray<PaletteItem>>>(new Map())
+  const pending = results.filter((result): result is AsyncResult => result instanceof Promise && !settled.has(result))
 
   useEffect(() => {
+    if (pending.length === 0) return
     let current = true
-    for (const result of results) {
-      if (!(result instanceof Promise)) continue
-      void result.then((items) => {
+    for (const promise of pending) {
+      void promise.then((items) => {
         if (!current) return
         // oxlint-disable-next-line hinacode/no-promise-state-in-effect -- sync sources show at once and async ones join as they settle; Suspense would hold every keystroke for the slowest source.
         setSettled((previous) =>
-          previous.has(result)
+          previous.has(promise)
             ? previous
-            : new Map([...previous].filter(([key]) => results.includes(key))).set(result, items),
+            : new Map([...previous].filter(([key]) => results.includes(key))).set(promise, items),
         )
       })
     }
     return () => {
       current = false
     }
-  }, [results])
+  }, [pending, results])
 
   return results.flatMap((result) => (result instanceof Promise ? (settled.get(result) ?? []) : result))
 }
@@ -102,24 +121,36 @@ function PaletteResult({ entry, onChoose }: { entry: RankedItem; onChoose: (item
 
 function PaletteBody({ onChoose }: { onChoose: (item: PaletteItem, remember: boolean) => void }) {
   const query = usePalette((state) => state.query)
-  const recent = usePalette((state) => state.recent)
-  const commandContext = useCommandContext()
-  const keymap = useKeymap()
-  const threads = useThreads((state) => state.byId)
-  const clouds = useClouds()
-  const { appearance } = useClientSettings()
-  const ctx = { ...commandContext, keymap, threads, clouds, theme: appearance.theme }
-
   const { mode, query: modeQuery } = modeOf(query)
-  const search = useDeferredValue(modeQuery)
-  const items = useSourceItems(mode.sources, search, ctx)
-  const ranked = mode.rank ? mode.rank(items, search) : rankPalette(items, search, recent)
-  const order = search === "" ? mode.groupOrder : undefined
+  return <PaletteModeView mode={mode} query={query} modeQuery={modeQuery} onChoose={onChoose} />
+}
+
+function PaletteModeView({
+  mode,
+  query,
+  modeQuery,
+  onChoose,
+}: {
+  mode: ReturnType<typeof modeOf>["mode"]
+  query: string
+  modeQuery: string
+  onChoose: (item: PaletteItem, remember: boolean) => void
+}) {
+  const recent = usePalette((state) => state.recent)
+  const ctx = usePaletteContext()
+
+  const sources = mode.sources
+  const remember = mode.rank === undefined
+  const staticItems = useStaticPaletteItems(sources)
+  const queryItems = useQuerySourceItems(sources, modeQuery, ctx)
+  const items = queryItems.length === 0 ? staticItems : [...staticItems, ...queryItems]
+  const ranked = mode.rank ? mode.rank(items, modeQuery) : rankPalette(items, modeQuery, recent)
+  const order = modeQuery === "" ? mode.groupOrder : undefined
   const groups = order ? ranked.toSorted((a, b) => order.indexOf(a.group) - order.indexOf(b.group)) : ranked
-  const choose = (item: PaletteItem) => onChoose(item, mode.rank === undefined)
+  const choose = (item: PaletteItem) => onChoose(item, remember)
   useHotkeys(
     mode.runsChords
-      ? items.flatMap((item) =>
+      ? staticItems.flatMap((item) =>
           item.chord ? [{ hotkey: normalizeHotkey(item.chord), callback: () => choose(item) }] : [],
         )
       : [],

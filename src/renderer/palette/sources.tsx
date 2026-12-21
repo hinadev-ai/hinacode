@@ -217,6 +217,7 @@ const threadFiles = (threadId: string, ctx: PaletteContext) => {
 
 export const filesSource: PaletteSource = {
   group: "files",
+  usesQuery: true,
   items: (query, ctx) => (ctx.threadId && query.trim() !== "" ? threadFiles(ctx.threadId, ctx) : []),
 }
 

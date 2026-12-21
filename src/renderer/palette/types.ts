@@ -28,6 +28,7 @@ export interface PaletteContext extends CommandContext {
 
 export interface PaletteSource {
   readonly group: PaletteGroup
+  readonly usesQuery?: boolean
   readonly items: (
     query: string,
     ctx: PaletteContext,
