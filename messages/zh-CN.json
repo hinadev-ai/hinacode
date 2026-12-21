@@ -298,6 +298,34 @@
   "secret_request_save": "保存",
   "secret_request_decline": "拒绝",
   "secret_request_hint": "会保存到智能体可读取的文件，不会发送到对话中。",
+  "secret_paste_title": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "这看起来像机密信息",
+        "countPlural=other": "这些看起来像机密信息"
+      }
+    }
+  ],
+  "secret_paste_name": "{masked} 的名称",
+  "secret_paste_save": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "保存为机密",
+        "countPlural=other": "保存为机密"
+      }
+    }
+  ],
+  "secret_paste_keep": "保留为文本",
+  "secret_name_invalid": "请使用字母、数字、连字符和下划线，最多 64 个字符。",
+  "secret_name_taken": "已有其他机密使用这个名称。",
+  "secret_attach": "添加机密",
+  "secret_attach_name": "名称",
+  "secret_attach_value": "值",
+  "secret_attach_save": "添加",
   "common_retry": "重试",
   "thread_worktree_label": "在新的工作树中运行",
   "panel_label": "对话详情",

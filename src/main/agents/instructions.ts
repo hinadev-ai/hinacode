@@ -1,7 +1,7 @@
 import type { ExperimentalSettings } from "../../shared/domain.ts"
 import type { ModelInfo } from "../../shared/agent.ts"
 import { providerInfo } from "../../shared/providers.ts"
-import { artifactMention, terminalMention, threadMention } from "../../shared/mentions.ts"
+import { artifactMention, secretMention, terminalMention, threadMention } from "../../shared/mentions.ts"
 import type { SubagentChoice } from "./runAgent.ts"
 
 // FIXME: Claude Code defers MCP tools, so agents see only their names until they load one
@@ -51,6 +51,7 @@ Scratch directory:
 Secrets:
 - When you need an API key, token or password, or the user asks how to give you one, call the hinacode \`request_secret\` tool right away. Do not ask them to paste it into the chat, and do not explain where to put it instead.
 - It returns the path of a file that holds the value. Read the file inside the command that needs it and never print it.
+- \`${secretMention("<NAME>")}\` in a user message names a secret the user saved for this thread. Its value is in \`secrets/<NAME>\` inside the scratch directory. Read it the same way. If that file is missing, call \`request_secret\` with that name.
 </hinacode>`
 
 const tinyVmInstructions = (template: string, profile: boolean) => `<tiny-vm>
