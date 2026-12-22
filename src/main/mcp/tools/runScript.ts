@@ -6,7 +6,15 @@ import * as McpTool from "./tool.ts"
 
 const SCRIPT_LIMITS = { timeoutMs: RUN_SCRIPT_TIMEOUT_MINUTES * 60_000, callTimeoutMs: 2 * 60_000 }
 
-const WAITS_UNTIL_DEADLINE = new Set([RUN_AGENT_TOOL, WAIT_AGENT_TOOL, "request_secret", "review_changes", "vm_exec"])
+const WAITS_UNTIL_DEADLINE = new Set([
+  RUN_AGENT_TOOL,
+  WAIT_AGENT_TOOL,
+  "wait_for_thread",
+  "request_secret",
+  "review_changes",
+  "vm_exec",
+  "vm_hand_over",
+])
 
 export const ScriptTools = Toolkit.make(
   McpTool.make(RUN_SCRIPT_TOOL, {

@@ -221,7 +221,7 @@ export function ApprovalCard({
             placeholderTextColor={theme.textMuted}
             style={[styles.answer, { color: theme.text, backgroundColor: theme.surface, borderColor: theme.border }]}
           />
-          {moreShown && (
+          {moreShown && request.allowForSession !== false && (
             <Button
               testID="approval-allow-session"
               label={copy("mobile_chat_allow_session")}
