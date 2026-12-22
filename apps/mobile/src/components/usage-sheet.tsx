@@ -40,6 +40,18 @@ interface RefreshTarget {
   readonly accountId?: string | null
 }
 
+interface RefreshState {
+  readonly serverId: string | undefined
+  readonly fresh: {
+    readonly over: readonly AccountLimits[] | undefined
+    readonly value: readonly AccountLimits[]
+  } | null
+  readonly refreshing: string | null
+  readonly error: string | null
+}
+
+const notRefreshed: RefreshState = { serverId: undefined, fresh: null, refreshing: null, error: null }
+
 const refreshKeyOf = (target?: RefreshTarget) => {
   if (target === undefined) return "all"
   if (target.accountId === undefined) return `provider:${target.provider}`
@@ -104,18 +116,19 @@ export function UsageSheet({
   onClose: () => void
   initialServerId?: string
 }) {
+  return open ? <OpenUsageSheet onClose={onClose} initialServerId={initialServerId} /> : null
+}
+
+function OpenUsageSheet({ onClose, initialServerId }: { onClose: () => void; initialServerId?: string }) {
   const servers = useConnection((state) => state.servers)
   const [chosen, setChosen] = useState<string | null>(initialServerId ?? null)
   const server =
-    servers.find((entry) => entry.id === (chosen ?? initialServerId)) ??
+    servers.find((entry) => entry.id === chosen) ??
     servers.find((entry) => entry.status === "connected") ??
     servers[0]
 
-  if (!open) return null
   return (
     <UsageSheetContent
-      key={server?.id ?? "none"}
-      open={open}
       onClose={onClose}
       serverId={server?.id}
       serverStatus={server?.status}
@@ -137,13 +150,11 @@ export function UsageSheet({
 }
 
 function UsageSheetContent({
-  open,
   onClose,
   serverId,
   serverStatus,
   serverPicker,
 }: {
-  open: boolean
   onClose: () => void
   serverId: string | undefined
   serverStatus: ConnectionStatus | undefined
@@ -163,12 +174,9 @@ function UsageSheetContent({
   const settings = Option.getOrElse(AsyncResult.value(useAtomValue(settingsQuery)), () => defaultSettings)
   const loaded = asLoaded(result)
 
-  const [fresh, setFresh] = useState<{
-    readonly over: readonly AccountLimits[] | undefined
-    readonly value: readonly AccountLimits[]
-  } | null>(null)
-  const [refreshing, setRefreshing] = useState<string | null>(null)
-  const [refreshError, setRefreshError] = useState<string | null>(null)
+  // FIXME: iOS drops a Modal presented while another is dismissing, so a key per server would close the sheet. The refresh state names its server instead.
+  const [refresh, setRefresh] = useState<RefreshState>(notRefreshed)
+  const { fresh, refreshing, error: refreshError } = refresh.serverId === serverId ? refresh : notRefreshed
   const [now, setNow] = useState(() => Date.now())
 
   useEffect(() => {
@@ -181,9 +189,10 @@ function UsageSheetContent({
 
   const runRefresh = (target?: RefreshTarget) => {
     if (!connected || refreshing !== null) return
-    const key = refreshKeyOf(target)
-    setRefreshing(key)
-    setRefreshError(null)
+    const started: RefreshState = { serverId, fresh, refreshing: refreshKeyOf(target), error: null }
+    setRefresh(started)
+    const settle = (change: Partial<RefreshState>) =>
+      setRefresh((current) => (current === started ? { ...started, refreshing: null, ...change } : current))
     const payload =
       target === undefined
         ? {}
@@ -192,15 +201,10 @@ function UsageSheetContent({
           : { provider: target.provider, accountId: target.accountId }
     void call("limits.refresh", payload, { server: serverId })
       .then((next) => {
-        setFresh({ over: loadedValue, value: next })
+        settle({ fresh: { over: loadedValue, value: next } })
         reload()
       })
-      .catch((cause) => {
-        setRefreshError(errorText(cause))
-      })
-      .finally(() => {
-        setRefreshing((current) => (current === key ? null : current))
-      })
+      .catch((cause) => settle({ error: errorText(cause) }))
   }
 
   const leading = (
@@ -254,7 +258,7 @@ function UsageSheetContent({
   return (
     <Sheet
       title={copy("usage_title")}
-      open={open}
+      open
       onClose={onClose}
       leading={leading}
       header={serverPicker}
