@@ -1965,6 +1965,7 @@
   "mobile_settings_model_sheet_title": "{agent} models",
   "mobile_settings_models": "Models",
   "mobile_settings_models_shown": "Shown in picker",
+  "mobile_settings_model_show_in_picker": "Show {model} in the picker",
   "mobile_settings_models_loading": "Loading models",
   "mobile_settings_models_failed": "Could not list models: {message}",
   "mobile_settings_archiving": "Archiving",

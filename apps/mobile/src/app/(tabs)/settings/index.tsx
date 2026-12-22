@@ -5,7 +5,7 @@ import { useAtomMount, useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import { Cause, Effect, Option } from "effect"
 import { AsyncResult, Atom } from "effect/reactivity"
 import Constants from "expo-constants"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { router } from "expo-router"
 import { AppState, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import { forgetServer, renameServer } from "@/lib/start-app"
@@ -222,16 +222,24 @@ function useDesktopSettings(server: string | undefined) {
   const loadError = AsyncResult.isFailure(result) && !result.waiting ? errorText(Cause.squash(result.cause)) : null
   const [written, setWritten] = useState<{ readonly over: Settings | null; readonly settings: Settings } | null>(null)
   const [writeError, setWriteError] = useState<string | null>(null)
+  const latestWrite = useRef(0)
   const settings = written !== null && written.over === loaded ? written.settings : loaded
   const show = (next: Settings) => setWritten({ over: loaded, settings: next })
 
   const write = (previous: Settings, patch: SettingsPatch) => {
+    const id = ++latestWrite.current
     show(applySettingsPatch(previous, patch))
     setWriteError(null)
-    call("settings.set", patch, { server }).then(show, (cause) => {
-      show(previous)
-      setWriteError(errorText(cause))
-    })
+    call("settings.set", patch, { server }).then(
+      (next) => {
+        if (id === latestWrite.current) show(next)
+      },
+      (cause) => {
+        if (id !== latestWrite.current) return
+        show(previous)
+        setWriteError(errorText(cause))
+      },
+    )
   }
 
   return { settings, loadError, writeError, retry, write }
@@ -348,7 +356,10 @@ function ServerPreferences({ server }: { server: Server | undefined }) {
             model={settings.defaultModel[provider]}
             server={server?.id}
             disabled={offline}
-            onPress={() => setPicking(provider)}
+            onPress={() => {
+              retry()
+              setPicking(provider)
+            }}
           />
         ))}
       </SettingsGroup>
@@ -373,6 +384,7 @@ function ServerPreferences({ server }: { server: Server | undefined }) {
           provider={picking}
           current={settings.defaultModel[picking]}
           preset={settings.modelPresets[picking]}
+          writeError={writeError}
           server={server?.id}
           onPick={(id) => pickModel(picking, id)}
           onShow={(listed, id, show) => showModel(picking, listed, id, show)}
@@ -434,6 +446,7 @@ function ModelSheet({
   provider,
   current,
   preset,
+  writeError,
   server,
   onPick,
   onShow,
@@ -442,6 +455,7 @@ function ModelSheet({
   provider: ProviderId
   current: string | null
   preset: readonly string[]
+  writeError: string | null
   server: string | undefined
   onPick: (id: string | null) => void
   onShow: (listed: readonly string[], id: string, show: boolean) => void
@@ -455,6 +469,9 @@ function ModelSheet({
   const failure = AsyncResult.isFailure(loading) && !loading.waiting ? errorText(Cause.squash(loading.cause)) : null
   return (
     <Sheet title={copy("mobile_settings_model_sheet_title", { agent })} open onClose={onClose} fit>
+      {writeError !== null && (
+        <Notice tone="danger" text={copy("mobile_settings_save_failed", { message: writeError })} />
+      )}
       <Section title={copy("mobile_settings_default_model")}>
         <OptionRow
           label={copy("mobile_settings_agent_default")}
@@ -472,7 +489,12 @@ function ModelSheet({
         ))}
       </Section>
       {models !== undefined && models.length > 1 && (
-        <ShownModels models={models} preset={preset} onShow={onShow} />
+        <ShownModels
+          models={models}
+          preset={preset}
+          disabled={!AsyncResult.isSuccess(loading) || loading.waiting}
+          onShow={onShow}
+        />
       )}
       {failure !== null ? (
         <LoadFailed
@@ -494,10 +516,12 @@ function ModelSheet({
 function ShownModels({
   models,
   preset,
+  disabled,
   onShow,
 }: {
   models: readonly ModelInfo[]
   preset: readonly string[]
+  disabled: boolean
   onShow: (listed: readonly string[], id: string, show: boolean) => void
 }) {
   const listed = models.map((model) => model.id)
@@ -511,8 +535,9 @@ function ShownModels({
             key={model.id}
             role="checkbox"
             label={model.label}
+            accessibilityLabel={copy("mobile_settings_model_show_in_picker", { model: model.label })}
             selected={checked}
-            disabled={checked && shown.size === 1}
+            disabled={disabled || (checked && shown.size === 1)}
             onPress={() => onShow(listed, model.id, !checked)}
           />
         )

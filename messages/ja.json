@@ -1866,6 +1866,7 @@
   "mobile_settings_model_sheet_title": "{agent} のモデル",
   "mobile_settings_models": "モデル",
   "mobile_settings_models_shown": "セレクターに表示",
+  "mobile_settings_model_show_in_picker": "{model} をセレクターに表示",
   "mobile_settings_models_loading": "モデルを読み込み中",
   "mobile_settings_models_failed": "モデルを取得できませんでした: {message}",
   "mobile_settings_archiving": "アーカイブ",
