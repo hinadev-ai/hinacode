@@ -160,6 +160,7 @@ interface World {
   neverConnects: boolean
   changeWhileFallingAsleep: (() => void) | null
   messageWaits: boolean
+  startsDuringSweep: boolean
   onImport: (() => void) | null
   readonly sleeping: Set<string>
   readonly removed: Array<string>
@@ -226,6 +227,7 @@ const run = async <A, E>(
       neverConnects: false,
       changeWhileFallingAsleep: null,
       messageWaits: false,
+      startsDuringSweep: false,
       onImport: null,
       sleeping: new Set(),
       removed: [],
@@ -242,12 +244,16 @@ const run = async <A, E>(
       )
     const fakes = Layer.mergeAll(
       Layer.succeed(Environments, {
-        list: Effect.sync(() => ({
-          clouds: [
-            { id: ENV, status: world.connected ? "connected" : "offline" },
-            { id: OTHER_ENV, status: world.sleeping.has(OTHER_ENV) ? "offline" : "connected" },
-          ],
-        })),
+        list: Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          if (world.startsDuringSweep) yield* sql`UPDATE sandbox_machine SET phase = 'ready'`
+          return {
+            clouds: [
+              { id: ENV, status: world.connected ? "connected" : "offline" },
+              { id: OTHER_ENV, status: world.sleeping.has(OTHER_ENV) ? "offline" : "connected" },
+            ],
+          }
+        }),
         hasWaitingMutation: () => Effect.sync(() => world.messageWaits),
         sleeping: Effect.sync(() => new Set(world.sleeping)),
         forward,
@@ -981,6 +987,19 @@ describe("a sandbox left behind", () => {
           yield* SandboxRecords.use((records) => Effect.sync(() => records.inHand.add(LINK)))
           yield* keeper.sweep
           expect(fake.sandboxIds()).toEqual([SANDBOX])
+        }),
+      { phase: "starting" },
+    ))
+
+  it("is left alone when its start finishes while the sweep is on its way to it", () =>
+    run(
+      ({ keeper, world, fake, record }) =>
+        Effect.gen(function* () {
+          world.startsDuringSweep = true
+          yield* keeper.sweep
+          expect(fake.sandboxIds()).toEqual([SANDBOX])
+          expect(world.removed).toEqual([])
+          expect(yield* record).toMatchObject({ phase: "ready" })
         }),
       { phase: "starting" },
     ))

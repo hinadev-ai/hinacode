@@ -692,6 +692,21 @@ describe("a bot with threads on another machine", () => {
     expect(unknown).toEqual({ isError: true, text: "Thread nowhere does not exist." })
   })
 
+  test("on a cloud renames a desktop thread through the hub, but cannot change its access", async () => {
+    const worker = result(await invoke("threads.create", { projectId: desktopProject, accessMode: "supervised" })).id
+    const there = () => desktop.runPromise(Threads.use((threads) => threads.get(worker)))
+    const manage = (args: Record<string, unknown>) =>
+      callAs(cloud, secondBot, "manage_thread", { threadId: worker, ...args })
+
+    expect(await manage({ action: "rename", title: "Renamed" })).toMatchObject({ isError: false })
+    expect(await manage({ action: "switch_model", accessMode: "full" })).toEqual({
+      isError: true,
+      text: "Only a machine paired with that thread's machine can change its access. Try it from the desktop.",
+    })
+    expect(await there()).toMatchObject({ title: "Renamed", accessMode: "supervised" })
+    await desktop.runPromise(Threads.use((threads) => threads.remove(worker)))
+  })
+
   test("cannot reach another machine's bot", async () => {
     expect((await callAs(desktop, bot, "send_to_thread", { threadId: secondBot, prompt: "x" })).isError).toBe(true)
   })
