@@ -1,6 +1,6 @@
 import { useAtomSet } from "@effect/atom-react"
 import { useState } from "react"
-import { BOAT_AUTO_STOP_RANGE, type SandboxSettings } from "../../../shared/domain.ts"
+import { BOAT_AUTO_STOP_RANGE, type SandboxSettings, STOP_AFTER_IDLE_RANGE } from "../../../shared/domain.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
 import { updateSettingsAtom } from "../../lib/rpc.ts"
 import { useSettings } from "../../lib/settings.ts"
@@ -73,6 +73,14 @@ function CloudThreadFields({ options }: { options: ConfiguredBoatOptions }) {
           onChange={(name) => save({ environment: name || null })}
         />
       </Field>
+      <WholeNumberField
+        id="cloud-threads-stop-after-idle"
+        label={m.cloud_threads_stop_after_idle()}
+        unit={m.cloud_threads_minutes()}
+        range={STOP_AFTER_IDLE_RANGE}
+        value={sandboxes.stopAfterIdleMinutes}
+        onSave={(stopAfterIdleMinutes) => save({ stopAfterIdleMinutes })}
+      />
       <WholeNumberField
         id="cloud-threads-auto-stop"
         label={m.boat_machine_auto_stop()}

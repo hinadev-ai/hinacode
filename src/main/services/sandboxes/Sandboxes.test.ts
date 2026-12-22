@@ -6,15 +6,13 @@ import { Effect, Layer, Schema } from "effect"
 import { SqlClient } from "effect/sql"
 import { describe, expect, it } from "vitest"
 import * as Db from "../../db/client.ts"
-import { type PushEvent, type RpcMethod, RpcMethods } from "../../../shared/contract.ts"
+import { type RpcMethod, RpcMethods } from "../../../shared/contract.ts"
 import type {
   BoatMachineCreate,
   Environment,
   RelayAccountStatus,
   RelayStatus,
-  SandboxProvider,
   SandboxThread,
-  SandboxUse,
   Thread,
 } from "../../../shared/domain.ts"
 import { encodeKey, generateKeyPair } from "../../../shared/noise.ts"
@@ -22,7 +20,8 @@ import { parsePairingUrl } from "../../../shared/remote.ts"
 import { DEFAULT_RELAY_SERVICE_URL } from "../../remote/relay.ts"
 import { layer as boatLayer } from "../boat/Boat.ts"
 import { API_KEY, type FakeBoat, withFake } from "../boat/testing.ts"
-import { type CloudHooks, Environments, type ForwardedCall } from "../Environments.ts"
+import { Environments, type ForwardedCall } from "../Environments.ts"
+import { makeEventsLayer } from "../Events.ts"
 import { Projects } from "../Projects.ts"
 import * as Settings from "../Settings.ts"
 import { layer as instaboxLayer } from "../instabox/Instabox.ts"
@@ -34,7 +33,11 @@ import {
 } from "../instabox/testing.ts"
 import { RelayAccount } from "../RelayAccount.ts"
 import * as Secrets from "../Secrets.ts"
+import { SourceControl } from "../SourceControl.ts"
+import { ThreadTransfer } from "../ThreadTransfer.ts"
 import { decodeTar } from "../tinyVm/tar.ts"
+import { layer as recordsLayer } from "./records.ts"
+import { layer as keeperLayer } from "./SandboxKeeper.ts"
 import { Sandboxes, layer as sandboxesLayer } from "./Sandboxes.ts"
 
 const HOST_KEY = encodeKey(generateKeyPair().publicKey)
@@ -100,7 +103,6 @@ interface FakeCloud {
   readonly approvedLinks: Array<string>
   failing: RpcMethod | null
   failureTag: string
-  hooks: CloudHooks | null
   threads: ReadonlyArray<Partial<Thread>>
   relayStatus: RelayStatus
   approveResult: boolean
@@ -149,15 +151,6 @@ const insertEnvironment = (id: string, name: string) =>
     ),
   ).pipe(Effect.orDie)
 
-const linkSandbox = (provider: SandboxProvider, sandboxId: string, use: SandboxUse) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient
-    yield* insertEnvironment(CLOUD_ID, sandboxId)
-    yield* sql`INSERT INTO sandbox_machine ${sql.insert({ environmentId: CLOUD_ID, provider, sandboxId, use })}`.pipe(
-      Effect.orDie,
-    )
-  })
-
 const fakeEnvironments = (cloud: FakeCloud) =>
   Layer.effect(
     Environments,
@@ -203,10 +196,9 @@ const fakeEnvironments = (cloud: FakeCloud) =>
             yield* sql`DELETE FROM environment WHERE id = ${id}`.pipe(Effect.orDie)
           }),
         reconnect: (id: string) => Effect.sync(() => void cloud.reconnected.push(id)),
-        hook: (hooks: CloudHooks) =>
-          Effect.sync(() => {
-            cloud.hooks = hooks
-          }),
+        list: Effect.succeed({ clouds: [] }),
+        sleeping: Effect.succeed(new Set<string>()),
+        hook: () => Effect.void,
       } as unknown as typeof Environments.Service)
     }),
   )
@@ -261,15 +253,19 @@ const runSandboxes = <A, E>(
     approvedLinks: [],
     failing: null,
     failureTag: "Failed",
-    hooks: null,
     threads: [],
     relayStatus: options.relayStatus ?? { state: "off" },
     approveResult: options.approveResult ?? true,
     onApproveLink: options.onApproveLink,
   }
   const layer = sandboxesLayer(env).pipe(
+    Layer.provide(keeperLayer),
+    Layer.provideMerge(recordsLayer),
     Layer.provide(
       Layer.mergeAll(
+        Layer.mock(SourceControl, {}),
+        Layer.mock(ThreadTransfer, {}),
+        makeEventsLayer(() => {}),
         fakeEnvironments(cloud),
         fakeRelayAccount(options.relayAccount ?? { state: "signedOut" }, cloud),
         boatLayer(env, { pollSeconds: 0.01 }),
@@ -282,13 +278,20 @@ const runSandboxes = <A, E>(
     Layer.provideMerge(Db.layer(":memory:")),
     Layer.provide(Layer.mergeAll(NodeServices.layer, Secrets.noKeyring)),
   )
-  return Effect.runPromise(Sandboxes.use((sandboxes) => use(sandboxes, cloud)).pipe(Effect.provide(layer))).then(
-    (result) => ({ result, added: cloud.added, cloud }),
+  const seedProjects = Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.forEach(
+      localProjects,
+      ({ id, name }) =>
+        sql`INSERT INTO project ${sql.insert({ id, name, rootPath: `/repo/${name}`, createdAt: "2026-11-07T00:00:00.000Z", updatedAt: "2026-11-07T00:00:00.000Z" })}`,
+    ),
   )
+  return Effect.runPromise(
+    Effect.andThen(
+      seedProjects,
+      Sandboxes.use((sandboxes) => use(sandboxes, cloud)),
+    ).pipe(Effect.provide(layer)),
+  ).then((result) => ({ result, added: cloud.added, cloud }))
 }
-
-const settledPush = (fields: Partial<Thread>) =>
-  ({ type: "thread.updated", thread: threadOf(fields) }) as unknown as PushEvent
 
 const installScript = (commands: ReadonlyArray<string>) =>
   commands.find((command) => command.includes("hinacode pair")) ?? ""
@@ -654,68 +657,6 @@ describe("Sandboxes on boat", () => {
       expect(fake.createBodies).toEqual([])
     })
   })
-
-  it("stops a thread's sandbox when settling it from the desktop answers", async () => {
-    await withFake(async (fake) => {
-      fake.seedSandbox("sb-thread", "ready", { hinacode: "thread" })
-      await runSandboxes(boatEnv(fake), (_, stub) =>
-        Effect.gen(function* () {
-          yield* linkSandbox("boat", "sb-thread", "thread")
-          stub.threads = [{ settledAt: "2026-11-07T01:00:00.000Z" }]
-          yield* stub.hooks!.answered(CLOUD_ID, "threads.update")
-          expect(fake.stopped).toEqual([])
-          yield* stub.hooks!.answered(CLOUD_ID, "threads.settle")
-          expect(fake.stopped).toEqual(["sb-thread"])
-        }),
-      )
-    })
-  })
-
-  it("stops a thread's sandbox once every started thread on it is settled", async () => {
-    await withFake(async (fake) => {
-      fake.seedSandbox("sb-thread", "ready", { hinacode: "thread" })
-      await runSandboxes(boatEnv(fake), (_, cloud) =>
-        Effect.gen(function* () {
-          yield* linkSandbox("boat", "sb-thread", "thread")
-          cloud.threads = [{ settledAt: "2026-11-07T01:00:00.000Z" }, { id: "other", status: "running" }]
-          yield* cloud.hooks!.pushed(CLOUD_ID, settledPush({ settledAt: "2026-11-07T01:00:00.000Z" }))
-          expect(fake.stopped).toEqual([])
-          cloud.threads = [
-            { settledAt: "2026-11-07T01:00:00.000Z" },
-            { id: "archived", status: "archived" },
-            { id: "draft", status: "draft" },
-          ]
-          yield* cloud.hooks!.pushed(CLOUD_ID, settledPush({ settledAt: "2026-11-07T01:00:00.000Z" }))
-          expect(fake.stopped).toEqual(["sb-thread"])
-        }),
-      )
-    })
-  })
-
-  it("leaves a machine added in settings running when its threads settle", async () => {
-    await withFake(async (fake) => {
-      fake.seedSandbox("sb-thread", "ready", { hinacode: "machine" })
-      await runSandboxes(boatEnv(fake), (_, cloud) =>
-        Effect.gen(function* () {
-          yield* linkSandbox("boat", "sb-thread", "machine")
-          cloud.threads = [{ settledAt: "2026-11-07T01:00:00.000Z" }]
-          yield* cloud.hooks!.pushed(CLOUD_ID, settledPush({ settledAt: "2026-11-07T01:00:00.000Z" }))
-        }),
-      )
-      expect(fake.stopped).toEqual([])
-    })
-  })
-
-  it("resumes a stopped thread sandbox when a message is sent to it", async () => {
-    await withFake(async (fake) => {
-      fake.seedSandbox("sb-thread", "archived", { hinacode: "thread" })
-      const { cloud } = await runSandboxes(boatEnv(fake), (_, stub) =>
-        Effect.andThen(linkSandbox("boat", "sb-thread", "thread"), stub.hooks!.offlineMutation(CLOUD_ID)),
-      )
-      expect(fake.resumed).toEqual([{}])
-      expect(cloud.reconnected).toEqual([CLOUD_ID])
-    })
-  })
 })
 
 describe("Sandboxes on InstaBox", () => {
@@ -759,6 +700,7 @@ describe("Sandboxes on InstaBox", () => {
             memoryMiB: 8192,
             use: "machine",
             environmentId: environment.id,
+            kept: null,
           },
         ],
       })

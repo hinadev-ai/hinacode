@@ -3758,6 +3758,8 @@
   "cloud_threads_title": "云端线程",
   "cloud_threads_description": "在 boat.dev 上运行的线程从这里启动。",
   "cloud_threads_environment_default": "账户默认",
+  "cloud_threads_stop_after_idle": "空闲多久后停止",
+  "cloud_threads_minutes": "分钟",
   "sandboxes_loading": "正在检查 {provider}…",
   "sandboxes_no_key": "没有 API 密钥",
   "sandboxes_count": [
@@ -3788,6 +3790,38 @@
   "sandboxes_size": "{cpus} vCPU，{memory} GB",
   "sandboxes_machine": "机器：{name}",
   "sandboxes_orphan": "没有对应线程",
+  "sandboxes_kept_work": "因仍有{work}而保留。",
+  "sandboxes_kept_failed": "已保留。{message}",
+  "sandboxes_work_files": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} 个已更改的文件",
+        "countPlural=other": "{count} 个已更改的文件"
+      }
+    }
+  ],
+  "sandboxes_work_commits": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} 个未推送的提交",
+        "countPlural=other": "{count} 个未推送的提交"
+      }
+    }
+  ],
+  "sandboxes_work_stashes": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} 个贮藏",
+        "countPlural=other": "{count} 个贮藏"
+      }
+    }
+  ],
   "sandboxes_machine_not_connected": "机器，未连接",
   "sandboxes_start": "启动",
   "sandboxes_stop": "停止",

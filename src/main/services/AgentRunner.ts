@@ -433,18 +433,18 @@ const make = Effect.gen(function* () {
   const projects = yield* Projects
   const fs = yield* FileSystem.FileSystem
   const activeWorkspace = yield* makeActiveWorkspace
+  const restoreWorkspace = (threadId: string) =>
+    threads.get(threadId).pipe(
+      Effect.flatMap(({ worktreeId, status }) =>
+        worktreeId === null || status === "archived" ? Effect.void : Effect.asVoid(worktrees.restore(worktreeId)),
+      ),
+      Effect.andThen(activeWorkspace(threadId)),
+    )
   const restoredWorkspace = (threadId: string) =>
     activeWorkspace(threadId).pipe(
-      Effect.catchTag("FolderMissingError", (missing) =>
-        threads
-          .get(threadId)
-          .pipe(
-            Effect.flatMap(({ worktreeId }) =>
-              worktreeId === null
-                ? Effect.fail(missing)
-                : worktrees.restore(worktreeId).pipe(Effect.andThen(activeWorkspace(threadId))),
-            ),
-          ),
+      Effect.catchTag("FolderMissingError", () => Effect.succeed(null)),
+      Effect.flatMap((workspace) =>
+        workspace === null || workspace.worktreeRemoved ? restoreWorkspace(threadId) : Effect.succeed(workspace),
       ),
     )
 

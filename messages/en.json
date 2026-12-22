@@ -3794,6 +3794,8 @@
   "cloud_threads_title": "Cloud threads",
   "cloud_threads_description": "What a thread on boat.dev starts from.",
   "cloud_threads_environment_default": "Account default",
+  "cloud_threads_stop_after_idle": "Stop when idle for",
+  "cloud_threads_minutes": "minutes",
   "sandboxes_loading": "Checking {provider}…",
   "sandboxes_no_key": "No API key",
   "sandboxes_count": [
@@ -3824,6 +3826,38 @@
   "sandboxes_size": "{cpus} vCPU, {memory} GB",
   "sandboxes_machine": "Machine: {name}",
   "sandboxes_orphan": "No thread here",
+  "sandboxes_kept_work": "Kept with {work}.",
+  "sandboxes_kept_failed": "Kept. {message}",
+  "sandboxes_work_files": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} changed file",
+        "countPlural=other": "{count} changed files"
+      }
+    }
+  ],
+  "sandboxes_work_commits": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} unpushed commit",
+        "countPlural=other": "{count} unpushed commits"
+      }
+    }
+  ],
+  "sandboxes_work_stashes": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} stash",
+        "countPlural=other": "{count} stashes"
+      }
+    }
+  ],
   "sandboxes_machine_not_connected": "Machine, not connected",
   "sandboxes_start": "Start",
   "sandboxes_stop": "Stop",

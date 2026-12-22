@@ -481,6 +481,60 @@ describe("desktop environments", () => {
     expect(onCloud?.title).toBe("sent while offline")
   })
 
+  test("a sleeping cloud answers what it last said, also after a restart, until something wakes it", async () => {
+    const calls: ReadonlyArray<ForwardedCall> = [
+      { method: "projects.list", payload: undefined },
+      { method: "threads.transcript", payload: { threadId: cloudThread } },
+      { method: "threads.list", payload: undefined },
+    ]
+    const sleep = (isStillAtRest: () => boolean) =>
+      desktop.runPromise(Environments.use((environments) => environments.sleep(cloudId, calls, isStillAtRest)))
+    const sleeping = () => desktop.runPromise(Environments.use((environments) => environments.sleeping))
+    const transcript = result(await invoke("threads.transcript", { threadId: cloudThread }))
+
+    expect(await sleep(() => false)).toBe(false)
+    expect([...(await sleeping())]).toStrictEqual([])
+
+    expect(await sleep(() => true)).toBe(true)
+    expect([...(await sleeping())]).toStrictEqual([cloudId])
+    expect(result(await invoke("threads.list", undefined)).map(({ id }) => id)).toContain(cloudThread)
+    expect(result(await invoke("projects.list", undefined)).map(({ name }) => name)).toStrictEqual(["here", "there"])
+    expect(result(await invoke("threads.transcript", { threadId: cloudThread }))).toStrictEqual(transcript)
+    expect(failure(await invoke("settings.get", undefined, cloudId))).toMatchObject({
+      tag: "EnvironmentOffline",
+      message: expect.stringContaining("Send the thread a message"),
+    })
+
+    const restarted = ManagedRuntime.make(makeDesktop(join(dir, "desktop", "hinacode.sqlite")))
+    try {
+      const [owner, envelope] = await restarted.runPromise(
+        Environments.use((environments) =>
+          Effect.all([
+            Effect.sync(() => environments.owner("thread", cloudThread)),
+            environments.forward(cloudId, calls[1]!),
+          ]),
+        ),
+      )
+      expect(owner).toBe(cloudId)
+      expect(envelope).toStrictEqual({ result: expect.anything() })
+    } finally {
+      await restarted.dispose()
+    }
+
+    electron.pushes.length = 0
+    result(await invoke("environments.reconnect", { id: cloudId }))
+    await pushedEventually(statusOf(cloudId, "connected"))
+    expect([...(await sleeping())]).toStrictEqual([])
+    expect(result(await invoke("settings.get", undefined, cloudId)).textGenerationModel).toBe("cloud-model")
+    await vi.waitFor(async () =>
+      expect(
+        await desktop.runPromise(
+          Effect.flatMap(SqlClient.SqlClient, (sql) => sql`SELECT method FROM environment_answer`),
+        ),
+      ).toStrictEqual([]),
+    )
+  })
+
   test("moving a cloud's listener over the link it answers on still answers, and the desktop finds it again", async () => {
     const connections = () => electron.pushes.filter(statusOf(cloudId, "connected")).length
     const before = connections()
@@ -1254,7 +1308,10 @@ describe("desktop environments over a flaky link", () => {
         environments.hook({
           pushed: (id, event) => Effect.sync(() => void pushed.push(`${id} ${event.type}`)),
           answered: (id, method) => Effect.sync(() => void answered.push(`${id} ${method}`)),
-          offlineMutation: (id) => Effect.sync(() => void offline.push(id)),
+          offlineMutation: (id, method) =>
+            method === "threads.archive"
+              ? Effect.fail({ message: "No room." })
+              : Effect.sync(() => void offline.push(id)),
         }),
       ),
     )
@@ -1272,8 +1329,43 @@ describe("desktop environments over a flaky link", () => {
       void forward("hooked", { method: "settings.get", payload: undefined })
       void forward("hooked", { method: "threads.update", payload: { id: "t1", title: "later" } })
       await vi.waitFor(() => expect(offline).toStrictEqual(["hooked"]))
+      expect(await forward("hooked", { method: "threads.archive", payload: { threadId: "t1" } })).toStrictEqual({
+        error: { tag: "EnvironmentOffline", message: "Not sent. No room." },
+      })
     } finally {
       await remove("hooked")
+    }
+  })
+
+  test("a machine with a change on its way, or one that arrives meanwhile, does not go to sleep", async () => {
+    const scripted = await pair("sleepless")
+    const sleep = () =>
+      clocked.runPromise(
+        Environments.use((environments) =>
+          environments.sleep("sleepless", [{ method: "projects.list", payload: undefined }], () => true),
+        ),
+      )
+    const answer = (id: number, value: unknown) => scripted.send({ type: "result", id, envelope: { result: value } })
+    try {
+      const rename = { method: "projects.delete", payload: { id: "p1" } } as const
+      const first = forward("sleepless", rename)
+      await vi.waitFor(() => expect(scripted.calls).toHaveLength(1))
+      expect(await sleep()).toBe(false)
+      answer(scripted.calls[0]!.id, null)
+      await first
+
+      const slept = sleep()
+      await vi.waitFor(() => expect(scripted.calls).toHaveLength(2))
+      const second = forward("sleepless", rename)
+      await vi.waitFor(() => expect(scripted.calls).toHaveLength(3))
+      answer(scripted.calls[2]!.id, null)
+      await second
+      answer(scripted.calls[1]!.id, [])
+      expect(await slept).toBe(false)
+      expect(await listed("sleepless")).toMatchObject({ status: "connected" })
+    } finally {
+      await remove("sleepless")
+      scripted.stop()
     }
   })
 

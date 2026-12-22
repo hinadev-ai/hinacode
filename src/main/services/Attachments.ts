@@ -68,14 +68,17 @@ export class Attachments extends Context.Service<
       threadId: string,
       attachment: Attachment,
     ) => Effect.Effect<Attachment, AttachmentError | AttachmentTooLargeError>
+    readonly folderOf: (threadId: string) => string
     readonly prune: Effect.Effect<void, AttachmentError>
   }
 >()("hinacode/Attachments") {}
 
+const folderOf = (root: string) => (threadId: string) => join(root, safeName(threadId))
+
 const stage = (root: string) => (threadId: string, source: AttachmentSource) =>
   Effect.gen(function* () {
     const id = randomUUID()
-    const dir = join(root, safeName(threadId))
+    const dir = folderOf(root)(threadId)
     yield* Effect.tryPromise({
       try: () => mkdir(dir, { recursive: true }),
       catch: failure("Cannot create attachments dir"),
@@ -253,7 +256,7 @@ export const layer = (
       )
 
       const copyInto = (threadId: string, original: Attachment) =>
-        dirname(original.path) === join(root, safeName(threadId))
+        dirname(original.path) === folderOf(root)(threadId)
           ? Effect.succeed(original)
           : Effect.map(stage(root)(threadId, { path: original.path }), ({ id, path, bytes }) => ({
               ...original,
@@ -262,6 +265,12 @@ export const layer = (
               bytes,
             }))
 
-      return Attachments.of({ stage: stage(root), read: read(root, scratchRoot), copyInto, prune })
+      return Attachments.of({
+        stage: stage(root),
+        read: read(root, scratchRoot),
+        copyInto,
+        folderOf: folderOf(root),
+        prune,
+      })
     }),
   )

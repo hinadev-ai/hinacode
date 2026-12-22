@@ -281,6 +281,7 @@ const handlers: Handlers = {
     }),
 
   "threads.list": () => Threads.use((threads) => threads.list),
+  "threads.sidechats": () => Threads.use((threads) => threads.sidechats),
   "threads.create": ({ projectId, title, provider: chosenProvider, model, effort, accessMode, worktree, createdBy }) =>
     Effect.gen(function* () {
       const provider = chosenProvider ?? (yield* newThreadProvider)

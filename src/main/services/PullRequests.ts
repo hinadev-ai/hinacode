@@ -35,6 +35,7 @@ export class PullRequests extends Context.Service<
       url: string,
     ) => Effect.Effect<string, PersistenceError | PullRequestUrlInvalidError>
     readonly unlink: (threadId: string, url: string) => Effect.Effect<void, PersistenceError>
+    readonly adopt: (threadId: string, links: ReadonlyArray<PullRequestLink>) => Effect.Effect<void, PersistenceError>
     readonly watch: (
       threadId: string,
       url: string,
@@ -104,6 +105,15 @@ const make = Effect.gen(function* () {
       yield* broadcast(threadId)
       return url
     })
+
+  const adopt = (threadId: string, links: ReadonlyArray<PullRequestLink>) =>
+    Effect.forEach(
+      links,
+      (adopted) => sql`INSERT INTO pull_request_link ${sql.insert({ ...adopted, threadId, watch: null })}`,
+      {
+        discard: true,
+      },
+    ).pipe(Effect.mapError(persistence("pullRequests.adopt")))
 
   const unlink = (threadId: string, raw: string) =>
     Effect.gen(function* () {
@@ -190,6 +200,7 @@ const make = Effect.gen(function* () {
     find,
     link,
     unlink,
+    adopt,
     watch,
     unwatch,
     updateWatch,

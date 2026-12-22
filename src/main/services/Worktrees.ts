@@ -85,6 +85,12 @@ export class Worktrees extends Context.Service<
     readonly create: (input: CreateWorktree) => Effect.Effect<Worktree, Failure>
     readonly createFromPullRequest: (projectId: string, head: PullRequestHead) => Effect.Effect<Worktree, Failure>
     readonly restore: (id: string) => Effect.Effect<Worktree, Failure>
+    readonly headOf: (id: string) => Effect.Effect<string | null, PersistenceError | NotFoundError>
+    readonly fetchCommit: (
+      projectId: string,
+      commit: string,
+    ) => Effect.Effect<boolean, PersistenceError | NotFoundError>
+    readonly adoptRemoved: (worktree: Worktree, head: string) => Effect.Effect<void, Failure>
     readonly checkout: (projectId: string, ref: string, owner: string) => Effect.Effect<void, Failure | RootBusyError>
     readonly checkoutPullRequest: (
       projectId: string,
@@ -126,6 +132,8 @@ const checkoutPath = (checkouts: string, branch: string, id: string) =>
   join(checkouts, `${branch.replaceAll("/", "-")}-${id.slice(0, 8)}`)
 
 export const forkPullRequestBranch = (number: number) => `hinacode/pr-${number}`
+
+const COMMIT = /^[0-9a-f]{40,64}$/
 
 const removalKey = (projectId: string, branch: string) => `${projectId}\0${branch}`
 
@@ -441,6 +449,21 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       Effect.map(([row]) => row?.head ?? null),
     )
 
+  const branchAt = (rootPath: string, { id, branch }: Worktree, head: string) =>
+    Effect.gen(function* () {
+      if (!(yield* branchExists(rootPath, branch))) return branch
+      const ref = `refs/heads/${branch}`
+      const contains = (descendant: string, ancestor: string) =>
+        git
+          .run(rootPath, ["rev-list", "--count", ancestor, `^${descendant}`])
+          .pipe(Effect.map((missing) => missing.trim() === "0"))
+      const isCheckedOut = (yield* registeredCheckouts(rootPath)).some((checkout) => checkout.ref === ref)
+      if (!isCheckedOut && (yield* contains(ref, head))) return branch
+      if (isCheckedOut || !(yield* contains(head, ref))) return `${branch}-${id.slice(0, 5)}`
+      yield* git.run(rootPath, ["branch", "--force", branch, head])
+      return branch
+    })
+
   const restoreWhileExclusive = (id: string) =>
     Effect.gen(function* () {
       const worktree = yield* get(id)
@@ -450,9 +473,10 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       const project = yield* projects.get(worktree.projectId)
       const rootPath = yield* resolve(project.rootPath)
       yield* git.run(rootPath, ["worktree", "prune"])
-      const source = head === null ? worktree : { ...worktree, startPoint: head }
+      const source =
+        head === null ? worktree : { ...worktree, branch: yield* branchAt(rootPath, worktree, head), startPoint: head }
       yield* git.run(rootPath, yield* worktreeAddArgs(rootPath, worktree.path, source), { timeout: LONG_TIMEOUT })
-      yield* sql`UPDATE worktree SET archived_head = NULL WHERE id = ${id}`.pipe(
+      yield* sql`UPDATE worktree SET archived_head = NULL, branch = ${source.branch} WHERE id = ${id}`.pipe(
         Effect.mapError(persistence("worktrees.restore")),
       )
       const preparing = yield* setStatus(id, "preparing")
@@ -465,7 +489,47 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       const { projectId, branch } = yield* get(id)
       const removal = removals.get(removalKey(projectId, branch))
       if (removal) yield* Fiber.await(removal)
+      const head = yield* archivedHead(id)
+      if (head !== null) yield* fetchCommit(projectId, head)
       return yield* exclusive(restoreWhileExclusive(id))
+    })
+
+  const headOf = (id: string) =>
+    Effect.gen(function* () {
+      const worktree = yield* get(id)
+      if (worktree.status === "removed") return yield* archivedHead(id)
+      const output = yield* git
+        .run(worktree.path, ["rev-parse", "--verify", "--quiet", "HEAD"])
+        .pipe(Effect.orElseSucceed(() => ""))
+      return output.trim() || null
+    })
+
+  const fetchCommit = (projectId: string, commit: string) =>
+    Effect.gen(function* () {
+      if (!COMMIT.test(commit)) return false
+      const { rootPath } = yield* projects.get(projectId)
+      const isHere = git.run(rootPath, ["cat-file", "-e", `${commit}^{commit}`]).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      )
+      if (yield* isHere) return true
+      yield* Effect.ignore(git.remote(rootPath, ["fetch", "--quiet", "origin", commit]))
+      return yield* isHere
+    })
+
+  const adoptRemoved = (worktree: Worktree, head: string) =>
+    Effect.gen(function* () {
+      const { rootPath } = yield* projects.get(worktree.projectId)
+      const root = yield* resolve(rootPath)
+      const { worktreeRoot } = yield* settings.get
+      const checkouts = checkoutsDir(root, worktreeRoot === null ? null : yield* resolve(worktreeRoot))
+      yield* sql`INSERT INTO worktree ${sql.insert({
+        ...worktree,
+        path: checkoutPath(checkouts, worktree.branch, worktree.id),
+        status: "removed",
+        setupLog: "",
+        archivedHead: head,
+      })}`.pipe(Effect.mapError(persistence("worktrees.adopt")))
     })
 
   const fetchPullRequest = (rootPath: string, head: PullRequestHead) =>
@@ -749,6 +813,9 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
     create,
     createFromPullRequest,
     restore,
+    headOf,
+    fetchCommit,
+    adoptRemoved,
     checkout,
     checkoutPullRequest,
     remove,
