@@ -1,6 +1,5 @@
 # Artifact skills
 
-Status: Shipped
 Date: 2026-11-04
 
 The phone's read-only document screen below was replaced by `2026-11-10-native-document-editor.md`.

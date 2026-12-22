@@ -2,7 +2,7 @@ import type { ReactNode } from "react"
 import type { AgentCommand } from "../../shared/agent.ts"
 import { SkillIcon, skillIconShape, SlashIcon, slashIconShape } from "@hinacode/icons"
 
-export const commandChipClass =
+export const chipClass =
   "inline-flex items-baseline gap-1 rounded-md bg-syntax-token/12 px-1.5 font-medium whitespace-nowrap text-syntax-token"
 export const chipIconClass = "size-3.5 shrink-0 self-center"
 
@@ -10,7 +10,7 @@ export const chipIcon = (command: Pick<AgentCommand, "builtin">) =>
   command.builtin === true ? (
     <SlashIcon aria-hidden className={chipIconClass} />
   ) : (
-    <SkillIcon className={chipIconClass} />
+    <SkillIcon aria-hidden className={chipIconClass} />
   )
 
 export const chipIconShape = (command: Pick<AgentCommand, "builtin">) =>
@@ -24,7 +24,7 @@ export function CommandChip({
   children: ReactNode
 }) {
   return (
-    <span data-kind="command" className={commandChipClass}>
+    <span data-kind="command" className={chipClass}>
       {chipIcon(command)}
       <span className="sr-only">{command.trigger}</span>
       {children}

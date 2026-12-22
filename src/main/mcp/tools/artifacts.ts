@@ -2,6 +2,7 @@ import { ArtifactError, type ArtifactTool, artifactTools } from "@hinacode/artif
 import { Context, Effect, Option, Schema } from "effect"
 import { McpSchema, McpServer } from "effect/ai"
 import { publishedArtifactId, toolArgument } from "../../../shared/agent.ts"
+import { ARTIFACT_DATA_GUIDE } from "../../../shared/artifactData.ts"
 import { ARTIFACT_THEME_GUIDE } from "../../../shared/artifactTheme.ts"
 import { ArtifactInspector, describeInspection } from "../../services/ArtifactInspector.ts"
 import { Artifacts } from "../../services/Artifacts.ts"
@@ -46,7 +47,10 @@ export const registerArtifactTools = Effect.gen(function* () {
     server.addTool({
       tool: new McpSchema.Tool({
         name,
-        description: name === "publish_artifact" ? `${tool.description}\n\n${ARTIFACT_THEME_GUIDE}` : tool.description,
+        description:
+          name === "publish_artifact"
+            ? `${tool.description}\n\n${ARTIFACT_THEME_GUIDE}\n\n${ARTIFACT_DATA_GUIDE}`
+            : tool.description,
         inputSchema: decodeInputSchema(tool.input.toJSONSchema()),
       }),
       annotations: Context.empty(),

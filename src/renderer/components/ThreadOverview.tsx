@@ -1,24 +1,45 @@
 import { useAtomValue } from "@effect/atom-react"
+import { Link } from "@tanstack/react-router"
 import { AsyncResult } from "effect/reactivity"
 import { type ReactNode, type RefObject, startTransition, useRef, useState } from "react"
 import { RiGitPullRequestLine, RiGithubFill, RiGitlabFill } from "react-icons/ri"
 import { toast } from "sonner"
+import { useShallow } from "zustand/react/shallow"
 import { codeHostOfUrl, parseGitLabMergeRequestUrl, pullRequestNumberLabel } from "../../shared/codeHost.ts"
-import type { ChecksStatus, Project, PullRequest, Thread, Worktree } from "../../shared/domain.ts"
+import {
+  type ChecksStatus,
+  type Project,
+  type PullRequest,
+  routineIdOf,
+  type Thread,
+  type Worktree,
+} from "../../shared/domain.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { useOpenSubagent } from "../lib/subagents.ts"
 import { environmentName, useCloud, useClouds, usePullRequestHref, useThreadEnvironment } from "../lib/environments.ts"
 import { useSettings } from "../lib/settings.ts"
-import { branchPullRequestAtom, callPromise, projectsAtom, pullRequestStatusAtom } from "../lib/rpc.ts"
+import {
+  branchPullRequestAtom,
+  callPromise,
+  projectRepoConfigAtom,
+  projectsAtom,
+  pullRequestStatusAtom,
+  routinesAtom,
+} from "../lib/rpc.ts"
 import { lineCounts } from "../lib/patch.ts"
+import { openPullRequest } from "../lib/openPullRequest.ts"
 import { useThreadChanges } from "../lib/threadChanges.ts"
 import { cn } from "../lib/utils.ts"
 import { parsePullRequestUrl, pullRequestName } from "../lib/pullRequestRefs.ts"
 import { loadPullRequestsAtom, usePullRequests } from "../stores/pullRequests.ts"
+import { formatRunTime } from "../lib/formatRunTime.ts"
+import { useNow } from "../lib/useNow.ts"
 import { m } from "../paraglide/messages.js"
+import { getLocale } from "../paraglide/runtime.js"
 import { useDrafts } from "../stores/drafts.ts"
 import { type TerminalCommand, useTerminals } from "../stores/terminals.ts"
-import { type PullRequestTab, useUi } from "../stores/ui.ts"
+import { selectRoutineRuns, useThreads } from "../stores/threads.ts"
+import { useUi } from "../stores/ui.ts"
 import { useWorktrees } from "../stores/worktrees.ts"
 import { ActionDialog, type ActionTarget } from "./ActionDialog.tsx"
 import { CloudMark } from "./CloudMark.tsx"
@@ -29,6 +50,8 @@ import {
   BranchIcon,
   ChatNewIcon,
   ChevronDownIcon,
+  ChevronRightIcon,
+  ClockIcon,
   ComputerIcon,
   FileDiffIcon,
   FileTextIcon,
@@ -49,7 +72,7 @@ import {
   reviewLabel,
   StatusIcon,
   statusIndicator,
-} from "./ThreadPullRequests.tsx"
+} from "./pullRequest/indicators.tsx"
 import {
   StopSubagentButton,
   SubagentStatusIcon,
@@ -57,7 +80,8 @@ import {
   useSecondTick,
   useThreadSubagents,
 } from "./ThreadAgents.tsx"
-import { Button } from "./ui/button.tsx"
+import { StatusIndicator, useThreadRowState } from "./SidebarThreadList.tsx"
+import { Button, buttonVariants } from "./ui/button.tsx"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -67,6 +91,7 @@ import {
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu.tsx"
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
+import { projectName } from "../lib/projectName.ts"
 
 const SUBAGENT_ROWS = 5
 const PULL_REQUEST_ROWS = 10
@@ -77,12 +102,24 @@ const useThreadProject = (thread: Thread) =>
 const runInTerminal = (threadId: string) => (command: TerminalCommand) =>
   void useTerminals.getState().openSession(threadId, command)
 
+function useRepoConfig(project: Project) {
+  const result = useAtomValue(projectRepoConfigAtom(project.id))
+  return project.kind === "folder" ? AsyncResult.getOrElse(result, () => null) : null
+}
+
 function useActionRows(thread: Thread, project: Project) {
   const globalActions = useSettings(useThreadEnvironment(thread.id)).actions
+  const repoConfig = useRepoConfig(project)
+  const localNames = new Set(project.actions.map((action) => action.name.trim().toLowerCase()))
+  const repoActions =
+    project.kind === "folder"
+      ? (repoConfig?.actions ?? []).filter((action) => !localNames.has(action.name.trim().toLowerCase()))
+      : []
   return [
     ...(project.kind === "folder"
       ? project.actions.map((action, index) => ({ action, scope: "project" as const, index }))
       : []),
+    ...repoActions.map((action, index) => ({ action, scope: "repo" as const, index })),
     ...globalActions.map((action, index) => ({ action, scope: "global" as const, index })),
   ]
 }
@@ -140,6 +177,7 @@ export function ThreadOverview({ thread }: { thread: Thread }) {
       className="-m-1 hidden min-h-0 w-70 scroll-fade-y scrollbar-none flex-col overflow-y-auto p-1 beside-overview:flex"
     >
       <div className="flex flex-col gap-0.5 rounded-2xl border border-border bg-background/95 p-1.5 shadow-sm backdrop-blur">
+        <RoutineRuns thread={thread} />
         <Environment thread={thread} project={project} worktree={live} />
         <PullRequests thread={thread} worktree={live} />
         {project.kind === "folder" && <SetupScript thread={thread} project={project} worktree={live} onRun={run} />}
@@ -152,8 +190,8 @@ export function ThreadOverview({ thread }: { thread: Thread }) {
 
 function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   return (
-    <section aria-label={title} className="flex flex-col gap-0.5">
-      <hr aria-hidden className="mx-2 my-1 border-border" />
+    <section aria-label={title} className="group/section flex flex-col gap-0.5">
+      <hr aria-hidden className="mx-2 my-1 border-border group-first/section:hidden" />
       <div className="flex min-h-7 items-center justify-between gap-2 pr-0.5 pl-2">
         <h3 className="truncate text-sm text-muted-foreground">{title}</h3>
         {action}
@@ -190,6 +228,119 @@ function RowButton({
   )
 }
 
+const RUN_ROWS = 8
+const RUN_PAGE = 20
+
+function RoutineRuns({ thread }: { thread: Thread }) {
+  const routineId = routineIdOf(thread)
+  return routineId !== null && <RunList thread={thread} routineId={routineId} />
+}
+
+function RunList({ thread, routineId }: { thread: Thread; routineId: string }) {
+  const runs = useThreads(useShallow(selectRoutineRuns(routineId)))
+  const [shown, setShown] = useState(() => Math.max(RUN_ROWS, runs.findIndex((run) => run.id === thread.id) + 1))
+
+  return (
+    <Section title={m.overview_runs()} action={<RoutineLink routineId={routineId} />}>
+      <ul className="flex flex-col gap-0.5">
+        {runs.slice(0, shown).map((run) => (
+          <li key={run.id}>
+            <Link
+              to="/thread/$threadId"
+              params={{ threadId: run.id }}
+              className={cn(
+                rowClassName,
+                "text-muted-foreground hover:bg-muted hover:text-foreground aria-[current=page]:bg-muted aria-[current=page]:text-foreground",
+              )}
+            >
+              <RunLabel run={run} />
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {runs.length > shown && (
+        <RowButton
+          icon={ChevronDownIcon}
+          onClick={() => startTransition(() => setShown(shown + RUN_PAGE))}
+          iconClassName="text-muted-foreground/70"
+        >
+          <span className="text-muted-foreground">
+            {m.routines_runs_more({ count: Math.min(RUN_PAGE, runs.length - shown) })}
+          </span>
+        </RowButton>
+      )}
+    </Section>
+  )
+}
+
+function RunLabel({ run }: { run: Thread }) {
+  const state = useThreadRowState(run)
+  const now = useNow()
+  return (
+    <>
+      <ClockIcon aria-hidden className="size-4 shrink-0" />
+      <time dateTime={run.createdAt} className="min-w-0 flex-1 truncate tabular-nums">
+        {formatRunTime(run.createdAt, now, getLocale())}
+      </time>
+      <StatusIndicator state={state} />
+    </>
+  )
+}
+
+function RoutineLink({ routineId }: { routineId: string }) {
+  const routine = AsyncResult.getOrElse(useAtomValue(routinesAtom), () => []).find(({ id }) => id === routineId)
+  if (!routine) return null
+  return (
+    <Link
+      to="/settings"
+      search={{ page: "routines" }}
+      title={routine.name}
+      className={cn(buttonVariants({ variant: "ghost", size: "xs" }), "min-w-0 shrink text-muted-foreground")}
+    >
+      <span className="truncate">{routine.name}</span>
+      <ChevronRightIcon aria-hidden />
+    </Link>
+  )
+}
+
+export function RunsMenu({ thread }: { thread: Thread }) {
+  const routineId = routineIdOf(thread)
+  return routineId !== null && <RunsMenuButton thread={thread} routineId={routineId} />
+}
+
+function RunsMenuButton({ thread, routineId }: { thread: Thread; routineId: string }) {
+  const runs = useThreads(useShallow(selectRoutineRuns(routineId)))
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={m.overview_runs()}
+            title={m.overview_runs()}
+            className="beside-overview:hidden"
+          />
+        }
+      >
+        <ClockIcon aria-hidden />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-56">
+        {runs.slice(0, RUN_PAGE).map((run) => (
+          <DropdownMenuLinkItem
+            key={run.id}
+            closeOnClick
+            className={cn(run.id === thread.id && "bg-muted")}
+            render={<Link to="/thread/$threadId" params={{ threadId: run.id }} />}
+          >
+            <RunLabel run={run} />
+          </DropdownMenuLinkItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 interface WorkspaceProps {
   readonly thread: Thread
   readonly project: Project
@@ -204,14 +355,11 @@ function Environment({ thread, project, worktree }: WorkspaceProps) {
   const status = worktree && worktreeStatus[worktree.status]?.()
 
   return (
-    <>
-      <h2 className="flex min-h-7 items-center truncate px-2 text-sm text-muted-foreground">
-        {m.overview_environment()}
-      </h2>
+    <Section title={m.overview_environment()}>
       {folder && (
         <div className={rowClassName} title={project.rootPath}>
           <ProjectIcon projectId={project.id} />
-          <span className="min-w-0 flex-1 truncate">{project.name}</span>
+          <span className="min-w-0 flex-1 truncate">{projectName(project)}</span>
         </div>
       )}
       <div className={rowClassName}>
@@ -239,7 +387,7 @@ function Environment({ thread, project, worktree }: WorkspaceProps) {
           <ChangesRow thread={thread} />
         </>
       )}
-    </>
+    </Section>
   )
 }
 
@@ -262,7 +410,8 @@ const SCRIPT_PREVIEW_LINES = 3
 
 function SetupScript({ thread, project, worktree, onRun }: WorkspaceProps & { onRun: RunCommand }) {
   const [editing, setEditing] = useState(false)
-  const script = project.setupScript
+  const repoConfig = useRepoConfig(project)
+  const script = project.setupScript ?? repoConfig?.setupScript ?? null
   const failed = worktree?.status === "failed"
   const edit = () => startTransition(() => setEditing(true))
 
@@ -359,14 +508,6 @@ function PullRequests({ thread, worktree }: { thread: Thread; worktree: Worktree
       )}
     </Section>
   )
-}
-
-const openPullRequest = (threadId: string, url: string, tab?: PullRequestTab) => {
-  const ui = useUi.getState()
-  ui.pickPullRequest(threadId, url)
-  ui.setLinkedPullRequestsOpen(false)
-  if (tab) ui.setPullRequestTab(tab)
-  ui.showView(threadId, "pullRequests")
 }
 
 interface PullRequestRowProps {
@@ -498,7 +639,7 @@ function PullRequestMenu({ thread, url, pullRequest, linked, anchor, className }
             <HostIcon aria-hidden />
           </DropdownMenuLinkItem>
         </div>
-        <DropdownMenuItem onClick={() => openPullRequest(thread.id, url, "files")}>
+        <DropdownMenuItem onClick={() => openPullRequest(thread.id, url, { detailTab: "code" })}>
           <FileDiffIcon aria-hidden />
           <span className="flex-1">{m.overview_pr_code()}</span>
           {pullRequest && <LineCounts added={pullRequest.additions} removed={pullRequest.deletions} />}
@@ -589,15 +730,17 @@ function Actions({ thread, project, onRun }: { thread: Thread; project: Project;
                 </span>
               )}
             </button>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label={m.overview_action_edit({ name: action.name })}
-              className="mr-1 opacity-0 group-hover/action:opacity-100 focus-visible:opacity-100"
-              onClick={() => edit({ scope, index })}
-            >
-              <PencilIcon aria-hidden />
-            </Button>
+            {scope !== "repo" && (
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={m.overview_action_edit({ name: action.name })}
+                className="mr-1 opacity-0 group-hover/action:opacity-100 focus-visible:opacity-100"
+                onClick={() => edit({ scope, index })}
+              >
+                <PencilIcon aria-hidden />
+              </Button>
+            )}
           </li>
         ))}
       </ul>

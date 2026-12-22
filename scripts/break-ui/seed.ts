@@ -391,6 +391,35 @@ message(relay, "assistant", [
     ].join("\n"),
   },
 ])
+message(relay, "user", [{ type: "text", text: "Check that clients on protocol v1 get a clear error, and file it." }])
+message(relay, "assistant", [
+  call("WebSearch", { query: "noble ciphers chacha20poly1305 nonce reuse" }, "3 results"),
+  call(
+    "WebFetch",
+    { url: "https://github.com/paulmillr/noble-ciphers#readme", prompt: "nonce rules" },
+    "Nonces are 12 bytes.",
+  ),
+  call("Grep", { pattern: "PROTOCOL_VERSION", path: "src" }, "src/shared/handshake.ts:4\nsrc/main/remote/socket.ts:19"),
+  call("Read", { file_path: "src/main/remote/socket.ts" }, "19\tif (hello.version !== PROTOCOL_VERSION) close(4000)"),
+  call("Read", { file_path: "src/main/remote/socket.ts" }, "88\tsocket.onmessage = decrypt"),
+  call(
+    "Bash",
+    { command: "pnpm test src/main/remote/socket.test.ts", description: "Run the socket tests" },
+    "\x1b[31m✗\x1b[39m rejects a v1 hello with 4000\n  expected close code 4000, got 1006",
+    "error",
+  ),
+  call(
+    "Edit",
+    { file_path: "src/main/remote/socket.ts", old_string: "close(4000)", new_string: "close(4000, 'update required')" },
+    "The file src/main/remote/socket.ts has been updated.",
+  ),
+  call("Bash", { command: "pnpm test src/main/remote/socket.test.ts" }, "Tests  9 passed (9)"),
+  call("mcp__linear__create_issue", { title: "Relay v1 clients see update required" }, "Created HIN-412"),
+  {
+    type: "text",
+    text: "A v1 client now closes with 4000 and the reason `update required`. I filed HIN-412 to track the mobile prompt.",
+  },
+])
 
 thread(jp, "a")
 for (let i = 1; i <= 300; i++) thread(demo, `Thread ${i}: refactor module ${i}`)

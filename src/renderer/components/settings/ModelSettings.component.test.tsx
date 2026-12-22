@@ -20,6 +20,9 @@ const binaries = () => ({
   muse: { installed: true, path: "/usr/bin/muse" },
   opencode: { installed: true, path: "/usr/bin/opencode" },
   magpie: { installed: true, path: "/usr/bin/claude" },
+  pi: { installed: true, path: "/usr/bin/pi" },
+  antigravity: { installed: true, path: "/usr/bin/agy" },
+  sakana: { installed: true, path: "/usr/bin/claude" },
 })
 
 const bridge: HinacodeBridge = {

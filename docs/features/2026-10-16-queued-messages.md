@@ -1,6 +1,5 @@
 # Queued messages
 
-Status: Shipped
 Date: 2026-10-16
 
 ## Problem
@@ -12,7 +11,7 @@ While an agent works, every message the developer sends steers the running turn.
 - While the agent runs, Enter queues the draft. The send button reads Queue.
 - Mod+Enter steers the running turn instead, the old behavior. A Steer button next to Queue does the same with the pointer.
 - Queued messages show above the composer, oldest first. Each row has Steer now, Edit and Remove.
-  - Steer now sends it into the running turn, or starts a turn when the thread is idle.
+  - Steer now sends it into the running turn. On an idle thread the queue is paused, says so, and the action reads Send now and starts a turn with it.
   - Edit takes it out of the queue and puts it back in the composer.
 - When a turn completes, the oldest queued message starts the next turn. The thread keeps going until the queue is empty. The "completed" notification is skipped while the queue still holds messages.
 - A turn that fails, is stopped, or hits a usage limit leaves the queue alone. The developer decides what to send next. The next turn that completes picks the queue up again.

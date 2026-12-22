@@ -54,5 +54,5 @@ export default function SearchScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   field: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 8 },
-  filter: { alignItems: "flex-start", paddingHorizontal: 8, paddingVertical: 6 },
+  filter: { alignItems: "flex-start", paddingVertical: 6 },
 })

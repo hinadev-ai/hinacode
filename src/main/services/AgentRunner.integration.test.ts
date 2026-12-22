@@ -25,21 +25,25 @@ import { CodexProvider } from "../agents/codex/index.ts"
 import { DOCUMENT_COMMAND, expandDocumentCommand } from "../agents/document.ts"
 import { MuseProvider } from "../agents/muse/index.ts"
 import { OpencodeProvider } from "../agents/opencode/index.ts"
+import { PiProvider } from "../agents/pi/index.ts"
+import { AntigravityProvider } from "../agents/antigravity/index.ts"
+import { SakanaProvider } from "../agents/sakana/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import { AgentError, type AgentProvider, type SessionInput, type SteerPriority, type Wake } from "../agents/provider.ts"
 import * as Db from "../db/client.ts"
 import { McpCredentials } from "../mcp/credentials.ts"
 import * as AgentAccounts from "./AgentAccounts.ts"
-import { AgentRunner, layer } from "./AgentRunner.ts"
+import { AgentRunner, CONTINUE_PROMPT, layer } from "./AgentRunner.ts"
 import { Events } from "./Events.ts"
 import * as Git from "./Git.ts"
 import * as GitHub from "./GitHub.ts"
 import * as Attachments from "./Attachments.ts"
 import * as Messages from "./Messages.ts"
+import { agentPidsOf } from "./Ports.ts"
 import * as Projects from "./Projects.ts"
 import * as PullRequests from "./PullRequests.ts"
 import { PullRequestWatcher, layer as watcherLayer } from "./PullRequestWatcher.ts"
-import { Secrets } from "./Secrets.ts"
+import { Secrets, layer as secretsLayer, noKeyring } from "./Secrets.ts"
 import * as Settings from "./Settings.ts"
 import * as Terminals from "./Terminals.ts"
 import * as Scratch from "./Scratch.ts"
@@ -88,6 +92,7 @@ interface Probe {
   readonly storedMessages: (threadId: string) => Promise<ReadonlyArray<Message>>
   readonly failNextInsert: (matches: (message: Message) => boolean) => void
   readonly refreshed: Array<string>
+  readonly shutDown: () => Promise<void>
 }
 
 const streamedWords = Array.from({ length: 400 }, (_, index) => `word${index} `)
@@ -184,10 +189,14 @@ const withPreparingThread = async (
     muse: wakeQueue(),
     opencode: wakeQueue(),
     magpie: wakeQueue(),
+    pi: wakeQueue(),
+    antigravity: wakeQueue(),
+    sakana: wakeQueue(),
   }
   const domain = Layer.mergeAll(
     Threads.layer.pipe(
       Layer.provideMerge(Scratch.layer(join(dir, "scratch"), { tmpRoot: join(dir, "tmp") })),
+      Layer.provideMerge(secretsLayer.pipe(Layer.provide(noKeyring))),
       Layer.provide(Terminals.layer),
       Layer.provideMerge(Worktrees.layer),
       Layer.provideMerge(Projects.layer),
@@ -329,6 +338,15 @@ const withPreparingThread = async (
             completed,
           )
         }
+        if (input.prompt === "creates a.txt and edits notes.md") {
+          return Stream.fromEffect(
+            Effect.sync((): AgentEvent => {
+              writeFileSync(join(input.cwd, "a.txt"), "agent\n")
+              writeFileSync(join(input.cwd, "notes.md"), "agent edit\n")
+              return completed
+            }),
+          )
+        }
         if (input.prompt === "ends silently") {
           return Stream.make({ type: "session_bound", providerSessionId: `${id}-session-${turns.length}` })
         }
@@ -443,12 +461,10 @@ const withPreparingThread = async (
             Layer.succeed(MuseProvider, provider("muse")),
             Layer.succeed(OpencodeProvider, provider("opencode")),
             Layer.succeed(MagpieProvider, provider("magpie")),
-            Layer.succeed(Secrets, {
-              get: () => Effect.succeed(Option.none()),
-              has: () => Effect.succeed(false),
-              set: () => Effect.void,
-              clear: () => Effect.void,
-            }),
+            Layer.succeed(PiProvider, provider("pi")),
+            Layer.succeed(AntigravityProvider, provider("antigravity")),
+            Layer.succeed(SakanaProvider, provider("sakana")),
+            Layer.succeed(Secrets, Context.get(context, Secrets)),
             Layer.succeed(McpCredentials, {
               connectionFor: () =>
                 Effect.succeed({ url: "http://127.0.0.1:1", headers: { authorization: "Bearer test" } }),
@@ -461,14 +477,14 @@ const withPreparingThread = async (
             }),
             Layer.succeed(Threads.Threads, {
               ...threads,
-              captureTurnBase: (cwd) =>
+              captureWorkingTree: (cwd) =>
                 Effect.gen(function* () {
                   if (holdSnapshot) {
                     holdSnapshot = false
                     snapshotting.resolve()
                     yield* Effect.promise(() => snapshotReady.promise)
                   }
-                  return yield* threads.captureTurnBase(cwd)
+                  return yield* threads.captureWorkingTree(cwd)
                 }),
             }),
             SourceControl.layer.pipe(
@@ -481,6 +497,7 @@ const withPreparingThread = async (
                       url,
                       number: 7,
                       title: "Fix the thing",
+                      viewerReview: null,
                       status: "open",
                       checks: "failing",
                       review: null,
@@ -498,7 +515,9 @@ const withPreparingThread = async (
                       labels: [],
                       assignees: [],
                       reviewers: [],
+                      autoMerge: false,
                       comments: [],
+                      reviewThreads: [],
                       checkRuns: [{ name: "CI / test", status: "failing", url: "https://ci.example/test" }],
                     }),
                 }),
@@ -537,6 +556,7 @@ const withPreparingThread = async (
                   url: "https://github.com/o/repo/pull/9",
                   number: 9,
                   title: "Branch",
+                  viewerReview: null,
                   status: "open",
                   checks: null,
                   review: null,
@@ -624,6 +644,7 @@ const withPreparingThread = async (
           failingInsert = matches
         },
         refreshed,
+        shutDown: () => runnerRuntime.dispose(),
         turnBase: () =>
           domainRuntime.runPromise(
             sql<{
@@ -765,6 +786,20 @@ it("refuses a send whose worktree is removed before the turn is admitted", async
   })
 })
 
+it("recreates a deleted worktree folder from its branch when a message is sent", async () => {
+  await withPreparingThread(async ({ runner, worktrees, thread, release, turns }) => {
+    release()
+    const { path, branch } = await Effect.runPromise(worktrees.whenPrepared(thread.worktreeId!))
+    rmSync(path, { recursive: true, force: true })
+
+    await Effect.runPromise(runner.send(thread.id, "carry on", []))
+
+    await vi.waitFor(() => expect(turns.map((turn) => turn.input.cwd)).toStrictEqual([path]))
+    expect(execFileSync("git", ["-C", path, "branch", "--show-current"], { encoding: "utf8" }).trim()).toBe(branch)
+    await Effect.runPromise(runner.interrupt(thread.id))
+  })
+})
+
 it("carries Stop during message admission through the provider-start handoff", async () => {
   await withPreparingThread(
     async ({ runner, thread, waiting, inserting, idle, turns, release, deliver }) => {
@@ -857,20 +892,47 @@ it("drops watch news stopped while the turn snapshot is pending", async () => {
 
 const acceptedTurnWithEdits = async (probe: Probe) => {
   probe.release()
-  await Effect.runPromise(probe.runner.send(probe.thread.id, "accepted input", []))
+  await Effect.runPromise(probe.runner.send(probe.thread.id, "creates a.txt and edits notes.md", []))
   await probe.idle
   const messages = (await Effect.runPromise(probe.runner.transcript(probe.thread.id))).messages
   expect(messages).toHaveLength(2)
-  if (probe.thread.worktreeId === null) throw new Error("preparing thread has no worktree")
-  const worktree = await Effect.runPromise(probe.worktrees.get(probe.thread.worktreeId))
-  writeFileSync(join(worktree.path, "edited.txt"), "user edit\n")
   const baseline = await probe.turnBase()
   const changes = await Effect.runPromise(probe.threads.changes(probe.thread.id, "turn"))
   expect(baseline).not.toBeNull()
-  expect(changes?.files.map((file) => file.path)).toContain("edited.txt")
+  expect(changes?.files.map((file) => file.path)).toContain("a.txt")
   probe.pauseSnapshot()
   return { baseline, changes, messages }
 }
+
+it("undoes only what the turn changed and keeps what the user changed after it", async () => {
+  await withPreparingThread(async ({ runner, threads, worktrees, thread, idle, release }) => {
+    release()
+    const { path } = await Effect.runPromise(
+      worktrees.whenPrepared(thread.worktreeId!).pipe(Effect.andThen(worktrees.get(thread.worktreeId!))),
+    )
+    writeFileSync(join(path, "notes.md"), "before\n")
+    writeFileSync(join(path, "README.md"), "readme\n")
+    await Effect.runPromise(runner.send(thread.id, "creates a.txt and edits notes.md", []))
+    await idle
+
+    writeFileSync(join(path, "my-notes.md"), "mine\n")
+    writeFileSync(join(path, "README.md"), "readme\nhand edit\n")
+    const turn = await Effect.runPromise(threads.changes(thread.id, "turn"))
+    expect(turn?.files.map((file) => file.path)).toStrictEqual(["a.txt", "notes.md"])
+
+    writeFileSync(join(path, "notes.md"), "agent edit\nhand edit\n")
+    expect(await Effect.runPromise(threads.undoTurn(thread.id))).toStrictEqual({
+      undone: ["a.txt"],
+      kept: ["notes.md"],
+    })
+
+    expect(existsSync(join(path, "a.txt"))).toBe(false)
+    expect(readFileSync(join(path, "notes.md"), "utf8")).toBe("agent edit\nhand edit\n")
+    expect(readFileSync(join(path, "my-notes.md"), "utf8")).toBe("mine\n")
+    expect(readFileSync(join(path, "README.md"), "utf8")).toBe("readme\nhand edit\n")
+    expect(await Effect.runPromise(threads.changes(thread.id, "turn"))).toBeNull()
+  })
+})
 
 it("tells the agent the branch and paths it works in", async () => {
   await withPreparingThread(async (probe) => {
@@ -967,7 +1029,7 @@ it("preserves the accepted turn baseline when a watch stops during snapshot capt
     probe.snapshot()
     await polling
 
-    expect(probe.turns.map((turn) => turn.input.prompt)).toStrictEqual(["accepted input"])
+    expect(probe.turns.map((turn) => turn.input.prompt)).toStrictEqual(["creates a.txt and edits notes.md"])
     expect((await Effect.runPromise(probe.runner.transcript(probe.thread.id))).messages).toStrictEqual(before.messages)
     expect(await Effect.runPromise(probe.threads.changes(probe.thread.id, "turn"))).toStrictEqual(before.changes)
     expect(await probe.turnBase()).toBe(before.baseline)
@@ -983,7 +1045,7 @@ it("preserves the accepted turn baseline when pending Stop interrupts snapshot c
     probe.snapshot()
     expect(Exit.isFailure(await sending)).toBe(true)
 
-    expect(probe.turns.map((turn) => turn.input.prompt)).toStrictEqual(["accepted input"])
+    expect(probe.turns.map((turn) => turn.input.prompt)).toStrictEqual(["creates a.txt and edits notes.md"])
     expect((await Effect.runPromise(probe.runner.transcript(probe.thread.id))).messages).toStrictEqual(before.messages)
     expect(await Effect.runPromise(probe.threads.changes(probe.thread.id, "turn"))).toStrictEqual(before.changes)
     expect(await probe.turnBase()).toBe(before.baseline)
@@ -1237,16 +1299,13 @@ it("forks a side chat from the last finished turn and hands it the running one",
 
 it("hands a recovered side chat its own conversation", async () => {
   await withPreparingThread(
-    async ({ runner, threads, thread, release, idle, turns, storedMessages }) => {
+    async ({ runner, threads, thread, release, idle, turns }) => {
       release()
       await Effect.runPromise(runner.send(thread.id, "accepted input", []))
       await idle
       const side = await Effect.runPromise(threads.sidechat(thread.id))
       await Effect.runPromise(runner.send(side.id, "first question accepted input", []))
-      await vi.waitFor(async () => {
-        const last = (await storedMessages(side.id)).filter((message) => message.role === "assistant").at(-1)
-        expect(last?.completedAt ?? null).not.toBeNull()
-      })
+      await vi.waitFor(async () => expect(await Effect.runPromise(runner.isBusy(side.id))).toBe(false))
 
       await Effect.runPromise(threads.update({ id: side.id, providerSessionId: null }))
       await Effect.runPromise(runner.send(side.id, "second question accepted input", []))
@@ -1273,7 +1332,12 @@ it("numbers each thread's transcript pushes on its own", async () => {
       await Effect.runPromise(runner.send(side.id, "accepted input", []))
       const seqsOf = (threadId: string) =>
         transcript
-          .filter((push) => (push.type === "thread.event" ? push.threadId : push.message.threadId) === threadId)
+          .filter(
+            (push) =>
+              (push.type === "thread.event" || push.type === "transcript.truncated"
+                ? push.threadId
+                : push.message.threadId) === threadId,
+          )
           .map((push) => push.seq)
       await vi.waitFor(() =>
         expect(
@@ -1380,6 +1444,48 @@ it("closes the session after Stop when a wakeup is pending, so the wakeup never 
       { provider: "claude", call: "closeSession" },
     ])
     expect(stops).toStrictEqual([])
+  })
+})
+
+it("marks a turn that shutdown cut off as interrupted", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, shutDown }) => {
+    release()
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("running"))
+
+    await shutDown()
+
+    expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("interrupted")
+  })
+})
+
+it("continues an interrupted thread once, on its session", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, turns }) => {
+    release()
+    await Effect.runPromise(
+      threads.update({ id: thread.id, status: "interrupted", providerSessionId: "claude-session-cut" }),
+    )
+
+    await Promise.all([
+      Effect.runPromise(runner.continueInterrupted(thread.id)),
+      Effect.runPromise(runner.continueInterrupted(thread.id)),
+    ])
+    await Effect.runPromise(runner.continueInterrupted(thread.id))
+
+    expect(turns).toHaveLength(1)
+    expect(turns[0]?.input).toMatchObject({ prompt: CONTINUE_PROMPT, resumeSessionId: "claude-session-cut" })
+    expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("running")
+  })
+})
+
+it("does not continue a thread that was not interrupted", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, turns }) => {
+    release()
+
+    await Effect.runPromise(runner.continueInterrupted(thread.id))
+
+    expect(turns).toStrictEqual([])
+    expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("idle")
   })
 })
 
@@ -1694,6 +1800,7 @@ it("publishes streamed text in fewer pushes, in order, with the same transcript"
         input: { command: "ls" },
         status: "done",
         output: "README.md",
+        startedAt: expect.any(String),
       },
       { type: "reasoning", text: streamedWords.join("") },
     ])
@@ -1972,13 +2079,15 @@ it("queues a scheduled message that comes due during a turn", async () => {
 })
 
 it("keeps a scheduled message that failed to send, with the reason, until it is rescheduled", async () => {
-  await withPreparingThread(async ({ runner, threads, worktrees, thread, release, turns }) => {
+  await withPreparingThread(async ({ runner, threads, worktrees, thread, root, release, turns }) => {
     release()
     await vi.waitFor(async () =>
       expect((await Effect.runPromise(worktrees.get(thread.worktreeId!))).status).toBe("ready"),
     )
-    const { path } = await Effect.runPromise(worktrees.get(thread.worktreeId!))
+    const { path, branch } = await Effect.runPromise(worktrees.get(thread.worktreeId!))
     rmSync(path, { recursive: true, force: true })
+    execFileSync("git", ["-C", root, "worktree", "prune"])
+    execFileSync("git", ["-C", root, "checkout", "-q", branch])
     await Effect.runPromise(runner.schedule({ threadId: thread.id, text: "lost", attachments: [], sendAt: overdue }))
 
     await Effect.runPromise(runner.sendDueSchedules)
@@ -2171,6 +2280,7 @@ it("starts a fresh process when a lost session leaves its CLI running", async ()
 
       await Effect.runPromise(runner.send(thread.id, "hello", []))
       await replyMatching(/^echo: hello$/)
+      await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("idle"))
       const sessionId = (await Effect.runPromise(threads.get(thread.id))).providerSessionId
       rmSync(join(home.dir, "sessions", sessionId!), { force: true })
       await Effect.runPromise(runner.send(thread.id, "exit", []))
@@ -2218,6 +2328,42 @@ it("clears the stored session when Stop is followed by a lost session", async ()
 
       await vi.waitFor(() => Effect.runPromise(runner.send(thread.id, "after stop", [])))
       await replyMatching(/^echo: <conversation_handoff>[\s\S]*after stop$/)
+    },
+    { claude: fakeClaudeCli },
+  )
+}, 30_000)
+
+it("fails the turn with the abort message and closes the agent process", async () => {
+  const home = fakeClaudeHome()
+  await withPreparingThread(
+    async ({ runner, threads, accounts, thread, release, storedMessages }) => {
+      release()
+      const account = await Effect.runPromise(
+        accounts.create({ provider: "claude", name: "Fake", configDir: home.dir, binary: home.binary }),
+      )
+      await Effect.runPromise(threads.update({ id: thread.id, accountId: account.id }))
+      const lastReply = async () =>
+        assistantText((await storedMessages(thread.id)).findLast((message) => message.role === "assistant"))
+
+      await Effect.runPromise(runner.send(thread.id, "approve", []))
+      await vi.waitFor(async () =>
+        expect((await Effect.runPromise(runner.transcript(thread.id))).approvals).toHaveLength(1),
+      )
+      expect(agentPidsOf(thread.id).size).toBe(1)
+
+      await Effect.runPromise(runner.abort(thread.id, "Stopped to free memory."))
+
+      const aborted = await Effect.runPromise(threads.get(thread.id))
+      expect({ status: aborted.status, hasSession: aborted.providerSessionId !== null }).toStrictEqual({
+        status: "idle",
+        hasSession: true,
+      })
+      expect(await lastReply()).toContain("**Error:** Stopped to free memory.")
+      await vi.waitFor(() => expect([...agentPidsOf(thread.id)]).toStrictEqual([]))
+
+      await Effect.runPromise(runner.send(thread.id, "hello again", []))
+      await vi.waitFor(async () => expect(await lastReply()).toBe("echo: hello again"), { timeout: 15_000 })
+      expect((await Effect.runPromise(threads.get(thread.id))).providerSessionId).toBe(aborted.providerSessionId)
     },
     { claude: fakeClaudeCli },
   )
@@ -2274,3 +2420,167 @@ it("steers a Claude turn that has not opened yet into that turn", async () => {
     { claude: claudeCli(() => steerAnswered.resolve()) },
   )
 }, 30_000)
+
+it("rewinding a forkable thread closes the session, forks from the prior turn, and emits transcript.truncated", async () => {
+  await withPreparingThread(
+    async ({ runner, threads, thread, release, idle, turns, calls, transcript, storedMessages }) => {
+      release()
+      await Effect.runPromise(runner.send(thread.id, "turn one accepted input", []))
+      await idle
+      await Effect.runPromise(runner.send(thread.id, "turn two accepted input", []))
+      await vi.waitFor(() => expect(turns).toHaveLength(2))
+      await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("idle"))
+
+      const before = await storedMessages(thread.id)
+      const secondUser = before.filter((message) => message.role === "user")[1]!
+      expect(secondUser.hasCheckpoint).toBe(true)
+
+      const rewound = await Effect.runPromise(
+        runner.rewind({ threadId: thread.id, messageId: secondUser.id, files: "keep" }),
+      )
+
+      expect(rewound.restoredPrompt).toBe("turn two accepted input")
+      expect(rewound.thread).toMatchObject({
+        providerSessionId: null,
+        forkedFrom: { sessionId: "claude-session", checkpoint: "turn-1" },
+      })
+      expect(calls).toContainEqual({ provider: "claude", call: "closeSession" })
+      expect(transcript).toContainEqual(
+        expect.objectContaining({
+          type: "transcript.truncated",
+          threadId: thread.id,
+          beforeMessageId: secondUser.id,
+        }),
+      )
+
+      await Effect.runPromise(runner.send(thread.id, "revised accepted input", []))
+      await vi.waitFor(() => expect(turns).toHaveLength(3))
+      expect(turns[2]).toMatchObject({
+        provider: "claude",
+        input: {
+          prompt: "revised accepted input",
+          resumeSessionId: "claude-session",
+          forkAt: "turn-1",
+        },
+      })
+    },
+    { forkable: true },
+  )
+})
+
+it("rewinding a provider without native fork hands off the remaining prefix on the next turn", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, idle, turns, storedMessages }) => {
+    release()
+    await Effect.runPromise(runner.send(thread.id, "first accepted input", []))
+    await idle
+    await Effect.runPromise(runner.send(thread.id, "second accepted input", []))
+    await vi.waitFor(() => expect(turns).toHaveLength(2))
+    await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("idle"))
+
+    const users = (await storedMessages(thread.id)).filter((message) => message.role === "user")
+    const rewound = await Effect.runPromise(
+      runner.rewind({ threadId: thread.id, messageId: users[1]!.id, files: "keep" }),
+    )
+    expect(rewound.thread).toMatchObject({ providerSessionId: null, forkedFrom: null })
+
+    await Effect.runPromise(runner.send(thread.id, "better second accepted input", []))
+    await vi.waitFor(() => expect(turns).toHaveLength(3))
+    await Effect.runPromise(runner.turnEnded(thread.id))
+    expect(turns[2]!.input.resumeSessionId).toBeNull()
+    expect(turns[2]!.input.forkAt).toBeNull()
+    expect(turns[2]!.input.prompt).toContain("<conversation_handoff>")
+    expect(turns[2]!.input.prompt).toContain("first accepted input")
+    expect(turns[2]!.input.prompt).toMatch(/<\/conversation_handoff>\n\nbetter second accepted input$/)
+
+    const firstRewound = await Effect.runPromise(
+      runner.rewind({ threadId: thread.id, messageId: users[0]!.id, files: "keep" }),
+    )
+    expect(firstRewound.restoredPrompt).toBe("first accepted input")
+    await Effect.runPromise(runner.send(thread.id, "fresh accepted input", []))
+    await vi.waitFor(() => expect(turns).toHaveLength(4))
+    expect(turns[3]!.input.prompt).toBe("fresh accepted input")
+  })
+})
+
+it("refuses file restore while another busy thread shares the same workspace, but allows chat-only rewind", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, storedMessages }) => {
+    release()
+    const first = await Effect.runPromise(
+      threads.create({
+        projectId: thread.projectId,
+        title: "first",
+        provider: "claude",
+        model: "m",
+      }),
+    )
+    await Effect.runPromise(runner.send(first.id, "turn one accepted input", []))
+    await Effect.runPromise(runner.turnEnded(first.id))
+    const firstUser = (await storedMessages(first.id)).find((message) => message.role === "user")!
+
+    const sibling = await Effect.runPromise(
+      threads.create({
+        projectId: thread.projectId,
+        title: "sibling",
+        provider: "claude",
+        model: "m",
+      }),
+    )
+    await Effect.runPromise(runner.send(sibling.id, "waits for Stop", []))
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.isBusy(sibling.id))).toBe(true))
+
+    const failure = await Effect.runPromise(
+      Effect.flip(runner.rewind({ threadId: first.id, messageId: firstUser.id, files: "restore" })),
+    )
+    expect(failure._tag).toBe("WorkspaceSharedError")
+
+    const chatOnly = await Effect.runPromise(
+      runner.rewind({ threadId: first.id, messageId: firstUser.id, files: "keep" }),
+    )
+    expect(chatOnly.restoredPrompt).toBe("turn one accepted input")
+    await Effect.runPromise(runner.stop(sibling.id))
+  })
+})
+
+it("races multiple models in isolated worktrees and archives losing contenders when picking a winner", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, turns }) => {
+    release()
+    const lead = await Effect.runPromise(
+      threads.create({
+        projectId: thread.projectId,
+        title: "Compare approaches",
+        provider: "claude",
+        model: "claude-opus-5-5",
+      }),
+    )
+    const participants = await Effect.runPromise(
+      runner.race({
+        threadId: lead.id,
+        prompt: "race accepted input",
+        attachments: [],
+        contenders: [{ provider: "codex", model: "gpt-6.3-astra" }],
+      }),
+    )
+
+    expect(participants).toHaveLength(2)
+    const [first, second] = participants
+    expect(first!.raceId).toBeTruthy()
+    expect(second!.raceId).toBe(first!.raceId)
+    expect(second!.provider).toBe("codex")
+    expect(second!.model).toBe("gpt-6.3-astra")
+
+    await vi.waitFor(() => expect(turns).toHaveLength(2))
+    await Effect.runPromise(runner.turnEnded(first!.id))
+    await Effect.runPromise(runner.turnEnded(second!.id))
+    const refreshedFirst = await Effect.runPromise(threads.get(first!.id))
+    const refreshedSecond = await Effect.runPromise(threads.get(second!.id))
+    expect(refreshedFirst.worktreeId).not.toBeNull()
+    expect(refreshedSecond.worktreeId).not.toBeNull()
+    expect(refreshedFirst.worktreeId).not.toBe(refreshedSecond.worktreeId)
+
+    const picked = await Effect.runPromise(runner.pickRaceWinner(second!.id))
+    expect(picked.winner.id).toBe(second!.id)
+    expect(picked.winner.raceId).toBeNull()
+    expect(picked.archived.map((retired) => retired.id)).toStrictEqual([first!.id])
+    expect((await Effect.runPromise(threads.get(first!.id))).status).toBe("archived")
+  })
+})

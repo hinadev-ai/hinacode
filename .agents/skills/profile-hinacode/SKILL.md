@@ -7,7 +7,7 @@ description: Measure and compare HinaCode performance in a real isolated instanc
 
 Measure first, read source second. Every claim compares two captures of the same workload. `scripts/perf/README.md` holds the commands and what each number means; this file is the loop.
 
-1. Launch an isolated instance with the paced mock reply, then seed it. Follow "Profile typing, streaming and thread switching" in `scripts/perf/README.md`. Launching and cleanup come from the `verify-hinacode` skill.
+1. Launch an isolated instance with the paced mock reply, then seed it. Follow "Profile typing, streaming and thread switching" in `scripts/perf/README.md`. Launching and cleanup use `scripts/instance/`.
 2. Save the base build to `.context/perf/<label>-out` before changing code, so you can measure it again later.
 3. Capture a baseline with `scripts/perf/suite.sh`. Read the per-commit lists with `scripts/perf/commits.ts`. They name which components rendered, how often and when, which source reading cannot tell you.
 4. Pick the dominant cost. Usual suspects in this app:
@@ -19,7 +19,7 @@ Measure first, read source second. Every claim compares two captures of the same
 5. Fix one cost, save the build under a new label, and rerun `suite.sh` with both labels so they alternate. Compare with `suite-compare.ts`. Keep a fix only when its own metric moves.
 6. Put the comparison table in the PR, with the throttle rate and run count, and say what each number measures.
 
-Stop the instance with `verify-hinacode`'s `cleanup.sh` when done.
+Stop the instance with `scripts/instance/cleanup.sh` when done.
 
 ## Phone app
 

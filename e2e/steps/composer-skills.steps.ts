@@ -56,33 +56,3 @@ When("I send the message with its skill", async ({ todoApp: app }) => {
 Then("my message {string} is in the thread", async ({ todoApp: app }, text: string) => {
   await expect(app.page.getByRole("article", { name: "You", exact: true })).toContainText(text)
 })
-
-When("I press Backspace right after the chip", async ({ todoApp: app }) => {
-  await message(app).press("Home")
-  await message(app).press("ArrowRight")
-  await message(app).press("Backspace")
-})
-
-Then("the message has no skill chip and reads {string}", async ({ todoApp: app }, text: string) => {
-  await expect.poll(() => composerText(message(app))).toBe(text)
-  await expect(message(app).locator("[data-kind=command]")).toHaveCount(0)
-})
-
-Then(
-  "the message shows the chips {string}, {string} and {string}",
-  async ({ todoApp: app }, first: string, second: string, third: string) => {
-    await expect(message(app).locator("[data-kind=command]")).toHaveText([first, second, third])
-  },
-)
-
-Then(
-  "my sent message shows the chips {string}, {string} and {string}",
-  async ({ todoApp: app }, first: string, second: string, third: string) => {
-    const sent = app.page.getByRole("article", { name: "You", exact: true })
-    await expect(sent.locator("[data-kind=command]")).toHaveText([first, second, third])
-  },
-)
-
-Then("the message shows the chip {string}", async ({ todoApp: app }, token: string) => {
-  await expect(message(app).locator("[data-kind=command]")).toHaveText([token])
-})

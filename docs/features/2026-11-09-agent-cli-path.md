@@ -1,6 +1,5 @@
 # Agent CLI path
 
-Status: Shipped
 Date: 2026-11-09
 
 ## Problem

@@ -3,22 +3,30 @@ import { Cause, Effect, Option, Schema } from "effect"
 import { availableUpdates, installUpdate } from "./agents/updates.ts"
 import { binaryStatuses } from "./agents/binary.ts"
 import { bindKey, keyFor, probe } from "./agents/magpie/gateway.ts"
-import { MAGPIE_KEY_SECRET } from "../shared/providers.ts"
+import { probe as probeSakana } from "./agents/sakana/client.ts"
+import { MAGPIE_KEY_SECRET, SAKANA_KEY_SECRET } from "../shared/providers.ts"
 import { AgentError } from "./agents/provider.ts"
 import { compactMessage, previewTranscriptMessage, transcriptPage } from "../shared/compactTranscript.ts"
 import { compactSubagentWork, previewSubagentWork } from "../shared/subagents.ts"
 import type {
+  NativeNotification,
   NotificationPermission,
   Opener,
   OpenerId,
   PermissionRequestOutcome,
+  OpenPullRequest,
+  Project,
   PullRequestDetail,
+  PullRequestListItem,
   Thread,
+  TrayThreadItem,
   WorkspaceChoice,
 } from "../shared/domain.ts"
 import { type RpcEnvelope, type RpcMethod, RpcMethods, type RpcRequest, type RpcResponse } from "../shared/contract.ts"
 import type { ArtifactExportRequest } from "../shared/artifact.ts"
-import type { BrowserTouch } from "../shared/browser.ts"
+import type { ArtifactSnapshot } from "../shared/artifactShare.ts"
+import type { BrowserProfile, BrowserTouch } from "../shared/browser.ts"
+import { downloadProjectFile, localFileOf } from "./projectFileCopy.ts"
 import { AgentAccounts } from "./services/AgentAccounts.ts"
 import { AgentLogins } from "./services/AgentLogins.ts"
 import { AgentRunner } from "./services/AgentRunner.ts"
@@ -29,6 +37,7 @@ import { Attachments } from "./services/Attachments.ts"
 import { Browser } from "./services/Browser.ts"
 import { UnknownRootError } from "./services/errors.ts"
 import { ClientSettings } from "./services/ClientSettings.ts"
+import { Sandboxes } from "./services/sandboxes/Sandboxes.ts"
 import { Environments } from "./services/Environments.ts"
 import { Events } from "./services/Events.ts"
 import { Files } from "./services/Files.ts"
@@ -36,17 +45,21 @@ import { completeDirectory } from "./services/directoryCompletion.ts"
 import { Git } from "./services/Git.ts"
 import { Favicons } from "./services/Favicons.ts"
 import { GitHub, pullRequestFiles } from "./services/GitHub.ts"
-import { SourceControl } from "./services/SourceControl.ts"
+import { type RepositoryRoot, SourceControl } from "./services/SourceControl.ts"
 import { codeHostOfUrl } from "../shared/codeHost.ts"
 import { Routines } from "./services/routines/Routines.ts"
 import { Linear } from "./services/Linear.ts"
 import { AppConnections } from "./apps/AppConnections.ts"
 import { McpCredentials } from "./mcp/index.ts"
+import { botChat } from "./services/botChat.ts"
 import { newThreadOptions, newThreadProvider } from "./services/newThread.ts"
 import { Ports } from "./services/Ports.ts"
 import { networkAddresses } from "./network.ts"
 import { RemoteAccess } from "./remote/access.ts"
 import { Relay } from "./remote/relay.ts"
+import { BotConnectors } from "./services/BotConnectors.ts"
+import { BotItems } from "./services/BotItems.ts"
+import { Bots } from "./services/Bots.ts"
 import { Projects } from "./services/Projects.ts"
 import { PullRequestGuides } from "./services/PullRequestGuides.ts"
 import { PullRequests } from "./services/PullRequests.ts"
@@ -61,13 +74,18 @@ import { Updates } from "./services/Updates.ts"
 import { SessionImports } from "./services/SessionImports.ts"
 import { randomName, Threads } from "./services/Threads.ts"
 import { ThreadNaming } from "./services/ThreadNaming.ts"
-import { type ScreenOwner, TinyVm, VmError } from "./services/tinyVm/TinyVm.ts"
+import { TinyVm } from "./services/tinyVm/TinyVm.ts"
 import { Devices } from "./services/devices/Devices.ts"
+import { callHub } from "./services/devices/hub.ts"
 import { Worktrees } from "./services/Worktrees.ts"
 
 export type AppServices =
   | AgentAccounts
+  | Bots
+  | BotItems
+  | BotConnectors
   | AppConnections
+  | Sandboxes
   | AgentLogins
   | SessionImports
   | Projects
@@ -116,20 +134,38 @@ export interface DesktopCalls {
   readonly show: Effect.Effect<void>
   readonly focus: Effect.Effect<void>
   readonly openPullRequestWindow: (threadId: string, url: string) => Effect.Effect<void>
+  readonly openThreadWindow: (threadId: string) => Effect.Effect<void>
+  readonly closeThreadWindow: (threadId: string) => Effect.Effect<void>
+  readonly threadWindows: Effect.Effect<ReadonlyArray<string>>
   readonly setBadgeCount: (count: number) => Effect.Effect<void>
   readonly setColorScheme: (scheme: "dark" | "light" | "system") => Effect.Effect<void>
+  readonly setWindowTitle: (title: string, representedFilename: string | null) => Effect.Effect<void>
+  readonly syncTray: (payload: {
+    readonly attentionCount: number
+    readonly runningCount: number
+    readonly items: ReadonlyArray<TrayThreadItem>
+  }) => Effect.Effect<void>
   readonly emulateTouch: (webContentsId: number, enabled: boolean) => Effect.Effect<void>
   readonly touch: (webContentsId: number, touch: BrowserTouch) => Effect.Effect<void>
+  readonly browserProfiles: Effect.Effect<ReadonlyArray<BrowserProfile>>
+  readonly importBrowserProfile: (
+    profile: RpcRequest<"browser.importProfile">,
+  ) => Effect.Effect<RpcResponse<"browser.importProfile">, HandlerError>
   readonly reveal: (path: string) => Effect.Effect<void>
   readonly openers: Effect.Effect<ReadonlyArray<Opener>>
   readonly openWith: (path: string, opener: OpenerId) => Effect.Effect<void, HandlerError>
+  readonly dragFile: (path: string) => Effect.Effect<void, HandlerError>
+  readonly downloadsFolder: string
   readonly openExternal: (url: string) => Effect.Effect<void>
   readonly pickFolder: Effect.Effect<string | null>
   readonly pickFiles: Effect.Effect<ReadonlyArray<string>>
   readonly exportArtifact: (request: ArtifactExportRequest) => Effect.Effect<string | null, HandlerError>
+  readonly openArtifactSnapshot: (snapshot: ArtifactSnapshot) => Effect.Effect<void, HandlerError>
   readonly notificationPermission: Effect.Effect<NotificationPermission>
   readonly askNotificationPermission: (title: string, body: string) => Effect.Effect<PermissionRequestOutcome>
-  readonly screenOwner: ScreenOwner | null
+  readonly showNotification: (request: NativeNotification) => Effect.Effect<boolean>
+  readonly closeNotification: (threadId: string) => Effect.Effect<void>
+  readonly testNotification: (title: string, body: string) => Effect.Effect<boolean>
 }
 
 type Handlers = {
@@ -177,6 +213,16 @@ const knownRoot = (root: string) =>
     return root
   })
 
+const toOpenPullRequest = ({ number, title, headRefName, author, status }: PullRequestListItem): OpenPullRequest => ({
+  number,
+  title,
+  headRefName,
+  author,
+  isDraft: status === "draft",
+})
+
+const repositoryRoots = (project: Project): ReadonlyArray<RepositoryRoot> => [{ path: project.rootPath, folder: null }]
+
 const announceThread = (thread: Thread) => Events.use((events) => events.publish({ type: "thread.updated", thread }))
 
 const closeTerminals = (threadId: string) => Terminals.use((terminals) => terminals.closeThread(threadId))
@@ -192,19 +238,37 @@ const handlers: Handlers = {
   "browser.emulateTouch": ({ webContentsId, enabled }, desktop) =>
     desktop?.emulateTouch(webContentsId, enabled) ?? Effect.void,
   "browser.touch": ({ webContentsId, ...touch }, desktop) => desktop?.touch(webContentsId, touch) ?? Effect.void,
+  "browser.profiles": (_, desktop) => desktop?.browserProfiles ?? Effect.succeed([]),
+  "browser.importProfile": (profile, desktop) =>
+    desktop?.importBrowserProfile(profile) ?? Effect.succeed({ cookies: 0 }),
   "app.ready": (_, desktop) => desktop?.show ?? Effect.void,
   "app.focus": (_, desktop) => desktop?.focus ?? Effect.void,
   "windows.openPullRequest": ({ threadId, url }, desktop) =>
     desktop?.openPullRequestWindow(threadId, url) ?? Effect.void,
+  "windows.openThread": ({ threadId }, desktop) => desktop?.openThreadWindow(threadId) ?? Effect.void,
+  "windows.closeThread": ({ threadId }, desktop) => desktop?.closeThreadWindow(threadId) ?? Effect.void,
+  "windows.threads": (_, desktop) => desktop?.threadWindows ?? Effect.succeed([]),
   "windows.addLineComment": ({ threadId, comment }) =>
     Events.use((events) => events.publish({ type: "thread.lineComment", threadId, comment })),
   "app.setBadgeCount": ({ count }, desktop) => desktop?.setBadgeCount(count) ?? Effect.void,
   "app.setColorScheme": (scheme, desktop) => desktop?.setColorScheme(scheme) ?? Effect.void,
+  "app.setWindowTitle": ({ title, representedFilename }, desktop) =>
+    desktop?.setWindowTitle(title, representedFilename) ?? Effect.void,
+  "app.syncTray": (payload, desktop) => desktop?.syncTray(payload) ?? Effect.void,
   "projects.list": () => Projects.use((projects) => projects.listWithRepositories),
   "projects.create": (input) => Projects.use((projects) => projects.create(input)),
+  "projects.createBot": (input) => Bots.use((bots) => bots.create(input)),
   "projects.clone": (input) => Projects.use((projects) => projects.clone(input)),
   "projects.cancelClone": ({ cloneId }) => Projects.use((projects) => projects.cancelClone(cloneId)),
-  "projects.update": (input) => Projects.use((projects) => projects.update(input)),
+  "projects.update": (input) =>
+    Effect.gen(function* () {
+      const project = yield* Projects.use((projects) => projects.update(input))
+      if (project.kind === "bot" && input.name !== undefined) {
+        const { id } = yield* botChat(project)
+        yield* announceThread(yield* Threads.use((threads) => threads.update({ id, title: project.name })))
+      }
+      return project
+    }),
   "projects.delete": ({ id }) =>
     Effect.gen(function* () {
       const threads = (yield* Threads.use((service) => service.list)).filter((thread) => thread.projectId === id)
@@ -238,6 +302,8 @@ const handlers: Handlers = {
     }),
   "threads.draft": ({ projectId }) =>
     Effect.gen(function* () {
+      const project = yield* Projects.use((projects) => projects.get(projectId))
+      if (project.kind === "bot") return yield* botChat(project)
       const provider = yield* newThreadProvider
       const options = yield* newThreadOptions(provider)
       const thread = yield* Threads.use((threads) =>
@@ -279,9 +345,17 @@ const handlers: Handlers = {
       Effect.andThen(closeTerminals(id)),
       Effect.andThen(Threads.use((threads) => threads.remove(id, { removeWorktree }))),
       Effect.andThen(Events.use((events) => events.publish({ type: "thread.removed", id }))),
+      Effect.andThen(
+        Attachments.use((attachments) => attachments.prune).pipe(
+          Effect.catchCause((cause) => Effect.logWarning("attachment prune failed", cause)),
+          Effect.forkDetach,
+        ),
+      ),
+      Effect.asVoid,
     ),
 
   "threads.resumeAtReset": ({ id, enabled }) => AgentRunner.use((runner) => runner.resumeAtReset(id, enabled)),
+  "threads.continue": ({ threadId }) => AgentRunner.use((runner) => runner.continueInterrupted(threadId)),
   "threads.switchAccount": ({ id, accountId, resend }) =>
     AgentRunner.use((runner) => runner.switchAccount(id, accountId, { resend: resend ?? false })).pipe(
       Effect.tap(rememberNewThreadOptions),
@@ -293,11 +367,15 @@ const handlers: Handlers = {
   "worktrees.checkouts": () => Worktrees.use((worktrees) => worktrees.checkouts),
   "worktrees.checkoutState": ({ id }) => Worktrees.use((worktrees) => worktrees.checkoutState(id)),
   "worktrees.stopSetup": ({ id }) => Worktrees.use((worktrees) => worktrees.stopSetup(id)),
+  "worktrees.retrySetup": ({ id }) => Worktrees.use((worktrees) => worktrees.retrySetup(id)),
   "worktrees.pullRequest": ({ id }) => Worktrees.use((worktrees) => worktrees.pullRequest(id)),
   "threads.changes": ({ threadId, scope }) => Threads.use((threads) => threads.changes(threadId, scope)),
   "threads.undoTurn": ({ threadId }) => Threads.use((threads) => threads.undoTurn(threadId)),
-  "threads.archive": ({ threadId }) =>
-    Threads.use((threads) => threads.archive(threadId)).pipe(Effect.tap(announceThread)),
+  "threads.rewind": (input) => AgentRunner.use((runner) => runner.rewind(input)),
+  "threads.race": (input) => AgentRunner.use((runner) => runner.race(input)),
+  "threads.pickRaceWinner": ({ threadId }) => AgentRunner.use((runner) => runner.pickRaceWinner(threadId)),
+  "threads.archive": ({ threadId, discardChanges }) =>
+    Threads.use((threads) => threads.archive(threadId, { discardChanges })).pipe(Effect.tap(announceThread)),
   "threads.unarchive": ({ threadId }) =>
     Threads.use((threads) => threads.unarchive(threadId)).pipe(Effect.tap(announceThread)),
   "threads.settle": ({ threadId }) => Settle.use((settle) => settle.settle(threadId)).pipe(Effect.tap(announceThread)),
@@ -314,14 +392,23 @@ const handlers: Handlers = {
   "projects.branches": ({ id }) => Worktrees.use((worktrees) => worktrees.branches(id)),
   "projects.fetch": ({ id }) => Worktrees.use((worktrees) => worktrees.fetch(id)),
   "projects.pullRequests": ({ id }) =>
-    Effect.gen(function* () {
-      const { rootPath } = yield* Projects.use((projects) => projects.get(id))
-      return yield* GitHub.use((github) => github.openPullRequests(rootPath))
-    }).pipe(
+    Projects.use((projects) => projects.get(id)).pipe(
+      Effect.flatMap(({ rootPath }) =>
+        SourceControl.use((sourceControl) => sourceControl.pullRequests([{ path: rootPath, folder: null }])),
+      ),
+      Effect.map((groups) => groups.flatMap((group) => group.pullRequests).map(toOpenPullRequest)),
       Effect.catchTags({
         GitHubCliMissingError: () => Effect.succeed([]),
         GitHubSignedOutError: () => Effect.succeed([]),
+        GitLabCliMissingError: () => Effect.succeed([]),
+        GitLabSignedOutError: () => Effect.succeed([]),
       }),
+    ),
+  "projects.repositoryPullRequests": ({ id, fresh }) =>
+    Projects.use((projects) => projects.get(id)).pipe(
+      Effect.flatMap((project) =>
+        SourceControl.use((sourceControl) => sourceControl.pullRequests(repositoryRoots(project), { fresh })),
+      ),
     ),
   "projects.searchPullRequests": ({ id, query }) =>
     Effect.gen(function* () {
@@ -336,11 +423,18 @@ const handlers: Handlers = {
       }),
     ),
   "projects.icon": ({ id }) => Projects.use((projects) => projects.icon(id)),
+  "projects.repoConfig": ({ id }) => Projects.use((projects) => projects.repoConfig(id)),
   "git.log": ({ root, limit = 200 }) => knownRoot(root).pipe(Effect.andThen(Git.use((git) => git.log(root, limit)))),
   "git.show": ({ root, hash }) => knownRoot(root).pipe(Effect.andThen(Git.use((git) => git.show(root, hash)))),
   "shell.reveal": ({ path }, desktop) => desktop?.reveal(path) ?? Effect.void,
   "shell.openers": (_, desktop) => desktop?.openers ?? Effect.succeed([]),
   "shell.openWith": ({ path, opener }, desktop) => desktop?.openWith(path, opener) ?? Effect.void,
+  "shell.dragFile": ({ root, path }, desktop) =>
+    desktop ? localFileOf(root, path).pipe(Effect.flatMap(desktop.dragFile)) : Effect.void,
+  "shell.download": ({ root, path }, desktop) =>
+    desktop
+      ? Effect.map(downloadProjectFile(root, path, desktop.downloadsFolder), (saved) => ({ path: saved }))
+      : Effect.fail({ _tag: "DesktopOnly", message: "Downloads need the desktop app." }),
 
   "settings.get": () => Settings.use((settings) => settings.get),
   "settings.set": (patch) => Settings.use((settings) => settings.set(patch)),
@@ -351,6 +445,15 @@ const handlers: Handlers = {
   "environments.remove": ({ id }) => Environments.use((environments) => environments.remove(id)),
   "environments.rename": ({ id, name }) => Environments.use((environments) => environments.rename(id, name)),
   "environments.reconnect": ({ id }) => Environments.use((environments) => environments.reconnect(id)),
+  "environments.confirmHost": ({ id, accepted }) =>
+    Environments.use((environments) => environments.confirmHost(id, accepted)),
+  "environments.repair": ({ id }) => Environments.use((environments) => environments.repair(id)),
+  "sandboxes.list": () => Sandboxes.use((sandboxes) => sandboxes.list),
+  "sandboxes.options": ({ provider }) => Sandboxes.use((sandboxes) => sandboxes.options(provider)),
+  "sandboxes.act": ({ sandbox, action }) => Sandboxes.use((sandboxes) => sandboxes.act(sandbox, action)),
+  "sandboxes.connect": (input) => Sandboxes.use((sandboxes) => sandboxes.connect(input)),
+  "sandboxes.forThread": (input) => Sandboxes.use((sandboxes) => sandboxes.forThread(input)),
+  "sandboxes.saveSnapshot": (input) => Sandboxes.use((sandboxes) => sandboxes.saveSnapshot(input)),
   "relayAccount.status": () => RelayAccount.use((account) => account.status),
   "relayAccount.signIn": (_, desktop) =>
     Effect.gen(function* () {
@@ -374,6 +477,12 @@ const handlers: Handlers = {
   "relayAccount.machines": () => RelayAccount.use((account) => account.machines),
   "relayAccount.setShown": (input) => RelayAccount.use((account) => account.setShown(input)),
   "relayAccount.removeMachine": (input) => RelayAccount.use((account) => account.removeMachine(input)),
+  "artifactShares.get": ({ artifactId }) => RelayAccount.use((account) => account.shareLink(artifactId)),
+  "artifactShares.publish": ({ artifactId, snapshot }) =>
+    RelayAccount.use((account) => account.publishShare(artifactId, snapshot)),
+  "artifactShares.stop": ({ artifactId }) => RelayAccount.use((account) => account.stopSharing(artifactId)),
+  "relay.useSelfHosted": (input) => Relay.use((relay) => relay.useSelfHosted(input)),
+  "relay.stopSelfHosted": () => Relay.use((relay) => relay.stopSelfHosted),
   "appConnections.status": () => AppConnections.use((connections) => connections.status),
   "appConnections.start": () => AppConnections.use((connections) => connections.start),
   "appConnections.answer": (input) => AppConnections.use((connections) => connections.answer(input)),
@@ -381,6 +490,9 @@ const handlers: Handlers = {
   "notifications.permission": (_, desktop) => desktop?.notificationPermission ?? Effect.succeed("unknown" as const),
   "notifications.askPermission": ({ title, body }, desktop) =>
     desktop?.askNotificationPermission(title, body) ?? Effect.succeed("noAnswer" as const),
+  "notifications.show": (request, desktop) => desktop?.showNotification(request) ?? Effect.succeed(false),
+  "notifications.close": ({ threadId }, desktop) => desktop?.closeNotification(threadId) ?? Effect.void,
+  "notifications.test": ({ title, body }, desktop) => desktop?.testNotification(title, body) ?? Effect.succeed(false),
 
   "models.list": ({ provider }) => AgentRunner.use((runner) => runner.listModels(provider)),
   "agents.account": ({ provider, accountId, refresh }) =>
@@ -401,6 +513,11 @@ const handlers: Handlers = {
         if (keyFor(endpoint, saved) === null) yield* secrets.clear(MAGPIE_KEY_SECRET)
       }),
     ),
+  "sakana.test": ({ key }) =>
+    Effect.gen(function* () {
+      const saved = key === null ? yield* Secrets.use((secrets) => secrets.get(SAKANA_KEY_SECRET)) : Option.none()
+      return yield* probeSakana({ savedKey: Option.getOrNull(saved), typedKey: key })
+    }).pipe(Effect.mapError((error) => new AgentError({ provider: "sakana", message: error.message }))),
   "limits.list": () => AgentRunner.use((runner) => runner.limits),
   "accounts.list": () => AgentAccounts.use((accounts) => accounts.list),
   "accounts.create": (input) => AgentAccounts.use((accounts) => accounts.create(input)),
@@ -416,6 +533,7 @@ const handlers: Handlers = {
   "fs.list": ({ root, path }) => Files.use((files) => files.list(root, path)),
   "fs.read": ({ root, path }) => Files.use((files) => files.read(root, path)),
   "fs.preview": ({ root, path }) => Files.use((files) => files.preview(root, path)),
+  "fs.readChunk": ({ root, path, offset }) => Files.use((files) => files.readChunk(root, path, offset)),
   "fs.write": ({ root, path, content, expected }) => Files.use((files) => files.write(root, path, content, expected)),
   "fs.create": ({ root, path, kind }) => Files.use((files) => files.create(root, path, kind)),
   "fs.rename": ({ root, from, to }) => Files.use((files) => files.rename(root, from, to)),
@@ -466,8 +584,11 @@ const handlers: Handlers = {
   "questions.respond": ({ requestId, answers }) =>
     AgentRunner.use((runner) => runner.respondQuestion(requestId, answers)),
   "secrets.respond": ({ requestId, value }) => AgentRunner.use((runner) => runner.respondSecret(requestId, value)),
+  "secrets.attach": ({ threadId, name, value }) =>
+    AgentRunner.use((runner) => Effect.asVoid(runner.saveSecret(threadId, name, value))),
 
   "secrets.has": ({ name }) => Secrets.use((secrets) => secrets.has(name)),
+  "secrets.storage": () => Secrets.use((secrets) => Effect.succeed(secrets.backend)),
   "secrets.set": ({ name, value }) => Secrets.use((secrets) => secrets.set(name, value)),
   "secrets.clear": ({ name }) => Secrets.use((secrets) => secrets.clear(name)),
   "subagents.list": ({ threadId }) => AgentRunner.use((runner) => runner.subagents(threadId)),
@@ -502,13 +623,26 @@ const handlers: Handlers = {
     GitHub.use((github) => github.pullRequestDiff(url)).pipe(Effect.flatMap(pullRequestFiles)),
   "pullRequestGuides.get": ({ url }) => PullRequestGuides.use((guides) => guides.get(url)),
   "pullRequestGuides.retry": ({ url }) => PullRequestGuides.use((guides) => guides.retry(url)),
-  "github.merge": ({ url, method }) => SourceControl.use((sourceControl) => sourceControl.merge(url, method)),
+  "github.merge": ({ url, method, head, auto }) =>
+    SourceControl.use((sourceControl) => sourceControl.merge(url, method, { head, auto })),
+  "github.disableAutoMerge": ({ url }) => SourceControl.use((sourceControl) => sourceControl.disableAutoMerge(url)),
+  "github.pullRequestTimeline": ({ url }) =>
+    SourceControl.use((sourceControl) => sourceControl.pullRequestTimeline(url)),
   "github.close": ({ url }) => SourceControl.use((sourceControl) => sourceControl.close(url)),
   "github.comment": ({ url, body }) => SourceControl.use((sourceControl) => sourceControl.comment(url, body)),
   "github.pullRequestCandidates": ({ url }) => GitHub.use((github) => github.pullRequestCandidates(url)),
   "github.editPullRequest": ({ url, edit }) => GitHub.use((github) => github.editPullRequest(url, edit)),
+  "github.assetUrl": ({ id }) => GitHub.use((github) => github.assetUrl(id)),
   "github.fileContent": ({ url, ref, path }) => GitHub.use((github) => github.fileContent(url, ref, path)),
   "github.reviewComment": ({ url, comment }) => GitHub.use((github) => github.reviewComment(url, comment)),
+  "github.review": ({ url, review, head }) => GitHub.use((github) => github.review(url, review, head)),
+  "github.discardReview": ({ url }) => GitHub.use((github) => github.discardReview(url)),
+  "github.deleteReviewComment": ({ url, commentId }) =>
+    GitHub.use((github) => github.deleteReviewComment(url, commentId)),
+  "github.replyToReviewThread": ({ url, threadId, body }) =>
+    GitHub.use((github) => github.replyToReviewThread(url, threadId, body)),
+  "github.resolveReviewThread": ({ url, threadId, resolved }) =>
+    GitHub.use((github) => github.resolveReviewThread(url, threadId, resolved)),
   "linear.issues": () => Linear.use((linear) => linear.assignedIssues),
   "github.repository": ({ projectId }) =>
     Projects.use((projects) => projects.get(projectId)).pipe(
@@ -525,24 +659,51 @@ const handlers: Handlers = {
   "terminal.list": ({ threadId }) => Terminals.use((terminals) => terminals.list(threadId)),
   "terminal.attach": ({ id, since }) => Terminals.use((terminals) => terminals.attach(id, since)),
 
-  "devices.list": (input) => Devices.use((devices) => devices.list(input)),
+  "devices.list": () => Devices.use((devices) => devices.list()),
+  "devices.checks": ({ hub }) =>
+    hub === undefined ? Devices.use((devices) => devices.checks()) : callHub(hub, "devices.checks", {}),
+  "devices.hubs": () =>
+    Environments.use((environments) => environments.list).pipe(
+      Effect.map(({ clouds }) => clouds.map(({ id, name, status }) => ({ id, name, status }))),
+    ),
   "device.get": ({ threadId }) => Devices.use((devices) => devices.get(threadId)),
-  "device.attach": ({ threadId, deviceId }) => Devices.use((devices) => devices.attach(threadId, deviceId)),
-  "device.create": ({ threadId, model }) => Devices.use((devices) => devices.create(threadId, model)),
+  "device.attach": ({ threadId, deviceId, client }) =>
+    Devices.use((devices) => devices.attach(threadId, deviceId, client)),
+  "device.create": ({ threadId, model, client, locale }) =>
+    Devices.use((devices) => devices.create(threadId, model, client, locale)),
   "device.detach": ({ threadId, deviceId }) => Devices.use((devices) => devices.detach(threadId, deviceId)),
   "device.delete": ({ threadId, deviceId }) => Devices.use((devices) => devices.delete(threadId, deviceId)),
-  "device.shutdown": ({ threadId, deviceId }) => Devices.use((devices) => devices.shutdown(threadId, deviceId)),
+  "device.shutdown": ({ deviceId }) => Devices.use((devices) => devices.shutdown(deviceId)),
   "device.frame": (input) => Devices.use((devices) => devices.frame(input)),
+  "device.stream": ({ threadId, deviceId }) => Devices.use((devices) => devices.stream(threadId, deviceId)),
   "device.command": (input) => Devices.use((devices) => devices.command(input)),
   "device.control": ({ threadId, deviceId, control }) =>
     Devices.use((devices) => devices.control(threadId, deviceId, control)),
   "device.pick": (input) => Devices.use((devices) => devices.pick(input)),
-  "device.act": ({ threadId, device, action, ...steps }) =>
-    Devices.use((devices) => devices.act(threadId, device, action, steps)),
-  "device.screenshot": ({ threadId, device }) => Devices.use((devices) => devices.screenshot(threadId, device)),
-  "device.describe": ({ threadId, device }) => Devices.use((devices) => devices.describe(threadId, device)),
-  "device.launch": ({ threadId, device, app }) => Devices.use((devices) => devices.launch(threadId, device, app)),
-  "device.release": ({ threadId }) => Devices.use((devices) => devices.release(threadId)),
+  "devices.claim": (input) => Devices.use((devices) => devices.claim(input)),
+  "devices.release": ({ clientId }) => Devices.use((devices) => devices.release(clientId)),
+  "devices.setup": ({ requirement }) => Devices.use((devices) => devices.setup(requirement)),
+  "device.act": ({ threadId, device, action, input, client }) =>
+    Devices.use((devices) => devices.act(threadId, device, action, input, client)),
+  "device.look": ({ threadId, device, client }) =>
+    Devices.use((devices) =>
+      Effect.map(devices.screenshot(threadId, device, client), ({ frame, state, screen }) => ({
+        frame,
+        device: state.device,
+        screen,
+      })),
+    ),
+  "device.describe": ({ threadId, device, client }) =>
+    Devices.use((devices) => devices.describe(threadId, device, client)),
+  "device.launch": ({ threadId, device, app, client }) =>
+    Devices.use((devices) => devices.launch(threadId, device, app, client)),
+  "device.logs": (input) => Devices.use((devices) => devices.logs(input)),
+  "device.clipboard": (input) => Devices.use((devices) => devices.clipboard(input)),
+  "device.install.begin": (input) => Devices.use((devices) => devices.uploadBegin(input)),
+  "device.install.path": (input) => Devices.use((devices) => devices.install(input)),
+  "device.install.chunk": (input) => Devices.use((devices) => devices.uploadChunk(input)),
+  "device.install.end": (input) => Devices.use((devices) => devices.uploadEnd(input)),
+  "device.audio": (input) => Devices.use((devices) => devices.audio(input)),
   "device.screenshot.save": ({ threadId, dataUrl, name }) =>
     Attachments.use((attachments) => attachments.stage(threadId, { dataUrl, name })),
   "vm.get": ({ threadId }) => TinyVm.use((vm) => vm.get(threadId)),
@@ -551,12 +712,8 @@ const handlers: Handlers = {
   "vm.control": ({ threadId, control }) => TinyVm.use((vm) => vm.setControl(threadId, control)),
   "vm.host": () => TinyVm.use((vm) => vm.host),
   "vm.desktop.url": ({ threadId }) => TinyVm.use((vm) => vm.desktopUrl(threadId)).pipe(Effect.map((url) => ({ url }))),
-  "vm.screen.open": ({ threadId, streamId }, desktop) => {
-    const owner = desktop?.screenOwner
-    return owner
-      ? TinyVm.use((vm) => vm.openScreen(threadId, streamId, owner))
-      : new VmError({ message: "The VM screen is only available in the desktop window." })
-  },
+  "vm.screen.open": ({ threadId, streamId }) => TinyVm.use((vm) => vm.openScreen(threadId, streamId)),
+  "vm.screen.read": ({ streamId, offset }) => TinyVm.use((vm) => vm.readScreen(streamId, offset)),
   "vm.screen.send": ({ streamId, data }) => TinyVm.use((vm) => vm.sendScreen(streamId, data)),
   "vm.screen.close": ({ streamId }) => TinyVm.use((vm) => vm.closeScreen(streamId)),
   "vm.files.drop": ({ threadId, paths }) => TinyVm.use((vm) => vm.dropFiles(threadId, paths)),
@@ -577,8 +734,21 @@ const handlers: Handlers = {
   "dialog.pickFiles": (_, desktop) => desktop?.pickFiles ?? Effect.succeed([]),
 
   "routines.list": () => Routines.use((routines) => routines.list),
+  "bots.items": ({ projectId }) => BotItems.use((items) => items.list(projectId, { all: true })),
+  "bots.answer": (input) => BotItems.use((items) => items.answer(input)),
+  "bots.connectors": ({ projectId }) => BotConnectors.use((connectors) => connectors.list(projectId)),
+  "bots.connect": (input) => BotConnectors.use((connectors) => connectors.connect(input)),
+  "bots.disconnect": (input) => BotConnectors.use((connectors) => connectors.disconnect(input)),
+  "bots.allow": (input) => BotConnectors.use((connectors) => connectors.allow(input)),
+  "bots.forget": (input) => BotConnectors.use((connectors) => connectors.forget(input)),
   "artifacts.list": () => Artifacts.use((artifacts) => artifacts.list),
   "artifacts.file": ({ id, path }) => Artifacts.use((artifacts) => artifacts.preview(id, path)),
+  "artifacts.preview": ({ id, scheme }) =>
+    Effect.gen(function* () {
+      const artifacts = yield* Artifacts
+      const inspector = yield* ArtifactInspector
+      return yield* artifacts.artifactPreview(id, scheme, (entry) => inspector.capturePreview(id, entry, scheme))
+    }),
   "artifacts.delete": ({ id }) => Artifacts.use((artifacts) => artifacts.remove(id)),
   "artifacts.readDocument": ({ id }) => Artifacts.use((artifacts) => artifacts.readDocument(id)),
   "artifacts.saveDocument": (input) => Artifacts.use((artifacts) => artifacts.saveDocument(input)),
@@ -588,11 +758,14 @@ const handlers: Handlers = {
   "artifacts.readWhiteboard": ({ id }) => Artifacts.use((artifacts) => artifacts.readWhiteboard(id)),
   "artifacts.saveWhiteboard": (input) => Artifacts.use((artifacts) => artifacts.saveWhiteboard(input)),
   "artifacts.feedback": ({ id }) => ArtifactFeedback.use((feedback) => feedback.feedback(id)),
+  "artifacts.readData": (input) => Artifacts.use((artifacts) => artifacts.readData(input)),
+  "artifacts.writeData": (input) => Artifacts.use((artifacts) => artifacts.writeData(input)),
   "artifacts.comment": (input) => ArtifactFeedback.use((feedback) => feedback.comment(input)),
   "artifacts.resolveComment": (input) => ArtifactFeedback.use((feedback) => feedback.resolveComment(input)),
   "artifacts.rename": ({ id, title }) => Artifacts.use((artifacts) => artifacts.rename(id, title)),
   "artifacts.setTheme": (theme) => ArtifactInspector.use((inspector) => inspector.setTheme(theme)),
   "artifacts.export": (request, desktop) => desktop?.exportArtifact(request) ?? Effect.succeed(null),
+  "artifacts.openSnapshot": (snapshot, desktop) => desktop?.openArtifactSnapshot(snapshot) ?? Effect.void,
   "routines.create": (input) => Routines.use((routines) => routines.create(input)),
   "routines.update": (input) => Routines.use((routines) => routines.update(input)),
   "routines.delete": ({ id }) => Routines.use((routines) => routines.remove(id)),
@@ -619,7 +792,10 @@ const handlers: Handlers = {
     }),
   "remote.status": () => RemoteAccess.use((remote) => remote.status),
   "remote.pairing": () => RemoteAccess.use((remote) => remote.pairing),
-  "remote.rotateToken": () => RemoteAccess.use((remote) => remote.rotateToken),
+  "remote.resetPairing": () => RemoteAccess.use((remote) => remote.resetPairing),
+  "remote.devices": () => RemoteAccess.use((remote) => remote.devices),
+  "remote.devices.approve": ({ code }) => RemoteAccess.use((remote) => remote.approve(code)),
+  "remote.devices.remove": ({ key }) => Relay.use((relay) => relay.removeDevice(key)),
 }
 
 export const RpcCall = Schema.Struct({

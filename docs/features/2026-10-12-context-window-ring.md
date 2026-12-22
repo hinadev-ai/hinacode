@@ -1,6 +1,5 @@
 # Context window ring
 
-Status: Shipped
 Date: 2026-10-12
 
 ## Problem

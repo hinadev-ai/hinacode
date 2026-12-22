@@ -1,11 +1,16 @@
 import { router } from "expo-router"
-import { useState } from "react"
-import { Image, Modal, Platform, Pressable, StyleSheet, type ViewStyle } from "react-native"
+import { startTransition, useState } from "react"
+import { Platform, StyleSheet, type ViewStyle } from "react-native"
 import { EnrichedMarkdownText, type MarkdownStyle } from "react-native-enriched-markdown"
+import {
+  PENDING_LINK_HREF,
+  splitStreamingBlocks,
+  stabilizeStreamingTail,
+} from "@shared/streamingMarkdown.ts"
+import { ImageLightbox } from "@/components/image-lightbox"
 import { Colors, mono, type Palette, radius, SyntaxColors } from "@/constants/theme"
 import { type Scheme, useScheme } from "@/hooks/use-theme"
-import { useWorkspaceImages } from "@/hooks/use-workspace-images"
-import { copy } from "@/lib/copy"
+import { useHostedImages } from "@/hooks/use-hosted-images"
 import { rewriteMarkdownExtras } from "@/lib/markdown-extras"
 import { resolveFileLink } from "@/lib/markdown-paths"
 import { openWebUrl } from "@/lib/open-url"
@@ -130,6 +135,68 @@ const CONTAINER = Platform.OS === "web" ? ({ overflowWrap: "break-word" } as Vie
 
 const FLAGS = { latexMath: false }
 
+function MarkdownBlock({
+  text,
+  root,
+  folder,
+  style,
+  onLinkPress,
+  onImagePress,
+}: {
+  text: string
+  root: string | null
+  folder: string | undefined
+  style: MarkdownStyle
+  onLinkPress: (event: { url: string }) => void
+  onImagePress: (event: { url: string }) => void
+}) {
+  const markdown = useHostedImages(text, root, folder)
+  return (
+    <EnrichedMarkdownText
+      markdown={rewriteMarkdownExtras(markdown)}
+      flavor="github"
+      markdownStyle={style}
+      md4cFlags={FLAGS}
+      containerStyle={CONTAINER}
+      enableTaskListItemToggle={false}
+      onLinkPress={onLinkPress}
+      onImagePress={onImagePress}
+    />
+  )
+}
+
+function SettledBlocks({
+  blocks,
+  root,
+  folder,
+  style,
+  onLinkPress,
+  onImagePress,
+}: {
+  blocks: ReadonlyArray<string>
+  root: string | null
+  folder: string | undefined
+  style: MarkdownStyle
+  onLinkPress: (event: { url: string }) => void
+  onImagePress: (event: { url: string }) => void
+}) {
+  return (
+    <>
+      {blocks.map((block, index) => (
+        <MarkdownBlock
+          key={index}
+          text={block}
+          root={root}
+          folder={folder}
+          style={style}
+          onLinkPress={onLinkPress}
+          onImagePress={onImagePress}
+        />
+      ))}
+    </>
+  )
+}
+
 export function Markdown({
   text,
   root,
@@ -137,6 +204,7 @@ export function Markdown({
   threadId,
   gutter = 0,
   measure = "reply",
+  streaming = false,
 }: {
   text: string
   root: string | null
@@ -144,57 +212,61 @@ export function Markdown({
   threadId?: string
   gutter?: number
   measure?: MarkdownMeasure
+  streaming?: boolean
 }) {
+  const [streamed] = useState(streaming)
   const scheme = useScheme()
-  const markdown = useWorkspaceImages(text, root, folder)
   const [openImage, setOpenImage] = useState<string | null>(null)
+  const style = stylesFor(scheme, gutter, measure)
+  const useSplit = streamed || streaming
+  const split = useSplit ? splitStreamingBlocks(text) : null
+  const tailText = split === null ? text : streaming ? stabilizeStreamingTail(split.tail) : split.tail
 
   const onLinkPress = ({ url }: { url: string }) => {
+    if (url === PENDING_LINK_HREF) return
     if (/^https?:/i.test(url)) return openWebUrl(url)
     if (threadId === undefined) return
     const path = resolveFileLink(url, root, folder)
     if (path !== null) router.push({ pathname: "/thread/[id]/file", params: { id: threadId, path } })
   }
 
+  const onImagePress = ({ url }: { url: string }) => startTransition(() => setOpenImage(url))
+
   return (
     <>
-      <EnrichedMarkdownText
-        markdown={rewriteMarkdownExtras(markdown)}
-        flavor="github"
-        markdownStyle={stylesFor(scheme, gutter, measure)}
-        md4cFlags={FLAGS}
-        containerStyle={CONTAINER}
-        enableTaskListItemToggle={false}
-        onLinkPress={onLinkPress}
-        onImagePress={({ url }) => setOpenImage(url)}
-      />
-      <Modal
-        visible={openImage !== null}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setOpenImage(null)}
-      >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={copy("mobile_image_close")}
-          onPress={() => setOpenImage(null)}
-          style={styles.backdrop}
-        >
-          {openImage !== null && (
-            <Image
-              source={{ uri: openImage }}
-              resizeMode="contain"
-              accessibilityIgnoresInvertColors
-              style={styles.fill}
+      {split === null ? (
+        <MarkdownBlock
+          text={text}
+          root={root}
+          folder={folder}
+          style={style}
+          onLinkPress={onLinkPress}
+          onImagePress={onImagePress}
+        />
+      ) : (
+        <>
+          <SettledBlocks
+            blocks={split.settled}
+            root={root}
+            folder={folder}
+            style={style}
+            onLinkPress={onLinkPress}
+            onImagePress={onImagePress}
+          />
+          {tailText !== "" && (
+            <MarkdownBlock
+              key={split.settled.length}
+              text={tailText}
+              root={root}
+              folder={folder}
+              style={style}
+              onLinkPress={onLinkPress}
+              onImagePress={onImagePress}
             />
           )}
-        </Pressable>
-      </Modal>
+        </>
+      )}
+      <ImageLightbox uri={openImage} onClose={() => startTransition(() => setOpenImage(null))} />
     </>
   )
 }
-
-const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: "rgba(0, 0, 0, 0.92)", padding: 16 },
-  fill: { width: "100%", height: "100%" },
-})

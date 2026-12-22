@@ -1,6 +1,5 @@
 # Artifact feedback: comments and whiteboards
 
-Status: Shipped
 Date: 2026-11-08
 
 ## Problem

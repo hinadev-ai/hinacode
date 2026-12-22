@@ -30,7 +30,7 @@ function Tabs({ className, orientation = "horizontal", value, onValueChange, cha
 }
 
 const tabsListVariants = cva(
-  "group/tabs-list relative isolate inline-flex w-fit items-center justify-center rounded-lg p-[3px] text-muted-foreground group-data-horizontal/tabs:h-8 group-data-vertical/tabs:h-fit group-data-vertical/tabs:flex-col data-[variant=line]:rounded-none",
+  "group/tabs-list relative isolate inline-flex w-fit items-center justify-center-safe rounded-lg p-[3px] text-muted-foreground group-data-horizontal/tabs:h-8 group-data-vertical/tabs:h-fit group-data-vertical/tabs:flex-col data-[variant=line]:rounded-none",
   {
     variants: {
       variant: {
@@ -45,7 +45,7 @@ const tabsListVariants = cva(
 )
 
 const tabsIndicatorVariants = cva(
-  "absolute top-0 left-0 transition-[translate,width,height] duration-200 ease-in-out motion-reduce:transition-none",
+  "absolute top-0 left-0 transition-[translate,width,height] duration-200 ease-out motion-reduce:transition-none",
   {
     variants: {
       variant: {

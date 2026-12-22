@@ -66,6 +66,53 @@ describe("Artifacts", () => {
     }),
   )
 
+  it.live("saves artifact data, pushes artifact.data and answers a stale write with the current record", () =>
+    Effect.gen(function* () {
+      const root = mkdtempSync(join(tmpdir(), "kk-artifacts-"))
+      const { id } = yield* Effect.promise(() => openArtifactStore(root).publish(page("Poll", "<p>poll</p>")))
+
+      const [written, pushed, stale, read, removed, missing, invalid] = yield* withArtifacts(root, (pushes) =>
+        Artifacts.use((artifacts) =>
+          Effect.gen(function* () {
+            return [
+              yield* artifacts.writeData({ id, collection: "votes", key: "developer", value: { choice: "b" } }),
+              yield* Queue.take(pushes),
+              yield* artifacts.writeData({
+                id,
+                collection: "votes",
+                key: "developer",
+                value: { choice: "c" },
+                ifVersion: 0,
+              }),
+              yield* artifacts.readData({ id, collection: "votes" }),
+              yield* artifacts.writeData({ id, collection: "votes", key: "developer", remove: true }),
+              yield* Effect.flip(artifacts.readData({ id: "gone" })),
+              yield* Effect.flip(artifacts.writeData({ id, collection: "", key: "a", value: {} })),
+            ] as const
+          }),
+        ),
+      )
+
+      const record = {
+        collection: "votes",
+        key: "developer",
+        version: 1,
+        value: { choice: "b" },
+        updatedAt: expect.any(String),
+      }
+      expect(written).toEqual({ type: "written", record })
+      expect(pushed).toEqual({ type: "artifact.data", id })
+      expect(stale).toEqual({ type: "conflict", current: record })
+      expect(read).toEqual([record])
+      expect(removed).toEqual({ type: "removed" })
+      expect(missing._tag).toBe("NotFoundError")
+      expect(invalid).toMatchObject({
+        _tag: "ArtifactDataError",
+        message: expect.stringMatching(/1 to 128 characters/),
+      })
+    }),
+  )
+
   it.live("saves the developer's whiteboard and answers a stale save with the current scene", () =>
     Effect.gen(function* () {
       const root = mkdtempSync(join(tmpdir(), "kk-artifacts-"))
@@ -233,6 +280,71 @@ describe("Artifacts", () => {
       expect(served?.type).toBe("image/png")
       expect(invalid._tag).toBe("DocumentImageError")
       expect(unknown._tag).toBe("NotFoundError")
+    }),
+  )
+
+  it.live("builds and caches previews for pages, documents and whiteboards", () =>
+    Effect.gen(function* () {
+      const root = mkdtempSync(join(tmpdir(), "kk-artifacts-"))
+      const store = openArtifactStore(root)
+      const html =
+        '<!doctype html><html><head><meta name="description" content="API p95 latency across regions."></head><body><h1>Latency</h1></body></html>'
+      const pageArtifact = yield* Effect.promise(() => store.publish(page("Latency", html)))
+      const docArtifact = yield* Effect.promise(() =>
+        store.publish({ kind: "document", title: "Spec", markdown: "# Spec\n\n> [!NOTE]\n> Summary line.\n" }),
+      )
+      const boardArtifact = yield* Effect.promise(() =>
+        store.publish({
+          kind: "whiteboard",
+          title: "Flow",
+          scene: {
+            elements: [
+              { id: "a", type: "rectangle", x: 0, y: 0, width: 120, height: 60 },
+              { id: "b", type: "ellipse", x: 200, y: 0, width: 120, height: 60 },
+              { id: "e", type: "arrow", x: 120, y: 30, start: { id: "a" }, end: { id: "b" } },
+            ],
+          },
+        }),
+      )
+
+      let captures = 0
+      const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9])
+      const capture = () =>
+        Effect.sync(() => {
+          captures += 1
+          return { data: jpeg, mimeType: "image/jpeg" }
+        })
+
+      const [firstPage, cachedPage, docPreview, boardPreview, missing] = yield* withArtifacts(root, () =>
+        Artifacts.use((artifacts) =>
+          Effect.gen(function* () {
+            const first = yield* artifacts.artifactPreview(pageArtifact.id, "dark", capture)
+            const second = yield* artifacts.artifactPreview(pageArtifact.id, "dark", capture)
+            const doc = yield* artifacts.artifactPreview(docArtifact.id, "dark")
+            const board = yield* artifacts.artifactPreview(boardArtifact.id, "dark")
+            const gone = yield* Effect.flip(artifacts.artifactPreview("missing-id", "dark"))
+            return [first, second, doc, board, gone] as const
+          }),
+        ),
+      )
+
+      expect(captures).toBe(1)
+      expect(firstPage).toEqual({
+        kind: "page",
+        dataUrl: `data:image/jpeg;base64,${Buffer.from(jpeg).toString("base64")}`,
+        summary: "API p95 latency across regions.",
+      })
+      expect(cachedPage).toEqual(firstPage)
+      expect(docPreview).toMatchObject({
+        kind: "document",
+        outline: { title: "Spec", lede: "Summary line." },
+      })
+      expect(boardPreview).toMatchObject({
+        kind: "whiteboard",
+        elementCount: 3,
+      })
+      expect(boardPreview.kind === "whiteboard" ? boardPreview.boxes.length : 0).toBe(3)
+      expect(missing._tag).toBe("NotFoundError")
     }),
   )
 })

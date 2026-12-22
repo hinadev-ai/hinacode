@@ -1,15 +1,17 @@
 import { router, useSegments } from "expo-router"
 import { useState } from "react"
-import { Pressable, StyleSheet, View } from "react-native"
+import { StyleSheet, View } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { GlassFill, liquidGlass } from "@/components/glass"
 import { HomeActionsSheet } from "@/components/home-header"
 import { Icon, type IconName } from "@/components/icon"
+import { PressableScale } from "@/components/motion"
 import { NewThreadSheet } from "@/components/new-thread-sheet"
 import { radius } from "@/constants/theme"
 import { useSideRail } from "@/hooks/use-side-rail"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
+import { impactLight } from "@/lib/haptics"
 
 const STATUS_CLEARANCE = 168
 const BUTTON_SIZE = 48
@@ -62,24 +64,26 @@ function RailButton({
 }) {
   const theme = useTheme()
   return (
-    <Pressable
+    <PressableScale
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={label}
-      onPress={onPress}
-      style={({ pressed }) => [
+      onPress={() => {
+        impactLight()
+        onPress()
+      }}
+      style={[
         styles.button,
         primary
           ? { backgroundColor: theme.primary }
           : liquidGlass
             ? styles.glass
             : { backgroundColor: theme.card, borderColor: theme.border, borderWidth: StyleSheet.hairlineWidth },
-        pressed && styles.pressed,
       ]}
     >
       {!primary && <GlassFill />}
       <Icon name={icon} size={primary ? 24 : 20} color={primary ? theme.onPrimary : theme.text} />
-    </Pressable>
+    </PressableScale>
   )
 }
 
@@ -94,5 +98,4 @@ const styles = StyleSheet.create({
     boxShadow: "0 4px 12px rgba(0, 0, 0, 0.16)",
   },
   glass: { overflow: "hidden" },
-  pressed: { transform: [{ scale: 0.94 }] },
 })

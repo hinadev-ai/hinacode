@@ -1,6 +1,5 @@
 # Markdown and image paste
 
-Status: Shipped
 Date: 2026-11-06
 
 ## Problem

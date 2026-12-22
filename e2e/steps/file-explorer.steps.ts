@@ -27,12 +27,9 @@ When("I type {string} in the file tree and press Enter", async ({ app }, text: s
   await app.page.keyboard.press("Enter")
 })
 
-When("I press Escape in the file tree", async ({ app }) => {
-  await fileTree(app.page).press("Escape")
-})
-
 Then("the file viewer shows {string} with {string}", async ({ app }, path: string, text: string) => {
-  await expect(app.page.getByRole("region", { name: path, exact: true })).toContainText(text)
+  const name = path.slice(path.lastIndexOf("/") + 1)
+  await expect(app.page.getByRole("tabpanel", { name })).toContainText(text)
 })
 
 Then("the file viewer is closed", async ({ app }) => {
@@ -118,19 +115,9 @@ When("I drop on {string} in the file tree", async ({ app }, folder: string) => {
   await app.page.mouse.up()
 })
 
-When("I drag {string} onto {string} in the file tree", async ({ app }, source: string, folder: string) => {
-  await startDrag(app.page, source, folder)
-  await dragOver(app.page, folder)
-  await app.page.mouse.up()
-})
-
 Then("the file {string} contains {string} on disk", async ({ repo }, path: string, text: string) => {
   const file = join(repo, path)
   await expect.poll(() => (existsSync(file) ? readFileSync(file, "utf8") : null)).toBe(`${text}\n`)
-})
-
-Then("I see the toast {string}", async ({ app }, text: string) => {
-  await expect(app.page.getByRole("region", { name: /Notifications/ })).toContainText(text)
 })
 
 When("I create the file {string} from the file tree", async ({ app }, name: string) => {

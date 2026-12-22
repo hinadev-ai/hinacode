@@ -7,6 +7,7 @@ import { NodeFileSystem, NodeServices } from "@effect/platform-node"
 import { afterAll, describe, expect, it } from "@effect/vitest"
 import { Context, Deferred, Effect, FileSystem, Fiber, Layer } from "effect"
 import { SqlClient } from "effect/sql"
+import { TestClock } from "effect/testing"
 import * as Db from "../db/client.ts"
 import { seedThread } from "../db/testing.ts"
 import * as AgentAccounts from "./AgentAccounts.ts"
@@ -23,14 +24,16 @@ import { layer as threadsLayerBase, Threads } from "./Threads.ts"
 import { makeActiveWorkspace } from "./workspace.ts"
 import * as Worktrees from "./Worktrees.ts"
 import * as Scratch from "./Scratch.ts"
+import * as Secrets from "./Secrets.ts"
 
 const makeThreadsLayer = (
-  scratch: Layer.Layer<Scratch.Scratch, never, FileSystem.FileSystem>,
+  scratch: Layer.Layer<Scratch.Scratch, never, FileSystem.FileSystem | Secrets.Secrets>,
   publish: (typeof Events.Service)["publish"] = () => Effect.void,
   fileSystem?: Layer.Layer<FileSystem.FileSystem>,
 ) => {
   const base = threadsLayerBase.pipe(
     Layer.provideMerge(scratch),
+    Layer.provideMerge(Secrets.layer.pipe(Layer.provide(Secrets.noKeyring))),
     Layer.provideMerge(Terminals.layer),
     Layer.provideMerge(Worktrees.layer),
     Layer.provideMerge(Projects.layer),
@@ -68,6 +71,20 @@ describe("Threads", () => {
     }).pipe(Effect.provide(threadsLayer)),
   )
 
+  it.effect("renaming keeps the last activity and the snooze", () =>
+    Effect.gen(function* () {
+      const { threadId } = yield* seedThread({ rootPath: "/rename-keeps" })
+      const snoozed = yield* Threads.use((threads) =>
+        threads.update({ id: threadId, snoozedUntil: "2099-01-01T00:00:00.000Z" }),
+      )
+      yield* TestClock.adjust("1 minute")
+      const renamed = yield* Threads.use((threads) => threads.update({ id: threadId, title: "Renamed" }))
+      expect(renamed.title).toBe("Renamed")
+      expect(renamed.updatedAt).toBe(snoozed.updatedAt)
+      expect(renamed.snoozedUntil).toBe("2099-01-01T00:00:00.000Z")
+    }).pipe(Effect.provide(threadsLayer)),
+  )
+
   it.effect("refuses to settle a busy thread", () =>
     Effect.gen(function* () {
       const { threadId } = yield* seedThread({ rootPath: "/settle-busy" })
@@ -93,6 +110,26 @@ describe("Threads", () => {
       expect(
         Date.parse((yield* Threads.use((threads) => threads.workStartedAt(threadId))) ?? ""),
       ).toBeGreaterThanOrEqual(Date.parse(before ?? ""))
+    }).pipe(Effect.provide(threadsLayer)),
+  )
+
+  it.effect("marks only the threads a quit or crash left mid-turn as interrupted", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const statuses = ["running", "awaiting_approval", "idle", "limited", "interrupted"] as const
+      const ids = yield* Effect.forEach(statuses, (status) =>
+        Effect.gen(function* () {
+          const { threadId } = yield* seedThread({ rootPath: `/reset-${status}` })
+          yield* threads.update({ id: threadId, status })
+          return threadId
+        }),
+      )
+
+      yield* threads.resetInterrupted
+      yield* threads.resetInterrupted
+
+      const after = yield* Effect.forEach(ids, (id) => Effect.map(threads.get(id), (thread) => thread.status))
+      expect(after).toStrictEqual(["interrupted", "interrupted", "idle", "limited", "interrupted"])
     }).pipe(Effect.provide(threadsLayer)),
   )
 
@@ -438,6 +475,56 @@ describe("Threads", () => {
       yield* threads.remove(deleted.id)
       expect(existsSync(deletedFolder)).toBe(false)
       yield* threads.remove(archived.id)
+    }).pipe(Effect.provide(threadsLayer)),
+  )
+
+  it.effect("a bot keeps one active chat through archiving and reopening", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { projectId, threadId: oldest } = yield* seedThread({ rootPath: "/bot-one-chat", kind: "bot" })
+      const options = { projectId, title: "Bot", provider: "claude", model: "claude-opus-5-5" } as const
+      const statusOf = (id: string) => Effect.map(threads.get(id), ({ status }) => status)
+      const newest = (yield* threads.create(options)).id
+
+      yield* threads.archive(newest)
+      expect(yield* statusOf(oldest)).toBe("archived")
+
+      const fresh = yield* threads.latestActiveOrDraft(options)
+      expect(fresh.status).toBe("draft")
+      yield* threads.promoteDraft(fresh.id)
+      expect((yield* threads.latestActiveOrDraft(options)).id).toBe(fresh.id)
+
+      yield* threads.unarchive(newest)
+      expect(yield* statusOf(fresh.id)).toBe("archived")
+      expect(yield* statusOf(newest)).toBe("idle")
+    }).pipe(Effect.provide(threadsLayer)),
+  )
+
+  it.effect("reopening a bot's chat drops the empty chat a reset started", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { projectId, threadId: chat } = yield* seedThread({ rootPath: "/bot-undo-reset", kind: "bot" })
+      const options = { projectId, title: "Bot", provider: "claude", model: "claude-opus-5-5" } as const
+      yield* threads.archive(chat)
+      const fresh = yield* threads.latestActiveOrDraft(options)
+
+      yield* threads.unarchive(chat)
+
+      expect((yield* threads.get(fresh.id).pipe(Effect.flip))._tag).toBe("NotFoundError")
+      expect((yield* threads.latestActiveOrDraft(options)).id).toBe(chat)
+    }).pipe(Effect.provide(threadsLayer)),
+  )
+
+  it.effect("a bot's chat is not archived while a message waits in it", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { threadId } = yield* seedThread({ rootPath: "/bot-pending", kind: "bot" })
+      yield* threads.update({ id: threadId, queue: [{ id: "waiting", text: "Later", attachments: [] }] })
+
+      const error = yield* threads.archive(threadId).pipe(Effect.flip)
+
+      expect(error._tag).toBe("BotChatPendingError")
+      expect((yield* threads.get(threadId)).status).toBe("idle")
     }).pipe(Effect.provide(threadsLayer)),
   )
 

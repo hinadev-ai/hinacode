@@ -3,19 +3,11 @@ import { parseGitHubRepository } from "@shared/github.ts"
 import { router, useLocalSearchParams } from "expo-router"
 import { useHeaderHeight } from "expo-router/react-navigation"
 import { useRef, useState } from "react"
-import {
-  KeyboardAvoidingView,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  type TextInputProps,
-  View,
-} from "react-native"
+import { KeyboardAvoidingView, ScrollView, StyleSheet, Text, View } from "react-native"
 import { Icon } from "@/components/icon"
 import { ServerSelect } from "@/components/server-select"
+import { TextField } from "@/components/text-field"
 import { Button, Notice } from "@/components/ui"
-import { mono, radius } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
 import { call, useConnection } from "@/lib/connection"
 import { copy } from "@/lib/copy"
@@ -116,21 +108,24 @@ export default function AddProjectScreen() {
               onChange={(id) => {
                 setChosen(id)
                 setCloneTo(null)
+                setError(null)
                 added.current = null
               }}
             />
           </View>
         )}
-        <Field
+        <TextField
           id="project-source"
           label={copy("mobile_project_source_label")}
           value={source}
           onChangeText={(text) => {
             setSource(text)
             setCloneTo(null)
+            setError(null)
             added.current = null
           }}
           placeholder={copy("mobile_project_source_placeholder")}
+          hint={repository === null ? copy("mobile_project_folder_hint") : undefined}
           monospace
           autoFocus
           editable={!busy}
@@ -146,18 +141,22 @@ export default function AddProjectScreen() {
           </View>
         )}
         {repository !== null && (
-          <Field
+          <TextField
             id="project-clone-to"
             label={copy("mobile_project_clone_to")}
             value={cloneFolder}
-            onChangeText={setCloneTo}
+            onChangeText={(text) => {
+              setCloneTo(text)
+              setError(null)
+            }}
+            hint={copy("mobile_project_clone_hint")}
             monospace
             editable={!busy}
             returnKeyType="go"
             onSubmitEditing={() => void submit()}
           />
         )}
-        <Field
+        <TextField
           id="project-name"
           label={copy("mobile_project_name")}
           optional
@@ -168,9 +167,6 @@ export default function AddProjectScreen() {
           returnKeyType="go"
           onSubmitEditing={() => void submit()}
         />
-        <Text style={[styles.hint, { color: theme.textMuted }]}>
-          {copy(repository === null ? "mobile_project_folder_hint" : "mobile_project_clone_hint")}
-        </Text>
         {error !== null && <Notice text={error} tone="danger" />}
         <Button
           testID="add-project-submit"
@@ -186,55 +182,11 @@ export default function AddProjectScreen() {
   )
 }
 
-function Field({
-  id,
-  label,
-  optional = false,
-  monospace = false,
-  ...input
-}: TextInputProps & { id: string; label: string; optional?: boolean; monospace?: boolean }) {
-  const theme = useTheme()
-  return (
-    <View style={styles.field}>
-      <Text nativeID={`${id}-label`} style={[styles.label, { color: theme.text }]}>
-        {label}
-        {optional && (
-          <Text style={[styles.optional, { color: theme.textMuted }]}> {copy("mobile_project_optional")}</Text>
-        )}
-      </Text>
-      <TextInput
-        testID={id}
-        accessibilityLabel={label}
-        accessibilityLabelledBy={`${id}-label`}
-        placeholderTextColor={theme.textMuted}
-        autoCapitalize="none"
-        autoCorrect={false}
-        spellCheck={false}
-        style={[
-          styles.input,
-          monospace && styles.mono,
-          { color: theme.text, backgroundColor: theme.surface, borderColor: theme.border },
-        ]}
-        {...input}
-      />
-    </View>
-  )
-}
-
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   form: { gap: 16, padding: 20 },
   field: { gap: 8 },
   label: { fontSize: 14, fontWeight: "600" },
-  optional: { fontWeight: "400" },
-  input: {
-    minHeight: 44,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: radius.md,
-    paddingHorizontal: 12,
-    fontSize: 16,
-  },
-  mono: { fontFamily: mono, fontSize: 14 },
   repository: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: -8 },
   hint: { fontSize: 13, lineHeight: 18 },
 })

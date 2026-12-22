@@ -1,6 +1,5 @@
 # Explorer file operations and off-thread highlighting
 
-Status: Shipped
 Date: 2026-11-04
 
 ## Problem

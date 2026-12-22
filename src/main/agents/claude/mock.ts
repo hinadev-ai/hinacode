@@ -18,6 +18,7 @@ import {
 } from "./fixtures/usageLimit.ts"
 import { artifactTurn, callMcpTool, documentTurn, type MockDocument } from "./fixtures/artifacts.ts"
 import { commentSteps, feedbackScenario, whiteboardSteps } from "./fixtures/feedback.ts"
+import { pollSteps } from "./fixtures/poll.ts"
 import { mockModel } from "./fixtures/sdk.ts"
 import {
   approvals,
@@ -59,6 +60,7 @@ export const mockScenarioDescriptions = {
   documents: "Publish a document named after the prompt. The next message updates it from the version it last saw.",
   comments: "Publish a document and ask about a quote in it. Answer each comment on the document.",
   whiteboard: "Draw a whiteboard. Answer a question about a selection with a note beside it.",
+  poll: "Publish a poll page. The next message reads the vote and posts the decision on the page.",
 } as const satisfies Record<string, string>
 type MockScenario = keyof typeof mockScenarioDescriptions
 export const mockScenarios = Object.keys(mockScenarioDescriptions) as ReadonlyArray<MockScenario>
@@ -263,6 +265,7 @@ export const usageLimitLayer = (defaultScenario: MockScenario = "usage-limit", r
       const attempted = new Set<string>()
       const artifacts = new Map<string, string>()
       const documents = new Map<string, MockDocument>()
+      const polls = new Map<string, string>()
       const shells = new Map<string, ReadonlyArray<BackgroundTask>>()
       const shellChanges = yield* Queue.unbounded<BackgroundTasksChange>()
       const stopped = new Map<string, Deferred.Deferred<void>>()
@@ -331,9 +334,9 @@ export const usageLimitLayer = (defaultScenario: MockScenario = "usage-limit", r
         input: RunTurnInput,
         stop: Deferred.Deferred<void>,
       ): Stream.Stream<AgentEvent> => {
-        if (isPlayed(scenario)) {
+        const played = (steps: ReadonlyArray<MockStep>) => {
           const bound: AgentEvent = { type: "session_bound", providerSessionId: `mock-played-${input.threadId}` }
-          const played = play(playedSteps[scenario](input.prompt), {
+          const events = play(steps, {
             threadId: input.threadId,
             stopped: stop,
             sleep: (ms) => Effect.sleep(ms),
@@ -341,9 +344,12 @@ export const usageLimitLayer = (defaultScenario: MockScenario = "usage-limit", r
             answer: (request) => awaitReply(questionReplies, request.id),
             callTool: (name, args) => callMcpTool(input.mcpServer, name, args),
           })
-          return Stream.concat(Stream.make(bound), played)
+          return Stream.concat(Stream.make(bound), events)
         }
+        if (isPlayed(scenario)) return played(playedSteps[scenario](input.prompt))
         switch (scenario) {
+          case "poll":
+            return played([...pollSteps(polls.get(input.threadId), (id) => polls.set(input.threadId, id)), finished()])
           case "usage-limit":
           case "org-spend-limit":
             return usageLimitTurn(input, scenario)

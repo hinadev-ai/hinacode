@@ -13,7 +13,7 @@ Worst-case data for the `break-ui` skill (`.agents/skills/break-ui/`), shaped li
 ```sh
 scripts/break-ui/launch.sh 9241 /tmp/kk-breakui     # build, seed, start; prints "hinacode ready: ..."
 agent-browser --session kkv-9241-breakui --cdp 9241 screenshot "$PWD/.context/shots/break-ui.png"
-.agents/skills/verify-hinacode/scripts/cleanup.sh 9241 /tmp/kk-breakui kkv-9241-breakui
+scripts/instance/cleanup.sh 9241 /tmp/kk-breakui kkv-9241-breakui
 ```
 
 When you add a field to the UI, add its worst case to `seed.ts` too. The schema it writes follows

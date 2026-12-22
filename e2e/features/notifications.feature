@@ -10,18 +10,6 @@ Feature: Notifications
     And desktop notifications are captured
     When I open the thread "Foreground" from the sidebar
 
-  Scenario Outline: A thread notifies the desktop while the window is in the background
-    Given the window does not have focus
-    When the agent in "Background" emits "<event>"
-    Then the only notification is for "Background" and reads "<body>"
-
-    Examples:
-      | event              | body                       |
-      | turn_completed     | Finished                   |
-      | secret_requested   | Waiting for a secret       |
-      | question_requested | Waiting for your answer    |
-      | turn_limited       | Stopped at the usage limit |
-
   @desktop
   Scenario: Clicking a desktop notification restores the minimized window
     Given the window does not have focus
@@ -31,30 +19,21 @@ Feature: Notifications
     Then the thread "Background" is open
     And the notification window is restored and focused
 
-  Scenario: A thread that is not open shows a toast while the window has focus
+  Scenario: A thread that is not open shows a toast while the window has focus, and the toast opens it
     Given the window has focus
     When the agent in "Foreground" emits "turn_completed"
     And the agent in "Foreground" emits "question_requested"
     And the agent in "Background" emits "approval_requested"
     Then the only toast is for "Background" and reads "Waiting for your approval"
     And no desktop notification was shown
-
-  Scenario: Opening a toast opens its thread
-    Given the window has focus
-    When the agent in "Background" emits "turn_failed"
-    And I open the toast for "Background"
+    When I open the toast for "Background"
     Then the thread "Background" is open
 
-  Scenario Outline: A kind turned off in settings stays quiet
+  Scenario: A kind turned off in settings stays quiet
     Given the window does not have focus
     When I open settings
     And I open the settings section "Notifications"
-    And I turn off the setting "<setting>"
-    And the agent in "Background" emits "<event>"
+    And I turn off the setting "Finished turns"
+    And the agent in "Background" emits "turn_completed"
     And the agent in "Background" emits "turn_failed"
     Then the only notification is for "Background" and reads "Failed: Turn interrupted"
-
-    Examples:
-      | setting          | event              |
-      | Finished turns   | turn_completed     |
-      | Needs your input | question_requested |

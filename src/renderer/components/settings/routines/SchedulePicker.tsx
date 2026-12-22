@@ -10,6 +10,7 @@ import { Label } from "../../ui/label.tsx"
 import { Tabs, TabsList, TabsTrigger } from "../../ui/tabs.tsx"
 import {
   type DaySlot,
+  nextRuns,
   type Repeat,
   repeats,
   type ScheduleDraft,
@@ -17,7 +18,7 @@ import {
   toCron,
   weekAhead,
   weekdayName,
-} from "./schedule.ts"
+} from "../../../../shared/routineSchedule.ts"
 
 const repeatLabel = {
   none: m.routines_repeat_none,
@@ -36,6 +37,9 @@ const pad = (value: number) => String(value).padStart(2, "0")
 
 const clockIn = (date: Date, timeZone: string, locale: string) =>
   new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).format(date)
+
+const dateTimeIn = (date: Date, timeZone: string, locale: string) =>
+  new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", hourCycle: "h23", timeZone }).format(date)
 
 interface SchedulePickerProps {
   readonly value: ScheduleDraft
@@ -149,45 +153,53 @@ function WeekStrip({ schedule, days, onToggleDay }: WeekStripProps) {
   const now = useNow()
   const slots = weekAhead(schedule, new Date(now))
   const next = slots.find((slot) => slot.count > 0)
+  const later = next === undefined ? nextRuns(schedule, new Date(now), 1)[0] : undefined
 
   return (
-    <ol
-      aria-label={days === null ? m.routines_next_runs({ timezone: schedule.timezone }) : m.routines_days_label()}
-      className="grid grid-cols-7 gap-1.5"
-    >
-      {slots.map((slot) => {
-        const on = days === null ? slot.count > 0 : days.includes(slot.weekday)
-        const className = cn(
-          "flex w-full flex-col items-center gap-0.5 rounded-lg border py-2 tabular-nums",
-          on ? "border-input bg-background" : "border-dashed border-input text-muted-foreground",
-          slot === next && "border-primary bg-primary/10",
-        )
-        const content = <DayCell slot={slot} next={slot === next} timezone={schedule.timezone} locale={locale} />
-        if (days === null)
+    <>
+      <ol
+        aria-label={days === null ? m.routines_next_runs({ timezone: schedule.timezone }) : m.routines_days_label()}
+        className="grid grid-cols-7 gap-1.5"
+      >
+        {slots.map((slot) => {
+          const on = days === null ? slot.count > 0 : days.includes(slot.weekday)
+          const className = cn(
+            "flex w-full flex-col items-center gap-0.5 rounded-lg border py-2 tabular-nums",
+            on ? "border-input bg-background" : "border-dashed border-input text-muted-foreground",
+            slot === next && "border-primary bg-primary/10",
+          )
+          const content = <DayCell slot={slot} next={slot === next} timezone={schedule.timezone} locale={locale} />
+          if (days === null)
+            return (
+              <li key={slot.key} className={className}>
+                {content}
+              </li>
+            )
           return (
-            <li key={slot.key} className={className}>
-              {content}
+            <li key={slot.key}>
+              <button
+                type="button"
+                aria-pressed={on}
+                aria-label={weekdayName(slot.weekday, locale, "long")}
+                disabled={on && days.length === 1}
+                onClick={() => onToggleDay(slot.weekday)}
+                className={cn(
+                  className,
+                  "transition-colors outline-none hover:border-ring focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed",
+                )}
+              >
+                {content}
+              </button>
             </li>
           )
-        return (
-          <li key={slot.key}>
-            <button
-              type="button"
-              aria-pressed={on}
-              aria-label={weekdayName(slot.weekday, locale, "long")}
-              disabled={on && days.length === 1}
-              onClick={() => onToggleDay(slot.weekday)}
-              className={cn(
-                className,
-                "transition-colors outline-none hover:border-ring focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed",
-              )}
-            >
-              {content}
-            </button>
-          </li>
-        )
-      })}
-    </ol>
+        })}
+      </ol>
+      {later && (
+        <p className="text-xs text-muted-foreground tabular-nums">
+          {m.routines_next_run({ time: dateTimeIn(later, schedule.timezone, locale) })}
+        </p>
+      )}
+    </>
   )
 }
 

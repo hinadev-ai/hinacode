@@ -78,16 +78,6 @@ Given(
   },
 )
 
-Given(
-  "the agent finished a turn in {string} running {string} described by {int} {string} then {string}",
-  async ({ app, threadIds }, title: string, command: string, count: number, filler: string, tail: string) => {
-    await finishTurn(app, threadIds, title, [
-      { kind: "command", text: command, description: `${filler.repeat(count)}${tail}` },
-      { kind: "command", text: "pwd" },
-    ])
-  },
-)
-
 When("I find {string} in the thread", async ({ app }, query: string) => {
   await app.page.keyboard.press("ControlOrMeta+f")
   await expect(findField(app.page)).toBeFocused()
@@ -104,11 +94,6 @@ When("I go to the previous match", async ({ app }) => {
 
 When("I go to the next match", async ({ app }) => {
   await app.page.getByRole("button", { name: "Next match", exact: true }).click()
-})
-
-When("I close Find", async ({ app }) => {
-  await app.page.getByRole("button", { name: "Close find", exact: true }).click()
-  await expect(findField(app.page)).toBeHidden()
 })
 
 Then("the current match is in the command {string}", async ({ app }, command: string) => {
@@ -129,27 +114,12 @@ Then("the current match is in the reply {string}", async ({ app }, text: string)
   await expect(currentMark(app.page)).toBeInViewport()
 })
 
-Then("the current match is in the command description {string}", async ({ app }, description: string) => {
-  const label = transcript(app.page).getByTitle(description, { exact: true })
-  await expect(label.locator(currentMarkSelector)).toHaveText(new RegExp(description, "i"))
-  await expect(currentMark(app.page)).toHaveCount(1)
-  await expect(currentMark(app.page)).toBeInViewport()
-})
-
-Then("nothing in the thread is marked", async ({ app }) => {
-  await expect(transcript(app.page).locator("mark[data-find-match]")).toHaveCount(0)
-})
-
 When("I toggle the command group {string}", async ({ app }, label: string) => {
   await transcript(app.page).getByRole("button", { name: label }).click()
 })
 
 Then("the command row {string} is hidden", async ({ app }, text: string) => {
   await expect(commandRow(app.page, text)).toBeHidden()
-})
-
-Then("the command row {string} is shown", async ({ app }, text: string) => {
-  await expect(commandRow(app.page, text)).toBeVisible()
 })
 
 Then(
@@ -165,18 +135,3 @@ Then(
     await expect(currentMark(app.page)).toBeInViewport()
   },
 )
-
-Then("the current match is in a command row that shows its whole label", async ({ app }) => {
-  const label = transcript(app.page)
-    .locator("li span[title]")
-    .filter({ has: app.page.locator(currentMarkSelector) })
-  await expect(label).toHaveCount(1)
-  await expect.poll(() => isClipped(label)).toBe(false)
-  await expect(currentMark(app.page)).toHaveCount(1)
-  await expect(currentMark(app.page)).toBeInViewport()
-})
-
-Then("the command description ending in {string} is truncated again", async ({ app }, tail: string) => {
-  const label = transcript(app.page).getByTitle(new RegExp(`${tail}$`))
-  await expect.poll(() => isClipped(label)).toBe(true)
-})

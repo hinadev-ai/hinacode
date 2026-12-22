@@ -74,7 +74,7 @@ export function PairingForm({
             setText(value)
             setInvalid(false)
           }}
-          placeholder="hinacode://connect?host=...&port=...&token=..."
+          placeholder="hinacode://connect?…"
           placeholderTextColor={theme.textMuted}
           autoCapitalize="none"
           autoCorrect={false}

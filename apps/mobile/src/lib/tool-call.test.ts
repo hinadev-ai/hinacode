@@ -1,43 +1,23 @@
 import { TOOL_OUTPUT_PREVIEW_CHARS } from "@shared/compactTranscript.ts"
+import type { MessagePart } from "@shared/domain.ts"
 import { describe, expect, it } from "vitest"
-import { copy } from "./copy"
-import { describeToolCall, shownOutput, toolIcon } from "./tool-call"
+import { copy, formatConjunction } from "./copy"
+import {
+  formatActivityDuration,
+  runningActivityLabel,
+  shownOutput,
+  summarizeActivities,
+  toolRowLabel,
+} from "./tool-call"
 
-describe("describeToolCall", () => {
-  it("shows a command without the login shell Codex wraps it in", () => {
-    expect(describeToolCall({ name: "Bash", input: { command: "/bin/zsh -lc 'pnpm test'" } })).toEqual({
-      name: "Bash",
-      summary: "pnpm test",
-    })
-  })
+type ToolCall = Extract<MessagePart, { type: "tool_call" }>
 
-  it("names HinaCode's own tools in the phone's words, whatever prefix the agent puts on them", () => {
-    const label = copy("tool_own_create_thread")
-    expect(describeToolCall({ name: "mcp__hinacode__create_thread", input: {} }).name).toBe(label)
-    expect(describeToolCall({ name: "create_thread", input: {} }).name).toBe(label)
-  })
-
-  it("keeps any other tool's name and summarizes it by its compact input", () => {
-    expect(describeToolCall({ name: "Read", input: { file_path: "src/a.ts" } })).toEqual({
-      name: "Read",
-      summary: "src/a.ts",
-    })
-    expect(describeToolCall({ name: "mcp__kicad__run_drc", input: {} })).toEqual({
-      name: "mcp__kicad__run_drc",
-      summary: "",
-    })
-  })
-})
-
-describe("toolIcon", () => {
-  it("picks an icon by what the tool does and falls back to tools", () => {
-    expect(toolIcon("Bash")).toBe("Terminal")
-    expect(toolIcon("Write")).toBe("Pencil")
-    expect(toolIcon("Grep")).toBe("Search")
-    expect(toolIcon("WebFetch")).toBe("Globe")
-    expect(toolIcon("mcp__hinacode__watch_pull_request")).toBe("RiGitPullRequestLine")
-    expect(toolIcon("mcp__kicad__run_drc")).toBe("Tools")
-  })
+const call = (name: string, input: unknown, status: ToolCall["status"] = "done"): ToolCall => ({
+  type: "tool_call",
+  callId: name,
+  name,
+  input,
+  status,
 })
 
 describe("shownOutput", () => {
@@ -63,5 +43,74 @@ describe("shownOutput", () => {
     expect(text.length).toBeLessThanOrEqual(TOOL_OUTPUT_PREVIEW_CHARS)
     expect(text.startsWith("line ")).toBe(true)
     expect(text.endsWith("line 1999")).toBe(true)
+  })
+})
+
+describe("summarizeActivities", () => {
+  it("names a single file, counts commands and searches, and folds extra categories", () => {
+    const calls = [
+      call("Grep", { pattern: "mockScenarios" }),
+      call("Bash", { command: "cat a" }),
+      call("Bash", { command: "grep b" }),
+      call("WebSearch", { query: "expo" }),
+      call("mcp__linear__get_issue", { id: "1" }),
+      call("Edit", { file_path: "a.ts" }),
+      call("Edit", { file_path: "a.ts" }),
+    ]
+    expect(summarizeActivities(calls)).toBe("Edited a.ts, ran 2 commands, searched once, 2 more tools")
+  })
+})
+
+describe("toolRowLabel", () => {
+  it("uses tense-aware verbs, code targets, and words for failures", () => {
+    expect(toolRowLabel(call("Read", { file_path: "src/app.ts" }, "running"))).toEqual({
+      verb: "Reading",
+      target: "src/app.ts",
+      code: false,
+      failure: null,
+      denied: null,
+    })
+    expect(toolRowLabel(call("Bash", { command: "pnpm test" }, "error"))).toEqual({
+      verb: "Ran",
+      target: "pnpm test",
+      code: true,
+      failure: "Failed",
+      denied: null,
+    })
+    expect(toolRowLabel(call("Skill", { skill: "create-pr" }))).toEqual({
+      verb: 'Use skill "create-pr"',
+      target: "",
+      code: false,
+      failure: null,
+      denied: null,
+    })
+  })
+})
+
+describe("runningActivityLabel", () => {
+  it("labels running commands, named files, and thinking", () => {
+    expect(
+      runningActivityLabel({ kind: "running", call: call("Bash", { command: "grep -rn foo src" }, "running"), startedAt: undefined }),
+    ).toEqual({ prefix: "Running command" })
+    expect(
+      runningActivityLabel({ kind: "running", call: call("Read", { file_path: "src/a.ts" }, "running"), startedAt: undefined }),
+    ).toEqual({ prefix: "Reading", target: "a.ts" })
+    expect(runningActivityLabel({ kind: "thinking", startedAt: undefined })).toEqual({ prefix: "Thinking" })
+  })
+})
+
+describe("formatActivityDuration", () => {
+  it("omits sub-second durations and formats seconds and minutes", () => {
+    expect(formatActivityDuration(500)).toBeNull()
+    expect(formatActivityDuration(40_000)).toBe("40s")
+    expect(formatActivityDuration(75_000)).toBe("1m 15s")
+  })
+})
+
+describe("formatConjunction", () => {
+  it("formats lists per locale", () => {
+    expect(formatConjunction(["A", "B", "C"], "en")).toBe("A, B, and C")
+    expect(formatConjunction(["A", "B"], "zh-TW")).toBe("A和B")
+    expect(formatConjunction(["A", "B", "C"], "ja")).toBe("A、B、C")
   })
 })

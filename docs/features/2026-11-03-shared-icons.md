@@ -1,6 +1,5 @@
 # Shared icons
 
-Status: Shipped
 Date: 2026-11-03
 
 ## Problem

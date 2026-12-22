@@ -1,5 +1,5 @@
 import { join } from "node:path"
-import { Effect, FileSystem } from "effect"
+import { Effect, FileSystem, Option } from "effect"
 import type { Changes } from "../../shared/domain.ts"
 import { Git, parseRawWithPatch, RAW_WITH_PATCH_ARGS } from "./Git.ts"
 
@@ -22,17 +22,23 @@ export const snapshotWorkingTree = (cwd: string) =>
     const realIndex = yield* indexPathOf(cwd)
     const index = join(yield* fs.makeTempDirectoryScoped({ prefix: "hinacode-index-" }), "index")
     // FIXME: `git add -A` rehashes every file unless the index copy keeps the real index's stat cache
-    if (yield* fs.exists(realIndex)) yield* fs.copyFile(realIndex, index)
-    else indexPaths.delete(cwd)
+    if (yield* fs.exists(realIndex)) {
+      const { mtime } = yield* fs.stat(realIndex)
+      yield* fs.copyFile(realIndex, index)
+      if (Option.isSome(mtime)) {
+        // FIXME: git misses a same-size edit made in the second it was staged if the index looks newer; 1 ms undoes Date rounding
+        const copiedAt = new Date(mtime.value.getTime() - 1)
+        yield* fs.utimes(index, copiedAt, copiedAt)
+      }
+    } else indexPaths.delete(cwd)
     const env = { GIT_INDEX_FILE: index }
     yield* git.run(cwd, ["add", "-A"], { env })
     return (yield* git.run(cwd, ["write-tree"], { env })).trim()
   }).pipe(Effect.scoped)
 
-export const diffWorkingTree = <E, R>(cwd: string, base: Effect.Effect<string, E, R>) =>
+export const diffTrees = (cwd: string, from: string, to: string) =>
   Effect.gen(function* () {
     const git = yield* Git
-    const [baseTree, tree] = yield* Effect.all([base, snapshotWorkingTree(cwd)], { concurrency: "unbounded" })
     const output = yield* git.run(cwd, [
       "-c",
       "core.quotePath=false",
@@ -43,8 +49,58 @@ export const diffWorkingTree = <E, R>(cwd: string, base: Effect.Effect<string, E
       "--src-prefix=a/",
       "--dst-prefix=b/",
       ...RAW_WITH_PATCH_ARGS,
-      baseTree,
-      tree,
+      from,
+      to,
     ])
     return parseRawWithPatch(output) satisfies Changes
+  })
+
+export const changedPaths = (cwd: string, from: string, to: string) =>
+  Effect.gen(function* () {
+    const git = yield* Git
+    const output = yield* git.run(cwd, ["diff", "--no-renames", "--name-only", "-z", from, to])
+    return output.split("\0").filter((path) => path !== "")
+  })
+
+export const diffWorkingTree = <E, R>(cwd: string, base: Effect.Effect<string, E, R>) =>
+  Effect.gen(function* () {
+    const [baseTree, tree] = yield* Effect.all([base, snapshotWorkingTree(cwd)], { concurrency: "unbounded" })
+    return yield* diffTrees(cwd, baseTree, tree)
+  })
+
+export const hasTreeObject = (cwd: string, tree: string) =>
+  Effect.gen(function* () {
+    const git = yield* Git
+    const kind = yield* git.run(cwd, ["cat-file", "-t", tree]).pipe(
+      Effect.map((output) => output.trim()),
+      Effect.orElseSucceed(() => ""),
+    )
+    return kind === "tree"
+  })
+
+export const restoreWorkingTree = (cwd: string, targetTree: string) =>
+  Effect.gen(function* () {
+    const git = yield* Git
+    const fs = yield* FileSystem.FileSystem
+    const currentTree = yield* snapshotWorkingTree(cwd)
+    const { files } = yield* diffTrees(cwd, targetTree, currentTree)
+    if (files.length === 0) return []
+    const root = (yield* git.run(cwd, ["rev-parse", "--show-toplevel"])).trim()
+    const added = files.filter((file) => file.status === "added")
+    yield* Effect.forEach(added, (file) => fs.remove(join(root, file.path), { force: true }), { discard: true })
+    const restored = files.filter((file) => file.status !== "added").map((file) => file.path)
+    if (restored.length > 0) {
+      yield* git.run(root, ["restore", `--source=${targetTree}`, "--worktree", "--", ...restored], {
+        env: { GIT_LITERAL_PATHSPECS: "1" },
+      })
+      const missing = yield* Effect.filter(restored, (path) =>
+        fs.exists(join(root, path)).pipe(Effect.map((exists) => !exists)),
+      )
+      if (missing.length > 0) {
+        yield* git.run(root, ["restore", `--source=${targetTree}`, "--worktree", "--", ...missing], {
+          env: { GIT_LITERAL_PATHSPECS: "1" },
+        })
+      }
+    }
+    return files.map((file) => file.path)
   })

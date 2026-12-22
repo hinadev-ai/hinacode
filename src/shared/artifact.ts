@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { DocumentOutline } from "./documentOutline.ts"
 
 export const ArtifactFile = Schema.Struct({ path: Schema.String, type: Schema.String, size: Schema.Number })
 export type ArtifactFile = typeof ArtifactFile.Type
@@ -87,6 +88,39 @@ export const WhiteboardSaveResult = Schema.Union([
 ])
 export type WhiteboardSaveResult = typeof WhiteboardSaveResult.Type
 
+export const ArtifactRecord = Schema.Struct({
+  collection: Schema.String,
+  key: Schema.String,
+  version: Schema.Number,
+  value: Schema.Record(Schema.String, Schema.Unknown),
+  updatedAt: Schema.String,
+})
+export type ArtifactRecord = typeof ArtifactRecord.Type
+
+export const DataReadRequest = Schema.Struct({
+  id: Schema.String,
+  collection: Schema.optionalKey(Schema.String),
+  key: Schema.optionalKey(Schema.String),
+})
+export type DataReadRequest = typeof DataReadRequest.Type
+
+export const DataWriteRequest = Schema.Struct({
+  id: Schema.String,
+  collection: Schema.String,
+  key: Schema.String,
+  value: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  remove: Schema.optionalKey(Schema.Literal(true)),
+  ifVersion: Schema.optionalKey(Schema.Number),
+})
+export type DataWriteRequest = typeof DataWriteRequest.Type
+
+export const DataWriteResult = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("written"), record: ArtifactRecord }),
+  Schema.Struct({ type: Schema.Literal("removed") }),
+  Schema.Struct({ type: Schema.Literal("conflict"), current: Schema.NullOr(ArtifactRecord) }),
+])
+export type DataWriteResult = typeof DataWriteResult.Type
+
 export const CommentAuthor = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("developer") }),
   Schema.Struct({ kind: Schema.Literal("agent"), threadId: Schema.optionalKey(Schema.String) }),
@@ -131,3 +165,51 @@ export type ArtifactFeedback = typeof ArtifactFeedback.Type
 
 export const waitingOnDeveloper = (comment: ArtifactComment) =>
   !comment.resolved && comment.messages.at(-1)?.author.kind === "agent"
+
+export const WhiteboardPreviewBox = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("shape"),
+    shape: Schema.Literals(["rectangle", "ellipse", "diamond", "frame"]),
+    x: Schema.Number,
+    y: Schema.Number,
+    width: Schema.Number,
+    height: Schema.Number,
+    stroke: Schema.optionalKey(Schema.String),
+    fill: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("line"),
+    x1: Schema.Number,
+    y1: Schema.Number,
+    x2: Schema.Number,
+    y2: Schema.Number,
+    arrow: Schema.Boolean,
+    stroke: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("text"),
+    x: Schema.Number,
+    y: Schema.Number,
+    width: Schema.Number,
+    height: Schema.Number,
+  }),
+])
+export type WhiteboardPreviewBox = typeof WhiteboardPreviewBox.Type
+
+export const ArtifactPreview = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("page"),
+    dataUrl: Schema.NullOr(Schema.String),
+    summary: Schema.NullOr(Schema.String),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("document"),
+    outline: DocumentOutline,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("whiteboard"),
+    boxes: Schema.Array(WhiteboardPreviewBox),
+    elementCount: Schema.Number,
+  }),
+])
+export type ArtifactPreview = typeof ArtifactPreview.Type

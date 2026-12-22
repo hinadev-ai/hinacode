@@ -11,10 +11,10 @@ import { completionAt, type Suggestion, suggestionsFor } from "@shared/composerS
 import { isThreadBusy, type Settings, type Thread, toCheckoutTarget } from "@shared/domain.ts"
 import { type AccountOption, accountOptions, formatResetIn } from "@shared/planLimits.ts"
 import { providerInfo } from "@shared/providers.ts"
-import { mentionableThreads } from "@shared/mentions.ts"
+import { mentionableThreads, threadMention } from "@shared/mentions.ts"
 import { Effect, Option } from "effect"
 import { AsyncResult, Atom } from "effect/reactivity"
-import { useEffect, useRef, useState } from "react"
+import { type ReactNode, useEffect, useRef, useState } from "react"
 import {
   Image,
   Keyboard,
@@ -32,26 +32,37 @@ import type { ComposerInputHandle } from "@/components/composer-input.types"
 import { GlassFill, liquidGlass } from "@/components/glass"
 import { LocationChip } from "@/components/draft-location"
 import { Icon, type IconName } from "@/components/icon"
-import { Spinner } from "@/components/motion"
+import { PressableScale, Spinner } from "@/components/motion"
+import { PastedSecretsReview } from "@/components/pasted-secrets"
 import { OptionRow, Section, Sheet, sheetStyles } from "@/components/sheet"
 import { ProviderMark, Toggle } from "@/components/ui"
 import { WorkspaceChip } from "@/components/workspace-picker"
 import { cssEase, ease, PRESSED_SCALE, pressSpring } from "@/constants/motion"
-import { HIT, mono, ProviderColors, radius } from "@/constants/theme"
+import { BAR_TEXT_MAX_SCALE, HIT, mono, ProviderColors, radius } from "@/constants/theme"
+import { useThreadsWhen } from "@/hooks/use-active"
 import { useNow } from "@/hooks/use-now"
 import { useThreadServer } from "@/hooks/use-server"
 import { useScheme, useTheme } from "@/hooks/use-theme"
 import { call, request, type RpcError, useConnection } from "@/lib/connection"
 import { artifactSkillCommands } from "@/lib/artifact-skills"
-import { keepSkillWhole } from "@/lib/composer-text"
+import { composerDecorations, editedRange, keepMentionsWhole, keepSkillWhole } from "@/lib/composer-text"
 import { copy, locale } from "@/lib/copy"
 import { errorText } from "@/lib/error-text"
+import { impactLight } from "@/lib/haptics"
 import { motion } from "@/lib/motion"
 import { familyOf, beforeFirstHandshake, reportFailure } from "@/lib/remote"
 import { pickImages, stageImage } from "@/lib/stage-images"
 import { type DraftImage, useDrafts } from "@/stores/drafts"
 import { useMessages } from "@/stores/messages"
 import { modelsLoadAtom, modelsOn, modelsSheetAtom, useModels } from "@/stores/models"
+import {
+  detectPastedSecrets,
+  forgetSecrets,
+  isSavingSecrets,
+  saveSecrets,
+  usePastedSecrets,
+  useSavingSecrets,
+} from "@/stores/pasted-secrets"
 import { updateThread, useThreads } from "@/stores/threads"
 
 type OnError = (message: string) => void
@@ -65,16 +76,6 @@ const COMPOSER_RADIUS = 28
 const IMAGE_SIZE = 56
 const SUGGESTION_HEIGHT = 48
 const VISIBLE_SUGGESTIONS = 4.5
-
-// FIXME: react-native-web fires no selection event while typing, so the caret is derived from the edit.
-const caretAfterEdit = (before: string, after: string) => {
-  let prefix = 0
-  while (prefix < before.length && before[prefix] === after[prefix]) prefix++
-  let suffix = 0
-  const maxSuffix = Math.min(before.length, after.length) - prefix
-  while (suffix < maxSuffix && before[before.length - 1 - suffix] === after[after.length - 1 - suffix]) suffix++
-  return after.length - suffix
-}
 
 function useUnstarted(thread: Thread) {
   return useMessages((state) => {
@@ -105,10 +106,51 @@ const filesAtom = familyOf((source: FilesSource) =>
 )
 
 const noFilesAtom: Atom.Atom<AsyncResult.AsyncResult<readonly string[], RpcError>> = Atom.make(AsyncResult.initial())
+const noCommands: readonly AgentCommand[] = []
+const noFiles: readonly string[] = []
+const noImages: readonly DraftImage[] = []
+const noThreads = { sameMachine: [] as readonly Thread[], otherMachines: [] as readonly Thread[] }
+const emptySet = new Set<string>()
+const combinedCommandsCache = new WeakMap<readonly AgentCommand[], readonly AgentCommand[]>()
+const commandNamesCache = new WeakMap<readonly AgentCommand[], ReadonlySet<string>>()
+const fileNamesCache = new WeakMap<readonly string[], ReadonlySet<string>>()
 
-function useCompletions(thread: Thread, busy: boolean, wantsFiles: boolean, onError: OnError) {
-  const byId = useThreads((state) => state.byId)
-  const projects = useThreads((state) => state.projects)
+function withArtifactSkills(listed: readonly AgentCommand[]): readonly AgentCommand[] {
+  if (listed.length === 0) return artifactSkillCommands
+  const cached = combinedCommandsCache.get(listed)
+  if (cached !== undefined) return cached
+  const combined = [...artifactSkillCommands, ...listed]
+  combinedCommandsCache.set(listed, combined)
+  return combined
+}
+
+function commandNameSet(commands: readonly AgentCommand[]): ReadonlySet<string> {
+  if (commands.length === 0) return emptySet
+  const cached = commandNamesCache.get(commands)
+  if (cached !== undefined) return cached
+  const names = new Set(commands.map((command) => command.trigger + command.name))
+  commandNamesCache.set(commands, names)
+  return names
+}
+
+function fileNameSet(files: readonly string[]): ReadonlySet<string> {
+  if (files.length === 0) return emptySet
+  const cached = fileNamesCache.get(files)
+  if (cached !== undefined) return cached
+  const names = new Set(files)
+  fileNamesCache.set(files, names)
+  return names
+}
+
+function useCompletions(
+  thread: Thread,
+  busy: boolean,
+  hasMention: boolean,
+  wantsFiles: boolean,
+  onError: OnError,
+) {
+  const byId = useThreadsWhen((state) => state.byId, hasMention)
+  const projects = useThreadsWhen((state) => state.projects, hasMention)
   const commands = commandsAtom({
     threadId: thread.id,
     provider: thread.provider,
@@ -116,55 +158,41 @@ function useCompletions(thread: Thread, busy: boolean, wantsFiles: boolean, onEr
     worktreeId: thread.worktreeId,
     busy,
   })
-  const listedCommands = AsyncResult.getOrElse(useAtomValue(commands), (): readonly AgentCommand[] => [])
+  const listedCommands = AsyncResult.getOrElse(useAtomValue(commands), () => noCommands)
   useAtomSubscribe(commands, reportFailure((message) => onError(copy("mobile_composer_commands_failed", { message }))))
 
   const files = wantsFiles ? filesAtom({ threadId: thread.id, worktreeId: thread.worktreeId, busy }) : noFilesAtom
-  const listedFiles = Option.getOrElse(AsyncResult.value(useAtomValue(files)), (): readonly string[] => [])
+  const listedFiles = Option.getOrElse(AsyncResult.value(useAtomValue(files)), () => noFiles)
   useAtomSubscribe(files, reportFailure((message) => onError(copy("mobile_composer_files_failed", { message }))))
 
-  const threads = mentionableThreads(thread, Object.values(byId), projects)
-  return { commands: [...artifactSkillCommands, ...listedCommands], files: listedFiles, threads }
+  const threads = hasMention ? mentionableThreads(thread, Object.values(byId), projects) : noThreads
+  return { commands: withArtifactSkills(listedCommands), files: listedFiles, threads }
 }
+
+// oxlint-disable-next-line hinacode/no-comments
+// Stop takes the place of Send as soon as the turn starts, so the second tap of a double tap lands on it.
+const DOUBLE_TAP_MS = 500
 
 export function Composer({ thread }: { thread: Thread }) {
   const theme = useTheme()
-  const text = useDrafts((state) => state.byThreadId[thread.id] ?? "")
+  const hasText = useDrafts((state) => (state.byThreadId[thread.id] ?? "").trim() !== "")
   const sending = useDrafts((state) => state.sending[thread.id])
-  const images = useDrafts((state) => state.images[thread.id]) ?? []
+  const images = useDrafts((state) => state.images[thread.id]) ?? noImages
   const [staging, setStaging] = useState(false)
   const connected = useConnection((state) => state.status === "connected")
-  const [focused, setFocused] = useState(false)
-  const [caret, setCaret] = useState(0)
-  const [placedCaret, setPlacedCaret] = useState<{ start: number } | undefined>()
-  const inputRef = useRef<ComposerInputHandle>(null)
+  const sentAt = useRef(0)
   const [error, setError] = useState<string | null>(null)
   const unstarted = useUnstarted(thread)
   const server = useThreadServer(thread.id)?.id
   const busy = isThreadBusy(thread.status)
   const steers = providerInfo[thread.provider].steersRunningTurn
-  const wantsFiles = completionAt(text, Math.min(caret, text.length))?.trigger === "@"
-  const completions = useCompletions(thread, busy, wantsFiles, setError)
-  const { commands, files, threads } = completions
-  const known = {
-    commands: new Set(commands.map((command) => command.trigger + command.name)),
-    files: new Set(files),
-    threads: new Set([...threads.sameMachine, ...threads.otherMachines].map((other) => other.id)),
-    terminals: new Set<string>(),
-    artifacts: new Set<string>(),
-  }
-  const hasDraft = text.trim() !== "" || images.length > 0
+  const hasDraft = hasText || images.length > 0
 
   useAtomMount(modelsLoadAtom(server, thread.provider))
   useAtomSubscribe(modelsLoadAtom(server, thread.provider), reportFailure(setError))
 
-  useEffect(() => {
-    if (Platform.OS !== "android") return
-    const hidden = Keyboard.addListener("keyboardDidHide", () => inputRef.current?.blur())
-    return () => hidden.remove()
-  }, [])
-
   const stop = async () => {
+    if (Date.now() - sentAt.current < DOUBLE_TAP_MS) return
     setError(null)
     try {
       await call("threads.interrupt", { threadId: thread.id })
@@ -174,17 +202,19 @@ export function Composer({ thread }: { thread: Thread }) {
   }
 
   const send = async () => {
+    if (isSavingSecrets(thread.id)) return
     // oxlint-disable-next-line hinacode/no-comments
     // A second tap can land before the re-render that empties the composer, so check the store, not `hasDraft`.
     const sent = useDrafts.getState().take(thread.id)
     const prompt = sent.text.trim()
     if (prompt === "" && sent.images.length === 0) return useDrafts.getState().restore(thread.id, sent)
+    sentAt.current = Date.now()
     const attachments = sent.images.map((image) => image.attachment)
     const workspace = unstarted ? useDrafts.getState().workspaces[thread.id] : undefined
     const sendingLabel = prompt || attachments.map(({ name }) => name).join(", ")
     setError(null)
     try {
-      await useDrafts.getState().trackSending(thread.id, sendingLabel, () =>
+      await useDrafts.getState().trackSending(thread.id, { text: sendingLabel, prompt }, () =>
         busy
           ? call(steers ? "threads.steer" : "threads.queue", { threadId: thread.id, text: prompt, attachments })
           : call("threads.send", {
@@ -214,6 +244,26 @@ export function Composer({ thread }: { thread: Thread }) {
 
   const attachImages = async () => stageImages(await pickImages())
 
+  const leading = images.length > 0 && (
+    <DraftImages images={images} onRemove={(id) => useDrafts.getState().removeImage(thread.id, id)} />
+  )
+
+  const trailing = (
+    <View style={styles.toolbar}>
+      <View style={styles.chips}>
+        <AttachButton staging={staging} onPress={() => void attachImages()} />
+        <SettingsChip thread={thread} onError={setError} />
+      </View>
+      <SendButton
+        busy={busy}
+        steers={steers}
+        hasDraft={hasDraft && !staging}
+        onSend={() => void send()}
+        onStop={() => void stop()}
+      />
+    </View>
+  )
+
   return (
     <View style={styles.composer}>
       {sending?.map((prompt) => (
@@ -232,17 +282,109 @@ export function Composer({ thread }: { thread: Thread }) {
           <WorkspaceChip thread={thread} onError={setError} />
         </View>
       )}
-      <Suggestions
-        text={text}
-        caret={caret}
-        completions={completions}
-        onPick={(next, position) => {
-          useDrafts.getState().setText(thread.id, next)
-          setCaret(position)
-          setPlacedCaret({ start: position })
-          inputRef.current?.focus()
-        }}
+      <ComposerDraftShell
+        thread={thread}
+        busy={busy}
+        steers={steers}
+        onPasteImages={(pasted) => void stageImages(pasted)}
+        onError={setError}
+        leading={leading}
+        trailing={trailing}
       />
+      {error !== null && (
+        <Text
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          numberOfLines={3}
+          style={[styles.error, { color: theme.danger }]}
+        >
+          {error}
+        </Text>
+      )}
+    </View>
+  )
+}
+
+function ComposerDraftShell({
+  thread,
+  busy,
+  steers,
+  onPasteImages,
+  onError,
+  leading,
+  trailing,
+}: {
+  thread: Thread
+  busy: boolean
+  steers: boolean
+  onPasteImages: (images: readonly Parameters<typeof stageImage>[1][]) => void
+  onError: OnError
+  leading: ReactNode
+  trailing: ReactNode
+}) {
+  const theme = useTheme()
+  const text = useDrafts((state) => state.byThreadId[thread.id] ?? "")
+  const [focused, setFocused] = useState(false)
+  const [caret, setCaret] = useState(0)
+  const [placedCaret, setPlacedCaret] = useState<{ start: number } | undefined>()
+  const inputRef = useRef<ComposerInputHandle>(null)
+  const placeCaret = (position: number) => {
+    setCaret(position)
+    setPlacedCaret({ start: position })
+  }
+  const pasted = usePastedSecrets(thread.id, text)
+  const savingSecrets = useSavingSecrets(thread.id)
+  const hasMention = text.includes("@")
+  const completion = completionAt(text, Math.min(caret, text.length))
+  const wantsFiles = completion?.trigger === "@"
+  const completions = useCompletions(thread, busy, hasMention, wantsFiles, onError)
+  const { commands, files, threads } = completions
+  const mentioned = [...threads.sameMachine, ...threads.otherMachines]
+  const known = {
+    commands: commandNameSet(commands),
+    files: fileNameSet(files),
+    threads: hasMention ? new Set(mentioned.map((other) => other.id)) : emptySet,
+    terminals: emptySet,
+    artifacts: emptySet,
+  }
+  const mentionLabels = new Map(mentioned.map((other) => [threadMention(other.id), other.title]))
+
+  useEffect(() => {
+    if (Platform.OS !== "android") return
+    const hidden = Keyboard.addListener("keyboardDidHide", () => inputRef.current?.blur())
+    return () => hidden.remove()
+  }, [])
+
+  return (
+    <>
+      {pasted.length > 0 && (
+        <PastedSecretsReview
+          secrets={pasted}
+          saving={savingSecrets}
+          onSave={async (named) => {
+            await saveSecrets(thread.id, named).finally(() =>
+              placeCaret((useDrafts.getState().byThreadId[thread.id] ?? "").length),
+            )
+            inputRef.current?.focus()
+          }}
+          onKeep={() => {
+            forgetSecrets(thread.id, pasted)
+            inputRef.current?.focus()
+          }}
+        />
+      )}
+      {completion !== null && (
+        <Suggestions
+          text={text}
+          completion={completion}
+          completions={completions}
+          onPick={(next, position) => {
+            useDrafts.getState().setText(thread.id, next)
+            placeCaret(position)
+            inputRef.current?.focus()
+          }}
+        />
+      )}
       <View
         style={[
           styles.bar,
@@ -255,9 +397,7 @@ export function Composer({ thread }: { thread: Thread }) {
         ]}
       >
         <GlassFill style={styles.barGlass} />
-        {images.length > 0 && (
-          <DraftImages images={images} onRemove={(id) => useDrafts.getState().removeImage(thread.id, id)} />
-        )}
+        {leading}
         <ComposerInput
           ref={inputRef}
           testID="composer-input"
@@ -265,14 +405,18 @@ export function Composer({ thread }: { thread: Thread }) {
           value={text}
           commands={commands}
           known={known}
+          mentionLabels={mentionLabels}
           selection={placedCaret && { start: placedCaret.start, end: placedCaret.start }}
           onChangeText={(typed) => {
-            const next = keepSkillWhole(text, typed, commands)
-            const position = caretAfterEdit(text, next)
-            // FIXME: The native input leaves the caret where a whole-skill deletion happened, so it is put back explicitly.
+            const decorations = composerDecorations(text, commands, known, mentionLabels)
+            const next = keepMentionsWhole(text, keepSkillWhole(text, typed, commands), decorations)
+            // FIXME: react-native-web fires no selection event while typing, so the caret is derived from the edit.
+            const position = editedRange(text, next).end
+            // FIXME: The native input leaves the caret where a whole-chip deletion happened, so it is put back explicitly.
             setPlacedCaret(next === typed ? undefined : { start: position })
             setCaret(position)
             useDrafts.getState().setText(thread.id, next)
+            detectPastedSecrets(thread.id, text, next)
           }}
           onChangeSelection={(selection) => {
             setCaret(selection.end)
@@ -280,7 +424,7 @@ export function Composer({ thread }: { thread: Thread }) {
           }}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
-          onPasteImages={(pasted) => void stageImages(pasted)}
+          onPasteImages={onPasteImages}
           placeholder={
             busy
               ? copy(steers ? "mobile_composer_steer_placeholder" : "mobile_composer_queue_placeholder")
@@ -288,35 +432,16 @@ export function Composer({ thread }: { thread: Thread }) {
           }
           style={styles.input}
         />
-        <View style={styles.toolbar}>
-          <View style={styles.chips}>
-            <AttachButton staging={staging} onPress={() => void attachImages()} />
-            <SettingsChip thread={thread} onError={setError} />
-          </View>
-          <View style={styles.chips}>
-            <SendButton
-              busy={busy}
-              steers={steers}
-              hasDraft={hasDraft && !staging}
-              onSend={() => void send()}
-              onStop={() => void stop()}
-            />
-          </View>
-        </View>
+        {trailing}
       </View>
-      {error !== null && (
-        <Text accessibilityRole="alert" numberOfLines={3} style={[styles.error, { color: theme.danger }]}>
-          {error}
-        </Text>
-      )}
-    </View>
+    </>
   )
 }
 
 function AttachButton({ staging, onPress }: { staging: boolean; onPress: () => void }) {
   const theme = useTheme()
   return (
-    <Pressable
+    <PressableScale
       testID="composer-attach"
       accessibilityRole="button"
       accessibilityLabel={copy("mobile_composer_attach_images")}
@@ -324,13 +449,10 @@ function AttachButton({ staging, onPress }: { staging: boolean; onPress: () => v
       disabled={staging}
       onPress={onPress}
       hitSlop={(HIT - CHIP_HEIGHT) / 2}
-      style={({ pressed }) => [
-        styles.attach,
-        pressed && [styles.pressed, { backgroundColor: theme.inkWash }],
-      ]}
+      style={styles.attach}
     >
       {staging ? <Spinner size={18} color={theme.textMuted} /> : <Icon name="Plus" size={20} color={theme.textMuted} />}
-    </Pressable>
+    </PressableScale>
   )
 }
 
@@ -349,7 +471,7 @@ function DraftImages({ images, onRemove }: { images: readonly DraftImage[]; onRe
             accessibilityRole="button"
             accessibilityLabel={copy("mobile_composer_remove_image", { name: attachment.name })}
             onPress={() => onRemove(attachment.id)}
-            hitSlop={8}
+            hitSlop={12}
             style={styles.removeImage}
           >
             <Icon name="XCircleFill" size={20} color={theme.text} />
@@ -362,19 +484,16 @@ function DraftImages({ images, onRemove }: { images: readonly DraftImage[]; onRe
 
 function Suggestions({
   text,
-  caret,
+  completion,
   completions,
   onPick,
 }: {
   text: string
-  caret: number
+  completion: NonNullable<ReturnType<typeof completionAt>>
   completions: ReturnType<typeof useCompletions>
   onPick: (text: string, caret: number) => void
 }) {
   const theme = useTheme()
-  // FIXME: React Native can deliver the selection before the text it belongs to.
-  const completion = completionAt(text, Math.min(caret, text.length))
-  if (completion === null) return null
   const suggestions = suggestionsFor(completion, completions.commands, completions.files, completions.threads, [], [], [])
   if (suggestions.length === 0) return null
 
@@ -489,8 +608,13 @@ function SendButton({
       accessibilityRole="button"
       accessibilityLabel={label}
       aria-disabled={disabled}
+      accessibilityState={{ disabled }}
       disabled={disabled}
-      onPress={action === "stop" ? onStop : onSend}
+      onPress={() => {
+        impactLight()
+        if (action === "stop") onStop()
+        else onSend()
+      }}
       hitSlop={(HIT - SEND_SIZE) / 2}
       animate={{ backgroundColor: background }}
       whileTap={{ scale: PRESSED_SCALE }}
@@ -548,12 +672,15 @@ export function useThreadModels(thread: Thread) {
     : { models: [unlistedModel(thread.model, thread.provider), ...(listed ?? [])], current: undefined }
 }
 
-const providers: Record<ProviderId, { label: string; icon: IconName }> = {
+export const providers: Record<ProviderId, { label: string; icon: IconName }> = {
   claude: { label: copy("mobile_provider_claude"), icon: "RiClaudeFill" },
   codex: { label: copy("mobile_provider_codex"), icon: "RiOpenaiFill" },
   muse: { label: copy("mobile_provider_muse"), icon: "RiMetaFill" },
   opencode: { label: copy("mobile_provider_opencode"), icon: "OpencodeMark" },
   magpie: { label: copy("mobile_provider_magpie"), icon: "MagpieMark" },
+  pi: { label: copy("mobile_provider_pi"), icon: "PiMark" },
+  antigravity: { label: copy("mobile_provider_antigravity"), icon: "AntigravityMark" },
+  sakana: { label: copy("mobile_provider_sakana"), icon: "SakanaMark" },
 }
 
 const effortLabels: Record<string, string> = {
@@ -566,7 +693,7 @@ const effortLabels: Record<string, string> = {
   max: copy("mobile_composer_effort_max"),
   ultra: copy("mobile_composer_effort_ultra"),
 }
-const effortLabel = (effort: string) => effortLabels[effort] ?? effort
+export const effortLabel = (effort: string) => effortLabels[effort] ?? effort
 
 const DEFAULT_EFFORT = "default"
 
@@ -629,7 +756,7 @@ function SettingsChip({ thread, onError }: { thread: Thread; onError: OnError })
   const { providerLabel, modelLabel, effortText } = useSettingsSummary(thread)
   return (
     <>
-      <Pressable
+      <PressableScale
         testID="composer-settings"
         accessibilityRole="button"
         accessibilityLabel={copy("mobile_composer_settings")}
@@ -638,19 +765,20 @@ function SettingsChip({ thread, onError }: { thread: Thread; onError: OnError })
         }}
         onPress={() => setOpen(true)}
         hitSlop={{ top: (HIT - CHIP_HEIGHT) / 2, bottom: (HIT - CHIP_HEIGHT) / 2 }}
-        style={({ pressed }) => [
-          styles.chip,
-          pressed && [styles.pressed, { backgroundColor: theme.inkWash }],
-        ]}
+        style={styles.chip}
       >
         <ProviderMark provider={thread.provider} size={14} />
-        <Text numberOfLines={1} style={[styles.chipLabel, { color: theme.text }]}>
+        <Text
+          numberOfLines={1}
+          maxFontSizeMultiplier={BAR_TEXT_MAX_SCALE}
+          style={[styles.chipLabel, { color: theme.text }]}
+        >
           {modelLabel}
           {effortText !== null && <Text style={{ color: theme.textMuted }}>{` · ${effortText}`}</Text>}
         </Text>
         {thread.accessMode === "full" && <Icon name={accessModes.full.icon} size={14} color={theme.danger} />}
         <Icon name="ChevronDown" size={12} color={theme.textMuted} />
-      </Pressable>
+      </PressableScale>
       <SettingsSheet thread={thread} open={open} onClose={() => setOpen(false)} onError={onError} />
     </>
   )
@@ -669,13 +797,28 @@ export function SettingsSheet({
   onError: OnError
   isNew?: boolean
 }) {
+  if (!open) return null
+  return <SettingsSheetBody thread={thread} onClose={onClose} onError={onError} isNew={isNew} />
+}
+
+function SettingsSheetBody({
+  thread,
+  onClose,
+  onError,
+  isNew = false,
+}: {
+  thread: Thread
+  onClose: () => void
+  onError: OnError
+  isNew?: boolean
+}) {
   const now = useNow()
   const scheme = useScheme()
   const { models, current } = useThreadModels(thread)
   const unstarted = useUnstarted(thread) || isNew
   const server = useThreadServer(thread.id)?.id
-  const options = useServerOptions(server, open, onError)
-  useAtomSubscribe(modelsSheetAtom(server, thread.provider, open), reportFailure(onError))
+  const options = useServerOptions(server, true, onError)
+  useAtomSubscribe(modelsSheetAtom(server, thread.provider, true), reportFailure(onError))
   const shownModels = presetModels(models, options?.settings.modelPresets[thread.provider] ?? [], thread.model)
   const accounts =
     options === null
@@ -706,7 +849,7 @@ export function SettingsSheet({
     : copy("mobile_composer_effort_default")
 
   return (
-    <Sheet title={copy("mobile_composer_settings")} open={open} onClose={onClose} fit>
+    <Sheet title={copy("mobile_composer_settings")} open onClose={onClose} fit>
           {unstarted && (
             <Section title={copy("mobile_composer_agent")}>
               {ProviderId.literals.map((provider) => (
@@ -839,7 +982,8 @@ const styles = StyleSheet.create({
   suggestionFile: { flexShrink: 0, maxWidth: "70%", fontFamily: mono, fontSize: 14 },
   suggestionFolder: { flex: 1, fontSize: 13 },
   chip: {
-    height: CHIP_HEIGHT,
+    minHeight: CHIP_HEIGHT,
+    paddingVertical: 4,
     flexShrink: 1,
     flexDirection: "row",
     alignItems: "center",
@@ -859,7 +1003,6 @@ const styles = StyleSheet.create({
   image: { width: IMAGE_SIZE, height: IMAGE_SIZE, borderRadius: radius.md },
   removeImage: { position: "absolute", top: -6, right: -6 },
   chipLabel: { flexShrink: 1, fontFamily: mono, fontSize: 13 },
-  pressed: { transform: [{ scale: 0.96 }] },
   send: {
     width: SEND_SIZE,
     height: SEND_SIZE,

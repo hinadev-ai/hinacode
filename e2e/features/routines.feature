@@ -7,17 +7,26 @@ Feature: Routines
     And I open settings
     And I create a routine named "standup" in "demo" that runs every day at "09:30"
 
-  Scenario: A new routine shows its schedule and next run
+  Scenario: A new routine shows its schedule and next run, until it is disabled
     Then the routine "standup" runs "Every day at 9:30 AM"
     And the routine "standup" has a next run
-
-  Scenario: A disabled routine has no next run
     When I disable the routine "standup"
     Then the routine "standup" has no next run
 
   Scenario: Run now starts a thread
     When I run the routine "standup" now
     Then the run history of "standup" links to the thread it started
+
+  Scenario: A run lists the routine's other runs, and the sidebar keeps only the newest
+    Given the routine "standup" has the settled runs "Monday" and "Tuesday"
+    When I open the sidebar tab "Inbox"
+    And I expand the Settled threads
+    Then the sidebar lists the thread "Tuesday"
+    And the sidebar does not list the thread "Monday"
+    When I open the thread "Tuesday" from the sidebar
+    Then the overview lists 2 runs of "standup", with run 1 open
+    When I open run 2 from the overview
+    Then the overview lists 2 runs of "standup", with run 2 open
 
   Scenario: The webhook accepts the secret as a bearer token and rejects a wrong one
     When I get a new webhook secret for "standup"

@@ -1,6 +1,6 @@
 import { cn } from "cn"
 import type { CSSProperties } from "react"
-import type { AgentAction, DeviceButton } from "../../../../shared/device.ts"
+import type { AgentAction, DeviceButton, DeviceKey } from "../../../../shared/device.ts"
 import { m } from "../../../paraglide/messages.js"
 
 export interface ShownAgentAction {
@@ -20,6 +20,19 @@ const buttonLabel: Record<DeviceButton, () => string> = {
   recents: m.devices_recents,
 }
 
+const keyLabel: Record<DeviceKey, () => string> = {
+  return: m.devices_key_return,
+  delete: m.devices_key_delete,
+  forwardDelete: m.devices_key_forward_delete,
+  tab: m.devices_key_tab,
+  escape: m.devices_key_escape,
+  up: m.devices_key_up,
+  down: m.devices_key_down,
+  left: m.devices_key_left,
+  right: m.devices_key_right,
+  selectAll: m.devices_key_select_all,
+}
+
 const agentActionLabel = (action: AgentAction) => {
   switch (action.kind) {
     case "tap":
@@ -34,6 +47,12 @@ const agentActionLabel = (action: AgentAction) => {
       return m.devices_action_launch({ app: action.app })
     case "openUrl":
       return m.devices_action_open({ url: action.url })
+    case "key":
+      return action.repeat === 1
+        ? m.devices_action_key({ key: keyLabel[action.key]() })
+        : m.devices_action_key_times({ key: keyLabel[action.key](), count: action.repeat })
+    case "keyboard":
+      return action.shown ? m.devices_action_show_keyboard() : m.devices_action_hide_keyboard()
   }
 }
 

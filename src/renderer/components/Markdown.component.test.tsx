@@ -15,6 +15,7 @@ const pullRequest: PullRequest = {
   url: existing,
   number: 7,
   title: "Change 7",
+  viewerReview: null,
   status: "open",
   checks: null,
   review: null,
@@ -80,4 +81,47 @@ test("links #n to the issue and previews it when that number is an issue", async
   await expect.element(link).toHaveAttribute("href", issueUrl)
   await link.hover()
   await expect.element(page.getByText("Relay keeps the old owner table")).toBeVisible()
+})
+
+const footnoteReply = (html: string) => `A claim[^1] and ${html}.\n\n[^1]: The source.`
+
+const linkTarget = (link: Element) => document.getElementById(decodeURIComponent(link.getAttribute("href")!.slice(1)))
+
+test.each([
+  ["without HTML", "plain text", "li"],
+  ["with HTML", "<kbd>Cmd</kbd>", "kbd"],
+])("footnote links in two replies %s point at their own reply", async (_name, html, renderedTag) => {
+  await renderMarkdown(footnoteReply(html))
+  await renderMarkdown(footnoteReply(html))
+  await expect.poll(() => document.querySelectorAll(renderedTag).length).toBe(2)
+
+  const references = page.getByRole("link", { name: "1" }).elements()
+  const backLinks = page.getByRole("link", { name: "Back to reference 1" }).elements()
+  expect(references).toHaveLength(2)
+  expect(backLinks).toHaveLength(2)
+  for (const [index, reference] of references.entries()) {
+    const backLink = backLinks[index]!
+    expect(linkTarget(reference)).toBe(backLink.closest("li"))
+    expect(linkTarget(backLink)).toBe(reference)
+    expect(reference).not.toHaveAttribute("target")
+  }
+})
+
+test("streams stabilized tail blocks and matches static completed DOM when finished", async () => {
+  const { rerender } = await render(<Markdown text={"## Section\n\nThis is **live"} streaming />)
+  await expect.element(page.getByText("live")).toBeVisible()
+  expect(document.querySelector("strong")?.textContent).toBe("live")
+
+  await rerender(<Markdown text={"## Section\n\nThis is **live**.\n\n| Name | Value |"} streaming />)
+  expect(document.querySelectorAll("table")).toHaveLength(0)
+
+  const finalMarkdown = "## Section\n\nThis is **live**.\n\n### Detail\n\n| Name | Value |\n| --- | --- |\n| a | 1 |"
+  await rerender(<Markdown text={finalMarkdown} streaming={false} />)
+  await expect.element(page.getByRole("table")).toBeVisible()
+  const streamedHtml = document.querySelector("[class*='prose-hina']")?.innerHTML
+
+  const staticRender = await render(<Markdown text={finalMarkdown} />)
+  const allProse = [...document.querySelectorAll("[class*='prose-hina']")]
+  expect(streamedHtml).toBe(allProse.at(-1)?.innerHTML)
+  await staticRender.unmount()
 })

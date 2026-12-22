@@ -41,4 +41,13 @@ describe("toImportedHistory", () => {
     ])
     expect(messages).toBeNull()
   })
+
+  test("imports without history when a turn comes back without its full items", () => {
+    const summarized = { ...turn("1", [{ type: "text", text: "Hi" }], "Hello."), itemsView: "summary" }
+    expect(toImportedHistory({ thread }, [summarized])).toStrictEqual({
+      title: null,
+      model: "gpt-6.1-sol",
+      messages: null,
+    })
+  })
 })

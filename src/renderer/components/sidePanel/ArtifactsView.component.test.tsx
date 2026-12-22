@@ -2,7 +2,8 @@ import { Schema } from "effect"
 import { expect, onTestFinished, test } from "vitest"
 import { page } from "vitest/browser"
 import { render } from "vitest-browser-react"
-import type { Artifact } from "../../../shared/artifact.ts"
+import type { Artifact, ArtifactRecord } from "../../../shared/artifact.ts"
+import { injectDataClient } from "../../../shared/artifactData.ts"
 import { type HinacodeBridge, type PushEvent, RpcMethods } from "../../../shared/contract.ts"
 import { defaultClientSettings, type Environments, type Thread } from "../../../shared/domain.ts"
 import "../../index.css"
@@ -44,6 +45,16 @@ const environments: Environments = {
 }
 
 const deleted: Array<{ payload: unknown; environment: string | undefined }> = []
+const dataCalls: Array<{ method: string; payload: unknown; environment: string | undefined }> = []
+let storedRecords: ReadonlyArray<ArtifactRecord> = []
+
+const vote = (choice: string): ArtifactRecord => ({
+  collection: "votes",
+  key: "developer",
+  version: 1,
+  value: { choice },
+  updatedAt: "2026-12-04T00:00:00.000Z",
+})
 const createdWhiteboards: Array<unknown> = []
 
 const emptyWhiteboard: Artifact = {
@@ -59,9 +70,46 @@ const emptyWhiteboard: Artifact = {
   threadId: "t-1",
 }
 
+const previewImage =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+
+const fileContents: Record<string, string> = {
+  "newer:index.html": "<!doctype html><html><body><h1>Release Notes</h1></body></html>",
+  "multi:index.html": "<!doctype html><html><body><div id='app'></div></body></html>",
+  "multi:app.js": "export const answer = 42\n",
+}
+
+const textDataUrl = (text: string, type: string) => `data:${type};base64,${btoa(text)}`
+
 const bridge: HinacodeBridge = {
   rpc: async (method, payload, environment) => {
     if (method === "artifacts.list") return { result: artifacts }
+    if (method === "artifacts.file") {
+      const { id, path } = payload as { id: string; path: string }
+      const content = fileContents[`${id}:${path}`]
+      if (content !== undefined) {
+        return {
+          result: { dataUrl: textDataUrl(content, path.endsWith(".js") ? "text/javascript" : "text/html") },
+        }
+      }
+      return { error: { tag: "NotFoundError", message: path } }
+    }
+    if (method === "artifacts.preview") {
+      const { id } = payload as { id: string }
+      if (id === "newer") return { result: { kind: "page", dataUrl: previewImage, summary: "Release highlights." } }
+      if (id === "doc-1")
+        return {
+          result: {
+            kind: "document",
+            outline: {
+              title: "Release Plan",
+              lede: "Ship the new artifact workspace.",
+              blocks: [{ kind: "heading", level: 1, text: "Release Plan" }],
+            },
+          },
+        }
+      return { result: { kind: "page", dataUrl: null, summary: null } }
+    }
     if (method === "artifacts.delete") {
       deleted.push({ payload, environment })
       return { result: undefined }
@@ -73,6 +121,20 @@ const bridge: HinacodeBridge = {
     }
     if (method === "artifacts.readWhiteboard") return { result: { version: 1, revision: 1, scene: { elements: [] } } }
     if (method === "artifacts.feedback") return { result: { comments: [] } }
+    if (method === "artifacts.readData") {
+      dataCalls.push({ method, payload, environment })
+      if ((payload as { collection?: string }).collection === "broken") {
+        return { error: { tag: "SqlError", message: "disk failure at /home/someone/.hinacode" } }
+      }
+      return { result: storedRecords }
+    }
+    if (method === "artifacts.writeData") {
+      dataCalls.push({ method, payload, environment })
+      const { key, value } = payload as { key: string; value: { choice: string } }
+      if (key === "broken") return { error: { tag: "SqlError", message: "disk failure at /home/someone/.hinacode" } }
+      if (key === "full") return { error: { tag: "ArtifactDataError", message: "It holds at most 1048576 bytes." } }
+      return { result: { type: "written", record: vote(value.choice) } }
+    }
     if (method === "environments.list") return { result: environments }
     if (method === "clientSettings.get")
       return { result: Schema.encodeSync(RpcMethods["clientSettings.get"].response)(defaultClientSettings) }
@@ -179,4 +241,240 @@ test("creates an empty whiteboard from the New menu and opens it", async () => {
 
   await expect.poll(() => useArtifacts.getState().selected[thread.id]).toBe("board")
   expect(createdWhiteboards).toEqual([{ threadId: thread.id, title: "Untitled whiteboard" }])
+})
+
+const openFrameWithPage = async (script: string) => {
+  useArtifacts.getState().select(thread.id, "newer")
+  await render(<ArtifactsView thread={thread} />)
+  await expect.element(page.getByTitle("Release notes")).toHaveAttribute("src", expect.stringMatching(/theme=/))
+  const frame = page.getByTitle("Release notes").element() as HTMLIFrameElement
+  const fromPage: Array<{ test: string; [field: string]: unknown }> = []
+  const listener = (event: MessageEvent) => {
+    if (event.source === frame.contentWindow && typeof event.data?.test === "string") fromPage.push(event.data)
+  }
+  window.addEventListener("message", listener)
+  onTestFinished(() => window.removeEventListener("message", listener))
+  frame.srcdoc = injectDataClient(`<!doctype html><script type="module">${script}</script>`)
+  return { frame, fromPage }
+}
+
+test("saves the page's data on the artifact it rendered and ignores other frames", async () => {
+  dataCalls.length = 0
+  const stranger = document.createElement("iframe")
+  document.body.append(stranger)
+  onTestFinished(() => stranger.remove())
+
+  const { frame, fromPage } = await openFrameWithPage(`
+    addEventListener("message", async (event) => {
+      if (event.data?.test !== "vote") return
+      const saved = await window.hinacode.data.set("votes", "developer", { choice: "b" })
+      parent.postMessage({ test: "saved", saved }, "*")
+    })
+    parent.postMessage({ test: "ready" }, "*")
+  `)
+  await expect.poll(() => fromPage.map((message) => message.test)).toContain("ready")
+
+  window.dispatchEvent(
+    new MessageEvent("message", {
+      source: stranger.contentWindow,
+      data: { type: "hinacode-artifact-data", request: 1, op: "set", collection: "votes", key: "stranger", value: {} },
+    }),
+  )
+  frame.contentWindow?.postMessage({ test: "vote" }, "*")
+
+  await expect
+    .poll(() => fromPage.find((message) => message.test === "saved"))
+    .toEqual({
+      test: "saved",
+      saved: vote("b"),
+    })
+  expect(dataCalls).toEqual([
+    {
+      method: "artifacts.writeData",
+      payload: { id: "newer", collection: "votes", key: "developer", value: { choice: "b" } },
+      environment: "cloud-1",
+    },
+  ])
+})
+
+test("rejects a call the host refuses instead of leaving it pending", async () => {
+  dataCalls.length = 0
+  const { fromPage } = await openFrameWithPage(`
+    const outcome = (call) => call.then(() => "saved", (error) => error.message)
+    parent.postMessage({
+      test: "outcomes",
+      emptyKey: await outcome(window.hinacode.data.set("votes", "", { choice: "b" })),
+      full: await outcome(window.hinacode.data.set("votes", "full", { choice: "b" })),
+      broken: await outcome(window.hinacode.data.set("votes", "broken", { choice: "b" })),
+    }, "*")
+  `)
+
+  await expect
+    .poll(() => fromPage.find((message) => message.test === "outcomes"))
+    .toEqual({
+      test: "outcomes",
+      emptyKey: expect.stringMatching(/1 to 128 characters/),
+      full: "It holds at most 1048576 bytes.",
+      broken: "Artifact data is unavailable.",
+    })
+  expect(dataCalls.map((call) => (call.payload as { key: string }).key)).toEqual(["full", "broken"])
+})
+
+test("answers a request it cannot decode with a fixed refusal", async () => {
+  dataCalls.length = 0
+  const { fromPage } = await openFrameWithPage(`
+    addEventListener("message", (event) => {
+      if (event.data?.reply === 9001) parent.postMessage({ test: "reply", reply: event.data }, "*")
+    })
+    parent.postMessage(
+      { type: "hinacode-artifact-data", request: 9001, op: "set", collection: "votes", key: "", value: {}, id: "older" },
+      "*",
+    )
+  `)
+
+  await expect
+    .poll(() => fromPage.find((message) => message.test === "reply")?.reply)
+    .toEqual({
+      type: "hinacode-artifact-data",
+      reply: 9001,
+      ok: false,
+      error: expect.stringMatching(/refused the request/),
+    })
+  expect(dataCalls).toEqual([])
+})
+
+test("does not read again after a write that no event followed", async () => {
+  dataCalls.length = 0
+  storedRecords = []
+  const { frame, fromPage } = await openFrameWithPage(`
+    addEventListener("message", (event) => {
+      if (event.data?.test === "barrier") parent.postMessage({ test: "barrier" }, "*")
+    })
+    window.hinacode.data.subscribe("votes", async () => {
+      await window.hinacode.data.set("votes", "developer", { choice: "b" })
+      parent.postMessage({ test: "saved" }, "*")
+    })
+  `)
+  await expect.poll(() => fromPage.map((message) => message.test)).toContain("saved")
+  frame.contentWindow?.postMessage({ test: "barrier" }, "*")
+  await expect.poll(() => fromPage.map((message) => message.test)).toContain("barrier")
+
+  expect(dataCalls.map((call) => call.method)).toEqual(["artifacts.readData", "artifacts.writeData"])
+})
+
+test("logs a subscription that cannot be read", async () => {
+  const { fromPage } = await openFrameWithPage(`
+    console.error = (...parts) => parent.postMessage({ test: "logged", text: parts.join(" ") }, "*")
+    window.hinacode.data.subscribe("broken", () => parent.postMessage({ test: "records" }, "*"))
+  `)
+
+  await expect
+    .poll(() => fromPage.find((message) => message.test === "logged")?.text)
+    .toBe('hinacode.data could not read "broken": Artifact data is unavailable.')
+  expect(fromPage.map((message) => message.test)).not.toContain("records")
+})
+
+test("reads a subscribed collection again when this artifact's data changes", async () => {
+  storedRecords = []
+  const { frame, fromPage } = await openFrameWithPage(`
+    addEventListener("message", (event) => {
+      if (event.data?.test === "barrier") parent.postMessage({ test: "barrier" }, "*")
+      if (event.data?.changed === true) parent.postMessage({ test: "changed" }, "*")
+    })
+    window.hinacode.data.subscribe("votes", (records) => parent.postMessage({ test: "records", records }, "*"))
+  `)
+  const delivered = () => fromPage.filter((message) => message.test === "records").map((message) => message.records)
+  await expect.poll(delivered).toEqual([[]])
+
+  for (const listener of listeners) listener({ type: "artifact.data", id: "older" })
+  frame.contentWindow?.postMessage({ test: "barrier" }, "*")
+  await expect.poll(() => fromPage.map((message) => message.test)).toContain("barrier")
+  expect(fromPage.map((message) => message.test)).not.toContain("changed")
+
+  storedRecords = [vote("c")]
+  for (const listener of listeners) listener({ type: "artifact.data", id: "newer" })
+  await expect.poll(delivered).toEqual([[], [vote("c")]])
+})
+
+test("renders preview thumbnails, filters by kind and searches artifacts", async () => {
+  const previous = artifacts
+  onTestFinished(() => {
+    artifacts = previous
+  })
+  artifacts = [
+    artifact("newer", "Release notes", 2, "2026-11-01T02:00:00.000Z", "cloud-1"),
+    {
+      id: "doc-1",
+      kind: "document",
+      title: "Release Plan",
+      entry: "document.md",
+      version: 1,
+      revision: 1,
+      files: [{ path: "document.md", type: "text/markdown; charset=utf-8", size: 80 }],
+      createdAt: "2026-11-01T01:30:00.000Z",
+      updatedAt: "2026-11-01T01:30:00.000Z",
+      threadId: "t-1",
+    },
+    artifact("older", "Benchmark chart", 1, "2026-11-01T01:00:00.000Z"),
+    artifact("fourth", "Latency audit", 1, "2026-11-01T00:30:00.000Z"),
+  ]
+  for (const listener of listeners) listener({ type: "artifact.updated", artifact: artifacts[0]! })
+  useArtifacts.getState().select(thread.id, null)
+  await render(<ArtifactsView thread={thread} />)
+
+  await expect.element(page.getByText("Release highlights.")).toBeVisible()
+  await expect.element(page.getByText("Ship the new artifact workspace.")).toBeVisible()
+
+  await page.getByRole("button", { name: "Documents", exact: true }).click()
+  await expect.element(page.getByRole("listitem")).toMatchTextContent(/^Release Plan/)
+  expect(page.getByRole("listitem").elements()).toHaveLength(1)
+
+  await page.getByRole("button", { name: "All", exact: true }).click()
+  await page.getByRole("searchbox", { name: "Filter artifacts…" }).fill("latency")
+  await expect.element(page.getByRole("listitem")).toMatchTextContent(/^Latency audit/)
+  expect(page.getByRole("listitem").elements()).toHaveLength(1)
+})
+
+test("switches between Preview and Code views, browses files and opens comments on a page artifact", async () => {
+  const previous = artifacts
+  onTestFinished(() => {
+    artifacts = previous
+  })
+  const multi: Artifact = {
+    id: "multi",
+    kind: "page",
+    title: "Multi File App",
+    entry: "index.html",
+    version: 1,
+    files: [
+      { path: "index.html", type: "text/html; charset=utf-8", size: 61 },
+      { path: "app.js", type: "text/javascript; charset=utf-8", size: 25 },
+    ],
+    createdAt: "2026-11-01T04:00:00.000Z",
+    updatedAt: "2026-11-01T04:00:00.000Z",
+    threadId: "t-1",
+  }
+  artifacts = [multi, ...previous]
+  for (const listener of listeners) listener({ type: "artifact.updated", artifact: multi })
+  useArtifacts.getState().select(thread.id, "multi")
+
+  await render(
+    <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
+      <ArtifactsHeader thread={thread} />
+      <ArtifactsView thread={thread} />
+    </div>,
+  )
+
+  await expect.element(page.getByTitle("Multi File App")).toBeVisible()
+  await page.getByRole("tab", { name: "Code" }).click()
+  await expect.element(page.getByText(/<div id='app'>/)).toBeVisible()
+
+  await page.getByRole("button", { name: "app.js" }).click()
+  await expect.element(page.getByText(/export const answer = 42/)).toBeVisible()
+
+  await page.getByRole("tab", { name: "Preview" }).click()
+  await expect.element(page.getByTitle("Multi File App")).toBeVisible()
+
+  await page.getByRole("button", { name: "Comments" }).click()
+  await expect.element(page.getByRole("button", { name: "Comments" })).toHaveAttribute("aria-pressed", "true")
 })

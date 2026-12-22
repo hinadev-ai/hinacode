@@ -173,6 +173,8 @@ export function FileBadge({ letter, color }: { letter: string; color: string }) 
   )
 }
 
+const wrappableName = (name: string) => name.replace(/[._-]/g, "$&\u200b")
+
 function FileRow({ entry }: { entry: GuideFile }) {
   const theme = useTheme()
   const [open, setOpen] = useState(false)
@@ -200,8 +202,8 @@ function FileRow({ entry }: { entry: GuideFile }) {
         </Rotate>
         <FileBadge letter={mark.letter} color={mark.color} />
         <View style={styles.fileName}>
-          <Text numberOfLines={1} ellipsizeMode="middle" style={[styles.path, { color: theme.text }]}>
-            {name}
+          <Text style={[styles.path, { color: theme.text }]}>
+            {wrappableName(name)}
           </Text>
           {folder !== "" && (
             <Text numberOfLines={1} ellipsizeMode="head" style={[styles.renamed, { color: theme.textMuted }]}>

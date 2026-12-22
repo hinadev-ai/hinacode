@@ -6,14 +6,19 @@ import type { CodexProvider } from "./agents/codex/index.ts"
 import type { MuseProvider } from "./agents/muse/index.ts"
 import type { MagpieProvider } from "./agents/magpie/index.ts"
 import type { OpencodeProvider } from "./agents/opencode/index.ts"
+import type { AntigravityProvider } from "./agents/antigravity/index.ts"
+import type { PiProvider } from "./agents/pi/index.ts"
+import type { SakanaProvider } from "./agents/sakana/index.ts"
 import * as AppConnections from "./apps/AppConnections.ts"
 import * as AppServer from "./apps/server.ts"
 import * as Db from "./db/client.ts"
 import { sendToWindows } from "./ipc.ts"
 import { answerAsksLayer } from "./environments/route.ts"
+import { hubClaimsLayer } from "./services/devices/hubClaims.ts"
 import * as Mcp from "./mcp/index.ts"
 import * as RemoteAccess from "./remote/access.ts"
 import * as Peers from "./remote/peers.ts"
+import { RemoteFeature } from "../shared/remote.ts"
 import * as Relay from "./remote/relay.ts"
 import * as RemoteServer from "./remote/server.ts"
 import * as AgentAccounts from "./services/AgentAccounts.ts"
@@ -27,6 +32,9 @@ import * as Attachments from "./services/Attachments.ts"
 import * as Browser from "./services/Browser.ts"
 import { Routines } from "./services/routines/Routines.ts"
 import * as ClientSettings from "./services/ClientSettings.ts"
+import * as Boat from "./services/boat/Boat.ts"
+import * as Instabox from "./services/instabox/Instabox.ts"
+import * as Sandboxes from "./services/sandboxes/Sandboxes.ts"
 import * as Environments from "./services/Environments.ts"
 import { type Events, makeEventsLayer, type PushBroadcast, type WindowPush } from "./services/Events.ts"
 import * as Favicons from "./services/Favicons.ts"
@@ -38,6 +46,9 @@ import * as Linear from "./services/Linear.ts"
 import * as Messages from "./services/Messages.ts"
 import * as Ports from "./services/Ports.ts"
 import * as SystemResources from "./services/SystemResources.ts"
+import * as BotConnectors from "./services/BotConnectors.ts"
+import * as BotItems from "./services/BotItems.ts"
+import * as Bots from "./services/Bots.ts"
 import * as Projects from "./services/Projects.ts"
 import * as PullRequestGuides from "./services/PullRequestGuides.ts"
 import * as RelayAccount from "./services/RelayAccount.ts"
@@ -50,9 +61,7 @@ import * as Terminals from "./services/Terminals.ts"
 import * as Threads from "./services/Threads.ts"
 import { ThreadNaming } from "./services/ThreadNaming.ts"
 import * as TinyVm from "./services/tinyVm/TinyVm.ts"
-import { type DevicesOptions, devicesLayer } from "./services/devices/Devices.ts"
-import { devicesHubLayer } from "./services/devices/hub.ts"
-import { unavailableDevices } from "./services/devices/unavailable.ts"
+import { unavailableDevicesLayer } from "./services/devices/unavailable.ts"
 import { unsupported, Updates } from "./services/Updates.ts"
 import * as Worktrees from "./services/Worktrees.ts"
 
@@ -60,24 +69,30 @@ const routinesStub = Layer.succeed(Routines, {} as typeof Routines.Service)
 const updatesStub = Layer.succeed(Updates, unsupported("0.0.0"))
 
 interface TestAppOptions {
-  readonly providers: Layer.Layer<ClaudeProvider | CodexProvider | MuseProvider | OpencodeProvider | MagpieProvider>
+  readonly providers: Layer.Layer<
+    | ClaudeProvider
+    | CodexProvider
+    | MuseProvider
+    | OpencodeProvider
+    | MagpieProvider
+    | PiProvider
+    | AntigravityProvider
+    | SakanaProvider
+  >
   readonly events?: Layer.Layer<Events | PushBroadcast | WindowPush>
   readonly relay?: Relay.RelayOptions
-  readonly devices?: DevicesOptions
+  readonly bots?: BotConnectors.BotConnectorsOptions
 }
 
 export const makeTestAppLayer = (
   dbPath: string,
-  {
-    providers,
-    events = makeEventsLayer(sendToWindows),
-    relay: relayOptions = {},
-    devices = unavailableDevices,
-  }: TestAppOptions,
+  { providers, events = makeEventsLayer(sendToWindows), relay: relayOptions = {}, bots = {} }: TestAppOptions,
 ) => {
   const domain = Layer.mergeAll(
     Threads.layer.pipe(
       Layer.provideMerge(Scratch.layer(join(dirname(dbPath), "scratch"), { tmpRoot: join(dirname(dbPath), "tmp") })),
+      Layer.provideMerge(Bots.layer(join(dirname(dbPath), "bots"))),
+      Layer.provideMerge(Secrets.layer),
       Layer.provideMerge(Terminals.layer),
       Layer.provideMerge(Worktrees.layer),
       Layer.provideMerge(Projects.layer),
@@ -86,7 +101,7 @@ export const makeTestAppLayer = (
     ),
     ClientSettings.layer(dirname(dbPath)),
     Messages.layer,
-    Attachments.layer(join(dirname(dbPath), "attachments")),
+    Attachments.layer(join(dirname(dbPath), "attachments"), { artifactsRoot: join(dirname(dbPath), "artifacts") }),
     Artifacts.layer(join(dirname(dbPath), "artifacts")),
     ArtifactInspector.unavailable,
     Search.layer,
@@ -99,9 +114,8 @@ export const makeTestAppLayer = (
     join(dirname(dbPath), "tiny-vm"),
   )
   const linear = Linear.layer.pipe(Layer.provide(Secrets.layer))
-  const environments = Environments.layer.pipe(Layer.provide(Layer.mergeAll(remoteAccess, Secrets.layer)))
   const peers = Peers.layer.pipe(
-    Layer.provideMerge(environments),
+    Layer.provideMerge(Environments.layer),
     Layer.provide(Layer.mergeAll(remoteAccess, Secrets.layer)),
   )
   const features = Layer.mergeAll(
@@ -115,29 +129,47 @@ export const makeTestAppLayer = (
     tinyVm,
     linear,
     peers,
-    devicesHubLayer.pipe(Layer.provide(Layer.mergeAll(environments, devicesLayer(devices)))),
+    unavailableDevicesLayer,
   ).pipe(Layer.provide(domain))
-  const agents = AgentRunner.layer.pipe(
-    Layer.provide(providers),
+  const agents = Layer.mergeAll(BotItems.layer, BotConnectors.layer(bots)).pipe(
     Layer.provideMerge(
-      Layer.succeed(ThreadNaming, { nameFromPrompt: () => Effect.void, regenerateTitle: () => Effect.die("unused") }),
+      AgentRunner.layer.pipe(
+        Layer.provide(providers),
+        Layer.provideMerge(
+          Layer.succeed(ThreadNaming, {
+            nameFromPrompt: () => Effect.void,
+            regenerateTitle: () => Effect.die("unused"),
+          }),
+        ),
+        Layer.provideMerge(Layer.mergeAll(domain, features)),
+      ),
     ),
-    Layer.provideMerge(Layer.mergeAll(domain, features)),
   )
   const logins = AgentLogins.layer(join(dirname(dbPath), "cache")).pipe(
     Layer.provide(Layer.mergeAll(providers, agents)),
   )
   const imports = SessionImports.layer.pipe(Layer.provide(Layer.mergeAll(providers, agents)))
-  const relayAccount = RelayAccount.layer({ serviceUrl: Relay.DEFAULT_RELAY_SERVICE_URL }).pipe(
+  const environments = RelayAccount.layer({ serviceUrl: Relay.DEFAULT_RELAY_SERVICE_URL }).pipe(
     Layer.provide(Layer.mergeAll(Secrets.layer, agents)),
+  )
+  const sandboxes = Sandboxes.layer({}).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Boat.layer({}).pipe(Layer.provide(Secrets.layer)),
+        Instabox.layer({}).pipe(Layer.provide(Secrets.layer)),
+        environments,
+        agents,
+      ),
+    ),
   )
   const base = Layer.mergeAll(
     agents,
+    sandboxes,
     routinesStub,
     updatesStub,
     logins,
     imports,
-    relayAccount,
+    environments,
     PullRequestGuides.idleLayer,
     Settle.layer.pipe(Layer.provide(agents)),
     ArtifactFeedback.layer.pipe(Layer.provide(agents)),
@@ -147,7 +179,7 @@ export const makeTestAppLayer = (
     Mcp.serverLayer.pipe(Layer.provide(base)),
     AppServer.layer.pipe(Layer.provide(Layer.mergeAll(base, Secrets.layer))),
   )
-  return Layer.mergeAll(RemoteServer.layer, answerAsksLayer).pipe(
+  return Layer.mergeAll(RemoteServer.layer(RemoteFeature), answerAsksLayer, hubClaimsLayer).pipe(
     Layer.provideMerge(app),
     Layer.provideMerge(SourceControl.layer),
     Layer.provideMerge(Layer.mergeAll(Git.layer, GitHub.layer, Favicons.layer)),

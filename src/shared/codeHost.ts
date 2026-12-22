@@ -76,6 +76,9 @@ export const pullRequestNumberLabelOfUrl = (url: string) => {
   return mergeRequest ? pullRequestNumberLabel("gitlab", mergeRequest.iid) : `#${/\/pull\/(\d+)/.exec(url)?.[1] ?? ""}`
 }
 
+export const repositoryOfPullRequestUrl = (url: string) =>
+  parseGitLabMergeRequestUrl(url)?.path ?? /github\.com\/([^/]+\/[^/]+)\/pull\//.exec(url)?.[1] ?? url
+
 export const codeHostName = (host: CodeHost | undefined) => (host === "gitlab" ? "GitLab" : "GitHub")
 
 export const mergeMethodsFor = (host: CodeHost | undefined): ReadonlyArray<MergeMethod> =>

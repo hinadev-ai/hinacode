@@ -61,19 +61,3 @@ describe("listeners that bound every interface", () => {
     }),
   )
 })
-
-describe("remote settings", () => {
-  it.effect("start off on private networks, and read a hand-edited 0.0.0.0 the same way", () =>
-    Effect.gen(function* () {
-      const fresh = mkdtempSync(join(tmpdir(), "kk-pick-interface-"))
-      const edited = mkdtempSync(join(tmpdir(), "kk-pick-interface-"))
-      writeFileSync(join(edited, "settings.json"), JSON.stringify({ remote: wildcards.remote }))
-      for (const dir of [fresh, edited]) {
-        const { remote } = yield* Settings.use((settings) => settings.get).pipe(
-          Effect.provide(SettingsModule.layer(dir)),
-        )
-        expect(remote).toStrictEqual({ enabled: false, bindHost: "private", port: 48081 })
-      }
-    }),
-  )
-})

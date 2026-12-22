@@ -16,7 +16,7 @@ const PEAK_GAIN = 0.12
 
 let audio: AudioContext | undefined
 
-const playChime = (alert: ThreadAlert) => {
+export const playChime = (alert: ThreadAlert) => {
   audio ??= new AudioContext()
   const context = audio
   void context.resume()

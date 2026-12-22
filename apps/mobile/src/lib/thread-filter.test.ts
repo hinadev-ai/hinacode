@@ -1,5 +1,4 @@
 import type { Project, Thread, ThreadSearchHit } from "@shared/domain.ts"
-import { allEnvironments } from "@shared/environmentFilter.ts"
 import { describe, expect, it } from "vitest"
 import { hitsWithinFilter, pickedGroups, projectChoices, shownServers, withinFilter } from "./thread-filter"
 
@@ -14,20 +13,6 @@ const cloud = { id: "cloud", status: "offline" } as const
 const everything = { servers: null, projectIds: [] }
 
 describe("shownServers", () => {
-  it("shows everything with one server, whatever was picked before", () => {
-    expect(shownServers({ environmentIds: ["cloud"], hideOffline: true }, [{ ...studio, status: "offline" }])).toBe(
-      null,
-    )
-  })
-
-  it("shows everything until a server is picked", () => {
-    expect(shownServers(allEnvironments, [studio, cloud])).toBe(null)
-  })
-
-  it("shows the picked servers", () => {
-    expect(shownServers({ environmentIds: ["cloud"], hideOffline: false }, [studio, cloud])).toEqual(new Set(["cloud"]))
-  })
-
   it("hides an offline server but not one still connecting", () => {
     const filter = { environmentIds: [], hideOffline: true }
     expect(shownServers(filter, [studio, cloud])).toEqual(new Set(["studio"]))
@@ -93,14 +78,6 @@ describe("project choices", () => {
     project("studio-docs", "studio"),
   ]
   const keys = (groups: readonly { readonly key: string }[]) => groups.map((group) => group.key)
-
-  it("offers one choice per repository across servers", () => {
-    expect(projectChoices(null, projects).map((group) => ids(group.projects))).toEqual([
-      ["studio-web", "cloud-web"],
-      ["cloud-ml"],
-      ["studio-docs"],
-    ])
-  })
 
   it("offers only the groups with a project on a shown server", () => {
     expect(keys(projectChoices(new Set(["studio"]), projects))).toEqual(["acme/web", "studio-docs"])

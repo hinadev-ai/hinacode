@@ -1,6 +1,5 @@
 # Create threads on other machines
 
-Status: Shipped
 Date: 2026-10-29
 
 ## Problem

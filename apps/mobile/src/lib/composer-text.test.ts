@@ -1,8 +1,6 @@
 import type { AgentCommand } from "@shared/agent.ts"
-import { matchCommands } from "@shared/composerSyntax.ts"
 import { describe, expect, it } from "vitest"
-import { artifactSkillCommands } from "./artifact-skills"
-import { composerDecorations, composerSpans, formatSelection, keepSkillWhole } from "./composer-text"
+import { composerDecorations, composerSpans, formatSelection, keepMentionsWhole, keepSkillWhole } from "./composer-text"
 
 const commands: AgentCommand[] = [
   { trigger: "/", name: "triage-issue", description: "", argumentHint: "", scope: "project" },
@@ -15,6 +13,7 @@ const known = {
   terminals: new Set<string>(),
   artifacts: new Set<string>(),
 }
+const noLabels = new Map<string, string>()
 
 describe("composerSpans", () => {
   it("marks a leading skill, known mentions and code, and keeps every character", () => {
@@ -55,37 +54,10 @@ describe("keepSkillWhole", () => {
   })
 })
 
-describe("artifact skills", () => {
-  it("lists both with their hints without any command from the agent", () => {
-    const listed = matchCommands(artifactSkillCommands, { trigger: "/", query: "art", start: 0, end: 4 })
-    expect(listed.map(({ name, argumentHint }) => [name, argumentHint])).toEqual([
-      ["artifact:doc", "[what to document]"],
-      ["artifact:writing", "[what to write]"],
-    ])
-  })
-
-  it("tints one at the start of a message and removes it whole", () => {
-    const noTokens = {
-      commands: new Set<string>(),
-      files: new Set<string>(),
-      threads: new Set<string>(),
-      terminals: new Set<string>(),
-      artifacts: new Set<string>(),
-    }
-    expect(composerSpans("/artifact:doc Release plan", artifactSkillCommands, noTokens)[0]).toEqual({
-      kind: "skill",
-      text: "/artifact:doc",
-    })
-    expect(keepSkillWhole("/artifact:doc Release plan", "/artifact:do Release plan", artifactSkillCommands)).toBe(
-      "Release plan",
-    )
-  })
-})
-
 describe("composerDecorations", () => {
   it("draws commands and skills as chips with the desktop's icon, over the same offsets as the text", () => {
     const text = "/triage-issue run /compact on @src/login.ts and `npm test`"
-    expect(composerDecorations(text, commands, known)).toEqual([
+    expect(composerDecorations(text, commands, known, noLabels)).toEqual([
       { kind: "chip", start: 0, end: 13, icon: "skill" },
       { kind: "chip", start: 18, end: 26, icon: "slash" },
       { kind: "token", start: 30, end: 43 },
@@ -94,9 +66,24 @@ describe("composerDecorations", () => {
   })
 })
 
+describe("a secret mention", () => {
+  const text = "deploy with @secret:OPENAI_API_KEY now"
+  const decorations = composerDecorations(text, commands, known, noLabels)
+
+  it("is a chip labelled with the secret's name", () => {
+    expect(decorations).toEqual([
+      { kind: "mention", start: 12, end: 34, icon: "secret", label: "OPENAI_API_KEY" },
+    ])
+  })
+
+  it("is deleted whole", () => {
+    expect(keepMentionsWhole(text, "deploy with @secret:OPENAI_API_KE now", decorations)).toBe("deploy with  now")
+  })
+})
+
 describe("composerDecorations for prose", () => {
   const kinds = (text: string) =>
-    composerDecorations(text, commands, known).map((d) => `${d.kind}:${text.slice(d.start, d.end)}`)
+    composerDecorations(text, commands, known, noLabels).map((d) => `${d.kind}:${text.slice(d.start, d.end)}`)
 
   it("bolds between muted markers", () => {
     expect(kinds("a **big** deal")).toEqual(["muted:**", "strong:big", "muted:**"])

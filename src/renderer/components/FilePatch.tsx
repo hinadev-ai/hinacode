@@ -131,6 +131,7 @@ interface FileDiffRowProps<A> {
   readonly added: number
   readonly removed: number
   readonly patch: string | undefined
+  readonly binary?: boolean
   readonly open: boolean
   readonly onToggle: () => void
   readonly badge?: ReactNode
@@ -152,6 +153,7 @@ export function FileDiffRow<A>({
   added,
   removed,
   patch,
+  binary = false,
   open,
   onToggle,
   badge,
@@ -213,6 +215,8 @@ export function FileDiffRow<A>({
         <div id={diffId} className="overflow-hidden rounded-md border border-border text-xs">
           {preview ? (
             preview
+          ) : binary ? (
+            <p className="p-2 text-muted-foreground">{m.viewer_binary()}</p>
           ) : patch === undefined ? (
             <p className="p-2 text-muted-foreground">{m.diff_file_missing()}</p>
           ) : added + removed > LARGE_DIFF_LINES && !showLarge ? (

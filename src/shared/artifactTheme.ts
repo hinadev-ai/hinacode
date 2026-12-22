@@ -4,8 +4,11 @@ export const THEME_TOKENS = [
   "--background",
   "--foreground",
   "--popover",
+  "--secondary",
   "--muted",
   "--muted-foreground",
+  "--accent",
+  "--accent-foreground",
   "--border",
   "--input",
   "--ring",
@@ -37,21 +40,43 @@ const decodeTheme = Schema.decodeUnknownOption(Schema.fromJsonString(ArtifactThe
 export const parseArtifactTheme = (json: string | null) =>
   json === null ? undefined : Option.getOrUndefined(decodeTheme(json))
 
-const BASE =
-  ":where(html){background:var(--background);color:var(--foreground);font-family:system-ui,sans-serif;line-height:1.5}"
+const BASE = [
+  ":where(*,*::before,*::after){box-sizing:border-box}",
+  ":where(html){background:var(--background);color:var(--foreground);font-family:system-ui,-apple-system,sans-serif;line-height:1.5;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}",
+  ":where(body){margin:0}",
+  ":where(img,svg,video,canvas){max-width:100%}",
+  ":where(code,pre,kbd,samp){font-family:ui-monospace,SFMono-Regular,Menlo,monospace}",
+  ":where(button,input,select,textarea){font:inherit;color:inherit}",
+  "::-webkit-scrollbar{width:8px;height:8px}",
+  "::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}",
+  "::-webkit-scrollbar-thumb{border:2px solid transparent;border-radius:9999px;background:var(--input) padding-box}",
+].join("")
 
 export const artifactThemeStyle = ({ scheme, tokens }: ArtifactTheme) =>
   `:root{color-scheme:${scheme};${Object.entries(tokens)
     .map(([name, value]) => `${name}:${value};`)
     .join("")}}${BASE}`
 
-const HEAD = /<head(?:\s[^>]*)?>/i
+const HEAD_SCAN = /<!--[\s\S]*?(?:-->|$)|<head(?:\s[^>]*)?>|<(?:body|script|style)(?=[\s>/])/gi
 const DOCTYPE = /^\s*<!doctype[^>]*>/i
 
+const headStartOffset = (html: string) => {
+  HEAD_SCAN.lastIndex = 0
+  for (let match = HEAD_SCAN.exec(html); match !== null; match = HEAD_SCAN.exec(html)) {
+    const token = match[0]
+    if (token.startsWith("<!--")) continue
+    if (/^<head(?:\s|>)/i.test(token)) return match.index + token.length
+    return null
+  }
+  return null
+}
+
 export const insertAtHeadStart = (html: string, snippet: string) => {
-  const anchor = HEAD.exec(html) ?? DOCTYPE.exec(html)
-  if (anchor === null) return snippet + html
-  const at = anchor.index + anchor[0].length
+  const head = headStartOffset(html)
+  if (head !== null) return html.slice(0, head) + snippet + html.slice(head)
+  const doctype = DOCTYPE.exec(html)
+  if (doctype === null) return snippet + html
+  const at = doctype.index + doctype[0].length
   return html.slice(0, at) + snippet + html.slice(at)
 }
 

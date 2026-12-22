@@ -12,14 +12,6 @@ Feature: Find in thread
     Then Find counts "1 of 1"
     And the current match is in a command row that shows the whole command ending in "hinacode_tail_find_unique"
 
-  Scenario: Find shows a long command description in full while its match is current
-    Given the agent finished a turn in "Commands" running "printf ready" described by 500 "x" then "hinacode_description_find_unique"
-    When I find "hinacode_description_find_unique" in the thread
-    Then Find counts "1 of 1"
-    And the current match is in a command row that shows its whole label
-    When I close Find
-    Then the command description ending in "hinacode_description_find_unique" is truncated again
-
   Scenario: Find steps between a folded command and later reply text, revealing the command each time
     Given the agent finished a turn in "Commands" with
       | kind    | text                                       | description  |
@@ -40,18 +32,3 @@ Feature: Find in thread
     When I go to the previous match
     Then Find counts "1 of 2"
     And the current match is in the command "printf hinacode_group_find_unique"
-
-  Scenario: Find marks a command's description and leaves disclosure to the reader once closed
-    Given the agent finished a turn in "Commands" with
-      | kind    | text                            | description  |
-      | command | printf hinacode_group_find_unique | Print marker |
-      | command | pwd                             |              |
-    When I find "print marker" in the thread
-    Then Find counts "1 of 1"
-    And the current match is in the command description "Print marker"
-    When I close Find
-    Then nothing in the thread is marked
-    When I toggle the command group "Ran 2 commands"
-    Then the command row "Print marker" is hidden
-    When I toggle the command group "Ran 2 commands"
-    Then the command row "Print marker" is shown

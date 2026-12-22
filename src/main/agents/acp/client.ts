@@ -47,6 +47,7 @@ const errorDetail = (data: unknown) => {
 export interface AcpClient {
   readonly pid: () => number | undefined
   readonly isAlive: () => boolean
+  readonly exited: Effect.Effect<void>
   readonly request: (
     method: string,
     params: unknown,
@@ -63,12 +64,17 @@ const REQUEST_TIMEOUT = Duration.seconds(60)
 export const makeAcpClient = (options: {
   readonly binaryPath: string
   readonly args: ReadonlyArray<string>
+  readonly cwd: string
   readonly env: NodeJS.ProcessEnv
 }) =>
   Effect.gen(function* () {
     const child = yield* Effect.acquireRelease(
       Effect.sync(() =>
-        spawn(options.binaryPath, [...options.args], { env: options.env, stdio: ["pipe", "pipe", "pipe"] }),
+        spawn(options.binaryPath, [...options.args], {
+          cwd: options.cwd,
+          env: options.env,
+          stdio: ["pipe", "pipe", "pipe"],
+        }),
       ),
       (proc) => Effect.sync(() => proc.kill()),
     )
@@ -82,6 +88,7 @@ export const makeAcpClient = (options: {
     let nextId = 1
     let exitError: AcpExit | undefined
     let stderrTail = ""
+    const exited = Deferred.makeUnsafe<void>()
 
     const write = (message: object) => {
       if (exitError === undefined) child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`)
@@ -90,6 +97,7 @@ export const makeAcpClient = (options: {
     const handleExit = (error: AcpExit) => {
       if (exitError !== undefined) return
       exitError = error
+      Deferred.doneUnsafe(exited, Effect.void)
       for (const { answer } of pending.values()) Deferred.doneUnsafe(answer, Effect.fail(error))
       pending.clear()
       for (const listener of listeners) listener({ kind: "exit", error })
@@ -160,6 +168,7 @@ export const makeAcpClient = (options: {
     const client: AcpClient = {
       pid: () => child.pid,
       isAlive: () => exitError === undefined,
+      exited: Deferred.await(exited),
       request,
       notify: (method, params) => Effect.sync(() => write({ method, params })),
       respond: (id, result) => Effect.sync(() => write({ id, result })),

@@ -10,17 +10,17 @@ import type {
 } from "../../../shared/domain.ts"
 import { formatEnvLines, parseEnvLines } from "../../lib/envLines.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
-import { updateSettingsAtom, vmHostAtom } from "../../lib/rpc.ts"
+import { deviceChecksAtom, deviceHubsAtom, type EnvironmentId, updateSettingsAtom, vmHostAtom } from "../../lib/rpc.ts"
 import { useSettings } from "../../lib/settings.ts"
-import { useClouds, useSettingsEnvironment } from "../../lib/environments.ts"
+import { environmentName, useClouds, useSettingsEnvironment } from "../../lib/environments.ts"
 import { m } from "../../paraglide/messages.js"
 import { Button } from "../ui/button.tsx"
 import { Field, FieldContent, FieldDescription, FieldError, FieldLabel } from "../ui/field.tsx"
 import { Switch } from "../ui/switch.tsx"
 import { Textarea } from "../ui/textarea.tsx"
 import { VmTemplateSelect } from "../sidePanel/TinyVmView.tsx"
+import { readinessSummary } from "../sidePanel/devices/deviceHub.ts"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx"
-import { SecretField } from "./IntegrationSettings.tsx"
 import { SettingsGroup, SettingsSection } from "./SettingsSection.tsx"
 import { CheckCircleFillIcon } from "@hinacode/icons"
 import { withCode } from "../withCode.tsx"
@@ -105,7 +105,6 @@ function BoatVmFields({
 }) {
   return (
     <>
-      <BoatKeyField />
       <VmTemplateField
         id="settings-experimental-tiny-vm-boat-size"
         label={m.settings_tiny_vm_boat_size()}
@@ -153,7 +152,6 @@ function DevicesSettings({
   experimental: ExperimentalSettingsValue
   setExperimental: SetExperimental
 }) {
-  const environment = useSettingsEnvironment()
   return (
     <>
       <VmSwitchField
@@ -163,59 +161,74 @@ function DevicesSettings({
         checked={experimental.devices}
         onCheckedChange={(checked) => void setExperimental({ devices: checked })}
       />
-      {experimental.devices && environment === null && (
-        <DevicesHubField
-          value={experimental.devicesHub}
-          onChange={(devicesHub) => void setExperimental({ devicesHub })}
-        />
+      {experimental.devices && (
+        <DevicesOnField value={experimental.devicesOn} onChange={(devicesOn) => void setExperimental({ devicesOn })} />
       )}
     </>
   )
 }
 
-const THIS_MACHINE = "local"
+const THIS_MACHINE = "this-machine"
 
-function DevicesHubField({ value, onChange }: { value: string | null; onChange: (hub: string | null) => void }) {
-  const clouds = useClouds()
+function DevicesOnField({ value, onChange }: { value: string | null; onChange: (devicesOn: string | null) => void }) {
+  const environment = useSettingsEnvironment()
+  const machineName = environmentName(environment, useClouds())
+  const hubs = AsyncResult.getOrElse(useAtomValue(deviceHubsAtom(environment)), () => [])
+  const missing = value !== null && !hubs.some((hub) => hub.id === value)
   const items = [
-    { value: THIS_MACHINE, label: m.environment_this_machine() },
-    ...clouds.map((cloud) => ({ value: cloud.id, label: cloud.name })),
+    { value: THIS_MACHINE, label: machineName },
+    ...hubs.map((hub) => ({ value: hub.id, label: hub.name })),
+    ...(missing ? [{ value, label: m.settings_devices_on_missing({ id: value }) }] : []),
   ]
-  const selected = items.some((item) => item.value === value) ? value : THIS_MACHINE
   return (
     <Field orientation="horizontal">
       <FieldContent>
-        <FieldLabel htmlFor="settings-experimental-devices-hub">{m.settings_devices_hub()}</FieldLabel>
+        <FieldLabel htmlFor="settings-experimental-devices-on">{m.settings_devices_on()}</FieldLabel>
+        <FieldDescription>
+          {environment === null
+            ? m.settings_devices_on_hint()
+            : m.settings_devices_on_hint_remote({ name: machineName })}
+        </FieldDescription>
       </FieldContent>
       <Select
         items={items}
-        value={selected}
+        value={value ?? THIS_MACHINE}
         onValueChange={(next) => typeof next === "string" && onChange(next === THIS_MACHINE ? null : next)}
       >
-        <SelectTrigger id="settings-experimental-devices-hub">
-          <SelectValue />
+        <SelectTrigger id="settings-experimental-devices-on">
+          <SelectValue>{(selected: string) => items.find((item) => item.value === selected)?.label}</SelectValue>
         </SelectTrigger>
-        <SelectContent>
-          {items.map((item) => (
-            <SelectItem key={item.value} value={item.value}>
-              {item.label}
+        <SelectContent alignItemWithTrigger={false} align="end" className="w-auto min-w-(--anchor-width)">
+          <SelectItem value={THIS_MACHINE}>
+            <MachineReadiness name={machineName} environment={environment} hub={null} />
+          </SelectItem>
+          {hubs.map((hub) => (
+            <SelectItem key={hub.id} value={hub.id}>
+              {hub.status === "connected" ? (
+                <MachineReadiness name={hub.name} environment={environment} hub={hub.id} />
+              ) : (
+                m.settings_devices_on_option({ name: hub.name, summary: m.devices_summary_offline() })
+              )}
             </SelectItem>
           ))}
+          {missing && <SelectItem value={value}>{m.settings_devices_on_missing({ id: value })}</SelectItem>}
         </SelectContent>
       </Select>
     </Field>
   )
 }
 
-function BoatKeyField() {
-  return (
-    <SecretField
-      name="boat.apiKey"
-      label={m.settings_boat_key_label()}
-      placeholder={m.settings_boat_key_placeholder()}
-      hint={m.settings_boat_key_hint()}
-    />
-  )
+function MachineReadiness({
+  name,
+  environment,
+  hub,
+}: {
+  name: string
+  environment: EnvironmentId
+  hub: string | null
+}) {
+  const checks = AsyncResult.getOrElse(useAtomValue(deviceChecksAtom(environment, hub)), () => null)
+  return checks === null ? name : m.settings_devices_on_option({ name, summary: readinessSummary(checks) })
 }
 
 function VmSwitchField({

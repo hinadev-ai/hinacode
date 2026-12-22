@@ -58,6 +58,27 @@ export function NewThreadSheet({
   header?: ReactNode
   draft?: string
 }) {
+  if (!open) return null
+  return <NewThreadSheetBody onClose={onClose} title={title} header={header} draft={draft} />
+}
+
+const isDraftOf = (thread: Thread, project: Project | undefined) =>
+  thread.status === "draft" && thread.createdBy === "user" && thread.projectId === project?.id
+
+const withUnsent = (draft: string, unsent: string) =>
+  unsent.includes(draft) ? unsent : [draft, unsent].filter((text) => text !== "").join("\n")
+
+function NewThreadSheetBody({
+  onClose,
+  title,
+  header,
+  draft,
+}: {
+  onClose: () => void
+  title: string
+  header?: ReactNode
+  draft?: string
+}) {
   const theme = useTheme()
   const projects = useThreads((state) => state.projects)
   const byId = useThreads((state) => state.byId)
@@ -77,14 +98,26 @@ export function NewThreadSheet({
     servers[0]
   const serverProjects = byActivity.filter((item) => item.environmentId === server?.id)
   const project = serverProjects.find((item) => item.id === pickedProject) ?? serverProjects[0]
-  const prompt = typed ?? draft ?? ""
-  const projectDraft = useProjectDraft(project, open, setError)
+  const projectDraft = useProjectDraft(project, true, setError)
+  const draftId = projectDraft?.id ?? Object.values(byId).find((thread) => isDraftOf(thread, project))?.id
+  const unsent = useDrafts((state) => (draftId === undefined ? undefined : state.byThreadId[draftId])) ?? ""
+  const prompt = typed ?? withUnsent(draft ?? "", unsent)
 
-  const close = () => {
+  const dismiss = () => {
     setError(null)
     setPicking(null)
     setTyped(null)
     onClose()
+  }
+
+  const keepTyped = () => {
+    if (typed !== null && draftId !== undefined) useDrafts.getState().setText(draftId, typed)
+    setTyped(null)
+  }
+
+  const close = () => {
+    keepTyped()
+    dismiss()
   }
 
   const start = async () => {
@@ -92,10 +125,11 @@ export function NewThreadSheet({
     setCreating(true)
     setError(null)
     const pendingThread = projectDraft ?? createThread(project)
+    const edited = typed !== null || prompt !== ""
     try {
       const thread = await pendingThread
-      if (prompt.trim() !== "") useDrafts.getState().setText(thread.id, prompt)
-      close()
+      if (edited) useDrafts.getState().setText(thread.id, prompt)
+      dismiss()
       openThread(thread.id)
     } catch (cause) {
       setError(errorText(cause))
@@ -104,16 +138,18 @@ export function NewThreadSheet({
   }
 
   const addProject = () => {
-    close()
+    dismiss()
     router.push({ pathname: "/project/new", params: prompt.trim() === "" ? {} : { draft: prompt } })
   }
 
   const pickProject = (next: Project) => {
+    if (next.id !== project?.id) keepTyped()
     setPickedProject(next.id)
     setPicking(null)
   }
 
   const pickServer = (serverId: string) => {
+    if (serverId !== server?.id) keepTyped()
     setPickedServer(serverId)
     setPickedProject(null)
     setPicking(null)
@@ -123,7 +159,7 @@ export function NewThreadSheet({
     return (
       <Sheet
         title={picking === "project" ? copy("mobile_new_thread_project") : copy("mobile_new_thread_environment")}
-        open={open}
+        open
         onClose={close}
         fit
       >
@@ -183,7 +219,7 @@ export function NewThreadSheet({
   return (
     <Sheet
       title={title}
-      open={open}
+      open
       onClose={close}
       header={header}
       action={

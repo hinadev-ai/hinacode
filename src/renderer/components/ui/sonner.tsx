@@ -9,12 +9,12 @@ const Toaster = (props: ToasterProps) => (
     closeButton
     toastOptions={{ closeButtonAriaLabel: m.common_close() }}
     icons={{
-      success: <CheckCircleIcon className="size-4" />,
-      info: <InfoIcon className="size-4" />,
-      warning: <AlertIcon className="size-4 text-attention" />,
-      error: <XCircleIcon className="size-4 text-destructive" />,
-      loading: <SpinnerIcon className="size-4 animate-spin motion-reduce:animate-none" />,
-      close: <CloseIcon className="size-3" />,
+      success: <CheckCircleIcon aria-hidden className="size-4" />,
+      info: <InfoIcon aria-hidden className="size-4" />,
+      warning: <AlertIcon aria-hidden className="size-4 text-attention" />,
+      error: <XCircleIcon aria-hidden className="size-4 text-destructive" />,
+      loading: <SpinnerIcon aria-hidden className="size-4 animate-spin motion-reduce:animate-none" />,
+      close: <CloseIcon aria-hidden className="size-3" />,
     }}
     style={
       {

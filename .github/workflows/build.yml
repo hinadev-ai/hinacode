@@ -41,13 +41,16 @@ jobs:
   mac:
     needs: draft
     # Pull requests skip the draft job, and a skipped need would skip this job too.
-    # Fork pull requests skip macOS, where a minute costs twenty Linux ones.
+    # Fork pull requests skip macOS, which runs on a self-hosted machine that must not run untrusted code.
     if: ${{ !cancelled() && needs.draft.result != 'failure' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: blacksmith-6vcpu-macos-latest
+    runs-on: [self-hosted, macOS, ARM64]
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+      # The self-hosted Mac runs two jobs at once under one home directory, where the default ~/setup-pnpm collides.
       - uses: pnpm/action-setup@v6
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -100,11 +103,14 @@ jobs:
       matrix:
         # Fork pull requests skip macOS, as in the mac job.
         target: ${{ fromJSON(github.event.pull_request.head.repo.full_name != github.repository && github.event_name == 'pull_request' && '["linux-x64", "linux-arm64"]' || '["linux-x64", "linux-arm64", "darwin-arm64"]') }}
-    runs-on: ${{ fromJSON('{"linux-x64":"ubuntu-24.04","linux-arm64":"ubuntu-24.04-arm","darwin-arm64":"blacksmith-6vcpu-macos-latest"}')[matrix.target] }}
+    runs-on: ${{ fromJSON('{"linux-x64":"ubuntu-24.04","linux-arm64":"ubuntu-24.04-arm","darwin-arm64":["self-hosted","macOS","ARM64"]}')[matrix.target] }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      # A separate pnpm directory per job, as in the mac job.
       - uses: pnpm/action-setup@v6
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm
       - uses: actions/setup-node@v7
         with:
           node-version: 26

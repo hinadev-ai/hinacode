@@ -1,11 +1,10 @@
 # Desktop transcript paging
 
-Status: Not built, measured gain too small
 Date: 2026-11-03
 
 ## Problem
 
-The desktop loads a thread's whole transcript when it opens. The phone already asks `threads.transcript` for a 64 KB page and loads older pages as it scrolls up. The question was whether the desktop should page the same way, and whether main should page in SQL, since it reads and decodes every message row of the thread before it cuts out a page.
+The desktop loads a thread's whole transcript when it opens. The phone already asks `threads.transcript` for a 64 KB page and loads older pages as it scrolls up. The question was whether the desktop should page the same way, and whether main should page in SQL, since it reads and decodes every message row of the thread before it cuts out a page. We measured the gain and chose not to build it.
 
 ## Measured
 

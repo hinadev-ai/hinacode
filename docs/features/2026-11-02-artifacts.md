@@ -1,6 +1,5 @@
 # Artifacts
 
-Status: Shipped
 Date: 2026-11-02
 
 ## Problem
@@ -26,6 +25,7 @@ On disk, one directory per artifact:
 ```
 <root>/<id>/artifact.json    the manifest, written last by rename
 <root>/<id>/<version>/...    the files of that version
+<root>/<id>/data.json        a page's records, kept across versions (see artifact data)
 ```
 
 ```ts
@@ -130,6 +130,10 @@ Each entry of `publish_artifact`'s `files` now takes `sourcePath`, and `publish_
 
 An artifact has a `kind`. Everything above describes a `page`. A `document` is Markdown the developer edits beside the thread. See [document artifacts](2026-11-03-document-artifacts.md).
 
+### Data
+
+A page keeps records that it and the agent both read and write, such as the votes of a poll. See [artifact data](2026-12-04-artifact-data.md).
+
 ## Out of scope
 
 - Publishing the package to npm. The bin is TypeScript, which Node refuses to run under `node_modules`, so it needs a build first. Until then the package is private and harnesses run it from the checkout.
@@ -137,7 +141,6 @@ An artifact has a `kind`. Everything above describes a `page`. A `document` is M
 - Publishing to a URL, comments and access control. Sharing means connected machines only.
 - The phone app. See [artifacts on the phone](2026-11-12-mobile-artifacts.md).
 - Version history in the UI. The store keeps one previous version for readers in flight, not for browsing.
-- Runtime capabilities such as storage shared between viewers.
 
 ## Verification
 

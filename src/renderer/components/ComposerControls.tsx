@@ -7,7 +7,9 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import { formatForDisplay } from "@tanstack/react-hotkeys"
 import { useNavigate } from "@tanstack/react-router"
 import { cn } from "cn"
+import { Cause } from "effect"
 import { AsyncResult } from "effect/reactivity"
+import { m as Motion } from "motion/react"
 import { toast } from "sonner"
 import {
   type CSSProperties,
@@ -38,6 +40,7 @@ import {
   modelsAtom,
   projectsAtom,
   pullRequestsAtom,
+  type RpcError,
   setUpProvidersAtom,
 } from "../lib/rpc.ts"
 import { environmentName, environmentOf, useClouds, useThreadEnvironment } from "../lib/environments.ts"
@@ -51,6 +54,7 @@ import { m } from "../paraglide/messages.js"
 import { type Draft, useDrafts } from "../stores/drafts.ts"
 import { useThreads } from "../stores/threads.ts"
 import { type ComposerPicker, returnFocus, useUi } from "../stores/ui.ts"
+import { SandboxThreadDialog } from "./SandboxThreadDialog.tsx"
 import { EffortIcon } from "./icons/EffortIcon.tsx"
 import { ProviderIcon, providerLabel } from "./ProviderIcon.tsx"
 import { switchAccount, useAccountHint, useAccountOptions } from "./AccountSwitch.tsx"
@@ -76,10 +80,12 @@ import {
   BranchIcon,
   CheckIcon,
   type IconComponent,
+  PlusIcon,
   ShieldIcon,
   ShieldUserIcon,
   UnlockIcon,
 } from "@hinacode/icons"
+import { projectName } from "../lib/projectName.ts"
 
 interface ControlProps {
   readonly thread: Thread
@@ -111,6 +117,13 @@ function useThreadModel(thread: Thread) {
   return useAgentModels(useThreadEnvironment(thread.id), thread.provider, null).find(
     (model) => model.id === thread.model,
   )
+}
+
+function emptyListNotice(listing: AsyncResult.AsyncResult<ReadonlyArray<ModelInfo>, RpcError>) {
+  if (listing.waiting || AsyncResult.isInitial(listing)) return m.settings_models_loading()
+  if (AsyncResult.isFailure(listing))
+    return m.thread_model_list_failed({ message: errorMessage(Cause.squash(listing.cause)) })
+  return m.thread_model_none()
 }
 
 const sameModel = (a: ModelInfo, b: ModelInfo) => a.provider === b.provider && a.id === b.id
@@ -241,8 +254,16 @@ function AltKey({ children, className }: { children: string; className?: string 
   )
 }
 
-export function ThreadPicker({ thread, canSwitchAgent, onError }: ControlProps & { canSwitchAgent: boolean }) {
+const EMPTY_CONTENDERS: Draft["raceContenders"] = []
+
+export function ThreadPicker({
+  thread,
+  canSwitchAgent,
+  canRace = false,
+  onError,
+}: ControlProps & { canSwitchAgent: boolean; canRace?: boolean }) {
   const environment = useThreadEnvironment(thread.id)
+  const raceContenders = useDrafts((state) => state.byThreadId[thread.id]?.raceContenders ?? EMPTY_CONTENDERS)
   const current = useThreadModel(thread)
   const selected = current ?? unlistedModel(thread.model, thread.provider)
   const tabs = useAgentTabs(thread, canSwitchAgent)
@@ -261,6 +282,7 @@ export function ThreadPicker({ thread, canSwitchAgent, onError }: ControlProps &
   const tab = tabs.find((candidate) => candidate.value === tabValue) ?? tabs[0]!
   const models = usePickerModels(environment, tab.provider, tab.provider === thread.provider ? thread.model : null)
   const ownModels = usePickerModels(environment, thread.provider, null)
+  const listing = useAtomValue(modelsAtom(environment, tab.provider))
   const showsHints = tabs.some((candidate) => candidate.hint !== undefined)
   const [listRows, setListRows] = useState(0)
   if (open && models.length > listRows) setListRows(models.length)
@@ -453,7 +475,7 @@ export function ThreadPicker({ thread, canSwitchAgent, onError }: ControlProps &
           className="-mx-2 gap-1 border-b border-border px-2 pb-2"
         >
           <div className="flex items-center gap-2">
-            <TabsList className="-m-0.75 min-w-0 scrollbar-none justify-start overflow-x-auto bg-transparent p-0.75 motion-safe:scroll-smooth">
+            <TabsList className="-m-0.75 min-w-0 scrollbar-none overflow-x-auto bg-transparent p-0.75 motion-safe:scroll-smooth">
               {tabs.map((candidate) => (
                 <Tooltip key={candidate.value}>
                   <TooltipTrigger
@@ -507,29 +529,80 @@ export function ThreadPicker({ thread, canSwitchAgent, onError }: ControlProps &
           />
           <div
             style={{ "--rows": listRows } as CSSProperties}
-            className="grid min-h-0 basis-[calc(var(--rows)*2.125rem)] grid-rows-1"
+            className={cn("grid basis-[calc(var(--rows)*2.125rem)] grid-rows-1", models.length > 0 && "min-h-0")}
           >
             <Combobox.List
               aria-label={m.thread_model_picker()}
               className="col-start-1 row-start-1 flex min-h-0 scroll-fade-y scroll-py-1 scrollbar-gutter-stable flex-col gap-0.5 overflow-y-auto"
             >
-              {(model: ModelInfo) => (
-                <Combobox.Item
-                  key={model.id}
-                  value={model}
-                  aria-disabled={picking}
-                  className="group flex h-8 shrink-0 cursor-default items-center gap-2 rounded-md px-2 text-sm outline-none select-none aria-disabled:opacity-50 aria-selected:font-medium data-highlighted:bg-accent data-disabled:opacity-50"
-                >
-                  <span className="min-w-0 flex-1 truncate">{model.label}</span>
-                  <CheckIcon aria-hidden className="invisible size-4 shrink-0 group-aria-selected:visible" />
-                </Combobox.Item>
-              )}
+              {(model: ModelInfo) => {
+                const isPrimary = tab.provider === thread.provider && model.id === thread.model
+                const contender = { provider: tab.provider, model: model.id, accountId: tab.accountId ?? null }
+                const inRace = raceContenders.some(
+                  (candidate) =>
+                    candidate.provider === contender.provider &&
+                    candidate.model === contender.model &&
+                    (candidate.accountId ?? null) === contender.accountId,
+                )
+                const showRaceToggle = canRace && !isPrimary && (inRace || raceContenders.length < 3)
+                return (
+                  <Combobox.Item
+                    key={model.id}
+                    value={model}
+                    aria-disabled={picking}
+                    className="group flex h-8 shrink-0 cursor-default items-center gap-2 rounded-md px-2 text-sm outline-none select-none aria-disabled:opacity-50 aria-selected:font-medium data-highlighted:bg-accent data-disabled:opacity-50"
+                  >
+                    <span className="min-w-0 flex-1 truncate">{model.label}</span>
+                    {showRaceToggle && (
+                      <button
+                        type="button"
+                        aria-label={
+                          inRace
+                            ? m.composer_race_remove({ model: model.label })
+                            : m.composer_race_add({ model: model.label })
+                        }
+                        title={
+                          inRace
+                            ? m.composer_race_remove({ model: model.label })
+                            : m.composer_race_add({ model: model.label })
+                        }
+                        aria-pressed={inRace}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          event.preventDefault()
+                          useDrafts.getState().toggleRaceContender(thread.id, contender)
+                        }}
+                        className={cn(
+                          "inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          inRace
+                            ? "bg-primary/15 text-primary"
+                            : "text-muted-foreground hover:bg-foreground/10 hover:text-foreground",
+                        )}
+                      >
+                        {inRace ? (
+                          <CheckIcon aria-hidden className="size-3.5" />
+                        ) : (
+                          <PlusIcon aria-hidden className="size-3.5" />
+                        )}
+                      </button>
+                    )}
+                    <CheckIcon aria-hidden className="invisible size-4 shrink-0 group-aria-selected:visible" />
+                  </Combobox.Item>
+                )
+              }}
             </Combobox.List>
             <Combobox.Empty className="col-start-1 row-start-1 self-start px-2 py-1.5 text-sm text-muted-foreground empty:hidden">
-              {models.length > 0 && m.thread_model_no_match()}
+              {models.length > 0 ? m.thread_model_no_match() : emptyListNotice(listing)}
             </Combobox.Empty>
           </div>
         </Combobox.Root>
+        {canRace && (
+          <div className="flex items-center justify-between gap-2 px-2 text-xs text-muted-foreground">
+            {m.race_hint()}
+            <span className="tabular-nums">{raceContenders.length + 1} / 4</span>
+          </div>
+        )}
         <div className="flex shrink-0 flex-col gap-3 border-t border-border px-1 pt-3">
           {current !== undefined && current.efforts.length > 0 && (
             <EffortSlider
@@ -652,6 +725,7 @@ function AccessSwitch({
   model: ModelInfo | undefined
   onChange: (accessMode: AccessMode) => void
 }) {
+  const indicatorId = useId()
   return (
     <div className="flex flex-col gap-1.5">
       <ToggleGroup
@@ -665,15 +739,24 @@ function AccessSwitch({
       >
         {AccessMode.literals.map((value) => {
           const Icon = accessModes[value].icon
+          const active = value === thread.accessMode
           return (
             <Toggle
               key={value}
               value={value}
               data-destructive={value === "full" || undefined}
-              className="flex min-w-0 items-center justify-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-pressed:bg-background data-pressed:text-foreground data-pressed:shadow-sm data-destructive:data-pressed:text-destructive"
+              className="relative flex min-w-0 items-center justify-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground transition-colors duration-150 ease-out outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-pressed:text-foreground data-destructive:data-pressed:text-destructive"
             >
-              <Icon aria-hidden className="size-3.5 shrink-0" />
-              <span className="truncate">{accessCopy(thread, value, model).label()}</span>
+              {active && (
+                <Motion.span
+                  aria-hidden
+                  layoutId={indicatorId}
+                  transition={{ type: "spring", duration: 0.25, bounce: 0.12 }}
+                  className="pointer-events-none absolute inset-0 rounded-md bg-background shadow-sm"
+                />
+              )}
+              <Icon aria-hidden className="relative z-10 size-3.5 shrink-0" />
+              <span className="relative z-10 truncate">{accessCopy(thread, value, model).label()}</span>
             </Toggle>
           )
         })}
@@ -880,11 +963,11 @@ export function ThreadProjectSwitch({ thread }: { thread: Thread }) {
   const [adding, setAdding] = useState(false)
   const current = projects.find((project) => project.id === thread.projectId)
   const options = projects
-    .filter((project) => project.kind !== "chats" && environmentOf(project) === environmentOf(current))
+    .filter((project) => project.kind === "folder" && environmentOf(project) === environmentOf(current))
     .map((project) => ({ projectId: project.id, label: project.name }))
   return (
     <>
-      <ContextSwitch thread={thread} label={current?.name ?? ""} options={options}>
+      <ContextSwitch thread={thread} label={current ? projectName(current) : ""} options={options}>
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => startTransition(() => setAdding(true))}>
           {m.project_add_existing()}
@@ -909,6 +992,7 @@ export function ThreadEnvironmentSwitch({ thread }: { thread: Thread }) {
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), (): ReadonlyArray<Project> => [])
   const clouds = useClouds()
   const [creatingOn, setCreatingOn] = useState<EnvironmentId | undefined>(undefined)
+  const [sandboxOpen, setSandboxOpen] = useState(false)
   const current = projects.find((project) => project.id === thread.projectId)
   const environment = environmentOf(current)
   const members =
@@ -929,10 +1013,11 @@ export function ThreadEnvironmentSwitch({ thread }: { thread: Thread }) {
       : reachable.filter((candidate) => members.every((project) => environmentOf(project) !== candidate))
   const inlineName = (id: EnvironmentId) =>
     id === null ? m.environment_this_machine_inline() : environmentName(id, clouds)
+  const sandboxProject = current?.repository !== undefined && !inBrowser() ? current : undefined
   return (
     <>
       <ContextSwitch thread={thread} label={inlineName(environment)} options={options}>
-        {missing.length > 0 && (
+        {(missing.length > 0 || sandboxProject !== undefined) && (
           <>
             <DropdownMenuSeparator />
             {missing.map((candidate) => (
@@ -943,9 +1028,22 @@ export function ThreadEnvironmentSwitch({ thread }: { thread: Thread }) {
                 {m.thread_environment_create({ machine: inlineName(candidate) })}
               </DropdownMenuItem>
             ))}
+            {sandboxProject !== undefined && (
+              <DropdownMenuItem onClick={() => startTransition(() => setSandboxOpen(true))}>
+                {m.sandbox_thread_new()}
+              </DropdownMenuItem>
+            )}
           </>
         )}
       </ContextSwitch>
+      {sandboxProject !== undefined && (
+        <SandboxThreadDialog
+          thread={thread}
+          project={sandboxProject}
+          open={sandboxOpen}
+          onOpenChange={setSandboxOpen}
+        />
+      )}
       {creatingOn !== undefined && cloneSource !== null && (
         <ProjectDialog
           open
@@ -971,8 +1069,9 @@ export function WorkspacePicker({ thread, workspace }: { thread: Thread; workspa
   const currentBranch = AsyncResult.getOrElse(useAtomValue(currentBranchAtom(thread.projectId)), () => "")
   const defaultBranch = AsyncResult.getOrElse(useAtomValue(defaultBranchAtom(thread.projectId)), () => "main")
   const setWorkspace = (next: Draft["workspace"]) => useDrafts.getState().setWorkspace(thread.id, next)
+  const extraModels = useDrafts((state) => state.byThreadId[thread.id]?.raceContenders.length ?? 0)
   const mode = workspace?.mode ?? "local"
-  const ref = workspace?.ref ?? currentBranch
+  const ref = workspace?.ref ?? (extraModels > 0 ? defaultBranch : currentBranch)
   const RefIcon = parsePullRequestSelector(ref) ? RiGitPullRequestLine : BranchIcon
 
   return (
@@ -986,13 +1085,17 @@ export function WorkspacePicker({ thread, workspace }: { thread: Thread; workspa
           <RefInput projectId={thread.projectId} value={ref} onChange={(next) => setWorkspace({ mode, ref: next })} />
         </div>
         <div aria-hidden className="h-4 w-px shrink-0 bg-border" />
-        <label className="flex h-full cursor-pointer items-center gap-1.5 rounded-r-full pr-3 pl-2 hover:text-foreground">
-          <Checkbox
-            checked={mode === "worktree"}
-            onCheckedChange={(checked) => setWorkspace(checked ? { mode: "worktree", ref: defaultBranch } : null)}
-          />
-          {m.thread_worktree_toggle()}
-        </label>
+        {extraModels > 0 ? (
+          <span className="shrink-0 px-2.5">{m.race_worktrees({ count: extraModels + 1 })}</span>
+        ) : (
+          <label className="flex h-full cursor-pointer items-center gap-1.5 rounded-r-full pr-3 pl-2 hover:text-foreground">
+            <Checkbox
+              checked={mode === "worktree"}
+              onCheckedChange={(checked) => setWorkspace(checked ? { mode: "worktree", ref: defaultBranch } : null)}
+            />
+            {m.thread_worktree_toggle()}
+          </label>
+        )}
       </fieldset>
     </div>
   )

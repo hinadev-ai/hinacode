@@ -8,6 +8,7 @@ import { HomeActions, HomeContent } from "@/components/home"
 import { NewThreadSheet } from "@/components/new-thread-sheet"
 import { ConnectionBadge, IconButton } from "@/components/ui"
 import { cssEase, duration } from "@/constants/motion"
+import { ActiveContext, useActiveSource } from "@/hooks/use-active"
 import { SIDEBAR_WIDTH, useSidebar } from "@/hooks/use-split-layout"
 import { useTheme } from "@/hooks/use-theme"
 import { useConnection } from "@/lib/connection"
@@ -89,7 +90,8 @@ export function SidebarButton() {
 
 function ThreadList() {
   const theme = useTheme()
-  const { beside } = useSidebar()
+  const { beside, open } = useSidebar()
+  const active = useActiveSource(open)
   const glass = !beside && liquidGlass
   const connection = useConnection((state) => state.status)
   const { id } = useGlobalSearchParams<{ id?: string }>()
@@ -112,7 +114,9 @@ function ThreadList() {
         <View style={styles.spacer} />
         <HomeActions onNewThread={() => setNewThreadOpen(true)} />
       </View>
-      <HomeContent selectedId={id} searchable transparent={glass} />
+      <ActiveContext value={active}>
+        <HomeContent selectedId={id} searchable transparent={glass} />
+      </ActiveContext>
       <NewThreadSheet open={newThreadOpen} onClose={() => setNewThreadOpen(false)} />
     </SafeAreaView>
   )

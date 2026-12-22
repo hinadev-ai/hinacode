@@ -1,6 +1,5 @@
 # Pull request labels, assignees and reviewers
 
-Status: Shipped
 Date: 2026-11-07
 
 ## Problem

@@ -1,6 +1,5 @@
 # Shortcut `when` clauses and composer picker shortcuts
 
-Status: Shipped
 Date: 2026-10-14
 
 ## Problem

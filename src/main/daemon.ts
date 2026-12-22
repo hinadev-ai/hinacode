@@ -17,19 +17,24 @@ import { layer as RemoteAccessLayer, RemoteAccess } from "./remote/access.ts"
 import { storedTunnel } from "./remote/relay.ts"
 import {
   applyServeRelay,
+  applyServeSelfHostedRelay,
   autoUpdate,
+  boundServeLog,
   browserCommand,
   linkInstructions,
   restartCommand,
   serveConfig,
   type ServeFlags,
 } from "./serve.ts"
+import { makeEventsLayer } from "./services/Events.ts"
 import { layer as SecretsLayer, noKeyring } from "./services/Secrets.ts"
 import { layer as SettingsLayer, Settings } from "./services/Settings.ts"
 import { hydratePath } from "./shellPath.ts"
 
 const QUIT_TIMEOUT_MS = 5000
+const SERVE_LOG_CHECK_MS = 10 * 60_000
 const LISTEN_TIMEOUT_MS = 5000
+const WAITING_DEVICE = "A device is waiting for approval. Run hinacode devices approve <code> with the code it shows.\n"
 
 const { version } = packageJson
 const packageRoot = isSea() ? undefined : fileURLToPath(new URL("../..", import.meta.url))
@@ -75,7 +80,8 @@ const pairingText = async (userData: string, pairing: RemotePairing) => {
     ...(pairing.relay === null ? [] : [`Reachable from any network through ${pairing.relay}.`, ""]),
     "Pair a desktop: Settings > Connections > Add environment, with one of:",
     ...pairing.hosts.map((host) => `  ${pairingUrl({ ...pairing, hosts: [host] })}`),
-    "Keep the token in these URLs private. Run `hinacode pair` to print them again.",
+    "The secret in these URLs pairs one device, then the cloud replaces it. Run `hinacode pair` to print a fresh one.",
+    "Run `hinacode devices` to see the paired devices, and `hinacode devices remove` to unpair one.",
     "",
   ].join("\n")
 }
@@ -110,10 +116,27 @@ const listening = async (runtime: ManagedRuntime.ManagedRuntime<RemoteAccess | S
   }
 }
 
+const keepServeLogBounded = (path: string) => {
+  const check = () => boundServeLog(path).catch((error: unknown) => console.error("serve log rotation failed", error))
+  void check()
+  setInterval(check, SERVE_LOG_CHECK_MS).unref()
+}
+
+const plaintextSecretsWarning = (database: string) =>
+  [
+    `Warning: secrets are stored as plaintext in ${database}.`,
+    "hinacode serve has no OS keyring. Anyone who can read this user's files can read them, including the agents it runs.",
+    "",
+    "",
+  ].join("\n")
+
 export const serve = async (flags: ServeFlags, userData: string) => {
   const config = serveConfig(flags, process.env)
   mkdirSync(userData, { recursive: true, mode: 0o700 })
   lockDataDir(userData)
+  process.stdout.write(plaintextSecretsWarning(join(userData, "hinacode.sqlite")))
+  const serveLog = process.env["HINACODE_SERVE_LOG"]
+  if (serveLog) keepServeLogBounded(serveLog)
   await hydratePath(process.env).ready
 
   const runtime = ManagedRuntime.make(
@@ -132,7 +155,9 @@ export const serve = async (flags: ServeFlags, userData: string) => {
             process.execve!(file, args, env)
           }),
       }),
-      toWindows: () => {},
+      toWindows: (event) => {
+        if (event.type === "remote.devices.changed" && event.reason === "waiting") process.stdout.write(WAITING_DEVICE)
+      },
       serve: config,
     }),
   )
@@ -161,6 +186,7 @@ export const serve = async (flags: ServeFlags, userData: string) => {
       ),
     )
     if (linking) process.stdout.write("Linked.\n")
+    await runtime.runPromise(applyServeSelfHostedRelay(config.selfHostedRelay))
   } catch (error) {
     await runtime.dispose()
     throw error
@@ -179,7 +205,13 @@ export const pair = async (userData: string) => {
   const runtime = ManagedRuntime.make(
     RemoteAccessLayer.pipe(
       Layer.provideMerge(Layer.mergeAll(SettingsLayer(userData), SecretsLayer)),
-      Layer.provideMerge(Layer.mergeAll(Db.layer(database), noKeyring)),
+      Layer.provideMerge(
+        Layer.mergeAll(
+          Db.layer(database),
+          noKeyring,
+          makeEventsLayer(() => {}),
+        ),
+      ),
       Layer.provide(Layer.succeed(References.MinimumLogLevel, "Warn")),
     ),
   )

@@ -1,7 +1,8 @@
 import type { useNavigate } from "@tanstack/react-router"
 import type { Project, Thread } from "../../shared/domain.ts"
-import { emptyDraft, useDrafts } from "../stores/drafts.ts"
+import { type Draft, emptyDraft, useDrafts } from "../stores/drafts.ts"
 import { useThreads } from "../stores/threads.ts"
+import { threadTab, useWorkspaceTabs } from "../stores/workspaceTabs.ts"
 import { useUi } from "../stores/ui.ts"
 import { environmentOf } from "./environments.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -15,11 +16,17 @@ async function pickRememberedWorkspace(thread: Thread, project: Project) {
   useDrafts.getState().setWorkspace(thread.id, { mode: "worktree", ref })
 }
 
-export async function startThread(project: Project, navigate: ReturnType<typeof useNavigate>) {
+export async function startThread(
+  project: Project,
+  navigate: ReturnType<typeof useNavigate>,
+  target?: NonNullable<Draft["workspace"]> | "new-tab",
+) {
   try {
     const draft = await callPromise("threads.draft", { projectId: project.id })
     useThreads.getState().upsert(draft)
-    await pickRememberedWorkspace(draft, project)
+    if (target && target !== "new-tab") useDrafts.getState().setWorkspace(draft.id, target)
+    else await pickRememberedWorkspace(draft, project)
+    if (target === "new-tab" && project.kind !== "bot") useWorkspaceTabs.getState().open(threadTab(draft.id))
     await navigate({ to: "/thread/$threadId", params: { threadId: draft.id } })
     useUi.getState().requestComposerFocus()
   } catch (cause) {
@@ -28,11 +35,15 @@ export async function startThread(project: Project, navigate: ReturnType<typeof 
 }
 
 export async function moveDraft(thread: Thread, projectId: string, navigate: ReturnType<typeof useNavigate>) {
-  const target = await callPromise("threads.draft", { projectId })
+  await moveDraftTo(thread, await callPromise("threads.draft", { projectId }), navigate)
+}
+
+export async function moveDraftTo(thread: Thread, target: Thread, navigate: ReturnType<typeof useNavigate>) {
   useThreads.getState().upsert(target)
   const { text, comments } = useDrafts.getState().take(thread.id)
   useDrafts.getState().restore(target.id, { ...emptyDraft, text, comments })
   await navigate({ to: "/thread/$threadId", params: { threadId: target.id }, replace: true })
   useUi.getState().requestComposerFocus()
-  if (thread.status !== "draft") await callPromise("threads.delete", { id: thread.id, removeWorktree: false })
+  if (thread.status !== "draft" && thread.scheduled.length === 0)
+    await callPromise("threads.delete", { id: thread.id, removeWorktree: false })
 }

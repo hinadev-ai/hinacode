@@ -5,6 +5,7 @@ import type { AgentEvent } from "../../../shared/agent.ts"
 import type { ArtifactComment, CommentAnchor } from "../../../shared/artifact.ts"
 import { artifactFeedbackPrompt } from "../../../shared/artifactFeedback.ts"
 import { commentSteps, QUESTION_QUOTE, whiteboardSteps } from "./fixtures/feedback.ts"
+import { pollSteps } from "./fixtures/poll.ts"
 import {
   approvals,
   compaction,
@@ -173,6 +174,90 @@ describe("feedback scenarios", () => {
       expect(calls.map((call) => call.name)).toEqual(["publish_whiteboard", "comment_on_artifact"])
       expect(calls[0]?.input).toMatchObject({ id: "board-1", elements: [{ id: "note-c_1", x: 290, y: 200 }] })
       expect(calls[1]?.input).toMatchObject({ id: "board-1", comment: "c_1" })
+    }),
+  )
+})
+
+const playPoll = (steps: ReadonlyArray<MockStep>, outputs: Record<string, string>) => {
+  const calls: Array<{ readonly name: string; readonly input: Record<string, unknown> }> = []
+  const callTool = (name: string, input: Record<string, unknown>) => {
+    calls.push({ name, input })
+    return Effect.succeed<McpResult>({ output: outputs[name] ?? "", isError: false })
+  }
+  return run([...steps, finished()], { callTool }).pipe(
+    Effect.map((events) => ({
+      calls,
+      outputs: finishedCalls(events).map((event) => event.output),
+      reply: events.flatMap((event) => (event.type === "text_delta" ? [event.text] : [])).join(""),
+    })),
+  )
+}
+
+describe("poll scenario", () => {
+  it.effect("publishes the poll page beside the thread and remembers it", () =>
+    Effect.gen(function* () {
+      const remembered: Array<string> = []
+      const { calls } = yield* playPoll(
+        pollSteps(undefined, (id) => remembered.push(id)),
+        { publish_artifact: 'Published artifact poll-1 version 1: "API Design Poll".' },
+      )
+      expect(calls).toEqual([
+        {
+          name: "publish_artifact",
+          input: expect.objectContaining({
+            title: "API Design Poll",
+            auto_open: true,
+            files: [{ path: "index.html", content: expect.stringContaining('data.subscribe("votes"') }],
+          }),
+        },
+      ])
+      expect(remembered).toEqual(["poll-1"])
+    }),
+  )
+
+  it.effect("reads the vote, posts the decision on the page and names the choice", () =>
+    Effect.gen(function* () {
+      const outputs = {
+        read_artifact_data: JSON.stringify([
+          {
+            collection: "votes",
+            key: "developer",
+            version: 2,
+            value: { choice: "GraphQL" },
+            updatedAt: "2026-12-04T09:00:00.000Z",
+          },
+        ]),
+        write_artifact_data: "Saved status/decision on artifact poll-1 at version 1.",
+      }
+      const played = yield* playPoll(
+        pollSteps("poll-1", () => {}),
+        outputs,
+      )
+      expect(played.calls).toEqual([
+        { name: "read_artifact_data", input: { id: "poll-1", collection: "votes" } },
+        {
+          name: "write_artifact_data",
+          input: { id: "poll-1", collection: "status", key: "decision", value: { text: "Going with GraphQL." } },
+        },
+      ])
+      expect(played.outputs).toEqual([outputs.read_artifact_data, outputs.write_artifact_data])
+      expect(played.reply).toContain("GraphQL")
+    }),
+  )
+
+  it.effect("says so when nobody has voted", () =>
+    Effect.gen(function* () {
+      const played = yield* playPoll(
+        pollSteps("poll-1", () => {}),
+        { read_artifact_data: "[]" },
+      )
+      expect(played.calls[1]?.input).toEqual({
+        id: "poll-1",
+        collection: "status",
+        key: "decision",
+        value: { text: "No vote yet." },
+      })
+      expect(played.reply).toMatch(/no vote/i)
     }),
   )
 })

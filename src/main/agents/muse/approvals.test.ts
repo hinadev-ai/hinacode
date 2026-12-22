@@ -99,6 +99,7 @@ describe("toApprovalRequest", () => {
       id: "approval-1",
       threadId: "thread-1",
       provider: "muse",
+      callId: "0199a8f0-0000-7000-8000-000000000001",
       kind: "command",
       title: "List the workspace",
       detail: "ls -la && echo hi",

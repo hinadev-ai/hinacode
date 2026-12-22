@@ -7,16 +7,21 @@ import { homeSummary, openRequests, stopwatch, threadsWithRequests, waitingThrea
 const at = (hour: number, day = 8) => new Date(2026, 10, day, hour, 0).toISOString()
 const NOW = Date.parse(at(15))
 
-const thread = (id: string, status: ThreadStatus, updatedAt = at(12)) => ({ id, status, updatedAt }) as Thread
+const thread = (id: string, status: ThreadStatus, updatedAt = at(12)) =>
+  ({ id, status, updatedAt, turnEndedAt: updatedAt }) as Thread
 const approval = (id: string) => ({ id }) as ApprovalRequest
 const question = (id: string) => ({ id }) as QuestionRequest
 const history = (approvals: readonly ApprovalRequest[], questions: readonly QuestionRequest[] = []): ThreadHistory => ({
   status: "ready",
   messages: [],
+  messageIds: [],
+  byId: {},
+  todoVersion: 0,
   hasEarlier: false,
   loadingEarlier: false,
   approvals,
   questions,
+  secretRequests: [],
 })
 const ids = (threads: readonly Thread[]) => threads.map((existing) => existing.id)
 
@@ -29,6 +34,10 @@ describe("waitingThreads", () => {
       thread("busy", "running", at(14)),
     ]
     expect(ids(waitingThreads(threads, threadsWithRequests({ asks: history([], [question("q")]) })))).toEqual(["new", "asks", "old"])
+  })
+
+  it("takes threads a restart interrupted, because they wait for someone to continue them", () => {
+    expect(ids(waitingThreads([thread("cut", "interrupted"), thread("idle", "idle")], ""))).toEqual(["cut"])
   })
 
   it("leaves out archived threads, even with a stale request", () => {
@@ -68,6 +77,7 @@ describe("homeSummary", () => {
         thread("ask", "running"),
         thread("done", "idle", at(1)),
         thread("yesterday", "idle", at(23, 7)),
+        { ...thread("never-ran", "idle"), turnEndedAt: null },
         thread("archived", "archived"),
         thread("draft", "draft"),
         thread("limited", "limited"),

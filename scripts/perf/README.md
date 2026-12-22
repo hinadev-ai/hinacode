@@ -1,7 +1,7 @@
 # Perf harness
 
 Measures the renderer and main process of a running hinacode instance over CDP. Start an isolated
-instance first (see `.agents/skills/verify-hinacode`), then:
+instance first with `scripts/instance/launch.sh`, then:
 
 ```sh
 node scripts/perf/seed.ts <user-data-dir> <repo>            # project + threads of 5 to 200 turns
@@ -51,7 +51,7 @@ same data, main process and machine state. It runs under `CPU_THROTTLE=4` unless
 this machine closer to a low-end laptop.
 
 ```sh
-S=.agents/skills/verify-hinacode/scripts
+S=scripts/instance
 HINACODE_MOCK_CLAUDE=stream $S/launch.sh 9473 /tmp/kk-perf-ab
 $S/seed-repo.sh /tmp/kk-perf-ab/repo && node scripts/perf/seed.ts /tmp/kk-perf-ab /tmp/kk-perf-ab/repo
 HINACODE_KEEP_NAMES=1 pnpm build && cp -r out .context/perf/before-out   # on the base commit
@@ -136,7 +136,7 @@ presses Enter, and records push events and DOM changes against the keydown. Each
 `.context/perf/first-response/<label>.jsonl`.
 
 ```sh
-S=.agents/skills/verify-hinacode/scripts
+S=scripts/instance
 $S/launch.sh 9481 /tmp/kk-ffr && $S/seed-repo.sh /tmp/kk-ffr/repo
 $S/rpc.ts 9481 projects.create '{"name":"demo","rootPath":"/tmp/kk-ffr/repo","setupScript":null}'
 node scripts/perf/first-response.ts suite 9481 before <projectId> 5 claude,codex
@@ -281,7 +281,7 @@ references the harness. A Debug build loads React's development renderer, so it 
 times out waiting for the app.
 
 ```sh
-S=.agents/skills/verify-hinacode/scripts
+S=scripts/instance
 PORT=9305 DATA=/tmp/kk-perf-mobile UDID=<simulator udid> PERF=8105
 HINACODE_MOCK_CLAUDE=stream $S/launch.sh $PORT $DATA
 $S/seed-repo.sh $DATA/repo && node scripts/perf/seed.ts $DATA $DATA/repo --list
@@ -466,9 +466,9 @@ app went to the background.
 ```sh
 DATA=/tmp/kk-battery PORT=48190
 HINACODE_USER_DATA=$DATA HINACODE_MOCK_CLAUDE=stream HINACODE_SERVE_RELAY=off HINACODE_SERVE_AUTO_UPDATE=0 \
-  node bin/hinacode.mjs serve --host 127.0.0.1 --port $PORT   # prints the token in its pairing URL
+  node bin/hinacode.mjs serve --host 127.0.0.1 --port $PORT   # prints its pairing URL
 
-export BATTERY_DAEMON_PORT=$PORT BATTERY_TOKEN=<token>
+export BATTERY_DATA_DIR=$DATA BATTERY_PAIRING_URL='<pairing URL>'
 BATTERY_PLATFORM=android BATTERY_SERIAL=emulator-5580 node scripts/perf/battery.ts run android-base-1
 BATTERY_PLATFORM=ios BATTERY_UDID=<simulator udid> node scripts/perf/battery.ts run ios-base-1
 node scripts/perf/battery.ts compare android-base android-after
@@ -477,7 +477,8 @@ node scripts/perf/battery.ts check android-base android-after
 
 Install the Release build first: the APK from `pnpm install:android`, or the `.app` from the `xcodebuild` line in
 "Profile the phone app" with `simctl install`. The first run pairs the app through a `hinacode://connect` link to the
-proxy, so launch the iOS app once by hand before it. `BATTERY_STREAMS` (3) sets how many threads stream and
+proxy, so launch the iOS app once by hand before it. The link carries the pairing URL's one-time secret, so copy the
+new pairing URL from `hinacode serve` for each fresh install. The mock workload drives the daemon over its CLI socket. `BATTERY_STREAMS` (3) sets how many threads stream and
 `BATTERY_GAP_MS` (4000) the pause between their turns. `compare` pools every `<label>-<n>` run and prints medians per
 minute, CPU ranges, and host load. `check` requires three runs per build and fails unless background bytes and
 foreground frames decrease by at least 90%. On Android it also requires 90% less background CPU. A simulator's
@@ -517,7 +518,7 @@ from the phones over the same Wi-Fi network, pair both apps with its LAN address
 running:
 
 ```sh
-BATTERY_DAEMON_PORT=<daemon port> BATTERY_TOKEN=<token> node scripts/perf/battery.ts load
+BATTERY_DATA_DIR=<daemon data dir> node scripts/perf/battery.ts load
 ```
 
 Collect Android snapshots around the workload. No global battery statistics are reset. The snapshots record
@@ -570,14 +571,14 @@ not measured battery savings. Physical power acceptance remains pending.
 
 ## Measure streaming Markdown
 
-Use an instance you launched through `verify-hinacode`, with a main inspector as well as renderer CDP.
-`launch.sh` does not expose a main-inspector option. Start once with the skill to prepare Xvfb and the
+Use an instance you launched with `scripts/instance/launch.sh`, with a main inspector as well as renderer CDP.
+`launch.sh` does not expose a main-inspector option. Start once with `launch.sh` to prepare Xvfb and the
 profile, then stop that instance and restart with the equivalent command below. Pick unused ports and
 a fresh `/tmp/kk-` profile. Run from this checkout's root.
 
 ```sh
 set -euo pipefail
-S=.agents/skills/verify-hinacode/scripts
+S=scripts/instance
 PORT=9362
 MAIN_PORT=19362
 DATA=/tmp/kk-perf-stream

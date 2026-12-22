@@ -8,6 +8,7 @@ interface HastNode {
 
 const schema = {
   ...defaultSchema,
+  clobber: [],
   attributes: {
     ...defaultSchema.attributes,
     img: [...(defaultSchema.attributes?.["img"] ?? []), "srcSet", "sizes"],

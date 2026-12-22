@@ -1,18 +1,15 @@
 # 0001. Everything runs in the Electron main process
 
-Status: Accepted
-Date: 2026-10-11
-
 ## Context
 
-Harnesses that run a standalone Node server and talk to a web client over WebSocket pay off when the agent runs on another machine. hinacode is local only.
+Splitting a desktop app into an Electron UI shell and a separate local daemon adds a local port, authentication, and child-process lifecycle management on every machine. Every service, including `safeStorage`, IPC, SQLite, terminals, and git, must pick a side, and undoing that process split later rewrites packaging, startup, keyring access, and IPC handlers.
 
 ## Decision
 
-hinacode is a single electron-vite package: main, preload and renderer. Agents, git, SQLite, the MCP server and the automation servers all live in the main process. The build is electron-vite 5 with Electron 44 and Vite 7.
+Agents, git, SQLite, the MCP server, and background watchers run directly in the Electron main process. Electron-specific bindings stay isolated to the desktop entry, preload, and updater, so `hinacode serve` boots the same service graph headless in plain Node.
 
 ## Consequences
 
-- There's one process to start, one data directory, and no ports or auth between the UI and the backend.
-- Remote access would need a new transport. That's acceptable while remote stays out of scope.
-- electron-vite 5 caps Vite at 7, so we didn't adopt Vite+ or Electron Forge.
+- Desktop launches one process with one data directory and no local port or auth between the window and its own services.
+- Remote clients such as `hinacode serve`, the phone app, and paired desktops connect to an encrypted WebSocket listener served by that same runtime. See [ADR 0016](0016-cloud-daemon-and-dumb-relay.md) and [ADR 0027](0027-end-to-end-encryption-with-a-pinned-host-key.md).
+- Services share one Node event loop, so blocking work such as port scans and git commands runs in child processes rather than in-process sync calls.

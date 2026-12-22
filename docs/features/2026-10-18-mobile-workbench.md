@@ -1,6 +1,5 @@
 # Phone app as a workbench
 
-Status: Shipped
 Date: 2026-10-18
 
 ## Problem

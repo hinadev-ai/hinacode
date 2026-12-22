@@ -1,6 +1,7 @@
 import type { Decoration } from "@hinacode/composer-editor"
 import type { AgentCommand } from "@shared/agent.ts"
 import { highlight, type KnownTokens, leadingSkill, segmentText, type SyntaxKind } from "@shared/composerSyntax.ts"
+import { parseMention } from "@shared/mentions.ts"
 
 export interface ComposerSpan {
   readonly kind: SyntaxKind | "skill"
@@ -20,6 +21,15 @@ export function composerSpans(
   return skill ? [{ kind: "skill", text: token.slice(0, -1) }, { kind: "text", text: " " }, ...rest] : rest
 }
 
+export function editedRange(before: string, after: string) {
+  let start = 0
+  while (start < before.length && before[start] === after[start]) start++
+  let suffix = 0
+  const maxSuffix = Math.min(before.length, after.length) - start
+  while (suffix < maxSuffix && before[before.length - 1 - suffix] === after[after.length - 1 - suffix]) suffix++
+  return { start, end: after.length - suffix }
+}
+
 export function keepSkillWhole(before: string, after: string, commands: readonly AgentCommand[]) {
   const skill = leadingSkill(before, commands)
   if (skill === null || after.startsWith(skill.token) || after.length >= before.length) return after
@@ -30,10 +40,34 @@ export function keepSkillWhole(before: string, after: string, commands: readonly
   return isDeletion ? before.slice(Math.max(end, skill.token.length)) : after
 }
 
+const MAX_MENTION_LABEL = 24
+
+const shortLabel = (label: string) => {
+  const characters = [...label]
+  return characters.length > MAX_MENTION_LABEL ? `${characters.slice(0, MAX_MENTION_LABEL - 1).join("")}…` : label
+}
+
+export function keepMentionsWhole(before: string, after: string, decorations: readonly Decoration[]) {
+  if (after.length >= before.length) return after
+  let start = 0
+  while (start < after.length && before[start] === after[start]) start++
+  const end = start + before.length - after.length
+  if (before.slice(end) !== after.slice(start)) return after
+  let from = start
+  let to = end
+  for (const decoration of decorations) {
+    if (decoration.kind !== "mention" || decoration.end <= from || decoration.start >= to) continue
+    from = Math.min(from, decoration.start)
+    to = Math.max(to, decoration.end)
+  }
+  return before.slice(0, from) + before.slice(to)
+}
+
 export function composerDecorations(
   text: string,
   commands: readonly AgentCommand[],
   known: KnownTokens,
+  mentionLabels: ReadonlyMap<string, string>,
 ): readonly Decoration[] {
   const builtin = new Set(commands.filter((command) => command.builtin === true).map((c) => c.trigger + c.name))
   const decorations: Decoration[] = []
@@ -45,9 +79,13 @@ export function composerDecorations(
       case "command":
         decorations.push({ kind: "chip", start, end, icon: builtin.has(span.text) ? "slash" : "skill" })
         break
-      case "mention":
-        decorations.push({ kind: "token", start, end })
+      case "mention": {
+        const mention = parseMention(span.text)
+        const label = mention?.kind === "secret" ? mention.id : mentionLabels.get(span.text)
+        if (label === undefined || mention === null) decorations.push({ kind: "token", start, end })
+        else decorations.push({ kind: "mention", start, end, icon: mention.kind, label: shortLabel(label) })
         break
+      }
       case "code":
         decorations.push({ kind: "code", start, end })
         break

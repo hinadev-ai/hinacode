@@ -8,6 +8,7 @@ import {
   isCreateThreadTool,
   isPublishArtifactTool,
   isRunAgentTool,
+  isVmHandOverTool,
   ProviderId,
   Question,
   TokenUsage,
@@ -20,11 +21,25 @@ import { EntrySource } from "./relayMachines.ts"
 export const Timestamp = Schema.String
 export type Timestamp = typeof Timestamp.Type
 
-export const ProjectKind = Schema.Literals(["folder", "chats"])
+export const ProjectKind = Schema.Literals(["folder", "chats", "bot"])
 export type ProjectKind = typeof ProjectKind.Type
+
+export const BotName = Schema.String.check(
+  Schema.isTrimmed(),
+  Schema.isNonEmpty(),
+  Schema.isMaxLength(64),
+  Schema.isPattern(/^\P{Cc}*$/u),
+)
 
 export const ProjectAction = Schema.Struct({ name: Schema.String, command: Schema.String })
 export type ProjectAction = typeof ProjectAction.Type
+
+export const RepoConfig = Schema.Struct({
+  setupScript: Schema.optional(Schema.String),
+  settleScript: Schema.optional(Schema.String),
+  actions: Schema.optional(Schema.Array(ProjectAction)),
+})
+export type RepoConfig = typeof RepoConfig.Type
 
 export const Project = Schema.Struct({
   id: Schema.String,
@@ -53,8 +68,11 @@ export const threadFolder = (project: Pick<Project, "kind" | "rootPath">, thread
 export const WorktreeStatus = Schema.Literals(["preparing", "ready", "failed", "removed"])
 export type WorktreeStatus = typeof WorktreeStatus.Type
 
-export const SetupNotice = Schema.Literals(["backgroundOutput", "timedOut"])
+export const SetupNotice = Schema.Literals(["backgroundOutput", "timedOut", "restoreFailed"])
 export type SetupNotice = typeof SetupNotice.Type
+
+export const KeyringBackend = Schema.Literals(["keychain", "dpapi", "libsecret", "kwallet", "none"])
+export type KeyringBackend = typeof KeyringBackend.Type
 
 export const Worktree = Schema.Struct({
   id: Schema.String,
@@ -87,6 +105,15 @@ export const Changes = Schema.Struct({
   patch: Schema.String,
 })
 export type Changes = typeof Changes.Type
+
+export const UndoneTurn = Schema.Struct({
+  undone: Schema.Array(Schema.String),
+  kept: Schema.Array(Schema.String),
+})
+export type UndoneTurn = typeof UndoneTurn.Type
+
+export const RewindFilesMode = Schema.Literals(["restore", "keep"])
+export type RewindFilesMode = typeof RewindFilesMode.Type
 
 export const ChangesScope = Schema.Literals(["worktree", "turn"])
 export type ChangesScope = typeof ChangesScope.Type
@@ -175,6 +202,9 @@ export type ReviewStatus = typeof ReviewStatus.Type
 export const Mergeable = Schema.Literals(["mergeable", "conflicting", "unknown"])
 export type Mergeable = typeof Mergeable.Type
 
+export const ViewerReview = Schema.Literals(["requested", "approved", "changesRequested"])
+export type ViewerReview = typeof ViewerReview.Type
+
 export const PullRequest = Schema.Struct({
   url: Schema.String,
   number: Schema.Number,
@@ -189,6 +219,7 @@ export const PullRequest = Schema.Struct({
   additions: Schema.Number,
   deletions: Schema.Number,
   mergedAt: Schema.optional(Schema.NullOr(Schema.String)),
+  viewerReview: Schema.NullOr(ViewerReview).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
 })
 export type PullRequest = typeof PullRequest.Type
 
@@ -230,18 +261,38 @@ export const PullRequestComment = Schema.Struct({
   location: Schema.NullOr(
     Schema.Struct({ path: Schema.String, line: Schema.NullOr(Schema.Number), side: Schema.optional(DiffSide) }),
   ),
+  pending: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
 })
 export type PullRequestComment = typeof PullRequestComment.Type
 
+export const ReviewThread = Schema.Struct({
+  id: Schema.String,
+  path: Schema.String,
+  line: Schema.NullOr(Schema.Number),
+  side: DiffSide,
+  resolved: Schema.Boolean,
+  canReply: Schema.Boolean,
+  canToggleResolved: Schema.Boolean,
+  comments: Schema.Array(PullRequestComment),
+})
+export type ReviewThread = typeof ReviewThread.Type
+
 export const ReviewLineComment = Schema.Struct({
   body: Schema.String.check(Schema.isNonEmpty()),
-  commit: Schema.String,
   path: Schema.String,
   side: DiffSide,
   startLine: Schema.Int,
   endLine: Schema.Int,
 })
 export type ReviewLineComment = typeof ReviewLineComment.Type
+
+export const ReviewSubmission = Schema.Union([
+  Schema.Struct({ verdict: Schema.Literal("comment"), body: Schema.String }),
+  Schema.Struct({ verdict: Schema.Literal("approve"), body: Schema.String }),
+  Schema.Struct({ verdict: Schema.Literal("requestChanges"), body: Schema.String.check(Schema.isNonEmpty()) }),
+])
+export type ReviewSubmission = typeof ReviewSubmission.Type
+export type ReviewVerdict = ReviewSubmission["verdict"]
 
 export const LineComment = Schema.Struct({
   id: Schema.String,
@@ -287,9 +338,11 @@ export const PullRequestDetail = Schema.Struct({
   checkRuns: Schema.Array(CheckRun),
   changedFiles: Schema.Number.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
   comments: Schema.Array(PullRequestComment).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  reviewThreads: Schema.Array(ReviewThread).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   labels: Schema.Array(PullRequestLabel).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   assignees: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   reviewers: Schema.Array(PullRequestReviewer).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  autoMerge: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
 })
 export type PullRequestDetail = typeof PullRequestDetail.Type
 
@@ -395,6 +448,8 @@ export const toCheckoutTarget = (ref: string): CheckoutTarget => {
   return selector === undefined ? { _tag: "branch", ref: ref.trim() } : { _tag: "pullRequest", selector }
 }
 
+export const checkoutRef = (target: CheckoutTarget) => (target._tag === "branch" ? target.ref : target.selector)
+
 export const WorkspaceChoice = Schema.Struct({
   mode: Schema.Literals(["local", "worktree"]),
   target: CheckoutTarget,
@@ -410,6 +465,44 @@ export const OpenPullRequest = Schema.Struct({
 })
 export type OpenPullRequest = typeof OpenPullRequest.Type
 
+export const PullRequestListItem = Schema.Struct({
+  url: Schema.String,
+  number: Schema.Int,
+  title: Schema.String,
+  status: PullRequestStatus,
+  checks: Schema.NullOr(ChecksStatus),
+  review: Schema.NullOr(ReviewStatus),
+  author: Schema.String,
+  headRefName: Schema.String,
+  baseRefName: Schema.String,
+  additions: Schema.Number,
+  deletions: Schema.Number,
+  updatedAt: Schema.String,
+  viewerIsAuthor: Schema.Boolean,
+  viewerReviewRequested: Schema.Boolean,
+})
+export type PullRequestListItem = typeof PullRequestListItem.Type
+
+export const RepositoryPullRequests = Schema.Struct({
+  repository: Schema.String,
+  folder: Schema.NullOr(Schema.String),
+  host: Schema.Literals(["github", "gitlab"]),
+  pullRequests: Schema.Array(PullRequestListItem),
+})
+export type RepositoryPullRequests = typeof RepositoryPullRequests.Type
+
+export const PullRequestCommit = Schema.Struct({
+  oid: Schema.String,
+  headline: Schema.String,
+  author: Schema.String,
+  committedAt: Schema.String,
+  url: Schema.String,
+})
+export type PullRequestCommit = typeof PullRequestCommit.Type
+
+export const PullRequestTimeline = Schema.Struct({ commits: Schema.Array(PullRequestCommit) })
+export type PullRequestTimeline = typeof PullRequestTimeline.Type
+
 export const PullRequestMatch = Schema.Struct({
   number: Schema.Int,
   title: Schema.String,
@@ -418,10 +511,23 @@ export const PullRequestMatch = Schema.Struct({
 })
 export type PullRequestMatch = typeof PullRequestMatch.Type
 
-export const ThreadStatus = Schema.Literals(["draft", "idle", "running", "awaiting_approval", "limited", "archived"])
+export const ThreadStatus = Schema.Literals([
+  "draft",
+  "idle",
+  "running",
+  "awaiting_approval",
+  "interrupted",
+  "limited",
+  "archived",
+])
 export type ThreadStatus = typeof ThreadStatus.Type
 
 export const isThreadBusy = (status: ThreadStatus) => status === "running" || status === "awaiting_approval"
+
+export const isThreadPutAway = (thread: {
+  readonly status: ThreadStatus
+  readonly settledAt?: string | null | undefined
+}) => thread.status === "archived" || (thread.settledAt ?? null) !== null
 
 export const AccessMode = Schema.Literals(["supervised", "auto", "full"])
 export type AccessMode = typeof AccessMode.Type
@@ -483,12 +589,14 @@ export const Thread = Schema.Struct({
   forkedFrom: Schema.NullOr(ForkPoint).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   sideOf: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   parentId: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  raceId: Schema.optional(Schema.NullOr(Schema.String)),
   status: ThreadStatus,
   usageLimit: Schema.NullOr(UsageLimit),
   sortIndex: Schema.Number,
   pinnedAt: Schema.NullOr(Timestamp),
   snoozedUntil: Schema.NullOr(Timestamp).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   settledAt: Schema.NullOr(Timestamp).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  turnEndedAt: Schema.NullOr(Timestamp).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   queue: Schema.Array(QueuedMessage),
   scheduled: Schema.Array(ScheduledMessage).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   createdBy: Schema.String,
@@ -508,6 +616,8 @@ export const MessagePart = Schema.Union([
     output: Schema.optional(Schema.Unknown),
     fullOutputBytes: Schema.optional(Schema.Number),
     status: ToolCallStatus,
+    denied: Schema.optionalKey(Schema.Literal(true)),
+    startedAt: Schema.optional(Timestamp),
     parentCallId: Schema.optional(Schema.String),
   }),
   Schema.Struct({ type: Schema.Literal("file_change"), path: Schema.String, diff: Schema.String }),
@@ -538,6 +648,12 @@ export const publishesArtifact = (call: { readonly name: string; readonly status
 export const createsThread = (call: { readonly name: string; readonly status: ToolCallStatus }) =>
   isCreateThreadTool(call.name) && call.status !== "error"
 
+export const handsOverVm = (call: { readonly name: string; readonly status: ToolCallStatus }) =>
+  isVmHandOverTool(call.name) && call.status !== "error"
+
+export const rendersAsCard = (call: { readonly name: string; readonly status: ToolCallStatus }) =>
+  publishesArtifact(call) || createsThread(call) || handsOverVm(call)
+
 const MessageRole = Schema.Literals(["user", "assistant"])
 type MessageRole = typeof MessageRole.Type
 
@@ -550,8 +666,32 @@ export const Message = Schema.Struct({
   completedAt: Schema.NullOr(Timestamp),
   usage: Schema.NullOr(TokenUsage),
   forkPoint: Schema.NullOr(ForkPoint).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  hasCheckpoint: Schema.optional(Schema.Boolean),
 })
 export type Message = typeof Message.Type
+
+export const RewoundTurn = Schema.Struct({
+  thread: Thread,
+  restoredPrompt: Schema.String,
+  restoredFiles: Schema.Array(Schema.String),
+  removedMessageIds: Schema.Array(Schema.String),
+})
+export type RewoundTurn = typeof RewoundTurn.Type
+
+export const RaceContender = Schema.Struct({
+  provider: ProviderId,
+  model: Schema.String,
+  effort: Schema.optional(Schema.NullOr(Schema.String)),
+  fastMode: Schema.optional(Schema.Boolean),
+  accountId: Schema.optional(Schema.NullOr(Schema.String)),
+})
+export type RaceContender = typeof RaceContender.Type
+
+export const RaceWinnerResult = Schema.Struct({
+  winner: Thread,
+  archived: Schema.Array(Thread),
+})
+export type RaceWinnerResult = typeof RaceWinnerResult.Type
 
 export const Locale = Schema.Literals(["en", "zh-TW", "zh-CN", "ja"])
 export type Locale = typeof Locale.Type
@@ -593,8 +733,36 @@ export const NotificationSettings = Schema.Struct({
   needsInput: Schema.Boolean,
   failed: Schema.Boolean,
   sound: Schema.Boolean,
+  dockBounce: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
+  mutedUntil: Schema.NullOr(Timestamp).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
 })
 export type NotificationSettings = typeof NotificationSettings.Type
+
+export const TrayThreadStatus = Schema.Literals(["attention", "working"])
+export type TrayThreadStatus = typeof TrayThreadStatus.Type
+
+export const TrayThreadItem = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  project: Schema.String,
+  status: TrayThreadStatus,
+  detail: Schema.NullOr(Schema.String),
+})
+export type TrayThreadItem = typeof TrayThreadItem.Type
+
+export const NativeNotification = Schema.Struct({
+  id: Schema.String,
+  threadId: Schema.String,
+  title: Schema.String,
+  subtitle: Schema.NullOr(Schema.String),
+  body: Schema.String,
+  kind: ThreadAlert,
+  sound: Schema.Boolean,
+  bounce: Schema.Boolean,
+  replyPlaceholder: Schema.NullOr(Schema.String),
+  actions: Schema.Array(Schema.String),
+})
+export type NativeNotification = typeof NativeNotification.Type
 
 export const NotificationPermission = Schema.Literals(["granted", "denied", "notDetermined", "unknown"])
 export type NotificationPermission = typeof NotificationPermission.Type
@@ -609,7 +777,7 @@ export const ArchiveSettings = Schema.Struct({
   whenMerged: Schema.Boolean,
   removeWorktree: Schema.Boolean,
   settleAfterIdleDays: Days.pipe(Schema.withDecodingDefaultKey(Effect.succeed(7))),
-  archiveAfterSettledDays: Days.pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  archiveAfterSettledDays: Days.pipe(Schema.withDecodingDefaultKey(Effect.succeed(14))),
 })
 export type ArchiveSettings = typeof ArchiveSettings.Type
 
@@ -620,6 +788,120 @@ export const vmProviderBeforeTheChoice: VmProvider = "sbx"
 export const BoatVmSize = Schema.Literals(["small", "default", "large", "xlarge"])
 export type BoatVmSize = typeof BoatVmSize.Type
 
+const BoatAutoStopHours = Schema.Number.check(Schema.isBetween({ minimum: 1, maximum: 720 }))
+
+export const BoatMachineCreate = Schema.Struct({
+  name: Schema.String,
+  type: BoatVmSize,
+  from: Schema.String,
+  environment: Schema.String,
+  autoStopHours: Schema.NullOr(BoatAutoStopHours),
+  noEnv: Schema.Boolean,
+  snapshots: Schema.Boolean,
+  monitoring: Schema.Boolean,
+  setupScript: Schema.String,
+})
+export type BoatMachineCreate = typeof BoatMachineCreate.Type
+
+export const SandboxProvider = Schema.Literals(["boat", "instabox"])
+export type SandboxProvider = typeof SandboxProvider.Type
+
+export const SandboxUse = Schema.Literals(["machine", "thread", "oneShot"])
+export type SandboxUse = typeof SandboxUse.Type
+
+export const SandboxState = Schema.Literals(["starting", "running", "paused", "stopping", "stopped", "failed"])
+export type SandboxState = typeof SandboxState.Type
+
+export const SandboxAction = Schema.Literals(["start", "stop", "delete"])
+export type SandboxAction = typeof SandboxAction.Type
+
+export const SandboxRef = Schema.Struct({ provider: SandboxProvider, id: Schema.String })
+export type SandboxRef = typeof SandboxRef.Type
+
+export const SandboxSnapshotSave = Schema.Struct({
+  sandbox: SandboxRef,
+  name: Schema.String.check(Schema.isNonEmpty()),
+})
+export type SandboxSnapshotSave = typeof SandboxSnapshotSave.Type
+
+export const Sandbox = Schema.Struct({
+  ...SandboxRef.fields,
+  name: Schema.String,
+  state: SandboxState,
+  cpus: Schema.NullOr(Schema.Number),
+  memoryMiB: Schema.NullOr(Schema.Number),
+  use: Schema.NullOr(SandboxUse),
+  environmentId: Schema.NullOr(Schema.String),
+})
+export type Sandbox = typeof Sandbox.Type
+
+export const SandboxAccount = Schema.Union([
+  Schema.Struct({ provider: SandboxProvider, status: Schema.Literal("notConfigured") }),
+  Schema.Struct({ provider: SandboxProvider, status: Schema.Literal("failed"), message: Schema.String }),
+  Schema.Struct({ provider: SandboxProvider, status: Schema.Literal("ready"), sandboxes: Schema.Array(Sandbox) }),
+])
+export type SandboxAccount = typeof SandboxAccount.Type
+
+export const InstaboxSource = Schema.Union([
+  Schema.Struct({ template: Schema.String }),
+  Schema.Struct({ snapshot: Schema.String }),
+])
+export type InstaboxSource = typeof InstaboxSource.Type
+
+export const InstaboxMachineCreate = Schema.Struct({
+  name: Schema.String,
+  from: InstaboxSource,
+  secrets: Schema.Boolean,
+  setupScript: Schema.String,
+})
+export type InstaboxMachineCreate = typeof InstaboxMachineCreate.Type
+
+export const SandboxCreate = Schema.Union([
+  Schema.Struct({ provider: Schema.Literal("boat"), ...BoatMachineCreate.fields }),
+  Schema.Struct({ provider: Schema.Literal("instabox"), ...InstaboxMachineCreate.fields }),
+])
+export type SandboxCreate = typeof SandboxCreate.Type
+
+export const SandboxMachineConnect = Schema.Union([
+  Schema.Struct({ sandbox: SandboxRef }),
+  Schema.Struct({ create: SandboxCreate }),
+])
+export type SandboxMachineConnect = typeof SandboxMachineConnect.Type
+
+export const SandboxThreadCreate = Schema.Union([
+  Schema.Struct({ provider: Schema.Literal("boat"), ...BoatMachineCreate.fields, autoStopHours: BoatAutoStopHours }),
+  Schema.Struct({ provider: Schema.Literal("instabox"), ...InstaboxMachineCreate.fields }),
+])
+export type SandboxThreadCreate = typeof SandboxThreadCreate.Type
+
+export const SandboxThread = Schema.Struct({
+  use: Schema.Literals(["thread", "oneShot"]),
+  repository: Schema.String,
+  projectName: Schema.String,
+  setupScript: Schema.NullOr(Schema.String),
+  create: SandboxThreadCreate,
+})
+export type SandboxThread = typeof SandboxThread.Type
+
+export const SandboxCreateOptions = Schema.Union([
+  Schema.Struct({ provider: SandboxProvider, configured: Schema.Literal(false) }),
+  Schema.Struct({
+    provider: Schema.Literal("boat"),
+    configured: Schema.Literal(true),
+    environments: Schema.Array(Schema.Struct({ name: Schema.String, isDefault: Schema.Boolean })),
+    snapshots: Schema.Array(Schema.String),
+  }),
+  Schema.Struct({
+    provider: Schema.Literal("instabox"),
+    configured: Schema.Literal(true),
+    templates: Schema.Array(
+      Schema.Struct({ id: Schema.String, description: Schema.String, isDefault: Schema.Boolean }),
+    ),
+    snapshots: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+  }),
+])
+export type SandboxCreateOptions = typeof SandboxCreateOptions.Type
+
 export const ExperimentalSettings = Schema.Struct({
   tinyVm: Schema.Boolean,
   tinyVmProvider: VmProvider.pipe(Schema.withDecodingDefaultKey(Effect.succeed(vmProviderBeforeTheChoice))),
@@ -629,9 +911,7 @@ export const ExperimentalSettings = Schema.Struct({
   tinyVmEnv: Schema.Record(Schema.String, Schema.String),
   tinyVmSetupScript: Schema.String,
   devices: Schema.Boolean,
-  devicesHub: Schema.NullOr(Schema.String.check(Schema.isMaxLength(200))).pipe(
-    Schema.withDecodingDefaultKey(Effect.succeed(null)),
-  ),
+  devicesOn: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
 })
 export type ExperimentalSettings = typeof ExperimentalSettings.Type
 
@@ -686,6 +966,8 @@ export const ClientSettings = Schema.Struct({
   appearance: Appearance,
   notifications: NotificationSettings,
   sidebarGroups: SidebarGroups,
+  menuBarIcon: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
+  quitGuard: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
 })
 export type ClientSettings = typeof ClientSettings.Type
 
@@ -694,8 +976,10 @@ export const defaultClientSettings: ClientSettings = {
   openWith: null,
   keybindings: {},
   appearance: { theme: "system", fontSize: 16, uiFont: null, monoFont: null, contrast: 0 },
-  notifications: { completed: true, needsInput: true, failed: true, sound: true },
+  notifications: { completed: true, needsInput: true, failed: true, sound: true, dockBounce: true, mutedUntil: null },
   sidebarGroups: { groups: [], groupOf: {} },
+  menuBarIcon: true,
+  quitGuard: true,
 }
 
 // FIXME: Claude Code ignores an auto-compact window outside this range
@@ -708,9 +992,18 @@ export const BindHost = Schema.String.check(Schema.isPattern(/^(?!(?:0\.0\.0\.0|
 
 const ListenPort = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 }))
 
-const perProvider = <S extends Schema.Top>(value: S, fallback: S["Encoded"]) => {
+export const perProvider = <S extends Schema.Top>(value: S, fallback: S["Encoded"]) => {
   const field = value.pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback)))
-  return Schema.Struct({ claude: field, codex: field, muse: field, opencode: field, magpie: field })
+  return Schema.Struct({
+    claude: field,
+    codex: field,
+    muse: field,
+    opencode: field,
+    magpie: field,
+    pi: field,
+    antigravity: field,
+    sakana: field,
+  })
 }
 
 const eachProvider = <A>(value: A): Record<ProviderId, A> => ({
@@ -719,7 +1012,25 @@ const eachProvider = <A>(value: A): Record<ProviderId, A> => ({
   muse: value,
   opencode: value,
   magpie: value,
+  pi: value,
+  antigravity: value,
+  sakana: value,
 })
+
+export const DEFAULT_BRANCH_NAMING_INSTRUCTIONS = "Start with hinacode/."
+
+export const RELAY_AUTHORITY = /[a-z0-9-]+(\.[a-z0-9-]+)+(:\d{1,5})?/i
+
+const WHOLE_RELAY_AUTHORITY = new RegExp(`^${RELAY_AUTHORITY.source}$`, "i")
+
+export const isSelfHostedRelayUrl = (text: string) => {
+  const url = URL.parse(text)
+  return url !== null && url.protocol === "https:" && url.origin === text && WHOLE_RELAY_AUTHORITY.test(url.host)
+}
+
+export const SelfHostedRelayUrl = Schema.String.check(
+  Schema.makeFilter((text) => isSelfHostedRelayUrl(text) || "an https:// relay with a dotted host name"),
+)
 
 export const Settings = Schema.Struct({
   defaultProvider: ProviderId,
@@ -743,7 +1054,11 @@ export const Settings = Schema.Struct({
     Schema.withDecodingDefaultKey(Effect.succeed({ bindHost: "127.0.0.1", port: 48080 })),
   ),
   remote: Schema.Struct({ enabled: Schema.Boolean, bindHost: BindHost, port: ListenPort }),
+  selfHostedRelay: Schema.NullOr(SelfHostedRelayUrl),
   textGenerationModel: Schema.String,
+  branchNamingInstructions: Schema.String.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(DEFAULT_BRANCH_NAMING_INSTRUCTIONS)),
+  ),
   pullRequestGuide: Schema.Struct({
     enabled: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
     model: Schema.String,
@@ -790,9 +1105,10 @@ export const defaultSettings: Settings = {
   routines: { bindHost: "127.0.0.1", port: 48080 },
   remote: { enabled: false, bindHost: PRIVATE_NETWORKS, port: 48081 },
   textGenerationModel: "claude-sonnet-5-5",
+  branchNamingInstructions: DEFAULT_BRANCH_NAMING_INSTRUCTIONS,
   pullRequestGuide: { enabled: false, model: "claude-sonnet-5-5", effort: "high" },
   defaultAccessMode: "full",
-  archive: { whenMerged: true, removeWorktree: false, settleAfterIdleDays: 7, archiveAfterSettledDays: null },
+  archive: { whenMerged: true, removeWorktree: true, settleAfterIdleDays: 7, archiveAfterSettledDays: 14 },
   experimental: {
     tinyVm: false,
     tinyVmProvider: "boat",
@@ -800,11 +1116,12 @@ export const defaultSettings: Settings = {
     tinyVmTemplate: "default",
     tinyVmProfile: false,
     devices: false,
-    devicesHub: null,
+    devicesOn: null,
     tinyVmEnv: {},
     tinyVmSetupScript: "",
   },
   worktreeRoot: null,
+  selfHostedRelay: null,
   actions: [],
   magpieEndpoint: null,
 }
@@ -845,8 +1162,21 @@ export const RelayAccountStatus = Schema.Union([
 ])
 export type RelayAccountStatus = typeof RelayAccountStatus.Type
 
-export const EnvironmentStatus = Schema.Literals(["connecting", "connected", "offline", "unauthorized", "incompatible"])
+export const EnvironmentStatus = Schema.Literals([
+  "connecting",
+  "approval",
+  "connected",
+  "offline",
+  "unauthorized",
+  "incompatible",
+])
 export type EnvironmentStatus = typeof EnvironmentStatus.Type
+
+export const HostApproval = Schema.Struct({ code: Schema.String, accepted: Schema.Boolean })
+export type HostApproval = typeof HostApproval.Type
+
+export const HostRefusal = Schema.Literals(["refused", "removed", "reset", "predates"])
+export type HostRefusal = typeof HostRefusal.Type
 
 export const Environments = Schema.Struct({
   clouds: Schema.Array(
@@ -855,6 +1185,8 @@ export const Environments = Schema.Struct({
       status: EnvironmentStatus,
       lastSeenAt: Schema.NullOr(Timestamp),
       protocol: Schema.optional(Schema.Int),
+      approval: Schema.optional(HostApproval),
+      refusal: Schema.optional(HostRefusal),
     }),
   ),
 })
@@ -885,10 +1217,19 @@ export const ThreadVm = Schema.Union([
     profile: VmProfile,
     control: Schema.Literal("user"),
     agentWaiting: Schema.Boolean,
+    request: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({ status: Schema.Literal("failed"), message: Schema.String }),
 ])
 export type ThreadVm = typeof ThreadVm.Type
+
+export const VmScreenOffset = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+
+export const VmScreenChunk = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("open"), data: Schema.Uint8ArrayFromBase64 }),
+  Schema.Struct({ status: Schema.Literal("closed") }),
+])
+export type VmScreenChunk = typeof VmScreenChunk.Type
 
 export const VmTemplate = Schema.Struct({
   name: Schema.String,
@@ -1059,6 +1400,88 @@ export const Routine = Schema.Struct({
 })
 export type Routine = typeof Routine.Type
 
+const ROUTINE_AUTHOR = "routine:"
+export const routineAuthor = (routineId: string) => `${ROUTINE_AUTHOR}${routineId}`
+export const routineIdOf = ({ createdBy }: Pick<Thread, "createdBy">) =>
+  createdBy.startsWith(ROUTINE_AUTHOR) ? createdBy.slice(ROUTINE_AUTHOR.length) : null
+
+export const BotItemStatus = Schema.Literals(["in_progress", "waiting", "needs_you", "done", "cancelled"])
+export type BotItemStatus = typeof BotItemStatus.Type
+
+export const BotItemStepStatus = Schema.Literals(["pending", "in_progress", "completed", "cancelled"])
+export type BotItemStepStatus = typeof BotItemStepStatus.Type
+
+export const BotItemStep = Schema.Struct({
+  text: Schema.String,
+  status: BotItemStepStatus,
+})
+export type BotItemStep = typeof BotItemStep.Type
+
+export const BotAsk = Schema.Struct({ question: Schema.String, options: Schema.Array(Schema.String) })
+export type BotAsk = typeof BotAsk.Type
+
+export const BotItem = Schema.Struct({
+  id: Schema.String,
+  projectId: Schema.String,
+  number: Schema.Number,
+  threadId: Schema.NullOr(Schema.String),
+  targetThreadId: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  title: Schema.String,
+  status: BotItemStatus,
+  note: Schema.NullOr(Schema.String),
+  ask: Schema.NullOr(BotAsk),
+  steps: Schema.Array(BotItemStep).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  createdAt: Timestamp,
+  updatedAt: Timestamp,
+})
+export type BotItem = typeof BotItem.Type
+
+export const BotConnectorKind = Schema.Literals(["telegram", "slack", "github", "linear"])
+export type BotConnectorKind = typeof BotConnectorKind.Type
+
+export const BotConnectorConfig = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("telegram"), username: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("slack"), team: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("github"), repositories: Schema.Array(Schema.String) }),
+  Schema.Struct({ kind: Schema.Literal("linear"), teamKeys: Schema.Array(Schema.String) }),
+])
+export type BotConnectorConfig = typeof BotConnectorConfig.Type
+
+export const BotConnectRequest = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("telegram") }),
+  Schema.Struct({ kind: Schema.Literal("slack") }),
+  Schema.Struct({ kind: Schema.Literal("github"), repositories: Schema.Array(Schema.String) }),
+  Schema.Struct({ kind: Schema.Literal("linear"), teamKeys: Schema.Array(Schema.String) }),
+])
+export type BotConnectRequest = typeof BotConnectRequest.Type
+
+export const BotSender = Schema.Struct({ id: Schema.String, name: Schema.String })
+export type BotSender = typeof BotSender.Type
+
+export const BotPendingRequest = Schema.Struct({
+  ...BotSender.fields,
+  requestId: Schema.String,
+  text: Schema.String,
+  conversation: Schema.String,
+  at: Timestamp,
+})
+export type BotPendingRequest = typeof BotPendingRequest.Type
+
+export const BotConnector = Schema.Struct({
+  id: Schema.String,
+  projectId: Schema.String,
+  config: BotConnectorConfig,
+  allowed: Schema.Array(BotSender),
+  pending: Schema.Array(BotPendingRequest),
+  listening: Schema.Boolean,
+  error: Schema.NullOr(Schema.String),
+})
+export type BotConnector = typeof BotConnector.Type
+
+export const botSlug = (botName: string) => botName.trim().toLowerCase().replace(/\s+/g, "-")
+
+export const isBotItemOpen = (item: Pick<BotItem, "status">) => item.status !== "done" && item.status !== "cancelled"
+
 export const NativeSessionId = Schema.String.check(
   Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i),
 )
@@ -1143,10 +1566,27 @@ export type MachineResources = typeof MachineResources.Type
 export const RemotePairing = Schema.Struct({
   hosts: Schema.NonEmptyArray(Schema.String),
   port: Schema.Int,
-  token: Schema.String,
   relay: Schema.NullOr(Schema.String),
+  key: Schema.String,
+  secret: Schema.String,
 })
 export type RemotePairing = typeof RemotePairing.Type
+
+export const RemoteDevice = Schema.Struct({
+  key: Schema.String,
+  name: Schema.String,
+  createdAt: Schema.Number,
+  lastSeenAt: Schema.NullOr(Schema.Number),
+  source: EntrySource,
+  connected: Schema.Boolean,
+})
+export type RemoteDevice = typeof RemoteDevice.Type
+
+export const RemoteDevices = Schema.Struct({ devices: Schema.Array(RemoteDevice), waiting: Schema.Int })
+export type RemoteDevices = typeof RemoteDevices.Type
+
+export const RemoteDevicesChange = Schema.Literals(["enrolled", "approved", "waiting", "removed", "reset"])
+export type RemoteDevicesChange = typeof RemoteDevicesChange.Type
 
 export const AppConnection = Schema.Struct({
   id: Schema.String,

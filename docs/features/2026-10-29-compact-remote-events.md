@@ -1,6 +1,5 @@
 # Compact remote events
 
-Status: Shipped
 Date: 2026-10-29
 
 ## Problem

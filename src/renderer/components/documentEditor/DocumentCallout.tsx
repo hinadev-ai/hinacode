@@ -87,6 +87,7 @@ function TonePicker({
       >
         <ToneLabel tone={tone} />
         <ChevronDownIcon
+          aria-hidden
           data-print-hidden
           className="size-3 opacity-0 transition-opacity duration-150 ease-out group-focus-within/callout:opacity-70 group-hover/callout:opacity-70"
         />

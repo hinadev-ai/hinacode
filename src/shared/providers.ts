@@ -1,6 +1,7 @@
 import type { ProviderId } from "./agent.ts"
 
 export const MAGPIE_KEY_SECRET = "magpie.key"
+export const SAKANA_KEY_SECRET = "sakana.key"
 
 interface ProviderInfo {
   readonly name: string
@@ -57,5 +58,32 @@ export const providerInfo: Record<ProviderId, ProviderInfo> = {
     autoCompacts: true,
     movesCommandsToBackground: true,
     subagentModels: "picked",
+  },
+  pi: {
+    name: "pi",
+    binary: "pi",
+    installUrl: "https://pi.dev",
+    steersRunningTurn: true,
+    autoCompacts: false,
+    movesCommandsToBackground: false,
+    subagentModels: "picked",
+  },
+  antigravity: {
+    name: "Antigravity",
+    binary: "agy",
+    installUrl: "https://antigravity.google/docs/cli",
+    steersRunningTurn: false,
+    autoCompacts: false,
+    movesCommandsToBackground: false,
+    subagentModels: "listed",
+  },
+  sakana: {
+    name: "Sakana AI",
+    binary: "claude",
+    installUrl: "https://console.sakana.ai/get-started",
+    steersRunningTurn: true,
+    autoCompacts: true,
+    movesCommandsToBackground: true,
+    subagentModels: "listed",
   },
 }

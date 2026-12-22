@@ -1,6 +1,6 @@
 import type { Project, Thread } from "@shared/domain.ts"
 import { router } from "expo-router"
-import { type ReactNode, useEffect, useRef, useState } from "react"
+import { type ReactElement, useEffect, useRef, useState } from "react"
 import { BackHandler, type FlatList, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import Animated, { LayoutAnimationConfig, useReducedMotion } from "react-native-reanimated"
 import { Icon, type IconName } from "@/components/icon"
@@ -13,11 +13,14 @@ import { resetThreadFilter, ThreadFilterPill } from "@/components/thread-filter"
 import { SearchResults } from "@/components/thread-search"
 import { Button, EmptyState, IconButton, Notice, type Tab, UnderlineTabs } from "@/components/ui"
 import { cssEase, duration, listEntering, listExiting, listLayout } from "@/constants/motion"
-import { radius } from "@/constants/theme"
-import { useProjectServer, useThreadFilter } from "@/hooks/use-server"
+import { HIT, radius } from "@/constants/theme"
+import { useActiveSignal, useThreadsActive } from "@/hooks/use-active"
+import { serverName, useProjectServer, useThreadFilter } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
+import { useConnection } from "@/lib/connection"
 import { errorText } from "@/lib/error-text"
+import { homeStatus } from "@/lib/home-status"
 import { openThread } from "@/lib/navigation"
 import type { HomeTab } from "@/lib/preferences"
 import { createThread } from "@/lib/start-thread"
@@ -71,6 +74,8 @@ export function HomeContent({
   const loadStatus = useThreads((state) => state.status)
   const loadError = useThreads((state) => state.error)
   const hasProjects = useThreads((state) => state.projects.length > 0)
+  const connection = useConnection((state) => state.status)
+  const awaiting = useConnection((state) => state.servers.find((server) => server.approval?.accepted === false))
   const [query, setQuery] = useState("")
   const [searchShown, setSearchShown] = useState(true)
   const [searchHeight, setSearchHeight] = useState<number>()
@@ -86,14 +91,39 @@ export function HomeContent({
     return () => subscription.remove()
   }, [query])
 
-  const loading = loadStatus === "loading" && !hasProjects
-  const noProjects = loadStatus === "ready" && !hasProjects
-  const status = loading ? (
+  const shown = homeStatus(loadStatus, hasProjects, connection)
+  const connectionSettings = (
+    <Button
+      testID="connection-settings-button"
+      label={copy("mobile_home_connection_settings")}
+      icon="Settings"
+      onPress={() => router.navigate("/settings")}
+    />
+  )
+  const status = shown === "connecting" ? (
+    <EmptyState
+      icon="Computer"
+      title={copy("mobile_home_connecting")}
+      hint={copy("mobile_home_connecting_hint")}
+      action={connectionSettings}
+    />
+  ) : shown === "approval" ? (
+    <EmptyState
+      icon="ShieldKeyhole"
+      title={copy("mobile_connection_approval")}
+      hint={
+        awaiting?.approval
+          ? copy("mobile_server_enter_code", { code: awaiting.approval.code, machine: serverName(awaiting) })
+          : copy("mobile_home_approval_hint")
+      }
+      action={connectionSettings}
+    />
+  ) : shown === "loading" ? (
     <Reveal style={styles.loading}>
       <Spinner size={20} color={theme.textMuted} />
       <Text style={{ color: theme.textMuted }}>{copy("mobile_home_loading")}</Text>
     </Reveal>
-  ) : noProjects ? (
+  ) : shown === "noProjects" ? (
     <EmptyState
       icon="FolderAdd"
       title={copy("mobile_home_no_projects")}
@@ -291,13 +321,15 @@ function HomeList({
 }: {
   selectedId?: string
   nativeHeader?: boolean
-  header?: ReactNode
+  header?: ReactElement
   onScrollDirection?: (up: boolean) => void
 }) {
   const theme = useTheme()
+  const signal = useActiveSignal()
+  const reduced = useReducedMotion()
   const tab = usePreferences((state) => state.homeTab)
-  const projects = useThreads((state) => state.projects)
-  const byId = useThreads((state) => state.byId)
+  const projects = useThreadsActive((state) => state.projects, signal)
+  const byId = useThreadsActive((state) => state.byId, signal)
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
   const listed = withinFilter(useThreadFilter(), projects, listedThreads(byId))
   const items = homeItems(tab, listed.projects, listed.threads, collapsed)
@@ -327,7 +359,7 @@ function HomeList({
         data={items}
         extraData={selectedId}
         keyExtractor={(item) => item.key}
-        itemLayoutAnimation={listLayout}
+        itemLayoutAnimation={reduced ? undefined : listLayout}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         ref={list}
@@ -347,13 +379,14 @@ function HomeList({
         }}
         scrollEventThrottle={16}
         contentContainerStyle={[styles.list, nativeHeader && styles.belowNewThread]}
-        ListHeaderComponent={<>{header}</>}
+        ListHeaderComponent={header}
         renderItem={({ item }) => (
           <HomeRow
             item={item}
             tab={tab}
             selectedId={selectedId}
             arrived={item.kind === "thread" && !shown.threadIds.has(item.thread.id)}
+            reduced={reduced}
             onToggleProject={toggle}
             onSelectTab={selectTab}
           />
@@ -368,6 +401,7 @@ function HomeRow({
   tab,
   selectedId,
   arrived,
+  reduced,
   onToggleProject,
   onSelectTab,
 }: {
@@ -375,6 +409,7 @@ function HomeRow({
   tab: HomeTab
   selectedId?: string
   arrived: boolean
+  reduced: boolean
   onToggleProject: (projectId: string) => void
   onSelectTab: (tab: HomeTab) => void
 }) {
@@ -397,8 +432,8 @@ function HomeRow({
         <ThreadRow
           thread={item.thread}
           showProject={item.showProject}
-          entering={arrived ? listEntering : undefined}
-          exiting={listExiting}
+          entering={arrived && !reduced ? listEntering : undefined}
+          exiting={reduced ? undefined : listExiting}
         />
       )
       return item.thread.id === selectedId ? (
@@ -504,7 +539,7 @@ const styles = StyleSheet.create({
   projectRow: { flexDirection: "row", alignItems: "center" },
   projectToggle: {
     flex: 1,
-    minHeight: 40,
+    minHeight: HIT,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,

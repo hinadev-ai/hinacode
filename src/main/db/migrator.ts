@@ -48,6 +48,24 @@ import appConnection from "./migrations/0046_app_connection.ts"
 import routines from "./migrations/0047_routines.ts"
 import dropPullRequestObservedStatus from "./migrations/0048_drop_pull_request_observed_status.ts"
 import threadDeviceGuest from "./migrations/0049_thread_device_guest.ts"
+import threadDeviceClient from "./migrations/0050_thread_device_client.ts"
+import turnEndTree from "./migrations/0051_turn_end_tree.ts"
+import piProvider from "./migrations/0052_pi_provider.ts"
+import threadInterrupted from "./migrations/0053_thread_interrupted.ts"
+import remoteDevice from "./migrations/0054_remote_device.ts"
+import environmentHostKey from "./migrations/0055_environment_host_key.ts"
+import remoteDeviceSource from "./migrations/0056_remote_device_source.ts"
+import antigravityProvider from "./migrations/0057_antigravity_provider.ts"
+import botProjectKind from "./migrations/0058_bot_project_kind.ts"
+import botItem from "./migrations/0059_bot_item.ts"
+import worktreeArchivedHead from "./migrations/0060_worktree_archived_head.ts"
+import sakanaProvider from "./migrations/0061_sakana_provider.ts"
+import turnCheckpoints from "./migrations/0062_turn_checkpoints.ts"
+import threadRace from "./migrations/0063_thread_race.ts"
+import sandboxMachine from "./migrations/0064_sandbox_machine.ts"
+import threadTurnEndedAt from "./migrations/0065_thread_turn_ended_at.ts"
+import botConnector from "./migrations/0066_bot_connector.ts"
+import botItemConductor from "./migrations/0067_bot_item_conductor.ts"
 
 const run = Migrator.make({})
 
@@ -101,6 +119,24 @@ export const runMigrations = run({
     "47_routines": routines,
     "48_drop_pull_request_observed_status": dropPullRequestObservedStatus,
     "49_thread_device_guest": threadDeviceGuest,
+    "50_thread_device_client": threadDeviceClient,
+    "51_turn_end_tree": turnEndTree,
+    "52_pi_provider": piProvider,
+    "53_thread_interrupted": threadInterrupted,
+    "54_remote_device": remoteDevice,
+    "55_environment_host_key": environmentHostKey,
+    "56_remote_device_source": remoteDeviceSource,
+    "57_antigravity_provider": antigravityProvider,
+    "58_bot_project_kind": botProjectKind,
+    "59_bot_item": botItem,
+    "60_worktree_archived_head": worktreeArchivedHead,
+    "61_sakana_provider": sakanaProvider,
+    "62_turn_checkpoints": turnCheckpoints,
+    "63_thread_race": threadRace,
+    "64_sandbox_machine": sandboxMachine,
+    "65_thread_turn_ended_at": threadTurnEndedAt,
+    "66_bot_connector": botConnector,
+    "67_bot_item_conductor": botItemConductor,
   }),
 }).pipe(
   Effect.tap((ran) =>

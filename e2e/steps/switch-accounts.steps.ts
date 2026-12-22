@@ -2,17 +2,10 @@ import { expect } from "@playwright/test"
 import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { Given, Then, When } from "../support/fixtures.ts"
-import { type HinacodeApp, projectRoot } from "../support/app.ts"
+import type { HinacodeApp } from "../support/app.ts"
 import { rpc } from "../support/rpc.ts"
 
 const originalPrompt = "Check my usage limit"
-
-const screenshot = async (app: HinacodeApp, step: string) => {
-  const shots = join(projectRoot, ".context", "shots")
-  mkdirSync(shots, { recursive: true })
-  const { appearance } = await rpc(app.page, "clientSettings.get", undefined)
-  return app.page.screenshot({ path: join(shots, `switch-accounts-${appearance.theme}-${step}.png`) })
-}
 
 const onlyThread = async (app: HinacodeApp) => {
   const threads = await rpc(app.page, "threads.list", undefined)
@@ -30,13 +23,9 @@ const openAccountTabs = async (app: HinacodeApp) => {
 }
 
 Given(
-  "a Claude thread on {string} with a spent 5-hour window and an added {string} account in the {string} theme",
-  async ({ usageLimitApp: app, repo }, cliLogin: string, added: string, theme: string) => {
-    if (theme !== "default" && theme !== "light") throw new Error(`Unsupported theme ${theme}`)
-    await rpc(app.page, "clientSettings.set", {
-      locale: "en",
-      appearance: { theme, fontSize: 16, uiFont: null, monoFont: null, contrast: 0 },
-    })
+  "a Claude thread on {string} with a spent 5-hour window and an added {string} account",
+  async ({ usageLimitApp: app, repo }, cliLogin: string, added: string) => {
+    await rpc(app.page, "clientSettings.set", { locale: "en" })
     await rpc(app.page, "settings.set", { defaultAccountName: { claude: cliLogin, codex: null, muse: null } })
     const configDir = join(app.userData, "accounts", added)
     mkdirSync(configDir, { recursive: true })
@@ -60,12 +49,11 @@ Given(
 
 Then(
   "the thread warns that the 5-hour limit is reached on {string} and offers to switch to {string}",
-  async ({ usageLimitApp: app, $testInfo }, cliLogin: string, added: string) => {
+  async ({ usageLimitApp: app }, cliLogin: string, added: string) => {
     const notice = accountNotice(app)
     await expect(notice.getByText(`5-hour limit reached on ${cliLogin}.`, { exact: true })).toBeVisible()
     await expect(notice).toContainText(/Resets in /)
     await expect(notice.getByRole("button", { name: `Switch to ${added}`, exact: true })).toBeVisible()
-    await $testInfo.attach("account-limit-notice", { body: await screenshot(app, "notice"), contentType: "image/png" })
   },
 )
 
@@ -74,14 +62,10 @@ When("I send a message to the account-limited thread", async ({ usageLimitApp: a
   await app.page.getByRole("button", { name: "Send", exact: true }).click()
 })
 
-Then(
-  "the account-limited thread offers to continue on {string}",
-  async ({ usageLimitApp: app, $testInfo }, added: string) => {
-    await expect.poll(async () => (await onlyThread(app)).status).toBe("limited")
-    await expect(limitCallout(app).getByRole("button", { name: `Continue on ${added}`, exact: true })).toBeVisible()
-    await $testInfo.attach("limited-callout", { body: await screenshot(app, "limited"), contentType: "image/png" })
-  },
-)
+Then("the account-limited thread offers to continue on {string}", async ({ usageLimitApp: app }, added: string) => {
+  await expect.poll(async () => (await onlyThread(app)).status).toBe("limited")
+  await expect(limitCallout(app).getByRole("button", { name: `Continue on ${added}`, exact: true })).toBeVisible()
+})
 
 When("I continue the account-limited thread on {string}", async ({ usageLimitApp: app }, added: string) => {
   await limitCallout(app)
@@ -114,14 +98,13 @@ Then(
 
 Then(
   "the account picker shows {string} spent and {string} with room",
-  async ({ usageLimitApp: app, $testInfo }, cliLogin: string, added: string) => {
+  async ({ usageLimitApp: app }, cliLogin: string, added: string) => {
     const tabs = await openAccountTabs(app)
     const popup = app.page.locator("[data-slot=popover-content]")
     await tabs.getByRole("tab").filter({ hasText: cliLogin }).click()
     await expect(popup).toContainText(/Limit reached, resets in \S/)
     await tabs.getByRole("tab").filter({ hasText: added }).click()
     await expect(popup).toContainText("12% used")
-    await $testInfo.attach("account-picker", { body: await screenshot(app, "picker"), contentType: "image/png" })
     await app.page.keyboard.press("Escape")
   },
 )

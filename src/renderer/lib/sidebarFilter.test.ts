@@ -36,6 +36,13 @@ describe("sidebarEnvironments", () => {
 })
 
 describe("filterSidebarProjects", () => {
+  test("bot conversations stay out of the sidebar even with a saved bot filter", () => {
+    const bot = { ...project("Scout"), kind: "bot" } as const
+    for (const picked of [[], [bot.id]]) {
+      expect(filterSidebarProjects([...projects, bot], new Set(), picked)).toStrictEqual(projects)
+    }
+  })
+
   test("lists every project with no filter", () => {
     expect(ids(filterSidebarProjects(projects, hiddenEnvironmentIds(environments, allEnvironments), []))).toStrictEqual(
       ["mac-web", "gpu-web", "work-api"],
@@ -58,6 +65,18 @@ describe("filterSidebarProjects", () => {
     expect(ids(filterSidebarProjects([...projects, project("old", "removed")], hidden, []))).toStrictEqual([
       "gpu-web",
       "old",
+    ])
+  })
+
+  test("keeps Chats through a project pick and ignores a saved Chats pick", () => {
+    const withChats = [...projects, { ...project("chats"), kind: "chats" as const }]
+    const hidden = hiddenEnvironmentIds(environments, allEnvironments)
+    expect(ids(filterSidebarProjects(withChats, hidden, ["gpu-web"]))).toStrictEqual(["gpu-web", "chats"])
+    expect(ids(filterSidebarProjects(withChats, hidden, ["chats"]))).toStrictEqual([
+      "mac-web",
+      "gpu-web",
+      "work-api",
+      "chats",
     ])
   })
 })

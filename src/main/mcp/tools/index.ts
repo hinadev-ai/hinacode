@@ -4,11 +4,13 @@ import { Devices } from "../../services/devices/Devices.ts"
 import { TinyVm } from "../../services/tinyVm/TinyVm.ts"
 import { AgentTools, agentToolsLayer } from "./agents.ts"
 import { registerArtifactTools } from "./artifacts.ts"
+import { BotItemTools, botItemToolsLayer } from "./botItems.ts"
 import { DeviceTools, deviceToolsLayer } from "./devices.ts"
 import { LinearTools, linearToolsLayer } from "./linear.ts"
 import { PullRequestTools, pullRequestToolsLayer } from "./pullRequests.ts"
 import { ReviewTools, reviewToolsLayer } from "./reviewChanges.ts"
 import { ScriptTools, scriptToolsLayer } from "./runScript.ts"
+import { RoutineTools, routineToolsLayer } from "./routines.ts"
 import { SecretTools, secretToolsLayer } from "./secrets.ts"
 import { TerminalTools, terminalToolsLayer } from "./terminals.ts"
 import { ThreadTools, threadToolsLayer } from "./threads.ts"
@@ -23,11 +25,13 @@ export const layer = Layer.effectDiscard(
       Toolkit.merge(
         SecretTools,
         ThreadTools,
+        BotItemTools,
         AgentTools,
         ReviewTools,
         PullRequestTools,
         LinearTools,
         TerminalTools,
+        RoutineTools,
         ScriptTools,
       ),
     )
@@ -46,11 +50,13 @@ export const layer = Layer.effectDiscard(
     Layer.mergeAll(
       secretToolsLayer,
       threadToolsLayer,
+      botItemToolsLayer,
       agentToolsLayer,
       reviewToolsLayer,
       pullRequestToolsLayer,
       linearToolsLayer,
       terminalToolsLayer,
+      routineToolsLayer,
       vmToolsLayer,
       deviceToolsLayer,
       scriptToolsLayer,

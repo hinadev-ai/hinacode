@@ -1,6 +1,5 @@
 # Large diff guard in the Changes panel
 
-Status: Shipped
 Date: 2026-10-18
 
 ## Problem

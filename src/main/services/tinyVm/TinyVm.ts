@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { createServer, type Server } from "node:http"
 import type { Socket } from "node:net"
 import { join } from "node:path"
-import { Context, Deferred, type Duration, Effect, Exit, Layer, Option, Schema, Semaphore, Stream } from "effect"
+import { Context, Deferred, type Duration, Effect, Exit, Fiber, Layer, Option, Schema, Semaphore, Stream } from "effect"
 import type { PushEvent } from "../../../shared/contract.ts"
 import {
   BoatVmSize,
@@ -13,10 +13,13 @@ import {
   type VmHostStatus,
   type VmProfile,
   type VmProvider,
+  type VmScreenChunk,
 } from "../../../shared/domain.ts"
 import { Boat, type BoatClient, BoatError, BoatSnapshotExpiredError, isBoatReady } from "../boat/Boat.ts"
-import { Events, PushBroadcast, releasedThreadOf } from "../Events.ts"
+import { Events, PushBroadcast } from "../Events.ts"
+import { Projects } from "../Projects.ts"
 import { Settings } from "../Settings.ts"
+import { Threads } from "../Threads.ts"
 import { encodeAction, handshake, type VmAction, VmInputError, writeSteps } from "./rfb.ts"
 import {
   type ExecInput,
@@ -53,10 +56,6 @@ interface SandboxClient {
 
 export class VmError extends Schema.TaggedError<VmError>()("VmError", { message: Schema.String }) {}
 
-export interface ScreenOwner {
-  readonly once: (event: "destroyed", listener: () => void) => unknown
-}
-
 interface VmExec {
   readonly command: string
   readonly timeoutSeconds: number
@@ -75,6 +74,7 @@ export class TinyVm extends Context.Service<
     readonly desktopUrl: (threadId: string) => Effect.Effect<string, VmError>
     readonly screenshot: (threadId: string) => Effect.Effect<Uint8Array, VmError>
     readonly act: (threadId: string, actions: ReadonlyArray<VmAction>) => Effect.Effect<"done" | "handedBack", VmError>
+    readonly handOver: (threadId: string, request: string) => Effect.Effect<void, VmError>
     readonly exec: (threadId: string, input: VmExec) => Effect.Effect<ExecResult, VmError>
     readonly dropFiles: (
       threadId: string,
@@ -83,13 +83,15 @@ export class TinyVm extends Context.Service<
     readonly takeDropped: (threadId: string) => Effect.Effect<ReadonlyArray<string>>
     readonly pullFiles: (threadId: string, guestPath: string) => Effect.Effect<WrittenTree, VmError>
     readonly saveProfile: (threadId: string) => Effect.Effect<void, VmError>
-    readonly openScreen: (threadId: string, streamId: string, owner: ScreenOwner) => Effect.Effect<void, VmError>
+    readonly openScreen: (threadId: string, streamId: string) => Effect.Effect<void, VmError>
+    readonly readScreen: (streamId: string, offset: number) => Effect.Effect<VmScreenChunk, VmError>
     readonly sendScreen: (streamId: string, data: Uint8Array) => Effect.Effect<void>
     readonly closeScreen: (streamId: string) => Effect.Effect<void>
   }
 >()("hinacode/TinyVm") {}
 
 const VNC_PORT = 5900
+const STOPPED_BY_USER = "The user stopped the VM. Call the tool again to start a fresh one."
 const PROFILE_GUEST_ARCHIVE = "hinacode-chromium-profile.tgz"
 const PROFILE_STORE = "chromium-profile.tgz"
 const PROFILE_META = "chromium-profile.json"
@@ -98,6 +100,7 @@ const PROFILE_SAVE_ON_STOP: Duration.Input = "60 seconds"
 const PROFILE_SAVE_ON_QUIT: Duration.Input = "2 seconds"
 const QUIT_TIMEOUT: Duration.Input = "3 seconds"
 const SETUP_SCRIPT_TIMEOUT_SECONDS = 600
+const COPY_ONLY_CLIPBOARD_SCRIPT = "vncconfig -display :0 -set SendPrimary=0"
 const SETUP_OUTPUT_TAIL = 2000
 const PROFILE_EXCLUDES = [
   "chromium/*/Cache",
@@ -149,8 +152,11 @@ const BOAT_PREPARE_SCRIPT = [
 const BOAT_PREPARE_TIMEOUT_SECONDS = 600
 const BoatSandboxMap = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String))
 const isBoatSize = Schema.is(BoatVmSize)
-const FLUSH_INTERVAL_MS = 16
-const FLUSH_SIZE = 256 * 1024
+const SCREEN_BATCH_MS = 16
+const SCREEN_READ_MAX = 1024 * 1024
+const SCREEN_UNREAD_MAX = 2 * 1024 * 1024
+const SCREEN_READ_WAIT = "1 second"
+export const SCREEN_LEASE = "10 seconds"
 export const HAND_BACK_GRACE = "2 seconds"
 
 const NONE: ThreadVm = { status: "none" }
@@ -158,12 +164,66 @@ const NONE: ThreadVm = { status: "none" }
 interface Screen {
   readonly threadId: string
   readonly socket: Socket
-  pending: Array<Uint8Array>
-  pendingSize: number
-  timer: ReturnType<typeof setTimeout> | undefined
+  unread: Array<Uint8Array>
+  readFrom: number
+  unreadSize: number
+  ended: boolean
+  readers: number
+  wake: (() => void) | undefined
+  batch: ReturnType<typeof setTimeout> | undefined
+  lease: Fiber.Fiber<void> | undefined
+}
+
+const SCREEN_CLOSED: VmScreenChunk = { status: "closed" }
+
+const takeUnread = (screen: Screen) => {
+  const parts: Array<Uint8Array> = []
+  let size = 0
+  for (const chunk of screen.unread) {
+    const room = SCREEN_READ_MAX - size
+    if (room <= 0) break
+    const part = chunk.length > room ? chunk.subarray(0, room) : chunk
+    parts.push(part)
+    size += part.length
+  }
+  return Buffer.concat(parts, size)
+}
+
+const acknowledge = (screen: Screen, offset: number) => {
+  let drop = offset - screen.readFrom
+  if (drop < 0 || drop > screen.unreadSize) return false
+  screen.readFrom = offset
+  screen.unreadSize -= drop
+  while (drop > 0) {
+    const first = screen.unread[0]!
+    if (first.length <= drop) {
+      screen.unread.shift()
+      drop -= first.length
+    } else {
+      screen.unread[0] = first.subarray(drop)
+      drop = 0
+    }
+  }
+  if (screen.socket.isPaused() && screen.unreadSize < SCREEN_UNREAD_MAX / 2) screen.socket.resume()
+  return true
 }
 
 const toVmError = (error: { readonly message: string }) => new VmError({ message: error.message })
+
+const BOT_OWNER_PREFIX = "bot-"
+
+const botOwnerOf = (projectId: string) => `${BOT_OWNER_PREFIX}${projectId}`
+
+const botProjectIdOf = (owner: string) =>
+  owner.startsWith(BOT_OWNER_PREFIX) ? owner.slice(BOT_OWNER_PREFIX.length) : null
+
+const releasedEventOf = (event: typeof PushEvent.Encoded) => {
+  if (event.type === "thread.removed") return { kind: "removed" as const, threadId: event.id }
+  if (event.type === "thread.updated" && event.thread.status === "archived") {
+    return { kind: "archived" as const, threadId: event.thread.id, projectId: event.thread.projectId }
+  }
+  return undefined
+}
 
 const endGracefully = (socket: Socket) =>
   Effect.callback<void>((resume) => {
@@ -199,6 +259,8 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
     const broadcast = yield* PushBroadcast
     const settings = yield* Settings
     const boatService = yield* Effect.serviceOption(Boat)
+    const threadsService = yield* Effect.serviceOption(Threads)
+    const projectsService = yield* Effect.serviceOption(Projects)
 
     const vms = new Map<string, ThreadVm>()
     const creations = new Map<string, Deferred.Deferred<ThreadVm>>()
@@ -207,7 +269,6 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
     const handBacks = new Map<string, Deferred.Deferred<void>>()
     const screens = new Map<string, Screen>()
     const openingScreens = new Set<string>()
-    const ownedScreens = new WeakMap<ScreenOwner, Set<string>>()
     const experimental = yield* settings.get.pipe(
       Effect.map((value) => value.experimental),
       Effect.orElseSucceed(() => defaultSettings.experimental),
@@ -223,21 +284,64 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
     const profileSaves = yield* Semaphore.make(1)
     const boatMapLock = yield* Semaphore.make(1)
 
-    const current = (threadId: string) => vms.get(threadId) ?? NONE
+    const current = (owner: string) => vms.get(owner) ?? NONE
 
     const runFork = Effect.runForkWith(yield* Effect.context<never>())
-    const publishUnsafe = (event: PushEvent) => runFork(events.publish(event))
 
-    const setVm = (threadId: string, vm: ThreadVm) =>
-      Effect.suspend(() => {
-        if (vm.status === "none") vms.delete(threadId)
-        else vms.set(threadId, vm)
+    const isBotProject = (projectId: string): Effect.Effect<boolean> =>
+      Option.match(projectsService, {
+        onNone: () => Effect.succeed(false),
+        onSome: (projects) =>
+          projects.get(projectId).pipe(
+            Effect.map((project) => project.kind === "bot"),
+            Effect.catch(() => Effect.succeed(false)),
+          ),
+      })
+
+    const ownerOf = (threadId: string): Effect.Effect<string> => {
+      if (Option.isNone(threadsService) || Option.isNone(projectsService)) return Effect.succeed(threadId)
+      const threads = threadsService.value
+      const projects = projectsService.value
+      return threads.get(threadId).pipe(
+        Effect.flatMap((thread) =>
+          projects
+            .get(thread.projectId)
+            .pipe(Effect.map((project) => (project.kind === "bot" ? botOwnerOf(project.id) : threadId))),
+        ),
+        Effect.catch(() => Effect.succeed(threadId)),
+      )
+    }
+
+    const activeThreadsOfBot = (projectId: string): Effect.Effect<ReadonlyArray<string>> =>
+      Option.match(threadsService, {
+        onNone: () => Effect.succeed([]),
+        onSome: (threads) =>
+          threads.list.pipe(
+            Effect.map((all) =>
+              all.filter((thread) => thread.projectId === projectId && thread.status !== "archived").map((t) => t.id),
+            ),
+            Effect.catch(() => Effect.succeed([])),
+          ),
+      })
+
+    const setVm = (owner: string, vm: ThreadVm) =>
+      Effect.gen(function* () {
+        if (vm.status === "none") vms.delete(owner)
+        else vms.set(owner, vm)
         if (!(vm.status === "running" && vm.control === "user")) {
-          const handBack = handBacks.get(threadId)
-          handBacks.delete(threadId)
+          const handBack = handBacks.get(owner)
+          handBacks.delete(owner)
           if (handBack) Deferred.doneUnsafe(handBack, Exit.void)
         }
-        return events.publish({ type: "vm.updated", threadId, vm })
+        const botProjectId = botProjectIdOf(owner)
+        if (botProjectId === null) {
+          yield* events.publish({ type: "vm.updated", threadId: owner, vm })
+          return
+        }
+        const activeThreads = yield* activeThreadsOfBot(botProjectId)
+        yield* Effect.forEach(activeThreads, (threadId) => events.publish({ type: "vm.updated", threadId, vm }), {
+          discard: true,
+        })
       })
 
     const sbxClientEffect = readLogin(source).pipe(Effect.map(sbxClient), Effect.mapError(toVmError))
@@ -245,6 +349,8 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
       onNone: () => Effect.fail(new VmError({ message: "Boat is not available in this build." })),
       onSome: (boat) => boat.client.pipe(Effect.mapError(toVmError)),
     })
+    const hostSandbox = Option.match(boatService, { onNone: () => undefined, onSome: (boat) => boat.hostSandbox })
+    const stopsWithVm = (sandboxId: string) => sandboxId !== hostSandbox
     const clientFor = (vmProvider: VmProvider): Effect.Effect<SandboxClient, VmError> =>
       vmProvider === "boat" ? boatClientEffect : sbxClientEffect
 
@@ -446,6 +552,7 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
 
     const boatStart = (boat: BoatClient, threadId: string, size: string) =>
       Effect.gen(function* () {
+        if (hostSandbox !== undefined) return { id: hostSandbox, fresh: false }
         const map = yield* readBoatMap
         const existing = map[threadId]
         if (existing !== undefined) {
@@ -490,7 +597,7 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
         return {
           sandboxId: started.id,
           profile: "off" as VmProfile,
-          dispose: Effect.ignore(boat.stop(started.id)),
+          dispose: stopsWithVm(started.id) ? Effect.ignore(boat.stop(started.id)) : Effect.void,
         }
       })
 
@@ -498,6 +605,14 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
       Effect.gen(function* () {
         const sbx = yield* sbxClientEffect
         const sandbox = yield* sbx.create(template, configuredEnv).pipe(Effect.mapError(toVmError))
+        yield* sbx.exec(sandbox.id, { script: COPY_ONLY_CLIPBOARD_SCRIPT, timeoutSeconds: 10 }).pipe(
+          Effect.flatMap((result) =>
+            result.exitCode === 0 ? Effect.void : Effect.fail(`exit code ${result.exitCode}`),
+          ),
+          Effect.catch((cause) =>
+            Effect.logWarning("tiny vm: selected text may still reach the host clipboard", String(cause)),
+          ),
+        )
         yield* runSetupScript(sbx, sandbox.id).pipe(Effect.tapError(() => Effect.ignore(sbx.remove(sandbox.id))))
         const profile = yield* prepareProfile(threadId, sbx, sandbox.id)
         return { sandboxId: sandbox.id, profile, dispose: Effect.ignore(sbx.remove(sandbox.id)) }
@@ -591,7 +706,7 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
             Effect.catch((error) => Effect.logWarning("tiny vm: profile save on stop failed", error.message)),
           )
         }
-        if (vm.status === "running" && vm.provider === "boat") {
+        if (vm.status === "running" && vm.provider === "boat" && stopsWithVm(vm.sandboxId)) {
           const stopped = yield* boatClientEffect.pipe(
             Effect.flatMap((boat) => boat.stop(vm.sandboxId)),
             Effect.as(true),
@@ -653,10 +768,11 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
         )
       })
 
-    const setControl = (threadId: string, control: VmControl) =>
+    const setControl = (threadId: string, control: VmControl, request?: string) =>
       Effect.suspend((): Effect.Effect<ThreadVm> => {
         const vm = current(threadId)
         if (vm.status !== "running") return Effect.succeed(vm)
+        const keptRequest = request ?? (vm.control === "user" ? vm.request : undefined)
         const next: ThreadVm =
           control === "user"
             ? {
@@ -667,6 +783,7 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
                 profile: vm.profile,
                 control: "user",
                 agentWaiting: (waiting.get(threadId) ?? 0) > 0,
+                ...(keptRequest === undefined ? {} : { request: keptRequest }),
               }
             : {
                 status: "running",
@@ -732,9 +849,22 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
         }
         yield* waitForHandBack(threadId)
         if (current(threadId).status !== "running") {
-          return yield* new VmError({ message: "The user stopped the VM. Call the tool again to start a fresh one." })
+          return yield* new VmError({ message: STOPPED_BY_USER })
         }
         return "handedBack" as const
+      })
+
+    const handOver = (threadId: string, request: string) =>
+      Effect.gen(function* () {
+        yield* ensureRunning(threadId)
+        yield* setControl(threadId, "user", request)
+        yield* Effect.suspend(() => {
+          const vm = current(threadId)
+          return vm.status === "running" && vm.control === "user" ? waitForHandBack(threadId) : Effect.void
+        })
+        if (current(threadId).status !== "running") {
+          return yield* new VmError({ message: STOPPED_BY_USER })
+        }
       })
 
     const screenshot = (threadId: string) =>
@@ -962,35 +1092,36 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
 
     const host: Effect.Effect<VmHostStatus> = Effect.suspend(() => (provider === "boat" ? boatHost : sbxHost))
 
-    const flush = (streamId: string, screen: Screen) => {
-      clearTimeout(screen.timer)
-      screen.timer = undefined
-      if (screen.pendingSize === 0) return
-      const data = Buffer.concat(screen.pending)
-      screen.pending = []
-      screen.pendingSize = 0
-      publishUnsafe({ type: "vm.screen.data", streamId, data })
+    const wakeReader = (screen: Screen) => {
+      clearTimeout(screen.batch)
+      screen.batch = undefined
+      const wake = screen.wake
+      screen.wake = undefined
+      wake?.()
     }
 
-    const buffer = (streamId: string, screen: Screen, data: Uint8Array) => {
+    const received = (screen: Screen, data: Uint8Array) => {
       if (data.length === 0) return
-      screen.pending.push(data)
-      screen.pendingSize += data.length
-      if (screen.pendingSize >= FLUSH_SIZE) flush(streamId, screen)
-      else screen.timer ??= setTimeout(() => flush(streamId, screen), FLUSH_INTERVAL_MS)
+      screen.unread.push(data)
+      screen.unreadSize += data.length
+      if (screen.unreadSize >= SCREEN_UNREAD_MAX) screen.socket.pause()
+      if (screen.unreadSize >= SCREEN_READ_MAX) wakeReader(screen)
+      else if (screen.wake !== undefined) screen.batch ??= setTimeout(() => wakeReader(screen), SCREEN_BATCH_MS)
     }
 
     const unwatchedByUser = (threadId: string) => {
       const vm = current(threadId)
-      const watched = [...screens.values()].some((other) => other.threadId === threadId)
-      return !watched && vm.status === "running" && vm.control === "user"
+      const watched = [...screens.values()].some((other) => other.threadId === threadId && !other.ended)
+      return !watched && vm.status === "running" && vm.control === "user" && vm.request === undefined
     }
 
-    const screenClosed = (streamId: string, screen: Screen, owner: ScreenOwner) => {
-      flush(streamId, screen)
+    const finishScreen = (streamId: string) => {
+      const screen = screens.get(streamId)
+      if (screen === undefined) return
       screens.delete(streamId)
-      ownedScreens.get(owner)?.delete(streamId)
-      publishUnsafe({ type: "vm.screen.closed", streamId })
+      screen.socket.destroy()
+      wakeReader(screen)
+      if (screen.lease !== undefined) runFork(Fiber.interrupt(screen.lease))
       if (!unwatchedByUser(screen.threadId)) return
       runFork(
         Effect.sleep(HAND_BACK_GRACE).pipe(
@@ -1003,17 +1134,21 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
       )
     }
 
-    const own = (owner: ScreenOwner, streamId: string) => {
-      let owned = ownedScreens.get(owner)
-      if (owned === undefined) {
-        const streams = new Set<string>()
-        ownedScreens.set(owner, (owned = streams))
-        owner.once("destroyed", () => streams.forEach((id) => screens.get(id)?.socket.destroy()))
-      }
-      owned.add(streamId)
+    const renewLease = (streamId: string, screen: Screen) => {
+      if (screen.lease !== undefined) runFork(Fiber.interrupt(screen.lease))
+      screen.lease = runFork(
+        Effect.sleep(SCREEN_LEASE).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              screen.lease = undefined
+              finishScreen(streamId)
+            }),
+          ),
+        ),
+      )
     }
 
-    const openScreen = (threadId: string, streamId: string, owner: ScreenOwner) =>
+    const openScreen = (threadId: string, streamId: string) =>
       Effect.gen(function* () {
         if (screens.has(streamId) || openingScreens.has(streamId)) {
           return yield* new VmError({ message: `Screen stream ${streamId} is already open.` })
@@ -1030,13 +1165,68 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
           ),
           Effect.mapError(toVmError),
         )
-        const screen: Screen = { threadId, socket, pending: [], pendingSize: 0, timer: undefined }
+        const screen: Screen = {
+          threadId,
+          socket,
+          unread: [],
+          readFrom: 0,
+          unreadSize: 0,
+          ended: false,
+          readers: 0,
+          wake: undefined,
+          batch: undefined,
+          lease: undefined,
+        }
         screens.set(streamId, screen)
-        own(owner, streamId)
-        buffer(streamId, screen, head)
-        socket.on("data", (data: Buffer) => buffer(streamId, screen, data))
-        socket.once("close", () => screenClosed(streamId, screen, owner))
+        renewLease(streamId, screen)
+        received(screen, head)
+        socket.on("data", (data: Buffer) => received(screen, data))
+        socket.once("close", () => {
+          screen.ended = true
+          wakeReader(screen)
+        })
       }).pipe(Effect.ensuring(Effect.sync(() => openingScreens.delete(streamId))))
+
+    const waitForBytes = (screen: Screen) =>
+      screen.unreadSize > 0 || screen.ended
+        ? Effect.void
+        : Effect.callback<void>((resume) => {
+            wakeReader(screen)
+            const wake = () => resume(Effect.void)
+            screen.wake = wake
+            return Effect.sync(() => {
+              if (screen.wake === wake) screen.wake = undefined
+            })
+          }).pipe(Effect.timeoutOption(SCREEN_READ_WAIT), Effect.asVoid)
+
+    const readScreen = (streamId: string, offset: number): Effect.Effect<VmScreenChunk, VmError> =>
+      Effect.suspend(() => {
+        const screen = screens.get(streamId)
+        if (screen === undefined) return Effect.succeed(SCREEN_CLOSED)
+        if (!acknowledge(screen, offset)) {
+          return Effect.fail(new VmError({ message: `Screen stream ${streamId} has no bytes at ${offset}.` }))
+        }
+        return Effect.acquireUseRelease(
+          Effect.sync(() => {
+            screen.readers++
+            if (screen.lease !== undefined) runFork(Fiber.interrupt(screen.lease))
+            screen.lease = undefined
+          }),
+          () =>
+            Effect.map(waitForBytes(screen), (): VmScreenChunk => {
+              if (screens.get(streamId) !== screen) return SCREEN_CLOSED
+              if (screen.unreadSize > 0) return { status: "open", data: takeUnread(screen) }
+              if (!screen.ended) return { status: "open", data: new Uint8Array() }
+              finishScreen(streamId)
+              return SCREEN_CLOSED
+            }),
+          () =>
+            Effect.sync(() => {
+              screen.readers--
+              if (screen.readers === 0 && screens.get(streamId) === screen) renewLease(streamId, screen)
+            }),
+        )
+      })
 
     const sendScreen = (streamId: string, data: Uint8Array) =>
       Effect.sync(() => {
@@ -1044,7 +1234,7 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
         if (socket?.writable) socket.write(data)
       })
 
-    const closeScreen = (streamId: string) => Effect.sync(() => screens.get(streamId)?.socket.destroy())
+    const closeScreen = (streamId: string) => Effect.sync(() => finishScreen(streamId))
 
     const release = (threadId: string) =>
       Effect.tryPromise(() => rm(join(dataDir, PULLED_DIR, threadId), { recursive: true, force: true })).pipe(
@@ -1052,9 +1242,35 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
         Effect.andThen(stop(threadId)),
       )
 
+    const releaseDeletedBots = Option.match(projectsService, {
+      onNone: () => Effect.void,
+      onSome: (projects) =>
+        Effect.gen(function* () {
+          const existing = new Set((yield* projects.list.pipe(Effect.catch(() => Effect.succeed([])))).map((p) => p.id))
+          const owners = [...new Set([...vms.keys(), ...creations.keys()])].filter((owner) => {
+            const botId = botProjectIdOf(owner)
+            return botId !== null && !existing.has(botId)
+          })
+          yield* Effect.forEach(owners, release, { concurrency: "unbounded", discard: true })
+        }),
+    })
+
     yield* broadcast.subscribe((event) => {
-      const threadId = releasedThreadOf(event)
-      if (threadId !== undefined) runFork(release(threadId))
+      if (event.type === "projects.changed") {
+        runFork(releaseDeletedBots)
+        return
+      }
+      const released = releasedEventOf(event)
+      if (released === undefined) return
+      if (released.kind === "archived") {
+        runFork(
+          isBotProject(released.projectId).pipe(
+            Effect.flatMap((isBot) => (isBot ? Effect.void : release(released.threadId))),
+          ),
+        )
+        return
+      }
+      runFork(release(released.threadId))
     })
 
     yield* (yield* settings.changes).pipe(
@@ -1101,20 +1317,22 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
 
     return TinyVm.of({
       enabled: () => enabled,
-      get: (threadId) => Effect.sync(() => current(threadId)),
-      start,
-      stop,
-      setControl,
+      get: (threadId) => Effect.map(ownerOf(threadId), current),
+      start: (threadId, template) => Effect.flatMap(ownerOf(threadId), (owner) => start(owner, template)),
+      stop: (threadId) => Effect.flatMap(ownerOf(threadId), stop),
+      setControl: (threadId, control) => Effect.flatMap(ownerOf(threadId), (owner) => setControl(owner, control)),
+      handOver: (threadId, request) => Effect.flatMap(ownerOf(threadId), (owner) => handOver(owner, request)),
       host,
-      desktopUrl,
-      screenshot,
-      act,
-      exec,
-      dropFiles,
-      takeDropped,
-      pullFiles,
-      saveProfile,
-      openScreen,
+      desktopUrl: (threadId) => Effect.flatMap(ownerOf(threadId), desktopUrl),
+      screenshot: (threadId) => Effect.flatMap(ownerOf(threadId), screenshot),
+      act: (threadId, actions) => Effect.flatMap(ownerOf(threadId), (owner) => act(owner, actions)),
+      exec: (threadId, input) => Effect.flatMap(ownerOf(threadId), (owner) => exec(owner, input)),
+      dropFiles: (threadId, hostPaths) => Effect.flatMap(ownerOf(threadId), (owner) => dropFiles(owner, hostPaths)),
+      takeDropped: (threadId) => Effect.flatMap(ownerOf(threadId), takeDropped),
+      pullFiles: (threadId, guestPath) => Effect.flatMap(ownerOf(threadId), (owner) => pullFiles(owner, guestPath)),
+      saveProfile: (threadId) => Effect.flatMap(ownerOf(threadId), saveProfile),
+      openScreen: (threadId, streamId) => Effect.flatMap(ownerOf(threadId), (owner) => openScreen(owner, streamId)),
+      readScreen,
       sendScreen,
       closeScreen,
     })

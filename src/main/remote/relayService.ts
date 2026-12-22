@@ -1,4 +1,5 @@
 import { Duration, Effect, Option, Predicate, Schema } from "effect"
+import { type ArtifactSnapshot, ShareLink } from "../../shared/artifactShare.ts"
 import { RelayHostList, RelayMachineList } from "../../shared/relayMachines.ts"
 
 export const EXPIRED = "The sign-in link expired. Link this machine again."
@@ -32,6 +33,7 @@ const Profile = Schema.Struct({
 const SignedInOwner = Schema.Struct({ name: Schema.NullOr(Schema.String), email: Schema.NullOr(Schema.String) })
 const Tunnel = Schema.Struct({ hostname: Schema.String, connectorToken: Schema.String })
 const ServiceFailure = Schema.Struct({ error: Schema.String })
+const DeviceList = Schema.Struct({ devices: Schema.Array(Schema.Struct({ key: Schema.String, name: Schema.String })) })
 
 const forgotten = () => new RelayError({ message: "The relay service no longer knows this machine. Link it again." })
 
@@ -69,6 +71,8 @@ const succeeded = (action: string) => (answer: { status: number; body: unknown }
   answer.status < 300 ? Effect.void : Effect.fail(failed(action, answer))
 
 const linkPath = (userCode: string) => `/v1/links/${encodeURIComponent(userCode)}`
+
+const sharePath = (artifactId: string) => `/v1/shares/${encodeURIComponent(artifactId)}`
 
 export const relayService = (fetch: Fetch, serviceUrl: string) => {
   const call = (action: string, method: string, path: string, options: { body?: unknown; credential?: string }) =>
@@ -129,6 +133,24 @@ export const relayService = (fetch: Fetch, serviceUrl: string) => {
       call("sign out this device", "DELETE", "/v1/device", { credential }).pipe(
         Effect.flatMap((answer) => (answer.status === 401 ? Effect.void : succeeded("sign out this device")(answer))),
       ),
+    registerDeviceKey: (credential: string, key: string) =>
+      asAccount("register this device's key", "PUT", "/v1/device/key", credential, { key }).pipe(
+        Effect.flatMap(succeeded("register this device's key")),
+      ),
+    listDevices: (credential: string) =>
+      call("list your signed-in devices", "GET", "/v1/host/devices", { credential }).pipe(
+        Effect.flatMap((answer) =>
+          answer.status === 401 ? Effect.fail(forgotten()) : decode("list your signed-in devices", DeviceList, answer),
+        ),
+        Effect.map(({ devices }) => devices),
+      ),
+    signOutDeviceKey: (credential: string, key: string) =>
+      call("sign the device out", "DELETE", `/v1/host/devices/${encodeURIComponent(key)}`, { credential }).pipe(
+        Effect.flatMap((answer) => {
+          if (answer.status === 401) return Effect.fail(forgotten())
+          return answer.status === 404 ? Effect.void : succeeded("sign the device out")(answer)
+        }),
+      ),
     claim: (deviceCode: string) =>
       call("finish linking", "POST", "/v1/links/claim", { body: { deviceCode } }).pipe(
         Effect.flatMap((answer) => {
@@ -155,7 +177,7 @@ export const relayService = (fetch: Fetch, serviceUrl: string) => {
           answer.status === 401 ? Effect.fail(forgotten()) : decode("route the tunnel", Tunnel, answer),
         ),
       ),
-    publishPairing: (credential: string, pairing: { hosts: ReadonlyArray<string>; port: number; token: string }) =>
+    publishPairing: (credential: string, pairing: { hosts: ReadonlyArray<string>; port: number; key: string }) =>
       call("publish this machine's pairing", "PUT", "/v1/host/pairing", { body: pairing, credential }).pipe(
         Effect.flatMap((answer) => {
           if (answer.status === 401) return Effect.fail(forgotten())
@@ -179,6 +201,20 @@ export const relayService = (fetch: Fetch, serviceUrl: string) => {
     removeHost: (credential: string, id: string) =>
       asAccount("remove the machine", "DELETE", `/v1/hosts/${encodeURIComponent(id)}`, credential).pipe(
         Effect.flatMap(succeeded("remove the machine")),
+      ),
+    shareLink: (credential: string, artifactId: string) =>
+      asAccount("read the public link", "GET", sharePath(artifactId), credential).pipe(
+        Effect.flatMap((answer) =>
+          answer.status === 404 ? Effect.succeed(null) : decode("read the public link", ShareLink, answer),
+        ),
+      ),
+    publishShare: (credential: string, artifactId: string, snapshot: ArtifactSnapshot) =>
+      asAccount("publish the link", "PUT", sharePath(artifactId), credential, snapshot).pipe(
+        Effect.flatMap((answer) => decode("publish the link", ShareLink, answer)),
+      ),
+    stopSharing: (credential: string, artifactId: string) =>
+      asAccount("stop sharing", "DELETE", sharePath(artifactId), credential).pipe(
+        Effect.flatMap(succeeded("stop sharing")),
       ),
     approveLink: (credential: string, userCode: string) =>
       asAccount("approve the link", "POST", linkPath(userCode), credential).pipe(

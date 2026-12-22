@@ -18,6 +18,7 @@ export function foldEvent(message: Message, event: AgentEvent, now: string): Mes
             name: event.name,
             input: event.input,
             status: "running",
+            startedAt: now,
             ...(event.parentCallId !== undefined && { parentCallId: event.parentCallId }),
           },
         ],
@@ -32,6 +33,7 @@ export function foldEvent(message: Message, event: AgentEvent, now: string): Mes
                 output: event.output,
                 ...(event.fullOutputBytes !== undefined && { fullOutputBytes: event.fullOutputBytes }),
                 status: event.isError ? "error" : "done",
+                ...(event.denied && { denied: true }),
               }
             : part,
         ),

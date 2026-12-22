@@ -22,6 +22,8 @@ export class NotFoundError extends Schema.TaggedError<NotFoundError>()("NotFound
     "artifact",
     "document",
     "whiteboard",
+    "message",
+    "checkpoint",
   ]),
   id: Schema.String,
 }) {
@@ -38,11 +40,27 @@ export class ProjectPathTakenError extends Schema.TaggedError<ProjectPathTakenEr
   }
 }
 
+export class BotNameInvalidError extends Schema.TaggedError<BotNameInvalidError>()("BotNameInvalidError", {
+  name: Schema.String,
+}) {
+  override get message(): string {
+    return "A bot's name must be 1 to 64 characters on one line, with no spaces at either end"
+  }
+}
+
 export class ProjectRootInvalidError extends Schema.TaggedError<ProjectRootInvalidError>()("ProjectRootInvalidError", {
   rootPath: Schema.String,
 }) {
   override get message(): string {
     return `${this.rootPath} is not a directory`
+  }
+}
+
+export class ProjectRootDeniedError extends Schema.TaggedError<ProjectRootDeniedError>()("ProjectRootDeniedError", {
+  rootPath: Schema.String,
+}) {
+  override get message(): string {
+    return `Permission denied for ${this.rootPath}`
   }
 }
 
@@ -105,15 +123,6 @@ export class PullRequestElsewhereError extends Schema.TaggedError<PullRequestEls
   }
 }
 
-export class WorktreeTakenError extends Schema.TaggedError<WorktreeTakenError>()("WorktreeTakenError", {
-  branch: Schema.String,
-  path: Schema.String,
-}) {
-  override get message(): string {
-    return `Branch ${this.branch} already has a worktree at ${this.path}`
-  }
-}
-
 export class ThreadStartedError extends Schema.TaggedError<ThreadStartedError>()("ThreadStartedError", {
   id: Schema.String,
 }) {
@@ -147,6 +156,30 @@ export class ThreadBusyError extends Schema.TaggedError<ThreadBusyError>()("Thre
   }
 }
 
+export class WorkspaceSharedError extends Schema.TaggedError<WorkspaceSharedError>()("WorkspaceSharedError", {
+  path: Schema.String,
+}) {
+  override get message(): string {
+    return `Cannot restore files in ${this.path}: another thread is still running in this workspace. Rewind chat only, or wait for it to finish.`
+  }
+}
+
+export class CheckpointExpiredError extends Schema.TaggedError<CheckpointExpiredError>()("CheckpointExpiredError", {
+  messageId: Schema.String,
+}) {
+  override get message(): string {
+    return "The file snapshot for this turn is no longer available in git history. Rewind chat only instead."
+  }
+}
+
+export class BotChatPendingError extends Schema.TaggedError<BotChatPendingError>()("BotChatPendingError", {
+  id: Schema.String,
+}) {
+  override get message(): string {
+    return "Messages are still queued or scheduled in this conversation. Send or remove them first."
+  }
+}
+
 const busyReasons = {
   turn: "a thread is still running in it",
   shared: "another thread still uses it",
@@ -165,3 +198,11 @@ export const persistence =
   (operation: string) =>
   (cause: unknown): PersistenceError =>
     new PersistenceError({ operation, cause })
+
+export class NoWaitingDeviceError extends Schema.TaggedError<NoWaitingDeviceError>()("NoWaitingDeviceError", {
+  code: Schema.String,
+}) {
+  override get message(): string {
+    return "No waiting device shows that code"
+  }
+}

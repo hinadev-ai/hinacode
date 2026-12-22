@@ -34,7 +34,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "../ui/alert-dialog.tsx"
-import { providerLabel } from "../ProviderIcon.tsx"
+import { providerLabel, providerSignInHint } from "../ProviderIcon.tsx"
 import { SettingsPanelSection } from "./SettingsSection.tsx"
 import { RenameDialog } from "../RenameDialog.tsx"
 import { Button } from "../ui/button.tsx"
@@ -52,14 +52,6 @@ import { Field, FieldContent, FieldDescription, FieldError, FieldLabel } from ".
 import { Input } from "../ui/input.tsx"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx"
 import { MoreIcon, PencilIcon, PlusIcon, RefreshIcon, TrashIcon } from "@hinacode/icons"
-
-const signedOutHint = {
-  claude: m.settings_account_signed_out_claude,
-  codex: m.settings_account_signed_out_codex,
-  muse: m.settings_account_signed_out_muse,
-  opencode: m.settings_account_signed_out_opencode,
-  magpie: m.settings_account_signed_out_magpie,
-} satisfies Record<ProviderId, () => string>
 
 const addsAccounts = Schema.is(AccountProviderId)
 
@@ -100,32 +92,18 @@ type RowDialog = "rename" | "remove"
 
 function useRowDialog() {
   const [dialog, setDialog] = useState<RowDialog | null>(null)
-  const [queued, setQueued] = useState<RowDialog | null>(null)
   return {
     dialog,
-    queue: setQueued,
-    onMenuOpenChangeComplete: (open: boolean) => {
-      if (open || !queued) return
-      setDialog(queued)
-      setQueued(null)
-    },
+    openDialog: setDialog,
     onDialogOpenChange: (open: boolean) => {
       if (!open) setDialog(null)
     },
   }
 }
 
-function AccountActions({
-  name,
-  onMenuOpenChangeComplete,
-  children,
-}: {
-  name: string
-  onMenuOpenChangeComplete: (open: boolean) => void
-  children: ReactNode
-}) {
+function AccountActions({ name, children }: { name: string; children: ReactNode }) {
   return (
-    <DropdownMenu onOpenChangeComplete={onMenuOpenChangeComplete}>
+    <DropdownMenu>
       <DropdownMenuTrigger
         render={<Button variant="ghost" size="icon-sm" aria-label={m.settings_account_actions({ name })} />}
       >
@@ -151,7 +129,7 @@ function DefaultAccountRow({ provider }: { provider: ProviderId }) {
   const environment = useSettingsEnvironment()
   const name = useDefaultAccountName(environment, provider)
   const updateSettings = useAtomSet(updateSettingsAtom(environment), { mode: "promise" })
-  const { dialog, queue, onMenuOpenChangeComplete, onDialogOpenChange } = useRowDialog()
+  const { dialog, openDialog, onDialogOpenChange } = useRowDialog()
 
   const rename = async (next: string) => {
     const stored = next === m.account_default() ? null : next
@@ -164,8 +142,8 @@ function DefaultAccountRow({ provider }: { provider: ProviderId }) {
         {name}
       </span>
       <AccountStatus provider={provider} account={null} />
-      <AccountActions name={name} onMenuOpenChangeComplete={onMenuOpenChangeComplete}>
-        <RenameItem onClick={() => queue("rename")} />
+      <AccountActions name={name}>
+        <RenameItem onClick={() => openDialog("rename")} />
       </AccountActions>
       <RenameDialog name={name} onRename={rename} open={dialog === "rename"} onOpenChange={onDialogOpenChange} />
     </li>
@@ -177,7 +155,7 @@ function AccountRow({ account }: { account: AgentProfile }) {
   const status = useAtomValue(accountAtom(environment, account.provider, account.id))
   const refreshStatus = useAtomRefresh(accountAtom(environment, account.provider, account.id))
   const renameAccount = useAtomSet(renameAccountAtom(environment), { mode: "promise" })
-  const { dialog, queue, onMenuOpenChangeComplete, onDialogOpenChange } = useRowDialog()
+  const { dialog, openDialog, onDialogOpenChange } = useRowDialog()
   const signedOut = AsyncResult.isSuccess(status) && status.value.type === "signedOut"
 
   return (
@@ -187,20 +165,20 @@ function AccountRow({ account }: { account: AgentProfile }) {
           {account.name}
         </span>
         <AccountStatus provider={account.provider} account={account} />
-        <AccountActions name={account.name} onMenuOpenChangeComplete={onMenuOpenChangeComplete}>
-          <RenameItem onClick={() => queue("rename")} />
-          <DropdownMenuItem variant="destructive" onClick={() => queue("remove")}>
+        <AccountActions name={account.name}>
+          <RenameItem onClick={() => openDialog("rename")} />
+          <DropdownMenuItem variant="destructive" onClick={() => openDialog("remove")}>
             <TrashIcon aria-hidden />
             {m.settings_account_remove()}
           </DropdownMenuItem>
         </AccountActions>
       </div>
       <div className="flex min-w-0 flex-col gap-1 pb-1 pl-31">
-        <p className="font-mono text-xs break-all text-muted-foreground">{account.configDir}</p>
+        <p className="font-mono text-xs wrap-anywhere text-muted-foreground">{account.configDir}</p>
         {signedOut && (
           <div className="flex min-w-0 flex-col items-start gap-1 text-xs">
             <span className="text-muted-foreground">{m.settings_account_sign_in_terminal()}</span>
-            <code className="max-w-full rounded-md bg-muted px-2 py-1 font-mono break-all select-all">
+            <code className="max-w-full rounded-md bg-muted px-2 py-1 font-mono wrap-anywhere select-all">
               {loginCommand(account.provider, { dir: account.configDir, binary: account.binary })}
             </code>
             <Button variant="ghost" size="xs" className="-ml-2" onClick={refreshStatus}>
@@ -281,7 +259,7 @@ function describeAccount(provider: ProviderId, account: AgentAccount, cliLogin: 
     case "external":
       return m.settings_account_external({ service: account.service })
     case "signedOut":
-      return cliLogin ? signedOutHint[provider]() : m.settings_account_signed_out()
+      return cliLogin ? providerSignInHint[provider]() : m.settings_account_signed_out()
   }
 }
 

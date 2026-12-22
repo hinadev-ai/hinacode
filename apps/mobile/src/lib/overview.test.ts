@@ -1,7 +1,7 @@
 import type { LinearIssue, PullRequest, PullRequestLink, Thread } from "@shared/domain.ts"
 import { expect, it } from "vitest"
 import type { Remote } from "@/stores/pull-requests"
-import { pullRequestOverview, pullRequestReference, sortIssues } from "./overview"
+import { matchesOverviewQuery, pullRequestOverview, pullRequestReference, sortIssues } from "./overview"
 
 const NOW = new Date(2026, 10, 8, 15).getTime()
 
@@ -144,3 +144,19 @@ it("trusts GitHub's mergeability over the watch snapshot unless GitHub has not c
   expect(stale.open.map((row) => row.progress)).toStrictEqual(["readyToMerge"])
   expect(pending.attention.map((row) => row.needs)).toStrictEqual([["conflicts"]])
 })
+
+it("matches the overview search against title, number, author, branch, repository and thread", () => {
+  const row = {
+    url: pr(42),
+    threadId: "t1",
+    pullRequest: { number: 42, title: "Fix login redirect", author: "dana", headRefName: "fix/login" } as PullRequest,
+    error: null,
+    needs: [],
+    progress: null,
+  }
+  for (const query of ["", "LOGIN", "#42", "dana", "fix/login", "acme/app", "sidebar"])
+    expect(matchesOverviewQuery(row, "Sidebar polish", query)).toBe(true)
+  expect(matchesOverviewQuery(row, "Sidebar polish", "billing")).toBe(false)
+  expect(matchesOverviewQuery({ ...row, pullRequest: null }, undefined, "acme/app #42")).toBe(true)
+})
+

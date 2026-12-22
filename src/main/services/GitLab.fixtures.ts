@@ -380,3 +380,63 @@ export const notes4344 = [
     position: null,
   },
 ]
+
+export const openMergeRequests = [
+  {
+    iid: 4659,
+    title: "feat(minder): fetch and save the policy snapshot of a project",
+    state: "opened",
+    draft: false,
+    has_conflicts: false,
+    detailed_merge_status: "not_approved",
+    sha: "e5138e28df3f033ed83b550646c57a7bd12b80de",
+    web_url: "https://gitlab.com/gitlab-org/cli/-/merge_requests/4659",
+    source_branch: "634678-fetch-tool-call-snapshot",
+    target_branch: "main",
+    merged_at: null,
+    created_at: "2026-12-06T22:37:52.385Z",
+    updated_at: "2026-12-06T23:24:00.959Z",
+    merge_when_pipeline_succeeds: false,
+    user_notes_count: 5,
+    author: { username: "jeanvdw", name: "Jean van der Walt" },
+    reviewers: [{ username: "GitLabDuo" }],
+  },
+  {
+    iid: 4658,
+    title: "feat(artifact-central): rename glab artifact-registry command",
+    state: "opened",
+    draft: true,
+    has_conflicts: false,
+    detailed_merge_status: "requested_changes",
+    sha: "39d7c06ff326348bceb7986187c957b4570547e5",
+    web_url: "https://gitlab.com/gitlab-org/cli/-/merge_requests/4658",
+    source_branch: "trizzi/2072-artifact-central-command",
+    target_branch: "main",
+    merged_at: null,
+    created_at: "2026-12-06T14:46:40.106Z",
+    updated_at: "2026-12-07T00:14:28.914Z",
+    merge_when_pipeline_succeeds: false,
+    user_notes_count: 11,
+    author: { username: "redsky6669", name: "Kal El" },
+    reviewers: [{ username: "GitLabDuo" }, { username: "kjamoralin" }],
+  },
+]
+
+export const commits4657 = [
+  {
+    id: "5e4d9bd03b299bed38d470d51ab84a4cb52368ef",
+    title: "fix(iostreams): log invalid COLUMNS values via dbg.Debugf",
+    author_name: "Anudeep",
+    committed_date: "2026-12-06T20:35:02.000+05:30",
+    authored_date: "2026-12-06T20:35:02.000+05:30",
+    web_url: "https://gitlab.com/gitlab-org/cli/-/commit/5e4d9bd03b299bed38d470d51ab84a4cb52368ef",
+  },
+  {
+    id: "5b291d4584e0153e0bf949bfa66fdb5d131ad6c6",
+    title: "feat(iostreams): respect COLUMNS environment variable for terminal width",
+    author_name: "Anudeep",
+    committed_date: "2026-12-06T18:41:37.000+05:30",
+    authored_date: "2026-12-06T18:41:37.000+05:30",
+    web_url: "https://gitlab.com/gitlab-org/cli/-/commit/5b291d4584e0153e0bf949bfa66fdb5d131ad6c6",
+  },
+]

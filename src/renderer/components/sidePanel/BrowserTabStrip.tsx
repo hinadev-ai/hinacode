@@ -3,6 +3,8 @@ import type { KeyboardEvent } from "react"
 import { flushSync } from "react-dom"
 import type { Thread } from "../../../shared/domain.ts"
 import { m } from "../../paraglide/messages.js"
+import { keepSelectedTabInView } from "../../lib/keepSelectedTabInView.ts"
+import { scrollIntoViewNearest } from "../../lib/scrollIntoViewNearest.ts"
 import { type BrowserTab, selectBrowserTabs, useBrowserTabs } from "../../stores/browserTabs.ts"
 import { Button } from "../ui/button.tsx"
 import { CloseIcon, GlobeIcon, PlusIcon } from "@hinacode/icons"
@@ -48,6 +50,7 @@ export function BrowserTabStrip({ thread }: { thread: Thread }) {
     <div className="flex min-w-0 flex-1 items-center gap-1">
       {/* oxlint-disable-next-line jsx-a11y/interactive-supports-focus -- in the WAI-ARIA tabs pattern the tabs take focus, not the list. */}
       <div
+        ref={keepSelectedTabInView}
         role="tablist"
         aria-label={m.browser_tabs()}
         onKeyDown={onKeyDown}
@@ -89,6 +92,7 @@ function Tab({ threadId, tab, selected, closable }: TabProps) {
     >
       <button
         type="button"
+        ref={selected ? scrollIntoViewNearest : undefined}
         role="tab"
         id={browserTabId(threadId, tab.id)}
         aria-selected={selected}

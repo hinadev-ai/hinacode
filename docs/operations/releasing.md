@@ -2,7 +2,7 @@
 
 Use this to publish HinaCode for macOS (arm64), Windows (x64) and Linux (x64) as a GitHub release of this repository, where installed apps pick it up as an update.
 
-The `Build` workflow builds macOS on a Blacksmith macOS runner, and Linux and Windows on `ubuntu-latest` in the `electronuserland/builder:24-wine` image. A pull request that changes packaging gets unsigned builds as workflow artifacts. A `v*` tag gets a signed, notarized macOS build and a release.
+The `Build` workflow builds macOS on the self-hosted Mac mini runner, and Linux and Windows on `ubuntu-latest` in the `electronuserland/builder:24-wine` image. A pull request that changes packaging gets unsigned builds as workflow artifacts. A `v*` tag gets a signed, notarized macOS build and a release.
 
 ## Steps
 
@@ -40,6 +40,16 @@ The `Build` workflow builds macOS on a Blacksmith macOS runner, and Linux and Wi
 5. The `web` job deploys `apps/web` to `code.hinacode.app` with `wrangler deploy`, after the release is published.
 
 For a local build without signing or publishing, run `CSC_IDENTITY_AUTO_DISCOVERY=false pnpm dist -c.mac.notarize=false`. It builds for the current platform, and the output lands in `dist/`.
+
+## The oxlint plugin
+
+`packages/oxlint-plugin-hinacode` ships to npm on its own version, separate from the app's tags. Bump `version` in its `package.json`, then publish with pnpm, not npm, because only pnpm applies `publishConfig.exports`:
+
+```sh
+pnpm --filter oxlint-plugin-hinacode publish
+```
+
+`prepack` builds `dist/` first. The repository itself keeps linting with `src/` through the workspace link, so a rule change takes effect here without a build. To check a release before it goes out, run `pnpm --filter oxlint-plugin-hinacode pack`, install the tarball in a project outside this checkout, and run `oxlint` there.
 
 ## If it goes wrong
 

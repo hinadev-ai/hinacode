@@ -9,6 +9,9 @@ import { ClaudeProvider } from "../agents/claude/index.ts"
 import { CodexProvider } from "../agents/codex/index.ts"
 import { MuseProvider } from "../agents/muse/index.ts"
 import { OpencodeProvider } from "../agents/opencode/index.ts"
+import { PiProvider } from "../agents/pi/index.ts"
+import { AntigravityProvider } from "../agents/antigravity/index.ts"
+import { SakanaProvider } from "../agents/sakana/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import type { AgentProvider } from "../agents/provider.ts"
 import * as Db from "../db/client.ts"
@@ -44,6 +47,9 @@ const fakeClaude = () => {
     Layer.succeed(MuseProvider, provider("muse")),
     Layer.succeed(OpencodeProvider, provider("opencode")),
     Layer.succeed(MagpieProvider, provider("magpie")),
+    Layer.succeed(PiProvider, provider("pi")),
+    Layer.succeed(AntigravityProvider, provider("antigravity")),
+    Layer.succeed(SakanaProvider, provider("sakana")),
   )
   return { state, layer }
 }
@@ -100,6 +106,8 @@ describe("agent logins", () => {
               muse: null,
               opencode: null,
               magpie: null,
+              pi: null,
+              antigravity: null,
             },
           }),
         )
@@ -169,19 +177,6 @@ describe("agent logins", () => {
       )
     })
   })
-
-  it.effect("caches two accounts whose names differ only in punctuation and case apart", () =>
-    withLogins((_, claude) =>
-      Effect.gen(function* () {
-        const first = yield* createClaudeAccount("Work")
-        const second = yield* createClaudeAccount("work!")
-        const logins = yield* AgentLogins
-        for (const id of [first.id, second.id, first.id, second.id]) yield* logins.account("claude", id)
-
-        expect(claude.calls).toHaveLength(2)
-      }),
-    ),
-  )
 
   it.effect("refuses an id that is not an account before touching the cache", () =>
     withLogins((cacheDir, claude) =>

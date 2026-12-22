@@ -7,7 +7,9 @@ const byTag: Readonly<Record<string, (detail: string) => string>> = {
   AccountInUseError: () => m.error_account_in_use(),
   PersistenceError: () => m.error_persistence(),
   ProjectPathTakenError: () => m.error_project_path_taken(),
+  BotNameInvalidError: () => m.error_bot_name_invalid(),
   ProjectRootInvalidError: () => m.error_project_root_invalid(),
+  ProjectRootDeniedError: () => m.error_project_root_denied(),
   ProjectInWslError: () => m.error_project_in_wsl(),
   ProjectFolderNotEmptyError: () => m.error_project_folder_not_empty(),
   PullRequestUrlInvalidError: () => m.error_pull_request_url_invalid(),
@@ -22,9 +24,12 @@ const byTag: Readonly<Record<string, (detail: string) => string>> = {
   PortsError: (detail) => m.error_ports({ detail }),
   TerminalError: (detail) => m.error_terminal({ detail }),
   ThreadBusyError: () => m.error_thread_busy(),
+  BotChatPendingError: () => m.error_bot_chat_pending(),
   FsAccessError: () => m.error_fs_access(),
   FolderMissingError: () => m.error_folder_missing(),
   EnvironmentUnauthorized: () => m.error_environment_unauthorized(),
+  NoWaitingDeviceError: () => m.error_no_waiting_device(),
+  EnvironmentVersionMismatch: (name) => m.error_environment_version_mismatch({ name }),
   Defect: (detail) => m.error_unexpected({ detail }),
 }
 

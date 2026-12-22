@@ -1,7 +1,7 @@
 import { useNavigate } from "@tanstack/react-router"
 import { useEffect, useState, useTransition } from "react"
 import { toast } from "sonner"
-import type { AgentUpdate } from "../../shared/agent.ts"
+import type { AgentUpdate, ProviderId } from "../../shared/agent.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { callPromise } from "../lib/rpc.ts"
 import { m } from "../paraglide/messages.js"
@@ -15,17 +15,23 @@ const CHECK_EVERY_MS = 4 * 60 * 60_000
 export function useAgentUpdateNotices() {
   const navigate = useNavigate()
   useEffect(() => {
-    const openSettings = () => void navigate({ to: "/settings", search: { page: "providers" } })
+    const openSettings = (provider: ProviderId) =>
+      void navigate({ to: "/settings", search: { page: "providers", provider } })
     const check = () =>
       callPromise("agents.updates", undefined)
         .then((updates) => {
           const dismissed = useDismissedUpdates.getState().byProvider
           for (const update of updates) {
             if (dismissed[update.provider] === update.latest) continue
-            toast.custom((id) => <AgentUpdateNotice update={update} toastId={id} onSettings={openSettings} />, {
-              id: `agent-update:${update.provider}`,
-              duration: Infinity,
-            })
+            toast.custom(
+              (id) => (
+                <AgentUpdateNotice update={update} toastId={id} onSettings={() => openSettings(update.provider)} />
+              ),
+              {
+                id: `agent-update:${update.provider}`,
+                duration: Infinity,
+              },
+            )
           }
         })
         .catch((cause: unknown) => console.error(`Could not check for agent updates: ${errorMessage(cause)}`))

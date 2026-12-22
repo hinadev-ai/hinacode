@@ -6,7 +6,9 @@ import {
   selectInboxThreads,
   selectPinnedThreads,
   selectSnoozedThreads,
+  selectBotChat,
   selectProjectListThreads,
+  selectThreadsStartedByBot,
   useThreads,
 } from "./threads.ts"
 
@@ -30,6 +32,7 @@ const thread = (id: string, patch: Partial<Thread>): Thread => ({
   sortIndex: 0,
   pinnedAt: null,
   settledAt: null,
+  turnEndedAt: null,
   snoozedUntil: null,
   queue: [],
   scheduled: [],
@@ -85,6 +88,31 @@ test("a project's list leaves out settled threads, which the Inbox shelves", () 
     byId: { open: thread("open", {}), settled: thread("settled", { settledAt: "2026-10-14T05:00:00.000Z" }) },
   }
   expect(ids(selectProjectListThreads("p1")(settled))).toStrictEqual(["open"])
+})
+
+test("a bot has one chat, and lists the threads it started elsewhere, latest first", () => {
+  const byId = {
+    chat: thread("chat", { projectId: "bot", updatedAt: "2026-10-14T01:00:00.000Z" }),
+    archivedChat: thread("archivedChat", { projectId: "bot", status: "archived" }),
+    worker: thread("worker", { createdBy: "thread:chat", updatedAt: "2026-10-14T01:00:00.000Z" }),
+    workerOfArchived: thread("workerOfArchived", {
+      createdBy: "thread:archivedChat",
+      updatedAt: "2026-10-14T02:00:00.000Z",
+    }),
+    archivedWorker: thread("archivedWorker", { createdBy: "thread:chat", status: "archived" }),
+    sidechatWorker: thread("sidechatWorker", {
+      createdBy: "thread:sidechat",
+      updatedAt: "2026-10-14T03:00:00.000Z",
+    }),
+    unrelated: thread("unrelated", {}),
+  }
+  const sidechats = { chat: thread("sidechat", { projectId: "bot", sideOf: "chat" }) }
+  expect(selectBotChat("bot")({ byId })?.id).toBe("chat")
+  expect(ids(selectThreadsStartedByBot("bot")({ byId, sidechats }))).toStrictEqual([
+    "sidechatWorker",
+    "workerOfArchived",
+    "worker",
+  ])
 })
 
 test("awake threads are the active ones not snoozed, pinned or not, which the Dock badge counts", () => {

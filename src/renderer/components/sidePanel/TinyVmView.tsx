@@ -37,28 +37,19 @@ interface VmScreenProps {
   readonly threadId: string
   readonly vm: RunningVm
   readonly bare?: boolean
+  readonly screenId?: string
   readonly fullscreenControls?: ReactNode
   readonly onHandBack: () => void
   readonly onReconnect: () => void
   readonly drop: VmDrop
 }
 
-function DesktopOnlyVmScreen() {
-  return (
-    <div className="flex aspect-video w-full items-center justify-center rounded-md bg-muted p-6 text-center">
-      <p className="max-w-80 text-sm text-muted-foreground">{m.web_vm_screen_desktop_only()}</p>
-    </div>
-  )
-}
-
-const vmScreenKind = (vm: RunningVm) => (vm.provider === "boat" ? "boat" : inBrowser() ? "desktopOnly" : "noVnc")
+export const vmScreenKind = (vm: RunningVm) => (vm.provider === "boat" ? "boat" : "noVnc")
 
 export function VmScreen({ vm, ...rest }: VmScreenProps) {
   switch (vmScreenKind(vm)) {
     case "boat":
       return <BoatVmScreen control={vm.control} sandboxId={vm.sandboxId} {...rest} />
-    case "desktopOnly":
-      return <DesktopOnlyVmScreen />
     case "noVnc":
       return <TinyVmScreen control={vm.control} {...rest} />
   }
@@ -373,7 +364,11 @@ function Running({ threadId, vm }: { threadId: string; vm: RunningVm }) {
 
 export function ControlStatus({ vm }: { vm: RunningVm }) {
   const waiting = vm.control === "user" && vm.agentWaiting
-  const label = waiting ? m.vm_agent_waiting() : vm.control === "user" ? m.vm_control_user() : m.vm_control_agent()
+  const label = waiting
+    ? (vm.request ?? m.vm_agent_waiting())
+    : vm.control === "user"
+      ? m.vm_control_user()
+      : m.vm_control_agent()
   return (
     <p
       aria-live="polite"

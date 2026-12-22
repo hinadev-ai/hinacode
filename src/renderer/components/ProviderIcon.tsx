@@ -1,3 +1,4 @@
+import { PiIcon } from "@hinacode/icons"
 import { cn } from "cn"
 import type { ComponentType } from "react"
 import {
@@ -14,10 +15,12 @@ import type { ProviderId, Subagent } from "../../shared/agent.ts"
 import type { Thread } from "../../shared/domain.ts"
 import { modelBrand, type ModelBrand } from "../lib/modelBrand.ts"
 import { m } from "../paraglide/messages.js"
+import { AntigravityLogoIcon } from "./icons/AntigravityLogoIcon.tsx"
 import { MagpieLogoIcon } from "./icons/MagpieLogoIcon.tsx"
 import { MistralLogoIcon } from "./icons/MistralLogoIcon.tsx"
 import { MoonshotLogoIcon } from "./icons/MoonshotLogoIcon.tsx"
 import { OpencodeLogoIcon } from "./icons/OpencodeLogoIcon.tsx"
+import { SakanaLogoIcon } from "./icons/SakanaLogoIcon.tsx"
 
 type MarkIcon = ComponentType<{ className?: string; "aria-hidden"?: boolean }>
 interface Mark {
@@ -31,6 +34,9 @@ const providerMarks = {
   muse: { Icon: RiMetaFill, color: "text-provider-muse" },
   opencode: { Icon: OpencodeLogoIcon, color: "text-provider-opencode" },
   magpie: { Icon: MagpieLogoIcon, color: "text-provider-magpie" },
+  pi: { Icon: PiIcon, color: "text-provider-pi" },
+  antigravity: { Icon: AntigravityLogoIcon, color: "text-provider-antigravity" },
+  sakana: { Icon: SakanaLogoIcon, color: "text-provider-sakana" },
 } satisfies Record<ProviderId, Mark>
 
 const modelMarks = {
@@ -52,6 +58,20 @@ export const providerLabel = {
   muse: m.provider_muse,
   opencode: m.provider_opencode,
   magpie: m.provider_magpie,
+  pi: m.provider_pi,
+  antigravity: m.provider_antigravity,
+  sakana: m.provider_sakana,
+} satisfies Record<ProviderId, () => string>
+
+export const providerSignInHint = {
+  claude: m.settings_account_signed_out_claude,
+  codex: m.settings_account_signed_out_codex,
+  muse: m.settings_account_signed_out_muse,
+  opencode: m.settings_account_signed_out_opencode,
+  magpie: m.settings_account_signed_out_magpie,
+  pi: m.settings_account_signed_out_pi,
+  antigravity: m.settings_account_signed_out_antigravity,
+  sakana: m.settings_account_signed_out_sakana,
 } satisfies Record<ProviderId, () => string>
 
 function Mark({ mark, muted, className }: { mark: Mark; muted: boolean; className?: string }) {
@@ -91,7 +111,7 @@ export function ThreadProviderIcon({
         provider={provider}
         muted={muted}
         className={cn(
-          "-ms-1 transition-[margin] duration-150 ease-out group-hover/thread:ms-1 motion-reduce:transition-none",
+          "-ms-1 transition-transform duration-150 ease-out group-hover/thread:translate-x-2 motion-reduce:transition-none",
           className,
         )}
       />

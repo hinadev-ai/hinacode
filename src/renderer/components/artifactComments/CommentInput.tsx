@@ -9,6 +9,7 @@ import type { Project, Thread } from "../../../shared/domain.ts"
 import { mentionableThreads, threadMention } from "../../../shared/mentions.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
 import { projectsAtom } from "../../lib/rpc.ts"
+import { scrollIntoViewNearest } from "../../lib/scrollIntoViewNearest.ts"
 import { m } from "../../paraglide/messages.js"
 import { useThreads } from "../../stores/threads.ts"
 import { ProviderIcon } from "../ProviderIcon.tsx"
@@ -25,8 +26,6 @@ function useMentionableThreads(threadId: string): ReadonlyArray<Thread> {
   if (thread === undefined) return []
   return mentionableThreads(thread, Object.values(byId), projects).sameMachine
 }
-
-const scrollIntoViewNearest = (option: HTMLElement | null) => option?.scrollIntoView({ block: "nearest" })
 
 export function CommentInput({
   threadId,
@@ -58,14 +57,18 @@ export function CommentInput({
   const activeIndex = mention?.start === highlighted.start ? Math.min(highlighted.index, matches.length - 1) : 0
   const optionId = (index: number) => `${listId}-${index}`
 
+  const moveCaret = (text: string, next: number) => {
+    setCaret(next)
+    if (completionAt(text, next)?.start !== dismissedAt) setDismissedAt(null)
+  }
+
   const pick = (thread: Thread) => {
     const element = textarea.current
     if (element === null || mention === null) return
     const end = mention.end + (body[mention.end] === " " ? 1 : 0)
     element.setRangeText(`${threadMention(thread.id)} `, mention.start, end, "end")
     setBody(element.value)
-    setCaret(element.selectionStart)
-    setDismissedAt(null)
+    moveCaret(element.value, element.selectionStart)
     element.focus()
   }
 
@@ -76,7 +79,7 @@ export function CommentInput({
       try {
         await onSend(text)
         setBody("")
-        setCaret(0)
+        moveCaret("", 0)
       } catch (cause) {
         toast.error(m.comments_send_failed({ message: errorMessage(cause) }))
       }
@@ -126,9 +129,9 @@ export function CommentInput({
         aria-busy={sending || undefined}
         onChange={(event) => {
           setBody(event.target.value)
-          setCaret(event.target.selectionStart)
+          moveCaret(event.target.value, event.target.selectionStart)
         }}
-        onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
+        onSelect={(event) => moveCaret(event.currentTarget.value, event.currentTarget.selectionStart)}
         onKeyDown={onKeyDown}
         className="field-sizing-content max-h-40 min-h-7 flex-1 resize-none bg-transparent py-1 text-sm outline-none placeholder:text-muted-foreground"
       />

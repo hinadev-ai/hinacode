@@ -1,6 +1,5 @@
 # Agent tasks above the composer
 
-Status: Shipped
 Date: 2026-10-13
 
 ## Problem

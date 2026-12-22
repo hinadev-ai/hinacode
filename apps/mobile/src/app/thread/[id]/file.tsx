@@ -9,14 +9,13 @@ import { File, Paths } from "expo-file-system"
 import { Stack, useLocalSearchParams } from "expo-router"
 import { type ReactNode, useEffect, useRef, useState } from "react"
 import { FlatList, Image, Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native"
-import Animated, { useReducedMotion } from "react-native-reanimated"
 import { SafeAreaView } from "react-native-safe-area-context"
 import { SvgXml } from "react-native-svg"
 import { Failure, Loading } from "@/components/files"
+import { Flash } from "@/components/flash"
 import { Markdown } from "@/components/markdown"
 import { EmptyState, Notice, type Segment, SegmentedControl } from "@/components/ui"
 import { VideoPlayer } from "@/components/video-player"
-import { cssEase } from "@/constants/motion"
 import { mono, READABLE_WIDTH, SyntaxColors } from "@/constants/theme"
 import { useScheme, useTheme } from "@/hooks/use-theme"
 import { type CodeLine, codeLines } from "@/lib/code-lines"
@@ -241,7 +240,7 @@ function CodeView({
       }}
       renderItem={({ item, index }) => (
         <View style={styles.codeRow}>
-          {index === target && <LineFlash />}
+          {index === target && <Flash />}
           <Text
             accessibilityElementsHidden
             importantForAccessibility="no"
@@ -260,35 +259,6 @@ function CodeView({
           </Text>
         </View>
       )}
-    />
-  )
-}
-
-const fadeOut = { from: { opacity: 1 }, to: { opacity: 0 } }
-
-function LineFlash() {
-  const theme = useTheme()
-  const reduced = useReducedMotion()
-  const [visible, setVisible] = useState(true)
-  useEffect(() => {
-    if (!reduced) return
-    const timer = setTimeout(() => setVisible(false), 2000)
-    return () => clearTimeout(timer)
-  }, [reduced])
-  if (!visible) return null
-  return (
-    <Animated.View
-      style={[
-        styles.flash,
-        { backgroundColor: theme.attentionBg },
-        !reduced && {
-          animationName: fadeOut,
-          animationDuration: 1500,
-          animationDelay: 500,
-          animationFillMode: "forwards",
-          animationTimingFunction: cssEase.out,
-        },
-      ]}
     />
   )
 }
@@ -404,7 +374,6 @@ const styles = StyleSheet.create({
   markdown: { width: "100%", maxWidth: READABLE_WIDTH, alignSelf: "center", padding: PAGE_PADDING, gap: 12 },
   code: { paddingVertical: 8 },
   codeRow: { flexDirection: "row", alignItems: "flex-start", paddingHorizontal: 12 },
-  flash: { ...StyleSheet.absoluteFill, pointerEvents: "none" },
   gutter: {
     fontFamily: mono,
     fontSize: 12,

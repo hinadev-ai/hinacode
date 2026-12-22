@@ -20,7 +20,7 @@ interface TerminalsState {
   readonly byThreadId: Readonly<Record<string, ThreadTerminals>>
   readonly height: number
   readonly error: string | null
-  readonly setHeight: (height: number) => void
+  readonly setHeight: (height: number, persist?: boolean) => void
   readonly setActive: (threadId: string, id: string) => void
   readonly load: (threadId: string) => Promise<void>
   readonly show: (threadId: string, id: string) => void
@@ -111,8 +111,8 @@ export const useTerminals = create<TerminalsState>()((set, get) => {
     byThreadId: {},
     height: loadSize(HEIGHT_KEY, TERMINAL_HEIGHT_BOUNDS) ?? 280,
     error: null,
-    setHeight: (height) => {
-      saveSize(HEIGHT_KEY, height)
+    setHeight: (height, persist = true) => {
+      if (persist) saveSize(HEIGHT_KEY, height)
       set({ height })
     },
     setActive: (threadId, id) => update(threadId, () => ({ activeId: id })),

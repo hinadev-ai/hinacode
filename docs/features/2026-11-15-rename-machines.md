@@ -1,6 +1,5 @@
 # Rename machines
 
-Status: Shipped
 Date: 2026-11-15
 
 ## Problem

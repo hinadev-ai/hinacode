@@ -1,6 +1,5 @@
 # Machine resources
 
-Status: Shipped
 Date: 2026-10-25
 
 ## Problem

@@ -1,6 +1,5 @@
 # File editing and line comments
 
-Status: Shipped
 Date: 2026-10-13
 
 ## Problem

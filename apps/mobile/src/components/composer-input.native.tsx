@@ -1,5 +1,5 @@
 import { ComposerEditor, type ComposerEditorHandle, iconPaths } from "@hinacode/composer-editor"
-import { skillIconShape, slashIconShape } from "@hinacode/icons"
+import { chatIconShape, keyIconShape, skillIconShape, slashIconShape } from "@hinacode/icons"
 import { useImperativeHandle, useRef, useState } from "react"
 import { StyleSheet } from "react-native"
 import type { ComposerInputProps } from "@/components/composer-input.types"
@@ -7,7 +7,12 @@ import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
 import { composerDecorations, formatSelection, type TextFormat } from "@/lib/composer-text"
 
-const icons = { skill: iconPaths(skillIconShape), slash: iconPaths(slashIconShape) }
+const icons = {
+  secret: iconPaths(keyIconShape),
+  skill: iconPaths(skillIconShape),
+  slash: iconPaths(slashIconShape),
+  thread: iconPaths(chatIconShape),
+}
 
 const formats: readonly TextFormat[] = ["strong", "emphasis", "link"]
 const formatLabels = {
@@ -15,12 +20,14 @@ const formatLabels = {
   emphasis: "mobile_composer_format_italic",
   link: "mobile_composer_format_link",
 } as const
+const formatActions = formats.map((format) => ({ id: format, label: copy(formatLabels[format]) }))
 
 export function ComposerInput({
   ref,
   value,
   commands,
   known,
+  mentionLabels,
   selection,
   placeholder,
   style,
@@ -43,7 +50,7 @@ export function ComposerInput({
       testID={testID}
       accessibilityLabel={accessibilityLabel}
       value={value}
-      decorations={composerDecorations(value, commands, known)}
+      decorations={composerDecorations(value, commands, known, mentionLabels)}
       icons={icons}
       theme={{
         text: theme.text,
@@ -62,7 +69,7 @@ export function ComposerInput({
       paddingVertical={typeof paddingVertical === "number" ? paddingVertical : undefined}
       style={{ minHeight, maxHeight }}
       selection={formatted ?? selection}
-      formatActions={formats.map((format) => ({ id: format, label: copy(formatLabels[format]) }))}
+      formatActions={formatActions}
       onFormat={(action, range) => {
         const next = formatSelection(value, range, action as TextFormat)
         setFormatted(next.selection)

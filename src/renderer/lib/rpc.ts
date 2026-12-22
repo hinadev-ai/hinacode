@@ -1,6 +1,7 @@
 import { Duration, Effect, Option, Schedule, Schema } from "effect"
 import { AsyncResult, Atom } from "effect/reactivity"
 import { ProviderId } from "../../shared/agent.ts"
+import type { ArtifactSnapshot } from "../../shared/artifactShare.ts"
 import {
   PushEvent,
   type RpcMethod,
@@ -10,11 +11,10 @@ import {
   transcriptThreadId,
 } from "../../shared/contract.ts"
 import { looksLikeDirectoryPath } from "../../shared/directoryPath.ts"
-import type { Thread } from "../../shared/domain.ts"
+import type { BotItem, SandboxProvider, Thread } from "../../shared/domain.ts"
 import { PULL_REQUEST_REFRESH } from "../../shared/github.ts"
 import { msUntilNextReset } from "../../shared/planLimits.ts"
 import { pullRequestAttention } from "../../shared/threadStatus.ts"
-import { m } from "../paraglide/messages.js"
 
 export class RpcError extends Schema.TaggedError<RpcError>()("RpcError", {
   tag: Schema.String,
@@ -52,7 +52,7 @@ export const callPromise = <M extends RpcMethod>(method: M, payload: RpcRequest<
 const decodePushEvent = Schema.decodeUnknownSync(PushEvent)
 const decodeTranscriptAddress = Schema.decodeUnknownOption(
   Schema.Union([
-    Schema.Struct({ type: Schema.Literal("thread.event"), threadId: Schema.String }),
+    Schema.Struct({ type: Schema.Literals(["thread.event", "transcript.truncated"]), threadId: Schema.String }),
     Schema.Struct({
       type: Schema.Literals(["message.created", "message.updated"]),
       message: Schema.Struct({ threadId: Schema.String }),
@@ -103,18 +103,91 @@ export const familyOf = <Args extends ReadonlyArray<unknown>, A extends object>(
   return (...args: Args) => family(JSON.stringify(args))
 }
 
-export const projectsAtom = Atom.make(
-  call("projects.list", undefined).pipe(
-    Effect.map((projects) =>
-      projects.map((project) => (project.kind === "chats" ? { ...project, name: m.sidebar_chats() } : project)),
-    ),
-  ),
-).pipe(Atom.keepAlive)
+export const projectsAtom = Atom.make(call("projects.list", undefined)).pipe(Atom.keepAlive)
+
+export const projectRepoConfigAtom = Atom.family((projectId: string) =>
+  Atom.make(call("projects.repoConfig", { id: projectId })),
+)
+
+export const botProjectsAtom = Atom.make((get) =>
+  AsyncResult.getOrElse(get(projectsAtom), () => []).filter((project) => project.kind === "bot"),
+)
 
 type InEnvironment<T> = T & { readonly environment: EnvironmentId }
 
+export const botItemsAtom = familyOf((environment: EnvironmentId, projectId: string) =>
+  Atom.make((get) => {
+    get.addFinalizer(
+      onPushEvent(
+        (event) =>
+          ((event.type === "bot.items.changed" && event.projectId === projectId) ||
+            event.type === "environment.status" ||
+            event.type === "environments.changed") &&
+          get.refreshSelf(),
+      ),
+    )
+    return call("bots.items", { projectId }, { environment })
+  }).pipe(Atom.keepAlive),
+)
+
+const noItems: ReadonlyArray<BotItem> = []
+
+export const askingBotsAtom = Atom.make((get): ReadonlySet<string> => {
+  const asking = new Set<string>()
+  for (const bot of get(botProjectsAtom)) {
+    const items = AsyncResult.getOrElse(get(botItemsAtom(bot.environmentId ?? null, bot.id)), () => noItems)
+    if (items.some((item) => item.status === "needs_you")) asking.add(bot.id)
+  }
+  return asking
+})
+
+export const answerBotAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"bots.answer">>) =>
+  call("bots.answer", input, { environment }).pipe(
+    Effect.tap(() => Atom.refresh(botItemsAtom(environment, input.projectId))),
+  ),
+)
+
+export const botConnectorsAtom = familyOf((environment: EnvironmentId, projectId: string) =>
+  Atom.make((get) => {
+    get.addFinalizer(
+      onPushEvent(
+        (event) => event.type === "bot.connectors.changed" && event.projectId === projectId && get.refreshSelf(),
+      ),
+    )
+    return call("bots.connectors", { projectId }, { environment })
+  }).pipe(Atom.keepAlive),
+)
+
+export const connectBotAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"bots.connect">>) =>
+  call("bots.connect", input, { environment }).pipe(
+    Effect.tap(() => Atom.refresh(botConnectorsAtom(environment, input.projectId))),
+  ),
+)
+
+export const disconnectBotAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"bots.disconnect">>) =>
+  call("bots.disconnect", input, { environment }).pipe(
+    Effect.tap(() => Atom.refresh(botConnectorsAtom(environment, input.projectId))),
+  ),
+)
+
+export const allowBotSenderAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"bots.allow">>) =>
+  call("bots.allow", input, { environment }).pipe(
+    Effect.tap(() => Atom.refresh(botConnectorsAtom(environment, input.projectId))),
+  ),
+)
+
+export const forgetBotSenderAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"bots.forget">>) =>
+  call("bots.forget", input, { environment }).pipe(
+    Effect.tap(() => Atom.refresh(botConnectorsAtom(environment, input.projectId))),
+  ),
+)
+
 export const createProjectAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"projects.create">>) =>
   call("projects.create", input, { environment }).pipe(Effect.tap(() => Atom.refresh(projectsAtom))),
+)
+
+export const createBotAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"projects.createBot">>) =>
+  call("projects.createBot", input, { environment }).pipe(Effect.tap(() => Atom.refresh(projectsAtom))),
 )
 
 export const cloneProjectAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"projects.clone">>) =>
@@ -152,7 +225,12 @@ export const worktreeCheckoutsAtom = Atom.make(
 )
 
 export const worktreeCheckoutStateAtom = Atom.family((id: string) =>
-  Atom.make(call("worktrees.checkoutState", { id })).pipe(Atom.makeRefreshOnSignal(windowReturnSignal)),
+  Atom.make((get) => {
+    get.addFinalizer(
+      onPushEvent((event) => event.type === "worktree.updated" && event.worktree.id === id && get.refreshSelf()),
+    )
+    return call("worktrees.checkoutState", { id })
+  }).pipe(Atom.makeRefreshOnSignal(windowReturnSignal)),
 )
 
 export const environmentsAtom = Atom.make((get) => {
@@ -168,6 +246,56 @@ export const addEnvironmentAtom = Atom.fn((input: RpcRequest<"environments.add">
   call("environments.add", input).pipe(Effect.tap(() => Atom.refresh(environmentsAtom))),
 )
 
+export const sandboxKeySecret = { boat: "boat.apiKey", instabox: "instabox.apiKey" } as const satisfies Record<
+  SandboxProvider,
+  string
+>
+
+export const sandboxAccountsAtom = Atom.make((get) => {
+  get(secretStoredAtom(null, sandboxKeySecret.boat))
+  get(secretStoredAtom(null, sandboxKeySecret.instabox))
+  return call("sandboxes.list", undefined)
+})
+
+export const sandboxOptionsAtom = Atom.family((provider: SandboxProvider) =>
+  Atom.make((get) => {
+    get(secretStoredAtom(null, sandboxKeySecret[provider]))
+    return call("sandboxes.options", { provider })
+  }),
+)
+
+export const actOnSandboxAtom = Atom.fn((input: RpcRequest<"sandboxes.act">) =>
+  call("sandboxes.act", input).pipe(
+    Effect.tap(() => Atom.refresh(sandboxAccountsAtom)),
+    Effect.tap(() => Atom.refresh(environmentsAtom)),
+    Effect.tap(() => Atom.refresh(projectsAtom)),
+    Effect.tap(() => Atom.refresh(relayMachinesAtom)),
+  ),
+)
+
+export const saveSandboxSnapshotAtom = Atom.fn((input: RpcRequest<"sandboxes.saveSnapshot">) =>
+  call("sandboxes.saveSnapshot", input).pipe(
+    Effect.tap(() => Atom.refresh(sandboxOptionsAtom(input.sandbox.provider))),
+  ),
+)
+
+export const connectSandboxMachineAtom = Atom.fn((input: RpcRequest<"sandboxes.connect">) =>
+  call("sandboxes.connect", input).pipe(
+    Effect.tap(() => Atom.refresh(sandboxAccountsAtom)),
+    Effect.tap(() => Atom.refresh(environmentsAtom)),
+    Effect.tap(() => Atom.refresh(relayMachinesAtom)),
+  ),
+)
+
+export const sandboxThreadAtom = Atom.fn((input: RpcRequest<"sandboxes.forThread">) =>
+  call("sandboxes.forThread", input).pipe(
+    Effect.tap(() => Atom.refresh(sandboxAccountsAtom)),
+    Effect.tap(() => Atom.refresh(environmentsAtom)),
+    Effect.tap(() => Atom.refresh(projectsAtom)),
+    Effect.tap(() => Atom.refresh(relayMachinesAtom)),
+  ),
+)
+
 export const removeEnvironmentAtom = Atom.fn((id: string) =>
   call("environments.remove", { id }).pipe(
     Effect.tap(() => Atom.refresh(environmentsAtom)),
@@ -181,6 +309,14 @@ export const renameEnvironmentAtom = Atom.fn((input: RpcRequest<"environments.re
 
 export const reconnectEnvironmentAtom = Atom.fn((id: string) => call("environments.reconnect", { id }))
 
+export const confirmHostAtom = Atom.fn((input: RpcRequest<"environments.confirmHost">) =>
+  call("environments.confirmHost", input).pipe(Effect.tap(() => Atom.refresh(environmentsAtom))),
+)
+
+export const repairEnvironmentAtom = Atom.fn((id: string) =>
+  call("environments.repair", { id }).pipe(Effect.tap(() => Atom.refresh(environmentsAtom))),
+)
+
 export const relayAccountAtom = Atom.make(call("relayAccount.status", undefined))
 
 const relayAccountAction = <A>(effect: Effect.Effect<A, RpcError>) =>
@@ -191,6 +327,22 @@ const relayAccountAction = <A>(effect: Effect.Effect<A, RpcError>) =>
   )
 
 export const signInRelayAtom = Atom.fn(() => relayAccountAction(call("relayAccount.signIn", undefined)))
+
+export const shareLinkAtom = Atom.family((artifactId: string) => Atom.make(call("artifactShares.get", { artifactId })))
+
+export const publishShareAtom = Atom.family((artifactId: string) =>
+  Atom.fn((snapshot: ArtifactSnapshot) =>
+    call("artifactShares.publish", { artifactId, snapshot }).pipe(
+      Effect.tap(() => Atom.refresh(shareLinkAtom(artifactId))),
+    ),
+  ),
+)
+
+export const stopSharingAtom = Atom.family((artifactId: string) =>
+  Atom.fn(() =>
+    call("artifactShares.stop", { artifactId }).pipe(Effect.tap(() => Atom.refresh(shareLinkAtom(artifactId)))),
+  ),
+)
 
 export const signOutRelayAtom = Atom.fn(() => relayAccountAction(call("relayAccount.signOut", undefined)))
 
@@ -314,6 +466,36 @@ export const branchesAtom = Atom.family((projectId: string) =>
 
 export const pullRequestsAtom = Atom.family((projectId: string) =>
   Atom.make(call("projects.pullRequests", { id: projectId })).pipe(Atom.makeRefreshOnSignal(windowReturnSignal)),
+)
+
+export const repositoryPullRequestsAtom = Atom.family((projectId: string) =>
+  Atom.make((get) => {
+    const listed = new Set<string>()
+    get.addFinalizer(
+      onPushEvent((event) => {
+        if (event.type === "github.pullRequest" && listed.has(event.url)) get.refreshSelf()
+      }),
+    )
+    return call("projects.repositoryPullRequests", { id: projectId }).pipe(
+      Effect.tap((groups) =>
+        Effect.sync(() => {
+          for (const group of groups) for (const pullRequest of group.pullRequests) listed.add(pullRequest.url)
+        }),
+      ),
+    )
+  }).pipe(Atom.makeRefreshOnSignal(windowReturnSignal)),
+)
+
+export const refreshRepositoryPullRequestsAtom = Atom.fn((projectIds: ReadonlyArray<string>) =>
+  Effect.forEach(
+    projectIds,
+    (id) =>
+      call("projects.repositoryPullRequests", { id, fresh: true }).pipe(
+        Effect.ignore,
+        Effect.andThen(Atom.refresh(repositoryPullRequestsAtom(id))),
+      ),
+    { concurrency: "unbounded", discard: true },
+  ),
 )
 
 export const pullRequestSearchAtom = familyOf((projectId: string, query: string | null) =>
@@ -528,6 +710,10 @@ export const secretStoredAtom = familyOf((environment: EnvironmentId, name: stri
   Atom.make(call("secrets.has", { name }, { environment })),
 )
 
+export const secretStorageAtom = familyOf((environment: EnvironmentId) =>
+  Atom.make(call("secrets.storage", undefined, { environment })),
+)
+
 export const threadPortsAtom = Atom.family((threadId: string) =>
   Atom.make(
     call("ports.list", { threadId }).pipe(
@@ -578,6 +764,21 @@ export const vmDesktopUrlAtom = familyOf((threadId: string, _sandboxId: string) 
 
 export const deviceHostAtom = Atom.family((threadId: string) => Atom.make(call("devices.list", { threadId })))
 
+export const deviceChecksAtom = familyOf((environment: EnvironmentId, hub: string | null) =>
+  Atom.make(call("devices.checks", hub === null ? {} : { hub }, { environment })),
+)
+
+export const deviceHubsAtom = Atom.family((environment: EnvironmentId) =>
+  Atom.make((get) => {
+    get.addFinalizer(
+      onPushEvent(
+        (event) => (event.type === "environment.status" || event.type === "environments.changed") && get.refreshSelf(),
+      ),
+    )
+    return call("devices.hubs", undefined, { environment })
+  }),
+)
+
 export const vmHostAtom = Atom.family((environment: EnvironmentId) =>
   Atom.make(call("vm.host", undefined, { environment })),
 )
@@ -627,8 +828,29 @@ export const machineResourcesAtom = Atom.family((environment: EnvironmentId) =>
 
 export const remotePairingAtom = Atom.make((get) => {
   get(settingsAtom(null))
+  get.addFinalizer(onPushEvent((event) => event.type === "remote.devices.changed" && get.refreshSelf()))
   return call("remote.pairing", undefined)
 })
+
+export const remoteDevicesAtom = Atom.make((get) => {
+  get.addFinalizer(onPushEvent((event) => event.type === "remote.devices.changed" && get.refreshSelf()))
+  return call("remote.devices", undefined)
+}).pipe(refreshInStepWhileVisible(Duration.seconds(5)))
+
+export const approveRemoteDeviceAtom = Atom.fn((code: string) =>
+  call("remote.devices.approve", { code }).pipe(Effect.tap(() => Atom.refresh(remoteDevicesAtom))),
+)
+
+export const removeRemoteDeviceAtom = Atom.fn((key: string) =>
+  call("remote.devices.remove", { key }).pipe(Effect.tap(() => Atom.refresh(remoteDevicesAtom))),
+)
+
+export const resetPairingAtom = Atom.fn(() =>
+  call("remote.resetPairing", undefined).pipe(
+    Effect.tap(() => Atom.refresh(remotePairingAtom)),
+    Effect.tap(() => Atom.refresh(remoteDevicesAtom)),
+  ),
+)
 
 export const networkAddressesAtom = Atom.family((environment: EnvironmentId) =>
   Atom.make(call("network.addresses", undefined, { environment })),
@@ -703,6 +925,15 @@ export const artifactsAtom = Atom.make((get) => {
 
 export const documentAtom = familyOf((environment: EnvironmentId, id: string) =>
   Atom.make(call("artifacts.readDocument", { id }, { environment })),
+)
+
+export const artifactPreviewAtom = familyOf(
+  (environment: EnvironmentId, id: string, version: number, scheme: "light" | "dark") =>
+    Atom.make(call("artifacts.preview", { id, scheme }, { environment })).pipe(Atom.setIdleTTL("5 minutes")),
+)
+
+export const artifactFileAtom = familyOf((environment: EnvironmentId, id: string, version: number, path: string) =>
+  Atom.make(call("artifacts.file", { id, path }, { environment })).pipe(Atom.setIdleTTL("5 minutes")),
 )
 
 export const ROUTINE_RUN_HISTORY = 200

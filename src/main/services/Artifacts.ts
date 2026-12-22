@@ -1,9 +1,13 @@
+import { randomUUID } from "node:crypto"
 import { watch } from "node:fs"
-import { mkdir } from "node:fs/promises"
+import { mkdir, readdir, readFile, rename as renameFile, rm, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import {
   ArtifactConflictError,
+  ArtifactDataConflictError,
   ArtifactError,
   type ArtifactStore,
+  type DataWrite,
   DOCUMENT_ENTRY,
   isArtifactId,
   openArtifactStore,
@@ -14,21 +18,35 @@ import {
 import { Context, Effect, Layer, Schema } from "effect"
 import type {
   Artifact,
+  ArtifactPreview,
+  ArtifactRecord,
+  DataReadRequest,
+  DataWriteRequest,
+  DataWriteResult,
   DocumentContent,
   DocumentSaveResult,
   WhiteboardContent,
   WhiteboardSaveResult,
   WhiteboardScene,
 } from "../../shared/artifact.ts"
+import { documentOutline } from "../../shared/documentOutline.ts"
+import { pageSummary } from "../../shared/pageSummary.ts"
+import { whiteboardPreview } from "../../shared/whiteboardThumbnail.ts"
+import type { ArtifactScreenshot } from "./ArtifactInspector.ts"
 import { decodeDataUrl } from "./Attachments.ts"
 import { NotFoundError } from "./errors.ts"
 import { Events } from "./Events.ts"
 
 const MANIFEST = "artifact.json"
 const FEEDBACK = "feedback.json"
+const DATA = "data.json"
 const ANNOUNCE_DEBOUNCE_MS = 50
 
 export class DocumentImageError extends Schema.TaggedError<DocumentImageError>()("DocumentImageError", {
+  message: Schema.String,
+}) {}
+
+export class ArtifactDataError extends Schema.TaggedError<ArtifactDataError>()("ArtifactDataError", {
   message: Schema.String,
 }) {}
 
@@ -41,6 +59,11 @@ export class Artifacts extends Context.Service<
     readonly list: Effect.Effect<ReadonlyArray<Artifact>>
     readonly file: (id: string, path: string) => Effect.Effect<ArtifactFileBytes | null>
     readonly preview: (id: string, path: string) => Effect.Effect<{ readonly dataUrl: string }, NotFoundError>
+    readonly artifactPreview: (
+      id: string,
+      scheme: "light" | "dark",
+      capture?: (entry: string) => Effect.Effect<ArtifactScreenshot | null>,
+    ) => Effect.Effect<ArtifactPreview, NotFoundError>
     readonly remove: (id: string) => Effect.Effect<void, NotFoundError>
     readonly readDocument: (id: string) => Effect.Effect<DocumentContent, NotFoundError>
     readonly saveDocument: (input: {
@@ -61,6 +84,10 @@ export class Artifacts extends Context.Service<
       readonly id: string
       readonly dataUrl: string
     }) => Effect.Effect<{ readonly path: string }, NotFoundError | DocumentImageError>
+    readonly readData: (
+      input: DataReadRequest,
+    ) => Effect.Effect<ReadonlyArray<ArtifactRecord>, NotFoundError | ArtifactDataError>
+    readonly writeData: (input: DataWriteRequest) => Effect.Effect<DataWriteResult, NotFoundError | ArtifactDataError>
   }
 >()("hinacode/Artifacts") {}
 
@@ -69,12 +96,15 @@ const ownerOf = (name: string | null, expected: string) => {
   return file === expected && rest.length === 0 && isArtifactId(id) ? id : undefined
 }
 
+const previewFileName = (version: number, scheme: "light" | "dark") => `.preview-v${version}-${scheme}.jpg`
+
 const make = (root: string) =>
   Effect.gen(function* () {
     const events = yield* Events
     const store = openArtifactStore(root)
     const announced = new Map<string, string>()
     const timers = new Map<string, ReturnType<typeof setTimeout>>()
+    const capturing = new Map<string, Promise<string | null>>()
 
     const forget = (id: string) => {
       if (announced.delete(id)) Effect.runFork(events.publish({ type: "artifact.removed", id }))
@@ -111,6 +141,10 @@ const make = (root: string) =>
             Effect.runFork(events.publish({ type: "artifact.feedback", id: feedback })),
           )
         }
+        const data = ownerOf(name, DATA)
+        if (data !== undefined) {
+          schedule(`${data}/${DATA}`, () => Effect.runFork(events.publish({ type: "artifact.data", id: data })))
+        }
       })
       watcher.on("error", (cause) => Effect.runFork(Effect.logWarning("stopped watching artifacts", root, cause)))
       return watcher
@@ -142,6 +176,90 @@ const make = (root: string) =>
               dataUrl: `data:${found.type.replaceAll(" ", "")};base64,${Buffer.from(found.bytes).toString("base64")}`,
             }),
       )
+
+    const readCachedPreview = async (id: string, version: number, scheme: "light" | "dark") => {
+      try {
+        const bytes = await readFile(join(root, id, previewFileName(version, scheme)))
+        if (bytes.byteLength === 0) return null
+        return `data:image/jpeg;base64,${bytes.toString("base64")}`
+      } catch {
+        return null
+      }
+    }
+
+    const writeCachedPreview = async (id: string, version: number, scheme: "light" | "dark", data: Uint8Array) => {
+      if (data.byteLength === 0) return
+      const latest = await store.get(id)
+      if (latest === null || latest.version !== version) return
+      const directory = join(root, id)
+      const fileName = previewFileName(version, scheme)
+      const target = join(directory, fileName)
+      const temporary = join(directory, `${fileName}.${randomUUID()}.tmp`)
+      try {
+        await writeFile(temporary, data)
+        await renameFile(temporary, target)
+      } catch (error) {
+        await rm(temporary, { force: true }).catch(() => undefined)
+        throw error
+      }
+      const entries = await readdir(directory).catch(() => [])
+      await Promise.all(
+        entries
+          .filter((name) => {
+            const match = /^\.preview-v(\d+)-(?:light|dark)\.jpg$/.exec(name)
+            return match !== null && Number(match[1]) < version
+          })
+          .map((name) => rm(join(directory, name), { force: true })),
+      )
+    }
+
+    const artifactPreview = (
+      id: string,
+      scheme: "light" | "dark",
+      capture?: (entry: string) => Effect.Effect<ArtifactScreenshot | null>,
+    ): Effect.Effect<ArtifactPreview, NotFoundError> =>
+      Effect.gen(function* () {
+        const current = yield* Effect.promise(() => store.get(id))
+        if (current === null) return yield* new NotFoundError({ entity: "artifact", id })
+        if (current.kind === "document") {
+          const found = yield* Effect.promise(() => store.file(id, DOCUMENT_ENTRY))
+          const markdown = found === null ? "" : new TextDecoder().decode(found.bytes)
+          return { kind: "document", outline: documentOutline(markdown) }
+        }
+        if (current.kind === "whiteboard") {
+          const found = yield* Effect.promise(() => store.file(id, WHITEBOARD_ENTRY))
+          const scene = found === null ? null : parseScene(new TextDecoder().decode(found.bytes))
+          const { boxes, elementCount } = whiteboardPreview(scene?.elements ?? [])
+          return { kind: "whiteboard", boxes, elementCount }
+        }
+        const entryFile = yield* Effect.promise(() => store.file(id, current.entry))
+        const summary = entryFile === null ? null : pageSummary(new TextDecoder().decode(entryFile.bytes))
+        const cached = yield* Effect.promise(() => readCachedPreview(id, current.version, scheme))
+        if (cached !== null || capture === undefined) return { kind: "page", dataUrl: cached, summary }
+        const cacheKey = `${id}:v${current.version}:${scheme}`
+        const existing = capturing.get(cacheKey)
+        if (existing !== undefined) {
+          return { kind: "page", dataUrl: yield* Effect.promise(() => existing), summary }
+        }
+        const captured = Effect.runPromise(
+          capture(current.entry).pipe(
+            Effect.flatMap((shot) => {
+              if (shot === null || shot.data.byteLength === 0) return Effect.succeed(null)
+              const dataUrl = `data:${shot.mimeType};base64,${Buffer.from(shot.data).toString("base64")}`
+              return Effect.promise(() =>
+                writeCachedPreview(id, current.version, scheme, shot.data).catch(() => undefined),
+              ).pipe(Effect.as(dataUrl))
+            }),
+            Effect.catch(() => Effect.succeed(null)),
+          ),
+        )
+          .catch(() => null)
+          .finally(() => {
+            if (capturing.get(cacheKey) === captured) capturing.delete(cacheKey)
+          })
+        capturing.set(cacheKey, captured)
+        return { kind: "page", dataUrl: yield* Effect.promise(() => captured), summary }
+      })
 
     const remove = (id: string) =>
       Effect.flatMap(
@@ -271,11 +389,39 @@ const make = (root: string) =>
         return { path }
       })
 
+    const onPage = <A>(id: string, run: () => Promise<A>) =>
+      Effect.gen(function* () {
+        if ((yield* Effect.promise(() => store.get(id))) === null) {
+          return yield* new NotFoundError({ entity: "artifact", id })
+        }
+        return yield* Effect.tryPromise({ try: run, catch: (cause) => cause }).pipe(
+          Effect.catch((cause) =>
+            cause instanceof ArtifactError
+              ? Effect.fail(new ArtifactDataError({ message: cause.message }))
+              : Effect.die(cause),
+          ),
+        )
+      })
+
+    const readData = ({ id, ...filter }: DataReadRequest) => onPage(id, () => store.readData(id, filter))
+
+    const writeData = ({ id, ...write }: DataWriteRequest) =>
+      onPage(id, async (): Promise<DataWriteResult> => {
+        try {
+          const record = await store.writeData(id, write as DataWrite)
+          return record === null ? { type: "removed" } : { type: "written", record }
+        } catch (error) {
+          if (error instanceof ArtifactDataConflictError) return { type: "conflict", current: error.current }
+          throw error
+        }
+      })
+
     return Artifacts.of({
       store,
       list: Effect.promise(() => store.list()),
       file,
       preview,
+      artifactPreview,
       remove,
       readDocument,
       saveDocument,
@@ -285,6 +431,8 @@ const make = (root: string) =>
       saveWhiteboard,
       rename,
       addDocumentImage,
+      readData,
+      writeData,
     })
   })
 

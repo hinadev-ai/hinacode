@@ -1,6 +1,5 @@
 # GitLab merge requests in the source control tab
 
-Status: Shipped
 Date: 2026-11-09
 
 ## Problem

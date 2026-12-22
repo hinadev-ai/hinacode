@@ -6,12 +6,24 @@ import { failRunningParts } from "../../shared/foldEvent.ts"
 import { nowIso } from "./clock.ts"
 import { type PersistenceError, persistence } from "./errors.ts"
 
-const MessageRow = Schema.Struct({
-  ...Message.fields,
+const MessageWriteRow = Schema.Struct({
+  id: Message.fields.id,
+  threadId: Message.fields.threadId,
+  role: Message.fields.role,
+  createdAt: Message.fields.createdAt,
+  completedAt: Message.fields.completedAt,
   parts: Schema.fromJsonString(Schema.Array(MessagePart)),
   usage: Schema.NullOr(Schema.fromJsonString(TokenUsage)),
   forkPoint: Schema.NullOr(Schema.fromJsonString(ForkPoint)),
 })
+
+const MessageReadRow = Schema.Struct({
+  ...MessageWriteRow.fields,
+  hasCheckpoint: Schema.BooleanFromBit,
+})
+
+const toMessage = ({ hasCheckpoint, ...rest }: typeof MessageReadRow.Type): Message =>
+  hasCheckpoint ? { ...rest, hasCheckpoint: true } : rest
 
 export interface ToolCallRef {
   readonly threadId: string
@@ -36,11 +48,12 @@ export class Messages extends Context.Service<
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
-  const encodeRow = Schema.encodeEffect(MessageRow)
+  const encodeRow = Schema.encodeEffect(MessageWriteRow)
   const encodePart = Schema.encodeEffect(Schema.fromJsonString(MessagePart))
 
   const messageColumns = sql.literal(`
     message.id, message.thread_id, message.role, message.created_at, message.completed_at, message.usage, message.fork_point,
+    EXISTS(SELECT 1 FROM turn_checkpoint WHERE turn_checkpoint.message_id = message.id) AS has_checkpoint,
     coalesce(
       (SELECT '[' || group_concat(part, ',' ORDER BY idx) || ']' FROM message_part WHERE message_id = message.id),
       message.parts
@@ -49,7 +62,7 @@ const make = Effect.gen(function* () {
 
   const findByThread = SqlSchema.findAll({
     Request: Schema.String,
-    Result: MessageRow,
+    Result: MessageReadRow,
     execute: (threadId) =>
       sql`SELECT ${messageColumns} FROM message WHERE thread_id = ${threadId} ORDER BY created_at, rowid`,
   })
@@ -85,12 +98,12 @@ const make = Effect.gen(function* () {
 
   const findInterrupted = SqlSchema.findAll({
     Request: Schema.Void,
-    Result: MessageRow,
+    Result: MessageReadRow,
     execute: () => sql`
       SELECT ${messageColumns} FROM message
       WHERE role = 'assistant'
       AND thread_id IN (
-        SELECT id FROM thread WHERE status IN ('running', 'awaiting_approval', 'limited')
+        SELECT id FROM thread WHERE status IN ('running', 'awaiting_approval', 'interrupted', 'limited')
         UNION SELECT thread_id FROM message WHERE completed_at IS NULL
       )
       AND (
@@ -153,9 +166,9 @@ const make = Effect.gen(function* () {
 
   const closeInterrupted = Effect.gen(function* () {
     const now = yield* nowIso
-    const interrupted = yield* findInterrupted(undefined).pipe(
+    const interrupted = (yield* findInterrupted(undefined).pipe(
       Effect.mapError(persistence("messages.closeInterrupted")),
-    )
+    )).map(toMessage)
     yield* Effect.forEach(
       interrupted,
       (message) =>
@@ -168,7 +181,11 @@ const make = Effect.gen(function* () {
   })
 
   return Messages.of({
-    list: (threadId) => findByThread(threadId).pipe(Effect.mapError(persistence("messages.list"))),
+    list: (threadId) =>
+      findByThread(threadId).pipe(
+        Effect.map((rows) => rows.map(toMessage)),
+        Effect.mapError(persistence("messages.list")),
+      ),
     has: (id) =>
       sql`SELECT 1 FROM message WHERE id = ${id}`.pipe(
         Effect.map((rows) => rows.length > 0),

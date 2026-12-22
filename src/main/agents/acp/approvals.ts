@@ -76,6 +76,7 @@ export const mergePermissionTool = (known: ToolState | undefined, params: Reques
   return {
     id: toolCall.toolCallId,
     kind: toolCall.kind ?? known?.kind ?? null,
+    name: toolCall.name ?? known?.name ?? null,
     title: known?.title || (toolCall.title ?? ""),
     status: "pending",
     locations: known?.locations.length ? known.locations : (toolCall.locations ?? []).map((l) => l.path),
@@ -96,6 +97,7 @@ export const toApprovalRequest = (input: {
   id: input.id,
   threadId: input.threadId,
   provider: input.provider,
+  callId: input.params.toolCall.toolCallId,
   ...describe(input.tool, input.params),
   input: input.tool.rawInput ?? input.params.toolCall.rawInput,
   ...(!grantsForSession(toolName(input.tool)) && { allowForSession: false }),

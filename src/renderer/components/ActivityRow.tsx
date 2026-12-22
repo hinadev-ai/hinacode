@@ -8,12 +8,14 @@ export function ActivityRow({
   actions,
   onClick,
   expanded,
+  controlsId,
   label,
 }: {
   children: ReactNode
   actions?: ReactNode
   onClick?: () => void
   expanded?: boolean
+  controlsId?: string
   label?: string
 }) {
   return (
@@ -22,6 +24,7 @@ export function ActivityRow({
         <button
           type="button"
           aria-expanded={expanded}
+          aria-controls={controlsId}
           aria-label={label}
           onClick={onClick}
           className={cn(

@@ -128,6 +128,16 @@ export async function exchangeSignInCode(
   return { _tag: "signedIn", credential: exchanged.credential }
 }
 
+export const registerDeviceKey = (account: RelayAccount, key: string, fetch: typeof globalThis.fetch) =>
+  fetch(endpoint(account.serviceUrl, "/v1/device/key"), {
+    method: "PUT",
+    headers: { Authorization: `Bearer ${account.credential}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ key }),
+  }).then(
+    () => undefined,
+    () => undefined,
+  )
+
 export const signOutRelayDevice = (account: RelayAccount, fetch: typeof globalThis.fetch) =>
   fetch(endpoint(account.serviceUrl, "/v1/device"), {
     method: "DELETE",
@@ -149,14 +159,28 @@ export function applyRelayMachines(
     const same =
       next.find((server) => server.environmentId === machine.environmentId) ??
       next.find((server) => server.relay === machine.pairing.relay)
+    const { hosts, port, relay, key } = machine.pairing
     if (same === undefined) {
       next = [
         ...next,
-        { id: newId(), name: machine.name, environmentId: machine.environmentId, ...machine.pairing, source: "relay" },
+        {
+          id: newId(),
+          name: machine.name,
+          environmentId: machine.environmentId,
+          hosts,
+          port,
+          relay,
+          key,
+          secret: null,
+          verified: true,
+          source: "relay",
+        },
       ]
       continue
     }
-    const refreshed: StoredServer = { ...same, ...machine.pairing, environmentId: machine.environmentId }
+    const address = { hosts, port, relay, environmentId: machine.environmentId }
+    const refreshed: StoredServer =
+      same.source === "relay" ? { ...same, ...address, key, secret: null, verified: true } : { ...same, ...address }
     next = next.map((server) => (server === same ? refreshed : server))
   }
   return next

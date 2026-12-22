@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils"
 import { ghostButton, paper } from "./surfaces"
 import { PlusIcon } from "@hinacode/icons"
 import { SendGlyph, type SendGlyphMode } from "../../icons/SendGlyph.tsx"
+import { m } from "../../../paraglide/messages.js"
 
 export function Composer({ className, ...props }: ComponentProps<"div">) {
   return <div data-slot="composer" className={cn("relative w-full max-w-lg", className)} {...props} />
@@ -42,13 +43,13 @@ export function ComposerAttachButton({ className, ...props }: Omit<ComponentProp
   return (
     <button
       type="button"
-      aria-label="Add attachment"
+      aria-label={m.attachment_add()}
       data-slot="composer-attach"
       disabled={!props.onClick}
       className={cn(ghostButton, "size-8 disabled:pointer-events-none disabled:opacity-30", className)}
       {...props}
     >
-      <PlusIcon className="size-4" />
+      <PlusIcon aria-hidden className="size-4" />
     </button>
   )
 }
@@ -67,10 +68,10 @@ export function ComposerSend({
       type="button"
       data-slot="composer-send"
       className={cn(
-        "grid size-8 place-items-center rounded-full",
+        "grid size-8 place-items-center rounded-full transition-transform duration-100 ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100",
         mode === "stop" || !idle
           ? "send-halo relative forced-colors:border"
-          : "bg-foreground/6 text-muted-foreground inset-ring inset-ring-border transition-colors dark:bg-foreground/9 forced-colors:border forced-colors:border-[GrayText] forced-colors:text-[GrayText]",
+          : "bg-foreground/6 text-muted-foreground inset-ring inset-ring-border transition-[color,background-color,transform] dark:bg-foreground/9 forced-colors:border forced-colors:border-[GrayText] forced-colors:text-[GrayText]",
         className,
       )}
       {...props}

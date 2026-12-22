@@ -35,7 +35,7 @@ Run lint, typecheck and the unit tests before declaring any task done.
 
 ## Native builds
 
-There is no EAS config. Every build runs on this machine. Use the `pnpm` scripts rather than `expo run:*`, because they set the environment the native builds need (`README.md`). `pnpm install:ios` and `pnpm install:android` regenerate `ios/` or `android/` with `expo prebuild`, then put back the `app.json` and `package.json` that prebuild rewrites.
+There is no EAS config. Local builds run on this machine, and `.github/workflows/mobile.yml` compiles both apps on every pull request that touches them. Each `v*` tag, or a manual run of that workflow, uploads the iOS app to TestFlight. Use the `pnpm` scripts rather than `expo run:*`, because they set the environment the native builds need (`README.md`). `pnpm install:ios` and `pnpm install:android` regenerate `ios/` or `android/` with `expo prebuild`, then put back the `app.json` and `package.json` that prebuild rewrites.
 
 ## Rules
 

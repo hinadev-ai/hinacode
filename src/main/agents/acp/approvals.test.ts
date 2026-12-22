@@ -62,6 +62,7 @@ describe("toApprovalRequest", () => {
       id: "a1",
       threadId: "t1",
       provider: "opencode",
+      callId: "call_1",
       kind: "patch",
       title: "Edit file",
       detail: DIFF,

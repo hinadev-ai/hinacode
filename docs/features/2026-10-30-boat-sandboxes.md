@@ -1,6 +1,5 @@
 # Boat sandboxes for Tiny VM
 
-Status: Shipped
 Date: 2026-10-30
 
 ## Problem

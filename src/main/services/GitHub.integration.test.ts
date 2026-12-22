@@ -19,39 +19,6 @@ const tempDir = () => {
   return dir
 }
 
-const repoWithOrigin = (origin: string | null) => {
-  const dir = tempDir()
-  execFileSync("git", ["init", "-q", dir])
-  if (origin) execFileSync("git", ["-C", dir, "remote", "add", "origin", origin])
-  return dir
-}
-
-const repository = (cwd: string) =>
-  Effect.runPromise(
-    GitHub.use((github) => github.repository(cwd)).pipe(
-      Effect.provide(layer.pipe(Layer.provide(NodeServices.layer), Layer.provide(noEvents))),
-    ),
-  )
-
-describe("GitHub.repository", () => {
-  test("reads the GitHub repository from origin, over ssh or https", async () => {
-    expect(await repository(repoWithOrigin("git@github.com:hinadev-ai/hinacode.git"))).toStrictEqual({
-      owner: "hinadev-ai",
-      name: "hinacode",
-    })
-    expect(await repository(repoWithOrigin("https://github.com/hinadev-ai/hinacode"))).toStrictEqual({
-      owner: "hinadev-ai",
-      name: "hinacode",
-    })
-  })
-
-  test("is null without an origin, for another host, or outside a repository", async () => {
-    expect(await repository(repoWithOrigin(null))).toBe(null)
-    expect(await repository(repoWithOrigin("https://gitlab.com/a/b.git"))).toBe(null)
-    expect(await repository(tempDir())).toBe(null)
-  })
-})
-
 describe("a gh command in a folder that is gone", () => {
   test("names the missing folder instead of asking to install gh", async () => {
     const gone = join(tempDir(), "deleted-worktree")

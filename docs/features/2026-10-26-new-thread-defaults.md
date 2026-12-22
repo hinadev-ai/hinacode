@@ -1,6 +1,5 @@
 # New threads start as the last one was set up
 
-Status: Shipped
 Date: 2026-10-26
 
 ## Problem

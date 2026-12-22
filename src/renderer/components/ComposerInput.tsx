@@ -22,24 +22,50 @@ import {
 } from "../../shared/composerSyntax.ts"
 import { useTheme } from "../lib/appearance.ts"
 import { inlineFormatsOfClipboard } from "../lib/clipboardMarkdown.ts"
-import { atomicBefore, composerSyntax, setComposerConfig } from "../lib/composerEditor.ts"
+import { atomicBefore, composerSyntax, type MentionChip, setComposerConfig } from "../lib/composerEditor.ts"
 import { useClientSettings } from "../lib/settings.ts"
 import { usePullRequestSearch } from "../lib/usePullRequestSearch.ts"
+import { scrollIntoViewNearest } from "../lib/scrollIntoViewNearest.ts"
 import { cn } from "../lib/utils.ts"
 import { m } from "../paraglide/messages.js"
 import { ProviderIcon } from "./ProviderIcon.tsx"
-import { ArtifactKindIcon } from "./sidePanel/ArtifactKindIcon.tsx"
-import { FileIcon, SkillIcon, SlashIcon, TerminalIcon } from "@hinacode/icons"
+import { ArtifactKindIcon, artifactKindIconShape } from "./sidePanel/ArtifactKindIcon.tsx"
+import { chatIconShape, FileIcon, SkillIcon, SlashIcon, TerminalIcon, terminalIconShape } from "@hinacode/icons"
 import { StatusIcon } from "./ThreadPullRequests.tsx"
 
-const scrollIntoViewNearest = (option: HTMLElement | null) => option?.scrollIntoView({ block: "nearest" })
+const mentionChips = (
+  threads: MentionableThreads<Thread>,
+  terminals: ReadonlyArray<MentionableTerminal>,
+  artifacts: ReadonlyArray<Artifact>,
+): ReadonlyArray<MentionChip> => [
+  ...[...threads.sameMachine, ...threads.otherMachines].map((thread): MentionChip => ({
+    kind: "thread",
+    id: thread.id,
+    label: thread.title,
+    icon: chatIconShape,
+  })),
+  ...terminals.map(({ session, label }): MentionChip => ({
+    kind: "terminal",
+    id: session.id,
+    label,
+    icon: terminalIconShape,
+  })),
+  ...artifacts.map((artifact): MentionChip => ({
+    kind: "artifact",
+    id: artifact.id,
+    label: artifact.title,
+    icon: artifactKindIconShape(artifact),
+  })),
+]
 
 export interface ComposerInputHandle {
   focus(): void
+  insertToken(token: string): void
 }
 
 interface ComposerInputProps {
   readonly ref?: Ref<ComposerInputHandle>
+  readonly threadId?: string
   readonly value: string
   readonly onValueChange: (value: string) => void
   readonly commands: ReadonlyArray<AgentCommand>
@@ -58,6 +84,7 @@ interface ComposerInputProps {
 
 export function ComposerInput({
   ref,
+  threadId,
   value,
   onValueChange,
   commands,
@@ -76,13 +103,26 @@ export function ComposerInput({
   const listId = useId()
   const parentRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
+  const lastValueRef = useRef(value)
+  const lastThreadIdRef = useRef(threadId)
   const [attributes] = useState(() => new Compartment())
-  const [caret, setCaret] = useState(0)
+  const [historyCompartment] = useState(() => new Compartment())
+  const [caretState, setCaretState] = useState<{
+    readonly threadId: string | undefined
+    readonly caret: number | null
+  }>({ threadId, caret: null })
   const [selected, setSelected] = useState({ start: -1, index: 0 })
-  const [dismissedAt, setDismissedAt] = useState<number | null>(null)
+  const [dismissedState, setDismissedState] = useState<{
+    readonly threadId: string | undefined
+    readonly at: number | null
+  }>({ threadId, at: null })
+  const caret = caretState.threadId === threadId ? caretState.caret : null
+  const dismissedAt = dismissedState.threadId === threadId ? dismissedState.at : null
+  const setCaret = (next: number | null) => setCaretState({ threadId, caret: next })
+  const setDismissedAt = (at: number | null) => setDismissedState({ threadId, at })
   const { codeTheme, scheme } = useTheme(useClientSettings().appearance.theme)
 
-  const completion = completionAt(value, caret)
+  const completion = caret === null ? null : completionAt(value, caret)
   const active = completion && completion.start !== dismissedAt ? completion : null
   const pullRequests = usePullRequestSearch(projectId, active?.trigger === "#" ? active.query : null)
   const suggestions = active ? suggestionsFor(active, commands, files, threads, terminals, artifacts, pullRequests) : []
@@ -100,7 +140,6 @@ export function ComposerInput({
       selection: { anchor: completion.start + insert.length },
     })
     view.focus()
-    setDismissedAt(null)
   }
 
   const move = (step: 1 | -1) =>
@@ -160,11 +199,16 @@ export function ComposerInput({
 
   const changed = useEffectEvent((update: ViewUpdate) => {
     const text = update.state.doc.toString()
-    if (update.docChanged && text !== value) onValueChange(text)
+    if (update.docChanged) {
+      lastValueRef.current = text
+      if (text !== value) onValueChange(text)
+    }
     if (!update.docChanged && !update.selectionSet) return
     const { head } = update.state.selection.main
-    setCaret(head)
     const next = completionAt(text, head)
+    if (next !== null) setCaret(head)
+    else if (caret !== null) setCaret(null)
+    if (next?.start !== dismissedAt) setDismissedAt(null)
     if (next?.trigger === "@" && next.start !== completion?.start) onMentionStart()
   })
   const pasted = useEffectEvent((event: ClipboardEvent) => onPaste?.(event))
@@ -177,7 +221,7 @@ export function ComposerInput({
       state: EditorState.create({
         doc: initialText(),
         extensions: [
-          history(),
+          historyCompartment.of(history()),
           composerSyntax,
           attributes.of([]),
           Prec.highest(
@@ -220,50 +264,75 @@ export function ComposerInput({
       view.destroy()
       viewRef.current = null
     }
-  }, [attributes])
-  useImperativeHandle(ref, () => ({ focus: () => viewRef.current?.focus() }), [])
+  }, [attributes, historyCompartment])
+  useImperativeHandle(
+    ref,
+    () => ({
+      focus: () => viewRef.current?.focus(),
+      insertToken: (token) => {
+        const view = viewRef.current
+        if (view === null) return
+        const { from } = view.state.selection.main
+        const before = from === 0 ? "" : view.state.sliceDoc(from - 1, from)
+        const insert = `${before === "" || /\s/.test(before) ? "" : " "}${token} `
+        view.dispatch({ ...view.state.replaceSelection(insert), scrollIntoView: true, userEvent: "input" })
+        view.focus()
+      },
+    }),
+    [],
+  )
 
   useEffect(() => {
     const view = viewRef.current
-    if (view === null || view.state.doc.toString() === value) return
+    if (view === null) return
+    const switched = lastThreadIdRef.current !== threadId
+    lastThreadIdRef.current = threadId
+    const valueChanged = lastValueRef.current !== value
+    lastValueRef.current = value
+    if (!switched && !valueChanged) return
+    const needsDocUpdate = view.state.doc.toString() !== value
+    if (!switched && !needsDocUpdate) return
     view.dispatch({
-      changes: { from: 0, to: view.state.doc.length, insert: value },
-      selection: { anchor: value.length },
+      ...(needsDocUpdate
+        ? { changes: { from: 0, to: view.state.doc.length, insert: value }, selection: { anchor: value.length } }
+        : {}),
+      ...(switched ? { effects: historyCompartment.reconfigure(history()) } : {}),
     })
-  })
+  }, [threadId, value, historyCompartment])
 
-  const contentAttributes: Record<string, string> = {
-    role: "combobox",
-    "aria-label": label,
-    "aria-description": placeholder,
-    "aria-autocomplete": "list",
-    "aria-expanded": String(open),
-    ...(open ? { "aria-controls": listId, "aria-activedescendant": optionId(activeIndex) } : {}),
-  }
-  const attributesKey = JSON.stringify(contentAttributes)
+  const activeOptionId = open ? optionId(activeIndex) : ""
   useEffect(() => {
     const view = viewRef.current
     if (view === null) return
     setComposerConfig(view, {
       commands,
       files,
-      threadIds: [...threads.sameMachine, ...threads.otherMachines].map((thread) => thread.id),
-      terminalIds: terminals.map((terminal) => terminal.session.id),
-      artifactIds: artifacts.map((artifact) => artifact.id),
+      mentions: mentionChips(threads, terminals, artifacts),
       placeholder,
       codeTheme,
       scheme,
     })
-  })
+  }, [commands, files, threads, terminals, artifacts, placeholder, codeTheme, scheme])
   useEffect(() => {
     viewRef.current?.dispatch({
-      effects: attributes.reconfigure(Prec.highest(EditorView.contentAttributes.of(JSON.parse(attributesKey)))),
+      effects: attributes.reconfigure(
+        Prec.highest(
+          EditorView.contentAttributes.of({
+            role: "combobox",
+            "aria-label": label,
+            "aria-description": placeholder,
+            "aria-autocomplete": "list",
+            "aria-expanded": String(open),
+            ...(open ? { "aria-controls": listId, "aria-activedescendant": activeOptionId } : {}),
+          }),
+        ),
+      ),
     })
-  }, [attributes, attributesKey])
+  }, [attributes, label, placeholder, open, listId, activeOptionId])
 
   return (
     <>
-      <div ref={parentRef} className="flex min-h-0 flex-col text-sm" />
+      <div ref={parentRef} className="flex min-h-[calc(1lh+1rem)] flex-col text-sm" />
       {open && (
         <div
           id={listId}
@@ -368,7 +437,7 @@ function SuggestionRow({ suggestion }: { suggestion: Suggestion }) {
   return (
     <>
       {isSkill ? (
-        <SkillIcon className="size-3.5 shrink-0 self-center text-syntax-token" />
+        <SkillIcon aria-hidden className="size-3.5 shrink-0 self-center text-syntax-token" />
       ) : (
         <SlashIcon aria-hidden className="size-3.5 shrink-0 self-center text-muted-foreground" />
       )}

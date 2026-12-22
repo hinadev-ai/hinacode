@@ -24,9 +24,25 @@ const remove: ThreadAction = {
   destructive: true,
 }
 
-const forksSessions = { claude: true, codex: true, muse: false, opencode: false, magpie: true } satisfies Record<ProviderId, boolean>
+const forksSessions = {
+  claude: true,
+  codex: true,
+  muse: false,
+  opencode: false,
+  magpie: true,
+  pi: false,
+  antigravity: false,
+  sakana: true,
+} satisfies Record<ProviderId, boolean>
 
-export function threadActions(thread: Thread): readonly ThreadAction[] {
+const changesBotChat: ReadonlySet<ThreadActionName> = new Set(["rename", "fork", "archive", "delete"])
+
+export const botChatActions = (thread: Thread, revealable: boolean): readonly ThreadAction[] =>
+  thread.status === "archived"
+    ? threadActions(thread, revealable)
+    : threadActions(thread, revealable).filter(({ name }) => !changesBotChat.has(name))
+
+export function threadActions(thread: Thread, revealable: boolean): readonly ThreadAction[] {
   if (thread.status === "archived")
     return [
       copyId,
@@ -42,7 +58,9 @@ export function threadActions(thread: Thread): readonly ThreadAction[] {
       ? [{ name: "fork", label: copy("mobile_thread_actions_fork"), icon: "Fork", group: 0 } as const]
       : []),
     copyId,
-    { name: "reveal", label: copy("mobile_thread_actions_reveal"), icon: "Computer", group: 1 },
+    ...(revealable
+      ? [{ name: "reveal", label: copy("mobile_thread_actions_reveal"), icon: "Computer", group: 1 } as const]
+      : []),
     ...(thread.settledAt !== null
       ? [{ name: "unsettle", label: copy("mobile_thread_actions_reopen"), icon: "Unarchive", group: 2 } as const]
       : isThreadBusy(thread.status)

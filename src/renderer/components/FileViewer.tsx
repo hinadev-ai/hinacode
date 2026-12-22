@@ -1,12 +1,15 @@
 import { useAtomRefresh, useAtomSuspense } from "@effect/atom-react"
+import { DEFAULT_VIRTUAL_FILE_METRICS, DIFFS_TAG_NAME } from "@pierre/diffs"
 import { Editor } from "@pierre/diffs/edit"
 import { EditProvider, File, type LineAnnotation, Virtualizer } from "@pierre/diffs/react"
 import { cn } from "cn"
 import { Cause } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import {
+  type DragEvent,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
   Suspense,
   useDeferredValue,
   useEffect,
@@ -14,6 +17,8 @@ import {
   useState,
   useTransition,
 } from "react"
+import { flushSync } from "react-dom"
+import { RiDownload2Line } from "react-icons/ri"
 import { toast } from "sonner"
 import { useTheme } from "../lib/appearance.ts"
 import { projectFileUrl } from "../../shared/channels.ts"
@@ -23,21 +28,93 @@ import { callPromise, fileContentAtom, onPushEvent, RpcError } from "../lib/rpc.
 import { useClientSettings } from "../lib/settings.ts"
 import { m } from "../paraglide/messages.js"
 import { emptyDraft, type LineComment, useDrafts } from "../stores/drafts.ts"
-import { emptyTree, parentOf, useExplorer } from "../stores/explorer.ts"
+import { emptyTree, isMissing, parentOf, useExplorer } from "../stores/explorer.ts"
+import { type FileSurface, selectThreadTabs, usePanelTabs } from "../stores/panelTabs.ts"
+import { CopyButton } from "./CopyButton.tsx"
 import { FilePath } from "./FilePatch.tsx"
 import { LineCommentCard, LineCommentForm } from "./LineComment.tsx"
 import { Markdown } from "./Markdown.tsx"
 import { Button } from "./ui/button.tsx"
-import { CloseIcon, CopyIcon, FileDiffIcon } from "@hinacode/icons"
+import { CloseIcon, FileDiffIcon } from "@hinacode/icons"
 import { resourceUrl, servedSandbox } from "../lib/resourceUrl.ts"
+import { inBrowser } from "../lib/runtime.ts"
+import { focusSidePanel, requestClose, surfacePanelId, surfaceTabId } from "./sidePanel/surfaces.ts"
 import "../lib/codeThemes.ts"
 
 interface FileViewerProps {
   readonly threadId: string
-  readonly root: string
-  readonly path: string
-  readonly onClose: () => void
+  readonly surface: FileSurface
+  readonly onEscape: () => void
   readonly onShowChanges?: () => void
+  readonly onDownload?: (root: string, path: string) => Promise<void>
+}
+
+type FileBodyProps = Omit<FileViewerProps, "onEscape">
+
+const SETTLE_FRAMES = 30
+const MARK_MS = 1500
+const LINE_HEIGHT = DEFAULT_VIRTUAL_FILE_METRICS.lineHeight
+
+const updateFile = (threadId: string, id: string, patch: Partial<Pick<FileSurface, "view" | "revealLine">>) =>
+  usePanelTabs
+    .getState()
+    .update(threadId, id, (surface) => (surface.kind === "file" ? { ...surface, ...patch } : surface))
+
+const pendingReveal = (threadId: string, id: string) => {
+  const surface = selectThreadTabs(threadId)(usePanelTabs.getState()).tabs.find((each) => each.id === id)
+  return surface?.kind === "file" && surface.revealLine !== null
+}
+
+const everyFrame = (attempt: (last: boolean) => boolean) => {
+  let frame = 0
+  let tries = 0
+  const step = () => {
+    tries++
+    if (!attempt(tries === SETTLE_FRAMES) && tries < SETTLE_FRAMES) frame = requestAnimationFrame(step)
+  }
+  frame = requestAnimationFrame(step)
+  return () => cancelAnimationFrame(frame)
+}
+
+const scrollTops = new Map<string, number>()
+
+const scrollKey = (threadId: string, surface: FileSurface) => JSON.stringify([threadId, surface.id, surface.view])
+
+const USER_SCROLL_EVENTS = ["wheel", "pointerdown", "keydown"] as const
+
+const self = (ref: RefObject<HTMLElement | null>) => ref.current
+const virtualizerRoot = (ref: RefObject<HTMLElement | null>) => ref.current?.firstElementChild as HTMLElement | null
+
+function useScrollMemory(
+  threadId: string,
+  surface: FileSurface,
+  ref: RefObject<HTMLElement | null>,
+  ready: boolean,
+  scroller = self,
+) {
+  const key = scrollKey(threadId, surface)
+  const surfaceId = surface.id
+  useEffect(() => {
+    const element = scroller(ref)
+    if (!ready || !element) return
+    const saved = scrollTops.get(key)
+    const stopRestoring =
+      saved === undefined || pendingReveal(threadId, surfaceId)
+        ? () => undefined
+        : everyFrame((last) => {
+            if (!last && element.scrollHeight - element.clientHeight < saved) return false
+            element.scrollTop = saved
+            return true
+          })
+    const save = () => scrollTops.set(key, element.scrollTop)
+    element.addEventListener("scroll", save, { passive: true })
+    for (const type of USER_SCROLL_EVENTS) element.addEventListener(type, stopRestoring, { once: true, passive: true })
+    return () => {
+      stopRestoring()
+      element.removeEventListener("scroll", save)
+      for (const type of USER_SCROLL_EVENTS) element.removeEventListener(type, stopRestoring)
+    }
+  }, [threadId, surfaceId, key, ref, ready, scroller])
 }
 
 const createEditor = <EType extends "file" | "file-diff", LAnnotation, Caret>(
@@ -46,51 +123,68 @@ const createEditor = <EType extends "file" | "file-diff", LAnnotation, Caret>(
   editStateKey?: string,
 ) => new Editor<EType, LAnnotation, Caret>(type, options, editStateKey)
 
-export function FileViewer({ threadId, root, path, onClose, onShowChanges }: FileViewerProps) {
-  const shownPath = useDeferredValue(path)
+export function FileViewer({ threadId, surface, onEscape, onShowChanges, onDownload }: FileViewerProps) {
+  const deferred = useDeferredValue(surface)
+  const shown = deferred.id === surface.id ? surface : deferred
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== "Escape") return
-    onClose()
+    onEscape()
     event.stopPropagation()
   }
 
   return (
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape bubbles up from the buttons and the editor.
-    <section aria-label={path} onKeyDown={onKeyDown} className="flex min-h-0 flex-1 flex-col">
+    <section
+      id={surfacePanelId(threadId, "files")}
+      role="tabpanel"
+      aria-labelledby={surfaceTabId(threadId, surface.id)}
+      onKeyDown={onKeyDown}
+      className="flex min-h-0 flex-1 flex-col"
+    >
       <div
-        className={cn("flex min-h-0 flex-1 flex-col transition-opacity", shownPath !== path && "opacity-60 delay-150")}
+        className={cn("flex min-h-0 flex-1 flex-col transition-opacity", shown !== surface && "opacity-60 delay-150")}
       >
         <FileBody
-          key={shownPath}
+          key={shown.id}
           threadId={threadId}
-          root={root}
-          path={shownPath}
-          onClose={onClose}
-          onShowChanges={shownPath === path ? onShowChanges : undefined}
+          surface={shown}
+          onShowChanges={shown === surface ? onShowChanges : undefined}
+          onDownload={onDownload}
         />
       </div>
     </section>
   )
 }
 
-function FileBody({ threadId, root, path, onClose, onShowChanges }: FileViewerProps) {
+function FileBody({ threadId, surface, onShowChanges, onDownload }: FileBodyProps) {
+  const { root, path } = surface
+  const download = onDownload && (() => onDownload(root, path))
+  const close = () => {
+    flushSync(() => requestClose(threadId, [surface.id]))
+    if (usePanelTabs.getState().closeRequest === null) focusSidePanel()
+  }
   const preview = previewOf(path)
-  const [showSource, setShowSource] = useState(false)
+  const rendered = preview !== null && surface.view === "rendered"
+  const ignoredReveal = rendered && surface.revealLine !== null
 
-  if (preview !== null && !showSource) {
+  useEffect(() => {
+    if (ignoredReveal) updateFile(threadId, surface.id, { revealLine: null })
+  }, [ignoredReveal, threadId, surface.id])
+
+  if (rendered) {
     return (
       <>
-        <ViewerHeader path={path} onClose={onClose} onShowChanges={onShowChanges}>
+        <ViewerHeader path={path} onClose={close} onShowChanges={onShowChanges} onDownload={download}>
           {hasSource(preview) && (
-            <Button variant="ghost" size="xs" onClick={() => setShowSource(true)}>
+            <Button variant="ghost" size="xs" onClick={() => updateFile(threadId, surface.id, { view: "source" })}>
               {m.viewer_source()}
             </Button>
           )}
         </ViewerHeader>
         {preview === "markdown" ? (
           <Suspense fallback={<Note text={m.viewer_loading()} className="animate-reveal" />}>
-            <MarkdownPreview root={root} path={path} />
+            <MarkdownPreview threadId={threadId} surface={surface} />
           </Suspense>
         ) : (
           <FilePreviewPane preview={preview} root={root} path={path} />
@@ -100,7 +194,7 @@ function FileBody({ threadId, root, path, onClose, onShowChanges }: FileViewerPr
   }
 
   const backToPreview = preview !== null && (
-    <Button variant="ghost" size="xs" onClick={() => setShowSource(false)}>
+    <Button variant="ghost" size="xs" onClick={() => updateFile(threadId, surface.id, { view: "rendered" })}>
       {m.viewer_preview()}
     </Button>
   )
@@ -109,17 +203,17 @@ function FileBody({ threadId, root, path, onClose, onShowChanges }: FileViewerPr
       <Suspense
         fallback={
           <>
-            <ViewerHeader path={path} onClose={onClose} onShowChanges={onShowChanges} />
+            <ViewerHeader path={path} onClose={close} onShowChanges={onShowChanges} onDownload={download} />
             <Note text={m.viewer_loading()} className="animate-reveal" />
           </>
         }
       >
         <FileContent
           threadId={threadId}
-          root={root}
-          path={path}
-          onClose={onClose}
+          surface={surface}
+          onClose={close}
           onShowChanges={onShowChanges}
+          onDownload={onDownload}
           headerActions={backToPreview}
         />
       </Suspense>
@@ -144,6 +238,11 @@ function FilePreviewPane({ preview, root, path }: { preview: FilePreview; root: 
   if (failed) return <Note text={m.viewer_preview_failed()} />
   const src = resourceUrl(`${projectFileUrl(root, path)}?v=${version}`)
   const fail = () => setFailed(true)
+  const dragOut = (event: DragEvent) => {
+    if (inBrowser()) return
+    event.preventDefault()
+    callPromise("shell.dragFile", { root, path }).catch(toastError)
+  }
 
   if (preview === "html") {
     return (
@@ -165,10 +264,12 @@ function FilePreviewPane({ preview, root, path }: { preview: FilePreview; root: 
         // oxlint-disable-next-line jsx-a11y/media-has-caption
         <audio src={src} controls aria-label={path} onError={fail} className="w-full max-w-md" />
       ) : (
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- dragging the image out hands its file to the OS.
         <img
           src={src}
           alt={path}
           onError={fail}
+          onDragStart={dragOut}
           className="max-h-full max-w-full bg-[repeating-conic-gradient(var(--muted)_0_25%,transparent_0_50%)] bg-size-[16px_16px] object-contain"
         />
       )}
@@ -176,10 +277,13 @@ function FilePreviewPane({ preview, root, path }: { preview: FilePreview; root: 
   )
 }
 
-function MarkdownPreview({ root, path }: { root: string; path: string }) {
+function MarkdownPreview({ threadId, surface }: { threadId: string; surface: FileSurface }) {
+  const { root, path } = surface
   const contentAtom = fileContentAtom(JSON.stringify([root, path]))
   const content = useAtomSuspense(contentAtom, { includeFailure: true })
   const reload = useAtomRefresh(contentAtom)
+  const scrollerRef = useRef<HTMLDivElement>(null)
+  useScrollMemory(threadId, surface, scrollerRef, AsyncResult.isSuccess(content))
 
   useEffect(
     () =>
@@ -189,15 +293,9 @@ function MarkdownPreview({ root, path }: { root: string; path: string }) {
     [reload, root, path],
   )
 
-  if (AsyncResult.isFailure(content)) {
-    return (
-      <p role="alert" className="p-3 text-xs text-destructive">
-        {m.viewer_failed({ message: errorMessage(Cause.squash(content.cause)) })}
-      </p>
-    )
-  }
+  if (AsyncResult.isFailure(content)) return <ReadFailure root={root} path={path} cause={content.cause} />
   return (
-    <div className="min-h-0 flex-1 scrollbar-gutter-stable overflow-auto">
+    <div ref={scrollerRef} className="min-h-0 flex-1 scrollbar-gutter-stable overflow-auto">
       {content.value.truncated && <Note text={m.viewer_truncated()} />}
       <article className="mx-auto max-w-3xl px-6 py-4">
         <Markdown text={content.value.content} baseUrl={projectFileUrl(root, path)} className="prose-sm" />
@@ -210,10 +308,11 @@ interface ViewerHeaderProps {
   readonly path: string
   readonly onClose: () => void
   readonly onShowChanges: (() => void) | undefined
+  readonly onDownload: (() => Promise<void>) | undefined
   readonly children?: ReactNode
 }
 
-function ViewerHeader({ path, onClose, onShowChanges, children }: ViewerHeaderProps) {
+function ViewerHeader({ path, onClose, onShowChanges, onDownload, children }: ViewerHeaderProps) {
   return (
     <header className="flex h-8 shrink-0 items-center gap-1 border-b border-border pr-2 pl-3">
       <FilePath path={path} className="flex-1 text-xs" />
@@ -224,15 +323,18 @@ function ViewerHeader({ path, onClose, onShowChanges, children }: ViewerHeaderPr
           {m.explorer_show_changes()}
         </Button>
       )}
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        aria-label={m.explorer_copy_path()}
-        title={m.explorer_copy_path()}
-        action={() => navigator.clipboard.writeText(path).catch(toastError)}
-      >
-        <CopyIcon aria-hidden />
-      </Button>
+      {onDownload && (
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label={m.explorer_download()}
+          title={m.explorer_download()}
+          action={onDownload}
+        >
+          <RiDownload2Line aria-hidden />
+        </Button>
+      )}
+      <CopyButton value={path} label={m.explorer_copy_path()} size="icon-xs" />
       <Button variant="ghost" size="icon-xs" aria-label={m.viewer_close()} title={m.viewer_close()} onClick={onClose}>
         <CloseIcon aria-hidden />
       </Button>
@@ -257,14 +359,14 @@ const linesOf = (text: string, startLine: number, endLine: number) =>
     .slice(startLine - 1, endLine)
     .join("\n")
 
-function FileContent({
-  threadId,
-  root,
-  path,
-  onClose,
-  onShowChanges,
-  headerActions,
-}: FileViewerProps & { headerActions: ReactNode }) {
+interface FileContentProps extends FileBodyProps {
+  readonly onClose: () => void
+  readonly headerActions: ReactNode
+}
+
+function FileContent({ threadId, surface, onClose, onShowChanges, onDownload, headerActions }: FileContentProps) {
+  const { root, path } = surface
+  const download = onDownload && (() => onDownload(root, path))
   const contentAtom = fileContentAtom(JSON.stringify([root, path]))
   const content = useAtomSuspense(contentAtom, { includeFailure: true })
   const reload = useAtomRefresh(contentAtom)
@@ -277,6 +379,10 @@ function FileContent({
   const [isSaving, startSaving] = useTransition()
   const [editingOver, setEditingOver] = useState<string | null>(null)
   const editorRef = useRef<Editor<"file", Annotation> | null>(null)
+  const codeRef = useRef<HTMLDivElement>(null)
+  const showsCode = AsyncResult.isSuccess(content) && !content.value.binary
+  useScrollMemory(threadId, surface, codeRef, showsCode, virtualizerRoot)
+  const marked = useRevealLine(threadId, surface, codeRef, showsCode)
 
   useEffect(
     () =>
@@ -289,12 +395,10 @@ function FileContent({
   if (AsyncResult.isFailure(content)) {
     return (
       <>
-        <ViewerHeader path={path} onClose={onClose} onShowChanges={onShowChanges}>
+        <ViewerHeader path={path} onClose={onClose} onShowChanges={onShowChanges} onDownload={download}>
           {headerActions}
         </ViewerHeader>
-        <p role="alert" className="p-3 text-xs text-destructive">
-          {m.viewer_failed({ message: errorMessage(Cause.squash(content.cause)) })}
-        </p>
+        <ReadFailure root={root} path={path} cause={content.cause} />
       </>
     )
   }
@@ -302,7 +406,7 @@ function FileContent({
   if (binary) {
     return (
       <>
-        <ViewerHeader path={path} onClose={onClose} onShowChanges={onShowChanges}>
+        <ViewerHeader path={path} onClose={onClose} onShowChanges={onShowChanges} onDownload={download}>
           {headerActions}
         </ViewerHeader>
         <Note text={m.viewer_binary()} />
@@ -327,7 +431,8 @@ function FileContent({
       try {
         await callPromise("fs.write", { root, path, content: text, expected })
         setSaved({ over: disk, text })
-        setUnsaved(root, path, currentText() === text ? null : text)
+        if (currentText() === text) setUnsaved(root, path, null)
+        else setUnsaved(root, path, text)
         reload()
       } catch (cause) {
         if (cause instanceof RpcError && cause.tag === "FsWriteConflict") reload()
@@ -414,7 +519,7 @@ function FileContent({
   return (
     // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- mod+s bubbles up from the editor.
     <div onKeyDown={onKeyDown} className="flex min-h-0 flex-1 flex-col">
-      <ViewerHeader path={path} onClose={onClose} onShowChanges={onShowChanges}>
+      <ViewerHeader path={path} onClose={onClose} onShowChanges={onShowChanges} onDownload={download}>
         {headerActions}
         {base !== undefined && (
           <>
@@ -447,7 +552,7 @@ function FileContent({
           </Button>
         </div>
       )}
-      <div onPointerEnter={startEditing} onFocus={startEditing} className="flex min-h-0 flex-1 flex-col">
+      <div ref={codeRef} onPointerEnter={startEditing} onFocus={startEditing} className="flex min-h-0 flex-1 flex-col">
         <Virtualizer className="min-h-0 flex-1 scrollbar-gutter-stable overflow-auto" contentClassName="text-xs">
           <File
             file={{ name: path, contents: shown, lang: ansi ? "ansi" : plain ? "text" : undefined }}
@@ -460,10 +565,18 @@ function FileContent({
             }}
             onEditChange={(event) => {
               const edited = event.file.contents !== shown
-              if (edited !== (base !== undefined)) setUnsaved(root, path, edited ? shown : null)
+              if (edited === (base !== undefined)) return
+              setUnsaved(root, path, edited ? shown : null)
+              if (edited) usePanelTabs.getState().keepEverywhere(surface.id)
             }}
             lineAnnotations={annotations}
-            selectedLines={form?.kind === "new" ? { start: form.startLine, end: form.endLine } : null}
+            selectedLines={
+              form?.kind === "new"
+                ? { start: form.startLine, end: form.endLine }
+                : marked === null
+                  ? null
+                  : { start: marked, end: marked }
+            }
             renderAnnotation={renderAnnotation}
             options={{
               theme: theme.codeTheme,
@@ -479,6 +592,52 @@ function FileContent({
         </Virtualizer>
       </div>
     </div>
+  )
+}
+
+function useRevealLine(threadId: string, surface: FileSurface, codeRef: RefObject<HTMLElement | null>, ready: boolean) {
+  const [marked, setMarked] = useState<number | null>(null)
+  const line = surface.revealLine
+  const key = scrollKey(threadId, surface)
+
+  useEffect(() => {
+    const scroller = virtualizerRoot(codeRef)
+    if (line === null || !ready || !scroller) return
+    const finish = (found: boolean) => {
+      if (found) setMarked(line)
+      scrollTops.set(key, scroller.scrollTop)
+      updateFile(threadId, surface.id, { revealLine: null })
+      return true
+    }
+    return everyFrame((last) => {
+      const row = scroller.querySelector(DIFFS_TAG_NAME)?.shadowRoot?.querySelector(`[data-line="${line}"]`)
+      if (row) {
+        const { top, height } = row.getBoundingClientRect()
+        scroller.scrollTop += top - scroller.getBoundingClientRect().top - (scroller.clientHeight - height) / 2
+        return finish(true)
+      }
+      if (last) return finish(false)
+      scroller.scrollTop = (line - 1) * LINE_HEIGHT - scroller.clientHeight / 2
+      return false
+    })
+  }, [threadId, surface.id, key, codeRef, line, ready])
+
+  useEffect(() => {
+    if (marked === null) return
+    const timer = setTimeout(() => setMarked(null), MARK_MS)
+    return () => clearTimeout(timer)
+  }, [marked])
+
+  return marked
+}
+
+function ReadFailure({ root, path, cause }: { root: string; path: string; cause: Cause.Cause<unknown> }) {
+  const missing = useExplorer((state) => isMissing(state.byRoot[root] ?? emptyTree, path))
+  if (missing) return <Note text={m.viewer_missing()} />
+  return (
+    <p role="alert" className="p-3 text-xs wrap-anywhere text-destructive">
+      {m.viewer_failed({ message: errorMessage(Cause.squash(cause)) })}
+    </p>
   )
 }
 

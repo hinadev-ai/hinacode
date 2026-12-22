@@ -12,6 +12,7 @@ const snapshot = (seq: number, ids: readonly string[]) => ({
   messages: ids.map((id) => message(id)),
   approvals: [],
   questions: [],
+  secretRequests: [],
 })
 const created = (seq: number, id: string) => ({ type: "message.created" as const, seq, message: message(id) })
 const history = () => useMessages.getState().byThread.t1
@@ -21,6 +22,7 @@ const ids = () => {
 }
 
 const assistant = (id: string): Message => ({ ...message(id), role: "assistant" })
+const settled = (id: string): Message => ({ ...assistant(id), completedAt: "2026-10-16T00:01:00.000Z" })
 const tool = (status: "running" | "done" | "error") =>
   ({ type: "tool_call", callId: "tool", name: "Bash", input: {}, status }) as const
 const finished = (seq: number, output: string) => ({
@@ -294,20 +296,26 @@ describe("earlier pages", () => {
     expect(calls).toHaveLength(0)
   })
 
-  it("drops the earlier pages when a reload reads the newest page again", async () => {
-    const loading = useMessages.getState().load("t1")
-    calls.shift()!.resolve(page(["c", "d"], true))
-    await loading
+  it.each([
+    { oldest: settled("a"), kept: ["a", "b", "c", "d", "e"], hasEarlier: false },
+    { oldest: { ...settled("a"), parts: [tool("running")] }, kept: ["b", "c", "d", "e"], hasEarlier: true },
+    {
+      oldest: { ...settled("a"), parts: [{ type: "compaction", compaction: { status: "running" } } as const] },
+      kept: ["b", "c", "d", "e"],
+      hasEarlier: true,
+    },
+  ])("keeps the settled messages before the newest page a reload reads again: $kept", async ({ oldest, kept, hasEarlier }) => {
+    await loadReadyPage(1, [settled("c"), settled("d")], true)
     const earlier = useMessages.getState().loadEarlier("t1")
-    calls.shift()!.resolve(page(["a", "b"], false))
+    calls.shift()!.resolve({ ...snapshot(1, []), messages: [oldest, settled("b")], hasEarlier: false })
     await earlier
 
     useMessages.getState().reload()
     calls.shift()!.resolve(page(["d", "e"], true))
     await flush()
-    expect(ids()).toEqual(["d", "e"])
+    expect(ids()).toEqual(kept)
     const current = history()
-    expect(current?.status === "ready" && current.hasEarlier).toBe(true)
+    expect(current?.status === "ready" && current.hasEarlier).toBe(hasEarlier)
   })
 
   it("recovers a tool that finished while offline in a message before the reloaded newest page", async () => {
@@ -377,6 +385,18 @@ describe("earlier pages", () => {
     expect(calls.map((pending) => pending.payload)).toEqual([{ threadId: "t1", compact: true, page: { before: first } }])
   })
 
+  it.each(["resolve", "reject"] as const)("marks a thread refreshing until its reload settles (%s)", async (outcome) => {
+    await loadReady(1, ["a"])
+    expect(useMessages.getState().refreshing.has("t1")).toBe(false)
+    useMessages.getState().reload()
+    expect(useMessages.getState().refreshing.has("t1")).toBe(true)
+    const pending = calls.shift()!
+    if (outcome === "resolve") pending.resolve(snapshot(2, ["a", "b"]))
+    else pending.reject(new Error("offline"))
+    await flush()
+    expect(useMessages.getState().refreshing.has("t1")).toBe(false)
+  })
+
   it("can ask again after an earlier page fails", async () => {
     await loadReadyPage(1, [message("b")], true)
     const failing = useMessages.getState().loadEarlier("t1")
@@ -384,5 +404,126 @@ describe("earlier pages", () => {
     await failing
     void useMessages.getState().loadEarlier("t1")
     expect(calls).toHaveLength(1)
+  })
+})
+
+describe("streaming isolation and todo tracking", () => {
+  watchThreadInEachTest()
+
+  it("keeps messageIds reference stable on in-place updates and batches continuation text deltas on the 100 ms window", async () => {
+    vi.useFakeTimers()
+    try {
+      await loadReadyPage(1, [{ ...assistant("a"), completedAt: null, parts: [] }], false)
+      const initial = history()
+      expect(initial?.status).toBe("ready")
+      if (initial?.status !== "ready") return
+      const initialIds = initial.messageIds
+      const initialTodoVersion = initial.todoVersion
+
+      useMessages.getState().receive({
+        type: "thread.event",
+        threadId: "t1",
+        seq: 2,
+        event: { type: "text_delta", text: "Hello" },
+      })
+      vi.advanceTimersByTime(100)
+
+      const afterFirst = history()
+      if (afterFirst?.status !== "ready") throw new Error("expected ready")
+      expect(afterFirst.messageIds).toBe(initialIds)
+      expect(afterFirst.todoVersion).toBe(initialTodoVersion)
+      expect(afterFirst.byId.a?.parts).toEqual([{ type: "text", text: "Hello" }])
+
+      useMessages.getState().receive({
+        type: "thread.event",
+        threadId: "t1",
+        seq: 3,
+        event: { type: "text_delta", text: " world" },
+      })
+      vi.advanceTimersByTime(50)
+
+      const whileBuffered = history()
+      if (whileBuffered?.status !== "ready") throw new Error("expected ready")
+      expect(whileBuffered.byId.a?.parts).toEqual([{ type: "text", text: "Hello" }])
+
+      vi.advanceTimersByTime(50)
+      const afterSecondWindow = history()
+      if (afterSecondWindow?.status !== "ready") throw new Error("expected ready")
+      expect(afterSecondWindow.messageIds).toBe(initialIds)
+      expect(afterSecondWindow.todoVersion).toBe(initialTodoVersion)
+      expect(afterSecondWindow.byId.a?.parts).toEqual([{ type: "text", text: "Hello world" }])
+
+      useMessages.getState().receive({
+        type: "thread.event",
+        threadId: "t1",
+        seq: 4,
+        event: { type: "text_delta", text: " again" },
+      })
+      useMessages.getState().flush("t1")
+      const afterFlush = history()
+      if (afterFlush?.status !== "ready") throw new Error("expected ready")
+      expect(afterFlush.messageIds).toBe(initialIds)
+      expect(afterFlush.byId.a?.parts).toEqual([{ type: "text", text: "Hello world again" }])
+
+      useMessages.getState().receive({
+        type: "thread.event",
+        threadId: "t1",
+        seq: 5,
+        event: { type: "text_delta", text: "!" },
+      })
+      useMessages.getState().receive({
+        type: "thread.event",
+        threadId: "t1",
+        seq: 6,
+        event: { type: "turn_completed" },
+      })
+
+      const completed = history()
+      if (completed?.status !== "ready") throw new Error("expected ready")
+      expect(completed.messageIds).toBe(initialIds)
+      expect(completed.byId.a?.parts).toEqual([{ type: "text", text: "Hello world again!" }])
+      expect(completed.byId.a?.completedAt).not.toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("increments todoVersion only for todo tools and user messages, not ordinary tool calls", async () => {
+    await loadReadyPage(1, [{ ...assistant("a"), completedAt: null, parts: [] }], false)
+    const version = () => {
+      const current = history()
+      return current?.status === "ready" ? current.todoVersion : -1
+    }
+    const base = version()
+
+    useMessages.getState().receive({
+      type: "thread.event",
+      threadId: "t1",
+      seq: 2,
+      event: { type: "tool_call_started", callId: "c1", name: "Bash", input: { command: "ls" } },
+    })
+    useMessages.getState().receive({
+      type: "thread.event",
+      threadId: "t1",
+      seq: 3,
+      event: { type: "tool_call_finished", callId: "c1", output: "ok", isError: false },
+    })
+    expect(version()).toBe(base)
+
+    useMessages.getState().receive({
+      type: "thread.event",
+      threadId: "t1",
+      seq: 4,
+      event: { type: "tool_call_started", callId: "c2", name: "TodoWrite", input: { todos: [] } },
+    })
+    expect(version()).toBe(base + 1)
+
+    useMessages.getState().receive({
+      type: "thread.event",
+      threadId: "t1",
+      seq: 5,
+      event: { type: "tool_call_finished", callId: "c2", output: "ok", isError: false },
+    })
+    expect(version()).toBe(base + 2)
   })
 })

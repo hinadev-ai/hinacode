@@ -1,6 +1,5 @@
 # Thread overview and project actions
 
-Status: Shipped
 Date: 2026-10-31
 
 ## Problem

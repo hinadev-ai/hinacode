@@ -1,3 +1,151 @@
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownInternalText.kt b/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownInternalText.kt
+index 0c27211fbd6bbfe2196f9b850f294ff0beb8d90d..15a8f738fa68d6be9f4dfdd44fcd14206c08f045 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownInternalText.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownInternalText.kt
+@@ -14,11 +14,13 @@ import com.swmansion.enriched.markdown.spoiler.SpoilerOverlay
+ import com.swmansion.enriched.markdown.spoiler.SpoilerOverlayDrawer
+ import com.swmansion.enriched.markdown.utils.text.interaction.CheckboxTouchHelper
+ import com.swmansion.enriched.markdown.utils.text.view.LinkLongPressMovementMethod
++import com.swmansion.enriched.markdown.utils.text.view.releaseFocusAfterTap
+ import com.swmansion.enriched.markdown.utils.text.view.SelectionMenuConfig
+ import com.swmansion.enriched.markdown.utils.text.view.applySelectableState
+ import com.swmansion.enriched.markdown.utils.text.view.cancelJSTouchForCheckboxTap
+ import com.swmansion.enriched.markdown.utils.text.view.cancelJSTouchForLinkTap
+ import com.swmansion.enriched.markdown.utils.text.view.createSelectionActionModeCallback
++import com.swmansion.enriched.markdown.utils.text.view.enableSelectionAfterAttach
+ import com.swmansion.enriched.markdown.utils.text.view.reallowParentInterceptIfLinkReleased
+ import com.swmansion.enriched.markdown.utils.text.view.setupAsMarkdownTextView
+ 
+@@ -90,6 +92,11 @@ class EnrichedMarkdownInternalText
+       spoilerOverlayDrawer?.draw(canvas)
+     }
+ 
++    override fun onAttachedToWindow() {
++      super.onAttachedToWindow()
++      enableSelectionAfterAttach()
++    }
++
+     override fun onDetachedFromWindow() {
+       spoilerOverlayDrawer?.stop()
+       spoilerOverlayDrawer = null
+@@ -116,6 +123,7 @@ class EnrichedMarkdownInternalText
+         return true
+       }
+       val result = super.onTouchEvent(event)
++      releaseFocusAfterTap(event)
+       when (event.action) {
+         MotionEvent.ACTION_DOWN -> cancelJSTouchForLinkTap(event)
+         else -> reallowParentInterceptIfLinkReleased()
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownText.kt b/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownText.kt
+index f3bb9122d27d80746b9b8ed07ca5247f080a25d0..5c3d603da94ce8fd7237734205cf25cfad642971 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownText.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownText.kt
+@@ -36,6 +36,7 @@ import com.swmansion.enriched.markdown.utils.text.interaction.CheckboxTouchHelpe
+ import com.swmansion.enriched.markdown.utils.text.view.CodeBlockPressHost
+ import com.swmansion.enriched.markdown.utils.text.view.ImagePressHost
+ import com.swmansion.enriched.markdown.utils.text.view.LinkLongPressMovementMethod
++import com.swmansion.enriched.markdown.utils.text.view.releaseFocusAfterTap
+ import com.swmansion.enriched.markdown.utils.text.view.SelectionMenuConfig
+ import com.swmansion.enriched.markdown.utils.text.view.applySelectableState
+ import com.swmansion.enriched.markdown.utils.text.view.applySelectionColors
+@@ -592,6 +593,7 @@ class EnrichedMarkdownText
+         return true
+       }
+       val result = super.onTouchEvent(event)
++      releaseFocusAfterTap(event)
+       when (event.action) {
+         MotionEvent.ACTION_DOWN -> cancelJSTouchForLinkTap(event)
+         else -> reallowParentInterceptIfLinkReleased()
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/utils/text/view/TextViewSetup.kt b/android/src/main/java/com/swmansion/enriched/markdown/utils/text/view/TextViewSetup.kt
+index 4b2ad01589e62a7f443df66545a0d6d66d8432af..886b3e230013653e249d65102df37eb1dda570e1 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/utils/text/view/TextViewSetup.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/utils/text/view/TextViewSetup.kt
+@@ -6,7 +6,9 @@ import android.text.GetChars
+ import android.text.Spannable
+ import android.text.SpannableString
+ import android.text.SpannableStringBuilder
++import android.view.MotionEvent
+ import android.view.textclassifier.TextClassifier
++import android.widget.TextView
+ import androidx.appcompat.widget.AppCompatTextView
+ import androidx.core.view.ViewCompat
+ import com.swmansion.enriched.markdown.accessibility.AccessibleMarkdownTextView
+@@ -111,6 +113,25 @@ fun AccessibleMarkdownTextView.setupAsMarkdownTextView() {
+   ViewCompat.setAccessibilityDelegate(this, accessibilityHelper)
+ }
+ 
++/**
++ * A selectable view takes focus on every tap. A ScrollView scrolls its focused child into view
++ * when it resizes, ignoring transforms, so a focused reply in an inverted list jumps the list.
++ * Call after `super.onTouchEvent`, once a tap that dismissed a selection has collapsed it.
++ */
++fun TextView.releaseFocusAfterTap(event: MotionEvent) {
++  if (event.actionMasked == MotionEvent.ACTION_UP && !hasSelection()) clearFocus()
++}
++
++/**
++ * TextView turns selection on only if the view is in a window when its text, layout or movement
++ * method changes. Fabric sets the text before it attaches the view, so a long press would select
++ * nothing. Call from `onAttachedToWindow`; a new movement method makes TextView check again.
++ * React Native's own Text works around the same problem on attach.
++ */
++fun TextView.enableSelectionAfterAttach() {
++  if (isTextSelectable) movementMethod = LinkLongPressMovementMethod.createInstance()
++}
++
+ fun AppCompatTextView.applySelectableState(selectable: Boolean) {
+   if (isTextSelectable == selectable) return
+   setTextIsSelectable(selectable)
+diff --git a/lib/module/web/renderers/BlockRenderers.js b/lib/module/web/renderers/BlockRenderers.js
+index dd70713b13f9727c69825b0128c1bb1b4f36b70b..bfb3fc810b4f2890afa1cbe05b5a320762bbc87d 100644
+--- a/lib/module/web/renderers/BlockRenderers.js
++++ b/lib/module/web/renderers/BlockRenderers.js
+@@ -6,10 +6,14 @@ import { KaTeXRenderer } from "./KaTeXRenderer.js";
+ import { ADMONITION_ICON_PATHS, ADMONITION_ICON_VIEWBOX, ADMONITION_TITLES } from "./admonitionIcons.js";
+ import { ENRM_ADMONITION_CLASS } from "../globalStyles.js";
+ import { Fragment as _Fragment, jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
++const LIST_ITEM_PARAGRAPH_STYLE = {
++  display: 'block'
++};
+ function ParagraphRenderer({
+   node,
+   styles,
+   parentType,
++  index,
+   renderChildren
+ }) {
+   const isImageOnly = node.children?.length === 1 && node.children[0]?.type === 'Image';
+@@ -24,6 +28,7 @@ function ParagraphRenderer({
+   }
+   if (parentType === 'ListItem') {
+     return /*#__PURE__*/_jsx("span", {
++      style: index ? LIST_ITEM_PARAGRAPH_STYLE : undefined,
+       children: renderChildren(node)
+     });
+   }
+diff --git a/lib/module/web/renderers/ListRenderers.js b/lib/module/web/renderers/ListRenderers.js
+index 7718d0a9e229c68ab73ca663386638a9e0001408..fe45c5e16c41973ef2071fa2af66198461555271 100644
+--- a/lib/module/web/renderers/ListRenderers.js
++++ b/lib/module/web/renderers/ListRenderers.js
+@@ -5,6 +5,10 @@ import { extractNodeText } from "../utils.js";
+ import { listItemStyle, checkedTaskTextStyle } from "../styles.js";
+ import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
+ const NESTED_LIST_TYPES = new Set(['UnorderedList', 'OrderedList']);
++function listStart(node) {
++  const start = Number(node.attributes?.start);
++  return Number.isInteger(start) ? start : undefined;
++}
+ function ListRenderer({
+   node,
+   styles,
+@@ -16,6 +20,7 @@ function ListRenderer({
+   const hasTaskChild = !isNested && node.children?.some(child => child.attributes?.isTask === 'true');
+   const resolvedStyle = isNested ? styles.listNested : hasTaskChild ? styles.listTask : styles.list;
+   return /*#__PURE__*/_jsx(ListTag, {
++    start: ListTag === 'ol' ? listStart(node) : undefined,
+     style: resolvedStyle,
+     children: renderChildren(node)
+   });
 diff --git a/postinstall.mjs b/postinstall.mjs
 index 8ae2eee851112137c62357af3324e1352a29a3e6..b4b690b6dd3885cd05b954bfdb5265d39082fad1 100644
 --- a/postinstall.mjs

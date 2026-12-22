@@ -13,7 +13,7 @@ repo=$(git -C "$here" rev-parse --show-toplevel)
 [[ "${3:-}" == "--no-build" ]] || (cd "$repo" && pnpm build:server >/dev/null)
 
 serve() {
-  HINACODE_USER_DATA="$data" HINACODE_SERVE_AUTO_UPDATE=0 HINACODE_MOCK_LINEAR=1 \
+  HINACODE_USER_DATA="$data" HINACODE_SERVE_AUTO_UPDATE=0 HINACODE_SKIP_AGENT_UPDATES=1 HINACODE_MOCK_LINEAR=1 \
     HINACODE_MOCK_CLAUDE="${HINACODE_MOCK_CLAUDE:-approvals}" \
     exec node "$repo/bin/hinacode.mjs" serve --host 127.0.0.1 --port "$port"
 }

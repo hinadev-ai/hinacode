@@ -23,7 +23,7 @@ const originOf = (href: string) => URL.parse(href)?.origin ?? ""
 
 export const FaviconOrigins = createContext<ReadonlySet<string>>(new Set())
 
-const placeholder = <GlobeIcon className="block size-full text-muted-foreground" />
+const placeholder = <GlobeIcon aria-hidden className="block size-full text-muted-foreground" />
 
 function Favicon({ origin }: { origin: string }) {
   return useContext(FaviconOrigins).has(origin) ? <FetchedFavicon origin={origin} /> : placeholder
@@ -37,7 +37,7 @@ function FetchedFavicon({ origin }: { origin: string }) {
       alt=""
       loading="lazy"
       draggable={false}
-      className="block size-full rounded-sm p-[calc(1em/12)] select-none"
+      className="block size-full rounded-sm p-[calc(1em/12)] select-none dark:bg-white"
     />
   ) : (
     placeholder

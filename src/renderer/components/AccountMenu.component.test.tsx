@@ -50,26 +50,26 @@ const signedIn: RelayAccountStatus = {
 test("closes the menu after following a link", async () => {
   await renderMenu()
   await page.getByRole("button", { name: "Account" }).click()
-  await page.getByRole("menuitem", { name: "Connected Devices" }).click()
+  await page.getByRole("menuitem", { name: "Connected devices" }).click()
   await expect.element(page.getByRole("menu")).not.toBeInTheDocument()
 })
 
 test("signs in from the menu, then shows who is signed in and asks before logging out", async () => {
   await renderMenu()
   await page.getByRole("button", { name: "Account" }).click()
-  await expect.element(page.getByRole("menuitem", { name: "Connected Devices" })).toBeVisible()
+  await expect.element(page.getByRole("menuitem", { name: "Connected devices" })).toBeVisible()
   await expect.element(page.getByRole("menuitem", { name: "Settings" })).toBeVisible()
-  await expect.element(page.getByRole("menuitem", { name: "Logout" })).not.toBeInTheDocument()
+  await expect.element(page.getByRole("menuitem", { name: "Sign out" })).not.toBeInTheDocument()
 
   status = signedIn
-  await page.getByRole("menuitem", { name: "Login" }).click()
+  await page.getByRole("menuitem", { name: "Sign in" }).click()
   await expect.poll(() => called).toContain("relayAccount.signIn")
   await expect.element(page.getByRole("button", { name: "Account" })).toHaveTextContent("K")
 
   await page.getByRole("button", { name: "Account" }).click()
   await expect.element(page.getByText("Kalan")).toBeVisible()
-  await expect.element(page.getByRole("menuitem", { name: "Login" })).not.toBeInTheDocument()
-  await page.getByRole("menuitem", { name: "Logout" }).click()
+  await expect.element(page.getByRole("menuitem", { name: "Sign in" })).not.toBeInTheDocument()
+  await page.getByRole("menuitem", { name: "Sign out" }).click()
   await expect.element(page.getByRole("alertdialog")).toBeVisible()
   expect(called).not.toContain("relayAccount.signOut")
 })

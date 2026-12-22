@@ -7,7 +7,7 @@ import { useEffect, useState } from "react"
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import { ActivityMeter, LINE_HEIGHT } from "@/components/activity-meter"
 import { Icon, type IconName } from "@/components/icon"
-import { FadeIn, Rotate } from "@/components/motion"
+import { Disclosure, Rotate } from "@/components/motion"
 import { HIT, mono, type Palette, radius } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
 import { copy, locale } from "@/lib/copy"
@@ -209,7 +209,7 @@ export function SubagentActivity({
         </Rotate>
       </Pressable>
       {expanded && (
-        <FadeIn>
+        <Disclosure>
           <ScrollView
             accessibilityLabel={copy("mobile_subagent_list_label")}
             style={{ maxHeight: ROW_HEIGHT * VISIBLE_ROWS }}
@@ -219,7 +219,7 @@ export function SubagentActivity({
               <SubagentRow key={subagent.id} threadId={threadId} subagent={subagent} now={now} />
             ))}
           </ScrollView>
-        </FadeIn>
+        </Disclosure>
       )}
     </View>
   )
@@ -238,7 +238,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 6,
   },
-  callText: { flex: 1, fontFamily: mono, fontSize: 13 },
+  callText: { flex: 1, minWidth: 0, fontFamily: mono, fontSize: 13 },
   header: { minHeight: LINE_HEIGHT, flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 12, paddingRight: 8 },
   progress: { fontSize: 13, fontVariant: ["tabular-nums"] },
   newest: { flex: 1, minWidth: 0, fontSize: 13 },

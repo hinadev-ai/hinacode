@@ -4,7 +4,9 @@ A Cloudflare Worker at `relay.hinacode.app`. It links machines to Clerk accounts
 
 `src/app.ts` holds the handlers. `src/index.ts` wires them to Clerk (`src/clerk.ts`), `fetch` and the clock. `GET /link` serves the approval page from `src/page.ts`, with no build step. Its Deny button calls `DELETE /v1/links/:userCode`, which marks the link denied, so the machine's next claim gets 403 and stops waiting. `expiresAt` and `createdAt` are milliseconds since the epoch.
 
-A linked machine publishes the pairing its QR code carries with `PUT /v1/host/pairing`. `GET /v1/machines` hands an account's devices every machine that published one and is shown, so they can add it without scanning. The desktop's **Show on my devices** switch calls `PATCH /v1/hosts/:id` with `{ enabled }`; a hidden machine's pairing never leaves the relay, and its tunnel keeps running. The design is in `docs/features/2026-10-24-relay-machines.md`.
+A linked machine publishes `{ hosts, port, key }` with `PUT /v1/host/pairing`: its addresses, its port and its X25519 public key, never a token. `GET /v1/machines` hands an account's devices every machine that published one and is shown, so they can add it without scanning and pin its key. The relay refuses a pairing that still carries a token, from a machine that runs an older HinaCode, so D1 holds nothing that grants access to a machine (`docs/features/2026-11-25-relay-e2ee.md`). The desktop's **Show on my devices** switch calls `PATCH /v1/hosts/:id` with `{ enabled }`; a hidden machine's pairing never leaves the relay, and its tunnel keeps running. The design is in `docs/features/2026-10-24-relay-machines.md`.
+
+A signed-in device registers its X25519 public key with `PUT /v1/device/key`. A new sign-in on the same install that registers a key another device of the same account holds signs that earlier sign-in out, so a removed key cannot come back through a forgotten credential. Another account cannot take it. A linked machine reads its owner's keyed devices with `GET /v1/host/devices` and admits them without an approval code, and **Remove** on the machine calls `DELETE /v1/host/devices/:key`, which signs that device out of the relay. The design is in `docs/features/2026-12-03-relay-sign-in-admits-a-device.md`.
 
 The web app at `code.hinacode.app` calls the owner routes from the browser, as a signed-in desktop does. `WEB_ORIGINS` lists the origins allowed to call `/v1/*` with CORS, separated by commas.
 
@@ -15,10 +17,17 @@ The web app at `code.hinacode.app` calls the owner routes from the browser, as a
 3. Set `CLOUDFLARE_ACCOUNT_ID` to the account that owns the zone and the tunnels.
 4. Create an API token with two permissions: Account, Cloudflare Tunnel, Edit, and Zone, DNS, Edit on the tunnel zone. Store it with `pnpm exec wrangler secret put CLOUDFLARE_API_TOKEN`.
 5. Create a Clerk application with Google and GitHub sign-in. Store its keys with `pnpm exec wrangler secret put CLERK_PUBLISHABLE_KEY` and `pnpm exec wrangler secret put CLERK_SECRET_KEY`. A production instance needs its own Google and GitHub OAuth credentials and DNS records, both set in the Clerk dashboard.
+6. Create the bucket for shared artifacts with `pnpm exec wrangler r2 bucket create hinacode-shares`. Set `SHARE_ORIGIN` to the origin of the second route in `wrangler.jsonc`.
 
 The link page signs in through Clerk. The desktop and phone apps open `GET /sign-in`, which redirects back to them with a code they exchange, with their PKCE verifier, for a credential of their own (`docs/features/2026-11-06-sign-in-redirect.md`). The web app signs in with Clerk on its own page and trades the session for a credential with `POST /v1/devices`. D1 keeps only the credential's hash. **Sign out all devices** on the page ends every credential on the account.
 
 The variables live in `vars` in `wrangler.jsonc`. The secrets never go in the config. `secrets.required` only names them, so `wrangler types` and `wrangler dev` know about them.
+
+## Shared artifacts
+
+A signed-in desktop publishes a static copy of an artifact with `PUT /v1/shares/:artifactId`, reads its link with `GET`, and revokes it with `DELETE`. One artifact of one account has at most one link, and publishing again replaces the files behind the same URL. The files live in R2 under `<share id>/<revision>/`, and D1 holds which revision is current, so a visitor sees the old copy or the new one, never a mix. Revoking deletes the row and the files, and publishing after that makes a new URL.
+
+Anyone with `SHARE_ORIGIN/s/<share id>/` can open the copy. The id is 16 random bytes and is the only secret. The Worker serves shares only on `SHARE_ORIGIN` and serves nothing else there, so an artifact never runs on the host that serves sign-in. Every file goes out with `Content-Security-Policy: sandbox allow-scripts`: the page runs in an opaque origin, so it cannot read or set cookies for `.hinacode.app`, which the next section depends on.
 
 ## Tunnel hostnames
 
@@ -34,8 +43,10 @@ Whoever links a machine controls every response served from its hostname. With t
 2. Run `pnpm exec wrangler d1 migrations apply DB --local` once.
 3. Run `pnpm dev`. The service listens on `http://localhost:8787`. Point HinaCode at it with `HINACODE_RELAY_URL=http://localhost:8787`.
 
+`wrangler dev` hands the Worker every request under one host, so a local relay serves either the API or shared artifacts. To view a share locally, run a second `wrangler dev --local-upstream share.local --port 8788` with `--var SHARE_ORIGIN:http://share.local` against the same `--persist-to` directory.
+
 `pnpm test` runs the handlers against real D1 in workerd, with a fake Cloudflare API and a fake session. `pnpm check` regenerates `worker-configuration.d.ts` and type-checks.
 
 ## Deploy
 
-Run `pnpm db:migrate` when `migrations/` changed, then `pnpm deploy`. Machines linked before Clerk belong to the user id `owner`. To keep them, sign in once and run `pnpm exec wrangler d1 execute DB --remote --command "UPDATE host SET user_id = '<clerk user id>' WHERE user_id = 'owner'"`. Then choose Login on each desktop and phone. `pnpm deploy:dry-run` builds the Worker without uploading it, as CI does.
+Run `pnpm db:migrate` when `migrations/` changed, then `pnpm deploy`. The first deploy with shares needs the `hinacode-shares` bucket from step 6 of the setup. Machines linked before Clerk belong to the user id `owner`. To keep them, sign in once and run `pnpm exec wrangler d1 execute DB --remote --command "UPDATE host SET user_id = '<clerk user id>' WHERE user_id = 'owner'"`. Then choose Login on each desktop and phone. `pnpm deploy:dry-run` builds the Worker without uploading it, as CI does.

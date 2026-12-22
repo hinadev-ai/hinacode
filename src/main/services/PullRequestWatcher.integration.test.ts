@@ -23,6 +23,7 @@ import * as Terminals from "./Terminals.ts"
 import { Threads, layer as threadsLayer } from "./Threads.ts"
 import * as Worktrees from "./Worktrees.ts"
 import * as Scratch from "./Scratch.ts"
+import * as Secrets from "./Secrets.ts"
 
 const pushes: Array<PushEvent> = []
 const wakes: Array<{ readonly threadId: string; readonly text: string }> = []
@@ -60,6 +61,7 @@ afterAll(() => rmSync(base, { recursive: true, force: true }))
 
 const domain = threadsLayer.pipe(
   Layer.provideMerge(Scratch.layer(mkdtempSync(join(tmpdir(), "kk-scratch-")))),
+  Layer.provideMerge(Secrets.layer.pipe(Layer.provide(Secrets.noKeyring))),
   Layer.provideMerge(Terminals.layer),
   Layer.provideMerge(Worktrees.layer),
   Layer.provideMerge(Projects.layer),
@@ -80,6 +82,7 @@ const detailFor = (url: string, overrides: Partial<PullRequestDetail> = {}): Pul
   url,
   number: 7,
   title: "Fix the thing",
+  viewerReview: null,
   status: "open",
   checks: "pending",
   review: null,
@@ -97,7 +100,9 @@ const detailFor = (url: string, overrides: Partial<PullRequestDetail> = {}): Pul
   labels: [],
   assignees: [],
   reviewers: [],
+  autoMerge: false,
   comments: [],
+  reviewThreads: [],
   checkRuns: [],
   ...overrides,
 })
@@ -234,18 +239,11 @@ describe("PullRequestWatcher", () => {
       }),
     )
 
-    it.effect("drops a poll whose watch was stopped while GitHub was answering", () =>
+    it.effect("clears the watch of a settled thread without waking it", () =>
       Effect.gen(function* () {
-        const { threadId, url } = yield* watchedThread("stopped", (u) => failing(u))
-        const hold = { asked: yield* Deferred.make<void>(), release: yield* Deferred.make<void>() }
-        held.set(url, hold)
-
-        const running = yield* Effect.forkChild(sweep)
-        yield* Deferred.await(hold.asked)
-        yield* PullRequests.use((pullRequests) => pullRequests.unwatch(threadId, url))
-        yield* Deferred.succeed(hold.release, undefined)
-        yield* Fiber.join(running)
-
+        const { threadId } = yield* watchedThread("settled", (u) => failing(u))
+        yield* Threads.use((threads) => threads.settle(threadId))
+        yield* sweep
         expect(wakesFor(threadId)).toStrictEqual([])
         expect((yield* linkOf(threadId))?.watch).toBeNull()
       }),

@@ -9,6 +9,7 @@ import type {
   DeviceCommand,
   DeviceElement,
   DeviceId,
+  DeviceLocale,
   DevicePosture,
   DeviceScreen,
   SimulatorModel,
@@ -16,7 +17,15 @@ import type {
 import { findBinary } from "../../agents/binary.ts"
 import { consumerUsage, hidUsage, keystrokesFor } from "./hidUsage.ts"
 import { iosVersionOf } from "./iosParsers.ts"
-import { DeviceError, type DeviceLink, type DevicePlatformDriver, type Frame } from "./platform.ts"
+import {
+  DeviceError,
+  type DeviceLink,
+  type DevicePlatformDriver,
+  type Frame,
+  lastLines,
+  notBuiltYet,
+} from "./platform.ts"
+import { brewInstall, cannotSetUp, check, runSetup } from "./setup.ts"
 
 export interface SimhelperSources {
   readonly "main.swift": string
@@ -44,13 +53,26 @@ const LANDSCAPE_LEFT = 3
 
 const LEFT_SHIFT = 0xe1
 
-const run = (command: string, args: ReadonlyArray<string>, timeout = 60_000): Promise<Buffer> =>
+interface RunOptions {
+  readonly input?: string
+  readonly env?: NodeJS.ProcessEnv
+}
+
+const run = (
+  command: string,
+  args: ReadonlyArray<string>,
+  timeout = 60_000,
+  { input, env }: RunOptions = {},
+): Promise<Buffer> =>
   new Promise((resolve, reject) => {
     const child = spawn(command, args, {
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "pipe"],
       timeout,
       killSignal: "SIGKILL",
+      ...(env && { env }),
     })
+    child.stdin.on("error", () => {})
+    child.stdin.end(input)
     const stdout: Array<Buffer> = []
     let stderr = ""
     child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk))
@@ -65,11 +87,73 @@ const run = (command: string, args: ReadonlyArray<string>, timeout = 60_000): Pr
 
 const simctl = (args: ReadonlyArray<string>, timeout?: number) => run("xcrun", ["simctl", ...args], timeout)
 
+// FIXME: pbcopy and pbpaste mangle non-ASCII text unless the locale is UTF-8
+const utf8Env = (): NodeJS.ProcessEnv => {
+  const env: NodeJS.ProcessEnv = { ...process.env, LANG: "en_US.UTF-8" }
+  delete env["LC_ALL"]
+  delete env["LC_CTYPE"]
+  return env
+}
+
+const appleLocaleOf = (locale: DeviceLocale) => locale.replace(/-([A-Z]{2})$/, "_$1")
+
+const GLOBAL_KEYBOARDS = ["en_US@sw=QWERTY;hw=Automatic", "emoji@sw=Emoji"]
+
+const writeGlobalPreferences = async (udid: string, locale: DeviceLocale) => {
+  const dir = join(homedir(), "Library/Developer/CoreSimulator/Devices", udid, "data/Library/Preferences")
+  const plist = join(dir, ".GlobalPreferences.plist")
+  await mkdir(dir, { recursive: true })
+  if (
+    !(await access(plist).then(
+      () => true,
+      () => false,
+    ))
+  )
+    await run("plutil", ["-create", "xml1", plist])
+  await run("plutil", ["-replace", "AppleLanguages", "-json", JSON.stringify([locale]), plist])
+  await run("plutil", ["-replace", "AppleLocale", "-string", appleLocaleOf(locale), plist])
+  await run("plutil", ["-replace", "AppleKeyboards", "-json", JSON.stringify(GLOBAL_KEYBOARDS), plist])
+  await run("plutil", ["-replace", "AppleKeyboardsExpanded", "-integer", "1", plist])
+}
+
+const TEXT_SUBSTITUTIONS = [
+  "KeyboardAutocapitalization",
+  "KeyboardAutocorrection",
+  "KeyboardCheckSpelling",
+  "KeyboardPeriodShortcut",
+  "KeyboardPrediction",
+  "KeyboardSmartDashes",
+  "KeyboardSmartQuotes",
+]
+
+// FIXME: the first boot rewrites com.apple.Preferences, so these only stick when written after it
+const turnOffTextSubstitutions = async (udid: string) => {
+  await Promise.all(
+    TEXT_SUBSTITUTIONS.map((key) =>
+      simctl(["spawn", udid, "defaults", "write", "com.apple.Preferences", key, "-bool", "NO"]),
+    ),
+  )
+}
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const lastLine = (text: string) => text.trim().split("\n").at(-1)?.trim() ?? ""
 
 const udidOf = (id: DeviceId) => id.slice("ios:".length)
+
+const plistValue = async (bundle: string, key: string) =>
+  (await run("plutil", ["-extract", key, "raw", "-o", "-", join(bundle, "Info.plist")])).toString().trim()
+
+const executableOf = async (udid: string, app: string) => {
+  if (!BUNDLE_ID.test(app)) throw new DeviceError(`${JSON.stringify(app)} is not a bundle id, such as com.example.app.`)
+  const container = await simctl(["get_app_container", udid, app, "app"]).then(
+    (stdout) => stdout.toString().trim(),
+    () => Promise.reject(new DeviceError(`${app} is not installed on this simulator.`)),
+  )
+  const executable = await plistValue(container, "CFBundleExecutable")
+  if (/["\\]/.test(executable)) throw new DeviceError(`${app} has an executable name HinaCode cannot filter on.`)
+  return executable
+}
 
 const isExecutable = (path: string) =>
   access(path, constants.X_OK).then(
@@ -83,9 +167,6 @@ const findSimslim = async (simslimPath?: string): Promise<string | undefined> =>
   }
   return findBinary("simslim")
 }
-
-export const simslimAvailable = async (simslimPath?: string): Promise<boolean> =>
-  (await findSimslim(simslimPath)) !== undefined
 
 const findAxe = async () =>
   (await isExecutable("/opt/homebrew/bin/axe")) ? "/opt/homebrew/bin/axe" : findBinary("axe")
@@ -199,7 +280,7 @@ const models = async (): Promise<ReadonlyArray<SimulatorModel>> => {
 
 const truncate = (text: string, max: number) => (text.length > max ? text.slice(0, max) : text)
 
-const flattenAxe = (nodes: ReadonlyArray<unknown>, into: Array<DeviceElement> = []): Array<DeviceElement> => {
+export const flattenAxe = (nodes: ReadonlyArray<unknown>, into: Array<DeviceElement> = []): Array<DeviceElement> => {
   for (const raw of nodes) {
     const node = decodeAxeNode(raw)
     const role = node.role ?? node.type ?? ""
@@ -408,7 +489,7 @@ export const makeIosDriver = (options: IosDriverOptions): DevicePlatformDriver =
           return usage === undefined ? undefined : input(`key ${usage} ${command.phase}`)
         }
         case "text": {
-          // FIXME: `simctl pbcopy` leaves the pasteboard empty on the iOS 27 runtime
+          // FIXME: the guest ignores Cmd+V from the simulator's HID keyboard, so text cannot be pasted after `simctl pbcopy`
           const strokes = keystrokesFor(command.text)
           if (!strokes) throw new DeviceError("The simulator keyboard can only type text on a US layout.")
           for (const { usage, shift } of strokes) {
@@ -433,6 +514,8 @@ export const makeIosDriver = (options: IosDriverOptions): DevicePlatformDriver =
         case "openUrl":
           await simctl(["openurl", udid, command.url])
           return
+        case "softwareKeyboard":
+          return input(`hardwareKeyboard ${command.shown ? "off" : "on"}`)
       }
     }
 
@@ -460,14 +543,58 @@ export const makeIosDriver = (options: IosDriverOptions): DevicePlatformDriver =
     }
   }
 
+  const support: DevicePlatformDriver["support"] = async () => {
+    if (process.platform !== "darwin") return { kind: "unsupported", reason: "notMac" }
+    return simctl(["help"]).then(
+      () => ({ kind: "ready" }),
+      () => ({ kind: "missing", tool: "xcode" }),
+    )
+  }
+
+  const runtimeInstalled = async () =>
+    decode(SimctlRuntimes, await simctl(["list", "runtimes", "-j"]), "simctl list runtimes").runtimes.some(
+      (runtime) => runtime.isAvailable && runtime.platform === "iOS",
+    )
+
+  const checks: DevicePlatformDriver["checks"] = async () => {
+    const xcode = await support()
+    if (xcode.kind === "unsupported") {
+      return [
+        check("xcode", "ios", "manual", "unsupported"),
+        check("iosRuntime", "ios", "install", "unsupported"),
+        check("simslim", "recommended", "install", "unsupported"),
+        check("axe", "recommended", "install", "unsupported"),
+      ]
+    }
+    const [runtime, simslim, axe] = await Promise.all([
+      xcode.kind === "ready" ? runtimeInstalled().catch(() => false) : false,
+      findSimslim(options.simslimPath),
+      findAxe(),
+    ])
+    return [
+      check("xcode", "ios", "manual", xcode.kind === "ready"),
+      check("iosRuntime", "ios", "install", runtime),
+      check("simslim", "recommended", "install", simslim !== undefined),
+      check("axe", "recommended", "install", axe !== undefined),
+    ]
+  }
+
+  const setup: DevicePlatformDriver["setup"] = async (requirement) => {
+    switch (requirement) {
+      case "simslim":
+        return brewInstall("mobai-app/tap/simslim")
+      case "axe":
+        return brewInstall("cameroncooke/axe/axe")
+      case "iosRuntime":
+        await runSetup("xcodebuild", ["-downloadPlatform", "iOS"])
+        return
+      default:
+        return cannotSetUp(requirement)
+    }
+  }
+
   return {
-    support: async () => {
-      if (process.platform !== "darwin") return { kind: "unsupported", reason: "notMac" }
-      return simctl(["help"]).then(
-        () => ({ kind: "ready" }),
-        () => ({ kind: "missing", tool: "xcode" }),
-      )
-    },
+    support,
 
     list: async () => {
       const simslim = await findSimslim(options.simslimPath)
@@ -491,6 +618,7 @@ export const makeIosDriver = (options: IosDriverOptions): DevicePlatformDriver =
             return {
               id: `ios:${row.udid}`,
               platform: "ios",
+              holders: [],
               name: row.name,
               osVersion: `iOS ${osVersion}`,
               state: deviceState(row.state),
@@ -512,7 +640,7 @@ export const makeIosDriver = (options: IosDriverOptions): DevicePlatformDriver =
 
     models,
 
-    create: async (name, wanted, onStep, onCreated) => {
+    create: async (name, wanted, locale, onStep, onCreated) => {
       onStep("creating")
       const available = await models()
       const model = wanted
@@ -530,6 +658,7 @@ export const makeIosDriver = (options: IosDriverOptions): DevicePlatformDriver =
       const udid = (await simctl(["create", name, model.deviceType, model.runtime])).toString().trim()
       const id: DeviceId = `ios:${udid}`
       await onCreated(id)
+      if (locale !== null) await writeGlobalPreferences(udid, locale)
       const simslim = await findSimslim(options.simslimPath)
       if (simslim) {
         onStep("slimming")
@@ -538,6 +667,7 @@ export const makeIosDriver = (options: IosDriverOptions): DevicePlatformDriver =
         onStep("booting")
         await simctl(["bootstatus", udid, "-b"], 600_000)
       }
+      if (locale !== null) await turnOffTextSubstitutions(udid)
       return id
     },
 
@@ -578,5 +708,27 @@ export const makeIosDriver = (options: IosDriverOptions): DevicePlatformDriver =
         throw new DeviceError(`${JSON.stringify(app)} is not a bundle id, such as com.example.app.`)
       await simctl(["launch", udidOf(id), app])
     },
+
+    checks,
+    setup,
+    install: async (id, path) => {
+      await simctl(["install", udidOf(id), path], 300_000)
+      return plistValue(path, "CFBundleIdentifier").catch(() => null)
+    },
+
+    logs: async (id, app, sinceSeconds) => {
+      const udid = udidOf(id)
+      const filter = app === null ? [] : ["--predicate", `process == "${await executableOf(udid, app)}"`]
+      const show = ["log", "show", "--last", `${sinceSeconds}s`, "--style", "compact", ...filter]
+      return lastLines((await simctl(["spawn", udid, ...show])).toString())
+    },
+    clipboard: async (id, text) => {
+      const udid = udidOf(id)
+      const env = utf8Env()
+      if (text === null) return (await run("xcrun", ["simctl", "pbpaste", udid], 60_000, { env })).toString()
+      await run("xcrun", ["simctl", "pbcopy", udid], 60_000, { input: text, env })
+      return null
+    },
+    audio: notBuiltYet,
   }
 }

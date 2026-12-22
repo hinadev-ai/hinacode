@@ -1,4 +1,4 @@
-import type { Message, MessagePart } from "./domain.ts"
+import { isThreadBusy, type Message, type MessagePart, type Thread } from "./domain.ts"
 
 export type TodoStatus = "pending" | "in_progress" | "completed" | "cancelled"
 
@@ -8,10 +8,6 @@ export interface Todo {
 }
 
 type ToolPart = Extract<MessagePart, { type: "tool_call" }>
-
-const TODO_TOOLS = new Set(["write_todos", "TodoWrite", "update_plan", "TaskCreate", "TaskUpdate"])
-
-export const isTodoTool = (name: string) => TODO_TOOLS.has(name)
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -28,6 +24,8 @@ const asStatus = (value: unknown): TodoStatus => {
       return "completed"
     case "cancelled":
     case "canceled":
+    case "skipped":
+    case "failed":
       return "cancelled"
     default:
       return "pending"
@@ -44,6 +42,17 @@ const readList = (value: unknown, textKey: string): Array<Todo> | null => {
   return todos
 }
 
+const replaceAllLists = new Map<string, (input: Record<string, unknown>) => Array<Todo> | null>([
+  ["write_todos", (input) => readList(input["todos"], "text")],
+  ["TodoWrite", (input) => readList(input["todos"], "content")],
+  ["update_plan", (input) => readList(input["plan"], "step")],
+  ["update_steps", (input) => readList(input["steps"], "title")],
+])
+
+const TODO_TOOLS = new Set([...replaceAllLists.keys(), "TaskCreate", "TaskUpdate"])
+
+export const isTodoTool = (name: string) => TODO_TOOLS.has(name)
+
 export const createdTaskId = (output: unknown): string | null => {
   if (typeof output === "string") return /^Task #(\S+) created/.exec(output)?.[1] ?? null
   if (isRecord(output) && isRecord(output["task"]) && typeof output["task"]["id"] === "string")
@@ -53,13 +62,9 @@ export const createdTaskId = (output: unknown): string | null => {
 
 export function todosInCall(part: { readonly name: string; readonly input: unknown }): ReadonlyArray<Todo> | null {
   if (!isRecord(part.input)) return null
+  const readReplaceAll = replaceAllLists.get(part.name)
+  if (readReplaceAll !== undefined) return readReplaceAll(part.input)
   switch (part.name) {
-    case "write_todos":
-      return readList(part.input["todos"], "text")
-    case "TodoWrite":
-      return readList(part.input["todos"], "content")
-    case "update_plan":
-      return readList(part.input["plan"], "step")
     case "TaskCreate":
       return typeof part.input["subject"] === "string" ? [{ text: part.input["subject"], status: "pending" }] : null
     case "TaskUpdate": {
@@ -75,7 +80,7 @@ export function todosInCall(part: { readonly name: string; readonly input: unkno
 
 export const isSettled = (todo: Todo) => todo.status === "completed" || todo.status === "cancelled"
 
-const isLeadTodoCall = (part: MessagePart): part is ToolPart =>
+export const isLeadTodoCall = (part: MessagePart): part is ToolPart =>
   part.type === "tool_call" && part.parentCallId === undefined && isTodoTool(part.name)
 
 const newerTurnStarted = (messages: ReadonlyArray<Message>) => {
@@ -85,12 +90,37 @@ const newerTurnStarted = (messages: ReadonlyArray<Message>) => {
   return messages.slice(lastTodoCall + 1).some((message) => message.role === "user")
 }
 
-export function visibleTodos(messages: ReadonlyArray<Message>, busy: boolean): ReadonlyArray<Todo> {
+export function visibleTodos(
+  messages: ReadonlyArray<Message>,
+  thread: Pick<Thread, "status" | "settledAt">,
+): ReadonlyArray<Todo> {
+  if (thread.status === "archived" || thread.settledAt !== null) return []
   const todos = latestTodos(messages)
-  return todos.every(isSettled) && (!busy || newerTurnStarted(messages)) ? [] : todos
+  return todos.every(isSettled) && (!isThreadBusy(thread.status) || newerTurnStarted(messages)) ? [] : todos
+}
+
+export function visibleTodosFromParts(
+  parts: ReadonlyArray<ToolPart>,
+  hasNewerUser: boolean,
+  thread: Pick<Thread, "status" | "settledAt">,
+): ReadonlyArray<Todo> {
+  if (parts.length === 0 || thread.status === "archived" || thread.settledAt !== null) return []
+  const todos = latestTodosFromParts(parts)
+  return todos.every(isSettled) && (!isThreadBusy(thread.status) || hasNewerUser) ? [] : todos
 }
 
 export function latestTodos(messages: ReadonlyArray<Message>): ReadonlyArray<Todo> {
+  const parts: Array<ToolPart> = []
+  for (const message of messages) {
+    if (message.role !== "assistant") continue
+    for (const part of message.parts) {
+      if (isLeadTodoCall(part)) parts.push(part)
+    }
+  }
+  return latestTodosFromParts(parts)
+}
+
+function latestTodosFromParts(parts: ReadonlyArray<ToolPart>): ReadonlyArray<Todo> {
   let todos: Array<Todo> = []
   let taskIds: Array<string> = []
   let nextTaskId = 1
@@ -104,16 +134,12 @@ export function latestTodos(messages: ReadonlyArray<Message>): ReadonlyArray<Tod
 
   const apply = (part: ToolPart) => {
     if (!isRecord(part.input)) return
+    const readReplaceAll = replaceAllLists.get(part.name)
+    if (readReplaceAll !== undefined) {
+      replaceAll(readReplaceAll(part.input))
+      return
+    }
     switch (part.name) {
-      case "write_todos":
-        replaceAll(readList(part.input["todos"], "text"))
-        return
-      case "TodoWrite":
-        replaceAll(readList(part.input["todos"], "content"))
-        return
-      case "update_plan":
-        replaceAll(readList(part.input["plan"], "step"))
-        return
       case "TaskCreate": {
         const subject = part.input["subject"]
         if (typeof subject !== "string" || subject === "") return
@@ -146,11 +172,8 @@ export function latestTodos(messages: ReadonlyArray<Message>): ReadonlyArray<Tod
     }
   }
 
-  for (const message of messages) {
-    if (message.role !== "assistant") continue
-    for (const part of message.parts) {
-      if (isLeadTodoCall(part)) apply(part)
-    }
+  for (const part of parts) {
+    apply(part)
   }
   return todos
 }

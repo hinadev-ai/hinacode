@@ -185,10 +185,11 @@ if (scenario.entry && !params.has("entry")) {
 installWebviewShim()
 await import("@/main.tsx")
 
-const [{ useUi }, { useBrowserTabs, selectBrowserTabs }, { useDeviceTabs }] = await Promise.all([
+const [{ useUi }, { useBrowserTabs, selectBrowserTabs }, { useDeviceTabs }, { openPullRequest }] = await Promise.all([
   import("@/stores/ui.ts"),
   import("@/stores/browserTabs.ts"),
   import("@/stores/deviceTabs.ts"),
+  import("@/lib/openPullRequest.ts"),
 ])
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
@@ -213,7 +214,7 @@ const app: App = {
   selectDeviceTab: (tab) => useDeviceTabs.getState().select(thread, tab),
   floatVm: () => useUi.getState().setVmPlacement(thread, "floating"),
   openResources: () => useUi.getState().setResourcesOpen(true),
-  pickPullRequest: (url) => useUi.getState().pickPullRequest(thread, url),
+  pickPullRequest: (url) => openPullRequest(thread, url),
   push,
   waitFor,
   type: async (selector, text) => {

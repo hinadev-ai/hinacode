@@ -12,7 +12,7 @@ import type {
   ReviewerState,
 } from "../../shared/domain.ts"
 import { externalImageUrl } from "../../shared/channels.ts"
-import { useOpenThreadEnvironment } from "../lib/environments.ts"
+import { usePanelScope } from "./pullRequest/panelScope.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { resourceUrl } from "../lib/resourceUrl.ts"
 import { callPromise, gitHubAuthAtom, pullRequestCandidatesAtom } from "../lib/rpc.ts"
@@ -95,7 +95,7 @@ interface MetadataRowProps {
 }
 
 function MetadataRow({ url, field, title, selected, candidates, renderOption, renderValues }: MetadataRowProps) {
-  const environment = useOpenThreadEnvironment()
+  const { environment } = usePanelScope()
   const signedIn = AsyncResult.getOrElse(useAtomValue(gitHubAuthAtom(environment)), () => null)?.type === "signedIn"
   const [values, showValues] = useOptimistic(selected)
   const [, startTransition] = useTransition()
@@ -163,7 +163,7 @@ interface MetadataPickerProps {
 }
 
 function MetadataPicker({ url, title, values, candidates, renderOption, onChange }: MetadataPickerProps) {
-  const environment = useOpenThreadEnvironment()
+  const { environment } = usePanelScope()
   const result = useAtomValue(pullRequestCandidatesAtom(environment, url))
 
   const loaded = AsyncResult.isSuccess(result) ? result.value : null

@@ -1,0 +1,18 @@
+import type { Thread } from "../../shared/domain.ts"
+import { flushDrafts } from "../stores/drafts.ts"
+import { useThreads } from "../stores/threads.ts"
+import { callPromise } from "./rpc.ts"
+import { inBrowser } from "./runtime.ts"
+import { windowRole } from "./windowEntry.ts"
+
+export const canOpenThreadWindow = () => windowRole.kind === "main" && !inBrowser()
+
+export const opensInWindow = (thread: Thread) =>
+  canOpenThreadWindow() && thread.status !== "draft" && thread.status !== "archived"
+
+export const openThreadWindow = async (threadId: string) => {
+  const thread = useThreads.getState().byId[threadId]
+  if (thread === undefined || !opensInWindow(thread)) return
+  flushDrafts()
+  await callPromise("windows.openThread", { threadId })
+}

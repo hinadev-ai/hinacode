@@ -5,8 +5,9 @@ import { AsyncResult, AtomRegistry } from "effect/reactivity"
 import {
   type KeyboardEvent,
   lazy,
+  startTransition,
   useContext,
-  useEffect,
+  useDeferredValue,
   useId,
   useOptimistic,
   useRef,
@@ -15,17 +16,18 @@ import {
 } from "react"
 import { RiDownload2Line } from "react-icons/ri"
 import { toast } from "sonner"
-import { type Artifact, type ArtifactExportRequest, isDocument } from "../../../shared/artifact.ts"
-import { addArtifactProblem, artifactProblemMessage } from "../../../shared/artifactProblems.ts"
-import { artifactUrl } from "../../../shared/channels.ts"
+import { type Artifact, type ArtifactExportRequest, type ArtifactKind, isDocument } from "../../../shared/artifact.ts"
 import type { Thread } from "../../../shared/domain.ts"
 import { artifactMention } from "../../../shared/mentions.ts"
+import { useTheme } from "../../lib/appearance.ts"
 import { environmentName, useClouds, useThreadEnvironment } from "../../lib/environments.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
 import { formatRelativeTime } from "../../lib/relativeTime.ts"
 import { useArtifactTheme } from "../../lib/artifactTheme.ts"
-import { artifactsAtom, callPromise } from "../../lib/rpc.ts"
+import { artifactPreviewAtom, artifactsAtom, callPromise, relayAccountAtom } from "../../lib/rpc.ts"
+import { useClientSettings } from "../../lib/settings.ts"
 import { useNow } from "../../lib/useNow.ts"
+import { cn } from "../../lib/utils.ts"
 import { m } from "../../paraglide/messages.js"
 import { getLocale } from "../../paraglide/runtime.js"
 import { useArtifacts } from "../../stores/artifacts.ts"
@@ -33,15 +35,17 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   AtIcon,
+  CloseIcon,
   CopyIcon,
   FileTextIcon,
   FlowIcon,
   PlusIcon,
+  SearchIcon,
   TrashIcon,
-  WarningIcon,
 } from "@hinacode/icons"
 import { useDrafts } from "../../stores/drafts.ts"
 import { useThreads } from "../../stores/threads.ts"
+import { ArtifactPreviewThumb } from "../ArtifactPreviewThumb.tsx"
 import { Button } from "../ui/button.tsx"
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "../ui/context-menu.tsx"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu.tsx"
@@ -49,7 +53,8 @@ import { SkeletonList } from "../ui/skeleton.tsx"
 import { liveDocument, liveDocumentKey } from "../documentEditor/liveDocuments.ts"
 import { Section, ViewBody } from "./Section.tsx"
 import { ArtifactKindIcon } from "./ArtifactKindIcon.tsx"
-import { resourceUrl, servedSandbox } from "../../lib/resourceUrl.ts"
+import { ArtifactPageView } from "./ArtifactPageView.tsx"
+import { ArtifactSharePopover } from "./ArtifactSharePopover.tsx"
 import { inBrowser } from "../../lib/runtime.ts"
 
 const DocumentView = lazy(() =>
@@ -61,6 +66,10 @@ const WhiteboardView = lazy(() =>
 )
 
 const noArtifacts: ReadonlyArray<Artifact> = []
+
+type ArtifactKindFilter = "all" | ArtifactKind
+
+const artifactKindOf = (artifact: Artifact): ArtifactKind => artifact.kind ?? "page"
 
 function useSelectedArtifact(threadId: string) {
   const id = useArtifacts((state) => state.selected[threadId])
@@ -96,7 +105,7 @@ export function ArtifactsHeader({ thread }: { thread: Thread }) {
         <ArrowLeftIcon aria-hidden />
       </Button>
       <ArtifactTitle key={`${selected.environmentId ?? ""}:${selected.id}`} artifact={selected} />
-      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+      <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-2xs font-medium text-muted-foreground tabular-nums">
         {m.artifacts_version({ version: selected.version })}
       </span>
       <span className="flex-1" />
@@ -111,6 +120,7 @@ export function ArtifactsHeader({ thread }: { thread: Thread }) {
           <AtIcon aria-hidden />
         </Button>
       )}
+      {!inBrowser() && <ArtifactSharePopover artifact={selected} />}
       {!inBrowser() && exportable(selected) && <ExportMenu artifact={selected} />}
     </div>
   )
@@ -280,8 +290,8 @@ export function ArtifactsView({ thread }: { thread: Thread }) {
   }
   if (selected !== undefined) {
     return (
-      <ArtifactFrame
-        key={`${selected.id}:${selected.version}:${theme}`}
+      <ArtifactPageView
+        key={`${selected.environmentId ?? ""}:${selected.id}`}
         threadId={thread.id}
         artifact={selected}
         theme={theme}
@@ -295,89 +305,22 @@ export function ArtifactsView({ thread }: { thread: Thread }) {
   )
 }
 
-function ArtifactFrame({ threadId, artifact, theme }: { threadId: string; artifact: Artifact; theme: string }) {
-  const frame = useRef<HTMLIFrameElement>(null)
-  const [loaded, setLoaded] = useState(false)
-  const [problems, setProblems] = useState<ReadonlyArray<string>>([])
-  useEffect(() => {
-    const listener = (event: MessageEvent) => {
-      if (event.source === null || event.source !== frame.current?.contentWindow) return
-      const message = artifactProblemMessage(event.data)
-      if (message !== undefined) setProblems((current) => addArtifactProblem(current, message))
-    }
-    window.addEventListener("message", listener)
-    return () => window.removeEventListener("message", listener)
-  }, [])
-  return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
-      {!loaded && (
-        <p className="absolute top-4 left-4 animate-reveal text-xs text-muted-foreground">
-          {m.artifacts_page_loading()}
-        </p>
-      )}
-      <iframe
-        ref={frame}
-        src={resourceUrl(
-          `${artifactUrl(artifact.id, artifact.entry)}?v=${artifact.version}&theme=${encodeURIComponent(theme)}`,
-        )}
-        title={artifact.title}
-        sandbox={servedSandbox()}
-        referrerPolicy="no-referrer"
-        onLoad={() => setLoaded(true)}
-        className="min-h-0 flex-1 border-0 bg-background"
-      />
-      {problems.length > 0 && <ArtifactProblems threadId={threadId} artifact={artifact} problems={problems} />}
-    </div>
-  )
-}
-
-function ArtifactProblems({
-  threadId,
-  artifact,
-  problems,
-}: {
-  threadId: string
-  artifact: Artifact
-  problems: ReadonlyArray<string>
-}) {
-  const draft = useDrafts((state) => state.byThreadId[threadId]?.text ?? "")
-  const setText = useDrafts((state) => state.setText)
-  const askToFix = () => {
-    const prompt = m.artifacts_fix_prompt({
-      title: artifact.title,
-      id: artifact.id,
-      problems: problems.map((problem) => `- ${problem}`).join("\n"),
-    })
-    setText(threadId, draft.trim() === "" ? prompt : `${draft.trimEnd()}\n\n${prompt}`)
-  }
-  return (
-    <section
-      aria-label={m.artifacts_problems({ count: problems.length })}
-      className="flex max-h-40 shrink-0 flex-col gap-2 border-t border-border p-3"
-    >
-      <div className="flex items-center gap-2">
-        <WarningIcon aria-hidden className="size-4 shrink-0 text-destructive" />
-        <h3 className="min-w-0 flex-1 truncate text-xs font-medium">
-          {m.artifacts_problems({ count: problems.length })}
-        </h3>
-        <Button variant="outline" size="xs" action={askToFix}>
-          {m.artifacts_ask_to_fix()}
-        </Button>
-      </div>
-      <ul className="min-h-0 scrollbar-gutter-stable overflow-y-auto font-mono text-xs text-muted-foreground">
-        {problems.map((problem) => (
-          <li key={problem} className="wrap-anywhere">
-            {problem}
-          </li>
-        ))}
-      </ul>
-    </section>
-  )
-}
+const FILTER_OPTIONS: ReadonlyArray<readonly [ArtifactKindFilter, () => string]> = [
+  ["all", m.artifacts_filter_all],
+  ["page", m.artifacts_filter_page],
+  ["document", m.artifacts_filter_document],
+  ["whiteboard", m.artifacts_filter_whiteboard],
+]
 
 function ArtifactList({ threadId }: { threadId: string }) {
   const artifacts = useAtomValue(artifactsAtom)
   const refresh = useAtomRefresh(artifactsAtom)
+  const [filter, setFilter] = useState<ArtifactKindFilter>("all")
+  const [query, setQuery] = useState("")
+  const searchInput = useRef<HTMLInputElement>(null)
+  const deferredQuery = useDeferredValue(query.trim().toLowerCase())
+  const threadsById = useThreads((state) => state.byId)
+
   const failed = (message: string) => (
     <div role="alert" className="flex items-center gap-2">
       <p className="min-w-0 flex-1 text-xs wrap-anywhere text-destructive">{m.artifacts_failed({ message })}</p>
@@ -386,26 +329,114 @@ function ArtifactList({ threadId }: { threadId: string }) {
       </Button>
     </div>
   )
+
   return AsyncResult.builder(artifacts)
-    .onInitial(() => <SkeletonList label={m.artifacts_loading()} rows={3} rowClassName="h-9" />)
+    .onInitial(() => <SkeletonList label={m.artifacts_loading()} rows={3} rowClassName="h-32" />)
     .onSuccess((list) => {
-      const mine = list.filter((artifact) => artifact.threadId === threadId)
-      const others = list.filter((artifact) => artifact.threadId !== threadId)
+      const presentKinds = new Set(list.map(artifactKindOf))
+      const showFilters = presentKinds.size > 1
+      const activeFilter = filter === "all" || presentKinds.has(filter) ? filter : "all"
+      const showSearch = list.length > 3 || query !== ""
+      const filtered = list.filter((artifact) => {
+        if (activeFilter !== "all" && artifactKindOf(artifact) !== activeFilter) return false
+        if (deferredQuery === "") return true
+        const originTitle = artifact.threadId === undefined ? "" : (threadsById[artifact.threadId]?.title ?? "")
+        return artifact.title.toLowerCase().includes(deferredQuery) || originTitle.toLowerCase().includes(deferredQuery)
+      })
+      const mine = filtered.filter((artifact) => artifact.threadId === threadId)
+      const others = filtered.filter((artifact) => artifact.threadId !== threadId)
+      const hasCriteria = activeFilter !== "all" || deferredQuery !== ""
+
       return (
-        <>
-          <Section title={m.artifacts_this_thread()} action={<NewArtifactMenu threadId={threadId} />}>
-            {mine.length === 0 ? (
-              <p className="text-xs text-muted-foreground">{m.artifacts_this_thread_empty()}</p>
-            ) : (
-              <ArtifactRows threadId={threadId} artifacts={mine} />
-            )}
-          </Section>
-          {others.length > 0 && (
-            <Section title={m.artifacts_other_threads()}>
-              <ArtifactRows threadId={threadId} artifacts={others} />
-            </Section>
+        <div className="@container flex flex-col gap-5">
+          {(showSearch || showFilters) && (
+            <div className="flex flex-col gap-2">
+              {showSearch && (
+                <div className="relative flex items-center">
+                  <SearchIcon
+                    aria-hidden
+                    className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground"
+                  />
+                  <input
+                    ref={searchInput}
+                    type="search"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder={m.artifacts_search_placeholder()}
+                    aria-label={m.artifacts_search_placeholder()}
+                    className="h-7.5 w-full rounded-md border border-input bg-transparent py-1 pr-7 pl-8 text-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 [&::-webkit-search-cancel-button]:hidden"
+                  />
+                  {query !== "" && (
+                    <button
+                      type="button"
+                      aria-label={m.artifacts_search_clear()}
+                      onClick={() => {
+                        startTransition(() => setQuery(""))
+                        searchInput.current?.focus()
+                      }}
+                      className="absolute right-1.5 flex size-5 items-center justify-center rounded text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <CloseIcon aria-hidden className="size-3.5" />
+                    </button>
+                  )}
+                </div>
+              )}
+              {showFilters && (
+                <fieldset aria-label={m.artifacts_filter_label()} className="flex flex-wrap gap-1">
+                  {FILTER_OPTIONS.filter(([value]) => value === "all" || presentKinds.has(value)).map(
+                    ([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        aria-pressed={activeFilter === value}
+                        onClick={() => startTransition(() => setFilter(value))}
+                        className={cn(
+                          "rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          activeFilter === value
+                            ? "bg-foreground text-background"
+                            : "bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground",
+                        )}
+                      >
+                        {label()}
+                      </button>
+                    ),
+                  )}
+                </fieldset>
+              )}
+            </div>
           )}
-        </>
+
+          {hasCriteria && filtered.length === 0 ? (
+            <div className="flex flex-col items-start gap-2 rounded-lg border border-dashed border-border p-4">
+              <p className="text-xs text-muted-foreground">{m.artifacts_search_empty()}</p>
+              <Button
+                variant="outline"
+                size="xs"
+                action={() => {
+                  setFilter("all")
+                  setQuery("")
+                }}
+              >
+                {m.artifacts_search_clear()}
+              </Button>
+            </div>
+          ) : (
+            <>
+              <Section title={m.artifacts_this_thread()} action={<NewArtifactMenu threadId={threadId} />}>
+                {mine.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">{m.artifacts_this_thread_empty()}</p>
+                ) : (
+                  <ArtifactRows threadId={threadId} artifacts={mine} />
+                )}
+              </Section>
+              {others.length > 0 && (
+                <Section title={m.artifacts_other_threads()}>
+                  <ArtifactRows threadId={threadId} artifacts={others} />
+                </Section>
+              )}
+            </>
+          )}
+        </div>
       )
     })
     .onError((error) => failed(errorMessage(error)))
@@ -456,7 +487,7 @@ function NewArtifactMenu({ threadId }: { threadId: string }) {
 
 function ArtifactRows({ threadId, artifacts }: { threadId: string; artifacts: ReadonlyArray<Artifact> }) {
   return (
-    <ul className="-mx-2 flex flex-col">
+    <ul className="grid grid-cols-1 gap-3 @md:grid-cols-2">
       {artifacts.map((artifact) => (
         <ArtifactRow key={`${artifact.environmentId ?? ""}:${artifact.id}`} threadId={threadId} artifact={artifact} />
       ))}
@@ -474,24 +505,55 @@ function ArtifactRow({ threadId, artifact }: { threadId: string; artifact: Artif
   const readable = useReadableByAgent(threadId, artifact)
   const now = useNow()
   const updated = formatRelativeTime(artifact.updatedAt, now, getLocale())
-  const remove = () =>
-    callPromise("artifacts.delete", { id: artifact.id }, { environment: artifact.environmentId })
-      .then(() => toast(m.artifacts_deleted({ title: artifact.title })))
-      .catch((cause: unknown) =>
-        toast.error(m.artifacts_delete_failed({ title: artifact.title, message: errorMessage(cause) })),
-      )
+  const signedIn = AsyncResult.getOrElse(useAtomValue(relayAccountAtom), () => null)?.state === "signedIn"
+  const { scheme } = useTheme(useClientSettings().appearance.theme)
+  const previewResult = useAtomValue(
+    artifactPreviewAtom(artifact.environmentId ?? null, artifact.id, artifact.version, scheme),
+  )
+  const preview = AsyncResult.getOrElse(previewResult, () => null)
+  const previewLoading = AsyncResult.isInitial(previewResult)
+  const kind = artifactKindOf(artifact)
+  const summary =
+    preview?.kind === "page" ? preview.summary : preview?.kind === "document" ? preview.outline.lede : null
+
+  const remove = async () => {
+    try {
+      if (signedIn) await callPromise("artifactShares.stop", { artifactId: artifact.id })
+      await callPromise("artifacts.delete", { id: artifact.id }, { environment: artifact.environmentId })
+      toast(m.artifacts_deleted({ title: artifact.title }))
+    } catch (cause) {
+      toast.error(m.artifacts_delete_failed({ title: artifact.title, message: errorMessage(cause) }))
+    }
+  }
   return (
     <ContextMenu>
-      <ContextMenuTrigger render={<li />}>
+      <ContextMenuTrigger render={<li className="min-w-0" />}>
         <button
           type="button"
           onClick={() => select(threadId, artifact.id)}
-          className="flex w-full min-w-0 items-start gap-2 rounded-md px-2 py-1.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+          className="group/card flex size-full min-w-0 flex-col gap-2 rounded-xl border border-border bg-muted/30 p-2 text-start pressable outline-none hover:border-foreground/20 hover:bg-muted/60 hover:shadow-xs focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <ArtifactKindIcon artifact={artifact} className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="truncate text-sm text-artifact-title">{artifact.title}</span>
-            <span className="truncate text-xs text-muted-foreground">
+          <ArtifactPreviewThumb kind={kind} variant="card" preview={preview} loading={previewLoading} />
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5 px-1 pb-0.5">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <ArtifactKindIcon artifact={artifact} className="size-3.5 shrink-0 text-muted-foreground" />
+              <span
+                dir="auto"
+                className="min-w-0 flex-1 truncate text-sm font-medium text-artifact-title"
+                title={artifact.title}
+              >
+                {artifact.title}
+              </span>
+              <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
+                {m.artifacts_version({ version: artifact.version })}
+              </span>
+            </span>
+            {summary !== null && (
+              <span dir="auto" className="line-clamp-1 text-xs text-muted-foreground">
+                {summary}
+              </span>
+            )}
+            <span className="mt-auto truncate pt-0.5 text-xs text-muted-foreground">
               {origin === undefined ? null : `${origin.title} · `}
               {artifact.environmentId === undefined
                 ? updated

@@ -1,48 +1,120 @@
 import { useAtomMount } from "@effect/atom-react"
-import type { Compaction } from "@shared/agent.ts"
-import { collapsedParts } from "@shared/activityFold.ts"
+import { completedFold, ownParts, type TranscriptBlock, transcriptBlocks } from "@shared/activityFold.ts"
 import { formatWorkDuration } from "@shared/workDuration.ts"
+import { pendingRequestCount } from "@shared/pendingRequests.ts"
+import type { Compaction } from "@shared/agent.ts"
 import {
+  isThreadBusy,
   type Message,
   type MessagePart,
   publishesArtifact,
+  type QueuedMessage,
   spawnsSubagent,
   type Thread,
 } from "@shared/domain.ts"
-import { isOwnPart } from "@shared/compactTranscript.ts"
 import { useFocusEffect } from "expo-router"
-import { useState } from "react"
-import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
+import { type ReactNode, type Ref, type RefObject, startTransition, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react"
+import {
+  AccessibilityInfo,
+  ActivityIndicator,
+  FlatList,
+  type HostInstance,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native"
+import { useReducedMotion } from "react-native-reanimated"
 import { ArtifactCard } from "@/components/artifact-card"
+import { AttachmentView } from "@/components/attachment-view"
+import { Flash } from "@/components/flash"
 import { Composer } from "@/components/composer"
-import { liquidGlass } from "@/components/glass"
+import { GlassFill, liquidGlass } from "@/components/glass"
 import { Icon } from "@/components/icon"
 import { Markdown } from "@/components/markdown"
-import { FadeIn, Pulse, Rotate } from "@/components/motion"
+import { FadeIn, LiveDot, PressableScale, Pulse, Rotate } from "@/components/motion"
 import { ActivityTray } from "@/components/activity-tray"
 import { SubagentCall } from "@/components/subagents"
-import { FileChangeRow, ToolCallRow } from "@/components/tool-call"
+import { ActivityGroup, FileChangeRow, ReasoningRow, ToolCallRow } from "@/components/tool-call"
 import { Button, Notice } from "@/components/ui"
-import { rise } from "@/constants/motion"
+import { duration, ease, rise } from "@/constants/motion"
 import { HIT, mono, radius } from "@/constants/theme"
+import { useRevealedText } from "@/hooks/use-revealed-text"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
+import { selectionTap } from "@/lib/haptics"
 import { motion } from "@/lib/motion"
-import { ApprovalCard, QuestionCard, UsageLimitCallout } from "@/components/request-cards"
+import { call } from "@/lib/connection"
+import {
+  ApprovalCard,
+  InterruptedCallout,
+  QuestionCard,
+  SecretCard,
+  UsageLimitCallout,
+  useAction,
+  VmHandOverCard,
+} from "@/components/request-cards"
+import { handOverRequest, useThreadVm } from "@/lib/vm"
 import { loadHistoryAtom, useMessages } from "@/stores/messages"
 import { loadSubagentsAtom } from "@/stores/subagents"
 import { useThreadRoot } from "@/stores/threads"
 
 const CARD_PADDING = 12
 const TRANSCRIPT_PADDING = 16
+const JUMP_RETRY_MS = 50
+const JUMP_ATTEMPTS = 60
+const FLASH_MS = 2100
+const SCROLL_TO_LATEST_THRESHOLD = 160
 
 type CopyKey = Parameters<typeof copy>[0]
 
 const risesInFlippedCell = { ...rise.initial, y: -rise.initial.y }
+const emptyIds: readonly string[] = []
+const emptyList: readonly never[] = []
+const idKey = (id: string) => id
 
-export function Chat({ thread, active }: { thread: Thread; active: boolean }) {
+export interface ChatHandle {
+  readonly jumpTo: (messageId: string) => void
+}
+
+export function Chat({
+  thread,
+  active,
+  focusMessageId,
+  focusQuery,
+  ref,
+}: {
+  thread: Thread
+  active: boolean
+  focusMessageId?: string
+  focusQuery?: string
+  ref?: Ref<ChatHandle>
+}) {
   const theme = useTheme()
-  const history = useMessages((state) => state.byThread[thread.id])
+  const reduced = useReducedMotion()
+  const status = useMessages((state) => state.byThread[thread.id]?.status)
+  const errorMessage = useMessages((state) => {
+    const history = state.byThread[thread.id]
+    return history?.status === "error" ? history.message : undefined
+  })
+  const messageIds = useMessages((state) => {
+    const history = state.byThread[thread.id]
+    return history?.status === "ready" ? history.messageIds : emptyIds
+  })
+  const hasEarlier = useMessages((state) => {
+    const history = state.byThread[thread.id]
+    return history?.status === "ready" && history.hasEarlier
+  })
+  const loadingEarlier = useMessages((state) => {
+    const history = state.byThread[thread.id]
+    return history?.status === "ready" && history.loadingEarlier
+  })
+  const hasPending = useMessages((state) => {
+    const history = state.byThread[thread.id]
+    return history?.status === "ready" && pendingRequestCount(history) > 0
+  })
+  const refreshing = useMessages((state) => state.refreshing.has(thread.id))
   const root = useThreadRoot(thread)
 
   useFocusEffect(() => {
@@ -51,54 +123,237 @@ export function Chat({ thread, active }: { thread: Thread; active: boolean }) {
   useAtomMount(loadHistoryAtom(thread.id))
   useAtomMount(loadSubagentsAtom(thread.id))
 
-  const messages = history?.status === "ready" ? history.messages : undefined
-  const [openedNewest, setOpenedNewest] = useState<string | null>()
-  if (messages !== undefined && openedNewest === undefined) setOpenedNewest(messages.at(-1)?.id ?? null)
-  const openedAt = messages?.findIndex((message) => message.id === openedNewest) ?? -1
-  const newestFirst = messages === undefined ? [] : [...messages].reverse()
-  const arrivedAfterOpening = (newestFirstIndex: number) => newestFirst.length - 1 - newestFirstIndex > openedAt
+  const [initialIds, setInitialIds] = useState<ReadonlySet<string> | null>(null)
+  if (status === "ready" && initialIds === null) setInitialIds(new Set(messageIds))
   const [dockHeight, setDockHeight] = useState(0)
+  const [chatHeight, setChatHeight] = useState(0)
+  const [handledFocus, setHandledFocus] = useState<string>()
+  const [flashingId, setFlashingId] = useState<string>()
+  const pendingFocus = focusMessageId !== undefined && focusMessageId !== handledFocus ? focusMessageId : undefined
+  const [scrolledUp, setScrolledUp] = useState(false)
+  const scrolledUpRef = useRef(false)
+  const transcript = useRef<FlatList<string>>(null)
+  const cells = useRef(new Map<string, HostInstance>())
+  const committedIds = useRef<readonly string[]>([])
+  const scrollOffset = useRef(0)
+  const jump = useRef<{ id: string; attempt: number; flash: boolean } | null>(null)
+  const jumpTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const busy = isThreadBusy(thread.status)
+  const awaitingInput = thread.status === "awaiting_approval" || hasPending
+  const previousBusy = useRef(busy)
+  const previousAwaiting = useRef(awaitingInput)
+
+  useEffect(() => {
+    if (active && previousBusy.current && !busy && !awaitingInput) {
+      AccessibilityInfo.announceForAccessibility(copy("mobile_chat_reply_ready"))
+    }
+    previousBusy.current = busy
+  }, [active, awaitingInput, busy])
+
+  useEffect(() => {
+    if (active && !previousAwaiting.current && awaitingInput) {
+      AccessibilityInfo.announceForAccessibility(copy("mobile_chat_needs_input"))
+    }
+    previousAwaiting.current = awaitingInput
+  }, [active, awaitingInput])
+
+  useEffect(() => {
+    committedIds.current = messageIds
+  }, [messageIds])
+
+  const stopJump = () => {
+    jump.current = null
+    if (jumpTimer.current !== null) {
+      clearTimeout(jumpTimer.current)
+      jumpTimer.current = null
+    }
+  }
+
+  const triggerFlash = (messageId: string) => {
+    setFlashingId(messageId)
+    if (flashTimer.current !== null) clearTimeout(flashTimer.current)
+    flashTimer.current = setTimeout(() => {
+      flashTimer.current = null
+      setFlashingId(undefined)
+    }, FLASH_MS)
+  }
+  const aimAtJump = () => {
+    jumpTimer.current = null
+    const target = jump.current
+    const list = transcript.current
+    if (target === null || list === null) {
+      jump.current = null
+      return
+    }
+    if (target.attempt >= JUMP_ATTEMPTS || (target.flash && useMessages.getState().refreshing.has(thread.id))) {
+      jump.current = null
+      return
+    }
+    const index = committedIds.current.indexOf(target.id)
+    if (index === -1) {
+      jump.current = null
+      return
+    }
+    target.attempt += 1
+    const cell = cells.current.get(target.id)
+    if (cell === undefined) {
+      list.scrollToIndex({ index, viewPosition: 1, viewOffset: -TRANSCRIPT_PADDING, animated: false })
+    } else {
+      if (target.flash) {
+        target.flash = false
+        triggerFlash(target.id)
+        setHandledFocus(target.id)
+      }
+      cell.measureInWindow((_cellX, cellTop) =>
+        list.getNativeScrollRef()?.measureInWindow((_listX, listTop) => {
+          const shift = listTop + TRANSCRIPT_PADDING - cellTop
+          if (Math.abs(shift) > 1) list.scrollToOffset({ offset: scrollOffset.current + shift, animated: false })
+        }),
+      )
+    }
+    jumpTimer.current = setTimeout(aimAtJump, JUMP_RETRY_MS)
+  }
+
+  const startJump = (messageId: string, flash: boolean) => {
+    if (committedIds.current.indexOf(messageId) === -1) return
+    if (jump.current?.id === messageId) {
+      jump.current.flash = flash
+      return
+    }
+    stopJump()
+    jump.current = { id: messageId, attempt: 0, flash }
+    aimAtJump()
+  }
+
+  const focusJump = useEffectEvent(() => {
+    if (pendingFocus === undefined || useMessages.getState().refreshing.has(thread.id)) return
+    startJump(pendingFocus, true)
+  })
+
+  useEffect(
+    () => () => {
+      jump.current = null
+      if (jumpTimer.current !== null) {
+        clearTimeout(jumpTimer.current)
+        jumpTimer.current = null
+      }
+      if (flashTimer.current !== null) {
+        clearTimeout(flashTimer.current)
+        flashTimer.current = null
+      }
+    },
+    [],
+  )
+
+  const focusIndex = pendingFocus === undefined ? -1 : messageIds.indexOf(pendingFocus)
+  const pageBeforeFocus =
+    pendingFocus !== undefined && focusIndex === -1 && status === "ready" && !refreshing && hasEarlier
+      ? messageIds.at(-1)
+      : undefined
+
+  useEffect(() => {
+    if (pageBeforeFocus === undefined || useMessages.getState().refreshing.has(thread.id)) return
+    void useMessages.getState().loadEarlier(thread.id)
+  }, [pageBeforeFocus, thread.id])
+
+  useEffect(() => {
+    if (pendingFocus === undefined || focusIndex === -1 || refreshing) return
+    focusJump()
+  }, [pendingFocus, focusIndex, refreshing])
+
+  useImperativeHandle(ref, () => ({
+    jumpTo: (messageId) => {
+      if (focusMessageId !== undefined) setHandledFocus(focusMessageId)
+      startJump(messageId, false)
+    },
+  }))
+  const handOver = handOverRequest(useThreadVm(thread.id))
   const hasRequests =
+    handOver !== undefined ||
+    thread.status === "interrupted" ||
     thread.usageLimit !== null ||
-    (history?.status === "ready" && history.approvals.length + history.questions.length > 0)
+    hasPending
+
+  const jumpToLatest = () => {
+    selectionTap()
+    stopJump()
+    transcript.current?.scrollToOffset({ offset: 0, animated: !reduced })
+  }
+
+  const renderMessage = ({ item, index }: { item: string; index: number }) => (
+    <TranscriptCell
+      threadId={thread.id}
+      messageId={item}
+      root={root}
+      animateEntry={initialIds !== null && !initialIds.has(item)}
+      flashing={item === flashingId}
+      revealQuery={item === pendingFocus ? focusQuery : undefined}
+      waitingOnUser={awaitingInput && index === 0}
+      cells={cells}
+    />
+  )
 
   return (
-    <View style={styles.flex}>
-      {history?.status === "error" ? (
+    <View
+      style={styles.flex}
+      onLayout={(event) => {
+        const measured = Math.round(event.nativeEvent.layout.height)
+        if (measured !== chatHeight) setChatHeight(measured)
+      }}
+    >
+      {status === "error" ? (
         <View style={styles.centered}>
-          <Notice text={history.message} tone="danger" />
+          <Notice text={errorMessage ?? ""} tone="danger" />
           <Button label={copy("mobile_chat_retry")} onPress={() => void useMessages.getState().load(thread.id)} />
         </View>
-      ) : history?.status !== "ready" ? (
+      ) : status !== "ready" ? (
         <View style={styles.centered}>
           <ActivityIndicator color={theme.textMuted} accessibilityLabel={copy("mobile_chat_loading")} />
         </View>
       ) : (
         <FlatList
+          ref={transcript}
           testID="transcript"
           accessibilityLabel={copy("mobile_chat_transcript")}
           style={styles.flex}
           inverted
-          data={newestFirst}
-          keyExtractor={(message) => message.id}
-          renderItem={({ item, index }) => (
-            <motion.View
-              initial={arrivedAfterOpening(index) && risesInFlippedCell}
-              animate={rise.animate}
-            >
-              <MessageView message={item} root={root} />
-            </motion.View>
-          )}
-          initialNumToRender={4}
-          maxToRenderPerBatch={2}
+          maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+          data={messageIds}
+          keyExtractor={idKey}
+          renderItem={renderMessage}
+          initialNumToRender={6}
+          maxToRenderPerBatch={4}
+          updateCellsBatchingPeriod={16}
           windowSize={9}
           contentContainerStyle={[styles.transcript, liquidGlass && { paddingTop: dockHeight + 16 }]}
+          scrollEventThrottle={16}
+          onScroll={(event) => {
+            const y = event.nativeEvent.contentOffset.y
+            scrollOffset.current = y
+            const away = y > SCROLL_TO_LATEST_THRESHOLD
+            if (away !== scrolledUpRef.current) {
+              scrolledUpRef.current = away
+              setScrolledUp(away)
+            }
+          }}
+          onScrollBeginDrag={() => {
+            stopJump()
+            if (focusMessageId !== undefined) setHandledFocus(focusMessageId)
+          }}
+          onScrollToIndexFailed={({ highestMeasuredFrameIndex }) => {
+            if (highestMeasuredFrameIndex >= 0 && highestMeasuredFrameIndex < committedIds.current.length) {
+              transcript.current?.scrollToIndex({ index: highestMeasuredFrameIndex, viewPosition: 1, animated: false })
+            }
+          }}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
+          // FIXME: On Android a tapped reply takes focus, and the ScrollView scrolls it into view by its unflipped position, which jumps an inverted list.
+          scrollsChildToFocus={false}
           onEndReached={() => void useMessages.getState().loadEarlier(thread.id)}
           onEndReachedThreshold={1}
           ListFooterComponent={
-            history.loadingEarlier ? (
+            loadingEarlier ? (
               <ActivityIndicator
                 style={styles.earlier}
                 color={theme.textMuted}
@@ -111,160 +366,450 @@ export function Chat({ thread, active }: { thread: Thread; active: boolean }) {
           }
         />
       )}
+      {scrolledUp && status === "ready" && (
+        <ScrollToLatestPill
+          streaming={busy && !awaitingInput}
+          bottom={dockHeight + 12}
+          onPress={jumpToLatest}
+        />
+      )}
       <View
         style={liquidGlass ? styles.dockStack : styles.dock}
-        onLayout={liquidGlass ? (event) => setDockHeight(event.nativeEvent.layout.height) : undefined}
+        onLayout={(event) => {
+          const measured = Math.round(event.nativeEvent.layout.height)
+          if (measured !== dockHeight) setDockHeight(measured)
+        }}
       >
         {hasRequests && (
           <ScrollView
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
-            style={styles.requests}
+            style={[styles.requests, chatHeight > 0 && { maxHeight: chatHeight * REQUESTS_MAX_SHARE }]}
             contentContainerStyle={styles.requestList}
           >
+            {handOver !== undefined && <VmHandOverCard threadId={thread.id} request={handOver} />}
+            {thread.status === "interrupted" && <InterruptedCallout key={thread.id} thread={thread} />}
             {thread.usageLimit !== null && (
               <UsageLimitCallout key={thread.id} thread={thread} limit={thread.usageLimit} />
             )}
-            {history?.status === "ready" &&
-              history.approvals.map((request) => (
-                <ApprovalCard key={request.id} request={request} since={thread.updatedAt} />
-              ))}
-            {history?.status === "ready" &&
-              history.questions.map((request) => (
-                <QuestionCard key={request.id} request={request} since={thread.updatedAt} />
-              ))}
+            {hasPending && <PendingRequestCards threadId={thread.id} since={thread.updatedAt} />}
           </ScrollView>
         )}
-        <ActivityTray thread={thread} messages={messages} />
+        <ActivityTray thread={thread} />
+        <QueueList thread={thread} />
         <Composer thread={thread} />
       </View>
     </View>
   )
 }
 
-function MessageView({ message, root }: { message: Message; root: string | null }) {
-  const theme = useTheme()
-  if (message.role !== "user") return <AssistantMessage message={message} root={root} />
+function PendingRequestCards({ threadId, since }: { threadId: string; since: string }) {
+  const approvals = useMessages((state) => {
+    const history = state.byThread[threadId]
+    return history?.status === "ready" ? history.approvals : emptyList
+  })
+  const questions = useMessages((state) => {
+    const history = state.byThread[threadId]
+    return history?.status === "ready" ? history.questions : emptyList
+  })
+  const secretRequests = useMessages((state) => {
+    const history = state.byThread[threadId]
+    return history?.status === "ready" ? history.secretRequests : emptyList
+  })
   return (
-    <View accessibilityLabel={copy("mobile_chat_you")} style={[styles.user, { backgroundColor: theme.surface }]}>
-      {message.parts.map((part, index) => (
-        <PartView key={index} part={part} threadId={message.threadId} />
+    <>
+      {approvals.map((request) => (
+        <ApprovalCard key={request.id} request={request} since={since} />
       ))}
+      {questions.map((request) => (
+        <QuestionCard key={request.id} request={request} since={since} />
+      ))}
+      {secretRequests.map((request) => (
+        <SecretCard key={request.id} request={request} since={since} />
+      ))}
+    </>
+  )
+}
+
+function TranscriptCell({
+  threadId,
+  messageId,
+  root,
+  animateEntry,
+  flashing,
+  revealQuery,
+  waitingOnUser,
+  cells,
+}: {
+  threadId: string
+  messageId: string
+  root: string | null
+  animateEntry: boolean
+  flashing: boolean
+  revealQuery: string | undefined
+  waitingOnUser: boolean
+  cells: RefObject<Map<string, HostInstance>>
+}) {
+  const message = useMessages((state) => {
+    const history = state.byThread[threadId]
+    return history?.status === "ready" ? history.byId[messageId] : undefined
+  })
+  if (message === undefined) return null
+  const body = (
+    <>
+      {flashing && <Flash style={styles.focusFlash} />}
+      <MessageView message={message} root={root} revealQuery={revealQuery} waitingOnUser={waitingOnUser} />
+    </>
+  )
+  return (
+    <View
+      collapsable={false}
+      ref={(cell) => {
+        if (cell === null) return
+        cells.current.set(messageId, cell)
+        return () => {
+          cells.current.delete(messageId)
+        }
+      }}
+    >
+      {animateEntry ? (
+        <motion.View initial={risesInFlippedCell} animate={rise.animate}>
+          {body}
+        </motion.View>
+      ) : (
+        body
+      )}
     </View>
   )
+}
+
+function ScrollToLatestPill({
+  streaming,
+  bottom,
+  onPress,
+}: {
+  streaming: boolean
+  bottom: number
+  onPress: () => void
+}) {
+  const theme = useTheme()
+  return (
+    <motion.View
+      pointerEvents="box-none"
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: 6, transition: { duration: duration.fast } }}
+      transition={{ duration: duration.fast, ease: ease.out }}
+      style={[styles.jumpWrap, { bottom }]}
+    >
+      <PressableScale
+        testID="scroll-to-latest"
+        accessibilityRole="button"
+        accessibilityLabel={streaming ? copy("mobile_chat_streaming_jump") : copy("mobile_chat_jump_to_latest")}
+        hitSlop={4}
+        onPress={onPress}
+        style={[
+          styles.jumpPill,
+          liquidGlass
+            ? styles.jumpGlass
+            : [styles.jumpSolid, { backgroundColor: theme.card, borderColor: theme.border }],
+        ]}
+      >
+        <GlassFill style={styles.jumpGlassFill} />
+        {streaming && <LiveDot color={theme.running} />}
+        <Text style={[styles.jumpLabel, { color: theme.text }]}>
+          {copy(streaming ? "mobile_chat_streaming_pill" : "mobile_chat_jump_to_latest")}
+        </Text>
+        <Icon name="ArrowDown" size={14} color={theme.textMuted} />
+      </PressableScale>
+    </motion.View>
+  )
+}
+
+function QueueList({ thread }: { thread: Thread }) {
+  const theme = useTheme()
+  if (thread.queue.length === 0) return null
+  return (
+    <View
+      testID="queue"
+      accessibilityLabel={copy("mobile_chat_queue_title")}
+      style={[styles.queue, { borderColor: theme.border, backgroundColor: theme.card }]}
+    >
+      <Text style={[styles.queueTitle, { color: theme.textMuted }]}>
+        {copy("mobile_chat_queue_title")} · {thread.queue.length}
+      </Text>
+      <ScrollView style={styles.queueRows} contentContainerStyle={styles.queueRowList}>
+        {thread.queue.map((message) => (
+          <QueuedRow key={message.id} threadId={thread.id} message={message} />
+        ))}
+      </ScrollView>
+    </View>
+  )
+}
+
+function QueuedRow({ threadId, message }: { threadId: string; message: QueuedMessage }) {
+  const theme = useTheme()
+  const { busy, error, run } = useAction()
+  const summary =
+    message.text.trim() || copy("mobile_chat_queue_attachments", { count: String(message.attachments.length) })
+  return (
+    <View style={styles.queuedRow}>
+      <View style={styles.queuedText}>
+        <Text numberOfLines={2} style={[styles.queued, { color: theme.text }]}>
+          {summary}
+        </Text>
+        {error !== null && <Text style={[styles.cardNote, { color: theme.danger }]}>{error}</Text>}
+      </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={copy("mobile_chat_queue_remove", { message: summary })}
+        aria-disabled={busy}
+        disabled={busy}
+        hitSlop={QUEUE_REMOVE_SLOP}
+        onPress={() => void run(() => call("threads.unqueue", { threadId, id: message.id }))}
+        style={({ pressed }) => [styles.queueRemove, pressed && { backgroundColor: theme.surface }]}
+      >
+        {busy ? (
+          <ActivityIndicator size="small" color={theme.textMuted} />
+        ) : (
+          <Icon name="Close" size={16} color={theme.textMuted} />
+        )}
+      </Pressable>
+    </View>
+  )
+}
+
+function MessageView({
+  message,
+  root,
+  revealQuery,
+  waitingOnUser,
+}: {
+  message: Message
+  root: string | null
+  revealQuery: string | undefined
+  waitingOnUser: boolean
+}) {
+  const theme = useTheme()
+  if (message.role !== "user") {
+    return <AssistantMessage message={message} root={root} revealQuery={revealQuery} waitingOnUser={waitingOnUser} />
+  }
+  const attachments = message.parts.flatMap((part) => (part.type === "attachment" ? [part.attachment] : []))
+  const bodyParts = message.parts.filter(
+    (part) => part.type !== "attachment" && (part.type !== "text" || part.text !== ""),
+  )
+  return (
+    <View accessibilityLabel={copy("mobile_chat_you")} style={styles.userGroup}>
+      {attachments.length > 0 && (
+        <View style={styles.userAttachments}>
+          {attachments.map((attachment) => (
+            <AttachmentView
+              key={attachment.id}
+              attachment={attachment}
+              threadId={message.threadId}
+              compact={attachments.length > 1}
+            />
+          ))}
+        </View>
+      )}
+      {bodyParts.length > 0 && (
+        <View style={[styles.user, { backgroundColor: theme.surface }]}>
+          {bodyParts.map((part, index) => (
+            <PartView key={index} part={part} threadId={message.threadId} />
+          ))}
+        </View>
+      )}
+    </View>
+  )
+}
+
+const WORKED_FOR_HEIGHT = 28
+const WORKED_FOR_SLOP = { top: (HIT - WORKED_FOR_HEIGHT) / 2, bottom: (HIT - WORKED_FOR_HEIGHT) / 2 }
+
+function WorkedFor({
+  durationMs,
+  open,
+  onOpenChange,
+  children,
+}: {
+  durationMs: number
+  open: boolean
+  onOpenChange: ((open: boolean) => void) | undefined
+  children?: ReactNode
+}) {
+  const theme = useTheme()
+  const label = copy("mobile_chat_worked_for", { duration: formatWorkDuration(durationMs) })
+  if (onOpenChange === undefined) {
+    return (
+      <View style={styles.workedFor}>
+        <Icon name="Clock" size={14} color={theme.textMuted} />
+        <Text numberOfLines={1} style={[styles.workedForText, { color: theme.textMuted }]}>
+          {label}
+        </Text>
+      </View>
+    )
+  }
+  return (
+    <View style={styles.workedForContainer}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityHint={copy(open ? "mobile_chat_hide_activity" : "mobile_chat_show_activity")}
+        aria-expanded={open}
+        hitSlop={WORKED_FOR_SLOP}
+        onPress={() => startTransition(() => onOpenChange(!open))}
+        style={styles.workedFor}
+      >
+        <Text numberOfLines={1} style={[styles.workedForText, { color: theme.textMuted }]}>
+          {label}
+        </Text>
+        <Rotate turned={open}>
+          <Icon name="ChevronRight" size={14} color={theme.textMuted} />
+        </Rotate>
+      </Pressable>
+      {open && <FadeIn style={[styles.workedForBody, { borderStartColor: theme.border }]}>{children}</FadeIn>}
+    </View>
+  )
+}
+
+function searchedText(part: MessagePart): string {
+  switch (part.type) {
+    case "text":
+      return part.text
+    case "tool_call":
+      return `${part.name}\n${JSON.stringify(part.input)}`
+    case "file_change":
+      return part.path
+    default:
+      return ""
+  }
+}
+
+const blockMentions = (block: TranscriptBlock, query: string) => {
+  const needle = query.toLowerCase()
+  const parts = block.type === "part" ? [block.part] : block.parts.map(({ part }) => part)
+  return parts.some((part) => searchedText(part).toLowerCase().includes(needle))
 }
 
 export function AssistantMessage({
   message,
   root,
   foldsActivity = true,
+  revealQuery,
+  waitingOnUser = false,
 }: {
   message: Message
   root: string | null
   foldsActivity?: boolean
+  revealQuery?: string
+  waitingOnUser?: boolean
 }) {
-  const [activityShown, setActivityShown] = useState(false)
-  const parts = message.parts.filter(isOwnPart)
-  const { completedAt } = message
-  const streaming = completedAt === null
-  const durationMs = completedAt === null ? NaN : Date.parse(completedAt) - Date.parse(message.createdAt)
-  const folded = foldsActivity && durationMs >= 0
+  const fold = completedFold(message, foldsActivity)
+  const revealsHidden =
+    fold !== null && revealQuery !== undefined && fold.hidden.some((block) => blockMentions(block, revealQuery))
+  const [activityShown, setActivityShown] = useState(revealsHidden)
+  const [revealed, setRevealed] = useState(revealsHidden)
+  if (revealsHidden !== revealed) {
+    setRevealed(revealsHidden)
+    if (revealsHidden) setActivityShown(true)
+  }
+  const parts = ownParts(message)
+  const streaming = message.completedAt === null
   if (!streaming && parts.length === 0) return null
-  const writingIndex = streaming && parts.at(-1)?.type === "text" ? parts.length - 1 : undefined
-  const collapsed = new Set(collapsedParts(parts.map((part, index) => ({ part, index }))).map(({ index }) => index))
+  const last = parts.at(-1)
+  const writingIndex = streaming && last?.part.type === "text" ? last.index : undefined
+  const blocks = fold === null ? transcriptBlocks(message) : fold.visible
   return (
     <View aria-busy={streaming} style={styles.reply}>
-      {folded && (
+      {fold !== null && (
         <WorkedFor
-          durationMs={durationMs}
-          expanded={activityShown}
-          onToggle={collapsed.size < parts.length ? () => setActivityShown(!activityShown) : undefined}
-        />
+          durationMs={fold.durationMs}
+          open={activityShown}
+          onOpenChange={fold.hidden.length > 0 ? setActivityShown : undefined}
+        >
+          <AssistantParts
+            blocks={fold.hidden}
+            root={root}
+            threadId={message.threadId}
+            streaming={false}
+            startedAt={message.createdAt}
+            showElapsedTime={foldsActivity}
+          />
+        </WorkedFor>
       )}
-      {parts.map((part, index) => {
-        const view =
-          part.type === "text" ? (
-            <ReplyText
-              key={index}
-              text={part.text}
-              done={index !== writingIndex}
-              root={root}
-              threadId={message.threadId}
-            />
-          ) : (
-            <PartView key={index} part={part} threadId={message.threadId} />
-          )
-        if (!folded || collapsed.has(index)) return view
-        return activityShown ? <FadeIn key={index}>{view}</FadeIn> : null
-      })}
-      {streaming && (parts.length === 0 || writingIndex !== undefined) && (
-        <Pulse
-          text={copy(writingIndex !== undefined ? "mobile_chat_writing" : "mobile_chat_thinking")}
-          style={styles.pulse}
-        />
+      <AssistantParts
+        blocks={blocks}
+        root={root}
+        threadId={message.threadId}
+        streaming={streaming}
+        startedAt={message.createdAt}
+        showElapsedTime={foldsActivity}
+        writingIndex={writingIndex}
+        waitingOnUser={waitingOnUser}
+      />
+      {streaming && parts.length === 0 && (
+        <Pulse text={copy("mobile_chat_thinking")} style={styles.pulse} />
       )}
     </View>
   )
 }
 
+function AssistantParts({
+  blocks,
+  root,
+  threadId,
+  streaming,
+  startedAt,
+  showElapsedTime,
+  writingIndex,
+  waitingOnUser = false,
+}: {
+  blocks: ReadonlyArray<TranscriptBlock>
+  root: string | null
+  threadId: string
+  streaming: boolean
+  startedAt: string
+  showElapsedTime: boolean
+  writingIndex?: number
+  waitingOnUser?: boolean
+}) {
+  return blocks.map((block, position) => {
+    const { index } = block
+    if (block.type === "activity") {
+      return (
+        <ActivityGroup
+          key={index}
+          parts={block.parts}
+          threadId={threadId}
+          streaming={streaming}
+          trailing={position === blocks.length - 1 && writingIndex === undefined}
+          waitingOnUser={waitingOnUser}
+          startedAt={startedAt}
+          showElapsedTime={showElapsedTime}
+        />
+      )
+    }
+    const { part } = block
+    return part.type === "text" ? (
+      <ReplyText key={index} text={part.text} streaming={index === writingIndex} root={root} threadId={threadId} />
+    ) : (
+      <PartView key={index} part={part} threadId={threadId} />
+    )
+  })
+}
+
 function ReplyText({
   text,
-  done,
+  streaming,
   root,
   threadId,
 }: {
   text: string
-  done: boolean
+  streaming: boolean
   root: string | null
   threadId: string
 }) {
-  const [finishedOnScreen] = useState(!done)
-  if (!done) return null
-  return (
-    <FadeIn enabled={finishedOnScreen}>
-      <Markdown text={text} root={root} threadId={threadId} gutter={TRANSCRIPT_PADDING} />
-    </FadeIn>
-  )
-}
-
-function WorkedFor({
-  durationMs,
-  expanded,
-  onToggle,
-}: {
-  durationMs: number
-  expanded: boolean
-  onToggle: (() => void) | undefined
-}) {
-  const theme = useTheme()
-  if (onToggle === undefined && durationMs < 1000) return null
-  const label = copy("mobile_chat_worked_for", { duration: formatWorkDuration(durationMs) })
-  const row = styles.workedFor
-  const text = (
-    <>
-      <Icon name="Clock" size={14} color={theme.textMuted} />
-      <Text numberOfLines={1} style={[styles.workedForText, { color: theme.textMuted }]}>
-        {label}
-      </Text>
-    </>
-  )
-  if (onToggle === undefined) return <View style={row}>{text}</View>
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityHint={copy(expanded ? "mobile_chat_hide_activity" : "mobile_chat_show_activity")}
-      aria-expanded={expanded}
-      hitSlop={WORKED_FOR_SLOP}
-      onPress={onToggle}
-      style={row}
-    >
-      {text}
-      <Rotate turned={expanded}>
-        <Icon name="ChevronRight" size={14} color={theme.textMuted} />
-      </Rotate>
-    </Pressable>
-  )
+  const revealed = useRevealedText(text, streaming)
+  return <Markdown text={revealed} streaming={streaming} root={root} threadId={threadId} gutter={TRANSCRIPT_PADDING} />
 }
 
 function PartView({ part, threadId }: { part: MessagePart; threadId: string }) {
@@ -277,7 +822,7 @@ function PartView({ part, threadId }: { part: MessagePart; threadId: string }) {
         </Text>
       )
     case "reasoning":
-      return <Reasoning text={part.text} />
+      return <ReasoningRow text={part.text} />
     case "tool_call": {
       if (spawnsSubagent(part)) return <SubagentCall part={part} threadId={threadId} />
       if (publishesArtifact(part)) return <ArtifactCard part={part} threadId={threadId} />
@@ -286,9 +831,7 @@ function PartView({ part, threadId }: { part: MessagePart; threadId: string }) {
     case "file_change":
       return <FileChangeRow path={part.path} />
     case "attachment":
-      return (
-        <Text style={{ color: theme.textMuted }}>{copy("mobile_chat_attached", { name: part.attachment.name })}</Text>
-      )
+      return <AttachmentView attachment={part.attachment} threadId={threadId} />
     case "questions":
       return <Text style={[styles.text, { color: theme.text }]}>{part.text}</Text>
     case "compaction":
@@ -339,42 +882,14 @@ const compactionCopy = {
   failed: "mobile_chat_compaction_failed",
 } as const satisfies Record<Compaction["status"], CopyKey>
 
-function Reasoning({ text }: { text: string }) {
-  const theme = useTheme()
-  const [open, setOpen] = useState(false)
-  return (
-    <View>
-      <Pressable
-        accessibilityRole="button"
-        aria-expanded={open}
-        accessibilityLabel={copy("mobile_chat_reasoning")}
-        hitSlop={WORKED_FOR_SLOP}
-        onPress={() => setOpen(!open)}
-        style={styles.disclosure}
-      >
-        <Rotate turned={open}>
-          <Icon name="ChevronRight" size={14} color={theme.textMuted} />
-        </Rotate>
-        <Text style={{ color: theme.textMuted, fontSize: 13 }}>
-          {copy(open ? "mobile_chat_hide_reasoning" : "mobile_chat_reasoning")}
-        </Text>
-      </Pressable>
-      {open && (
-        <FadeIn>
-          <Text selectable style={[styles.reasoning, { color: theme.textMuted }]}>
-            {text}
-          </Text>
-        </FadeIn>
-      )}
-    </View>
-  )
-}
-
-const WORKED_FOR_HEIGHT = 28
-const WORKED_FOR_SLOP = { top: (HIT - WORKED_FOR_HEIGHT) / 2, bottom: (HIT - WORKED_FOR_HEIGHT) / 2 }
+const QUEUE_REMOVE_SIZE = 32
+const QUEUE_REMOVE_SLOP = (HIT - QUEUE_REMOVE_SIZE) / 2
+const QUEUE_MAX_HEIGHT = 168
+const REQUESTS_MAX_SHARE = 0.5
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  focusFlash: { margin: -6, borderRadius: radius.lg },
   centered: { flex: 1, justifyContent: "center", alignItems: "center", padding: 20, gap: 12 },
   transcript: { padding: TRANSCRIPT_PADDING, gap: 12 },
   dock: { flexShrink: 1 },
@@ -382,27 +897,52 @@ const styles = StyleSheet.create({
   requests: { flexGrow: 0, flexShrink: 1 },
   requestList: { paddingHorizontal: 12, paddingBottom: 8, gap: 8 },
   earlier: { paddingVertical: 12 },
+  queue: {
+    marginHorizontal: 12,
+    marginBottom: 8,
+    borderWidth: 1,
+    borderRadius: radius.lg,
+    paddingVertical: 8,
+    paddingStart: CARD_PADDING,
+    paddingEnd: 6,
+    gap: 4,
+  },
+  queueTitle: { fontSize: 12, fontWeight: "600" },
+  queueRows: { flexGrow: 0, maxHeight: QUEUE_MAX_HEIGHT },
+  queueRowList: { gap: 4 },
+  queuedRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  queuedText: { flex: 1, gap: 2 },
+  queued: { fontSize: 14, lineHeight: 19 },
+  queueRemove: {
+    width: QUEUE_REMOVE_SIZE,
+    height: QUEUE_REMOVE_SIZE,
+    borderRadius: radius.full,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   empty: { textAlign: "center", padding: 24, fontSize: 15 },
+  userGroup: { alignSelf: "flex-end", maxWidth: "85%", alignItems: "flex-end", gap: 6 },
+  userAttachments: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "flex-end", gap: 8 },
   user: {
-    alignSelf: "flex-end",
-    maxWidth: "85%",
+    maxWidth: "100%",
     gap: 6,
     borderRadius: radius.xl,
     paddingHorizontal: 16,
     paddingVertical: 12,
   },
   reply: { gap: 6 },
-  text: { fontSize: 15, lineHeight: 22 },
-  pulse: { fontSize: 12 },
-  workedFor: {
-    minHeight: WORKED_FOR_HEIGHT,
-    flexDirection: "row",
-    alignItems: "center",
+  workedForContainer: { gap: 2 },
+  workedFor: { minHeight: WORKED_FOR_HEIGHT, flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 6 },
+  workedForText: { flexShrink: 1, fontSize: 13, fontVariant: ["tabular-nums"] },
+  workedForBody: {
+    marginStart: 6,
+    marginTop: 4,
+    borderStartWidth: StyleSheet.hairlineWidth,
+    paddingStart: 12,
     gap: 6,
   },
-  workedForText: { flexShrink: 1, fontSize: 13, fontVariant: ["tabular-nums"] },
-  disclosure: { minHeight: WORKED_FOR_HEIGHT, flexDirection: "row", alignItems: "center", gap: 8 },
-  reasoning: { fontSize: 13, lineHeight: 19 },
+  text: { fontSize: 15, lineHeight: 22 },
+  pulse: { fontSize: 12 },
   card: {
     marginHorizontal: 12,
     marginBottom: 8,
@@ -414,4 +954,19 @@ const styles = StyleSheet.create({
   cardBody: { fontSize: 15, lineHeight: 21 },
   cardNote: { fontSize: 13, lineHeight: 18 },
   detail: { fontFamily: mono, fontSize: 12, padding: 8, borderRadius: radius.sm },
+  jumpWrap: { position: "absolute", left: 0, right: 0, alignItems: "center" },
+  jumpPill: {
+    minHeight: 36,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: radius.full,
+    boxShadow: "0 4px 14px rgba(0, 0, 0, 0.14)",
+  },
+  jumpGlass: { overflow: "hidden" },
+  jumpGlassFill: { borderRadius: radius.full, overflow: "hidden" },
+  jumpSolid: { borderWidth: StyleSheet.hairlineWidth },
+  jumpLabel: { fontSize: 13, fontWeight: "600" },
 })

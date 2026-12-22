@@ -1,14 +1,23 @@
-import type { ApprovalDecision, ApprovalRequest, Question, QuestionAnswers, QuestionRequest } from "@shared/agent.ts"
+import type {
+  ApprovalDecision,
+  ApprovalRequest,
+  Question,
+  QuestionAnswers,
+  QuestionRequest,
+  SecretRequest,
+} from "@shared/agent.ts"
 import type { Thread } from "@shared/domain.ts"
-import type { UsageLimit } from "@shared/limits.ts"
+import { resetHasPassed, type UsageLimit } from "@shared/limits.ts"
+import { router } from "expo-router"
 import { type ReactNode, useState } from "react"
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native"
 import { Icon } from "@/components/icon"
-import { FadeIn, PressableScale, Rotate } from "@/components/motion"
-import { Button } from "@/components/ui"
+import { Disclosure, FadeIn, PressableScale, Rotate } from "@/components/motion"
+import { Button, CopyButton } from "@/components/ui"
 import { duration, rise } from "@/constants/motion"
 import { HIT, mono, radius, subheading } from "@/constants/theme"
 import { useNow } from "@/hooks/use-now"
+import { useVmScreenServed } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
 import { approvalCommand } from "@/lib/approval-command"
 import { call } from "@/lib/connection"
@@ -16,9 +25,15 @@ import { copy, locale } from "@/lib/copy"
 import { errorText } from "@/lib/error-text"
 import { motion } from "@/lib/motion"
 import { relativeTime } from "@/lib/relative-time"
+import {
+  forgetQuestionDraft,
+  type QuestionDraft,
+  updateQuestionDraft,
+  useQuestionDraft,
+} from "@/stores/question-drafts"
 import { useThreads } from "@/stores/threads"
 
-function useAction() {
+export function useAction() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const run = async (action: () => Promise<unknown>) => {
@@ -145,9 +160,16 @@ export function ApprovalCard({
       {block !== "" && (
         <View style={[styles.command, { backgroundColor: theme.surface }]}>
           {command && <Text style={[styles.commandText, { color: theme.textMuted }]}>$</Text>}
-          <Text selectable style={[styles.commandText, styles.shrink, { color: theme.text }]}>
+          <Text selectable style={[styles.commandText, styles.commandBody, { color: theme.text }]}>
             {block}
           </Text>
+          <CopyButton
+            compact
+            size={14}
+            text={block}
+            label={copy(command ? "mobile_copy_command" : "mobile_copy_action")}
+            testID="approval-copy-command"
+          />
         </View>
       )}
       <View style={styles.decision}>
@@ -187,27 +209,103 @@ export function ApprovalCard({
           <Icon name="ChevronRight" size={14} color={theme.textMuted} />
         </Rotate>
       </Pressable>
-      {moreShown && (
-        <FadeIn style={styles.moreOptions}>
+      {(moreShown || note.trim() !== "") && (
+        <Disclosure style={styles.moreOptions}>
           <TextInput
             accessibilityLabel={copy("mobile_chat_approval_note_label")}
             value={note}
             onChangeText={setNote}
+            onFocus={() => setMoreShown(true)}
             editable={!busy}
             placeholder={copy("mobile_chat_approval_note_placeholder")}
             placeholderTextColor={theme.textMuted}
             style={[styles.answer, { color: theme.text, backgroundColor: theme.surface, borderColor: theme.border }]}
           />
-          <Button
-            testID="approval-allow-session"
-            label={copy("mobile_chat_allow_session")}
-            disabled={busy}
-            onPress={respond("allow_for_session")}
-            style={styles.pillButton}
-          />
-        </FadeIn>
+          {moreShown && (
+            <Button
+              testID="approval-allow-session"
+              label={copy("mobile_chat_allow_session")}
+              disabled={busy}
+              onPress={respond("allow_for_session")}
+              style={styles.pillButton}
+            />
+          )}
+        </Disclosure>
       )}
-      {error !== null && <Text style={{ color: theme.danger }}>{error}</Text>}
+      {error !== null && (
+        <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ color: theme.danger }}>
+          {error}
+        </Text>
+      )}
+    </Ticket>
+  )
+}
+
+export function SecretCard({ request, header, since }: { request: SecretRequest; header?: ReactNode; since?: string }) {
+  const theme = useTheme()
+  const { busy, error, run } = useAction()
+  const [value, setValue] = useState("")
+  const trimmed = value.trim()
+  const respond = (answer: string | null) =>
+    void run(() => call("secrets.respond", { requestId: request.id, value: answer }))
+  const save = () => {
+    if (trimmed !== "") respond(trimmed)
+  }
+  return (
+    <Ticket testID="secret-card" since={since} header={header}>
+      <TicketHead label={copy("mobile_chat_needs_secret")} since={header === undefined ? since : undefined} />
+      <Text selectable style={[styles.cardBody, { color: theme.text }]}>
+        {request.description}
+      </Text>
+      <Text style={[styles.cardNote, { color: theme.textMuted }]}>
+        {copy("secret_request_name")} <Text style={[styles.mono, { color: theme.text }]}>{request.name}</Text>
+      </Text>
+      <TextInput
+        testID="secret-value"
+        accessibilityLabel={copy("secret_request_value")}
+        value={value}
+        onChangeText={setValue}
+        onSubmitEditing={save}
+        editable={!busy}
+        secureTextEntry
+        autoCapitalize="none"
+        autoCorrect={false}
+        autoComplete="off"
+        spellCheck={false}
+        returnKeyType="done"
+        placeholder={copy("secret_request_value")}
+        placeholderTextColor={theme.textMuted}
+        style={[styles.answer, styles.mono, { color: theme.text, backgroundColor: theme.surface, borderColor: theme.border }]}
+      />
+      <Text style={[styles.cardNote, { color: theme.textMuted }]}>{copy("secret_request_hint")}</Text>
+      <View style={styles.decision}>
+        <PressableScale
+          testID="secret-decline"
+          accessibilityRole="button"
+          accessibilityLabel={copy("secret_request_decline")}
+          aria-disabled={busy}
+          disabled={busy}
+          onPress={() => respond(null)}
+          style={[styles.deny, { borderColor: theme.border, backgroundColor: theme.card }]}
+        >
+          <Icon name="Close" size={20} color={busy ? theme.textMuted : theme.text} />
+        </PressableScale>
+        <Button
+          testID="secret-save"
+          label={copy("secret_request_save")}
+          icon="Check"
+          variant="primary"
+          busy={busy}
+          disabled={trimmed === ""}
+          onPress={save}
+          style={styles.approve}
+        />
+      </View>
+      {error !== null && (
+        <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ color: theme.danger }}>
+          {error}
+        </Text>
+      )}
     </Ticket>
   )
 }
@@ -218,11 +316,51 @@ const formatResetTime = (at: string) => {
   return date.toLocaleString(locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
 }
 
+export function VmHandOverCard({ threadId, request }: { threadId: string; request: string }) {
+  const theme = useTheme()
+  const served = useVmScreenServed(threadId)
+  return (
+    <Ticket testID="vm-hand-over" accessibilityRole="summary" ageBar={false}>
+      <View style={styles.cardHeading}>
+        <Icon name="Computer" size={16} color={theme.attention} />
+        <Text
+          accessibilityRole="header"
+          {...subheading}
+          style={[styles.headLabel, styles.shrink, { color: theme.attention }]}
+        >
+          {copy("vm_hand_over_waiting")}
+        </Text>
+      </View>
+      <Text selectable style={[styles.cardBody, { color: theme.text }]}>
+        {request}
+      </Text>
+      {served ? (
+        <Button
+          testID="vm-hand-over-open"
+          label={copy("mobile_vm_open")}
+          variant="primary"
+          onPress={() => router.push({ pathname: "/thread/[id]/vm", params: { id: threadId } })}
+          style={styles.pillButton}
+        />
+      ) : (
+        <Text style={[styles.cardBody, { color: theme.textMuted }]}>{copy("mobile_vm_update_desktop")}</Text>
+      )}
+    </Ticket>
+  )
+}
+
+const resumeLabel = (autoResume: boolean, hasReset: boolean) => {
+  if (autoResume) return "mobile_chat_usage_limit_cancel_resume"
+  return hasReset ? "mobile_chat_usage_limit_try_again" : "mobile_chat_usage_limit_resume"
+}
+
 export function UsageLimitCallout({ thread, limit }: { thread: Thread; limit: UsageLimit }) {
   const theme = useTheme()
   const { busy, error, run } = useAction()
+  const now = useNow()
   const { reset } = limit
   const resetTime = reset === null ? null : formatResetTime(reset.at)
+  const hasReset = reset !== null && resetHasPassed(reset.at, now)
   const setAutoResume = (enabled: boolean) =>
     void run(async () => useThreads.getState().upsert(await call("threads.resumeAtReset", { id: thread.id, enabled })))
   return (
@@ -246,7 +384,7 @@ export function UsageLimitCallout({ thread, limit }: { thread: Thread; limit: Us
       {reset !== null && resetTime !== null && (
         <>
           <Text style={[styles.cardNote, { color: theme.textMuted }]}>
-            {copy("mobile_chat_usage_limit_reset", { time: resetTime })}
+            {copy(hasReset ? "mobile_chat_usage_limit_was_reset" : "mobile_chat_usage_limit_reset", { time: resetTime })}
           </Text>
           {reset.autoResume && (
             <Text style={[styles.cardNote, { color: theme.attention }]}>{copy("mobile_chat_usage_limit_scheduled")}</Text>
@@ -254,7 +392,7 @@ export function UsageLimitCallout({ thread, limit }: { thread: Thread; limit: Us
           <View style={styles.actions}>
             <Button
               testID="usage-limit-resume"
-              label={copy(reset.autoResume ? "mobile_chat_usage_limit_cancel_resume" : "mobile_chat_usage_limit_resume")}
+              label={copy(resumeLabel(reset.autoResume, hasReset))}
               busy={busy}
               onPress={() => setAutoResume(!reset.autoResume)}
               style={styles.pillButton}
@@ -262,6 +400,35 @@ export function UsageLimitCallout({ thread, limit }: { thread: Thread; limit: Us
           </View>
         </>
       )}
+      {error !== null && <Text style={{ color: theme.danger }}>{error}</Text>}
+    </Ticket>
+  )
+}
+
+export function InterruptedCallout({ thread, header }: { thread: Thread; header?: ReactNode }) {
+  const theme = useTheme()
+  const { busy, error, run } = useAction()
+  return (
+    <Ticket testID="interrupted" accessibilityRole="summary" ageBar={false} header={header}>
+      <View style={styles.cardHeading}>
+        <Icon name="StopCircle" size={16} color={theme.attention} />
+        <Text
+          accessibilityRole="header"
+          {...subheading}
+          style={[styles.headLabel, styles.shrink, { color: theme.attention }]}
+        >
+          {copy("mobile_chat_interrupted_title")}
+        </Text>
+      </View>
+      <Button
+        testID="interrupted-continue"
+        label={copy("mobile_chat_interrupted_continue")}
+        icon="Play"
+        variant="primary"
+        busy={busy}
+        onPress={() => void run(() => call("threads.continue", { threadId: thread.id }))}
+        style={styles.pillButton}
+      />
       {error !== null && <Text style={{ color: theme.danger }}>{error}</Text>}
     </Ticket>
   )
@@ -278,9 +445,8 @@ export function QuestionCard({
 }) {
   const theme = useTheme()
   const { busy, error, run } = useAction()
-  const [picked, setPicked] = useState<Readonly<Record<string, readonly string[]>>>({})
-  const [typed, setTyped] = useState<Readonly<Record<string, string>>>({})
-  const [step, setStep] = useState(0)
+  const { picked, typed, step } = useQuestionDraft(request.id)
+  const update = (change: Partial<QuestionDraft>) => updateQuestionDraft(request.id, change)
 
   const answers: QuestionAnswers = Object.fromEntries(
     request.questions
@@ -292,28 +458,36 @@ export function QuestionCard({
       .filter(([, answer]) => answer.length > 0),
   )
   const respond = (value: QuestionAnswers) =>
-    void run(() => call("questions.respond", { requestId: request.id, answers: value }))
-
-  const toggle = (question: Question, label: string) =>
-    setPicked((current) => {
-      const selected = current[question.id] ?? []
-      const next = question.multiSelect
-        ? selected.includes(label)
-          ? selected.filter((item) => item !== label)
-          : [...selected, label]
-        : [label]
-      return { ...current, [question.id]: next }
+    void run(async () => {
+      await call("questions.respond", { requestId: request.id, answers: value })
+      forgetQuestionDraft(request.id)
     })
 
   const total = request.questions.length
   const single = total === 1
   const last = step >= total - 1
   const question = request.questions[step]
+  const skipLabel = single ? copy("mobile_chat_skip") : copy("mobile_chat_skip_all")
 
   const pick = (question: Question, label: string) => {
-    toggle(question, label)
+    if (question.multiSelect) {
+      const selected = picked[question.id] ?? []
+      const next = selected.includes(label) ? selected.filter((item) => item !== label) : [...selected, label]
+      return update({ picked: { ...picked, [question.id]: next } })
+    }
     const typedNothing = (typed[question.id]?.trim() ?? "") === ""
-    if (!question.multiSelect && !last && typedNothing) setStep(step + 1)
+    update({
+      picked: { ...picked, [question.id]: [label] },
+      typed: { ...typed, [question.id]: "" },
+      step: !last && typedNothing ? step + 1 : step,
+    })
+  }
+
+  const type = (question: Question, text: string) => {
+    update({
+      typed: { ...typed, [question.id]: text },
+      ...(!question.multiSelect && { picked: { ...picked, [question.id]: [] } }),
+    })
   }
 
   return (
@@ -366,7 +540,7 @@ export function QuestionCard({
             <TextInput
               accessibilityLabel={copy("mobile_chat_answer_label", { question: question.question })}
               value={typed[question.id] ?? ""}
-              onChangeText={(text) => setTyped((current) => ({ ...current, [question.id]: text }))}
+              onChangeText={(text) => type(question, text)}
               secureTextEntry={question.secret}
               placeholder={copy("mobile_chat_answer_placeholder")}
               placeholderTextColor={theme.textMuted}
@@ -381,7 +555,7 @@ export function QuestionCard({
             testID="question-back"
             label={copy("mobile_chat_back")}
             disabled={busy}
-            onPress={() => setStep(step - 1)}
+            onPress={() => update({ step: step - 1 })}
             style={styles.pillButton}
           />
         )}
@@ -401,7 +575,7 @@ export function QuestionCard({
             label={copy("mobile_chat_next")}
             variant="primary"
             disabled={busy}
-            onPress={() => setStep(step + 1)}
+            onPress={() => update({ step: step + 1 })}
             style={styles.approve}
           />
         )}
@@ -409,14 +583,14 @@ export function QuestionCard({
       <Pressable
         testID="question-skip"
         accessibilityRole="button"
-        accessibilityLabel={copy("mobile_chat_skip")}
+        accessibilityLabel={skipLabel}
         aria-disabled={busy}
         disabled={busy}
         onPress={() => respond({})}
         hitSlop={8}
         style={styles.more}
       >
-        <Text style={[styles.moreLabel, { color: theme.textMuted }]}>{copy("mobile_chat_skip")}</Text>
+        <Text style={[styles.moreLabel, { color: theme.textMuted }]}>{skipLabel}</Text>
       </Pressable>
       {error !== null && <Text style={{ color: theme.danger }}>{error}</Text>}
     </Ticket>
@@ -440,7 +614,7 @@ const styles = StyleSheet.create({
   header: { paddingHorizontal: CARD_PADDING, paddingTop: CARD_PADDING },
   body: { padding: CARD_PADDING, gap: 12 },
   head: { flexDirection: "row", alignItems: "center", gap: 8 },
-  headLabel: { flexShrink: 1, fontSize: 16, fontWeight: "600" },
+  headLabel: { flexShrink: 1, minWidth: 0, fontSize: 16, fontWeight: "600" },
   spacer: { flex: 1 },
   age: { flexDirection: "row", alignItems: "center", gap: 4 },
   ageText: { fontFamily: mono, fontSize: 13, fontVariant: ["tabular-nums"] },
@@ -449,13 +623,16 @@ const styles = StyleSheet.create({
   cardBody: { fontSize: 15, lineHeight: 21 },
   cardNote: { fontSize: 13, lineHeight: 18 },
   shrink: { flexShrink: 1 },
+  mono: { fontFamily: mono },
   command: {
     flexDirection: "row",
+    alignItems: "flex-start",
     gap: 10,
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderRadius: CONTROL_RADIUS,
   },
+  commandBody: { flex: 1, minWidth: 0 },
   commandText: { fontFamily: mono, fontSize: 14, lineHeight: 20 },
   decision: { flexDirection: "row", alignItems: "center", gap: 10 },
   deny: {

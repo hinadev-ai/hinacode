@@ -52,6 +52,10 @@
             "message": "No Lucide icons. Use react-icons/ri (Remix)."
           },
           {
+            "group": ["@radix-ui/*", "radix-ui"],
+            "message": "shadcn components here are built on @base-ui/react. Add them with the base-nova style."
+          },
+          {
             "group": ["@remixicon/*"],
             "message": "Use the HinaCode icons in @hinacode/icons, or react-icons/ri."
           }
@@ -126,7 +130,26 @@
         "tailwindcss/enforce-shorthand": "warn",
         "tailwindcss/enforce-sort-order": "warn",
         "tailwindcss/no-unnecessary-whitespace": "warn",
-        "tailwindcss/no-hardcoded-colors": "warn"
+        "tailwindcss/no-hardcoded-colors": "warn",
+        "tailwindcss/no-restricted-classes": [
+          "error",
+          {
+            "patterns": [
+              {
+                "pattern": "(^|:)break-all$",
+                "message": "it splits words mid-word even next to a space. Use wrap-anywhere, which breaks a word only when it cannot fit on a line by itself."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/renderer/**"],
+      "rules": {
+        "hinacode/no-viewport-breakpoint": "error",
+        "hinacode/merge-classname-prop": "error",
+        "hinacode/no-hardcoded-copy": "error"
       }
     },
     {
@@ -153,7 +176,8 @@
     {
       "files": ["**/*.test.ts", "**/*.test.tsx", "src/**/fakeAppServer.mjs", "e2e/**", "apps/web/e2e/**"],
       "rules": {
-        "hinacode/no-wall-clock-in-test": "error"
+        "hinacode/no-wall-clock-in-test": "error",
+        "hinacode/no-hardcoded-copy": "off"
       }
     },
     {

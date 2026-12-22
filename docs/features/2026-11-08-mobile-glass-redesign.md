@@ -1,6 +1,5 @@
 # Mobile redesign for Liquid Glass
 
-Status: Shipped
 Date: 2026-11-08
 
 ## Problem

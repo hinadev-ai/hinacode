@@ -1,10 +1,11 @@
 import { useRef, useState } from "react"
 import { Platform, Pressable, StyleSheet, TextInput, type TextInputInstance, View } from "react-native"
-import Animated from "react-native-reanimated"
+import Animated, { useReducedMotion } from "react-native-reanimated"
 import { Icon } from "@/components/icon"
 import { cssEase, duration } from "@/constants/motion"
 import { HIT, radius } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
+import { selectionTap } from "@/lib/haptics"
 
 export function SearchField({
   value,
@@ -22,10 +23,12 @@ export function SearchField({
   testID?: string
 }) {
   const theme = useTheme()
+  const reduced = useReducedMotion()
   const input = useRef<TextInputInstance>(null)
   const [focused, setFocused] = useState(false)
   const filled = value !== ""
   const clear = () => {
+    selectionTap()
     onChange("")
     input.current?.focus()
   }
@@ -37,6 +40,7 @@ export function SearchField({
       <TextInput
         ref={input}
         testID={testID}
+        accessibilityRole="search"
         accessibilityLabel={placeholder}
         value={value}
         onChangeText={onChange}
@@ -52,11 +56,13 @@ export function SearchField({
         style={[styles.input, { color: theme.text }]}
       />
       <Animated.View
+        accessibilityElementsHidden={!filled}
+        importantForAccessibility={filled ? "auto" : "no-hide-descendants"}
         style={{
           pointerEvents: filled ? "auto" : "none",
           opacity: filled ? 1 : 0,
           transitionProperty: "opacity",
-          transitionDuration: duration.fast,
+          transitionDuration: reduced ? 0 : duration.fast,
           transitionTimingFunction: cssEase.out,
         }}
       >

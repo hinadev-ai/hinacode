@@ -3,6 +3,7 @@ import { Schema } from "effect"
 export const PROTOCOL_VERSION = 1
 
 export const METHOD_NOT_FOUND = -32601
+export const AUTH_REQUIRED = -32000
 
 const AgentCapabilities = Schema.Struct({
   promptCapabilities: Schema.optional(Schema.Struct({ image: Schema.optional(Schema.Boolean) })),
@@ -47,6 +48,7 @@ export const NewSessionResponse = Schema.Struct({
   sessionId: Schema.String,
   ...SessionSetup.fields,
 })
+export type NewSessionResponse = typeof NewSessionResponse.Type
 
 export const PromptResponse = Schema.Struct({
   stopReason: Schema.String,
@@ -72,6 +74,7 @@ export const AvailableCommandsUpdate = Schema.Struct({
 
 export const ToolCallFields = Schema.Struct({
   toolCallId: Schema.String,
+  name: Schema.optional(Schema.NullOr(Schema.String)),
   title: Schema.optional(Schema.NullOr(Schema.String)),
   kind: Schema.optional(Schema.NullOr(Schema.String)),
   status: Schema.optional(Schema.NullOr(Schema.String)),

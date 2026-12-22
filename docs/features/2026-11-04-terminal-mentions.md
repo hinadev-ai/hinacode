@@ -1,6 +1,5 @@
 # Mention a terminal
 
-Status: Shipped
 Date: 2026-11-04
 
 ## Problem

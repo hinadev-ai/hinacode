@@ -39,6 +39,20 @@ type SignInCode = typeof SignInCode.Type
 
 const HostOfUser = Schema.Struct({ id: Schema.String, userId: Schema.String })
 
+const Share = Schema.Struct({
+  id: Schema.String,
+  userId: Schema.String,
+  artifactId: Schema.String,
+  title: Schema.String,
+  entry: Schema.String,
+  revision: Schema.Number,
+  createdAt: Schema.Number,
+  updatedAt: Schema.Number,
+})
+export type Share = typeof Share.Type
+
+const ShareOfArtifact = Schema.Struct({ userId: Schema.String, artifactId: Schema.String })
+
 const makeStore = Effect.gen(function* () {
   const sql = yield* D1Client.D1Client
 
@@ -132,6 +146,27 @@ const makeStore = Effect.gen(function* () {
       sql`DELETE FROM device WHERE credential_hash = ${credentialHash} RETURNING id`.pipe(
         Effect.map((rows) => rows.length > 0),
       ),
+    setDeviceKey: (credentialHash: string, key: string) =>
+      sql
+        .batch([
+          sql`
+            DELETE FROM device
+            WHERE key = ${key} AND credential_hash != ${credentialHash}
+              AND user_id = (SELECT user_id FROM device WHERE credential_hash = ${credentialHash})
+          `,
+          sql`UPDATE device SET key = ${key} WHERE credential_hash = ${credentialHash} RETURNING id`,
+        ])
+        .pipe(Effect.map(([, updated]) => updated.length > 0)),
+    keyedDevicesOfUser: SqlSchema.findAll({
+      Request: Schema.String,
+      Result: Schema.Struct({ key: Schema.String, name: Schema.String }),
+      execute: (userId) =>
+        sql`SELECT key, name FROM device WHERE user_id = ${userId} AND key IS NOT NULL ORDER BY created_at, id`,
+    }),
+    deleteDeviceOfUser: (userId: string, key: string) =>
+      sql`DELETE FROM device WHERE user_id = ${userId} AND key = ${key} RETURNING id`.pipe(
+        Effect.map((rows) => rows.length > 0),
+      ),
     deleteDevicesOfUser: (userId: string) =>
       sql.batch([
         sql`DELETE FROM device WHERE user_id = ${userId}`,
@@ -148,6 +183,35 @@ const makeStore = Effect.gen(function* () {
       Request: Schema.String,
       Result: SignInCode,
       execute: (codeHash) => sql`DELETE FROM sign_in_code WHERE code_hash = ${codeHash} RETURNING *`,
+    }),
+
+    shareOfArtifact: SqlSchema.findOneOption({
+      Request: ShareOfArtifact,
+      Result: Share,
+      execute: ({ userId, artifactId }) =>
+        sql`SELECT * FROM share WHERE user_id = ${userId} AND artifact_id = ${artifactId}`,
+    }),
+    shareById: SqlSchema.findOneOption({
+      Request: Schema.String,
+      Result: Share,
+      execute: (id) => sql`SELECT * FROM share WHERE id = ${id}`,
+    }),
+    createShare: (share: Share) =>
+      sql`INSERT INTO share ${sql.insert(share)} ON CONFLICT (user_id, artifact_id) DO NOTHING RETURNING id`.pipe(
+        Effect.map((rows) => rows.length > 0),
+      ),
+    replaceShare: (share: Pick<Share, "id" | "title" | "entry" | "revision" | "updatedAt">, previousRevision: number) =>
+      sql`
+        UPDATE share
+        SET title = ${share.title}, entry = ${share.entry}, revision = ${share.revision}, updated_at = ${share.updatedAt}
+        WHERE id = ${share.id} AND revision = ${previousRevision}
+        RETURNING id
+      `.pipe(Effect.map((rows) => rows.length > 0)),
+    deleteShare: SqlSchema.findOneOption({
+      Request: ShareOfArtifact,
+      Result: Schema.Struct({ id: Schema.String }),
+      execute: ({ userId, artifactId }) =>
+        sql`DELETE FROM share WHERE user_id = ${userId} AND artifact_id = ${artifactId} RETURNING id`,
     }),
   }
 })

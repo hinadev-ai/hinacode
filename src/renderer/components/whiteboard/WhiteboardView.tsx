@@ -38,7 +38,6 @@ const whiteboardAtom = familyOf((environment: EnvironmentId, id: string) =>
 
 const UI_OPTIONS: Partial<UIOptions> = {
   canvasActions: { loadScene: false, saveToActiveFile: false, export: false, saveAsImage: false, toggleTheme: null },
-  tools: { image: false },
 }
 
 const EXCALIDRAW_LANGUAGES: Record<string, string> = { ja: "ja-JP", "zh-TW": "zh-TW", "zh-CN": "zh-CN" }
