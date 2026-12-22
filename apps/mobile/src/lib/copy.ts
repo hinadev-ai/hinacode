@@ -21,13 +21,13 @@ type Key = Extract<
   | "secret_paste_keep"
   | "secret_name_invalid"
   | "secret_name_taken"
+  | "overview_runs"
   | "tool_status_error"
   | "tool_status_denied"
   | "tool_kind_plan"
   | "tool_kind_tool_search"
   | "tool_kind_mcp"
   | "composer_todos_progress"
-  | "overview_runs"
 >
 
 type PluralKey =
