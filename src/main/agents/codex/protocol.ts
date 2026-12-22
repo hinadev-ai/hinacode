@@ -331,10 +331,16 @@ export const RateLimitWindow = Schema.Struct({
   resetsAt: Schema.NullOr(Schema.Number),
 })
 export type RateLimitWindow = typeof RateLimitWindow.Type
+const IndividualLimit = Schema.Struct({
+  remainingPercent: Schema.Number,
+  resetsAt: Schema.NullOr(Schema.Number),
+})
 const RateLimitSnapshot = Schema.Struct({
   limitId: Schema.NullOr(Schema.String),
+  planType: Schema.optionalKey(Schema.NullOr(Schema.String)),
   primary: Schema.NullOr(RateLimitWindow),
   secondary: Schema.NullOr(RateLimitWindow),
+  individualLimit: Schema.optionalKey(Schema.NullOr(IndividualLimit)),
 })
 type RateLimitSnapshot = typeof RateLimitSnapshot.Type
 export const GetAccountRateLimitsResponse = Schema.Struct({

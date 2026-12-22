@@ -8,6 +8,7 @@ import type {
 } from "@shared/agent.ts"
 import type { Thread } from "@shared/domain.ts"
 import { resetHasPassed, type UsageLimit } from "@shared/limits.ts"
+import { answerText } from "@shared/questions.ts"
 import { router } from "expo-router"
 import { type ReactNode, useState } from "react"
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native"
@@ -222,7 +223,7 @@ export function ApprovalCard({
             placeholderTextColor={theme.textMuted}
             style={[styles.answer, { color: theme.text, backgroundColor: theme.surface, borderColor: theme.border }]}
           />
-          {moreShown && (
+          {moreShown && request.allowForSession !== false && (
             <Button
               testID="approval-allow-session"
               label={copy("mobile_chat_allow_session")}
@@ -435,7 +436,7 @@ export function InterruptedCallout({ thread, header }: { thread: Thread; header?
   )
 }
 
-export function QuestionCard({
+export function QuestionRequestCard({
   request,
   header,
   since,
@@ -444,39 +445,88 @@ export function QuestionCard({
   header?: ReactNode
   since?: string
 }) {
+  return (
+    <QuestionCard
+      id={request.id}
+      questions={request.questions}
+      header={header}
+      since={since}
+      onAnswer={async (answers) => {
+        await call("questions.respond", { requestId: request.id, answers })
+        forgetQuestionDraft(request.id)
+      }}
+    />
+  )
+}
+
+export function PostedQuestionsCard({
+  id,
+  threadId,
+  questions,
+  since,
+}: {
+  id: string
+  threadId: string
+  questions: readonly Question[]
+  since: string
+}) {
+  return (
+    <QuestionCard
+      id={id}
+      questions={questions}
+      since={since}
+      onAnswer={async (answers) => {
+        await call("threads.steer", { threadId, text: answerText(questions, answers) })
+        updateQuestionDraft(id, { answered: true })
+      }}
+    />
+  )
+}
+
+const own = <T,>(record: Readonly<Record<string, T>>, id: string) => (Object.hasOwn(record, id) ? record[id] : undefined)
+
+function QuestionCard({
+  id,
+  questions,
+  header,
+  since,
+  onAnswer,
+}: {
+  id: string
+  questions: readonly Question[]
+  header?: ReactNode
+  since?: string
+  onAnswer: (answers: QuestionAnswers) => Promise<void>
+}) {
   const theme = useTheme()
   const { busy, error, run } = useAction()
-  const { picked, typed, step } = useQuestionDraft(request.id)
-  const update = (change: Partial<QuestionDraft>) => updateQuestionDraft(request.id, change)
+  const { picked, typed, step } = useQuestionDraft(id)
+  const update = (change: Partial<QuestionDraft>) => updateQuestionDraft(id, change)
 
   const answers: QuestionAnswers = Object.fromEntries(
-    request.questions
+    questions
       .map((question) => {
-        const text = typed[question.id]?.trim() ?? ""
-        const options = picked[question.id] ?? []
+        const text = own(typed, question.id)?.trim() ?? ""
+        const options = own(picked, question.id) ?? []
         return [question.id, text === "" ? options : [...options, text]] as const
       })
       .filter(([, answer]) => answer.length > 0),
   )
-  const respond = (value: QuestionAnswers) =>
-    void run(async () => {
-      await call("questions.respond", { requestId: request.id, answers: value })
-      forgetQuestionDraft(request.id)
-    })
+  const respond = (value: QuestionAnswers) => void run(() => onAnswer(value))
 
-  const total = request.questions.length
+  const total = questions.length
   const single = total === 1
   const last = step >= total - 1
-  const question = request.questions[step]
+  const question = questions[step]
   const skipLabel = single ? copy("mobile_chat_skip") : copy("mobile_chat_skip_all")
 
   const pick = (question: Question, label: string) => {
     if (question.multiSelect) {
-      const selected = picked[question.id] ?? []
+      const selected = own(picked, question.id) ?? []
       const next = selected.includes(label) ? selected.filter((item) => item !== label) : [...selected, label]
       return update({ picked: { ...picked, [question.id]: next } })
     }
-    const typedNothing = (typed[question.id]?.trim() ?? "") === ""
+    const typedNothing = (own(typed, question.id)?.trim() ?? "") === ""
     update({
       picked: { ...picked, [question.id]: [label] },
       typed: { ...typed, [question.id]: "" },
@@ -509,7 +559,7 @@ export function QuestionCard({
           </Text>
           <View style={styles.options}>
             {question.options.map((option) => {
-              const selected = picked[question.id]?.includes(option.label) ?? false
+              const selected = own(picked, question.id)?.includes(option.label) ?? false
               return (
                 <Pressable
                   key={option.label}
@@ -540,7 +590,7 @@ export function QuestionCard({
           {question.allowsText && (
             <TextInput
               accessibilityLabel={copy("mobile_chat_answer_label", { question: question.question })}
-              value={typed[question.id] ?? ""}
+              value={own(typed, question.id) ?? ""}
               onChangeText={(text) => type(question, text)}
               secureTextEntry={question.secret}
               placeholder={copy("mobile_chat_answer_placeholder")}

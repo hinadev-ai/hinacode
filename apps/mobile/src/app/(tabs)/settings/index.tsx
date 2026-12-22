@@ -1,11 +1,11 @@
-import type { ModelInfo, ProviderId } from "@shared/agent.ts"
+import { type ModelInfo, type ProviderId, shownModelIds, togglePreset } from "@shared/agent.ts"
 import type { RpcRequest } from "@shared/contract.ts"
 import { AccessMode, applySettingsPatch, type Settings } from "@shared/domain.ts"
 import { useAtomMount, useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import { Cause, Effect, Option } from "effect"
 import { AsyncResult, Atom } from "effect/reactivity"
 import Constants from "expo-constants"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { router } from "expo-router"
 import { AppState, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import { forgetServer, renameServer } from "@/lib/start-app"
@@ -22,7 +22,8 @@ import {
   SwitchRow,
 } from "@/components/settings-rows"
 import { ServerSelect } from "@/components/server-select"
-import { OptionRow, Sheet } from "@/components/sheet"
+import { UsageSheet } from "@/components/usage-sheet"
+import { OptionRow, Section, Sheet } from "@/components/sheet"
 import { Button, ConnectionBadge, Notice, SegmentedControl, type Segment } from "@/components/ui"
 import { serverName } from "@/hooks/use-server"
 import { useScheme, useTheme } from "@/hooks/use-theme"
@@ -221,16 +222,24 @@ function useDesktopSettings(server: string | undefined) {
   const loadError = AsyncResult.isFailure(result) && !result.waiting ? errorText(Cause.squash(result.cause)) : null
   const [written, setWritten] = useState<{ readonly over: Settings | null; readonly settings: Settings } | null>(null)
   const [writeError, setWriteError] = useState<string | null>(null)
+  const latestWrite = useRef(0)
   const settings = written !== null && written.over === loaded ? written.settings : loaded
   const show = (next: Settings) => setWritten({ over: loaded, settings: next })
 
   const write = (previous: Settings, patch: SettingsPatch) => {
+    const id = ++latestWrite.current
     show(applySettingsPatch(previous, patch))
     setWriteError(null)
-    call("settings.set", patch, { server }).then(show, (cause) => {
-      show(previous)
-      setWriteError(errorText(cause))
-    })
+    call("settings.set", patch, { server }).then(
+      (next) => {
+        if (id === latestWrite.current) show(next)
+      },
+      (cause) => {
+        if (id !== latestWrite.current) return
+        show(previous)
+        setWriteError(errorText(cause))
+      },
+    )
   }
 
   return { settings, loadError, writeError, retry, write }
@@ -239,6 +248,7 @@ function useDesktopSettings(server: string | undefined) {
 function DesktopSettings() {
   const servers = useConnection((state) => state.servers)
   const [chosen, setChosen] = useState<string | null>(null)
+  const [usageOpen, setUsageOpen] = useState(false)
   const server =
     servers.find((entry) => entry.id === chosen) ?? servers.find((entry) => entry.status === "connected") ?? servers[0]
   return (
@@ -260,6 +270,12 @@ function DesktopSettings() {
       {server !== undefined && (
         <SettingsGroup>
           <SettingsRow
+            icon="RiProgress4Line"
+            label={copy("usage_title")}
+            disabled={server.status !== "connected"}
+            onPress={() => setUsageOpen(true)}
+          />
+          <SettingsRow
             icon="Clock"
             label={copy("mobile_routines_title")}
             disabled={server.status !== "connected"}
@@ -267,6 +283,7 @@ function DesktopSettings() {
           />
         </SettingsGroup>
       )}
+      <UsageSheet open={usageOpen} onClose={() => setUsageOpen(false)} initialServerId={server?.id} />
     </>
   )
 }
@@ -293,10 +310,12 @@ function ServerPreferences({ server }: { server: Server | undefined }) {
   }
 
   const pickModel = (provider: ProviderId, id: string | null) => {
-    setPicking(null)
     if (settings.defaultModel[provider] === id) return
     write(settings, { defaultModel: { [provider]: id } })
   }
+
+  const showModel = (provider: ProviderId, listed: readonly string[], id: string, show: boolean) =>
+    write(settings, { modelPresets: { [provider]: togglePreset(listed, settings.modelPresets[provider], id, show) } })
 
   return (
     <>
@@ -327,7 +346,7 @@ function ServerPreferences({ server }: { server: Server | undefined }) {
           />
         ))}
       </SettingsGroup>
-      <SettingsGroup title={copy("mobile_settings_default_model")}>
+      <SettingsGroup title={copy("mobile_settings_models")}>
         {agents.map(({ provider, label, icon }) => (
           <DefaultModelRow
             key={provider}
@@ -337,7 +356,10 @@ function ServerPreferences({ server }: { server: Server | undefined }) {
             model={settings.defaultModel[provider]}
             server={server?.id}
             disabled={offline}
-            onPress={() => setPicking(provider)}
+            onPress={() => {
+              retry()
+              setPicking(provider)
+            }}
           />
         ))}
       </SettingsGroup>
@@ -361,8 +383,11 @@ function ServerPreferences({ server }: { server: Server | undefined }) {
         <ModelSheet
           provider={picking}
           current={settings.defaultModel[picking]}
+          preset={settings.modelPresets[picking]}
+          writeError={writeError}
           server={server?.id}
           onPick={(id) => pickModel(picking, id)}
+          onShow={(listed, id, show) => showModel(picking, listed, id, show)}
           onClose={() => setPicking(null)}
         />
       )}
@@ -420,14 +445,20 @@ function DefaultModelRow({
 function ModelSheet({
   provider,
   current,
+  preset,
+  writeError,
   server,
   onPick,
+  onShow,
   onClose,
 }: {
   provider: ProviderId
   current: string | null
+  preset: readonly string[]
+  writeError: string | null
   server: string | undefined
   onPick: (id: string | null) => void
+  onShow: (listed: readonly string[], id: string, show: boolean) => void
   onClose: () => void
 }) {
   const theme = useTheme()
@@ -438,7 +469,10 @@ function ModelSheet({
   const failure = AsyncResult.isFailure(loading) && !loading.waiting ? errorText(Cause.squash(loading.cause)) : null
   return (
     <Sheet title={copy("mobile_settings_model_sheet_title", { agent })} open onClose={onClose} fit>
-      <View>
+      {writeError !== null && (
+        <Notice tone="danger" text={copy("mobile_settings_save_failed", { message: writeError })} />
+      )}
+      <Section title={copy("mobile_settings_default_model")}>
         <OptionRow
           label={copy("mobile_settings_agent_default")}
           hint={copy("mobile_settings_agent_default_hint")}
@@ -453,7 +487,15 @@ function ModelSheet({
             onPress={() => onPick(model.id)}
           />
         ))}
-      </View>
+      </Section>
+      {models !== undefined && models.length > 1 && (
+        <ShownModels
+          models={models}
+          preset={preset}
+          disabled={!AsyncResult.isSuccess(loading) || loading.waiting}
+          onShow={onShow}
+        />
+      )}
       {failure !== null ? (
         <LoadFailed
           text={copy("mobile_settings_models_failed", { message: failure })}
@@ -468,6 +510,39 @@ function ModelSheet({
         )
       )}
     </Sheet>
+  )
+}
+
+function ShownModels({
+  models,
+  preset,
+  disabled,
+  onShow,
+}: {
+  models: readonly ModelInfo[]
+  preset: readonly string[]
+  disabled: boolean
+  onShow: (listed: readonly string[], id: string, show: boolean) => void
+}) {
+  const listed = models.map((model) => model.id)
+  const shown = shownModelIds(listed, preset)
+  return (
+    <Section title={copy("mobile_settings_models_shown")} role="group">
+      {models.map((model) => {
+        const checked = shown.has(model.id)
+        return (
+          <OptionRow
+            key={model.id}
+            role="checkbox"
+            label={model.label}
+            accessibilityLabel={copy("mobile_settings_model_show_in_picker", { model: model.label })}
+            selected={checked}
+            disabled={disabled || (checked && shown.size === 1)}
+            onPress={() => onShow(listed, model.id, !checked)}
+          />
+        )
+      })}
+    </Section>
   )
 }
 

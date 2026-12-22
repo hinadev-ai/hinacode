@@ -1,4 +1,4 @@
-import type { Message } from "./domain.ts"
+import type { Message, RewindFilesMode, ThreadStatus } from "./domain.ts"
 
 export interface Turn {
   readonly id: string
@@ -6,7 +6,7 @@ export interface Turn {
   readonly title: string | null
 }
 
-const titleOf = (message: Message) =>
+export const titleOf = (message: Message) =>
   message.parts
     .flatMap((part) => (part.type === "text" ? part.text.split("\n") : []))
     .map((line) => line.trim())
@@ -16,3 +16,11 @@ export const turnsOf = (messages: ReadonlyArray<Message>): ReadonlyArray<Turn> =
   messages.flatMap((message, index) =>
     message.role === "user" ? [{ id: message.id, index, title: titleOf(message) }] : [],
   )
+
+export const messageText = (message: Message) =>
+  message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n\n")
+
+export const rewindModes = (message: Message, status: ThreadStatus, isBot: boolean): ReadonlyArray<RewindFilesMode> => {
+  if (message.role !== "user" || isBot || status === "archived") return []
+  return message.hasCheckpoint ? ["keep", "restore"] : ["keep"]
+}

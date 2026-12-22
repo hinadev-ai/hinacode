@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react"
+import type { ProjectKind } from "@shared/domain.ts"
 import { useState } from "react"
 import { Image, Platform } from "react-native"
 import { SvgXml } from "react-native-svg"
@@ -7,6 +8,7 @@ import { Atom, AsyncResult } from "effect/reactivity"
 import { Icon } from "@/components/icon"
 import { useTheme } from "@/hooks/use-theme"
 import { request, type RpcError } from "@/lib/connection"
+import { projectKindIcon } from "@/lib/projects"
 import { beforeFirstHandshake, familyOf } from "@/lib/remote"
 
 const projectIcon = familyOf((projectId: string) =>
@@ -21,11 +23,11 @@ const projectIcon = familyOf((projectId: string) =>
 const useProjectIcon = (projectId: string): string | null =>
   AsyncResult.getOrElse(useAtomValue(projectIcon(projectId)), () => null)
 
-export function ProjectIcon({ projectId, size }: { projectId: string; size: number }) {
+export function ProjectIcon({ projectId, kind, size }: { projectId: string; kind: ProjectKind; size: number }) {
   const theme = useTheme()
   const icon = useProjectIcon(projectId)
   const [failed, setFailed] = useState<string | null>(null)
-  if (icon === null || failed === icon) return <Icon name="Folder" size={size} color={theme.textMuted} />
+  if (icon === null || failed === icon) return <Icon name={projectKindIcon[kind]} size={size} color={theme.textMuted} />
   // FIXME: React Native's Image cannot draw SVG; the web's <img> can.
   const svg = Platform.OS === "web" ? null : svgMarkup(icon)
   if (svg !== null) return <SvgXml xml={svg} width={size} height={size} />

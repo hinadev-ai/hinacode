@@ -8,6 +8,7 @@ import { MAGPIE_KEY_SECRET, SAKANA_KEY_SECRET } from "../shared/providers.ts"
 import { AgentError } from "./agents/provider.ts"
 import { compactMessage, previewTranscriptMessage, transcriptPage } from "../shared/compactTranscript.ts"
 import { compactSubagentWork, previewSubagentWork } from "../shared/subagents.ts"
+import { currentTodos } from "../shared/todos.ts"
 import type {
   NativeNotification,
   NotificationPermission,
@@ -519,6 +520,7 @@ const handlers: Handlers = {
       return yield* probeSakana({ savedKey: Option.getOrNull(saved), typedKey: key })
     }).pipe(Effect.mapError((error) => new AgentError({ provider: "sakana", message: error.message }))),
   "limits.list": () => AgentRunner.use((runner) => runner.limits),
+  "limits.refresh": (target) => AgentRunner.use((runner) => runner.refreshLimits(target)),
   "accounts.list": () => AgentAccounts.use((accounts) => accounts.list),
   "accounts.create": (input) => AgentAccounts.use((accounts) => accounts.create(input)),
   "accounts.rename": ({ id, name }) => AgentAccounts.use((accounts) => accounts.rename(id, name)),
@@ -555,6 +557,8 @@ const handlers: Handlers = {
           : { ...transcript, ...transcriptPage(messages, page.before) }
       }),
     ),
+  "threads.todos": ({ threadId }) =>
+    AgentRunner.use((runner) => runner.transcript(threadId)).pipe(Effect.map(({ messages }) => currentTodos(messages))),
   "threads.toolOutput": (input) => AgentRunner.use((runner) => runner.toolOutput(input)),
   "threads.send": ({ threadId, prompt, attachments = [], workspace }) =>
     Effect.gen(function* () {

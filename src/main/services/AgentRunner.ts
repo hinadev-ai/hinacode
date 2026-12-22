@@ -303,6 +303,10 @@ export class AgentRunner extends Context.Service<
     readonly toolOutput: (call: ToolCallRef) => Effect.Effect<unknown, PersistenceError | NotFoundError>
     readonly listModels: (provider: ProviderId) => Effect.Effect<ReadonlyArray<ModelInfo>, AgentError>
     readonly limits: Effect.Effect<ReadonlyArray<AccountLimits>, PersistenceError>
+    readonly refreshLimits: (target?: {
+      readonly provider?: ProviderId
+      readonly accountId?: string | null
+    }) => Effect.Effect<ReadonlyArray<AccountLimits>, PersistenceError>
     readonly usage: (
       threadId: string,
     ) => Effect.Effect<ThreadUsage | null, AgentError | PersistenceError | NotFoundError>
@@ -523,6 +527,17 @@ const make = Effect.gen(function* () {
     },
     capacity: 64,
     timeToLive: Duration.minutes(1),
+  })
+
+  const readAllLimits = Effect.gen(function* () {
+    const added = yield* accounts.list
+    const keys = Object.values(providers).flatMap(({ id }): ReadonlyArray<LimitsKey> => [
+      { provider: id, accountId: null },
+      ...added.filter((account) => account.provider === id).map((account) => ({ provider: id, accountId: account.id })),
+    ])
+    return yield* Effect.forEach(keys, (key) => Cache.get(cachedLimits, JSON.stringify(key)), {
+      concurrency: "unbounded",
+    })
   })
 
   const turns = yield* FiberMap.make<string>()
@@ -2278,18 +2293,28 @@ const make = Effect.gen(function* () {
       return live?.type === "tool_call" && live.output !== undefined ? Effect.succeed(live.output) : persisted
     },
     listModels: (id) => providers[id].listModels,
-    limits: Effect.gen(function* () {
-      const added = yield* accounts.list
-      const keys = Object.values(providers).flatMap(({ id }): ReadonlyArray<LimitsKey> => [
-        { provider: id, accountId: null },
-        ...added
-          .filter((account) => account.provider === id)
-          .map((account) => ({ provider: id, accountId: account.id })),
-      ])
-      return yield* Effect.forEach(keys, (key) => Cache.get(cachedLimits, JSON.stringify(key)), {
-        concurrency: "unbounded",
-      })
-    }),
+    limits: readAllLimits,
+    refreshLimits: (target) =>
+      Effect.gen(function* () {
+        if (target?.provider !== undefined) {
+          if (target.accountId !== undefined) {
+            const key: LimitsKey = { provider: target.provider, accountId: target.accountId }
+            yield* Cache.invalidate(cachedLimits, JSON.stringify(key))
+          } else {
+            const added = yield* accounts.list
+            const keys: ReadonlyArray<LimitsKey> = [
+              { provider: target.provider, accountId: null },
+              ...added
+                .filter((account) => account.provider === target.provider)
+                .map((account) => ({ provider: target.provider!, accountId: account.id })),
+            ]
+            yield* Effect.forEach(keys, (key) => Cache.invalidate(cachedLimits, JSON.stringify(key)))
+          }
+        } else {
+          yield* Cache.invalidateAll(cachedLimits)
+        }
+        return yield* readAllLimits
+      }),
     usage: (threadId) =>
       Effect.gen(function* () {
         const thread = yield* threads.get(threadId)
