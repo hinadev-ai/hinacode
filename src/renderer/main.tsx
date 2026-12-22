@@ -21,6 +21,7 @@ import { windowRole } from "./lib/windowEntry.ts"
 import { inBrowser } from "./lib/runtime.ts"
 import { notifyThreadEvent, recordUnseenOutcome } from "./lib/threadNotifications.ts"
 import { notifyDevicesChanged } from "./lib/deviceNotifications.ts"
+import { restMotionWhileAway } from "./lib/restMotion.ts"
 import { m } from "./paraglide/messages.js"
 import { router } from "./router.tsx"
 import { pullRequestWindowRouter } from "./pullRequestWindowRouter.ts"
@@ -44,6 +45,8 @@ import { reloadThreadSidePanelView } from "./stores/ui.ts"
 import { useUnseen } from "./stores/unseen.ts"
 import { useWorkspaceTabs } from "./stores/workspaceTabs.ts"
 import { useWorktrees } from "./stores/worktrees.ts"
+
+restMotionWhileAway()
 
 if (window.hinacode.liquidGlass) document.documentElement.dataset.glass = ""
 
