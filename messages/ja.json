@@ -352,6 +352,7 @@
   "panel_resize": "スレッドの詳細パネルのサイズを変更",
   "panel_workspace": "ワークスペース",
   "panel_workspace_root": "プロジェクトルートで実行",
+  "panel_workspace_new_worktree": "送信時に作る新しいワークツリーで実行",
   "open_with": "このアプリで開く",
   "open_in": "{app} で開く",
   "open_with_failed": "{app} で開けませんでした：{message}",
