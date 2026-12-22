@@ -35,7 +35,7 @@ check() {
 }
 found=$({
 ${required.map((path) => `  (cd ${quote(path)} && pwd -P) || exit 1`).join("\n")}
-  find "$HOME" -maxdepth 7 \\( -name node_modules -o -path "$HOME/.cache" -o -path "$HOME/.hinacode/scratch" \\) -prune -o \\( -name .git -o -name '*.git' -type d \\) -print -prune 2>/dev/null |
+  find "$HOME" -maxdepth 7 \\( -name node_modules -o -path "$HOME/.cache" -o -path "$HOME/.codex/.tmp" -o -path "$HOME/.hinacode/scratch" \\) -prune -o \\( -name .git -o -name '*.git' -type d \\) -print -prune 2>/dev/null |
     while IFS= read -r git; do
       case "$git" in */.git) git=$(dirname "$git") ;; *) [ -e "$git/HEAD" ] || continue ;; esac
       (cd "$git" && pwd -P)
