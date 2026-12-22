@@ -188,7 +188,7 @@ const components: Components = {
     return language === "mermaid" ? <MermaidFigure code={code} /> : <CodeBlock language={language} code={code} />
   },
   table: ({ children }) => (
-    <div className="my-[2em] overflow-x-auto [&>table]:my-0">
+    <div className="my-[0.75em] overflow-x-auto [&>table]:my-0">
       <table>{children}</table>
     </div>
   ),
@@ -469,7 +469,7 @@ function GitHubAttachment({ src }: { src: string }) {
 
 function CodeFigure({ label, code, children }: { label?: string; code: string; children: ReactNode }) {
   return (
-    <figure className="not-prose my-4 overflow-hidden rounded-[0.25em] bg-muted">
+    <figure className="not-prose my-[0.75em] overflow-hidden rounded-[0.25em] bg-muted">
       <figcaption className="flex h-8 items-center justify-between pr-1 pl-[0.8em] select-none">
         <span className="truncate font-mono text-xs text-muted-foreground">{label}</span>
         <CopyButton value={code} label={m.markdown_copy_code()} />
