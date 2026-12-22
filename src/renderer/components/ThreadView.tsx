@@ -4,6 +4,7 @@ import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
 import {
   lazy,
+  type MouseEvent,
   type ReactNode,
   type RefObject,
   Suspense,
@@ -417,6 +418,27 @@ function useKeepFocusInPendingRequests() {
   return containerRef
 }
 
+const PRESS_GUARD_MS = 500
+
+function useGuardMovedButtons(containerRef: RefObject<HTMLDivElement | null>, layout: string) {
+  const guardedUntil = useRef(0)
+  useLayoutEffect(() => {
+    if (layout === "") return
+    guardedUntil.current = performance.now() + PRESS_GUARD_MS
+    const fades = [...(containerRef.current?.querySelectorAll("button") ?? [])].map((button) =>
+      button.animate({ opacity: [0.4, 0.4, 1] }, { duration: PRESS_GUARD_MS }),
+    )
+    return () => fades.forEach((fade) => fade.cancel())
+  }, [containerRef, layout])
+
+  return (event: MouseEvent) => {
+    const pressed = event.detail > 0 && event.target instanceof Element && event.target.closest("button") !== null
+    if (!pressed || performance.now() >= guardedUntil.current) return
+    event.preventDefault()
+    event.stopPropagation()
+  }
+}
+
 export function PendingRequests({ thread }: { thread: Thread }) {
   const requests = useMessages(
     useShallow((state) => {
@@ -431,11 +453,19 @@ export function PendingRequests({ thread }: { thread: Thread }) {
   )
   const label = providerLabel[thread.provider]()
   const containerRef = useKeepFocusInPendingRequests()
+  const layout =
+    requests === null
+      ? ""
+      : Object.values(requests)
+          .flatMap((kind) => kind.map(({ id }) => id))
+          .join()
+  const guardMovedButtons = useGuardMovedButtons(containerRef, layout)
   if (requests === null) return null
   return (
     <div
       ref={containerRef}
       tabIndex={-1}
+      onClickCapture={guardMovedButtons}
       aria-live="polite"
       className="min-h-0 shrink scrollbar-gutter-auto overflow-auto outline-none empty:hidden"
     >

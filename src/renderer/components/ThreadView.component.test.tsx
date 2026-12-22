@@ -1,12 +1,13 @@
 import { Schema } from "effect"
-import { expect, test } from "vitest"
+import { expect, test, vi } from "vitest"
 import { page, userEvent } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import { type HinacodeBridge, RpcMethods } from "../../shared/contract.ts"
 import { defaultClientSettings, Thread } from "../../shared/domain.ts"
 import "../index.css"
+import { useMessages } from "../stores/messages.ts"
 import { selectOpenableThread, useThreads } from "../stores/threads.ts"
-import { ThreadView } from "./ThreadView.tsx"
+import { PendingRequests, ThreadView } from "./ThreadView.tsx"
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover.tsx"
 
 const archived: Thread = {
@@ -110,4 +111,42 @@ test("renaming from the header keeps the field focused after another popup has c
   await expect.element(page.getByRole("menu")).not.toBeInTheDocument()
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   await expect.element(field, { timeout: 0 }).toHaveFocus()
+})
+
+test("a double click on Allow answers one request, not the one that takes its place", async () => {
+  const request = (id: string) => ({ id, kind: "command", title: id, detail: id }) as const
+  const show = (...ids: ReadonlyArray<string>) =>
+    useMessages.setState({
+      byThread: {
+        [archived.id]: {
+          status: "ready",
+          messages: [],
+          approvals: ids.map(request),
+          questions: [],
+          secretRequests: [],
+        },
+      },
+    } as never)
+  const answered = () =>
+    calls.flatMap(({ method, payload }) =>
+      method === "approvals.respond" ? [(payload as { requestId: string }).requestId] : [],
+    )
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0)
+  show("install")
+  await render(<PendingRequests thread={archived} />)
+  const allow = page.getByRole("button", { name: "Allow", exact: true })
+  clock.mockReturnValue(1000)
+  await allow.click()
+  await vi.waitFor(() => expect(answered()).toStrictEqual(["install"]))
+
+  show("edit-env")
+  await expect.element(page.getByRole("heading", { level: 2 })).toBeVisible()
+  await vi.waitFor(() => expect(document.querySelector("section pre")?.textContent).toBe("edit-env"))
+  await allow.click()
+  expect(answered()).toStrictEqual(["install"])
+
+  clock.mockReturnValue(2000)
+  await allow.click()
+  await vi.waitFor(() => expect(answered()).toStrictEqual(["install", "edit-env"]))
+  clock.mockRestore()
 })
