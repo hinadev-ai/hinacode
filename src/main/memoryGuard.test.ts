@@ -54,6 +54,7 @@ const processes: ReadonlyArray<ProcessUsage> = [
   { pid: 400, parent: hinacode, bytes: 10 * MIB },
   { pid: 410, parent: 400, bytes: 8192 * MIB },
 ]
+const noTmp = new Map<number, string>()
 const agents = new Map([
   ["light", new Set([300])],
   ["heavy", new Set([200, 250])],
@@ -61,7 +62,7 @@ const agents = new Map([
 
 describe("memoryByThread", () => {
   it("adds up each thread's agents and everything under them, heaviest thread and tool first", () => {
-    expect(memoryByThread(processes, agents)).toStrictEqual([
+    expect(memoryByThread(processes, agents, noTmp)).toStrictEqual([
       {
         threadId: "heavy",
         bytes: (300 + 1024 + 2048 + 250 + 100) * MIB,
@@ -75,8 +76,34 @@ describe("memoryByThread", () => {
     ])
   })
 
+  it("counts a process that left the agent's tree by the thread's temp folder, with everything under it", () => {
+    const detached: ReadonlyArray<ProcessUsage> = [
+      ...processes,
+      { pid: 900, parent: 1, bytes: 1500 * MIB },
+      { pid: 901, parent: 900, bytes: 200 * MIB },
+      { pid: 910, parent: 1, bytes: 4096 * MIB },
+    ]
+    const threadTmp = new Map([
+      [300, "/tmp/light"],
+      [310, "/tmp/light"],
+      [900, "/tmp/light"],
+      [910, "/tmp/someone-else"],
+    ])
+    expect(memoryByThread(detached, new Map([["light", new Set([300])]]), threadTmp)).toStrictEqual([
+      {
+        threadId: "light",
+        bytes: (300 + 500 + 1500 + 200) * MIB,
+        tools: [
+          { pid: 900, parent: 1, bytes: 1500 * MIB },
+          { pid: 310, parent: 300, bytes: 500 * MIB },
+          { pid: 901, parent: 900, bytes: 200 * MIB },
+        ],
+      },
+    ])
+  })
+
   it("counts an agent that has exited as nothing", () => {
-    expect(memoryByThread(processes, new Map([["gone", new Set([999])]]))).toStrictEqual([
+    expect(memoryByThread(processes, new Map([["gone", new Set([999])]]), noTmp)).toStrictEqual([
       { threadId: "gone", bytes: 0, tools: [] },
     ])
   })
@@ -102,12 +129,14 @@ describe("heaviestWorthShedding", () => {
       { pid: 510, parent: 500, bytes: 9 * GIB },
       { pid: 800, parent: 1, bytes: 5.7 * GIB },
     ]
-    expect(heaviestWorthShedding(memoryByThread(busy, idleThreads), capacity, nearlyFull)?.threadId).toBe("a")
+    expect(heaviestWorthShedding(memoryByThread(busy, idleThreads, noTmp), capacity, nearlyFull)?.threadId).toBe("a")
   })
 
   it("leaves idle agent threads alone when something else holds most of the memory", () => {
     const outsidePressure: ReadonlyArray<ProcessUsage> = [...idleAgents, { pid: 800, parent: 1, bytes: 14.3 * GIB }]
-    expect(heaviestWorthShedding(memoryByThread(outsidePressure, idleThreads), capacity, nearlyFull)).toBe(undefined)
+    expect(heaviestWorthShedding(memoryByThread(outsidePressure, idleThreads, noTmp), capacity, nearlyFull)).toBe(
+      undefined,
+    )
   })
 
   it("stands down when the heaviest thread could not restore the reserve on its own", () => {

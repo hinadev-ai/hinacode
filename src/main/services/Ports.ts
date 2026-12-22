@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process"
 import { readFile, readlink, realpath } from "node:fs/promises"
 import { sep } from "node:path"
-import { Context, Effect, Layer, Schema } from "effect"
+import { Context, Effect, Fiber, Layer, Schedule, Schema } from "effect"
 import type { OpenPort } from "../../shared/domain.ts"
 import type { FolderMissingError, NotFoundError, PersistenceError } from "./errors.ts"
 import { makeActiveWorkspace } from "./workspace.ts"
@@ -337,6 +337,7 @@ const scanners: Partial<Record<NodeJS.Platform, ListeningScanner>> = {
 const scanListening: ListeningScanner = scanners[process.platform] ?? (() => Effect.succeed([]))
 
 const KILL_GRACE = "3 seconds"
+const EXIT_CHECK_INTERVAL = "50 millis"
 
 const signal = (pid: number, name: NodeJS.Signals | 0) => {
   try {
@@ -359,14 +360,33 @@ export class Ports extends Context.Service<
   }
 >()("hinacode/Ports") {}
 
+const exited = (pid: number) =>
+  Effect.sync(() => !signal(pid, 0)).pipe(
+    Effect.repeat({ until: (gone) => gone, schedule: Schedule.spaced(EXIT_CHECK_INTERVAL) }),
+  )
+
 const terminate = (pid: number) =>
   Effect.gen(function* () {
     if (!signal(pid, "SIGTERM")) return yield* new PortsError({ message: `Could not stop process ${pid}` })
-    yield* Effect.sleep(KILL_GRACE).pipe(
-      Effect.andThen(Effect.sync(() => signal(pid, 0) && signal(pid, "SIGKILL"))),
+    return yield* exited(pid).pipe(
+      Effect.timeoutOrElse({ duration: KILL_GRACE, orElse: () => Effect.sync(() => signal(pid, "SIGKILL")) }),
       Effect.forkDetach,
     )
   })
+
+export const stopListenersIn = (folder: string) =>
+  Effect.gen(function* () {
+    const path = yield* Effect.promise(() => realpath(folder).catch(() => folder))
+    const listening = yield* scanListening(
+      ({ pid, cwd }) => pid !== process.pid && cwd !== null && isInside(cwd, path),
+      true,
+    )
+    yield* Effect.forEach(
+      new Set(listening.map(({ pid }) => pid)),
+      (pid) => terminate(pid).pipe(Effect.flatMap(Fiber.join), Effect.ignore),
+      { concurrency: "unbounded", discard: true },
+    )
+  }).pipe(Effect.catch((error) => Effect.logWarning("could not stop the listeners in a folder", folder, error)))
 
 const kill = (pid: number) =>
   Effect.gen(function* () {

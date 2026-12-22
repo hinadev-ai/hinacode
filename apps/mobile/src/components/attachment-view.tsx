@@ -33,13 +33,15 @@ export function AttachmentView({
   attachment,
   threadId,
   compact = false,
+  onLongPress,
 }: {
   attachment: Attachment
   threadId: string
   compact?: boolean
+  onLongPress?: () => void
 }) {
   if (attachment.kind === "image") {
-    return <ImageAttachment attachment={attachment} threadId={threadId} compact={compact} />
+    return <ImageAttachment attachment={attachment} threadId={threadId} compact={compact} onLongPress={onLongPress} />
   }
   return <FileChip attachment={attachment} />
 }
@@ -48,10 +50,12 @@ function ImageAttachment({
   attachment,
   threadId,
   compact,
+  onLongPress,
 }: {
   attachment: Attachment
   threadId: string
   compact: boolean
+  onLongPress: (() => void) | undefined
 }) {
   const theme = useTheme()
   const server = useThreadServer(threadId)
@@ -88,6 +92,7 @@ function ImageAttachment({
         accessibilityRole="button"
         accessibilityLabel={copy("mobile_chat_open_image", { name: attachment.name })}
         onPress={() => startTransition(() => setOpen(true))}
+        onLongPress={onLongPress}
         style={[
           styles.thumbFrame,
           { width: size, height: size, borderRadius, borderColor: theme.border, backgroundColor: theme.surfaceStrong },

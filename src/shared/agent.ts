@@ -125,6 +125,23 @@ export const presetModels = (
   return preset.length === 0 || !picked.some((model) => model.id !== keep) ? listed : picked
 }
 
+export const shownModelIds = (listed: ReadonlyArray<string>, preset: ReadonlyArray<string>): ReadonlySet<string> => {
+  const isListed = new Set(listed)
+  const kept = preset.filter((id) => isListed.has(id))
+  return new Set(kept.length === 0 ? listed : kept)
+}
+
+export const togglePreset = (
+  listed: ReadonlyArray<string>,
+  preset: ReadonlyArray<string>,
+  id: string,
+  show: boolean,
+): ReadonlyArray<string> => {
+  const shown = shownModelIds(listed, preset)
+  const next = listed.filter((other) => (other === id ? show : shown.has(other)))
+  return next.length === listed.length ? [] : next
+}
+
 export const AgentCommand = Schema.Struct({
   trigger: Schema.Literals(["/", "$"]),
   name: Schema.String,
@@ -371,6 +388,13 @@ export interface McpConnection {
 export const RUN_AGENT_TOOL = "run_agent"
 
 export const WAIT_AGENT_TOOL = "wait_agent"
+
+export const WAIT_CALL_TOOL = "wait_call"
+
+export const stillRunning = (tool: string, callId: string) =>
+  `${tool} is still running. Call ${WAIT_CALL_TOOL} with callId "${callId}" to keep waiting for its result. Do not call ${tool} again, and do not end your turn before it answers, because the call stops when the turn ends.`
+
+export const isStillRunning = (result: string) => /^\w+ is still running\. Call wait_call with callId "/.test(result)
 
 export const RUN_SCRIPT_TOOL = "run_script"
 
