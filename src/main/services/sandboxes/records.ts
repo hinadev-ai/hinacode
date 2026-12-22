@@ -43,6 +43,8 @@ const make = Effect.gen(function* () {
   const encodeBaseline = Schema.encodeEffect(SandboxRecord.fields.baseline)
   const encodeKept = Schema.encodeEffect(SandboxRecord.fields.kept)
 
+  const inHand = new Set<string>()
+
   const findAll = SqlSchema.findAll({
     Request: Schema.Void,
     Result: SandboxRecord,
@@ -67,6 +69,7 @@ const make = Effect.gen(function* () {
           kept: null,
           createdAt: yield* nowIso,
         }
+        if (record.phase === "starting") inHand.add(record.id)
         yield* sql`
           DELETE FROM sandbox_machine
           WHERE environment_id = ${record.environmentId}
@@ -85,7 +88,7 @@ const make = Effect.gen(function* () {
         yield* sql`UPDATE sandbox_machine SET ${sql.update(row)} WHERE id = ${id}`
       }).pipe(Effect.mapError(failed)),
     drop: (id) => sql`DELETE FROM sandbox_machine WHERE id = ${id}`.pipe(Effect.asVoid, Effect.mapError(failed)),
-    inHand: new Set(),
+    inHand,
   })
 })
 

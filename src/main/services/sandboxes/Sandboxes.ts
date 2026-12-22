@@ -222,9 +222,7 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
 
     const startingRecord = (provider: SandboxProvider, projectId: string | null) =>
       Effect.acquireRelease(
-        records
-          .add({ provider, use: "thread", projectId, phase: "starting", sandboxId: null, environmentId: null })
-          .pipe(Effect.tap(({ id }) => Effect.sync(() => records.inHand.add(id)))),
+        records.add({ provider, use: "thread", projectId, phase: "starting", sandboxId: null, environmentId: null }),
         ({ id }, exit) =>
           Effect.gen(function* () {
             const record = Exit.isFailure(exit)

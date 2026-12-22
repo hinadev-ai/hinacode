@@ -275,6 +275,13 @@ const make = Effect.gen(function* () {
       yield* records.drop(record.id)
     })
 
+  const discardAbandoned = (id: string) =>
+    Effect.gen(function* () {
+      if (records.inHand.has(id)) return
+      const current = (yield* records.all).find((record) => record.id === id)
+      if (current !== undefined && current.phase !== "ready") yield* discard(current)
+    })
+
   const localProject = (record: SandboxRecord, remote: ReadonlyArray<Project>) =>
     Effect.gen(function* () {
       const here = yield* projects.listWithRepositories
@@ -511,8 +518,7 @@ const make = Effect.gen(function* () {
     strays: { hasWoken: boolean },
   ) =>
     Effect.gen(function* () {
-      if (record.phase === "deleting") return yield* discard(record)
-      if (record.phase === "starting") return records.inHand.has(record.id) ? undefined : yield* discard(record)
+      if (record.phase !== "ready") return yield* discardAbandoned(record.id)
       const { environmentId, sandboxId } = record
       if (sandboxId === null) return
       const state = listed.find(({ id }) => id === sandboxId)?.state
