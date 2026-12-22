@@ -9,10 +9,12 @@ const parentOf = (path: string) =>
     .replace(/[\\/][^\\/]*$/, "")
 
 export function defaultCloneFolder(projects: readonly Project[], repositoryName: string) {
-  const newest = projects.reduce<Project | null>(
-    (latest, project) => (latest === null || project.createdAt > latest.createdAt ? project : latest),
-    null,
-  )
+  const newest = projects
+    .filter((project) => project.kind === "folder")
+    .reduce<Project | null>(
+      (latest, project) => (latest === null || project.createdAt > latest.createdAt ? project : latest),
+      null,
+    )
   const parent = newest === null ? "~/code" : parentOf(newest.rootPath)
   return `${parent}/${repositoryName}`
 }
