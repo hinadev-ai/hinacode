@@ -49,7 +49,8 @@ import { call } from "@/lib/connection"
 import {
   ApprovalCard,
   InterruptedCallout,
-  QuestionCard,
+  PostedQuestionsCard,
+  QuestionRequestCard,
   SecretCard,
   UsageLimitCallout,
   useAction,
@@ -57,6 +58,7 @@ import {
 } from "@/components/request-cards"
 import { handOverRequest, useThreadVm } from "@/lib/vm"
 import { loadHistoryAtom, useMessages } from "@/stores/messages"
+import { useQuestionDraft } from "@/stores/question-drafts"
 import { loadSubagentsAtom } from "@/stores/subagents"
 import { useThreadRoot } from "@/stores/threads"
 
@@ -286,6 +288,7 @@ export function Chat({
       root={root}
       animateEntry={initialIds !== null && !initialIds.has(item)}
       flashing={item === flashingId}
+      latest={index === 0}
       waitingOnUser={awaitingInput && index === 0}
       cells={cells}
     />
@@ -419,7 +422,7 @@ function PendingRequestCards({ threadId, since }: { threadId: string; since: str
         <ApprovalCard key={request.id} request={request} since={since} />
       ))}
       {questions.map((request) => (
-        <QuestionCard key={request.id} request={request} since={since} />
+        <QuestionRequestCard key={request.id} request={request} since={since} />
       ))}
       {secretRequests.map((request) => (
         <SecretCard key={request.id} request={request} since={since} />
@@ -434,6 +437,7 @@ function TranscriptCell({
   root,
   animateEntry,
   flashing,
+  latest,
   waitingOnUser,
   cells,
 }: {
@@ -442,6 +446,7 @@ function TranscriptCell({
   root: string | null
   animateEntry: boolean
   flashing: boolean
+  latest: boolean
   waitingOnUser: boolean
   cells: RefObject<Map<string, HostInstance>>
 }) {
@@ -453,7 +458,7 @@ function TranscriptCell({
   const body = (
     <>
       {flashing && <Flash style={styles.focusFlash} />}
-      <MessageView message={message} root={root} waitingOnUser={waitingOnUser} />
+      <MessageView message={message} root={root} latest={latest} waitingOnUser={waitingOnUser} />
     </>
   )
   return (
@@ -577,14 +582,17 @@ function QueuedRow({ threadId, message }: { threadId: string; message: QueuedMes
 function MessageView({
   message,
   root,
+  latest,
   waitingOnUser,
 }: {
   message: Message
   root: string | null
+  latest: boolean
   waitingOnUser: boolean
 }) {
   const theme = useTheme()
-  if (message.role !== "user") return <AssistantMessage message={message} root={root} waitingOnUser={waitingOnUser} />
+  if (message.role !== "user")
+    return <AssistantMessage message={message} root={root} latest={latest} waitingOnUser={waitingOnUser} />
   const attachments = message.parts.flatMap((part) => (part.type === "attachment" ? [part.attachment] : []))
   const bodyParts = message.parts.filter(
     (part) => part.type !== "attachment" && (part.type !== "text" || part.text !== ""),
@@ -666,11 +674,13 @@ export function AssistantMessage({
   message,
   root,
   foldsActivity = true,
+  latest = false,
   waitingOnUser = false,
 }: {
   message: Message
   root: string | null
   foldsActivity?: boolean
+  latest?: boolean
   waitingOnUser?: boolean
 }) {
   const [activityShown, setActivityShown] = useState(false)
@@ -692,9 +702,8 @@ export function AssistantMessage({
           <AssistantParts
             blocks={fold.hidden}
             root={root}
-            threadId={message.threadId}
+            message={message}
             streaming={false}
-            startedAt={message.createdAt}
             showElapsedTime={foldsActivity}
           />
         </WorkedFor>
@@ -702,11 +711,11 @@ export function AssistantMessage({
       <AssistantParts
         blocks={blocks}
         root={root}
-        threadId={message.threadId}
+        message={message}
         streaming={streaming}
-        startedAt={message.createdAt}
         showElapsedTime={foldsActivity}
         writingIndex={writingIndex}
+        latest={latest}
         waitingOnUser={waitingOnUser}
       />
       {streaming && parts.length === 0 && (
@@ -719,22 +728,23 @@ export function AssistantMessage({
 function AssistantParts({
   blocks,
   root,
-  threadId,
+  message,
   streaming,
-  startedAt,
   showElapsedTime,
   writingIndex,
+  latest = false,
   waitingOnUser = false,
 }: {
   blocks: ReadonlyArray<TranscriptBlock>
   root: string | null
-  threadId: string
+  message: Message
   streaming: boolean
-  startedAt: string
   showElapsedTime: boolean
   writingIndex?: number
+  latest?: boolean
   waitingOnUser?: boolean
 }) {
+  const { threadId } = message
   return blocks.map((block, position) => {
     const { index } = block
     if (block.type === "activity") {
@@ -746,18 +756,41 @@ function AssistantParts({
           streaming={streaming}
           trailing={position === blocks.length - 1 && writingIndex === undefined}
           waitingOnUser={waitingOnUser}
-          startedAt={startedAt}
+          startedAt={message.createdAt}
           showElapsedTime={showElapsedTime}
         />
       )
     }
     const { part } = block
-    return part.type === "text" ? (
-      <ReplyText key={index} text={part.text} streaming={index === writingIndex} root={root} threadId={threadId} />
-    ) : (
-      <PartView key={index} part={part} threadId={threadId} />
-    )
+    if (part.type === "text")
+      return (
+        <ReplyText key={index} text={part.text} streaming={index === writingIndex} root={root} threadId={threadId} />
+      )
+    if (part.type === "questions" && latest)
+      return <LatestQuestions key={index} id={`${message.id}:${index}`} message={message} part={part} />
+    return <PartView key={index} part={part} threadId={threadId} />
   })
+}
+
+function LatestQuestions({
+  id,
+  message,
+  part,
+}: {
+  id: string
+  message: Message
+  part: Extract<MessagePart, { type: "questions" }>
+}) {
+  const { answered } = useQuestionDraft(id)
+  if (answered || part.questions.length === 0) return <PartView part={part} threadId={message.threadId} />
+  return (
+    <PostedQuestionsCard
+      id={id}
+      threadId={message.threadId}
+      questions={part.questions}
+      since={message.completedAt ?? message.createdAt}
+    />
+  )
 }
 
 function ReplyText({
