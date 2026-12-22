@@ -561,7 +561,7 @@ const make = Effect.gen(function* () {
                 hinacode: {
                   url: input.mcpServer.url,
                   http_headers: input.mcpServer.headers,
-                  tool_timeout_sec: MCP_TOOL_TIMEOUT_SECONDS,
+                  tool_timeout_sec: MCP_TOOL_TIMEOUT_SECONDS.codex,
                 },
               },
             },

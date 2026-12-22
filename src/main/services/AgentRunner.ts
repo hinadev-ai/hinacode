@@ -74,6 +74,7 @@ import { OpencodeProvider } from "../agents/opencode/index.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
 import { SakanaProvider } from "../agents/sakana/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
+import { connectionOf } from "../mcp/callLimit.ts"
 import { McpCredentials } from "../mcp/credentials.ts"
 import {
   AgentError,
@@ -753,7 +754,7 @@ const make = Effect.gen(function* () {
   ) =>
     Effect.gen(function* () {
       const [mcpServer, { experimental, autoCompactTokens }] = yield* Effect.all([
-        mcp.connectionFor(thread.id),
+        Effect.map(mcp.connectionFor(thread.id), (connection) => connectionOf(provider.id, connection)),
         settings.get,
       ])
       const input: SessionInput = {
@@ -1168,7 +1169,7 @@ const make = Effect.gen(function* () {
       const [home, environment, mcpServer, { experimental, autoCompactTokens }, startedAt] = yield* Effect.all([
         accounts.home(sameProvider ? thread.accountId : null),
         readEnvironment(thread, workspace),
-        mcp.connectionFor(threadId),
+        Effect.map(mcp.connectionFor(threadId), (connection) => connectionOf(request.provider, connection)),
         settings.get,
         nowIso,
       ])

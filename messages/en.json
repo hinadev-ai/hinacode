@@ -233,6 +233,7 @@
   "tool_own_write_artifact_data": "Update artifact data",
   "tool_own_run_agent": "Run agent",
   "tool_own_wait_agent": "Wait for agent",
+  "tool_own_wait_call": "Keep waiting",
   "tool_own_vm_screenshot": "VM screenshot",
   "tool_own_vm_click": "Click in VM",
   "tool_own_vm_move": "Move pointer in VM",
