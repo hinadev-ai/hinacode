@@ -1,4 +1,5 @@
 import type { ModelInfo, ProviderId } from "../../../shared/agent.ts"
+import type { AcpDialect } from "./dialect.ts"
 import type { ConfigOption, SessionSetup } from "./protocol.ts"
 
 type ModelSelector =
@@ -11,6 +12,8 @@ interface ModelChoice {
 }
 
 export const AGENT_DEFAULT_EFFORT = "default"
+
+const ASCENDING_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 
 const selectConfig = (setup: SessionSetup, category: string) =>
   setup.configOptions?.find((option) => option.category === category && option.type === "select")
@@ -34,7 +37,9 @@ export const effortSelector = (setup: SessionSetup): EffortSelector | null => {
 }
 
 export const effortLevels = (setup: SessionSetup) =>
-  effortSelector(setup)?.levels.filter((level) => level !== AGENT_DEFAULT_EFFORT) ?? []
+  (effortSelector(setup)?.levels ?? [])
+    .filter((level) => level !== AGENT_DEFAULT_EFFORT)
+    .toSorted((a, b) => ASCENDING_EFFORTS.indexOf(a) - ASCENDING_EFFORTS.indexOf(b))
 
 export const modelSelector = (setup: SessionSetup): ModelSelector | null => {
   const config = modelConfig(setup)
@@ -65,10 +70,14 @@ const modelChoices = (setup: SessionSetup): { current: string | null; choices: R
   return { current: null, choices: [] }
 }
 
+export const modelMeta = (setup: SessionSetup, modelId: string): unknown =>
+  setup.models?.availableModels.find((model) => model.modelId === modelId)?._meta
+
 export const toModelInfos = (
   setup: SessionSetup,
   provider: ProviderId,
   efforts: ReadonlyMap<string, ReadonlyArray<string>> = new Map(),
+  modelDetails?: AcpDialect["modelDetails"],
 ): ReadonlyArray<ModelInfo> => {
   const { current, choices } = modelChoices(setup)
   const ordered = [
@@ -80,7 +89,7 @@ export const toModelInfos = (
     label: choice.label,
     provider,
     efforts: efforts.get(choice.id) ?? [],
-    defaultEffort: null,
+    defaultEffort: modelDetails?.(modelMeta(setup, choice.id)).defaultEffort ?? null,
     fastMode: false,
     autoMode: false,
   }))

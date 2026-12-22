@@ -7,9 +7,12 @@ import type {
   AgentCommand,
   AgentEvent,
   ApprovalDecision,
+  ApprovalRequest,
   ModelInfo,
   ProviderId,
+  QuestionAnswers,
   RunTurnInput,
+  SessionScope,
 } from "../../../shared/agent.ts"
 import { AGENT_IMAGE_MAX_BYTES, AGENT_IMAGE_TYPES } from "../../../shared/agentImages.ts"
 import type { AccessMode, Attachment } from "../../../shared/domain.ts"
@@ -18,16 +21,23 @@ import { registerAgentPid } from "../../services/Ports.ts"
 import { installedBinary } from "../binary.ts"
 import { attachmentContext } from "../elementContext.ts"
 import { AgentError, type AgentProvider, interruptedTurn, tmpEnv } from "../provider.ts"
-import { autoAllows, mergePermissionTool, optionFor, permissionOutcome, toApprovalRequest } from "./approvals.ts"
+import {
+  autoAllows,
+  mergePermissionTool,
+  optionFor,
+  permissionOutcome,
+  sessionScope,
+  toApprovalRequest,
+} from "./approvals.ts"
 import { type AcpClient, type AcpFailure, type Incoming, makeAcpClient, type RequestId } from "./client.ts"
-import { AGENT_DEFAULT_EFFORT, effortLevels, effortSelector, modelSelector, toModelInfos } from "./models.ts"
+import type { AcpDialect, ClientRequest } from "./dialect.ts"
+import { AGENT_DEFAULT_EFFORT, effortLevels, effortSelector, modelMeta, modelSelector, toModelInfos } from "./models.ts"
 import {
   AUTH_REQUIRED,
   AvailableCommandsUpdate,
   InitializeResponse,
   METHOD_NOT_FOUND,
   NewSessionResponse,
-  type PermissionOption,
   PROTOCOL_VERSION,
   PromptResponse,
   RequestPermissionParams,
@@ -44,6 +54,7 @@ interface AcpAgentConfig {
   readonly loginCommand: string
   readonly account: Effect.Effect<AgentAccount, AgentError>
   readonly forgetSession?: (sessionId: string) => Effect.Effect<void>
+  readonly dialect?: AcpDialect
 }
 
 const CLIENT_VERSION = "0.1.0"
@@ -52,18 +63,30 @@ const INTERRUPT_GRACE = Duration.seconds(5)
 const COMMANDS_WAIT = Duration.seconds(5)
 const PROBE_EXIT_WAIT = Duration.seconds(10)
 
-interface PendingPermission {
-  readonly approvalId: string | null
-  readonly options: ReadonlyArray<PermissionOption>
+interface PendingRequest {
+  readonly cancelled: unknown
+  readonly release: Effect.Effect<unknown>
+}
+
+interface ApprovalAnswer {
+  readonly decision: ApprovalDecision
+  readonly note?: string
+}
+
+interface PendingApproval {
+  readonly answer: Deferred.Deferred<ApprovalAnswer>
+  readonly sessionId: string | undefined
+  readonly grant: string | null
 }
 
 interface Run {
   readonly stop: Deferred.Deferred<void>
-  readonly permissions: Map<RequestId, PendingPermission>
+  readonly requests: Map<RequestId, PendingRequest>
   client?: AcpClient
   sessionId?: string
   mapper?: UpdateMapper
   prompting: boolean
+  cancelling: boolean
 }
 
 type ContentBlock =
@@ -115,6 +138,8 @@ const isAuthRequired = (failure: AcpFailure) =>
   failure._tag === "AcpCallError" &&
   (failure.code === AUTH_REQUIRED || /authentication required/i.test(`${failure.message} ${failure.detail ?? ""}`))
 
+const grantKey = ({ kind, value }: SessionScope) => `${kind}:${value}`
+
 const sessionIdOf = (params: unknown) => {
   const sessionId = typeof params === "object" && params !== null ? Reflect.get(params, "sessionId") : undefined
   return typeof sessionId === "string" ? sessionId : undefined
@@ -124,6 +149,7 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
   Effect.gen(function* () {
     const providerScope = yield* Effect.scope
     const { name } = providerInfo[config.id]
+    const { dialect } = config
     const agentError = (message: string) => new AgentError({ provider: config.id, message })
 
     const signedOut = new AgentError({
@@ -166,7 +192,9 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
 
     const runs = new Map<string, Run>()
     const accessModes = new Map<string, AccessMode>()
-    const approvals = new Map<string, Deferred.Deferred<ApprovalDecision>>()
+    const approvals = new Map<string, PendingApproval>()
+    const questions = new Map<string, Deferred.Deferred<QuestionAnswers>>()
+    const sessionGrants = new Map<string, Set<string>>()
     const commands = new Map<string, ReadonlyArray<AgentCommand>>()
 
     const runOfSession = (sessionId: string) => [...runs.values()].find((run) => run.sessionId === sessionId)
@@ -176,15 +204,18 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
       if (announced !== undefined) commands.set(threadId, announced)
     }
 
+    const refusalOf = (request: ClientRequest) => (request.kind === "plan" ? request.reply(false) : request.reply({}))
+
     const answerUnowned = (client: AcpClient, message: Incoming) => {
       if (message.kind !== "request") return
-      if (message.method !== "session/request_permission") {
+      const request = dialect?.clientRequest(message.method, message.params) ?? null
+      if (request === null && message.method !== "session/request_permission") {
         Effect.runSync(client.respondError(message.id, METHOD_NOT_FOUND, `${message.method} is not supported`))
         return
       }
       const sessionId = sessionIdOf(message.params)
       if (sessionId === undefined || runOfSession(sessionId) === undefined) {
-        Effect.runSync(client.respond(message.id, permissionOutcome(undefined)))
+        Effect.runSync(client.respond(message.id, request === null ? permissionOutcome(undefined) : refusalOf(request)))
       }
     }
 
@@ -204,6 +235,8 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
           InitializeResponse,
           INITIALIZE_TIMEOUT,
         )
+        const methodId = dialect?.authMethod((initialized.authMethods ?? []).map(({ id }) => id)) ?? null
+        if (methodId !== null) yield* call(client, "authenticate", { methodId }, Schema.Unknown)
         return { client, capabilities: initialized.agentCapabilities ?? {} }
       })
 
@@ -231,9 +264,15 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
         : call(client, "session/set_model", { sessionId, modelId: model }, Schema.Unknown).pipe(Effect.as(setup))
     }
 
-    const selectEffort = (client: AcpClient, sessionId: string, setup: SessionSetup, input: RunTurnInput) => {
+    const selectEffort = (
+      client: AcpClient,
+      sessionId: string,
+      setup: SessionSetup,
+      input: RunTurnInput,
+      defaultEffort: string,
+    ) => {
       const selector = effortSelector(setup)
-      const wanted = input.effort ?? AGENT_DEFAULT_EFFORT
+      const wanted = input.effort ?? defaultEffort
       if (selector === null || !selector.levels.includes(wanted)) {
         if (input.effort === null) return Effect.void
         const offered = selector === null ? "none" : effortLevels(setup).join(", ")
@@ -264,18 +303,43 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
         )
       }).pipe(Effect.map((parts) => [...(text === "" ? [] : [textBlock(text)]), ...parts.flat()]))
 
-    const answerPermission = (run: Run, requestId: RequestId, option: PermissionOption | undefined) =>
+    const answerRequest = (run: Run, requestId: RequestId, result: unknown) =>
       Effect.suspend(() => {
-        const pending = run.permissions.get(requestId)
+        const pending = run.requests.get(requestId)
         if (pending === undefined || run.client === undefined) return Effect.void
-        run.permissions.delete(requestId)
-        if (pending.approvalId !== null) approvals.delete(pending.approvalId)
-        return run.client.respond(requestId, permissionOutcome(option))
+        run.requests.delete(requestId)
+        return Effect.andThen(pending.release, run.client.respond(requestId, result))
       })
 
-    const cancelPermissions = (run: Run) =>
-      Effect.forEach([...run.permissions.keys()], (requestId) => answerPermission(run, requestId, undefined), {
+    const cancelRequests = (run: Run) =>
+      Effect.forEach([...run.requests], ([requestId, { cancelled }]) => answerRequest(run, requestId, cancelled), {
         discard: true,
+      })
+
+    const askApproval = (
+      run: Run,
+      requestId: RequestId,
+      request: ApprovalRequest,
+      reply: (answer: ApprovalAnswer) => unknown,
+      cancelled: unknown,
+      emit: (event: AgentEvent) => Effect.Effect<boolean>,
+    ) =>
+      Effect.gen(function* () {
+        const { id, sessionScope: scope } = request
+        const answer = yield* Deferred.make<ApprovalAnswer>()
+        approvals.set(id, { answer, sessionId: run.sessionId, grant: scope === undefined ? null : grantKey(scope) })
+        run.requests.set(requestId, {
+          cancelled,
+          release: Effect.suspend(() => {
+            approvals.delete(id)
+            return emit({ type: "approval_resolved", requestId: id })
+          }),
+        })
+        yield* emit({ type: "approval_requested", request })
+        yield* Deferred.await(answer).pipe(
+          Effect.flatMap((chosen) => answerRequest(run, requestId, reply(chosen))),
+          Effect.forkScoped,
+        )
       })
 
     const requestPermission = (
@@ -286,32 +350,74 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
       emit: (event: AgentEvent) => Effect.Effect<boolean>,
     ) =>
       Effect.gen(function* () {
+        const client = run.client
+        if (client === undefined) return
+        const cancelled = permissionOutcome(undefined)
         const decoded = decodePermission(raw)
-        if (decoded._tag === "None") {
-          run.permissions.set(requestId, { approvalId: null, options: [] })
-          return yield* answerPermission(run, requestId, undefined)
-        }
-        const params = decoded.value
+        if (run.cancelling || decoded._tag === "None") return yield* client.respond(requestId, cancelled)
+        const sent = decoded.value
+        const params = dialect === undefined ? sent : { ...sent, toolCall: dialect.toolFields(sent.toolCall) }
         const tool = mergePermissionTool(run.mapper?.tool(params.toolCall.toolCallId), params)
         const mode = accessModes.get(threadId) ?? "supervised"
-        if (autoAllows(mode, tool.kind)) {
-          run.permissions.set(requestId, { approvalId: null, options: params.options })
-          return yield* answerPermission(run, requestId, optionFor("allow", params.options))
+        const scope = dialect === undefined ? undefined : sessionScope(tool)
+        const granted = scope !== undefined && sessionGrants.get(run.sessionId ?? "")?.has(grantKey(scope)) === true
+        if (granted || autoAllows(mode, tool.kind)) {
+          return yield* client.respond(requestId, permissionOutcome(optionFor("allow", params.options)))
         }
-        const approvalId = randomUUID()
-        const decision = yield* Deferred.make<ApprovalDecision>()
-        approvals.set(approvalId, decision)
-        run.permissions.set(requestId, { approvalId, options: params.options })
-        yield* emit({
-          type: "approval_requested",
-          request: toApprovalRequest({ id: approvalId, threadId, provider: config.id, tool, params }),
+        const request = toApprovalRequest({
+          id: randomUUID(),
+          threadId,
+          provider: config.id,
+          tool,
+          params,
+          ...(scope && { sessionScope: scope }),
         })
-        yield* Deferred.await(decision).pipe(
-          Effect.flatMap((chosen) =>
-            answerPermission(run, requestId, optionFor(chosen, params.options)).pipe(
-              Effect.andThen(emit({ type: "approval_resolved", requestId: approvalId })),
-            ),
-          ),
+        const reply = ({ decision, note }: ApprovalAnswer) => {
+          if (dialect === undefined) return permissionOutcome(optionFor(decision, params.options))
+          if (decision !== "deny") return permissionOutcome(optionFor("allow", params.options))
+          return { ...permissionOutcome(optionFor("deny", params.options)), _meta: dialect.denialMeta(note) }
+        }
+        yield* askApproval(run, requestId, request, reply, cancelled, emit)
+      })
+
+    const answerClientRequest = (
+      threadId: string,
+      run: Run,
+      requestId: RequestId,
+      request: ClientRequest,
+      emit: (event: AgentEvent) => Effect.Effect<boolean>,
+    ) =>
+      Effect.gen(function* () {
+        if (run.cancelling) return yield* run.client?.respond(requestId, refusalOf(request)) ?? Effect.void
+        const id = randomUUID()
+        if (request.kind === "plan") {
+          const approval: ApprovalRequest = {
+            id,
+            threadId,
+            provider: config.id,
+            kind: "tool",
+            callId: request.toolCallId,
+            title: "Approve plan",
+            detail: request.plan,
+          }
+          const reply = ({ decision, note }: ApprovalAnswer) => request.reply(decision !== "deny", note)
+          return yield* askApproval(run, requestId, approval, reply, refusalOf(request), emit)
+        }
+        const answers = yield* Deferred.make<QuestionAnswers>()
+        questions.set(id, answers)
+        run.requests.set(requestId, {
+          cancelled: refusalOf(request),
+          release: Effect.suspend(() => {
+            questions.delete(id)
+            return emit({ type: "question_resolved", requestId: id })
+          }),
+        })
+        yield* emit({
+          type: "question_requested",
+          request: { id, threadId, provider: config.id, questions: request.questions },
+        })
+        yield* Deferred.await(answers).pipe(
+          Effect.flatMap((chosen) => answerRequest(run, requestId, request.reply(chosen))),
           Effect.forkScoped,
         )
       })
@@ -319,6 +425,7 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
     const finishTurn = (
       mapper: UpdateMapper,
       exit: Exit.Exit<PromptResponse, AgentError>,
+      contextWindow: number | null,
       emit: (event: AgentEvent) => Effect.Effect<boolean>,
     ) =>
       Effect.gen(function* () {
@@ -326,11 +433,16 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
           for (const event of mapper.closeOpenTools("Turn failed")) yield* emit(event)
           return yield* exit
         }
-        const { stopReason, usage } = exit.value
+        const { stopReason, _meta } = exit.value
+        const report = dialect?.turnReport(_meta) ?? null
+        const usage = report ?? exit.value.usage
         for (const event of mapper.closeOpenTools(stopReason === "cancelled" ? "Interrupted" : "Turn ended")) {
           yield* emit(event)
         }
-        const context = mapper.context()
+        const context =
+          report === null || contextWindow === null
+            ? mapper.context()
+            : { usedTokens: report.contextTokens, maxTokens: contextWindow }
         switch (stopReason) {
           case "cancelled":
             return yield* emit(interruptedTurn)
@@ -362,10 +474,15 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
       Stream.callback<AgentEvent, AgentError>((out) =>
         Effect.gen(function* () {
           const emit = (event: AgentEvent) => Queue.offer(out, event)
-          const run: Run = { stop: yield* Deferred.make<void>(), permissions: new Map(), prompting: false }
+          const run: Run = {
+            stop: yield* Deferred.make<void>(),
+            requests: new Map(),
+            prompting: false,
+            cancelling: false,
+          }
           runs.set(threadId, run)
           yield* Effect.addFinalizer(() =>
-            cancelPermissions(run).pipe(
+            cancelRequests(run).pipe(
               Effect.andThen(Effect.sync(() => runs.get(threadId) === run && runs.delete(threadId))),
             ),
           )
@@ -398,16 +515,21 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
           const { sessionId, setup, isNew } = yield* openSession(client, input)
           yield* emit({ type: "session_bound", providerSessionId: sessionId })
           const selected = yield* selectModel(client, sessionId, setup, input.model)
-          yield* selectEffort(client, sessionId, selected, input)
+          const model = input.model === "" ? (modelSelector(setup)?.current ?? "") : input.model
+          const details = dialect?.modelDetails(modelMeta(setup, model))
+          yield* selectEffort(client, sessionId, selected, input, details?.defaultEffort ?? AGENT_DEFAULT_EFFORT)
 
           const inbox = yield* Queue.unbounded<TurnMessage>()
           yield* client.subscribe((message) => Queue.offerUnsafe(inbox, message))
-          const mapper = makeUpdateMapper(randomUUID())
+          const mapper = makeUpdateMapper(randomUUID(), dialect)
           Object.assign(run, { client, sessionId, mapper })
 
           const images = capabilities.promptCapabilities?.image === true
           const blocks = yield* promptBlocks(input.prompt, input.attachments, images)
-          const prompt = isNew ? [instructionsBlock(input.instructions), ...blocks] : blocks
+          const instructions = [input.instructions, ...(dialect === undefined ? [] : [dialect.instructions])].join(
+            "\n\n",
+          )
+          const prompt = isNew ? [instructionsBlock(instructions), ...blocks] : blocks
           run.prompting = true
           yield* call(client, "session/prompt", { sessionId, prompt }, PromptResponse, null).pipe(
             Effect.exit,
@@ -419,15 +541,20 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
             const message = yield* Queue.take(inbox)
             if (message.kind === "prompted") {
               run.prompting = false
-              return yield* finishTurn(mapper, message.exit, emit)
+              return yield* finishTurn(mapper, message.exit, details?.contextWindow ?? null, emit)
             }
             if (message.kind === "exit") {
               for (const event of mapper.closeOpenTools("Turn failed")) yield* emit(event)
               return yield* toAgentError(message.error)
             }
             if (sessionIdOf(message.params) !== sessionId) continue
-            if (message.kind === "request" && message.method === "session/request_permission") {
-              yield* requestPermission(input.threadId, run, message.id, message.params, emit)
+            if (message.kind === "request") {
+              if (message.method === "session/request_permission") {
+                yield* requestPermission(input.threadId, run, message.id, message.params, emit)
+                continue
+              }
+              const request = dialect?.clientRequest(message.method, message.params) ?? null
+              if (request !== null) yield* answerClientRequest(input.threadId, run, message.id, request, emit)
             } else if (message.kind === "notification" && message.method === "session/update") {
               const notification = decodeNotification(message.params)
               if (notification._tag === "None") continue
@@ -481,7 +608,7 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
               if (selected._tag === "Some") efforts.set(id, effortLevels(selected.value))
             }
           }
-          return toModelInfos(probe, config.id, efforts)
+          return toModelInfos(probe, config.id, efforts, dialect?.modelDetails)
         }),
     )
 
@@ -538,20 +665,34 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
         if (!run.prompting || client === undefined || sessionId === undefined || !client.isAlive()) {
           return Deferred.succeed(run.stop, undefined)
         }
+        run.cancelling = true
         return client
           .notify("session/cancel", { sessionId })
           .pipe(
-            Effect.andThen(cancelPermissions(run)),
+            Effect.andThen(cancelRequests(run)),
             Effect.andThen(
               Deferred.succeed(run.stop, undefined).pipe(Effect.delay(INTERRUPT_GRACE), Effect.forkIn(providerScope)),
             ),
           )
       }).pipe(Effect.asVoid)
 
-    const respondApproval = (requestId: string, decision: ApprovalDecision) =>
+    const respondApproval = (requestId: string, decision: ApprovalDecision, note?: string) =>
       Effect.suspend(() => {
-        const deferred = approvals.get(requestId)
-        return deferred ? Deferred.succeed(deferred, decision).pipe(Effect.as(false)) : Effect.succeed(false)
+        const approval = approvals.get(requestId)
+        if (approval === undefined) return Effect.succeed(false)
+        approvals.delete(requestId)
+        const { answer, grant, sessionId } = approval
+        if (decision === "allow_for_session" && grant !== null && sessionId !== undefined) {
+          sessionGrants.set(sessionId, new Set([...(sessionGrants.get(sessionId) ?? []), grant]))
+        }
+        const delivered = dialect !== undefined && decision === "deny" && note !== undefined
+        return Deferred.succeed(answer, delivered ? { decision, note } : { decision }).pipe(Effect.as(delivered))
+      })
+
+    const respondQuestion = (requestId: string, answers: QuestionAnswers) =>
+      Effect.suspend(() => {
+        const asked = questions.get(requestId)
+        return asked === undefined ? Effect.void : Effect.asVoid(Deferred.succeed(asked, answers))
       })
 
     const provider: AgentProvider = {
@@ -565,7 +706,7 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
       runTurn,
       interrupt,
       respondApproval,
-      respondQuestion: () => Effect.void,
+      respondQuestion,
       setAccessMode: (threadId, accessMode) => Effect.sync(() => void accessModes.set(threadId, accessMode)),
     }
     return provider
