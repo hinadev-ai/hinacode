@@ -73,6 +73,7 @@ export const forksSessions = {
   pi: false,
   antigravity: false,
   sakana: true,
+  grok: false,
 } satisfies Record<ProviderId, boolean>
 
 const noLinks: ReadonlyArray<PullRequestLink> = []

@@ -33,6 +33,7 @@ const forksSessions = {
   pi: false,
   antigravity: false,
   sakana: true,
+  grok: false,
 } satisfies Record<ProviderId, boolean>
 
 const changesBotChat: ReadonlySet<ThreadActionName> = new Set(["rename", "fork", "archive", "delete"])

@@ -208,6 +208,7 @@ const agents: readonly { provider: ProviderId; label: string; icon: IconName }[]
   { provider: "pi", label: copy("mobile_settings_agent_pi"), icon: "PiMark" },
   { provider: "antigravity", label: copy("mobile_settings_agent_antigravity"), icon: "AntigravityMark" },
   { provider: "sakana", label: copy("mobile_settings_agent_sakana"), icon: "SakanaMark" },
+  { provider: "grok", label: copy("mobile_settings_agent_grok"), icon: "RiGrokAiFill" },
 ]
 
 const settingsAtom = rpcFamily("settings.get")

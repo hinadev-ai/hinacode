@@ -13,6 +13,7 @@ export const ProviderId = Schema.Literals([
   "pi",
   "antigravity",
   "sakana",
+  "grok",
 ])
 export type ProviderId = typeof ProviderId.Type
 

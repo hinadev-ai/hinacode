@@ -235,6 +235,7 @@ const providerMark: Record<ProviderId, IconName> = {
   pi: "PiMark",
   antigravity: "AntigravityMark",
   sakana: "SakanaMark",
+  grok: "RiGrokAiFill",
 }
 
 const providerName: Record<ProviderId, string> = {
@@ -246,6 +247,7 @@ const providerName: Record<ProviderId, string> = {
   pi: copy("mobile_provider_pi"),
   antigravity: copy("mobile_provider_antigravity"),
   sakana: copy("mobile_provider_sakana"),
+  grok: copy("mobile_provider_grok"),
 }
 
 export function ProviderLabel({ provider, size = 13 }: { provider: ProviderId; size?: number }) {

@@ -9,6 +9,7 @@ import type { OpencodeProvider } from "./agents/opencode/index.ts"
 import type { AntigravityProvider } from "./agents/antigravity/index.ts"
 import type { PiProvider } from "./agents/pi/index.ts"
 import type { SakanaProvider } from "./agents/sakana/index.ts"
+import type { GrokProvider } from "./agents/grok/index.ts"
 import * as AppConnections from "./apps/AppConnections.ts"
 import * as AppServer from "./apps/server.ts"
 import * as Db from "./db/client.ts"
@@ -78,6 +79,7 @@ interface TestAppOptions {
     | PiProvider
     | AntigravityProvider
     | SakanaProvider
+    | GrokProvider
   >
   readonly events?: Layer.Layer<Events | PushBroadcast | WindowPush>
   readonly relay?: Relay.RelayOptions

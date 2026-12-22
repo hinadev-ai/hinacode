@@ -19,6 +19,7 @@ import { OpencodeProvider } from "../agents/opencode/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
 import { SakanaProvider } from "../agents/sakana/index.ts"
+import { GrokProvider } from "../agents/grok/index.ts"
 import type { AgentProvider } from "../agents/provider.ts"
 import { seedThread } from "../db/testing.ts"
 import { RemoteAccess } from "../remote/access.ts"
@@ -98,6 +99,7 @@ const providers = Layer.mergeAll(
   Layer.succeed(PiProvider, replyingProvider("pi")),
   Layer.succeed(AntigravityProvider, replyingProvider("antigravity")),
   Layer.succeed(SakanaProvider, replyingProvider("sakana")),
+  Layer.succeed(GrokProvider, replyingProvider("grok")),
 )
 
 const HOST_CREDENTIAL = "host-credential"

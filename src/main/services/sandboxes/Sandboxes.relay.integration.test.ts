@@ -18,6 +18,7 @@ import { MuseProvider } from "../../agents/muse/index.ts"
 import { OpencodeProvider } from "../../agents/opencode/index.ts"
 import { PiProvider } from "../../agents/pi/index.ts"
 import { SakanaProvider } from "../../agents/sakana/index.ts"
+import { GrokProvider } from "../../agents/grok/index.ts"
 import type { AgentProvider } from "../../agents/provider.ts"
 import * as Db from "../../db/client.ts"
 import * as RemoteAccess from "../../remote/access.ts"
@@ -67,6 +68,7 @@ const providers = Layer.mergeAll(
   Layer.succeed(PiProvider, provider("pi")),
   Layer.succeed(AntigravityProvider, provider("antigravity")),
   Layer.succeed(SakanaProvider, provider("sakana")),
+  Layer.succeed(GrokProvider, provider("grok")),
 )
 
 const createSpec: BoatMachineCreate = {
