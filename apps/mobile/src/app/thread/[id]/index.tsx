@@ -37,7 +37,7 @@ const HEADER_ITEMS_WIDTH = 72
 export default function ThreadScreen() {
   const theme = useTheme()
   const split = useSplitLayout()
-  const { id, message } = useLocalSearchParams<{ id: string; message?: string }>()
+  const { id, message, query } = useLocalSearchParams<{ id: string; message?: string; query?: string }>()
   const thread = useThreads((state) => state.byId[id])
   const waiting = useMessages((state) => {
     const history = state.byThread[id]
@@ -151,7 +151,7 @@ export default function ThreadScreen() {
         <KeyboardAvoidingView style={styles.flex} behavior="padding" keyboardVerticalOffset={headerHeight}>
           <View style={styles.flex}>
             <TabPanel shown={tab === "chat"} readable>
-              <Chat ref={chat} thread={thread} active={tab === "chat"} focusMessageId={message} />
+              <Chat ref={chat} thread={thread} active={tab === "chat"} focusMessageId={message} focusQuery={query} />
             </TabPanel>
             {opened.has("files") && (
               <TabPanel shown={tab === "files"} readable>
