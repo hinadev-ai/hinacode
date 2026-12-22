@@ -117,7 +117,17 @@ export interface AgentProvider {
   readonly setAccessMode: (threadId: string, accessMode: AccessMode) => Effect.Effect<void, AgentError>
 }
 
-export const MCP_TOOL_TIMEOUT_SECONDS = 3600
+// FIXME: Muse and Antigravity give up on an MCP tool call on their own and document no session setting for it
+export const MCP_TOOL_TIMEOUT_SECONDS: Readonly<Record<ProviderId, number>> = {
+  claude: 3600,
+  codex: 3600,
+  muse: 300,
+  opencode: 3600,
+  magpie: 3600,
+  pi: 3600,
+  antigravity: 180,
+  sakana: 3600,
+}
 
 export const tmpEnv = (tmpDirectory: string | null) =>
   tmpDirectory === null ? {} : { TMPDIR: tmpDirectory, TMP: tmpDirectory, TEMP: tmpDirectory }

@@ -125,6 +125,7 @@ When("I create the file {string} from the file tree", async ({ app }, name: stri
   await app.page.getByRole("textbox", { name: "New file name", exact: true }).fill(name)
   await app.page.keyboard.press("Enter")
   await expect(treeRow(app.page, name)).toBeVisible()
+  await expect(fileTree(app.page)).toBeFocused()
 })
 
 const mentions = (page: import("@playwright/test").Page) => page.getByRole("listbox", { name: "Mentions", exact: true })
