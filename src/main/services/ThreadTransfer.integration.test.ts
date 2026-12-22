@@ -42,6 +42,8 @@ vi.mock("electron", () => ({
   safeStorage: { isEncryptionAvailable: () => false },
 }))
 
+const overTheWire = Schema.fromJsonString(ThreadExport)
+
 const turnFolders: Array<string> = []
 
 const provider = (id: AgentProvider["id"]): AgentProvider => ({
@@ -185,9 +187,7 @@ describe("a thread that moves from a sandbox to this machine", () => {
     const movedOf = (id: string): MovedThread => {
       const exported = all.find(({ thread }) => thread.id === id)!
       return {
-        exported: Schema.decodeUnknownSync(ThreadExport)(
-          JSON.parse(JSON.stringify(Schema.encodeSync(ThreadExport)(exported))),
-        ),
+        exported: Schema.decodeSync(overTheWire)(Schema.encodeSync(overTheWire)(exported)),
         folders: exported.folders.map((folder) => ({
           folder,
           tar: Buffer.from(execFileSync("bash", ["-c", folderScript(folder)], { encoding: "utf8" }), "base64"),
