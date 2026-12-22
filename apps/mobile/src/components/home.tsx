@@ -5,6 +5,7 @@ import { BackHandler, type FlatList, Pressable, ScrollView, StyleSheet, Text, Vi
 import Animated, { LayoutAnimationConfig, useReducedMotion } from "react-native-reanimated"
 import { Icon, type IconName } from "@/components/icon"
 import { Reveal, Rotate, Spinner } from "@/components/motion"
+import { projectKindIcon } from "@/components/project-icon"
 import { SearchField } from "@/components/search-field"
 import { HomeOverview } from "@/components/home-summary"
 import { ServerMark } from "@/components/server-mark"
@@ -503,7 +504,7 @@ function ProjectHeader({ project, open, onToggle }: { project: Project; open: bo
           <Rotate turned={open}>
             <Icon name="ChevronRight" size={16} color={theme.textMuted} />
           </Rotate>
-          <Icon name="Folder" size={16} color={theme.textMuted} />
+          <Icon name={projectKindIcon[project.kind]} size={16} color={theme.textMuted} />
           <Text numberOfLines={1} style={[styles.projectName, { color: theme.text }]}>
             {project.name}
           </Text>

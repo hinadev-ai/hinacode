@@ -16,6 +16,7 @@ import { useHeaderHeight } from "expo-router/react-navigation"
 import { startTransition, useState } from "react"
 import { KeyboardAvoidingView, ScrollView, StyleSheet, View } from "react-native"
 import { Spinner } from "@/components/motion"
+import { projectKindIcon } from "@/components/project-icon"
 import { RoutineAgentRow } from "@/components/routine-agent"
 import { RoutineRuns } from "@/components/routine-runs"
 import { ScheduleFields } from "@/components/schedule-fields"
@@ -159,7 +160,7 @@ export function RoutineForm({
         />
         <SettingsGroup>
           <SettingsRow
-            icon="Folder"
+            icon={projectKindIcon[project?.kind ?? "folder"]}
             label={copy("routines_project_label")}
             value={project?.name ?? ""}
             onPress={routine === undefined ? () => startTransition(() => setPickingProject(true)) : undefined}
@@ -225,7 +226,7 @@ export function RoutineForm({
             <OptionRow
               key={candidate.id}
               label={candidate.name}
-              icon="Folder"
+              icon={projectKindIcon[candidate.kind]}
               selected={candidate.id === draft.projectId}
               onPress={() => {
                 startTransition(() => {

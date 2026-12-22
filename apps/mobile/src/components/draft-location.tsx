@@ -3,6 +3,7 @@ import { router } from "expo-router"
 import { useState } from "react"
 import { Pressable, StyleSheet, Text, View } from "react-native"
 import { Icon } from "@/components/icon"
+import { projectKindIcon } from "@/components/project-icon"
 import { OptionRow, Section, Sheet } from "@/components/sheet"
 import { BAR_TEXT_MAX_SCALE, HIT, radius } from "@/constants/theme"
 import { serverName, useThreadServer } from "@/hooks/use-server"
@@ -118,7 +119,7 @@ function LocationSheet({
             <OptionRow
               key={project.id}
               label={project.name}
-              icon="Folder"
+              icon={projectKindIcon[project.kind]}
               selected={project.id === thread.projectId}
               disabled={moving}
               onPress={() => void move(project)}
