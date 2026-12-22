@@ -9,6 +9,7 @@ import { ConversationOutline } from "@/components/conversation-outline"
 import { FilesPanel } from "@/components/files"
 import { isIOS } from "@/components/glass"
 import { PullRequests } from "@/components/pull-requests"
+import { RaceBar } from "@/components/race-bar"
 import { TerminalPanel } from "@/components/terminal"
 import { ThreadActionsSheet, useThreadActions } from "@/components/thread-actions"
 import { ThreadRuns } from "@/components/thread-runs"
@@ -19,14 +20,14 @@ import { SidebarButton, SidebarToolbarButton } from "@/components/thread-sidebar
 import { IconButton, Notice } from "@/components/ui"
 import { useThreadConnection, useVmScreenServed } from "@/hooks/use-server"
 import { BAR_TEXT_MAX_SCALE, type Palette, radius, READABLE_WIDTH } from "@/constants/theme"
-import { threadStatusLabel } from "@/constants/thread-status"
+import { threadStatusColor, threadStatusLabel } from "@/constants/thread-status"
 import { headerStatus } from "@/lib/header-status"
 import { useNow } from "@/hooks/use-now"
 import { useSplitLayout } from "@/hooks/use-split-layout"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
 import { relativeTime } from "@/lib/relative-time"
-import { routineIdOf, type Thread, type ThreadStatus } from "@shared/domain.ts"
+import { routineIdOf, type Thread } from "@shared/domain.ts"
 import { pendingRequestCount } from "@shared/pendingRequests.ts"
 import { useMessages } from "@/stores/messages"
 import { useThreads } from "@/stores/threads"
@@ -143,6 +144,11 @@ export default function ThreadScreen() {
       {status !== "connected" && (
         <View style={[styles.readable, styles.banner]}>
           <Notice text={copy("mobile_reconnecting_banner")} tone="attention" />
+        </View>
+      )}
+      {thread !== undefined && (
+        <View style={styles.readable}>
+          <RaceBar thread={thread} />
         </View>
       )}
       {thread === undefined ? (
@@ -288,13 +294,6 @@ function ThreadActionsButton({ thread, onOpenTerminal, onOpenVm, onOpenOutline, 
   )
 }
 
-const statusColor = (theme: Palette, status: ThreadStatus) =>
-  status === "awaiting_approval" || status === "interrupted" || status === "limited"
-    ? theme.attention
-    : status === "running"
-      ? theme.running
-      : theme.textMuted
-
 function ThreadTitle({
   title,
   thread,
@@ -310,7 +309,7 @@ function ThreadTitle({
   const now = useNow(30_000, { paused: !useIsFocused() })
   const { width } = useWindowDimensions()
   const status = thread === undefined ? undefined : headerStatus(thread.status, waiting)
-  const color = status === undefined ? theme.textMuted : statusColor(theme, status)
+  const color = status === undefined ? theme.textMuted : threadStatusColor(theme, status)
   const tabLabel = threadTabs.find((item) => item.value === tab)?.label ?? ""
   return (
     <View style={[styles.titleBlock, isIOS ? { maxWidth: width - HEADER_ITEMS_WIDTH * 2 } : styles.flex]}>

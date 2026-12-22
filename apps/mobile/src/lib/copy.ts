@@ -11,6 +11,7 @@ type Key = Extract<
   | `message_rewind_${string}`
   | `rewind_${string}`
   | `panel_setup_${string}`
+  | `race_${string}`
   | `tool_own_${string}`
   | `tool_verb_${string}`
   | `tool_todos_${string}`
