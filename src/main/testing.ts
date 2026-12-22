@@ -59,6 +59,7 @@ import * as Settings from "./services/Settings.ts"
 import * as Settle from "./services/Settle.ts"
 import * as Terminals from "./services/Terminals.ts"
 import * as Threads from "./services/Threads.ts"
+import * as ThreadTransfer from "./services/ThreadTransfer.ts"
 import { ThreadNaming } from "./services/ThreadNaming.ts"
 import * as TinyVm from "./services/tinyVm/TinyVm.ts"
 import { unavailableDevicesLayer } from "./services/devices/unavailable.ts"
@@ -152,6 +153,7 @@ export const makeTestAppLayer = (
   const environments = RelayAccount.layer({ serviceUrl: Relay.DEFAULT_RELAY_SERVICE_URL }).pipe(
     Layer.provide(Layer.mergeAll(Secrets.layer, agents)),
   )
+  const transfer = ThreadTransfer.layer.pipe(Layer.provide(agents))
   const sandboxes = Sandboxes.layer({}).pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -165,6 +167,7 @@ export const makeTestAppLayer = (
   const base = Layer.mergeAll(
     agents,
     sandboxes,
+    transfer,
     routinesStub,
     updatesStub,
     logins,

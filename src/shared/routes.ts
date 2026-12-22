@@ -241,6 +241,7 @@ export const routes: Record<RpcMethod, Route> = {
   "sessions.import": owner("project", "projectId"),
   "threads.archive": thread,
   "threads.unarchive": thread,
+  "threads.export": thread,
   "threads.settle": thread,
   "threads.unsettle": thread,
   "threads.regenerateTitle": thread,

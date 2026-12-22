@@ -67,6 +67,7 @@ import * as SystemResources from "./services/SystemResources.ts"
 import * as Terminals from "./services/Terminals.ts"
 import * as ThreadNaming from "./services/ThreadNaming.ts"
 import * as Threads from "./services/Threads.ts"
+import * as ThreadTransfer from "./services/ThreadTransfer.ts"
 import * as TinyVm from "./services/tinyVm/TinyVm.ts"
 import type { Updates } from "./services/Updates.ts"
 import * as Worktrees from "./services/Worktrees.ts"
@@ -293,6 +294,7 @@ export const makeAppLayer = ({
         Layer.provide(Layer.mergeAll(boat, Instabox.layer(process.env).pipe(Layer.provide(Secrets.layer)))),
       ),
     ),
+    Layer.provideMerge(ThreadTransfer.layer),
     Layer.provideMerge(relayAccount),
     Layer.provideMerge(agents),
   )

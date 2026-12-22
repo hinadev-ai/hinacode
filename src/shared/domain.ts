@@ -1323,6 +1323,17 @@ export const PullRequestLink = Schema.Struct({
 })
 export type PullRequestLink = typeof PullRequestLink.Type
 
+export const ThreadExport = Schema.Struct({
+  thread: Thread,
+  messages: Schema.Array(Message),
+  pullRequests: Schema.Array(PullRequestLink),
+  worktree: Schema.NullOr(Schema.Struct({ worktree: Worktree, head: Schema.NullOr(Schema.String) })),
+  folders: Schema.Array(
+    Schema.Struct({ kind: Schema.Literals(["attachments", "scratch", "artifact"]), path: Schema.String }),
+  ),
+})
+export type ThreadExport = typeof ThreadExport.Type
+
 export const LinearIssue = Schema.Struct({
   id: Schema.String,
   identifier: Schema.String,

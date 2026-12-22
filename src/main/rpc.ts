@@ -73,6 +73,7 @@ import { Terminals } from "./services/Terminals.ts"
 import { Updates } from "./services/Updates.ts"
 import { SessionImports } from "./services/SessionImports.ts"
 import { randomName, Threads } from "./services/Threads.ts"
+import { ThreadTransfer } from "./services/ThreadTransfer.ts"
 import { ThreadNaming } from "./services/ThreadNaming.ts"
 import { TinyVm } from "./services/tinyVm/TinyVm.ts"
 import { Devices } from "./services/devices/Devices.ts"
@@ -86,6 +87,7 @@ export type AppServices =
   | BotConnectors
   | AppConnections
   | Sandboxes
+  | ThreadTransfer
   | AgentLogins
   | SessionImports
   | Projects
@@ -378,6 +380,7 @@ const handlers: Handlers = {
     Threads.use((threads) => threads.archive(threadId, { discardChanges })).pipe(Effect.tap(announceThread)),
   "threads.unarchive": ({ threadId }) =>
     Threads.use((threads) => threads.unarchive(threadId)).pipe(Effect.tap(announceThread)),
+  "threads.export": ({ threadId }) => ThreadTransfer.use((transfer) => transfer.export(threadId)),
   "threads.settle": ({ threadId }) => Settle.use((settle) => settle.settle(threadId)).pipe(Effect.tap(announceThread)),
   "threads.unsettle": ({ threadId }) =>
     Threads.use((threads) => threads.unsettle(threadId)).pipe(Effect.tap(announceThread)),
