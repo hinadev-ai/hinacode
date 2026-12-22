@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react"
 import { ComputerIcon, PipExitIcon } from "@hinacode/icons"
 import { AsyncResult } from "effect/reactivity"
 import { startTransition, Suspense, useState } from "react"
-import { toolArgument } from "../../shared/agent.ts"
+import { isStillRunning, outputText, toolArgument } from "../../shared/agent.ts"
 import type { MessagePart } from "../../shared/domain.ts"
 import { callPromise, threadVmAtom } from "../lib/rpc.ts"
 import { cn } from "../lib/utils.ts"
@@ -30,15 +30,15 @@ export function VmHandOverCard({ threadId, call }: { threadId: string; call: Too
   const vm = useAtomValue(threadVmAtom(threadId))
   const argument = toolArgument(call.input, "request")
   const request = typeof argument === "string" ? argument : ""
-  const waiting = call.status === "running"
-  const live =
-    waiting &&
-    AsyncResult.isSuccess(vm) &&
-    vm.value.status === "running" &&
-    vm.value.control === "user" &&
-    vmScreenKind(vm.value) === "noVnc"
+  const handedOver =
+    AsyncResult.isSuccess(vm) && vm.value.status === "running" && vm.value.control === "user" ? vm.value : null
+  const stillWaiting =
+    handedOver?.agentWaiting === true && handedOver.request === request && isStillRunning(outputText(call.output ?? ""))
+  const waiting = call.status === "running" || stillWaiting
 
-  if (live) return <LiveHandOver threadId={threadId} vm={vm.value} />
+  if (waiting && handedOver !== null && vmScreenKind(handedOver) === "noVnc") {
+    return <LiveHandOver threadId={threadId} vm={handedOver} />
+  }
   return (
     <button
       type="button"

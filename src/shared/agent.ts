@@ -372,6 +372,13 @@ export const RUN_AGENT_TOOL = "run_agent"
 
 export const WAIT_AGENT_TOOL = "wait_agent"
 
+export const WAIT_CALL_TOOL = "wait_call"
+
+export const stillRunning = (tool: string, callId: string) =>
+  `${tool} is still running. Call ${WAIT_CALL_TOOL} with callId "${callId}" to keep waiting for its result. Do not call ${tool} again, and do not end your turn before it answers, because the call stops when the turn ends.`
+
+export const isStillRunning = (result: string) => /^\w+ is still running\. Call wait_call with callId "/.test(result)
+
 export const RUN_SCRIPT_TOOL = "run_script"
 
 export const RUN_SCRIPT_TIMEOUT_MINUTES = 4.5

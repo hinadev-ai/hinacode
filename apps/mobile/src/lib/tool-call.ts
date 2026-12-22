@@ -52,6 +52,7 @@ const ownTools = [
   "write_artifact_data",
   "run_agent",
   "wait_agent",
+  "wait_call",
   "vm_screenshot",
   "vm_click",
   "vm_move",
