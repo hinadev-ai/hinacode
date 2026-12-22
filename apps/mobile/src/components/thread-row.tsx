@@ -72,7 +72,7 @@ export function ThreadRow({
   const signal = useActiveSignal()
   const now = useNow(30_000, { signal })
   const project = useThreadsActive(
-    (threads) => (showProject ? threads.projects.find((candidate) => candidate.id === thread.projectId)?.name : undefined),
+    (threads) => (showProject ? threads.projects.find((candidate) => candidate.id === thread.projectId) : undefined),
     signal,
   )
   const worktree = useThreadsActive(
@@ -108,7 +108,7 @@ export function ThreadRow({
   const label = [
     title,
     several && server !== undefined && serverLabel(server),
-    project,
+    project?.name,
     branch && copy("mobile_row_branch", { branch: branch.name }),
     isIndicated(state) && statusLabel[state],
     pullRequest,
@@ -127,9 +127,9 @@ export function ThreadRow({
         <View style={[styles.row, pressed && { backgroundColor: theme.surface }]}>
           {project !== undefined && (
             <View style={styles.projectLine}>
-              <ProjectIcon projectId={thread.projectId} size={12} />
+              <ProjectIcon projectId={project.id} kind={project.kind} size={12} />
               <Text numberOfLines={1} style={[styles.meta, styles.project, { color: theme.textMuted }]}>
-                {project}
+                {project.name}
               </Text>
             </View>
           )}
