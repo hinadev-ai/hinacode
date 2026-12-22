@@ -17,6 +17,7 @@ import { PiProvider } from "../agents/pi/index.ts"
 import type { AgentProvider } from "../agents/provider.ts"
 import { SakanaProvider } from "../agents/sakana/index.ts"
 import { makeTestAppLayer } from "../testing.ts"
+import { AgentRunner } from "./AgentRunner.ts"
 import { Artifacts } from "./Artifacts.ts"
 import { Attachments } from "./Attachments.ts"
 import { PersistenceError } from "./errors.ts"
@@ -40,6 +41,8 @@ vi.mock("electron", () => ({
   safeStorage: { isEncryptionAvailable: () => false },
 }))
 
+const turnFolders: Array<string> = []
+
 const provider = (id: AgentProvider["id"]): AgentProvider => ({
   id,
   listModels: Effect.succeed([unlistedModel(`${id}-model`, id)]),
@@ -47,7 +50,10 @@ const provider = (id: AgentProvider["id"]): AgentProvider => ({
   planLimits: () => Effect.succeed(null),
   usage: () => Effect.succeed(null),
   listCommands: () => Effect.succeed([]),
-  runTurn: () => Stream.empty,
+  runTurn: ({ cwd }) => {
+    turnFolders.push(cwd)
+    return Stream.empty
+  },
   steer: () => Effect.succeed(true),
   interrupt: () => Effect.void,
   respondApproval: () => Effect.succeed(false),
@@ -258,6 +264,18 @@ describe("a thread that moves from a sandbox to this machine", () => {
     )
   })
 
+  it("is not stored when the commit it ended on cannot be fetched", async () => {
+    const worktree = { ...moved.exported.worktree!, head: "0".repeat(40) }
+    const lost = { ...moved, exported: { ...moved.exported, worktree } }
+    const error = await here.runPromise(
+      Effect.flip(ThreadTransfer.use((transfer) => transfer.import(localProject, [side, lost], Effect.void))),
+    )
+    expect(error.message).toContain("Could not fetch")
+    expect(await here.runPromise(Effect.exit(Threads.use((threads) => threads.get(threadId))))).toMatchObject({
+      _tag: "Failure",
+    })
+  })
+
   it("reads the same after the sandbox is gone, with its files, pull request and artifact", async () => {
     await here.runPromise(bring())
     const { thread, messages, links, artifacts } = await here.runPromise(
@@ -304,15 +322,16 @@ describe("a thread that moves from a sandbox to this machine", () => {
     }
   })
 
-  it("can check out its branch here again, at the commit it ended on", async () => {
-    const worktree = await here.runPromise(
-      Effect.gen(function* () {
-        const { worktreeId } = yield* Threads.use((threads) => threads.get(threadId))
-        return yield* Worktrees.use((worktrees) => worktrees.restore(worktreeId!))
-      }),
-    )
-    expect(worktree).toMatchObject({ status: "preparing", branch: "fix/login" })
-    expect(git(worktree.path, "rev-parse", "HEAD")).toBe(head)
+  it("continues on its branch, at the commit it ended on, even after git dropped that commit here", async () => {
+    const repo = join(dir, "local-repo")
+    rmSync(join(repo, ".git", "FETCH_HEAD"), { force: true })
+    git(repo, "gc", "-q", "--prune=now")
+    expect(() => git(repo, "cat-file", "-e", head)).toThrow()
+
+    await here.runPromise(AgentRunner.use((runner) => runner.send(threadId, "One more thing", [])))
+    await vi.waitFor(() => expect(turnFolders).toHaveLength(1))
+    expect(git(turnFolders[0]!, "branch", "--show-current")).toBe("fix/login")
+    expect(git(turnFolders[0]!, "rev-parse", "HEAD")).toBe(head)
   })
 
   it("refuses a thread that is already here, or an id that is a path", async () => {

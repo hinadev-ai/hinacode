@@ -457,6 +457,7 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       const project = yield* projects.get(worktree.projectId)
       const rootPath = yield* resolve(project.rootPath)
       yield* git.run(rootPath, ["worktree", "prune"])
+      if (head !== null) yield* fetchCommit(project.id, head)
       const source = head === null ? worktree : { ...worktree, startPoint: head }
       yield* git.run(rootPath, yield* worktreeAddArgs(rootPath, worktree.path, source), { timeout: LONG_TIMEOUT })
       yield* sql`UPDATE worktree SET archived_head = NULL WHERE id = ${id}`.pipe(

@@ -179,10 +179,13 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const head = exported.worktree?.head ?? null
             const { queue, scheduled } = exported.thread
+            if (head !== null && !(yield* worktrees.fetchCommit(projectId, head)))
+              return yield* new ThreadTransferError({
+                message: `Could not fetch the thread's last commit ${head.slice(0, 8)} from origin.`,
+              })
             return {
               exported,
               ...(yield* relocated({ messages: exported.messages, queue, scheduled }, paths)),
-              hasHead: head !== null && (yield* worktrees.fetchCommit(projectId, head)),
             }
           }),
         )
@@ -190,21 +193,17 @@ const make = Effect.gen(function* () {
         const adoptedWorktrees = new Set<string>()
         return yield* Effect.forEach(
           ready,
-          ({ exported: { thread, worktree, pullRequests: links }, messages, queue, scheduled, hasHead }) =>
+          ({ exported: { thread, worktree, pullRequests: links }, messages, queue, scheduled }) =>
             Effect.gen(function* () {
-              if (
-                hasHead &&
-                worktree !== null &&
-                worktree.head !== null &&
-                !adoptedWorktrees.has(worktree.worktree.id)
-              ) {
+              const head = worktree?.head ?? null
+              if (worktree !== null && head !== null && !adoptedWorktrees.has(worktree.worktree.id)) {
                 adoptedWorktrees.add(worktree.worktree.id)
-                yield* worktrees.adoptRemoved({ ...worktree.worktree, projectId }, worktree.head)
+                yield* worktrees.adoptRemoved({ ...worktree.worktree, projectId }, head)
               }
               const adopted = yield* threads.adopt({
                 ...thread,
                 projectId,
-                worktreeId: hasHead ? (worktree?.worktree.id ?? null) : null,
+                worktreeId: head === null ? null : (worktree?.worktree.id ?? null),
                 queue,
                 scheduled,
               })
