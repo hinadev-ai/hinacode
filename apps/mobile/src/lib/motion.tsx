@@ -61,9 +61,7 @@ const moves = (key: Key) => {
 
 const springConfig = (visualDuration: number) => {
   "worklet"
-  const root = (2 * Math.PI) / ((visualDuration / 1000) * 1.2)
-  const stiffness = root * root
-  return { stiffness, damping: 2 * Math.sqrt(stiffness), mass: 1, reduceMotion: ReduceMotion.Never }
+  return { duration: visualDuration, dampingRatio: 1, reduceMotion: ReduceMotion.Never }
 }
 
 function animation<T extends number | string>(key: Key, target: T, transition: Transition | undefined): T {

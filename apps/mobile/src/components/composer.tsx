@@ -32,11 +32,11 @@ import type { ComposerInputHandle } from "@/components/composer-input.types"
 import { GlassFill, liquidGlass } from "@/components/glass"
 import { LocationChip } from "@/components/draft-location"
 import { Icon, type IconName } from "@/components/icon"
-import { PressableScale, Spinner } from "@/components/motion"
+import { IconSwap, PressableScale, Spinner } from "@/components/motion"
 import { OptionRow, Section, Sheet, sheetStyles } from "@/components/sheet"
 import { ProviderMark, Toggle } from "@/components/ui"
 import { WorkspaceChip } from "@/components/workspace-picker"
-import { cssEase, ease, PRESSED_SCALE, pressSpring } from "@/constants/motion"
+import { cssEase, duration, PRESSED_SCALE } from "@/constants/motion"
 import { BAR_TEXT_MAX_SCALE, HIT, mono, ProviderColors, radius } from "@/constants/theme"
 import { useThreadsWhen } from "@/hooks/use-active"
 import { useNow } from "@/hooks/use-now"
@@ -48,7 +48,6 @@ import { composerDecorations, keepMentionsWhole, keepSkillWhole } from "@/lib/co
 import { copy, locale } from "@/lib/copy"
 import { errorText } from "@/lib/error-text"
 import { impactLight } from "@/lib/haptics"
-import { motion } from "@/lib/motion"
 import { familyOf, beforeFirstHandshake, reportFailure } from "@/lib/remote"
 import { pickImages, stageImage } from "@/lib/stage-images"
 import { type DraftImage, useDrafts } from "@/stores/drafts"
@@ -435,15 +434,20 @@ function AttachButton({ staging, onPress }: { staging: boolean; onPress: () => v
 
 function DraftImages({ images, onRemove }: { images: readonly DraftImage[]; onRemove: (id: string) => void }) {
   const theme = useTheme()
+  const scheme = useScheme()
+  const imageOutline = scheme === "dark" ? "rgba(255, 255, 255, 0.1)" : "rgba(0, 0, 0, 0.1)"
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.images}>
       {images.map(({ attachment, preview }) => (
         <View key={attachment.id} testID="composer-image">
-          <Image
-            source={{ uri: preview }}
-            accessibilityLabel={attachment.name}
-            style={[styles.image, { backgroundColor: theme.surfaceStrong }]}
-          />
+          <View style={styles.imageFrame}>
+            <Image
+              source={{ uri: preview }}
+              accessibilityLabel={attachment.name}
+              style={[styles.image, { backgroundColor: theme.surfaceStrong }]}
+            />
+            <View pointerEvents="none" style={[styles.imageOutline, { borderColor: imageOutline }]} />
+          </View>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={copy("mobile_composer_remove_image", { name: attachment.name })}
@@ -560,6 +564,8 @@ function SuggestionRow({ suggestion }: { suggestion: Suggestion }) {
   }
 }
 
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
+
 function SendButton({
   busy,
   steers,
@@ -574,37 +580,50 @@ function SendButton({
   onStop: () => void
 }) {
   const theme = useTheme()
+  const reduced = useReducedMotion()
+  const [pressed, setPressed] = useState(false)
   const action = !busy ? "send" : hasDraft ? (steers ? "steer" : "queue") : "stop"
   const label = copy(`mobile_composer_${action}`)
   const disabled = action !== "stop" && !hasDraft
   const background = disabled ? theme.inkWash : theme.primary
+  const iconColor = disabled ? theme.textMuted : theme.haloInk
 
   return (
-    <motion.Pressable
+    <AnimatedPressable
       testID={`composer-${action}`}
       accessibilityRole="button"
       accessibilityLabel={label}
       aria-disabled={disabled}
       accessibilityState={{ disabled }}
       disabled={disabled}
+      onPressIn={() => setPressed(true)}
+      onPressOut={() => setPressed(false)}
       onPress={() => {
         impactLight()
         if (action === "stop") onStop()
         else onSend()
       }}
       hitSlop={(HIT - SEND_SIZE) / 2}
-      animate={{ backgroundColor: background }}
-      whileTap={{ scale: PRESSED_SCALE }}
-      transition={{ ...pressSpring, backgroundColor: { ease: ease.swap } }}
-      style={[styles.send, { borderColor: disabled ? theme.border : "transparent" }]}
+      pressRetentionOffset={16}
+      style={[
+        styles.send,
+        {
+          backgroundColor: background,
+          borderColor: disabled ? theme.border : "transparent",
+          transform: [{ scale: pressed && !reduced ? PRESSED_SCALE : 1 }],
+          transitionProperty: ["transform", "backgroundColor"],
+          transitionDuration: [reduced ? 0 : duration.press, duration.base],
+          transitionTimingFunction: [cssEase.out, cssEase.swap],
+        },
+      ]}
     >
       {!disabled && <SendHalo />}
-      <Icon
-        name={action === "stop" ? "Stop" : "ArrowUp"}
-        size={action === "stop" ? 16 : 20}
-        color={disabled ? theme.textMuted : theme.haloInk}
+      <IconSwap
+        showSecond={action === "stop"}
+        first={<Icon name="ArrowUp" size={20} color={iconColor} />}
+        second={<Icon name="Stop" size={16} color={iconColor} />}
       />
-    </motion.Pressable>
+    </AnimatedPressable>
   )
 }
 
@@ -977,7 +996,9 @@ const styles = StyleSheet.create({
     borderRadius: radius.full,
   },
   images: { gap: 8, paddingHorizontal: 6, paddingTop: 6 },
-  image: { width: IMAGE_SIZE, height: IMAGE_SIZE, borderRadius: radius.md },
+  imageFrame: { width: IMAGE_SIZE, height: IMAGE_SIZE, borderRadius: radius.md, overflow: "hidden" },
+  image: { width: "100%", height: "100%" },
+  imageOutline: { ...StyleSheet.absoluteFill, borderRadius: radius.md, borderWidth: 1 },
   removeImage: { position: "absolute", top: -6, right: -6 },
   chipLabel: { flexShrink: 1, fontFamily: mono, fontSize: 13 },
   send: {

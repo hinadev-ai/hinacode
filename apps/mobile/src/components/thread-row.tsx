@@ -2,7 +2,6 @@ import { pullRequestNumberLabelOfUrl } from "@shared/codeHost.ts"
 import type { PullRequestLink, Thread } from "@shared/domain.ts"
 import { openChecks, type RowState, rowEmphasis, rowState, rowStatusIndicator } from "@shared/threadStatus.ts"
 import { StyleSheet, Text, View } from "react-native"
-import Animated from "react-native-reanimated"
 import { Icon } from "@/components/icon"
 import { AttentionRing } from "@/components/motion"
 import { ServerMark, serverLabel } from "@/components/server-mark"
@@ -10,7 +9,6 @@ import { ProjectIcon } from "@/components/project-icon"
 import { PullRequestMark, usePullRequestAttention, usePullRequestSummary } from "@/components/pull-request-badge"
 import { ThreadActionsTarget } from "@/components/thread-actions"
 import { ProviderMark } from "@/components/ui"
-import type { listEntering, listExiting } from "@/constants/motion"
 import { indicatorGlyph, mono, radius, subheading, type Palette } from "@/constants/theme"
 import { useActiveSignal, usePullRequestsActive, useThreadsActive, useUnseenActive } from "@/hooks/use-active"
 import { useNow } from "@/hooks/use-now"
@@ -60,13 +58,9 @@ const isIndicated = (state: RowState): state is IndicatedState => state in rowSt
 export function ThreadRow({
   thread,
   showProject,
-  entering,
-  exiting,
 }: {
   thread: Thread
   showProject: boolean
-  entering?: typeof listEntering
-  exiting?: typeof listExiting
 }) {
   const theme = useTheme()
   const signal = useActiveSignal()
@@ -121,9 +115,8 @@ export function ThreadRow({
     .join(", ")
 
   return (
-    <Animated.View entering={entering} exiting={exiting}>
-      <ThreadActionsTarget thread={thread} testID={`thread-row-${thread.id}`} accessibilityLabel={label}>
-        {(pressed) => (
+    <ThreadActionsTarget thread={thread} testID={`thread-row-${thread.id}`} accessibilityLabel={label}>
+      {(pressed) => (
         <View style={[styles.row, pressed && { backgroundColor: theme.surface }]}>
           {project !== undefined && (
             <View style={styles.projectLine}>
@@ -168,9 +161,8 @@ export function ThreadRow({
             <Text style={[styles.meta, styles.time, { color: theme.textMuted }]}>{time}</Text>
           </View>
         </View>
-        )}
-      </ThreadActionsTarget>
-    </Animated.View>
+      )}
+    </ThreadActionsTarget>
   )
 }
 
