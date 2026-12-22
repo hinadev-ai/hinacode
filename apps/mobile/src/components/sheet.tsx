@@ -294,6 +294,7 @@ export function Section({
 
 export function OptionRow({
   label,
+  accessibilityLabel = label,
   hint,
   icon,
   iconColor,
@@ -306,6 +307,7 @@ export function OptionRow({
   onPress,
 }: {
   label: string
+  accessibilityLabel?: string
   hint?: string
   icon?: IconName
   iconColor?: string
@@ -322,7 +324,7 @@ export function OptionRow({
   return (
     <Pressable
       accessibilityRole={role}
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel}
       accessibilityHint={hint}
       aria-checked={selected}
       aria-disabled={disabled}
