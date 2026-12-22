@@ -20,6 +20,7 @@ import { seedThread } from "../db/testing.ts"
 import { makeTestAppLayer } from "../testing.ts"
 import { BotItems } from "./BotItems.ts"
 import { Events, PushBroadcast, WindowPush } from "./Events.ts"
+import { Projects } from "./Projects.ts"
 import { Settle } from "./Settle.ts"
 import { Threads } from "./Threads.ts"
 
@@ -282,6 +283,24 @@ layer(makeTestAppLayer(join(base, "hinacode.sqlite"), { providers, events: recor
     }),
   )
 
+  it.effect("deleting the target thread or its project clears the link and leaves the item editable", () =>
+    Effect.gen(function* () {
+      const items = yield* BotItems
+      const { projectId, threadId } = yield* seedBot
+      const worker = () => seedThread({ rootPath: mkdtempSync(join(base, "repo-")) })
+      const [first, second] = [yield* worker(), yield* worker()]
+      const link = (targetThreadId: string) => items.save({ projectId, threadId, title: "Work", targetThreadId })
+      const [byThread, byProject] = [yield* link(first.threadId), yield* link(second.threadId)]
+      yield* Threads.use((threads) => threads.remove(first.threadId))
+      yield* Projects.use((projects) => projects.remove(second.projectId))
+      for (const { number } of [byThread, byProject])
+        expect(yield* items.save({ projectId, threadId, number, status: "done" })).toMatchObject({
+          status: "done",
+          targetThreadId: null,
+        })
+    }),
+  )
+
   it.effect("links a target thread and persists plan steps on a bot item", () =>
     Effect.gen(function* () {
       const items = yield* BotItems
@@ -310,6 +329,11 @@ layer(makeTestAppLayer(join(base, "hinacode.sqlite"), { providers, events: recor
       const kept = yield* items.save({ projectId, threadId, number: saved.number, note: "Checking limits" })
       expect(kept.targetThreadId).toBe(worker)
       expect(kept.steps).toHaveLength(2)
+
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`UPDATE bot_item SET target_thread_id = ${"on-a-sleeping-machine"} WHERE id = ${saved.id}`
+      const unreachable = yield* items.save({ projectId, threadId, number: saved.number, status: "done" })
+      expect(unreachable).toMatchObject({ status: "done", targetThreadId: "on-a-sleeping-machine" })
 
       const cleared = yield* items.save({
         projectId,

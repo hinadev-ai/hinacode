@@ -178,7 +178,7 @@ const make = Effect.gen(function* () {
         (question === null ? (current?.ask?.options ?? []) : [])
       const targetThreadId =
         input.targetThreadId === undefined ? (current?.targetThreadId ?? null) : blankToNull(input.targetThreadId)
-      if (targetThreadId !== null) {
+      if (targetThreadId !== null && input.targetThreadId !== undefined) {
         const exists = yield* threads.get(targetThreadId).pipe(
           Effect.as(true),
           Effect.catchTag("NotFoundError", () => isElsewhere(targetThreadId)),

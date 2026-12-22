@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
-import { Clock, Context, Duration, Effect, Exit, Layer, Option, Schema } from "effect"
+import { Clock, Context, Duration, Effect, Exit, Fiber, Layer, Option, Schema } from "effect"
 import { SqlClient, SqlSchema } from "effect/sql"
 import type { PushEvent, RpcMethod, RpcRequest } from "../../../shared/contract.ts"
 import {
@@ -131,6 +131,8 @@ export const everyThreadSettled = (threads: ReadonlyArray<ThreadEnd>) =>
 
 const endsThread = (event: PushEvent) =>
   event.type === "thread.updated" && (event.thread.settledAt !== null || event.thread.status === "archived")
+
+const MAY_HAVE_ARRIVED: ReadonlySet<string> = new Set(["Timeout", "EnvironmentOffline"])
 
 const ENDING_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>(["threads.settle", "threads.archive"])
 
@@ -371,16 +373,11 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         }
       })
 
-    const answered = (environmentId: string, call: ForwardedCall) =>
-      Effect.flatMap(environments.forward(environmentId, call), (envelope) =>
-        "error" in envelope
-          ? Effect.fail(new SandboxMachineError({ message: envelope.error.message }))
-          : Effect.succeed(envelope.result),
-      )
-
     const forwarded = <A>(environmentId: string, call: ForwardedCall, decode: (u: unknown) => Option.Option<A>) =>
       Effect.gen(function* () {
-        const result = Option.getOrUndefined(decode(yield* answered(environmentId, call)))
+        const envelope = yield* environments.forward(environmentId, call)
+        if ("error" in envelope) return yield* new SandboxMachineError({ message: envelope.error.message })
+        const result = Option.getOrUndefined(decode(envelope.result))
         if (result === undefined)
           return yield* new SandboxMachineError({
             message: `The sandbox machine answered an unexpected ${call.method} result.`,
@@ -402,6 +399,7 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         const relay = yield* relayConfig
         const { host, id } = yield* createdSandbox(input.create, input.use)
         const environment = yield* pairedOnce(host, id, input.use, relay)
+        const linked = yield* Effect.forkScoped(relay.mode === "relay" ? linkRelay(environment.id) : Effect.void)
         const project = yield* forwarded(
           environment.id,
           {
@@ -416,9 +414,8 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
           },
           decodeProject,
         )
-        const begun = yield* begin(environment, project.id)
-        if (relay.mode === "relay") yield* linkRelay(environment.id)
-        return begun
+        yield* Fiber.join(linked)
+        return yield* begin(environment, project.id)
       }).pipe(Effect.scoped)
 
     const forThread = (input: SandboxThread) =>
@@ -432,7 +429,7 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         const repository = (yield* projects.listWithRepositories).find(({ id }) => id === projectId)?.repository
         if (repository === undefined) return yield* new SandboxMachineError({ message: NO_GITHUB_ORIGIN })
         const { sandboxes } = yield* settings.get
-        return yield* onThreadMachine(
+        const { created, machine } = yield* onThreadMachine(
           {
             use: "thread",
             repository,
@@ -441,19 +438,30 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
             create: createFrom(sandboxes),
           },
           (machine, remoteProject) =>
-            Effect.gen(function* () {
-              const created = yield* forwarded(
+            Effect.map(
+              forwarded(
                 machine.id,
                 { method: "threads.create", payload: { ...thread, projectId: remoteProject } },
                 decodeThread,
-              )
-              yield* answered(machine.id, {
-                method: "threads.steer",
-                payload: { threadId: created.id, text: prompt },
-              })
-              return { thread: created, machine }
-            }),
+              ),
+              (created) => ({ created, machine }),
+            ),
         )
+        const sent = yield* environments.forward(machine.id, {
+          method: "threads.steer",
+          payload: { threadId: created.id, text: prompt },
+        })
+        if (!("error" in sent)) return { thread: created, machine }
+        if (MAY_HAVE_ARRIVED.has(sent.error.tag))
+          return yield* new SandboxMachineError({
+            message: `Thread ${created.id} is on the sandbox ${machine.name}, but the prompt may not have reached it: ${sent.error.message} Read the thread before you start another.`,
+          })
+        const link = yield* linkOf(machine.id)
+        if (link !== undefined)
+          yield* act({ provider: link.provider, id: link.sandboxId }, "delete").pipe(
+            quietly("could not remove a sandbox whose thread did not start"),
+          )
+        return yield* new SandboxMachineError({ message: sent.error.message })
       })
 
     const threadSandbox = (environmentId: string) =>

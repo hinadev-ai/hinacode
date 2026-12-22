@@ -6,6 +6,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Cause, Effect, Exit, String } from "effect"
 import { Migrator, SqlClient } from "effect/sql"
 import { layer } from "./client.ts"
+import botItemRemoteTarget from "./migrations/0068_bot_item_remote_target.ts"
 import init from "./migrations/0001_init.ts"
 import automations from "./migrations/0002_automations.ts"
 import { runMigrations } from "./migrator.ts"
@@ -141,6 +142,28 @@ describe("runMigrations", () => {
       expect(upgraded.ids.at(-1)).toBe(68)
       expect(upgraded.projectColumns).toContain("trusted")
     }),
+  )
+
+  it.effect("migration 68 keeps the thread each bot item targets", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { threadId, projectId } = yield* seedThread({ rootPath: "/repo" })
+      yield* sql`ALTER TABLE bot_item DROP COLUMN target_thread_id`
+      yield* sql`ALTER TABLE bot_item ADD COLUMN target_thread_id TEXT REFERENCES thread(id) ON DELETE SET NULL`
+      yield* sql`INSERT INTO bot_item ${sql.insert({
+        id: "item",
+        projectId,
+        number: 1,
+        title: "Work",
+        status: "in_progress",
+        targetThreadId: threadId,
+        createdAt: "2026-12-22T00:00:00.000Z",
+        updatedAt: "2026-12-22T00:00:00.000Z",
+      })}`
+      yield* botItemRemoteTarget
+      expect(yield* sql`SELECT target_thread_id FROM bot_item`).toStrictEqual([{ targetThreadId: threadId }])
+      yield* sql`UPDATE bot_item SET target_thread_id = ${"elsewhere"}`
+    }).pipe(Effect.provide(freshDatabase())),
   )
 
   it.effect("rolls back a migration that fails halfway, names it, and keeps the data", () =>

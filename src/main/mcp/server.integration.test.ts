@@ -68,7 +68,7 @@ import { readWhenIdle } from "./tools/threadViews.ts"
 import { SETTLE_MS } from "./tools/tinyVm.ts"
 import * as Scratch from "../services/Scratch.ts"
 import * as Search from "../services/Search.ts"
-import { Sandboxes } from "../services/sandboxes/Sandboxes.ts"
+import { type CloudThreadStart, SandboxMachineError, Sandboxes } from "../services/sandboxes/Sandboxes.ts"
 
 const pushes: Array<PushEvent> = []
 const reversingKeyring = safeStorageKeyring(
@@ -227,8 +227,18 @@ const fakeProvider = (id: ProviderId): AgentProvider => {
   }
 }
 
+const cloudStarts: Array<CloudThreadStart> = []
+
 const stubs = Layer.mergeAll(
-  Layer.succeed(Sandboxes, {} as typeof Sandboxes.Service),
+  Layer.succeed(Sandboxes, {
+    startThread: (input: CloudThreadStart) =>
+      Effect.suspend(() => {
+        cloudStarts.push(input)
+        return input.prompt === "no snapshot"
+          ? Effect.fail(new SandboxMachineError({ message: 'no ready snapshot named "gone"' }))
+          : Effect.succeed({ thread: { id: "cloud-1", title: input.options.title }, machine: { name: "boat-1" } })
+      }),
+  } as unknown as typeof Sandboxes.Service),
   Layer.succeed(
     ThreadNaming,
     ThreadNaming.of({ nameFromPrompt: () => Effect.void, regenerateTitle: () => Effect.die("unused") }),
@@ -1618,6 +1628,33 @@ layer(testLayer)("bot workers", (it) => {
       expect((yield* callFrom(fresh.id, "list_threads")).text).toContain(worker)
       expect((yield* callFrom(fresh.id, "stop_thread", { threadId: worker })).isError).toBe(false)
       yield* (yield* AgentRunner).interrupt(worker)
+    }),
+  )
+
+  it.effect("a bot starts a worker on the cloud, and no thread starts here when that fails", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { b } = yield* Seeded
+      const bot = (yield* seedBot).threadId
+      const project = (yield* threads.get(b)).projectId
+      const before = (yield* threads.list).length
+      const start = (args: Record<string, unknown>) =>
+        callFrom(bot, "create_thread", { title: "Fix login", prompt: "Fix it", project, runOn: "cloud", ...args })
+
+      expect(yield* start({})).toMatchObject({
+        isError: false,
+        text: 'Created thread cloud-1 "Fix login" on the cloud sandbox boat-1 and sent it the prompt.',
+      })
+      expect(cloudStarts.at(-1)).toMatchObject({
+        projectId: project,
+        prompt: "Fix it",
+        options: { title: "Fix login", createdBy: `thread:${bot}` },
+      })
+      expect(yield* start({ prompt: "no snapshot" })).toMatchObject({
+        isError: true,
+        text: 'No cloud thread was started. no ready snapshot named "gone"',
+      })
+      expect((yield* threads.list).length).toBe(before)
     }),
   )
 

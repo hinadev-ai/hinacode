@@ -367,7 +367,12 @@ const make = Effect.gen(function* () {
     ensureChats,
     insertBot: ({ name, rootPath }) => insert({ name, rootPath, setupScript: null }, "bot"),
     remove: (id) =>
-      sql`DELETE FROM project WHERE id = ${id}`.pipe(
+      sql`
+        UPDATE bot_item SET target_thread_id = NULL
+        WHERE target_thread_id IN (SELECT id FROM thread WHERE project_id = ${id})
+      `.pipe(
+        Effect.andThen(sql`DELETE FROM project WHERE id = ${id}`),
+        sql.withTransaction,
         Effect.mapError(persistence("projects.delete")),
         Effect.andThen(events.publish({ type: "projects.changed" })),
       ),

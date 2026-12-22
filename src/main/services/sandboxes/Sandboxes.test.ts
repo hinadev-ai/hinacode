@@ -99,6 +99,7 @@ interface FakeCloud {
   readonly removed: Array<string>
   readonly approvedLinks: Array<string>
   failing: RpcMethod | null
+  failureTag: string
   hooks: CloudHooks | null
   threads: ReadonlyArray<Partial<Thread>>
   relayStatus: RelayStatus
@@ -172,7 +173,8 @@ const fakeEnvironments = (cloud: FakeCloud) =>
           }),
         forward: (_id: string, call: ForwardedCall) => {
           cloud.forwarded.push(call)
-          if (call.method === cloud.failing) return Effect.succeed({ error: { code: "failed", message: "boom" } })
+          if (call.method === cloud.failing)
+            return Effect.succeed({ error: { tag: cloud.failureTag, message: "boom" } })
           if (call.method === "remote.status")
             return Effect.succeed({
               result: { listening: true, listenError: null, connected: 1, relay: cloud.relayStatus },
@@ -258,6 +260,7 @@ const runSandboxes = <A, E>(
     removed: [],
     approvedLinks: [],
     failing: null,
+    failureTag: "Failed",
     hooks: null,
     threads: [],
     relayStatus: options.relayStatus ?? { state: "off" },
@@ -543,6 +546,41 @@ describe("Sandboxes on boat", () => {
       })
       expect(cloud.removed).toEqual([CLOUD_ID])
       expect(fake.sandboxIds()).toEqual([])
+    })
+  })
+
+  it("sends the prompt last, after the sandbox linked to the relay", async () => {
+    await withFake(async (fake) => {
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      const { cloud } = await runSandboxes(
+        boatEnv(fake),
+        (sandboxes) => sandboxes.startThread({ projectId: "local-app", options: {}, prompt: "x" }),
+        {
+          relayAccount: signedInStatus(),
+          relayStatus: { state: "linking", userCode: "WDJB-MJHT", url: "https://relay.hinacode.app/link" },
+          onApproveLink: (_, stub) => {
+            stub.relayStatus = { state: "connected", hostname: "abc123.hinacode.app" }
+          },
+        },
+      )
+      expect(cloud.approvedLinks).toEqual(["WDJB-MJHT"])
+      const methods = cloud.forwarded.map(({ method }) => method)
+      expect(methods.slice(-2)).toEqual(["threads.create", "threads.steer"])
+      expect(methods.lastIndexOf("remote.status")).toBeLessThan(methods.indexOf("threads.create"))
+    })
+  })
+
+  it("keeps the sandbox when its prompt may have arrived", async () => {
+    await withFake(async (fake) => {
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      const { result, cloud } = await runSandboxes(boatEnv(fake), (sandboxes, stub) => {
+        stub.failing = "threads.steer"
+        stub.failureTag = "Timeout"
+        return Effect.flip(sandboxes.startThread({ projectId: "local-app", options: {}, prompt: "x" }))
+      })
+      expect(result.message).toContain("Thread worker-1 is on the sandbox")
+      expect(cloud.removed).toEqual([])
+      expect(fake.sandboxIds()).toEqual(["sb-created-1"])
     })
   })
 

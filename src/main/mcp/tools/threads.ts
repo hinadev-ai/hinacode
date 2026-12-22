@@ -656,7 +656,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
                 : { projectId: thread.projectId, project: place.project }
               : {
                   machine: place.machine ?? "another machine",
-                  ...(isBot ? { projectId: thread.projectId, project: labelOf(thread.projectId) } : {}),
+                  ...(isBot ? { project: labelOf(thread.projectId) } : {}),
                 }),
           })
 

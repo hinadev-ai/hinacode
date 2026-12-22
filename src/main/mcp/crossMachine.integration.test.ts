@@ -5,11 +5,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
-import { Effect, Layer, ManagedRuntime, Schema, Stream } from "effect"
+import { Deferred, Effect, Layer, ManagedRuntime, Schema, Stream } from "effect"
 import { SqlClient } from "effect/sql"
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest"
-import { unlistedModel } from "../../shared/agent.ts"
-import type { ExperimentalSettings } from "../../shared/domain.ts"
+import { type AgentEvent, unlistedModel } from "../../shared/agent.ts"
+import { isThreadBusy, type ExperimentalSettings } from "../../shared/domain.ts"
 import { RPC_CHANNEL } from "../../shared/channels.ts"
 import {
   PushEvent,
@@ -123,7 +123,49 @@ const makeCloudEvents = () => {
   )
 }
 
-const makeCloud = (dbPath: string) => makeTestAppLayer(dbPath, { providers, events: makeCloudEvents() })
+const answers: Array<unknown> = []
+const requestOf = (threadId: string, prompt: string): AgentEvent | undefined => {
+  const base = { threadId, provider: "claude" as const }
+  if (prompt.includes("Ask where")) {
+    const question = { id: "q", header: "Deploy", question: "Which target?", multiSelect: false, allowsText: true }
+    const options = [{ label: "Staging", description: "" }]
+    return {
+      type: "question_requested",
+      request: { ...base, id: "target", questions: [{ ...question, secret: false, options }] },
+    }
+  }
+  return prompt.includes("Ask to build")
+    ? {
+        type: "approval_requested",
+        request: { ...base, id: "build", kind: "command", title: "Build", detail: "make" },
+      }
+    : undefined
+}
+
+const turns = new Map<string, Deferred.Deferred<void>>()
+const askingProvider: AgentProvider = {
+  ...provider("claude"),
+  runTurn: ({ threadId, prompt }) => {
+    const request = requestOf(threadId, prompt)
+    if (request === undefined) return Stream.empty
+    const stopped = Deferred.makeUnsafe<void>()
+    turns.set(threadId, stopped)
+    return Stream.concat(Stream.make(request), Stream.drain(Stream.fromEffect(Deferred.await(stopped))))
+  },
+  interrupt: (threadId) =>
+    Effect.suspend(() => {
+      const turn = turns.get(threadId)
+      return turn === undefined ? Effect.void : Effect.asVoid(Deferred.succeed(turn, undefined))
+    }),
+  respondApproval: (id, decision) => Effect.sync(() => answers.push({ id, decision }) > 0),
+  respondQuestion: (id, given) => Effect.sync(() => void answers.push({ id, given })),
+}
+
+const makeCloud = (dbPath: string) =>
+  makeTestAppLayer(dbPath, {
+    providers: Layer.merge(providers, Layer.succeed(ClaudeProvider, askingProvider)),
+    events: makeCloudEvents(),
+  })
 const makeDesktop = (dbPath: string) => makeTestAppLayer(dbPath, { providers })
 type Runtime = ManagedRuntime.ManagedRuntime<Layer.Success<ReturnType<typeof makeDesktop>>, unknown>
 
@@ -606,6 +648,40 @@ describe("a bot with threads on another machine", () => {
       isError: false,
     })
     expect(await settledAt()).toBeNull()
+  })
+
+  test("answers its approval and question, queues behind its turn, and archives it", async () => {
+    const worker = result(await invoke("threads.create", { projectId: cloudProject, accessMode: "supervised" })).id
+    const target = { threadId: worker }
+    const succeeds = async (name: string, args: Record<string, unknown>) => {
+      const answer = await callAs(desktop, bot, name, { ...target, ...args })
+      if (answer.isError) throw new Error(answer.text)
+    }
+    const there = () => cloud.runPromise(Threads.use((threads) => threads.get(worker)))
+    const reads = (text: string) =>
+      vi.waitFor(async () => expect((await callAs(desktop, bot, "read_thread", target)).text).toContain(text))
+
+    await succeeds("send_to_thread", { prompt: "Ask to build" })
+    await reads("request_id: build")
+    await succeeds("respond_to_thread", { kind: "approval", requestId: "build", decision: "allow" })
+    await succeeds("stop_thread", {})
+    await vi.waitFor(async () => expect(isThreadBusy((await there()).status)).toBe(false))
+    await succeeds("send_to_thread", { prompt: "Ask where" })
+    await reads("request_id: target")
+    await succeeds("respond_to_thread", { kind: "question", requestId: "target", answers: { q: ["Staging"] } })
+    expect(answers).toMatchObject([
+      { id: "build", decision: "allow" },
+      { id: "target", given: { q: ["Staging"] } },
+    ])
+
+    await succeeds("send_to_thread", { prompt: "Then this", mode: "queue" })
+    expect((await there()).queue).toMatchObject([{ text: "Then this" }])
+    await succeeds("stop_thread", {})
+    await vi.waitFor(async () => {
+      await callAs(desktop, bot, "manage_thread", { ...target, action: "archive" })
+      expect((await there()).status).toBe("archived")
+    })
+    await cloud.runPromise(Threads.use((threads) => threads.remove(worker)))
   })
 
   test("links one to an item, and refuses a thread no machine has", async () => {

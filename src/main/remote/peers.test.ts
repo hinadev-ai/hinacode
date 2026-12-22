@@ -7,8 +7,9 @@ const machine = (id: string) => ({ id, name: id, status: "connected" as const, p
 
 const cloud = Layer.mock(Environments, {
   deviceKey: "",
+  list: Effect.succeed({ clouds: [{ id: "sandbox", status: "connected" }] } as never),
   gather: () => Effect.succeed([machine("sandbox"), machine("shared")]),
-  owner: (_, id) => (id === "sandbox-thread" ? "sandbox" : undefined),
+  owner: (_, id) => ({ "sandbox-thread": "sandbox", "sleeping-thread": "sleeping" })[id],
   forward: (environmentId) => Effect.succeed({ error: { tag: "Test", message: `asked ${environmentId}` } }),
 })
 
@@ -42,4 +43,20 @@ test("a call about a thread goes to the machine that holds it, and to the hub wh
     )
   await expect(interrupt("sandbox-thread")).rejects.toThrow("asked sandbox")
   await expect(interrupt("desktop-thread")).rejects.toThrow("asked the hub")
+})
+
+test("a thread on a machine that is not connected here goes through the hub, unless the hub does not know it", async () => {
+  const interrupt = (tag: string) =>
+    askThroughHub({ error: { tag, message: "asked the hub" } }, (peers) =>
+      peers.ask("threads.interrupt", { threadId: "sleeping-thread" }),
+    )
+  await expect(interrupt("Test")).rejects.toThrow("asked the hub")
+  await expect(interrupt("NotFoundError")).rejects.toThrow("asked sleeping")
+})
+
+test("answering an approval never goes through the hub", async () => {
+  const respond = askThroughHub({ result: undefined }, (peers) =>
+    peers.ask("approvals.respond", { requestId: "elsewhere", decision: "allow" }),
+  )
+  await expect(respond).rejects.toThrow("Only a machine paired")
 })

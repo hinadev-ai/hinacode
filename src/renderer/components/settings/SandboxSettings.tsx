@@ -528,7 +528,7 @@ function NewMachineForm({ options, onClose }: { options: ConfiguredSandboxOption
   const idPrefix = `sandbox-machine-${options.provider}`
   const [name, setName] = useState("")
   const { sandboxes } = useSettings(null)
-  const [spec, setSpec] = useState(() => newSandboxSpec(options, sandboxes))
+  const [spec, setSpec] = useState(() => newSandboxSpec(options, { ...sandboxes, autoStopHours: 1 }))
   const [error, setError] = useState<string | null>(null)
   const [added, setAdded] = useState<Environment | null>(null)
   const [pending, startConnect] = useTransition()
