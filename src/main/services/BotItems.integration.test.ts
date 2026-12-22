@@ -327,4 +327,57 @@ layer(makeTestAppLayer(join(base, "hinacode.sqlite"), { providers, events: recor
       expect(missing._tag).toBe("BotItemError")
     }),
   )
+
+  const settled = Effect.sleep("150 millis")
+  const runWorker = (worker: string, stop: "idle" | "awaiting_approval" | "limited" = "idle") =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      yield* threads.update({ id: worker, status: "running" })
+      yield* Effect.sleep("5 millis")
+      yield* threads.update({ id: worker, status: stop })
+    })
+
+  it.effect("tells the bot when the thread an open item tracks stops", () =>
+    Effect.gen(function* () {
+      const items = yield* BotItems
+      const { projectId, threadId } = yield* seedBot
+      const { threadId: worker } = yield* seedThread({ rootPath: mkdtempSync(join(base, "repo-")) })
+      const { number } = yield* items.save({ projectId, threadId, title: "Add changelog", targetThreadId: worker })
+
+      for (const [stop, says] of [
+        ["idle", "ended its turn"],
+        ["awaiting_approval", "waits for an approval or an answer"],
+        ["limited", "hit its usage limit"],
+      ] as const) {
+        yield* runWorker(worker, stop)
+        const wake = yield* Queue.take(delivered)
+        expect(wake.threadId).toBe(threadId)
+        expect(
+          wake.text.endsWith(
+            `[HinaCode] @thread:${worker}, linked to item #${number} "Add changelog", ${says}. Read it, then update the item.`,
+          ),
+        ).toBe(true)
+      }
+    }),
+  )
+
+  it.effect("stays quiet about threads no open item tracks, and about stops the bot already recorded", () =>
+    Effect.gen(function* () {
+      const items = yield* BotItems
+      const sql = yield* SqlClient.SqlClient
+      const { projectId, threadId } = yield* seedBot
+      const { threadId: worker } = yield* seedThread({ rootPath: mkdtempSync(join(base, "repo-")) })
+      yield* runWorker(worker)
+
+      const item = yield* items.save({ projectId, threadId, title: "Add changelog", targetThreadId: worker })
+      yield* sql`UPDATE bot_item SET updated_at = ${"2999-01-01T00:00:00.000Z"} WHERE id = ${item.id}`
+      yield* runWorker(worker)
+
+      yield* items.save({ projectId, threadId, number: item.number, status: "done" })
+      yield* runWorker(worker)
+
+      yield* settled
+      expect(yield* Queue.size(delivered)).toBe(0)
+    }),
+  )
 })

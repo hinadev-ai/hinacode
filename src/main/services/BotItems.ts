@@ -1,7 +1,14 @@
 import { randomUUID } from "node:crypto"
-import { Context, Effect, Layer, Option, Schema, Semaphore } from "effect"
+import { Context, Effect, FiberMap, Layer, Option, Schema, Semaphore, Stream } from "effect"
 import { SqlClient, SqlSchema } from "effect/sql"
-import { BotItem, BotItemStatus, BotItemStep, isBotItemOpen } from "../../shared/domain.ts"
+import {
+  BotItem,
+  BotItemStatus,
+  BotItemStep,
+  isBotItemOpen,
+  type Thread,
+  type ThreadStatus,
+} from "../../shared/domain.ts"
 import { AgentRunner, type SendError } from "./AgentRunner.ts"
 import { botChat } from "./botChat.ts"
 import { nowIso } from "./clock.ts"
@@ -76,6 +83,15 @@ const STATUS_ORDER: Record<BotItemStatus, number> = {
 export const answerMessage = (item: BotItem, question: string, answer: string) =>
   `[HinaCode] Your owner answered item #${item.number} "${item.title}".\nQuestion: ${question}\nAnswer: ${answer}`
 
+const workerStops: Partial<Record<ThreadStatus, string>> = {
+  idle: "ended its turn",
+  awaiting_approval: "waits for an approval or an answer",
+  limited: "hit its usage limit",
+}
+
+export const workerStoppedMessage = (item: Pick<BotItem, "number" | "title">, worker: Thread) =>
+  `[HinaCode] @thread:${worker.id}, linked to item #${item.number} "${item.title}", ${workerStops[worker.status]}. Read it, then update the item.`
+
 export const asksOwner = (sql: SqlClient.SqlClient, threadId: string) =>
   sql`SELECT 1 FROM bot_item
     WHERE project_id = (SELECT project_id FROM thread WHERE id = ${threadId}) AND status = 'needs_you'
@@ -106,6 +122,12 @@ const make = Effect.gen(function* () {
     Result: BotItemRow,
     execute: ({ projectId, number }) =>
       sql`SELECT * FROM bot_item WHERE project_id = ${projectId} AND number = ${number}`,
+  })
+  const findTracking = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: BotItemRow,
+    execute: (workerId) =>
+      sql`SELECT * FROM bot_item WHERE target_thread_id = ${workerId} AND status IN ('in_progress', 'waiting')`,
   })
   const nextNumber = SqlSchema.findOne({
     Request: Schema.String,
@@ -277,6 +299,37 @@ const make = Effect.gen(function* () {
       yield* changed(projectId)
       return yield* find(projectId, number)
     }).pipe(Semaphore.withPermit(answering))
+
+  const reportStop = (stopped: Thread) =>
+    Effect.gen(function* () {
+      const tracking = yield* findTracking(stopped.id)
+      yield* Effect.forEach(
+        tracking,
+        (tracked) =>
+          Effect.gen(function* () {
+            if (tracked.threadId !== null) yield* runner.turnEnded(tracked.threadId)
+            const worker = yield* threads.get(stopped.id)
+            const item = (yield* findTracking(stopped.id)).find(({ id }) => id === tracked.id)
+            if (item === undefined || item.updatedAt > stopped.updatedAt || worker.status !== stopped.status) return
+            const messageId = `bot-worker-${item.id}-${stopped.updatedAt}`
+            yield* deliver(fromRow(item), workerStoppedMessage(item, worker), messageId)
+          }),
+        { concurrency: "unbounded", discard: true },
+      )
+    }).pipe(Effect.catchCause((cause) => Effect.logWarning("could not tell a bot its worker stopped", cause)))
+
+  const statuses = new Map<string, ThreadStatus>()
+  const reports = yield* FiberMap.make<string>()
+  yield* (yield* threads.writes).pipe(
+    Stream.runForEach((thread) => {
+      const previous = statuses.get(thread.id)
+      statuses.set(thread.id, thread.status)
+      return previous === "running" && thread.status in workerStops
+        ? FiberMap.run(reports, thread.id, reportStop(thread))
+        : Effect.void
+    }),
+    Effect.forkScoped,
+  )
 
   return BotItems.of({ list, save, answer })
 })
