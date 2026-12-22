@@ -241,7 +241,7 @@ function PortForm({ remote, pending, onSave }: Omit<ListenerSettingsProps, "envi
           required
           value={port}
           onChange={(event) => setPort(event.target.value)}
-          className="font-mono tabular-nums"
+          className="font-mono"
         />
       </Field>
       <Button type="submit" variant="outline" disabled={pending || Number(port) === remote.port}>
