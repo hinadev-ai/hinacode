@@ -414,7 +414,6 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         const { host, id } = yield* threadSandbox(input.create, record)
         const environment = yield* pair(host, id, "thread", relay)
         yield* records.patch(record.id, { environmentId: environment.id })
-        const baseline = yield* templateWork(host, id)
         const linked = yield* Effect.forkScoped(relay.mode === "relay" ? linkRelay(environment.id) : Effect.void)
         const project = yield* forwarded(
           environment.id,
@@ -432,6 +431,7 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         )
         // FIXME: a snapshot can already hold the repository, and `projects.clone` then leaves it as old as the snapshot
         yield* forwarded(environment.id, { method: "projects.fetch", payload: { id: project.id } }, Option.some)
+        const baseline = yield* templateWork(host, id)
         yield* Fiber.join(linked)
         const begun = yield* begin(environment, project.id)
         yield* records.patch(record.id, { phase: "ready", baseline })
