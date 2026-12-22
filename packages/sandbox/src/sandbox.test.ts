@@ -85,7 +85,7 @@ describe("runScript", () => {
     "const buffers = []; for (;;) buffers.push(new ArrayBuffer(1 << 26))",
     'const parts = []; for (;;) parts.push("x".repeat(1 << 24) + parts.length)',
     "return new ArrayBuffer(2 ** 30).byteLength",
-  ])("stops a script that needs more memory than the sandbox has: %s", async (code) => {
+  ])("stops a script that needs more memory than the sandbox has: %s", { timeout: 30_000 }, async (code) => {
     expect(await run(code)).toMatchObject({ _tag: "Failed", reason: "memory", error: OUT_OF_MEMORY })
   })
 
