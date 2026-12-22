@@ -21,6 +21,7 @@ import { useNow } from "@/hooks/use-now"
 import { useVmScreenServed } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
 import { approvalCommand } from "@/lib/approval-command"
+import type { AskingItem, WaitingSender } from "@/lib/bots"
 import { call } from "@/lib/connection"
 import { copy, locale } from "@/lib/copy"
 import { errorText } from "@/lib/error-text"
@@ -704,6 +705,134 @@ function QuestionCard({
   )
 }
 
+export function BotAskCard({ item }: { item: AskingItem }) {
+  const theme = useTheme()
+  const { busy, error, run } = useAction()
+  const [text, setText] = useState("")
+  const { question, options } = item.ask
+  const send = (reply: string) => {
+    const answer = reply.trim()
+    if (answer === "" || busy) return
+    void run(() => call("bots.answer", { projectId: item.projectId, number: item.number, question, text: answer }))
+  }
+  return (
+    <Ticket testID="bot-ask-card" accessibilityLabel={question} since={item.updatedAt}>
+      <TicketHead label={`#${item.number} ${item.title}`} since={item.updatedAt} />
+      <Text selectable style={[styles.cardBody, { color: theme.text }]}>
+        {question}
+      </Text>
+      {options.length > 0 && (
+        <View style={styles.options}>
+          {options.map((option) => (
+            <Pressable
+              key={option}
+              accessibilityRole="button"
+              accessibilityLabel={option}
+              aria-disabled={busy}
+              disabled={busy}
+              onPress={() => send(option)}
+              style={({ pressed }) => [
+                styles.option,
+                { borderColor: theme.border, backgroundColor: pressed ? theme.surfaceStrong : theme.surface },
+              ]}
+            >
+              <Text style={[styles.optionLabel, styles.grow, { color: theme.text }]}>{option}</Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
+      <View style={styles.decision}>
+        <TextInput
+          testID="bot-ask-answer"
+          accessibilityLabel={copy("bot_items_answer_label", { item: `#${item.number}` })}
+          value={text}
+          onChangeText={setText}
+          onSubmitEditing={() => send(text)}
+          editable={!busy}
+          returnKeyType="send"
+          placeholder={copy("bot_items_answer_placeholder")}
+          placeholderTextColor={theme.textMuted}
+          style={[styles.answer, styles.grow, { color: theme.text, backgroundColor: theme.surface, borderColor: theme.border }]}
+        />
+        <Button
+          testID="bot-ask-send"
+          label={copy("bot_items_send")}
+          variant="primary"
+          busy={busy}
+          disabled={text.trim() === ""}
+          onPress={() => send(text)}
+        />
+      </View>
+      {error !== null && (
+        <Text
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          numberOfLines={ASK_ERROR_LINES}
+          style={{ color: theme.danger }}
+        >
+          {error}
+        </Text>
+      )}
+    </Ticket>
+  )
+}
+
+export function BotSenderCard({ sender }: { sender: WaitingSender }) {
+  const theme = useTheme()
+  const { busy, error, run } = useAction()
+  const { projectId, connectorId, service, request } = sender
+  const target = { projectId, connectorId, senderId: request.id }
+  return (
+    <Ticket
+      testID="bot-sender-card"
+      accessibilityLabel={`${copy("bot_connection_waiting")}: ${request.name}`}
+      since={request.at}
+    >
+      <TicketHead label={copy("bot_connection_waiting")} since={request.at} />
+      <View>
+        <Text numberOfLines={1} style={[styles.cardTitle, { color: theme.text }]}>
+          {request.name}
+        </Text>
+        <Text numberOfLines={1} style={[styles.cardNote, { color: theme.textMuted }]}>
+          {service}
+        </Text>
+      </View>
+      <Text selectable numberOfLines={REQUEST_LINES} style={[styles.cardBody, { color: theme.text }]}>
+        {request.text}
+      </Text>
+      <View style={styles.decision}>
+        <Button
+          testID="bot-sender-dismiss"
+          label={copy("bot_connection_dismiss")}
+          disabled={busy}
+          onPress={() => void run(() => call("bots.forget", target))}
+          style={styles.approve}
+        />
+        <Button
+          testID="bot-sender-allow"
+          label={copy("bot_connection_allow")}
+          variant="primary"
+          busy={busy}
+          onPress={() => void run(() => call("bots.allow", { ...target, requestId: request.requestId }))}
+          style={styles.approve}
+        />
+      </View>
+      {error !== null && (
+        <Text
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          numberOfLines={ASK_ERROR_LINES}
+          style={{ color: theme.danger }}
+        >
+          {error}
+        </Text>
+      )}
+    </Ticket>
+  )
+}
+
+const REQUEST_LINES = 6
+const ASK_ERROR_LINES = 4
 const CARD_RADIUS = 16
 const CARD_PADDING = 16
 const DECISION_HEIGHT = 52
@@ -730,6 +859,7 @@ const styles = StyleSheet.create({
   cardBody: { fontSize: 15, lineHeight: 21 },
   cardNote: { fontSize: 13, lineHeight: 18 },
   shrink: { flexShrink: 1 },
+  grow: { flex: 1, minWidth: 0 },
   mono: { fontFamily: mono },
   command: {
     flexDirection: "row",
