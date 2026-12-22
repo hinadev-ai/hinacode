@@ -280,7 +280,7 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         })
       })
 
-    const pair = (host: AnyHost, id: string, relay: MachineRelay) =>
+    const pair = (host: AnyHost, id: string, use: SandboxUse, relay: MachineRelay) =>
       Effect.gen(function* () {
         const name = yield* host.nameOf(id)
         const { port, key, secret } = yield* install(host, id, use, relay, name)
@@ -294,7 +294,7 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
       })
 
     const pairMachine = (host: AnyHost, id: string, relay: MachineRelay) =>
-      pair(host, id, relay).pipe(
+      pair(host, id, "machine", relay).pipe(
         Effect.tap((environment) =>
           records.add({
             provider: host.provider,
@@ -414,7 +414,7 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         yield* requireSnapshot(input.create)
         const record = yield* startingRecord(input.create.provider, projectId)
         const { host, id } = yield* threadSandbox(input.create, record)
-        const environment = yield* pair(host, id, relay)
+        const environment = yield* pair(host, id, "thread", relay)
         yield* records.patch(record.id, { environmentId: environment.id })
         const baseline = yield* templateWork(host, id)
         const linked = yield* Effect.forkScoped(relay.mode === "relay" ? linkRelay(environment.id) : Effect.void)

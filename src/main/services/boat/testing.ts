@@ -35,6 +35,7 @@ export interface FakeBoat {
     readonly exitCode: number
   }) => void
   readonly answerScript: (including: string, stdout: string, exitCode?: number) => void
+  readonly answerScriptOnce: (including: string, stdout: string, exitCode?: number) => void
   readonly desktopCalls: () => number
   readonly dropSignedFetches: (count: number) => void
   readonly failFileReads: (count: number) => void
@@ -100,6 +101,7 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
     let savedSnapshotsRefused = false
     let machineOutput = { stdout: "", stderr: "", exitCode: 0 }
     const scriptAnswers = new Map<string, { readonly stdout: string; readonly exitCode: number }>()
+    const scriptAnswersOnce = new Map<string, { readonly stdout: string; readonly exitCode: number }>()
     const sockets = new Set<Socket>()
     let desktopCallCount = 0
     let signedDrops = 0
@@ -150,7 +152,9 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
             stderr: "",
           })
         }
-        const scripted = [...scriptAnswers].find(([including]) => command.includes(including))?.[1]
+        const [including, scripted] =
+          [...scriptAnswersOnce, ...scriptAnswers].find(([part]) => command.includes(part)) ?? []
+        if (including !== undefined) scriptAnswersOnce.delete(including)
         if (scripted !== undefined) {
           if (outMatch?.[1]) files.set(outMatch[1], Buffer.from(scripted.stdout))
           return sendJson(response, 200, {
@@ -474,6 +478,8 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
           savedSnapshotsRefused = true
         },
         answerScript: (including, stdout, exitCode = 0) => void scriptAnswers.set(including, { stdout, exitCode }),
+        answerScriptOnce: (including, stdout, exitCode = 0) =>
+          void scriptAnswersOnce.set(including, { stdout, exitCode }),
         setMachineOutput: (output) => {
           machineOutput = output
         },

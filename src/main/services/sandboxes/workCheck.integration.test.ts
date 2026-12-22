@@ -93,6 +93,49 @@ describe("work a deleted sandbox would lose", () => {
     expect(atRisk()).toEqual({ uncommitted: 0, stashes: 0, unpushed: 1 })
   })
 
+  test("a commit held only by a tag counts, and a tag that came with the clone does not", () => {
+    git(repo, "switch", "-q", "--detach")
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "release", "--allow-empty"], {
+      cwd: repo,
+      env: { ...process.env, GIT_COMMITTER_DATE: "2020-01-01T00:00:00Z" },
+    })
+    git(repo, "tag", "v1")
+    git(repo, "switch", "-q", "main")
+    git(repo, "push", "-q", "origin", "v1")
+    expect(atRisk()).toBeNull()
+    git(repo, "switch", "-q", "--detach")
+    git(repo, "commit", "-qm", "work", "--allow-empty")
+    git(repo, "tag", "wip")
+    git(repo, "switch", "-q", "main")
+    expect(atRisk()).toMatchObject({ unpushed: 1 })
+  })
+
+  test("a submodule's own commit counts although the parent pushed its pointer", () => {
+    git(root, "init", "-q", "--bare", "lib.git")
+    git(root, "clone", "-q", join(root, "lib.git"), "lib")
+    git(join(root, "lib"), "commit", "-qm", "lib", "--allow-empty")
+    git(join(root, "lib"), "push", "-q", "origin", "HEAD")
+    git(repo, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", join(root, "lib.git"), "lib")
+    const lib = join(repo, "lib")
+    git(lib, "switch", "-qc", "fix")
+    git(lib, "commit", "-qm", "work", "--allow-empty")
+    git(repo, "commit", "-qam", "bump lib")
+    git(repo, "push", "-q", "origin", "HEAD")
+    expect(atRisk()).toEqual({ uncommitted: 0, stashes: 0, unpushed: 1 })
+  })
+
+  test("a worktree of a bare repository is checked with all its branches", () => {
+    git(home, "clone", "-q", "--bare", join(root, "origin.git"), "bare.git")
+    const bare = join(home, "bare.git")
+    git(bare, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+    git(bare, "fetch", "-q", "origin")
+    expect(atRisk()).toBeNull()
+    git(bare, "worktree", "add", "-qb", "feat/z", join(home, "z"))
+    git(join(home, "z"), "commit", "-qm", "work", "--allow-empty")
+    git(join(home, "z"), "switch", "-q", "--detach", "HEAD~1")
+    expect(atRisk()).toEqual({ uncommitted: 0, stashes: 0, unpushed: 1 })
+  })
+
   test("a repository the template brought counts only once the thread changes it", () => {
     const dotfiles = join(home, ".dotfiles")
     git(home, "init", "-q", ".dotfiles")

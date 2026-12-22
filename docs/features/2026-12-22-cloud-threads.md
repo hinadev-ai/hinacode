@@ -73,9 +73,21 @@ A sandbox whose HinaCode is too old to know `threads.export`, or whose thread ca
 
 A stopped sandbox needs its thread readable too. Before HinaCode stops one, it stores that machine's answers for the thread lists and transcripts in `environment_answer` and marks the environment `asleep`. `Environments` serves those answers, also after a restart, and drops them when the machine connects. It does not dial a machine that is asleep. A change that is on its way to the machine cancels the stop.
 
+### The order of a delete
+
+1. Check for work. A worktree that is still being removed gets 15 seconds to settle.
+2. Copy the thread and its files.
+3. Put the machine to sleep here, only if the thread did not change meanwhile.
+4. Stop HinaCode on the sandbox, so no other device and no leftover process can change anything.
+5. Check for work again.
+6. Store the thread here and set the phase to `deleting` in one transaction, unless a message is waiting for the machine. Then the message wins and the sandbox starts again.
+7. Delete the machine and the sandbox.
+
+A crash after step 3 leaves a sleeping sandbox with a finished thread. The sweep wakes it and starts over.
+
 ### What counts as work that would be lost
 
-One script checks every repository under the home folder, and the project's repository and worktrees must be among them. It counts uncommitted or untracked files, stashes, and commits on no remote branch. A template can bring repositories with work of their own, so a repository in the same state as when the sandbox started does not count. A check that fails counts as work, so the sandbox is kept.
+One script checks every repository under the home folder, and the project's repository and worktrees must be among them. It counts uncommitted or untracked files, stashes, and commits on no remote branch, including those in submodules, in worktrees of a bare repository, and under a tag made on the sandbox. A template can bring repositories with work of their own, so a repository in the same state as when the sandbox started does not count. A check that fails counts as work, so the sandbox is kept.
 
 Not counted, and deleted with the sandbox: files that git ignores, files outside a repository, and scratch files that are not images. Attachments, artifacts and scratch images move with the thread.
 
@@ -90,6 +102,11 @@ boat keeps a stopped sandbox's disk for at least 14 days, then may refuse to res
 ### Taken from Orca
 
 Orca's ephemeral VMs record a VM before it exists, retry a failed cleanup from that record, share one cleanup between concurrent callers, and do not reconnect to a VM that sleeps on purpose. Those ideas are here. Its recipes, SSH targets and per-provider scripts are not, because HinaCode has two provider clients already.
+
+### Limits
+
+- A phone reaches a cloud thread through the sandbox itself, so it cannot read or wake one that is stopped. Open it on the desktop.
+- HinaCode on a sandbox that does not answer for 30 minutes is taken for broken. The sandbox is stopped and Settings > Sandboxes says why.
 
 ## Defaults
 

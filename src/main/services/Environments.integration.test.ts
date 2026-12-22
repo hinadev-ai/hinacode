@@ -1306,7 +1306,10 @@ describe("desktop environments over a flaky link", () => {
         environments.hook({
           pushed: (id, event) => Effect.sync(() => void pushed.push(`${id} ${event.type}`)),
           answered: (id, method) => Effect.sync(() => void answered.push(`${id} ${method}`)),
-          offlineMutation: (id) => Effect.sync(() => void offline.push(id)),
+          offlineMutation: (id, method) =>
+            method === "threads.archive"
+              ? Effect.fail({ message: "No room." })
+              : Effect.sync(() => void offline.push(id)),
         }),
       ),
     )
@@ -1324,6 +1327,9 @@ describe("desktop environments over a flaky link", () => {
       void forward("hooked", { method: "settings.get", payload: undefined })
       void forward("hooked", { method: "threads.update", payload: { id: "t1", title: "later" } })
       await vi.waitFor(() => expect(offline).toStrictEqual(["hooked"]))
+      expect(await forward("hooked", { method: "threads.archive", payload: { threadId: "t1" } })).toStrictEqual({
+        error: { tag: "EnvironmentOffline", message: "Not sent. No room." },
+      })
     } finally {
       await remove("hooked")
     }

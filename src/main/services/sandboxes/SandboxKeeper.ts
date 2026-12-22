@@ -7,6 +7,7 @@ import {
   Project,
   PullRequestLink,
   type SandboxKept,
+  TerminalSession,
   Thread,
   ThreadExport,
   Worktree,
@@ -19,7 +20,7 @@ import { snapshotFromDetail, watchEvents } from "../pullRequestWatch.ts"
 import { RelayAccount } from "../RelayAccount.ts"
 import { Settings } from "../Settings.ts"
 import { SourceControl } from "../SourceControl.ts"
-import { type MovedThread, ThreadTransfer } from "../ThreadTransfer.ts"
+import { type MovedThread, ThreadTransfer, ThreadTransferError } from "../ThreadTransfer.ts"
 import {
   type AnyHost,
   hostOf,
@@ -30,12 +31,21 @@ import {
 } from "./hosts.ts"
 import { folderScript } from "./folderScript.ts"
 import { type SandboxRecord, SandboxRecords } from "./records.ts"
-import { WORK_CHECK_TIMEOUT_SECONDS, workAtRisk, workCheckLines, workCheckScript } from "./workCheck.ts"
+import {
+  type RepositoryWork,
+  WORK_CHECK_TIMEOUT_SECONDS,
+  workAtRisk,
+  workCheckLines,
+  workCheckScript,
+} from "./workCheck.ts"
 
 const SWEEP_INTERVAL = "1 minute"
 const PULL_REQUEST_CHECK_MS = 3 * 60_000
 const LOST_START_MS = 10 * 60_000
+const UNREACHABLE_MS = 30 * 60_000
+const SETTLING_DOWN = Schedule.max([Schedule.spaced("5 seconds"), Schedule.recurs(3)])
 const FOLDER_TIMEOUT_SECONDS = 300
+const SERVICE_TIMEOUT_SECONDS = 60
 
 const MACHINE_LISTS = [
   "projects.list",
@@ -45,6 +55,15 @@ const MACHINE_LISTS = [
   "pullRequests.all",
   "artifacts.list",
 ] as const satisfies ReadonlyArray<RpcMethod>
+
+const PASSIVE_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
+  "fs.watch",
+  "projects.fetch",
+  "terminal.close",
+  "terminal.resize",
+  "threads.reveal",
+  "threads.warm",
+])
 
 const ENDING_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>(["threads.settle", "threads.archive"])
 
@@ -68,6 +87,7 @@ const decodeWorktrees = Schema.decodeUnknownOption(Schema.Array(Worktree))
 const decodeLinks = Schema.decodeUnknownOption(Schema.Array(PullRequestLink))
 const decodeExport = Schema.decodeUnknownOption(ThreadExport)
 const decodeList = Schema.decodeUnknownOption(Schema.Array(Schema.Unknown))
+const decodeTerminals = Schema.decodeUnknownOption(Schema.Array(TerminalSession))
 const decodeSubagents = Schema.decodeUnknownOption(Schema.Array(Subagent))
 
 const isStarted = (thread: Thread) => thread.status !== "draft"
@@ -77,7 +97,6 @@ const isFinished = (threads: ReadonlyArray<Thread>) =>
 
 const hasWorkAhead = (thread: Thread) =>
   isThreadBusy(thread.status) ||
-  thread.queue.length > 0 ||
   thread.scheduled.some(({ failure }) => failure === undefined) ||
   (!isThreadPutAway(thread) && thread.usageLimit?.reset?.autoResume === true)
 
@@ -108,6 +127,7 @@ const make = Effect.gen(function* () {
   const checkedAt = new Map<string, number>()
   const seenPullRequests = new Set<string>()
   const leftAlone = new Set<string>()
+  const unreachableSince = new Map<string, number>()
 
   const alone = <A, E, R>(environmentId: string, effect: Effect.Effect<A, E, R>) => {
     const lock = locks.get(environmentId) ?? Semaphore.makeUnsafe(1)
@@ -163,8 +183,11 @@ const make = Effect.gen(function* () {
       if (found === undefined) return
       const isAsleep = (yield* environments.sleeping).has(environmentId)
       yield* found.host.wake(found.sandboxId)
+      yield* found.host
+        .exec(found.sandboxId, "sudo systemctl start hinacode", SERVICE_TIMEOUT_SECONDS)
+        .pipe(Effect.catch((error) => Effect.logWarning("could not start HinaCode on a sandbox", error)))
       if (isAsleep) usedAt.set(environmentId, yield* Clock.currentTimeMillis)
-      leftAlone.delete(environmentId)
+      unreachableSince.delete(environmentId)
       if (found.record.kept !== null) yield* records.patch(found.record.id, { kept: null })
       yield* environments.reconnect(environmentId)
     })
@@ -213,9 +236,9 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       if (record.phase === "ready" || record.use !== "thread")
         return yield* new KeepError({ message: "HinaCode only discards sandboxes it was starting or deleting." })
+      if (record.environmentId !== null) yield* forgetMachine(record.environmentId)
       const host = yield* hostOf(hosts, record.provider)
       const sandbox = (yield* host.list).find(isOurs(record))
-      if (record.environmentId !== null) yield* forgetMachine(record.environmentId)
       if (sandbox !== undefined) {
         yield* host.remove(sandbox.id)
         yield* Effect.logInfo("deleted a thread's sandbox", sandbox.id, record.phase)
@@ -259,6 +282,8 @@ const make = Effect.gen(function* () {
   const takeThread = (environmentId: string, host: AnyHost, sandboxId: string, threadId: string) =>
     Effect.gen(function* () {
       const exported = yield* read(environmentId, "threads.export", { threadId }, decodeExport)
+      if (exported.thread.id !== threadId)
+        return yield* new KeepError({ message: "The sandbox machine answered another thread than the one asked for." })
       const folders = yield* Effect.forEach(exported.folders, (folder) =>
         Effect.gen(function* () {
           const result = yield* host.exec(sandboxId, folderScript(folder), FOLDER_TIMEOUT_SECONDS)
@@ -288,6 +313,17 @@ const make = Effect.gen(function* () {
       yield* Effect.logInfo("kept the sandbox of a finished thread", sandboxId, kept.reason)
     })
 
+  const stopHinaCode = (host: AnyHost, sandboxId: string) =>
+    Effect.flatMap(
+      host.exec(sandboxId, "sudo systemctl stop hinacode", SERVICE_TIMEOUT_SECONDS),
+      ({ exitCode, stderr }) =>
+        exitCode === 0
+          ? Effect.void
+          : Effect.fail(
+              new KeepError({ message: `HinaCode did not stop on the sandbox. ${stderr.trim().slice(-300)}` }),
+            ),
+    )
+
   const retire = (
     { record, sandboxId, host }: { record: SandboxRecord; sandboxId: string; host: AnyHost },
     threads: ReadonlyArray<Thread>,
@@ -301,7 +337,7 @@ const make = Effect.gen(function* () {
       if (started.some(({ projectId }) => folders.every(({ id }) => id !== projectId)))
         return yield* new KeepError({ message: "A thread on the sandbox works outside its repository." })
       const project = yield* localProject(record, remoteProjects)
-      const work = yield* checkWork(
+      const check = checkWork(
         host,
         sandboxId,
         [
@@ -310,12 +346,39 @@ const make = Effect.gen(function* () {
         ],
         record.baseline ?? [],
       )
-      if (work !== null) return yield* keep(record, sandboxId, host, threads, { reason: "work", ...work })
+      const keepWork = (work: RepositoryWork) => keep(record, sandboxId, host, threads, { reason: "work", ...work })
+      const before = yield* check.pipe(
+        Effect.filterOrFail(
+          (work) => work === null,
+          (work) => ({ work }),
+        ),
+        Effect.retry(SETTLING_DOWN),
+        Effect.catchIf(
+          (error) => "work" in error,
+          ({ work }) => Effect.succeed(work),
+        ),
+      )
+      if (before !== null) return yield* keepWork(before)
       const moved = yield* Effect.forEach(started, ({ id }) => takeThread(environmentId, host, sandboxId, id))
-      if (!(yield* sleep(environmentId, threads, isFinished))) return
-      const deleting = { ...record, phase: "deleting" as const }
-      const imported = yield* transfer.import(project.id, moved, records.patch(record.id, { phase: "deleting" }))
-      yield* discard(deleting).pipe(quietly("could not delete a finished thread's sandbox yet"))
+      const wasTouched = lastTouched(threads)
+      if (!(yield* sleep(environmentId, threads, (now) => isFinished(now) && lastTouched(now) === wasTouched))) return
+      yield* stopHinaCode(host, sandboxId)
+      const after = yield* check
+      if (after !== null) return yield* keepWork(after)
+      const requireNoMessage = Effect.flatMap(environments.hasWaitingMutation(environmentId), (isWaiting) =>
+        isWaiting ? Effect.fail(new ThreadTransferError({ message: "A message arrived." })) : Effect.void,
+      )
+      const imported = yield* transfer
+        .import(project.id, moved, Effect.andThen(requireNoMessage, records.patch(record.id, { phase: "deleting" })))
+        .pipe(
+          Effect.catch((error) =>
+            Effect.flatMap(environments.hasWaitingMutation(environmentId), (isWaiting) =>
+              isWaiting ? Effect.succeed(null) : Effect.fail(error),
+            ),
+          ),
+        )
+      if (imported === null) return
+      yield* discard({ ...record, phase: "deleting" }).pipe(quietly("could not delete a finished thread's sandbox yet"))
       yield* Effect.forEach(imported, (thread) => events.publish({ type: "thread.updated", thread }), { discard: true })
     }).pipe(
       Effect.catch((error) =>
@@ -327,6 +390,8 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       for (const { id: threadId } of threads.filter((thread) => isStarted(thread) && !isThreadPutAway(thread))) {
         if ((yield* read(environmentId, "backgroundTasks.list", { threadId }, decodeList)).length > 0) return true
+        const terminals = yield* read(environmentId, "terminal.list", { threadId }, decodeTerminals)
+        if (terminals.some(({ status, command }) => status === "running" && command !== null)) return true
         const subagents = yield* read(environmentId, "subagents.list", { threadId }, decodeSubagents)
         if (subagents.some(({ status }) => status === "running")) return true
       }
@@ -374,9 +439,9 @@ const make = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis
       if (now - (checkedAt.get(environmentId) ?? 0) < PULL_REQUEST_CHECK_MS) return
       checkedAt.set(environmentId, now)
-      const open = new Set(
-        (yield* threadsOf(environmentId)).filter((thread) => !isThreadPutAway(thread)).map(({ id }) => id),
-      )
+      const threads = yield* threadsOf(environmentId)
+      const open = new Set(threads.filter((thread) => !isThreadPutAway(thread)).map(({ id }) => id))
+      if (isFinished(threads)) return yield* wake(environmentId)
       const links = (yield* read(environmentId, "pullRequests.all", undefined, decodeLinks)).filter(
         ({ threadId, id }) => open.has(threadId) && !seenPullRequests.has(id),
       )
@@ -392,16 +457,37 @@ const make = Effect.gen(function* () {
       if (record.phase === "starting") return records.inHand.has(record.id) ? undefined : yield* discard(record)
       const { environmentId, sandboxId } = record
       if (environmentId === null || sandboxId === null) return
-      if (connected.has(environmentId)) return yield* tend(environmentId)
+      if (connected.has(environmentId)) {
+        leftAlone.delete(environmentId)
+        unreachableSince.delete(environmentId)
+        return yield* tend(environmentId)
+      }
       const state = listed.find(({ id }) => id === sandboxId)?.state
       if ((yield* environments.sleeping).has(environmentId)) {
         if (state === "running") return yield* alone(environmentId, stopLeftover(environmentId))
         return record.kept === null ? yield* followPullRequests(environmentId) : undefined
       }
+      if (state === "running") return yield* stopUnreachable(record, environmentId, sandboxId)
       if (state !== "stopped" || leftAlone.has(environmentId)) return
       leftAlone.add(environmentId)
       yield* wake(environmentId)
     }).pipe(quietly("could not tend a thread's sandbox"))
+
+  const stopUnreachable = (record: SandboxRecord, environmentId: string, sandboxId: string) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis
+      const since = unreachableSince.get(environmentId) ?? now
+      unreachableSince.set(environmentId, since)
+      if (now - since < UNREACHABLE_MS) return
+      leftAlone.add(environmentId)
+      yield* records.patch(record.id, {
+        kept: {
+          reason: "failed",
+          message: "HinaCode on the sandbox did not answer for 30 minutes, so it was stopped.",
+        },
+      })
+      yield* Effect.flatMap(hostOf(hosts, record.provider), (host) => host.stop(sandboxId))
+    })
 
   const stopLeftover = (environmentId: string) =>
     Effect.gen(function* () {
@@ -434,10 +520,17 @@ const make = Effect.gen(function* () {
       event.type === "thread.updated" && isThreadPutAway(event.thread) ? tendQuietly(environmentId) : Effect.void,
     answered: (environmentId, method) => {
       if (ENDING_METHODS.has(method)) return tendQuietly(environmentId)
-      if (methodKind[method] === "read") return Effect.void
+      if (methodKind[method] === "read" || PASSIVE_METHODS.has(method)) return Effect.void
       return Effect.map(Clock.currentTimeMillis, (now) => void usedAt.set(environmentId, now))
     },
-    offlineMutation: (environmentId) => wake(environmentId).pipe(quietly("could not resume a thread's sandbox")),
+    offlineMutation: (environmentId, method) =>
+      PASSIVE_METHODS.has(method)
+        ? Effect.flatMap(environments.sleeping, (sleeping) =>
+            sleeping.has(environmentId)
+              ? Effect.fail(new KeepError({ message: "The sandbox is stopped." }))
+              : Effect.void,
+          )
+        : wake(environmentId).pipe(Effect.tapError((error) => Effect.logWarning("could not resume a sandbox", error))),
   } satisfies CloudHooks)
 
   yield* Effect.schedule(sweep, Schedule.spaced(SWEEP_INTERVAL)).pipe(Effect.forkScoped)

@@ -27,7 +27,7 @@ import { PullRequests } from "./PullRequests.ts"
 import { folderScript } from "./sandboxes/folderScript.ts"
 import { Scratch } from "./Scratch.ts"
 import { Threads } from "./Threads.ts"
-import { type MovedThread, ThreadTransfer } from "./ThreadTransfer.ts"
+import { type MovedThread, ThreadTransfer, ThreadTransferError } from "./ThreadTransfer.ts"
 import { Worktrees } from "./Worktrees.ts"
 
 vi.mock("electron", () => ({
@@ -190,6 +190,53 @@ describe("a thread that moves from a sandbox to this machine", () => {
     expect(error._tag).toBe("ThreadTransferError")
     expect(await here.runPromise(Threads.use((threads) => threads.list))).toEqual([])
     expect(await here.runPromise(Messages.use((messages) => messages.list(threadId)))).toEqual([])
+  })
+
+  it("leaves another thread's files alone when an id resembles it", async () => {
+    const { local, folder } = await here.runPromise(
+      Effect.gen(function* () {
+        const local = yield* Threads.use((threads) =>
+          threads.create({ projectId: localProject, title: "Mine", provider: "claude", model: "claude-model" }),
+        )
+        return { local, folder: yield* Scratch.use((scratch) => scratch.ensure(local)) }
+      }),
+    )
+    writeFileSync(join(folder, "notes.md"), "mine")
+    const imposter = {
+      ...moved,
+      exported: { ...moved.exported, thread: { ...moved.exported.thread, id: `local-${local.id}` } },
+    }
+    const error = await here.runPromise(
+      Effect.flip(ThreadTransfer.use((transfer) => transfer.import(localProject, [imposter], Effect.void))),
+    )
+    expect(error.message).toContain("unsafe")
+    expect(readFileSync(join(folder, "notes.md"), "utf8")).toBe("mine")
+  })
+
+  it("puts every message and link on the moved thread, whatever thread they name", async () => {
+    const foreign = {
+      ...moved,
+      exported: {
+        ...moved.exported,
+        messages: moved.exported.messages.map((message) => ({ ...message, threadId: "someone-else" })),
+        pullRequests: moved.exported.pullRequests.map((link) => ({ ...link, threadId: "someone-else" })),
+      },
+    }
+    await here.runPromise(
+      Effect.flip(
+        ThreadTransfer.use((transfer) =>
+          transfer.import(
+            localProject,
+            [foreign],
+            Effect.gen(function* () {
+              expect(yield* Effect.orDie(Messages.use((messages) => messages.list(threadId)))).toHaveLength(2)
+              expect(yield* Effect.orDie(PullRequests.use((links) => links.list(threadId)))).toHaveLength(1)
+              return yield* new ThreadTransferError({ message: "roll back" })
+            }) as never,
+          ),
+        ),
+      ),
+    )
   })
 
   it("reads the same after the sandbox is gone, with its files, pull request and artifact", async () => {

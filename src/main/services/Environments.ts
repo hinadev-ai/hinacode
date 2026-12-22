@@ -66,7 +66,10 @@ export interface ForwardedCall {
 export interface CloudHooks {
   readonly pushed: (environmentId: string, event: PushEvent) => Effect.Effect<void>
   readonly answered: (environmentId: string, method: RpcMethod) => Effect.Effect<void>
-  readonly offlineMutation: (environmentId: string) => Effect.Effect<void>
+  readonly offlineMutation: (
+    environmentId: string,
+    method: RpcMethod,
+  ) => Effect.Effect<void, { readonly message: string }>
 }
 
 export class Environments extends Context.Service<
@@ -94,6 +97,7 @@ export class Environments extends Context.Service<
       isStillAtRest: (answers: ReadonlyArray<unknown>) => boolean,
     ) => Effect.Effect<boolean, PersistenceError>
     readonly sleeping: Effect.Effect<ReadonlySet<string>>
+    readonly hasWaitingMutation: (id: string) => Effect.Effect<boolean>
     readonly forward: (environmentId: string, call: ForwardedCall) => Effect.Effect<RpcEnvelope<unknown>>
     readonly gather: (call: ForwardedCall) => Effect.Effect<ReadonlyArray<unknown>>
     readonly owner: (entity: Entity, id: string) => string | undefined
@@ -577,6 +581,24 @@ const make = Effect.gen(function* () {
       ),
     )
   }
+
+  const isWaiting = (cloud: Cloud, call: Pending) => cloud.live === null && cloud.outbox.has(call.id)
+
+  const startWaiting = (cloud: Cloud, call: Pending) =>
+    Effect.sync(() => {
+      if (isWaiting(cloud, call) && call.offlineSince === null) startOfflineTimer(cloud, call)
+    })
+
+  const wakeFor = (cloud: Cloud, call: Pending) =>
+    hooks.offlineMutation(cloud.environment.id, call.method).pipe(
+      Effect.andThen(startWaiting(cloud, call)),
+      Effect.catch(({ message }) =>
+        Effect.sync(() => {
+          if (isWaiting(cloud, call))
+            settle(cloud, call, { error: { tag: "EnvironmentOffline", message: `Not sent. ${message}` } })
+        }),
+      ),
+    )
 
   const failAll = (cloud: Cloud, envelope: RpcEnvelope<unknown>) => {
     for (const call of cloud.outbox.values()) settle(cloud, call, envelope)
@@ -1142,7 +1164,9 @@ const make = Effect.gen(function* () {
         Effect.tapError(() => reconnect(id)),
       )
       yield* setStatus(cloud, "offline")
-      return true
+      if (!hasUnansweredMutation(cloud)) return true
+      yield* reconnect(id)
+      return false
     })
 
   const forward = (environmentId: string, { method, payload }: ForwardedCall) =>
@@ -1169,8 +1193,7 @@ const make = Effect.gen(function* () {
         if (call.key !== undefined) cloud.mutationsSent++
         if (cloud.live !== null) send(cloud.live, call)
         else {
-          startOfflineTimer(cloud, call)
-          if (call.key !== undefined) runFork(hooks.offlineMutation(environmentId))
+          runFork(call.key === undefined ? startWaiting(cloud, call) : wakeFor(cloud, call))
         }
         return Effect.sync(() => {
           pauseOfflineTimer(call)
@@ -1247,6 +1270,11 @@ const make = Effect.gen(function* () {
     reconnect,
     reconnectAll,
     sleep,
+    hasWaitingMutation: (id) =>
+      Effect.sync(() => {
+        const cloud = clouds.get(id)
+        return cloud !== undefined && hasUnansweredMutation(cloud)
+      }),
     sleeping: Effect.sync(() => new Set([...clouds].flatMap(([id, cloud]) => (cloud.asleep ? [id] : [])))),
     forward,
     gather,

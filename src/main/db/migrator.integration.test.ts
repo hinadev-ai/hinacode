@@ -6,6 +6,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Cause, Effect, Exit, String } from "effect"
 import { Migrator, SqlClient } from "effect/sql"
 import { layer } from "./client.ts"
+import sandboxMachine from "./migrations/0064_sandbox_machine.ts"
 import botItemRemoteTarget from "./migrations/0068_bot_item_remote_target.ts"
 import init from "./migrations/0001_init.ts"
 import automations from "./migrations/0002_automations.ts"
@@ -166,6 +167,34 @@ describe("runMigrations", () => {
       yield* botItemRemoteTarget
       expect(yield* sql`SELECT target_thread_id FROM bot_item`).toStrictEqual([{ targetThreadId: threadId }])
       yield* sql`UPDATE bot_item SET target_thread_id = ${"elsewhere"}`
+    }).pipe(Effect.provide(freshDatabase())),
+  )
+
+  it.effect("migration 69 keeps each sandbox with its machine, as one that is ready", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`DROP TABLE sandbox_machine`
+      yield* sql`DROP TABLE environment_answer`
+      yield* sql`ALTER TABLE environment DROP COLUMN asleep`
+      yield* sandboxMachine
+      for (const [id, use] of [
+        ["env-1", "thread"],
+        ["env-2", "machine"],
+      ] as const) {
+        yield* sql`INSERT INTO environment ${sql.insert({ id, name: id, host: "h", port: 443, createdAt: "2026-12-01T00:00:00.000Z" })}`
+        yield* sql`INSERT INTO sandbox_machine ${sql.insert({ environmentId: id, provider: "boat", sandboxId: `sb-${id}`, use })}`
+      }
+      yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 69`
+
+      yield* runMigrations
+
+      expect(
+        yield* sql`SELECT id, sandbox_id, environment_id, use, phase, kept FROM sandbox_machine ORDER BY id`,
+      ).toStrictEqual([
+        { id: "env-1", sandboxId: "sb-env-1", environmentId: "env-1", use: "thread", phase: "ready", kept: null },
+        { id: "env-2", sandboxId: "sb-env-2", environmentId: "env-2", use: "machine", phase: "ready", kept: null },
+      ])
+      expect(yield* sql`SELECT asleep FROM environment`).toStrictEqual([{ asleep: 0 }, { asleep: 0 }])
     }).pipe(Effect.provide(freshDatabase())),
   )
 

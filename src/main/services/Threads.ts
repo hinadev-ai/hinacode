@@ -691,8 +691,7 @@ const make = Effect.gen(function* () {
         usageLimit: null,
         sortIndex: next,
         snoozedUntil: null,
-        queue: [],
-        scheduled: [],
+        scheduled: moved.scheduled.filter(({ failure }) => failure !== undefined),
       }
       const row = yield* encodeRow(thread).pipe(Effect.mapError(failed))
       yield* sql`INSERT INTO thread ${sql.insert(row)}`.pipe(Effect.mapError(failed))

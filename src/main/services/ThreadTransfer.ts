@@ -3,7 +3,7 @@ import { mkdir, rename, rm } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { Context, Effect, Layer, Schema } from "effect"
 import { SqlClient } from "effect/sql"
-import { Message, type Thread, type ThreadExport } from "../../shared/domain.ts"
+import { Message, Thread, type ThreadExport } from "../../shared/domain.ts"
 import { Artifacts } from "./Artifacts.ts"
 import { Attachments } from "./Attachments.ts"
 import type { NotFoundError, PersistenceError } from "./errors.ts"
@@ -35,14 +35,21 @@ export class ThreadTransfer extends Context.Service<
     readonly import: (
       projectId: string,
       moved: ReadonlyArray<MovedThread>,
-      alongside: Effect.Effect<void, PersistenceError>,
+      alongside: Effect.Effect<void, PersistenceError | ThreadTransferError>,
     ) => Effect.Effect<ReadonlyArray<Thread>, ThreadTransferError>
   }
 >()("hinacode/ThreadTransfer") {}
 
-const SAFE_ID = /^[\w-]+$/
+const SAFE_ID = /^(?:[0-9a-zA-Z_]+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/
 
-const decodeMessages = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Message)))
+const Texts = Schema.Struct({
+  messages: Schema.Array(Message),
+  queue: Thread.fields.queue,
+  scheduled: Thread.fields.scheduled,
+})
+const decodeTexts = Schema.decodeUnknownEffect(Schema.fromJsonString(Texts))
+
+const isNamesake = (a: string, b: string) => a === b || a.endsWith(`-${b}`) || b.endsWith(`-${a}`)
 
 const parentsFirst = (moved: ReadonlyArray<MovedThread>) => {
   const depth = ({ exported: { thread } }: MovedThread): number => {
@@ -100,9 +107,16 @@ const make = Effect.gen(function* () {
       ])
       if (ids.some((id) => !SAFE_ID.test(id)))
         return yield* new ThreadTransferError({ message: "The machine answered an unsafe thread id." })
-      const here = new Set((yield* threads.list).map(({ id }) => id))
-      if (moved.some(({ exported }) => here.has(exported.thread.id)))
+      const here = yield* threads.list
+      if (moved.some(({ exported }) => here.some(({ id }) => isNamesake(id, exported.thread.id))))
         return yield* new ThreadTransferError({ message: "This machine already has a thread with that id." })
+      const mine = new Map((yield* artifacts.list).map((artifact) => [artifact.id, artifact.threadId]))
+      for (const { exported } of moved)
+        for (const { path } of exported.folders.filter(({ kind }) => kind === "artifact")) {
+          const owner = mine.get(basename(path))
+          if (owner !== undefined && owner !== exported.thread.id)
+            return yield* new ThreadTransferError({ message: "This machine already has an artifact with that id." })
+        }
     })
 
   const unpack = (target: string, tar: Uint8Array) =>
@@ -125,65 +139,80 @@ const make = Effect.gen(function* () {
       Effect.mapError((error) => new ThreadTransferError({ message: `Cannot store ${target}: ${error.message}` })),
     )
 
-  const relocated = (list: ThreadExport["messages"], paths: ReadonlyArray<readonly [string, string]>) =>
-    paths.length === 0
-      ? Effect.succeed(list)
-      : decodeMessages(
-          paths.reduce(
-            (text, [from, to]) => text.replaceAll(JSON.stringify(from).slice(1, -1), JSON.stringify(to).slice(1, -1)),
-            JSON.stringify(list),
-          ),
-        ).pipe(Effect.mapError((error) => new ThreadTransferError({ message: `Cannot read a message: ${error}` })))
+  const relocated = (texts: typeof Texts.Type, paths: ReadonlyArray<readonly [string, string]>) =>
+    decodeTexts(
+      paths.reduce(
+        (text, [from, to]) => text.replaceAll(JSON.stringify(from).slice(1, -1), JSON.stringify(to).slice(1, -1)),
+        JSON.stringify(texts),
+      ),
+    ).pipe(Effect.mapError((error) => new ThreadTransferError({ message: `Cannot read a message: ${error}` })))
 
-  const importThreads = (
-    projectId: string,
-    moved: ReadonlyArray<MovedThread>,
-    alongside: Effect.Effect<void, PersistenceError>,
-  ) =>
+  const requireOwnArtifacts = (moved: ReadonlyArray<MovedThread>) =>
+    Effect.gen(function* () {
+      const owners = new Map((yield* artifacts.list).map((artifact) => [artifact.id, artifact.threadId]))
+      for (const { exported } of moved)
+        for (const { path } of exported.folders.filter(({ kind }) => kind === "artifact"))
+          if (owners.get(basename(path)) !== exported.thread.id)
+            return yield* new ThreadTransferError({ message: `Artifact ${basename(path)} is not the thread's own.` })
+    })
+
+  const importThreads: (typeof ThreadTransfer.Service)["import"] = (projectId, moved, alongside) =>
     Effect.gen(function* () {
       yield* refuseStrangers(moved)
-      const ready = yield* Effect.forEach(parentsFirst(moved), ({ exported, folders }) =>
-        Effect.gen(function* () {
-          const paths = yield* Effect.forEach(folders, ({ folder, tar }) =>
-            Effect.gen(function* () {
-              const target = yield* localFolder(exported.thread, folder)
-              if (folder.kind !== "artifact" || !existsSync(target)) yield* unpack(target, tar)
-              return [folder.path, target] as const
-            }),
-          )
-          const head = exported.worktree?.head ?? null
-          return {
-            exported,
-            messages: yield* relocated(exported.messages, paths),
-            hasHead: head !== null && (yield* worktrees.fetchCommit(projectId, head)),
-          }
-        }),
-      )
-      return yield* Effect.forEach(
-        ready,
-        ({ exported: { thread, worktree, pullRequests: links }, messages, hasHead }) =>
+      const stored: Array<string> = []
+      return yield* Effect.gen(function* () {
+        const ready = yield* Effect.forEach(parentsFirst(moved), ({ exported, folders }) =>
           Effect.gen(function* () {
-            if (hasHead && worktree !== null && worktree.head !== null)
-              yield* worktrees.adoptRemoved({ ...worktree.worktree, projectId }, worktree.head)
-            const adopted = yield* threads.adopt({
-              ...thread,
-              projectId,
-              worktreeId: hasHead ? (worktree?.worktree.id ?? null) : null,
-            })
-            yield* insertMessages(messages)
-            yield* pullRequests.adopt(links)
-            return adopted
+            const paths = yield* Effect.forEach(folders, ({ folder, tar }) =>
+              Effect.gen(function* () {
+                const target = yield* localFolder(exported.thread, folder)
+                stored.push(target)
+                yield* unpack(target, tar)
+                return [folder.path, target] as const
+              }),
+            )
+            const head = exported.worktree?.head ?? null
+            const { queue, scheduled } = exported.thread
+            return {
+              exported,
+              ...(yield* relocated({ messages: exported.messages, queue, scheduled }, paths)),
+              hasHead: head !== null && (yield* worktrees.fetchCommit(projectId, head)),
+            }
           }),
-      ).pipe(
-        Effect.tap(() => alongside),
-        sql.withTransaction,
+        )
+        yield* requireOwnArtifacts(moved)
+        return yield* Effect.forEach(
+          ready,
+          ({ exported: { thread, worktree, pullRequests: links }, messages, queue, scheduled, hasHead }) =>
+            Effect.gen(function* () {
+              if (hasHead && worktree !== null && worktree.head !== null)
+                yield* worktrees.adoptRemoved({ ...worktree.worktree, projectId }, worktree.head)
+              const adopted = yield* threads.adopt({
+                ...thread,
+                projectId,
+                worktreeId: hasHead ? (worktree?.worktree.id ?? null) : null,
+                queue,
+                scheduled,
+              })
+              yield* insertMessages(thread.id, messages)
+              yield* pullRequests.adopt(thread.id, links)
+              return adopted
+            }),
+        ).pipe(
+          Effect.tap(() => alongside),
+          sql.withTransaction,
+        )
+      }).pipe(
+        Effect.onError(() =>
+          Effect.promise(() => Promise.all(stored.map((path) => rm(path, { recursive: true, force: true })))),
+        ),
       )
     }).pipe(Effect.mapError(({ message }) => new ThreadTransferError({ message })))
 
-  const insertMessages = (list: ThreadExport["messages"]) =>
+  const insertMessages = (threadId: string, list: ThreadExport["messages"]) =>
     Effect.forEach(
       list,
-      (message) => messages.insert({ ...message, completedAt: message.completedAt ?? message.createdAt }),
+      (message) => messages.insert({ ...message, threadId, completedAt: message.completedAt ?? message.createdAt }),
       {
         discard: true,
       },

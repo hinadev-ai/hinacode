@@ -6,36 +6,40 @@ const DONE = "hinacode-work-check-done"
 
 export const workCheckScript = (required: ReadonlyArray<string>) => `set -uo pipefail
 export GIT_OPTIONAL_LOCKS=0
+seen=$(mktemp -d) || exit 1
+trap 'rm -rf "$seen"' EXIT
 check() {
   cd "$1" || return 1
-  local head= branches= stashes=0 status unpushed print
+  local bare common known head= since= status= stashes= commits unpushed print
+  bare=$(git rev-parse --is-bare-repository) || return 1
+  common=$(cd "$(git rev-parse --git-common-dir)" && pwd -P) || return 1
+  known="$seen/$(printf '%s' "$common" | sha1sum | cut -d' ' -f1)"
+  if [ ! -e "$known" ]; then
+    : > "$known" || return 1
+    if git rev-parse -q --verify refs/stash >/dev/null; then stashes=$(git reflog show refs/stash) || return 1; fi
+  fi
   if git rev-parse -q --verify HEAD >/dev/null; then head=HEAD; fi
-  if [ -d .git ]; then
-    branches=--branches
-    stashes=$(git stash list | wc -l) || return 1
-  elif git symbolic-ref -q HEAD >/dev/null; then
-    head=
-  fi
-  status=$(git status --porcelain=v1 --untracked-files=all) || return 1
-  if [ -n "$head$branches" ]; then
-    unpushed=$(git rev-list $branches $head --not --remotes) || return 1
-  else
-    unpushed=
-  fi
+  if [ -e "$common/description" ]; then since="--since=@$(stat -c %Y "$common/description")"; fi
+  if [ "$bare" = false ]; then status=$(git status --porcelain=v1 --untracked-files=all) || return 1; fi
+  commits=$({ git rev-list --branches $head --not --remotes && git rev-list $since --tags --not --remotes; } | sort -u) || return 1
+  unpushed=$(printf '%s\\n' "$commits" | comm -23 - "$known") || return 1
+  printf '%s\\n' "$commits" | sort -u -o "$known" - "$known" || return 1
   print=$({
-    printf '%s\\n%s\\n' "$status" "$unpushed"
-    git stash list
+    printf '%s\\n%s\\n%s\\n' "$status" "$unpushed" "$stashes"
     if [ -n "$status" ]; then
-      if git rev-parse -q --verify HEAD >/dev/null; then git diff --binary HEAD; else git diff --binary --cached; fi
+      if [ -n "$head" ]; then git diff --binary HEAD; else git diff --binary --cached; fi
       git ls-files -z --others --exclude-standard | xargs -0r cat --
     fi
   } | sha1sum | cut -d' ' -f1) || return 1
-  printf '%s\\t%s\\t%s\\t%s\\t%s\\n' "$(printf '%s' "$status" | grep -c '')" "$stashes" "$(printf '%s' "$unpushed" | grep -c '')" "$print" "$1"
+  printf '%s\\t%s\\t%s\\t%s\\t%s\\n' "$(printf '%s' "$status" | grep -c '')" "$(printf '%s' "$stashes" | grep -c '')" "$(printf '%s' "$unpushed" | grep -c .)" "$print" "$1"
 }
 repos=$({
 ${required.map((path) => `  (cd ${quote(path)} && pwd -P) || exit 1`).join("\n")}
-  find "$HOME" -maxdepth 7 \\( -name node_modules -o -path "$HOME/.cache" -o -path "$HOME/.hinacode/scratch" \\) -prune -o -name .git -print -prune 2>/dev/null |
-    while IFS= read -r git; do (cd "$(dirname "$git")" && pwd -P); done
+  find "$HOME" -maxdepth 7 \\( -name node_modules -o -path "$HOME/.cache" -o -path "$HOME/.hinacode/scratch" \\) -prune -o \\( -name .git -o -name '*.git' -type d \\) -print -prune 2>/dev/null |
+    while IFS= read -r git; do
+      case "$git" in */.git) git=$(dirname "$git") ;; *) [ -e "$git/HEAD" ] || continue ;; esac
+      (cd "$git" && pwd -P)
+    done
 }) || exit 1
 while IFS= read -r repo; do
   [ -n "$repo" ] || continue
