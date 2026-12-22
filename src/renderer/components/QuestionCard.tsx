@@ -1,6 +1,7 @@
 import { type FormEvent, type MouseEvent, startTransition, useActionState, useId } from "react"
 import { m as Motion } from "motion/react"
 import type { Question, QuestionAnswers, QuestionRequest } from "../../shared/agent.ts"
+import { answerText } from "../../shared/questions.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { callPromise } from "../lib/rpc.ts"
 import { m } from "../paraglide/messages.js"
@@ -69,14 +70,6 @@ export function PostedQuestionsCard({
     />
   )
 }
-
-export const answerText = (questions: ReadonlyArray<Question>, answers: QuestionAnswers) =>
-  questions
-    .map((question) => {
-      const answer = Object.hasOwn(answers, question.id) ? answers[question.id] : undefined
-      return `${question.question}\n${answer?.join(", ") ?? "(skipped)"}`
-    })
-    .join("\n\n")
 
 function QuestionCard({
   id,
