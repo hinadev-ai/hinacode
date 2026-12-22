@@ -435,7 +435,7 @@ describe("Sandboxes on boat", () => {
     })
   })
 
-  it.each(["projects.clone", "threads.draft"] as const)(
+  it.each(["projects.clone", "projects.fetch", "threads.draft"] as const)(
     "removes a thread's sandbox and its machine when %s fails",
     async (method) => {
       await withFake(async (fake) => {
@@ -470,7 +470,7 @@ describe("Sandboxes on boat", () => {
         name: "app",
         setupScript: "pnpm i",
       })
-      expect(cloud.forwarded[1]).toEqual({ method: "threads.draft", payload: { projectId: "project-2" } })
+      expect(cloud.forwarded[2]).toEqual({ method: "threads.draft", payload: { projectId: "project-2" } })
       expect(draft).toMatchObject({ id: "draft-2", projectId: "project-2" })
       expect(cloud.removed).toEqual([])
       expect(fake.sandboxIds()).toEqual(["sb-created-1"])
@@ -500,6 +500,7 @@ describe("Sandboxes on boat", () => {
       ])
       expect(cloud.forwarded).toMatchObject([
         { method: "projects.clone", payload: { repository: { owner: "acme", name: "app" }, setupScript: "pnpm i" } },
+        { method: "projects.fetch", payload: { id: "project-2" } },
         {
           method: "threads.create",
           payload: { projectId: "project-2", title: "Fix login", createdBy: "thread:bot-1" },
