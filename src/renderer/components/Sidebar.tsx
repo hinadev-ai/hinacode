@@ -209,11 +209,11 @@ export function Sidebar({
               <SidebarTabTrigger value="threads" icon={ChatIcon} label={m.sidebar_tab_threads()} />
             </TabsList>
             <Link to="/settings" search={{ page: "routines" }} className={cn(sidebarTabClass, "flex items-center")}>
-              <BoltIcon aria-hidden className="shrink-0" />
+              <BoltIcon aria-hidden className="size-4 shrink-0" />
               <span className="truncate">{m.settings_routines()}</span>
             </Link>
             <Link to="/pull-requests" className={cn(sidebarTabClass, "flex items-center")}>
-              <RiGitPullRequestLine aria-hidden className="shrink-0" />
+              <RiGitPullRequestLine aria-hidden className="size-4 shrink-0" />
               <span className="truncate">{m.pr_page_title()}</span>
             </Link>
           </div>
