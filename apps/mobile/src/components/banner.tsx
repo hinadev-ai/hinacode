@@ -1,12 +1,24 @@
 import { useEffect, useState } from "react"
 import { AccessibilityInfo, Pressable, StyleSheet, Text, View } from "react-native"
+import { GestureDetector, usePanGesture } from "react-native-gesture-handler"
+import Animated, {
+  cancelAnimation,
+  Extrapolation,
+  interpolate,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+} from "react-native-reanimated"
+import { scheduleOnRN } from "react-native-worklets"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { Icon, type IconName } from "@/components/icon"
 import { Button, IconButton } from "@/components/ui"
-import { duration } from "@/constants/motion"
+import { duration, project, rubberband } from "@/constants/motion"
 import { HIT, type Palette, radius } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
+import { impactLight } from "@/lib/haptics"
 import { motion } from "@/lib/motion"
 import type { AlertKind } from "@/lib/thread-alerts"
 
@@ -27,6 +39,8 @@ const icons: Record<AlertKind, { name: IconName; color: keyof Palette }> = {
 }
 
 const RISE = 16
+const DISMISS_SHARE = 0.4
+const DOWN_RESISTANCE = 24
 
 export function Banner({
   notice,
@@ -45,27 +59,36 @@ export function Banner({
         { paddingTop: insets.top + 8, paddingLeft: insets.left + 12, paddingRight: insets.right + 12 },
       ]}
     >
-      {notice !== null && <Card key={notice.id} notice={notice} onOpen={onOpen} onDismiss={onDismiss} />}
+      {notice !== null && (
+        <Card key={notice.id} notice={notice} topInset={insets.top + 8} onOpen={onOpen} onDismiss={onDismiss} />
+      )}
     </View>
   )
 }
 
 function Card({
   notice,
+  topInset,
   onOpen,
   onDismiss,
 }: {
   notice: BannerNotice
+  topInset: number
   onOpen: (threadId: string) => void
   onDismiss: () => void
 }) {
   const theme = useTheme()
+  const reduced = useReducedMotion()
   const [pressed, setPressed] = useState(false)
   const [focused, setFocused] = useState(false)
-  const held = pressed || focused
+  const [dragging, setDragging] = useState(false)
+  const held = pressed || focused || dragging
   const holdWhileFocused = { onFocus: () => setFocused(true), onBlur: () => setFocused(false) }
   const { kind, title, body, threadId } = notice
   const icon = icons[kind]
+  const dragY = useSharedValue(0)
+  const startY = useSharedValue(0)
+  const cardHeight = useSharedValue(64)
 
   useEffect(() => {
     AccessibilityInfo.announceForAccessibility(`${title}. ${body}`)
@@ -82,45 +105,104 @@ function Card({
     onDismiss()
   }
 
+  const drag = usePanGesture({
+    activeOffsetY: [-10, 10],
+    onActivate: () => {
+      "worklet"
+      cancelAnimation(dragY)
+      startY.set(dragY.get())
+      scheduleOnRN(setDragging, true)
+    },
+    onUpdate: (event) => {
+      "worklet"
+      const next = startY.get() + event.translationY
+      dragY.set(next > 0 ? rubberband(next, DOWN_RESISTANCE) : next)
+    },
+    onDeactivate: (event) => {
+      "worklet"
+      const projected = dragY.get() + project(event.velocityY)
+      if (!event.canceled && projected < -cardHeight.get() * DISMISS_SHARE) {
+        if (reduced) {
+          scheduleOnRN(onDismiss)
+          return
+        }
+        const dismissY = -(cardHeight.get() + topInset + RISE)
+        dragY.set(
+          withSpring(
+            dismissY,
+            { duration: duration.base, dampingRatio: 1, velocity: event.velocityY, overshootClamping: true },
+            (finished) => {
+              if (finished) scheduleOnRN(onDismiss)
+            },
+          ),
+        )
+      } else {
+        if (dragY.get() < 0) scheduleOnRN(impactLight)
+        dragY.set(reduced ? 0 : withSpring(0, { duration: duration.sheet, dampingRatio: 0.8, velocity: event.velocityY }))
+      }
+    },
+    onFinalize: () => {
+      "worklet"
+      scheduleOnRN(setDragging, false)
+    },
+  })
+
+  const dragStyle = useAnimatedStyle(() => {
+    const dismissY = -(cardHeight.get() + topInset + RISE)
+    return {
+      transform: [{ translateY: dragY.get() }],
+      opacity: interpolate(dragY.get(), [dismissY, 0], [0, 1], Extrapolation.CLAMP),
+    }
+  })
+
   return (
     <motion.View
       initial={{ opacity: 0, y: -RISE }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -RISE / 2, transition: { duration: duration.fast } }}
-      style={[styles.card, { backgroundColor: theme.background, borderColor: theme.border }]}
+      style={styles.slot}
     >
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`${title}. ${body}`}
-        onPress={open}
-        onPressIn={() => setPressed(true)}
-        onPressOut={() => setPressed(false)}
-        {...holdWhileFocused}
-        style={styles.content}
-      >
-        <Icon name={icon.name} size={20} color={theme[icon.color]} />
-        <View style={styles.text}>
-          <Text numberOfLines={1} style={[styles.title, { color: theme.text }]}>
-            {title}
-          </Text>
-          <Text numberOfLines={2} style={[styles.body, { color: theme.textMuted }]}>
-            {body}
-          </Text>
-        </View>
-      </Pressable>
-      <Button
-        label={copy("mobile_notify_open")}
-        onPress={open}
-        hitSlop={4}
-        style={styles.open}
-        {...holdWhileFocused}
-      />
-      <IconButton
-        icon="Close"
-        accessibilityLabel={copy("mobile_notify_dismiss")}
-        onPress={onDismiss}
-        {...holdWhileFocused}
-      />
+      <GestureDetector gesture={drag}>
+        <Animated.View
+          onLayout={(event) => {
+            cardHeight.set(event.nativeEvent.layout.height)
+          }}
+          style={[styles.card, { backgroundColor: theme.background, borderColor: theme.border }, dragStyle]}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${title}. ${body}`}
+            onPress={open}
+            onPressIn={() => setPressed(true)}
+            onPressOut={() => setPressed(false)}
+            {...holdWhileFocused}
+            style={styles.content}
+          >
+            <Icon name={icon.name} size={20} color={theme[icon.color]} />
+            <View style={styles.text}>
+              <Text numberOfLines={1} style={[styles.title, { color: theme.text }]}>
+                {title}
+              </Text>
+              <Text numberOfLines={2} style={[styles.body, { color: theme.textMuted }]}>
+                {body}
+              </Text>
+            </View>
+          </Pressable>
+          <Button
+            label={copy("mobile_notify_open")}
+            onPress={open}
+            hitSlop={4}
+            style={styles.open}
+            {...holdWhileFocused}
+          />
+          <IconButton
+            icon="Close"
+            accessibilityLabel={copy("mobile_notify_dismiss")}
+            onPress={onDismiss}
+            {...holdWhileFocused}
+          />
+        </Animated.View>
+      </GestureDetector>
     </motion.View>
   )
 }
@@ -135,9 +217,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     pointerEvents: "box-none",
   },
+  slot: { width: "100%", maxWidth: 560 },
   card: {
     width: "100%",
-    maxWidth: 560,
     flexDirection: "row",
     alignItems: "center",
     gap: 4,

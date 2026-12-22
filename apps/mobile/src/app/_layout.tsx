@@ -2,6 +2,8 @@ import { DarkTheme, DefaultTheme, enableLegacyHeaderAppearance, Stack, ThemeProv
 import { StatusBar } from "expo-status-bar"
 import { type ReactNode, useEffect } from "react"
 import { Appearance, Platform, StyleSheet, View } from "react-native"
+import { GestureHandlerRootView } from "react-native-gesture-handler"
+import { useReducedMotion } from "react-native-reanimated"
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import { ConnectionProvider } from "@/components/connection-provider"
 import { largeTitle } from "@/components/glass"
@@ -32,31 +34,34 @@ export default function RootLayout() {
   }, [appearance])
 
   return (
-    <ThemeProvider
-      value={{
-        ...base,
-        colors: {
-          ...base.colors,
-          primary: theme.primary,
-          background: theme.background,
-          card: theme.background,
-          text: theme.text,
-          border: theme.border,
-        },
-      }}
-    >
-      <StatusBar style={scheme === "dark" ? "light" : "dark"} />
-      <ConnectionProvider>
-        <Routes />
-        <Notifier />
-      </ConnectionProvider>
-    </ThemeProvider>
+    <GestureHandlerRootView style={styles.detail}>
+      <ThemeProvider
+        value={{
+          ...base,
+          colors: {
+            ...base.colors,
+            primary: theme.primary,
+            background: theme.background,
+            card: theme.background,
+            text: theme.text,
+            border: theme.border,
+          },
+        }}
+      >
+        <StatusBar style={scheme === "dark" ? "light" : "dark"} />
+        <ConnectionProvider>
+          <Routes />
+          <Notifier />
+        </ConnectionProvider>
+      </ThemeProvider>
+    </GestureHandlerRootView>
   )
 }
 
 function Routes() {
   const paired = useConnection((state) => state.paired)
   const split = useSplitLayout() && paired
+  const reduced = useReducedMotion()
   const rail = measureSideRail(useSafeAreaInsets())
   return (
     <SideRailContext value={rail}>
@@ -64,7 +69,11 @@ function Routes() {
         {split && <ThreadSidebar />}
         <View style={styles.detail}>
           <Stack
-            screenOptions={{ headerShadowVisible: false, headerBackButtonDisplayMode: "minimal" }}
+            screenOptions={{
+              headerShadowVisible: false,
+              headerBackButtonDisplayMode: "minimal",
+              animation: reduced ? "fade" : "default",
+            }}
             screenLayout={SideSafeArea}
           >
             <Stack.Protected guard={paired}>
