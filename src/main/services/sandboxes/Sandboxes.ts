@@ -3,8 +3,9 @@ import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { Clock, Context, Duration, Effect, Exit, Layer, Option, Schema } from "effect"
 import { SqlClient, SqlSchema } from "effect/sql"
-import type { PushEvent, RpcMethod } from "../../../shared/contract.ts"
+import type { PushEvent, RpcMethod, RpcRequest } from "../../../shared/contract.ts"
 import {
+  BOAT_SHARE_CODE_PREFIX,
   type Environment,
   Project,
   RelayStatus,
@@ -15,6 +16,7 @@ import {
   type SandboxMachineConnect,
   SandboxProvider,
   type SandboxRef,
+  type SandboxSettings,
   type SandboxSnapshotSave,
   type SandboxThread,
   SandboxUse,
@@ -32,8 +34,10 @@ import {
 } from "../Environments.ts"
 import { skillEntries } from "../boat/skills.ts"
 import { encodeTar } from "../tinyVm/tar.ts"
-import { type PersistenceError, persistence } from "../errors.ts"
+import { type NotFoundError, type PersistenceError, persistence } from "../errors.ts"
+import { Projects } from "../Projects.ts"
 import { RelayAccount } from "../RelayAccount.ts"
+import { Settings } from "../Settings.ts"
 import {
   type AnyHost,
   hostOf,
@@ -70,6 +74,37 @@ const ThreadEnd = Schema.Struct({
   settledAt: Schema.optional(Schema.NullOr(Schema.String)),
 })
 type ThreadEnd = typeof ThreadEnd.Type
+
+export interface CloudThreadStart {
+  readonly projectId: string
+  readonly options: Omit<RpcRequest<"threads.create">, "projectId">
+  readonly prompt: string
+}
+
+export interface CloudThread {
+  readonly thread: Thread
+  readonly machine: Environment
+}
+
+export const NO_GITHUB_ORIGIN = "This project has no GitHub origin, so its threads can only run on this machine."
+
+const createFrom = (settings: SandboxSettings): SandboxThread["create"] => ({
+  provider: "boat",
+  name: "",
+  type: settings.size,
+  from: settings.snapshot ?? "",
+  environment: settings.environment ?? "",
+  autoStopHours: settings.autoStopHours,
+  noEnv: false,
+  snapshots: true,
+  monitoring: true,
+  setupScript: "",
+})
+
+const missingSnapshot = (name: string, ready: ReadonlyArray<string>) =>
+  new SandboxMachineError({
+    message: `boat.dev has no ready snapshot named "${name}", so no sandbox was started. ${ready.length === 0 ? "The account has no ready snapshots." : `Ready snapshots: ${ready.join(", ")}.`} Pick another in Settings > Sandboxes.`,
+  })
 
 const decodeThreadEnds = Schema.decodeUnknownOption(Schema.Array(ThreadEnd))
 const decodeRemoteRelay = Schema.decodeUnknownOption(Schema.Struct({ relay: RelayStatus }))
@@ -124,6 +159,7 @@ export class Sandboxes extends Context.Service<
     readonly act: (sandbox: SandboxRef, action: SandboxAction) => Effect.Effect<void, SetupError>
     readonly connect: (input: SandboxMachineConnect) => Effect.Effect<Environment, SetupError>
     readonly forThread: (input: SandboxThread) => Effect.Effect<Thread, SetupError>
+    readonly startThread: (input: CloudThreadStart) => Effect.Effect<CloudThread, SetupError | NotFoundError>
     readonly saveSnapshot: (input: SandboxSnapshotSave) => Effect.Effect<void, SandboxError | SandboxNotConfiguredError>
   }
 >()("hinacode/Sandboxes") {}
@@ -136,6 +172,8 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
     const hosts: SandboxHosts = yield* sandboxHosts
     const environments = yield* Environments
     const relayAccount = yield* RelayAccount
+    const projects = yield* Projects
+    const settings = yield* Settings
     const waking = new Set<string>()
 
     const findLinks = SqlSchema.findAll({
@@ -203,9 +241,22 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         if (entries.length > 0) yield* host.extractInHome(id, encodeTar(entries))
       }).pipe(quietly("could not copy the desktop's skills into a sandbox"))
 
+    const requireSnapshot = (create: SandboxCreate) =>
+      Effect.gen(function* () {
+        if (create.provider !== "boat") return
+        const name = create.from.trim()
+        if (name === "" || name.startsWith(BOAT_SHARE_CODE_PREFIX)) return
+        const found = yield* Effect.flatMap(hosts.boat, (host) => host.options)
+        if (found.provider !== "boat" || !found.configured || found.snapshots.includes(name)) return
+        return yield* missingSnapshot(name, found.snapshots)
+      })
+
     const createdSandbox = (create: SandboxCreate, use: SandboxUse) =>
-      removedOnFailure(createIn(create, use), ({ host, id }) => host.remove(id)).pipe(
-        Effect.tap(({ host, id }) => copySkills(host, id)),
+      Effect.andThen(
+        requireSnapshot(create),
+        removedOnFailure(createIn(create, use), ({ host, id }) => host.remove(id)).pipe(
+          Effect.tap(({ host, id }) => copySkills(host, id)),
+        ),
       )
 
     const relayConfig = relayAccount.status.pipe(
@@ -320,11 +371,16 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         }
       })
 
+    const answered = (environmentId: string, call: ForwardedCall) =>
+      Effect.flatMap(environments.forward(environmentId, call), (envelope) =>
+        "error" in envelope
+          ? Effect.fail(new SandboxMachineError({ message: envelope.error.message }))
+          : Effect.succeed(envelope.result),
+      )
+
     const forwarded = <A>(environmentId: string, call: ForwardedCall, decode: (u: unknown) => Option.Option<A>) =>
       Effect.gen(function* () {
-        const envelope = yield* environments.forward(environmentId, call)
-        if ("error" in envelope) return yield* new SandboxMachineError({ message: envelope.error.message })
-        const result = Option.getOrUndefined(decode(envelope.result))
+        const result = Option.getOrUndefined(decode(yield* answered(environmentId, call)))
         if (result === undefined)
           return yield* new SandboxMachineError({
             message: `The sandbox machine answered an unexpected ${call.method} result.`,
@@ -332,7 +388,10 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         return result
       })
 
-    const forThread = (input: SandboxThread) =>
+    const onThreadMachine = <A, E>(
+      input: SandboxThread,
+      begin: (machine: Environment, projectId: string) => Effect.Effect<A, E>,
+    ) =>
       Effect.gen(function* () {
         const [owner = "", name = ""] = input.repository.split("/")
         const repository = Option.getOrUndefined(decodeRepository({ owner, name }))
@@ -357,14 +416,45 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
           },
           decodeProject,
         )
-        const draft = yield* forwarded(
-          environment.id,
-          { method: "threads.draft", payload: { projectId: project.id } },
-          decodeThread,
-        )
+        const begun = yield* begin(environment, project.id)
         if (relay.mode === "relay") yield* linkRelay(environment.id)
-        return draft
+        return begun
       }).pipe(Effect.scoped)
+
+    const forThread = (input: SandboxThread) =>
+      onThreadMachine(input, (machine, projectId) =>
+        forwarded(machine.id, { method: "threads.draft", payload: { projectId } }, decodeThread),
+      )
+
+    const startThread = ({ projectId, options: thread, prompt }: CloudThreadStart) =>
+      Effect.gen(function* () {
+        const project = yield* projects.get(projectId)
+        const repository = (yield* projects.listWithRepositories).find(({ id }) => id === projectId)?.repository
+        if (repository === undefined) return yield* new SandboxMachineError({ message: NO_GITHUB_ORIGIN })
+        const { sandboxes } = yield* settings.get
+        return yield* onThreadMachine(
+          {
+            use: "thread",
+            repository,
+            projectName: project.name,
+            setupScript: project.setupScript,
+            create: createFrom(sandboxes),
+          },
+          (machine, remoteProject) =>
+            Effect.gen(function* () {
+              const created = yield* forwarded(
+                machine.id,
+                { method: "threads.create", payload: { ...thread, projectId: remoteProject } },
+                decodeThread,
+              )
+              yield* answered(machine.id, {
+                method: "threads.steer",
+                payload: { threadId: created.id, text: prompt },
+              })
+              return { thread: created, machine }
+            }),
+        )
+      })
 
     const threadSandbox = (environmentId: string) =>
       Effect.gen(function* () {
@@ -420,7 +510,7 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
           : host.saveSnapshot(sandbox.id, name),
       )
 
-    return Sandboxes.of({ list, options, act, connect, forThread, saveSnapshot })
+    return Sandboxes.of({ list, options, act, connect, forThread, startThread, saveSnapshot })
   })
 
 export const layer = (env: Readonly<Record<string, string | undefined>>) => Layer.effect(Sandboxes, make(env))

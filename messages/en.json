@@ -1864,6 +1864,7 @@
   "boat_machine_size": "{name}, {cpus} vCPU, {memory} GB",
   "boat_machine_from": "From",
   "boat_machine_fresh_sandbox": "Fresh sandbox",
+  "boat_machine_snapshot_missing": "{name}, not in your account",
   "boat_snapshot_title_of": "Save {name} as a snapshot",
   "boat_snapshot_hint": "Save a sandbox you set up. Everything on its disk is kept, so new boat sandboxes start with your tools. Saving needs boat's $100 plan.",
   "boat_snapshot_name": "Snapshot name",
@@ -3782,6 +3783,9 @@
   "usage_window_aria_reset": "{window}: {percent}% remaining, resets in {duration}",
   "settings_sandboxes": "Sandboxes",
   "sandboxes_description": "Cloud sandboxes on boat.dev and InstaBox, for machines and threads.",
+  "cloud_threads_title": "Cloud threads",
+  "cloud_threads_description": "What a thread on boat.dev starts from.",
+  "cloud_threads_environment_default": "Account default",
   "sandboxes_loading": "Checking {provider}…",
   "sandboxes_no_key": "No API key",
   "sandboxes_count": [

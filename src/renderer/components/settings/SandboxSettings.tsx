@@ -19,13 +19,14 @@ import {
   sandboxAccountsAtom,
   sandboxKeySecret,
   saveSandboxSnapshotAtom,
+  updateSettingsAtom,
 } from "../../lib/rpc.ts"
+import { useSettings } from "../../lib/settings.ts"
 import { m } from "../../paraglide/messages.js"
 import { useUi } from "../../stores/ui.ts"
 import {
   type ConfiguredSandboxOptions,
   newSandboxSpec,
-  rememberSandboxSpec,
   sandboxCreateOf,
   SandboxOptions,
   SandboxProviderLabel,
@@ -46,7 +47,7 @@ import { Button } from "../ui/button.tsx"
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "../ui/field.tsx"
 import { Input } from "../ui/input.tsx"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx"
-import { rememberStartFrom } from "../BoatSpecFields.tsx"
+import { CloudThreadSettings } from "./CloudThreadSettings.tsx"
 import { SecretField } from "./IntegrationSettings.tsx"
 import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog.tsx"
 import { SettingsGroup, settingsGroupClass, SettingsPageAction } from "./SettingsSection.tsx"
@@ -96,6 +97,9 @@ export function SandboxSettings() {
       <SettingsPageAction>
         <RefreshButton />
       </SettingsPageAction>
+      {accounts.some((account) => account?.provider === "boat" && account.status === "ready") && (
+        <CloudThreadSettings />
+      )}
       {hasSandboxes && <SandboxFilterBar filter={filter} onChange={setFilter} />}
       <div className="flex flex-col gap-12">
         {accounts.map((account, index) => {
@@ -434,6 +438,7 @@ function DeleteSandboxButton({
 
 function SaveSnapshotButton({ sandbox, disabled }: { sandbox: Sandbox; disabled: boolean }) {
   const save = useAtomSet(saveSandboxSnapshotAtom, { mode: "promise" })
+  const updateSettings = useAtomSet(updateSettingsAtom(null), { mode: "promise" })
   const [open, setOpen] = useState(false)
   const [name, setName] = useState("")
   const [error, setError] = useState<string | null>(null)
@@ -450,7 +455,7 @@ function SaveSnapshotButton({ sandbox, disabled }: { sandbox: Sandbox; disabled:
       setSaved(null)
       try {
         await save({ sandbox: { provider: sandbox.provider, id: sandbox.id }, name: snapshotName })
-        rememberStartFrom(snapshotName)
+        await updateSettings({ sandboxes: { snapshot: snapshotName } })
         setSaved(snapshotName)
       } catch (cause) {
         setError(errorMessage(cause))
@@ -522,7 +527,8 @@ function NewMachineForm({ options, onClose }: { options: ConfiguredSandboxOption
   const setAddProjectOpen = useUi((state) => state.setAddProjectOpen)
   const idPrefix = `sandbox-machine-${options.provider}`
   const [name, setName] = useState("")
-  const [spec, setSpec] = useState(() => newSandboxSpec(options, 1))
+  const { sandboxes } = useSettings(null)
+  const [spec, setSpec] = useState(() => newSandboxSpec(options, sandboxes))
   const [error, setError] = useState<string | null>(null)
   const [added, setAdded] = useState<Environment | null>(null)
   const [pending, startConnect] = useTransition()
@@ -536,7 +542,6 @@ function NewMachineForm({ options, onClose }: { options: ConfiguredSandboxOption
       setAdded(null)
       try {
         setAdded(await connect({ create }))
-        rememberSandboxSpec(spec)
       } catch (cause) {
         setError(errorMessage(cause))
       }

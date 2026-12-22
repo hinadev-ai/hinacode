@@ -1837,6 +1837,7 @@
   "boat_machine_size": "{name}，{cpus} vCPU，{memory} GB",
   "boat_machine_from": "來源",
   "boat_machine_fresh_sandbox": "全新沙盒",
+  "boat_machine_snapshot_missing": "{name}（帳號中沒有）",
   "boat_snapshot_title_of": "將 {name} 儲存為快照",
   "boat_snapshot_hint": "儲存你設定好的沙盒。磁碟上的內容都會保留，新的 boat 沙盒會帶著你的工具啟動。儲存需要 boat 的 $100 方案。",
   "boat_snapshot_name": "快照名稱",
@@ -3709,6 +3710,9 @@
   "usage_window_aria_reset": "{window}：剩餘 {percent}%，{duration}後重設",
   "settings_sandboxes": "沙箱",
   "sandboxes_description": "boat.dev 與 InstaBox 上的雲端沙箱，可用作機器或執行討論串。",
+  "cloud_threads_title": "雲端討論串",
+  "cloud_threads_description": "在 boat.dev 上執行的討論串從這裡啟動。",
+  "cloud_threads_environment_default": "帳號預設",
   "sandboxes_loading": "正在檢查 {provider}…",
   "sandboxes_no_key": "沒有 API 金鑰",
   "sandboxes_count": [

@@ -23,6 +23,8 @@ import { DEFAULT_RELAY_SERVICE_URL } from "../../remote/relay.ts"
 import { layer as boatLayer } from "../boat/Boat.ts"
 import { API_KEY, type FakeBoat, withFake } from "../boat/testing.ts"
 import { type CloudHooks, Environments, type ForwardedCall } from "../Environments.ts"
+import { Projects } from "../Projects.ts"
+import * as Settings from "../Settings.ts"
 import { layer as instaboxLayer } from "../instabox/Instabox.ts"
 import {
   API_KEY as INSTABOX_API_KEY,
@@ -76,6 +78,19 @@ const threadInput = (fields: Partial<SandboxThread> = {}): SandboxThread => ({
 })
 
 const CLOUD_ID = "cloud-1"
+
+const localProjects = [
+  { id: "local-app", name: "app", repository: "acme/app", setupScript: "pnpm i" },
+  { id: "local-notes", name: "notes", setupScript: null },
+]
+
+const fakeProjects = Layer.succeed(
+  Projects,
+  Projects.of({
+    get: (id: string) => Effect.succeed(localProjects.find((project) => project.id === id)),
+    listWithRepositories: Effect.succeed(localProjects),
+  } as unknown as typeof Projects.Service),
+)
 
 interface FakeCloud {
   readonly added: Array<{ name: string; pairingUrl: string }>
@@ -162,6 +177,9 @@ const fakeEnvironments = (cloud: FakeCloud) =>
             return Effect.succeed({
               result: { listening: true, listenError: null, connected: 1, relay: cloud.relayStatus },
             })
+          if (call.method === "threads.create")
+            return Effect.succeed({ result: threadOf({ id: "worker-1", projectId: "project-2" }) })
+          if (call.method === "threads.steer") return Effect.succeed({ result: undefined })
           if (call.method === "threads.draft")
             return Effect.succeed({ result: threadOf({ id: "draft-2", projectId: "project-2", status: "draft" }) })
           if (call.method === "threads.list") return Effect.succeed({ result: cloud.threads.map(threadOf) })
@@ -227,7 +245,10 @@ interface RelayOptions {
 
 const runSandboxes = <A, E>(
   env: Readonly<Record<string, string>>,
-  use: (sandboxes: typeof Sandboxes.Service, cloud: FakeCloud) => Effect.Effect<A, E, SqlClient.SqlClient>,
+  use: (
+    sandboxes: typeof Sandboxes.Service,
+    cloud: FakeCloud,
+  ) => Effect.Effect<A, E, SqlClient.SqlClient | Settings.Settings>,
   options: RelayOptions = {},
 ) => {
   const cloud: FakeCloud = {
@@ -248,10 +269,12 @@ const runSandboxes = <A, E>(
       Layer.mergeAll(
         fakeEnvironments(cloud),
         fakeRelayAccount(options.relayAccount ?? { state: "signedOut" }, cloud),
-        boatLayer(env),
+        boatLayer(env, { pollSeconds: 0.01 }),
         instaboxLayer(env),
+        fakeProjects,
       ),
     ),
+    Layer.provideMerge(Settings.layer(mkdtempSync(join(tmpdir(), "hinacode-sandboxes-settings-")))),
     Layer.provide(Secrets.layer),
     Layer.provideMerge(Db.layer(":memory:")),
     Layer.provide(Layer.mergeAll(NodeServices.layer, Secrets.noKeyring)),
@@ -451,6 +474,75 @@ describe("Sandboxes on boat", () => {
       expect(accounts.find((account) => account.provider === "boat")).toMatchObject({
         sandboxes: [{ id: "sb-created-1", use: "thread", environmentId: CLOUD_ID }],
       })
+    })
+  })
+
+  it("starts a thread on a sandbox made from the settings, with the project's repository and the prompt", async () => {
+    await withFake(async (fake) => {
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      const { result, cloud } = await runSandboxes(boatEnv(fake), (sandboxes) =>
+        Effect.gen(function* () {
+          yield* Settings.Settings.use((settings) =>
+            settings.set({ sandboxes: { snapshot: "tpl", size: "large", environment: "demo", autoStopHours: 3 } }),
+          )
+          return yield* sandboxes.startThread({
+            projectId: "local-app",
+            options: { title: "Fix login", createdBy: "thread:bot-1" },
+            prompt: "Fix the flaky login test",
+          })
+        }),
+      )
+      expect(fake.createBodies).toMatchObject([
+        { type: "large", from: "tpl", environment: "demo", ttlSeconds: 3 * 3600, labels: { hinacode: "thread" } },
+      ])
+      expect(cloud.forwarded).toMatchObject([
+        { method: "projects.clone", payload: { repository: { owner: "acme", name: "app" }, setupScript: "pnpm i" } },
+        {
+          method: "threads.create",
+          payload: { projectId: "project-2", title: "Fix login", createdBy: "thread:bot-1" },
+        },
+        { method: "threads.steer", payload: { threadId: "worker-1", text: "Fix the flaky login test" } },
+      ])
+      expect(result).toMatchObject({ thread: { id: "worker-1" }, machine: { id: CLOUD_ID } })
+    })
+  })
+
+  it("names a missing snapshot and starts no sandbox from another image", async () => {
+    await withFake(async (fake) => {
+      const { result } = await runSandboxes(boatEnv(fake), (sandboxes) =>
+        Effect.gen(function* () {
+          yield* Settings.Settings.use((settings) => settings.set({ sandboxes: { snapshot: "gone" } }))
+          return [
+            yield* Effect.flip(sandboxes.startThread({ projectId: "local-app", options: {}, prompt: "x" })),
+            yield* Effect.flip(sandboxes.forThread(threadInput({ create: { ...create, from: "gone" } }))),
+          ]
+        }),
+      )
+      for (const error of result) expect(error.message).toContain('no ready snapshot named "gone"')
+      expect(result[0]!.message).toContain("Ready snapshots: tpl")
+      expect(fake.createBodies).toEqual([])
+    })
+  })
+
+  it("starts no sandbox for a project without a GitHub origin", async () => {
+    await withFake(async (fake) => {
+      const { result } = await runSandboxes(boatEnv(fake), (sandboxes) =>
+        Effect.flip(sandboxes.startThread({ projectId: "local-notes", options: {}, prompt: "x" })),
+      )
+      expect(result.message).toContain("no GitHub origin")
+      expect(fake.createBodies).toEqual([])
+    })
+  })
+
+  it("removes the sandbox when the thread's first prompt does not reach it", async () => {
+    await withFake(async (fake) => {
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      const { cloud } = await runSandboxes(boatEnv(fake), (sandboxes, stub) => {
+        stub.failing = "threads.steer"
+        return Effect.flip(sandboxes.startThread({ projectId: "local-app", options: {}, prompt: "x" }))
+      })
+      expect(cloud.removed).toEqual([CLOUD_ID])
+      expect(fake.sandboxIds()).toEqual([])
     })
   })
 

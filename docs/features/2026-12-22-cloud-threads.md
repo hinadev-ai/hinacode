@@ -1,0 +1,109 @@
+# Cloud threads
+
+Date: 2026-12-22
+
+## Problem
+
+A developer runs up to hundreds of agent threads at once, mostly through a bot. Every thread's agent and its tools live on one machine, and a machine with 30 GiB of memory runs out. `2026-11-07-boat-machines.md` can put a thread on its own boat.dev sandbox, but only by hand from the composer. A bot cannot, nothing chooses a sandbox when memory is short, and a finished thread's sandbox is stopped but never deleted.
+
+## User flow
+
+1. Settings > Sandboxes, **Cloud threads**. Pick the snapshot, size, boat environment and auto-stop hours that every cloud thread starts from.
+2. A bot or agent calls `create_thread` with `runOn: "cloud"`. The thread runs on a new sandbox with a clone of the project's repository. The bot lists, reads, waits for, messages, settles and stops it like a local worker.
+3. **Run new threads** chooses this machine, the cloud, or automatic. Automatic uses the cloud when this machine has no memory left for another thread.
+4. A cloud thread that has been idle for 10 minutes stops its sandbox. It stays readable, and the next message resumes it.
+5. When the thread is settled or archived, or its pull request merges, HinaCode copies the thread to this machine and deletes the sandbox. If the sandbox holds uncommitted, untracked or unpushed work, HinaCode stops it, keeps it, and says so in Settings > Sandboxes.
+
+## Design
+
+### Data shape
+
+`Settings.sandboxes`, on the machine that owns the sandboxes:
+
+```ts
+SandboxSettings = {
+  snapshot: string | null, // null is boat's own image
+  size: BoatVmSize,
+  environment: string | null, // null is the account's default
+  autoStopHours: number,
+  placement: "local" | "cloud" | "auto",
+  maxRunning: number,
+  stopAfterIdleMinutes: number,
+}
+```
+
+`sandbox_machine` is rebuilt. Before, a row existed only once the sandbox was paired and vanished with its environment, so a crash in between left nothing to find the sandbox by.
+
+```sql
+CREATE TABLE sandbox_machine (
+  id TEXT PRIMARY KEY,             -- also the sandbox's hinacode-link label
+  provider TEXT NOT NULL,
+  sandbox_id TEXT,                 -- null until the provider answered
+  environment_id TEXT,             -- null until paired
+  use TEXT NOT NULL,
+  project_id TEXT,                 -- the local project the thread was started from
+  phase TEXT NOT NULL,             -- starting, ready, deleting
+  kept TEXT,                       -- JSON: why a finished thread's sandbox was not deleted
+  created_at TEXT NOT NULL
+)
+```
+
+### States
+
+| Phase      | Means                                                          | May HinaCode delete the sandbox? |
+| ---------- | -------------------------------------------------------------- | -------------------------------- |
+| `starting` | Written before the provider is asked for a sandbox             | Yes, no prompt has reached it    |
+| `ready`    | Paired. The sandbox runs or is stopped                         | No                               |
+| `deleting` | The work check passed and the thread is stored on this machine | Yes                              |
+
+The phase is the only permission to delete. A sweep at startup and every minute finishes what a crash or a failed request interrupted: a `starting` row this process is not working on, and every `deleting` row. The row id is the sandbox's `hinacode-link` label, so a sandbox whose create request succeeded just before a crash is still found. A sandbox without both the label and a row is never touched: Settings machines, Tiny VMs, and sandboxes of another HinaCode on the same account.
+
+### The transcript
+
+Deleting the sandbox deletes the HinaCode that holds the thread. Three options:
+
+1. Keep a read-only cache of the sandbox's answers forever. The thread stays readable, but a deleted machine stays in every list, and search does not find the thread.
+2. Export a file. Nothing in HinaCode can open it.
+3. **Move the thread to this machine.** Chosen. The thread, its messages, pull request links, attachments and artifacts are stored here under the same ids, in the local project it was started from. Search, `read_thread`, bot items and mentions keep working with no special case.
+
+`threads.export` on the sandbox answers the thread with its full messages. The files come as a tar through the provider. The provider session does not move, so a later message starts a new session on this machine with HinaCode's existing conversation handoff. The branch is recorded as a removed worktree at its pushed commit, which `restore` checks out again.
+
+A sandbox whose HinaCode is too old to know `threads.export`, or whose thread cannot be stored here, is stopped and kept.
+
+A stopped sandbox needs its thread readable too. Before HinaCode stops one, it stores that machine's answers for the thread lists and transcripts. `Environments` serves them while the machine is asleep and drops them when it connects.
+
+### What counts as work that would be lost
+
+One script checks the sandbox. In the project's repository and its worktrees: uncommitted or untracked files, stashes, and commits on no remote branch. Other repositories under the home folder are compared with a baseline taken when the thread started, because a template can bring repositories of its own. A check that fails counts as work, so the sandbox is kept.
+
+### Pull requests while a sandbox is stopped
+
+The sandbox's own HinaCode watches its pull requests, and it does not run while stopped. This machine checks the linked pull requests of stopped sandboxes instead, and resumes the sandbox when one merges, closes, or changes in a way the thread watches.
+
+### Taken from Orca
+
+Orca's ephemeral VMs record a VM before it exists, retry a failed cleanup from that record, share one cleanup between concurrent callers, and do not reconnect to a VM that sleeps on purpose. Those ideas are here. Its recipes, SSH targets and per-provider scripts are not, because HinaCode has two provider clients already.
+
+## Defaults
+
+| Setting             | Default      | Why                                                                                                                     |
+| ------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| Run new threads     | This machine | boat bills per second, so the developer turns the cloud on                                                              |
+| Snapshot            | boat's image | Only the developer knows the name of their snapshot                                                                     |
+| Size                | `small`      | What the dialog used                                                                                                    |
+| Auto-stop           | 8 hours      | The backstop for a desktop that is closed, as before                                                                    |
+| Stop after idle     | 10 minutes   | Long enough to read an answer and reply without waiting for a resume                                                    |
+| Sandboxes at a time | 10           | Bounds the bill, about $0.18 an hour on `small`. At the cap HinaCode first stops the sandbox that has been idle longest |
+
+A missing snapshot fails the start and names the snapshot. HinaCode does not start from another image instead.
+
+## Out of scope
+
+- InstaBox as a target for automatic placement. The dialog still offers it.
+- Continuing a moved thread on a new sandbox. It continues on this machine.
+- Building the snapshot. That lives in the developer's own repository.
+
+## Verification
+
+- Service tests against the fake boat server: the settings a start uses, a missing snapshot, the cap, idle stop, a safe delete, a sandbox kept because of unpushed work, and orphan cleanup.
+- By hand against real boat: see the pull requests.

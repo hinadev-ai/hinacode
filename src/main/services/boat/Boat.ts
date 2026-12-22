@@ -825,6 +825,10 @@ export const boatClient = (input: {
 
 export type BoatClient = ReturnType<typeof boatClient>
 
+interface BoatOptions {
+  readonly pollSeconds?: number
+}
+
 export class Boat extends Context.Service<
   Boat,
   {
@@ -833,7 +837,7 @@ export class Boat extends Context.Service<
   }
 >()("hinacode/Boat") {}
 
-const make = (env: Readonly<Record<string, string | undefined>>) =>
+const make = (env: Readonly<Record<string, string | undefined>>, options: BoatOptions) =>
   Effect.gen(function* () {
     const secrets = yield* Secrets
 
@@ -855,7 +859,9 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
     const baseUrlRaw = env["BOAT_API_BASE"]
     const baseUrl = baseUrlRaw !== undefined && baseUrlRaw.length > 0 ? baseUrlRaw : "https://boat.dev/api/v1"
 
-    const client = Effect.map(resolveApiKey, (apiKey) => boatClient({ baseUrl, apiKey: Redacted.make(apiKey) }))
+    const client = Effect.map(resolveApiKey, (apiKey) =>
+      boatClient({ baseUrl, apiKey: Redacted.make(apiKey), ...options }),
+    )
 
     return Boat.of({ client, hostSandbox })
   })
@@ -873,4 +879,5 @@ const sandboxCliToken = (home: string | undefined) => {
   }
 }
 
-export const layer = (env: Readonly<Record<string, string | undefined>>) => Layer.effect(Boat, make(env))
+export const layer = (env: Readonly<Record<string, string | undefined>>, options: BoatOptions = {}) =>
+  Layer.effect(Boat, make(env, options))
