@@ -21,6 +21,7 @@ type Key = Extract<
   | "secret_paste_keep"
   | "secret_name_invalid"
   | "secret_name_taken"
+  | `bot_items_${string}`
   | "tool_status_error"
   | "tool_status_denied"
   | "tool_kind_plan"
