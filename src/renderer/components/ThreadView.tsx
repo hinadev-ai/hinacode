@@ -354,6 +354,7 @@ function Transcript({ thread, agent }: { thread: Thread; agent: string | undefin
       ) : (
         <MessageList
           key={thread.id}
+          threadId={thread.id}
           messages={history.messages}
           providerLabel={label}
           commands={commands}

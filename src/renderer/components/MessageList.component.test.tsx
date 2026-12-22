@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { Suspense } from "react"
-import { expect, test } from "vitest"
+import { expect, test, vi } from "vitest"
 import { page } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import type { Artifact } from "../../shared/artifact.ts"
@@ -121,6 +121,42 @@ test("blank text between tools leaves the running activity row alone", async () 
     </Suspense>,
   )
   await expect.element(page.getByRole("button", { name: /^Thinking/ })).toBeVisible()
+})
+
+test("coming back to the window marks what arrived since", async () => {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true)
+  const left = Date.parse("2026-11-01T14:32:00")
+  const clock = vi.spyOn(Date, "now").mockReturnValue(left)
+  const list = (...texts: ReadonlyArray<string>) => (
+    <Suspense>
+      <div style={{ height: 400, display: "flex", flexDirection: "column" }}>
+        <MessageList
+          threadId="t-1"
+          providerLabel="Claude"
+          messages={[
+            { ...sent("", "assistant"), completedAt: null, parts: texts.map((text) => ({ type: "text", text })) },
+          ]}
+        />
+      </div>
+    </Suspense>
+  )
+  const { rerender } = await render(list("Read the handler."))
+  focus.mockReturnValue(false)
+  window.dispatchEvent(new FocusEvent("blur"))
+  await rerender(list("Read the handler.", "Fixed the redirect."))
+  await expect.element(page.getByText("Fixed the redirect.")).toBeVisible()
+  expect(document.querySelector("[data-left-off]")).toBeNull()
+
+  focus.mockReturnValue(true)
+  clock.mockReturnValue(left + 60_000)
+  window.dispatchEvent(new FocusEvent("focus"))
+  await vi.waitFor(() => expect(document.querySelector("[data-left-off]")?.textContent).toMatch(/^New since /))
+  const marker = document.querySelector("[data-left-off]")!
+  const follows = (value: string) =>
+    marker.compareDocumentPosition(page.getByText(value).element()) & Node.DOCUMENT_POSITION_FOLLOWING
+  expect(follows("Read the handler.")).toBe(0)
+  expect(follows("Fixed the redirect.")).not.toBe(0)
+  vi.restoreAllMocks()
 })
 
 const session = (id: string, title: string | null): TerminalSession => ({

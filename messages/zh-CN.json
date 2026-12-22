@@ -3581,6 +3581,7 @@
   "transcript_streaming_pill": "正在输出",
   "transcript_status_thinking": "助手正在思考",
   "transcript_status_writing": "助手正在编写回复",
+  "transcript_new_since": "{time} 之后的新内容",
   "palette_hint_navigate": "导航",
   "palette_hint_select": "打开",
   "palette_mode_text": "文本",

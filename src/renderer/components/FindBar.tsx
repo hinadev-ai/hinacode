@@ -3,6 +3,7 @@ import { type KeyboardEvent, type RefObject, useEffect, useEffectEvent, useRef, 
 import type { AgentCommand } from "../../shared/agent.ts"
 import type { Message } from "../../shared/domain.ts"
 import { type FindMatch, findMatches } from "../lib/find.ts"
+import { scrollToMounted } from "../lib/scrollToMounted.ts"
 import { skillLabelsOf } from "../lib/toolCall.ts"
 import { m } from "../paraglide/messages.js"
 import { useUi } from "../stores/ui.ts"
@@ -10,25 +11,18 @@ import { partMatchSelector } from "./FindHighlight.tsx"
 import { Button } from "./ui/button.tsx"
 import { ChevronDownIcon, ChevronUpIcon, CloseIcon, SearchIcon } from "@hinacode/icons"
 
-const MOUNT_WAIT_FRAMES = 10
-
 let handledFocusRequest = 0
 
-const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve))
-
-async function scrollToMountedPartMatch(list: LegendListRef, index: number, match: FindMatch, ordinal: number) {
-  await list.scrollToIndex({ index, viewPosition: 0.5, animated: false })
-  for (let frame = 0; frame < MOUNT_WAIT_FRAMES; frame++) {
-    const row = list.getScrollableNode()?.querySelector(`[data-message-id="${CSS.escape(match.messageId)}"]`)
-    const mark = row?.querySelectorAll<HTMLElement>(partMatchSelector(match.partIndex))[ordinal]
-    if (mark) {
-      mark.scrollIntoView({ block: "center", behavior: "instant" })
-      return mark
-    }
-    await nextFrame()
-  }
-  return null
-}
+const scrollToMountedPartMatch = (list: LegendListRef, index: number, match: FindMatch, ordinal: number) =>
+  scrollToMounted(
+    list,
+    index,
+    (viewport) =>
+      viewport
+        .querySelector(`[data-message-id="${CSS.escape(match.messageId)}"]`)
+        ?.querySelectorAll<HTMLElement>(partMatchSelector(match.partIndex))[ordinal],
+    "center",
+  )
 
 const ordinalInPart = (matches: ReadonlyArray<FindMatch>, current: number) => {
   const target = matches[current]

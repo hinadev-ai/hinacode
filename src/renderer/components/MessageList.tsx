@@ -1,6 +1,18 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react"
 import { cn } from "cn"
-import { createContext, Fragment, type ReactElement, type ReactNode, type RefObject, use, useRef } from "react"
+import {
+  createContext,
+  Fragment,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+  startTransition,
+  use,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react"
 import type { AgentCommand } from "../../shared/agent.ts"
 import type { Message, MessagePart } from "../../shared/domain.ts"
 import { fenceCode, highlight, isUnorderedBullet, type KnownTokens, type Segment } from "../../shared/composerSyntax.ts"
@@ -13,10 +25,14 @@ import {
   transcriptBlocks,
 } from "../lib/assistantPresentation.ts"
 import { useFollowLatest } from "../lib/followLatest.ts"
+import { type LeftOff, useLeftOff } from "../lib/leftOff.ts"
 import { faviconOrigins, linkify } from "../lib/linkify.ts"
+import { scrollToMounted } from "../lib/scrollToMounted.ts"
+import { formatSnoozeTime } from "../lib/snooze.ts"
 import { useThreadRepository } from "../lib/threadRepository.ts"
 import { skillLabelsOf } from "../lib/toolCall.ts"
 import { m } from "../paraglide/messages.js"
+import { getLocale } from "../paraglide/runtime.js"
 import { useUi } from "../stores/ui.ts"
 import { ShimmerText } from "./ShimmerText.tsx"
 import { AttachmentView } from "./AttachmentView.tsx"
@@ -40,7 +56,7 @@ import { PostedQuestionsCard } from "./QuestionCard.tsx"
 import { ReplySelectionToolbar } from "./ReplySelectionToolbar.tsx"
 import { TurnChanges } from "./TurnChanges.tsx"
 import { TurnNavigator } from "./TurnNavigator.tsx"
-import { ArrowDownIcon, ChevronRightIcon } from "@hinacode/icons"
+import { ArrowDownIcon, ArrowUpIcon, ChevronRightIcon } from "@hinacode/icons"
 import { turnsOf } from "../../shared/turns.ts"
 import { Button } from "./ui/button.tsx"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible.tsx"
@@ -70,9 +86,15 @@ const TranscriptContext = createContext<{
 
 const LastMessageContext = createContext<string | undefined>(undefined)
 
+const LeftOffContext = createContext<{ readonly leftOff: LeftOff | null; readonly onSeen: () => void }>({
+  leftOff: null,
+  onSeen: () => undefined,
+})
+
 const NO_COMMANDS: ReadonlyArray<AgentCommand> = []
 
 export function MessageList({
+  threadId,
   messages,
   providerLabel,
   listRef,
@@ -84,6 +106,7 @@ export function MessageList({
   waitingOnUser = false,
   onQuote,
 }: {
+  threadId?: string
   messages: ReadonlyArray<Message>
   providerLabel: string
   commands?: ReadonlyArray<AgentCommand>
@@ -104,35 +127,47 @@ export function MessageList({
   const turns = turnsOf(messages)
   const showsTurnRail = turns.length > 1
   const lastMessage = messages.at(-1)
+  const leftOff = useLeftOff(threadId, messages)
+  const [seen, setSeen] = useState<LeftOff | null>(null)
+  const jumpToNew = async () => {
+    setSeen(leftOff)
+    release()
+    const index = messages.findIndex((message) => message.id === leftOff?.messageId)
+    if (ref.current === null || index < 0) return
+    await scrollToMounted(ref.current, index, (viewport) => viewport.querySelector("[data-left-off]"), "start")
+  }
   return (
     <TranscriptContext value={transcript}>
       <SkillLabels value={skillLabels}>
         <LastMessageContext value={lastMessage?.id}>
-          <div
-            ref={viewportRef}
-            data-turn-rail={showsTurnRail ? "" : undefined}
-            className="@container relative flex min-h-0 flex-1 flex-col"
-          >
-            <TranscriptStatus lastMessage={lastMessage} />
-            <LegendList
-              ref={ref}
-              data={messages}
-              keyExtractor={keyExtractor}
-              renderItem={renderItem}
-              estimatedItemSize={ESTIMATED_MESSAGE_SIZE}
-              getItemType={getItemType}
-              alignItemsAtEnd={alignItemsAtEnd && !anchored}
-              initialScrollAtEnd
-              maintainVisibleContentPosition
-              {...listProps}
-              ListHeaderComponent={header ?? edgeSpacer}
-              ListFooterComponent={endSpacer}
-              className="min-h-0 flex-1 scroll-fade scrollbar-gutter-stable"
-            />
-            {onQuote !== undefined && <ReplySelectionToolbar viewportRef={viewportRef} onQuote={onQuote} />}
-            {showsTurnRail && <TurnNavigator listRef={ref} messages={messages} turns={turns} onNavigate={release} />}
-            <JumpToLatest lastMessage={lastMessage} atEnd={atEnd} onJump={jumpToLatest} />
-          </div>
+          <LeftOffContext value={{ leftOff, onSeen: () => setSeen(leftOff) }}>
+            <div
+              ref={viewportRef}
+              data-turn-rail={showsTurnRail ? "" : undefined}
+              className="@container relative flex min-h-0 flex-1 flex-col"
+            >
+              <TranscriptStatus lastMessage={lastMessage} />
+              <LegendList
+                ref={ref}
+                data={messages}
+                keyExtractor={keyExtractor}
+                renderItem={renderItem}
+                estimatedItemSize={ESTIMATED_MESSAGE_SIZE}
+                getItemType={getItemType}
+                alignItemsAtEnd={alignItemsAtEnd && !anchored}
+                initialScrollAtEnd
+                maintainVisibleContentPosition
+                {...listProps}
+                ListHeaderComponent={header ?? edgeSpacer}
+                ListFooterComponent={endSpacer}
+                className="min-h-0 flex-1 scroll-fade scrollbar-gutter-stable"
+              />
+              {onQuote !== undefined && <ReplySelectionToolbar viewportRef={viewportRef} onQuote={onQuote} />}
+              {showsTurnRail && <TurnNavigator listRef={ref} messages={messages} turns={turns} onNavigate={release} />}
+              {leftOff !== null && leftOff !== seen && <JumpToNew leftOff={leftOff} onJump={jumpToNew} />}
+              <JumpToLatest lastMessage={lastMessage} atEnd={atEnd} onJump={jumpToLatest} />
+            </div>
+          </LeftOffContext>
         </LastMessageContext>
       </SkillLabels>
     </TranscriptContext>
@@ -187,11 +222,60 @@ function JumpToLatest({
   )
 }
 
+const sinceLabel = ({ at }: LeftOff) =>
+  m.transcript_new_since({ time: formatSnoozeTime(new Date(at), new Date(), getLocale()) })
+
+function JumpToNew({ leftOff, onJump }: { leftOff: LeftOff; onJump: () => Promise<void> }) {
+  return (
+    <div className="pointer-events-none absolute inset-x-0 top-3 flex animate-reveal justify-center clear-overview">
+      <Button
+        variant="outline"
+        size="sm"
+        action={onJump}
+        className="pointer-events-auto gap-1.5 rounded-full bg-popover px-3 text-xs shadow-md dark:bg-popover dark:hover:bg-muted"
+      >
+        <ArrowUpIcon aria-hidden />
+        {sinceLabel(leftOff)}
+      </Button>
+    </div>
+  )
+}
+
+function LeftOffMarker({ leftOff, className }: { leftOff: LeftOff; className?: string }) {
+  const { onSeen } = use(LeftOffContext)
+  const seeOnce = useEffectEvent(onSeen)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (ref.current === null) return
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) startTransition(() => seeOnce())
+    })
+    observer.observe(ref.current)
+    return () => observer.disconnect()
+  }, [])
+  return (
+    <div
+      ref={ref}
+      data-left-off
+      className={cn("my-4 flex scroll-mt-10 items-center gap-3 text-xs text-primary", className)}
+    >
+      {sinceLabel(leftOff)}
+      <span aria-hidden className="h-px flex-1 bg-border" />
+    </div>
+  )
+}
+
 function MessageItem({ message }: { message: Message }) {
+  const { leftOff } = use(LeftOffContext)
   const faviconSites = faviconOrigins(message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])))
   return (
     <MentionThread value={message.threadId}>
       <FaviconOrigins value={faviconSites}>
+        {leftOff?.messageId === message.id && leftOff.partIndex === 0 && (
+          <div className="mx-auto w-full max-w-3xl clear-overview px-4 in-data-turn-rail:clear-turn-rail">
+            <LeftOffMarker leftOff={leftOff} className="mb-1" />
+          </div>
+        )}
         <MessageBody message={message} />
       </FaviconOrigins>
     </MentionThread>
@@ -339,6 +423,7 @@ function AssistantBody({ message, showElapsedTime }: { message: Message; showEla
           streaming={streaming}
           showElapsedTime={showElapsedTime}
           writingIndex={writingIndex}
+          marksLeftOff
         />
       </PartMessage>
       {streaming && parts.length === 0 && (
@@ -411,21 +496,23 @@ function AssistantParts({
   streaming,
   showElapsedTime,
   writingIndex,
+  marksLeftOff = false,
 }: {
   message: Message
   blocks: ReadonlyArray<TranscriptBlock>
   streaming: boolean
   showElapsedTime: boolean
   writingIndex?: number
+  marksLeftOff?: boolean
 }) {
+  const { leftOff } = use(LeftOffContext)
   const { waitingOnUser } = use(TranscriptContext)
   const latest = use(LastMessageContext) === message.id
-  return blocks.map((block, position) => {
+  const renderBlock = (block: TranscriptBlock, position: number) => {
     const { index } = block
     if (block.type === "activity") {
       return (
         <ActivityGroup
-          key={index}
           messageId={message.id}
           parts={block.parts}
           streaming={streaming}
@@ -438,7 +525,7 @@ function AssistantParts({
     }
     const { part } = block
     return (
-      <FindPartContext key={index} value={index}>
+      <FindPartContext value={index}>
         {part.type === "text" ? (
           <Markdown text={part.text} streaming={index === writingIndex} quotable />
         ) : part.type === "questions" ? (
@@ -448,7 +535,17 @@ function AssistantParts({
         )}
       </FindPartContext>
     )
-  })
+  }
+  const firstNew =
+    marksLeftOff && leftOff !== null && leftOff.partIndex > 0 && leftOff.messageId === message.id
+      ? blocks.findIndex((block) => block.index >= leftOff.partIndex)
+      : -1
+  return blocks.map((block, position) => (
+    <Fragment key={block.index}>
+      {position === firstNew && leftOff !== null && <LeftOffMarker leftOff={leftOff} />}
+      {renderBlock(block, position)}
+    </Fragment>
+  ))
 }
 
 function QuestionsPart({ message, part }: { message: Message; part: Extract<MessagePart, { type: "questions" }> }) {
