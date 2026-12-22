@@ -22,6 +22,7 @@ type Key = Extract<
   | `bot_items_${string}`
   | `routines_${string}`
   | `usage_${string}`
+  | `bot_connection_${string}`
   | `secret_request_${string}`
   | "secret_paste_name"
   | "secret_paste_keep"
