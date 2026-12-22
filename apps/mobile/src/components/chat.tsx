@@ -49,6 +49,7 @@ import { call } from "@/lib/connection"
 import {
   ApprovalCard,
   BotAskCard,
+  BotSenderCard,
   InterruptedCallout,
   QuestionCard,
   SecretCard,
@@ -56,7 +57,7 @@ import {
   useAction,
   VmHandOverCard,
 } from "@/components/request-cards"
-import { useBotAsks } from "@/lib/bots"
+import { useBotAsks, useWaitingSenders } from "@/lib/bots"
 import { handOverRequest, useThreadVm } from "@/lib/vm"
 import { loadHistoryAtom, useMessages } from "@/stores/messages"
 import { loadSubagentsAtom } from "@/stores/subagents"
@@ -272,12 +273,14 @@ export function Chat({
   }))
   const handOver = handOverRequest(useThreadVm(thread.id))
   const botAsks = useBotAsks(thread)
+  const waitingSenders = useWaitingSenders(thread)
   const hasRequests =
     handOver !== undefined ||
     thread.status === "interrupted" ||
     thread.usageLimit !== null ||
     hasPending ||
-    botAsks.length > 0
+    botAsks.length > 0 ||
+    waitingSenders.length > 0
 
   const jumpToLatest = () => {
     selectionTap()
@@ -399,6 +402,9 @@ export function Chat({
             {hasPending && <PendingRequestCards threadId={thread.id} since={thread.updatedAt} />}
             {botAsks.map((item) => (
               <BotAskCard key={`${item.id}:${item.ask.question}`} item={item} />
+            ))}
+            {waitingSenders.map((sender) => (
+              <BotSenderCard key={`${sender.connectorId}:${sender.request.requestId}`} sender={sender} />
             ))}
           </ScrollView>
         )}

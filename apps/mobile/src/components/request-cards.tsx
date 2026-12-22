@@ -20,7 +20,7 @@ import { useNow } from "@/hooks/use-now"
 import { useVmScreenServed } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
 import { approvalCommand } from "@/lib/approval-command"
-import type { AskingItem } from "@/lib/bots"
+import type { AskingItem, WaitingSender } from "@/lib/bots"
 import { call } from "@/lib/connection"
 import { copy, locale } from "@/lib/copy"
 import { errorText } from "@/lib/error-text"
@@ -670,6 +670,61 @@ export function BotAskCard({ item }: { item: AskingItem }) {
   )
 }
 
+export function BotSenderCard({ sender }: { sender: WaitingSender }) {
+  const theme = useTheme()
+  const { busy, error, run } = useAction()
+  const { projectId, connectorId, service, request } = sender
+  const target = { projectId, connectorId, senderId: request.id }
+  return (
+    <Ticket
+      testID="bot-sender-card"
+      accessibilityLabel={`${copy("bot_connection_waiting")}: ${request.name}`}
+      since={request.at}
+    >
+      <TicketHead label={copy("bot_connection_waiting")} since={request.at} />
+      <View>
+        <Text numberOfLines={1} style={[styles.cardTitle, { color: theme.text }]}>
+          {request.name}
+        </Text>
+        <Text numberOfLines={1} style={[styles.cardNote, { color: theme.textMuted }]}>
+          {service}
+        </Text>
+      </View>
+      <Text selectable numberOfLines={REQUEST_LINES} style={[styles.cardBody, { color: theme.text }]}>
+        {request.text}
+      </Text>
+      <View style={styles.decision}>
+        <Button
+          testID="bot-sender-dismiss"
+          label={copy("bot_connection_dismiss")}
+          disabled={busy}
+          onPress={() => void run(() => call("bots.forget", target))}
+          style={styles.approve}
+        />
+        <Button
+          testID="bot-sender-allow"
+          label={copy("bot_connection_allow")}
+          variant="primary"
+          busy={busy}
+          onPress={() => void run(() => call("bots.allow", { ...target, requestId: request.requestId }))}
+          style={styles.approve}
+        />
+      </View>
+      {error !== null && (
+        <Text
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          numberOfLines={ERROR_LINES}
+          style={{ color: theme.danger }}
+        >
+          {error}
+        </Text>
+      )}
+    </Ticket>
+  )
+}
+
+const REQUEST_LINES = 6
 const ERROR_LINES = 4
 const CARD_RADIUS = 16
 const CARD_PADDING = 16
