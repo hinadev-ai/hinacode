@@ -971,7 +971,16 @@
   "message_rewind_chat_and_files": "Rewind chat and files",
   "message_rewind_chat_only": "Rewind chat only",
   "message_rewind_failed": "Couldn't rewind thread: {message}",
-  "message_rewind_restored": "Rewound thread and restored {count} files.",
+  "message_rewind_restored": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Rewound thread and restored {count} file.",
+        "countPlural=other": "Rewound thread and restored {count} files."
+      }
+    }
+  ],
   "composer_race_add": "Compare {model} in parallel",
   "composer_race_remove": "Remove {model} from parallel run",
   "composer_race_vs": "Also running on",
@@ -3676,7 +3685,16 @@
   "tray_tooltip": "HinaCode",
   "tray_show": "Show HinaCode",
   "tray_all_caught_up": "All caught up",
-  "tray_attention_summary": "{count} need attention",
+  "tray_attention_summary": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} needs attention",
+        "countPlural=other": "{count} need attention"
+      }
+    }
+  ],
   "tray_working_summary": "{count} working",
   "tray_section_attention": "Needs attention",
   "tray_section_working": "Working",
@@ -3744,7 +3762,16 @@
   "devices_ax_inspect": "Inspect accessibility tree",
   "devices_ax_loading": "Reading UI hierarchy…",
   "devices_ax_empty": "No accessible elements found",
-  "devices_ax_elements": "{count} elements",
+  "devices_ax_elements": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} element",
+        "countPlural=other": "{count} elements"
+      }
+    }
+  ],
   "devices_ax_attach": "Attach element to composer",
   "devices_annotate": "Annotate screenshot",
   "devices_annotate_title": "Annotate screen",
@@ -3767,7 +3794,16 @@
   "tray_unmute": "Resume notifications",
   "tray_muted_until": "Muted until {time}",
   "menu_split_thread": "Split thread view",
-  "quit_guard_prompt": "Press ⌘Q again to quit ({count} agents still running)",
+  "quit_guard_prompt": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Press ⌘Q again to quit ({count} agent still running)",
+        "countPlural=other": "Press ⌘Q again to quit ({count} agents still running)"
+      }
+    }
+  ],
   "settings_quit_guard": "Confirm quit while agents run",
   "settings_quit_guard_hint": "Require pressing ⌘Q twice within 1.5 seconds when an agent turn is actively running.",
   "settings_notification_mute_title": "Do not disturb",
@@ -3897,12 +3933,30 @@
   "bot_conductor_workspace": "Workspace threads",
   "bot_conductor_active_count": "{count} active",
   "bot_conductor_running_count": "{count} running",
-  "bot_conductor_attention_count": "{count} need attention",
+  "bot_conductor_attention_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} needs attention",
+        "countPlural=other": "{count} need attention"
+      }
+    }
+  ],
   "bot_conductor_limited_count": "{count} quota limited",
   "bot_conductor_waiting_count": "{count} waiting",
   "bot_conductor_interrupted_count": "{count} interrupted",
   "bot_conductor_triage": "Triage with bot",
-  "bot_conductor_triage_prompt": "Triage the {count} threads currently needing attention across my workspace. Handle quota limits and straightforward questions or approvals yourself, and ask me only for decisions that need my input.",
+  "bot_conductor_triage_prompt": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Triage the {count} thread currently needing attention across my workspace. Handle quota limits and straightforward questions or approvals yourself, and ask me only for decisions that need my input.",
+        "countPlural=other": "Triage the {count} threads currently needing attention across my workspace. Handle quota limits and straightforward questions or approvals yourself, and ask me only for decisions that need my input."
+      }
+    }
+  ],
   "bot_conductor_triage_failed": "Could not ask bot to triage: {message}",
   "bot_conductor_attention_list": "Needs attention ({count})",
   "bot_conductor_open_thread": "Open thread {title}",
