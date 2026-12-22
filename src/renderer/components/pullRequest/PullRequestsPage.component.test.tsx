@@ -6,12 +6,20 @@ import { beforeEach, expect, test } from "vitest"
 import { cdp, page, userEvent } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import { type HinacodeBridge, RpcMethods } from "../../../shared/contract.ts"
-import type { Project, PullRequestListItem, RepositoryPullRequests } from "../../../shared/domain.ts"
+import type {
+  Project,
+  PullRequestLink,
+  PullRequestListItem,
+  RepositoryPullRequests,
+  Thread,
+} from "../../../shared/domain.ts"
 import "../../index.css"
 import { PULL_REQUEST_LIST_BOUNDS, SIDE_PANEL_BOUNDS } from "../../lib/panelSize.ts"
 import { defaultPullRequestFilters } from "../../lib/pullRequestFilters.ts"
 import { PullRequestsRoute } from "../../routes/pullRequests.tsx"
 import { usePullRequestPage } from "../../stores/pullRequestPage.ts"
+import { usePullRequests } from "../../stores/pullRequests.ts"
+import { useThreads } from "../../stores/threads.ts"
 
 const project = (id: string, repository: string, kind: Project["kind"] = "folder"): Project => ({
   id,
@@ -52,6 +60,7 @@ const repositoryOf = (
 ): RepositoryPullRequests => ({ repository, folder, host: "github", pullRequests })
 
 let failing = new Set<string>()
+let linkedPullRequests: ReadonlyArray<PullRequestLink> = []
 
 const listed: Record<string, ReadonlyArray<RepositoryPullRequests>> = {
   web: [
@@ -77,7 +86,8 @@ const projects = [
 const bridge: HinacodeBridge = {
   rpc: async (method, payload) => {
     if (method === "projects.list") return { result: projects }
-    if (method === "pullRequests.all") return { result: [] }
+    if (method === "pullRequests.all")
+      return { result: Schema.encodeSync(RpcMethods["pullRequests.all"].response)(linkedPullRequests) }
     if (method === "projects.repositoryPullRequests") {
       const { id } = payload as { id: string }
       if (failing.has(id)) return { error: { tag: "GitHubUnreachable", message: "could not resolve host" } }
@@ -95,7 +105,10 @@ Object.defineProperty(window, "hinacode", { value: bridge })
 beforeEach(async () => {
   await page.viewport(1280, 900)
   failing = new Set()
+  linkedPullRequests = []
   localStorage.clear()
+  useThreads.getState().replaceAll([])
+  usePullRequests.setState({ byThreadId: {} })
   usePullRequestPage.setState({
     filters: defaultPullRequestFilters,
     views: [],
@@ -343,4 +356,45 @@ test("a stale saved repository shows the empty filter state even when another pr
   await expect.element(page.getByText("No pull requests match these filters")).toBeVisible()
   await page.getByRole("button", { name: "Clear filters" }).click()
   await expect.element(row("Fix login redirect")).toBeVisible()
+})
+
+test("narrow list rows keep titles, numbers, and linked thread chips visible without horizontal overflow", async () => {
+  const url = listed.web![0]!.pullRequests[0]!.url
+  linkedPullRequests = [
+    { id: "link-login", threadId: "t-login", url, watch: null, createdAt: "2026-12-01T00:00:00.000Z" },
+  ]
+  useThreads.getState().replaceAll([
+    {
+      id: "t-login",
+      projectId: "web",
+      worktreeId: null,
+      title: "Investigate login redirect loop on narrow viewports",
+      status: "idle",
+      createdAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      pinnedAt: null,
+      settledAt: null,
+      snoozedUntil: null,
+      sortIndex: 0,
+      sideOf: null,
+      createdBy: "user",
+    } as unknown as Thread,
+  ])
+  usePullRequests.setState({ byThreadId: { "t-login": linkedPullRequests } })
+  usePullRequestPage.setState({ listWidth: PULL_REQUEST_LIST_BOUNDS.min })
+
+  await openPage()
+
+  const title = page.getByText("Fix login redirect")
+  const chip = page.getByRole("link", { name: "Investigate login redirect loop on narrow viewports" })
+  await expect.element(title).toBeVisible()
+  await expect.element(chip).toBeVisible()
+
+  const list = page.getByRole("region", { name: "Pull requests" }).element()
+  expect(list.scrollWidth).toBeLessThanOrEqual(list.clientWidth)
+
+  const titleRect = title.element().getBoundingClientRect()
+  const chipRect = chip.element().getBoundingClientRect()
+  expect(titleRect.width).toBeGreaterThan(80)
+  expect(chipRect.top).toBeGreaterThanOrEqual(titleRect.bottom)
 })

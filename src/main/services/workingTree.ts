@@ -1,5 +1,5 @@
 import { join } from "node:path"
-import { Effect, FileSystem } from "effect"
+import { Effect, FileSystem, Option } from "effect"
 import type { Changes } from "../../shared/domain.ts"
 import { Git, parseRawWithPatch, RAW_WITH_PATCH_ARGS } from "./Git.ts"
 
@@ -22,8 +22,15 @@ export const snapshotWorkingTree = (cwd: string) =>
     const realIndex = yield* indexPathOf(cwd)
     const index = join(yield* fs.makeTempDirectoryScoped({ prefix: "hinacode-index-" }), "index")
     // FIXME: `git add -A` rehashes every file unless the index copy keeps the real index's stat cache
-    if (yield* fs.exists(realIndex)) yield* fs.copyFile(realIndex, index)
-    else indexPaths.delete(cwd)
+    if (yield* fs.exists(realIndex)) {
+      const { mtime } = yield* fs.stat(realIndex)
+      yield* fs.copyFile(realIndex, index)
+      if (Option.isSome(mtime)) {
+        // FIXME: git misses a same-size edit made in the second it was staged if the index looks newer; 1 ms undoes Date rounding
+        const copiedAt = new Date(mtime.value.getTime() - 1)
+        yield* fs.utimes(index, copiedAt, copiedAt)
+      }
+    } else indexPaths.delete(cwd)
     const env = { GIT_INDEX_FILE: index }
     yield* git.run(cwd, ["add", "-A"], { env })
     return (yield* git.run(cwd, ["write-tree"], { env })).trim()

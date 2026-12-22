@@ -82,11 +82,13 @@ export function Chat({
   thread,
   active,
   focusMessageId,
+  focusQuery,
   ref,
 }: {
   thread: Thread
   active: boolean
   focusMessageId?: string
+  focusQuery?: string
   ref?: Ref<ChatHandle>
 }) {
   const theme = useTheme()
@@ -286,6 +288,7 @@ export function Chat({
       root={root}
       animateEntry={initialIds !== null && !initialIds.has(item)}
       flashing={item === flashingId}
+      revealQuery={item === pendingFocus ? focusQuery : undefined}
       waitingOnUser={awaitingInput && index === 0}
       cells={cells}
     />
@@ -434,6 +437,7 @@ function TranscriptCell({
   root,
   animateEntry,
   flashing,
+  revealQuery,
   waitingOnUser,
   cells,
 }: {
@@ -442,6 +446,7 @@ function TranscriptCell({
   root: string | null
   animateEntry: boolean
   flashing: boolean
+  revealQuery: string | undefined
   waitingOnUser: boolean
   cells: RefObject<Map<string, HostInstance>>
 }) {
@@ -453,7 +458,7 @@ function TranscriptCell({
   const body = (
     <>
       {flashing && <Flash style={styles.focusFlash} />}
-      <MessageView message={message} root={root} waitingOnUser={waitingOnUser} />
+      <MessageView message={message} root={root} revealQuery={revealQuery} waitingOnUser={waitingOnUser} />
     </>
   )
   return (
@@ -577,14 +582,18 @@ function QueuedRow({ threadId, message }: { threadId: string; message: QueuedMes
 function MessageView({
   message,
   root,
+  revealQuery,
   waitingOnUser,
 }: {
   message: Message
   root: string | null
+  revealQuery: string | undefined
   waitingOnUser: boolean
 }) {
   const theme = useTheme()
-  if (message.role !== "user") return <AssistantMessage message={message} root={root} waitingOnUser={waitingOnUser} />
+  if (message.role !== "user") {
+    return <AssistantMessage message={message} root={root} revealQuery={revealQuery} waitingOnUser={waitingOnUser} />
+  }
   const attachments = message.parts.flatMap((part) => (part.type === "attachment" ? [part.attachment] : []))
   const bodyParts = message.parts.filter(
     (part) => part.type !== "attachment" && (part.type !== "text" || part.text !== ""),
@@ -662,24 +671,52 @@ function WorkedFor({
   )
 }
 
+function searchedText(part: MessagePart): string {
+  switch (part.type) {
+    case "text":
+      return part.text
+    case "tool_call":
+      return `${part.name}\n${JSON.stringify(part.input)}`
+    case "file_change":
+      return part.path
+    default:
+      return ""
+  }
+}
+
+const blockMentions = (block: TranscriptBlock, query: string) => {
+  const needle = query.toLowerCase()
+  const parts = block.type === "part" ? [block.part] : block.parts.map(({ part }) => part)
+  return parts.some((part) => searchedText(part).toLowerCase().includes(needle))
+}
+
 export function AssistantMessage({
   message,
   root,
   foldsActivity = true,
+  revealQuery,
   waitingOnUser = false,
 }: {
   message: Message
   root: string | null
   foldsActivity?: boolean
+  revealQuery?: string
   waitingOnUser?: boolean
 }) {
-  const [activityShown, setActivityShown] = useState(false)
+  const fold = completedFold(message, foldsActivity)
+  const revealsHidden =
+    fold !== null && revealQuery !== undefined && fold.hidden.some((block) => blockMentions(block, revealQuery))
+  const [activityShown, setActivityShown] = useState(revealsHidden)
+  const [revealed, setRevealed] = useState(revealsHidden)
+  if (revealsHidden !== revealed) {
+    setRevealed(revealsHidden)
+    if (revealsHidden) setActivityShown(true)
+  }
   const parts = ownParts(message)
   const streaming = message.completedAt === null
   if (!streaming && parts.length === 0) return null
   const last = parts.at(-1)
   const writingIndex = streaming && last?.part.type === "text" ? last.index : undefined
-  const fold = completedFold(message, foldsActivity)
   const blocks = fold === null ? transcriptBlocks(message) : fold.visible
   return (
     <View aria-busy={streaming} style={styles.reply}>

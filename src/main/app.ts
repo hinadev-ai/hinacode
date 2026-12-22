@@ -73,6 +73,7 @@ import * as Worktrees from "./services/Worktrees.ts"
 import { makeAndroidDriver } from "./services/devices/android.ts"
 import { makeLimrunDriver } from "./services/devices/limrun.ts"
 import { LIMRUN_API_KEY_SECRET } from "../shared/device.ts"
+import { RemoteFeature } from "../shared/remote.ts"
 import { devicesLayer } from "./services/devices/Devices.ts"
 import { makeIosDriver } from "./services/devices/ios.ts"
 import { simhelperSources } from "./services/devices/simhelperSources.ts"
@@ -295,7 +296,13 @@ export const makeAppLayer = ({
     Layer.provideMerge(relayAccount),
     Layer.provideMerge(agents),
   )
-  return Layer.mergeAll(RemoteServer.layer, CliSocket.layer(userData), answerAsksLayer, hubClaimsLayer).pipe(
+  const remoteFeatures = serve === undefined ? RemoteFeature : RemoteFeature.filter((feature) => feature !== "reveal")
+  return Layer.mergeAll(
+    RemoteServer.layer(remoteFeatures),
+    CliSocket.layer(userData),
+    answerAsksLayer,
+    hubClaimsLayer,
+  ).pipe(
     Layer.provideMerge(Layer.effectDiscard(serve ? applyServeConfig(serve) : Effect.void)),
     Layer.provideMerge(services),
     Layer.provide(providers.layer.pipe(Layer.provide(Layer.mergeAll(settings, Secrets.layer, binaries)))),

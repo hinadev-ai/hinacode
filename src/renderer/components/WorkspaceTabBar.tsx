@@ -25,6 +25,7 @@ import { keepSelectedTabInView } from "../lib/keepSelectedTabInView.ts"
 import { projectName as projectLabel } from "../lib/projectName.ts"
 import { registry } from "../lib/registry.ts"
 import { rowDetail } from "../lib/rowDetail.ts"
+import { threadTitle } from "../lib/threadTitle.ts"
 import { projectsAtom, pullRequestAttentionAtom } from "../lib/rpc.ts"
 import { useThreadEnvironment } from "../lib/environments.ts"
 import { useModJumpActive } from "../lib/useModJump.ts"
@@ -582,12 +583,6 @@ function AllTabsDropdown({
   )
 }
 
-function threadTabLabel(thread: Thread | undefined, project: Project | undefined) {
-  if (project?.kind === "bot") return project.name
-  if (thread?.status === "draft") return project?.kind === "chats" ? m.new_chat() : m.thread_draft_title()
-  return thread?.title || m.mobile_notify_untitled()
-}
-
 function TabMenuRow({
   tab,
   projects,
@@ -608,7 +603,7 @@ function TabMenuRow({
       ? m.workspace_tab_home()
       : tab.kind === "pull-requests"
         ? m.workspace_tab_pull_requests()
-        : threadTabLabel(thread, project)
+        : threadTitle(thread, project)
 
   return (
     <DropdownMenuItem onClick={onClick} className="gap-2">
@@ -658,7 +653,7 @@ function WorkspaceTabItem(props: WorkspaceTabItemProps) {
 function ThreadWorkspaceTabItem({ thread, ...props }: WorkspaceTabItemProps & { readonly thread: Thread }) {
   const rowState = useThreadRowState(thread)
   const project = props.projects.find((candidate) => candidate.id === thread.projectId)
-  const label = threadTabLabel(thread, project)
+  const label = threadTitle(thread, project)
   const projectName = project && projectLabel(project)
   const tooltip = projectName ? `${label} · ${projectName}` : label
 

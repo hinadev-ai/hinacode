@@ -18,6 +18,10 @@ type Key = Extract<
   | `routines_${string}`
   | `usage_${string}`
   | `secret_request_${string}`
+  | "secret_paste_name"
+  | "secret_paste_keep"
+  | "secret_name_invalid"
+  | "secret_name_taken"
   | "tool_status_error"
   | "tool_status_denied"
   | "tool_kind_plan"
@@ -42,6 +46,8 @@ type PluralKey =
   | "tool_commands_failed"
   | "tool_commands_denied"
   | "tool_skill_used"
+  | "secret_paste_title"
+  | "secret_paste_save"
 
 type PluralEntry = string | readonly { readonly match: Readonly<Record<string, string>> }[]
 
