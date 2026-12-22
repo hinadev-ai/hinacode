@@ -64,6 +64,15 @@ const interpolate = (template: string, params: Readonly<Record<string, string>>)
 
 export const copy = (key: Key, params: Readonly<Record<string, string>> = {}) => interpolate(catalog[key], params)
 
+type OwnToolKey = Extract<Key, `tool_own_${string}`>
+
+const isOwnToolKey = (key: string): key is OwnToolKey => Object.hasOwn(en, key)
+
+export const ownToolLabel = (tool: string) => {
+  const key = `tool_own_${tool}`
+  return isOwnToolKey(key) ? copy(key) : null
+}
+
 export const copyPlural = (key: PluralKey, count: number, params: Readonly<Record<string, string>> = {}) => {
   const entry = pluralCatalog[key]
   const match = typeof entry === "string" ? undefined : entry[0]?.match
