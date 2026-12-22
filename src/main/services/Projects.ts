@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { homedir } from "node:os"
 import { extname, isAbsolute, join, resolve, sep } from "node:path"
-import { Cache, Context, Deferred, Effect, FileSystem, Layer, Option, Schema } from "effect"
+import { Cache, Context, Deferred, Duration, Effect, Exit, FileSystem, Layer, Option, Schema } from "effect"
 import type { PlatformError } from "effect/PlatformError"
 import { SqlClient, SqlError, SqlSchema } from "effect/sql"
 import { BotName, Project, ProjectAction, type ProjectKind, type RepoConfig } from "../../shared/domain.ts"
@@ -52,6 +52,8 @@ interface UpdateProject {
 type RootError = ProjectRootInvalidError | ProjectRootDeniedError
 
 type WriteError = PersistenceError | ProjectPathTakenError | RootError | ProjectInWslError
+
+const NO_REPOSITORY_TTL = "1 minute"
 
 export class Projects extends Context.Service<
   Projects,
@@ -163,7 +165,10 @@ const make = Effect.gen(function* () {
       }),
       Effect.orElseSucceed(() => undefined),
     )
-  const repositories = yield* Cache.make({ lookup: repositoryOf, capacity: 256 })
+  const repositories = yield* Cache.makeWith(repositoryOf, {
+    capacity: 256,
+    timeToLive: (exit) => (Exit.isSuccess(exit) && exit.value !== undefined ? Duration.infinity : NO_REPOSITORY_TTL),
+  })
 
   const ensureDirectory = (rootPath: string) =>
     fs.stat(rootPath).pipe(

@@ -39,6 +39,7 @@ import * as Boat from "./services/boat/Boat.ts"
 import * as Instabox from "./services/instabox/Instabox.ts"
 import * as SandboxRecords from "./services/sandboxes/records.ts"
 import * as SandboxKeeper from "./services/sandboxes/SandboxKeeper.ts"
+import * as Placement from "./services/sandboxes/Placement.ts"
 import * as Sandboxes from "./services/sandboxes/Sandboxes.ts"
 import * as Settle from "./services/Settle.ts"
 import * as Browser from "./services/Browser.ts"
@@ -306,6 +307,7 @@ export const makeAppLayer = ({
     AppServer.layer.pipe(Layer.provide(Secrets.layer)),
     process.env["HINACODE_MEMORY_GUARD"] === "0" ? Layer.empty : memoryGuardLayer,
   ).pipe(
+    Layer.provideMerge(Placement.layer),
     Layer.provideMerge(
       Sandboxes.layer(process.env).pipe(
         Layer.provide(SandboxKeeper.layer),

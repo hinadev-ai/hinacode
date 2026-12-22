@@ -23,11 +23,16 @@ export interface MemoryFiles {
   readonly run: string
 }
 
-const linuxMemoryFiles: MemoryFiles = { proc: PROC, cgroup: "/sys/fs/cgroup", run: "/run" }
+export const linuxMemoryFiles: MemoryFiles = { proc: PROC, cgroup: "/sys/fs/cgroup", run: "/run" }
 
 interface Room {
   readonly freeBytes: number
   readonly capacityBytes: number
+}
+
+interface Usage {
+  readonly memory: Room
+  readonly swap: Room
 }
 
 export interface MemoryReading extends Room {
@@ -66,18 +71,22 @@ const cgroupDirs = (ownCgroup: string, root: string) => {
   return [root, ...parts.map((_, depth) => join(root, ...parts.slice(0, depth + 1)))]
 }
 
-const hostRoom = (meminfo: string, oomdRuns: boolean): Room => {
-  const memory = kilobytes(meminfo, "MemTotal")
-  const swap = kilobytes(meminfo, "SwapTotal")
-  const outOfReach = oomdRuns && swap > 0 ? OOMD_KILLS_BELOW : 0
-  const usable = (free: number, total: number) => Math.max(0, free - total * outOfReach)
-  return {
-    freeBytes: usable(kilobytes(meminfo, "MemAvailable"), memory) + usable(kilobytes(meminfo, "SwapFree"), swap),
-    capacityBytes: (memory + swap) * (1 - outOfReach),
-  }
-}
+const withSwap = ({ memory, swap }: Usage): Room => ({
+  freeBytes: memory.freeBytes + swap.freeBytes,
+  capacityBytes: memory.capacityBytes + swap.capacityBytes,
+})
 
-const limitedRoom = async (dir: string, meminfo: string): Promise<ReadonlyArray<Room>> => {
+const hostUsage = (meminfo: string): Usage => ({
+  memory: { freeBytes: kilobytes(meminfo, "MemAvailable"), capacityBytes: kilobytes(meminfo, "MemTotal") },
+  swap: { freeBytes: kilobytes(meminfo, "SwapFree"), capacityBytes: kilobytes(meminfo, "SwapTotal") },
+})
+
+const aboveOomd = ({ freeBytes, capacityBytes }: Room): Room => ({
+  freeBytes: Math.max(0, freeBytes - capacityBytes * OOMD_KILLS_BELOW),
+  capacityBytes: capacityBytes * (1 - OOMD_KILLS_BELOW),
+})
+
+const limitedUsage = async (dir: string, meminfo: string): Promise<ReadonlyArray<Usage>> => {
   const max = limitOf(await textOf(join(dir, "memory.max")))
   if (max === Infinity) return []
   const [current, stat, swapLimit, swapCurrent] = await Promise.all([
@@ -88,35 +97,47 @@ const limitedRoom = async (dir: string, meminfo: string): Promise<ReadonlyArray<
   ])
   const reclaimableCache = counter(stat, "inactive_file") + counter(stat, "active_file")
   const swapMax = limitOf(swapLimit)
-  const sharesHostSwap = swapMax === Infinity
   return [
     {
-      freeBytes:
-        Math.max(0, max - Number(current) + reclaimableCache) +
-        (sharesHostSwap ? kilobytes(meminfo, "SwapFree") : Math.max(0, swapMax - Number(swapCurrent))),
-      capacityBytes: max + (sharesHostSwap ? kilobytes(meminfo, "SwapTotal") : swapMax),
+      memory: { freeBytes: Math.max(0, max - Number(current) + reclaimableCache), capacityBytes: max },
+      swap:
+        swapMax === Infinity
+          ? hostUsage(meminfo).swap
+          : { freeBytes: Math.max(0, swapMax - Number(swapCurrent)), capacityBytes: swapMax },
     },
   ]
 }
 
-export const readMemory = async ({ proc, cgroup, run }: MemoryFiles): Promise<MemoryReading> => {
-  const [meminfo, systemPressure, ownCgroup, oomdRuns] = await Promise.all([
-    textOf(join(proc, "meminfo")),
-    textOf(join(proc, "pressure/memory")),
-    textOf(join(proc, "self/cgroup")),
-    access(join(run, OOMD_SOCKET)).then(
+const readUsage = async ({ proc, cgroup }: Pick<MemoryFiles, "proc" | "cgroup">) => {
+  const [meminfo, ownCgroup] = await Promise.all([textOf(join(proc, "meminfo")), textOf(join(proc, "self/cgroup"))])
+  const dirs = cgroupDirs(ownCgroup, cgroup)
+  const limited = await Promise.all(dirs.map((dir) => limitedUsage(dir, meminfo)))
+  return { dirs, host: hostUsage(meminfo), limited: limited.flat() }
+}
+
+export const readPhysicalMemory = async (files: Pick<MemoryFiles, "proc" | "cgroup">): Promise<Room> => {
+  const { host, limited } = await readUsage(files)
+  return limited
+    .map(({ memory }) => memory)
+    .reduce((least, room) => (room.freeBytes < least.freeBytes ? room : least), host.memory)
+}
+
+export const readMemory = async (files: MemoryFiles): Promise<MemoryReading> => {
+  const [{ dirs, host, limited }, systemPressure, oomdRuns] = await Promise.all([
+    readUsage(files),
+    textOf(join(files.proc, "pressure/memory")),
+    access(join(files.run, OOMD_SOCKET)).then(
       () => true,
       () => false,
     ),
   ])
-  const dirs = cgroupDirs(ownCgroup, cgroup)
-  const [pressures, limited] = await Promise.all([
-    Promise.all(dirs.map((dir) => textOf(join(dir, "memory.pressure")))),
-    Promise.all(dirs.map((dir) => limitedRoom(dir, meminfo))),
-  ])
+  const pressures = await Promise.all(dirs.map((dir) => textOf(join(dir, "memory.pressure"))))
+  const hostRoom = withSwap(
+    oomdRuns && host.swap.capacityBytes > 0 ? { memory: aboveOomd(host.memory), swap: aboveOomd(host.swap) } : host,
+  )
   const tightest = limited
-    .flat()
-    .reduce((worst, room) => (tightness(room) < tightness(worst) ? room : worst), hostRoom(meminfo, oomdRuns))
+    .map(withSwap)
+    .reduce((worst, room) => (tightness(room) < tightness(worst) ? room : worst), hostRoom)
   return { stalledPercent: Math.max(...[systemPressure, ...pressures].map(fullStallPercent)), ...tightest }
 }
 

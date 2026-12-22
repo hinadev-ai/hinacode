@@ -24,6 +24,7 @@ import { NotFoundError, type PersistenceError, persistence } from "../errors.ts"
 import { Events } from "../Events.ts"
 import { newThreadOptions } from "../newThread.ts"
 import { Projects } from "../Projects.ts"
+import { Placement } from "../sandboxes/Placement.ts"
 import { Scheduler } from "../Scheduler.ts"
 import { Secrets } from "../Secrets.ts"
 import { Settings } from "../Settings.ts"
@@ -142,6 +143,7 @@ const make = Effect.gen(function* () {
   const threads = yield* Threads
   const worktrees = yield* Worktrees
   const projects = yield* Projects
+  const placement = yield* Placement
   const settings = yield* Settings
   const secrets = yield* Secrets
   const runner = yield* AgentRunner
@@ -351,6 +353,12 @@ const make = Effect.gen(function* () {
       if (source === "schedule") yield* pauseAfterRepeatedFailures(routine)
     })
 
+  const memoryRefusal = (routine: RoutineRow) =>
+    placement.requireMemory(routine.projectId).pipe(
+      Effect.as(null),
+      Effect.catchTag("ShortOnMemoryError", ({ message }) => Effect.succeed(message)),
+    )
+
   const startRun = (routine: RoutineRow, source: RoutineRunSource, payload: string | null, eventKey: string | null) =>
     Effect.gen(function* () {
       const claimed = yield* insertRun({ routineId: routine.id, source, eventKey, payload, status: "started" }).pipe(
@@ -359,6 +367,11 @@ const make = Effect.gen(function* () {
       )
       if (Option.isNone(claimed)) return yield* recordSkip(routine, source, null, `Already ran for ${eventKey}`)
       const runId = claimed.value
+      const refusal = yield* memoryRefusal(routine)
+      if (refusal !== null) {
+        yield* sql`UPDATE routine_run SET status = 'skipped', event_key = NULL, error = ${refusal} WHERE id = ${runId}`
+        return yield* publishRun(runId)
+      }
       const created = yield* createThread(routine, runId).pipe(
         Effect.map(Option.some),
         Effect.catchCause((cause) => Effect.as(markFailed(routine, source, runId, cause), Option.none())),

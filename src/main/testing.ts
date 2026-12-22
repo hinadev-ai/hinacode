@@ -37,6 +37,7 @@ import * as Boat from "./services/boat/Boat.ts"
 import * as Instabox from "./services/instabox/Instabox.ts"
 import * as SandboxRecords from "./services/sandboxes/records.ts"
 import * as SandboxKeeper from "./services/sandboxes/SandboxKeeper.ts"
+import * as Placement from "./services/sandboxes/Placement.ts"
 import * as Sandboxes from "./services/sandboxes/Sandboxes.ts"
 import * as Environments from "./services/Environments.ts"
 import { type Events, makeEventsLayer, type PushBroadcast, type WindowPush } from "./services/Events.ts"
@@ -174,6 +175,7 @@ export const makeTestAppLayer = (
   const base = Layer.mergeAll(
     agents,
     sandboxes,
+    Placement.layer.pipe(Layer.provide(Layer.mergeAll(agents, sandboxes))),
     transfer,
     routinesStub,
     updatesStub,

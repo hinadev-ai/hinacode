@@ -10,7 +10,7 @@ A developer who sets up a sandbox the way they like, with tools installed and lo
 
 ## User flow
 
-1. Create a sandbox, from **New sandbox…** in a thread or from Settings > Sandboxes. HinaCode copies the desktop's skills into it before HinaCode starts there.
+1. Create a sandbox, from **Custom sandbox…** in a thread or from Settings > Sandboxes. HinaCode copies the desktop's skills into it before HinaCode starts there.
 2. Set the sandbox up. Install tools, sign in, change dotfiles.
 3. Settings > Sandboxes, **Save snapshot** on the sandbox's row. Name the snapshot and save. The button reads `Saving…` until boat reports the snapshot ready.
 4. The next boat sandbox, in a thread or in Settings, starts **From** that snapshot. The dialog can pick another one for a single sandbox. The default changes in Settings > Sandboxes.

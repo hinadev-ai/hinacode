@@ -1,6 +1,8 @@
+import { useNavigate } from "@tanstack/react-router"
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import { formatForDisplay } from "@tanstack/react-hotkeys"
 import { Cause } from "effect"
+import { toast } from "sonner"
 import { AsyncResult } from "effect/reactivity"
 import {
   type ChangeEvent,
@@ -21,7 +23,14 @@ import { useShallow } from "zustand/react/shallow"
 import { cn } from "../lib/utils.ts"
 import type { AgentCommand } from "../../shared/agent.ts"
 import type { RpcRequest } from "../../shared/contract.ts"
-import { isThreadBusy, type Project, type Thread, toCheckoutTarget } from "../../shared/domain.ts"
+import {
+  checkoutRef,
+  isThreadBusy,
+  type PlacedDraft,
+  type Project,
+  type Thread,
+  toCheckoutTarget,
+} from "../../shared/domain.ts"
 import { providerInfo } from "../../shared/providers.ts"
 import type { Artifact } from "../../shared/artifact.ts"
 import { mentionableArtifacts, mentionableThreads, secretMention } from "../../shared/mentions.ts"
@@ -46,6 +55,7 @@ import { askSidechat, sidechatCommand, sidechatQuestion } from "../lib/sidechat.
 import { useIsChat } from "../lib/useIsChat.ts"
 import { m } from "../paraglide/messages.js"
 import { type Draft, emptyDraft, useDrafts } from "../stores/drafts.ts"
+import { placeDraft } from "../lib/startThread.ts"
 import { trackSend } from "../stores/sending.ts"
 import { useMessages } from "../stores/messages.ts"
 import { useTerminals } from "../stores/terminals.ts"
@@ -88,6 +98,7 @@ type StageSource = RpcRequest<"attachments.stage">["source"]
 
 type Delivery = "queue" | "steer"
 
+const PLACING_SHOWN_AFTER_MS = 500
 const STEER_CHORD = "Mod+Enter"
 const EMPTY_THREADS: Readonly<Record<string, Thread>> = {}
 const NO_SECRETS: ReadonlyArray<DetectedSecret> = []
@@ -104,36 +115,30 @@ const deliveryOf = (event: KeyboardEvent) => (event.metaKey || event.ctrlKey ? "
 const deliver = (
   threadId: string,
   prompt: string,
-  sent: Draft,
-  { busy, choosesWorkspace, delivery }: { busy: boolean; choosesWorkspace: boolean; delivery: Delivery },
+  { attachments, workspace }: Omit<PlacedDraft, "thread">,
+  { busy, contenders, delivery }: { busy: boolean; contenders: Draft["raceContenders"]; delivery: Delivery },
 ) => {
   if (busy) {
     return callPromise(delivery === "queue" ? "threads.queue" : "threads.steer", {
       threadId,
       text: prompt,
-      attachments: sent.attachments,
+      attachments,
     })
   }
-  const workspace =
-    choosesWorkspace && sent.workspace
-      ? { mode: sent.workspace.mode, target: toCheckoutTarget(sent.workspace.ref) }
-      : undefined
-  if (choosesWorkspace && sent.raceContenders.length > 0) {
+  if (contenders.length > 0) {
     return trackSend(threadId, async () => {
       const participants = await callPromise("threads.race", {
         threadId,
         prompt,
-        attachments: sent.attachments,
+        attachments,
         workspace,
-        contenders: sent.raceContenders,
+        contenders,
       })
       const store = useThreads.getState()
       for (const participant of participants) store.upsert(participant)
     })
   }
-  return trackSend(threadId, () =>
-    callPromise("threads.send", { threadId, prompt, attachments: sent.attachments, workspace }),
-  )
+  return trackSend(threadId, () => callPromise("threads.send", { threadId, prompt, attachments, workspace }))
 }
 
 // FIXME: React keeps an async transition pending until every pending one in the app settles, so a send waiting on another thread's setup script would hold this composer on Stop
@@ -191,6 +196,15 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const setError = (message: string | null) => setErrorState(message === null ? null : { threadId: thread.id, message })
   const [isSending, trackSending] = usePending(thread.id)
   const [isStaging, trackStaging] = usePending(thread.id)
+  const isPlacing = useDrafts((state) => state.placing[thread.id] !== undefined)
+  const shownThreadId = useRef<string | null>(null)
+  useEffect(() => {
+    shownThreadId.current = thread.id
+    return () => {
+      shownThreadId.current = null
+    }
+  }, [thread.id])
+  const navigate = useNavigate()
   const savingSecrets = useRef(new Set<string>())
   const inputRef = useRef<ComposerInputHandle>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -218,7 +232,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const refreshRootBranch = useAtomRefresh(currentBranchAtom(thread.projectId))
   const busy = isThreadBusy(thread.status)
   const hasDraft = hasText || attachments.length > 0 || comments.length > 0 || quotes.length > 0
-  const canSend = hasDraft && !isSending && !isStaging
+  const canSend = hasDraft && !isSending && !isStaging && !isPlacing
   const steers = providerInfo[thread.provider].steersRunningTurn
   const placeholder =
     !steers && busy
@@ -232,7 +246,8 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
             : m.thread_composer_placeholder()
   const modifierHeld = useModifierHeld()
   const clickDelivery: Delivery = modifierHeld && steers ? "steer" : "queue"
-  const sendMode: SendGlyphMode = !(busy || isSending) ? "send" : hasDraft ? clickDelivery : "stop"
+  const canStop = (busy || isSending) && !isPlacing
+  const sendMode: SendGlyphMode = !canStop ? "send" : hasDraft ? clickDelivery : "stop"
 
   const send = (delivery: Delivery) => {
     if (!canSend || savingSecrets.current.has(thread.id)) return
@@ -241,14 +256,47 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     const question = isSidechat ? null : sidechatQuestion(prompt)
     setError(null)
     void trackSending(async () => {
-      const delivered =
-        question === null
-          ? deliver(thread.id, prompt, sent, { busy, choosesWorkspace, delivery })
-          : askSidechat(thread.id, question, sent.attachments)
-      await delivered.catch((cause: unknown) => {
-        useDrafts.getState().restore(thread.id, sent)
-        setError(errorMessage(cause))
-      })
+      const chosen = choosesWorkspace ? sent.workspace : null
+      let placed: PlacedDraft = {
+        thread,
+        attachments: sent.attachments,
+        workspace: chosen ? { mode: chosen.mode, target: toCheckoutTarget(chosen.ref) } : undefined,
+      }
+      let { raceContenders } = sent
+      try {
+        if (question !== null) await askSidechat(thread.id, question, sent.attachments)
+        else {
+          if (thread.status === "draft" && environment === null) {
+            const { thread: _thread, ...draft } = placed
+            const count = 1 + (choosesWorkspace ? sent.raceContenders.length : 0)
+            const isShown = () => shownThreadId.current === thread.id
+            placed = await useDrafts
+              .getState()
+              .place(thread.id, sent, () =>
+                placeDraft(thread, { ...draft, count, runOn: sent.runOn }, { isShown, navigate }),
+              )
+            if (placed.thread.id !== thread.id)
+              raceContenders = raceContenders.map((contender) => ({ ...contender, accountId: null }))
+          }
+          await deliver(placed.thread.id, prompt, placed, {
+            busy,
+            contenders: choosesWorkspace ? raceContenders : [],
+            delivery,
+          })
+        }
+      } catch (cause) {
+        const { id } = placed.thread
+        const { attachments, workspace } = placed
+        useDrafts.getState().restore(id, {
+          ...sent,
+          raceContenders,
+          attachments,
+          workspace: workspace ? { mode: workspace.mode, ref: checkoutRef(workspace.target) } : null,
+        })
+        const message = errorMessage(cause)
+        setErrorState({ threadId: id, message })
+        if (shownThreadId.current !== thread.id && shownThreadId.current !== id) toast.error(message)
+      }
       if (sent.workspace?.mode === "local") refreshRootBranch()
     })
   }
@@ -374,7 +422,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   }
 
   const focusWhenReady = useComposerRequests(inputRef, isSidechat, () => {
-    if (busy || isSending) stop()
+    if (canStop) stop()
   })
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -412,6 +460,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
           <ActivityIndicator thread={thread}>
             <QueueBar thread={thread} onEdit={() => inputRef.current?.focus()} onError={setError} />
             <ScheduledBar thread={thread} onEdit={() => inputRef.current?.focus()} onError={setError} />
+            {isPlacing && <PlacingNote />}
           </ActivityIndicator>
           <ComposerBar
             {...dropZone}
@@ -591,6 +640,15 @@ function DraftPreview({ text, placeholder }: { text: string; placeholder: string
       {text === "" ? placeholder : text}
     </p>
   )
+}
+
+function PlacingNote() {
+  const [isSlow, setIsSlow] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setIsSlow(true), PLACING_SHOWN_AFTER_MS)
+    return () => clearTimeout(timer)
+  }, [])
+  return isSlow && <output className="px-2 py-1 text-xs text-muted-foreground">{m.composer_placing()}</output>
 }
 
 function AttachButton({ onClick, disabled }: { onClick: () => void; disabled: boolean }) {

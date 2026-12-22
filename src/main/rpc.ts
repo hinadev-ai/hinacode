@@ -38,6 +38,7 @@ import { Attachments } from "./services/Attachments.ts"
 import { Browser } from "./services/Browser.ts"
 import { UnknownRootError } from "./services/errors.ts"
 import { ClientSettings } from "./services/ClientSettings.ts"
+import { Placement } from "./services/sandboxes/Placement.ts"
 import { Sandboxes } from "./services/sandboxes/Sandboxes.ts"
 import { Environments } from "./services/Environments.ts"
 import { Events } from "./services/Events.ts"
@@ -87,6 +88,7 @@ export type AppServices =
   | BotConnectors
   | AppConnections
   | Sandboxes
+  | Placement
   | AgentLogins
   | SessionImports
   | Projects
@@ -284,6 +286,7 @@ const handlers: Handlers = {
   "threads.sidechats": () => Threads.use((threads) => threads.sidechats),
   "threads.create": ({ projectId, title, provider: chosenProvider, model, effort, accessMode, worktree, createdBy }) =>
     Effect.gen(function* () {
+      yield* Placement.use((placement) => placement.requireMemory(projectId))
       const provider = chosenProvider ?? (yield* newThreadProvider)
       const defaults =
         model === undefined ? yield* newThreadOptions(provider) : { model, effort: undefined, fastMode: undefined }
@@ -374,7 +377,13 @@ const handlers: Handlers = {
   "threads.changes": ({ threadId, scope }) => Threads.use((threads) => threads.changes(threadId, scope)),
   "threads.undoTurn": ({ threadId }) => Threads.use((threads) => threads.undoTurn(threadId)),
   "threads.rewind": (input) => AgentRunner.use((runner) => runner.rewind(input)),
-  "threads.race": (input) => AgentRunner.use((runner) => runner.race(input)),
+  "threads.race": (input) =>
+    Threads.use((threads) => threads.get(input.threadId)).pipe(
+      Effect.flatMap((thread) =>
+        Placement.use((placement) => placement.admitDraft(thread, 1 + input.contenders.length)),
+      ),
+      Effect.andThen(AgentRunner.use((runner) => runner.race(input))),
+    ),
   "threads.pickRaceWinner": ({ threadId }) => AgentRunner.use((runner) => runner.pickRaceWinner(threadId)),
   "threads.archive": ({ threadId, discardChanges }) =>
     Threads.use((threads) => threads.archive(threadId, { discardChanges })).pipe(Effect.tap(announceThread)),
@@ -564,13 +573,16 @@ const handlers: Handlers = {
   "threads.send": ({ threadId, prompt, attachments = [], workspace }) =>
     Effect.gen(function* () {
       const remember = yield* rememberWorkspaceMode(threadId, workspace?.mode ?? "local")
-      if ((yield* Threads.use((threads) => threads.get(threadId))).status === "archived") {
+      const current = yield* Threads.use((threads) => threads.get(threadId))
+      yield* Placement.use((placement) => placement.admitDraft(current))
+      if (current.status === "archived") {
         const thread = yield* Threads.use((threads) => threads.unarchive(threadId))
         yield* Events.use((events) => events.publish({ type: "thread.updated", thread }))
       }
       yield* AgentRunner.use((runner) => runner.send(threadId, prompt, attachments, { workspace }))
       yield* remember
     }),
+  "threads.place": (input) => Placement.use((placement) => placement.place(input)),
   "threads.steer": ({ threadId, text, attachments = [] }) =>
     AgentRunner.use((runner) => runner.steer(threadId, text, attachments)),
   "threads.queue": ({ threadId, text, attachments = [] }) =>

@@ -124,6 +124,7 @@ import {
   ExternalSession,
   NativeSessionId,
   Thread,
+  PlacedDraft,
   Timestamp,
   ThreadSearchHit,
   UpdateStatus,
@@ -150,6 +151,7 @@ import {
   RepositoryPullRequests,
   PullRequestMatch,
   perProvider,
+  RunsOn,
   type SettingsPatch,
 } from "./domain.ts"
 import { GitHubRepository, GitRefName, RepositoryPath, RepositoryVisibility } from "./github.ts"
@@ -773,6 +775,16 @@ export const RpcMethods = {
     }),
     Schema.Void,
   ),
+  "threads.place": rpc(
+    Schema.Struct({
+      threadId: Schema.String,
+      attachments: Schema.Array(Attachment),
+      workspace: Schema.optional(WorkspaceChoice),
+      count: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
+      runOn: Schema.optional(RunsOn),
+    }),
+    PlacedDraft,
+  ),
   "threads.interrupt": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Void),
   "threads.warm": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Void),
   "threads.reveal": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Void),
@@ -1262,6 +1274,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "threads.todos": "read",
   "threads.toolOutput": "read",
   "threads.send": "mutation",
+  "threads.place": "mutation",
   "threads.queue": "mutation",
   "threads.unqueue": "mutation",
   "threads.schedule": "mutation",

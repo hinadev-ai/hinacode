@@ -41,6 +41,7 @@ import * as Terminals from "../Terminals.ts"
 import * as ThreadNaming from "../ThreadNaming.ts"
 import * as Threads from "../Threads.ts"
 import * as Worktrees from "../Worktrees.ts"
+import { Placement, ShortOnMemoryError } from "../sandboxes/Placement.ts"
 import { MAX_ROUTINES, Routines, layer as routinesLayer, WEBHOOK_SECRET } from "./Routines.ts"
 
 const provider = (id: AgentProvider["id"]): AgentProvider => ({
@@ -94,6 +95,8 @@ interface Harness {
   readonly jobs: Map<string, Job>
 }
 
+let isShortOnMemory = false
+
 const makeLayer = ({ pushes, jobs }: Harness, port: number) => {
   const dataDir = mkdtempSync(join(tmpdir(), "kk-routines-"))
   writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ routines: { bindHost: "127.0.0.1", port } }))
@@ -123,6 +126,14 @@ const makeLayer = ({ pushes, jobs }: Harness, port: number) => {
     remove: (id) => Effect.sync(() => void jobs.delete(id)),
   })
   return routinesLayer.pipe(
+    Layer.provide(
+      Layer.mock(Placement, {
+        requireMemory: () =>
+          Effect.suspend(() =>
+            isShortOnMemory ? Effect.fail(new ShortOnMemoryError({ available: 1, needed: 2 })) : Effect.void,
+          ),
+      }),
+    ),
     Layer.provideMerge(agents),
     Layer.provide(scheduler),
     Layer.provideMerge(SourceControl.layer),
@@ -340,6 +351,22 @@ describe("routine scheduling", () => {
         expect(thread.createdBy).toBe(`routine:${routine.id}`)
         expect(thread.title).toMatch(/^Morning triage \w{5}$/)
         expect(pushes.some((event) => event.type === "routine.run" && event.run.id === runs[0]!.id)).toBe(true)
+      }),
+    ),
+  )
+
+  it.effect("skips a run with the reason while memory is short, and runs the next one", () =>
+    withApp(({ projectId, jobs }) =>
+      Effect.gen(function* () {
+        const routine = yield* createRoutine(projectId)
+        isShortOnMemory = true
+        yield* fireDueSlot(jobs, routine.id).pipe(Effect.ensuring(Effect.sync(() => (isShortOnMemory = false))))
+        expect(yield* runsOf(routine.id)).toMatchObject([
+          { status: "skipped", threadId: null, error: expect.stringContaining("of memory free") },
+        ])
+        expect(yield* Threads.Threads.use((threads) => threads.list)).toEqual([])
+        yield* fireDueSlot(jobs, routine.id)
+        expect((yield* runsOf(routine.id)).map(({ status }) => status).toSorted()).toEqual(["skipped", "started"])
       }),
     ),
   )
