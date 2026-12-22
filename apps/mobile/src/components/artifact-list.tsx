@@ -4,12 +4,12 @@ import { Cause, Effect, Option } from "effect"
 import { AsyncResult, AtomRegistry } from "effect/reactivity"
 import { useFocusEffect } from "expo-router"
 import { useState, useTransition } from "react"
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native"
-import { GroupedCard } from "@/components/grouped-card"
+import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native"
+import { PublishedThumbnail } from "@/components/artifact-thumbnail"
 import { Icon } from "@/components/icon"
 import { Spinner } from "@/components/motion"
 import { Button, EmptyState, Notice } from "@/components/ui"
-import { HIT, READABLE_WIDTH } from "@/constants/theme"
+import { HIT, radius, READABLE_WIDTH } from "@/constants/theme"
 import { useNow } from "@/hooks/use-now"
 import { useThreadConnection, useThreadServer } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
@@ -20,6 +20,8 @@ import { errorText } from "@/lib/error-text"
 import { relativeTime } from "@/lib/relative-time"
 import { registry, rpcFamily } from "@/lib/remote"
 import { useThreads } from "@/stores/threads"
+
+const ROWS_ON_SCREEN = 8
 
 type Loaded =
   | { status: "loading" }
@@ -63,9 +65,16 @@ export function ArtifactList({ threadId }: { threadId?: string }) {
     )
   }
 
+  const artifacts = state.status === "ready" ? shown(state.artifacts, threadId) : []
+
   return (
-    <ScrollView
+    <FlatList
       testID={threadId === undefined ? "artifacts" : "thread-artifacts"}
+      data={artifacts}
+      keyExtractor={(artifact) => `${artifact.environmentId ?? ""}:${artifact.id}`}
+      initialNumToRender={ROWS_ON_SCREEN}
+      maxToRenderPerBatch={ROWS_ON_SCREEN}
+      windowSize={3}
       style={{ backgroundColor: theme.background }}
       contentContainerStyle={styles.page}
       contentInsetAdjustmentBehavior="automatic"
@@ -77,29 +86,37 @@ export function ArtifactList({ threadId }: { threadId?: string }) {
           tintColor={theme.textMuted}
         />
       }
-    >
-      <View style={styles.column}>
-        {!connected && <Notice text={copy("mobile_overview_offline")} />}
-        {threadId !== undefined && <NewDocument threadId={threadId} />}
-        {state.status === "loading" ? (
-          connected && (
-            <View style={styles.loading}>
-              <Spinner color={theme.textMuted} />
-            </View>
-          )
-        ) : state.status === "error" ? (
+      ListHeaderComponent={
+        <View style={styles.column}>
+          {!connected && <Notice text={copy("mobile_overview_offline")} />}
+          {threadId !== undefined && <NewDocument threadId={threadId} />}
+        </View>
+      }
+      ListEmptyComponent={
+        state.status === "error" ? (
           <Notice tone="danger" text={state.message} />
-        ) : shown(state.artifacts, threadId).length === 0 ? (
+        ) : state.status === "ready" ? (
           <EmptyState icon="Layout" title={copy("mobile_artifacts_empty")} hint={copy("mobile_artifacts_empty_hint")} />
-        ) : (
-          <GroupedCard>
-            {shown(state.artifacts, threadId).map((artifact) => (
-              <ArtifactRow key={artifact.id} artifact={artifact} showThread={threadId === undefined} />
-            ))}
-          </GroupedCard>
-        )}
-      </View>
-    </ScrollView>
+        ) : connected ? (
+          <View style={styles.loading}>
+            <Spinner color={theme.textMuted} />
+          </View>
+        ) : undefined
+      }
+      renderItem={({ item, index }) => (
+        <View
+          style={[
+            styles.column,
+            styles.cell,
+            { backgroundColor: theme.card, borderColor: theme.border },
+            index === 0 && styles.first,
+            index === artifacts.length - 1 && styles.last,
+          ]}
+        >
+          <ArtifactRow artifact={item} showThread={threadId === undefined} />
+        </View>
+      )}
+    />
   )
 }
 
@@ -125,9 +142,11 @@ function ArtifactRow({ artifact, showThread }: { artifact: Artifact; showThread:
       onPress={() => openable && openArtifact(threadId, { id: artifact.id, kind, title: artifact.title })}
       style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.surface }]}
     >
-      <View style={styles.rowIcon}>
-        <Icon name={artifactKinds[kind].icon} size={18} color={theme.text} />
-      </View>
+      <PublishedThumbnail
+        kind={kind}
+        artifact={{ id: artifact.id, version: artifact.version, server: artifact.environmentId ?? undefined }}
+        landscape
+      />
       <View style={styles.rowBody}>
         <Text numberOfLines={2} style={[styles.title, { color: theme.text }]}>
           {artifact.title || artifactKinds[kind].untitled}
@@ -184,6 +203,9 @@ const styles = StyleSheet.create({
   create: { gap: 8, paddingBottom: 8 },
   page: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 32 },
   column: { width: "100%", maxWidth: READABLE_WIDTH, alignSelf: "center", gap: 4 },
+  cell: { borderWidth: StyleSheet.hairlineWidth, borderTopWidth: 0, overflow: "hidden" },
+  first: { borderTopWidth: StyleSheet.hairlineWidth, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg },
+  last: { borderBottomLeftRadius: radius.lg, borderBottomRightRadius: radius.lg },
   loading: { alignItems: "center", paddingVertical: 24 },
   row: {
     minHeight: HIT,
@@ -193,7 +215,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 14,
   },
-  rowIcon: { alignSelf: "flex-start", paddingTop: 2 },
   rowBody: { flex: 1, gap: 4, minWidth: 0 },
   title: { fontSize: 16, lineHeight: 22, fontWeight: "500" },
   meta: { fontSize: 13, lineHeight: 18 },

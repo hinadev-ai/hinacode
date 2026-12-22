@@ -11,6 +11,7 @@ import { isIOS } from "@/components/glass"
 import { PullRequests } from "@/components/pull-requests"
 import { TerminalPanel } from "@/components/terminal"
 import { ThreadActionsSheet, useThreadActions } from "@/components/thread-actions"
+import { ThreadRuns } from "@/components/thread-runs"
 import { ThreadControlBar } from "@/components/thread-control-bar"
 import { threadActionSymbols } from "@/lib/thread-actions"
 import { type ThreadTab, threadTabs } from "@/lib/thread-tabs"
@@ -25,7 +26,7 @@ import { useSplitLayout } from "@/hooks/use-split-layout"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
 import { relativeTime } from "@/lib/relative-time"
-import type { Thread, ThreadStatus } from "@shared/domain.ts"
+import { routineIdOf, type Thread, type ThreadStatus } from "@shared/domain.ts"
 import { pendingRequestCount } from "@shared/pendingRequests.ts"
 import { useMessages } from "@/stores/messages"
 import { useThreads } from "@/stores/threads"
@@ -74,6 +75,8 @@ export default function ThreadScreen() {
     useMessages.getState().flush(id)
     setOutlineOpen(true)
   }
+  const [runsOpen, setRunsOpen] = useState(false)
+  const openRuns = thread !== undefined && routineIdOf(thread) !== null ? () => setRunsOpen(true) : undefined
   const jumpToMessage = (messageId: string) => {
     select("chat")
     chat.current?.jumpTo(messageId)
@@ -103,6 +106,7 @@ export default function ThreadScreen() {
               onOpenTerminal={() => select("terminal")}
               onOpenVm={openVm}
               onOpenOutline={openOutline}
+              onOpenRuns={openRuns}
             />
           )}
         </>
@@ -131,6 +135,7 @@ export default function ThreadScreen() {
               onOpenTerminal={() => select("terminal")}
               onOpenVm={openVm}
               onOpenOutline={openOutline}
+              onOpenRuns={openRuns}
             />
           )}
         </View>
@@ -181,6 +186,7 @@ export default function ThreadScreen() {
           onSelect={jumpToMessage}
         />
       )}
+      {thread !== undefined && <ThreadRuns thread={thread} open={runsOpen} onClose={() => setRunsOpen(false)} />}
     </SafeAreaView>
   )
 }
@@ -204,9 +210,10 @@ interface ThreadMenuProps {
   readonly onOpenTerminal: () => void
   readonly onOpenVm: (() => void) | undefined
   readonly onOpenOutline: () => void
+  readonly onOpenRuns: (() => void) | undefined
 }
 
-function ThreadMenu({ thread, onOpenTerminal, onOpenVm, onOpenOutline }: ThreadMenuProps) {
+function ThreadMenu({ thread, onOpenTerminal, onOpenVm, onOpenOutline, onOpenRuns }: ThreadMenuProps) {
   const state = useThreadActions(thread)
   return (
     <>
@@ -224,6 +231,11 @@ function ThreadMenu({ thread, onOpenTerminal, onOpenVm, onOpenOutline }: ThreadM
             <Stack.Toolbar.MenuAction icon="list.bullet.indent" onPress={onOpenOutline}>
               {copy("mobile_chat_outline")}
             </Stack.Toolbar.MenuAction>
+            {onOpenRuns !== undefined && (
+              <Stack.Toolbar.MenuAction icon="clock" onPress={onOpenRuns}>
+                {copy("overview_runs")}
+              </Stack.Toolbar.MenuAction>
+            )}
           </Stack.Toolbar.Menu>
           {state.actions.map((action) => (
             <Stack.Toolbar.MenuAction
@@ -249,7 +261,7 @@ function ThreadMenu({ thread, onOpenTerminal, onOpenVm, onOpenOutline }: ThreadM
 
 const leave = () => (router.canGoBack() ? router.back() : router.replace("/"))
 
-function ThreadActionsButton({ thread, onOpenTerminal, onOpenVm, onOpenOutline }: ThreadMenuProps) {
+function ThreadActionsButton({ thread, onOpenTerminal, onOpenVm, onOpenOutline, onOpenRuns }: ThreadMenuProps) {
   const theme = useTheme()
   const state = useThreadActions(thread)
   const [open, setOpen] = useState(false)
@@ -270,6 +282,7 @@ function ThreadActionsButton({ thread, onOpenTerminal, onOpenVm, onOpenOutline }
         onOpenTerminal={onOpenTerminal}
         onOpenVm={onOpenVm}
         onOpenOutline={onOpenOutline}
+        onOpenRuns={onOpenRuns}
       />
     </>
   )

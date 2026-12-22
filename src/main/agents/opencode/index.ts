@@ -14,7 +14,7 @@ export class OpencodeProvider extends Context.Service<OpencodeProvider, AgentPro
       env: {
         OPENCODE_CONFIG_CONTENT: JSON.stringify({
           permission: "ask",
-          experimental: { mcp_timeout: MCP_TOOL_TIMEOUT_SECONDS * 1000 },
+          experimental: { mcp_timeout: MCP_TOOL_TIMEOUT_SECONDS.opencode * 1000 },
         }),
       },
       loginCommand: "opencode auth login",

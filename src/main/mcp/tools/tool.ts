@@ -1,7 +1,9 @@
 import { Context, Effect, Option, Schema, Stream } from "effect"
 import { AiError, McpSchema, McpServer, Tool, type Toolkit } from "effect/ai"
 import { HttpServerRequest } from "effect/http"
+import { WAIT_CALL_TOOL } from "../../../shared/agent.ts"
 import { McpCredentials } from "../credentials.ts"
+import { PendingCalls } from "../pendingCalls.ts"
 
 export class CallingThread extends Context.Service<CallingThread, string>()("hinacode/mcp/CallingThread") {}
 
@@ -29,11 +31,12 @@ export const callingThreadId = (credentials: typeof McpCredentials.Service) =>
   )
 
 // FIXME: `McpServer.toolkit` JSON-encodes every result, which quotes text and cannot return images
-export const toolsFor = <Caller, R>(
+export const toolsFor = <Caller, R, RunR = never>(
   caller: Context.Key<Caller, string>,
   options: {
     readonly resolve: Effect.Effect<Option.Option<string>, never, R>
     readonly invalid: McpSchema.CallToolResult
+    readonly run?: Effect.Effect<PendingCalls["Service"]["run"], never, RunR>
   },
 ) => {
   const make = <const Name extends string, Parameters extends Schema.Constraint = Tool.EmptyParams>(
@@ -46,6 +49,7 @@ export const toolsFor = <Caller, R>(
   >(toolkit: Toolkit.Toolkit<Tools>, annotations: Context.Context<never> = Context.empty()) {
     const server = yield* McpServer.McpServer
     const resolve = Effect.provide(options.resolve, yield* Effect.context<R>())
+    const run = options.run === undefined ? undefined : yield* options.run
     const built = yield* toolkit
     // FIXME: `Tool.HandlerServices` and `Tool.Result` do not reduce for a generic `Tools`
     const handle = built.handle as unknown as (
@@ -69,7 +73,7 @@ export const toolsFor = <Caller, R>(
           Effect.gen(function* () {
             const callerId = yield* resolve
             if (Option.isNone(callerId)) return options.invalid
-            return yield* handle(tool.name, payload ?? {}).pipe(
+            const call = handle(tool.name, payload ?? {}).pipe(
               Stream.unwrap,
               Stream.runLast,
               Effect.flatMap(Effect.fromOption),
@@ -79,6 +83,7 @@ export const toolsFor = <Caller, R>(
                 onSuccess: ({ result }) => toolResult(result),
               }),
             )
+            return yield* run === undefined ? call : run(callerId.value, tool.name, call)
           }).pipe(
             Effect.catchDefect((defect) =>
               Effect.logError("mcp tool defect", tool.name, defect).pipe(
@@ -96,4 +101,10 @@ export const toolsFor = <Caller, R>(
 export const { make, register } = toolsFor(CallingThread, {
   resolve: Effect.flatMap(McpCredentials, callingThreadId),
   invalid: invalidCredential,
+  run: Effect.map(
+    PendingCalls,
+    ({ run }): PendingCalls["Service"]["run"] =>
+      (threadId, tool, call) =>
+        tool === WAIT_CALL_TOOL ? call : run(threadId, tool, call),
+  ),
 })
