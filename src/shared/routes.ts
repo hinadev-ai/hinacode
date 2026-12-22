@@ -149,6 +149,7 @@ export const routes: Record<RpcMethod, Route> = {
   "pullRequests.all": all,
   "linear.issues": all,
   "limits.list": named,
+  "limits.refresh": named,
   "search.threads": all,
   "artifacts.list": all,
   "settings.get": named,

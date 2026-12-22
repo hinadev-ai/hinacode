@@ -16,6 +16,7 @@ type Key = Extract<
   | `access_${string}`
   | `vm_${string}`
   | `routines_${string}`
+  | `usage_${string}`
   | `secret_request_${string}`
   | "secret_paste_name"
   | "secret_paste_keep"

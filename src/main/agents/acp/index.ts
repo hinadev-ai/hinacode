@@ -14,6 +14,7 @@ import type {
 import { sessionDecision } from "../../../shared/agent.ts"
 import { AGENT_IMAGE_MAX_BYTES, AGENT_IMAGE_TYPES } from "../../../shared/agentImages.ts"
 import type { AccessMode, Attachment } from "../../../shared/domain.ts"
+import type { PlanLimits } from "../../../shared/limits.ts"
 import { providerInfo } from "../../../shared/providers.ts"
 import { registerAgentPid } from "../../services/Ports.ts"
 import { installedBinary } from "../binary.ts"
@@ -44,6 +45,7 @@ interface AcpAgentConfig {
   readonly env: Readonly<Record<string, string>>
   readonly loginCommand: string
   readonly account: Effect.Effect<AgentAccount, AgentError>
+  readonly planLimits?: Effect.Effect<PlanLimits | null, AgentError>
   readonly forgetSession?: (sessionId: string) => Effect.Effect<void>
 }
 
@@ -560,7 +562,8 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
       listModels,
       account: (home) =>
         home === null ? config.account : Effect.fail(agentError(`${name} runs on its CLI login only`)),
-      planLimits: () => Effect.succeed(null),
+      planLimits: (home) =>
+        home === null && config.planLimits !== undefined ? config.planLimits : Effect.succeed(null),
       usage: () => Effect.succeed(null),
       listCommands,
       runTurn,

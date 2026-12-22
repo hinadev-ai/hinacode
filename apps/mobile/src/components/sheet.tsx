@@ -50,6 +50,7 @@ export function Sheet({
   title,
   open,
   onClose,
+  leading,
   header,
   action,
   fit = false,
@@ -58,6 +59,7 @@ export function Sheet({
   title: string
   open: boolean
   onClose: () => void
+  leading?: ReactNode
   header?: ReactNode
   action?: ReactNode
   fit?: boolean
@@ -76,7 +78,7 @@ export function Sheet({
       {/* FIXME: A Modal is its own native root, so gestures inside it need their own GestureHandlerRootView. */}
       <GestureHandlerRootView style={styles.fill}>
         <SheetFrame>
-          <SheetBody title={title} onClose={onClose} header={header} action={action} fit={fit}>
+          <SheetBody title={title} onClose={onClose} leading={leading} header={header} action={action} fit={fit}>
             {children}
           </SheetBody>
         </SheetFrame>
@@ -88,6 +90,7 @@ export function Sheet({
 function SheetBody({
   title,
   onClose,
+  leading,
   header,
   action,
   fit,
@@ -95,6 +98,7 @@ function SheetBody({
 }: {
   title: string
   onClose: () => void
+  leading?: ReactNode
   header?: ReactNode
   action?: ReactNode
   fit: boolean
@@ -201,12 +205,14 @@ function SheetBody({
               />
             )}
             <View style={styles.sheetHeader}>
-              <IconButton
-                icon="Close"
-                accessibilityLabel={copy("mobile_sheet_close")}
-                onPress={dismiss}
-                style={[styles.round, { backgroundColor: theme.card, borderColor: theme.border }]}
-              />
+              {leading ?? (
+                <IconButton
+                  icon="Close"
+                  accessibilityLabel={copy("mobile_sheet_close")}
+                  onPress={dismiss}
+                  style={[styles.round, { backgroundColor: theme.card, borderColor: theme.border }]}
+                />
+              )}
               <Text
                 accessibilityRole="header"
                 {...subheading}

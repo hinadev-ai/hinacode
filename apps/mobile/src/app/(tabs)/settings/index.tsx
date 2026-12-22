@@ -22,6 +22,7 @@ import {
   SwitchRow,
 } from "@/components/settings-rows"
 import { ServerSelect } from "@/components/server-select"
+import { UsageSheet } from "@/components/usage-sheet"
 import { OptionRow, Sheet } from "@/components/sheet"
 import { Button, ConnectionBadge, Notice, SegmentedControl, type Segment } from "@/components/ui"
 import { serverName } from "@/hooks/use-server"
@@ -239,6 +240,7 @@ function useDesktopSettings(server: string | undefined) {
 function DesktopSettings() {
   const servers = useConnection((state) => state.servers)
   const [chosen, setChosen] = useState<string | null>(null)
+  const [usageOpen, setUsageOpen] = useState(false)
   const server =
     servers.find((entry) => entry.id === chosen) ?? servers.find((entry) => entry.status === "connected") ?? servers[0]
   return (
@@ -260,6 +262,12 @@ function DesktopSettings() {
       {server !== undefined && (
         <SettingsGroup>
           <SettingsRow
+            icon="RiProgress4Line"
+            label={copy("usage_title")}
+            disabled={server.status !== "connected"}
+            onPress={() => setUsageOpen(true)}
+          />
+          <SettingsRow
             icon="Clock"
             label={copy("mobile_routines_title")}
             disabled={server.status !== "connected"}
@@ -267,6 +275,7 @@ function DesktopSettings() {
           />
         </SettingsGroup>
       )}
+      <UsageSheet open={usageOpen} onClose={() => setUsageOpen(false)} initialServerId={server?.id} />
     </>
   )
 }

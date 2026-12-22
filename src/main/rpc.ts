@@ -519,6 +519,7 @@ const handlers: Handlers = {
       return yield* probeSakana({ savedKey: Option.getOrNull(saved), typedKey: key })
     }).pipe(Effect.mapError((error) => new AgentError({ provider: "sakana", message: error.message }))),
   "limits.list": () => AgentRunner.use((runner) => runner.limits),
+  "limits.refresh": (target) => AgentRunner.use((runner) => runner.refreshLimits(target)),
   "accounts.list": () => AgentAccounts.use((accounts) => accounts.list),
   "accounts.create": (input) => AgentAccounts.use((accounts) => accounts.create(input)),
   "accounts.rename": ({ id, name }) => AgentAccounts.use((accounts) => accounts.rename(id, name)),
