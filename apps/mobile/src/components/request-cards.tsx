@@ -710,7 +710,7 @@ export function BotAskCard({ item }: { item: AskingItem }) {
         <Text
           accessibilityRole="alert"
           accessibilityLiveRegion="polite"
-          numberOfLines={ERROR_LINES}
+          numberOfLines={ASK_ERROR_LINES}
           style={{ color: theme.danger }}
         >
           {error}
@@ -720,7 +720,7 @@ export function BotAskCard({ item }: { item: AskingItem }) {
   )
 }
 
-const ERROR_LINES = 4
+const ASK_ERROR_LINES = 4
 const CARD_RADIUS = 16
 const CARD_PADDING = 16
 const DECISION_HEIGHT = 52
