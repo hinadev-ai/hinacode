@@ -9,35 +9,34 @@ import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
 import { motion } from "@/lib/motion"
 import type { AlertKind } from "@/lib/thread-alerts"
+import { useBanner } from "@/stores/banner"
+
+type BannerKind = AlertKind | "reset"
 
 export interface BannerNotice {
   readonly id: number
-  readonly threadId: string
-  readonly kind: AlertKind
+  readonly kind: BannerKind
   readonly title: string
   readonly body: string
+  readonly onPress?: () => void
+  readonly action?: { readonly label: string; readonly run: () => void }
 }
 
-const visibleMs: Record<AlertKind, number> = { completed: 4_000, needsInput: 10_000, failed: 10_000 }
+const visibleMs: Record<BannerKind, number> = { completed: 4_000, needsInput: 10_000, failed: 10_000, reset: 8_000 }
 
-const icons: Record<AlertKind, { name: IconName; color: keyof Palette }> = {
+const icons: Record<BannerKind, { name: IconName; color: keyof Palette }> = {
   completed: { name: "CheckCircle", color: "running" },
   needsInput: { name: "Warning", color: "attention" },
   failed: { name: "Warning", color: "danger" },
+  reset: { name: "Refresh", color: "textMuted" },
 }
 
 const RISE = 16
 
-export function Banner({
-  notice,
-  onOpen,
-  onDismiss,
-}: {
-  notice: BannerNotice | null
-  onOpen: (threadId: string) => void
-  onDismiss: () => void
-}) {
+export function Banner() {
   const insets = useSafeAreaInsets()
+  const notice = useBanner((state) => state.notice)
+  const dismiss = useBanner((state) => state.dismiss)
   return (
     <View
       style={[
@@ -45,26 +44,18 @@ export function Banner({
         { paddingTop: insets.top + 8, paddingLeft: insets.left + 12, paddingRight: insets.right + 12 },
       ]}
     >
-      {notice !== null && <Card key={notice.id} notice={notice} onOpen={onOpen} onDismiss={onDismiss} />}
+      {notice !== null && <Card key={notice.id} notice={notice} onDismiss={dismiss} />}
     </View>
   )
 }
 
-function Card({
-  notice,
-  onOpen,
-  onDismiss,
-}: {
-  notice: BannerNotice
-  onOpen: (threadId: string) => void
-  onDismiss: () => void
-}) {
+function Card({ notice, onDismiss }: { notice: BannerNotice; onDismiss: () => void }) {
   const theme = useTheme()
   const [pressed, setPressed] = useState(false)
   const [focused, setFocused] = useState(false)
   const held = pressed || focused
   const holdWhileFocused = { onFocus: () => setFocused(true), onBlur: () => setFocused(false) }
-  const { kind, title, body, threadId } = notice
+  const { kind, title, body, onPress, action } = notice
   const icon = icons[kind]
 
   useEffect(() => {
@@ -77,8 +68,8 @@ function Card({
     return () => clearTimeout(timer)
   }, [held, kind, onDismiss])
 
-  const open = () => {
-    onOpen(threadId)
+  const after = (run: () => void) => () => {
+    run()
     onDismiss()
   }
 
@@ -90,9 +81,9 @@ function Card({
       style={[styles.card, { backgroundColor: theme.background, borderColor: theme.border }]}
     >
       <Pressable
-        accessibilityRole="button"
+        accessibilityRole={onPress === undefined ? undefined : "button"}
         accessibilityLabel={`${title}. ${body}`}
-        onPress={open}
+        onPress={onPress === undefined ? undefined : after(onPress)}
         onPressIn={() => setPressed(true)}
         onPressOut={() => setPressed(false)}
         {...holdWhileFocused}
@@ -108,13 +99,15 @@ function Card({
           </Text>
         </View>
       </Pressable>
-      <Button
-        label={copy("mobile_notify_open")}
-        onPress={open}
-        hitSlop={4}
-        style={styles.open}
-        {...holdWhileFocused}
-      />
+      {action !== undefined && (
+        <Button
+          label={action.label}
+          onPress={after(action.run)}
+          hitSlop={4}
+          style={styles.action}
+          {...holdWhileFocused}
+        />
+      )}
       <IconButton
         icon="Close"
         accessibilityLabel={copy("mobile_notify_dismiss")}
@@ -152,5 +145,5 @@ const styles = StyleSheet.create({
   text: { flex: 1, gap: 2 },
   title: { fontSize: 15, fontWeight: "600" },
   body: { fontSize: 14, lineHeight: 19 },
-  open: { minHeight: 36, paddingHorizontal: 12 },
+  action: { minHeight: 36, paddingHorizontal: 12 },
 })

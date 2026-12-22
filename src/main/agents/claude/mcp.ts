@@ -8,8 +8,8 @@ import type { McpConnection } from "../../../shared/agent.ts"
 import { MCP_TOOL_TIMEOUT_SECONDS } from "../provider.ts"
 
 const longToolCalls = new Agent({
-  headersTimeout: MCP_TOOL_TIMEOUT_SECONDS * 1000,
-  bodyTimeout: MCP_TOOL_TIMEOUT_SECONDS * 1000,
+  headersTimeout: MCP_TOOL_TIMEOUT_SECONDS.claude * 1000,
+  bodyTimeout: MCP_TOOL_TIMEOUT_SECONDS.claude * 1000,
 })
 
 // FIXME: HinaCode's MCP server answers a tool call only when it ends, and Node's fetch gives up on headers after 300 seconds

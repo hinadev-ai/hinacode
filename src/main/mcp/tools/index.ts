@@ -2,6 +2,7 @@ import { Context, Effect, Layer } from "effect"
 import { McpSchema, Toolkit } from "effect/ai"
 import { Devices } from "../../services/devices/Devices.ts"
 import { TinyVm } from "../../services/tinyVm/TinyVm.ts"
+import * as PendingCalls from "../pendingCalls.ts"
 import { AgentTools, agentToolsLayer } from "./agents.ts"
 import { registerArtifactTools } from "./artifacts.ts"
 import { BotItemTools, botItemToolsLayer } from "./botItems.ts"
@@ -16,6 +17,7 @@ import { TerminalTools, terminalToolsLayer } from "./terminals.ts"
 import { ThreadTools, threadToolsLayer } from "./threads.ts"
 import { VmTools, vmToolsLayer } from "./tinyVm.ts"
 import * as McpTool from "./tool.ts"
+import { WaitCallTools, waitCallToolsLayer } from "./waitCall.ts"
 
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -33,6 +35,7 @@ export const layer = Layer.effectDiscard(
         TerminalTools,
         RoutineTools,
         ScriptTools,
+        WaitCallTools,
       ),
     )
     yield* registerArtifactTools
@@ -60,6 +63,8 @@ export const layer = Layer.effectDiscard(
       vmToolsLayer,
       deviceToolsLayer,
       scriptToolsLayer,
+      waitCallToolsLayer,
     ),
   ),
+  Layer.provide(PendingCalls.layer),
 )

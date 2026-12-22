@@ -224,6 +224,7 @@
   "tool_own_write_artifact_data": "更新成品数据",
   "tool_own_run_agent": "运行智能体",
   "tool_own_wait_agent": "等待智能体",
+  "tool_own_wait_call": "继续等待",
   "tool_own_vm_screenshot": "VM 截图",
   "tool_own_vm_click": "在 VM 中点击",
   "tool_own_vm_move": "在 VM 中移动指针",
