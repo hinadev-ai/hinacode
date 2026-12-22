@@ -192,7 +192,10 @@ const blocks = (window: LimitWindow, model: string) => {
     case "model":
       return model.toLowerCase().includes(window.window.name.toLowerCase())
     case "scoped":
-      return model.toLowerCase().includes(window.window.scope.toLowerCase())
+      return model
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .includes(window.window.scope.toLowerCase())
     case "session":
     case "weekly":
     case "monthly":

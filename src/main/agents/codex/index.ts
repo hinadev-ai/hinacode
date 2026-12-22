@@ -1083,7 +1083,7 @@ const make = Effect.gen(function* () {
   } satisfies AgentProvider
 })
 
-const planNames: Partial<Record<PlanType, string>> = {
+const planNames: Readonly<Record<string, string>> = {
   free: "Free",
   go: "Go",
   plus: "Plus",
@@ -1103,7 +1103,7 @@ const planNames: Partial<Record<PlanType, string>> = {
   edu_pro: "Edu",
 }
 
-const shortPlanName = (plan: PlanType | null | undefined): string | undefined => {
+const shortPlanName = (plan: string | null | undefined): string | undefined => {
   if (plan == null || plan === "unknown") return undefined
   return (
     planNames[plan] ??

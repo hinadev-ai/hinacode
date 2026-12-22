@@ -1153,11 +1153,16 @@ describe("Codex plan limits", () => {
         })
 
         setControl({
-          rateLimitsResponse: { rateLimits: snapshot("codex", weekly, null), rateLimitsByLimitId: null },
+          rateLimitsResponse: {
+            rateLimits: { ...snapshot("codex", weekly, null), planType: "future_plan" },
+            rateLimitsByLimitId: null,
+          },
         })
-        expect((yield* provider.planLimits(null))?.windows).toStrictEqual([
-          { window: { kind: "weekly" }, usedPercent: 69, resetsAt: "2026-10-18T14:51:52.000Z" },
-        ])
+        expect(yield* provider.planLimits(null)).toStrictEqual({
+          windows: [{ window: { kind: "weekly" }, usedPercent: 69, resetsAt: "2026-10-18T14:51:52.000Z" }],
+          readAt: expect.any(String),
+          plan: "Future Plan",
+        })
       }),
     ),
   )

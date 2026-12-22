@@ -337,7 +337,7 @@ const IndividualLimit = Schema.Struct({
 })
 const RateLimitSnapshot = Schema.Struct({
   limitId: Schema.NullOr(Schema.String),
-  planType: Schema.optionalKey(Schema.NullOr(PlanType)),
+  planType: Schema.optionalKey(Schema.NullOr(Schema.String)),
   primary: Schema.NullOr(RateLimitWindow),
   secondary: Schema.NullOr(RateLimitWindow),
   individualLimit: Schema.optionalKey(Schema.NullOr(IndividualLimit)),
