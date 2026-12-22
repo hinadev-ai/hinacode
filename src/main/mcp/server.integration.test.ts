@@ -68,6 +68,7 @@ import { readWhenIdle } from "./tools/threadViews.ts"
 import { SETTLE_MS } from "./tools/tinyVm.ts"
 import * as Scratch from "../services/Scratch.ts"
 import * as Search from "../services/Search.ts"
+import { Placement, type RunsOn } from "../services/sandboxes/Placement.ts"
 import { type CloudThreadStart, SandboxMachineError, Sandboxes } from "../services/sandboxes/Sandboxes.ts"
 
 const pushes: Array<PushEvent> = []
@@ -228,8 +229,13 @@ const fakeProvider = (id: ProviderId): AgentProvider => {
 }
 
 const cloudStarts: Array<CloudThreadStart> = []
+let runsByDefault: RunsOn = "here"
 
 const stubs = Layer.mergeAll(
+  Layer.mock(Placement, {
+    decide: (_, wanted) => Effect.sync(() => wanted ?? runsByDefault),
+    requireMemory: () => Effect.void,
+  }),
   Layer.succeed(Sandboxes, {
     startThread: (input: CloudThreadStart) =>
       Effect.suspend(() => {
@@ -1652,8 +1658,15 @@ layer(testLayer)("bot workers", (it) => {
       })
       expect(yield* start({ prompt: "no snapshot" })).toMatchObject({
         isError: true,
-        text: 'No cloud thread was started. no ready snapshot named "gone"',
+        text: 'No thread was started. no ready snapshot named "gone"',
       })
+      runsByDefault = "cloud"
+      const automatic = { runOn: undefined }
+      expect((yield* start(automatic)).text).toContain("on the cloud sandbox boat-1")
+      const failed = yield* start({ ...automatic, prompt: "no snapshot" })
+      expect(failed.isError).toBe(true)
+      expect(failed.text).toContain("Ask the user before you pass `runOn")
+      runsByDefault = "here"
       expect((yield* threads.list).length).toBe(before)
     }),
   )

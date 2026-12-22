@@ -10,6 +10,7 @@ import { AgentRunner } from "../../services/AgentRunner.ts"
 import { Events } from "../../services/Events.ts"
 import { Projects } from "../../services/Projects.ts"
 import { PullRequests } from "../../services/PullRequests.ts"
+import { Placement } from "../../services/sandboxes/Placement.ts"
 import { NO_GITHUB_ORIGIN, Sandboxes } from "../../services/sandboxes/Sandboxes.ts"
 import { Search } from "../../services/Search.ts"
 import { Settle } from "../../services/Settle.ts"
@@ -53,7 +54,7 @@ const AnyThreadId = Schema.String.annotate({
 
 const RunOn = Schema.Literals(["here", "cloud"]).annotate({
   description:
-    "Where the thread runs. `cloud` starts it on a new boat.dev sandbox of its own, with a clone of the project's GitHub repository, from the template in Settings > Sandboxes; the call then takes a minute or two. `here` runs it on this machine. Defaults to `here`.",
+    "Where the thread runs. `cloud` starts it on a new boat.dev sandbox of its own, with a clone of the project's GitHub repository, from the template in Settings > Sandboxes; the call then takes a minute or two. `here` runs it on this machine even when memory is short. Leave it out to follow the user's setting in Settings > Sandboxes.",
 })
 
 const SendMode = Schema.Literals(["steer", "queue"]).annotate({
@@ -281,6 +282,9 @@ export const ThreadTools = Toolkit.make(
   }),
 )
 
+const noCloudThread = (message: string, runOn: typeof RunOn.Type | undefined) =>
+  `No thread was started. ${message}${runOn === undefined ? ' The user\'s setting sends new threads to the cloud now, all of them or because this machine is short on memory. Ask the user before you pass `runOn: "here"`.' : ""}`
+
 const failMessage = (error: { readonly message: string }) => ({ message: error.message })
 
 export const threadToolsLayer = ThreadTools.toLayer(
@@ -296,6 +300,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
     const settle = yield* Settle
     const peers = yield* Peers
     const sandboxes = yield* Sandboxes
+    const placement = yield* Placement
     const { identity } = yield* RemoteAccess
 
     const publishThread = (thread: Thread) => events.publish({ type: "thread.updated", thread })
@@ -527,10 +532,15 @@ export const threadToolsLayer = ThreadTools.toLayer(
             })
           }
           const projectId = project === undefined ? caller.projectId : yield* workerProject(caller, project)
-          if (runOn === "cloud") {
-            const { thread, machine: sandbox } = yield* sandboxes
-              .startThread({ projectId, options, prompt })
-              .pipe(Effect.mapError((error) => ({ message: `No cloud thread was started. ${error.message}` })))
+          if ((yield* placement.decide(projectId, machine === undefined ? runOn : "here")) === "cloud") {
+            const { thread, machine: sandbox } = yield* sandboxes.startThread({ projectId, options, prompt }).pipe(
+              Effect.mapError((error) => ({
+                message:
+                  "threadId" in error && error.threadId !== undefined
+                    ? error.message
+                    : noCloudThread(error.message, runOn),
+              })),
+            )
             return `Created thread ${thread.id} "${thread.title}" on the cloud sandbox ${sandbox.name} and sent it the prompt.`
           }
           const thread = yield* threads.create({

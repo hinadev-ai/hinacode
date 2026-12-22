@@ -41,6 +41,8 @@ import {
 
 const SWEEP_INTERVAL = "1 minute"
 const PULL_REQUEST_CHECK_MS = 3 * 60_000
+const IDLE_BEFORE_ROOM_MS = 60_000
+const ROOM_ANSWER_TIMEOUT = "5 seconds"
 const LOST_START_MS = 10 * 60_000
 const UNREACHABLE_MS = 30 * 60_000
 const SETTLING_DOWN = Schedule.max([Schedule.spaced("5 seconds"), Schedule.recurs(3)])
@@ -82,6 +84,7 @@ export class SandboxKeeper extends Context.Service<
     readonly wake: (environmentId: string) => Effect.Effect<void, KeeperError>
     readonly stop: (environmentId: string) => Effect.Effect<void, KeeperError>
     readonly discard: (record: SandboxRecord) => Effect.Effect<void, KeeperError>
+    readonly withRoom: <A, E, R>(claim: Effect.Effect<A, E, R>) => Effect.Effect<A, E | KeeperError, R>
     readonly sweep: Effect.Effect<void>
   }
 >()("hinacode/SandboxKeeper") {}
@@ -130,6 +133,8 @@ const make = Effect.gen(function* () {
   const events = yield* Events
 
   const locks = new Map<string, Semaphore.Semaphore>()
+  const cap = Semaphore.makeUnsafe(1)
+  const waking = new Set<string>()
   const usedAt = new Map<string, number>()
   const checkedAt = new Map<string, number>()
   const toldNews = new Map<string, string>()
@@ -137,11 +142,14 @@ const make = Effect.gen(function* () {
   const leftAlone = new Set<string>()
   const unreachableSince = new Map<string, number>()
 
-  const alone = <A, E, R>(environmentId: string, effect: Effect.Effect<A, E, R>) => {
+  const lockOf = (environmentId: string) => {
     const lock = locks.get(environmentId) ?? Semaphore.makeUnsafe(1)
     locks.set(environmentId, lock)
-    return Semaphore.withPermit(lock, effect)
+    return lock
   }
+
+  const alone = <A, E, R>(environmentId: string, effect: Effect.Effect<A, E, R>) =>
+    Semaphore.withPermit(lockOf(environmentId), effect)
 
   const read = <A>(
     environmentId: string,
@@ -205,7 +213,14 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const found = yield* readyThreadSandbox(environmentId)
       if (found === undefined) return
-      yield* found.host.wake(found.sandboxId)
+      const { state } = (yield* found.host.list).find(({ id }) => id === found.sandboxId) ?? {}
+      const wakeUp = found.host.wake(found.sandboxId)
+      yield* state === "running" || state === "starting"
+        ? wakeUp
+        : withRoom(Effect.sync(() => waking.add(found.record.id))).pipe(
+            Effect.andThen(wakeUp),
+            Effect.ensuring(Effect.sync(() => waking.delete(found.record.id))),
+          )
       yield* found.host
         .exec(found.sandboxId, "sudo systemctl start hinacode", SERVICE_TIMEOUT_SECONDS)
         .pipe(Effect.catch((error) => Effect.logWarning("could not start HinaCode on a sandbox", error)))
@@ -439,6 +454,27 @@ const make = Effect.gen(function* () {
       return false
     })
 
+  const lastUsed = (record: SandboxRecord, threads: ReadonlyArray<Thread>) =>
+    Math.max(lastTouched(threads), usedAt.get(record.environmentId ?? "") ?? 0, Date.parse(record.createdAt))
+
+  const stopIfIdle = (
+    { record, sandboxId, host }: { record: SandboxRecord; sandboxId: string; host: AnyHost },
+    threads: ReadonlyArray<Thread>,
+    idleMs: number,
+  ) =>
+    Effect.gen(function* () {
+      const environmentId = record.environmentId!
+      if (threads.some(hasWorkAhead)) return false
+      if ((yield* Clock.currentTimeMillis) - lastUsed(record, threads) < idleMs) return false
+      if (yield* hasOpenWork(environmentId, threads)) return false
+      const wasTouched = lastTouched(threads)
+      const isUntouched = (now: ReadonlyArray<Thread>) => !now.some(hasWorkAhead) && lastTouched(now) === wasTouched
+      if (!(yield* sleep(environmentId, threads, isUntouched))) return false
+      yield* host.stop(sandboxId)
+      yield* Effect.logInfo("stopped an idle thread's sandbox", sandboxId)
+      return true
+    })
+
   const tend = (environmentId: string) =>
     alone(
       environmentId,
@@ -448,19 +484,92 @@ const make = Effect.gen(function* () {
         const threads = yield* threadsOf(environmentId)
         if (threads.some(hasWorkAhead)) return
         const { stopAfterIdleMinutes } = (yield* settings.get).sandboxes
-        const since = Math.max(lastTouched(threads), usedAt.get(environmentId) ?? 0, Date.parse(found.record.createdAt))
-        const isIdle = (yield* Clock.currentTimeMillis) - since >= stopAfterIdleMinutes * 60_000
+        const idleMs = stopAfterIdleMinutes * 60_000
+        const isIdle = (yield* Clock.currentTimeMillis) - lastUsed(found.record, threads) >= idleMs
         if (isFinished(threads) && (isIdle || !held.has(environmentId))) {
           held.delete(environmentId)
           return yield* retire(found, threads)
         }
-        if (!isIdle) return
-        if (yield* hasOpenWork(environmentId, threads)) return
-        const wasTouched = lastTouched(threads)
-        const isUntouched = (now: ReadonlyArray<Thread>) => !now.some(hasWorkAhead) && lastTouched(now) === wasTouched
-        if (!(yield* sleep(environmentId, threads, isUntouched))) return
-        yield* found.host.stop(found.sandboxId)
-        yield* Effect.logInfo("stopped an idle thread's sandbox", found.sandboxId)
+        yield* stopIfIdle(found, threads, idleMs)
+      }),
+    )
+
+  const stopForRoom = (environmentId: string) =>
+    Semaphore.withPermitsIfAvailable(
+      lockOf(environmentId),
+      1,
+    )(
+      Effect.gen(function* () {
+        const found = yield* readyThreadSandbox(environmentId)
+        if (found === undefined || (yield* environments.sleeping).has(environmentId)) return false
+        return yield* stopIfIdle(found, yield* threadsOf(environmentId), IDLE_BEFORE_ROOM_MS)
+      }),
+    ).pipe(
+      Effect.map(Option.getOrElse(() => false)),
+      Effect.catch((error) => Effect.as(Effect.logWarning("could not stop a sandbox to make room", error), false)),
+    )
+
+  const idleLongestFirst = (running: ReadonlyArray<SandboxRecord>) =>
+    Effect.gen(function* () {
+      const { clouds } = yield* environments.list
+      const now = yield* Clock.currentTimeMillis
+      const connected = new Set(clouds.flatMap(({ id, status }) => (status === "connected" ? [id] : [])))
+      const known = yield* Effect.forEach(
+        running.filter(({ phase, environmentId }) => phase === "ready" && connected.has(environmentId ?? "")),
+        (record) =>
+          threadsOf(record.environmentId!).pipe(
+            Effect.timeout(ROOM_ANSWER_TIMEOUT),
+            Effect.map((threads) =>
+              threads.some(hasWorkAhead)
+                ? []
+                : [{ environmentId: record.environmentId!, usedAt: lastUsed(record, threads) }],
+            ),
+            Effect.orElseSucceed(() => []),
+          ),
+        { concurrency: 8 },
+      )
+      return known
+        .flat()
+        .filter(({ environmentId, usedAt }) => !held.has(environmentId) && now - usedAt >= IDLE_BEFORE_ROOM_MS)
+        .toSorted((a, b) => a.usedAt - b.usedAt)
+        .map(({ environmentId }) => environmentId)
+    })
+
+  const listedBy = (provider: SandboxRecord["provider"]) =>
+    Effect.flatMap(hostOf(hosts, provider), (host) => host.list).pipe(
+      Effect.map((sandboxes) => [provider, sandboxes] as const),
+      Effect.catch((error) =>
+        Effect.as(Effect.logWarning("could not count a provider's sandboxes", provider, error.message), null),
+      ),
+    )
+
+  const withRoom = <A, E, R>(claim: Effect.Effect<A, E, R>) =>
+    Semaphore.withPermit(
+      cap,
+      Effect.gen(function* () {
+        const { maxRunning } = (yield* settings.get).sandboxes
+        const mine = (yield* records.all).filter(({ use }) => use === "thread")
+        const answers = yield* Effect.forEach([...new Set(mine.map(({ provider }) => provider))], listedBy)
+        const listed = new Map(answers.filter((answer) => answer !== null))
+        const asleep = yield* environments.sleeping
+        const isUp = (record: SandboxRecord) =>
+          records.inHand.has(record.id) ||
+          waking.has(record.id) ||
+          (listed
+            .get(record.provider)
+            ?.some((sandbox) => isOurs(record)(sandbox) && ["running", "starting"].includes(sandbox.state)) ??
+            (record.phase === "ready" && !asleep.has(record.environmentId ?? "")))
+        const running = mine.filter(isUp)
+        let excess = running.length + 1 - maxRunning
+        const idle = excess > 0 ? yield* idleLongestFirst(running) : []
+        for (const environmentId of idle.length >= excess ? idle : []) {
+          if (excess > 0 && (yield* stopForRoom(environmentId))) excess--
+        }
+        if (excess > 0)
+          return yield* new KeepError({
+            message: `${running.length} cloud sandboxes are running, the limit is ${maxRunning}, and none of them is idle. Settle or stop one of their threads, or raise the limit in Settings > Sandboxes.`,
+          })
+        return yield* claim
       }),
     )
 
@@ -618,7 +727,7 @@ const make = Effect.gen(function* () {
 
   yield* Effect.schedule(sweep, Schedule.spaced(SWEEP_INTERVAL)).pipe(Effect.forkScoped)
 
-  return SandboxKeeper.of({ wake, stop, discard, sweep })
+  return SandboxKeeper.of({ wake, stop, discard, withRoom, sweep })
 })
 
 export const layer = Layer.effect(SandboxKeeper, make)

@@ -808,12 +808,21 @@ export const BOAT_SHARE_CODE_PREFIX = "bsh_"
 
 export const STOP_AFTER_IDLE_RANGE = { minimum: 5, maximum: 240 } as const
 
+export const MAX_RUNNING_RANGE = { minimum: 1, maximum: 300 } as const
+
+export const ThreadPlacement = Schema.Literals(["local", "cloud", "auto"])
+export type ThreadPlacement = typeof ThreadPlacement.Type
+
 export const SandboxSettings = Schema.Struct({
   snapshot: Schema.NullOr(Schema.String),
   size: BoatVmSize,
   environment: Schema.NullOr(Schema.String),
   autoStopHours: BoatAutoStopHours,
   stopAfterIdleMinutes: Schema.Int.check(Schema.isBetween(STOP_AFTER_IDLE_RANGE)).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(10)),
+  ),
+  placement: ThreadPlacement.pipe(Schema.withDecodingDefaultKey(Effect.succeed("local" as const))),
+  maxRunning: Schema.Int.check(Schema.isBetween(MAX_RUNNING_RANGE)).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(10)),
   ),
 })
@@ -825,6 +834,8 @@ const defaultSandboxSettings: SandboxSettings = {
   environment: null,
   autoStopHours: 8,
   stopAfterIdleMinutes: 10,
+  placement: "local",
+  maxRunning: 10,
 }
 
 export const SandboxProvider = Schema.Literals(["boat", "instabox"])
@@ -1351,6 +1362,13 @@ export const ThreadExport = Schema.Struct({
   ),
 })
 export type ThreadExport = typeof ThreadExport.Type
+
+export const PlacedDraft = Schema.Struct({
+  thread: Thread,
+  attachments: Schema.Array(Attachment),
+  workspace: Schema.optional(WorkspaceChoice),
+})
+export type PlacedDraft = typeof PlacedDraft.Type
 
 export const LinearIssue = Schema.Struct({
   id: Schema.String,

@@ -20,11 +20,16 @@ export interface MemoryFiles {
   readonly cgroup: string
 }
 
-const linuxMemoryFiles: MemoryFiles = { proc: PROC, cgroup: "/sys/fs/cgroup" }
+export const linuxMemoryFiles: MemoryFiles = { proc: PROC, cgroup: "/sys/fs/cgroup" }
 
 interface Room {
   readonly freeBytes: number
   readonly capacityBytes: number
+}
+
+interface Usage {
+  readonly memory: Room
+  readonly swap: Room
 }
 
 export interface MemoryReading extends Room {
@@ -63,12 +68,17 @@ const cgroupDirs = (ownCgroup: string, root: string) => {
   return [root, ...parts.map((_, depth) => join(root, ...parts.slice(0, depth + 1)))]
 }
 
-const hostRoom = (meminfo: string): Room => ({
-  freeBytes: kilobytes(meminfo, "MemAvailable") + kilobytes(meminfo, "SwapFree"),
-  capacityBytes: kilobytes(meminfo, "MemTotal") + kilobytes(meminfo, "SwapTotal"),
+const withSwap = ({ memory, swap }: Usage): Room => ({
+  freeBytes: memory.freeBytes + swap.freeBytes,
+  capacityBytes: memory.capacityBytes + swap.capacityBytes,
 })
 
-const limitedRoom = async (dir: string, meminfo: string): Promise<ReadonlyArray<Room>> => {
+const hostUsage = (meminfo: string): Usage => ({
+  memory: { freeBytes: kilobytes(meminfo, "MemAvailable"), capacityBytes: kilobytes(meminfo, "MemTotal") },
+  swap: { freeBytes: kilobytes(meminfo, "SwapFree"), capacityBytes: kilobytes(meminfo, "SwapTotal") },
+})
+
+const limitedUsage = async (dir: string, meminfo: string): Promise<ReadonlyArray<Usage>> => {
   const max = limitOf(await textOf(join(dir, "memory.max")))
   if (max === Infinity) return []
   const [current, stat, swapLimit, swapCurrent] = await Promise.all([
@@ -79,32 +89,42 @@ const limitedRoom = async (dir: string, meminfo: string): Promise<ReadonlyArray<
   ])
   const reclaimableCache = counter(stat, "inactive_file") + counter(stat, "active_file")
   const swapMax = limitOf(swapLimit)
-  const sharesHostSwap = swapMax === Infinity
   return [
     {
-      freeBytes:
-        Math.max(0, max - Number(current) + reclaimableCache) +
-        (sharesHostSwap ? kilobytes(meminfo, "SwapFree") : Math.max(0, swapMax - Number(swapCurrent))),
-      capacityBytes: max + (sharesHostSwap ? kilobytes(meminfo, "SwapTotal") : swapMax),
+      memory: { freeBytes: Math.max(0, max - Number(current) + reclaimableCache), capacityBytes: max },
+      swap:
+        swapMax === Infinity
+          ? hostUsage(meminfo).swap
+          : { freeBytes: Math.max(0, swapMax - Number(swapCurrent)), capacityBytes: swapMax },
     },
   ]
 }
 
-export const readMemory = async ({ proc, cgroup }: MemoryFiles): Promise<MemoryReading> => {
-  const [meminfo, systemPressure, ownCgroup] = await Promise.all([
-    textOf(join(proc, "meminfo")),
-    textOf(join(proc, "pressure/memory")),
-    textOf(join(proc, "self/cgroup")),
-  ])
+const usages = async ({ proc, cgroup }: MemoryFiles) => {
+  const [meminfo, ownCgroup] = await Promise.all([textOf(join(proc, "meminfo")), textOf(join(proc, "self/cgroup"))])
   const dirs = cgroupDirs(ownCgroup, cgroup)
-  const [pressures, limited] = await Promise.all([
-    Promise.all(dirs.map((dir) => textOf(join(dir, "memory.pressure")))),
-    Promise.all(dirs.map((dir) => limitedRoom(dir, meminfo))),
+  const limited = await Promise.all(dirs.map((dir) => limitedUsage(dir, meminfo)))
+  return { dirs, usages: [hostUsage(meminfo), ...limited.flat()] }
+}
+
+const tightest = (rooms: ReadonlyArray<Room>) =>
+  rooms.reduce((worst, room) => (tightness(room) < tightness(worst) ? room : worst))
+
+export const readPhysicalMemory = async (files: MemoryFiles): Promise<Room> =>
+  (await usages(files)).usages
+    .map(({ memory }) => memory)
+    .reduce((least, room) => (room.freeBytes < least.freeBytes ? room : least))
+
+export const readMemory = async (files: MemoryFiles): Promise<MemoryReading> => {
+  const [{ dirs, usages: found }, systemPressure] = await Promise.all([
+    usages(files),
+    textOf(join(files.proc, "pressure/memory")),
   ])
-  const tightest = limited
-    .flat()
-    .reduce((worst, room) => (tightness(room) < tightness(worst) ? room : worst), hostRoom(meminfo))
-  return { stalledPercent: Math.max(...[systemPressure, ...pressures].map(fullStallPercent)), ...tightest }
+  const pressures = await Promise.all(dirs.map((dir) => textOf(join(dir, "memory.pressure"))))
+  return {
+    stalledPercent: Math.max(...[systemPressure, ...pressures].map(fullStallPercent)),
+    ...tightest(found.map(withSwap)),
+  }
 }
 
 const statusField = (status: string, key: string) =>

@@ -61,6 +61,18 @@ test("saves the auto-stop hours on Enter, and puts back a number out of range", 
   await expect.poll(() => saved).toEqual([{ autoStopHours: 4 }])
 })
 
+test("saves where new threads run and how many sandboxes may run", async () => {
+  await render(<CloudThreadSettings />)
+  const placement = page.getByRole("combobox", { name: "Run new threads" })
+  await expect.element(placement).toHaveTextContent("On this machine")
+  await placement.click()
+  await page.getByRole("option", { name: "Automatic" }).click()
+  const limit = page.getByRole("spinbutton", { name: "Sandboxes at a time" })
+  await limit.fill("25")
+  await userEvent.keyboard("{Enter}")
+  await expect.poll(() => saved).toEqual([{ placement: "auto" }, { maxRunning: 25 }])
+})
+
 test("saves how long a thread may be idle before its sandbox stops", async () => {
   await render(<CloudThreadSettings />)
   const minutes = page.getByRole("spinbutton", { name: "Stop when idle for" })

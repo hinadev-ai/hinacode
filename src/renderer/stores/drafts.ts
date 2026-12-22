@@ -95,6 +95,7 @@ export const hasContent = (draft: Draft) =>
 
 interface DraftsState {
   readonly byThreadId: Readonly<Record<string, Draft>>
+  readonly placing: Readonly<Record<string, Draft>>
   readonly setText: (threadId: string, text: string) => void
   readonly appendText: (threadId: string, text: string) => void
   readonly appendBlock: (threadId: string, block: string) => void
@@ -111,6 +112,7 @@ interface DraftsState {
   readonly toggleRaceContender: (threadId: string, contender: RaceContender) => void
   readonly removeRaceContender: (threadId: string, contender: RaceContender) => void
   readonly take: (threadId: string) => Draft
+  readonly place: <T>(threadId: string, sent: Draft, work: () => Promise<T>) => Promise<T>
   readonly restore: (
     threadId: string,
     draft: Omit<Draft, "raceContenders"> & { readonly raceContenders?: Draft["raceContenders"] },
@@ -129,6 +131,24 @@ const withDraft = (byThreadId: Readonly<Record<string, Draft>>, threadId: string
     ? rest
     : { ...rest, [threadId]: draft }
 }
+
+const joined = (
+  sent: Omit<Draft, "raceContenders"> & { readonly raceContenders?: Draft["raceContenders"] },
+  draft: Draft,
+): Draft => ({
+  text: [sent.text, draft.text].filter((text) => text !== "").join("\n"),
+  attachments: [...sent.attachments, ...draft.attachments],
+  workspace: draft.workspace ?? sent.workspace,
+  comments: [...sent.comments, ...draft.comments],
+  quotes: [...sent.quotes, ...draft.quotes],
+  raceContenders: [...(sent.raceContenders ?? []), ...draft.raceContenders],
+})
+
+const withPlacing = ({ byThreadId, placing }: Pick<DraftsState, "byThreadId" | "placing">) =>
+  Object.entries(placing).reduce(
+    (drafts, [threadId, sent]) => withDraft(drafts, threadId, joined(sent, drafts[threadId] ?? emptyDraft)),
+    byThreadId,
+  )
 
 const restoredDrafts = (persisted: unknown): Record<string, Draft> => {
   const stored: unknown = (persisted as { byThreadId?: unknown } | undefined)?.byThreadId
@@ -151,6 +171,7 @@ export const useDrafts = create<DraftsState>()(
 
       return {
         byThreadId: {},
+        placing: {},
         setText: (threadId, text) => update(threadId, (draft) => ({ ...draft, text })),
         appendText: (threadId, text) =>
           update(threadId, (draft) => ({
@@ -216,22 +237,22 @@ export const useDrafts = create<DraftsState>()(
           update(threadId, () => emptyDraft)
           return draft
         },
-        restore: (threadId, sent) =>
-          update(threadId, (draft) => ({
-            text: [sent.text, draft.text].filter((text) => text !== "").join("\n"),
-            attachments: [...sent.attachments, ...draft.attachments],
-            workspace: draft.workspace ?? sent.workspace,
-            comments: [...sent.comments, ...draft.comments],
-            quotes: [...sent.quotes, ...draft.quotes],
-            raceContenders: [...(sent.raceContenders ?? []), ...draft.raceContenders],
-          })),
+        place: async (threadId, sent, work) => {
+          set(({ placing }) => ({ placing: { ...placing, [threadId]: sent } }))
+          try {
+            return await work()
+          } finally {
+            set(({ placing: { [threadId]: _placed, ...placing } }) => ({ placing }))
+          }
+        },
+        restore: (threadId, sent) => update(threadId, (draft) => joined(sent, draft)),
         discard: (threadId) => update(threadId, () => emptyDraft),
       }
     },
     {
       name: STORAGE_KEY,
       storage: createJSONStorage(() => storage ?? notStored),
-      partialize: (state) => ({ byThreadId: state.byThreadId }),
+      partialize: (state) => ({ byThreadId: withPlacing(state) }),
       merge: (persisted, current) => ({ ...current, byThreadId: restoredDrafts(persisted) }),
     },
   ),

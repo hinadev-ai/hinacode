@@ -1,9 +1,11 @@
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router"
 import { Schema } from "effect"
+import { Toaster } from "sonner"
 import { expect, test } from "vitest"
 import { page, userEvent } from "vitest/browser"
 import { render } from "vitest-browser-react"
-import { type HinacodeBridge, RpcMethods } from "../../shared/contract.ts"
-import { defaultClientSettings, type Message, type Thread } from "../../shared/domain.ts"
+import { type HinacodeBridge, type RpcEnvelope, RpcMethods, type RpcRequest } from "../../shared/contract.ts"
+import { defaultClientSettings, type Message, type PlacedDraft, type Thread } from "../../shared/domain.ts"
 import "../index.css"
 import { useDrafts } from "../stores/drafts.ts"
 import { useMessages } from "../stores/messages.ts"
@@ -13,6 +15,10 @@ import { Composer } from "./Composer.tsx"
 const calls: Array<{ method: string; payload: unknown }> = []
 let attachGate: Promise<void> = Promise.resolve()
 const missingFolder = "/tmp/repo/.hinacode-worktrees/repo/kk-fix-login-form-b21a5dbc"
+
+let place = async ({ threadId, ...draft }: RpcRequest<"threads.place">): Promise<RpcEnvelope<PlacedDraft>> => ({
+  result: { thread: { ...threadWith(threadId, "draft"), worktreeId: null }, ...draft },
+})
 
 const bridge: HinacodeBridge = {
   rpc: async (method, payload) => {
@@ -26,6 +32,8 @@ const bridge: HinacodeBridge = {
           message: `The folder ${missingFolder} is missing. It was moved or deleted.`,
         },
       }
+    if (method === "threads.place") return place(payload as RpcRequest<"threads.place">)
+    if (method === "threads.send") return { result: undefined }
     if (method === "secrets.attach") {
       await attachGate
       return { result: null }
@@ -296,4 +304,81 @@ test("a pasted key's review stays with its thread when the composer switches thr
 
   await screen.rerender(<Composer thread={first} />)
   await expect.element(page.getByText("This looks like a secret")).toBeVisible()
+})
+
+const renderDraft = async (threadId: string, text: string) => {
+  const thread = { ...threadWith(threadId, "draft"), worktreeId: null }
+  useDrafts.getState().setText(threadId, text)
+  const root = createRootRoute()
+  const router = createRouter({
+    routeTree: root.addChildren([
+      createRoute({ getParentRoute: () => root, path: "/", component: () => <Composer thread={thread} /> }),
+      createRoute({ getParentRoute: () => root, path: "/thread/$threadId", component: () => <p>moved</p> }),
+      createRoute({ getParentRoute: () => root, path: "/elsewhere", component: () => <Toaster /> }),
+    ]),
+    history: createMemoryHistory(),
+  })
+  await render(<RouterProvider router={router as never} />)
+  await page.getByRole("button", { name: "Send" }).click()
+  return router
+}
+
+test("a new thread that belongs in the cloud is sent there, and the window follows it", async () => {
+  const gate = Promise.withResolvers<void>()
+  place = async ({ threadId: _threadId, ...draft }) => {
+    await gate.promise
+    return { result: { thread: threadWith("on-a-sandbox", "draft"), ...draft } }
+  }
+  const router = await renderDraft("to-the-cloud", "Fix login")
+  await expect.element(page.getByText("Starting a cloud sandbox…")).toBeVisible()
+  expect(calls.some(({ method }) => method === "threads.send")).toBe(false)
+  useDrafts.getState().setText("to-the-cloud", "And the tests")
+  gate.resolve()
+  await expect.poll(() => router.state.location.pathname).toBe("/thread/on-a-sandbox")
+  expect(useDrafts.getState().byThreadId).toMatchObject({ "on-a-sandbox": { text: "And the tests" } })
+  await expect
+    .poll(() => calls.find(({ method }) => method === "threads.send")?.payload)
+    .toMatchObject({ threadId: "on-a-sandbox", prompt: "Fix login" })
+})
+
+test("a cloud start that fails keeps the text, says why, and sends nothing", async () => {
+  calls.length = 0
+  place = async () => ({ error: { tag: "SandboxError", message: "boat is down" } })
+  await renderDraft("cloud-is-down", "Fix login")
+  await expect.element(page.getByText("boat is down")).toBeVisible()
+  expect(useDrafts.getState().byThreadId["cloud-is-down"]?.text).toBe("Fix login")
+  expect(calls.some(({ method }) => method === "threads.send")).toBe(false)
+})
+
+test("a reload while a cloud sandbox starts brings the text back", async () => {
+  const gate = Promise.withResolvers<void>()
+  place = async ({ threadId, ...draft }) => {
+    await gate.promise
+    return { result: { thread: threadWith(threadId, "draft"), ...draft } }
+  }
+  await renderDraft("reloaded", "Fix login")
+  await expect.element(page.getByText("Starting a cloud sandbox…")).toBeVisible()
+  await expect.element(page.getByRole("button", { name: "Send" })).toBeDisabled()
+  expect(useDrafts.getState().byThreadId["reloaded"]).toBeUndefined()
+  await useDrafts.persist.rehydrate()
+  expect(useDrafts.getState().byThreadId["reloaded"]?.text).toBe("Fix login")
+  useDrafts.getState().discard("reloaded")
+  gate.resolve()
+  await expect.poll(() => useDrafts.getState().placing).toEqual({})
+})
+
+test("a cloud start does not pull the user off another page, and its failure is told there", async () => {
+  calls.length = 0
+  const gate = Promise.withResolvers<void>()
+  place = async () => {
+    await gate.promise
+    return { error: { tag: "SandboxError", message: "boat went away" } }
+  }
+  const router = await renderDraft("left-alone", "Fix login")
+  await expect.poll(() => calls.some(({ method }) => method === "threads.place")).toBe(true)
+  await router.navigate({ to: "/elsewhere" as never })
+  gate.resolve()
+  await expect.element(page.getByText("boat went away")).toBeVisible()
+  expect(router.state.location.pathname).toBe("/elsewhere")
+  expect(useDrafts.getState().byThreadId["left-alone"]?.text).toBe("Fix login")
 })

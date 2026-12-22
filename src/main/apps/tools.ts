@@ -24,6 +24,8 @@ import { newThreadOptions, newThreadProvider } from "../services/newThread.ts"
 import { Projects } from "../services/Projects.ts"
 import { PullRequests } from "../services/PullRequests.ts"
 import { Search } from "../services/Search.ts"
+import { Placement } from "../services/sandboxes/Placement.ts"
+import { Sandboxes } from "../services/sandboxes/Sandboxes.ts"
 import type { Settings } from "../services/Settings.ts"
 import { Threads } from "../services/Threads.ts"
 import { Worktrees } from "../services/Worktrees.ts"
@@ -123,6 +125,8 @@ const appToolsLayer = AppTools.toLayer(
     const peers = yield* Peers
     const { identity } = yield* RemoteAccess
     const defaults = yield* Effect.context<Settings | AgentRunner>()
+    const placement = yield* Placement
+    const sandboxes = yield* Sandboxes
 
     const elsewhere = Effect.gen(function* () {
       const [known, all, machines, localProjects, localThreads] = yield* Effect.all(
@@ -245,15 +249,28 @@ const appToolsLayer = AppTools.toLayer(
             message: `HinaCode has no default model for ${provider}. Pass \`provider\` and \`model\`.`,
           })
         }
-        const thread = yield* threads.create({
-          projectId,
+        const chosen = {
           title,
           provider,
           ...options,
           effort: effort ?? options.effort,
           worktree,
           createdBy: `app:${yield* CallingApp}`,
-        })
+        }
+        if ((yield* placement.decide(projectId)) === "cloud") {
+          const { thread, machine } = yield* sandboxes
+            .startThread({ projectId, options: { ...chosen, effort: chosen.effort ?? undefined }, prompt })
+            .pipe(
+              Effect.mapError((error) => ({
+                message:
+                  "threadId" in error && error.threadId !== undefined
+                    ? error.message
+                    : `No thread was started. ${error.message}`,
+              })),
+            )
+          return `Created thread ${thread.id} "${thread.title}" on the cloud sandbox ${machine.name} and sent it the prompt.`
+        }
+        const thread = yield* threads.create({ projectId, ...chosen })
         yield* events.publish({ type: "thread.updated", thread })
         yield* runner.send(thread.id, prompt, []).pipe(
           Effect.mapError((error) => ({

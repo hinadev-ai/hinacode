@@ -42,6 +42,7 @@ export interface FakeBoat {
   readonly breakNewSandboxes: () => void
   readonly refuseStarts: (code: string, details: Readonly<Record<string, unknown>>) => void
   readonly withholdLogins: () => void
+  readonly failLists: () => void
   readonly seedSandbox: (id: string, state: string, labels?: Record<string, string>) => void
   readonly lastCreatedId: () => string | undefined
   readonly sandboxIds: () => ReadonlyArray<string>
@@ -108,6 +109,7 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
     let failedFileReads = 0
     let createdCount = 0
     let newSandboxState = "provisioning"
+    let listsFail = false
     let startRefusal: Record<string, unknown> | undefined
     let holdsCreatorLogins = true
     let origin = ""
@@ -307,6 +309,7 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
       }
 
       if (request.method === "GET" && route === "/sandboxes") {
+        if (listsFail) return sendJson(response, 400, errorEnvelope(400, "broken", "no list", "req_listfailed1"))
         const all = [...sandboxes.values()]
         const cursor = Number(requestUrl.searchParams.get("cursor") ?? "0")
         const page = all.slice(cursor, cursor + 2)
@@ -494,6 +497,9 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
         lastCreatedId: () => (createdCount === 0 ? undefined : `sb-created-${createdCount}`),
         refuseStarts: (code, details) => {
           startRefusal = { ...errorEnvelope(429, code, "no more starts", "req_startrefused1"), ...details }
+        },
+        failLists: () => {
+          listsFail = true
         },
         withholdLogins: () => {
           holdsCreatorLogins = false

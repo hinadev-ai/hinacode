@@ -11,6 +11,7 @@ import {
   type MemoryFiles,
   type MemoryReading,
   readMemory,
+  readPhysicalMemory,
   readProcesses,
   STALL_HOLD_MS,
   STOP_SETTLE_LIMIT_MS,
@@ -43,6 +44,21 @@ const machine = (name: string, files: Readonly<Record<string, string>>): MemoryF
   }
   return { proc: join(dir, "proc"), cgroup: join(dir, "cgroup") }
 }
+
+describe("readPhysicalMemory", () => {
+  it("counts file cache under a memory limit as free, and leaves swap out", async () => {
+    const files = machine("cached", {
+      "proc/meminfo": meminfo({ total: 32 * MIB, available: 12 * MIB, swapTotal: 8 * MIB, swapFree: 8 * MIB }),
+      "proc/self/cgroup": "0::/app.slice\n",
+      "cgroup/app.slice/memory.max": `${18 * GIB}\n`,
+      "cgroup/app.slice/memory.current": `${17 * GIB}\n`,
+      "cgroup/app.slice/memory.stat": `inactive_file ${6 * GIB}\nactive_file ${2 * GIB}\n`,
+      "cgroup/app.slice/memory.swap.max": "max\n",
+    })
+
+    expect(await readPhysicalMemory(files)).toStrictEqual({ freeBytes: 9 * GIB, capacityBytes: 18 * GIB })
+  })
+})
 
 describe("readMemory", () => {
   it("reads the host's free memory and swap, and the worst stall on the way up its cgroups", async () => {

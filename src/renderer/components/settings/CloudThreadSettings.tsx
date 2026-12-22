@@ -1,6 +1,12 @@
 import { useAtomSet } from "@effect/atom-react"
 import { useState } from "react"
-import { BOAT_AUTO_STOP_RANGE, type SandboxSettings, STOP_AFTER_IDLE_RANGE } from "../../../shared/domain.ts"
+import {
+  BOAT_AUTO_STOP_RANGE,
+  MAX_RUNNING_RANGE,
+  type SandboxSettings,
+  STOP_AFTER_IDLE_RANGE,
+  ThreadPlacement,
+} from "../../../shared/domain.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
 import { updateSettingsAtom } from "../../lib/rpc.ts"
 import { useSettings } from "../../lib/settings.ts"
@@ -18,6 +24,12 @@ import { Input } from "../ui/input.tsx"
 import { SettingsGroup, SettingsSection } from "./SettingsSection.tsx"
 
 const ACCOUNT_DEFAULT = ""
+
+const placementLabel: Record<ThreadPlacement, () => string> = {
+  local: m.cloud_threads_placement_local,
+  cloud: m.cloud_threads_placement_cloud,
+  auto: m.cloud_threads_placement_auto,
+}
 
 export function CloudThreadSettings() {
   return (
@@ -43,6 +55,26 @@ function CloudThreadFields({ options }: { options: ConfiguredBoatOptions }) {
 
   return (
     <>
+      <Field orientation="horizontal">
+        <FieldLabel htmlFor="cloud-threads-placement">{m.cloud_threads_placement()}</FieldLabel>
+        <PlainSelect
+          id="cloud-threads-placement"
+          items={ThreadPlacement.literals.map((value) => ({ value, label: placementLabel[value]() }))}
+          value={sandboxes.placement}
+          onChange={(next) => {
+            const placement = ThreadPlacement.literals.find((value) => value === next)
+            if (placement !== undefined) save({ placement })
+          }}
+        />
+      </Field>
+      <WholeNumberField
+        id="cloud-threads-max-running"
+        label={m.cloud_threads_max_running()}
+        unit={m.cloud_threads_max_running_unit()}
+        range={MAX_RUNNING_RANGE}
+        value={sandboxes.maxRunning}
+        onSave={(maxRunning) => save({ maxRunning })}
+      />
       <Field orientation="horizontal">
         <FieldLabel htmlFor="cloud-threads-from">{m.boat_machine_from()}</FieldLabel>
         <PlainSelect

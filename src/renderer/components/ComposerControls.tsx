@@ -1014,9 +1014,15 @@ export function ThreadEnvironmentSwitch({ thread }: { thread: Thread }) {
   const inlineName = (id: EnvironmentId) =>
     id === null ? m.environment_this_machine_inline() : environmentName(id, clouds)
   const sandboxProject = current?.repository !== undefined && !inBrowser() ? current : undefined
+  const { placement } = useSettings(environment).sandboxes
+  const goesToCloud = environment === null && placement === "cloud" && sandboxProject?.kind === "folder"
   return (
     <>
-      <ContextSwitch thread={thread} label={inlineName(environment)} options={options}>
+      <ContextSwitch
+        thread={thread}
+        label={goesToCloud ? m.environment_cloud_sandbox_inline() : inlineName(environment)}
+        options={options}
+      >
         {(missing.length > 0 || sandboxProject !== undefined) && (
           <>
             <DropdownMenuSeparator />

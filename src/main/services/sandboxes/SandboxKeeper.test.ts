@@ -34,6 +34,8 @@ import { SandboxKeeper, layer as keeperLayer } from "./SandboxKeeper.ts"
 const ENV = "cloud-1"
 const SANDBOX = "sb-1"
 const LINK = "record-1"
+const OTHER_ENV = "cloud-2"
+const OTHER_SANDBOX = "sb-2"
 const CLEAN = "hinacode-work-check-done\n"
 const FINGERPRINT = "a".repeat(40)
 const NOW = Date.parse("2026-12-22T12:00:00.000Z")
@@ -146,6 +148,7 @@ const runningSubagent: Subagent = {
 interface World {
   threads: ReadonlyArray<Thread>
   exported: ReadonlyArray<Thread> | null
+  otherThreads: ReadonlyArray<Thread>
   tasks: ReadonlyArray<unknown>
   terminals: ReadonlyArray<unknown>
   subagents: ReadonlyArray<unknown>
@@ -169,12 +172,12 @@ interface World {
 const exportOf = (threads: ReadonlyArray<Thread>) =>
   JSON.stringify(threads.map((thread) => ({ thread, messages: [], pullRequests: [], worktree: null, folders: [] })))
 
-const answerOf = (world: World, { method }: ForwardedCall): unknown => {
+const answerOf = (world: World, id: string, { method }: ForwardedCall): unknown => {
   switch (method) {
     case "threads.list":
-      return world.threads.filter(({ sideOf }) => sideOf === null)
+      return id === OTHER_ENV ? world.otherThreads : world.threads.filter(({ sideOf }) => sideOf === null)
     case "threads.sidechats":
-      return world.threads.filter(({ sideOf }) => sideOf !== null)
+      return id === OTHER_ENV ? [] : world.threads.filter(({ sideOf }) => sideOf !== null)
     case "projects.list":
       return [project]
     case "worktrees.list":
@@ -211,6 +214,7 @@ const run = async <A, E>(
     const world: World = {
       threads: [threadOf()],
       exported: null,
+      otherThreads: [],
       tasks: [],
       terminals: [],
       subagents: [],
@@ -230,15 +234,20 @@ const run = async <A, E>(
       published: [],
       hooks: null,
     }
-    const forward = (_: string, call: ForwardedCall) =>
+    const forward = (id: string, call: ForwardedCall) =>
       Effect.sync(() =>
         call.method === world.failing
           ? { error: { tag: "Failed", message: `${call.method} failed` } }
-          : { result: answerOf(world, call) },
+          : { result: answerOf(world, id, call) },
       )
     const fakes = Layer.mergeAll(
       Layer.succeed(Environments, {
-        list: Effect.sync(() => ({ clouds: [{ id: ENV, status: world.connected ? "connected" : "offline" }] })),
+        list: Effect.sync(() => ({
+          clouds: [
+            { id: ENV, status: world.connected ? "connected" : "offline" },
+            { id: OTHER_ENV, status: world.sleeping.has(OTHER_ENV) ? "offline" : "connected" },
+          ],
+        })),
         hasWaitingMutation: () => Effect.sync(() => world.messageWaits),
         sleeping: Effect.sync(() => new Set(world.sleeping)),
         forward,
@@ -249,9 +258,9 @@ const run = async <A, E>(
         ) =>
           Effect.sync(() => {
             world.changeWhileFallingAsleep?.()
-            if (!isStill(calls.map((call) => answerOf(world, call)))) return false
+            if (!isStill(calls.map((call) => answerOf(world, id, call)))) return false
             world.sleeping.add(id)
-            world.connected = false
+            if (id === ENV) world.connected = false
             return true
           }),
         reconnect: (id: string) =>
@@ -798,6 +807,143 @@ describe("a finished cloud thread", () => {
         yield* keeper.sweep
         expect(fake.sandboxIds()).toEqual([SANDBOX])
         expect(world.imported).toEqual([])
+      }),
+    ))
+})
+
+describe("the limit on running sandboxes", () => {
+  const withOther = (fake: FakeBoat) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      fake.seedSandbox(OTHER_SANDBOX, "ready", { hinacode: "thread", "hinacode-link": "record-2" })
+      yield* sql`INSERT INTO environment ${sql.insert({ id: OTHER_ENV, name: "other", host: "fake", port: 443, createdAt: minutesAgo(600) })}`
+      yield* sql`INSERT INTO sandbox_machine ${sql.insert({ id: "record-2", provider: "boat", sandboxId: OTHER_SANDBOX, environmentId: OTHER_ENV, use: "thread", phase: "ready", createdAt: minutesAgo(600) })}`
+    })
+  const fresh = { provider: "boat", projectId: null, sandboxId: null, environmentId: null } as const
+  const limitTo = (maxRunning: number) =>
+    Settings.Settings.use((settings) => settings.set({ sandboxes: { maxRunning } }))
+  const claim = (keeper: typeof SandboxKeeper.Service) => keeper.withRoom(Effect.succeed("started"))
+
+  it("lets a sandbox start below it, and stops nothing", () =>
+    run(({ keeper, fake }) =>
+      Effect.gen(function* () {
+        yield* withOther(fake)
+        yield* limitTo(3)
+        expect(yield* claim(keeper)).toBe("started")
+        expect(fake.stopped).toEqual([])
+      }),
+    ))
+
+  it("stops the sandbox that has been idle longest to make room", () =>
+    run(({ keeper, world, fake }) =>
+      Effect.gen(function* () {
+        yield* withOther(fake)
+        yield* limitTo(2)
+        world.threads = [threadOf({ updatedAt: minutesAgo(3) })]
+        world.otherThreads = [threadOf({ id: "other", updatedAt: minutesAgo(8) })]
+        expect(yield* claim(keeper)).toBe("started")
+        expect(fake.stopped).toEqual([OTHER_SANDBOX])
+      }),
+    ))
+
+  it("refuses with a reason when every sandbox is busy or was used a moment ago", () =>
+    run(({ keeper, world, fake }) =>
+      Effect.gen(function* () {
+        yield* withOther(fake)
+        yield* limitTo(2)
+        world.threads = [threadOf({ status: "running" })]
+        world.otherThreads = [threadOf({ id: "other", updatedAt: minutesAgo(0) })]
+        const error = yield* Effect.flip(claim(keeper))
+        expect(error.message).toContain("2 cloud sandboxes are running, the limit is 2")
+        expect(fake.stopped).toEqual([])
+      }),
+    ))
+
+  it("counts a sandbox that is being started, and not a machine from Settings or a stopped one", () =>
+    run(({ keeper, fake }) =>
+      Effect.gen(function* () {
+        const records = yield* SandboxRecords
+        yield* limitTo(1)
+        yield* keeper.stop(ENV)
+        fake.seedSandbox("machine", "ready", { hinacode: "machine" })
+        yield* records.add({ ...fresh, sandboxId: "machine", use: "machine", phase: "ready" })
+        const starting = yield* keeper.withRoom(records.add({ ...fresh, use: "thread", phase: "starting" }))
+        records.inHand.add(starting.id)
+        expect((yield* Effect.flip(claim(keeper))).message).toContain("the limit is 1")
+      }),
+    ))
+
+  it("does not count a start that failed", () =>
+    run(({ keeper }) =>
+      Effect.gen(function* () {
+        const records = yield* SandboxRecords
+        yield* limitTo(1)
+        yield* keeper.stop(ENV)
+        yield* records.add({ ...fresh, use: "thread", phase: "starting" })
+        expect(yield* claim(keeper)).toBe("started")
+      }),
+    ))
+
+  it("still lets boat start one when another provider does not answer", () =>
+    run(({ keeper }) =>
+      Effect.gen(function* () {
+        const records = yield* SandboxRecords
+        yield* records.add({ ...fresh, provider: "instabox", sandboxId: "box", use: "thread", phase: "ready" })
+        expect(yield* claim(keeper)).toBe("started")
+      }),
+    ))
+
+  it("still counts what is running when boat does not answer", () =>
+    run(({ keeper, world, fake }) =>
+      Effect.gen(function* () {
+        yield* limitTo(1)
+        world.threads = [threadOf({ status: "running" })]
+        fake.failLists()
+        expect((yield* Effect.flip(claim(keeper))).message).toContain("the limit is 1")
+      }),
+    ))
+
+  it("does not stop a kept sandbox that was started to push its work", () =>
+    run(({ keeper, world, fake }) =>
+      Effect.gen(function* () {
+        yield* limitTo(1)
+        world.threads = [settled()]
+        fake.answerScript("hinacode-work-check-done", `2\t0\t3\t${FINGERPRINT}\t/home/user/app\n${CLEAN}`)
+        yield* keeper.sweep
+        yield* keeper.wake(ENV)
+        minutesPassed = 2
+        const stopped = fake.stopped.length
+        yield* Effect.flip(claim(keeper))
+        expect(fake.stopped).toHaveLength(stopped)
+      }),
+    ))
+
+  it("stops nothing when that would still not make room", () =>
+    run(({ keeper, world, fake }) =>
+      Effect.gen(function* () {
+        yield* withOther(fake)
+        yield* limitTo(1)
+        world.threads = [threadOf({ status: "running" })]
+        world.otherThreads = [threadOf({ id: "other", updatedAt: minutesAgo(8) })]
+        yield* Effect.flip(claim(keeper))
+        expect(fake.stopped).toEqual([])
+      }),
+    ))
+
+  it("holds for a message that wakes a sandbox, and the message is told why", () =>
+    run(({ keeper, world, fake }) =>
+      Effect.gen(function* () {
+        yield* keeper.stop(ENV)
+        yield* withOther(fake)
+        yield* limitTo(1)
+        world.otherThreads = [threadOf({ id: "other", status: "running" })]
+        const error = yield* Effect.flip(world.hooks!.offlineMutation(ENV, "threads.send"))
+        expect(error.message).toContain("raise the limit")
+        expect(fake.resumed).toEqual([])
+        world.otherThreads = [threadOf({ id: "other" })]
+        yield* world.hooks!.offlineMutation(ENV, "threads.send")
+        expect(fake.resumed).toHaveLength(1)
+        expect(fake.stopped.at(-1)).toBe(OTHER_SANDBOX)
       }),
     ))
 })

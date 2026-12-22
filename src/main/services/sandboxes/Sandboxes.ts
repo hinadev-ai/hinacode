@@ -4,8 +4,10 @@ import { homedir } from "node:os"
 import { Clock, Context, Duration, Effect, Exit, Fiber, Layer, Option, Schema } from "effect"
 import type { RpcRequest } from "../../../shared/contract.ts"
 import {
+  Attachment,
   BOAT_SHARE_CODE_PREFIX,
   type Environment,
+  type PlacedDraft,
   Project,
   RelayStatus,
   type SandboxAccount,
@@ -54,6 +56,7 @@ import { DEV_PACKAGE_PATH, type MachineRelay, machineScript } from "./machineScr
 
 export class SandboxMachineError extends Schema.TaggedError<SandboxMachineError>()("SandboxMachineError", {
   message: Schema.String,
+  threadId: Schema.optionalKey(Schema.String),
 }) {}
 
 const PROVIDERS: ReadonlyArray<SandboxProvider> = ["boat", "instabox"]
@@ -67,6 +70,13 @@ export interface CloudThreadStart {
   readonly projectId: string
   readonly options: Omit<RpcRequest<"threads.create">, "projectId">
   readonly prompt: string
+}
+
+export interface CloudDraftStart {
+  readonly projectId: string
+  readonly options: Pick<Thread, "provider" | "model" | "effort" | "fastMode" | "accessMode">
+  readonly secrets: ReadonlyArray<{ readonly name: string; readonly value: string }>
+  readonly files: ReadonlyArray<{ readonly attachment: Attachment; readonly dataUrl: string }>
 }
 
 export interface CloudThread {
@@ -97,6 +107,7 @@ const missingSnapshot = (name: string, ready: ReadonlyArray<string>) =>
 const decodeRemoteRelay = Schema.decodeUnknownOption(Schema.Struct({ relay: RelayStatus }))
 const decodeProject = Schema.decodeUnknownOption(Project)
 const decodeThread = Schema.decodeUnknownOption(Thread)
+const decodeAttachment = Schema.decodeUnknownOption(Attachment)
 const decodeRepository = Schema.decodeUnknownOption(GitHubRepository)
 
 const withoutSecrets = (output: string) => output.replace(/(token|secret)=[^&\s]+/g, "$1=REDACTED")
@@ -121,7 +132,7 @@ const uploadDevPackage = (host: AnyHost, id: string, path: string) =>
     catch: () => new SandboxMachineError({ message: `Could not read HINACODE_BOAT_PACKAGE at ${path}.` }),
   }).pipe(Effect.flatMap((bytes) => host.writeFile(id, DEV_PACKAGE_PATH, bytes)))
 
-type SetupError =
+export type SetupError =
   | KeeperError
   | SandboxError
   | SandboxNotConfiguredError
@@ -139,6 +150,9 @@ export class Sandboxes extends Context.Service<
     readonly act: (sandbox: SandboxRef, action: SandboxAction) => Effect.Effect<void, SetupError>
     readonly connect: (input: SandboxMachineConnect) => Effect.Effect<Environment, SetupError>
     readonly forThread: (input: SandboxThread) => Effect.Effect<Thread, SetupError>
+    readonly draftThread: (
+      input: CloudDraftStart,
+    ) => Effect.Effect<Omit<PlacedDraft, "workspace">, SetupError | NotFoundError>
     readonly startThread: (input: CloudThreadStart) => Effect.Effect<CloudThread, SetupError | NotFoundError>
     readonly saveSnapshot: (input: SandboxSnapshotSave) => Effect.Effect<void, SandboxError | SandboxNotConfiguredError>
   }
@@ -222,9 +236,11 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
 
     const startingRecord = (provider: SandboxProvider, projectId: string | null) =>
       Effect.acquireRelease(
-        records
-          .add({ provider, use: "thread", projectId, phase: "starting", sandboxId: null, environmentId: null })
-          .pipe(Effect.tap(({ id }) => Effect.sync(() => records.inHand.add(id)))),
+        keeper.withRoom(
+          records
+            .add({ provider, use: "thread", projectId, phase: "starting", sandboxId: null, environmentId: null })
+            .pipe(Effect.tap(({ id }) => Effect.sync(() => records.inHand.add(id)))),
+        ),
         ({ id }, exit) =>
           Effect.gen(function* () {
             const record = Exit.isFailure(exit)
@@ -443,20 +459,67 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         forwarded(machine.id, { method: "threads.draft", payload: { projectId } }, decodeThread),
       )
 
-    const startThread = ({ projectId, options: thread, prompt }: CloudThreadStart) =>
+    const fromTemplate = (projectId: string) =>
       Effect.gen(function* () {
         const project = yield* projects.get(projectId)
         const repository = (yield* projects.listWithRepositories).find(({ id }) => id === projectId)?.repository
         if (repository === undefined) return yield* new SandboxMachineError({ message: NO_GITHUB_ORIGIN })
         const { sandboxes } = yield* settings.get
+        return {
+          use: "thread" as const,
+          repository,
+          projectName: project.name,
+          setupScript: project.setupScript,
+          create: createFrom(sandboxes),
+        }
+      })
+
+    const draftThread = ({ projectId, options: thread, files, secrets }: CloudDraftStart) =>
+      Effect.flatMap(fromTemplate(projectId), (input) =>
+        onThreadMachine(input, projectId, (machine, remoteProject) =>
+          Effect.gen(function* () {
+            const draft = yield* forwarded(
+              machine.id,
+              { method: "threads.draft", payload: { projectId: remoteProject } },
+              decodeThread,
+            )
+            const updated = yield* forwarded(
+              machine.id,
+              { method: "threads.update", payload: { id: draft.id, ...thread } },
+              decodeThread,
+            )
+            yield* Effect.forEach(
+              secrets,
+              ({ name, value }) =>
+                forwarded(
+                  machine.id,
+                  { method: "secrets.attach", payload: { threadId: draft.id, name, value } },
+                  Option.some,
+                ),
+              { discard: true },
+            )
+            const attachments = yield* Effect.forEach(files, ({ attachment, dataUrl }) =>
+              Effect.map(
+                forwarded(
+                  machine.id,
+                  {
+                    method: "attachments.stage",
+                    payload: { threadId: draft.id, source: { dataUrl, name: attachment.name } },
+                  },
+                  decodeAttachment,
+                ),
+                (staged) => ({ ...attachment, ...staged }),
+              ),
+            )
+            return { thread: updated, attachments }
+          }),
+        ),
+      )
+
+    const startThread = ({ projectId, options: thread, prompt }: CloudThreadStart) =>
+      Effect.gen(function* () {
         const { created, machine } = yield* onThreadMachine(
-          {
-            use: "thread",
-            repository,
-            projectName: project.name,
-            setupScript: project.setupScript,
-            create: createFrom(sandboxes),
-          },
+          yield* fromTemplate(projectId),
           projectId,
           (machine, remoteProject) =>
             Effect.map(
@@ -475,6 +538,7 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         if (!("error" in sent)) return { thread: created, machine }
         if (MAY_HAVE_ARRIVED.has(sent.error.tag))
           return yield* new SandboxMachineError({
+            threadId: created.id,
             message: `Thread ${created.id} is on the sandbox ${machine.name}, but the prompt may not have reached it: ${sent.error.message} Read the thread before you start another.`,
           })
         yield* Effect.gen(function* () {
@@ -495,7 +559,7 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
           : host.saveSnapshot(sandbox.id, name),
       )
 
-    return Sandboxes.of({ list, options, act, connect, forThread, startThread, saveSnapshot })
+    return Sandboxes.of({ list, options, act, connect, forThread, draftThread, startThread, saveSnapshot })
   })
 
 export const layer = (env: Readonly<Record<string, string | undefined>>) => Layer.effect(Sandboxes, make(env))
