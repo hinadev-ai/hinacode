@@ -510,6 +510,40 @@ describe("Sandboxes on boat", () => {
     })
   })
 
+  it("removes a thread sandbox that came without the account's logins, and names its snapshot", async () => {
+    await withFake(async (fake) => {
+      fake.withholdLogins()
+      const { result } = await runSandboxes(boatEnv(fake), (sandboxes) =>
+        Effect.gen(function* () {
+          yield* Settings.Settings.use((settings) => settings.set({ sandboxes: { snapshot: "tpl" } }))
+          return yield* Effect.flip(sandboxes.startThread({ projectId: "local-app", options: {}, prompt: "x" }))
+        }),
+      )
+      expect(result.message).toContain('The snapshot "tpl" was saved without them')
+      expect(fake.sandboxIds()).toEqual([])
+      expect(installScript(fake.commands)).toBe("")
+    })
+  })
+
+  it("says which start limit of the boat account is used up and when it opens again", async () => {
+    await withFake(async (fake) => {
+      const start = (sandboxes: Sandboxes["Service"]) =>
+        Effect.flip(sandboxes.startThread({ projectId: "local-app", options: {}, prompt: "x" }))
+      const refusal = async (code: string, details: Readonly<Record<string, unknown>> = {}) => {
+        fake.refuseStarts(code, details)
+        return (await runSandboxes(boatEnv(fake), start)).result.message
+      }
+      expect(await refusal("rate_limited", { window: "hour", limit: 60, retryAfterSeconds: 1500 })).toContain(
+        "Your boat account used all 60 sandbox starts for this hour. Try again in 25 min.",
+      )
+      expect(await refusal("rate_limited", { window: "day", limit: 200, retryAfterSeconds: 30_000 })).toContain(
+        "used all 200 sandbox starts for this day. Try again in 9 h.",
+      )
+      expect(await refusal("limit_reached")).toContain("runs no more sandboxes at once")
+      expect(await refusal("ip_rate_limit_exceeded")).toContain("Wait a moment and try again")
+    })
+  })
+
   it("names a missing snapshot and starts no sandbox from another image", async () => {
     await withFake(async (fake) => {
       const { result } = await runSandboxes(boatEnv(fake), (sandboxes) =>

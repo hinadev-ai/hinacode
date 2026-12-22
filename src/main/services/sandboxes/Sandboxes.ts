@@ -272,12 +272,18 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
       ),
     )
 
-    const install = (host: AnyHost, id: string, relay: MachineRelay, machineName: string) =>
+    const install = (host: AnyHost, id: string, use: SandboxUse, relay: MachineRelay, machineName: string) =>
       Effect.gen(function* () {
         if (devPackage !== undefined) yield* uploadDevPackage(host, id, devPackage)
         const result = yield* host.exec(
           id,
-          machineScript({ devPackage: devPackage !== undefined, serveHost: host.serveHost, relay, machineName }),
+          machineScript({
+            devPackage: devPackage !== undefined,
+            ownState: use !== "machine",
+            serveHost: host.serveHost,
+            relay,
+            machineName,
+          }),
           MACHINE_SCRIPT_TIMEOUT_SECONDS,
         )
         const pairing = parsePairingUrl(result.stdout)
@@ -291,7 +297,7 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
     const pair = (host: AnyHost, id: string, use: SandboxUse, relay: MachineRelay) =>
       Effect.gen(function* () {
         const name = yield* host.nameOf(id)
-        const { port, key, secret } = yield* install(host, id, relay, name)
+        const { port, key, secret } = yield* install(host, id, use, relay, name)
         const published = URL.parse(yield* host.publish(id, port))?.hostname
         if (published === undefined)
           return yield* new SandboxMachineError({ message: "The sandbox answered an unexpected public URL." })
