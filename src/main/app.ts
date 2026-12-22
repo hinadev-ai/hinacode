@@ -36,6 +36,8 @@ import * as Artifacts from "./services/Artifacts.ts"
 import * as Attachments from "./services/Attachments.ts"
 import * as Boat from "./services/boat/Boat.ts"
 import * as Instabox from "./services/instabox/Instabox.ts"
+import * as SandboxRecords from "./services/sandboxes/records.ts"
+import * as SandboxKeeper from "./services/sandboxes/SandboxKeeper.ts"
 import * as Sandboxes from "./services/sandboxes/Sandboxes.ts"
 import * as Settle from "./services/Settle.ts"
 import * as Browser from "./services/Browser.ts"
@@ -291,6 +293,8 @@ export const makeAppLayer = ({
   ).pipe(
     Layer.provideMerge(
       Sandboxes.layer(process.env).pipe(
+        Layer.provide(SandboxKeeper.layer),
+        Layer.provide(SandboxRecords.layer),
         Layer.provide(Layer.mergeAll(boat, Instabox.layer(process.env).pipe(Layer.provide(Secrets.layer)))),
       ),
     ),

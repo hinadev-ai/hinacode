@@ -8,6 +8,7 @@ import type {
   Sandbox,
   SandboxAccount,
   SandboxAction,
+  SandboxKept,
   SandboxProvider,
   SandboxState,
 } from "../../../shared/domain.ts"
@@ -22,7 +23,9 @@ import {
   updateSettingsAtom,
 } from "../../lib/rpc.ts"
 import { useSettings } from "../../lib/settings.ts"
+import { conjunctionFormat } from "../../lib/toolCall.ts"
 import { m } from "../../paraglide/messages.js"
+import { getLocale } from "../../paraglide/runtime.js"
 import { useUi } from "../../stores/ui.ts"
 import {
   type ConfiguredSandboxOptions,
@@ -287,6 +290,16 @@ const stateDot: Record<SandboxState, string> = {
   failed: "bg-destructive",
 }
 
+const keptText = (kept: SandboxKept) => {
+  if (kept.reason === "failed") return m.sandboxes_kept_failed({ message: kept.message })
+  const work = [
+    kept.uncommitted > 0 && m.sandboxes_work_files({ count: kept.uncommitted }),
+    kept.unpushed > 0 && m.sandboxes_work_commits({ count: kept.unpushed }),
+    kept.stashes > 0 && m.sandboxes_work_stashes({ count: kept.stashes }),
+  ].filter((text) => text !== false)
+  return m.sandboxes_kept_work({ work: conjunctionFormat(getLocale()).format(work) })
+}
+
 const gigabytes = (mebibytes: number) => String(Number((mebibytes / 1024).toFixed(1)))
 
 const canStart = (state: SandboxState) => state === "stopped" || state === "paused"
@@ -331,6 +344,11 @@ function SandboxRow({ sandbox }: { sandbox: Sandbox }) {
             )}
             <SandboxPurpose sandbox={sandbox} />
           </span>
+          {sandbox.kept !== null && (
+            <span className="line-clamp-3 text-xs wrap-anywhere" title={keptText(sandbox.kept)}>
+              {keptText(sandbox.kept)}
+            </span>
+          )}
         </div>
         <div className="flex max-w-full flex-wrap items-center gap-2">
           {canStart(sandbox.state) && (

@@ -34,6 +34,8 @@ import { Routines } from "./services/routines/Routines.ts"
 import * as ClientSettings from "./services/ClientSettings.ts"
 import * as Boat from "./services/boat/Boat.ts"
 import * as Instabox from "./services/instabox/Instabox.ts"
+import * as SandboxRecords from "./services/sandboxes/records.ts"
+import * as SandboxKeeper from "./services/sandboxes/SandboxKeeper.ts"
 import * as Sandboxes from "./services/sandboxes/Sandboxes.ts"
 import * as Environments from "./services/Environments.ts"
 import { type Events, makeEventsLayer, type PushBroadcast, type WindowPush } from "./services/Events.ts"
@@ -155,12 +157,15 @@ export const makeTestAppLayer = (
   )
   const transfer = ThreadTransfer.layer.pipe(Layer.provide(agents))
   const sandboxes = Sandboxes.layer({}).pipe(
+    Layer.provide(SandboxKeeper.layer),
+    Layer.provide(SandboxRecords.layer),
     Layer.provide(
       Layer.mergeAll(
         Boat.layer({}).pipe(Layer.provide(Secrets.layer)),
         Instabox.layer({}).pipe(Layer.provide(Secrets.layer)),
         environments,
         agents,
+        transfer,
       ),
     ),
   )

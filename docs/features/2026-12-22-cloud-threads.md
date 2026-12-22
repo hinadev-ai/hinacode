@@ -43,6 +43,7 @@ CREATE TABLE sandbox_machine (
   use TEXT NOT NULL,
   project_id TEXT,                 -- the local project the thread was started from
   phase TEXT NOT NULL,             -- starting, ready, deleting
+  baseline TEXT,                   -- JSON: what the template's repositories already held
   kept TEXT,                       -- JSON: why a finished thread's sandbox was not deleted
   created_at TEXT NOT NULL
 )
@@ -70,15 +71,21 @@ Deleting the sandbox deletes the HinaCode that holds the thread. Three options:
 
 A sandbox whose HinaCode is too old to know `threads.export`, or whose thread cannot be stored here, is stopped and kept.
 
-A stopped sandbox needs its thread readable too. Before HinaCode stops one, it stores that machine's answers for the thread lists and transcripts. `Environments` serves them while the machine is asleep and drops them when it connects.
+A stopped sandbox needs its thread readable too. Before HinaCode stops one, it stores that machine's answers for the thread lists and transcripts in `environment_answer` and marks the environment `asleep`. `Environments` serves those answers, also after a restart, and drops them when the machine connects. It does not dial a machine that is asleep. A change that is on its way to the machine cancels the stop.
 
 ### What counts as work that would be lost
 
-One script checks the sandbox. In the project's repository and its worktrees: uncommitted or untracked files, stashes, and commits on no remote branch. Other repositories under the home folder are compared with a baseline taken when the thread started, because a template can bring repositories of its own. A check that fails counts as work, so the sandbox is kept.
+One script checks every repository under the home folder, and the project's repository and worktrees must be among them. It counts uncommitted or untracked files, stashes, and commits on no remote branch. A template can bring repositories with work of their own, so a repository in the same state as when the sandbox started does not count. A check that fails counts as work, so the sandbox is kept.
+
+Not counted, and deleted with the sandbox: files that git ignores, files outside a repository, and scratch files that are not images. Attachments, artifacts and scratch images move with the thread.
 
 ### Pull requests while a sandbox is stopped
 
-The sandbox's own HinaCode watches its pull requests, and it does not run while stopped. This machine checks the linked pull requests of stopped sandboxes instead, and resumes the sandbox when one merges, closes, or changes in a way the thread watches.
+The sandbox's own HinaCode watches its pull requests, and it does not run while stopped. This machine checks the linked pull requests of stopped sandboxes every three minutes instead, and resumes the sandbox when one merges, closes, or changes in a way the thread watches.
+
+### How long a stopped sandbox lasts
+
+boat keeps a stopped sandbox's disk for at least 14 days, then may refuse to resume it. The thread stays readable here from the stored answers, but work that only existed on that disk is gone. The kept reason in Settings > Sandboxes is there so that the developer pushes it before then.
 
 ### Taken from Orca
 

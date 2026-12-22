@@ -32,6 +32,10 @@ import * as Settings from "../Settings.ts"
 import { layer as boatLayer } from "../boat/Boat.ts"
 import { API_KEY, withFake } from "../boat/testing.ts"
 import { Projects } from "../Projects.ts"
+import { SourceControl } from "../SourceControl.ts"
+import { ThreadTransfer } from "../ThreadTransfer.ts"
+import { layer as recordsLayer } from "./records.ts"
+import { layer as keeperLayer } from "./SandboxKeeper.ts"
 import { Sandboxes, layer as sandboxesLayer } from "./Sandboxes.ts"
 
 vi.mock("electron", () => ({
@@ -358,8 +362,12 @@ describe("Sandboxes relay integration", () => {
         )
 
         const desktopLayer = sandboxesLayer({}).pipe(
+          Layer.provide(keeperLayer),
+          Layer.provide(recordsLayer),
           Layer.provide(
             Layer.mergeAll(
+              Layer.mock(SourceControl, {}),
+              Layer.mock(ThreadTransfer, {}),
               boatLayer({ BOAT_API_KEY: API_KEY, BOAT_API_BASE: fake.baseUrl }),
               rewrittenEnvironments,
               Layer.succeed(Projects, {} as typeof Projects.Service),

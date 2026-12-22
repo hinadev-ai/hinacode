@@ -2,8 +2,7 @@ import { randomUUID } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { Clock, Context, Duration, Effect, Exit, Fiber, Layer, Option, Schema } from "effect"
-import { SqlClient, SqlSchema } from "effect/sql"
-import type { PushEvent, RpcMethod, RpcRequest } from "../../../shared/contract.ts"
+import type { RpcRequest } from "../../../shared/contract.ts"
 import {
   BOAT_SHARE_CODE_PREFIX,
   type Environment,
@@ -34,7 +33,7 @@ import {
 } from "../Environments.ts"
 import { skillEntries } from "../boat/skills.ts"
 import { encodeTar } from "../tinyVm/tar.ts"
-import { type NotFoundError, type PersistenceError, persistence } from "../errors.ts"
+import type { NotFoundError, PersistenceError } from "../errors.ts"
 import { Projects } from "../Projects.ts"
 import { RelayAccount } from "../RelayAccount.ts"
 import { Settings } from "../Settings.ts"
@@ -48,6 +47,9 @@ import {
   sandboxHosts,
   type SandboxNotConfiguredError,
 } from "./hosts.ts"
+import { type SandboxRecord, SandboxRecords } from "./records.ts"
+import { type KeepError, SandboxKeeper } from "./SandboxKeeper.ts"
+import { WORK_CHECK_TIMEOUT_SECONDS, workCheckLines, workCheckScript } from "./workCheck.ts"
 import { DEV_PACKAGE_PATH, type MachineRelay, machineScript } from "./machineScript.ts"
 
 export class SandboxMachineError extends Schema.TaggedError<SandboxMachineError>()("SandboxMachineError", {
@@ -60,20 +62,6 @@ const OUTPUT_TAIL_CHARS = 600
 const LINK_POLL_INTERVAL = Duration.millis(500)
 const LINK_DISCOVER_DEADLINE = Duration.seconds(15)
 const LINK_FINISH_DEADLINE = Duration.seconds(20)
-
-const SandboxLink = Schema.Struct({
-  environmentId: Schema.String,
-  provider: SandboxProvider,
-  sandboxId: Schema.String,
-  use: SandboxUse,
-})
-type SandboxLink = typeof SandboxLink.Type
-
-const ThreadEnd = Schema.Struct({
-  status: Schema.String,
-  settledAt: Schema.optional(Schema.NullOr(Schema.String)),
-})
-type ThreadEnd = typeof ThreadEnd.Type
 
 export interface CloudThreadStart {
   readonly projectId: string
@@ -106,7 +94,6 @@ const missingSnapshot = (name: string, ready: ReadonlyArray<string>) =>
     message: `boat.dev has no ready snapshot named "${name}", so no sandbox was started. ${ready.length === 0 ? "The account has no ready snapshots." : `Ready snapshots: ${ready.join(", ")}.`} Pick another in Settings > Sandboxes.`,
   })
 
-const decodeThreadEnds = Schema.decodeUnknownOption(Schema.Array(ThreadEnd))
 const decodeRemoteRelay = Schema.decodeUnknownOption(Schema.Struct({ relay: RelayStatus }))
 const decodeProject = Schema.decodeUnknownOption(Project)
 const decodeThread = Schema.decodeUnknownOption(Thread)
@@ -124,17 +111,7 @@ const removedOnFailure = <A, E, R>(acquire: Effect.Effect<A, E, R>, remove: (a: 
     Exit.isFailure(exit) ? remove(a).pipe(quietly("could not clean up after a failed sandbox setup")) : Effect.void,
   )
 
-export const everyThreadSettled = (threads: ReadonlyArray<ThreadEnd>) =>
-  threads.every(
-    (thread) => thread.status === "draft" || thread.status === "archived" || (thread.settledAt ?? null) !== null,
-  )
-
-const endsThread = (event: PushEvent) =>
-  event.type === "thread.updated" && (event.thread.settledAt !== null || event.thread.status === "archived")
-
 const MAY_HAVE_ARRIVED: ReadonlySet<string> = new Set(["Timeout", "EnvironmentOffline"])
-
-const ENDING_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>(["threads.settle", "threads.archive"])
 
 const created = (host: AnyHost) => (id: string) => ({ host, id })
 
@@ -145,6 +122,7 @@ const uploadDevPackage = (host: AnyHost, id: string, path: string) =>
   }).pipe(Effect.flatMap((bytes) => host.writeFile(id, DEV_PACKAGE_PATH, bytes)))
 
 type SetupError =
+  | KeepError
   | SandboxError
   | SandboxNotConfiguredError
   | SandboxMachineError
@@ -170,45 +148,26 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
   Effect.gen(function* () {
     const devPackage = env["HINACODE_BOAT_PACKAGE"] || undefined
     const home = env["HOME"] || homedir()
-    const sql = yield* SqlClient.SqlClient
     const hosts: SandboxHosts = yield* sandboxHosts
     const environments = yield* Environments
     const relayAccount = yield* RelayAccount
     const projects = yield* Projects
     const settings = yield* Settings
-    const waking = new Set<string>()
+    const records = yield* SandboxRecords
+    const keeper = yield* SandboxKeeper
 
-    const findLinks = SqlSchema.findAll({
-      Request: Schema.Void,
-      Result: SandboxLink,
-      execute: () => sql`SELECT environment_id, provider, sandbox_id, use FROM sandbox_machine`,
-    })
-    const findLink = SqlSchema.findOneOption({
-      Request: Schema.String,
-      Result: SandboxLink,
-      execute: (environmentId) =>
-        sql`SELECT environment_id, provider, sandbox_id, use FROM sandbox_machine WHERE environment_id = ${environmentId}`,
-    })
-    const links = findLinks(undefined).pipe(Effect.mapError(persistence("sandboxes.links")))
-    const linkOf = (environmentId: string) =>
-      findLink(environmentId).pipe(Effect.map(Option.getOrUndefined), Effect.mapError(persistence("sandboxes.links")))
-    const saveLink = (link: SandboxLink) =>
-      sql`INSERT OR REPLACE INTO sandbox_machine ${sql.insert(link)}`.pipe(
-        Effect.asVoid,
-        Effect.mapError(persistence("sandboxes.link")),
-      )
-
-    const accountOf = (provider: SandboxProvider, known: ReadonlyArray<SandboxLink>) =>
+    const accountOf = (provider: SandboxProvider, known: ReadonlyArray<SandboxRecord>) =>
       hostOf(hosts, provider).pipe(
         Effect.flatMap((host) => host.list),
         Effect.map((sandboxes): SandboxAccount => ({
           provider,
           status: "ready",
-          sandboxes: sandboxes.map((sandbox: ListedSandbox) => ({
-            ...sandbox,
-            environmentId:
-              known.find((link) => link.provider === provider && link.sandboxId === sandbox.id)?.environmentId ?? null,
-          })),
+          sandboxes: sandboxes.map(({ link: _link, ...sandbox }: ListedSandbox) => {
+            const record = known.find(
+              (candidate) => candidate.provider === provider && candidate.sandboxId === sandbox.id,
+            )
+            return { ...sandbox, environmentId: record?.environmentId ?? null, kept: record?.kept ?? null }
+          }),
         })),
         Effect.catchTags({
           SandboxNotConfiguredError: () => Effect.succeed<SandboxAccount>({ provider, status: "notConfigured" }),
@@ -217,7 +176,7 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         }),
       )
 
-    const list = Effect.flatMap(links, (known) =>
+    const list = Effect.flatMap(records.all, (known) =>
       Effect.forEach(PROVIDERS, (provider) => accountOf(provider, known), { concurrency: "unbounded" }),
     )
 
@@ -228,12 +187,12 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         ),
       )
 
-    const createIn = (create: SandboxCreate, use: SandboxUse) => {
+    const createIn = (create: SandboxCreate, use: SandboxUse, link: string | null) => {
       switch (create.provider) {
         case "boat":
-          return Effect.flatMap(hosts.boat, (host) => Effect.map(host.create(create, use), created(host)))
+          return Effect.flatMap(hosts.boat, (host) => Effect.map(host.create(create, use, link), created(host)))
         case "instabox":
-          return Effect.flatMap(hosts.instabox, (host) => Effect.map(host.create(create, use), created(host)))
+          return Effect.flatMap(hosts.instabox, (host) => Effect.map(host.create(create, use, link), created(host)))
       }
     }
 
@@ -253,13 +212,40 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         return yield* missingSnapshot(name, found.snapshots)
       })
 
-    const createdSandbox = (create: SandboxCreate, use: SandboxUse) =>
+    const machineSandbox = (create: SandboxCreate) =>
       Effect.andThen(
         requireSnapshot(create),
-        removedOnFailure(createIn(create, use), ({ host, id }) => host.remove(id)).pipe(
+        removedOnFailure(createIn(create, "machine", null), ({ host, id }) => host.remove(id)).pipe(
           Effect.tap(({ host, id }) => copySkills(host, id)),
         ),
       )
+
+    const startingRecord = (provider: SandboxProvider, projectId: string | null) =>
+      Effect.acquireRelease(
+        records
+          .add({ provider, use: "thread", projectId, phase: "starting", sandboxId: null, environmentId: null })
+          .pipe(Effect.tap(({ id }) => Effect.sync(() => records.inHand.add(id)))),
+        ({ id }, exit) =>
+          Effect.gen(function* () {
+            const record = Exit.isFailure(exit)
+              ? (yield* records.all).find((candidate) => candidate.id === id)
+              : undefined
+            if (record !== undefined) yield* keeper.discard(record)
+          }).pipe(
+            quietly("could not clean up after a failed sandbox setup"),
+            Effect.ensuring(Effect.sync(() => records.inHand.delete(id))),
+          ),
+      )
+
+    const threadSandbox = (create: SandboxCreate, record: SandboxRecord) =>
+      Effect.gen(function* () {
+        const { host, id } = yield* createIn(create, "thread", record.id).pipe(
+          Effect.tap((made) => records.patch(record.id, { sandboxId: made.id })),
+          Effect.uninterruptible,
+        )
+        yield* copySkills(host, id)
+        return { host, id }
+      })
 
     const relayConfig = relayAccount.status.pipe(
       Effect.map((status): MachineRelay =>
@@ -294,23 +280,32 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         })
       })
 
-    const pair = (host: AnyHost, id: string, use: SandboxUse, relay: MachineRelay) =>
+    const pair = (host: AnyHost, id: string, relay: MachineRelay) =>
       Effect.gen(function* () {
         const name = yield* host.nameOf(id)
         const { port, key, secret } = yield* install(host, id, use, relay, name)
         const published = URL.parse(yield* host.publish(id, port))?.hostname
         if (published === undefined)
           return yield* new SandboxMachineError({ message: "The sandbox answered an unexpected public URL." })
-        const environment = yield* environments.add({
+        return yield* environments.add({
           name,
           pairingUrl: pairingUrl({ hosts: [published], port: 443, relay: published, key, secret }),
         })
-        yield* saveLink({ environmentId: environment.id, provider: host.provider, sandboxId: id, use })
-        return environment
       })
 
-    const pairedOnce = (host: AnyHost, id: string, use: SandboxUse, relay: MachineRelay) =>
-      removedOnFailure(pair(host, id, use, relay), (environment) => environments.remove(environment.id))
+    const pairMachine = (host: AnyHost, id: string, relay: MachineRelay) =>
+      pair(host, id, relay).pipe(
+        Effect.tap((environment) =>
+          records.add({
+            provider: host.provider,
+            use: "machine",
+            projectId: null,
+            phase: "ready",
+            sandboxId: id,
+            environmentId: environment.id,
+          }),
+        ),
+      )
 
     const remoteRelay = (environmentId: string) =>
       environments
@@ -345,36 +340,40 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
       relay.mode === "relay" ? Effect.as(linkRelay(environment.id), environment) : Effect.succeed(environment)
 
     const linkedTo = (sandbox: SandboxRef) =>
-      Effect.map(links, (known) =>
-        known.find((link) => link.provider === sandbox.provider && link.sandboxId === sandbox.id),
+      Effect.map(records.all, (known) =>
+        known.find((record) => record.provider === sandbox.provider && record.sandboxId === sandbox.id),
       )
 
     const connect = (input: SandboxMachineConnect) =>
       Effect.gen(function* () {
         const relay = yield* relayConfig
         if ("create" in input) {
-          const { host, id } = yield* createdSandbox(input.create, "machine")
-          return yield* linkedToRelay(relay, yield* pair(host, id, "machine", relay))
+          const { host, id } = yield* machineSandbox(input.create)
+          return yield* linkedToRelay(relay, yield* pairMachine(host, id, relay))
         }
         const host = yield* hostOf(hosts, input.sandbox.provider)
         yield* host.wake(input.sandbox.id)
-        return yield* linkedToRelay(relay, yield* pair(host, input.sandbox.id, "machine", relay))
+        return yield* linkedToRelay(relay, yield* pairMachine(host, input.sandbox.id, relay))
       }).pipe(Effect.scoped)
 
     const act = (sandbox: SandboxRef, action: SandboxAction) =>
       Effect.gen(function* () {
         const host = yield* hostOf(hosts, sandbox.provider)
-        const link = yield* linkedTo(sandbox)
+        const record = yield* linkedTo(sandbox)
+        const environmentId = record?.environmentId ?? null
+        const isThread = record?.use === "thread" && environmentId !== null
         switch (action) {
           case "start":
+            if (isThread) return yield* keeper.wake(environmentId)
             yield* host.wake(sandbox.id)
-            if (link !== undefined) yield* environments.reconnect(link.environmentId)
+            if (environmentId !== null) yield* environments.reconnect(environmentId)
             return
           case "stop":
-            return yield* host.stop(sandbox.id)
+            return yield* isThread ? keeper.stop(environmentId) : host.stop(sandbox.id)
           case "delete":
             yield* host.remove(sandbox.id)
-            if (link !== undefined) yield* environments.remove(link.environmentId)
+            if (environmentId !== null) yield* environments.remove(environmentId)
+            if (record !== undefined) yield* records.drop(record.id)
             return
         }
       })
@@ -391,8 +390,17 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         return result
       })
 
+    const templateWork = (host: AnyHost, id: string) =>
+      host.exec(id, workCheckScript([]), WORK_CHECK_TIMEOUT_SECONDS).pipe(
+        Effect.map(({ exitCode, stdout }) => (exitCode === 0 ? workCheckLines(stdout) : null)),
+        Effect.catch((error) =>
+          Effect.as(Effect.logWarning("could not check a new sandbox's repositories", error.message), null),
+        ),
+      )
+
     const onThreadMachine = <A, E>(
       input: SandboxThread,
+      projectId: string | null,
       begin: (machine: Environment, projectId: string) => Effect.Effect<A, E>,
     ) =>
       Effect.gen(function* () {
@@ -403,8 +411,12 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
             message: "A sandbox thread needs a project with a GitHub repository.",
           })
         const relay = yield* relayConfig
-        const { host, id } = yield* createdSandbox(input.create, input.use)
-        const environment = yield* pairedOnce(host, id, input.use, relay)
+        yield* requireSnapshot(input.create)
+        const record = yield* startingRecord(input.create.provider, projectId)
+        const { host, id } = yield* threadSandbox(input.create, record)
+        const environment = yield* pair(host, id, relay)
+        yield* records.patch(record.id, { environmentId: environment.id })
+        const baseline = yield* templateWork(host, id)
         const linked = yield* Effect.forkScoped(relay.mode === "relay" ? linkRelay(environment.id) : Effect.void)
         const project = yield* forwarded(
           environment.id,
@@ -421,11 +433,13 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
           decodeProject,
         )
         yield* Fiber.join(linked)
-        return yield* begin(environment, project.id)
+        const begun = yield* begin(environment, project.id)
+        yield* records.patch(record.id, { phase: "ready", baseline })
+        return begun
       }).pipe(Effect.scoped)
 
     const forThread = (input: SandboxThread) =>
-      onThreadMachine(input, (machine, projectId) =>
+      onThreadMachine(input, null, (machine, projectId) =>
         forwarded(machine.id, { method: "threads.draft", payload: { projectId } }, decodeThread),
       )
 
@@ -443,6 +457,7 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
             setupScript: project.setupScript,
             create: createFrom(sandboxes),
           },
+          projectId,
           (machine, remoteProject) =>
             Effect.map(
               forwarded(
@@ -462,58 +477,14 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
           return yield* new SandboxMachineError({
             message: `Thread ${created.id} is on the sandbox ${machine.name}, but the prompt may not have reached it: ${sent.error.message} Read the thread before you start another.`,
           })
-        const link = yield* linkOf(machine.id)
-        if (link !== undefined)
-          yield* act({ provider: link.provider, id: link.sandboxId }, "delete").pipe(
-            quietly("could not remove a sandbox whose thread did not start"),
-          )
+        yield* Effect.gen(function* () {
+          const record = yield* records.ofEnvironment(machine.id)
+          if (record === undefined) return
+          yield* records.patch(record.id, { phase: "deleting" })
+          yield* keeper.discard({ ...record, phase: "deleting" })
+        }).pipe(quietly("could not remove a sandbox whose thread did not start"))
         return yield* new SandboxMachineError({ message: sent.error.message })
       })
-
-    const threadSandbox = (environmentId: string) =>
-      Effect.gen(function* () {
-        const link = yield* linkOf(environmentId)
-        if (link === undefined || link.use === "machine") return undefined
-        const host = yield* hostOf(hosts, link.provider)
-        return { host, link }
-      })
-
-    const stopWhenSettled = (environmentId: string) =>
-      Effect.gen(function* () {
-        const found = yield* threadSandbox(environmentId)
-        if (found === undefined || found.link.use !== "thread") return
-        const envelope = yield* environments.forward(environmentId, { method: "threads.list", payload: undefined })
-        const threads = "error" in envelope ? undefined : Option.getOrUndefined(decodeThreadEnds(envelope.result))
-        if (threads === undefined)
-          return yield* Effect.logWarning("could not read the threads of a sandbox thread machine", environmentId)
-        if (!everyThreadSettled(threads)) return
-        yield* found.host.stop(found.link.sandboxId)
-        yield* Effect.logInfo("stopped the sandbox of a settled thread", found.link.sandboxId)
-      })
-
-    const wakeThreadMachine = (environmentId: string) =>
-      Effect.gen(function* () {
-        if (waking.has(environmentId)) return
-        const found = yield* threadSandbox(environmentId)
-        if (found === undefined) return
-        waking.add(environmentId)
-        yield* found.host
-          .wake(found.link.sandboxId)
-          .pipe(
-            Effect.andThen(environments.reconnect(environmentId)),
-            Effect.ensuring(Effect.sync(() => waking.delete(environmentId))),
-          )
-      })
-
-    const stopQuietly = (environmentId: string) =>
-      stopWhenSettled(environmentId).pipe(quietly("could not stop a settled thread's sandbox"))
-
-    yield* environments.hook({
-      pushed: (environmentId, event) => (endsThread(event) ? stopQuietly(environmentId) : Effect.void),
-      answered: (environmentId, method) => (ENDING_METHODS.has(method) ? stopQuietly(environmentId) : Effect.void),
-      offlineMutation: (environmentId) =>
-        wakeThreadMachine(environmentId).pipe(quietly("could not resume a thread's sandbox")),
-    })
 
     const saveSnapshot = ({ sandbox, name }: SandboxSnapshotSave) =>
       Effect.flatMap(hostOf(hosts, sandbox.provider), (host) =>

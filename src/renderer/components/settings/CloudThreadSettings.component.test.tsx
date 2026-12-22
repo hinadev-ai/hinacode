@@ -60,3 +60,12 @@ test("saves the auto-stop hours on Enter, and puts back a number out of range", 
   await userEvent.keyboard("{Enter}")
   await expect.poll(() => saved).toEqual([{ autoStopHours: 4 }])
 })
+
+test("saves how long a thread may be idle before its sandbox stops", async () => {
+  await render(<CloudThreadSettings />)
+  const minutes = page.getByRole("spinbutton", { name: "Stop when idle for" })
+  await expect.element(minutes).toHaveValue(10)
+  await minutes.fill("30")
+  await userEvent.keyboard("{Enter}")
+  await expect.poll(() => saved).toEqual([{ stopAfterIdleMinutes: 30 }])
+})

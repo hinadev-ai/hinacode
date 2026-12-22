@@ -68,6 +68,8 @@ describe("runMigrations", () => {
       yield* sql`DROP TABLE bot_connector`
       yield* sql`DROP TABLE bot_item`
       yield* sql`DROP TABLE sandbox_machine`
+      yield* sql`DROP TABLE environment_answer`
+      yield* sql`ALTER TABLE environment DROP COLUMN asleep`
       yield* sql`DROP TABLE turn_checkpoint`
       yield* sql`DROP INDEX IF EXISTS thread_race_idx`
       yield* sql`ALTER TABLE thread DROP COLUMN race_id`
@@ -108,6 +110,7 @@ describe("runMigrations", () => {
         [66, "bot_connector"],
         [67, "bot_item_conductor"],
         [68, "bot_item_remote_target"],
+        [69, "sandbox_phase"],
       ])
       expect(yield* columnsOf("bot_item")).toContain("target_thread_id")
       expect(yield* columnsOf("bot_item")).toContain("steps")
@@ -139,7 +142,7 @@ describe("runMigrations", () => {
 
       expect(upgraded.thread).toStrictEqual({ title: "t", provider: "claude" })
       expect(upgraded.ids.slice(0, 4)).toStrictEqual([1, 2, 3, 4])
-      expect(upgraded.ids.at(-1)).toBe(68)
+      expect(upgraded.ids.at(-1)).toBe(69)
       expect(upgraded.projectColumns).toContain("trusted")
     }),
   )
@@ -207,7 +210,7 @@ describe("runMigrations", () => {
           const sql = yield* SqlClient.SqlClient
           const seeded = yield* seedThread({ rootPath: "/repo" })
           yield* sql`ALTER TABLE thread ADD COLUMN from_the_future TEXT NOT NULL DEFAULT 'kept'`
-          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (69, 'from_the_future')`
+          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (70, 'from_the_future')`
           return seeded
         }),
       )
@@ -227,7 +230,7 @@ describe("runMigrations", () => {
         ran: [],
         thread: { title: "t", provider: "claude" },
         future: { fromTheFuture: "kept" },
-        ids: expect.arrayContaining([68, 69]),
+        ids: expect.arrayContaining([69, 70]),
       })
     }),
   )

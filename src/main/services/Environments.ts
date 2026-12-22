@@ -88,6 +88,12 @@ export class Environments extends Context.Service<
     readonly confirmHost: (id: string, accepted: boolean) => Effect.Effect<void, PersistenceError>
     readonly reconnect: (id: string) => Effect.Effect<void>
     readonly reconnectAll: Effect.Effect<void>
+    readonly sleep: (
+      id: string,
+      calls: ReadonlyArray<ForwardedCall>,
+      isStillAtRest: (answers: ReadonlyArray<unknown>) => boolean,
+    ) => Effect.Effect<boolean, PersistenceError>
+    readonly sleeping: Effect.Effect<ReadonlySet<string>>
     readonly forward: (environmentId: string, call: ForwardedCall) => Effect.Effect<RpcEnvelope<unknown>>
     readonly gather: (call: ForwardedCall) => Effect.Effect<ReadonlyArray<unknown>>
     readonly owner: (entity: Entity, id: string) => string | undefined
@@ -118,6 +124,9 @@ const deviceName = () => hostname().slice(0, DEVICE_NAME_MAX) || "HinaCode"
 
 const offline = (name: string): RpcEnvelope<never> => ({
   error: { tag: "EnvironmentOffline", message: `${name} is offline` },
+})
+const asleepWithout = (name: string): RpcEnvelope<never> => ({
+  error: { tag: "EnvironmentOffline", message: `${name} is stopped. Send the thread a message to start it again.` },
 })
 const refusalMessage = (name: string, refusal: HostRefusal) => {
   switch (refusal) {
@@ -426,6 +435,9 @@ interface Cloud {
   lastSeenAt: string | null
   protocol: number | null
   live: Live | null
+  asleep: boolean
+  hasKeptAnswers: boolean
+  mutationsSent: number
   wake: Deferred.Deferred<void> | null
   networkChanged: boolean
   answerHost: ((accepted: boolean) => Effect.Effect<void, PersistenceError>) | null
@@ -446,11 +458,18 @@ const StoredEnvironment = Schema.Struct({
   ...Environment.fields,
   hostKey: Schema.NullOr(Schema.String),
   verified: Schema.BooleanFromBit,
+  asleep: Schema.BooleanFromBit,
 })
 type StoredEnvironment = typeof StoredEnvironment.Type
 
-const environmentOf = ({ hostKey: _hostKey, verified: _verified, ...environment }: StoredEnvironment): Environment =>
-  environment
+const environmentOf = ({
+  hostKey: _hostKey,
+  verified: _verified,
+  asleep: _asleep,
+  ...environment
+}: StoredEnvironment): Environment => environment
+
+const payloadKey = (payload: unknown) => JSON.stringify(payload ?? null)
 
 const send = (live: Live, call: Pending) => {
   const key = live.dedupesCalls ? call.key : undefined
@@ -493,13 +512,13 @@ const make = Effect.gen(function* () {
     Request: Schema.Void,
     Result: StoredEnvironment,
     execute: () =>
-      sql`SELECT id, name, host, port, relay, source, created_at, host_key, verified FROM environment ORDER BY created_at`,
+      sql`SELECT id, name, host, port, relay, source, created_at, host_key, verified, asleep FROM environment ORDER BY created_at`,
   })
   const findOne = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: StoredEnvironment,
     execute: (id) =>
-      sql`SELECT id, name, host, port, relay, source, created_at, host_key, verified FROM environment WHERE id = ${id}`,
+      sql`SELECT id, name, host, port, relay, source, created_at, host_key, verified, asleep FROM environment WHERE id = ${id}`,
   })
 
   const setStatus = (
@@ -587,6 +606,33 @@ const make = Effect.gen(function* () {
     )
   }
 
+  const keptAnswer = (cloud: Cloud, method: RpcMethod, payload: unknown) =>
+    sql<{ readonly result: string }>`
+      SELECT result FROM environment_answer
+      WHERE environment_id = ${cloud.environment.id} AND method = ${method} AND payload = ${payloadKey(payload)}
+    `.pipe(
+      Effect.map(([row]) => (row === undefined ? undefined : { result: JSON.parse(row.result) as unknown })),
+      Effect.catchCause((cause) =>
+        Effect.as(Effect.logWarning("could not read a sleeping machine's answer", cause), undefined),
+      ),
+    )
+
+  const dropKeptAnswers = (cloud: Cloud) =>
+    Effect.suspend(() => {
+      cloud.hasKeptAnswers = false
+      return sql`DELETE FROM environment_answer WHERE environment_id = ${cloud.environment.id}`
+    }).pipe(Effect.catchCause((cause) => Effect.logWarning("could not drop a machine's kept answers", cause)))
+
+  const relearn = (cloud: Cloud) =>
+    Effect.forEach(
+      ["projects.list", "threads.list", "worktrees.list", "artifacts.list"] as const,
+      (method) =>
+        Effect.map(keptAnswer(cloud, method, undefined), (kept) => {
+          if (kept !== undefined) learnFromAnswer(owners, cloud.environment.id, method, undefined, kept.result)
+        }),
+      { discard: true },
+    )
+
   const markVerified = (cloud: Cloud) =>
     sql`UPDATE environment SET verified = 1 WHERE id = ${cloud.environment.id}`.pipe(
       Effect.mapError(persistence("environments.confirmHost")),
@@ -619,6 +665,7 @@ const make = Effect.gen(function* () {
         learnRelay(cloud, frame.relay ?? (viaRelay ? cloud.environment.relay : null))
         const live: Live = { link, dedupesCalls: frame.features?.includes("call-keys") ?? false }
         cloud.live = live
+        if (cloud.hasKeptAnswers) runFork(dropKeptAnswers(cloud))
         if (frame.features?.includes("asks")) link.send({ type: "hub" })
         for (const call of cloud.outbox.values()) {
           pauseOfflineTimer(call)
@@ -850,6 +897,9 @@ const make = Effect.gen(function* () {
         lastSeenAt: null,
         protocol: null,
         live: null,
+        asleep: stored.asleep,
+        hasKeptAnswers: stored.asleep,
+        mutationsSent: 0,
         wake: null,
         networkChanged: false,
         answerHost: null,
@@ -859,7 +909,9 @@ const make = Effect.gen(function* () {
       cloud.environment = environment
       cloud.hostKey = stored.hostKey
       cloud.verified = stored.verified
+      cloud.asleep = stored.asleep
       clouds.set(environment.id, cloud)
+      if (cloud.asleep) return Effect.andThen(relearn(cloud), setStatus(cloud, "offline"))
       return FiberMap.run(connections, environment.id, maintain(cloud))
     })
 
@@ -904,7 +956,7 @@ const make = Effect.gen(function* () {
       const id = ready?.environment?.id ?? randomUUID()
       const existing = Option.getOrNull(yield* findOne(id).pipe(Effect.mapError(persistence("environments.add"))))
       const stored: StoredEnvironment = existing
-        ? { ...existing, name: typed || existing.name, host, port, relay, hostKey: key, verified: true }
+        ? { ...existing, name: typed || existing.name, host, port, relay, hostKey: key, verified: true, asleep: false }
         : {
             id,
             name: typed || ready?.environment?.name || host,
@@ -915,9 +967,10 @@ const make = Effect.gen(function* () {
             createdAt: nowIso(),
             hostKey: key,
             verified: true,
+            asleep: false,
           }
       const write = existing
-        ? sql`UPDATE environment SET name = ${stored.name}, host = ${host}, port = ${port}, relay = ${relay}, host_key = ${key}, verified = 1 WHERE id = ${id}`
+        ? sql`UPDATE environment SET name = ${stored.name}, host = ${host}, port = ${port}, relay = ${relay}, host_key = ${key}, verified = 1, asleep = 0 WHERE id = ${id}`
         : sql`INSERT INTO environment ${sql.insert({ ...environmentOf(stored), hostKey: key, verified: 1 })}`
       const keepSecret = secret !== null && !usedSecret
       yield* write.pipe(
@@ -978,6 +1031,7 @@ const make = Effect.gen(function* () {
             createdAt: nowIso(),
             hostKey: key,
             verified: true,
+            asleep: false,
           }
           yield* sql`INSERT INTO environment ${sql.insert({ ...environmentOf(stored), hostKey: key, verified: 1 })}`.pipe(
             Effect.mapError(failed),
@@ -1019,7 +1073,7 @@ const make = Effect.gen(function* () {
   const confirmHost = (id: string, accepted: boolean) =>
     Effect.suspend(() => clouds.get(id)?.answerHost?.(accepted) ?? Effect.void)
 
-  const reconnect = (id: string) =>
+  const nudge = (id: string) =>
     Effect.suspend(() => {
       const cloud = clouds.get(id)
       const wake = cloud?.wake
@@ -1028,7 +1082,68 @@ const make = Effect.gen(function* () {
       return setStatus(cloud, "connecting").pipe(Effect.andThen(Deferred.succeed(wake, undefined)))
     })
 
-  const reconnectAll = Effect.suspend(() => Effect.forEach([...clouds.keys()], reconnect, { discard: true }))
+  const reconnectAll = Effect.suspend(() => Effect.forEach([...clouds.keys()], nudge, { discard: true }))
+
+  const setAsleep = (cloud: Cloud, asleep: boolean) =>
+    sql`UPDATE environment SET asleep = ${asleep ? 1 : 0} WHERE id = ${cloud.environment.id}`.pipe(
+      Effect.mapError(persistence("environments.sleep")),
+    )
+
+  const reconnect = (id: string) =>
+    Effect.suspend(() => {
+      const cloud = clouds.get(id)
+      if (cloud === undefined || !cloud.asleep) return nudge(id)
+      cloud.asleep = false
+      return Effect.andThen(
+        setAsleep(cloud, false).pipe(
+          Effect.catchCause((cause) => Effect.logWarning("could not save that a machine woke up", cause)),
+        ),
+        Effect.asVoid(FiberMap.run(connections, id, maintain(cloud))),
+      )
+    })
+
+  const hasUnansweredMutation = (cloud: Cloud) => [...cloud.outbox.values()].some((call) => call.key !== undefined)
+
+  const sleep = (
+    id: string,
+    calls: ReadonlyArray<ForwardedCall>,
+    isStillAtRest: (answers: ReadonlyArray<unknown>) => boolean,
+  ) =>
+    Effect.gen(function* () {
+      const cloud = clouds.get(id)
+      if (cloud === undefined || cloud.asleep || cloud.live === null || hasUnansweredMutation(cloud)) return false
+      const sentBefore = cloud.mutationsSent
+      const envelopes = yield* Effect.forEach(calls, (call) => forward(id, call), { concurrency: 4 })
+      const answers = envelopes.flatMap((envelope, index) =>
+        "error" in envelope ? [] : [{ call: calls[index]!, result: envelope.result }],
+      )
+      if (answers.length < calls.length || cloud.mutationsSent !== sentBefore) return false
+      if (!isStillAtRest(answers.map(({ result }) => result))) return false
+      cloud.asleep = true
+      cloud.hasKeptAnswers = true
+      yield* FiberMap.remove(connections, id)
+      yield* sql`DELETE FROM environment_answer WHERE environment_id = ${id}`.pipe(
+        Effect.andThen(
+          Effect.forEach(
+            answers,
+            ({ call, result }) =>
+              sql`INSERT INTO environment_answer ${sql.insert({
+                environmentId: id,
+                method: call.method,
+                payload: payloadKey(call.payload),
+                result: JSON.stringify(result),
+              })}`,
+            { discard: true },
+          ),
+        ),
+        Effect.andThen(setAsleep(cloud, true)),
+        sql.withTransaction,
+        Effect.mapError(persistence("environments.sleep")),
+        Effect.tapError(() => reconnect(id)),
+      )
+      yield* setStatus(cloud, "offline")
+      return true
+    })
 
   const forward = (environmentId: string, { method, payload }: ForwardedCall) =>
     Effect.suspend(() => {
@@ -1037,7 +1152,7 @@ const make = Effect.gen(function* () {
       const { name } = cloud.environment
       if (cloud.status === "unauthorized") return Effect.succeed(unauthorized(name, cloud.refusal ?? "refused"))
       if (cloud.status === "incompatible") return Effect.succeed(incompatible(name))
-      return Effect.callback<RpcEnvelope<unknown>>((resume) => {
+      const sendCall = Effect.callback<RpcEnvelope<unknown>>((resume) => {
         const call: Pending = {
           id: nextCallId++,
           method,
@@ -1051,6 +1166,7 @@ const make = Effect.gen(function* () {
           timer: null,
         }
         cloud.outbox.set(call.id, call)
+        if (call.key !== undefined) cloud.mutationsSent++
         if (cloud.live !== null) send(cloud.live, call)
         else {
           startOfflineTimer(cloud, call)
@@ -1071,10 +1187,15 @@ const make = Effect.gen(function* () {
           )
           if (!fitsThisVersion(method, result)) return versionMismatch(name)
           learnFromAnswer(owners, environmentId, method, payload, envelope.result)
-          cloud.remembered.set(method, { payload: JSON.stringify(payload ?? null), result })
+          cloud.remembered.set(method, { payload: payloadKey(payload), result })
           return { result }
         }),
       )
+      if (cloud.live !== null || !cloud.hasKeptAnswers || methodKind[method] === "mutation") return sendCall
+      return Effect.flatMap(keptAnswer(cloud, method, payload), (kept): Effect.Effect<RpcEnvelope<unknown>> => {
+        if (kept !== undefined) return Effect.succeed(kept)
+        return cloud.asleep ? Effect.succeed(asleepWithout(name)) : sendCall
+      })
     })
 
   const gather = (call: ForwardedCall) =>
@@ -1082,16 +1203,14 @@ const make = Effect.gen(function* () {
       [...clouds.values()],
       (cloud) =>
         Effect.map(
-          cloud.live === null
+          cloud.live === null && !cloud.hasKeptAnswers
             ? Effect.succeedNone
             : Effect.timeoutOption(forward(cloud.environment.id, call), GATHER_TIMEOUT),
           (answer) => {
             const envelope = Option.getOrUndefined(answer)
             if (envelope !== undefined && "result" in envelope && Array.isArray(envelope.result)) return envelope.result
             const last = cloud.remembered.get(call.method)
-            return last?.payload === JSON.stringify(call.payload ?? null) && Array.isArray(last.result)
-              ? last.result
-              : []
+            return last?.payload === payloadKey(call.payload) && Array.isArray(last.result) ? last.result : []
           },
         ),
       { concurrency: "unbounded" },
@@ -1127,6 +1246,8 @@ const make = Effect.gen(function* () {
     confirmHost,
     reconnect,
     reconnectAll,
+    sleep,
+    sleeping: Effect.sync(() => new Set([...clouds].flatMap(([id, cloud]) => (cloud.asleep ? [id] : [])))),
     forward,
     gather,
     owner: owners.owner,

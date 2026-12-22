@@ -806,11 +806,16 @@ export type BoatMachineCreate = typeof BoatMachineCreate.Type
 
 export const BOAT_SHARE_CODE_PREFIX = "bsh_"
 
+export const STOP_AFTER_IDLE_RANGE = { minimum: 5, maximum: 240 } as const
+
 export const SandboxSettings = Schema.Struct({
   snapshot: Schema.NullOr(Schema.String),
   size: BoatVmSize,
   environment: Schema.NullOr(Schema.String),
   autoStopHours: BoatAutoStopHours,
+  stopAfterIdleMinutes: Schema.Int.check(Schema.isBetween(STOP_AFTER_IDLE_RANGE)).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(10)),
+  ),
 })
 export type SandboxSettings = typeof SandboxSettings.Type
 
@@ -819,6 +824,7 @@ const defaultSandboxSettings: SandboxSettings = {
   size: "small",
   environment: null,
   autoStopHours: 8,
+  stopAfterIdleMinutes: 10,
 }
 
 export const SandboxProvider = Schema.Literals(["boat", "instabox"])
@@ -842,6 +848,17 @@ export const SandboxSnapshotSave = Schema.Struct({
 })
 export type SandboxSnapshotSave = typeof SandboxSnapshotSave.Type
 
+export const SandboxKept = Schema.Union([
+  Schema.Struct({
+    reason: Schema.Literal("work"),
+    uncommitted: Schema.Number,
+    stashes: Schema.Number,
+    unpushed: Schema.Number,
+  }),
+  Schema.Struct({ reason: Schema.Literal("failed"), message: Schema.String }),
+])
+export type SandboxKept = typeof SandboxKept.Type
+
 export const Sandbox = Schema.Struct({
   ...SandboxRef.fields,
   name: Schema.String,
@@ -850,6 +867,7 @@ export const Sandbox = Schema.Struct({
   memoryMiB: Schema.NullOr(Schema.Number),
   use: Schema.NullOr(SandboxUse),
   environmentId: Schema.NullOr(Schema.String),
+  kept: Schema.NullOr(SandboxKept),
 })
 export type Sandbox = typeof Sandbox.Type
 

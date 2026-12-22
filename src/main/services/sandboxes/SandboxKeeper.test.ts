@@ -1,0 +1,530 @@
+import { mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { NodeServices } from "@effect/platform-node"
+import { Clock, Effect, Layer } from "effect"
+import { SqlClient } from "effect/sql"
+import { describe, expect, it } from "vitest"
+import type { PushEvent, RpcMethod } from "../../../shared/contract.ts"
+import type { PullRequest, PullRequestLink, SandboxUse, Thread } from "../../../shared/domain.ts"
+import * as Db from "../../db/client.ts"
+import { layer as boatLayer } from "../boat/Boat.ts"
+import { API_KEY, type FakeBoat, withFake } from "../boat/testing.ts"
+import { type CloudHooks, Environments, type ForwardedCall } from "../Environments.ts"
+import { Events } from "../Events.ts"
+import { Projects } from "../Projects.ts"
+import { RelayAccount } from "../RelayAccount.ts"
+import * as Secrets from "../Secrets.ts"
+import * as Settings from "../Settings.ts"
+import { SourceControl } from "../SourceControl.ts"
+import { type MovedThread, ThreadTransfer, ThreadTransferError } from "../ThreadTransfer.ts"
+import { SandboxRecords, layer as recordsLayer, type SandboxRecord } from "./records.ts"
+import { SandboxKeeper, layer as keeperLayer } from "./SandboxKeeper.ts"
+
+const ENV = "cloud-1"
+const SANDBOX = "sb-1"
+const LINK = "record-1"
+const CLEAN = "hinacode-work-check-done\n"
+const FINGERPRINT = "a".repeat(40)
+const NOW = Date.parse("2026-12-22T12:00:00.000Z")
+const minutesAgo = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString()
+const stoppedClock = Effect.clockWith((live) =>
+  Effect.succeed<Clock.Clock>({
+    currentTimeMillisUnsafe: () => NOW,
+    currentTimeMillis: Effect.succeed(NOW),
+    currentTimeNanosUnsafe: () => live.currentTimeNanosUnsafe(),
+    currentTimeNanos: live.currentTimeNanos,
+    monotonicTimeNanosUnsafe: () => live.monotonicTimeNanosUnsafe(),
+    monotonicTimeNanos: live.monotonicTimeNanos,
+    sleep: (duration) => live.sleep(duration),
+  }),
+)
+
+const threadOf = (fields: Partial<Thread> = {}): Thread => ({
+  id: "thread-1",
+  projectId: "remote-app",
+  worktreeId: null,
+  title: "Fix login",
+  provider: "claude",
+  model: "claude-opus-5-5",
+  effort: null,
+  fastMode: false,
+  accessMode: "full",
+  accountId: null,
+  providerSessionId: null,
+  forkedFrom: null,
+  sideOf: null,
+  parentId: null,
+  status: "idle",
+  usageLimit: null,
+  sortIndex: 0,
+  pinnedAt: null,
+  snoozedUntil: null,
+  settledAt: null,
+  turnEndedAt: null,
+  queue: [],
+  scheduled: [],
+  createdBy: "user",
+  createdAt: minutesAgo(600),
+  updatedAt: minutesAgo(60),
+  ...fields,
+})
+
+const settled = (fields: Partial<Thread> = {}) => threadOf({ settledAt: minutesAgo(1), ...fields })
+
+const PR = "https://github.com/acme/app/pull/7"
+const linkTo = (threadId: string): PullRequestLink => ({
+  id: "link-1",
+  threadId,
+  url: PR,
+  createdAt: minutesAgo(90),
+  watch: null,
+})
+
+const project = {
+  id: "remote-app",
+  name: "app",
+  rootPath: "/home/user/app",
+  kind: "folder",
+  setupScript: null,
+  createdAt: minutesAgo(600),
+  updatedAt: minutesAgo(600),
+  repository: "acme/app",
+}
+
+interface World {
+  threads: ReadonlyArray<Thread>
+  tasks: ReadonlyArray<unknown>
+  links: ReadonlyArray<PullRequestLink>
+  failing: RpcMethod | null
+  importFails: boolean
+  pullRequest: PullRequest["status"]
+  connected: boolean
+  changeWhileFallingAsleep: (() => void) | null
+  readonly sleeping: Set<string>
+  readonly removed: Array<string>
+  readonly reconnected: Array<string>
+  readonly imported: Array<{ projectId: string; moved: ReadonlyArray<MovedThread> }>
+  readonly published: Array<PushEvent>
+  hooks: CloudHooks | null
+}
+
+const answerOf = (world: World, { method, payload }: ForwardedCall): unknown => {
+  switch (method) {
+    case "threads.list":
+      return world.threads
+    case "projects.list":
+      return [project]
+    case "worktrees.list":
+      return []
+    case "backgroundTasks.list":
+      return world.tasks
+    case "pullRequests.all":
+      return world.links
+    case "threads.export":
+      return {
+        thread: world.threads.find(({ id }) => id === (payload as { threadId: string }).threadId),
+        messages: [],
+        pullRequests: [],
+        worktree: null,
+        folders: [],
+      }
+    default:
+      return []
+  }
+}
+
+const run = async <A, E>(
+  use: (tools: {
+    keeper: typeof SandboxKeeper.Service
+    world: World
+    fake: FakeBoat
+    record: Effect.Effect<SandboxRecord | undefined>
+  }) => Effect.Effect<A, E, SqlClient.SqlClient | SandboxRecords | Settings.Settings>,
+  seed: {
+    readonly phase?: SandboxRecord["phase"]
+    readonly state?: string
+    readonly use?: SandboxUse
+    readonly label?: SandboxUse | null
+  } = {},
+) =>
+  withFake(async (fake) => {
+    const world: World = {
+      threads: [threadOf()],
+      tasks: [],
+      links: [],
+      failing: null,
+      importFails: false,
+      pullRequest: "open",
+      connected: true,
+      changeWhileFallingAsleep: null,
+      sleeping: new Set(),
+      removed: [],
+      reconnected: [],
+      imported: [],
+      published: [],
+      hooks: null,
+    }
+    const forward = (_: string, call: ForwardedCall) =>
+      Effect.sync(() =>
+        call.method === world.failing
+          ? { error: { tag: "Failed", message: `${call.method} failed` } }
+          : { result: answerOf(world, call) },
+      )
+    const fakes = Layer.mergeAll(
+      Layer.succeed(Environments, {
+        list: Effect.sync(() => ({ clouds: [{ id: ENV, status: world.connected ? "connected" : "offline" }] })),
+        sleeping: Effect.sync(() => new Set(world.sleeping)),
+        forward,
+        sleep: (
+          id: string,
+          calls: ReadonlyArray<ForwardedCall>,
+          isStill: (answers: ReadonlyArray<unknown>) => boolean,
+        ) =>
+          Effect.sync(() => {
+            world.changeWhileFallingAsleep?.()
+            if (!isStill(calls.map((call) => answerOf(world, call)))) return false
+            world.sleeping.add(id)
+            world.connected = false
+            return true
+          }),
+        reconnect: (id: string) =>
+          Effect.sync(() => {
+            world.reconnected.push(id)
+            world.sleeping.delete(id)
+            world.connected = true
+          }),
+        remove: (id: string) =>
+          Effect.flatMap(SqlClient.SqlClient, (sql) => sql`DELETE FROM environment WHERE id = ${id}`).pipe(
+            Effect.andThen(Effect.sync(() => void world.removed.push(id))),
+            Effect.orDie,
+          ),
+        hook: (hooks: CloudHooks) => Effect.sync(() => void (world.hooks = hooks)),
+      } as unknown as typeof Environments.Service),
+      Layer.succeed(Projects, {
+        listWithRepositories: Effect.succeed([{ id: "local-app", kind: "folder", repository: "acme/app" }]),
+      } as unknown as typeof Projects.Service),
+      Layer.succeed(RelayAccount, {
+        status: Effect.succeed({ state: "signedOut" }),
+      } as unknown as typeof RelayAccount.Service),
+      Layer.mock(SourceControl, {
+        installedFor: () => Effect.succeed(true),
+        pullRequest: () => Effect.sync(() => ({ status: world.pullRequest }) as PullRequest),
+      }),
+      Layer.mock(ThreadTransfer, {
+        import: (projectId, moved, alongside) =>
+          world.importFails
+            ? Effect.fail(new ThreadTransferError({ message: "disk full" }))
+            : alongside.pipe(
+                Effect.orDie,
+                Effect.as(moved.map(({ exported }) => exported.thread)),
+                Effect.tap(() => Effect.sync(() => void world.imported.push({ projectId, moved }))),
+              ),
+      }),
+      Layer.succeed(Events, { publish: (event) => Effect.sync(() => void world.published.push(event)) }),
+    )
+    const layer = keeperLayer.pipe(
+      Layer.provideMerge(recordsLayer),
+      Layer.provide(fakes),
+      Layer.provide(boatLayer({ BOAT_API_KEY: API_KEY, BOAT_API_BASE: fake.baseUrl }, { pollSeconds: 0.01 })),
+      Layer.provideMerge(Settings.layer(mkdtempSync(join(tmpdir(), "hinacode-keeper-")))),
+      Layer.provide(Secrets.layer),
+      Layer.provideMerge(Db.layer(":memory:")),
+      Layer.provide(Layer.mergeAll(NodeServices.layer, Secrets.noKeyring)),
+    )
+    const { phase = "ready", state = "ready", use: recordUse = "thread", label = recordUse } = seed
+    fake.answerScript("hinacode-work-check-done", CLEAN)
+    fake.seedSandbox(SANDBOX, state, label === null ? {} : { hinacode: label, "hinacode-link": LINK })
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`INSERT INTO environment ${sql.insert({ id: ENV, name: "boat", host: "fake", port: 443, createdAt: minutesAgo(600) })}`
+        yield* sql`INSERT INTO sandbox_machine ${sql.insert({
+          id: LINK,
+          provider: "boat",
+          sandboxId: SANDBOX,
+          environmentId: ENV,
+          use: recordUse,
+          phase,
+          createdAt: minutesAgo(600),
+        })}`
+        const records = yield* SandboxRecords
+        const record = Effect.map(Effect.orDie(records.all), (all) => all.find(({ id }) => id === LINK))
+        return yield* use({ keeper: yield* SandboxKeeper, world, fake, record })
+      }).pipe(Effect.provide(layer), Effect.provideServiceEffect(Clock.Clock, stoppedClock)),
+    )
+  })
+
+describe("an idle cloud thread", () => {
+  it("is put to sleep before its sandbox stops, and a message starts it again", () =>
+    run(({ keeper, world, fake }) =>
+      Effect.gen(function* () {
+        yield* keeper.sweep
+        expect([...world.sleeping]).toEqual([ENV])
+        expect(fake.stopped).toEqual([SANDBOX])
+        yield* world.hooks!.offlineMutation(ENV)
+        expect(fake.resumed).toHaveLength(1)
+        expect(world.reconnected).toEqual([ENV])
+
+        yield* keeper.sweep
+        expect(fake.stopped).toEqual([SANDBOX])
+        expect(fake.sandboxIds()).toEqual([SANDBOX])
+      }),
+    ))
+
+  it.each<[string, Partial<World>]>([
+    ["finished a turn just now", { threads: [threadOf({ turnEndedAt: minutesAgo(2) })] }],
+    ["is running", { threads: [threadOf({ status: "running" })] }],
+    ["waits for an approval", { threads: [threadOf({ status: "awaiting_approval" })] }],
+    [
+      "has a scheduled message",
+      { threads: [threadOf({ scheduled: [{ id: "s", text: "later", attachments: [], sendAt: minutesAgo(-60) }] })] },
+    ],
+    [
+      "resumes by itself at the usage reset",
+      {
+        threads: [
+          threadOf({
+            status: "limited",
+            usageLimit: { kind: "usage", message: "", reset: { at: minutesAgo(-60), autoResume: true } },
+          }),
+        ],
+      },
+    ],
+    ["has a background task", { tasks: [{ id: "task" }] }],
+    [
+      "shares its machine with a busy thread",
+      { threads: [threadOf(), threadOf({ id: "thread-2", status: "running" })] },
+    ],
+  ])("keeps running when it %s", (_, state) =>
+    run(({ keeper, world, fake }) =>
+      Effect.gen(function* () {
+        Object.assign(world, state)
+        yield* keeper.sweep
+        expect(fake.stopped).toEqual([])
+        expect(world.sleeping.size).toBe(0)
+      }),
+    ),
+  )
+
+  it.each([
+    ["keeps running while the user works in its terminal", "terminal.write", []],
+    ["stops although something still reads from it", "threads.list", [SANDBOX]],
+  ] as const)("%s", (_, method, stopped) =>
+    run(({ keeper, world, fake }) =>
+      Effect.gen(function* () {
+        yield* world.hooks!.answered(ENV, method)
+        yield* keeper.sweep
+        expect(fake.stopped).toEqual(stopped)
+      }),
+    ),
+  )
+
+  it("keeps running when a message arrives while it is put to sleep", () =>
+    run(({ keeper, world, fake }) =>
+      Effect.gen(function* () {
+        world.changeWhileFallingAsleep = () => {
+          world.threads = [threadOf({ status: "running" })]
+        }
+        yield* keeper.sweep
+        expect(fake.stopped).toEqual([])
+      }),
+    ))
+
+  it("wakes once when its pull request merges, so its own HinaCode can settle it", () =>
+    run(
+      ({ keeper, world, fake }) =>
+        Effect.gen(function* () {
+          world.links = [linkTo("thread-1")]
+          world.pullRequest = "merged"
+          world.sleeping.add(ENV)
+          world.connected = false
+          yield* keeper.sweep
+          expect(fake.resumed).toHaveLength(1)
+          yield* keeper.sweep
+          expect(fake.resumed).toHaveLength(1)
+        }),
+      { state: "archived" },
+    ))
+
+  it("stays asleep while its pull request is open", () =>
+    run(
+      ({ keeper, world, fake }) =>
+        Effect.gen(function* () {
+          world.links = [linkTo("thread-1")]
+          world.sleeping.add(ENV)
+          world.connected = false
+          yield* keeper.sweep
+          expect(fake.resumed).toEqual([])
+        }),
+      { state: "archived" },
+    ))
+})
+
+describe("a finished cloud thread", () => {
+  it("is stored here before its sandbox and machine are deleted", () =>
+    run(({ keeper, world, fake, record }) =>
+      Effect.gen(function* () {
+        world.threads = [settled(), threadOf({ id: "draft", status: "draft" })]
+        yield* world.hooks!.answered(ENV, "threads.settle")
+        expect(
+          world.imported.map(({ projectId, moved }) => [projectId, moved.map(({ exported }) => exported.thread.id)]),
+        ).toEqual([["local-app", ["thread-1"]]])
+        expect(fake.sandboxIds()).toEqual([])
+        expect(fake.deletedConfirmHeaders).toEqual([SANDBOX])
+        expect(world.removed).toEqual([ENV])
+        expect(yield* record).toBeUndefined()
+        expect(world.published).toContainEqual(expect.objectContaining({ type: "thread.updated" }))
+        yield* keeper.sweep
+      }),
+    ))
+
+  it("waits until every thread on the sandbox is finished", () =>
+    run(({ keeper, world, fake }) =>
+      Effect.gen(function* () {
+        world.threads = [settled(), threadOf({ id: "thread-2", status: "running" })]
+        yield* world.hooks!.answered(ENV, "threads.settle")
+        yield* keeper.sweep
+        expect(fake.sandboxIds()).toEqual([SANDBOX])
+        expect(fake.stopped).toEqual([])
+      }),
+    ))
+
+  it("is stopped and kept while it holds work that is nowhere else, until it runs again", () =>
+    run(({ keeper, world, fake, record }) =>
+      Effect.gen(function* () {
+        world.threads = [settled()]
+        fake.answerScript("hinacode-work-check-done", `2\t0\t3\t${FINGERPRINT}\t/home/user/app\n${CLEAN}`)
+        yield* keeper.sweep
+        expect(yield* record).toMatchObject({
+          phase: "ready",
+          kept: { reason: "work", uncommitted: 2, stashes: 0, unpushed: 3 },
+        })
+        expect(fake.stopped).toEqual([SANDBOX])
+        expect(world.imported).toEqual([])
+        yield* keeper.sweep
+        yield* keeper.sweep
+        expect(fake.sandboxIds()).toEqual([SANDBOX])
+        expect(fake.resumed).toEqual([])
+
+        yield* keeper.wake(ENV)
+        expect(yield* record).toMatchObject({ kept: null })
+        fake.answerScript("hinacode-work-check-done", CLEAN)
+        yield* keeper.sweep
+        expect(fake.sandboxIds()).toEqual([])
+      }),
+    ))
+
+  it("does not count what the template already held", () =>
+    run(({ keeper, world, fake }) =>
+      Effect.gen(function* () {
+        const line = `1\t0\t4\t${FINGERPRINT}\t/home/user/.dotfiles`
+        yield* SandboxRecords.use((records) => records.patch(LINK, { baseline: [line] }))
+        world.threads = [settled()]
+        fake.answerScript("hinacode-work-check-done", `${line}\n${CLEAN}`)
+        yield* keeper.sweep
+        expect(fake.sandboxIds()).toEqual([])
+      }),
+    ))
+
+  it.each<[string, (world: World, fake: FakeBoat) => void]>([
+    ["the check for unsaved work fails", (_, fake) => fake.answerScript("hinacode-work-check-done", "", 1)],
+    ["the check answers something else", (_, fake) => fake.answerScript("hinacode-work-check-done", "ok\n")],
+    ["its HinaCode cannot hand the thread over", (world) => void (world.failing = "threads.export")],
+    ["this machine cannot store the thread", (world) => void (world.importFails = true)],
+  ])("is kept when %s", (_, breakIt) =>
+    run(({ keeper, world, fake, record }) =>
+      Effect.gen(function* () {
+        world.threads = [settled()]
+        breakIt(world, fake)
+        yield* keeper.sweep
+        yield* keeper.sweep
+        expect(fake.sandboxIds()).toEqual([SANDBOX])
+        expect(fake.stopped).toEqual([SANDBOX])
+        expect(yield* record).toMatchObject({ phase: "ready", kept: { reason: "failed" } })
+        expect(world.removed).toEqual([])
+      }),
+    ),
+  )
+
+  it("is not deleted when it is reopened while it is being stored", () =>
+    run(({ keeper, world, fake }) =>
+      Effect.gen(function* () {
+        world.threads = [settled()]
+        world.changeWhileFallingAsleep = () => {
+          world.threads = [threadOf()]
+        }
+        yield* keeper.sweep
+        expect(fake.sandboxIds()).toEqual([SANDBOX])
+        expect(world.imported).toEqual([])
+      }),
+    ))
+})
+
+describe("a sandbox left behind", () => {
+  it("is deleted when a crash cut its start short", () =>
+    run(
+      ({ keeper, fake, record, world }) =>
+        Effect.gen(function* () {
+          yield* keeper.sweep
+          expect(fake.sandboxIds()).toEqual([])
+          expect(world.removed).toEqual([ENV])
+          expect(yield* record).toBeUndefined()
+        }),
+      { phase: "starting" },
+    ))
+
+  it("is found by its label when the crash came before its id was saved", () =>
+    run(
+      ({ keeper, fake, record }) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          yield* sql`UPDATE sandbox_machine SET sandbox_id = NULL, environment_id = NULL`
+          yield* keeper.sweep
+          expect(fake.sandboxIds()).toEqual([])
+          expect(yield* record).toBeUndefined()
+        }),
+      { phase: "starting" },
+    ))
+
+  it("is left alone while this process is still starting it", () =>
+    run(
+      ({ keeper, fake }) =>
+        Effect.gen(function* () {
+          yield* SandboxRecords.use((records) => Effect.sync(() => records.inHand.add(LINK)))
+          yield* keeper.sweep
+          expect(fake.sandboxIds()).toEqual([SANDBOX])
+        }),
+      { phase: "starting" },
+    ))
+
+  it("is deleted on the next sweep when the first deletion did not finish", () =>
+    run(
+      ({ keeper, fake, record }) =>
+        Effect.gen(function* () {
+          yield* keeper.sweep
+          expect(fake.sandboxIds()).toEqual([])
+          expect(yield* record).toBeUndefined()
+        }),
+      { phase: "deleting" },
+    ))
+
+  it.each<[string, Parameters<typeof run>[1]]>([
+    ["a machine from Settings", { use: "machine" }],
+    ["a sandbox without HinaCode's label", { phase: "deleting", label: null }],
+    ["a sandbox labelled as a machine", { phase: "deleting", label: "machine" }],
+  ])("never deletes %s", (_, seed) =>
+    run(
+      ({ keeper, world, fake }) =>
+        Effect.gen(function* () {
+          fake.seedSandbox("tiny-vm", "ready", { hinacode: "1" })
+          fake.seedSandbox("someone-elses", "ready", { hinacode: "thread", "hinacode-link": "unknown" })
+          world.threads = [settled()]
+          yield* keeper.sweep
+          expect(fake.sandboxIds()).toEqual([SANDBOX, "tiny-vm", "someone-elses"])
+          expect(fake.stopped).toEqual([])
+        }),
+      seed,
+    ),
+  )
+})

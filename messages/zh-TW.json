@@ -3713,6 +3713,8 @@
   "cloud_threads_title": "雲端討論串",
   "cloud_threads_description": "在 boat.dev 上執行的討論串從這裡啟動。",
   "cloud_threads_environment_default": "帳號預設",
+  "cloud_threads_stop_after_idle": "閒置多久後停止",
+  "cloud_threads_minutes": "分鐘",
   "sandboxes_loading": "正在檢查 {provider}…",
   "sandboxes_no_key": "沒有 API 金鑰",
   "sandboxes_count": [
@@ -3743,6 +3745,38 @@
   "sandboxes_size": "{cpus} vCPU，{memory} GB",
   "sandboxes_machine": "機器：{name}",
   "sandboxes_orphan": "沒有對應的討論串",
+  "sandboxes_kept_work": "因仍有{work}而保留。",
+  "sandboxes_kept_failed": "已保留。{message}",
+  "sandboxes_work_files": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} 個已變更的檔案",
+        "countPlural=other": "{count} 個已變更的檔案"
+      }
+    }
+  ],
+  "sandboxes_work_commits": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} 個未推送的提交",
+        "countPlural=other": "{count} 個未推送的提交"
+      }
+    }
+  ],
+  "sandboxes_work_stashes": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} 個 stash",
+        "countPlural=other": "{count} 個 stash"
+      }
+    }
+  ],
   "sandboxes_machine_not_connected": "機器，未連線",
   "sandboxes_start": "啟動",
   "sandboxes_stop": "停止",

@@ -34,6 +34,7 @@ export interface FakeBoat {
     readonly stderr: string
     readonly exitCode: number
   }) => void
+  readonly answerScript: (including: string, stdout: string, exitCode?: number) => void
   readonly desktopCalls: () => number
   readonly dropSignedFetches: (count: number) => void
   readonly failFileReads: (count: number) => void
@@ -98,6 +99,7 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
     ]
     let savedSnapshotsRefused = false
     let machineOutput = { stdout: "", stderr: "", exitCode: 0 }
+    const scriptAnswers = new Map<string, { readonly stdout: string; readonly exitCode: number }>()
     const sockets = new Set<Socket>()
     let desktopCallCount = 0
     let signedDrops = 0
@@ -143,6 +145,17 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
           return sendJson(response, 200, {
             success: exitCode === 0,
             exitCode,
+            timedOut: false,
+            stdout: reportSizes(),
+            stderr: "",
+          })
+        }
+        const scripted = [...scriptAnswers].find(([including]) => command.includes(including))?.[1]
+        if (scripted !== undefined) {
+          if (outMatch?.[1]) files.set(outMatch[1], Buffer.from(scripted.stdout))
+          return sendJson(response, 200, {
+            success: scripted.exitCode === 0,
+            exitCode: scripted.exitCode,
             timedOut: false,
             stdout: reportSizes(),
             stderr: "",
@@ -460,6 +473,7 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
         refuseSavedSnapshots: () => {
           savedSnapshotsRefused = true
         },
+        answerScript: (including, stdout, exitCode = 0) => void scriptAnswers.set(including, { stdout, exitCode }),
         setMachineOutput: (output) => {
           machineOutput = output
         },
@@ -492,10 +506,10 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
     })
   })
 
-export const withFake = async (run: (fake: FakeBoat) => Promise<void>) => {
+export const withFake = async <A>(run: (fake: FakeBoat) => Promise<A>) => {
   const fake = await startFakeBoat()
   try {
-    await run(fake)
+    return await run(fake)
   } finally {
     await fake.close()
   }

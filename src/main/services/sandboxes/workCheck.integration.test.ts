@@ -1,0 +1,121 @@
+import { execFileSync } from "node:child_process"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, beforeEach, describe, expect, test } from "vitest"
+import { workAtRisk, workCheckLines, workCheckScript } from "./workCheck.ts"
+
+let root: string
+let home: string
+let repo: string
+
+const git = (cwd: string, ...args: ReadonlyArray<string>) =>
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@t",
+      "-c",
+      "commit.gpgsign=false",
+      "-c",
+      "init.defaultBranch=main",
+      ...args,
+    ],
+    { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+  )
+
+const run = (required: ReadonlyArray<string>) =>
+  execFileSync("bash", ["-c", workCheckScript(required)], {
+    encoding: "utf8",
+    env: { ...process.env, HOME: home },
+    stdio: ["ignore", "pipe", "pipe"],
+  })
+
+const lines = (required: ReadonlyArray<string> = [repo]) => workCheckLines(run(required))!
+const atRisk = (baseline: ReadonlyArray<string> = []) => workAtRisk(lines(), baseline)
+
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "hinacode-work-check-")))
+  home = join(root, "home")
+  repo = join(home, "app")
+  mkdirSync(home)
+  git(root, "init", "-q", "--bare", "origin.git")
+  git(home, "clone", "-q", join(root, "origin.git"), "app")
+  writeFileSync(join(repo, "a.txt"), "one\n")
+  writeFileSync(join(repo, ".gitignore"), "build/\n")
+  git(repo, "add", ".")
+  git(repo, "commit", "-qm", "first")
+  git(repo, "push", "-q", "origin", "HEAD")
+})
+afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+describe("work a deleted sandbox would lose", () => {
+  test("a pushed, clean checkout has none, and ignored files do not count", () => {
+    mkdirSync(join(repo, "build"))
+    writeFileSync(join(repo, "build/out.js"), "x")
+    expect(atRisk()).toBeNull()
+  })
+
+  test("a changed file and an untracked file count as uncommitted", () => {
+    writeFileSync(join(repo, "a.txt"), "two\n")
+    mkdirSync(join(repo, "new dir"))
+    writeFileSync(join(repo, "new dir/b.txt"), "b")
+    expect(atRisk()).toEqual({ uncommitted: 2, stashes: 0, unpushed: 0 })
+  })
+
+  test("a commit on a branch that is not checked out counts until it is pushed", () => {
+    git(repo, "switch", "-qc", "feat/x")
+    git(repo, "commit", "-qm", "work", "--allow-empty")
+    git(repo, "switch", "-q", "main")
+    expect(atRisk()).toEqual({ uncommitted: 0, stashes: 0, unpushed: 1 })
+    git(repo, "push", "-q", "origin", "feat/x")
+    expect(atRisk()).toBeNull()
+  })
+
+  test("a stash counts", () => {
+    writeFileSync(join(repo, "a.txt"), "two\n")
+    git(repo, "stash", "-q")
+    expect(atRisk()).toMatchObject({ stashes: 1 })
+  })
+
+  test("worktrees are checked, a branch commit is counted once, and a detached commit is found", () => {
+    const worktree = join(home, ".hinacode-worktrees/app/feat-y")
+    git(repo, "worktree", "add", "-qb", "feat/y", worktree)
+    git(worktree, "commit", "-qm", "work", "--allow-empty")
+    writeFileSync(join(worktree, "c.txt"), "c")
+    expect(atRisk()).toEqual({ uncommitted: 1, stashes: 0, unpushed: 1 })
+    git(worktree, "push", "-q", "origin", "feat/y")
+    rmSync(join(worktree, "c.txt"))
+    git(worktree, "switch", "-q", "--detach")
+    git(worktree, "commit", "-qm", "detached", "--allow-empty")
+    expect(atRisk()).toEqual({ uncommitted: 0, stashes: 0, unpushed: 1 })
+  })
+
+  test("a repository the template brought counts only once the thread changes it", () => {
+    const dotfiles = join(home, ".dotfiles")
+    git(home, "init", "-q", ".dotfiles")
+    git(dotfiles, "commit", "-qm", "local", "--allow-empty")
+    writeFileSync(join(dotfiles, "rc"), "a")
+    const baseline = lines([])
+    expect(atRisk(baseline)).toBeNull()
+    writeFileSync(join(dotfiles, "rc"), "b")
+    expect(atRisk(baseline)).toEqual({ uncommitted: 1, stashes: 0, unpushed: 1 })
+  })
+
+  test("a repository the thread made with no remote counts", () => {
+    git(home, "init", "-q", "tool")
+    git(join(home, "tool"), "commit", "-qm", "work", "--allow-empty")
+    git(home, "init", "-q", "empty")
+    expect(atRisk()).toEqual({ uncommitted: 0, stashes: 0, unpushed: 1 })
+  })
+
+  test("a check that cannot finish is not a pass", () => {
+    expect(() => run([join(home, "missing")])).toThrow()
+    writeFileSync(join(repo, ".git/index"), "broken")
+    expect(() => run([repo])).toThrow()
+    expect(workCheckLines("0\t0\t0\n")).toBeNull()
+    expect(workCheckLines("")).toBeNull()
+  })
+})
