@@ -36,6 +36,7 @@ import { NotFoundError, type PersistenceError, persistence, RootBusyError, Workt
 import { Events } from "./Events.ts"
 import { type CommandError, Git, LONG_TIMEOUT } from "./Git.ts"
 import type { PullRequestHead } from "./GitHub.ts"
+import { stopListenersIn } from "./Ports.ts"
 import { SourceControl, type SourceControlError } from "./SourceControl.ts"
 import { Projects } from "./Projects.ts"
 import { readRepoConfigWithFallback, resolveSettleScript, resolveSetupScript } from "./projectConfig.ts"
@@ -573,6 +574,7 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
 
   const deleteFiles = (rootPath: string, worktree: Worktree, deleteBranch: DeleteBranch) =>
     Effect.gen(function* () {
+      yield* stopListenersIn(worktree.path)
       if ((yield* registeredCheckouts(rootPath)).some((registered) => registered.path === worktree.path)) {
         // FIXME: only a second `--force` removes a locked checkout
         yield* git.run(rootPath, ["worktree", "remove", "--force", "--force", worktree.path], { timeout: LONG_TIMEOUT })

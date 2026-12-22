@@ -63,6 +63,7 @@ import {
   ScheduledMessage,
   Routine,
   BotItem,
+  BotItemStep,
   BotConnector,
   BotConnectRequest,
   Changes,
@@ -677,6 +678,13 @@ export const RpcMethods = {
   ),
   "agents.update": rpc(Schema.Struct({ provider: UpdatableProviderId }), Schema.String),
   "limits.list": rpc(Schema.Void, Schema.Array(AccountLimits)),
+  "limits.refresh": rpc(
+    Schema.Struct({
+      provider: Schema.optionalKey(ProviderId),
+      accountId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    }),
+    Schema.Array(AccountLimits),
+  ),
   "accounts.list": rpc(Schema.Void, Schema.Array(AgentProfile)),
   "accounts.create": rpc(
     Schema.Struct({
@@ -750,6 +758,7 @@ export const RpcMethods = {
       sequenceScope: Schema.optional(Schema.Literal("thread")),
     }),
   ),
+  "threads.todos": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Array(BotItemStep)),
   "threads.toolOutput": rpc(
     Schema.Struct({ threadId: Schema.String, messageId: Schema.optional(Schema.String), callId: Schema.String }),
     Schema.Unknown,
@@ -1224,6 +1233,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "sakana.test": "read",
   "agents.update": "mutation",
   "limits.list": "read",
+  "limits.refresh": "read",
   "accounts.list": "read",
   "accounts.create": "mutation",
   "accounts.rename": "mutation",
@@ -1247,6 +1257,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "updates.check": "mutation",
   "updates.install": "mutation",
   "threads.transcript": "read",
+  "threads.todos": "read",
   "threads.toolOutput": "read",
   "threads.send": "mutation",
   "threads.queue": "mutation",

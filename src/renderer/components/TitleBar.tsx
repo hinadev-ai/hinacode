@@ -10,6 +10,7 @@ import { BotsLink } from "./bots/BotNavigation.tsx"
 import { AccountMenu } from "./AccountMenu.tsx"
 import { ChordKeys } from "./ChordKeys.tsx"
 import { MachineResourcesButton } from "./MachineResources.tsx"
+import { PlanUsageButton } from "./PlanUsage.tsx"
 import { Button, buttonVariants } from "./ui/button.tsx"
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
 import { SettingsIcon, SidebarFillIcon, SidebarIcon } from "@hinacode/icons"
@@ -82,6 +83,7 @@ export function TitleBar({
         </TooltipContent>
       </Tooltip>
       <MachineResourcesButton />
+      <PlanUsageButton />
       {compact && <BotsLink />}
       <AccountMenu />
     </header>

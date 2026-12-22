@@ -15,6 +15,7 @@ import type { BotItem, SandboxProvider, Thread } from "../../shared/domain.ts"
 import { PULL_REQUEST_REFRESH } from "../../shared/github.ts"
 import { msUntilNextReset } from "../../shared/planLimits.ts"
 import { pullRequestAttention } from "../../shared/threadStatus.ts"
+import { isTodoTool } from "../../shared/todos.ts"
 
 export class RpcError extends Schema.TaggedError<RpcError>()("RpcError", {
   tag: Schema.String,
@@ -140,6 +141,34 @@ export const askingBotsAtom = Atom.make((get): ReadonlySet<string> => {
   }
   return asking
 })
+
+const changesTodos = (threadId: string, event: RendererPushEvent) => {
+  switch (event.type) {
+    case "environment.status":
+    case "environments.changed":
+      return true
+    case "transcript.truncated":
+      return event.threadId === threadId
+    case "message.created":
+      return event.message.threadId === threadId && event.message.role === "user"
+    case "thread.event":
+      return (
+        event.threadId === threadId &&
+        event.event.type === "tool_call_started" &&
+        event.event.parentCallId === undefined &&
+        isTodoTool(event.event.name)
+      )
+    default:
+      return false
+  }
+}
+
+export const threadTodosAtom = familyOf((environment: EnvironmentId, threadId: string) =>
+  Atom.make((get) => {
+    get.addFinalizer(onPushEvent((event) => changesTodos(threadId, event) && get.refreshSelf()))
+    return call("threads.todos", { threadId }, { environment })
+  }),
+)
 
 export const answerBotAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"bots.answer">>) =>
   call("bots.answer", input, { environment }).pipe(
@@ -406,7 +435,10 @@ export const accountsAtom = Atom.family((environment: EnvironmentId) =>
 
 export const createAccountAtom = Atom.family((environment: EnvironmentId) =>
   Atom.fn((input: RpcRequest<"accounts.create">) =>
-    call("accounts.create", input, { environment }).pipe(Effect.tap(() => Atom.refresh(accountsAtom(environment)))),
+    call("accounts.create", input, { environment }).pipe(
+      Effect.tap(() => Atom.refresh(accountsAtom(environment))),
+      Effect.tap(() => Atom.refresh(limitsAtom(environment))),
+    ),
   ),
 )
 
@@ -420,6 +452,7 @@ export const deleteAccountAtom = Atom.family((environment: EnvironmentId) =>
   Atom.fn((id: string) =>
     call("accounts.delete", { id }, { environment }).pipe(
       Effect.tap(() => Atom.refresh(accountsAtom(environment))),
+      Effect.tap(() => Atom.refresh(limitsAtom(environment))),
       Effect.tap(() => Atom.refresh(settingsAtom(environment))),
     ),
   ),
@@ -800,23 +833,27 @@ export const contextBreakdownAtom = Atom.family((threadId: string) =>
 
 const longestTimeoutMs = 2 ** 31 - 1
 
-export const accountLimitsAtom = Atom.make((get) => {
-  get.addFinalizer(
-    onPushEvent((event) => {
-      if (event.type === "thread.event" && turnEnds.has(event.event.type)) get.refreshSelf()
-    }),
-  )
-  return call("limits.list", undefined).pipe(
-    Effect.tap((limits) =>
-      Effect.sync(() => {
-        const resetIn = msUntilNextReset(limits, Date.now())
-        if (resetIn === undefined) return
-        const timer = setTimeout(() => get.refreshSelf(), Math.min(resetIn, longestTimeoutMs))
-        get.addFinalizer(() => clearTimeout(timer))
+export const limitsAtom = Atom.family((environment: EnvironmentId) =>
+  Atom.make((get) => {
+    get.addFinalizer(
+      onPushEvent((event) => {
+        if (event.type === "thread.event" && turnEnds.has(event.event.type)) get.refreshSelf()
       }),
-    ),
-  )
-}).pipe(Atom.swr({ staleTime: "5 minutes", revalidateOnFocus: true, focusSignal: windowReturnSignal }))
+    )
+    return call("limits.list", undefined, { environment }).pipe(
+      Effect.tap((limits) =>
+        Effect.sync(() => {
+          const resetIn = msUntilNextReset(limits, Date.now())
+          if (resetIn === undefined) return
+          const timer = setTimeout(() => get.refreshSelf(), Math.min(resetIn, longestTimeoutMs))
+          get.addFinalizer(() => clearTimeout(timer))
+        }),
+      ),
+    )
+  }).pipe(Atom.swr({ staleTime: "5 minutes", revalidateOnFocus: true, focusSignal: windowReturnSignal })),
+)
+
+export const accountLimitsAtom = limitsAtom(null)
 
 export const remoteStatusAtom = Atom.family((environment: EnvironmentId) =>
   Atom.make(call("remote.status", undefined, { environment })).pipe(refreshInStepWhileVisible(Duration.seconds(2))),

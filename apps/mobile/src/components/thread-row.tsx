@@ -19,6 +19,7 @@ import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
 import { checksLabel, statusLabel as pullRequestStatusLabel } from "@/lib/pull-request-labels"
 import { relativeTime } from "@/lib/relative-time"
+import { type IndicatedState, isIndicated, statusLabel } from "@/lib/row-status"
 import { threadBranch } from "@/stores/threads"
 
 const MARK_SIZE = 16
@@ -39,24 +40,6 @@ const titleColor = (theme: Palette, state: RowState, away: boolean) => {
   }
 }
 
-type IndicatedState = keyof typeof rowStatusIndicator
-
-const statusLabel: Record<IndicatedState, string> = {
-  running: copy("mobile_status_running"),
-  background: copy("mobile_status_background"),
-  awaiting_approval: copy("mobile_status_awaiting"),
-  needs_you: copy("mobile_status_awaiting"),
-  interrupted: copy("mobile_status_interrupted"),
-  limited: copy("mobile_status_limited"),
-  unseen_completed: copy("mobile_status_unseen_completed"),
-  unseen_failed: copy("mobile_status_unseen_failed"),
-  pr_conflicting: copy("mobile_status_pr_conflicting"),
-  pr_checksFailing: copy("mobile_status_pr_checks_failing"),
-  pr_changesRequested: copy("mobile_status_pr_changes_requested"),
-}
-
-const isIndicated = (state: RowState): state is IndicatedState => state in rowStatusIndicator
-
 export function ThreadRow({
   thread,
   showProject,
@@ -72,7 +55,7 @@ export function ThreadRow({
   const signal = useActiveSignal()
   const now = useNow(30_000, { signal })
   const project = useThreadsActive(
-    (threads) => (showProject ? threads.projects.find((candidate) => candidate.id === thread.projectId)?.name : undefined),
+    (threads) => (showProject ? threads.projects.find((candidate) => candidate.id === thread.projectId) : undefined),
     signal,
   )
   const worktree = useThreadsActive(
@@ -108,7 +91,7 @@ export function ThreadRow({
   const label = [
     title,
     several && server !== undefined && serverLabel(server),
-    project,
+    project?.name,
     branch && copy("mobile_row_branch", { branch: branch.name }),
     isIndicated(state) && statusLabel[state],
     pullRequest,
@@ -127,9 +110,9 @@ export function ThreadRow({
         <View style={[styles.row, pressed && { backgroundColor: theme.surface }]}>
           {project !== undefined && (
             <View style={styles.projectLine}>
-              <ProjectIcon projectId={thread.projectId} size={12} />
+              <ProjectIcon projectId={project.id} kind={project.kind} size={12} />
               <Text numberOfLines={1} style={[styles.meta, styles.project, { color: theme.textMuted }]}>
-                {project}
+                {project.name}
               </Text>
             </View>
           )}
@@ -174,7 +157,7 @@ export function ThreadRow({
   )
 }
 
-function StatusIndicator({ state }: { state: IndicatedState }) {
+export function StatusIndicator({ state }: { state: IndicatedState }) {
   const theme = useTheme()
   const glyph = indicatorGlyph(theme, rowStatusIndicator[state])
   return (

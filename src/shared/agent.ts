@@ -125,6 +125,23 @@ export const presetModels = (
   return preset.length === 0 || !picked.some((model) => model.id !== keep) ? listed : picked
 }
 
+export const shownModelIds = (listed: ReadonlyArray<string>, preset: ReadonlyArray<string>): ReadonlySet<string> => {
+  const isListed = new Set(listed)
+  const kept = preset.filter((id) => isListed.has(id))
+  return new Set(kept.length === 0 ? listed : kept)
+}
+
+export const togglePreset = (
+  listed: ReadonlyArray<string>,
+  preset: ReadonlyArray<string>,
+  id: string,
+  show: boolean,
+): ReadonlyArray<string> => {
+  const shown = shownModelIds(listed, preset)
+  const next = listed.filter((other) => (other === id ? show : shown.has(other)))
+  return next.length === listed.length ? [] : next
+}
+
 export const AgentCommand = Schema.Struct({
   trigger: Schema.Literals(["/", "$"]),
   name: Schema.String,
@@ -156,6 +173,7 @@ export const ApprovalRequest = Schema.Struct({
   detail: Schema.String,
   input: Schema.optional(Schema.Unknown),
   sessionScope: Schema.optional(SessionScope),
+  allowForSession: Schema.optional(Schema.Boolean),
 })
 export type ApprovalRequest = typeof ApprovalRequest.Type
 
@@ -370,6 +388,15 @@ export interface McpConnection {
 export const RUN_AGENT_TOOL = "run_agent"
 
 export const WAIT_AGENT_TOOL = "wait_agent"
+
+export const RUN_SCRIPT_TOOL = "run_script"
+
+export const RUN_SCRIPT_TIMEOUT_MINUTES = 4.5
+
+export const grantsForSession = (toolName: string) => ownToolName(toolName) !== RUN_SCRIPT_TOOL
+
+export const sessionDecision = (toolName: string, decision: ApprovalDecision): ApprovalDecision =>
+  decision === "allow_for_session" && !grantsForSession(toolName) ? "allow" : decision
 
 export const isRunAgentTool = (name: string) => ownToolName(name) === RUN_AGENT_TOOL
 
