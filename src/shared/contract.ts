@@ -63,6 +63,7 @@ import {
   ScheduledMessage,
   Routine,
   BotItem,
+  BotItemStep,
   BotConnector,
   BotConnectRequest,
   Changes,
@@ -757,6 +758,7 @@ export const RpcMethods = {
       sequenceScope: Schema.optional(Schema.Literal("thread")),
     }),
   ),
+  "threads.todos": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Array(BotItemStep)),
   "threads.toolOutput": rpc(
     Schema.Struct({ threadId: Schema.String, messageId: Schema.optional(Schema.String), callId: Schema.String }),
     Schema.Unknown,
@@ -1255,6 +1257,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "updates.check": "mutation",
   "updates.install": "mutation",
   "threads.transcript": "read",
+  "threads.todos": "read",
   "threads.toolOutput": "read",
   "threads.send": "mutation",
   "threads.queue": "mutation",
