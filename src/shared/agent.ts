@@ -126,7 +126,8 @@ export const presetModels = (
 }
 
 export const shownModelIds = (listed: ReadonlyArray<string>, preset: ReadonlyArray<string>): ReadonlySet<string> => {
-  const kept = preset.filter((id) => listed.includes(id))
+  const isListed = new Set(listed)
+  const kept = preset.filter((id) => isListed.has(id))
   return new Set(kept.length === 0 ? listed : kept)
 }
 
