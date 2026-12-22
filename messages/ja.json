@@ -3517,6 +3517,8 @@
   "settings_notification_test_sent": "テスト通知を送信しました",
   "settings_menu_bar_icon": "メニューバーに表示",
   "settings_menu_bar_icon_hint": "macOS メニューバーに HinaCode アイコンを表示して、実行中や待機中のスレッドへ素早くアクセスします。",
+  "settings_tray_icon": "システムトレイに表示",
+  "settings_tray_icon_hint": "システムトレイに HinaCode アイコンを表示して、実行中や待機中のスレッドへ素早くアクセスします。",
   "devices_search_placeholder": "シミュレータとエミュレータを絞り込み…",
   "devices_search_empty": "一致するデバイスがありません",
   "devices_locale_label": "ロケール",
