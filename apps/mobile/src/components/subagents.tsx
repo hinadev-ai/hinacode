@@ -62,7 +62,7 @@ export function useSecondClock(ticking: boolean) {
   return now
 }
 
-const formatTokens = (tokens: number) => new Intl.NumberFormat(locale, { notation: "compact" }).format(tokens)
+export const formatTokens = (tokens: number) => new Intl.NumberFormat(locale, { notation: "compact" }).format(tokens)
 
 export const subagentStats = (subagent: Subagent, now: number) =>
   [

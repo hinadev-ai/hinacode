@@ -37,7 +37,7 @@ import { Markdown } from "@/components/markdown"
 import { MessageMenu } from "@/components/message-menu"
 import { FadeIn, LiveDot, PressableScale, Pulse, Rotate } from "@/components/motion"
 import { ActivityTray } from "@/components/activity-tray"
-import { SubagentCall } from "@/components/subagents"
+import { formatTokens, SubagentCall } from "@/components/subagents"
 import { ActivityGroup, FileChangeRow, ReasoningRow, ToolCallRow } from "@/components/tool-call"
 import { Button, Notice } from "@/components/ui"
 import { duration, ease, rise } from "@/constants/motion"
@@ -74,8 +74,6 @@ const JUMP_RETRY_MS = 50
 const JUMP_ATTEMPTS = 60
 const FLASH_MS = 2100
 const SCROLL_TO_LATEST_THRESHOLD = 160
-
-type CopyKey = Parameters<typeof copy>[0]
 
 const risesInFlippedCell = { ...rise.initial, y: -rise.initial.y }
 const emptyIds: readonly string[] = []
@@ -932,7 +930,7 @@ function PartView({
     case "compaction":
       return (
         <Text style={{ color: part.compaction.status === "failed" ? theme.danger : theme.textMuted }}>
-          {copy(compactionCopy[part.compaction.status])}
+          {compactionText(part.compaction)}
         </Text>
       )
     case "agent_switch":
@@ -971,11 +969,25 @@ function PartView({
   }
 }
 
-const compactionCopy = {
-  running: "mobile_chat_compacting",
-  done: "mobile_chat_compacted",
-  failed: "mobile_chat_compaction_failed",
-} as const satisfies Record<Compaction["status"], CopyKey>
+const compactionText = (compaction: Compaction): string => {
+  switch (compaction.status) {
+    case "running":
+      return copy("compaction_running")
+    case "done": {
+      const done = copy(compaction.trigger === "auto" ? "compaction_done_auto" : "compaction_done")
+      if (compaction.preTokens === null || compaction.postTokens === null) return done
+      const tokens = copy("compaction_tokens", {
+        before: formatTokens(compaction.preTokens),
+        after: formatTokens(compaction.postTokens),
+      })
+      return `${done} · ${tokens}`
+    }
+    case "failed":
+      return compaction.message === null
+        ? copy("compaction_failed")
+        : `${copy("compaction_failed")} · ${compaction.message}`
+  }
+}
 
 const QUEUE_REMOVE_SIZE = 32
 const QUEUE_REMOVE_SLOP = (HIT - QUEUE_REMOVE_SIZE) / 2
