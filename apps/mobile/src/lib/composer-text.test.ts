@@ -1,6 +1,6 @@
 import type { AgentCommand } from "@shared/agent.ts"
 import { describe, expect, it } from "vitest"
-import { composerDecorations, composerSpans, formatSelection, keepSkillWhole } from "./composer-text"
+import { composerDecorations, composerSpans, formatSelection, keepMentionsWhole, keepSkillWhole } from "./composer-text"
 
 const commands: AgentCommand[] = [
   { trigger: "/", name: "triage-issue", description: "", argumentHint: "", scope: "project" },
@@ -63,6 +63,21 @@ describe("composerDecorations", () => {
       { kind: "token", start: 30, end: 43 },
       { kind: "code", start: 48, end: 58 },
     ])
+  })
+})
+
+describe("a secret mention", () => {
+  const text = "deploy with @secret:OPENAI_API_KEY now"
+  const decorations = composerDecorations(text, commands, known, noLabels)
+
+  it("is a chip labelled with the secret's name", () => {
+    expect(decorations).toEqual([
+      { kind: "mention", start: 12, end: 34, icon: "secret", label: "OPENAI_API_KEY" },
+    ])
+  })
+
+  it("is deleted whole", () => {
+    expect(keepMentionsWhole(text, "deploy with @secret:OPENAI_API_KE now", decorations)).toBe("deploy with  now")
   })
 })
 
