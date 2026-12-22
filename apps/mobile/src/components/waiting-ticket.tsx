@@ -5,7 +5,7 @@ import { useState } from "react"
 import { Pressable, StyleSheet, Text, View } from "react-native"
 import { Icon } from "@/components/icon"
 import { Spinner } from "@/components/motion"
-import { ApprovalCard, InterruptedCallout, QuestionCard, SecretCard } from "@/components/request-cards"
+import { ApprovalCard, InterruptedCallout, QuestionRequestCard, SecretCard } from "@/components/request-cards"
 import { mono, radius, subheading } from "@/constants/theme"
 import { useNow } from "@/hooks/use-now"
 import { useTheme } from "@/hooks/use-theme"
@@ -93,7 +93,7 @@ function WaitingTicket({ thread }: { thread: Thread }) {
         <ApprovalCard key={first.request.id} request={first.request} header={header} since={thread.updatedAt} />
       )}
       {first.kind === "question" && (
-        <QuestionCard key={first.request.id} request={first.request} header={header} since={thread.updatedAt} />
+        <QuestionRequestCard key={first.request.id} request={first.request} header={header} since={thread.updatedAt} />
       )}
       {first.kind === "secret" && (
         <SecretCard key={first.request.id} request={first.request} header={header} since={thread.updatedAt} />

@@ -50,6 +50,7 @@ export function Sheet({
   title,
   open,
   onClose,
+  leading,
   header,
   action,
   fit = false,
@@ -58,6 +59,7 @@ export function Sheet({
   title: string
   open: boolean
   onClose: () => void
+  leading?: ReactNode
   header?: ReactNode
   action?: ReactNode
   fit?: boolean
@@ -76,7 +78,7 @@ export function Sheet({
       {/* FIXME: A Modal is its own native root, so gestures inside it need their own GestureHandlerRootView. */}
       <GestureHandlerRootView style={styles.fill}>
         <SheetFrame>
-          <SheetBody title={title} onClose={onClose} header={header} action={action} fit={fit}>
+          <SheetBody title={title} onClose={onClose} leading={leading} header={header} action={action} fit={fit}>
             {children}
           </SheetBody>
         </SheetFrame>
@@ -88,6 +90,7 @@ export function Sheet({
 function SheetBody({
   title,
   onClose,
+  leading,
   header,
   action,
   fit,
@@ -95,6 +98,7 @@ function SheetBody({
 }: {
   title: string
   onClose: () => void
+  leading?: ReactNode
   header?: ReactNode
   action?: ReactNode
   fit: boolean
@@ -201,12 +205,14 @@ function SheetBody({
               />
             )}
             <View style={styles.sheetHeader}>
-              <IconButton
-                icon="Close"
-                accessibilityLabel={copy("mobile_sheet_close")}
-                onPress={dismiss}
-                style={[styles.round, { backgroundColor: theme.card, borderColor: theme.border }]}
-              />
+              {leading ?? (
+                <IconButton
+                  icon="Close"
+                  accessibilityLabel={copy("mobile_sheet_close")}
+                  onPress={dismiss}
+                  style={[styles.round, { backgroundColor: theme.card, borderColor: theme.border }]}
+                />
+              )}
               <Text
                 accessibilityRole="header"
                 {...subheading}
@@ -288,6 +294,7 @@ export function Section({
 
 export function OptionRow({
   label,
+  accessibilityLabel = label,
   hint,
   icon,
   iconColor,
@@ -300,6 +307,7 @@ export function OptionRow({
   onPress,
 }: {
   label: string
+  accessibilityLabel?: string
   hint?: string
   icon?: IconName
   iconColor?: string
@@ -316,7 +324,7 @@ export function OptionRow({
   return (
     <Pressable
       accessibilityRole={role}
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel}
       accessibilityHint={hint}
       aria-checked={selected}
       aria-disabled={disabled}
@@ -346,27 +354,42 @@ export function OptionRow({
 export function ActionRow({
   testID,
   label,
+  hint,
   icon,
   color,
+  disabled = false,
   onPress,
 }: {
   testID: string
   label: string
+  hint?: string
   icon: IconName
   color?: string
+  disabled?: boolean
   onPress: () => void
 }) {
   const theme = useTheme()
-  const foreground = color ?? theme.text
+  const foreground = disabled ? theme.textMuted : (color ?? theme.text)
   return (
     <Pressable
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityHint={hint}
+      accessibilityState={{ disabled }}
+      aria-disabled={disabled}
+      disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [sheetStyles.option, pressed && { backgroundColor: theme.sheetRaised }]}
     >
-      <Text style={[sheetStyles.actionLabel, { color: foreground }]}>{label}</Text>
+      {hint === undefined ? (
+        <Text style={[sheetStyles.actionLabel, { color: foreground }]}>{label}</Text>
+      ) : (
+        <View style={sheetStyles.optionText}>
+          <Text style={[sheetStyles.optionLabel, { color: foreground }]}>{label}</Text>
+          <Text style={[sheetStyles.optionHint, { color: theme.textMuted }]}>{hint}</Text>
+        </View>
+      )}
       <Icon name={icon} size={20} color={foreground} />
     </Pressable>
   )

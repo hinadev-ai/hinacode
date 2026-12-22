@@ -1,4 +1,4 @@
-import { readdir, readFile } from "node:fs/promises"
+import { access, readdir, readFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { Clock, Effect, Layer, Schedule } from "effect"
 import { threadOfSession } from "./agents/provider.ts"
@@ -14,13 +14,16 @@ const CHECK_INTERVAL = "1 second"
 const REST_AFTER_NOTHING_TO_SHED_MS = 30_000
 const COMMAND_CHARS = 80
 const PROC = "/proc"
+const OOMD_SOCKET = "systemd/oom/io.systemd.ManagedOOM"
+const OOMD_KILLS_BELOW = 0.1
 
 export interface MemoryFiles {
   readonly proc: string
   readonly cgroup: string
+  readonly run: string
 }
 
-const linuxMemoryFiles: MemoryFiles = { proc: PROC, cgroup: "/sys/fs/cgroup" }
+const linuxMemoryFiles: MemoryFiles = { proc: PROC, cgroup: "/sys/fs/cgroup", run: "/run" }
 
 interface Room {
   readonly freeBytes: number
@@ -63,10 +66,16 @@ const cgroupDirs = (ownCgroup: string, root: string) => {
   return [root, ...parts.map((_, depth) => join(root, ...parts.slice(0, depth + 1)))]
 }
 
-const hostRoom = (meminfo: string): Room => ({
-  freeBytes: kilobytes(meminfo, "MemAvailable") + kilobytes(meminfo, "SwapFree"),
-  capacityBytes: kilobytes(meminfo, "MemTotal") + kilobytes(meminfo, "SwapTotal"),
-})
+const hostRoom = (meminfo: string, oomdRuns: boolean): Room => {
+  const memory = kilobytes(meminfo, "MemTotal")
+  const swap = kilobytes(meminfo, "SwapTotal")
+  const outOfReach = oomdRuns && swap > 0 ? OOMD_KILLS_BELOW : 0
+  const usable = (free: number, total: number) => Math.max(0, free - total * outOfReach)
+  return {
+    freeBytes: usable(kilobytes(meminfo, "MemAvailable"), memory) + usable(kilobytes(meminfo, "SwapFree"), swap),
+    capacityBytes: (memory + swap) * (1 - outOfReach),
+  }
+}
 
 const limitedRoom = async (dir: string, meminfo: string): Promise<ReadonlyArray<Room>> => {
   const max = limitOf(await textOf(join(dir, "memory.max")))
@@ -90,11 +99,15 @@ const limitedRoom = async (dir: string, meminfo: string): Promise<ReadonlyArray<
   ]
 }
 
-export const readMemory = async ({ proc, cgroup }: MemoryFiles): Promise<MemoryReading> => {
-  const [meminfo, systemPressure, ownCgroup] = await Promise.all([
+export const readMemory = async ({ proc, cgroup, run }: MemoryFiles): Promise<MemoryReading> => {
+  const [meminfo, systemPressure, ownCgroup, oomdRuns] = await Promise.all([
     textOf(join(proc, "meminfo")),
     textOf(join(proc, "pressure/memory")),
     textOf(join(proc, "self/cgroup")),
+    access(join(run, OOMD_SOCKET)).then(
+      () => true,
+      () => false,
+    ),
   ])
   const dirs = cgroupDirs(ownCgroup, cgroup)
   const [pressures, limited] = await Promise.all([
@@ -103,7 +116,7 @@ export const readMemory = async ({ proc, cgroup }: MemoryFiles): Promise<MemoryR
   ])
   const tightest = limited
     .flat()
-    .reduce((worst, room) => (tightness(room) < tightness(worst) ? room : worst), hostRoom(meminfo))
+    .reduce((worst, room) => (tightness(room) < tightness(worst) ? room : worst), hostRoom(meminfo, oomdRuns))
   return { stalledPercent: Math.max(...[systemPressure, ...pressures].map(fullStallPercent)), ...tightest }
 }
 
@@ -126,6 +139,16 @@ export const readProcesses = async (): Promise<ReadonlyArray<ProcessUsage>> => {
   )
 }
 
+export const readThreadTmp = async (pids: ReadonlyArray<number>): Promise<ReadonlyMap<number, string>> => {
+  const environments = await Promise.all(pids.map((pid) => textOf(join(PROC, String(pid), "environ"))))
+  return new Map(
+    environments.flatMap((environment, index) => {
+      const tmp = /(?:^|\0)TMPDIR=([^\0]+)/.exec(environment)?.[1]
+      return tmp === undefined || tmp === process.env["TMPDIR"] ? [] : [[pids[index]!, tmp] as const]
+    }),
+  )
+}
+
 const commandOf = async (pid: number) => {
   const [executable = "", ...args] = (await textOf(join(PROC, String(pid), "cmdline"))).split("\0")
   const command = [basename(executable), ...args].join(" ").replaceAll("`", "'").replaceAll(/\s+/g, " ").trim()
@@ -138,6 +161,7 @@ const totalBytes = (holders: ReadonlyArray<{ readonly bytes: number } | undefine
 export const memoryByThread = (
   processes: ReadonlyArray<ProcessUsage>,
   agents: ReadonlyMap<string, ReadonlySet<number>>,
+  threadTmp: ReadonlyMap<number, string>,
 ): ReadonlyArray<ThreadMemory> => {
   const byPid = new Map(processes.map((process) => [process.pid, process]))
   const children = new Map<number, Array<ProcessUsage>>()
@@ -145,13 +169,13 @@ export const memoryByThread = (
 
   const toolsUnder = (agentPids: ReadonlySet<number>) => {
     const tools = new Map<number, ProcessUsage>()
-    const unvisited = [...agentPids]
-    for (let pid = unvisited.pop(); pid !== undefined; pid = unvisited.pop()) {
-      for (const child of children.get(pid) ?? []) {
-        if (tools.has(child.pid) || agentPids.has(child.pid)) continue
-        tools.set(child.pid, child)
-        unvisited.push(child.pid)
-      }
+    const ownTmp = new Set([...agentPids].map((pid) => threadTmp.get(pid)).filter((tmp) => tmp !== undefined))
+    const startedByThread = processes.filter(({ pid }) => ownTmp.has(threadTmp.get(pid) ?? ""))
+    const unvisited = [...startedByThread, ...[...agentPids].flatMap((pid) => children.get(pid) ?? [])]
+    for (let tool = unvisited.pop(); tool !== undefined; tool = unvisited.pop()) {
+      if (tools.has(tool.pid) || agentPids.has(tool.pid)) continue
+      tools.set(tool.pid, tool)
+      unvisited.push(...(children.get(tool.pid) ?? []))
     }
     return [...tools.values()].toSorted((a, b) => b.bytes - a.bytes)
   }
@@ -231,7 +255,9 @@ export const memoryGuard = (
       Effect.gen(function* () {
         const agents = yield* runningAgents
         if (agents.size === 0) return false
-        const threads = memoryByThread(yield* Effect.promise(readProcesses), agents)
+        const processes = yield* Effect.promise(readProcesses)
+        const threadTmp = yield* Effect.promise(() => readThreadTmp(processes.map(({ pid }) => pid)))
+        const threads = memoryByThread(processes, agents, threadTmp)
         const victim = heaviestWorthShedding(threads, reading.capacityBytes, reading.freeBytes)
         if (victim === undefined) return false
         const [largest] = victim.tools

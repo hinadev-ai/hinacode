@@ -31,6 +31,7 @@ import { confirmAction } from "@/lib/confirm"
 import { type FilePatch, filePatches } from "@/lib/file-patches"
 import { lineSnippet, matchPaths, type PathMatch, splitPath } from "@/lib/path-match"
 import { asLoaded, failureOf, familyOf, beforeFirstHandshake, rpcFamily } from "@/lib/remote"
+import { changesRead } from "@/lib/thread-changes"
 import { useThreadRoot, useThreads } from "@/stores/threads"
 
 type GitStatus = NonNullable<FsEntry["gitStatus"]>
@@ -68,29 +69,6 @@ const openFile = (threadId: string, path: string, line?: number) =>
 
 const workspaceFiles = rpcFamily("files.list")
 const folderListing = rpcFamily("fs.list")
-
-const isBusyNow = (threadId: string) => {
-  const thread = useThreads.getState().byId[threadId]
-  return thread !== undefined && isThreadBusy(thread.status)
-}
-
-const threadBusy = familyOf((threadId: string) =>
-  Atom.readable((get) => {
-    get.addFinalizer(useThreads.subscribe(() => get.setSelf(isBusyNow(threadId))))
-    return isBusyNow(threadId)
-  }),
-)
-
-const changesRead = familyOf((threadId: string) =>
-  Atom.make((get) => {
-    if (beforeFirstHandshake(get)) return Effect.never
-    if (get(threadBusy(threadId))) return Effect.never
-    return Effect.all({
-      worktree: request("threads.changes", { threadId, scope: "worktree" }),
-      turn: request("threads.changes", { threadId, scope: "turn" }),
-    })
-  }),
-)
 
 const contentSearch = familyOf((threadId: string, query: string) =>
   Atom.make((get) => {

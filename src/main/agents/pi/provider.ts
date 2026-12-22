@@ -4,16 +4,18 @@ import { readFile } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { Cache, Deferred, Duration, Effect, Exit, Option, Queue, Ref, Schema, Scope, Stream } from "effect"
-import type {
-  AgentCommand,
-  AgentEvent,
-  ApprovalDecision,
-  ApprovalRequest,
-  ModelInfo,
-  Question,
-  QuestionAnswers,
-  RunTurnInput,
-  SessionScope,
+import {
+  type AgentCommand,
+  type AgentEvent,
+  type ApprovalDecision,
+  type ApprovalRequest,
+  grantsForSession,
+  type ModelInfo,
+  type Question,
+  type QuestionAnswers,
+  type RunTurnInput,
+  sessionDecision,
+  type SessionScope,
 } from "../../../shared/agent.ts"
 import { AGENT_IMAGE_MAX_BYTES, AGENT_IMAGE_TYPES } from "../../../shared/agentImages.ts"
 import type { AccessMode, Attachment } from "../../../shared/domain.ts"
@@ -276,12 +278,15 @@ export const makePiProvider: Effect.Effect<AgentProvider, never, Scope.Scope> = 
           callId: toolCallId,
           ...describe(call),
           input: toolInput(call, run.cwd),
-          sessionScope: scope,
+          ...(grantsForSession(scope.tool) ? { sessionScope: scope } : { allowForSession: false }),
         },
       })
       yield* Deferred.await(decision).pipe(
         Effect.flatMap((chosen) =>
-          Effect.sync(() => chosen === "allow_for_session" && grantsOf(threadId).add(grantKey(scope))).pipe(
+          Effect.sync(
+            () =>
+              sessionDecision(scope.tool, chosen) === "allow_for_session" && grantsOf(threadId).add(grantKey(scope)),
+          ).pipe(
             Effect.andThen(answerUi(run, request.id, { value: chosen === "deny" ? "deny" : "allow" })),
             Effect.andThen(emit({ type: "approval_resolved", requestId: approvalId })),
           ),
