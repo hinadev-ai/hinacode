@@ -18,6 +18,7 @@ type Key = Extract<
   | `activity_${string}`
   | `access_${string}`
   | `vm_${string}`
+  | `bot_items_${string}`
   | `routines_${string}`
   | `usage_${string}`
   | `secret_request_${string}`
