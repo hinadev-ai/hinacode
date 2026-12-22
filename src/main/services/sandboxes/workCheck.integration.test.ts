@@ -58,6 +58,14 @@ describe("work a deleted sandbox would lose", () => {
     expect(atRisk()).toBeNull()
   })
 
+  test("the plugin list that Codex commits in its own temporary folder does not count", () => {
+    const plugins = join(home, ".codex/.tmp/plugins")
+    mkdirSync(plugins, { recursive: true })
+    git(plugins, "init", "-q")
+    git(plugins, "commit", "-qm", "plugins", "--allow-empty")
+    expect(atRisk()).toBeNull()
+  })
+
   test("a changed file and an untracked file count as uncommitted", () => {
     writeFileSync(join(repo, "a.txt"), "two\n")
     mkdirSync(join(repo, "new dir"))

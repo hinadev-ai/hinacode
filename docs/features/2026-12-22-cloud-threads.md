@@ -91,7 +91,7 @@ A crash after step 2 leaves a sleeping sandbox with a finished thread. The sweep
 
 One script checks every repository under the home folder and every worktree of those repositories, wherever it is. The project's repository and worktrees must be among them. It counts uncommitted or untracked files, stashes, and commits on no remote branch, including those in submodules, in worktrees of a bare repository, and under a tag made on the sandbox. A template can bring repositories with work of their own, so a repository in the same state as when the sandbox started does not count. A check that fails counts as work, so the sandbox is kept.
 
-Not counted, and deleted with the sandbox: files that git ignores, files outside a repository, and scratch files that are not images. Attachments, artifacts and scratch images move with the thread.
+Not counted, and deleted with the sandbox: files that git ignores, the plugin list Codex clones into `~/.codex/.tmp`, files outside a repository, and scratch files that are not images. Attachments, artifacts and scratch images move with the thread.
 
 ### Pull requests while a sandbox is stopped
 
