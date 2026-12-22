@@ -31,18 +31,15 @@ import { ownToolName } from "../../shared/toolNames.ts"
 import { useOpenSubagent } from "../lib/subagents.ts"
 import { callPromise } from "../lib/rpc.ts"
 import {
-  type ActiveActivityState,
   activeActivityState,
   type ActivityPart,
   type ActivitySummaryPhrase,
   countUnfinished,
   describeToolCall,
   formatActivityDuration,
-  formatActivityPhrase,
   hasCollapsibleToolDetails,
   type IndexedActivityPart,
   isCollapsibleActivityGroup,
-  runningActivityLabel,
   summarizeActivityPhrases,
   toolOutputImages,
   type SkillLabels as SkillLabelMap,
@@ -50,7 +47,10 @@ import {
   toolRowLabel,
   type ToolRowLabel,
 } from "../lib/toolCall.ts"
+import { onSharedClock } from "../lib/sharedClock.ts"
+import { fadeInSince } from "../lib/useArrivals.ts"
 import { useSecondsNow } from "../lib/useNow.ts"
+import { type SteadyActivity, useSteadyActivity } from "../lib/useSteadyActivity.ts"
 import { decodeUnicodeEscapes } from "../lib/unicodeEscapes.ts"
 import { cn } from "../lib/utils.ts"
 import { m } from "../paraglide/messages.js"
@@ -367,6 +367,7 @@ const MAX_GROUP_THUMBNAILS = 3
 export function WorkingDots({ className }: { className?: string }) {
   return (
     <svg
+      ref={onSharedClock}
       aria-hidden
       viewBox="0 0 14 14"
       fill="currentColor"
@@ -398,11 +399,14 @@ export function WorkingDots({ className }: { className?: string }) {
   )
 }
 
+const SHOW_DURATION_AFTER_MS = 3000
+
 export function RunningDuration({ startedAt }: { startedAt: string }) {
   const now = useSecondsNow()
   const parsed = Date.parse(startedAt)
   if (Number.isNaN(parsed)) return null
-  const label = formatActivityDuration(Math.max(0, now - parsed))
+  const elapsed = now - parsed
+  const label = elapsed < SHOW_DURATION_AFTER_MS ? null : formatActivityDuration(elapsed)
   if (label === null) return null
   return <span className="shrink-0 text-receding-foreground tabular-nums">{label}</span>
 }
@@ -456,25 +460,23 @@ function ActivityGroupThumbnails({ images }: { images: ReadonlyArray<Attachment>
   )
 }
 
+const LABEL_FADE = { from: 0.4, duration: 150 }
+
 function ActiveActivityLabel({
-  active,
+  activity: { kind, label, startedAt, shownAt },
   showElapsedTime,
 }: {
-  active: Exclude<ActiveActivityState, { kind: "done" }>
+  activity: SteadyActivity
   showElapsedTime: boolean
 }) {
-  if (active.kind === "waiting") {
-    return <span className="min-w-0 truncate">{formatActivityPhrase(runningActivityLabel(active))}</span>
-  }
+  if (kind === "waiting") return <span className="min-w-0 truncate">{label}</span>
   return (
     <>
       <WorkingDots className="me-0.5" />
-      <ShimmerText
-        as="span"
-        text={formatActivityPhrase(runningActivityLabel(active))}
-        className="min-w-0 truncate before:truncate"
-      />
-      {showElapsedTime && active.startedAt !== undefined && <RunningDuration startedAt={active.startedAt} />}
+      <span ref={fadeInSince(shownAt, LABEL_FADE)} className="flex min-w-0">
+        <ShimmerText as="span" text={label} className="min-w-0 truncate" />
+      </span>
+      {showElapsedTime && startedAt !== undefined && <RunningDuration startedAt={startedAt} />}
     </>
   )
 }
@@ -482,18 +484,18 @@ function ActiveActivityLabel({
 function FlatActivityLabel({
   item,
   activityParts,
-  active,
+  activity,
   revealHere,
   showElapsedTime,
 }: {
   item: IndexedActivityPart
   activityParts: ReadonlyArray<ActivityPart>
-  active: ActiveActivityState
+  activity: SteadyActivity
   revealHere: FindRevealRequest | null
   showElapsedTime: boolean
 }) {
   const skillLabels = use(SkillLabels)
-  if (active.kind !== "done") return <ActiveActivityLabel active={active} showElapsedTime={showElapsedTime} />
+  if (activity.kind !== "done") return <ActiveActivityLabel activity={activity} showElapsedTime={showElapsedTime} />
   if (revealHere !== null && item.part.type === "tool_call") {
     return <RowLabel label={toolRowLabel(item.part, skillLabels)} truncate="wrap-anywhere" />
   }
@@ -510,14 +512,14 @@ function FlatActivityLabel({
 function FlatActivityRow({
   item,
   activityParts,
-  active,
+  activity,
   revealHere,
   showElapsedTime,
   images,
 }: {
   item: IndexedActivityPart
   activityParts: ReadonlyArray<ActivityPart>
-  active: ActiveActivityState
+  activity: SteadyActivity
   revealHere: FindRevealRequest | null
   showElapsedTime: boolean
   images: ReadonlyArray<Attachment>
@@ -534,7 +536,7 @@ function FlatActivityRow({
           <FlatActivityLabel
             item={item}
             activityParts={activityParts}
-            active={active}
+            activity={activity}
             revealHere={revealHere}
             showElapsedTime={showElapsedTime}
           />
@@ -581,12 +583,14 @@ export function ActivityGroup({
   showElapsedTime?: boolean
 }) {
   const activityParts = parts.map(({ part }) => part)
-  const active = activeActivityState(activityParts, {
-    streaming,
-    trailing,
-    waitingOnUser,
-    fallbackStartedAt: startedAt,
-  })
+  const activity = useSteadyActivity(
+    activeActivityState(activityParts, {
+      streaming,
+      trailing,
+      waitingOnUser,
+      fallbackStartedAt: startedAt,
+    }),
+  )
   const { failed, denied } = countUnfinished(activityParts)
   const reveal = useUi((state) => state.findReveal)
   const revealHere =
@@ -603,7 +607,7 @@ export function ActivityGroup({
       <FlatActivityRow
         item={parts[0]!}
         activityParts={activityParts}
-        active={active}
+        activity={activity}
         revealHere={revealHere}
         showElapsedTime={showElapsedTime}
         images={images}
@@ -619,8 +623,8 @@ export function ActivityGroup({
           title={open ? m.message_hide_activity() : m.message_show_activity()}
           className="group/trigger flex max-w-full min-w-0 items-center gap-1.5 rounded-sm py-0.5 text-left text-sm text-receding-foreground transition-colors outline-none hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
-          {active.kind !== "done" ? (
-            <ActiveActivityLabel active={active} showElapsedTime={showElapsedTime} />
+          {activity.kind !== "done" ? (
+            <ActiveActivityLabel activity={activity} showElapsedTime={showElapsedTime} />
           ) : (
             <>
               <SummaryPhrases phrases={summarizeActivityPhrases(activityParts)} />

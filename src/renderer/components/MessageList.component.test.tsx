@@ -106,6 +106,23 @@ test("shows a sent bullet as a dot, the way the composer did", async () => {
   await expect.element(bubble).toHaveTextContent("• 123 2. two")
 })
 
+test("blank text between tools leaves the running activity row alone", async () => {
+  const message: Message = {
+    ...sent("", "assistant"),
+    completedAt: null,
+    parts: [
+      { type: "tool_call", callId: "c1", name: "Bash", input: { command: "ls" }, status: "done" },
+      { type: "text", text: "\n\n" },
+    ],
+  }
+  await render(
+    <Suspense>
+      <MessageList messages={[message]} providerLabel="Claude" showElapsedTime />
+    </Suspense>,
+  )
+  await expect.element(page.getByRole("button", { name: /^Thinking/ })).toBeVisible()
+})
+
 const session = (id: string, title: string | null): TerminalSession => ({
   id,
   threadId: "t-1",

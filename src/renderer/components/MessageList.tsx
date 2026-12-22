@@ -308,7 +308,7 @@ function AssistantBody({ message, showElapsedTime }: { message: Message; showEla
   const [activityShown, setActivityShown] = useFindDisclosure(revealsHidden ? reveal : null)
   if (!streaming && parts.length === 0) return null
   const last = parts.at(-1)
-  const writingIndex = streaming && last?.part.type === "text" ? last.index : undefined
+  const writingIndex = streaming && last?.part.type === "text" && last.part.text.trim() !== "" ? last.index : undefined
   const blocks = fold === null ? transcriptBlocks(message) : fold.visible
   return (
     <article

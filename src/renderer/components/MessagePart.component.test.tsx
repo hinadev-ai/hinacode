@@ -1,9 +1,11 @@
+import { act } from "react"
 import { afterEach, expect, test, vi } from "vitest"
 import { page } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import type { ProviderId } from "../../shared/agent.ts"
 import type { MessagePart } from "../../shared/domain.ts"
 import "../index.css"
+import { LABEL_HOLD_MS } from "../lib/useSteadyActivity.ts"
 import { useThreads } from "../stores/threads.ts"
 import { ActivityGroup, MessagePartView, PartMessage } from "./MessagePart.tsx"
 
@@ -27,6 +29,7 @@ const renderCommand = (provider: ProviderId, part: MessagePart) => {
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -123,6 +126,61 @@ test("captions a working group with what runs now and settles to its summary onc
 
   await rerender(<ActivityGroup messageId="m" parts={indexed([read("1"), read("2")])} />)
   await expect.element(page.getByRole("button", { name: /^Read 2 files/ })).toBeVisible()
+})
+
+test("holds the label through quick commands instead of flicking back to Thinking", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] })
+  vi.advanceTimersByTime(LABEL_HOLD_MS)
+  const group = (...calls: ReadonlyArray<MessagePart & { type: "tool_call" }>) => (
+    <ActivityGroup messageId="m" parts={indexed([thinking, ...calls])} streaming trailing />
+  )
+  const label = () => document.querySelector("[data-text]")?.textContent
+  const { rerender } = await render(group())
+  expect(label()).toBe("Thinking")
+
+  await rerender(group(read("1", "running")))
+  await act(() => vi.advanceTimersByTime(0))
+  expect(label()).toBe("Reading 1.ts")
+  await rerender(group(read("1")))
+  expect(label()).toBe("Reading 1.ts")
+  await rerender(group(read("1"), read("2", "running")))
+  await rerender(group(read("1"), read("2"), read("3", "running")))
+  await act(() => vi.advanceTimersByTime(LABEL_HOLD_MS - 1))
+  expect(label()).toBe("Reading 1.ts")
+  await act(() => vi.advanceTimersByTime(1))
+  expect(label()).toBe("Reading 3.ts")
+
+  await rerender(group(read("1"), read("2"), read("3")))
+  await act(() => vi.advanceTimersByTime(LABEL_HOLD_MS))
+  expect(label()).toBe("Thinking")
+})
+
+test("drops a held label at once when the turn waits on you or ends", async () => {
+  const parts = indexed([read("1"), read("2", "running")])
+  const { rerender } = await render(<ActivityGroup messageId="m" parts={parts} streaming trailing />)
+  const next = indexed([read("1"), read("2"), read("3", "running")])
+  await rerender(<ActivityGroup messageId="m" parts={next} streaming trailing />)
+  expect(document.querySelector("[data-text]")?.textContent).toBe("Reading 2.ts")
+  await rerender(<ActivityGroup messageId="m" parts={next} streaming trailing waitingOnUser />)
+  expect(document.querySelector("[data-slot=activity-group]")?.textContent).toBe("Waiting for you")
+  await rerender(<ActivityGroup messageId="m" parts={parts} streaming trailing />)
+  await rerender(<ActivityGroup messageId="m" parts={next} streaming trailing />)
+  await rerender(<ActivityGroup messageId="m" parts={indexed([read("1"), read("2")])} />)
+  expect(document.querySelector("[data-slot=activity-group]")?.textContent).toBe("Read 2 files")
+})
+
+test("keeps the shimmer in step when the row is rebuilt", async () => {
+  const shimmer = () =>
+    document.getAnimations().find((animation) => (animation as CSSAnimation).animationName === "text-shimmer")
+  const { rerender } = await render(
+    <ActivityGroup messageId="m" parts={indexed([read("1", "running")])} streaming trailing />,
+  )
+  const first = shimmer()
+  expect(first?.startTime).toBe(0)
+  expect(getComputedStyle(document.querySelector("[data-text]")!, "::before").content).toContain("Reading 1.ts")
+  await rerender(<ActivityGroup messageId="m" parts={indexed([read("1", "running"), read("2")])} streaming trailing />)
+  expect(shimmer()).not.toBe(first)
+  expect(shimmer()?.startTime).toBe(0)
 })
 
 test("says a call failed in words, not only with an icon", async () => {

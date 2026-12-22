@@ -982,8 +982,8 @@
 }
 
 /* A bright band sweeps across muted text. Unlike a pulse, the text never drops below its resting contrast. ::before
-   repeats the text from data-text and clips the band to its glyphs, so ShimmerText keeps the two in step. The band is
-   four times the text wide, so it crosses the text in a third of each cycle and rests off it for the rest. */
+   repeats the text from data-text and clips the band to its glyphs, so ShimmerText keeps the two in step. The
+   gradient is four times the text wide, and the band rests off the text at both ends of each sweep. */
 @utility text-shimmer {
   position: relative;
   width: fit-content;
@@ -993,13 +993,15 @@
     content: attr(data-text) / "";
     position: absolute;
     inset: 0;
+    overflow: inherit;
+    text-overflow: inherit;
     pointer-events: none;
-    background-image: linear-gradient(90deg, transparent 40%, var(--foreground) 50%, transparent 60%);
+    background-image: linear-gradient(120deg, transparent 37.5%, var(--contrast-ink) 50%, transparent 62.5%);
     background-size: 400% 100%;
     background-repeat: no-repeat;
     background-clip: text;
     color: transparent;
-    animation: text-shimmer 2s linear infinite;
+    animation: text-shimmer 3s linear infinite;
 
     @media (prefers-reduced-motion: reduce) {
       animation: none;
@@ -1008,11 +1010,14 @@
 }
 
 @keyframes text-shimmer {
-  from {
-    background-position: 100% 0;
+  0%,
+  15% {
+    background-position: 83.333% 0;
+    animation-timing-function: cubic-bezier(0.714, 0.121, 0.211, 0.888);
   }
-  to {
-    background-position: 0% 0;
+  85%,
+  100% {
+    background-position: 16.667% 0;
   }
 }
 
