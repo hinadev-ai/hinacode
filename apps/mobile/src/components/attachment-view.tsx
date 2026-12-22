@@ -7,7 +7,7 @@ import { Icon } from "@/components/icon"
 import { ImageLightbox } from "@/components/image-lightbox"
 import { radius } from "@/constants/theme"
 import { useThreadServer } from "@/hooks/use-server"
-import { useTheme } from "@/hooks/use-theme"
+import { useScheme, useTheme } from "@/hooks/use-theme"
 import { copy, locale } from "@/lib/copy"
 import { asLoaded, familyOf, rpcFamily } from "@/lib/remote"
 
@@ -54,6 +54,7 @@ function ImageAttachment({
   compact: boolean
 }) {
   const theme = useTheme()
+  const scheme = useScheme()
   const server = useThreadServer(threadId)
   const loaded = asLoaded(useAtomValue(attachmentImage(attachment.path, server?.id ?? null)))
   const [brokenPath, setBrokenPath] = useState<string | null>(null)
@@ -61,6 +62,7 @@ function ImageAttachment({
   const broken = brokenPath === attachment.path
   const size = compact ? COMPACT_THUMB : SINGLE_THUMB
   const borderRadius = compact ? radius.md : radius.lg
+  const imageOutline = scheme === "dark" ? "rgba(255, 255, 255, 0.1)" : "rgba(0, 0, 0, 0.1)"
 
   if (loaded === null) {
     return (
@@ -90,7 +92,7 @@ function ImageAttachment({
         onPress={() => startTransition(() => setOpen(true))}
         style={[
           styles.thumbFrame,
-          { width: size, height: size, borderRadius, borderColor: theme.border, backgroundColor: theme.surfaceStrong },
+          { width: size, height: size, borderRadius, backgroundColor: theme.surfaceStrong },
         ]}
       >
         <Image
@@ -100,6 +102,7 @@ function ImageAttachment({
           onError={() => setBrokenPath(attachment.path)}
           style={styles.thumb}
         />
+        <View pointerEvents="none" style={[styles.imageOutline, { borderRadius, borderColor: imageOutline }]} />
       </Pressable>
       <ImageLightbox uri={open ? dataUrl : null} onClose={() => startTransition(() => setOpen(false))} />
     </>
@@ -139,8 +142,11 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   thumbFrame: {
-    borderWidth: StyleSheet.hairlineWidth,
     overflow: "hidden",
+  },
+  imageOutline: {
+    ...StyleSheet.absoluteFill,
+    borderWidth: 1,
   },
   thumb: { width: "100%", height: "100%" },
   chip: {
