@@ -1,21 +1,14 @@
 import { outputText, publishedArtifact, publishedKind } from "@shared/agent.ts"
 import { publishPreview } from "@shared/compactTranscript.ts"
 import type { MessagePart } from "@shared/domain.ts"
-import { type DocumentOutline, type OutlineBlock, outlineSections } from "@shared/documentOutline.ts"
-import {
-  linePath,
-  THUMBNAIL_HEIGHT,
-  THUMBNAIL_WIDTH,
-  type ThumbnailInk,
-  type ThumbnailMark,
-  thumbnailMarks,
-} from "@shared/documentThumbnail.ts"
+import { type DocumentOutline, outlineSections } from "@shared/documentOutline.ts"
 import { StyleSheet, Text, View } from "react-native"
-import Svg, { Circle, Path, Rect } from "react-native-svg"
+import { ArtifactThumbnail, PublishedThumbnail } from "@/components/artifact-thumbnail"
 import { Icon } from "@/components/icon"
 import { FadeIn, PressableScale, Pulse } from "@/components/motion"
-import { CalloutColors, radius } from "@/constants/theme"
-import { useScheme, useTheme } from "@/hooks/use-theme"
+import { radius } from "@/constants/theme"
+import { useThreadServer } from "@/hooks/use-server"
+import { useTheme } from "@/hooks/use-theme"
 import { artifactKinds, openArtifact } from "@/lib/artifact-kinds"
 import { copy } from "@/lib/copy"
 
@@ -33,7 +26,6 @@ const summaryOf = (outline: DocumentOutline | null) => {
 export function ArtifactCard({ part, threadId }: { part: ToolCall; threadId: string }) {
   const theme = useTheme()
   const kind = publishedKind(part.name) ?? "page"
-  const isDocument = kind === "document"
   const preview = publishPreview(part.input)
   const published = part.output === undefined ? null : publishedArtifact(outputText(part.output))
   const title = preview.title ?? preview.outline?.title ?? artifactKinds[kind].untitled
@@ -41,10 +33,15 @@ export function ArtifactCard({ part, threadId }: { part: ToolCall; threadId: str
   const label = artifactKinds[kind].label
   const publishing = part.status === "running"
   const openable = published !== null
+  const server = useThreadServer(threadId)?.id
 
   const content = (
     <>
-      <Thumbnail blocks={isDocument ? (preview.outline?.blocks ?? []) : null} />
+      {kind === "document" || published === null ? (
+        <ArtifactThumbnail kind={kind} blocks={preview.outline?.blocks ?? []} loading={publishing} />
+      ) : (
+        <PublishedThumbnail kind={kind} artifact={{ id: published.id, version: published.version, server }} />
+      )}
       <View style={styles.text}>
         <View style={styles.meta}>
           <Text style={[styles.metaText, { color: theme.textMuted }]}>{label}</Text>
@@ -98,77 +95,6 @@ export function ArtifactCard({ part, threadId }: { part: ToolCall; threadId: str
   )
 }
 
-function Thumbnail({ blocks }: { blocks: readonly OutlineBlock[] | null }) {
-  const theme = useTheme()
-  const scheme = useScheme()
-  const tones = CalloutColors[scheme]
-  const inks: Record<ThumbnailInk, string> = {
-    ink: theme.text,
-    chart: tones.note.ink,
-    note: tones.note.ink,
-    tip: tones.tip.ink,
-    important: tones.important.ink,
-    warning: tones.warning.ink,
-    caution: tones.caution.ink,
-  }
-  return (
-    <View
-      importantForAccessibility="no-hide-descendants"
-      accessibilityElementsHidden
-      style={[styles.page, { backgroundColor: scheme === "dark" ? theme.surfaceStrong : theme.background }]}
-    >
-      <Svg width={THUMBNAIL_WIDTH} height={THUMBNAIL_HEIGHT} viewBox={`0 0 ${THUMBNAIL_WIDTH} ${THUMBNAIL_HEIGHT}`}>
-        {thumbnailMarks(blocks).map((mark, index) => (
-          <Mark key={index} mark={mark} color={inks[mark.ink]} />
-        ))}
-      </Svg>
-    </View>
-  )
-}
-
-function Mark({ mark, color }: { mark: ThumbnailMark; color: string }) {
-  switch (mark.kind) {
-    case "rect":
-      return (
-        <Rect
-          x={mark.x}
-          y={mark.y}
-          width={mark.width}
-          height={mark.height}
-          rx={mark.radius}
-          fill={color}
-          fillOpacity={mark.opacity}
-        />
-      )
-    case "outline":
-      return (
-        <Rect
-          x={mark.x}
-          y={mark.y}
-          width={mark.width}
-          height={mark.height}
-          rx={mark.radius}
-          fill="none"
-          stroke={color}
-          strokeOpacity={mark.opacity}
-          strokeWidth={mark.strokeWidth}
-        />
-      )
-    case "dot":
-      return <Circle cx={mark.cx} cy={mark.cy} r={mark.r} fill={color} fillOpacity={mark.opacity} />
-    case "line":
-      return (
-        <Path
-          d={linePath(mark)}
-          fill="none"
-          stroke={color}
-          strokeOpacity={mark.opacity}
-          strokeWidth={mark.strokeWidth}
-        />
-      )
-  }
-}
-
 const styles = StyleSheet.create({
   card: {
     flexDirection: "row",
@@ -179,7 +105,6 @@ const styles = StyleSheet.create({
     paddingEnd: 14,
     marginVertical: 2,
   },
-  page: { width: THUMBNAIL_WIDTH, height: THUMBNAIL_HEIGHT, borderRadius: radius.sm, overflow: "hidden" },
   text: { flex: 1, minWidth: 0, gap: 2 },
   meta: { flexDirection: "row", alignItems: "center", gap: 4 },
   metaText: { fontSize: 12, lineHeight: 16 },

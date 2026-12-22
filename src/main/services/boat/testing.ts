@@ -38,6 +38,8 @@ export interface FakeBoat {
   readonly dropSignedFetches: (count: number) => void
   readonly failFileReads: (count: number) => void
   readonly breakNewSandboxes: () => void
+  readonly refuseStarts: (code: string, details: Readonly<Record<string, unknown>>) => void
+  readonly withholdLogins: () => void
   readonly seedSandbox: (id: string, state: string, labels?: Record<string, string>) => void
   readonly lastCreatedId: () => string | undefined
   readonly sandboxIds: () => ReadonlyArray<string>
@@ -102,6 +104,8 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
     let failedFileReads = 0
     let createdCount = 0
     let newSandboxState = "provisioning"
+    let startRefusal: Record<string, unknown> | undefined
+    let holdsCreatorLogins = true
     let origin = ""
 
     const handleCommand = (sandboxId: string, body: Record<string, unknown>, response: ServerResponse) => {
@@ -266,6 +270,7 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
       }
 
       if (request.method === "POST" && route === "/sandboxes") {
+        if (startRefusal !== undefined) return sendJson(response, 429, startRefusal)
         createdCount += 1
         const id = `sb-created-${createdCount}`
         createBodies.push(jsonBody)
@@ -323,7 +328,7 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
         return sendJson(response, 200, {
           ok: true,
           type: "sandbox",
-          sandbox: { id: record.id, name: record.name, state: record.state },
+          sandbox: { id: record.id, name: record.name, state: record.state, holdsCreatorLogins },
         })
       }
 
@@ -345,6 +350,7 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
       }
 
       if (suffix === "/resume" && request.method === "POST") {
+        if (startRefusal !== undefined) return sendJson(response, 429, startRefusal)
         resumed.push(jsonBody)
         record.state = "provisioning"
         record.getCount = 0
@@ -462,6 +468,12 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
           signedDrops = count
         },
         lastCreatedId: () => (createdCount === 0 ? undefined : `sb-created-${createdCount}`),
+        refuseStarts: (code, details) => {
+          startRefusal = { ...errorEnvelope(429, code, "no more starts", "req_startrefused1"), ...details }
+        },
+        withholdLogins: () => {
+          holdsCreatorLogins = false
+        },
         breakNewSandboxes: () => {
           newSandboxState = "error"
         },

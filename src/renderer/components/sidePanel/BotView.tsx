@@ -3,18 +3,21 @@ import { ArrowUpRightIcon, ChevronRightIcon, ClockIcon, ComputerIcon, PlayIcon, 
 import { Link } from "@tanstack/react-router"
 import { Cause } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { type KeyboardEvent, startTransition, useActionState, useState } from "react"
+import { type KeyboardEvent, startTransition, useActionState, useId, useState } from "react"
 import { toast } from "sonner"
 import { useShallow } from "zustand/react/shallow"
 import {
   type BotItem,
   type BotItemStatus,
+  type BotItemStep,
   isBotItemOpen,
+  isThreadBusy,
   type Project,
   type Routine,
   type Thread,
   type ThreadVm,
 } from "../../../shared/domain.ts"
+import type { RowState } from "../../../shared/threadStatus.ts"
 import { environmentOf, useThreadEnvironment } from "../../lib/environments.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
 import {
@@ -24,6 +27,7 @@ import {
   type EnvironmentId,
   projectsAtom,
   routinesAtom,
+  threadTodosAtom,
   threadVmAtom,
 } from "../../lib/rpc.ts"
 import { useSettings } from "../../lib/settings.ts"
@@ -33,8 +37,8 @@ import { lastActivity, selectThreadsStartedByBot, useThreads } from "../../store
 import { useUi } from "../../stores/ui.ts"
 import { ErrorNotice } from "../ErrorNotice.tsx"
 import { scheduleLabel } from "../settings/routines/shared.tsx"
-import { SidebarThreadList, StatusIndicator, useThreadRowState } from "../SidebarThreadList.tsx"
-import { TodoRow } from "../TodoActivity.tsx"
+import { SidebarThreadList, StatusIndicator, useRowDetail, useThreadRowState } from "../SidebarThreadList.tsx"
+import { TodoIcon, TodoRow } from "../TodoActivity.tsx"
 import { Badge } from "../ui/badge.tsx"
 import { Button, buttonVariants } from "../ui/button.tsx"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx"
@@ -44,6 +48,7 @@ import { BotConnections } from "./BotConnections.tsx"
 import { Section, ViewBody } from "./Section.tsx"
 
 const noItems: ReadonlyArray<BotItem> = []
+const noTodos: ReadonlyArray<BotItemStep> = []
 const noProjects: ReadonlyArray<Project> = []
 const noRoutines: ReadonlyArray<Routine> = []
 const noVm: ThreadVm = { status: "none" }
@@ -451,28 +456,67 @@ function ItemTitle({ item }: { item: BotItem }) {
   )
 }
 
-function LinkedThreadChip({ threadId }: { threadId: string }) {
+function LinkedThread({ threadId, live }: { threadId: string; live: boolean }) {
   const target = useThreads((state) => state.byId[threadId])
   if (target === undefined) return null
-  return <LinkedThreadPill thread={target} />
+  return <LinkedThreadCard thread={target} live={live} />
 }
 
-function LinkedThreadPill({ thread }: { thread: Thread }) {
+function LinkedThreadCard({ thread, live }: { thread: Thread; live: boolean }) {
   const state = useThreadRowState(thread)
+  const progressId = useId()
+  const working = live && thread.status !== "archived" && thread.settledAt === null
   return (
     <Link
       to="/thread/$threadId"
       params={{ threadId: thread.id }}
       aria-label={m.bot_conductor_open_thread({ title: thread.title })}
+      aria-describedby={working ? progressId : undefined}
       onClick={() => useUi.getState().setSidePanelOverlayOpen(false)}
-      className="mt-1 inline-flex max-w-full items-center gap-1.5 self-start rounded-md border border-border/70 bg-muted/40 px-2 py-0.5 text-xs text-foreground transition-colors outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+      className="mt-1 flex max-w-full min-w-0 flex-col gap-0.5 self-start rounded-md border border-border/70 bg-muted/40 px-2 py-0.5 text-xs text-foreground transition-colors outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
     >
-      <StatusIndicator state={state} />
-      <span dir="auto" className="truncate">
-        {thread.title}
+      <span className="flex min-w-0 items-center gap-1.5">
+        <StatusIndicator state={state} />
+        <span dir="auto" className="truncate">
+          {thread.title}
+        </span>
+        <ArrowUpRightIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
       </span>
-      <ArrowUpRightIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+      {working && <WorkerProgress id={progressId} thread={thread} state={state} />}
     </Link>
+  )
+}
+
+function WorkerProgress({ id, thread, state }: { id: string; thread: Thread; state: RowState }) {
+  const environment = useThreadEnvironment(thread.id)
+  const todos = AsyncResult.getOrElse(useAtomValue(threadTodosAtom(environment, thread.id)), () => noTodos)
+  const detail = useRowDetail(thread, state, true, true)
+  const done = todos.filter((todo) => todo.status === "completed").length
+  const current = todos.find((todo) => todo.status === "in_progress") ?? todos.find((todo) => todo.status === "pending")
+
+  return (
+    <span id={id} className="flex min-w-0 flex-col gap-0.5">
+      {todos.length > 0 && (
+        <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+          <span className="shrink-0 tabular-nums">
+            {m.composer_todos_progress({ done: String(done), total: String(todos.length) })}
+          </span>
+          {current && (
+            <>
+              <TodoIcon status={current.status} busy={isThreadBusy(thread.status)} />
+              <span dir="auto" className="truncate text-foreground">
+                {current.text}
+              </span>
+            </>
+          )}
+        </span>
+      )}
+      {detail && (
+        <span title={detail.text} className={cn("truncate text-muted-foreground", detail.code && "font-mono")}>
+          {detail.text}
+        </span>
+      )}
+    </span>
   )
 }
 
@@ -487,7 +531,7 @@ function ItemRow({ item }: { item: BotItem }) {
     <div className="flex flex-col gap-0.5">
       <ItemTitle item={item} />
       {item.note && <p className="text-xs wrap-anywhere text-muted-foreground">{item.note}</p>}
-      {item.targetThreadId !== null && <LinkedThreadChip threadId={item.targetThreadId} />}
+      {item.targetThreadId !== null && <LinkedThread threadId={item.targetThreadId} live={isBotItemOpen(item)} />}
       {keyedSteps.length > 0 && (
         <ul className="mt-1.5 flex flex-col gap-1 text-xs">
           {keyedSteps.map(({ key, step }) => (

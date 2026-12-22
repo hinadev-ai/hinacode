@@ -788,7 +788,8 @@ export const vmProviderBeforeTheChoice: VmProvider = "sbx"
 export const BoatVmSize = Schema.Literals(["small", "default", "large", "xlarge"])
 export type BoatVmSize = typeof BoatVmSize.Type
 
-const BoatAutoStopHours = Schema.Number.check(Schema.isBetween({ minimum: 1, maximum: 720 }))
+export const BOAT_AUTO_STOP_RANGE = { minimum: 1, maximum: 720 } as const
+const BoatAutoStopHours = Schema.Number.check(Schema.isBetween(BOAT_AUTO_STOP_RANGE))
 
 export const BoatMachineCreate = Schema.Struct({
   name: Schema.String,
@@ -802,6 +803,23 @@ export const BoatMachineCreate = Schema.Struct({
   setupScript: Schema.String,
 })
 export type BoatMachineCreate = typeof BoatMachineCreate.Type
+
+export const BOAT_SHARE_CODE_PREFIX = "bsh_"
+
+export const SandboxSettings = Schema.Struct({
+  snapshot: Schema.NullOr(Schema.String),
+  size: BoatVmSize,
+  environment: Schema.NullOr(Schema.String),
+  autoStopHours: BoatAutoStopHours,
+})
+export type SandboxSettings = typeof SandboxSettings.Type
+
+const defaultSandboxSettings: SandboxSettings = {
+  snapshot: null,
+  size: "small",
+  environment: null,
+  autoStopHours: 8,
+}
 
 export const SandboxProvider = Schema.Literals(["boat", "instabox"])
 export type SandboxProvider = typeof SandboxProvider.Type
@@ -1069,6 +1087,7 @@ export const Settings = Schema.Struct({
   defaultAccessMode: AccessMode,
   archive: ArchiveSettings,
   experimental: ExperimentalSettings,
+  sandboxes: SandboxSettings.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultSandboxSettings))),
   worktreeRoot: Schema.NullOr(Schema.String.check(Schema.isPattern(/^\//))),
   actions: Schema.Array(ProjectAction).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   magpieEndpoint: Schema.NullOr(Schema.String.check(Schema.isPattern(/^https?:\/\/\S+$/))).pipe(
@@ -1122,6 +1141,7 @@ export const defaultSettings: Settings = {
     tinyVmEnv: {},
     tinyVmSetupScript: "",
   },
+  sandboxes: defaultSandboxSettings,
   worktreeRoot: null,
   selfHostedRelay: null,
   actions: [],

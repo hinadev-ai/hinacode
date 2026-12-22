@@ -20,7 +20,7 @@ import { copy } from "@/lib/copy"
 import { refIcon } from "@/lib/workspace-ref"
 import { errorText } from "@/lib/error-text"
 import { openThread } from "@/lib/navigation"
-import { projectsByActivity } from "@/lib/projects"
+import { projectKindIcon, projectsByActivity } from "@/lib/projects"
 import { familyOf, beforeFirstHandshake, reportFailure } from "@/lib/remote"
 import { createThread } from "@/lib/start-thread"
 import { useDrafts } from "@/stores/drafts"
@@ -96,7 +96,10 @@ function NewThreadSheetBody({
     servers.find((candidate) => candidate.id === pickedServer) ??
     servers.find((candidate) => candidate.id === byActivity.find((item) => isConnected(item.environmentId))?.environmentId) ??
     servers[0]
-  const serverProjects = byActivity.filter((item) => item.environmentId === server?.id)
+  const projectsOn = (serverId: string | undefined) =>
+    byActivity.filter((item) => item.environmentId === serverId && item.kind !== "chats")
+  const serverProjects = projectsOn(server?.id)
+  const chats = projects.find((item) => item.environmentId === server?.id && item.kind === "chats")
   const project = serverProjects.find((item) => item.id === pickedProject) ?? serverProjects[0]
   const projectDraft = useProjectDraft(project, true, setError)
   const draftId = projectDraft?.id ?? Object.values(byId).find((thread) => isDraftOf(thread, project))?.id
@@ -120,15 +123,11 @@ function NewThreadSheetBody({
     dismiss()
   }
 
-  const start = async () => {
-    if (project === undefined) return
+  const openCreated = async (create: () => Promise<Thread>) => {
     setCreating(true)
     setError(null)
-    const pendingThread = projectDraft ?? createThread(project)
-    const edited = typed !== null || prompt !== ""
     try {
-      const thread = await pendingThread
-      if (edited) useDrafts.getState().setText(thread.id, prompt)
+      const thread = await create()
       dismiss()
       openThread(thread.id)
     } catch (cause) {
@@ -136,6 +135,23 @@ function NewThreadSheetBody({
     }
     setCreating(false)
   }
+
+  const start = (target: Project) =>
+    openCreated(async () => {
+      const thread = await (projectDraft ?? createThread(target))
+      if (typed !== null || prompt !== "") useDrafts.getState().setText(thread.id, prompt)
+      return thread
+    })
+
+  const startChat = (target: Project) =>
+    openCreated(async () => {
+      const thread = await createThread(target)
+      if (prompt === "") return thread
+      const drafts = useDrafts.getState()
+      drafts.setText(thread.id, withUnsent(prompt, drafts.byThreadId[thread.id] ?? ""))
+      if (draftId !== undefined) drafts.setText(draftId, "")
+      return thread
+    })
 
   const addProject = () => {
     dismiss()
@@ -171,7 +187,7 @@ function NewThreadSheetBody({
                     key={candidate.id}
                     label={candidate.name}
                     hint={server === undefined ? undefined : serverName(server)}
-                    icon="Folder"
+                    icon={projectKindIcon[candidate.kind]}
                     selected={candidate === project}
                     onPress={() => pickProject(candidate)}
                   />
@@ -181,7 +197,7 @@ function NewThreadSheetBody({
                     key={candidate.id}
                     label={serverName(candidate)}
                     hint={copy("mobile_new_thread_environment_projects", {
-                      count: String(byActivity.filter((item) => item.environmentId === candidate.id).length),
+                      count: String(projectsOn(candidate.id).length),
                     })}
                     icon={candidate.status === "connected" ? "Computer" : "CloudOff"}
                     selected={candidate === server}
@@ -230,7 +246,7 @@ function NewThreadSheetBody({
           aria-busy={creating}
           aria-disabled={!ready || creating}
           disabled={!ready || creating}
-          onPress={() => void start()}
+          onPress={() => project !== undefined && void start(project)}
           style={[styles.start, { backgroundColor: ready ? theme.primary : theme.disabled }]}
         >
           {creating ? (
@@ -254,6 +270,23 @@ function NewThreadSheetBody({
           style={[styles.promptInput, { color: theme.text }]}
         />
       </View>
+      {chats !== undefined && (
+        <GroupedCard inset={16}>
+          <Pressable
+            testID="new-thread-chat"
+            accessibilityRole="button"
+            accessibilityLabel={copy("new_chat")}
+            aria-disabled={creating || !isConnected(chats.environmentId)}
+            disabled={creating || !isConnected(chats.environmentId)}
+            onPress={() => void startChat(chats)}
+            style={({ pressed }) => [sheetStyles.option, pressed && { backgroundColor: theme.sheetRaised }]}
+          >
+            <Icon name={projectKindIcon.chats} size={20} color={theme.text} />
+            <Text style={[sheetStyles.optionLabel, styles.flex, { color: theme.text }]}>{copy("new_chat")}</Text>
+            <Icon name="ChevronRight" size={18} color={theme.textMuted} />
+          </Pressable>
+        </GroupedCard>
+      )}
       <GroupedCard inset={16}>
         {server !== undefined && (
           <ValueRow
@@ -282,7 +315,7 @@ function NewThreadSheetBody({
         ) : (
           <ValueRow
             testID="new-thread-project"
-            icon="Folder"
+            icon={projectKindIcon[project.kind]}
             label={copy("mobile_new_thread_project")}
             value={project.name}
             onPress={() => setPicking("project")}

@@ -41,7 +41,16 @@ describe("toPlanLimits", () => {
         },
       ],
       readAt,
+      plan: "Team",
     })
+  })
+
+  it("formats subscription types into short plan labels", () => {
+    expect(toPlanLimits({ ...teamAnswer, subscription_type: "max" }, readAt)?.plan).toBe("Max")
+    expect(toPlanLimits({ ...teamAnswer, subscription_type: "claude_max_20x_subscription" }, readAt)?.plan).toBe(
+      "Ultra",
+    )
+    expect(toPlanLimits({ ...teamAnswer, subscription_type: "pro" }, readAt)?.plan).toBe("Pro")
   })
 
   it("falls back to the fixed model windows without model_scoped and skips windows without utilization", () => {

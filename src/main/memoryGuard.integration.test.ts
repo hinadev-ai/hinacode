@@ -41,7 +41,7 @@ const machine = (name: string, files: Readonly<Record<string, string>>): MemoryF
     mkdirSync(dirname(join(dir, path)), { recursive: true })
     writeFileSync(join(dir, path), text)
   }
-  return { proc: join(dir, "proc"), cgroup: join(dir, "cgroup") }
+  return { proc: join(dir, "proc"), cgroup: join(dir, "cgroup"), run: join(dir, "run") }
 }
 
 describe("readMemory", () => {
@@ -61,6 +61,33 @@ describe("readMemory", () => {
       freeBytes: 10 * GIB,
       capacityBytes: 24 * GIB,
     })
+  })
+
+  it.each([
+    { name: "nothing once memory and swap are both past 90%", available: 1, swapFree: 0.5, free: 0 },
+    { name: "the swap above its last tenth while memory is past 90%", available: 1, swapFree: 3, free: 2 },
+    { name: "the memory above its last tenth while swap is full", available: 5, swapFree: 0, free: 3 },
+  ])("counts $name as free where systemd-oomd runs", async ({ name, available, swapFree, free }) => {
+    const files = machine(`oomd ${name}`, {
+      "proc/meminfo": meminfo({
+        total: 20 * MIB,
+        available: available * MIB,
+        swapTotal: 10 * MIB,
+        swapFree: swapFree * MIB,
+      }),
+      "run/systemd/oom/io.systemd.ManagedOOM": "",
+    })
+
+    expect(await readMemory(files)).toStrictEqual({ stalledPercent: 0, freeBytes: free * GIB, capacityBytes: 27 * GIB })
+  })
+
+  it("counts all free memory where systemd-oomd runs without swap, since it only acts on pressure there", async () => {
+    const files = machine("oomd without swap", {
+      "proc/meminfo": meminfo({ total: 20 * MIB, available: 1 * MIB }),
+      "run/systemd/oom/io.systemd.ManagedOOM": "",
+    })
+
+    expect(await readMemory(files)).toStrictEqual({ stalledPercent: 0, freeBytes: GIB, capacityBytes: 20 * GIB })
   })
 
   it("reads the room under a cgroup limit that allows no swap", async () => {
@@ -119,16 +146,31 @@ const signal = (pid: number | undefined, name: NodeJS.Signals | 0) => {
   }
 }
 
+const detachingAgentScript = (bytes: number) => `
+  const shell = require("node:child_process").spawn(
+    "sh",
+    ["-c", '"$0" -e "$1" & echo "tool $!"', process.execPath, ${JSON.stringify(toolScript(bytes))}],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  )
+  let output = ""
+  shell.stdout.on("data", (chunk) => {
+    output += chunk
+    if (output.includes("ready")) process.stdout.write(/tool \\d+/.exec(output)[0] + "\\n")
+  })
+  setInterval(() => {}, 1000)
+`
+
 const running: Array<ChildProcess> = []
 afterEach(() => {
   for (const agent of running.splice(0)) signal(agent.pid === undefined ? undefined : -agent.pid, "SIGKILL")
 })
 
-const startAgent = (toolBytes: number) =>
+const startAgent = (toolBytes: number, script = agentScript, env = process.env) =>
   new Promise<Agent>((resolve) => {
-    const agent = spawn(process.execPath, ["-e", agentScript(toolBytes)], {
+    const agent = spawn(process.execPath, ["-e", script(toolBytes)], {
       stdio: ["ignore", "pipe", "ignore"],
       detached: true,
+      env,
     })
     running.push(agent)
     const lines = (prefix: string) =>
@@ -205,6 +247,30 @@ describe.runIf(process.platform === "linux")("memoryGuard", () => {
       expect(state.aborted[1]?.threadId).toBe("light")
       expect(yield* Effect.promise(() => light!.toolExit)).toBe("SIGKILL")
       for (const release of unregister) release()
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect("kills a tool that left its agent's process tree", () =>
+    Effect.gen(function* () {
+      const agent = yield* Effect.promise(() =>
+        startAgent(160 * MIB, detachingAgentScript, { ...process.env, TMPDIR: join(root, "thread-tmp") }),
+      )
+      const unregister = registerAgentPid("detached", () => agent.process.pid)
+      const detached = (yield* Effect.promise(readProcesses)).find(({ pid }) => pid === agent.toolPid)
+      expect(detached?.parent).not.toBe(agent.process.pid)
+      const { state, guard, untilRead } = guarded({
+        stalledPercent: 0,
+        freeBytes: 20 * MIB,
+        capacityBytes: 400 * MIB,
+      })
+
+      yield* guard
+      yield* untilRead(1)
+      yield* Effect.promise(() => vi.waitFor(() => expect(state.aborted).toHaveLength(1), { timeout: 10_000 }))
+
+      expect(state.aborted[0]?.threadId).toBe("detached")
+      yield* Effect.promise(() => vi.waitFor(() => expect(isAlive(agent.toolPid)).toBe(false), { timeout: 10_000 }))
+      unregister()
     }).pipe(Effect.scoped),
   )
 

@@ -36,7 +36,8 @@ const linkMentions = (node: MdastNode) => {
       linkMentions(child)
       return [child]
     }
-    return mentionNodes(child.value ?? "")
+    const nodes = mentionNodes(child.value ?? "")
+    return nodes.some((node) => node.type === "mention") ? nodes : [child]
   })
 }
 

@@ -75,6 +75,7 @@ import { AntigravityProvider } from "../agents/antigravity/index.ts"
 import { SakanaProvider } from "../agents/sakana/index.ts"
 import { GrokProvider } from "../agents/grok/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
+import { connectionOf } from "../mcp/callLimit.ts"
 import { McpCredentials } from "../mcp/credentials.ts"
 import {
   AgentError,
@@ -304,6 +305,10 @@ export class AgentRunner extends Context.Service<
     readonly toolOutput: (call: ToolCallRef) => Effect.Effect<unknown, PersistenceError | NotFoundError>
     readonly listModels: (provider: ProviderId) => Effect.Effect<ReadonlyArray<ModelInfo>, AgentError>
     readonly limits: Effect.Effect<ReadonlyArray<AccountLimits>, PersistenceError>
+    readonly refreshLimits: (target?: {
+      readonly provider?: ProviderId
+      readonly accountId?: string | null
+    }) => Effect.Effect<ReadonlyArray<AccountLimits>, PersistenceError>
     readonly usage: (
       threadId: string,
     ) => Effect.Effect<ThreadUsage | null, AgentError | PersistenceError | NotFoundError>
@@ -527,6 +532,17 @@ const make = Effect.gen(function* () {
     timeToLive: Duration.minutes(1),
   })
 
+  const readAllLimits = Effect.gen(function* () {
+    const added = yield* accounts.list
+    const keys = Object.values(providers).flatMap(({ id }): ReadonlyArray<LimitsKey> => [
+      { provider: id, accountId: null },
+      ...added.filter((account) => account.provider === id).map((account) => ({ provider: id, accountId: account.id })),
+    ])
+    return yield* Effect.forEach(keys, (key) => Cache.get(cachedLimits, JSON.stringify(key)), {
+      concurrency: "unbounded",
+    })
+  })
+
   const turns = yield* FiberMap.make<string>()
   const deliveries = yield* FiberMap.make<string>()
   const busyThreads = new Set<string>()
@@ -740,7 +756,7 @@ const make = Effect.gen(function* () {
   ) =>
     Effect.gen(function* () {
       const [mcpServer, { experimental, autoCompactTokens }] = yield* Effect.all([
-        mcp.connectionFor(thread.id),
+        Effect.map(mcp.connectionFor(thread.id), (connection) => connectionOf(provider.id, connection)),
         settings.get,
       ])
       const input: SessionInput = {
@@ -1155,7 +1171,7 @@ const make = Effect.gen(function* () {
       const [home, environment, mcpServer, { experimental, autoCompactTokens }, startedAt] = yield* Effect.all([
         accounts.home(sameProvider ? thread.accountId : null),
         readEnvironment(thread, workspace),
-        mcp.connectionFor(threadId),
+        Effect.map(mcp.connectionFor(threadId), (connection) => connectionOf(request.provider, connection)),
         settings.get,
         nowIso,
       ])
@@ -2280,18 +2296,28 @@ const make = Effect.gen(function* () {
       return live?.type === "tool_call" && live.output !== undefined ? Effect.succeed(live.output) : persisted
     },
     listModels: (id) => providers[id].listModels,
-    limits: Effect.gen(function* () {
-      const added = yield* accounts.list
-      const keys = Object.values(providers).flatMap(({ id }): ReadonlyArray<LimitsKey> => [
-        { provider: id, accountId: null },
-        ...added
-          .filter((account) => account.provider === id)
-          .map((account) => ({ provider: id, accountId: account.id })),
-      ])
-      return yield* Effect.forEach(keys, (key) => Cache.get(cachedLimits, JSON.stringify(key)), {
-        concurrency: "unbounded",
-      })
-    }),
+    limits: readAllLimits,
+    refreshLimits: (target) =>
+      Effect.gen(function* () {
+        if (target?.provider !== undefined) {
+          if (target.accountId !== undefined) {
+            const key: LimitsKey = { provider: target.provider, accountId: target.accountId }
+            yield* Cache.invalidate(cachedLimits, JSON.stringify(key))
+          } else {
+            const added = yield* accounts.list
+            const keys: ReadonlyArray<LimitsKey> = [
+              { provider: target.provider, accountId: null },
+              ...added
+                .filter((account) => account.provider === target.provider)
+                .map((account) => ({ provider: target.provider!, accountId: account.id })),
+            ]
+            yield* Effect.forEach(keys, (key) => Cache.invalidate(cachedLimits, JSON.stringify(key)))
+          }
+        } else {
+          yield* Cache.invalidateAll(cachedLimits)
+        }
+        return yield* readAllLimits
+      }),
     usage: (threadId) =>
       Effect.gen(function* () {
         const thread = yield* threads.get(threadId)

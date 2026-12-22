@@ -32,6 +32,7 @@ import * as Secrets from "../Secrets.ts"
 import * as Settings from "../Settings.ts"
 import { layer as boatLayer } from "../boat/Boat.ts"
 import { API_KEY, withFake } from "../boat/testing.ts"
+import { Projects } from "../Projects.ts"
 import { Sandboxes, layer as sandboxesLayer } from "./Sandboxes.ts"
 
 vi.mock("electron", () => ({
@@ -360,7 +361,11 @@ describe("Sandboxes relay integration", () => {
 
         const desktopLayer = sandboxesLayer({}).pipe(
           Layer.provide(
-            Layer.mergeAll(boatLayer({ BOAT_API_KEY: API_KEY, BOAT_API_BASE: fake.baseUrl }), rewrittenEnvironments),
+            Layer.mergeAll(
+              boatLayer({ BOAT_API_KEY: API_KEY, BOAT_API_BASE: fake.baseUrl }),
+              rewrittenEnvironments,
+              Layer.succeed(Projects, {} as typeof Projects.Service),
+            ),
           ),
           Layer.provideMerge(desktopBase),
         )

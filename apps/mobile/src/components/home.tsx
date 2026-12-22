@@ -12,6 +12,7 @@ import { SectionLabel, ThreadRow } from "@/components/thread-row"
 import { resetThreadFilter, ThreadFilterPill } from "@/components/thread-filter"
 import { SearchResults } from "@/components/thread-search"
 import { Button, EmptyState, IconButton, Notice, type Tab, UnderlineTabs } from "@/components/ui"
+import { UsageSheet } from "@/components/usage-sheet"
 import { cssEase, duration, listEntering, listExiting, listLayout } from "@/constants/motion"
 import { HIT, radius } from "@/constants/theme"
 import { useActiveSignal, useThreadsActive } from "@/hooks/use-active"
@@ -23,6 +24,7 @@ import { errorText } from "@/lib/error-text"
 import { homeStatus } from "@/lib/home-status"
 import { openThread } from "@/lib/navigation"
 import type { HomeTab } from "@/lib/preferences"
+import { projectKindIcon } from "@/lib/projects"
 import { createThread } from "@/lib/start-thread"
 import { withinFilter } from "@/lib/thread-filter"
 import { usePreferences } from "@/stores/preferences"
@@ -37,8 +39,15 @@ import {
 } from "@/stores/threads"
 
 export function HomeActions({ onNewThread }: { onNewThread: () => void }) {
+  const [usageOpen, setUsageOpen] = useState(false)
   return (
     <View style={styles.actions}>
+      <IconButton
+        testID="usage-button"
+        icon="RiProgress4Line"
+        accessibilityLabel={copy("usage_title")}
+        onPress={() => setUsageOpen(true)}
+      />
       <IconButton
         testID="pull-requests-button"
         icon="RiGitPullRequestLine"
@@ -57,6 +66,7 @@ export function HomeActions({ onNewThread }: { onNewThread: () => void }) {
         accessibilityLabel={copy("mobile_settings_title")}
         onPress={() => router.dismissTo("/settings")}
       />
+      <UsageSheet open={usageOpen} onClose={() => setUsageOpen(false)} />
     </View>
   )
 }
@@ -503,7 +513,7 @@ function ProjectHeader({ project, open, onToggle }: { project: Project; open: bo
           <Rotate turned={open}>
             <Icon name="ChevronRight" size={16} color={theme.textMuted} />
           </Rotate>
-          <Icon name="Folder" size={16} color={theme.textMuted} />
+          <Icon name={projectKindIcon[project.kind]} size={16} color={theme.textMuted} />
           <Text numberOfLines={1} style={[styles.projectName, { color: theme.text }]}>
             {project.name}
           </Text>

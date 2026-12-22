@@ -129,6 +129,7 @@ Then("the completed Markdown exactly matches its full snapshot", async ({ app })
   const rendered = article(app.page)
   await expect(rendered).toHaveAttribute("aria-busy", "false")
   await expect(rendered.locator("figure:has(figcaption span:not(:empty)) pre > code:not(:has(span))")).toHaveCount(0)
+  await expect(rendered.locator("[data-fresh]")).toHaveCount(0)
   const html = await renderedHtml(app.page)
   const snapshot: Message = {
     ...stream.message,
@@ -184,8 +185,10 @@ When("I type, scroll and resize while the agent streams many Markdown blocks", a
     const box = await viewport.boundingBox()
     if (!box) throw new Error("transcript viewport has no bounds")
     await app.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-    await app.page.mouse.wheel(0, -100_000)
-    await expect.poll(() => viewport.evaluate((node) => node.scrollTop)).toBeLessThan(10)
+    await expect(async () => {
+      await app.page.mouse.wheel(0, -100_000)
+      await expect.poll(() => viewport.evaluate((node) => node.scrollTop), { timeout: 1000 }).toBeLessThan(10)
+    }).toPass()
     stream.readingPosition = await viewport.evaluate((node) => node.scrollTop)
     await app.page.setViewportSize({ width: 1280, height: 760 })
     await production

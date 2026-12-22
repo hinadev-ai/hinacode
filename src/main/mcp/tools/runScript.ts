@@ -1,7 +1,14 @@
 import { Context, Effect, Option, Predicate, Schema } from "effect"
 import { McpSchema, McpServer, Toolkit } from "effect/ai"
 import { DEFAULT_LIMITS, type FailureReason, type HostFunction, runScript, withTimeout } from "@hinacode/sandbox"
-import { RUN_AGENT_TOOL, RUN_SCRIPT_TIMEOUT_MINUTES, RUN_SCRIPT_TOOL, WAIT_AGENT_TOOL } from "../../../shared/agent.ts"
+import {
+  RUN_AGENT_TOOL,
+  RUN_SCRIPT_TIMEOUT_MINUTES,
+  RUN_SCRIPT_TOOL,
+  WAIT_AGENT_TOOL,
+  WAIT_CALL_TOOL,
+} from "../../../shared/agent.ts"
+import { InScript } from "../callLimit.ts"
 import * as McpTool from "./tool.ts"
 
 const SCRIPT_LIMITS = { timeoutMs: RUN_SCRIPT_TIMEOUT_MINUTES * 60_000, callTimeoutMs: 2 * 60_000 }
@@ -9,6 +16,8 @@ const SCRIPT_LIMITS = { timeoutMs: RUN_SCRIPT_TIMEOUT_MINUTES * 60_000, callTime
 const WAITS_UNTIL_DEADLINE = new Set([
   RUN_AGENT_TOOL,
   WAIT_AGENT_TOOL,
+  WAIT_CALL_TOOL,
+  "create_thread",
   "wait_for_thread",
   "request_secret",
   "review_changes",
@@ -92,6 +101,7 @@ export const scriptToolsLayer = ScriptTools.toLayer(
                       .pipe(
                         Effect.flatMap(scriptValue),
                         Effect.provideService(McpSchema.McpServerClient, client.value),
+                        Effect.provideService(InScript, true),
                       ),
                     { signal },
                   )

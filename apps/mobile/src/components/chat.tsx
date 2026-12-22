@@ -19,6 +19,7 @@ import {
   ActivityIndicator,
   FlatList,
   type HostInstance,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -33,6 +34,7 @@ import { Composer } from "@/components/composer"
 import { GlassFill, liquidGlass } from "@/components/glass"
 import { Icon } from "@/components/icon"
 import { Markdown } from "@/components/markdown"
+import { MessageMenu } from "@/components/message-menu"
 import { FadeIn, LiveDot, PressableScale, Pulse, Rotate } from "@/components/motion"
 import { ActivityTray } from "@/components/activity-tray"
 import { SubagentCall } from "@/components/subagents"
@@ -52,6 +54,7 @@ import {
   PostedQuestionsCard,
   QuestionRequestCard,
   SecretCard,
+  SetupFailedCallout,
   UsageLimitCallout,
   useAction,
   VmHandOverCard,
@@ -60,7 +63,7 @@ import { handOverRequest, useThreadVm } from "@/lib/vm"
 import { loadHistoryAtom, useMessages } from "@/stores/messages"
 import { useQuestionDraft } from "@/stores/question-drafts"
 import { loadSubagentsAtom } from "@/stores/subagents"
-import { useThreadRoot } from "@/stores/threads"
+import { useThreadRoot, useThreads } from "@/stores/threads"
 
 const CARD_PADDING = 12
 const TRANSCRIPT_PADDING = 16
@@ -271,7 +274,12 @@ export function Chat({
     },
   }))
   const handOver = handOverRequest(useThreadVm(thread.id))
+  const failedSetup = useThreads((state) => {
+    const worktree = thread.worktreeId === null ? undefined : state.worktrees[thread.worktreeId]
+    return worktree?.status === "failed" ? worktree : undefined
+  })
   const hasRequests =
+    failedSetup !== undefined ||
     handOver !== undefined ||
     thread.status === "interrupted" ||
     thread.usageLimit !== null ||
@@ -390,6 +398,7 @@ export function Chat({
             style={[styles.requests, chatHeight > 0 && { maxHeight: chatHeight * REQUESTS_MAX_SHARE }]}
             contentContainerStyle={styles.requestList}
           >
+            {failedSetup !== undefined && <SetupFailedCallout key={failedSetup.id} worktree={failedSetup} />}
             {handOver !== undefined && <VmHandOverCard threadId={thread.id} request={handOver} />}
             {thread.status === "interrupted" && <InterruptedCallout key={thread.id} thread={thread} />}
             {thread.usageLimit !== null && (
@@ -603,7 +612,6 @@ function MessageView({
   revealQuery: string | undefined
   waitingOnUser: boolean
 }) {
-  const theme = useTheme()
   if (message.role !== "user") {
     return (
       <AssistantMessage
@@ -614,6 +622,16 @@ function MessageView({
         waitingOnUser={waitingOnUser}
       />
     )
+  }
+  return <UserMessage message={message} />
+}
+
+function UserMessage({ message }: { message: Message }) {
+  const theme = useTheme()
+  const [menuOpen, setMenuOpen] = useState(false)
+  const openMenu = () => {
+    selectionTap()
+    setMenuOpen(true)
   }
   const attachments = message.parts.flatMap((part) => (part.type === "attachment" ? [part.attachment] : []))
   const bodyParts = message.parts.filter(
@@ -629,17 +647,27 @@ function MessageView({
               attachment={attachment}
               threadId={message.threadId}
               compact={attachments.length > 1}
+              onLongPress={openMenu}
             />
           ))}
         </View>
       )}
       {bodyParts.length > 0 && (
-        <View style={[styles.user, { backgroundColor: theme.surface }]}>
+        <Pressable
+          testID="user-message"
+          accessibilityHint={copy("message_rewind_title")}
+          accessibilityActions={[{ name: "longpress" }]}
+          onAccessibilityAction={() => setMenuOpen(true)}
+          onPress={Platform.OS === "web" ? openMenu : undefined}
+          onLongPress={openMenu}
+          style={[styles.user, { backgroundColor: theme.surface }]}
+        >
           {bodyParts.map((part, index) => (
-            <PartView key={index} part={part} threadId={message.threadId} />
+            <PartView key={index} part={part} threadId={message.threadId} selectable={false} />
           ))}
-        </View>
+        </Pressable>
       )}
+      {menuOpen && <MessageMenu message={message} open onClose={() => setMenuOpen(false)} />}
     </View>
   )
 }
@@ -858,12 +886,20 @@ function ReplyText({
   return <Markdown text={revealed} streaming={streaming} root={root} threadId={threadId} gutter={TRANSCRIPT_PADDING} />
 }
 
-function PartView({ part, threadId }: { part: MessagePart; threadId: string }) {
+function PartView({
+  part,
+  threadId,
+  selectable = true,
+}: {
+  part: MessagePart
+  threadId: string
+  selectable?: boolean
+}) {
   const theme = useTheme()
   switch (part.type) {
     case "text":
       return (
-        <Text selectable style={[styles.text, { color: theme.text }]}>
+        <Text selectable={selectable} style={[styles.text, { color: theme.text }]}>
           {part.text}
         </Text>
       )

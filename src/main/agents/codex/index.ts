@@ -561,7 +561,7 @@ const make = Effect.gen(function* () {
                 hinacode: {
                   url: input.mcpServer.url,
                   http_headers: input.mcpServer.headers,
-                  tool_timeout_sec: MCP_TOOL_TIMEOUT_SECONDS,
+                  tool_timeout_sec: MCP_TOOL_TIMEOUT_SECONDS.codex,
                 },
               },
             },
@@ -1083,27 +1083,41 @@ const make = Effect.gen(function* () {
   } satisfies AgentProvider
 })
 
-const planNames: Partial<Record<PlanType, string>> = {
+const planNames: Readonly<Record<string, string>> = {
   free: "Free",
   go: "Go",
   plus: "Plus",
+  prolite: "Pro 100",
   pro: "Pro",
+  promax: "Pro 500",
   team: "Team",
+  self_serve_business_prolite: "Business Premium",
+  self_serve_business_usage_based: "Business",
   business: "Business",
+  ent26: "Enterprise",
+  enterprise_cbp_automation: "Enterprise",
+  enterprise_cbp_usage_based: "Enterprise",
   enterprise: "Enterprise",
   edu: "Edu",
+  edu_plus: "Edu",
+  edu_pro: "Edu",
 }
 
-const planName = (plan: PlanType) =>
-  plan === "unknown"
-    ? null
-    : `ChatGPT ${
-        planNames[plan] ??
-        plan
-          .split("_")
-          .map((word) => word[0]?.toUpperCase() + word.slice(1))
-          .join(" ")
-      }`
+const shortPlanName = (plan: string | null | undefined): string | undefined => {
+  if (plan == null || plan === "unknown") return undefined
+  return (
+    planNames[plan] ??
+    plan
+      .split("_")
+      .map((word) => word[0]?.toUpperCase() + word.slice(1))
+      .join(" ")
+  )
+}
+
+const planName = (plan: PlanType) => {
+  const short = shortPlanName(plan)
+  return short === undefined ? null : `ChatGPT ${short}`
+}
 
 const toAccount = (account: GetAccountResponse["account"]): AgentAccount => {
   switch (account?.type) {
@@ -1120,6 +1134,7 @@ const toAccount = (account: GetAccountResponse["account"]): AgentAccount => {
 
 const SESSION_MINUTES = 5 * 60
 const WEEK_MINUTES = 7 * 24 * 60
+const MONTH_MINUTES = 30 * 24 * 60
 
 const toLimitWindow = (window: RateLimitWindow | null): ReadonlyArray<LimitWindow> => {
   const minutes = window?.windowDurationMins ?? null
@@ -1131,7 +1146,9 @@ const toLimitWindow = (window: RateLimitWindow | null): ReadonlyArray<LimitWindo
           ? { kind: "session" }
           : minutes === WEEK_MINUTES
             ? { kind: "weekly" }
-            : { kind: "minutes", minutes },
+            : minutes >= MONTH_MINUTES
+              ? { kind: "monthly" }
+              : { kind: "minutes", minutes },
       usedPercent: window.usedPercent,
       resetsAt: window.resetsAt === null ? null : new Date(window.resetsAt * 1000).toISOString(),
     },
@@ -1140,7 +1157,25 @@ const toLimitWindow = (window: RateLimitWindow | null): ReadonlyArray<LimitWindo
 
 const toPlanLimits = (response: GetAccountRateLimitsResponse, readAt: string): PlanLimits => {
   const snapshot = response.rateLimitsByLimitId?.["codex"] ?? response.rateLimits
-  return { windows: [...toLimitWindow(snapshot.primary), ...toLimitWindow(snapshot.secondary)], readAt }
+  const plan = shortPlanName(snapshot.planType)
+  const individual: ReadonlyArray<LimitWindow> =
+    snapshot.individualLimit != null
+      ? [
+          {
+            window: { kind: "monthly" },
+            usedPercent: Math.min(100, Math.max(0, 100 - snapshot.individualLimit.remainingPercent)),
+            resetsAt:
+              snapshot.individualLimit.resetsAt === null
+                ? null
+                : new Date(snapshot.individualLimit.resetsAt * 1000).toISOString(),
+          },
+        ]
+      : []
+  return {
+    windows: [...toLimitWindow(snapshot.primary), ...toLimitWindow(snapshot.secondary), ...individual],
+    readAt,
+    ...(plan !== undefined ? { plan } : {}),
+  }
 }
 
 export class CodexProvider extends Context.Service<CodexProvider, AgentProvider>()("hinacode/CodexProvider") {

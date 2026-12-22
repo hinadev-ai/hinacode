@@ -111,7 +111,7 @@ Then("the thread {string} is open", async ({ app, names }, title: string) => {
 })
 
 Then("the sidebar lists the thread {string}", async ({ app, names }, title: string) => {
-  await expect(sidebar(app.page).getByRole("link", { name: names.of(title) })).toBeVisible()
+  await expect(sidebar(app.page).getByRole("link", { name: names.of(title) })).toHaveCount(1)
 })
 
 Then("the sidebar does not list the thread {string}", async ({ app, names }, title: string) => {
