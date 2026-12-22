@@ -5,9 +5,10 @@ import { Image, Platform } from "react-native"
 import { SvgXml } from "react-native-svg"
 import { Effect, Option } from "effect"
 import { Atom, AsyncResult } from "effect/reactivity"
-import { Icon, type IconName } from "@/components/icon"
+import { Icon } from "@/components/icon"
 import { useTheme } from "@/hooks/use-theme"
 import { request, type RpcError } from "@/lib/connection"
+import { projectKindIcon } from "@/lib/projects"
 import { beforeFirstHandshake, familyOf } from "@/lib/remote"
 
 const projectIcon = familyOf((projectId: string) =>
@@ -21,8 +22,6 @@ const projectIcon = familyOf((projectId: string) =>
 
 const useProjectIcon = (projectId: string): string | null =>
   AsyncResult.getOrElse(useAtomValue(projectIcon(projectId)), () => null)
-
-export const projectKindIcon: Record<ProjectKind, IconName> = { folder: "Folder", chats: "Chat", bot: "Robot" }
 
 export function ProjectIcon({ projectId, kind, size }: { projectId: string; kind: ProjectKind; size: number }) {
   const theme = useTheme()
