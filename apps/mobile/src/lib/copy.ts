@@ -10,6 +10,7 @@ type Key = Extract<
   | `mobile_${string}`
   | `message_rewind_${string}`
   | `rewind_${string}`
+  | `panel_setup_${string}`
   | `tool_own_${string}`
   | `tool_verb_${string}`
   | `tool_todos_${string}`
@@ -31,6 +32,8 @@ type Key = Extract<
   | "tool_kind_tool_search"
   | "tool_kind_mcp"
   | "composer_todos_progress"
+  | `bots_reset${string}`
+  | "common_undo"
   | "new_chat"
 >
 

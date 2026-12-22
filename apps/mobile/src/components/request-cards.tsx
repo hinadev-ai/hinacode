@@ -6,12 +6,12 @@ import type {
   QuestionRequest,
   SecretRequest,
 } from "@shared/agent.ts"
-import type { Thread } from "@shared/domain.ts"
+import type { Thread, Worktree } from "@shared/domain.ts"
 import { resetHasPassed, type UsageLimit } from "@shared/limits.ts"
 import { answerText } from "@shared/questions.ts"
 import { router } from "expo-router"
-import { type ReactNode, useState } from "react"
-import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native"
+import { type ReactNode, useRef, useState } from "react"
+import { Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, TextInput, View } from "react-native"
 import { Icon } from "@/components/icon"
 import { Disclosure, FadeIn, PressableScale, Rotate } from "@/components/motion"
 import { Button, CopyButton } from "@/components/ui"
@@ -24,6 +24,7 @@ import { approvalCommand } from "@/lib/approval-command"
 import { call } from "@/lib/connection"
 import { copy, locale } from "@/lib/copy"
 import { errorText } from "@/lib/error-text"
+import { logTail } from "@/lib/log-tail"
 import { motion } from "@/lib/motion"
 import { relativeTime } from "@/lib/relative-time"
 import {
@@ -435,6 +436,62 @@ export function InterruptedCallout({ thread, header }: { thread: Thread; header?
   )
 }
 
+const SETUP_TAIL_LINES = 20
+const SETUP_TAIL_CHARS = 2000
+const ERROR_LINES = 6
+
+export function SetupFailedCallout({ worktree }: { worktree: Worktree }) {
+  const theme = useTheme()
+  const { busy, error, run } = useAction()
+  const log = useRef<ScrollViewInstance>(null)
+  const tail = logTail(worktree.setupLog, SETUP_TAIL_LINES, SETUP_TAIL_CHARS)
+  const retry = () => void run(() => call("worktrees.retrySetup", { id: worktree.id }))
+  return (
+    <Ticket testID="setup-failed" accessibilityRole="summary" ageBar={false}>
+      <View style={styles.cardHeading}>
+        <Icon name="Warning" size={16} color={theme.danger} />
+        <Text accessibilityRole="header" {...subheading} style={[styles.headLabel, styles.shrink, { color: theme.danger }]}>
+          {copy("panel_setup_failed")}
+        </Text>
+      </View>
+      {tail !== "" && (
+        <View style={[styles.command, { backgroundColor: theme.surface }]}>
+          <ScrollView
+            ref={log}
+            nestedScrollEnabled
+            accessibilityLabel={copy("panel_setup_log")}
+            style={[styles.commandBody, styles.setupLog]}
+            onContentSizeChange={() => log.current?.scrollToEnd({ animated: false })}
+          >
+            <Text selectable style={[styles.logText, { color: theme.text }]}>
+              {tail}
+            </Text>
+          </ScrollView>
+        </View>
+      )}
+      <Button
+        testID="setup-retry"
+        label={copy("panel_setup_retry")}
+        icon="Refresh"
+        variant="primary"
+        busy={busy}
+        onPress={retry}
+        style={styles.pillButton}
+      />
+      {error !== null && (
+        <Text
+          accessibilityRole="alert"
+          accessibilityLiveRegion="assertive"
+          numberOfLines={ERROR_LINES}
+          style={[styles.cardNote, { color: theme.danger }]}
+        >
+          {error}
+        </Text>
+      )}
+    </Ticket>
+  )
+}
+
 export function QuestionRequestCard({
   request,
   header,
@@ -684,6 +741,8 @@ const styles = StyleSheet.create({
   },
   commandBody: { flex: 1, minWidth: 0 },
   commandText: { fontFamily: mono, fontSize: 14, lineHeight: 20 },
+  setupLog: { maxHeight: 160 },
+  logText: { fontFamily: mono, fontSize: 12, lineHeight: 17 },
   decision: { flexDirection: "row", alignItems: "center", gap: 10 },
   deny: {
     width: DECISION_HEIGHT,

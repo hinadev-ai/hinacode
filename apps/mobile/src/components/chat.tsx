@@ -54,6 +54,7 @@ import {
   PostedQuestionsCard,
   QuestionRequestCard,
   SecretCard,
+  SetupFailedCallout,
   UsageLimitCallout,
   useAction,
   VmHandOverCard,
@@ -62,7 +63,7 @@ import { handOverRequest, useThreadVm } from "@/lib/vm"
 import { loadHistoryAtom, useMessages } from "@/stores/messages"
 import { useQuestionDraft } from "@/stores/question-drafts"
 import { loadSubagentsAtom } from "@/stores/subagents"
-import { useThreadRoot } from "@/stores/threads"
+import { useThreadRoot, useThreads } from "@/stores/threads"
 
 const CARD_PADDING = 12
 const TRANSCRIPT_PADDING = 16
@@ -273,7 +274,12 @@ export function Chat({
     },
   }))
   const handOver = handOverRequest(useThreadVm(thread.id))
+  const failedSetup = useThreads((state) => {
+    const worktree = thread.worktreeId === null ? undefined : state.worktrees[thread.worktreeId]
+    return worktree?.status === "failed" ? worktree : undefined
+  })
   const hasRequests =
+    failedSetup !== undefined ||
     handOver !== undefined ||
     thread.status === "interrupted" ||
     thread.usageLimit !== null ||
@@ -392,6 +398,7 @@ export function Chat({
             style={[styles.requests, chatHeight > 0 && { maxHeight: chatHeight * REQUESTS_MAX_SHARE }]}
             contentContainerStyle={styles.requestList}
           >
+            {failedSetup !== undefined && <SetupFailedCallout key={failedSetup.id} worktree={failedSetup} />}
             {handOver !== undefined && <VmHandOverCard threadId={thread.id} request={handOver} />}
             {thread.status === "interrupted" && <InterruptedCallout key={thread.id} thread={thread} />}
             {thread.usageLimit !== null && (
