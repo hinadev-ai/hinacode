@@ -147,8 +147,11 @@ export const make = (memory: Effect.Effect<Memory>) =>
           })
       })
 
-    const onOrigin = (target: CheckoutTarget): CheckoutTarget =>
-      target._tag === "branch" ? { ...target, ref: `origin/${target.ref.replace(/^origin\//, "")}` } : target
+    const inFreshClone = ({ mode, target }: WorkspaceChoice, forksBranch: boolean): WorkspaceChoice => {
+      if (target._tag !== "branch") return { mode, target }
+      const name = target.ref.replace(/^origin\//, "")
+      return { mode, target: { ...target, ref: forksBranch ? `origin/${name}` : name } }
+    }
 
     const secretsOf = (threadId: string) =>
       Effect.gen(function* () {
@@ -188,9 +191,12 @@ export const make = (memory: Effect.Effect<Memory>) =>
         const chosen: WorkspaceChoice | undefined =
           workspace ?? (races || branch === null ? undefined : { mode: "local", target: toCheckoutTarget(branch) })
         if (chosen !== undefined) yield* requireOnGitHub(thread.projectId, chosen.target)
+        const forksBranch = races || chosen?.mode === "worktree"
+        const there = chosen && inFreshClone(chosen, forksBranch)
         const { provider, model, effort, fastMode, accessMode } = thread
         const moved = yield* sandboxes.draftThread({
           projectId: thread.projectId,
+          branch: !forksBranch && there?.target._tag === "branch" ? there.target.ref : null,
           options: { provider, model, effort, fastMode, accessMode },
           secrets: yield* secretsOf(threadId),
           files: yield* Effect.forEach(files, (attachment) =>
@@ -200,11 +206,7 @@ export const make = (memory: Effect.Effect<Memory>) =>
         yield* secrets
           .clearUnder(threadSecretPrefix(threadId))
           .pipe(Effect.catch((error) => Effect.logWarning("could not clear a placed draft's secrets", error)))
-        const forksBranch = races || chosen?.mode === "worktree"
-        return {
-          ...moved,
-          workspace: chosen && forksBranch ? { ...chosen, target: onOrigin(chosen.target) } : chosen,
-        }
+        return { ...moved, workspace: there }
       })
 
     return Placement.of({ decide, requireMemory, admitDraft, place })

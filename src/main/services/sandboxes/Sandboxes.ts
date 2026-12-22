@@ -51,6 +51,7 @@ import {
 } from "./hosts.ts"
 import { type SandboxRecord, SandboxRecords } from "./records.ts"
 import { type KeeperError, SandboxKeeper } from "./SandboxKeeper.ts"
+import { branchScript } from "./branchScript.ts"
 import { WORK_CHECK_TIMEOUT_SECONDS, workCheckLines, workCheckScript } from "./workCheck.ts"
 import { DEV_PACKAGE_PATH, type MachineRelay, machineScript } from "./machineScript.ts"
 
@@ -61,6 +62,7 @@ export class SandboxMachineError extends Schema.TaggedError<SandboxMachineError>
 
 const PROVIDERS: ReadonlyArray<SandboxProvider> = ["boat", "instabox"]
 const MACHINE_SCRIPT_TIMEOUT_SECONDS = 300
+const BRANCH_TIMEOUT_SECONDS = 60
 const OUTPUT_TAIL_CHARS = 600
 const LINK_POLL_INTERVAL = Duration.millis(500)
 const LINK_DISCOVER_DEADLINE = Duration.seconds(15)
@@ -74,6 +76,7 @@ export interface CloudThreadStart {
 
 export interface CloudDraftStart {
   readonly projectId: string
+  readonly branch: string | null
   readonly options: Pick<Thread, "provider" | "model" | "effort" | "fastMode" | "accessMode">
   readonly secrets: ReadonlyArray<{ readonly name: string; readonly value: string }>
   readonly files: ReadonlyArray<{ readonly attachment: Attachment; readonly dataUrl: string }>
@@ -412,10 +415,20 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         ),
       )
 
+    const switchTo = (host: AnyHost, id: string, folder: string, branch: string) =>
+      Effect.gen(function* () {
+        const { exitCode, stderr } = yield* host.exec(id, branchScript(folder, branch), BRANCH_TIMEOUT_SECONDS)
+        if (exitCode !== 0)
+          return yield* new SandboxMachineError({
+            message: `The sandbox could not check out "${branch}" as it is on GitHub.\n${stderr.trim().slice(-OUTPUT_TAIL_CHARS)}`,
+          })
+      })
+
     const onThreadMachine = <A, E>(
       input: SandboxThread,
       projectId: string | null,
       begin: (machine: Environment, projectId: string) => Effect.Effect<A, E>,
+      branch: string | null = null,
     ) =>
       Effect.gen(function* () {
         const [owner = "", name = ""] = input.repository.split("/")
@@ -447,6 +460,7 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         )
         // FIXME: a snapshot can already hold the repository, and `projects.clone` then leaves it as old as the snapshot
         yield* forwarded(environment.id, { method: "projects.fetch", payload: { id: project.id } }, Option.some)
+        if (branch !== null) yield* switchTo(host, id, repository.name, branch)
         const baseline = yield* templateWork(host, id)
         yield* Fiber.join(linked)
         const begun = yield* begin(environment, project.id)
@@ -474,45 +488,49 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         }
       })
 
-    const draftThread = ({ projectId, options: thread, files, secrets }: CloudDraftStart) =>
+    const draftThread = ({ projectId, branch, options: thread, files, secrets }: CloudDraftStart) =>
       Effect.flatMap(fromTemplate(projectId), (input) =>
-        onThreadMachine(input, projectId, (machine, remoteProject) =>
-          Effect.gen(function* () {
-            const draft = yield* forwarded(
-              machine.id,
-              { method: "threads.draft", payload: { projectId: remoteProject } },
-              decodeThread,
-            )
-            const updated = yield* forwarded(
-              machine.id,
-              { method: "threads.update", payload: { id: draft.id, ...thread } },
-              decodeThread,
-            )
-            yield* Effect.forEach(
-              secrets,
-              ({ name, value }) =>
-                forwarded(
-                  machine.id,
-                  { method: "secrets.attach", payload: { threadId: draft.id, name, value } },
-                  Option.some,
+        onThreadMachine(
+          input,
+          projectId,
+          (machine, remoteProject) =>
+            Effect.gen(function* () {
+              const draft = yield* forwarded(
+                machine.id,
+                { method: "threads.draft", payload: { projectId: remoteProject } },
+                decodeThread,
+              )
+              const updated = yield* forwarded(
+                machine.id,
+                { method: "threads.update", payload: { id: draft.id, ...thread } },
+                decodeThread,
+              )
+              yield* Effect.forEach(
+                secrets,
+                ({ name, value }) =>
+                  forwarded(
+                    machine.id,
+                    { method: "secrets.attach", payload: { threadId: draft.id, name, value } },
+                    Option.some,
+                  ),
+                { discard: true },
+              )
+              const attachments = yield* Effect.forEach(files, ({ attachment, dataUrl }) =>
+                Effect.map(
+                  forwarded(
+                    machine.id,
+                    {
+                      method: "attachments.stage",
+                      payload: { threadId: draft.id, source: { dataUrl, name: attachment.name } },
+                    },
+                    decodeAttachment,
+                  ),
+                  (staged) => ({ ...attachment, ...staged }),
                 ),
-              { discard: true },
-            )
-            const attachments = yield* Effect.forEach(files, ({ attachment, dataUrl }) =>
-              Effect.map(
-                forwarded(
-                  machine.id,
-                  {
-                    method: "attachments.stage",
-                    payload: { threadId: draft.id, source: { dataUrl, name: attachment.name } },
-                  },
-                  decodeAttachment,
-                ),
-                (staged) => ({ ...attachment, ...staged }),
-              ),
-            )
-            return { thread: updated, attachments }
-          }),
+              )
+              return { thread: updated, attachments }
+            }),
+          branch,
         ),
       )
 

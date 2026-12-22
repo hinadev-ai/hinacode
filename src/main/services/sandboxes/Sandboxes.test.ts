@@ -514,6 +514,27 @@ describe("Sandboxes on boat", () => {
     })
   })
 
+  it("puts a draft's branch on its pushed commit before the thread begins, or removes the sandbox", async () => {
+    await withFake(async (fake) => {
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      const start = { projectId: "local-app", branch: "feat/login", secrets: [], files: [] }
+      const options = {
+        provider: "claude",
+        model: "claude-opus-5-5",
+        effort: null,
+        fastMode: false,
+        accessMode: "full",
+      } as const
+      const { result, cloud } = await runSandboxes(boatEnv(fake), (sandboxes) => {
+        fake.answerScript("git switch", "", 1)
+        return Effect.flip(sandboxes.draftThread({ ...start, options }))
+      })
+      expect(result.message).toContain('could not check out "feat/login"')
+      expect(cloud.forwarded.map(({ method }) => method)).toEqual(["projects.clone", "projects.fetch"])
+      expect(fake.sandboxIds()).toEqual([])
+    })
+  })
+
   it("removes a thread sandbox that came without the account's logins, and names its snapshot", async () => {
     await withFake(async (fake) => {
       fake.withholdLogins()

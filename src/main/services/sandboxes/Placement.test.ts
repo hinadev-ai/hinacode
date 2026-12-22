@@ -197,6 +197,7 @@ describe("a draft that is about to start", () => {
         expect(world.drafts).toMatchObject([
           {
             projectId: "app",
+            branch: "feat/login",
             options: { provider: "codex", model: "gpt-6.3-astra", effort: "high" },
             secrets: [{ name: "API_KEY", value: `value of ${threadSecretPrefix(draft.id)}API_KEY` }],
           },
@@ -237,6 +238,7 @@ describe("a draft that is about to start", () => {
         const onOrigin = { _tag: "branch", ref: "origin/feat/login" }
         const worktree = yield* placement.place({ ...start, workspace: { mode: "worktree", target } })
         expect(worktree.workspace).toEqual({ mode: "worktree", target: onOrigin })
+        expect(world.drafts.at(-1)?.branch).toBeNull()
         const race = yield* placement.place({ ...start, count: 2, workspace: { mode: "local", target } })
         expect(race.workspace?.target).toEqual(onOrigin)
         world.pushed.clear()
