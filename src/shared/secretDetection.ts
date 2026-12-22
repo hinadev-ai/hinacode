@@ -104,7 +104,8 @@ export function detectSecrets(text: string): ReadonlyArray<DetectedSecret> {
   const seen = new Set<string>()
   const names = new Set<string>()
   const secrets: Array<DetectedSecret> = []
-  for (const { match, value, name } of kept.toSorted((a, b) => a.start - b.start)) {
+  // oxlint-disable-next-line unicorn/no-array-sort -- the phone runs this on Hermes, which has no `toSorted`; the array is local.
+  for (const { match, value, name } of kept.sort((a, b) => a.start - b.start)) {
     if (seen.has(match)) continue
     seen.add(match)
     const unique = uniqueName(name, names)

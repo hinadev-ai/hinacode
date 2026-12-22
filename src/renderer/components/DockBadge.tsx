@@ -10,6 +10,7 @@ import { rowDetail } from "../lib/rowDetail.ts"
 import { askingBotsAtom, callPromise, onPushEvent, projectsAtom, pullRequestAttentionsAtom } from "../lib/rpc.ts"
 import { inBrowser } from "../lib/runtime.ts"
 import { dismissThreadNotification } from "../lib/threadNotifications.ts"
+import { threadTitle } from "../lib/threadTitle.ts"
 import { useNow } from "../lib/useNow.ts"
 import { m } from "../paraglide/messages.js"
 import { router } from "../router.tsx"
@@ -164,9 +165,13 @@ export function DockBadge() {
 
   const appName = m.app_name()
   const windowTitle = activeThread
-    ? activeProject
-      ? `${activeThread.title} — ${activeProject.name} — ${appName}`
-      : `${activeThread.title} — ${appName}`
+    ? [
+        threadTitle(activeThread, activeProject),
+        activeProject?.kind === "bot" ? undefined : activeProject?.name,
+        appName,
+      ]
+        .filter((part) => part !== undefined)
+        .join(" — ")
     : appName
 
   const localPath =

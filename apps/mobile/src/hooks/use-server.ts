@@ -18,11 +18,13 @@ export function useThreadServer(threadId: string): Server | undefined {
   return useProjectServer(projectId)
 }
 
-export function useVmScreenServed(threadId: string) {
+export function useThreadFeature(threadId: string, feature: string) {
   const server = useThreadServer(threadId)
-  const everyServer = useConnection((state) => state.features.has("vm-screen"))
-  return server === undefined ? everyServer : server.features.has("vm-screen")
+  const everyServer = useConnection((state) => state.features.has(feature))
+  return server === undefined ? everyServer : server.features.has(feature)
 }
+
+export const useVmScreenServed = (threadId: string) => useThreadFeature(threadId, "vm-screen")
 
 export function useThreadConnection(threadId: string) {
   const server = useThreadServer(threadId)

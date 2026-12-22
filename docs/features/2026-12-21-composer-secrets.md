@@ -23,6 +23,7 @@ Developers paste API keys into the composer to hand them to an agent. The key th
 - `SECRET_NAME` allows letters, digits, `_` and `-`, up to 64 characters. The rpc schema and the forms check it, and it is exactly what the mention pattern can carry.
 - The agent instructions explain the mention and tell the agent to call `request_secret` with that name when the file is missing.
 - The composer does not send while a save is in flight, so a slow keyring write cannot let the plaintext out.
+- The phone composer offers the same card. Its native editor reports no text paste, so one edit that inserts eight characters or more counts as a paste, and only keys that were not in the draft before it are offered. The pasted values stay in memory, in `stores/pasted-secrets.ts`, so leaving the thread and coming back keeps the card.
 
 The value travels renderer, `secrets.attach`, main, then `Secrets` and the scratch file. It never enters a message, an event or a prompt.
 
@@ -31,7 +32,7 @@ The value travels renderer, `secrets.attach`, main, then `Secrets` and the scrat
 - Detection on typed text or at send time. Only a paste opens the card, which keeps false positives low.
 - Listing or deleting a thread's saved secrets, and `@` completion for them.
 - Dotted names that `request_secret` accepts, such as `demo.token`. A mention that carried dots would also swallow the period ending a sentence.
-- A chip in the phone composer. It shows `@secret:NAME` as highlighted text.
+- The key button on the phone, which only offers to save what was pasted.
 - Until the developer answers the card, the pasted value sits in the draft in localStorage, like any pasted text.
 
 ## Verification

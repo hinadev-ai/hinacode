@@ -33,6 +33,7 @@ import { GlassFill, liquidGlass } from "@/components/glass"
 import { LocationChip } from "@/components/draft-location"
 import { Icon, type IconName } from "@/components/icon"
 import { PressableScale, Spinner } from "@/components/motion"
+import { PastedSecretsReview } from "@/components/pasted-secrets"
 import { OptionRow, Section, Sheet, sheetStyles } from "@/components/sheet"
 import { ProviderMark, Toggle } from "@/components/ui"
 import { WorkspaceChip } from "@/components/workspace-picker"
@@ -44,7 +45,7 @@ import { useThreadServer } from "@/hooks/use-server"
 import { useScheme, useTheme } from "@/hooks/use-theme"
 import { call, request, type RpcError, useConnection } from "@/lib/connection"
 import { artifactSkillCommands } from "@/lib/artifact-skills"
-import { composerDecorations, keepMentionsWhole, keepSkillWhole } from "@/lib/composer-text"
+import { composerDecorations, editedRange, keepMentionsWhole, keepSkillWhole } from "@/lib/composer-text"
 import { copy, locale } from "@/lib/copy"
 import { errorText } from "@/lib/error-text"
 import { impactLight } from "@/lib/haptics"
@@ -54,6 +55,14 @@ import { pickImages, stageImage } from "@/lib/stage-images"
 import { type DraftImage, useDrafts } from "@/stores/drafts"
 import { useMessages } from "@/stores/messages"
 import { modelsLoadAtom, modelsOn, modelsSheetAtom, useModels } from "@/stores/models"
+import {
+  detectPastedSecrets,
+  forgetSecrets,
+  isSavingSecrets,
+  saveSecrets,
+  usePastedSecrets,
+  useSavingSecrets,
+} from "@/stores/pasted-secrets"
 import { updateThread, useThreads } from "@/stores/threads"
 
 type OnError = (message: string) => void
@@ -67,16 +76,6 @@ const COMPOSER_RADIUS = 28
 const IMAGE_SIZE = 56
 const SUGGESTION_HEIGHT = 48
 const VISIBLE_SUGGESTIONS = 4.5
-
-// FIXME: react-native-web fires no selection event while typing, so the caret is derived from the edit.
-const caretAfterEdit = (before: string, after: string) => {
-  let prefix = 0
-  while (prefix < before.length && before[prefix] === after[prefix]) prefix++
-  let suffix = 0
-  const maxSuffix = Math.min(before.length, after.length) - prefix
-  while (suffix < maxSuffix && before[before.length - 1 - suffix] === after[after.length - 1 - suffix]) suffix++
-  return after.length - suffix
-}
 
 function useUnstarted(thread: Thread) {
   return useMessages((state) => {
@@ -203,6 +202,7 @@ export function Composer({ thread }: { thread: Thread }) {
   }
 
   const send = async () => {
+    if (isSavingSecrets(thread.id)) return
     // oxlint-disable-next-line hinacode/no-comments
     // A second tap can land before the re-render that empties the composer, so check the store, not `hasDraft`.
     const sent = useDrafts.getState().take(thread.id)
@@ -328,6 +328,12 @@ function ComposerDraftShell({
   const [caret, setCaret] = useState(0)
   const [placedCaret, setPlacedCaret] = useState<{ start: number } | undefined>()
   const inputRef = useRef<ComposerInputHandle>(null)
+  const placeCaret = (position: number) => {
+    setCaret(position)
+    setPlacedCaret({ start: position })
+  }
+  const pasted = usePastedSecrets(thread.id, text)
+  const savingSecrets = useSavingSecrets(thread.id)
   const hasMention = text.includes("@")
   const completion = completionAt(text, Math.min(caret, text.length))
   const wantsFiles = completion?.trigger === "@"
@@ -351,6 +357,22 @@ function ComposerDraftShell({
 
   return (
     <>
+      {pasted.length > 0 && (
+        <PastedSecretsReview
+          secrets={pasted}
+          saving={savingSecrets}
+          onSave={async (named) => {
+            await saveSecrets(thread.id, named).finally(() =>
+              placeCaret((useDrafts.getState().byThreadId[thread.id] ?? "").length),
+            )
+            inputRef.current?.focus()
+          }}
+          onKeep={() => {
+            forgetSecrets(thread.id, pasted)
+            inputRef.current?.focus()
+          }}
+        />
+      )}
       {completion !== null && (
         <Suggestions
           text={text}
@@ -358,8 +380,7 @@ function ComposerDraftShell({
           completions={completions}
           onPick={(next, position) => {
             useDrafts.getState().setText(thread.id, next)
-            setCaret(position)
-            setPlacedCaret({ start: position })
+            placeCaret(position)
             inputRef.current?.focus()
           }}
         />
@@ -389,11 +410,13 @@ function ComposerDraftShell({
           onChangeText={(typed) => {
             const decorations = composerDecorations(text, commands, known, mentionLabels)
             const next = keepMentionsWhole(text, keepSkillWhole(text, typed, commands), decorations)
-            const position = caretAfterEdit(text, next)
+            // FIXME: react-native-web fires no selection event while typing, so the caret is derived from the edit.
+            const position = editedRange(text, next).end
             // FIXME: The native input leaves the caret where a whole-chip deletion happened, so it is put back explicitly.
             setPlacedCaret(next === typed ? undefined : { start: position })
             setCaret(position)
             useDrafts.getState().setText(thread.id, next)
+            detectPastedSecrets(thread.id, text, next)
           }}
           onChangeSelection={(selection) => {
             setCaret(selection.end)
