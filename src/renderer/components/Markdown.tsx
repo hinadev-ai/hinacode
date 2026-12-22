@@ -30,10 +30,12 @@ import { remarkHeadingLevels } from "../lib/remarkHeadingLevels.ts"
 import { remarkKbd } from "../lib/remarkKbd.ts"
 import { remarkMentions } from "../lib/remarkMentions.ts"
 import { remarkPullRequests } from "../lib/remarkPullRequests.ts"
+import { rehypeFreshText } from "../lib/rehypeFreshText.ts"
 import { rehypeScopeIds } from "../lib/rehypeScopeIds.ts"
 import { useClientSettings } from "../lib/settings.ts"
 import { useThreadRepository } from "../lib/threadRepository.ts"
 import { ThreadFolder } from "../lib/threadRoot.ts"
+import { type Arrival, fadeInSince, NO_ARRIVALS, useArrivals } from "../lib/useArrivals.ts"
 import { m } from "../paraglide/messages.js"
 import { CopyButton } from "./CopyButton.tsx"
 import { FindPartContext, Highlighted, rehypeFindMarks, useFindPattern } from "./FindHighlight.tsx"
@@ -46,7 +48,8 @@ import { isWebUrl, PullRequestReference, WebLink } from "./WebLink.tsx"
 import { resourceSrcSet, resourceUrl } from "../lib/resourceUrl.ts"
 
 const bareGitHubAsset = (paragraph: ExtraProps["node"]) => {
-  const [link, ...rest] = paragraph?.children ?? []
+  const [only, ...rest] = paragraph?.children ?? []
+  const link = only?.type === "element" && "dataFresh" in only.properties ? only.children[0] : only
   if (rest.length > 0 || link?.type !== "element" || link.tagName !== "a") return null
   const [text] = link.children
   const href = link.properties["href"]
@@ -141,6 +144,11 @@ function MarkdownLink({ href, children }: { href: string | undefined; children: 
   )
 }
 
+const freshRef = (props: object) => {
+  const at = "data-fresh" in props ? props["data-fresh"] : undefined
+  return typeof at === "string" ? fadeInSince(Number(at)) : undefined
+}
+
 const isShortCell = (children: ReactNode) => typeof children === "string" && children.length <= 20
 
 const components: Components = {
@@ -165,7 +173,9 @@ const components: Components = {
     />
   ),
   a: ({ node: _node, children, href, ...props }) =>
-    href === undefined || href.startsWith("#") ? (
+    href === PENDING_LINK_HREF ? (
+      <span className="underline decoration-current/40">{children}</span>
+    ) : href === undefined || href.startsWith("#") ? (
       <a {...props} href={href}>
         {children}
       </a>
@@ -198,27 +208,18 @@ const components: Components = {
     const pullRequest = props["data-pull-request" as keyof typeof props]
     if (typeof pullRequest === "string")
       return <PullRequestReference href={pullRequest}>{props.children}</PullRequestReference>
-    return <span {...props} />
+    return <span ref={freshRef(props)} {...props} />
   },
-  td: ({ children, style }) => (
-    <td style={style} className={isShortCell(children) ? "whitespace-nowrap" : undefined}>
+  td: ({ node: _node, children, ...props }) => (
+    <td ref={freshRef(props)} {...props} className={isShortCell(children) ? "whitespace-nowrap" : undefined}>
       {children}
     </td>
   ),
+  th: ({ node: _node, ...props }) => <th ref={freshRef(props)} {...props} />,
 }
 
 const streamingTailComponents: Components = {
   ...components,
-  a: ({ node: _node, children, href, ...props }) =>
-    href === PENDING_LINK_HREF ? (
-      <span className="underline decoration-current/40">{children}</span>
-    ) : href === undefined || href.startsWith("#") ? (
-      <a {...props} href={href}>
-        {children}
-      </a>
-    ) : (
-      <MarkdownLink href={href}>{children}</MarkdownLink>
-    ),
   pre: ({ children }) => {
     if (!isValidElement<{ className?: string; children?: ReactNode }>(children)) return <pre>{children}</pre>
     const language = /language-(\S+)/.exec(children.props.className ?? "")?.[1]
@@ -267,9 +268,15 @@ interface MarkdownSegmentsProps {
   readonly segments: ReadonlyArray<MarkdownSegment>
   readonly remarkPlugins: RemarkPlugins
   readonly rehypePlugins: RehypePlugins
+  readonly components?: Components
 }
 
-function MarkdownSegments({ segments, remarkPlugins, rehypePlugins }: MarkdownSegmentsProps) {
+function MarkdownSegments({
+  segments,
+  remarkPlugins,
+  rehypePlugins,
+  components: elements = components,
+}: MarkdownSegmentsProps) {
   return (
     <>
       {segments.map((segment, index) =>
@@ -281,7 +288,7 @@ function MarkdownSegments({ segments, remarkPlugins, rehypePlugins }: MarkdownSe
             remarkPlugins={remarkPlugins}
             rehypePlugins={rehypePlugins}
             remarkRehypeOptions={{ clobberPrefix: "" }}
-            components={components}
+            components={elements}
             urlTransform={keepLinkTargets}
           >
             {segment.text}
@@ -324,37 +331,38 @@ function MarkdownBlock({
   text,
   remarkPlugins,
   rehypePlugins,
-  streamingTail,
+  growing,
+  offset,
+  arrivals,
 }: {
   text: string
   remarkPlugins: RemarkPlugins
   rehypePlugins: NonNullable<RehypePlugins>
-  streamingTail: boolean
+  growing: boolean
+  offset: number
+  arrivals: ReadonlyArray<Arrival>
 }) {
-  if (streamingTail) {
+  const segments: ReadonlyArray<MarkdownSegment> = growing
+    ? [{ type: "markdown", text: stabilizeStreamingTail(text) }]
+    : segmentServiceBlocks(text)
+  const needsEmbeddedHtml =
+    !growing && segments.some((segment) => segment.type === "markdown" && mayContainEmbeddedHtml(segment.text))
+  if (needsEmbeddedHtml) {
     return (
-      <ReactMarkdown
-        remarkPlugins={remarkPlugins}
-        rehypePlugins={rehypePlugins}
-        remarkRehypeOptions={{ clobberPrefix: "" }}
-        components={streamingTailComponents}
-        urlTransform={keepLinkTargets}
+      <Suspense
+        fallback={<MarkdownSegments segments={segments} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} />}
       >
-        {text}
-      </ReactMarkdown>
+        <EmbeddedMarkdownSegments segments={segments} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} />
+      </Suspense>
     )
   }
-  const segments = segmentServiceBlocks(text)
-  const needsEmbeddedHtml = segments.some(
-    (segment) => segment.type === "markdown" && mayContainEmbeddedHtml(segment.text),
-  )
-  const plain = <MarkdownSegments segments={segments} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} />
-  return needsEmbeddedHtml ? (
-    <Suspense fallback={plain}>
-      <EmbeddedMarkdownSegments segments={segments} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} />
-    </Suspense>
-  ) : (
-    plain
+  return (
+    <MarkdownSegments
+      segments={segments}
+      remarkPlugins={remarkPlugins}
+      rehypePlugins={arrivals.length === 0 ? rehypePlugins : [...rehypePlugins, rehypeFreshText(arrivals, offset)]}
+      components={growing ? streamingTailComponents : components}
+    />
   )
 }
 
@@ -370,30 +378,13 @@ function useRemarkPlugins(shallowestHeading: number | undefined): RemarkPlugins 
   ]
 }
 
-function SettledBlocks({
-  blocks,
-  remarkPlugins,
-  rehypePlugins,
-}: {
-  blocks: ReadonlyArray<string>
-  remarkPlugins: RemarkPlugins
-  rehypePlugins: NonNullable<RehypePlugins>
-}) {
-  return (
-    <>
-      {blocks.map((block, index) => (
-        <Fragment key={index}>
-          {index > 0 && "\n"}
-          <MarkdownBlock
-            text={block}
-            remarkPlugins={remarkPlugins}
-            rehypePlugins={rehypePlugins}
-            streamingTail={false}
-          />
-        </Fragment>
-      ))}
-    </>
-  )
+const locateBlocks = (text: string, blocks: ReadonlyArray<string>) => {
+  let end = 0
+  return blocks.map((block) => {
+    const offset = text.indexOf(block, end)
+    end = offset + block.length
+    return { block, offset, end }
+  })
 }
 
 export function Markdown({
@@ -414,36 +405,27 @@ export function Markdown({
   const part = use(FindPartContext)
   const scopeId = useId()
   const rehypePlugins = [rehypeScopeIds(`${scopeId}-`), ...(pattern === null ? [] : [rehypeFindMarks(pattern, part)])]
-  const useSplit = streamed || streaming
-  const split = useSplit ? splitStreamingBlocks(text) : null
+  const split = streamed || streaming ? splitStreamingBlocks(text) : null
+  const blocks = split === null ? [text] : [...split.settled, split.tail].filter((block) => block !== "")
+  const arrivals = useArrivals(text, split !== null)
+  const firstFresh = arrivals[0]?.offset ?? text.length
   const remarkPlugins = useRemarkPlugins(split?.shallowestHeading)
-  const tailText = split === null ? text : streaming ? stabilizeStreamingTail(split.tail) : split.tail
   return (
     <BaseUrl value={baseUrl}>
       <div data-reply-quote-source={quotable ? "" : undefined} className={cn("prose-hina prose max-w-none", className)}>
-        {split === null ? (
-          <MarkdownBlock
-            text={text}
-            remarkPlugins={remarkPlugins}
-            rehypePlugins={rehypePlugins}
-            streamingTail={false}
-          />
-        ) : (
-          <>
-            <SettledBlocks blocks={split.settled} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} />
-            {tailText !== "" && (
-              <Fragment key={split.settled.length}>
-                {split.settled.length > 0 && "\n"}
-                <MarkdownBlock
-                  text={tailText}
-                  remarkPlugins={remarkPlugins}
-                  rehypePlugins={rehypePlugins}
-                  streamingTail={streaming}
-                />
-              </Fragment>
-            )}
-          </>
-        )}
+        {locateBlocks(text, blocks).map(({ block, offset, end }, index) => (
+          <Fragment key={index}>
+            {index > 0 && "\n"}
+            <MarkdownBlock
+              text={block}
+              remarkPlugins={remarkPlugins}
+              rehypePlugins={rehypePlugins}
+              growing={streaming && index === blocks.length - 1}
+              offset={offset}
+              arrivals={end > firstFresh ? arrivals : NO_ARRIVALS}
+            />
+          </Fragment>
+        ))}
       </div>
     </BaseUrl>
   )

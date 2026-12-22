@@ -129,6 +129,7 @@ Then("the completed Markdown exactly matches its full snapshot", async ({ app })
   const rendered = article(app.page)
   await expect(rendered).toHaveAttribute("aria-busy", "false")
   await expect(rendered.locator("figure:has(figcaption span:not(:empty)) pre > code:not(:has(span))")).toHaveCount(0)
+  await expect(rendered.locator("[data-fresh]")).toHaveCount(0)
   const html = await renderedHtml(app.page)
   const snapshot: Message = {
     ...stream.message,
