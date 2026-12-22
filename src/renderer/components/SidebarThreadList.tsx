@@ -746,7 +746,7 @@ export function useThreadRowState(thread: Thread): RowState {
   )
 }
 
-const useRowDetail = (thread: Thread, state: RowState, showActivity: boolean, inLedger: boolean) => {
+export const useRowDetail = (thread: Thread, state: RowState, showActivity: boolean, inLedger: boolean) => {
   const attention = usePullRequestAttention(thread)
   const line = useActivity((activity) => activity.byThreadId[thread.id])
   const now = useNow()

@@ -15,6 +15,7 @@ import type { BotItem, SandboxProvider, Thread } from "../../shared/domain.ts"
 import { PULL_REQUEST_REFRESH } from "../../shared/github.ts"
 import { msUntilNextReset } from "../../shared/planLimits.ts"
 import { pullRequestAttention } from "../../shared/threadStatus.ts"
+import { isTodoTool } from "../../shared/todos.ts"
 
 export class RpcError extends Schema.TaggedError<RpcError>()("RpcError", {
   tag: Schema.String,
@@ -140,6 +141,34 @@ export const askingBotsAtom = Atom.make((get): ReadonlySet<string> => {
   }
   return asking
 })
+
+const changesTodos = (threadId: string, event: RendererPushEvent) => {
+  switch (event.type) {
+    case "environment.status":
+    case "environments.changed":
+      return true
+    case "transcript.truncated":
+      return event.threadId === threadId
+    case "message.created":
+      return event.message.threadId === threadId && event.message.role === "user"
+    case "thread.event":
+      return (
+        event.threadId === threadId &&
+        event.event.type === "tool_call_started" &&
+        event.event.parentCallId === undefined &&
+        isTodoTool(event.event.name)
+      )
+    default:
+      return false
+  }
+}
+
+export const threadTodosAtom = familyOf((environment: EnvironmentId, threadId: string) =>
+  Atom.make((get) => {
+    get.addFinalizer(onPushEvent((event) => changesTodos(threadId, event) && get.refreshSelf()))
+    return call("threads.todos", { threadId }, { environment })
+  }),
+)
 
 export const answerBotAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"bots.answer">>) =>
   call("bots.answer", input, { environment }).pipe(

@@ -250,6 +250,7 @@ export function ThreadActionsSheet({
   onOpenTerminal,
   onOpenVm,
   onOpenOutline,
+  onOpenRuns,
 }: {
   thread: Thread
   open: boolean
@@ -258,6 +259,7 @@ export function ThreadActionsSheet({
   onOpenTerminal?: () => void
   onOpenVm?: (() => void) | undefined
   onOpenOutline?: () => void
+  onOpenRuns?: (() => void) | undefined
 }) {
   const theme = useTheme()
   const title = thread.title || copy("mobile_home_untitled")
@@ -325,6 +327,17 @@ export function ThreadActionsSheet({
                   onPress={() => {
                     onClose()
                     onOpenOutline()
+                  }}
+                />
+              )}
+              {onOpenRuns !== undefined && (
+                <ActionRow
+                  testID="thread-action-runs"
+                  label={copy("overview_runs")}
+                  icon="Clock"
+                  onPress={() => {
+                    onClose()
+                    onOpenRuns()
                   }}
                 />
               )}
