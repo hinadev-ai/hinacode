@@ -41,7 +41,7 @@ const titleColor = (theme: Palette, state: RowState, away: boolean) => {
 
 type IndicatedState = keyof typeof rowStatusIndicator
 
-const statusLabel: Record<IndicatedState, string> = {
+export const statusLabel: Record<IndicatedState, string> = {
   running: copy("mobile_status_running"),
   background: copy("mobile_status_background"),
   awaiting_approval: copy("mobile_status_awaiting"),
@@ -55,7 +55,7 @@ const statusLabel: Record<IndicatedState, string> = {
   pr_changesRequested: copy("mobile_status_pr_changes_requested"),
 }
 
-const isIndicated = (state: RowState): state is IndicatedState => state in rowStatusIndicator
+export const isIndicated = (state: RowState): state is IndicatedState => state in rowStatusIndicator
 
 export function ThreadRow({
   thread,
@@ -174,7 +174,7 @@ export function ThreadRow({
   )
 }
 
-function StatusIndicator({ state }: { state: IndicatedState }) {
+export function StatusIndicator({ state }: { state: IndicatedState }) {
   const theme = useTheme()
   const glyph = indicatorGlyph(theme, rowStatusIndicator[state])
   return (
