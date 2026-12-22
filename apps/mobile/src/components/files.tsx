@@ -30,7 +30,7 @@ import { basename, dirname, entryIcon } from "@/lib/file-kinds"
 import { confirmAction } from "@/lib/confirm"
 import { type FilePatch, filePatches } from "@/lib/file-patches"
 import { lineSnippet, matchPaths, type PathMatch, splitPath } from "@/lib/path-match"
-import { asLoaded, failureOf, familyOf, beforeFirstHandshake, rpcFamily } from "@/lib/remote"
+import { asLoaded, failureOf, familyOf, beforeFirstHandshake, registry, rpcFamily } from "@/lib/remote"
 import { useThreadRoot, useThreads } from "@/stores/threads"
 
 type GitStatus = NonNullable<FsEntry["gitStatus"]>
@@ -91,6 +91,8 @@ const changesRead = familyOf((threadId: string) =>
     })
   }),
 )
+
+export const refreshChanges = (threadId: string) => registry.refresh(changesRead(threadId))
 
 const contentSearch = familyOf((threadId: string, query: string) =>
   Atom.make((get) => {

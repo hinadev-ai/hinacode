@@ -8,6 +8,8 @@ import { type CatalogLocale, resolveCatalogLocale } from "./locale"
 type Key = Extract<
   keyof typeof en,
   | `mobile_${string}`
+  | `message_rewind_${string}`
+  | `rewind_${string}`
   | `tool_own_${string}`
   | `tool_verb_${string}`
   | `tool_todos_${string}`

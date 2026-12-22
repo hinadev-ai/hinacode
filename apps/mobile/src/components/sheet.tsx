@@ -346,27 +346,42 @@ export function OptionRow({
 export function ActionRow({
   testID,
   label,
+  hint,
   icon,
   color,
+  disabled = false,
   onPress,
 }: {
   testID: string
   label: string
+  hint?: string
   icon: IconName
   color?: string
+  disabled?: boolean
   onPress: () => void
 }) {
   const theme = useTheme()
-  const foreground = color ?? theme.text
+  const foreground = disabled ? theme.textMuted : (color ?? theme.text)
   return (
     <Pressable
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityHint={hint}
+      accessibilityState={{ disabled }}
+      aria-disabled={disabled}
+      disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [sheetStyles.option, pressed && { backgroundColor: theme.sheetRaised }]}
     >
-      <Text style={[sheetStyles.actionLabel, { color: foreground }]}>{label}</Text>
+      {hint === undefined ? (
+        <Text style={[sheetStyles.actionLabel, { color: foreground }]}>{label}</Text>
+      ) : (
+        <View style={sheetStyles.optionText}>
+          <Text style={[sheetStyles.optionLabel, { color: foreground }]}>{label}</Text>
+          <Text style={[sheetStyles.optionHint, { color: theme.textMuted }]}>{hint}</Text>
+        </View>
+      )}
       <Icon name={icon} size={20} color={foreground} />
     </Pressable>
   )
