@@ -1,4 +1,5 @@
 import { act } from "react"
+import { domMax, LazyMotion } from "motion/react"
 import { afterEach, expect, test, vi } from "vitest"
 import { page } from "vitest/browser"
 import { render } from "vitest-browser-react"
@@ -153,6 +154,19 @@ test("holds the label through quick commands instead of flicking back to Thinkin
   await rerender(group(read("1"), read("2"), read("3")))
   await act(() => vi.advanceTimersByTime(LABEL_HOLD_MS))
   expect(label()).toBe("Thinking")
+})
+
+test("leaves one label once the old one has faded out", async () => {
+  const labels = () => [...document.querySelectorAll("[data-text]")].map((node) => node.textContent)
+  const group = (...calls: ReadonlyArray<MessagePart & { type: "tool_call" }>) => (
+    <LazyMotion features={domMax}>
+      <ActivityGroup messageId="m" parts={indexed([thinking, ...calls])} streaming trailing />
+    </LazyMotion>
+  )
+  const { rerender } = await render(group())
+  await rerender(group(read("1", "running")))
+  await vi.waitFor(() => expect(labels()).toStrictEqual(["Thinking", "Reading 1.ts"]), { timeout: 3000, interval: 10 })
+  await vi.waitFor(() => expect(labels()).toStrictEqual(["Reading 1.ts"]))
 })
 
 test("drops a held label at once when the turn waits on you or ends", async () => {

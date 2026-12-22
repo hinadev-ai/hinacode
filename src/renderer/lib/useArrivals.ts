@@ -40,11 +40,9 @@ export function useArrivals(text: string, streamed: boolean): ReadonlyArray<Arri
   return streamed ? arrivals : NO_ARRIVALS
 }
 
-export const fadeInSince =
-  (at: number, { from = 0, duration = FADE_MS } = {}) =>
-  (node: HTMLElement | null) => {
-    if (node === null || matchMedia("(prefers-reduced-motion: reduce)").matches) return
-    const fade = node.animate({ opacity: [from, 1] }, { duration })
-    fade.currentTime = performance.now() - at
-    return () => fade.cancel()
-  }
+export const fadeInSince = (at: number) => (node: HTMLElement | null) => {
+  if (node === null || matchMedia("(prefers-reduced-motion: reduce)").matches) return
+  const fade = node.animate({ opacity: [0, 1] }, { duration: FADE_MS })
+  fade.currentTime = performance.now() - at
+  return () => fade.cancel()
+}

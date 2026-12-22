@@ -3,6 +3,7 @@ import { TodoRow } from "./TodoActivity.tsx"
 import { RiGitPullRequestLine, RiSendToBack } from "react-icons/ri"
 import { Link, useParams } from "@tanstack/react-router"
 import { createContext, Fragment, type ReactNode, use, useId, useState } from "react"
+import { AnimatePresence, m as Motion, type Transition } from "motion/react"
 import { toast } from "sonner"
 import {
   type AccountProviderId,
@@ -48,7 +49,6 @@ import {
   type ToolRowLabel,
 } from "../lib/toolCall.ts"
 import { onSharedClock } from "../lib/sharedClock.ts"
-import { fadeInSince } from "../lib/useArrivals.ts"
 import { useSecondsNow } from "../lib/useNow.ts"
 import { type SteadyActivity, useSteadyActivity } from "../lib/useSteadyActivity.ts"
 import { decodeUnicodeEscapes } from "../lib/unicodeEscapes.ts"
@@ -460,10 +460,10 @@ function ActivityGroupThumbnails({ images }: { images: ReadonlyArray<Attachment>
   )
 }
 
-const LABEL_FADE = { from: 0.4, duration: 150 }
+const labelFade: Transition = { duration: 0.15, ease: "easeOut" }
 
 function ActiveActivityLabel({
-  activity: { kind, label, startedAt, shownAt },
+  activity: { kind, label, startedAt },
   showElapsedTime,
 }: {
   activity: SteadyActivity
@@ -473,8 +473,19 @@ function ActiveActivityLabel({
   return (
     <>
       <WorkingDots className="me-0.5" />
-      <span ref={fadeInSince(shownAt, LABEL_FADE)} className="flex min-w-0">
-        <ShimmerText as="span" text={label} className="min-w-0 truncate" />
+      <span className="relative flex min-w-0">
+        <AnimatePresence initial={false} mode="popLayout">
+          <Motion.span
+            key={label}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={labelFade}
+            className="flex min-w-0"
+          >
+            <ShimmerText as="span" text={label} className="min-w-0 truncate" />
+          </Motion.span>
+        </AnimatePresence>
       </span>
       {showElapsedTime && startedAt !== undefined && <RunningDuration startedAt={startedAt} />}
     </>
