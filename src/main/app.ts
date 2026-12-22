@@ -36,6 +36,8 @@ import * as Artifacts from "./services/Artifacts.ts"
 import * as Attachments from "./services/Attachments.ts"
 import * as Boat from "./services/boat/Boat.ts"
 import * as Instabox from "./services/instabox/Instabox.ts"
+import * as SandboxRecords from "./services/sandboxes/records.ts"
+import * as SandboxKeeper from "./services/sandboxes/SandboxKeeper.ts"
 import * as Sandboxes from "./services/sandboxes/Sandboxes.ts"
 import * as Settle from "./services/Settle.ts"
 import * as Browser from "./services/Browser.ts"
@@ -67,6 +69,7 @@ import * as SystemResources from "./services/SystemResources.ts"
 import * as Terminals from "./services/Terminals.ts"
 import * as ThreadNaming from "./services/ThreadNaming.ts"
 import * as Threads from "./services/Threads.ts"
+import * as ThreadTransfer from "./services/ThreadTransfer.ts"
 import * as TinyVm from "./services/tinyVm/TinyVm.ts"
 import type { Updates } from "./services/Updates.ts"
 import * as Worktrees from "./services/Worktrees.ts"
@@ -162,6 +165,41 @@ const linearLayer = (env: NodeJS.ProcessEnv) => {
   return Linear.mockLayer
 }
 
+export const threadStore = (
+  userData: string,
+  settings: Layer.Layer<Settings.Settings, never, NodeServices.NodeServices>,
+) => {
+  const scratchRoot = join(userData, "scratch")
+  const chats = Layer.effectDiscard(Projects.Projects.use((projects) => projects.ensureChats(join(userData, "chats"))))
+  return Layer.mergeAll(
+    Threads.layer.pipe(
+      Layer.provideMerge(chats),
+      Layer.provideMerge(
+        Scratch.layer(scratchRoot, {
+          privatePaths: [
+            join(userData, "hinacode.sqlite*"),
+            join(userData, "chromium", "**"),
+            join(userData, "tiny-vm", "chromium-profile*"),
+          ],
+        }),
+      ),
+      Layer.provideMerge(Bots.layer(join(userData, "bots"))),
+      Layer.provideMerge(Secrets.layer),
+      Layer.provideMerge(Terminals.layer),
+      Layer.provideMerge(Worktrees.layer),
+      Layer.provideMerge(Projects.layer),
+      Layer.provideMerge(AgentAccounts.layer),
+      Layer.provideMerge(settings),
+    ),
+    Messages.layer,
+    Attachments.layer(join(userData, "attachments"), {
+      artifactsRoot: join(userData, "artifacts"),
+      scratchRoot,
+    }),
+    Artifacts.layer(join(userData, "artifacts")),
+  )
+}
+
 export const makeAppLayer = ({
   userData,
   sbxConfigPath,
@@ -187,35 +225,9 @@ export const makeAppLayer = ({
     }),
   ).pipe(Layer.provide(settings))
   const spans = new SpanLedger(STALL_MS)
-  const scratchRoot = join(userData, "scratch")
-  const chats = Layer.effectDiscard(Projects.Projects.use((projects) => projects.ensureChats(join(userData, "chats"))))
   const domain = Layer.mergeAll(
-    Threads.layer.pipe(
-      Layer.provideMerge(chats),
-      Layer.provideMerge(
-        Scratch.layer(scratchRoot, {
-          privatePaths: [
-            join(userData, "hinacode.sqlite*"),
-            join(userData, "chromium", "**"),
-            join(userData, "tiny-vm", "chromium-profile*"),
-          ],
-        }),
-      ),
-      Layer.provideMerge(Bots.layer(join(userData, "bots"))),
-      Layer.provideMerge(Secrets.layer),
-      Layer.provideMerge(Terminals.layer),
-      Layer.provideMerge(Worktrees.layer),
-      Layer.provideMerge(Projects.layer),
-      Layer.provideMerge(AgentAccounts.layer),
-      Layer.provideMerge(settings),
-    ),
+    threadStore(userData, settings),
     ClientSettings.layer(userData),
-    Messages.layer,
-    Attachments.layer(join(userData, "attachments"), {
-      artifactsRoot: join(userData, "artifacts"),
-      scratchRoot,
-    }),
-    Artifacts.layer(join(userData, "artifacts")),
     artifactInspector,
     Search.layer,
     Files.layer,
@@ -290,9 +302,12 @@ export const makeAppLayer = ({
   ).pipe(
     Layer.provideMerge(
       Sandboxes.layer(process.env).pipe(
+        Layer.provide(SandboxKeeper.layer),
+        Layer.provide(SandboxRecords.layer),
         Layer.provide(Layer.mergeAll(boat, Instabox.layer(process.env).pipe(Layer.provide(Secrets.layer)))),
       ),
     ),
+    Layer.provideMerge(ThreadTransfer.layer),
     Layer.provideMerge(relayAccount),
     Layer.provideMerge(agents),
   )

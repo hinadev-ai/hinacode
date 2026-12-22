@@ -685,6 +685,76 @@ describe("worktree ownership", () => {
     ),
   )
 
+  const asTester = ["-c", "user.email=t@t", "-c", "user.name=t"]
+
+  const archivedWithTwoCommits = (projectId: string, branch: string) =>
+    Effect.gen(function* () {
+      const thread = yield* createThread(projectId, "back again", branch)
+      yield* waitUntilSetUp(thread.worktreeId)
+      const { path } = yield* worktreeOf(thread.worktreeId)
+      for (const message of ["first", "second"]) git(path, ...asTester, "commit", "--allow-empty", "-qm", message)
+      const head = git(path, "rev-parse", "HEAD").trim()
+      yield* archiveRemovingWorktree(thread.id)
+      yield* waitUntilDeleted(path)
+      return { thread, path, head }
+    })
+
+  it.live.each([
+    { local: "is behind", moves: [["branch", "-f", "kk/back", "kk/back~1"]], keepsBranch: true },
+    { local: "is checked out in the project folder", moves: [["switch", "-q", "kk/back"]], keepsBranch: false },
+    {
+      local: "went another way",
+      moves: [
+        ["branch", "-f", "kk/back", "kk/back~1"],
+        ["switch", "-q", "kk/back"],
+        [...asTester, "commit", "--allow-empty", "-qm", "other"],
+        ["switch", "-q", "-"],
+      ],
+      keepsBranch: false,
+    },
+  ])("a thread comes back at the commit it left when its local branch $local", ({ moves, keepsBranch }) =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const { thread, head } = yield* archivedWithTwoCommits(projectId, "kk/back")
+        for (const move of moves) git(root, ...move)
+        yield* Threads.use((threads) => threads.unarchive(thread.id))
+        const restored = yield* worktreeOf(thread.worktreeId)
+        expect(restored.branch).toBe(keepsBranch ? "kk/back" : `kk/back-${restored.id.slice(0, 5)}`)
+        expect(git(restored.path, "branch", "--show-current").trim()).toBe(restored.branch)
+        expect(git(restored.path, "rev-parse", "HEAD").trim()).toBe(head)
+      }),
+    ),
+  )
+
+  it.live("a thread comes back with the commits its local branch gained meanwhile", () =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const { thread } = yield* archivedWithTwoCommits(projectId, "kk/ahead")
+        git(root, "switch", "-q", "kk/ahead")
+        git(root, ...asTester, "commit", "--allow-empty", "-qm", "third")
+        git(root, "switch", "-q", "-")
+        yield* Threads.use((threads) => threads.unarchive(thread.id))
+        const restored = yield* worktreeOf(thread.worktreeId)
+        expect(restored.branch).toBe("kk/ahead")
+        expect(git(restored.path, "log", "-1", "--format=%s").trim()).toBe("third")
+      }),
+    ),
+  )
+
+  it.live("a thread whose worktree cannot come back stays in the project folder for good", () =>
+    withRepo(({ projectId }) =>
+      Effect.gen(function* () {
+        const { thread, path } = yield* archivedWithTwoCommits(projectId, "kk/blocked")
+        mkdirSync(path, { recursive: true })
+        writeFileSync(join(path, "in-the-way.txt"), "mine")
+        yield* Threads.use((threads) => threads.unarchive(thread.id))
+        rmSync(path, { recursive: true })
+        yield* Worktrees.use((worktrees) => worktrees.restore(thread.worktreeId!))
+        expect((yield* worktreeOf(thread.worktreeId)).status).toBe("removed")
+      }),
+    ),
+  )
+
   it.live("lists a removed worktree without the setup log of its deleted checkout", () =>
     withRepo(({ projectId }) =>
       Effect.gen(function* () {

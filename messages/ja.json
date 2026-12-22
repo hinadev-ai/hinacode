@@ -3627,6 +3627,8 @@
   "cloud_threads_title": "クラウドスレッド",
   "cloud_threads_description": "boat.dev で動くスレッドの作成元です。",
   "cloud_threads_environment_default": "アカウントの既定",
+  "cloud_threads_stop_after_idle": "アイドルで停止するまで",
+  "cloud_threads_minutes": "分",
   "sandboxes_loading": "{provider} を確認中…",
   "sandboxes_no_key": "API キーなし",
   "sandboxes_count": [
@@ -3657,6 +3659,38 @@
   "sandboxes_size": "{cpus} vCPU、{memory} GB",
   "sandboxes_machine": "マシン: {name}",
   "sandboxes_orphan": "スレッドなし",
+  "sandboxes_kept_work": "{work}があるため残しています。",
+  "sandboxes_kept_failed": "残しています。{message}",
+  "sandboxes_work_files": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "変更ファイル {count} 件",
+        "countPlural=other": "変更ファイル {count} 件"
+      }
+    }
+  ],
+  "sandboxes_work_commits": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "未プッシュのコミット {count} 件",
+        "countPlural=other": "未プッシュのコミット {count} 件"
+      }
+    }
+  ],
+  "sandboxes_work_stashes": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "スタッシュ {count} 件",
+        "countPlural=other": "スタッシュ {count} 件"
+      }
+    }
+  ],
   "sandboxes_machine_not_connected": "マシン、未接続",
   "sandboxes_start": "起動",
   "sandboxes_stop": "停止",

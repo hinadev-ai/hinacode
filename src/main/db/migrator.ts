@@ -67,6 +67,7 @@ import threadTurnEndedAt from "./migrations/0065_thread_turn_ended_at.ts"
 import botConnector from "./migrations/0066_bot_connector.ts"
 import botItemConductor from "./migrations/0067_bot_item_conductor.ts"
 import botItemRemoteTarget from "./migrations/0068_bot_item_remote_target.ts"
+import sandboxPhase from "./migrations/0069_sandbox_phase.ts"
 
 const run = Migrator.make({})
 
@@ -139,6 +140,7 @@ export const runMigrations = run({
     "66_bot_connector": botConnector,
     "67_bot_item_conductor": botItemConductor,
     "68_bot_item_remote_target": botItemRemoteTarget,
+    "69_sandbox_phase": sandboxPhase,
   }),
 }).pipe(
   Effect.tap((ran) =>

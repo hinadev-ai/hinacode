@@ -474,6 +474,7 @@ export const RpcMethods = {
   ),
   "projects.delete": rpc(Schema.Struct({ id: Schema.String }), Schema.Void),
   "threads.list": rpc(Schema.Void, Schema.Array(Thread)),
+  "threads.sidechats": rpc(Schema.Void, Schema.Array(Thread)),
   "threads.create": rpc(
     Schema.Struct({
       projectId: Schema.String,
@@ -1140,6 +1141,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "projects.update": "mutation",
   "projects.delete": "mutation",
   "threads.list": "read",
+  "threads.sidechats": "read",
   "threads.create": "mutation",
   "threads.draft": "mutation",
   "threads.update": "mutation",

@@ -144,6 +144,7 @@ export const routes: Record<RpcMethod, Route> = {
   "links.favicon": client,
   "projects.list": all,
   "threads.list": all,
+  "threads.sidechats": all,
   "worktrees.list": all,
   "worktrees.checkouts": all,
   "pullRequests.all": all,
