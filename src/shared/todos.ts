@@ -109,6 +109,9 @@ export function visibleTodosFromParts(
   return todos.every(isSettled) && (!isThreadBusy(thread.status) || hasNewerUser) ? [] : todos
 }
 
+export const currentTodos = (messages: ReadonlyArray<Message>) =>
+  newerTurnStarted(messages) ? [] : latestTodos(messages)
+
 export function latestTodos(messages: ReadonlyArray<Message>): ReadonlyArray<Todo> {
   const parts: Array<ToolPart> = []
   for (const message of messages) {

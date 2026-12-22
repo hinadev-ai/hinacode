@@ -12,7 +12,14 @@ import {
   useState,
   useTransition,
 } from "react"
-import { CLAUDE_EFFORT_LEVELS, type ModelInfo, ProviderId, unlistedModel } from "../../../shared/agent.ts"
+import {
+  CLAUDE_EFFORT_LEVELS,
+  type ModelInfo,
+  ProviderId,
+  shownModelIds,
+  togglePreset,
+  unlistedModel,
+} from "../../../shared/agent.ts"
 import { AccessMode, AUTO_COMPACT_RANGE } from "../../../shared/domain.ts"
 import { providerInfo } from "../../../shared/providers.ts"
 import { binariesAtom, modelsAtom, updateSettingsAtom } from "../../lib/rpc.ts"
@@ -466,16 +473,14 @@ function ModelList({ provider, models, current }: ModelListProps) {
   const [error, setError] = useState<string | null>(null)
   const listed = models.map((model) => model.id)
   const isListed = new Set(listed)
-  const preset = modelPresets[provider].filter((id) => isListed.has(id))
-  const shown = new Set(preset.length === 0 ? listed : preset)
+  const shown = shownModelIds(listed, modelPresets[provider])
   const rows = current === null || isListed.has(current) ? models : [unlistedModel(current, provider), ...models]
 
   const setShown = async (id: string, show: boolean) => {
-    const next = listed.filter((other) => (other === id ? show : shown.has(other)))
     setError(null)
     try {
       await updateSettings({
-        modelPresets: { [provider]: next.length === listed.length ? [] : next },
+        modelPresets: { [provider]: togglePreset(listed, modelPresets[provider], id, show) },
       })
     } catch (cause) {
       setError(errorMessage(cause))

@@ -2,7 +2,8 @@ import type { Project, Thread } from "@shared/domain.ts"
 import { describe, expect, it } from "vitest"
 import { baseName, defaultCloneFolder, projectsByActivity } from "./projects"
 
-const project = (id: string, rootPath: string, createdAt: string) => ({ id, rootPath, createdAt }) as unknown as Project
+const project = (id: string, rootPath: string, createdAt: string, kind: Project["kind"] = "folder") =>
+  ({ id, rootPath, createdAt, kind }) as unknown as Project
 const thread = (projectId: string, updatedAt: string) => ({ projectId, updatedAt }) as unknown as Thread
 
 describe("baseName", () => {
@@ -37,6 +38,16 @@ describe("defaultCloneFolder", () => {
 
   it("falls back to ~/code without projects", () => {
     expect(defaultCloneFolder([], "repo")).toBe("~/code/repo")
+  })
+
+  it("skips bots and chats, which live in the app's data folder", () => {
+    const projects = [
+      project("app", "/Users/me/code/app", "2026-01-01T00:00:00.000Z"),
+      project("bot", "/Users/me/.hinacode/bots/0b7c", "2026-02-01T00:00:00.000Z", "bot"),
+      project("chats", "/Users/me/.hinacode/chats", "2026-03-01T00:00:00.000Z", "chats"),
+    ]
+    expect(defaultCloneFolder(projects, "repo")).toBe("/Users/me/code/repo")
+    expect(defaultCloneFolder(projects.slice(1), "repo")).toBe("~/code/repo")
   })
 })
 

@@ -58,36 +58,36 @@ jobs:
         working-directory: apps/mobile/android
 
   ios:
-    # Fork pull requests skip iOS, which runs on a self-hosted machine that must not run untrusted code.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, macOS, ARM64]
+    runs-on: macos-latest
     timeout-minutes: 60
     defaults:
       run:
         working-directory: apps/mobile
-    env:
-      # CocoaPods on Ruby 4 crashes in String#unicode_normalize unless the locale is UTF-8.
-      LANG: en_US.UTF-8
-      LC_ALL: en_US.UTF-8
-      PUBLISH: ${{ github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
     steps:
       - uses: actions/checkout@v7
-      # A separate pnpm directory per job, as in build.yml.
       - uses: pnpm/action-setup@v6
-        with:
-          dest: ${{ runner.temp }}/setup-pnpm
       - uses: actions/setup-node@v7
         with:
           node-version: 26
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            apps/mobile/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
         working-directory: .
       - run: pnpm install --frozen-lockfile
       - run: CI=1 pnpm exec expo prebuild --platform ios
-      - if: env.PUBLISH != 'true'
-        run: >
-          xcodebuild build -workspace ios/HinaCode.xcworkspace -scheme HinaCode -configuration Release
-          -destination generic/platform=iOS -derivedDataPath ios/build CODE_SIGNING_ALLOWED=NO -quiet
-      - if: env.PUBLISH == 'true'
+      - run: >
+          xcodebuild archive -workspace ios/HinaCode.xcworkspace -scheme HinaCode -configuration Release
+          -destination generic/platform=iOS -derivedDataPath ios/build -archivePath "$RUNNER_TEMP/HinaCode.xcarchive"
+          CODE_SIGNING_ALLOWED=NO -quiet
+      # Letting the archive sign itself would create a new Apple Development certificate on every fresh runner, up to
+      # Apple's limit. The ad hoc signature only carries the entitlements to the export, which signs for the App Store.
+      - run: |
+          app="$RUNNER_TEMP/HinaCode.xcarchive/Products/Applications/HinaCode.app"
+          codesign --force --sign - "$app"/Frameworks/*
+          codesign --force --sign - --entitlements ios/HinaCode/HinaCode.entitlements "$app"
+      - if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         name: Upload to TestFlight
         env:
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
@@ -95,13 +95,12 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
           echo "$APPLE_API_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
-          auth=(-allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8"
-            -authenticationKeyID "$APPLE_API_KEY_ID" -authenticationKeyIssuerID "$APPLE_API_ISSUER")
-          xcodebuild archive -workspace ios/HinaCode.xcworkspace -scheme HinaCode -configuration Release \
-            -destination generic/platform=iOS -derivedDataPath ios/build -archivePath "$RUNNER_TEMP/HinaCode.xcarchive" -quiet "${auth[@]}"
           # The export asks App Store Connect for the next free build number, so nothing bumps it here.
           plutil -create xml1 "$RUNNER_TEMP/ExportOptions.plist"
           plutil -insert method -string app-store-connect "$RUNNER_TEMP/ExportOptions.plist"
           plutil -insert destination -string upload "$RUNNER_TEMP/ExportOptions.plist"
+          plutil -insert teamID -string "$(jq -r .expo.ios.appleTeamId app.json)" "$RUNNER_TEMP/ExportOptions.plist"
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/HinaCode.xcarchive" \
-            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export" "${auth[@]}"
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
+            -authenticationKeyID "$APPLE_API_KEY_ID" -authenticationKeyIssuerID "$APPLE_API_ISSUER"

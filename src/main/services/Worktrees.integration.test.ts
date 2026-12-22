@@ -1,10 +1,10 @@
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
 import * as SourceControl from "./SourceControl.ts"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, watch, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
-import { describe, expect, it } from "@effect/vitest"
+import { afterAll, describe, expect, it } from "@effect/vitest"
 import { NodeServices } from "@effect/platform-node"
 import { Context, Deferred, Effect, Fiber, Layer, ManagedRuntime, PubSub } from "effect"
 import { SqlClient } from "effect/sql"
@@ -97,6 +97,36 @@ const waitUntilDeleted = (path: string) =>
     check()
     return Effect.sync(() => watcher.close())
   })
+
+const LISTENER = "require('net').createServer().listen(0, '127.0.0.1', () => console.log(process.pid))"
+
+const isAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+const listenerPids: Array<number> = []
+afterAll(() => listenerPids.filter(isAlive).forEach((pid) => process.kill(pid, "SIGKILL")))
+
+const detachedListenerIn = (cwd: string) =>
+  Effect.promise(
+    () =>
+      new Promise<number>((resolve, reject) => {
+        const shell = spawn("sh", ["-c", `"$0" -e "$1" &`, process.execPath, LISTENER], {
+          cwd,
+          stdio: ["ignore", "pipe", "inherit"],
+        })
+        shell.once("error", reject)
+        shell.stdout.once("data", (chunk) => {
+          listenerPids.push(Number(chunk))
+          resolve(Number(chunk))
+        })
+      }),
+  )
 
 const waitForAllSetups = Worktrees.use((worktrees) => worktrees.list).pipe(
   Effect.flatMap(Effect.forEach((worktree) => waitUntilSetUp(worktree.id))),
@@ -469,15 +499,6 @@ const waitForSetupOutput = (worktreeId: string | null) =>
     }
   }).pipe(Effect.scoped)
 
-const isAlive = (pid: number) => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
-
 describe("worktree ownership", () => {
   it.live("a second thread on a taken branch gets its own branch and checkout", () =>
     withRepo(({ projectId }) =>
@@ -617,6 +638,28 @@ describe("worktree ownership", () => {
         yield* waitUntilDeleted(worktree.path)
       }),
     ),
+  )
+
+  it.live.skipIf(process.platform === "win32")(
+    "archiving stops a dev server left in the checkout it removes, and no other",
+    () =>
+      withRepo(({ root, projectId }) =>
+        Effect.gen(function* () {
+          const thread = yield* createThread(projectId, "served", "kk/served")
+          yield* waitUntilSetUp(thread.worktreeId)
+          const { path } = yield* worktreeOf(thread.worktreeId)
+          const inCheckout = yield* detachedListenerIn(path)
+          const inRoot = yield* detachedListenerIn(root)
+
+          yield* archiveRemovingWorktree(thread.id)
+          yield* waitUntilDeleted(path)
+
+          expect({ inCheckout: isAlive(inCheckout), inRoot: isAlive(inRoot) }).toStrictEqual({
+            inCheckout: false,
+            inRoot: true,
+          })
+        }),
+      ),
   )
 
   it.live("archiving keeps a checkout with uncommitted changes unless the caller confirmed losing them", () =>

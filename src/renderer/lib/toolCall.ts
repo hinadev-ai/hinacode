@@ -100,6 +100,7 @@ const ownToolLabels = new Map<string, () => string>([
   ["write_artifact_data", m.tool_own_write_artifact_data],
   ["run_agent", m.tool_own_run_agent],
   ["wait_agent", m.tool_own_wait_agent],
+  ["wait_call", m.tool_own_wait_call],
   ["vm_screenshot", m.tool_own_vm_screenshot],
   ["vm_click", m.tool_own_vm_click],
   ["vm_move", m.tool_own_vm_move],
