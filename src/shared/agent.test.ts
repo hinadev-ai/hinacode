@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { artifactTools, openArtifactStore } from "@hinacode/artifacts"
 import { describe, expect, test } from "vitest"
-import { publishedArtifact, publishedArtifactId, publishedTitle } from "./agent.ts"
+import { publishedArtifact, publishedArtifactId, publishedTitle, sessionDecision } from "./agent.ts"
 
 describe("publishedArtifactId", () => {
   test("reads the id from what publish_artifact returns", async () => {
@@ -56,5 +56,15 @@ describe("publishedTitle", () => {
     const update = await artifactTools.publish_whiteboard.handle(store, { id, elements: [] }, {})
     expect(publishedTitle(update)).toBe('Plan "v2". Draft')
     expect(publishedTitle("The developer edited document abc after your revision 1.")).toBe(null)
+  })
+})
+
+describe("sessionDecision", () => {
+  test("never grants run_script for the session under any provider's name, so each script is approved", () => {
+    for (const name of ["mcp__hinacode__run_script", "hinacode_run_script", "hinacode/run_script", "run_script"]) {
+      expect(sessionDecision(name, "allow_for_session")).toBe("allow")
+    }
+    expect(sessionDecision("mcp__hinacode__list_threads", "allow_for_session")).toBe("allow_for_session")
+    expect(sessionDecision("mcp__hinacode__run_script", "deny")).toBe("deny")
   })
 })

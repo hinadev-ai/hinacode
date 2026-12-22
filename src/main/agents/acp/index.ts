@@ -14,6 +14,7 @@ import type {
   RunTurnInput,
   SessionScope,
 } from "../../../shared/agent.ts"
+import { grantsForSession, sessionDecision } from "../../../shared/agent.ts"
 import { AGENT_IMAGE_MAX_BYTES, AGENT_IMAGE_TYPES } from "../../../shared/agentImages.ts"
 import type { AccessMode, Attachment } from "../../../shared/domain.ts"
 import { providerInfo } from "../../../shared/providers.ts"
@@ -44,7 +45,7 @@ import {
   SessionNotification,
   SessionSetup,
 } from "./protocol.ts"
-import { makeUpdateMapper, type UpdateMapper } from "./updates.ts"
+import { makeUpdateMapper, toolName, type UpdateMapper } from "./updates.ts"
 
 interface AcpAgentConfig {
   readonly id: ProviderId
@@ -359,7 +360,8 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
         const params = dialect === undefined ? sent : { ...sent, toolCall: dialect.toolFields(sent.toolCall) }
         const tool = mergePermissionTool(run.mapper?.tool(params.toolCall.toolCallId), params)
         const mode = accessModes.get(threadId) ?? "supervised"
-        const scope = dialect === undefined ? undefined : sessionScope(tool)
+        const grantable = dialect !== undefined && grantsForSession(toolName(tool))
+        const scope = grantable ? sessionScope(tool) : undefined
         const granted = scope !== undefined && sessionGrants.get(run.sessionId ?? "")?.has(grantKey(scope)) === true
         if (granted || autoAllows(mode, tool.kind)) {
           return yield* client.respond(requestId, permissionOutcome(optionFor("allow", params.options)))
@@ -373,7 +375,9 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
           ...(scope && { sessionScope: scope }),
         })
         const reply = ({ decision, note }: ApprovalAnswer) => {
-          if (dialect === undefined) return permissionOutcome(optionFor(decision, params.options))
+          if (dialect === undefined) {
+            return permissionOutcome(optionFor(sessionDecision(toolName(tool), decision), params.options))
+          }
           if (decision !== "deny") return permissionOutcome(optionFor("allow", params.options))
           return { ...permissionOutcome(optionFor("deny", params.options)), _meta: dialect.denialMeta(note) }
         }

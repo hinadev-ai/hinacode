@@ -254,6 +254,23 @@ const prompt = async (message: Message) => {
     update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } })
     return send({ id: message.id, result: { stopReason: "end_turn", ...grokReport } })
   }
+  if (text === "ask to script") {
+    await ask("session/request_permission", {
+      sessionId,
+      toolCall: {
+        toolCallId: "call_script",
+        kind: "other",
+        title: "hinacode__run_script",
+        rawInput: { variant: "UseTool", tool_name: "hinacode__run_script", tool_input: { code: "return 1" } },
+        _meta: { "x.ai/tool": { name: "use_tool" } },
+      },
+      options: [
+        { optionId: "always", kind: "allow_always", name: "Always allow" },
+        { optionId: "once", kind: "allow_once", name: "Allow once" },
+      ],
+    })
+    return send({ id: message.id, result: { stopReason: "end_turn" } })
+  }
   if (text === "ask after cancel") {
     update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "working" } })
     await new Promise<void>((resolve) => cancels.set(sessionId, resolve))

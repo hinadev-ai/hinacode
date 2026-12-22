@@ -811,6 +811,25 @@ describe("an ACP agent with its own dialect", () => {
     }),
   )
 
+  it.live("asks again for the next script, even after an allow for session", () =>
+    Effect.gen(function* () {
+      const { provider: make, received } = onGrok()
+      const provider = yield* make
+      const script = input({ prompt: "ask to script" })
+      const turn = yield* startTurn(provider, script)
+      const { id, allowForSession, sessionScope } = approvalIn(yield* turn.until(approval))
+      expect({ allowForSession, sessionScope }).toStrictEqual({ allowForSession: false, sessionScope: undefined })
+      yield* provider.respondApproval(id, "allow_for_session")
+      yield* Fiber.join(turn.fiber)
+      expect(permissionAnswers(received)).toStrictEqual([{ outcome: { outcome: "selected", optionId: "once" } }])
+
+      const next = yield* startTurn(provider, { ...script, resumeSessionId: "ses_1" })
+      const { id: nextId } = approvalIn(yield* next.until(approval))
+      yield* provider.respondApproval(nextId, "allow")
+      yield* Fiber.join(next.fiber)
+    }),
+  )
+
   it.live("resolves an open question when the turn is stopped", () =>
     Effect.gen(function* () {
       const provider = yield* onGrok().provider

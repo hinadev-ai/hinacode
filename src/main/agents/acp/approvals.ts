@@ -1,10 +1,11 @@
 import { Option, Predicate, Schema } from "effect"
-import type {
-  ApprovalDecision,
-  ApprovalKind,
-  ApprovalRequest,
-  ProviderId,
-  SessionScope,
+import {
+  type ApprovalDecision,
+  type ApprovalKind,
+  type ApprovalRequest,
+  grantsForSession,
+  type ProviderId,
+  type SessionScope,
 } from "../../../shared/agent.ts"
 import type { AccessMode } from "../../../shared/domain.ts"
 import type { PermissionOption, RequestPermissionParams } from "./protocol.ts"
@@ -111,4 +112,5 @@ export const toApprovalRequest = (input: {
   ...describe(input.tool, input.params),
   input: input.tool.rawInput ?? input.params.toolCall.rawInput,
   ...(input.sessionScope && { sessionScope: input.sessionScope }),
+  ...(!grantsForSession(toolName(input.tool)) && { allowForSession: false }),
 })
