@@ -430,6 +430,8 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
           },
           decodeProject,
         )
+        // FIXME: a snapshot can already hold the repository, and `projects.clone` then leaves it as old as the snapshot
+        yield* forwarded(environment.id, { method: "projects.fetch", payload: { id: project.id } }, Option.some)
         yield* Fiber.join(linked)
         const begun = yield* begin(environment, project.id)
         yield* records.patch(record.id, { phase: "ready", baseline })
