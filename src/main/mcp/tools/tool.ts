@@ -101,7 +101,8 @@ export const toolsFor = <Caller, R, RunR = never>(
 export const { make, register } = toolsFor(CallingThread, {
   resolve: Effect.flatMap(McpCredentials, callingThreadId),
   invalid: invalidCredential,
-  run: PendingCalls.useSync(
+  run: Effect.map(
+    PendingCalls,
     ({ run }): PendingCalls["Service"]["run"] =>
       (threadId, tool, call) =>
         tool === WAIT_CALL_TOOL ? call : run(threadId, tool, call),
