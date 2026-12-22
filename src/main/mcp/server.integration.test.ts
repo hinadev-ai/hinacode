@@ -2128,6 +2128,17 @@ layer(testLayer)("routines", (it) => {
   )
 })
 
+const waitingForHandBack = (threadId: string) =>
+  Effect.flatMap(TinyVm, (vm) =>
+    until(
+      Effect.map(vm.get(threadId), (current) =>
+        current.status === "running" && current.control === "user" && current.agentWaiting
+          ? Option.some(current)
+          : Option.none(),
+      ),
+    ),
+  )
+
 const setTinyVm = (on: boolean, tinyVmTemplate = "default", tinyVmProfile = false) =>
   Effect.gen(function* () {
     const settings = yield* Settings.Settings
@@ -2528,6 +2539,21 @@ layer(testLayer)("tiny vm tools", (it) => {
       const taken = yield* vm.setControl(a, "user")
       expect(taken).toMatchObject({ control: "user" })
       expect(taken).not.toHaveProperty("request")
+    }),
+  )
+
+  it.effect("vm_hand_over answers before a client that allows a call 3 minutes gives up", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpCredentials
+      const { a } = yield* Seeded
+      yield* setTinyVm(true)
+      const call = yield* Effect.forkChild(
+        callAs(yield* mcp.connectionFor(a), "vm_hand_over", { request: "Sign in to GitHub" }),
+      )
+      yield* waitingForHandBack(a)
+      yield* TestClock.adjust("179 seconds")
+      yield* TestClock.withLive(Effect.sleep("200 millis"))
+      expect(call.pollUnsafe()).toBeDefined()
     }),
   )
 
