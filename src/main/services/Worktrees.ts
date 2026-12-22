@@ -448,6 +448,21 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       Effect.map(([row]) => row?.head ?? null),
     )
 
+  const branchAt = (rootPath: string, { id, branch }: Worktree, head: string) =>
+    Effect.gen(function* () {
+      if (!(yield* branchExists(rootPath, branch))) return branch
+      const ref = `refs/heads/${branch}`
+      const contains = (descendant: string, ancestor: string) =>
+        git
+          .run(rootPath, ["rev-list", "--count", ancestor, `^${descendant}`])
+          .pipe(Effect.map((missing) => missing.trim() === "0"))
+      const isCheckedOut = (yield* registeredCheckouts(rootPath)).some((checkout) => checkout.ref === ref)
+      if (!isCheckedOut && (yield* contains(ref, head))) return branch
+      if (isCheckedOut || !(yield* contains(head, ref))) return `${branch}-${id.slice(0, 5)}`
+      yield* git.run(rootPath, ["branch", "--force", branch, head])
+      return branch
+    })
+
   const restoreWhileExclusive = (id: string) =>
     Effect.gen(function* () {
       const worktree = yield* get(id)
@@ -457,10 +472,10 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       const project = yield* projects.get(worktree.projectId)
       const rootPath = yield* resolve(project.rootPath)
       yield* git.run(rootPath, ["worktree", "prune"])
-      if (head !== null) yield* fetchCommit(project.id, head)
-      const source = head === null ? worktree : { ...worktree, startPoint: head }
+      const source =
+        head === null ? worktree : { ...worktree, branch: yield* branchAt(rootPath, worktree, head), startPoint: head }
       yield* git.run(rootPath, yield* worktreeAddArgs(rootPath, worktree.path, source), { timeout: LONG_TIMEOUT })
-      yield* sql`UPDATE worktree SET archived_head = NULL WHERE id = ${id}`.pipe(
+      yield* sql`UPDATE worktree SET archived_head = NULL, branch = ${source.branch} WHERE id = ${id}`.pipe(
         Effect.mapError(persistence("worktrees.restore")),
       )
       const preparing = yield* setStatus(id, "preparing")
@@ -473,6 +488,8 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       const { projectId, branch } = yield* get(id)
       const removal = removals.get(removalKey(projectId, branch))
       if (removal) yield* Fiber.await(removal)
+      const head = yield* archivedHead(id)
+      if (head !== null) yield* fetchCommit(projectId, head)
       return yield* exclusive(restoreWhileExclusive(id))
     })
 

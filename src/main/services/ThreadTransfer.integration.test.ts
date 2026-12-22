@@ -27,6 +27,7 @@ import { Projects } from "./Projects.ts"
 import { PullRequests } from "./PullRequests.ts"
 import { folderScript } from "./sandboxes/folderScript.ts"
 import { Scratch } from "./Scratch.ts"
+import { Settings } from "./Settings.ts"
 import { Threads } from "./Threads.ts"
 import { type MovedThread, ThreadTransfer, ThreadTransferError } from "./ThreadTransfer.ts"
 import { Worktrees } from "./Worktrees.ts"
@@ -332,6 +333,23 @@ describe("a thread that moves from a sandbox to this machine", () => {
     await vi.waitFor(() => expect(turnFolders).toHaveLength(1))
     expect(git(turnFolders[0]!, "branch", "--show-current")).toBe("fix/login")
     expect(git(turnFolders[0]!, "rev-parse", "HEAD")).toBe(head)
+    await vi.waitFor(async () =>
+      expect((await here.runPromise(Threads.use((threads) => threads.get(threadId)))).status).toBe("idle"),
+    )
+  })
+
+  it("does not check its branch out again for a message it refuses, because it is archived", async () => {
+    const { error, worktree } = await here.runPromise(
+      Effect.gen(function* () {
+        const threads = yield* Threads
+        yield* Settings.use((settings) => settings.set({ archive: { removeWorktree: true } }))
+        const { worktreeId } = yield* threads.archive(threadId, { discardChanges: true })
+        const error = yield* Effect.flip(AgentRunner.use((runner) => runner.send(threadId, "Too late", [])))
+        return { error, worktree: yield* Worktrees.use((worktrees) => worktrees.get(worktreeId!)) }
+      }),
+    )
+    expect(error.message).toContain("Cannot send to an archived thread")
+    expect(worktree.status).toBe("removed")
   })
 
   it("refuses a thread that is already here, or an id that is a path", async () => {

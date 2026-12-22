@@ -1226,6 +1226,7 @@ const make = Effect.gen(function* () {
       Effect.catch((error) =>
         Effect.gen(function* () {
           yield* Effect.logWarning("could not restore an archived thread's worktree", error)
+          yield* sql`UPDATE worktree SET archived_head = NULL WHERE id = ${worktreeId}`
           const { branch } = yield* worktrees.get(worktreeId)
           yield* events.publish({ type: "worktree.setupNotice", id: worktreeId, branch, notice: "restoreFailed" })
         }),
