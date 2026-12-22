@@ -93,9 +93,9 @@ const fallbackModel = (id: string, label: string): ModelInfo => ({
 })
 
 const FALLBACK_MODELS: ReadonlyArray<ModelInfo> = [
-  fallbackModel("claude-opus-5-5", "Opus 5.5"),
+  fallbackModel("claude-opus-5-6", "Opus 5.6"),
   fallbackModel("claude-fable-5-2", "Fable 5.2"),
-  fallbackModel("claude-sonnet-5-5", "Sonnet 5.5"),
+  fallbackModel("claude-sonnet-5-6", "Sonnet 5.6"),
   fallbackModel("claude-haiku-5-5", "Haiku 5.5"),
 ]
 
