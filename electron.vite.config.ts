@@ -19,7 +19,7 @@ export default defineConfig({
       minify: "esbuild",
       rollupOptions: { input: { index: "src/main/boot.ts", main: "src/main/index.ts" } },
       // FIXME: electron-vite bundles optional dependencies, which breaks these native modules' binding lookup
-      externalizeDeps: { include: ["node-mac-permissions", "electron-liquid-glass"] },
+      externalizeDeps: { include: ["node-mac-permissions", "electron-liquid-glass", "sherpa-onnx-node"] },
       // FIXME: the ES module bundle has no `require`, so protobufjs's try/catch require("fs") silently fails
       commonjsOptions: { ignoreTryCatch: (id: string) => !isBuiltin(id) },
     },

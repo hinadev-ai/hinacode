@@ -140,6 +140,7 @@ export interface UiState {
   readonly setGitGraphSplit: (split: number, persist?: boolean) => void
   readonly composerFocusRequest: number
   readonly interruptRequest: number
+  readonly dictationRequest: { readonly threadId: string } | null
   readonly threadActionRequest: { readonly threadId: string; readonly action: ThreadAction } | null
   readonly pickerRequest: { readonly picker: ComposerPicker; readonly inSidechat: boolean } | null
   readonly addProjectOpen: boolean
@@ -176,6 +177,7 @@ export interface UiState {
   readonly setChangesPath: (path: string | null) => void
   readonly requestComposerFocus: () => void
   readonly requestInterrupt: () => void
+  readonly requestDictation: (threadId: string) => void
   readonly requestThreadAction: (threadId: string, action: ThreadAction) => void
   readonly requestPicker: (picker: ComposerPicker) => void
   readonly setAddProjectOpen: (open: boolean, environment?: EnvironmentId) => void
@@ -282,6 +284,7 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
   },
   composerFocusRequest: 0,
   interruptRequest: 0,
+  dictationRequest: null,
   threadActionRequest: null,
   pickerRequest: null,
   addProjectOpen: false,
@@ -364,6 +367,7 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
   setChangesPath: (changesPath) => set({ changesPath }),
   requestComposerFocus: () => set((state) => ({ composerFocusRequest: state.composerFocusRequest + 1 })),
   requestInterrupt: () => set((state) => ({ interruptRequest: state.interruptRequest + 1 })),
+  requestDictation: (threadId) => set({ dictationRequest: { threadId } }),
   requestThreadAction: (threadId, action) => set({ threadActionRequest: { threadId, action } }),
   requestPicker: (picker) => {
     rememberOpener()

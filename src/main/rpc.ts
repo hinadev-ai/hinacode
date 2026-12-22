@@ -131,6 +131,11 @@ export interface HandlerError {
   readonly message: string
 }
 
+export interface DictationCalls {
+  readonly prepare: Effect.Effect<RpcResponse<"dictation.prepare">, HandlerError>
+  readonly transcribe: (pcm: Float32Array) => Effect.Effect<RpcResponse<"dictation.transcribe">, HandlerError>
+}
+
 export interface DesktopCalls {
   readonly show: Effect.Effect<void>
   readonly focus: Effect.Effect<void>
@@ -163,6 +168,7 @@ export interface DesktopCalls {
   readonly exportArtifact: (request: ArtifactExportRequest) => Effect.Effect<string | null, HandlerError>
   readonly openArtifactSnapshot: (snapshot: ArtifactSnapshot) => Effect.Effect<void, HandlerError>
   readonly notificationPermission: Effect.Effect<NotificationPermission>
+  readonly dictation?: DictationCalls
   readonly askNotificationPermission: (title: string, body: string) => Effect.Effect<PermissionRequestOutcome>
   readonly showNotification: (request: NativeNotification) => Effect.Effect<boolean>
   readonly closeNotification: (threadId: string) => Effect.Effect<void>
@@ -230,6 +236,8 @@ const closeTerminals = (threadId: string) => Terminals.use((terminals) => termin
 
 const startGuideForHead = (detail: PullRequestDetail) =>
   codeHostOfUrl(detail.url) === "github" ? PullRequestGuides.use((guides) => guides.ensure(detail)) : Effect.void
+
+const dictationNeedsDesktop = Effect.fail({ _tag: "DesktopOnly", message: "Dictation needs the desktop app." })
 
 const handlers: Handlers = {
   "browser.open": (input) => Browser.use((browser) => browser.open(input)),
@@ -436,6 +444,9 @@ const handlers: Handlers = {
     desktop
       ? Effect.map(downloadProjectFile(root, path, desktop.downloadsFolder), (saved) => ({ path: saved }))
       : Effect.fail({ _tag: "DesktopOnly", message: "Downloads need the desktop app." }),
+
+  "dictation.prepare": (_, desktop) => desktop?.dictation?.prepare ?? dictationNeedsDesktop,
+  "dictation.transcribe": ({ pcm }, desktop) => desktop?.dictation?.transcribe(pcm) ?? dictationNeedsDesktop,
 
   "settings.get": () => Settings.use((settings) => settings.get),
   "settings.set": (patch) => Settings.use((settings) => settings.set(patch)),

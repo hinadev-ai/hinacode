@@ -1,12 +1,12 @@
 import { Schema } from "effect"
-import { Suspense, useState } from "react"
+import { type Ref, Suspense, useState } from "react"
 import { expect, test } from "vitest"
 import { cdp, page } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import { type HinacodeBridge, RpcMethods } from "../../shared/contract.ts"
 import { defaultClientSettings, type TerminalSession } from "../../shared/domain.ts"
 import "../index.css"
-import { ComposerInput } from "./ComposerInput.tsx"
+import { ComposerInput, type ComposerInputHandle } from "./ComposerInput.tsx"
 
 const bridge: HinacodeBridge = {
   rpc: async (method) =>
@@ -48,10 +48,17 @@ const terminals = [
   { session: terminal("term-b", "pnpm dev", "exited"), label: "pnpm dev" },
 ]
 
-function Harness({ placeholder: shown = placeholder }: { placeholder?: string }) {
+function Harness({
+  placeholder: shown = placeholder,
+  inputRef,
+}: {
+  placeholder?: string
+  inputRef?: Ref<ComposerInputHandle>
+}) {
   const [text, setText] = useState("")
   return (
     <ComposerInput
+      ref={inputRef}
       value={text}
       onValueChange={(next) => {
         value = next
@@ -388,4 +395,38 @@ test("unwraps the bold wrapper Google Docs puts around a copy", async () => {
   })
 
   await expect.poll(() => value).toBe("Plan\n\nShip it *soon*")
+})
+
+const renderForDictation = async () => {
+  const handle: { current: ComposerInputHandle | null } = { current: null }
+  await render(
+    <Suspense>
+      <Harness inputRef={handle} />
+    </Suspense>,
+  )
+  await page.getByRole("combobox", { name: "Message" }).click()
+  return () => handle.current!
+}
+
+test("dictation replaces the text selected when it started", async () => {
+  const handle = await renderForDictation()
+  await type("fix this")
+  for (const _ of "this") await press("ArrowLeft", shift)
+
+  const insert = handle().holdPlace()
+  insert("the login bug")
+  await expect.poll(() => value).toBe("fix the login bug")
+})
+
+test("dictation lands after what was typed while it ran", async () => {
+  const handle = await renderForDictation()
+  await type("fix  now")
+  for (const _ of " now") await press("ArrowLeft")
+
+  const insert = handle().holdPlace()
+  await type("it,")
+  await press("Home")
+  await type("Please ")
+  insert("the login bug")
+  await expect.poll(() => value).toBe("Please fix it, the login bug now")
 })

@@ -7,9 +7,10 @@ directories:
 npmRebuild: false
 # Chromium ships about 50 MB of UI strings for 55 languages. Keep the ones HinaCode is translated into.
 electronLanguages: [en, ja, zh-CN, zh-TW]
-# node-pty spawns a native binary, which cannot run from inside app.asar.
+# node-pty spawns a native binary, and sherpa-onnx loads shared libraries. Neither works from inside app.asar.
 asarUnpack:
   - "**/node_modules/node-pty/**"
+  - "**/node_modules/sherpa-onnx-*/**"
 # Each platform lists its whole file set, with no top-level `files`. electron-builder keeps a top-level list
 # apart from a platform one, and a platform list of only exclusions then packages the entire repo.
 # Packages' TypeScript sources and source maps never run.
@@ -30,6 +31,11 @@ mac:
   category: public.app-category.developer-tools
   icon: assets/icon.png
   hardenedRuntime: true
+  # electron-builder's default entitlements plus the microphone, for dictation.
+  entitlements: assets/entitlements.mac.plist
+  entitlementsInherit: assets/entitlements.mac.plist
+  extendInfo:
+    NSMicrophoneUsageDescription: HinaCode records your voice while you dictate a message, and turns it into text on this Mac.
   notarize: true
 # The background's size sets the window size. electron-builder picks up dmg-background@2x.png for Retina.
 # Redraw both PNGs from the SVG with rsvg-convert at 540x380 and 1080x760. Both icons sit inside its track.
@@ -52,6 +58,7 @@ win:
     - "!**/node_modules/**/*.{ts,map}"
     - "!**/node_modules/node-pty/prebuilds/{darwin,linux,win32-arm64}*/**"
     - "!**/node_modules/node-pty/build/**"
+    - "!**/node_modules/sherpa-onnx-linux-*/**"
   target:
     - target: nsis
       arch: x64
@@ -66,6 +73,7 @@ linux:
     - "!out/server/**"
     - "!**/node_modules/**/*.{ts,map}"
     - "!**/node_modules/node-pty/prebuilds/{darwin,win32,linux-arm64}*/**"
+    - "!**/node_modules/sherpa-onnx-win-*/**"
   target:
     - target: AppImage
       arch: x64

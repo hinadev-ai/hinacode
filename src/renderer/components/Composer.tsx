@@ -43,8 +43,10 @@ import {
 } from "../lib/rpc.ts"
 import { artifactSkillCommands } from "../lib/artifactSkills.ts"
 import { askSidechat, sidechatCommand, sidechatQuestion } from "../lib/sidechat.ts"
+import { useDictationEnabled } from "../lib/settings.ts"
 import { useIsChat } from "../lib/useIsChat.ts"
 import { m } from "../paraglide/messages.js"
+import { finishDictation, showComposer, startDictation, useDictation } from "../stores/dictation.ts"
 import { type Draft, emptyDraft, useDrafts } from "../stores/drafts.ts"
 import { trackSend } from "../stores/sending.ts"
 import { useMessages } from "../stores/messages.ts"
@@ -65,6 +67,7 @@ import { PendingAttachment } from "./AttachmentView.tsx"
 import { ThreadPicker, WorkspacePicker } from "./ComposerControls.tsx"
 import { AttachSecretButton, PastedSecretsReview } from "./ComposerSecrets.tsx"
 import { ComposerStatusLine } from "./ComposerStatusLine.tsx"
+import { DictateButton, DictationStatus } from "./ComposerDictation.tsx"
 import type { ComposerInputHandle } from "./ComposerInput.tsx"
 import { ContextRing } from "./ContextRing.tsx"
 import { PendingLineComment } from "./LineComment.tsx"
@@ -218,7 +221,9 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const refreshRootBranch = useAtomRefresh(currentBranchAtom(thread.projectId))
   const busy = isThreadBusy(thread.status)
   const hasDraft = hasText || attachments.length > 0 || comments.length > 0 || quotes.length > 0
-  const canSend = hasDraft && !isSending && !isStaging
+  const dictationEnabled = useDictationEnabled()
+  const dictation = useDictation(({ current }) => (current?.threadId === thread.id ? current : null))
+  const canSend = hasDraft && !isSending && !isStaging && dictation === null
   const steers = providerInfo[thread.provider].steersRunningTurn
   const placeholder =
     !steers && busy
@@ -235,6 +240,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const sendMode: SendGlyphMode = !(busy || isSending) ? "send" : hasDraft ? clickDelivery : "stop"
 
   const send = (delivery: Delivery) => {
+    if (dictation !== null) return void finishDictation()
     if (!canSend || savingSecrets.current.has(thread.id)) return
     const sent = useDrafts.getState().take(thread.id)
     const prompt = promptWithComments(promptWithQuotes(sent.text, sent.quotes), sent.comments)
@@ -377,6 +383,22 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     if (busy || isSending) stop()
   })
 
+  const dictate = () => {
+    if (!dictationEnabled) return
+    setError(null)
+    const threadId = thread.id
+    const insertAtPlace = inputRef.current?.holdPlace()
+    void startDictation({
+      threadId,
+      insert: (text) => {
+        if (!insertAtPlace?.(text)) useDrafts.getState().appendText(threadId, text)
+      },
+      onError: (message) =>
+        setErrorState((shown) => (shown !== null && shown.threadId !== threadId ? shown : { threadId, message })),
+    })
+  }
+  useDictationRequests(thread.id, dictate)
+
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     send(clickDelivery)
@@ -407,7 +429,12 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
           />
         )}
       </ComposerNotices>
-      <form data-composer-form onSubmit={onSubmit} className="flex max-h-[60cqh] min-h-0 shrink-0 flex-col">
+      <form
+        data-composer-form
+        data-thread-id={thread.id}
+        onSubmit={onSubmit}
+        className="flex max-h-[60cqh] min-h-0 shrink-0 flex-col"
+      >
         <ComposerRoot className="mx-auto flex min-h-0 max-w-3xl flex-col [--composer-edge:color-mix(in_oklab,var(--border)_60%,transparent)] has-[[data-slot=composer-bar]:focus-within]:[--composer-edge:var(--ring)]">
           <ActivityIndicator thread={thread}>
             <QueueBar thread={thread} onEdit={() => inputRef.current?.focus()} onError={setError} />
@@ -515,12 +542,17 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
                   threadId={thread.id}
                   onAttached={(name) => inputRef.current?.insertToken(secretMention(name))}
                 />
-                <ThreadPicker
-                  thread={thread}
-                  canSwitchAgent={!busy && !isSidechat}
-                  canRace={choosesWorkspace}
-                  onError={setError}
-                />
+                {dictationEnabled && <DictateButton dictation={dictation} onStart={dictate} />}
+                {dictation === null ? (
+                  <ThreadPicker
+                    thread={thread}
+                    canSwitchAgent={!busy && !isSidechat}
+                    canRace={choosesWorkspace}
+                    onError={setError}
+                  />
+                ) : (
+                  <DictationStatus dictation={dictation} />
+                )}
               </ComposerActions>
               <ContextRing threadId={thread.id} provider={thread.provider} />
               {!isSidechat && (
@@ -578,6 +610,18 @@ function useComposerRequests(
   }, [sidechatFocusRequested])
 
   return focusWhenReady
+}
+
+function useDictationRequests(threadId: string, onRequest: () => void) {
+  const dictate = useEffectEvent(onRequest)
+  useEffect(
+    () =>
+      useUi.subscribe(({ dictationRequest }, previous) => {
+        if (dictationRequest !== previous.dictationRequest && dictationRequest?.threadId === threadId) dictate()
+      }),
+    [threadId],
+  )
+  useEffect(() => showComposer(threadId), [threadId])
 }
 
 function DraftPreview({ text, placeholder }: { text: string; placeholder: string }) {

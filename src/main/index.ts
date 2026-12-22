@@ -20,6 +20,7 @@ import { Effect, Layer, ManagedRuntime, Option, Schema, Stream } from "effect"
 import { makeAppLayer } from "./app.ts"
 import { electronArtifactInspector } from "./artifactInspector.ts"
 import { handleContextMenu } from "./contextMenu.ts"
+import { makeDictation } from "./dictation.ts"
 import { chromiumDir, moveLegacyProfile } from "./dataDir.ts"
 import { keepAppMenu } from "./appMenu.ts"
 import { bringToFront, registerIpc, sendToWindows } from "./ipc.ts"
@@ -490,6 +491,7 @@ app.whenReady().then(async () => {
       threadIds: threads.threadIds,
     },
     {
+      dictation: makeDictation(dataDir, (percent) => sendToWindows({ type: "dictation.download", percent })),
       syncTray: (payload) => {
         runningCount = payload.runningCount
         tray.sync(payload)

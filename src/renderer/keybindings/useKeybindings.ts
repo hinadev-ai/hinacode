@@ -5,7 +5,7 @@ import { AsyncResult } from "effect/reactivity"
 import { useEffect, useEffectEvent } from "react"
 import { onPushEvent, projectsAtom, updateClientSettingsAtom } from "../lib/rpc.ts"
 import { useThreadEnvironment } from "../lib/environments.ts"
-import { useClientSettings, useSettings } from "../lib/settings.ts"
+import { useClientSettings, useDictationEnabled, useSettings } from "../lib/settings.ts"
 import { isInDeviceKeyboard } from "../lib/elementPicker.ts"
 import { isInTerminal } from "../lib/terminalScreens.ts"
 import type { ExperimentalSettings } from "../../shared/domain.ts"
@@ -40,7 +40,15 @@ export const useCommandContext = (): CommandContext => {
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
   const updateClientSettings = useAtomSet(updateClientSettingsAtom, { mode: "promise" })
   const { experimental } = useSettings(useThreadEnvironment(threadId))
-  return { navigate, history, threadId, projects, updateClientSettings, experimental }
+  const dictation = useDictationEnabled()
+  return {
+    navigate,
+    history,
+    threadId,
+    projects,
+    updateClientSettings,
+    experimental: { ...experimental, dictation },
+  }
 }
 
 const runFromKeydown = (command: Command, event: KeyboardEvent, ctx: CommandContext) => {

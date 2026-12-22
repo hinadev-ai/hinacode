@@ -22,6 +22,7 @@ import { focusSidePanel, requestClose, selectSurface, surfaceHost } from "../com
 import { selectBrowserTabs, useBrowserTabs } from "../stores/browserTabs.ts"
 import { DEVICE_LIST_TAB, deviceTabKey, selectAfterClosing, useDeviceTabs } from "../stores/deviceTabs.ts"
 import { useLocale } from "../stores/locale.ts"
+import { finishDictation, finishDictationOnRelease, useDictation } from "../stores/dictation.ts"
 import { adjacent, selectThreadTabs, shownSurface, usePanelTabs } from "../stores/panelTabs.ts"
 import { useTerminals } from "../stores/terminals.ts"
 import { selectOpenableThread, selectProjectThreads, useThreads } from "../stores/threads.ts"
@@ -339,6 +340,21 @@ export const commands = [
     title: m.command_composer_focus,
     run: () => useUi.getState().requestComposerFocus(),
     when: "!terminalFocus",
+  },
+  {
+    id: "composer.dictate",
+    section: "thread",
+    defaultKeys: "mod+shift+l",
+    title: m.command_composer_dictate,
+    run: (ctx) => {
+      if (useDictation.getState().current !== null) return void finishDictation()
+      const focused = document.activeElement?.closest<HTMLElement>("[data-composer-form]")?.dataset["threadId"]
+      const threadId = focused ?? ctx.threadId
+      if (threadId === null) return
+      useUi.getState().requestDictation(threadId)
+      if (!ctx.fromPalette) finishDictationOnRelease()
+    },
+    experiment: "dictation",
   },
   {
     id: "composer.model",

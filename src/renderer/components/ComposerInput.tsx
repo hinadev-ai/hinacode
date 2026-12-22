@@ -7,6 +7,7 @@ import type { AgentCommand } from "../../shared/agent.ts"
 import type { Artifact } from "../../shared/artifact.ts"
 import type { Thread } from "../../shared/domain.ts"
 import type { MentionableThreads } from "../../shared/mentions.ts"
+import { fitTranscript } from "../../shared/dictation.ts"
 import {
   completionAt,
   type CompletionQuery,
@@ -58,8 +59,18 @@ const mentionChips = (
   })),
 ]
 
+const changedRange = (before: string, after: string) => {
+  let from = 0
+  while (from < before.length && from < after.length && before[from] === after[from]) from++
+  let same = 0
+  while (same < before.length - from && same < after.length - from && before.at(-1 - same) === after.at(-1 - same))
+    same++
+  return { from, to: before.length - same, insert: after.slice(from, after.length - same) }
+}
+
 export interface ComposerInputHandle {
   focus(): void
+  holdPlace(): (text: string) => boolean
   insertToken(token: string): void
 }
 
@@ -105,6 +116,7 @@ export function ComposerInput({
   const viewRef = useRef<EditorView | null>(null)
   const lastValueRef = useRef(value)
   const lastThreadIdRef = useRef(threadId)
+  const heldPlaceRef = useRef<{ from: number; to: number } | null>(null)
   const [attributes] = useState(() => new Compartment())
   const [historyCompartment] = useState(() => new Compartment())
   const [caretState, setCaretState] = useState<{
@@ -200,6 +212,8 @@ export function ComposerInput({
   const changed = useEffectEvent((update: ViewUpdate) => {
     const text = update.state.doc.toString()
     if (update.docChanged) {
+      const held = heldPlaceRef.current
+      if (held !== null) held.from = held.to = update.changes.mapPos(held.to, 1)
       lastValueRef.current = text
       if (text !== value) onValueChange(text)
     }
@@ -278,6 +292,24 @@ export function ComposerInput({
         view.dispatch({ ...view.state.replaceSelection(insert), scrollIntoView: true, userEvent: "input" })
         view.focus()
       },
+      holdPlace: () => {
+        const view = viewRef.current
+        if (view === null) return () => false
+        const { from, to } = view.state.selection.main
+        const place = { from, to }
+        heldPlaceRef.current = place
+        return (text) => {
+          if (viewRef.current !== view || heldPlaceRef.current !== place) return false
+          const { state } = view
+          const insert = fitTranscript(state.sliceDoc(0, place.from), text, state.sliceDoc(place.to))
+          const caretIsThere = state.selection.main.from === place.from && state.selection.main.to === place.to
+          view.dispatch({
+            changes: { ...place, insert },
+            ...(caretIsThere && { selection: { anchor: place.from + insert.length }, scrollIntoView: true }),
+          })
+          return true
+        }
+      },
     }),
     [],
   )
@@ -287,6 +319,7 @@ export function ComposerInput({
     if (view === null) return
     const switched = lastThreadIdRef.current !== threadId
     lastThreadIdRef.current = threadId
+    if (switched) heldPlaceRef.current = null
     const valueChanged = lastValueRef.current !== value
     lastValueRef.current = value
     if (!switched && !valueChanged) return
@@ -294,7 +327,7 @@ export function ComposerInput({
     if (!switched && !needsDocUpdate) return
     view.dispatch({
       ...(needsDocUpdate
-        ? { changes: { from: 0, to: view.state.doc.length, insert: value }, selection: { anchor: value.length } }
+        ? { changes: changedRange(view.state.doc.toString(), value), selection: { anchor: value.length } }
         : {}),
       ...(switched ? { effects: historyCompartment.reconfigure(history()) } : {}),
     })
