@@ -84,6 +84,7 @@ const usageProviderRank: Record<ProviderId, number> = {
   magpie: 5,
   pi: 6,
   sakana: 7,
+  grok: 8,
 }
 
 export const usageProviderOrder: ReadonlyArray<ProviderId> = [...ProviderId.literals].sort(

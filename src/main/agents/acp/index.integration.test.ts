@@ -7,6 +7,8 @@ import { Effect, Fiber, PubSub, Queue, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import type { AgentEvent, RunTurnInput } from "../../../shared/agent.ts"
 import { agentPidsOf } from "../../services/Ports.ts"
+import { grokDialect } from "../grok/dialect.ts"
+import type { AcpDialect } from "./dialect.ts"
 import { makeAcpProvider } from "./index.ts"
 
 const FAKE_AGENT = join(import.meta.dirname, "fakeAgent.ts")
@@ -22,7 +24,11 @@ type Logged = {
   result?: unknown
 }
 
-const setup = (env: Record<string, string> = {}, forgetSession?: (sessionId: string) => Effect.Effect<void>) => {
+const setup = (
+  env: Record<string, string> = {},
+  forgetSession?: (sessionId: string) => Effect.Effect<void>,
+  dialect?: AcpDialect,
+) => {
   const logPath = join(mkdtempSync(join(tmpdir(), "kk-fake-acp-")), "log.jsonl")
   writeFileSync(logPath, "")
   const provider = makeAcpProvider({
@@ -33,6 +39,7 @@ const setup = (env: Record<string, string> = {}, forgetSession?: (sessionId: str
     loginCommand: "fake login",
     account: Effect.succeed({ type: "external", service: "fake" }),
     ...(forgetSession && { forgetSession }),
+    ...(dialect && { dialect }),
   })
   const received = (): Array<Logged> =>
     readFileSync(logPath, "utf8")
@@ -675,5 +682,194 @@ describe("an ACP agent that fails", () => {
       expect(turn.events).toStrictEqual([])
       yield* agents.allExited
     }).pipe(Effect.scoped),
+  )
+})
+
+describe("an ACP permission request sent after Stop", () => {
+  it.live("is refused, even with full access", () =>
+    Effect.gen(function* () {
+      const { provider: make, received } = setup()
+      const provider = yield* make
+      const turn = yield* startTurn(provider, input({ prompt: "ask after cancel", accessMode: "full" }))
+      yield* turn.until((event) => event.type === "text_delta")
+      yield* provider.interrupt("t1")
+      yield* Fiber.join(turn.fiber)
+      const answers = received().flatMap(({ method, result }) => (method === undefined && result ? [result] : []))
+      expect(answers).toStrictEqual([{ outcome: { outcome: "cancelled" } }])
+    }),
+  )
+})
+
+describe("an ACP agent with its own dialect", () => {
+  const onGrok = (env: Record<string, string> = {}) =>
+    setup({ FAKE_ACP_DIALECT: "grok", ...env }, undefined, grokDialect)
+
+  const textOf = (events: ReadonlyArray<AgentEvent>) =>
+    events.flatMap((event) => (event.type === "text_delta" ? [event.text] : [])).join("")
+
+  const approval = (event: AgentEvent) => event.type === "approval_requested"
+
+  const approvalIn = (event: AgentEvent) => {
+    if (event.type !== "approval_requested") throw new Error("not an approval")
+    return event.request
+  }
+
+  const permissionAnswers = (received: () => Array<Logged>) =>
+    received().flatMap(({ method, result }) => (method === undefined && result !== undefined ? [result] : []))
+
+  it.live("blocks on the agent's question and reports the tokens it counted", () =>
+    Effect.gen(function* () {
+      const provider = yield* onGrok().provider
+      const turn = yield* startTurn(provider, input({ prompt: "question", model: "fake/other" }))
+      const asked = yield* turn.until((event) => event.type === "question_requested")
+      if (asked.type !== "question_requested") throw new Error("no question")
+      yield* provider.respondQuestion(asked.request.id, { "Which colour?": ["Red"] })
+      yield* Fiber.join(turn.fiber)
+      expect(JSON.parse(textOf(turn.events))).toMatchObject({
+        outcome: "accepted",
+        answers: { "Which colour?": ["Red"] },
+      })
+      expect(types(turn.events)).toContain("question_resolved")
+      expect(turn.events.at(-1)).toStrictEqual({
+        type: "turn_completed",
+        usage: { inputTokens: 9000, outputTokens: 70, context: { usedTokens: 4200, maxTokens: 256000 } },
+      })
+    }),
+  )
+
+  it.live("cancels a question a sub-agent's session asks, instead of leaving it waiting", () =>
+    Effect.gen(function* () {
+      const provider = yield* onGrok().provider
+      const events = yield* runToEnd(provider, input({ prompt: "child question" }))
+      expect(textOf(events)).toBe('{"outcome":"cancelled"}')
+    }),
+  )
+
+  it.live("shows a plan for approval and sends the note back with a denial", () =>
+    Effect.gen(function* () {
+      const provider = yield* onGrok().provider
+      const turn = yield* startTurn(provider, input({ prompt: "plan" }))
+      const { id, detail } = approvalIn(yield* turn.until(approval))
+      expect(detail).toBe("Add a README")
+      expect(yield* provider.respondApproval(id, "deny", "Shorter")).toBe(true)
+      yield* Fiber.join(turn.fiber)
+      expect(JSON.parse(textOf(turn.events))).toStrictEqual({ outcome: "request_changes", feedback: "Shorter" })
+    }),
+  )
+
+  it.live("tells the agent why a command was denied", () =>
+    Effect.gen(function* () {
+      const { provider: make, received } = onGrok()
+      const provider = yield* make
+      const turn = yield* startTurn(provider, input({ prompt: "ask to run" }))
+      const { id } = approvalIn(yield* turn.until(approval))
+      expect(yield* provider.respondApproval(id, "deny", "Keep the build")).toBe(true)
+      yield* Fiber.join(turn.fiber)
+      expect(permissionAnswers(received)).toStrictEqual([
+        {
+          outcome: { outcome: "selected", optionId: "reject" },
+          _meta: { followup_message: "The user denied this tool call and said: Keep the build" },
+        },
+      ])
+    }),
+  )
+
+  it.live("remembers a command allowed for the session in the next turn, without the agent's lasting option", () =>
+    Effect.gen(function* () {
+      const { provider: make, received } = onGrok()
+      const provider = yield* make
+      const turn = yield* startTurn(provider, input({ prompt: "ask to run" }))
+      const { id, sessionScope } = approvalIn(yield* turn.until(approval))
+      expect(sessionScope).toStrictEqual({ tool: "Bash", kind: "command", value: "rm -rf build" })
+      yield* provider.respondApproval(id, "allow_for_session")
+      yield* Fiber.join(turn.fiber)
+
+      const next = yield* runToEnd(provider, input({ prompt: "ask to run", resumeSessionId: "ses_1" }))
+      expect(types(next)).not.toContain("approval_requested")
+      const once = { outcome: { outcome: "selected", optionId: "once" } }
+      expect(permissionAnswers(received)).toStrictEqual([once, once])
+
+      const fresh = yield* startTurn(provider, input({ prompt: "ask to run" }))
+      const { id: freshId } = approvalIn(yield* fresh.until(approval))
+      yield* provider.respondApproval(freshId, "deny")
+      yield* Fiber.join(fresh.fiber)
+    }),
+  )
+
+  it.live("grants nothing for the session when another answer came first", () =>
+    Effect.gen(function* () {
+      const provider = yield* onGrok().provider
+      const turn = yield* startTurn(provider, input({ prompt: "ask to run" }))
+      const { id } = approvalIn(yield* turn.until(approval))
+      yield* Effect.all([provider.respondApproval(id, "deny"), provider.respondApproval(id, "allow_for_session")])
+      yield* Fiber.join(turn.fiber)
+
+      const next = yield* startTurn(provider, input({ prompt: "ask to run", resumeSessionId: "ses_1" }))
+      const { id: nextId } = approvalIn(yield* next.until(approval))
+      yield* provider.respondApproval(nextId, "deny")
+      yield* Fiber.join(next.fiber)
+    }),
+  )
+
+  it.live("asks again for the next script, even after an allow for session", () =>
+    Effect.gen(function* () {
+      const { provider: make, received } = onGrok()
+      const provider = yield* make
+      const script = input({ prompt: "ask to script" })
+      const turn = yield* startTurn(provider, script)
+      const { id, allowForSession, sessionScope } = approvalIn(yield* turn.until(approval))
+      expect({ allowForSession, sessionScope }).toStrictEqual({ allowForSession: false, sessionScope: undefined })
+      yield* provider.respondApproval(id, "allow_for_session")
+      yield* Fiber.join(turn.fiber)
+      expect(permissionAnswers(received)).toStrictEqual([{ outcome: { outcome: "selected", optionId: "once" } }])
+
+      const next = yield* startTurn(provider, { ...script, resumeSessionId: "ses_1" })
+      const { id: nextId } = approvalIn(yield* next.until(approval))
+      yield* provider.respondApproval(nextId, "allow")
+      yield* Fiber.join(next.fiber)
+    }),
+  )
+
+  it.live("resolves an open question when the turn is stopped", () =>
+    Effect.gen(function* () {
+      const provider = yield* onGrok().provider
+      const turn = yield* startTurn(provider, input({ prompt: "question" }))
+      yield* turn.until((event) => event.type === "question_requested")
+      yield* provider.interrupt("t1")
+      yield* Fiber.join(turn.fiber)
+      expect(types(turn.events)).toContain("question_resolved")
+    }),
+  )
+
+  it.live("puts a model back on its own default effort when the thread names none", () =>
+    Effect.gen(function* () {
+      const { provider: make, received } = onGrok()
+      const provider = yield* make
+      yield* runToEnd(provider, input({ model: "fake/other" }))
+      const efforts = received().filter(
+        ({ method, params }) => method === "session/set_config_option" && params?.["configId"] === "effort",
+      )
+      expect(efforts.map(({ params }) => params?.["value"])).toStrictEqual(["high"])
+      const models = yield* provider.listModels
+      expect(models.find(({ id }) => id === "fake/other")?.defaultEffort).toBe("high")
+    }),
+  )
+
+  it.live("signs in with an API key only when the agent offers no saved login", () =>
+    Effect.gen(function* () {
+      const inherited = process.env["XAI_API_KEY"]
+      process.env["XAI_API_KEY"] = "xai-test"
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          if (inherited === undefined) delete process.env["XAI_API_KEY"]
+          else process.env["XAI_API_KEY"] = inherited
+        }),
+      )
+      const { provider: make, received } = onGrok()
+      yield* runToEnd(yield* make, input())
+      const signIn = received().find(({ method }) => method === "authenticate")
+      expect(signIn?.params).toStrictEqual({ methodId: "xai.api_key" })
+      expect(grokDialect.authMethod(["cached_token", "grok.com"])).toBeNull()
+    }),
   )
 })

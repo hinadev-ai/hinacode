@@ -12,6 +12,7 @@ import { OpencodeProvider } from "./agents/opencode/index.ts"
 import { AntigravityProvider } from "./agents/antigravity/index.ts"
 import { PiProvider } from "./agents/pi/index.ts"
 import { SakanaProvider } from "./agents/sakana/index.ts"
+import { GrokProvider } from "./agents/grok/index.ts"
 import * as AppConnections from "./apps/AppConnections.ts"
 import * as AppServer from "./apps/server.ts"
 import * as Db from "./db/client.ts"
@@ -140,6 +141,10 @@ export const agentProviders = (env: NodeJS.ProcessEnv) => {
           SakanaProvider,
           ClaudeProvider.ClaudeProvider.useSync((claude) => ({ ...claude, id: "sakana" })),
         ),
+        Layer.effect(
+          GrokProvider,
+          ClaudeProvider.ClaudeProvider.useSync((claude) => ({ ...claude, id: "grok" })),
+        ),
       ).pipe(Layer.provideMerge(everyAgent)),
     }
   const claude = simulatedClaude("HINACODE_MOCK_CLAUDE", env)
@@ -155,6 +160,7 @@ export const agentProviders = (env: NodeJS.ProcessEnv) => {
       PiProvider.layer,
       AntigravityProvider.layer,
       SakanaProvider.layer,
+      GrokProvider.layer,
     ),
   }
 }

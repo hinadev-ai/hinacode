@@ -29,6 +29,7 @@ import { OpencodeProvider } from "../agents/opencode/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
 import { SakanaProvider } from "../agents/sakana/index.ts"
+import { GrokProvider } from "../agents/grok/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import type { AgentProvider } from "../agents/provider.ts"
 import * as Db from "../db/client.ts"
@@ -252,6 +253,7 @@ const stubs = Layer.mergeAll(
   Layer.succeed(PiProvider, fakeProvider("pi")),
   Layer.succeed(AntigravityProvider, fakeProvider("antigravity")),
   Layer.succeed(SakanaProvider, fakeProvider("sakana")),
+  Layer.succeed(GrokProvider, fakeProvider("grok")),
   Layer.succeed(Events, { publish: (event) => Effect.sync(() => void pushes.push(event)) }),
   Layer.succeed(PushBroadcast, { subscribe: () => Effect.void }),
   Layer.mock(Environments, { list: Effect.succeed({ clouds: [] }), owner: () => undefined, deviceKey: "" }),

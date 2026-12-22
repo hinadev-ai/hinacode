@@ -11,6 +11,7 @@ type Message = {
   error?: unknown
 }
 
+const grok = process.env["FAKE_ACP_DIALECT"] === "grok"
 const logPath = process.env["FAKE_ACP_LOG"]
 const legacyModels = process.env["FAKE_ACP_MODELS"] === "legacy"
 const signedInAfterFirstSession = process.env["FAKE_ACP_MODELS"] === "after-first-session"
@@ -102,7 +103,24 @@ const modelSetup = (sessionId: string) =>
             ],
           },
         }
-      : { configOptions: configFor(sessionId) }
+      : {
+          configOptions: configFor(sessionId),
+          ...(grok && {
+            models: {
+              currentModelId: "fake/default",
+              availableModels: [
+                {
+                  modelId: "fake/other",
+                  name: "Fake Other",
+                  _meta: {
+                    totalContextTokens: 256000,
+                    reasoningEfforts: [{ value: "low" }, { value: "high", default: true }],
+                  },
+                },
+              ],
+            },
+          }),
+        }
 
 const writeTool = async (sessionId: string, cwd: string) => {
   const path = `${cwd}/hello.txt`
@@ -185,6 +203,15 @@ const runTool = async (sessionId: string) => {
   })
 }
 
+const askUser = async (sessionId: string, method: string, params: object) => {
+  const answer = await ask(method, { sessionId, toolCallId: "call_ask", ...params })
+  return JSON.stringify(answer.result ?? answer.error)
+}
+
+const grokReport = {
+  _meta: { totalTokens: 4200, usage: { inputTokens: 9000, outputTokens: 70, cachedReadTokens: 8000 } },
+}
+
 const prompt = async (message: Message) => {
   const params = message.params as { sessionId: string; prompt: Array<{ type: string; text?: string }> }
   const { sessionId } = params
@@ -216,6 +243,39 @@ const prompt = async (message: Message) => {
   if (text === "noise") {
     process.stdout.write("opencode v9 starting\n{not json\n")
     send({ method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk" } } })
+  }
+  if (text === "question" || text === "child question" || text === "plan") {
+    const reply =
+      text === "plan"
+        ? await askUser(sessionId, "_x.ai/exit_plan_mode", { planContent: "Add a README" })
+        : await askUser(text === "question" ? sessionId : "ses_child", "_x.ai/ask_user_question", {
+            questions: [{ question: "Which colour?", options: [{ label: "Red" }], multiSelect: null }],
+          })
+    update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } })
+    return send({ id: message.id, result: { stopReason: "end_turn", ...grokReport } })
+  }
+  if (text === "ask to script") {
+    await ask("session/request_permission", {
+      sessionId,
+      toolCall: {
+        toolCallId: "call_script",
+        kind: "other",
+        title: "hinacode__run_script",
+        rawInput: { variant: "UseTool", tool_name: "hinacode__run_script", tool_input: { code: "return 1" } },
+        _meta: { "x.ai/tool": { name: "use_tool" } },
+      },
+      options: [
+        { optionId: "always", kind: "allow_always", name: "Always allow" },
+        { optionId: "once", kind: "allow_once", name: "Allow once" },
+      ],
+    })
+    return send({ id: message.id, result: { stopReason: "end_turn" } })
+  }
+  if (text === "ask after cancel") {
+    update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "working" } })
+    await new Promise<void>((resolve) => cancels.set(sessionId, resolve))
+    await runTool(sessionId)
+    return send({ id: message.id, result: { stopReason: "cancelled" } })
   }
   if (text === "malformed") return send({ id: message.id, result: { stopReason: 42 } })
   if (text === "tmp") {
@@ -265,6 +325,8 @@ const handle = (message: Message) => {
           authMethods: [],
         },
       })
+    case "authenticate":
+      return send({ id: message.id, result: {} })
     case "session/new": {
       if (authCodeOnly) return send({ id: message.id, error: { code: -32000, message: "Sign in first" } })
       if (authRequired || (signedOutAfterFirstSession && createdSessions() > 1)) {

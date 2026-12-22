@@ -1,5 +1,6 @@
 import { Option, Predicate, Schema } from "effect"
 import type { AgentEvent, ContextWindow, Question } from "../../../shared/agent.ts"
+import type { AcpDialect } from "./dialect.ts"
 import { ToolCallFields } from "./protocol.ts"
 
 const TextChunk = Schema.Struct({
@@ -155,7 +156,10 @@ export interface UpdateMapper {
   readonly context: () => ContextWindow | undefined
 }
 
-export const makeUpdateMapper = (planIdPrefix: string): UpdateMapper => {
+export const makeUpdateMapper = (
+  planIdPrefix: string,
+  dialect?: Pick<AcpDialect, "toolFields" | "planTool">,
+): UpdateMapper => {
   const tools = new Map<string, ToolState>()
   let context: ContextWindow | undefined
   let planRevision = 0
@@ -171,7 +175,8 @@ export const makeUpdateMapper = (planIdPrefix: string): UpdateMapper => {
     return [{ type: "questions_posted", text: questionsText(questions), questions }]
   }
 
-  const applyTool = (fields: typeof ToolCallUpdate.Type): ReadonlyArray<AgentEvent> => {
+  const applyTool = (sent: typeof ToolCallUpdate.Type): ReadonlyArray<AgentEvent> => {
+    const fields = dialect === undefined ? sent : { ...sent, ...dialect.toolFields(sent) }
     const asked = fields.name === "ask_question" ? decodeAntigravityQuestions(fields.rawInput) : Option.none()
     if (Option.isSome(asked) && asked.value.questions.length > 0) return askQuestion(fields, asked.value)
     const tool: ToolState = tools.get(fields.toolCallId) ?? {
@@ -197,6 +202,7 @@ export const makeUpdateMapper = (planIdPrefix: string): UpdateMapper => {
     if (fields.rawInput !== undefined && Object.keys(record(fields.rawInput)).length > 0)
       tool.rawInput = fields.rawInput
     if (fields.rawOutput !== undefined) tool.rawOutput = fields.rawOutput
+    if (dialect !== undefined && tool.name === dialect.planTool) return []
 
     const events: Array<AgentEvent> = []
     if (!tool.started && tool.status !== "pending") {

@@ -10,6 +10,7 @@ import { type Message, ThreadExport } from "../../shared/domain.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
 import { ClaudeProvider } from "../agents/claude/index.ts"
 import { CodexProvider } from "../agents/codex/index.ts"
+import { GrokProvider } from "../agents/grok/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import { MuseProvider } from "../agents/muse/index.ts"
 import { OpencodeProvider } from "../agents/opencode/index.ts"
@@ -73,6 +74,7 @@ const providers = Layer.mergeAll(
   Layer.succeed(PiProvider, provider("pi")),
   Layer.succeed(AntigravityProvider, provider("antigravity")),
   Layer.succeed(SakanaProvider, provider("sakana")),
+  Layer.succeed(GrokProvider, provider("grok")),
 )
 
 const PULL_REQUEST = "https://github.com/acme/app/pull/7"

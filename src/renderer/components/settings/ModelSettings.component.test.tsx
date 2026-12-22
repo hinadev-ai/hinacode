@@ -23,6 +23,7 @@ const binaries = () => ({
   pi: { installed: true, path: "/usr/bin/pi" },
   antigravity: { installed: true, path: "/usr/bin/agy" },
   sakana: { installed: true, path: "/usr/bin/claude" },
+  grok: { installed: true, path: "/usr/bin/grok" },
 })
 
 const bridge: HinacodeBridge = {

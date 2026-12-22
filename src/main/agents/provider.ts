@@ -127,6 +127,7 @@ export const MCP_TOOL_TIMEOUT_SECONDS: Readonly<Record<ProviderId, number>> = {
   pi: 3600,
   antigravity: 180,
   sakana: 3600,
+  grok: 3600,
 }
 
 export const tmpEnv = (tmpDirectory: string | null) =>

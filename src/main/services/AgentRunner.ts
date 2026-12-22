@@ -73,6 +73,7 @@ import { MagpieProvider } from "../agents/magpie/index.ts"
 import { OpencodeProvider } from "../agents/opencode/index.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
 import { SakanaProvider } from "../agents/sakana/index.ts"
+import { GrokProvider } from "../agents/grok/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
 import { connectionOf } from "../mcp/callLimit.ts"
 import { McpCredentials } from "../mcp/credentials.ts"
@@ -456,6 +457,7 @@ const make = Effect.gen(function* () {
     pi: yield* PiProvider,
     antigravity: yield* AntigravityProvider,
     sakana: yield* SakanaProvider,
+    grok: yield* GrokProvider,
   }
 
   const listedModels = (provider: AgentProvider) =>

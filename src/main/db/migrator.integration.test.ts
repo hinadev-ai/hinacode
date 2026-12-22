@@ -112,6 +112,7 @@ describe("runMigrations", () => {
         [67, "bot_item_conductor"],
         [68, "bot_item_remote_target"],
         [69, "sandbox_phase"],
+        [70, "grok_provider"],
       ])
       expect(yield* columnsOf("bot_item")).toContain("target_thread_id")
       expect(yield* columnsOf("bot_item")).toContain("steps")
@@ -143,7 +144,7 @@ describe("runMigrations", () => {
 
       expect(upgraded.thread).toStrictEqual({ title: "t", provider: "claude" })
       expect(upgraded.ids.slice(0, 4)).toStrictEqual([1, 2, 3, 4])
-      expect(upgraded.ids.at(-1)).toBe(69)
+      expect(upgraded.ids.at(-1)).toBe(70)
       expect(upgraded.projectColumns).toContain("trusted")
     }),
   )
@@ -239,7 +240,7 @@ describe("runMigrations", () => {
           const sql = yield* SqlClient.SqlClient
           const seeded = yield* seedThread({ rootPath: "/repo" })
           yield* sql`ALTER TABLE thread ADD COLUMN from_the_future TEXT NOT NULL DEFAULT 'kept'`
-          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (70, 'from_the_future')`
+          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (71, 'from_the_future')`
           return seeded
         }),
       )
@@ -259,7 +260,7 @@ describe("runMigrations", () => {
         ran: [],
         thread: { title: "t", provider: "claude" },
         future: { fromTheFuture: "kept" },
-        ids: expect.arrayContaining([69, 70]),
+        ids: expect.arrayContaining([70, 71]),
       })
     }),
   )

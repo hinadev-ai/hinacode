@@ -12,6 +12,7 @@ const AgentCapabilities = Schema.Struct({
 export const InitializeResponse = Schema.Struct({
   protocolVersion: Schema.Number,
   agentCapabilities: Schema.optional(AgentCapabilities),
+  authMethods: Schema.optional(Schema.NullOr(Schema.Array(Schema.Struct({ id: Schema.String })))),
 })
 
 const SelectOption = Schema.Struct({
@@ -35,7 +36,9 @@ export type ConfigOption = typeof ConfigOption.Type
 
 const LegacyModels = Schema.Struct({
   currentModelId: Schema.String,
-  availableModels: Schema.Array(Schema.Struct({ modelId: Schema.String, name: Schema.String })),
+  availableModels: Schema.Array(
+    Schema.Struct({ modelId: Schema.String, name: Schema.String, _meta: Schema.optional(Schema.Unknown) }),
+  ),
 })
 
 export const SessionSetup = Schema.Struct({
@@ -53,6 +56,7 @@ export type NewSessionResponse = typeof NewSessionResponse.Type
 export const PromptResponse = Schema.Struct({
   stopReason: Schema.String,
   usage: Schema.optional(Schema.NullOr(Schema.Struct({ inputTokens: Schema.Number, outputTokens: Schema.Number }))),
+  _meta: Schema.optional(Schema.Unknown),
 })
 export type PromptResponse = typeof PromptResponse.Type
 
@@ -82,6 +86,7 @@ export const ToolCallFields = Schema.Struct({
   content: Schema.optional(Schema.NullOr(Schema.Array(Schema.Unknown))),
   rawInput: Schema.optional(Schema.Unknown),
   rawOutput: Schema.optional(Schema.Unknown),
+  _meta: Schema.optional(Schema.Unknown),
 })
 export type ToolCallFields = typeof ToolCallFields.Type
 
