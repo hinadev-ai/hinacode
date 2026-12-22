@@ -3,7 +3,7 @@ import { ComputerIcon, PipExitIcon } from "@hinacode/icons"
 import { AsyncResult } from "effect/reactivity"
 import { startTransition, Suspense, useState } from "react"
 import { isStillRunning, outputText, toolArgument } from "../../shared/agent.ts"
-import type { MessagePart } from "../../shared/domain.ts"
+import type { MessagePart, ThreadVm } from "../../shared/domain.ts"
 import { callPromise, threadVmAtom } from "../lib/rpc.ts"
 import { cn } from "../lib/utils.ts"
 import { m } from "../paraglide/messages.js"
@@ -24,17 +24,22 @@ import {
 
 type ToolCall = Extract<MessagePart, { type: "tool_call" }>
 
+type HandedOverVm = Extract<ThreadVm, { control: "user" }>
+
 const openVmPanel = (threadId: string) => useUi.getState().showView(threadId, "tinyVm")
+
+const handedOverVm = (vm: ThreadVm): HandedOverVm | null =>
+  vm.status === "running" && vm.control === "user" ? vm : null
+
+const waitsAcrossCalls = (call: ToolCall, request: string, vm: HandedOverVm | null) =>
+  vm?.agentWaiting === true && vm.request === request && isStillRunning(outputText(call.output ?? ""))
 
 export function VmHandOverCard({ threadId, call }: { threadId: string; call: ToolCall }) {
   const vm = useAtomValue(threadVmAtom(threadId))
   const argument = toolArgument(call.input, "request")
   const request = typeof argument === "string" ? argument : ""
-  const handedOver =
-    AsyncResult.isSuccess(vm) && vm.value.status === "running" && vm.value.control === "user" ? vm.value : null
-  const stillWaiting =
-    handedOver?.agentWaiting === true && handedOver.request === request && isStillRunning(outputText(call.output ?? ""))
-  const waiting = call.status === "running" || stillWaiting
+  const handedOver = AsyncResult.isSuccess(vm) ? handedOverVm(vm.value) : null
+  const waiting = call.status === "running" || waitsAcrossCalls(call, request, handedOver)
 
   if (waiting && handedOver !== null && vmScreenKind(handedOver) === "noVnc") {
     return <LiveHandOver threadId={threadId} vm={handedOver} />
