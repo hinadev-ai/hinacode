@@ -1,4 +1,4 @@
-import { Effect, Layer, Option, Schema } from "effect"
+import { Effect, Layer, Option, Predicate, Schema } from "effect"
 import { type RpcMethod, RpcMethods } from "../../shared/contract.ts"
 import { routes } from "../../shared/routes.ts"
 import { type AppServices, type DesktopCalls, dispatch, type HandlerError, RpcCall } from "../rpc.ts"
@@ -76,10 +76,23 @@ export const route = (raw: unknown, desktop: DesktopCalls | null) =>
     return { result: [...local.result, ...clouds] }
   })
 
+const changesAccess = (payload: unknown) =>
+  Predicate.hasProperty(payload, "accessMode") && payload.accessMode !== undefined
+
 export const answerAsksLayer = Layer.effectDiscard(
   Effect.gen(function* () {
     const services = yield* Effect.context<AppServices | Environments>()
     const environments = yield* Environments
-    yield* environments.answerAsks((call) => route(call, null).pipe(Effect.provideContext(services)))
+    yield* environments.answerAsks((call) =>
+      call.method === "threads.update" && changesAccess(call.payload)
+        ? Effect.succeed({
+            error: {
+              tag: "NotPaired",
+              message:
+                "Only a machine paired with that thread's machine can change its access. Try it from the desktop.",
+            },
+          })
+        : route(call, null).pipe(Effect.provideContext(services)),
+    )
   }),
 )
