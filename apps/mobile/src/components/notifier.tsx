@@ -2,9 +2,9 @@ import { usePathname } from "expo-router"
 import type { AgentEvent } from "@shared/agent.ts"
 import { outcomeOf } from "@shared/threadStatus.ts"
 import type { ThreadVm } from "@shared/domain.ts"
-import { useEffect, useEffectEvent, useState } from "react"
+import { useEffect, useEffectEvent } from "react"
 import { AppState, Platform } from "react-native"
-import { Banner, type BannerNotice } from "@/components/banner"
+import { Banner } from "@/components/banner"
 import { onEvent, useConnection } from "@/lib/connection"
 import { copy } from "@/lib/copy"
 import { openThread } from "@/lib/navigation"
@@ -15,6 +15,7 @@ import {
   requestNotificationPermission,
 } from "@/lib/notifications"
 import { handOverAlert, threadAlert } from "@/lib/thread-alerts"
+import { useBanner } from "@/stores/banner"
 import { usePreferences } from "@/stores/preferences"
 import { useThreads } from "@/stores/threads"
 import { useUnseen } from "@/stores/unseen"
@@ -22,12 +23,9 @@ import { useUnseen } from "@/stores/unseen"
 const isViewing = (pathname: string, threadId: string) =>
   pathname === `/thread/${threadId}` || pathname.startsWith(`/thread/${threadId}/`)
 
-let noticeCount = 0
-
 export function Notifier() {
   const pathname = usePathname()
   const paired = useConnection((state) => state.paired)
-  const [notice, setNotice] = useState<BannerNotice | null>(null)
 
   const receive = useEffectEvent((threadId: string, alert: NonNullable<ReturnType<typeof threadAlert>>) => {
     if (!usePreferences.getState().notifications[alert.kind]) return
@@ -37,8 +35,14 @@ export function Notifier() {
     if (AppState.currentState !== "active") {
       void presentNotification({ threadId, title, body: alert.body })
     } else if (!isViewing(pathname, threadId)) {
-      noticeCount += 1
-      setNotice({ id: noticeCount, threadId, kind: alert.kind, title, body: alert.body })
+      const open = () => openThread(threadId)
+      useBanner.getState().show({
+        kind: alert.kind,
+        title,
+        body: alert.body,
+        onPress: open,
+        action: { label: copy("mobile_notify_open"), run: open },
+      })
     }
   })
 
@@ -85,5 +89,5 @@ export function Notifier() {
     })
   }, [paired])
 
-  return <Banner notice={notice} onOpen={openThread} onDismiss={() => setNotice(null)} />
+  return <Banner />
 }
