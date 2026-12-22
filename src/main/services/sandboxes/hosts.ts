@@ -77,6 +77,15 @@ const boatState = (state: string): SandboxState => {
   return "starting"
 }
 
+const noLogins = (snapshot: string) =>
+  new SandboxError({
+    message: `The new sandbox holds no logins from your boat account, so an agent on it could not sign in. ${
+      snapshot === ""
+        ? "Add them at boat.dev."
+        : `The snapshot "${snapshot}" was saved without them. Save it again from a sandbox that has them, or pick another in Settings > Sandboxes.`
+    }`,
+  })
+
 export const boatHost = (client: BoatClient): BoatHost => ({
   provider: "boat",
   list: asSandboxError(client.listAll()).pipe(
@@ -121,7 +130,19 @@ export const boatHost = (client: BoatClient): BoatHost => ({
         ...(create.environment !== "" && { environment: create.environment }),
         ...(create.setupScript.trim() !== "" && { setupScript: create.setupScript }),
       }),
-    ).pipe(Effect.map(({ id }) => id)),
+    ).pipe(
+      Effect.map(({ id }) => id),
+      Effect.tap((id) =>
+        use === "machine" || create.noEnv
+          ? Effect.void
+          : asSandboxError(client.getSandbox(id)).pipe(
+              Effect.flatMap(({ holdsCreatorLogins }) =>
+                holdsCreatorLogins === false ? Effect.fail(noLogins(create.from.trim())) : Effect.void,
+              ),
+              Effect.onError(() => Effect.ignore(client.remove(id))),
+            ),
+      ),
+    ),
   wake: (id) =>
     asSandboxError(
       Effect.flatMap(client.getSandbox(id), (sandbox) => {

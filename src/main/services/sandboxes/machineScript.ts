@@ -10,6 +10,7 @@ export type MachineRelay =
 
 export interface MachineScriptOptions {
   readonly devPackage: boolean
+  readonly ownState: boolean
   readonly serveHost: string | null
   readonly relay: MachineRelay
   readonly machineName?: string | undefined
@@ -57,13 +58,17 @@ const install = (devPackage: boolean) =>
   devPackage
     ? `npm install -g ${DEV_PACKAGE_PATH} --allow-scripts=node-pty >&2
 restart=1`
-    : `if ! command -v hinacode >/dev/null; then
-  npm install -g hinacode --allow-scripts=node-pty >&2
-fi
-restart=0`
+    : `restart=0
+if ! systemctl is-active --quiet hinacode; then
+  npm install -g hinacode@latest --allow-scripts=node-pty >&2 || command -v hinacode >/dev/null
+fi`
+
+const forgetSnapshotState = `if systemctl cat hinacode >/dev/null 2>&1; then sudo systemctl stop hinacode >&2; fi
+rm -rf ~/.hinacode-cloud
+`
 
 export const machineScript = (options: MachineScriptOptions) => `set -eu
-${install(options.devPackage)}
+${options.ownState ? forgetSnapshotState : ""}${install(options.devPackage)}
 unit_tmp=$(mktemp)
 cat <<'UNIT' > "$unit_tmp"
 ${unit(options)}UNIT
