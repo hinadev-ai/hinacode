@@ -13,13 +13,13 @@ import type {
 } from "../../shared/domain.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { sandboxAccountsAtom, sandboxThreadAtom } from "../lib/rpc.ts"
+import { useSettings } from "../lib/settings.ts"
 import { moveDraftTo } from "../lib/startThread.ts"
 import { m } from "../paraglide/messages.js"
 import { PlainSelect } from "./BoatSpecFields.tsx"
 import {
   type ConfiguredSandboxOptions,
   newSandboxSpec,
-  rememberSandboxSpec,
   sandboxCreateOf,
   SandboxOptions,
   SandboxProviderLabel,
@@ -28,8 +28,6 @@ import {
 import { buttonVariants, Button } from "./ui/button.tsx"
 import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog.tsx"
 import { Field, FieldError, FieldGroup, FieldLabel } from "./ui/field.tsx"
-
-const THREAD_AUTO_STOP_HOURS = 8
 
 export function SandboxThreadDialog({
   thread,
@@ -148,7 +146,8 @@ function SandboxThreadForm({
 }) {
   const navigate = useNavigate()
   const createThread = useAtomSet(sandboxThreadAtom, { mode: "promise" })
-  const [spec, setSpec] = useState(() => newSandboxSpec(options, THREAD_AUTO_STOP_HOURS))
+  const { sandboxes } = useSettings(null)
+  const [spec, setSpec] = useState(() => newSandboxSpec(options, sandboxes))
   const [error, setError] = useState<string | null>(null)
   const [pending, startCreate] = useTransition()
   const create = threadCreateOf(sandboxCreateOf(spec, ""))
@@ -167,7 +166,6 @@ function SandboxThreadForm({
           setupScript: project.setupScript,
           create,
         })
-        rememberSandboxSpec(spec)
         await moveDraftTo(thread, draft, navigate)
         onDone()
       } catch (cause) {

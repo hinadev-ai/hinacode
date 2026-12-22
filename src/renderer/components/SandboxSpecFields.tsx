@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react"
 import { Cause } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import type { ReactNode } from "react"
-import type { SandboxCreate, SandboxCreateOptions, SandboxProvider } from "../../shared/domain.ts"
+import type { SandboxCreate, SandboxCreateOptions, SandboxProvider, SandboxSettings } from "../../shared/domain.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { sandboxOptionsAtom } from "../lib/rpc.ts"
 import { m } from "../paraglide/messages.js"
@@ -12,7 +12,6 @@ import {
   BoatSpecFields,
   type ConfiguredBoatOptions,
   newBoatSpec,
-  rememberStartFrom,
 } from "./BoatSpecFields.tsx"
 import {
   type ConfiguredInstaboxOptions,
@@ -51,9 +50,9 @@ export type SandboxSpec =
   | { readonly provider: "boat"; readonly options: ConfiguredBoatOptions; readonly spec: BoatSpec }
   | { readonly provider: "instabox"; readonly options: ConfiguredInstaboxOptions; readonly spec: InstaboxSpec }
 
-export const newSandboxSpec = (options: ConfiguredSandboxOptions, boatAutoStopHours: number): SandboxSpec =>
+export const newSandboxSpec = (options: ConfiguredSandboxOptions, settings: SandboxSettings): SandboxSpec =>
   options.provider === "boat"
-    ? { provider: "boat", options, spec: newBoatSpec(options, boatAutoStopHours) }
+    ? { provider: "boat", options, spec: newBoatSpec(options, settings) }
     : { provider: "instabox", options, spec: newInstaboxSpec(options) }
 
 export const sandboxCreateOf = (value: SandboxSpec, name: string): SandboxCreate | null => {
@@ -63,10 +62,6 @@ export const sandboxCreateOf = (value: SandboxSpec, name: string): SandboxCreate
   }
   const create = instaboxCreateOf(value.spec, name)
   return create && { provider: "instabox", ...create }
-}
-
-export const rememberSandboxSpec = (value: SandboxSpec) => {
-  if (value.provider === "boat") rememberStartFrom(value.spec.from)
 }
 
 export function SandboxOptions({

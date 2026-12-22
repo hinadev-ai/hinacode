@@ -1261,7 +1261,11 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const thread = yield* get(id)
       if (options?.removeWorktree) yield* removeOwnWorktree(thread)
-      yield* sql`DELETE FROM thread WHERE id = ${id}`.pipe(Effect.mapError(persistence("threads.delete")))
+      yield* sql`UPDATE bot_item SET target_thread_id = NULL WHERE target_thread_id = ${id}`.pipe(
+        Effect.andThen(sql`DELETE FROM thread WHERE id = ${id}`),
+        sql.withTransaction,
+        Effect.mapError(persistence("threads.delete")),
+      )
       yield* syncChatFolder(thread, false)
       yield* scratch.remove(id)
       yield* secrets.clearUnder(threadSecretPrefix(id))

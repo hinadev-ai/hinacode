@@ -17,6 +17,7 @@ const WAITS_UNTIL_DEADLINE = new Set([
   RUN_AGENT_TOOL,
   WAIT_AGENT_TOOL,
   WAIT_CALL_TOOL,
+  "create_thread",
   "wait_for_thread",
   "request_secret",
   "review_changes",
