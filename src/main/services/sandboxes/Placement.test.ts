@@ -52,6 +52,7 @@ interface World {
   readonly pushed: Set<string>
   commitsAhead: number
   readonly drafts: Array<CloudDraftStart>
+  readonly cleared: Array<string>
 }
 
 const withPlacement = <A, E>(
@@ -65,6 +66,7 @@ const withPlacement = <A, E>(
       pushed: new Set(["feat/login"]),
       commitsAhead: 0,
       drafts: [],
+      cleared: [],
     }
     const memory = Effect.sync(() => ({ available: world.available, total: TOTAL }))
     const layer = Layer.effect(Placement, make(memory)).pipe(
@@ -86,8 +88,9 @@ const withPlacement = <A, E>(
             backend: "none",
             namesUnder: () => Effect.succeed(["API_KEY"]),
             get: (name) => Effect.succeed(Option.some(`value of ${name}`)),
+            clearUnder: (prefix) => Effect.sync(() => void world.cleared.push(prefix)),
           }),
-          Layer.mock(Threads, { get: () => Effect.succeed(draft) }),
+          Layer.mock(Threads, { get: () => Effect.succeed(draft), whilePlacing: (_, effect) => effect }),
           Layer.mock(Attachments, {
             folderOf: () => "",
             read: () => Effect.succeed({ dataUrl: "data:image/png;base64,AAAA" }),
@@ -198,6 +201,7 @@ describe("a draft that is about to start", () => {
             secrets: [{ name: "API_KEY", value: `value of ${threadSecretPrefix(draft.id)}API_KEY` }],
           },
         ])
+        expect(world.cleared).toEqual([threadSecretPrefix(draft.id)])
       }),
     ),
   )
@@ -221,6 +225,22 @@ describe("a draft that is about to start", () => {
         const target = { _tag: "branch" as const, ref: "origin/feat/login" }
         yield* placement.place({ threadId: draft.id, attachments: [], workspace: { mode: "worktree", target } })
         expect(world.drafts).toHaveLength(1)
+      }),
+    ),
+  )
+
+  it.effect("forks a worktree or a race from the branch on GitHub, which is the only one a fresh clone has", () =>
+    withPlacement({ placement: "cloud" }, (placement, world) =>
+      Effect.gen(function* () {
+        const start = { threadId: draft.id, attachments: [] }
+        const target = { _tag: "branch" as const, ref: "feat/login" }
+        const onOrigin = { _tag: "branch", ref: "origin/feat/login" }
+        const worktree = yield* placement.place({ ...start, workspace: { mode: "worktree", target } })
+        expect(worktree.workspace).toEqual({ mode: "worktree", target: onOrigin })
+        const race = yield* placement.place({ ...start, count: 2, workspace: { mode: "local", target } })
+        expect(race.workspace?.target).toEqual(onOrigin)
+        world.pushed.clear()
+        expect((yield* placement.place({ ...start, count: 2 })).workspace).toBeUndefined()
       }),
     ),
   )
@@ -266,6 +286,7 @@ describe("a draft that is about to start", () => {
         world.available = 0
         world.boatFails = true
         expect((yield* Effect.flip(place(placement))).message).toBe("boat is down")
+        expect(world.cleared).toEqual([])
       }),
     ),
   )

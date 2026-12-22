@@ -185,6 +185,7 @@ export class Threads extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<string>, PersistenceError | NotFoundError | FolderMissingError | CommandError>
     readonly started: (id: string) => Effect.Effect<boolean, PersistenceError>
     readonly draft: (input: DraftThread) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError>
+    readonly whilePlacing: <A, E, R>(id: string, effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
     readonly latestActive: (projectId: string) => Effect.Effect<Option.Option<Thread>, PersistenceError>
     readonly latestActiveOrDraft: (
       input: DraftThread,
@@ -327,11 +328,15 @@ const make = Effect.gen(function* () {
     Result: ThreadRow,
     execute: (id) => sql`SELECT * FROM thread WHERE id = ${id}`,
   })
+  const placing = new Set<string>()
   const findDraft = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: ThreadRow,
-    execute: (projectId) =>
-      sql`SELECT * FROM thread WHERE project_id = ${projectId} AND status = 'draft' AND created_by = 'user' ORDER BY created_at DESC LIMIT 1`,
+    execute: (projectId) => sql`
+      SELECT * FROM thread
+      WHERE ${sql.and([sql`project_id = ${projectId} AND status = 'draft' AND created_by = 'user'`, ...[...placing].map((id) => sql`id != ${id}`)])}
+      ORDER BY created_at DESC LIMIT 1
+    `,
   })
   const findLatestActive = SqlSchema.findOneOption({
     Request: Schema.String,
@@ -548,6 +553,13 @@ const make = Effect.gen(function* () {
     })
 
   const draft = (input: DraftThread) => writeDraft(input).pipe(drafting.withPermits(1))
+
+  const whilePlacing = <A, E, R>(id: string, effect: Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => placing.add(id)),
+      () => effect,
+      () => Effect.sync(() => placing.delete(id)),
+    )
 
   const latestActive = (projectId: string) =>
     findLatestActive(projectId).pipe(Effect.mapError(persistence("threads.latestActive")))
@@ -1334,6 +1346,7 @@ const make = Effect.gen(function* () {
     rebaseSidechat,
     started,
     draft,
+    whilePlacing,
     latestActive,
     latestActiveOrDraft,
     promoteDraft,

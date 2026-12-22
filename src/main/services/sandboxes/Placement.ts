@@ -147,6 +147,9 @@ export const make = (memory: Effect.Effect<Memory>) =>
           })
       })
 
+    const onOrigin = (target: CheckoutTarget): CheckoutTarget =>
+      target._tag === "branch" ? { ...target, ref: `origin/${target.ref.replace(/^origin\//, "")}` } : target
+
     const secretsOf = (threadId: string) =>
       Effect.gen(function* () {
         const prefix = threadSecretPrefix(threadId)
@@ -160,7 +163,16 @@ export const make = (memory: Effect.Effect<Memory>) =>
         return found.flatMap(Option.toArray)
       })
 
-    const place: (typeof Placement.Service)["place"] = ({ threadId, attachments: files, workspace, count, runOn }) =>
+    const place: (typeof Placement.Service)["place"] = (input) =>
+      threads.whilePlacing(input.threadId, placeDraft(input))
+
+    const placeDraft: (typeof Placement.Service)["place"] = ({
+      threadId,
+      attachments: files,
+      workspace,
+      count = 1,
+      runOn,
+    }) =>
       Effect.gen(function* () {
         const thread = yield* threads.get(threadId)
         const stays = { thread, attachments: files, workspace }
@@ -172,8 +184,10 @@ export const make = (memory: Effect.Effect<Memory>) =>
         const branch = yield* worktrees
           .currentBranch(thread.projectId)
           .pipe(Effect.option, Effect.map(Option.getOrNull))
-        const target = workspace?.target ?? (branch === null ? undefined : toCheckoutTarget(branch))
-        if (target !== undefined) yield* requireOnGitHub(thread.projectId, target)
+        const races = count > 1
+        const chosen: WorkspaceChoice | undefined =
+          workspace ?? (races || branch === null ? undefined : { mode: "local", target: toCheckoutTarget(branch) })
+        if (chosen !== undefined) yield* requireOnGitHub(thread.projectId, chosen.target)
         const { provider, model, effort, fastMode, accessMode } = thread
         const moved = yield* sandboxes.draftThread({
           projectId: thread.projectId,
@@ -183,9 +197,13 @@ export const make = (memory: Effect.Effect<Memory>) =>
             Effect.map(attachments.read(attachment.path), ({ dataUrl }) => ({ attachment, dataUrl })),
           ),
         })
+        yield* secrets
+          .clearUnder(threadSecretPrefix(threadId))
+          .pipe(Effect.catch((error) => Effect.logWarning("could not clear a placed draft's secrets", error)))
+        const forksBranch = races || chosen?.mode === "worktree"
         return {
           ...moved,
-          workspace: workspace ?? (target === undefined ? undefined : { mode: "local" as const, target }),
+          workspace: chosen && forksBranch ? { ...chosen, target: onOrigin(chosen.target) } : chosen,
         }
       })
 

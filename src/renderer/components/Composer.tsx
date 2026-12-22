@@ -262,6 +262,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
         attachments: sent.attachments,
         workspace: chosen ? { mode: chosen.mode, target: toCheckoutTarget(chosen.ref) } : undefined,
       }
+      let { raceContenders } = sent
       try {
         if (question !== null) await askSidechat(thread.id, question, sent.attachments)
         else {
@@ -274,10 +275,12 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
               .place(thread.id, sent, () =>
                 placeDraft(thread, { ...draft, count, runOn: sent.runOn }, { isShown, navigate }),
               )
+            if (placed.thread.id !== thread.id)
+              raceContenders = raceContenders.map((contender) => ({ ...contender, accountId: null }))
           }
           await deliver(placed.thread.id, prompt, placed, {
             busy,
-            contenders: choosesWorkspace ? sent.raceContenders : [],
+            contenders: choosesWorkspace ? raceContenders : [],
             delivery,
           })
         }
@@ -286,6 +289,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
         const { attachments, workspace } = placed
         useDrafts.getState().restore(id, {
           ...sent,
+          raceContenders,
           attachments,
           workspace: workspace ? { mode: workspace.mode, ref: checkoutRef(workspace.target) } : null,
         })

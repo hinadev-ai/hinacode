@@ -721,6 +721,25 @@ describe("projects, threads and settings over rpc", () => {
     expect(result(first).id).toBe(result(second).id)
   })
 
+  test("New thread opens another draft while one is being placed", async () => {
+    const project = result(await invoke("projects.list", undefined))[0]!
+    const open = async () => result(await invoke("threads.draft", { projectId: project.id })).id
+    const placed = await open()
+    await runtime.runPromise(
+      Threads.Threads.use((threads) =>
+        threads.whilePlacing(
+          placed,
+          Effect.promise(async () => {
+            const other = await open()
+            expect(other).not.toBe(placed)
+            result(await invoke("threads.delete", { id: other, removeWorktree: false }))
+          }),
+        ),
+      ),
+    )
+    expect(await open()).toBe(placed)
+  })
+
   test("a reused draft starts as the last new thread was set up", async () => {
     const project = result(await invoke("projects.list", undefined))[0]!
     const draft = result(await invoke("threads.draft", { projectId: project.id }))

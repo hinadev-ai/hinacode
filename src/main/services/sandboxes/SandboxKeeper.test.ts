@@ -873,8 +873,7 @@ describe("the limit on running sandboxes", () => {
         yield* keeper.stop(ENV)
         fake.seedSandbox("machine", "ready", { hinacode: "machine" })
         yield* records.add({ ...fresh, sandboxId: "machine", use: "machine", phase: "ready" })
-        const starting = yield* keeper.withRoom(records.add({ ...fresh, use: "thread", phase: "starting" }))
-        records.inHand.add(starting.id)
+        yield* keeper.withRoom(records.add({ ...fresh, use: "thread", phase: "starting" }))
         expect((yield* Effect.flip(claim(keeper))).message).toContain("the limit is 1")
       }),
     ))
@@ -885,7 +884,8 @@ describe("the limit on running sandboxes", () => {
         const records = yield* SandboxRecords
         yield* limitTo(1)
         yield* keeper.stop(ENV)
-        yield* records.add({ ...fresh, use: "thread", phase: "starting" })
+        const failed = yield* records.add({ ...fresh, use: "thread", phase: "starting" })
+        records.inHand.delete(failed.id)
         expect(yield* claim(keeper)).toBe("started")
       }),
     ))

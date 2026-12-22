@@ -32,6 +32,7 @@ const bridge: HinacodeBridge = {
           message: `The folder ${missingFolder} is missing. It was moved or deleted.`,
         },
       }
+    if (method === "projects.currentBranch") return { result: "main" }
     if (method === "threads.place") return place(payload as RpcRequest<"threads.place">)
     if (method === "threads.send") return { result: undefined }
     if (method === "secrets.attach") {
@@ -339,6 +340,28 @@ test("a new thread that belongs in the cloud is sent there, and the window follo
   await expect
     .poll(() => calls.find(({ method }) => method === "threads.send")?.payload)
     .toMatchObject({ threadId: "on-a-sandbox", prompt: "Fix login" })
+})
+
+test("a race that moves to the cloud leaves this machine's accounts behind", async () => {
+  calls.length = 0
+  place = async ({ threadId: _threadId, ...draft }) => ({
+    result: { thread: threadWith("racing-on-a-sandbox", "draft"), ...draft },
+  })
+  useMessages.setState((state) => ({
+    byThread: { ...state.byThread, "race-to-the-cloud": { status: "ready", messages: [] } as never },
+  }))
+  useDrafts.getState().toggleRaceContender("race-to-the-cloud", {
+    provider: "codex",
+    model: "gpt-6.3-astra",
+    accountId: "account-here",
+  })
+  await renderDraft("race-to-the-cloud", "Fix login")
+  await expect
+    .poll(() => calls.find(({ method }) => method === "threads.race")?.payload)
+    .toMatchObject({
+      threadId: "racing-on-a-sandbox",
+      contenders: [{ provider: "codex", model: "gpt-6.3-astra", accountId: null }],
+    })
 })
 
 test("a cloud start that fails keeps the text, says why, and sends nothing", async () => {
