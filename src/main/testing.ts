@@ -18,6 +18,7 @@ import { hubClaimsLayer } from "./services/devices/hubClaims.ts"
 import * as Mcp from "./mcp/index.ts"
 import * as RemoteAccess from "./remote/access.ts"
 import * as Peers from "./remote/peers.ts"
+import { RemoteFeature } from "../shared/remote.ts"
 import * as Relay from "./remote/relay.ts"
 import * as RemoteServer from "./remote/server.ts"
 import * as AgentAccounts from "./services/AgentAccounts.ts"
@@ -178,7 +179,7 @@ export const makeTestAppLayer = (
     Mcp.serverLayer.pipe(Layer.provide(base)),
     AppServer.layer.pipe(Layer.provide(Layer.mergeAll(base, Secrets.layer))),
   )
-  return Layer.mergeAll(RemoteServer.layer, answerAsksLayer, hubClaimsLayer).pipe(
+  return Layer.mergeAll(RemoteServer.layer(RemoteFeature), answerAsksLayer, hubClaimsLayer).pipe(
     Layer.provideMerge(app),
     Layer.provideMerge(SourceControl.layer),
     Layer.provideMerge(Layer.mergeAll(Git.layer, GitHub.layer, Favicons.layer)),

@@ -11,6 +11,7 @@ import { RenameForm } from "@/components/rename-form"
 import { ActionRow, Sheet, sheetStyles } from "@/components/sheet"
 import { Notice } from "@/components/ui"
 import { useActiveSignal, useThreadsActive } from "@/hooks/use-active"
+import { useThreadFeature } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
 import { call } from "@/lib/connection"
 import { copy } from "@/lib/copy"
@@ -78,6 +79,7 @@ export function useThreadActions(thread: Thread) {
     (state) => state.projects.some((project) => project.id === thread.projectId && project.kind === "bot"),
     useActiveSignal(),
   )
+  const revealable = useThreadFeature(thread.id, "reveal")
   const [running, setRunning] = useState<ThreadActionName | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [renaming, setRenaming] = useState(false)
@@ -143,7 +145,7 @@ export function useThreadActions(thread: Thread) {
   }
 
   return {
-    actions: isBot ? botChatActions(thread) : threadActions(thread),
+    actions: isBot ? botChatActions(thread, revealable) : threadActions(thread, revealable),
     running,
     error,
     renaming,
