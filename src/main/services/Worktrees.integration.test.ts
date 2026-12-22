@@ -642,12 +642,14 @@ describe("worktree ownership", () => {
     ),
   )
 
+  const asTester = ["-c", "user.email=t@t", "-c", "user.name=t"]
+
   const archivedWithTwoCommits = (projectId: string, branch: string) =>
     Effect.gen(function* () {
       const thread = yield* createThread(projectId, "back again", branch)
       yield* waitUntilSetUp(thread.worktreeId)
       const { path } = yield* worktreeOf(thread.worktreeId)
-      for (const message of ["first", "second"]) git(path, "commit", "--allow-empty", "-qm", message)
+      for (const message of ["first", "second"]) git(path, ...asTester, "commit", "--allow-empty", "-qm", message)
       const head = git(path, "rev-parse", "HEAD").trim()
       yield* archiveRemovingWorktree(thread.id)
       yield* waitUntilDeleted(path)
@@ -662,7 +664,7 @@ describe("worktree ownership", () => {
       moves: [
         ["branch", "-f", "kk/back", "kk/back~1"],
         ["switch", "-q", "kk/back"],
-        ["commit", "--allow-empty", "-qm", "other"],
+        [...asTester, "commit", "--allow-empty", "-qm", "other"],
         ["switch", "-q", "-"],
       ],
       keepsBranch: false,
@@ -686,7 +688,7 @@ describe("worktree ownership", () => {
       Effect.gen(function* () {
         const { thread } = yield* archivedWithTwoCommits(projectId, "kk/ahead")
         git(root, "switch", "-q", "kk/ahead")
-        git(root, "commit", "--allow-empty", "-qm", "third")
+        git(root, ...asTester, "commit", "--allow-empty", "-qm", "third")
         git(root, "switch", "-q", "-")
         yield* Threads.use((threads) => threads.unarchive(thread.id))
         const restored = yield* worktreeOf(thread.worktreeId)
