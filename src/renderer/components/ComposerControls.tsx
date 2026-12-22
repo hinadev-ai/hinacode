@@ -1011,9 +1011,27 @@ const placeLabel: Record<Place, () => string> = {
   cloud: m.environment_cloud_sandbox,
 }
 
-const placeInline: Record<Exclude<Place, "here">, () => string> = {
+const placeInline: Record<Place, () => string> = {
   auto: m.environment_automatic_inline,
+  here: m.environment_this_machine_inline,
   cloud: m.environment_cloud_sandbox_inline,
+}
+
+function usePlaceChoice(threadId: string, isPlaceable: boolean) {
+  const { placement } = useSettings(null).sandboxes
+  const place = useDrafts((state) => state.byThreadId[threadId]?.runOn) ?? defaultPlace[placement]
+  if (!isPlaceable) return null
+  return {
+    place,
+    label: placeInline[place](),
+    options: places(placement).map((value) => ({ value, label: placeLabel[value]() })),
+    choose: (value: string) => {
+      const chosen = places(placement).find((candidate) => candidate === value)
+      if (chosen === undefined) return false
+      useDrafts.getState().setRunOn(threadId, chosen === "auto" ? undefined : chosen)
+      return true
+    },
+  }
 }
 
 export function ThreadEnvironmentSwitch({ thread }: { thread: Thread }) {
@@ -1039,26 +1057,20 @@ export function ThreadEnvironmentSwitch({ thread }: { thread: Thread }) {
   const inlineName = (id: EnvironmentId) =>
     id === null ? m.environment_this_machine_inline() : environmentName(id, clouds)
   const sandboxProject = current?.repository !== undefined && !inBrowser() ? current : undefined
-  const { placement } = useSettings(null).sandboxes
-  const runOn = useDrafts((state) => state.byThreadId[thread.id]?.runOn)
-  const isPlaceable = environment === null && sandboxProject?.kind === "folder"
-  const place: Place = isPlaceable ? (runOn ?? defaultPlace[placement]) : "here"
+  const choice = usePlaceChoice(thread.id, environment === null && sandboxProject?.kind === "folder")
   const options = members.flatMap((project) =>
-    isPlaceable && project.id === thread.projectId
-      ? places(placement).map((value) => ({ value, label: placeLabel[value]() }))
+    choice !== null && project.id === thread.projectId
+      ? choice.options
       : [{ value: project.id, label: environmentName(environmentOf(project), clouds) }],
   )
-  const choosePlace = async (value: string) => {
-    if (value === "here" || value === "cloud") return useDrafts.getState().setRunOn(thread.id, value)
-    if (value === "auto") return useDrafts.getState().setRunOn(thread.id, undefined)
-    await moveDraft(thread, value, navigate)
-  }
   return (
     <>
       <ContextSwitch
-        label={place === "here" ? inlineName(environment) : placeInline[place]()}
-        value={isPlaceable ? place : thread.projectId}
-        onChoose={choosePlace}
+        label={choice?.label ?? inlineName(environment)}
+        value={choice?.place ?? thread.projectId}
+        onChoose={async (value) => {
+          if (!choice?.choose(value)) await moveDraft(thread, value, navigate)
+        }}
         options={options}
       >
         {(missing.length > 0 || sandboxProject !== undefined) && (
