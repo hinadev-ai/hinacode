@@ -433,8 +433,8 @@ const make = Effect.gen(function* () {
   const activeWorkspace = yield* makeActiveWorkspace
   const restoreWorkspace = (threadId: string) =>
     threads.get(threadId).pipe(
-      Effect.flatMap(({ worktreeId }) =>
-        worktreeId === null ? Effect.void : Effect.asVoid(worktrees.restore(worktreeId)),
+      Effect.flatMap(({ worktreeId, status }) =>
+        worktreeId === null || status === "archived" ? Effect.void : Effect.asVoid(worktrees.restore(worktreeId)),
       ),
       Effect.andThen(activeWorkspace(threadId)),
     )
