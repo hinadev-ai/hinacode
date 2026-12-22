@@ -271,7 +271,9 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
             const isShown = () => shownThreadId.current === thread.id
             placed = await useDrafts
               .getState()
-              .place(thread.id, sent, () => placeDraft(thread, { ...draft, count }, { isShown, navigate }))
+              .place(thread.id, sent, () =>
+                placeDraft(thread, { ...draft, count, runOn: sent.runOn }, { isShown, navigate }),
+              )
           }
           await deliver(placed.thread.id, prompt, placed, {
             busy,

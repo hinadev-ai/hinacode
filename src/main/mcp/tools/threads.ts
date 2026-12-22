@@ -1,7 +1,7 @@
 import { Clock, Duration, Effect, Schema } from "effect"
 import { Toolkit } from "effect/ai"
 import { ApprovalDecision, ProviderId, QuestionAnswers } from "../../../shared/agent.ts"
-import { AccessMode, isThreadBusy, type Project, type Thread } from "../../../shared/domain.ts"
+import { AccessMode, isThreadBusy, RunsOn, type Project, type Thread } from "../../../shared/domain.ts"
 import { threadMention } from "../../../shared/mentions.ts"
 import { RemoteAccess } from "../../remote/access.ts"
 import { Peers } from "../../remote/peers.ts"
@@ -52,7 +52,7 @@ const AnyThreadId = Schema.String.annotate({
     "Id of a thread in any project on this machine, or in this project on another of the user's machines. A bot thread can pass any non-bot thread on any machine.",
 })
 
-const RunOn = Schema.Literals(["here", "cloud"]).annotate({
+const RunOn = RunsOn.annotate({
   description:
     "Where the thread runs. `cloud` starts it on a new boat.dev sandbox of its own, with a clone of the project's GitHub repository, from the template in Settings > Sandboxes; the call then takes a minute or two. `here` runs it on this machine even when memory is short. Leave it out to follow the user's setting in Settings > Sandboxes.",
 })

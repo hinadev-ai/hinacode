@@ -10,7 +10,7 @@ A developer runs up to hundreds of agent threads at once, mostly through a bot. 
 
 1. Settings > Sandboxes, **Cloud threads**. Pick the snapshot, size, boat environment and auto-stop hours that every cloud thread starts from.
 2. A bot or agent calls `create_thread` with `runOn: "cloud"`. The thread runs on a new sandbox with a clone of the project's repository. The bot lists, reads, waits for, messages, settles and stops it like a local worker.
-3. **Run new threads** chooses this machine, the cloud, or automatic. Automatic uses the cloud when this machine has no memory left for another thread.
+3. **Run new threads** chooses this machine, the cloud, or the cloud when memory is low. The machine menu in the composer overrides it for one thread.
 4. A cloud thread that has been idle for 10 minutes stops its sandbox. It stays readable, and the next message resumes it.
 5. When the thread is settled or archived, or its pull request merges, HinaCode copies the thread to this machine and deletes the sandbox. If the sandbox holds uncommitted, untracked or unpushed work, HinaCode stops it, keeps it, and says so in Settings > Sandboxes.
 
@@ -114,7 +114,7 @@ A draft moves with its agent, model, access mode, attachments, saved secrets and
 
 ### Limits on running sandboxes
 
-**Sandboxes at a time** counts the thread sandboxes that run, start or resume. At the cap HinaCode stops the one that has been idle longest, if any has been idle for a minute, and otherwise fails the start or the resume and says so. It stops nothing when that would still not make room.
+**Sandbox limit** counts the thread sandboxes that run, start or resume. At the cap HinaCode stops the one that has been idle longest, if any has been idle for a minute, and otherwise fails the start or the resume and says so. It stops nothing when that would still not make room.
 
 boat has two limits of its own. One is how many sandboxes run at once. The other is how many starts an account gets per minute, hour and day, and a resume counts unless it is within 10 minutes of the stop. HinaCode does not ask for the numbers before a start, because the refusal names the limit and the wait, and that is what the error shows.
 
@@ -146,14 +146,14 @@ Orca's ephemeral VMs record a VM before it exists, retry a failed cleanup from t
 
 ## Defaults
 
-| Setting             | Default      | Why                                                                                                                     |
-| ------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| Run new threads     | This machine | boat bills per second, so the developer turns the cloud on                                                              |
-| Snapshot            | boat's image | Only the developer knows the name of their snapshot                                                                     |
-| Size                | `small`      | What the dialog used                                                                                                    |
-| Auto-stop           | 8 hours      | The backstop for a desktop that is closed, as before                                                                    |
-| Stop after idle     | 10 minutes   | Long enough to read an answer and reply without waiting for a resume                                                    |
-| Sandboxes at a time | 10           | Bounds the bill, about $0.18 an hour on `small`. At the cap HinaCode first stops the sandbox that has been idle longest |
+| Setting            | Default      | Why                                                                                                                     |
+| ------------------ | ------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| Run new threads    | This machine | boat bills per second, so the developer turns the cloud on                                                              |
+| Snapshot           | boat's image | Only the developer knows the name of their snapshot                                                                     |
+| Size               | `small`      | What the dialog used                                                                                                    |
+| Always stop after  | 8 hours      | The backstop for a desktop that is closed, as before                                                                    |
+| Stop when idle for | 10 minutes   | Long enough to read an answer and reply without waiting for a resume                                                    |
+| Sandbox limit      | 10           | Bounds the bill, about $0.18 an hour on `small`. At the cap HinaCode first stops the sandbox that has been idle longest |
 
 A missing snapshot fails the start and names the snapshot. HinaCode does not start from another image instead.
 

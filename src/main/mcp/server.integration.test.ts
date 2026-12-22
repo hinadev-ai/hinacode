@@ -68,7 +68,8 @@ import { readWhenIdle } from "./tools/threadViews.ts"
 import { SETTLE_MS } from "./tools/tinyVm.ts"
 import * as Scratch from "../services/Scratch.ts"
 import * as Search from "../services/Search.ts"
-import { Placement, type RunsOn } from "../services/sandboxes/Placement.ts"
+import { Placement } from "../services/sandboxes/Placement.ts"
+import type { RunsOn } from "../../shared/domain.ts"
 import { type CloudThreadStart, SandboxMachineError, Sandboxes } from "../services/sandboxes/Sandboxes.ts"
 
 const pushes: Array<PushEvent> = []

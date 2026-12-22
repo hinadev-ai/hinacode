@@ -810,6 +810,9 @@ export const STOP_AFTER_IDLE_RANGE = { minimum: 5, maximum: 240 } as const
 
 export const MAX_RUNNING_RANGE = { minimum: 1, maximum: 300 } as const
 
+export const RunsOn = Schema.Literals(["here", "cloud"])
+export type RunsOn = typeof RunsOn.Type
+
 export const ThreadPlacement = Schema.Literals(["local", "cloud", "auto"])
 export type ThreadPlacement = typeof ThreadPlacement.Type
 

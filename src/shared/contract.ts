@@ -150,6 +150,7 @@ import {
   RepositoryPullRequests,
   PullRequestMatch,
   perProvider,
+  RunsOn,
   type SettingsPatch,
 } from "./domain.ts"
 import { GitHubRepository, GitRefName, RepositoryPath, RepositoryVisibility } from "./github.ts"
@@ -778,6 +779,7 @@ export const RpcMethods = {
       attachments: Schema.Array(Attachment),
       workspace: Schema.optional(WorkspaceChoice),
       count: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
+      runOn: Schema.optional(RunsOn),
     }),
     PlacedDraft,
   ),

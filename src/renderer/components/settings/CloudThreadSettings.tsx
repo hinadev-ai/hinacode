@@ -1,4 +1,5 @@
 import { useAtomSet } from "@effect/atom-react"
+import { cn } from "cn"
 import { useState } from "react"
 import {
   BOAT_AUTO_STOP_RANGE,
@@ -31,14 +32,15 @@ const placementLabel: Record<ThreadPlacement, () => string> = {
   auto: m.cloud_threads_placement_auto,
 }
 
+const ROW = "flex-wrap gap-x-4"
+const CONTROL = "min-w-[min(--spacing(60),100%)]"
+
 export function CloudThreadSettings() {
   return (
-    <SettingsSection title={m.cloud_threads_title()} description={m.cloud_threads_description()}>
-      <SettingsGroup>
-        <SandboxOptions provider="boat">
-          {(options) => (options.provider === "boat" ? <CloudThreadFields options={options} /> : null)}
-        </SandboxOptions>
-      </SettingsGroup>
+    <SettingsSection title={m.cloud_threads_title()}>
+      <SandboxOptions provider="boat">
+        {(options) => (options.provider === "boat" ? <CloudThreadFields options={options} /> : null)}
+      </SandboxOptions>
     </SettingsSection>
   )
 }
@@ -47,6 +49,7 @@ function CloudThreadFields({ options }: { options: ConfiguredBoatOptions }) {
   const { sandboxes } = useSettings(null)
   const update = useAtomSet(updateSettingsAtom(null), { mode: "promise" })
   const [error, setError] = useState<string | null>(null)
+  const { snapshot } = sandboxes
 
   const save = (patch: Partial<SandboxSettings>) => {
     setError(null)
@@ -55,72 +58,82 @@ function CloudThreadFields({ options }: { options: ConfiguredBoatOptions }) {
 
   return (
     <>
-      <Field orientation="horizontal">
-        <FieldLabel htmlFor="cloud-threads-placement">{m.cloud_threads_placement()}</FieldLabel>
-        <PlainSelect
-          id="cloud-threads-placement"
-          items={ThreadPlacement.literals.map((value) => ({ value, label: placementLabel[value]() }))}
-          value={sandboxes.placement}
-          onChange={(next) => {
-            const placement = ThreadPlacement.literals.find((value) => value === next)
-            if (placement !== undefined) save({ placement })
-          }}
+      <SettingsGroup>
+        <Field orientation="horizontal" className={ROW}>
+          <FieldLabel htmlFor="cloud-threads-placement">{m.cloud_threads_placement()}</FieldLabel>
+          <PlainSelect
+            id="cloud-threads-placement"
+            className={CONTROL}
+            items={ThreadPlacement.literals.map((value) => ({ value, label: placementLabel[value]() }))}
+            value={sandboxes.placement}
+            onChange={(next) => {
+              const placement = ThreadPlacement.literals.find((value) => value === next)
+              if (placement !== undefined) save({ placement })
+            }}
+          />
+        </Field>
+        <WholeNumberField
+          id="cloud-threads-max-running"
+          label={m.cloud_threads_max_running()}
+          range={MAX_RUNNING_RANGE}
+          value={sandboxes.maxRunning}
+          onSave={(maxRunning) => save({ maxRunning })}
         />
-      </Field>
-      <WholeNumberField
-        id="cloud-threads-max-running"
-        label={m.cloud_threads_max_running()}
-        unit={m.cloud_threads_max_running_unit()}
-        range={MAX_RUNNING_RANGE}
-        value={sandboxes.maxRunning}
-        onSave={(maxRunning) => save({ maxRunning })}
-      />
-      <Field orientation="horizontal">
-        <FieldLabel htmlFor="cloud-threads-from">{m.boat_machine_from()}</FieldLabel>
-        <PlainSelect
-          id="cloud-threads-from"
-          items={snapshotItems(options, sandboxes.snapshot ?? "")}
-          value={sandboxes.snapshot ?? ""}
-          onChange={(name) => save({ snapshot: name || null })}
+      </SettingsGroup>
+      <SettingsGroup>
+        <Field orientation="horizontal" className={ROW}>
+          <FieldLabel htmlFor="cloud-threads-from">{m.cloud_threads_snapshot()}</FieldLabel>
+          <PlainSelect
+            id="cloud-threads-from"
+            className={CONTROL}
+            isInvalid={snapshot !== null && !options.snapshots.includes(snapshot)}
+            items={snapshotItems(options, snapshot ?? "")}
+            value={snapshot ?? ""}
+            onChange={(name) => save({ snapshot: name || null })}
+          />
+        </Field>
+        <Field orientation="horizontal" className={ROW}>
+          <FieldLabel htmlFor="cloud-threads-size">{m.boat_machine_type()}</FieldLabel>
+          <PlainSelect
+            id="cloud-threads-size"
+            className={CONTROL}
+            items={boatSizeItems()}
+            value={sandboxes.size}
+            onChange={(size) => isBoatSize(size) && save({ size })}
+          />
+        </Field>
+        <Field orientation="horizontal" className={ROW}>
+          <FieldLabel htmlFor="cloud-threads-environment">{m.boat_machine_environment()}</FieldLabel>
+          <PlainSelect
+            id="cloud-threads-environment"
+            className={CONTROL}
+            items={[
+              { value: ACCOUNT_DEFAULT, label: m.cloud_threads_environment_default() },
+              ...options.environments.map(({ name }) => ({ value: name, label: name })),
+            ]}
+            value={sandboxes.environment ?? ACCOUNT_DEFAULT}
+            onChange={(name) => save({ environment: name || null })}
+          />
+        </Field>
+      </SettingsGroup>
+      <SettingsGroup>
+        <WholeNumberField
+          id="cloud-threads-stop-after-idle"
+          label={m.cloud_threads_stop_after_idle()}
+          unit={m.cloud_threads_minutes()}
+          range={STOP_AFTER_IDLE_RANGE}
+          value={sandboxes.stopAfterIdleMinutes}
+          onSave={(stopAfterIdleMinutes) => save({ stopAfterIdleMinutes })}
         />
-      </Field>
-      <Field orientation="horizontal">
-        <FieldLabel htmlFor="cloud-threads-size">{m.boat_machine_type()}</FieldLabel>
-        <PlainSelect
-          id="cloud-threads-size"
-          items={boatSizeItems()}
-          value={sandboxes.size}
-          onChange={(size) => isBoatSize(size) && save({ size })}
+        <WholeNumberField
+          id="cloud-threads-auto-stop"
+          label={m.cloud_threads_always_stop()}
+          unit={m.boat_machine_hours()}
+          range={BOAT_AUTO_STOP_RANGE}
+          value={sandboxes.autoStopHours}
+          onSave={(autoStopHours) => save({ autoStopHours })}
         />
-      </Field>
-      <Field orientation="horizontal">
-        <FieldLabel htmlFor="cloud-threads-environment">{m.boat_machine_environment()}</FieldLabel>
-        <PlainSelect
-          id="cloud-threads-environment"
-          items={[
-            { value: ACCOUNT_DEFAULT, label: m.cloud_threads_environment_default() },
-            ...options.environments.map(({ name }) => ({ value: name, label: name })),
-          ]}
-          value={sandboxes.environment ?? ACCOUNT_DEFAULT}
-          onChange={(name) => save({ environment: name || null })}
-        />
-      </Field>
-      <WholeNumberField
-        id="cloud-threads-stop-after-idle"
-        label={m.cloud_threads_stop_after_idle()}
-        unit={m.cloud_threads_minutes()}
-        range={STOP_AFTER_IDLE_RANGE}
-        value={sandboxes.stopAfterIdleMinutes}
-        onSave={(stopAfterIdleMinutes) => save({ stopAfterIdleMinutes })}
-      />
-      <WholeNumberField
-        id="cloud-threads-auto-stop"
-        label={m.boat_machine_auto_stop()}
-        unit={m.boat_machine_hours()}
-        range={BOAT_AUTO_STOP_RANGE}
-        value={sandboxes.autoStopHours}
-        onSave={(autoStopHours) => save({ autoStopHours })}
-      />
+      </SettingsGroup>
       {error && <FieldError>{error}</FieldError>}
     </>
   )
@@ -136,15 +149,21 @@ function WholeNumberField({
 }: {
   id: string
   label: string
-  unit: string
+  unit?: string
   range: { readonly minimum: number; readonly maximum: number }
   value: number
   onSave: (value: number) => void
 }) {
+  const [isInvalid, setIsInvalid] = useState(false)
   return (
-    <Field orientation="horizontal">
+    <Field orientation="horizontal" className={ROW}>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <span className="flex items-center gap-2 text-sm">
+      <div
+        className={cn(
+          CONTROL,
+          "flex h-8 items-center gap-1.5 rounded-lg border border-input px-2.5 text-sm transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 has-aria-invalid:border-destructive has-aria-invalid:ring-3 has-aria-invalid:ring-destructive/20 dark:bg-input/30",
+        )}
+      >
         <Input
           key={value}
           id={id}
@@ -152,17 +171,30 @@ function WholeNumberField({
           min={range.minimum}
           max={range.maximum}
           step={1}
+          required
           defaultValue={value}
+          aria-invalid={isInvalid || undefined}
+          aria-describedby={`${id}-unit ${id}-error`}
+          onChange={() => setIsInvalid(false)}
           onKeyDown={({ key, currentTarget }) => key === "Enter" && currentTarget.blur()}
           onBlur={({ currentTarget }) => {
-            const next = currentTarget.valueAsNumber
-            if (!currentTarget.validity.valid || Number.isNaN(next)) currentTarget.value = String(value)
-            else if (next !== value) onSave(next)
+            const isValid = currentTarget.validity.valid
+            setIsInvalid(!isValid)
+            if (isValid && currentTarget.valueAsNumber !== value) onSave(currentTarget.valueAsNumber)
           }}
-          className="w-24"
+          className="h-full flex-1 rounded-none border-0 px-0 focus-visible:ring-0 aria-invalid:ring-0 dark:bg-transparent"
         />
-        {unit}
-      </span>
+        {unit !== undefined && (
+          <span id={`${id}-unit`} className="text-muted-foreground">
+            {unit}
+          </span>
+        )}
+      </div>
+      {isInvalid && (
+        <FieldError id={`${id}-error`} className="basis-full text-end">
+          {m.cloud_threads_out_of_range({ minimum: String(range.minimum), maximum: String(range.maximum) })}
+        </FieldError>
+      )}
     </Field>
   )
 }

@@ -1,3 +1,4 @@
+import { cn } from "cn"
 import type { ReactNode } from "react"
 import type { BoatMachineCreate, BoatVmSize, SandboxCreateOptions, SandboxSettings } from "../../shared/domain.ts"
 import { m } from "../paraglide/messages.js"
@@ -205,11 +206,15 @@ export function PlainSelect({
   items,
   value,
   onChange,
+  isInvalid = false,
+  className,
 }: {
   id: string
   items: ReadonlyArray<{ readonly value: string; readonly label: ReactNode }>
   value: string
   onChange: (value: string) => void
+  isInvalid?: boolean
+  className?: string
 }) {
   return (
     <Select
@@ -218,7 +223,7 @@ export function PlainSelect({
       // FIXME: Base UI resets the value itself, for no reason of the user's, when the chosen item leaves the list
       onValueChange={(next, { reason }) => typeof next === "string" && reason !== "none" && onChange(next)}
     >
-      <SelectTrigger id={id} className="max-w-full min-w-48">
+      <SelectTrigger id={id} aria-invalid={isInvalid || undefined} className={cn("max-w-full min-w-48", className)}>
         <SelectValue />
       </SelectTrigger>
       <SelectContent>

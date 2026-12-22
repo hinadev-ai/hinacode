@@ -1,6 +1,6 @@
 import { create } from "zustand"
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware"
-import type { Attachment, LineComment, RaceContender } from "../../shared/domain.ts"
+import type { Attachment, LineComment, RaceContender, RunsOn } from "../../shared/domain.ts"
 import { formatReplyQuote, type ReplyQuote } from "../lib/replyQuote.ts"
 import { storedEntries, storedThreadEntry, threadPartitionedStorage, withForeignEntries } from "../lib/threadStorage.ts"
 import { windowRole } from "../lib/windowEntry.ts"
@@ -15,6 +15,7 @@ export interface Draft {
   readonly comments: ReadonlyArray<LineComment>
   readonly quotes: ReadonlyArray<ReplyQuote>
   readonly raceContenders: ReadonlyArray<RaceContender>
+  readonly runOn?: RunsOn | undefined
 }
 
 const notStored: StateStorage = { getItem: () => null, setItem: () => undefined, removeItem: () => undefined }
@@ -104,6 +105,7 @@ interface DraftsState {
   readonly removeAttachment: (threadId: string, attachmentId: string) => void
   readonly replaceAttachment: (threadId: string, attachmentId: string, next: Attachment) => void
   readonly setWorkspace: (threadId: string, workspace: Draft["workspace"]) => void
+  readonly setRunOn: (threadId: string, runOn: RunsOn | undefined) => void
   readonly addComment: (threadId: string, comment: LineComment) => void
   readonly updateComment: (threadId: string, commentId: string, body: string) => void
   readonly removeComment: (threadId: string, commentId: string) => void
@@ -127,7 +129,8 @@ const withDraft = (byThreadId: Readonly<Record<string, Draft>>, threadId: string
     draft.workspace === null &&
     draft.comments.length === 0 &&
     draft.quotes.length === 0 &&
-    draft.raceContenders.length === 0
+    draft.raceContenders.length === 0 &&
+    draft.runOn === undefined
     ? rest
     : { ...rest, [threadId]: draft }
 }
@@ -142,6 +145,7 @@ const joined = (
   comments: [...sent.comments, ...draft.comments],
   quotes: [...sent.quotes, ...draft.quotes],
   raceContenders: [...(sent.raceContenders ?? []), ...draft.raceContenders],
+  ...((draft.runOn ?? sent.runOn) && { runOn: draft.runOn ?? sent.runOn }),
 })
 
 const withPlacing = ({ byThreadId, placing }: Pick<DraftsState, "byThreadId" | "placing">) =>
@@ -196,6 +200,7 @@ export const useDrafts = create<DraftsState>()(
             ...draft,
             attachments: draft.attachments.map((attachment) => (attachment.id === attachmentId ? next : attachment)),
           })),
+        setRunOn: (threadId, runOn) => update(threadId, (draft) => ({ ...draft, runOn })),
         setWorkspace: (threadId, workspace) => update(threadId, (draft) => ({ ...draft, workspace })),
         addComment: (threadId, comment) =>
           update(threadId, (draft) => ({ ...draft, comments: [...draft.comments, comment] })),

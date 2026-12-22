@@ -1,5 +1,12 @@
 import { Clock, Context, Effect, Layer, Option, Schema, Semaphore } from "effect"
-import type { Attachment, CheckoutTarget, PlacedDraft, Thread, WorkspaceChoice } from "../../../shared/domain.ts"
+import type {
+  Attachment,
+  CheckoutTarget,
+  PlacedDraft,
+  RunsOn,
+  Thread,
+  WorkspaceChoice,
+} from "../../../shared/domain.ts"
 import { toCheckoutTarget } from "../../../shared/domain.ts"
 import { type AttachmentError, Attachments } from "../Attachments.ts"
 import type { NotFoundError, PersistenceError } from "../errors.ts"
@@ -17,8 +24,6 @@ export const THREAD_NEEDS_BYTES = 2.5 * GIB
 const LEAST_RESERVE_BYTES = 2 * GIB
 const RESERVED_SHARE = 1 / 8
 const STILL_GROWING_MS = 2 * 60_000
-
-export type RunsOn = "here" | "cloud"
 
 export class ShortOnMemoryError extends Schema.TaggedError<ShortOnMemoryError>()("ShortOnMemoryError", {
   available: Schema.Number,
@@ -41,6 +46,7 @@ export class Placement extends Context.Service<
       readonly attachments: ReadonlyArray<Attachment>
       readonly workspace?: WorkspaceChoice | undefined
       readonly count?: number | undefined
+      readonly runOn?: RunsOn | undefined
     }) => Effect.Effect<PlacedDraft, SetupError | NotFoundError | AttachmentError>
   }
 >()("hinacode/Placement") {}
@@ -154,12 +160,12 @@ export const make = (memory: Effect.Effect<Memory>) =>
         return found.flatMap(Option.toArray)
       })
 
-    const place: (typeof Placement.Service)["place"] = ({ threadId, attachments: files, workspace, count }) =>
+    const place: (typeof Placement.Service)["place"] = ({ threadId, attachments: files, workspace, count, runOn }) =>
       Effect.gen(function* () {
         const thread = yield* threads.get(threadId)
         const stays = { thread, attachments: files, workspace }
         if (thread.status !== "draft") return stays
-        if ((yield* decide(thread.projectId, undefined, count)) === "here") {
+        if ((yield* decide(thread.projectId, runOn, count)) === "here") {
           admitted.add(threadId)
           return stays
         }

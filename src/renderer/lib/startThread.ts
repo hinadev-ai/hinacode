@@ -1,5 +1,6 @@
 import type { useNavigate } from "@tanstack/react-router"
-import type { PlacedDraft, Project, Thread } from "../../shared/domain.ts"
+import type { RpcRequest } from "../../shared/contract.ts"
+import type { Project, Thread } from "../../shared/domain.ts"
 import { type Draft, emptyDraft, useDrafts } from "../stores/drafts.ts"
 import { useThreads } from "../stores/threads.ts"
 import { threadTab, useWorkspaceTabs } from "../stores/workspaceTabs.ts"
@@ -40,7 +41,7 @@ export async function moveDraft(thread: Thread, projectId: string, navigate: Ret
 
 export async function placeDraft(
   thread: Thread,
-  draft: Omit<PlacedDraft, "thread"> & { readonly count: number },
+  draft: Omit<RpcRequest<"threads.place">, "threadId">,
   follow: { readonly isShown: () => boolean; readonly navigate: ReturnType<typeof useNavigate> },
 ) {
   const placed = await callPromise("threads.place", { threadId: thread.id, ...draft })

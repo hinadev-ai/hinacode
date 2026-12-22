@@ -43,19 +43,21 @@ beforeEach(() => {
 test("shows a chosen snapshot the account no longer has, and saves another one", async () => {
   sandboxes = { ...defaultSettings.sandboxes, snapshot: "gone" }
   await render(<CloudThreadSettings />)
-  const from = page.getByRole("combobox", { name: "From" })
+  const from = page.getByRole("combobox", { name: "Snapshot" })
   await expect.element(from).toHaveTextContent("gone, not in your account")
+  await expect.element(from).toHaveAttribute("aria-invalid", "true")
   await from.click()
   await page.getByRole("option", { name: "tools" }).click()
   await expect.poll(() => saved).toEqual([{ snapshot: "tools" }])
 })
 
-test("saves the auto-stop hours on Enter, and puts back a number out of range", async () => {
+test("saves the auto-stop hours on Enter, and says which numbers it takes", async () => {
   await render(<CloudThreadSettings />)
-  const hours = page.getByRole("spinbutton", { name: "Auto-stop after" })
+  const hours = page.getByRole("spinbutton", { name: "Always stop after" })
   await hours.fill("0")
   await userEvent.keyboard("{Enter}")
-  await expect.element(hours).toHaveValue(defaultSettings.sandboxes.autoStopHours)
+  await expect.element(page.getByRole("alert")).toHaveTextContent("Enter a whole number from 1 to 720.")
+  await expect.element(hours).toHaveAttribute("aria-invalid", "true")
   await hours.fill("4")
   await userEvent.keyboard("{Enter}")
   await expect.poll(() => saved).toEqual([{ autoStopHours: 4 }])
@@ -66,8 +68,8 @@ test("saves where new threads run and how many sandboxes may run", async () => {
   const placement = page.getByRole("combobox", { name: "Run new threads" })
   await expect.element(placement).toHaveTextContent("On this machine")
   await placement.click()
-  await page.getByRole("option", { name: "Automatic" }).click()
-  const limit = page.getByRole("spinbutton", { name: "Sandboxes at a time" })
+  await page.getByRole("option", { name: "Cloud when memory is low" }).click()
+  const limit = page.getByRole("spinbutton", { name: "Sandbox limit" })
   await limit.fill("25")
   await userEvent.keyboard("{Enter}")
   await expect.poll(() => saved).toEqual([{ placement: "auto" }, { maxRunning: 25 }])

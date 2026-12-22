@@ -248,6 +248,18 @@ describe("a draft that is about to start", () => {
     ),
   )
 
+  it.effect("goes where the user sends this one, whatever the setting says", () =>
+    withPlacement({ placement: "cloud" }, (placement, world) =>
+      Effect.gen(function* () {
+        world.available = 0
+        const start = { threadId: draft.id, attachments: [] }
+        expect((yield* placement.place({ ...start, runOn: "here" })).thread.id).toBe(draft.id)
+        yield* placement.admitDraft(draft)
+        expect((yield* placement.place({ ...start, runOn: "cloud" })).thread.id).toBe("cloud-1")
+      }),
+    ),
+  )
+
   it.effect("fails when boat fails, instead of starting here", () =>
     withPlacement({ placement: "auto" }, (placement, world) =>
       Effect.gen(function* () {

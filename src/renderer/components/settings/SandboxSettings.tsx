@@ -1,10 +1,12 @@
 import { useAtomRefresh, useAtomSet, useAtomValue } from "@effect/atom-react"
+import { Link } from "@tanstack/react-router"
 import { cn } from "cn"
 import { Cause } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { type FormEvent, startTransition, useActionState, useId, useState, useTransition } from "react"
 import type {
   Environment,
+  Project,
   Sandbox,
   SandboxAccount,
   SandboxAction,
@@ -12,11 +14,12 @@ import type {
   SandboxProvider,
   SandboxState,
 } from "../../../shared/domain.ts"
-import { environmentName, useClouds } from "../../lib/environments.ts"
+import { environmentName, environmentOf, useClouds } from "../../lib/environments.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
 import {
   actOnSandboxAtom,
   connectSandboxMachineAtom,
+  projectsAtom,
   sandboxAccountsAtom,
   sandboxKeySecret,
   saveSandboxSnapshotAtom,
@@ -26,6 +29,7 @@ import { useSettings } from "../../lib/settings.ts"
 import { conjunctionFormat } from "../../lib/toolCall.ts"
 import { m } from "../../paraglide/messages.js"
 import { getLocale } from "../../paraglide/runtime.js"
+import { useThreads } from "../../stores/threads.ts"
 import { useUi } from "../../stores/ui.ts"
 import {
   type ConfiguredSandboxOptions,
@@ -96,19 +100,21 @@ export function SandboxSettings() {
   const hasSandboxes = accounts.some((account) => account?.status === "ready" && account.sandboxes.length > 0)
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-12">
       <SettingsPageAction>
         <RefreshButton />
       </SettingsPageAction>
       {accounts.some((account) => account?.provider === "boat" && account.status === "ready") && (
         <CloudThreadSettings />
       )}
-      {hasSandboxes && <SandboxFilterBar filter={filter} onChange={setFilter} />}
-      <div className="flex flex-col gap-12">
-        {accounts.map((account, index) => {
-          const provider = account?.provider ?? PROVIDERS[index]!
-          return <ProviderSection key={provider} provider={provider} account={account} filter={filter} />
-        })}
+      <div className="flex flex-col gap-6">
+        {hasSandboxes && <SandboxFilterBar filter={filter} onChange={setFilter} />}
+        <div className="flex flex-col gap-12">
+          {accounts.map((account, index) => {
+            const provider = account?.provider ?? PROVIDERS[index]!
+            return <ProviderSection key={provider} provider={provider} account={account} filter={filter} />
+          })}
+        </div>
       </div>
     </div>
   )
@@ -290,14 +296,23 @@ const stateDot: Record<SandboxState, string> = {
   failed: "bg-destructive",
 }
 
-const keptText = (kept: SandboxKept) => {
-  if (kept.reason === "failed") return m.sandboxes_kept_failed({ message: kept.message })
-  const work = [
-    kept.uncommitted > 0 && m.sandboxes_work_files({ count: kept.uncommitted }),
-    kept.unpushed > 0 && m.sandboxes_work_commits({ count: kept.unpushed }),
-    kept.stashes > 0 && m.sandboxes_work_stashes({ count: kept.stashes }),
-  ].filter((text) => text !== false)
-  return m.sandboxes_kept_work({ work: conjunctionFormat(getLocale()).format(work) })
+const workText = (kept: Extract<SandboxKept, { reason: "work" }>) =>
+  conjunctionFormat(getLocale()).format(
+    [
+      kept.uncommitted > 0 && m.sandboxes_work_files({ count: kept.uncommitted }),
+      kept.unpushed > 0 && m.sandboxes_work_commits({ count: kept.unpushed }),
+      kept.stashes > 0 && m.sandboxes_work_stashes({ count: kept.stashes }),
+    ].filter((text) => text !== false),
+  )
+
+const keptText = (kept: SandboxKept) =>
+  kept.reason === "failed"
+    ? m.sandboxes_kept_failed({ message: kept.message })
+    : m.sandboxes_kept_work({ work: workText(kept) })
+
+const deleteText = ({ environmentId, use }: Sandbox) => {
+  if (environmentId === null) return m.sandboxes_delete_body()
+  return use === "thread" ? m.sandboxes_delete_body_thread() : m.sandboxes_delete_body_machine()
 }
 
 const gigabytes = (mebibytes: number) => String(Number((mebibytes / 1024).toFixed(1)))
@@ -381,8 +396,29 @@ function SandboxRow({ sandbox }: { sandbox: Sandbox }) {
   )
 }
 
+function useThreadOn(environment: string | null) {
+  const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), (): ReadonlyArray<Project> => [])
+  const threads = useThreads((state) => state.byId)
+  if (environment === null) return undefined
+  const ids = new Set(projects.filter((project) => environmentOf(project) === environment).map(({ id }) => id))
+  return Object.values(threads).find((thread) => ids.has(thread.projectId))
+}
+
 function SandboxPurpose({ sandbox }: { sandbox: Sandbox }) {
   const clouds = useClouds()
+  const thread = useThreadOn(sandbox.use === "thread" ? sandbox.environmentId : null)
+  if (thread !== undefined) {
+    return (
+      <Link
+        to="/thread/$threadId"
+        params={{ threadId: thread.id }}
+        title={thread.title}
+        className="min-w-0 truncate rounded-xs underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {thread.title}
+      </Link>
+    )
+  }
   if (sandbox.environmentId !== null) {
     const name = environmentName(sandbox.environmentId, clouds)
     return (
@@ -433,10 +469,13 @@ function DeleteSandboxButton({
             <AlertDialogTitle className="wrap-anywhere">
               {m.sandboxes_delete_title({ name: sandbox.name })}
             </AlertDialogTitle>
-            <AlertDialogDescription>
-              {sandbox.environmentId === null ? m.sandboxes_delete_body() : m.sandboxes_delete_body_machine()}
-            </AlertDialogDescription>
+            <AlertDialogDescription>{deleteText(sandbox)}</AlertDialogDescription>
           </AlertDialogHeader>
+          {sandbox.kept?.reason === "work" && (
+            <p className="text-sm font-medium text-destructive">
+              {m.sandboxes_delete_work({ work: workText(sandbox.kept) })}
+            </p>
+          )}
           {error && (
             <p role="alert" className="text-sm text-destructive">
               {error}
