@@ -374,7 +374,7 @@ export const WAIT_AGENT_TOOL = "wait_agent"
 
 export const RUN_SCRIPT_TOOL = "run_script"
 
-export const RUN_SCRIPT_TIMEOUT_MINUTES = 4
+export const RUN_SCRIPT_TIMEOUT_MINUTES = 4.5
 
 export const grantsForSession = (toolName: string) => ownToolName(toolName) !== RUN_SCRIPT_TOOL
 

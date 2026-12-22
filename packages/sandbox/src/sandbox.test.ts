@@ -101,6 +101,11 @@ describe("runScript", () => {
     })
   })
 
+  it("completes when a large host result grows the heap after an await", async () => {
+    const globals: Globals = { tools: { text: () => "x".repeat(4_000_000) } }
+    expect(await run(`return (await tools.text()).length`, globals)).toEqual({ _tag: "Completed", output: "4000000" })
+  })
+
   it("fails cleanly when a host result cannot fit in a full sandbox heap", async () => {
     const big: Globals = { tools: { big: async () => "x".repeat(1 << 20) } }
     const code = `const kept = []; try { for (;;) kept.push(new ArrayBuffer(1 << 20)) } catch {}; return (await tools.big()).length`

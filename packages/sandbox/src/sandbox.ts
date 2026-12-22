@@ -169,6 +169,8 @@ export const runScript = async ({
   const quickJs = await newQuickJSWASMModuleFromVariant(newVariant(variant, { wasmMemory: memory }))
   const runtime = quickJs.newRuntime()
   const context = runtime.newContext()
+  // FIXME: executePendingJobs loses its context pointer when the heap grows during a job, then makes a second context that nothing disposes. A script has only one.
+  runtime.newContext = () => context
   const calls = new AbortController()
   const pending = new Set<Promise<void>>()
   const deferreds = new Set<QuickJSDeferredPromise>()
