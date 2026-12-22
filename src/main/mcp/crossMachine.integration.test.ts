@@ -558,6 +558,69 @@ const callAsApp = async (runtime: Runtime, name: string, args: Record<string, un
   }
 }
 
+describe("a bot with threads on another machine", () => {
+  let bot = ""
+  let secondBot = ""
+
+  beforeAll(async () => {
+    const first = result(await invoke("projects.createBot", { name: "Conductor", purpose: "" }))
+    const second = result(await invoke("projects.createBot", { name: "Other", purpose: "" }, cloudId))
+    bot = result(await invoke("threads.draft", { projectId: first.id })).id
+    secondBot = result(await invoke("threads.draft", { projectId: second.id })).id
+  })
+
+  const listedBy = async (args: Record<string, unknown>) =>
+    JSON.parse((await callAs(desktop, bot, "list_threads", args)).text) as Array<{ id: string; machine?: unknown }>
+
+  test("lists them for every project and for the project of the same repository", async () => {
+    const machine = { id: cloudId, name: "cloud" }
+    expect(await listedBy({ scope: "all" })).toContainEqual(expect.objectContaining({ id: cloudThread, machine }))
+    expect(await listedBy({ project: desktopProject })).toContainEqual(
+      expect.objectContaining({ id: cloudThread, machine }),
+    )
+    expect((await listedBy({})).map(({ id }) => id)).not.toContain(cloudThread)
+  })
+
+  test("reads, waits for, sends to, queues on, stops, settles and reopens one", async () => {
+    expect((await callAs(desktop, bot, "read_thread", { threadId: cloudThread })).text).toContain(
+      "hello from the cloud",
+    )
+    expect((await callAs(desktop, bot, "wait_for_thread", { threadId: cloudThread })).isError).toBe(false)
+    const target = { threadId: cloudThread }
+    for (const [name, args] of [
+      ["send_to_thread", { ...target, prompt: "from the bot" }],
+      ["stop_thread", target],
+      ["send_to_thread", { ...target, prompt: "later", mode: "queue" }],
+      ["stop_thread", target],
+    ] as const)
+      expect(await callAs(desktop, bot, name, args)).toMatchObject({ isError: false })
+
+    const settledAt = async () => (await cloud.runPromise(Threads.use((threads) => threads.get(cloudThread)))).settledAt
+    await vi.waitFor(async () =>
+      expect(await callAs(desktop, bot, "manage_thread", { ...target, action: "settle" })).toMatchObject({
+        isError: false,
+      }),
+    )
+    expect(await settledAt()).not.toBeNull()
+    expect(await callAs(desktop, bot, "manage_thread", { ...target, action: "reopen" })).toMatchObject({
+      isError: false,
+    })
+    expect(await settledAt()).toBeNull()
+  })
+
+  test("links one to an item, and refuses a thread no machine has", async () => {
+    const saved = await callAs(desktop, bot, "save_bot_item", { title: "Cloud work", targetThreadId: cloudThread })
+    expect(saved.isError).toBe(false)
+    expect((await callAs(desktop, bot, "list_bot_items")).text).toContain(cloudThread)
+    const unknown = await callAs(desktop, bot, "save_bot_item", { title: "Nothing", targetThreadId: "nowhere" })
+    expect(unknown).toEqual({ isError: true, text: "Thread nowhere does not exist." })
+  })
+
+  test("cannot reach another machine's bot", async () => {
+    expect((await callAs(desktop, bot, "send_to_thread", { threadId: secondBot, prompt: "x" })).isError).toBe(true)
+  })
+})
+
 describe("an app connected to one machine", () => {
   test("lists the projects and threads of the other machines, named by machine", async () => {
     const projects = JSON.parse((await callAsApp(desktop, "list_projects")).text) as Array<{

@@ -35,6 +35,10 @@ interface Joined {
 
 const failure = (tag: string, message: string): RpcEnvelope<never> => ({ error: { tag, message } })
 
+const uniqueById = (entries: ReadonlyArray<{ readonly id: string }>) => [
+  ...new Map(entries.map((entry) => [entry.id, entry])).values(),
+]
+
 const make = Effect.gen(function* () {
   const environments = yield* Environments
   const hubs: Array<Joined> = []
@@ -60,20 +64,46 @@ const make = Effect.gen(function* () {
         : throughPairedClouds(method, payload),
     )
 
-  const throughPairedClouds = (method: AskableMethod, payload: unknown): Effect.Effect<RpcEnvelope<unknown>> => {
+  const subjectOf = (method: AskableMethod, payload: unknown) => {
     const where = routes[method]
-    if (where.to === "all") return Effect.map(environments.gather({ method, payload }), (result) => ({ result }))
-    const id = where.to === "owner" ? (payload as Record<string, unknown>)[where.key] : undefined
-    const owner = where.to === "owner" && typeof id === "string" ? environments.owner(where.entity, id) : undefined
+    return where.to === "owner" ? (payload as Record<string, unknown>)[where.key] : undefined
+  }
+
+  const cloudHolding = (method: AskableMethod, payload: unknown) => {
+    const where = routes[method]
+    const id = subjectOf(method, payload)
+    return where.to === "owner" && typeof id === "string" ? environments.owner(where.entity, id) : undefined
+  }
+
+  const throughPairedClouds = (method: AskableMethod, payload: unknown): Effect.Effect<RpcEnvelope<unknown>> => {
+    if (routes[method].to === "all")
+      return Effect.map(environments.gather({ method, payload }), (result) => ({ result }))
+    const owner = cloudHolding(method, payload)
     return owner === undefined
-      ? Effect.succeed(failure("NotFoundError", `No other machine holds ${String(id)}.`))
+      ? Effect.succeed(failure("NotFoundError", `No other machine holds ${String(subjectOf(method, payload))}.`))
       : environments.forward(owner, { method, payload })
+  }
+
+  const throughHubAndClouds = (hub: Joined, method: AskableMethod, payload: unknown) => {
+    if (routes[method].to !== "all")
+      return cloudHolding(method, payload) === undefined
+        ? throughHub(hub, method, payload)
+        : throughPairedClouds(method, payload)
+    return Effect.zipWith(
+      throughHub(hub, method, payload),
+      environments.gather({ method, payload }),
+      (envelope, own): RpcEnvelope<unknown> => {
+        if ("error" in envelope) return own.length === 0 ? envelope : { result: own }
+        return Array.isArray(envelope.result) ? { result: uniqueById([...envelope.result, ...own]) } : envelope
+      },
+      { concurrent: true },
+    )
   }
 
   const ask = <M extends AskableMethod>(method: M, payload: RpcRequest<M>) =>
     Effect.suspend(() => {
       const hub = hubs.at(-1)
-      return hub === undefined ? throughClouds(method, payload) : throughHub(hub, method, payload)
+      return hub === undefined ? throughClouds(method, payload) : throughHubAndClouds(hub, method, payload)
     }).pipe(
       Effect.flatMap((envelope) =>
         "error" in envelope

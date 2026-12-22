@@ -68,6 +68,7 @@ import { readWhenIdle } from "./tools/threadViews.ts"
 import { SETTLE_MS } from "./tools/tinyVm.ts"
 import * as Scratch from "../services/Scratch.ts"
 import * as Search from "../services/Search.ts"
+import { Sandboxes } from "../services/sandboxes/Sandboxes.ts"
 
 const pushes: Array<PushEvent> = []
 const reversingKeyring = safeStorageKeyring(
@@ -227,6 +228,7 @@ const fakeProvider = (id: ProviderId): AgentProvider => {
 }
 
 const stubs = Layer.mergeAll(
+  Layer.succeed(Sandboxes, {} as typeof Sandboxes.Service),
   Layer.succeed(
     ThreadNaming,
     ThreadNaming.of({ nameFromPrompt: () => Effect.void, regenerateTitle: () => Effect.die("unused") }),

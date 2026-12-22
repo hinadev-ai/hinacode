@@ -43,6 +43,13 @@ export const AskableMethod = Schema.Literals([
   "threads.update",
   "threads.steer",
   "threads.interrupt",
+  "threads.queue",
+  "threads.settle",
+  "threads.unsettle",
+  "threads.archive",
+  "threads.unarchive",
+  "approvals.respond",
+  "questions.respond",
 ] satisfies ReadonlyArray<RpcMethod>)
 export type AskableMethod = typeof AskableMethod.Type
 

@@ -9,6 +9,7 @@ const SCRIPT_LIMITS = { timeoutMs: RUN_SCRIPT_TIMEOUT_MINUTES * 60_000, callTime
 const WAITS_UNTIL_DEADLINE = new Set([
   RUN_AGENT_TOOL,
   WAIT_AGENT_TOOL,
+  "create_thread",
   "wait_for_thread",
   "request_secret",
   "review_changes",

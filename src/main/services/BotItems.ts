@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { Context, Effect, Layer, Option, Schema, Semaphore } from "effect"
 import { SqlClient, SqlSchema } from "effect/sql"
 import { BotItem, BotItemStatus, BotItemStep, isBotItemOpen } from "../../shared/domain.ts"
+import { Peers } from "../remote/peers.ts"
 import { AgentRunner, type SendError } from "./AgentRunner.ts"
 import { botChat } from "./botChat.ts"
 import { nowIso } from "./clock.ts"
@@ -93,6 +94,7 @@ const make = Effect.gen(function* () {
   const runner = yield* AgentRunner
   const threads = yield* Threads
   const messages = yield* Messages
+  const peers = yield* Peers
   const answering = Semaphore.makeUnsafe(1)
   const chatContext = yield* Effect.context<AgentRunner | Events | Settings | Threads>()
 
@@ -151,6 +153,12 @@ const make = Effect.gen(function* () {
       ),
     )
 
+  const isElsewhere = (threadId: string) =>
+    peers.ask("threads.list", undefined).pipe(
+      Effect.map((all) => all.some(({ id }) => id === threadId)),
+      Effect.orElseSucceed(() => false),
+    )
+
   const save = (input: SaveBotItem) =>
     Effect.gen(function* () {
       const current = input.number === undefined ? undefined : yield* find(input.projectId, input.number)
@@ -173,7 +181,7 @@ const make = Effect.gen(function* () {
       if (targetThreadId !== null) {
         const exists = yield* threads.get(targetThreadId).pipe(
           Effect.as(true),
-          Effect.catchTag("NotFoundError", () => Effect.succeed(false)),
+          Effect.catchTag("NotFoundError", () => isElsewhere(targetThreadId)),
         )
         if (!exists) {
           return yield* new BotItemError({ message: `Thread ${targetThreadId} does not exist.` })
