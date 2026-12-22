@@ -48,7 +48,7 @@ import {
   type SandboxNotConfiguredError,
 } from "./hosts.ts"
 import { type SandboxRecord, SandboxRecords } from "./records.ts"
-import { type KeepError, SandboxKeeper } from "./SandboxKeeper.ts"
+import { type KeeperError, SandboxKeeper } from "./SandboxKeeper.ts"
 import { WORK_CHECK_TIMEOUT_SECONDS, workCheckLines, workCheckScript } from "./workCheck.ts"
 import { DEV_PACKAGE_PATH, type MachineRelay, machineScript } from "./machineScript.ts"
 
@@ -122,7 +122,7 @@ const uploadDevPackage = (host: AnyHost, id: string, path: string) =>
   }).pipe(Effect.flatMap((bytes) => host.writeFile(id, DEV_PACKAGE_PATH, bytes)))
 
 type SetupError =
-  | KeepError
+  | KeeperError
   | SandboxError
   | SandboxNotConfiguredError
   | SandboxMachineError

@@ -33,13 +33,22 @@ check() {
   } | sha1sum | cut -d' ' -f1) || return 1
   printf '%s\\t%s\\t%s\\t%s\\t%s\\n' "$(printf '%s' "$status" | grep -c '')" "$(printf '%s' "$stashes" | grep -c '')" "$(printf '%s' "$unpushed" | grep -c .)" "$print" "$1"
 }
-repos=$({
+found=$({
 ${required.map((path) => `  (cd ${quote(path)} && pwd -P) || exit 1`).join("\n")}
   find "$HOME" -maxdepth 7 \\( -name node_modules -o -path "$HOME/.cache" -o -path "$HOME/.hinacode/scratch" \\) -prune -o \\( -name .git -o -name '*.git' -type d \\) -print -prune 2>/dev/null |
     while IFS= read -r git; do
       case "$git" in */.git) git=$(dirname "$git") ;; *) [ -e "$git/HEAD" ] || continue ;; esac
       (cd "$git" && pwd -P)
     done
+}) || exit 1
+repos=$({
+  printf '%s\\n' "$found"
+  printf '%s\\n' "$found" | while IFS= read -r repo; do
+    [ -n "$repo" ] || continue
+    git -C "$repo" worktree list --porcelain | sed -n 's/^worktree //p' | while IFS= read -r tree; do
+      if [ -e "$tree/.git" ]; then (cd "$tree" && pwd -P); fi
+    done
+  done
 }) || exit 1
 while IFS= read -r repo; do
   [ -n "$repo" ] || continue

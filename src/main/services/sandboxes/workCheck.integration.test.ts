@@ -93,6 +93,15 @@ describe("work a deleted sandbox would lose", () => {
     expect(atRisk()).toEqual({ uncommitted: 0, stashes: 0, unpushed: 1 })
   })
 
+  test("a worktree outside the home folder is checked too", () => {
+    const outside = join(root, "elsewhere")
+    git(repo, "worktree", "add", "-q", "--detach", outside)
+    expect(atRisk()).toBeNull()
+    writeFileSync(join(outside, "d.txt"), "d")
+    git(outside, "commit", "-qm", "work", "--allow-empty")
+    expect(atRisk()).toEqual({ uncommitted: 1, stashes: 0, unpushed: 1 })
+  })
+
   test("a commit held only by a tag counts, and a tag that came with the clone does not", () => {
     git(repo, "switch", "-q", "--detach")
     execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "release", "--allow-empty"], {

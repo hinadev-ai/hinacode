@@ -9,7 +9,9 @@ import type { PushEvent, RpcMethod } from "../../../shared/contract.ts"
 import type { Subagent } from "../../../shared/agent.ts"
 import type {
   PullRequest,
+  PullRequestDetail,
   PullRequestLink,
+  PullRequestWatch,
   QueuedMessage,
   SandboxUse,
   TerminalSession,
@@ -92,6 +94,16 @@ const linkTo = (threadId: string): PullRequestLink => ({
   watch: null,
 })
 
+const watchBefore: PullRequestWatch = {
+  generation: "g",
+  events: ["checksFailed"],
+  snapshot: null,
+  wakes: 0,
+  failures: 0,
+  lastPolledAt: null,
+  lastWokeAt: null,
+}
+
 const project = {
   id: "remote-app",
   name: "app",
@@ -133,6 +145,7 @@ const runningSubagent: Subagent = {
 
 interface World {
   threads: ReadonlyArray<Thread>
+  exported: ReadonlyArray<Thread> | null
   tasks: ReadonlyArray<unknown>
   terminals: ReadonlyArray<unknown>
   subagents: ReadonlyArray<unknown>
@@ -153,10 +166,15 @@ interface World {
   hooks: CloudHooks | null
 }
 
-const answerOf = (world: World, { method, payload }: ForwardedCall): unknown => {
+const exportOf = (threads: ReadonlyArray<Thread>) =>
+  JSON.stringify(threads.map((thread) => ({ thread, messages: [], pullRequests: [], worktree: null, folders: [] })))
+
+const answerOf = (world: World, { method }: ForwardedCall): unknown => {
   switch (method) {
     case "threads.list":
-      return world.threads
+      return world.threads.filter(({ sideOf }) => sideOf === null)
+    case "threads.sidechats":
+      return world.threads.filter(({ sideOf }) => sideOf !== null)
     case "projects.list":
       return [project]
     case "worktrees.list":
@@ -169,14 +187,6 @@ const answerOf = (world: World, { method, payload }: ForwardedCall): unknown => 
       return world.subagents
     case "pullRequests.all":
       return world.links
-    case "threads.export":
-      return {
-        thread: world.threads.find(({ id }) => id === (payload as { threadId: string }).threadId),
-        messages: [],
-        pullRequests: [],
-        worktree: null,
-        folders: [],
-      }
     default:
       return []
   }
@@ -200,6 +210,7 @@ const run = async <A, E>(
     minutesPassed = 0
     const world: World = {
       threads: [threadOf()],
+      exported: null,
       tasks: [],
       terminals: [],
       subagents: [],
@@ -264,6 +275,16 @@ const run = async <A, E>(
       } as unknown as typeof RelayAccount.Service),
       Layer.mock(SourceControl, {
         installedFor: () => Effect.succeed(true),
+        pullRequestDetail: () =>
+          Effect.succeed({
+            status: "open",
+            checks: "failing",
+            review: null,
+            mergeable: "mergeable",
+            head: "abc",
+            checkRuns: [{ name: "test", status: "failing" }],
+            comments: [],
+          } as unknown as PullRequestDetail),
         pullRequest: () => Effect.sync(() => ({ status: world.pullRequest }) as PullRequest),
       }),
       Layer.mock(ThreadTransfer, {
@@ -292,6 +313,7 @@ const run = async <A, E>(
     )
     const { phase = "ready", state = "ready", use: recordUse = "thread", label = recordUse } = seed
     fake.answerScript("hinacode-work-check-done", CLEAN)
+    fake.answerScript("hinacode export", () => exportOf(world.exported ?? world.threads))
     fake.seedSandbox(SANDBOX, state, label === null ? {} : { hinacode: label, "hinacode-link": LINK })
     return Effect.runPromise(
       Effect.gen(function* () {
@@ -352,6 +374,10 @@ describe("an idle cloud thread", () => {
     ["has a background task", { tasks: [{ id: "task" }] }],
     ["runs a command in a terminal", { terminals: [terminalOf("pnpm test")] }],
     ["has a running sub-agent", { subagents: [runningSubagent] }],
+    [
+      "has a side chat that still answers",
+      { threads: [threadOf(), threadOf({ id: "side-1", sideOf: "thread-1", status: "running" })] },
+    ],
     [
       "shares its machine with a busy thread",
       { threads: [threadOf(), threadOf({ id: "thread-2", status: "running" })] },
@@ -460,6 +486,105 @@ describe("an idle cloud thread", () => {
       { state: "archived" },
     ))
 
+  it("wakes once, not again and again, for news that its own HinaCode does not deliver", () =>
+    run(({ keeper, world, fake }) =>
+      Effect.gen(function* () {
+        world.links = [{ ...linkTo("thread-1"), watch: watchBefore }]
+        for (let round = 0; round < 4; round += 1) {
+          yield* keeper.sweep
+          minutesPassed += 11
+        }
+        expect(fake.resumed).toHaveLength(1)
+      }),
+    ))
+
+  it.each(["interrupted", "limited"] as const)("does not wake for pull request news while it is %s", (status) =>
+    run(({ keeper, world, fake }) =>
+      Effect.gen(function* () {
+        world.threads = [threadOf({ status })]
+        world.links = [{ ...linkTo("thread-1"), watch: watchBefore }]
+        yield* keeper.sweep
+        yield* keeper.sweep
+        expect(fake.stopped).toEqual([SANDBOX])
+        expect(fake.resumed).toEqual([])
+      }),
+    ),
+  )
+
+  it("is stopped with a reason when it is connected but its answers stay unusable", () =>
+    run(({ keeper, world, fake, record }) =>
+      Effect.gen(function* () {
+        world.failing = "subagents.list"
+        yield* keeper.sweep
+        minutesPassed = 31
+        yield* keeper.sweep
+        expect(fake.stopped).toEqual([SANDBOX])
+        expect(yield* record).toMatchObject({ kept: { reason: "failed" } })
+        world.connected = false
+        yield* keeper.sweep
+        expect(fake.resumed).toEqual([])
+      }),
+    ))
+
+  it("is stopped once after the user removed its machine, and not again after a Start", () =>
+    run(({ keeper, fake, record }) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`UPDATE sandbox_machine SET environment_id = NULL`
+        yield* keeper.sweep
+        expect(fake.stopped).toEqual([SANDBOX])
+        expect(yield* record).toMatchObject({ kept: { reason: "failed" } })
+        fake.seedSandbox(SANDBOX, "ready", { hinacode: "thread", "hinacode-link": LINK })
+        yield* keeper.sweep
+        expect(fake.stopped).toEqual([SANDBOX])
+      }),
+    ))
+
+  it.each<[string, Partial<World>]>([
+    [
+      "it works, although other answers are unusable",
+      { threads: [threadOf({ status: "running" })], failing: "subagents.list" },
+    ],
+    ["its thread list cannot be read, so nobody knows whether it works", { failing: "threads.list" }],
+  ])("is never stopped while %s", (_, state) =>
+    run(({ keeper, world, fake, record }) =>
+      Effect.gen(function* () {
+        Object.assign(world, state)
+        yield* keeper.sweep
+        minutesPassed = 31
+        yield* keeper.sweep
+        expect(fake.stopped).toEqual([])
+        world.threads = [threadOf({ status: "running" })]
+        world.failing = null
+        yield* keeper.sweep
+        yield* keeper.sweep
+        expect(yield* record).toMatchObject({ kept: null })
+      }),
+    ),
+  )
+
+  it("wakes when the pull request of an interrupted thread merges", () =>
+    run(({ keeper, world, fake }) =>
+      Effect.gen(function* () {
+        world.threads = [threadOf({ status: "interrupted" })]
+        world.links = [linkTo("thread-1")]
+        yield* keeper.sweep
+        world.pullRequest = "merged"
+        yield* keeper.sweep
+        expect(fake.resumed).toHaveLength(1)
+      }),
+    ))
+
+  it("wakes once when what it last said no longer fits this version", () =>
+    run(({ keeper, world, fake }) =>
+      Effect.gen(function* () {
+        yield* keeper.sweep
+        world.failing = "threads.list"
+        yield* keeper.sweep
+        expect(fake.resumed).toHaveLength(1)
+      }),
+    ))
+
   it("stays asleep while its pull request is open", () =>
     run(
       ({ keeper, world, fake }) =>
@@ -492,6 +617,35 @@ describe("a finished cloud thread", () => {
       }),
     ))
 
+  it("is stored with its side chat", () =>
+    run(({ keeper, world }) =>
+      Effect.gen(function* () {
+        world.threads = [settled(), threadOf({ id: "side-1", sideOf: "thread-1" })]
+        yield* keeper.sweep
+        expect(world.imported[0]?.moved.map(({ exported }) => exported.thread.id)).toEqual(["thread-1", "side-1"])
+      }),
+    ))
+
+  it.each<[string, ReadonlyArray<Thread>]>([
+    ["a message", [threadOf({ status: "running" })]],
+    [
+      "a side chat question",
+      [settled(), threadOf({ id: "side-1", sideOf: "thread-1", status: "interrupted", updatedAt: minutesAgo(0) })],
+    ],
+  ])("starts again when another device sent it %s just before HinaCode stopped", (_, exported) =>
+    run(({ keeper, world, fake }) =>
+      Effect.gen(function* () {
+        world.threads = [settled()]
+        world.exported = exported
+        yield* keeper.sweep
+        expect(world.imported).toEqual([])
+        expect(fake.sandboxIds()).toEqual([SANDBOX])
+        expect(world.reconnected).toEqual([ENV])
+        expect(fake.commands.at(-1)).toContain("systemctl start hinacode")
+      }),
+    ),
+  )
+
   it("waits until every thread on the sandbox is finished", () =>
     run(({ keeper, world, fake }) =>
       Effect.gen(function* () {
@@ -523,12 +677,16 @@ describe("a finished cloud thread", () => {
         yield* keeper.wake(ENV)
         expect(yield* record).toMatchObject({ kept: null })
         fake.answerScript("hinacode-work-check-done", CLEAN)
+        yield* world.hooks!.answered(ENV, "terminal.write")
+        yield* keeper.sweep
+        expect(fake.sandboxIds()).toEqual([SANDBOX])
+        minutesPassed += 11
         yield* keeper.sweep
         expect(fake.sandboxIds()).toEqual([])
       }),
     ))
 
-  it("is kept when work appears after the thread was copied", () =>
+  it("is kept when work appears after the first check", () =>
     run(({ keeper, world, fake, record }) =>
       Effect.gen(function* () {
         world.threads = [settled()]
@@ -612,7 +770,8 @@ describe("a finished cloud thread", () => {
   it.each<[string, (world: World, fake: FakeBoat) => void]>([
     ["the check for unsaved work fails", (_, fake) => fake.answerScript("hinacode-work-check-done", "", 1)],
     ["the check answers something else", (_, fake) => fake.answerScript("hinacode-work-check-done", "ok\n")],
-    ["its HinaCode cannot hand the thread over", (world) => void (world.failing = "threads.export")],
+    ["its HinaCode cannot hand the thread over", (_, fake) => fake.answerScript("hinacode export", "", 1)],
+    ["its HinaCode answers something else", (_, fake) => fake.answerScript("hinacode export", "{}")],
     ["this machine cannot store the thread", (world) => void (world.importFails = true)],
   ])("is kept when %s", (_, breakIt) =>
     run(({ keeper, world, fake, record }) =>

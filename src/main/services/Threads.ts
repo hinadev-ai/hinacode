@@ -161,6 +161,7 @@ export class Threads extends Context.Service<
   Threads,
   {
     readonly list: Effect.Effect<ReadonlyArray<Thread>, PersistenceError>
+    readonly sidechats: Effect.Effect<ReadonlyArray<Thread>, PersistenceError>
     readonly listByRace: (raceId: string) => Effect.Effect<ReadonlyArray<Thread>, PersistenceError>
     readonly setRaceId: (id: string, raceId: string | null) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly onAccount: (accountId: string) => Effect.Effect<ReadonlyArray<Thread>, PersistenceError>
@@ -304,6 +305,12 @@ const make = Effect.gen(function* () {
     Result: ThreadRow,
     execute: () =>
       sql`SELECT * FROM thread WHERE side_of IS NULL AND ${sql.in("provider", [...ProviderId.literals])} ORDER BY project_id, sort_index`,
+  })
+  const findSidechats = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: ThreadRow,
+    execute: () =>
+      sql`SELECT * FROM thread WHERE side_of IS NOT NULL AND ${sql.in("provider", [...ProviderId.literals])} ORDER BY created_at`,
   })
   const findByRace = SqlSchema.findAll({
     Request: Schema.String,
@@ -1312,6 +1319,7 @@ const make = Effect.gen(function* () {
 
   return Threads.of({
     list: findAll(undefined).pipe(Effect.mapError(persistence("threads.list"))),
+    sidechats: findSidechats(undefined).pipe(Effect.mapError(persistence("threads.sidechats"))),
     listByRace: (raceId) => findByRace(raceId).pipe(Effect.mapError(persistence("threads.listByRace"))),
     setRaceId,
     onAccount: (accountId) => findOnAccount(accountId).pipe(Effect.mapError(persistence("threads.onAccount"))),

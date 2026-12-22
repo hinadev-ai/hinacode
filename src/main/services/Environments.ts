@@ -57,6 +57,9 @@ export class EnvironmentUnreachable extends Schema.TaggedError<EnvironmentUnreac
 export class EnvironmentUnauthorized extends Schema.TaggedError<EnvironmentUnauthorized>()("EnvironmentUnauthorized", {
   message: Schema.String,
 }) {}
+export class MachineAnswerError extends Schema.TaggedError<MachineAnswerError>()("MachineAnswerError", {
+  message: Schema.String,
+}) {}
 
 export interface ForwardedCall {
   readonly method: RpcMethod
@@ -95,7 +98,7 @@ export class Environments extends Context.Service<
       id: string,
       calls: ReadonlyArray<ForwardedCall>,
       isStillAtRest: (answers: ReadonlyArray<unknown>) => boolean,
-    ) => Effect.Effect<boolean, PersistenceError>
+    ) => Effect.Effect<boolean, PersistenceError | MachineAnswerError>
     readonly sleeping: Effect.Effect<ReadonlySet<string>>
     readonly hasWaitingMutation: (id: string) => Effect.Effect<boolean>
     readonly forward: (environmentId: string, call: ForwardedCall) => Effect.Effect<RpcEnvelope<unknown>>
@@ -115,6 +118,7 @@ export const LocalAddresses = Context.Reference<() => ReadonlySet<string>>("hina
 })
 
 const GATHER_TIMEOUT = "3 seconds"
+const ANSWERS_TIMEOUT = "1 minute"
 const READY_TIMEOUT_MS = 10_000
 const PING_INTERVAL = "10 seconds"
 const SILENCE_LIMIT_MS = 25_000
@@ -1135,11 +1139,22 @@ const make = Effect.gen(function* () {
       const cloud = clouds.get(id)
       if (cloud === undefined || cloud.asleep || cloud.live === null || hasUnansweredMutation(cloud)) return false
       const sentBefore = cloud.mutationsSent
-      const envelopes = yield* Effect.forEach(calls, (call) => forward(id, call), { concurrency: 4 })
-      const answers = envelopes.flatMap((envelope, index) =>
-        "error" in envelope ? [] : [{ call: calls[index]!, result: envelope.result }],
+      const answers = yield* Effect.forEach(
+        calls,
+        (call) =>
+          Effect.flatMap(forward(id, call), (envelope) =>
+            "error" in envelope
+              ? Effect.fail(new MachineAnswerError({ message: `${call.method}: ${envelope.error.message}` }))
+              : Effect.succeed({ call, result: envelope.result }),
+          ),
+        { concurrency: 4 },
+      ).pipe(
+        Effect.timeoutOrElse({
+          duration: ANSWERS_TIMEOUT,
+          orElse: () => Effect.fail(new MachineAnswerError({ message: "The machine did not answer in time." })),
+        }),
       )
-      if (answers.length < calls.length || cloud.mutationsSent !== sentBefore) return false
+      if (cloud.mutationsSent !== sentBefore) return false
       if (!isStillAtRest(answers.map(({ result }) => result))) return false
       cloud.asleep = true
       cloud.hasKeptAnswers = true
@@ -1216,7 +1231,7 @@ const make = Effect.gen(function* () {
       )
       if (cloud.live !== null || !cloud.hasKeptAnswers || methodKind[method] === "mutation") return sendCall
       return Effect.flatMap(keptAnswer(cloud, method, payload), (kept): Effect.Effect<RpcEnvelope<unknown>> => {
-        if (kept !== undefined) return Effect.succeed(kept)
+        if (kept !== undefined && fitsThisVersion(method, kept.result)) return Effect.succeed(kept)
         return cloud.asleep ? Effect.succeed(asleepWithout(name)) : sendCall
       })
     })

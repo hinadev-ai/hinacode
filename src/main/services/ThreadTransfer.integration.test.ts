@@ -99,6 +99,8 @@ describe("a thread that moves from a sandbox to this machine", () => {
   let head = ""
   let artifactId = ""
   let moved: MovedThread
+  let sideId = ""
+  let side: MovedThread
 
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), "hinacode-transfer-"))
@@ -156,20 +158,37 @@ describe("a thread that moves from a sandbox to this machine", () => {
         yield* messages.insert(text(threadId, "m1", "user", `See ${staged.path}`))
         yield* messages.insert(text(threadId, "m2", "assistant", `Fixed. ![after](${join(scratch, "after.png")})`))
         yield* PullRequests.use((links) => links.link(threadId, PULL_REQUEST))
+        const side = yield* threads.sidechat(threadId)
+        sideId = side.id
+        const sideScratch = yield* Scratch.use((folders) => folders.ensure(side))
+        writeFileSync(join(sideScratch, "trace.png"), PIXEL)
+        yield* messages.insert(
+          text(
+            sideId,
+            "s1",
+            "assistant",
+            `![a](${join(sideScratch, "trace.png")}) ![b](${join(scratch, "after.png")})`,
+          ),
+        )
         yield* threads.settle(threadId)
       }),
     )
 
-    const exported = await sandbox.runPromise(ThreadTransfer.use((transfer) => transfer.export(threadId)))
-    moved = {
-      exported: Schema.decodeUnknownSync(ThreadExport)(
-        JSON.parse(JSON.stringify(Schema.encodeSync(ThreadExport)(exported))),
-      ),
-      folders: exported.folders.map((folder) => ({
-        folder,
-        tar: Buffer.from(execFileSync("bash", ["-c", folderScript(folder)], { encoding: "utf8" }), "base64"),
-      })),
+    const all = await sandbox.runPromise(ThreadTransfer.use((transfer) => transfer.exportAll))
+    const movedOf = (id: string): MovedThread => {
+      const exported = all.find(({ thread }) => thread.id === id)!
+      return {
+        exported: Schema.decodeUnknownSync(ThreadExport)(
+          JSON.parse(JSON.stringify(Schema.encodeSync(ThreadExport)(exported))),
+        ),
+        folders: exported.folders.map((folder) => ({
+          folder,
+          tar: Buffer.from(execFileSync("bash", ["-c", folderScript(folder)], { encoding: "utf8" }), "base64"),
+        })),
+      }
     }
+    moved = movedOf(threadId)
+    side = movedOf(sideId)
     await sandbox.dispose()
     rmSync(join(dir, "sandbox"), { recursive: true, force: true })
     rmSync(join(dir, "sandbox-repo"), { recursive: true, force: true })
@@ -181,7 +200,7 @@ describe("a thread that moves from a sandbox to this machine", () => {
   })
 
   const bring = (alongside: Effect.Effect<void, PersistenceError> = Effect.void) =>
-    ThreadTransfer.use((transfer) => transfer.import(localProject, [moved], alongside))
+    ThreadTransfer.use((transfer) => transfer.import(localProject, [side, moved], alongside))
 
   it("stores nothing when the step beside it fails", async () => {
     const error = await here.runPromise(
@@ -265,6 +284,24 @@ describe("a thread that moves from a sandbox to this machine", () => {
     }
     expect(existsSync(join(dirname(image), "build.log"))).toBe(false)
     expect(existsSync(join(dirname(image), "secrets", "token.png"))).toBe(false)
+  })
+
+  it("keeps its side chat, which shares its worktree", async () => {
+    const { sidechats, messages } = await here.runPromise(
+      Effect.gen(function* () {
+        return {
+          sidechats: yield* Threads.use((threads) => threads.sidechats),
+          messages: yield* Messages.use((messages) => messages.list(sideId)),
+        }
+      }),
+    )
+    expect(sidechats).toMatchObject([{ id: sideId, sideOf: threadId }])
+    const images = [...(messages[0]!.parts[0] as { text: string }).text.matchAll(/\((.*?)\)/g)].map(([, path]) => path!)
+    expect(images).toHaveLength(2)
+    for (const path of images) {
+      expect(path.startsWith(join(dir, "here"))).toBe(true)
+      expect(readFileSync(path)).toEqual(PIXEL)
+    }
   })
 
   it("can check out its branch here again, at the commit it ended on", async () => {

@@ -31,7 +31,7 @@ export class ThreadTransferError extends Schema.TaggedError<ThreadTransferError>
 export class ThreadTransfer extends Context.Service<
   ThreadTransfer,
   {
-    readonly export: (threadId: string) => Effect.Effect<ThreadExport, PersistenceError | NotFoundError>
+    readonly exportAll: Effect.Effect<ReadonlyArray<ThreadExport>, PersistenceError | NotFoundError>
     readonly import: (
       projectId: string,
       moved: ReadonlyArray<MovedThread>,
@@ -69,9 +69,9 @@ const make = Effect.gen(function* () {
   const attachments = yield* Attachments
   const scratch = yield* Scratch
 
-  const exportThread = (threadId: string) =>
+  const exportThread = (thread: Thread) =>
     Effect.gen(function* () {
-      const thread = yield* threads.get(threadId)
+      const threadId = thread.id
       const worktree = thread.worktreeId === null ? null : yield* worktrees.get(thread.worktreeId)
       const own = (yield* artifacts.list).filter((artifact) => artifact.threadId === threadId)
       return {
@@ -86,6 +86,10 @@ const make = Effect.gen(function* () {
         ].filter(({ path }) => existsSync(path)),
       }
     })
+
+  const exportAll = Effect.gen(function* () {
+    return yield* Effect.forEach([...(yield* threads.list), ...(yield* threads.sidechats)], exportThread)
+  })
 
   const localFolder = (thread: Thread, { kind, path }: MovedFolder["folder"]) => {
     switch (kind) {
@@ -161,16 +165,18 @@ const make = Effect.gen(function* () {
       yield* refuseStrangers(moved)
       const stored: Array<string> = []
       return yield* Effect.gen(function* () {
-        const ready = yield* Effect.forEach(parentsFirst(moved), ({ exported, folders }) =>
+        const paths = yield* Effect.forEach(
+          moved.flatMap(({ exported: { thread }, folders }) => folders.map((each) => ({ ...each, thread }))),
+          ({ thread, folder, tar }) =>
+            Effect.gen(function* () {
+              const target = yield* localFolder(thread, folder)
+              stored.push(target)
+              yield* unpack(target, tar)
+              return [folder.path, target] as const
+            }),
+        )
+        const ready = yield* Effect.forEach(parentsFirst(moved), ({ exported }) =>
           Effect.gen(function* () {
-            const paths = yield* Effect.forEach(folders, ({ folder, tar }) =>
-              Effect.gen(function* () {
-                const target = yield* localFolder(exported.thread, folder)
-                stored.push(target)
-                yield* unpack(target, tar)
-                return [folder.path, target] as const
-              }),
-            )
             const head = exported.worktree?.head ?? null
             const { queue, scheduled } = exported.thread
             return {
@@ -181,12 +187,20 @@ const make = Effect.gen(function* () {
           }),
         )
         yield* requireOwnArtifacts(moved)
+        const adoptedWorktrees = new Set<string>()
         return yield* Effect.forEach(
           ready,
           ({ exported: { thread, worktree, pullRequests: links }, messages, queue, scheduled, hasHead }) =>
             Effect.gen(function* () {
-              if (hasHead && worktree !== null && worktree.head !== null)
+              if (
+                hasHead &&
+                worktree !== null &&
+                worktree.head !== null &&
+                !adoptedWorktrees.has(worktree.worktree.id)
+              ) {
+                adoptedWorktrees.add(worktree.worktree.id)
                 yield* worktrees.adoptRemoved({ ...worktree.worktree, projectId }, worktree.head)
+              }
               const adopted = yield* threads.adopt({
                 ...thread,
                 projectId,
@@ -218,7 +232,7 @@ const make = Effect.gen(function* () {
       },
     )
 
-  return ThreadTransfer.of({ export: exportThread, import: importThreads })
+  return ThreadTransfer.of({ exportAll, import: importThreads })
 })
 
 export const layer = Layer.effect(ThreadTransfer, make)

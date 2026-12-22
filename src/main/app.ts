@@ -165,6 +165,41 @@ const linearLayer = (env: NodeJS.ProcessEnv) => {
   return Linear.mockLayer
 }
 
+export const threadStore = (
+  userData: string,
+  settings: Layer.Layer<Settings.Settings, never, NodeServices.NodeServices>,
+) => {
+  const scratchRoot = join(userData, "scratch")
+  const chats = Layer.effectDiscard(Projects.Projects.use((projects) => projects.ensureChats(join(userData, "chats"))))
+  return Layer.mergeAll(
+    Threads.layer.pipe(
+      Layer.provideMerge(chats),
+      Layer.provideMerge(
+        Scratch.layer(scratchRoot, {
+          privatePaths: [
+            join(userData, "hinacode.sqlite*"),
+            join(userData, "chromium", "**"),
+            join(userData, "tiny-vm", "chromium-profile*"),
+          ],
+        }),
+      ),
+      Layer.provideMerge(Bots.layer(join(userData, "bots"))),
+      Layer.provideMerge(Secrets.layer),
+      Layer.provideMerge(Terminals.layer),
+      Layer.provideMerge(Worktrees.layer),
+      Layer.provideMerge(Projects.layer),
+      Layer.provideMerge(AgentAccounts.layer),
+      Layer.provideMerge(settings),
+    ),
+    Messages.layer,
+    Attachments.layer(join(userData, "attachments"), {
+      artifactsRoot: join(userData, "artifacts"),
+      scratchRoot,
+    }),
+    Artifacts.layer(join(userData, "artifacts")),
+  )
+}
+
 export const makeAppLayer = ({
   userData,
   sbxConfigPath,
@@ -190,35 +225,9 @@ export const makeAppLayer = ({
     }),
   ).pipe(Layer.provide(settings))
   const spans = new SpanLedger(STALL_MS)
-  const scratchRoot = join(userData, "scratch")
-  const chats = Layer.effectDiscard(Projects.Projects.use((projects) => projects.ensureChats(join(userData, "chats"))))
   const domain = Layer.mergeAll(
-    Threads.layer.pipe(
-      Layer.provideMerge(chats),
-      Layer.provideMerge(
-        Scratch.layer(scratchRoot, {
-          privatePaths: [
-            join(userData, "hinacode.sqlite*"),
-            join(userData, "chromium", "**"),
-            join(userData, "tiny-vm", "chromium-profile*"),
-          ],
-        }),
-      ),
-      Layer.provideMerge(Bots.layer(join(userData, "bots"))),
-      Layer.provideMerge(Secrets.layer),
-      Layer.provideMerge(Terminals.layer),
-      Layer.provideMerge(Worktrees.layer),
-      Layer.provideMerge(Projects.layer),
-      Layer.provideMerge(AgentAccounts.layer),
-      Layer.provideMerge(settings),
-    ),
+    threadStore(userData, settings),
     ClientSettings.layer(userData),
-    Messages.layer,
-    Attachments.layer(join(userData, "attachments"), {
-      artifactsRoot: join(userData, "artifacts"),
-      scratchRoot,
-    }),
-    Artifacts.layer(join(userData, "artifacts")),
     artifactInspector,
     Search.layer,
     Files.layer,

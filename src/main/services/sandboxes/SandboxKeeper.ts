@@ -12,7 +12,7 @@ import {
   ThreadExport,
   Worktree,
 } from "../../../shared/domain.ts"
-import { type CloudHooks, Environments } from "../Environments.ts"
+import { type CloudHooks, Environments, type MachineAnswerError } from "../Environments.ts"
 import type { PersistenceError } from "../errors.ts"
 import { Events } from "../Events.ts"
 import { Projects } from "../Projects.ts"
@@ -46,6 +46,11 @@ const UNREACHABLE_MS = 30 * 60_000
 const SETTLING_DOWN = Schedule.max([Schedule.spaced("5 seconds"), Schedule.recurs(3)])
 const FOLDER_TIMEOUT_SECONDS = 300
 const SERVICE_TIMEOUT_SECONDS = 60
+const EXPORT_TIMEOUT_SECONDS = 120
+const ANSWER_TIMEOUT = "1 minute"
+const UNREACHABLE = "HinaCode on the sandbox did not answer for 30 minutes, so it was stopped."
+const UNREADABLE =
+  "HinaCode on the sandbox gives answers that this version cannot read. Update HinaCode on this machine."
 
 const MACHINE_LISTS = [
   "projects.list",
@@ -69,7 +74,7 @@ const ENDING_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>(["threads.sett
 
 export class KeepError extends Schema.TaggedError<KeepError>()("KeepError", { message: Schema.String }) {}
 
-type KeeperError = KeepError | SandboxError | SandboxNotConfiguredError | PersistenceError
+export type KeeperError = KeepError | MachineAnswerError | SandboxError | SandboxNotConfiguredError | PersistenceError
 
 export class SandboxKeeper extends Context.Service<
   SandboxKeeper,
@@ -85,15 +90,17 @@ const decodeThreads = Schema.decodeUnknownOption(Schema.Array(Thread))
 const decodeProjects = Schema.decodeUnknownOption(Schema.Array(Project))
 const decodeWorktrees = Schema.decodeUnknownOption(Schema.Array(Worktree))
 const decodeLinks = Schema.decodeUnknownOption(Schema.Array(PullRequestLink))
-const decodeExport = Schema.decodeUnknownOption(ThreadExport)
+const decodeExports = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(ThreadExport)))
 const decodeList = Schema.decodeUnknownOption(Schema.Array(Schema.Unknown))
 const decodeTerminals = Schema.decodeUnknownOption(Schema.Array(TerminalSession))
 const decodeSubagents = Schema.decodeUnknownOption(Schema.Array(Subagent))
 
 const isStarted = (thread: Thread) => thread.status !== "draft"
 
-const isFinished = (threads: ReadonlyArray<Thread>) =>
-  threads.some(isStarted) && threads.filter(isStarted).every(isThreadPutAway)
+const isFinished = (threads: ReadonlyArray<Thread>) => {
+  const started = threads.filter((thread) => isStarted(thread) && thread.sideOf === null)
+  return started.length > 0 && started.every(isThreadPutAway)
+}
 
 const hasWorkAhead = (thread: Thread) =>
   isThreadBusy(thread.status) ||
@@ -125,7 +132,8 @@ const make = Effect.gen(function* () {
   const locks = new Map<string, Semaphore.Semaphore>()
   const usedAt = new Map<string, number>()
   const checkedAt = new Map<string, number>()
-  const seenPullRequests = new Set<string>()
+  const toldNews = new Map<string, string>()
+  const held = new Set<string>()
   const leftAlone = new Set<string>()
   const unreachableSince = new Map<string, number>()
 
@@ -141,15 +149,30 @@ const make = Effect.gen(function* () {
     payload: unknown,
     decode: (value: unknown) => Option.Option<A>,
   ) =>
-    Effect.flatMap(environments.forward(environmentId, { method, payload }), (envelope) => {
-      if ("error" in envelope) return Effect.fail(new KeepError({ message: envelope.error.message }))
-      const value = Option.getOrUndefined(decode(envelope.result))
-      return value === undefined
-        ? Effect.fail(new KeepError({ message: `The sandbox machine answered an unexpected ${method} result.` }))
-        : Effect.succeed(value)
-    })
+    environments.forward(environmentId, { method, payload }).pipe(
+      Effect.timeoutOrElse({
+        duration: ANSWER_TIMEOUT,
+        orElse: () => Effect.fail(new KeepError({ message: `The sandbox machine did not answer ${method}.` })),
+      }),
+      Effect.flatMap((envelope) => {
+        if ("error" in envelope) return Effect.fail(new KeepError({ message: envelope.error.message }))
+        const value = Option.getOrUndefined(decode(envelope.result))
+        return value === undefined
+          ? Effect.fail(new KeepError({ message: `The sandbox machine answered an unexpected ${method} result.` }))
+          : Effect.succeed(value)
+      }),
+    )
 
-  const threadsOf = (environmentId: string) => read(environmentId, "threads.list", undefined, decodeThreads)
+  const threadsOf = (environmentId: string) =>
+    Effect.map(
+      Effect.all([
+        read(environmentId, "threads.list", undefined, decodeThreads),
+        read(environmentId, "threads.sidechats", undefined, decodeThreads).pipe(
+          Effect.orElseSucceed((): ReadonlyArray<Thread> => []),
+        ),
+      ]),
+      (lists) => lists.flat(),
+    )
 
   const readyThreadSandbox = (environmentId: string) =>
     Effect.gen(function* () {
@@ -172,23 +195,26 @@ const make = Effect.gen(function* () {
           { method: "pullRequests.list" as const, payload: { threadId } },
         ]),
         ...MACHINE_LISTS.map((method) => ({ method, payload: undefined })),
+        { method: "threads.sidechats", payload: undefined },
         { method: "threads.list", payload: undefined },
       ],
-      (answers) => Option.exists(decodeThreads(answers.at(-1)), isAtRest),
+      (answers) => Option.exists(decodeThreads(answers.slice(-2).flat()), isAtRest),
     )
 
   const wakeAlone = (environmentId: string) =>
     Effect.gen(function* () {
       const found = yield* readyThreadSandbox(environmentId)
       if (found === undefined) return
-      const isAsleep = (yield* environments.sleeping).has(environmentId)
       yield* found.host.wake(found.sandboxId)
       yield* found.host
         .exec(found.sandboxId, "sudo systemctl start hinacode", SERVICE_TIMEOUT_SECONDS)
         .pipe(Effect.catch((error) => Effect.logWarning("could not start HinaCode on a sandbox", error)))
-      if (isAsleep) usedAt.set(environmentId, yield* Clock.currentTimeMillis)
+      usedAt.set(environmentId, yield* Clock.currentTimeMillis)
       unreachableSince.delete(environmentId)
-      if (found.record.kept !== null) yield* records.patch(found.record.id, { kept: null })
+      if (found.record.kept !== null) {
+        held.add(environmentId)
+        yield* records.patch(found.record.id, { kept: null })
+      }
       yield* environments.reconnect(environmentId)
     })
 
@@ -279,11 +305,19 @@ const make = Effect.gen(function* () {
       return workAtRisk(lines, baseline)
     })
 
-  const takeThread = (environmentId: string, host: AnyHost, sandboxId: string, threadId: string) =>
+  const exportThreads = (host: AnyHost, sandboxId: string) =>
     Effect.gen(function* () {
-      const exported = yield* read(environmentId, "threads.export", { threadId }, decodeExport)
-      if (exported.thread.id !== threadId)
-        return yield* new KeepError({ message: "The sandbox machine answered another thread than the one asked for." })
+      const result = yield* host.exec(sandboxId, "hinacode export", EXPORT_TIMEOUT_SECONDS)
+      const exported = result.exitCode === 0 ? Option.getOrUndefined(decodeExports(result.stdout)) : undefined
+      if (exported === undefined)
+        return yield* new KeepError({
+          message: `HinaCode on the sandbox could not hand its threads over. ${result.stderr.trim().slice(-300)}`,
+        })
+      return exported
+    })
+
+  const withFolders = (host: AnyHost, sandboxId: string, exported: ThreadExport) =>
+    Effect.gen(function* () {
       const folders = yield* Effect.forEach(exported.folders, (folder) =>
         Effect.gen(function* () {
           const result = yield* host.exec(sandboxId, folderScript(folder), FOLDER_TIMEOUT_SECONDS)
@@ -359,12 +393,19 @@ const make = Effect.gen(function* () {
         ),
       )
       if (before !== null) return yield* keepWork(before)
-      const moved = yield* Effect.forEach(started, ({ id }) => takeThread(environmentId, host, sandboxId, id))
       const wasTouched = lastTouched(threads)
       if (!(yield* sleep(environmentId, threads, (now) => isFinished(now) && lastTouched(now) === wasTouched))) return
       yield* stopHinaCode(host, sandboxId)
       const after = yield* check
       if (after !== null) return yield* keepWork(after)
+      const exported = yield* exportThreads(host, sandboxId)
+      const atRest = exported.map(({ thread }) => thread)
+      if (!isFinished(atRest) || atRest.some(hasWorkAhead) || lastTouched(atRest) !== wasTouched)
+        return yield* wakeAlone(environmentId)
+      const moved = yield* Effect.forEach(
+        exported.filter(({ thread }) => isStarted(thread)),
+        (each) => withFolders(host, sandboxId, each),
+      )
       const requireNoMessage = Effect.flatMap(environments.hasWaitingMutation(environmentId), (isWaiting) =>
         isWaiting ? Effect.fail(new ThreadTransferError({ message: "A message arrived." })) : Effect.void,
       )
@@ -406,10 +447,14 @@ const make = Effect.gen(function* () {
         if (found === undefined || (yield* environments.sleeping).has(environmentId)) return
         const threads = yield* threadsOf(environmentId)
         if (threads.some(hasWorkAhead)) return
-        if (isFinished(threads)) return yield* retire(found, threads)
         const { stopAfterIdleMinutes } = (yield* settings.get).sandboxes
         const since = Math.max(lastTouched(threads), usedAt.get(environmentId) ?? 0, Date.parse(found.record.createdAt))
-        if ((yield* Clock.currentTimeMillis) - since < stopAfterIdleMinutes * 60_000) return
+        const isIdle = (yield* Clock.currentTimeMillis) - since >= stopAfterIdleMinutes * 60_000
+        if (isFinished(threads) && (isIdle || !held.has(environmentId))) {
+          held.delete(environmentId)
+          return yield* retire(found, threads)
+        }
+        if (!isIdle) return
         if (yield* hasOpenWork(environmentId, threads)) return
         const wasTouched = lastTouched(threads)
         const isUntouched = (now: ReadonlyArray<Thread>) => !now.some(hasWorkAhead) && lastTouched(now) === wasTouched
@@ -419,73 +464,110 @@ const make = Effect.gen(function* () {
       }),
     )
 
-  const hasPullRequestNews = (link: PullRequestLink) =>
+  const newsOf = (thread: Thread, link: PullRequestLink) =>
     Effect.gen(function* () {
-      if (!(yield* sourceControl.installedFor(link.url))) return false
-      if (link.watch !== null) {
+      if (!(yield* sourceControl.installedFor(link.url))) return null
+      if (link.watch !== null && thread.status === "idle") {
         const snapshot = snapshotFromDetail(yield* sourceControl.pullRequestDetail(link.url))
-        if (watchEvents(link.watch.snapshot, snapshot, link.watch.events).length > 0) return true
+        if (watchEvents(link.watch.snapshot, snapshot, link.watch.events).length > 0) return JSON.stringify(snapshot)
       }
       const { status } = yield* sourceControl.pullRequest(link.url)
-      return status === "merged" || status === "closed"
+      return thread.pinnedAt === null && (status === "merged" || status === "closed") ? status : null
     }).pipe(
       Effect.catchCause((cause) =>
-        Effect.as(Effect.logWarning("could not check a sleeping thread's pull request", link.url, cause), false),
+        Effect.as(Effect.logWarning("could not check a sleeping thread's pull request", link.url, cause), null),
       ),
     )
 
-  const followPullRequests = (environmentId: string) =>
+  const followPullRequests = (environmentId: string, isKept: boolean) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis
       if (now - (checkedAt.get(environmentId) ?? 0) < PULL_REQUEST_CHECK_MS) return
       checkedAt.set(environmentId, now)
-      const threads = yield* threadsOf(environmentId)
-      const open = new Set(threads.filter((thread) => !isThreadPutAway(thread)).map(({ id }) => id))
+      const threads = Option.getOrUndefined(yield* Effect.option(threadsOf(environmentId)))
+      if (threads === undefined) return yield* wake(environmentId)
+      if (isKept) return
       if (isFinished(threads)) return yield* wake(environmentId)
-      const links = (yield* read(environmentId, "pullRequests.all", undefined, decodeLinks)).filter(
-        ({ threadId, id }) => open.has(threadId) && !seenPullRequests.has(id),
+      const waiting = new Map(threads.flatMap((thread) => (isThreadPutAway(thread) ? [] : [[thread.id, thread]])))
+      const links = yield* read(environmentId, "pullRequests.all", undefined, decodeLinks)
+      const news = yield* Effect.forEach(
+        links.flatMap((link) => {
+          const thread = waiting.get(link.threadId)
+          return thread === undefined ? [] : [{ id: link.id, thread, link }]
+        }),
+        ({ id, thread, link }) => Effect.map(newsOf(thread, link), (text) => ({ id, text })),
+        { concurrency: 4 },
       )
-      const news = yield* Effect.filter(links, hasPullRequestNews, { concurrency: 4 })
-      if (news.length === 0) return
+      const unheard = news.flatMap(({ id, text }) => (text === null || toldNews.get(id) === text ? [] : [{ id, text }]))
+      if (unheard.length === 0) return
       yield* wake(environmentId)
-      for (const { id, watch } of news) if (watch === null) seenPullRequests.add(id)
+      for (const { id, text } of unheard) toldNews.set(id, text)
     })
 
-  const tendRecord = (record: SandboxRecord, listed: ReadonlyArray<ListedSandbox>, connected: ReadonlySet<string>) =>
+  const tendRecord = (
+    record: SandboxRecord,
+    listed: ReadonlyArray<ListedSandbox>,
+    connected: ReadonlySet<string>,
+    strays: { hasWoken: boolean },
+  ) =>
     Effect.gen(function* () {
       if (record.phase === "deleting") return yield* discard(record)
       if (record.phase === "starting") return records.inHand.has(record.id) ? undefined : yield* discard(record)
       const { environmentId, sandboxId } = record
-      if (environmentId === null || sandboxId === null) return
+      if (sandboxId === null) return
+      const state = listed.find(({ id }) => id === sandboxId)?.state
+      if (environmentId === null) {
+        if (state !== "running" || record.kept !== null) return
+        return yield* stopBroken(
+          record,
+          sandboxId,
+          "Its machine was removed from HinaCode, so the sandbox was stopped.",
+        )
+      }
       if (connected.has(environmentId)) {
         leftAlone.delete(environmentId)
-        unreachableSince.delete(environmentId)
-        return yield* tend(environmentId)
+        if (record.kept !== null && !unreachableSince.has(environmentId))
+          yield* records.patch(record.id, { kept: null })
+        yield* tend(environmentId).pipe(
+          Effect.tapError(() =>
+            Effect.matchEffect(threadsOf(environmentId), {
+              onFailure: () =>
+                afterUnusableAnswers(
+                  environmentId,
+                  records.patch(record.id, { kept: { reason: "failed", message: UNREADABLE } }),
+                ),
+              onSuccess: (threads) =>
+                threads.some(hasWorkAhead)
+                  ? Effect.void
+                  : afterUnusableAnswers(environmentId, stopBroken(record, sandboxId, UNREACHABLE)),
+            }),
+          ),
+        )
+        return void unreachableSince.delete(environmentId)
       }
-      const state = listed.find(({ id }) => id === sandboxId)?.state
       if ((yield* environments.sleeping).has(environmentId)) {
         if (state === "running") return yield* alone(environmentId, stopLeftover(environmentId))
-        return record.kept === null ? yield* followPullRequests(environmentId) : undefined
+        return yield* followPullRequests(environmentId, record.kept !== null)
       }
-      if (state === "running") return yield* stopUnreachable(record, environmentId, sandboxId)
-      if (state !== "stopped" || leftAlone.has(environmentId)) return
+      if (state === "running")
+        return yield* afterUnusableAnswers(environmentId, stopBroken(record, sandboxId, UNREACHABLE))
+      if (state !== "stopped" || record.kept !== null || strays.hasWoken || leftAlone.has(environmentId)) return
+      strays.hasWoken = true
       leftAlone.add(environmentId)
       yield* wake(environmentId)
     }).pipe(quietly("could not tend a thread's sandbox"))
 
-  const stopUnreachable = (record: SandboxRecord, environmentId: string, sandboxId: string) =>
+  const afterUnusableAnswers = <E>(environmentId: string, giveUp: Effect.Effect<void, E>) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis
       const since = unreachableSince.get(environmentId) ?? now
       unreachableSince.set(environmentId, since)
-      if (now - since < UNREACHABLE_MS) return
-      leftAlone.add(environmentId)
-      yield* records.patch(record.id, {
-        kept: {
-          reason: "failed",
-          message: "HinaCode on the sandbox did not answer for 30 minutes, so it was stopped.",
-        },
-      })
+      if (now - since >= UNREACHABLE_MS) yield* giveUp
+    })
+
+  const stopBroken = (record: SandboxRecord, sandboxId: string, message: string) =>
+    Effect.gen(function* () {
+      yield* records.patch(record.id, { kept: { reason: "failed", message } })
       yield* Effect.flatMap(hostOf(hosts, record.provider), (host) => host.stop(sandboxId))
     })
 
@@ -500,6 +582,7 @@ const make = Effect.gen(function* () {
     const mine = (yield* records.all).filter(({ use }) => use === "thread")
     if (mine.length === 0) return
     const { clouds } = yield* environments.list
+    const strays = { hasWoken: false }
     const connected = new Set(clouds.flatMap(({ id, status }) => (status === "connected" ? [id] : [])))
     for (const provider of new Set(mine.map((record) => record.provider))) {
       const listed = yield* Effect.flatMap(hostOf(hosts, provider), (host) => host.list).pipe(
@@ -507,7 +590,7 @@ const make = Effect.gen(function* () {
       )
       yield* Effect.forEach(
         mine.filter((record) => record.provider === provider),
-        (record) => tendRecord(record, listed, connected),
+        (record) => tendRecord(record, listed, connected, strays),
         { concurrency: 4, discard: true },
       )
     }
