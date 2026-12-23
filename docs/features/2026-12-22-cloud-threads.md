@@ -11,7 +11,7 @@ A developer runs up to hundreds of agent threads at once, mostly through a bot. 
 1. Settings > Sandboxes, **Cloud threads**. Pick the snapshot, size, boat environment and auto-stop hours that every cloud thread starts from.
 2. A bot or agent calls `create_thread` with `runOn: "cloud"`. The thread runs on a new sandbox with a clone of the project's repository. The bot lists, reads, waits for, messages, settles and stops it like a local worker.
 3. **Run new threads** chooses this machine, the cloud, or the cloud when memory is low. The machine menu in the composer overrides it for one thread.
-4. A cloud thread that has been idle for 10 minutes stops its sandbox. It stays readable, and the next message resumes it.
+4. A cloud thread that has been idle for 10 minutes stops its sandbox. It stays readable, and the next message resumes it. HinaCode shows the sandbox as **Stopped**, not as a lost connection.
 5. When the thread is settled or archived, or its pull request merges, HinaCode copies the thread to this machine and deletes the sandbox. If the sandbox holds uncommitted, untracked or unpushed work, HinaCode stops it, keeps it, and says so in Settings > Sandboxes.
 
 ## Design
@@ -72,6 +72,16 @@ Deleting the sandbox deletes the HinaCode that holds the thread. Three options:
 A sandbox whose thread cannot be stored here, for example because its last commit cannot be fetched, is stopped and kept.
 
 A stopped sandbox needs its thread readable too. Before HinaCode stops one, it stores that machine's answers for the thread lists and transcripts in `environment_answer` and marks the environment `asleep`. `Environments` serves those answers, also after a restart, and drops them when the machine connects. It does not dial a machine that is asleep. A change that is on its way to the machine cancels the stop.
+
+### What a stopped sandbox looks like
+
+A sandbox is made for one thread, usually by another thread, and it stops when the work is done. That is how it normally ends, so it must not look like a machine that dropped its connection.
+
+`EnvironmentStatus` has `stopped` and `starting` for this. `Environments` keeps the sandbox's power next to the state of the link, and the power is what clients see while the link is down. `SandboxKeeper` sets it when it stops or resumes a sandbox, and when a sweep finds one that boat stopped by itself. A sandbox that runs but does not connect for a minute shows as offline again, because then something is wrong.
+
+- A stopped sandbox's thread is not dimmed, and **Hide offline environments** does not hide it.
+- The thread offers **Start** instead of **Reconnect**. Both resume the sandbox, and a refused start shows why.
+- A stopped sandbox is not offered as a machine to set up, to edit settings for, to add a project to, or to run devices on.
 
 ### The order of a delete
 
@@ -136,7 +146,7 @@ Orca's ephemeral VMs record a VM before it exists, retry a failed cleanup from t
 
 ### Limits
 
-- A phone reaches a cloud thread through the sandbox itself, so it cannot read or wake one that is stopped. Open it on the desktop.
+- A phone reaches a cloud thread through the sandbox itself, so it cannot read or wake one that is stopped, and still shows it as offline. Open it on the desktop.
 - A phone starts threads on the machine it is connected to. It does not start a sandbox.
 - A reload while a sandbox starts keeps the text on this machine. The sandbox that was starting then holds an empty draft, and HinaCode stops it when idle but does not delete it.
 - A draft whose first message is scheduled starts on this machine, without the memory check.

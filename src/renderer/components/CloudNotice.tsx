@@ -11,6 +11,7 @@ import {
   useClouds,
   useThreadEnvironment,
 } from "../lib/environments.ts"
+import { isSwitchedOff } from "../../shared/domain.ts"
 import { formatRelativeTime } from "../lib/relativeTime.ts"
 import { useNow } from "../lib/useNow.ts"
 import { m } from "../paraglide/messages.js"
@@ -20,7 +21,7 @@ import { ReconnectButton } from "./ReconnectButton.tsx"
 import { ReloadPageButton } from "./ReloadPageButton.tsx"
 import { inBrowser } from "../lib/runtime.ts"
 import { buttonVariants } from "./ui/button.tsx"
-import { CloudOffIcon, WarningIcon } from "@hinacode/icons"
+import { CloudIcon, CloudOffIcon, WarningIcon } from "@hinacode/icons"
 
 export function CloudNotice({ threadId }: { threadId: string }) {
   const cloud = useCloud(useThreadEnvironment(threadId))
@@ -49,6 +50,10 @@ const noticeText = (cloud: Cloud, now: number, locale: string) => {
       return refusalText(cloud)
     case "incompatible":
       return incompatibleText(cloud)
+    case "stopped":
+      return m.thread_cloud_stopped()
+    case "starting":
+      return m.thread_cloud_starting()
     default:
       if (cloud.lastSeenAt !== null) {
         return m.thread_cloud_offline({ name, time: formatRelativeTime(cloud.lastSeenAt, now, locale) })
@@ -64,7 +69,7 @@ function CloudNoticeBody({ cloud }: { cloud: Cloud }) {
   const locale = useLocale((state) => state.locale)
   const text = noticeText(cloud, now, locale)
   const needsYou = needsAttention(cloud)
-  const Icon = needsYou ? WarningIcon : CloudOffIcon
+  const Icon = needsYou ? WarningIcon : isSwitchedOff(cloud.status) ? CloudIcon : CloudOffIcon
 
   return (
     <div
@@ -89,7 +94,7 @@ function CloudNoticeBody({ cloud }: { cloud: Cloud }) {
           {m.environment_pair_again()}
         </Link>
       ) : (
-        cloud.status !== "incompatible" && <ReconnectButton cloud={cloud} />
+        cloud.status !== "incompatible" && cloud.status !== "starting" && <ReconnectButton cloud={cloud} />
       )}
     </div>
   )

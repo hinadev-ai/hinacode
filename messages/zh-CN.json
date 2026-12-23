@@ -1853,6 +1853,8 @@
   "thread_cloud_offline": "{name} 已离线，最后在线时间 {time}。消息最多会等它一分钟。",
   "thread_cloud_offline_never_seen": "{name} 已离线。消息最多会等它一分钟。",
   "thread_cloud_connecting": "正在连接 {name}…",
+  "thread_cloud_stopped": "沙箱已停止。发送下一条消息就会重新启动。",
+  "thread_cloud_starting": "正在启动沙箱…",
   "environment_new_pairing_url_label": "新的配对 URL",
   "environment_pair_submit": "配对",
   "environment_added": "已添加 {name}。",

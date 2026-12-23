@@ -20,7 +20,7 @@ import type {
 import * as Db from "../../db/client.ts"
 import { layer as boatLayer } from "../boat/Boat.ts"
 import { API_KEY, type FakeBoat, withFake } from "../boat/testing.ts"
-import { type CloudHooks, Environments, type ForwardedCall } from "../Environments.ts"
+import { type CloudHooks, Environments, type ForwardedCall, type MachinePower } from "../Environments.ts"
 import { Events } from "../Events.ts"
 import { Projects } from "../Projects.ts"
 import { RelayAccount } from "../RelayAccount.ts"
@@ -165,6 +165,7 @@ interface World {
   readonly sleeping: Set<string>
   readonly removed: Array<string>
   readonly reconnected: Array<string>
+  readonly power: Array<MachinePower | null>
   readonly imported: Array<{ projectId: string; moved: ReadonlyArray<MovedThread> }>
   readonly published: Array<PushEvent>
   hooks: CloudHooks | null
@@ -232,6 +233,7 @@ const run = async <A, E>(
       sleeping: new Set(),
       removed: [],
       reconnected: [],
+      power: [],
       imported: [],
       published: [],
       hooks: null,
@@ -274,6 +276,10 @@ const run = async <A, E>(
             world.reconnected.push(id)
             world.sleeping.delete(id)
             world.connected = !world.neverConnects
+          }),
+        setPower: (id: string, power: MachinePower | null) =>
+          Effect.sync(() => {
+            if (id === ENV) world.power.push(power)
           }),
         remove: (id: string) =>
           Effect.flatMap(SqlClient.SqlClient, (sql) => sql`DELETE FROM environment WHERE id = ${id}`).pipe(
@@ -433,6 +439,39 @@ describe("an idle cloud thread", () => {
       }),
     ),
   )
+
+  it("is shown as starting while a message resumes it", () =>
+    run(({ keeper, world }) =>
+      Effect.gen(function* () {
+        yield* keeper.sweep
+        yield* world.hooks!.offlineMutation(ENV, "threads.send")
+        expect(world.power).toEqual(["starting"])
+      }),
+    ))
+
+  it("is shown as stopped, not offline, when boat stopped it", () =>
+    run(
+      ({ keeper, world }) =>
+        Effect.gen(function* () {
+          world.connected = false
+          world.neverConnects = true
+          yield* keeper.sweep
+          expect(world.power[0]).toBe("stopped")
+        }),
+      { state: "archived" },
+    ))
+
+  it("is shown as out of reach once it runs but does not connect", () =>
+    run(({ keeper, world }) =>
+      Effect.gen(function* () {
+        world.connected = false
+        yield* keeper.sweep
+        expect(world.power).toEqual([])
+        minutesPassed = 1
+        yield* keeper.sweep
+        expect(world.power).toEqual([null])
+      }),
+    ))
 
   it("does not wake because someone looks at it", () =>
     run(({ keeper, world, fake }) =>
@@ -945,6 +984,7 @@ describe("the limit on running sandboxes", () => {
         world.otherThreads = [threadOf({ id: "other", status: "running" })]
         const error = yield* Effect.flip(world.hooks!.offlineMutation(ENV, "threads.send"))
         expect(error.message).toContain("raise the limit")
+        expect(world.power.slice(-2)).toEqual(["starting", "stopped"])
         expect(fake.resumed).toEqual([])
         world.otherThreads = [threadOf({ id: "other" })]
         yield* world.hooks!.offlineMutation(ENV, "threads.send")

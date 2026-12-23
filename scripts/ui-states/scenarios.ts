@@ -86,6 +86,8 @@ const remoteScenarios: ReadonlyArray<Scenario> = [
   { name: "remote-connections", path: SETTINGS_CONNECTIONS },
   { name: "remote-resources", setup: (app) => app.openResources() },
   { name: "remote-thread-offline", remote: "cloud-studio" },
+  { name: "remote-thread-stopped", remote: "cloud-sandbox" },
+  { name: "remote-thread-starting", remote: "cloud-waking" },
   { name: "remote-thread-connecting", remote: "cloud-gpu" },
   { name: "remote-thread-unauthorized", remote: "cloud-ci" },
   { name: "remote-thread-incompatible", remote: "cloud-old" },

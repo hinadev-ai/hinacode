@@ -1862,6 +1862,8 @@
   "thread_cloud_offline": "{name} is offline. Last seen {time}. Messages wait up to a minute for it.",
   "thread_cloud_offline_never_seen": "{name} is offline. Messages wait up to a minute for it.",
   "thread_cloud_connecting": "Connecting to {name}…",
+  "thread_cloud_stopped": "The sandbox is stopped. Your next message starts it again.",
+  "thread_cloud_starting": "Starting the sandbox…",
   "environment_new_pairing_url_label": "New pairing URL",
   "environment_pair_submit": "Pair",
   "environment_added": "Added {name}.",

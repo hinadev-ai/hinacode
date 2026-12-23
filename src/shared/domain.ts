@@ -1221,10 +1221,14 @@ export const EnvironmentStatus = Schema.Literals([
   "approval",
   "connected",
   "offline",
+  "stopped",
+  "starting",
   "unauthorized",
   "incompatible",
 ])
 export type EnvironmentStatus = typeof EnvironmentStatus.Type
+
+export const isSwitchedOff = (status: EnvironmentStatus) => status === "stopped" || status === "starting"
 
 export const HostApproval = Schema.Struct({ code: Schema.String, accepted: Schema.Boolean })
 export type HostApproval = typeof HostApproval.Type

@@ -66,6 +66,9 @@ export interface ForwardedCall {
   readonly payload: unknown
 }
 
+export type MachinePower = Extract<EnvironmentStatus, "stopped" | "starting">
+type LinkStatus = Exclude<EnvironmentStatus, MachinePower>
+
 export interface CloudHooks {
   readonly pushed: (environmentId: string, event: PushEvent) => Effect.Effect<void>
   readonly answered: (environmentId: string, method: RpcMethod) => Effect.Effect<void>
@@ -100,6 +103,7 @@ export class Environments extends Context.Service<
       isStillAtRest: (answers: ReadonlyArray<unknown>) => boolean,
     ) => Effect.Effect<boolean, PersistenceError | MachineAnswerError>
     readonly sleeping: Effect.Effect<ReadonlySet<string>>
+    readonly setPower: (id: string, power: MachinePower | null) => Effect.Effect<void>
     readonly hasWaitingMutation: (id: string) => Effect.Effect<boolean>
     readonly forward: (environmentId: string, call: ForwardedCall) => Effect.Effect<RpcEnvelope<unknown>>
     readonly gather: (call: ForwardedCall) => Effect.Effect<ReadonlyArray<unknown>>
@@ -443,6 +447,7 @@ interface Cloud {
   lastSeenAt: string | null
   protocol: number | null
   live: Live | null
+  power: MachinePower | null
   asleep: boolean
   hasKeptAnswers: boolean
   mutationsSent: number
@@ -531,12 +536,14 @@ const make = Effect.gen(function* () {
 
   const setStatus = (
     cloud: Cloud,
-    status: EnvironmentStatus,
+    link: LinkStatus,
     detail: { readonly approval?: HostApproval; readonly refusal?: HostRefusal } = {},
   ) =>
     Effect.suspend(() => {
       const approval = detail.approval ?? null
       const refusal = detail.refusal ?? null
+      const isAway = link === "offline" || link === "connecting"
+      const status = isAway ? (cloud.power ?? link) : link
       const same =
         cloud.status === status &&
         cloud.refusal === refusal &&
@@ -547,6 +554,15 @@ const make = Effect.gen(function* () {
       cloud.refusal = refusal
       if (same) return Effect.void
       return events.publish({ type: "environment.status", id: cloud.environment.id, status })
+    })
+
+  const setPower = (id: string, power: MachinePower | null) =>
+    Effect.suspend(() => {
+      const cloud = clouds.get(id)
+      if (cloud === undefined || cloud.live !== null || cloud.power === power) return Effect.void
+      const isAway = cloud.status === "offline" || cloud.status === "connecting" || cloud.status === cloud.power
+      cloud.power = power
+      return isAway ? setStatus(cloud, "offline") : Effect.void
     })
 
   const pauseOfflineTimer = (call: Pending) => {
@@ -691,6 +707,7 @@ const make = Effect.gen(function* () {
         learnRelay(cloud, frame.relay ?? (viaRelay ? cloud.environment.relay : null))
         const live: Live = { link, dedupesCalls: frame.features?.includes("call-keys") ?? false }
         cloud.live = live
+        cloud.power = null
         if (cloud.hasKeptAnswers) runFork(dropKeptAnswers(cloud))
         if (frame.features?.includes("asks")) link.send({ type: "hub" })
         for (const call of cloud.outbox.values()) {
@@ -923,6 +940,7 @@ const make = Effect.gen(function* () {
         lastSeenAt: null,
         protocol: null,
         live: null,
+        power: null,
         asleep: stored.asleep,
         hasKeptAnswers: stored.asleep,
         mutationsSent: 0,
@@ -936,6 +954,7 @@ const make = Effect.gen(function* () {
       cloud.hostKey = stored.hostKey
       cloud.verified = stored.verified
       cloud.asleep = stored.asleep
+      cloud.power = stored.asleep ? "stopped" : null
       clouds.set(environment.id, cloud)
       if (cloud.asleep) return Effect.andThen(relearn(cloud), setStatus(cloud, "offline"))
       return FiberMap.run(connections, environment.id, maintain(cloud))
@@ -1120,6 +1139,7 @@ const make = Effect.gen(function* () {
       const cloud = clouds.get(id)
       if (cloud === undefined || !cloud.asleep) return nudge(id)
       cloud.asleep = false
+      if (cloud.power === "stopped") cloud.power = null
       return Effect.andThen(
         setAsleep(cloud, false).pipe(
           Effect.catchCause((cause) => Effect.logWarning("could not save that a machine woke up", cause)),
@@ -1157,6 +1177,7 @@ const make = Effect.gen(function* () {
       if (cloud.mutationsSent !== sentBefore) return false
       if (!isStillAtRest(answers.map(({ result }) => result))) return false
       cloud.asleep = true
+      cloud.power = "stopped"
       cloud.hasKeptAnswers = true
       yield* FiberMap.remove(connections, id)
       yield* sql`DELETE FROM environment_answer WHERE environment_id = ${id}`.pipe(
@@ -1290,6 +1311,7 @@ const make = Effect.gen(function* () {
         const cloud = clouds.get(id)
         return cloud !== undefined && hasUnansweredMutation(cloud)
       }),
+    setPower,
     sleeping: Effect.sync(() => new Set([...clouds].flatMap(([id, cloud]) => (cloud.asleep ? [id] : [])))),
     forward,
     gather,

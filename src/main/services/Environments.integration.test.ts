@@ -495,8 +495,11 @@ describe("desktop environments", () => {
     expect(await sleep(() => false)).toBe(false)
     expect([...(await sleeping())]).toStrictEqual([])
 
+    electron.pushes.length = 0
     expect(await sleep(() => true)).toBe(true)
     expect([...(await sleeping())]).toStrictEqual([cloudId])
+    await pushedEventually(statusOf(cloudId, "stopped"))
+    expect(electron.pushes.filter(statusOf(cloudId, "offline"))).toStrictEqual([])
     expect(result(await invoke("threads.list", undefined)).map(({ id }) => id)).toContain(cloudThread)
     expect(result(await invoke("projects.list", undefined)).map(({ name }) => name)).toStrictEqual(["here", "there"])
     expect(result(await invoke("threads.transcript", { threadId: cloudThread }))).toStrictEqual(transcript)

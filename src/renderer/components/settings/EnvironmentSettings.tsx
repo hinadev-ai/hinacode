@@ -366,7 +366,9 @@ function EnvironmentRow({ cloud }: { cloud: Cloud }) {
               {m.environment_pair_again()}
             </Button>
           )}
-          {(cloud.status === "offline" || cloud.status === "incompatible") && <ReconnectButton cloud={cloud} />}
+          {(cloud.status === "offline" || cloud.status === "stopped" || cloud.status === "incompatible") && (
+            <ReconnectButton cloud={cloud} />
+          )}
           <RenameEnvironmentButton cloud={cloud} />
           {!fromRelay && <RemoveEnvironmentButton cloud={cloud} />}
         </div>

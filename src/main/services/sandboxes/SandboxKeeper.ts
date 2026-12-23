@@ -217,8 +217,10 @@ const make = Effect.gen(function* () {
       const wakeUp = found.host.wake(found.sandboxId)
       yield* state === "running" || state === "starting"
         ? wakeUp
-        : withRoom(Effect.sync(() => waking.add(found.record.id))).pipe(
+        : environments.setPower(environmentId, "starting").pipe(
+            Effect.andThen(withRoom(Effect.sync(() => waking.add(found.record.id)))),
             Effect.andThen(wakeUp),
+            Effect.onError(() => environments.setPower(environmentId, "stopped")),
             Effect.ensuring(Effect.sync(() => waking.delete(found.record.id))),
           )
       yield* found.host
@@ -248,6 +250,7 @@ const make = Effect.gen(function* () {
         )
         if (!slept) leftAlone.add(environmentId)
         yield* found.host.stop(found.sandboxId)
+        yield* environments.setPower(environmentId, "stopped")
       }),
     )
 
@@ -664,8 +667,11 @@ const make = Effect.gen(function* () {
         if (state === "running") return yield* alone(environmentId, stopLeftover(environmentId))
         return yield* followPullRequests(environmentId, record.kept !== null)
       }
-      if (state === "running")
+      if (state === "running") {
+        if (unreachableSince.has(environmentId)) yield* environments.setPower(environmentId, null)
         return yield* afterUnusableAnswers(environmentId, stopBroken(record, sandboxId, UNREACHABLE))
+      }
+      if (state === "stopped") yield* environments.setPower(environmentId, "stopped")
       if (state !== "stopped" || record.kept !== null || strays.hasWoken || leftAlone.has(environmentId)) return
       strays.hasWoken = true
       leftAlone.add(environmentId)
