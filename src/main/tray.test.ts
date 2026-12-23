@@ -153,7 +153,7 @@ describe("tray menu builders", () => {
     }
     const template = buildDockTemplate(state, actions)
 
-    expect(template.some((item) => item.label === "1 need attention")).toBe(true)
+    expect(template.some((item) => item.label === "1 needs attention")).toBe(true)
     expect(template.some((item) => item.label === "Thread 1 — project-1")).toBe(true)
     expect(template.some((item) => item.label === "New thread")).toBe(true)
     expect(template.some((item) => item.label === "Mute notifications for 1 hour")).toBe(true)

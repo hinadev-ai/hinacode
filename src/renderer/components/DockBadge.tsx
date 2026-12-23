@@ -214,7 +214,7 @@ export function DockBadge() {
     () =>
       onPushEvent((event) => {
         if (event.type === "quit.armed") {
-          toast.warning(m.quit_guard_prompt({ count: String(event.runningCount) }), {
+          toast.warning(m.quit_guard_prompt({ count: event.runningCount }), {
             id: "quit-guard",
             duration: 1800,
           })
