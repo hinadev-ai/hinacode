@@ -6,6 +6,7 @@ import { Clock, Duration, Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql"
 import { describe, expect, it } from "vitest"
 import type { PushEvent, RpcMethod } from "../../../shared/contract.ts"
+import type { Artifact, ArtifactKind } from "../../../shared/artifact.ts"
 import type { Subagent } from "../../../shared/agent.ts"
 import type {
   PullRequest,
@@ -20,7 +21,7 @@ import type {
 import * as Db from "../../db/client.ts"
 import { layer as boatLayer } from "../boat/Boat.ts"
 import { API_KEY, type FakeBoat, withFake } from "../boat/testing.ts"
-import { type CloudHooks, Environments, type ForwardedCall } from "../Environments.ts"
+import { type CloudHooks, Environments, type ForwardedCall, type KeptCall, type MachinePower } from "../Environments.ts"
 import { Events } from "../Events.ts"
 import { Projects } from "../Projects.ts"
 import { RelayAccount } from "../RelayAccount.ts"
@@ -165,6 +166,9 @@ interface World {
   readonly sleeping: Set<string>
   readonly removed: Array<string>
   readonly reconnected: Array<string>
+  readonly power: Array<MachinePower | null>
+  artifacts: ReadonlyArray<Artifact>
+  readonly kept: Array<KeptCall>
   readonly imported: Array<{ projectId: string; moved: ReadonlyArray<MovedThread> }>
   readonly published: Array<PushEvent>
   hooks: CloudHooks | null
@@ -189,6 +193,8 @@ const answerOf = (world: World, id: string, { method }: ForwardedCall): unknown 
       return world.terminals
     case "subagents.list":
       return world.subagents
+    case "artifacts.list":
+      return world.artifacts
     case "pullRequests.all":
       return world.links
     default:
@@ -232,6 +238,9 @@ const run = async <A, E>(
       sleeping: new Set(),
       removed: [],
       reconnected: [],
+      power: [],
+      artifacts: [],
+      kept: [],
       imported: [],
       published: [],
       hooks: null,
@@ -257,14 +266,12 @@ const run = async <A, E>(
         hasWaitingMutation: () => Effect.sync(() => world.messageWaits),
         sleeping: Effect.sync(() => new Set(world.sleeping)),
         forward,
-        sleep: (
-          id: string,
-          calls: ReadonlyArray<ForwardedCall>,
-          isStill: (answers: ReadonlyArray<unknown>) => boolean,
-        ) =>
+        sleep: (id: string, calls: ReadonlyArray<KeptCall>, isStill: (answers: ReadonlyArray<unknown>) => boolean) =>
           Effect.sync(() => {
             world.changeWhileFallingAsleep?.()
-            if (!isStill(calls.map((call) => answerOf(world, id, call)))) return false
+            const required = calls.filter(({ optional }) => optional !== true)
+            if (!isStill(required.map((call) => answerOf(world, id, call)))) return false
+            world.kept.push(...calls)
             world.sleeping.add(id)
             if (id === ENV) world.connected = false
             return true
@@ -274,6 +281,10 @@ const run = async <A, E>(
             world.reconnected.push(id)
             world.sleeping.delete(id)
             world.connected = !world.neverConnects
+          }),
+        setPower: (id: string, power: MachinePower | null) =>
+          Effect.sync(() => {
+            if (id === ENV) world.power.push(power)
           }),
         remove: (id: string) =>
           Effect.flatMap(SqlClient.SqlClient, (sql) => sql`DELETE FROM environment WHERE id = ${id}`).pipe(
@@ -433,6 +444,83 @@ describe("an idle cloud thread", () => {
       }),
     ),
   )
+
+  it("is shown as starting while a message resumes it", () =>
+    run(({ keeper, world }) =>
+      Effect.gen(function* () {
+        yield* keeper.sweep
+        yield* world.hooks!.offlineMutation(ENV, "threads.send")
+        expect(world.power).toEqual(["starting"])
+      }),
+    ))
+
+  it("is shown as stopped, not offline, when boat stopped it", () =>
+    run(
+      ({ keeper, world }) =>
+        Effect.gen(function* () {
+          world.connected = false
+          world.neverConnects = true
+          yield* keeper.sweep
+          expect(world.power[0]).toBe("stopped")
+        }),
+      { state: "archived" },
+    ))
+
+  it("is shown as out of reach once it runs but does not connect", () =>
+    run(({ keeper, world }) =>
+      Effect.gen(function* () {
+        world.connected = false
+        yield* keeper.sweep
+        expect(world.power).toEqual([])
+        minutesPassed = 1
+        yield* keeper.sweep
+        expect(world.power).toEqual([null])
+      }),
+    ))
+
+  it("leaves the composer the commands of its thread", () =>
+    run(({ keeper, world }) =>
+      Effect.gen(function* () {
+        yield* keeper.sweep
+        expect(world.kept).toContainEqual({
+          method: "commands.list",
+          payload: { threadId: "thread-1" },
+          optional: true,
+        })
+      }),
+    ))
+
+  it("leaves its artifacts readable, the newest first when there is too much to keep", () =>
+    run(({ keeper, world }) =>
+      Effect.gen(function* () {
+        const artifactOf = (id: string, minutes: number, mebibytes: number, kind: ArtifactKind = "page"): Artifact => ({
+          id,
+          kind,
+          title: id,
+          entry: "index",
+          version: 1,
+          files: [{ path: "index", type: "text/plain", size: mebibytes * 1024 * 1024 }],
+          createdAt: minutesAgo(90),
+          updatedAt: minutesAgo(minutes),
+        })
+        world.artifacts = [
+          artifactOf("oldest", 80, 50),
+          artifactOf("report", 30, 20),
+          artifactOf("plan", 20, 1, "document"),
+          artifactOf("sketch", 10, 1, "whiteboard"),
+        ]
+        yield* keeper.sweep
+        const kept = world.kept.filter(({ optional }) => optional)
+        const methodsFor = (id: string) =>
+          kept.filter(({ payload }) => (payload as { id: string }).id === id).map(({ method }) => method)
+        expect(methodsFor("report")).toEqual(
+          expect.arrayContaining(["artifacts.file", "artifacts.readData", "artifacts.feedback", "artifacts.preview"]),
+        )
+        expect(methodsFor("plan")).toContain("artifacts.readDocument")
+        expect(methodsFor("sketch")).toContain("artifacts.readWhiteboard")
+        expect(methodsFor("oldest")).toEqual([])
+      }),
+    ))
 
   it("does not wake because someone looks at it", () =>
     run(({ keeper, world, fake }) =>
@@ -945,6 +1033,7 @@ describe("the limit on running sandboxes", () => {
         world.otherThreads = [threadOf({ id: "other", status: "running" })]
         const error = yield* Effect.flip(world.hooks!.offlineMutation(ENV, "threads.send"))
         expect(error.message).toContain("raise the limit")
+        expect(world.power.slice(-2)).toEqual(["starting", "stopped"])
         expect(fake.resumed).toEqual([])
         world.otherThreads = [threadOf({ id: "other" })]
         yield* world.hooks!.offlineMutation(ENV, "threads.send")

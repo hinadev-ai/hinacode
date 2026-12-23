@@ -1764,6 +1764,8 @@
   "thread_cloud_offline": "{name} はオフラインです。最終接続 {time}。メッセージは最大 1 分間、接続を待ちます。",
   "thread_cloud_offline_never_seen": "{name} はオフラインです。メッセージは最大 1 分間、接続を待ちます。",
   "thread_cloud_connecting": "{name} に接続しています…",
+  "thread_cloud_stopped": "サンドボックスは停止しています。次のメッセージを送ると再び起動します。",
+  "thread_cloud_starting": "サンドボックスを起動しています…",
   "environment_new_pairing_url_label": "新しいペアリング URL",
   "environment_pair_submit": "ペアリング",
   "environment_added": "{name} を追加しました。",

@@ -151,6 +151,7 @@ export class Sandboxes extends Context.Service<
     readonly list: Effect.Effect<ReadonlyArray<SandboxAccount>, PersistenceError>
     readonly options: (provider: SandboxProvider) => Effect.Effect<SandboxCreateOptions, SandboxError>
     readonly act: (sandbox: SandboxRef, action: SandboxAction) => Effect.Effect<void, SetupError>
+    readonly reconnect: (environmentId: string) => Effect.Effect<void, KeeperError>
     readonly connect: (input: SandboxMachineConnect) => Effect.Effect<Environment, SetupError>
     readonly forThread: (input: SandboxThread) => Effect.Effect<Thread, SetupError>
     readonly draftThread: (
@@ -395,6 +396,13 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         }
       })
 
+    const reconnect = (environmentId: string) =>
+      Effect.flatMap(records.ofEnvironment(environmentId), (record) =>
+        record?.use === "thread" && record.phase === "ready"
+          ? keeper.wake(environmentId)
+          : environments.reconnect(environmentId),
+      )
+
     const forwarded = <A>(environmentId: string, call: ForwardedCall, decode: (u: unknown) => Option.Option<A>) =>
       Effect.gen(function* () {
         const envelope = yield* environments.forward(environmentId, call)
@@ -577,7 +585,7 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
           : host.saveSnapshot(sandbox.id, name),
       )
 
-    return Sandboxes.of({ list, options, act, connect, forThread, draftThread, startThread, saveSnapshot })
+    return Sandboxes.of({ list, options, act, reconnect, connect, forThread, draftThread, startThread, saveSnapshot })
   })
 
 export const layer = (env: Readonly<Record<string, string | undefined>>) => Layer.effect(Sandboxes, make(env))

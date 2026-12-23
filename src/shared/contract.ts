@@ -1490,6 +1490,7 @@ export const desktopOnlyPushes: ReadonlySet<PushEvent["type"]> = new Set<PushEve
   "notification.action",
   "quit.armed",
   "environments.changed",
+  "environment.status",
   "appConnections.changed",
 ])
 export type RpcRequest<M extends RpcMethod> = (typeof RpcMethods)[M]["request"]["Type"]

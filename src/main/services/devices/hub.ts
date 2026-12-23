@@ -1,3 +1,4 @@
+import { isSwitchedOff } from "../../../shared/domain.ts"
 import { Effect, Schema } from "effect"
 import {
   type RpcFailure,
@@ -61,7 +62,7 @@ const reachable = (hub: string) =>
           }),
         )
       }
-      return cloud.status === "offline"
+      return cloud.status === "offline" || isSwitchedOff(cloud.status)
         ? Effect.fail(
             new DeviceHubError({ message: `${cloud.name} is offline. Devices come back when it reconnects.` }),
           )

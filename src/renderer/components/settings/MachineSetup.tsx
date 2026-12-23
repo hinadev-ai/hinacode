@@ -5,7 +5,7 @@ import type { ReactNode } from "react"
 import { RiGithubFill } from "react-icons/ri"
 import { type AgentAccount, ProviderId } from "../../../shared/agent.ts"
 import type { EnvironmentStatus, GitHubAuth } from "../../../shared/domain.ts"
-import { type Cloud, statusLabel, useCloudStateText, useClouds } from "../../lib/environments.ts"
+import { type Cloud, statusLabel, useCloudStateText, useMachines } from "../../lib/environments.ts"
 import { accountAtom, type EnvironmentId, gitHubAuthAtom, secretStoredAtom } from "../../lib/rpc.ts"
 import { cn } from "../../lib/utils.ts"
 import { m } from "../../paraglide/messages.js"
@@ -153,6 +153,8 @@ const linkTone: Record<EnvironmentStatus, string> = {
   approval: "text-attention",
   connected: "text-muted-foreground",
   offline: "text-destructive",
+  stopped: "text-muted-foreground",
+  starting: "text-muted-foreground",
   unauthorized: "text-attention",
   incompatible: "text-attention",
 }
@@ -199,7 +201,7 @@ function UnreachableCell({ cloud, span, onOpen }: { cloud: Cloud; span: number; 
 }
 
 export function MachineSetup() {
-  const clouds = useClouds()
+  const clouds = useMachines()
   const machines: ReadonlyArray<Machine> = [
     ...(inBrowser() ? [] : [{ id: null, name: m.environment_this_machine(), cloud: null }]),
     ...clouds.map((cloud) => ({ id: cloud.id, name: cloud.name, cloud })),

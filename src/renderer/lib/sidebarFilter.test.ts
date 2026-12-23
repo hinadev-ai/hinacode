@@ -31,6 +31,7 @@ describe("sidebarEnvironments", () => {
       ["gpu", false],
       ["work", true],
     ])
+    expect(sidebarEnvironments([], [cloud("sandbox", "stopped")])).toMatchObject([{ id: "sandbox", offline: false }])
     expect(sidebarEnvironments([project("gpu-web", "gpu")], []).map(({ id }) => id)).toStrictEqual([])
   })
 })
