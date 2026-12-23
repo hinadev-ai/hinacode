@@ -25,6 +25,27 @@ const MessageReadRow = Schema.Struct({
 const toMessage = ({ hasCheckpoint, ...rest }: typeof MessageReadRow.Type): Message =>
   hasCheckpoint ? { ...rest, hasCheckpoint: true } : rest
 
+const BYTES_PER_TURN = 1024 * 1024
+
+interface MessagePosition {
+  readonly createdAt: string
+  readonly rowid: number
+}
+
+const rangesPerTurn = (sizes: ReadonlyArray<MessagePosition & { readonly bytes: number }>) => {
+  const ranges: Array<{ readonly first: MessagePosition; last: MessagePosition; bytes: number }> = []
+  for (const { bytes, ...position } of sizes) {
+    const range = ranges.at(-1)
+    if (range === undefined || range.bytes + bytes > BYTES_PER_TURN) {
+      ranges.push({ first: position, last: position, bytes })
+    } else {
+      range.last = position
+      range.bytes += bytes
+    }
+  }
+  return ranges
+}
+
 export interface ToolCallRef {
   readonly threadId: string
   readonly messageId?: string | undefined
@@ -60,11 +81,24 @@ const make = Effect.gen(function* () {
     ) AS parts
   `)
 
-  const findByThread = SqlSchema.findAll({
-    Request: Schema.String,
+  const messageSizes = (threadId: string) => sql<MessagePosition & { readonly bytes: number }>`
+    SELECT created_at, rowid, octet_length(parts) + coalesce(
+      (SELECT sum(octet_length(part)) FROM message_part WHERE message_id = message.id), 0
+    ) AS bytes
+    FROM message WHERE thread_id = ${threadId} ORDER BY created_at, rowid
+  `
+
+  const Position = Schema.Struct({ createdAt: Schema.String, rowid: Schema.Number })
+  const findInRange = SqlSchema.findAll({
+    Request: Schema.Struct({ threadId: Schema.String, first: Position, last: Position }),
     Result: MessageReadRow,
-    execute: (threadId) =>
-      sql`SELECT ${messageColumns} FROM message WHERE thread_id = ${threadId} ORDER BY created_at, rowid`,
+    execute: ({ threadId, first, last }) =>
+      sql`
+        SELECT ${messageColumns} FROM message
+        WHERE thread_id = ${threadId}
+          AND (created_at, rowid) BETWEEN (${first.createdAt}, ${first.rowid}) AND (${last.createdAt}, ${last.rowid})
+        ORDER BY created_at, rowid
+      `.pipe(Effect.tap(Effect.yieldNow)),
   })
 
   const findToolOutput = SqlSchema.findOneOption({
@@ -182,8 +216,11 @@ const make = Effect.gen(function* () {
 
   return Messages.of({
     list: (threadId) =>
-      findByThread(threadId).pipe(
-        Effect.map((rows) => rows.map(toMessage)),
+      messageSizes(threadId).pipe(
+        Effect.flatMap((sizes) =>
+          Effect.forEach(rangesPerTurn(sizes), ({ first, last }) => findInRange({ threadId, first, last })),
+        ),
+        Effect.map((ranges) => ranges.flat().map(toMessage)),
         Effect.mapError(persistence("messages.list")),
       ),
     has: (id) =>

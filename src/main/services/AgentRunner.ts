@@ -1310,17 +1310,13 @@ const make = Effect.gen(function* () {
     })
 
   const liveMessages = (threadId: string) =>
-    messages.list(threadId).pipe(
-      Effect.map((persisted) => {
-        const live = new Map(
-          activeTurns
-            .get(threadId)
-            ?.messages()
-            .map((message) => [message.id, message]),
-        )
-        return persisted.map((message) => live.get(message.id) ?? message)
-      }),
-    )
+    Effect.gen(function* () {
+      const turnBeforeRead = activeTurns.get(threadId)
+      const persisted = yield* messages.list(threadId)
+      const turns = [turnBeforeRead, activeTurns.get(threadId)]
+      const live = new Map(turns.flatMap((turn) => turn?.messages() ?? []).map((message) => [message.id, message]))
+      return persisted.map((message) => live.get(message.id) ?? message)
+    })
 
   const promptForSession = (thread: Thread, prompt: string) =>
     Effect.gen(function* () {
