@@ -152,13 +152,43 @@ const filesIn = (folder: string) =>
 
 const asJsonText = (text: string) => JSON.stringify(text).slice(1, -1)
 
-const mentions = (text: string, path: string) => text.includes(path) || text.includes(asJsonText(path))
+const spellingsOf = (path: string) => [...new Set([path, asJsonText(path)])].map((spelling) => Buffer.from(spelling))
+
+class UnmentionedFiles {
+  readonly #rootSpellings: ReadonlyArray<Buffer>
+  readonly #spellings: Map<string, ReadonlyArray<Buffer>>
+
+  constructor(root: string, files: ReadonlyArray<string>) {
+    this.#rootSpellings = spellingsOf(root + sep)
+    this.#spellings = new Map(files.map((file) => [file, spellingsOf(file)]))
+  }
+
+  get paths(): ReadonlyArray<string> {
+    return [...this.#spellings.keys()]
+  }
+
+  get isEmpty(): boolean {
+    return this.#spellings.size === 0
+  }
+
+  dropMentionedIn({ buffer, byteOffset, byteLength }: Uint8Array) {
+    const text = Buffer.from(buffer, byteOffset, byteLength)
+    for (const root of this.#rootSpellings) {
+      for (let at = text.indexOf(root); at !== -1; at = text.indexOf(root, at + 1)) {
+        for (const [file, spellings] of this.#spellings) {
+          if (spellings.some((spelling) => text.subarray(at, at + spelling.length).equals(spelling))) {
+            this.#spellings.delete(file)
+          }
+        }
+      }
+    }
+  }
+}
 
 const ARTIFACT_TEXT_EXTENSIONS = new Set([".json", ".md", ".html", ".excalidraw", ".svg", ".txt", ".js", ".css"])
 
-const artifactTextsMentioning = (artifactsRoot: string | undefined, folders: ReadonlyArray<string>) =>
+const artifactTextFiles = (artifactsRoot: string) =>
   Effect.gen(function* () {
-    if (artifactsRoot === undefined) return []
     const exists = yield* Effect.tryPromise({ try: () => stat(artifactsRoot), catch: (cause) => cause }).pipe(
       Effect.as(true),
       Effect.catchIf(
@@ -172,24 +202,33 @@ const artifactTextsMentioning = (artifactsRoot: string | undefined, folders: Rea
       try: () => readdir(artifactsRoot, { recursive: true, withFileTypes: true }),
       catch: failure(`Cannot list ${artifactsRoot}`),
     })
-    const files = entries
+    return entries
       .filter((entry) => entry.isFile() && ARTIFACT_TEXT_EXTENSIONS.has(extname(entry.name)))
       .map((entry) => join(entry.parentPath, entry.name))
-    const texts = yield* Effect.forEach(
-      files,
-      (file) =>
-        Effect.tryPromise({ try: () => readFile(file, "utf8"), catch: (cause) => cause }).pipe(
-          Effect.map((text) => (folders.some((folder) => mentions(text, folder)) ? [text] : [])),
-          Effect.catchIf(
-            (cause) => errorCode(cause) === "ENOENT",
-            () => Effect.succeed([]),
-          ),
-          Effect.mapError(failure(`Cannot read ${file}`)),
-        ),
-      { concurrency: 4 },
-    )
-    return texts.flat()
   })
+
+const dropMentionedInArtifacts = (unmentioned: UnmentionedFiles, artifactsRoot: string) =>
+  Effect.gen(function* () {
+    if (unmentioned.isEmpty) return
+    for (const file of yield* artifactTextFiles(artifactsRoot)) {
+      const bytes = yield* Effect.tryPromise({ try: () => readFile(file), catch: (cause) => cause }).pipe(
+        Effect.catchIf(
+          (cause) => errorCode(cause) === "ENOENT",
+          () => Effect.succeed(Buffer.alloc(0)),
+        ),
+        Effect.mapError(failure(`Cannot read ${file}`)),
+      )
+      unmentioned.dropMentionedIn(bytes)
+      if (unmentioned.isEmpty) return
+    }
+  })
+
+const ROWS_PER_TURN = 5
+
+interface TextRow {
+  readonly rowid: number
+  readonly bytes: Uint8Array
+}
 
 const removeIfEmpty = (folder: string) =>
   Effect.tryPromise({ try: () => rmdir(folder), catch: (cause) => cause }).pipe(
@@ -209,19 +248,33 @@ export const layer = (
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
 
-      const rootPrefix = root + sep
-      const rootAsJson = asJsonText(rootPrefix)
-      const textsMentioningRoot = sql<{ readonly text: string }>`
-        SELECT parts AS text FROM message WHERE instr(parts, ${rootAsJson}) > 0 OR instr(parts, ${rootPrefix}) > 0
-        UNION ALL SELECT part FROM message_part WHERE instr(part, ${rootAsJson}) > 0 OR instr(part, ${rootPrefix}) > 0
-        UNION ALL SELECT queue FROM thread WHERE instr(queue, ${rootAsJson}) > 0 OR instr(queue, ${rootPrefix}) > 0
-        UNION ALL SELECT scheduled FROM thread
-          WHERE instr(scheduled, ${rootAsJson}) > 0 OR instr(scheduled, ${rootPrefix}) > 0
-        UNION ALL SELECT prompt FROM routine WHERE instr(prompt, ${rootAsJson}) > 0 OR instr(prompt, ${rootPrefix}) > 0
-      `.pipe(
-        Effect.map((rows) => rows.map((row) => row.text)),
-        Effect.mapError(failure("Cannot look up attachment references")),
-      )
+      const unsentTexts = sql<{ readonly bytes: Uint8Array }>`
+        SELECT CAST(prompt AS BLOB) AS bytes FROM routine
+        UNION ALL SELECT CAST(scheduled AS BLOB) FROM thread
+        UNION ALL SELECT CAST(queue AS BLOB) FROM thread
+      `
+      const openPartsAfter = (rowid: number) => sql<TextRow>`
+        SELECT rowid, CAST(part AS BLOB) AS bytes FROM message_part
+        WHERE rowid > ${rowid} ORDER BY rowid LIMIT ${ROWS_PER_TURN}
+      `
+      const messagesAfter = (rowid: number) => sql<TextRow>`
+        SELECT rowid, CAST(parts AS BLOB) AS bytes FROM message
+        WHERE rowid > ${rowid} ORDER BY rowid LIMIT ${ROWS_PER_TURN}
+      `
+      const inTheOrderTextMoves = [openPartsAfter, messagesAfter]
+
+      const dropMentionedInDatabase = (unmentioned: UnmentionedFiles) =>
+        Effect.gen(function* () {
+          for (const { bytes } of yield* unsentTexts) unmentioned.dropMentionedIn(bytes)
+          for (const rowsAfter of inTheOrderTextMoves) {
+            let rows = yield* rowsAfter(0)
+            while (rows.length > 0 && !unmentioned.isEmpty) {
+              for (const { bytes } of rows) unmentioned.dropMentionedIn(bytes)
+              yield* Effect.yieldNow
+              rows = yield* rowsAfter(rows.at(-1)!.rowid)
+            }
+          }
+        }).pipe(Effect.mapError(failure("Cannot look up attachment references")))
 
       const deleteFile = (path: string) =>
         Effect.tryPromise({ try: () => rm(path, { force: true }), catch: failure(`Cannot delete ${path}`) })
@@ -235,14 +288,10 @@ export const layer = (
         const orphans = folders.filter((folder) => !live.has(folder)).map((folder) => join(root, folder))
         const files = (yield* Effect.forEach(orphans, filesIn)).flat()
         if (files.length > 0) {
-          const orphanPrefixes = orphans.map((folder) => folder + sep)
-          const mentionsOrphan = (text: string) => orphanPrefixes.some((prefix) => mentions(text, prefix))
-          const texts = [
-            ...(yield* textsMentioningRoot).filter(mentionsOrphan),
-            ...(yield* artifactTextsMentioning(artifactsRoot, orphanPrefixes)),
-          ]
-          const unreferenced = files.filter((path) => !texts.some((text) => mentions(text, path)))
-          yield* Effect.forEach(unreferenced, deleteFile, { discard: true })
+          const unmentioned = new UnmentionedFiles(root, files)
+          yield* dropMentionedInDatabase(unmentioned)
+          if (artifactsRoot !== undefined) yield* dropMentionedInArtifacts(unmentioned, artifactsRoot)
+          yield* Effect.forEach(unmentioned.paths, deleteFile, { discard: true })
         }
         yield* Effect.forEach(orphans, removeIfEmpty, { discard: true })
       })
