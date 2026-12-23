@@ -23,6 +23,7 @@ import { handleContextMenu } from "./contextMenu.ts"
 import { chromiumDir, moveLegacyProfile } from "./dataDir.ts"
 import { keepAppMenu } from "./appMenu.ts"
 import { bringToFront, registerIpc, sendToWindows } from "./ipc.ts"
+import { stopLeftovers } from "./leftovers.ts"
 import { createNativeNotificationManager } from "./notifications.ts"
 import { pullRequestWindows } from "./pullRequestWindows.ts"
 import { createQuitGuard } from "./quitGuard.ts"
@@ -462,20 +463,28 @@ app.whenReady().then(async () => {
   let runningCount = 0
   let quitGuardEnabled = true
   let disposed = false
+  let readyToQuit = false
   const requestQuit = () => {
     const decision = quitGuard.attemptQuit({ enabled: quitGuardEnabled, runningCount })
     if (decision.allow) app.quit()
     else sendToWindows({ type: "quit.armed", runningCount: decision.runningCount })
   }
   app.on("before-quit", (event) => {
-    if (disposed) return
+    if (readyToQuit) return
     event.preventDefault()
+    if (disposed) return
     disposed = true
     notifications.dispose()
     tray.dispose()
     const disposal = runtime.dispose().catch((cause: unknown) => console.error("runtime dispose failed", cause))
     const timeout = new Promise((resolve) => setTimeout(resolve, QUIT_TIMEOUT_MS))
-    void Promise.race([disposal, timeout]).then(() => app.quit())
+    void Promise.race([disposal, timeout])
+      .then(() => stopLeftovers(dataDir))
+      .catch((cause: unknown) => console.error("could not stop what the agents left running", cause))
+      .then(() => {
+        readyToQuit = true
+        app.quit()
+      })
   })
   const threads = openThreadWindow(runtime)
   app.on("before-quit", threads.quit)

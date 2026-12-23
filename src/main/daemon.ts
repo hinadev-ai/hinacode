@@ -14,6 +14,7 @@ import { makeAppLayer, threadStore } from "./app.ts"
 import * as CloudUpdater from "./cloudUpdater.ts"
 import { chromiumDir, desktopPid, isAlive } from "./dataDir.ts"
 import * as Db from "./db/client.ts"
+import { stopLeftovers } from "./leftovers.ts"
 import { layer as RemoteAccessLayer, RemoteAccess } from "./remote/access.ts"
 import { storedTunnel } from "./remote/relay.ts"
 import {
@@ -176,7 +177,12 @@ export const serve = async (flags: ServeFlags, userData: string) => {
     const timeout = new Promise((resolve) => setTimeout(resolve, QUIT_TIMEOUT_MS))
     void Promise.race([disposal, timeout]).then(then)
   }
-  const quit = () => stop(() => process.exit(0))
+  const quit = () =>
+    stop(() => {
+      void stopLeftovers(userData)
+        .catch((cause: unknown) => console.error("could not stop what the agents left running", cause))
+        .then(() => process.exit(0))
+    })
   process.on("SIGINT", quit)
   process.on("SIGTERM", quit)
   await runtime.runPromise(Effect.void)
