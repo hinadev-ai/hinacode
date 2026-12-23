@@ -71,7 +71,9 @@ Deleting the sandbox deletes the HinaCode that holds the thread. Three options:
 
 A sandbox whose thread cannot be stored here, for example because its last commit cannot be fetched, is stopped and kept.
 
-A stopped sandbox needs its thread readable too. Before HinaCode stops one, it stores that machine's answers for the thread lists and transcripts in `environment_answer` and marks the environment `asleep`. `Environments` serves those answers, also after a restart, and drops them when the machine connects. It does not dial a machine that is asleep. A change that is on its way to the machine cancels the stop.
+A stopped sandbox needs its thread readable too. Before HinaCode stops one, it stores that machine's answers for the thread lists, transcripts, commands and artifacts in `environment_answer` and marks the environment `asleep`. `Environments` serves those answers, also after a restart, and drops them when the machine connects. It does not dial a machine that is asleep. A change that is on its way to the machine cancels the stop.
+
+An artifact is often the result of the whole thread, so its files, document or whiteboard, page data, comments and previews are stored too, up to 64 MiB for each sandbox with the newest first. Reading one starts nothing. Editing it, commenting on it, or a page that saves data starts the sandbox. An artifact or a command list that cannot be read does not keep the sandbox running.
 
 ### What a stopped sandbox looks like
 
@@ -146,6 +148,7 @@ Orca's ephemeral VMs record a VM before it exists, retry a failed cleanup from t
 
 ### Limits
 
+- An agent reads the artifacts on its own machine only. The thread that started a cloud thread can read its artifacts once it is settled and moved here.
 - A phone reaches a cloud thread through the sandbox itself, so it cannot read or wake one that is stopped, and still shows it as offline. Open it on the desktop.
 - A phone starts threads on the machine it is connected to. It does not start a sandbox.
 - A reload while a sandbox starts keeps the text on this machine. The sandbox that was starting then holds an empty draft, and HinaCode stops it when idle but does not delete it.

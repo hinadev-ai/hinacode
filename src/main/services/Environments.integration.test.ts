@@ -54,7 +54,7 @@ import { unusedLoopbackPort } from "../remote/testing.ts"
 import { makeTestAppLayer } from "../testing.ts"
 import { Artifacts } from "./Artifacts.ts"
 import { ClientSettings } from "./ClientSettings.ts"
-import { Environments, type ForwardedCall, LocalAddresses } from "./Environments.ts"
+import { Environments, type ForwardedCall, type KeptCall, LocalAddresses } from "./Environments.ts"
 import { Events, PushBroadcast, WindowPush } from "./Events.ts"
 import { Secrets } from "./Secrets.ts"
 import { Settings } from "./Settings.ts"
@@ -536,6 +536,49 @@ describe("desktop environments", () => {
         ),
       ).toStrictEqual([]),
     )
+  })
+
+  test("a sleeping cloud's artifacts still open, and one that cannot be read does not keep it awake", async () => {
+    const page = "<h1>findings</h1>"
+    const { id } = await cloud.runPromise(
+      Artifacts.use((artifacts) =>
+        Effect.promise(async () => {
+          const published = await artifacts.store.publish({
+            title: "Findings",
+            files: [{ path: "index.html", content: page }],
+          })
+          await artifacts.store.writeData(published.id, { collection: "votes", key: "a", value: { up: 1 } })
+          await artifacts.store.writeData(published.id, { collection: "notes", key: "b", value: { text: "hi" } })
+          return published
+        }),
+      ),
+    )
+    await pushedEventually((event) => event.type === "artifact.updated" && event.artifact.id === id)
+    const calls: ReadonlyArray<KeptCall> = [
+      { method: "artifacts.file", payload: { id, path: "index.html" }, optional: true },
+      { method: "artifacts.file", payload: { id, path: "gone.html" }, optional: true },
+      { method: "artifacts.readData", payload: { id }, optional: true },
+      { method: "projects.list", payload: undefined },
+      { method: "threads.list", payload: undefined },
+      { method: "artifacts.list", payload: undefined },
+    ]
+    const asked: Array<number> = []
+    const isStillAtRest = (answers: ReadonlyArray<unknown>) => asked.push(answers.length) > 0
+
+    expect(
+      await desktop.runPromise(Environments.use((environments) => environments.sleep(cloudId, calls, isStillAtRest))),
+    ).toBe(true)
+    expect(asked).toStrictEqual([3])
+    expect(result(await invoke("artifacts.file", { id, path: "index.html" })).dataUrl).toContain(
+      Buffer.from(page).toString("base64"),
+    )
+    expect(failure(await invoke("artifacts.file", { id, path: "gone.html" })).tag).toBe("EnvironmentOffline")
+    expect(result(await invoke("artifacts.readData", { id })).map(({ key }) => key)).toHaveLength(2)
+    expect(result(await invoke("artifacts.readData", { id, collection: "votes" }))).toMatchObject([{ key: "a" }])
+
+    electron.pushes.length = 0
+    result(await invoke("environments.reconnect", { id: cloudId }))
+    await pushedEventually(statusOf(cloudId, "connected"))
   })
 
   test("moving a cloud's listener over the link it answers on still answers, and the desktop finds it again", async () => {
