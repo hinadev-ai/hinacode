@@ -8,7 +8,7 @@ A developer runs agents on this machine and on paired clouds (`2026-10-15-deskto
 
 ## User flow
 
-1. The title bar has a gauge button next to Settings. Clicking it, or running **Show machine resources** from the command palette, opens a popover.
+1. The sidebar footer has a gauge button next to Settings. When the sidebar is hidden or the window is narrow, the button is in the title bar. Clicking it, or running **Show machine resources** from the command palette, opens a popover.
 2. The popover lists this machine first, then each paired cloud. Each row shows CPU and memory over the last 10 minutes as a sparkline with the current value, and every disk HinaCode writes to as a bar. Under each value is its detail: the 1-minute load average and the core count, memory in GB, and free space. Under the name, the row says how many agents are working there.
 3. CPU, memory and disk turn amber at 90%.
 4. A cloud that is not connected shows its state instead of numbers, in the words the sidebar uses. A cloud on an older HinaCode says to update it.
@@ -43,7 +43,7 @@ The desktop decodes a cloud's answer with the `MachineResources` schema, as it d
 
 ## Out of scope
 
-- Alerts, or a badge on the title bar button. That needs polling while the popover is closed. Add it when a full disk has surprised someone.
+- Alerts, or a badge on the gauge button. That needs polling while the popover is closed. Add it when a full disk has surprised someone.
 - Per-process or per-thread usage. `2026-10-22-resource-monitor.md` covers processes for development, and Codex and Muse share one app server across threads.
 - History longer than 10 minutes, or kept across restarts.
 - Network and GPU.

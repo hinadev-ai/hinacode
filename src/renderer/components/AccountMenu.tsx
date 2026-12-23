@@ -21,7 +21,7 @@ import {
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu.tsx"
 
-export function AccountMenu() {
+export function AccountMenu({ named = false }: { named?: boolean }) {
   const status = AsyncResult.getOrElse(useAtomValue(relayAccountAtom), () => null)
   const signIn = useAtomSet(signInRelayAtom, { mode: "promise" })
   const [signingIn, startSignIn] = useTransition()
@@ -45,23 +45,32 @@ export function AccountMenu() {
           render={
             <Button
               variant="ghost"
-              size="icon-sm"
-              aria-label={m.account_menu_label()}
-              className={cn("ml-auto rounded-full", account && "border border-sidebar-border")}
+              size={named ? "default" : "icon-sm"}
+              aria-label={named && account?.name ? `${m.account_menu_label()} ${account.name}` : m.account_menu_label()}
+              className={named ? "min-w-0 shrink gap-2 px-2.5" : "rounded-full"}
             />
           }
         >
-          {account?.avatar ? (
-            <img alt="" src={account.avatar} className="size-full rounded-full object-cover" />
-          ) : identity ? (
-            <span aria-hidden className="text-xs font-medium uppercase">
-              {identity.slice(0, 1)}
-            </span>
-          ) : (
-            <RiUser3Line aria-hidden className={cn(signingIn && "animate-pulse motion-reduce:animate-none")} />
-          )}
+          <span
+            className={cn(
+              "flex shrink-0 items-center justify-center rounded-full",
+              named ? "size-5" : "size-full",
+              account && "border border-sidebar-border",
+            )}
+          >
+            {account?.avatar ? (
+              <img alt="" src={account.avatar} className="size-full rounded-full object-cover" />
+            ) : identity ? (
+              <span aria-hidden className="text-xs font-medium uppercase">
+                {identity.slice(0, 1)}
+              </span>
+            ) : (
+              <RiUser3Line aria-hidden className={cn(signingIn && "animate-pulse motion-reduce:animate-none")} />
+            )}
+          </span>
+          {named && <span className="truncate">{account?.name ?? m.account_menu_label()}</span>}
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="min-w-48">
+        <DropdownMenuContent align={named ? "start" : "end"} className="min-w-48">
           {identity && (
             <DropdownMenuGroup>
               <DropdownMenuLabel className="truncate">{identity}</DropdownMenuLabel>
