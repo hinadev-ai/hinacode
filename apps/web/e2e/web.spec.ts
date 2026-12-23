@@ -33,8 +33,8 @@ test("signing in with Clerk on the gate loads the app with the relay's machines"
 test("logging out ends this browser's sign-in on the relay and with Clerk", async ({ page, web }) => {
   await openSignedIn(page, web)
   const credential = await browserCredential(page)
-  await page.getByRole("button", { name: "Account", exact: true }).click()
-  await expect(page.getByText("Web E2E", { exact: true })).toBeVisible()
+  await page.getByRole("button", { name: "Account Web E2E", exact: true }).click()
+  await expect(page.getByRole("menu").getByText("Web E2E", { exact: true })).toBeVisible()
   await page.getByRole("menuitem", { name: "Sign out", exact: true }).click()
   await page.getByRole("alertdialog").getByRole("button", { name: "Sign out", exact: true }).click()
   await expect(page.getByRole("button", { name: "Continue with GitHub", exact: true })).toBeVisible()
@@ -165,7 +165,7 @@ test("a browser the relay does not list joins once its code is entered on the ma
 }) => {
   await stack.machine.start()
   await openSignedIn(page, stack)
-  await page.getByRole("button", { name: "Account", exact: true }).click()
+  await page.getByRole("button", { name: "Account Web E2E", exact: true }).click()
   await page.getByRole("menuitem", { name: "Connected devices", exact: true }).click()
   const prompt = page.getByText(/^Enter [0-9A-Z]{3}-[0-9A-Z]{3} on Web E2E Machine, in Settings, Connections\.$/)
   await expect(prompt).toBeVisible({ timeout: 20_000 })
@@ -178,7 +178,7 @@ test("a browser the relay does not list joins once its code is entered on the ma
 
 test("a machine renamed in Settings keeps its name after the page reloads", async ({ page, web }) => {
   await openSignedIn(page, web)
-  await page.getByRole("button", { name: "Account", exact: true }).click()
+  await page.getByRole("button", { name: "Account Web E2E", exact: true }).click()
   await page.getByRole("menuitem", { name: "Connected devices", exact: true }).click()
   await page.getByRole("button", { name: "Rename", exact: true }).click()
   const dialog = page.getByRole("dialog")
