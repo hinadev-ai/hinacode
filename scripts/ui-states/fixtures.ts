@@ -466,6 +466,7 @@ export const vmHost = {
       { name: "default", cpus: 2, memoryMiB: 4096 },
       { name: "desktop-large", cpus: 4, memoryMiB: 8192 },
     ],
+    snapshots: ["my-setup"],
   },
   notConfigured: { status: "notConfigured", provider: "boat" },
   unreachable: {
