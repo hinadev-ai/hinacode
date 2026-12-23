@@ -188,19 +188,22 @@ When("I open the routine card of {string}", async ({ app, names }, name: string)
   await routineCard(app.page, names, name).click()
 })
 
-const routinePanel = (page: Page) => page.getByRole("tabpanel", { name: "Routines", exact: true })
+const routineDialog = (page: Page) => page.getByRole("dialog", { name: "Edit routine", exact: true })
 
 Then(
-  "the side panel shows the routine {string} with the prompt {string}",
+  "the routine dialog shows {string} with the prompt {string}",
   async ({ app, names }, name: string, prompt: string) => {
-    const panel = routinePanel(app.page)
-    await expect(panel.getByRole("heading", { name: names.of(name), exact: true })).toBeVisible()
-    await expect(panel.getByRole("region", { name: "Prompt", exact: true })).toContainText(prompt)
+    const dialog = routineDialog(app.page)
+    await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue(names.of(name))
+    await expect(dialog.getByRole("combobox", { name: "Prompt", exact: true })).toHaveText(prompt)
   },
 )
 
-When("I pause the routine from the side panel", async ({ app }) => {
-  await routinePanel(app.page).getByRole("switch").click()
+When("I pause the routine in its dialog", async ({ app }) => {
+  const dialog = routineDialog(app.page)
+  await dialog.getByRole("switch", { name: "Enabled", exact: true }).click()
+  await dialog.getByRole("button", { name: "Save", exact: true }).click()
+  await expect(dialog).toBeHidden()
 })
 
 When("I get a new webhook secret for {string}", async ({ app, names, webhook }, name: string) => {

@@ -208,7 +208,7 @@ function ToolCallPart({ part }: { part: Extract<MessagePart, { type: "tool_call"
   if (publishesArtifact(part)) return <ArtifactCallPart part={part} />
   if (createsThread(part)) return <ThreadCallPart part={part} />
   if (handsOverVm(part)) return <VmHandOverCallPart part={part} />
-  if (savesRoutine(part)) return <RoutineCallPart part={part} />
+  if (savesRoutine(part)) return <RoutineCard call={part} />
   return (
     <div className="my-2">
       <ToolRow call={part} reveal={null} />
@@ -312,11 +312,6 @@ function ArtifactCallPart({ part }: { part: ToolCall }) {
 function VmHandOverCallPart({ part }: { part: ToolCall }) {
   const { threadId } = use(PartMessage)
   return <VmHandOverCard threadId={threadId} call={part} />
-}
-
-function RoutineCallPart({ part }: { part: ToolCall }) {
-  const { threadId } = use(PartMessage)
-  return <RoutineCard threadId={threadId} call={part} />
 }
 
 const threadCard = "my-2 flex w-full max-w-sm min-w-0 items-center gap-3 rounded-lg border border-border px-3 py-2.5"

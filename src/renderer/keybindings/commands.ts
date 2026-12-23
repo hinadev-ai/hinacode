@@ -420,13 +420,6 @@ export const commands = [
     run: (ctx) => showView(ctx, "artifacts"),
   },
   {
-    id: "view.routines",
-    section: "view",
-    defaultKeys: "",
-    title: m.command_view_routines,
-    run: (ctx) => showView(ctx, "routines"),
-  },
-  {
     id: "view.bot",
     section: "view",
     defaultKeys: "",

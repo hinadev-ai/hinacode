@@ -1,8 +1,5 @@
 import type { Routine, RoutineRunSource, RoutineRunStatus, RoutineSchedule } from "../../../../shared/domain.ts"
 import { describeSchedule, type ScheduleSummary } from "../../../../shared/routineSchedule.ts"
-import { toast } from "sonner"
-import { errorMessage } from "../../../lib/errorMessage.ts"
-import { callPromise } from "../../../lib/rpc.ts"
 import { m } from "../../../paraglide/messages.js"
 import { getLocale } from "../../../paraglide/runtime.js"
 import { Badge } from "../../ui/badge.tsx"
@@ -64,13 +61,4 @@ export const scheduleLabel = ({ cron, timezone }: RoutineSchedule) => {
 export const routineTiming = ({ enabled, schedule }: Pick<Routine, "enabled" | "schedule">) => {
   if (!enabled) return m.bot_conductor_routine_paused()
   return schedule === null ? m.bot_conductor_routine_manual() : scheduleLabel(schedule)
-}
-
-export const runRoutineNow = async ({ id, name }: Pick<Routine, "id" | "name">) => {
-  try {
-    await callPromise("routines.run", { id })
-    toast.success(m.bot_conductor_routine_started({ name }))
-  } catch (cause) {
-    toast.error(m.bot_conductor_routine_failed({ name, message: errorMessage(cause) }))
-  }
 }

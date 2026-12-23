@@ -13,14 +13,12 @@ import { BrowserTabStrip } from "./BrowserTabStrip.tsx"
 import { useUnseenDeviceActivityLabel } from "../../stores/deviceActivity.ts"
 import { DeviceTabStrip } from "./devices/DeviceTabStrip.tsx"
 import { DetailsView } from "./DetailsView.tsx"
-import { RoutinesHeader, RoutinesView } from "./RoutinesView.tsx"
 import { SidechatHeader, SidechatView } from "./SidechatView.tsx"
 import { AgentsView, PullRequestsView } from "./SimpleViews.tsx"
 import { PullRequestsHeader, useLinkedPullRequestsLabel } from "../ThreadPullRequests.tsx"
 import {
   BranchIcon,
   ChatsIcon,
-  BoltIcon,
   ComputerIcon,
   FileDiffIcon,
   FilesIcon,
@@ -112,14 +110,6 @@ export const sidePanelViews: ReadonlyArray<SidePanelView> = [
     commandId: "view.artifacts",
     component: ArtifactsView,
     header: ArtifactsHeader,
-  },
-  {
-    id: "routines",
-    icon: BoltIcon,
-    title: m.settings_routines,
-    commandId: "view.routines",
-    component: RoutinesView,
-    header: RoutinesHeader,
   },
   {
     id: "tinyVm",
