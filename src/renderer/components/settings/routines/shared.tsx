@@ -1,4 +1,4 @@
-import type { RoutineRunSource, RoutineRunStatus, RoutineSchedule } from "../../../../shared/domain.ts"
+import type { Routine, RoutineRunSource, RoutineRunStatus, RoutineSchedule } from "../../../../shared/domain.ts"
 import { describeSchedule, type ScheduleSummary } from "../../../../shared/routineSchedule.ts"
 import { m } from "../../../paraglide/messages.js"
 import { getLocale } from "../../../paraglide/runtime.js"
@@ -56,4 +56,9 @@ const summaryText = (summary: ScheduleSummary) => {
 export const scheduleLabel = ({ cron, timezone }: RoutineSchedule) => {
   const label = summaryText(describeSchedule(cron, getLocale()))
   return timezone === localTimeZone() ? label : `${label} (${timezone})`
+}
+
+export const routineTiming = ({ enabled, schedule }: Pick<Routine, "enabled" | "schedule">) => {
+  if (!enabled) return m.bot_conductor_routine_paused()
+  return schedule === null ? m.bot_conductor_routine_manual() : scheduleLabel(schedule)
 }

@@ -464,6 +464,13 @@ export const isCreateThreadTool = (name: string) => ownToolName(name) === CREATE
 
 export const createdThreadId = (result: string) => /^Created thread ([\w-]+)/.exec(result)?.[1] ?? null
 
+const SAVE_ROUTINE_TOOL = "save_routine"
+
+export const isSaveRoutineTool = (name: string) => ownToolName(name) === SAVE_ROUTINE_TOOL
+
+export const createdRoutineId = (result: string) =>
+  /^Created routine ".*" with id ([\w-]+)\. /s.exec(result)?.[1] ?? null
+
 export const toolArgument = (input: unknown, key: string): unknown => {
   if (!Predicate.isObject(input)) return undefined
   const record = input as Record<string, unknown>

@@ -36,7 +36,7 @@ import { m } from "../../paraglide/messages.js"
 import { lastActivity, selectThreadsStartedByBot, useThreads } from "../../stores/threads.ts"
 import { useUi } from "../../stores/ui.ts"
 import { ErrorNotice } from "../ErrorNotice.tsx"
-import { scheduleLabel } from "../settings/routines/shared.tsx"
+import { routineTiming } from "../settings/routines/shared.tsx"
 import { SidebarThreadList, StatusIndicator, useRowDetail, useThreadRowState } from "../SidebarThreadList.tsx"
 import { TodoIcon, TodoRow } from "../TodoActivity.tsx"
 import { Badge } from "../ui/badge.tsx"
@@ -362,11 +362,6 @@ function BotRoutineRow({ routine }: { routine: Routine }) {
       toast.error(m.bot_conductor_routine_failed({ name: routine.name, message: errorMessage(cause) }))
     }
   }
-  const subtitle = !routine.enabled
-    ? m.bot_conductor_routine_paused()
-    : routine.schedule === null
-      ? m.bot_conductor_routine_manual()
-      : scheduleLabel(routine.schedule)
 
   return (
     <li className="flex items-center gap-2 rounded-lg border border-border/60 px-2.5 py-2">
@@ -375,7 +370,7 @@ function BotRoutineRow({ routine }: { routine: Routine }) {
         <span dir="auto" className="truncate text-sm font-medium" title={routine.name}>
           {routine.name}
         </span>
-        <span className="truncate text-xs text-muted-foreground">{subtitle}</span>
+        <span className="truncate text-xs text-muted-foreground">{routineTiming(routine)}</span>
       </div>
       <Button
         variant="ghost"

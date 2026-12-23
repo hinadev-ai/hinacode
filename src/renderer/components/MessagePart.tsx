@@ -20,6 +20,7 @@ import {
   createsThread,
   handsOverVm,
   publishesArtifact,
+  savesRoutine,
   spawnsSubagent,
   type Thread,
 } from "../../shared/domain.ts"
@@ -63,6 +64,7 @@ import { useUi } from "../stores/ui.ts"
 import { useThreadEnvironment } from "../lib/environments.ts"
 import { ArtifactCard } from "./ArtifactCard.tsx"
 import { VmHandOverCard } from "./VmHandOverCard.tsx"
+import { RoutineCard } from "./RoutineCard.tsx"
 import { ActivityImageThumbnail, AttachmentView, formatBytes } from "./AttachmentView.tsx"
 import { CopyButton } from "./CopyButton.tsx"
 import { FindPartContext, FindPatternContext, Highlighted } from "./FindHighlight.tsx"
@@ -206,6 +208,7 @@ function ToolCallPart({ part }: { part: Extract<MessagePart, { type: "tool_call"
   if (publishesArtifact(part)) return <ArtifactCallPart part={part} />
   if (createsThread(part)) return <ThreadCallPart part={part} />
   if (handsOverVm(part)) return <VmHandOverCallPart part={part} />
+  if (savesRoutine(part)) return <RoutineCard call={part} />
   return (
     <div className="my-2">
       <ToolRow call={part} reveal={null} />

@@ -838,6 +838,7 @@
   "routines_runs_title": "Recent runs",
   "routines_runs_more": "Show {count} more",
   "routines_never_run": "No runs yet.",
+  "routine_card_title": "Routine: {name}",
   "sidebar_project_actions": "Actions for {project}",
   "sidebar_project_edit": "Edit…",
   "sidebar_project_new_thread": "New thread",
