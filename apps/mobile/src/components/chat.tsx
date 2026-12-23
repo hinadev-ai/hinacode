@@ -19,6 +19,7 @@ import {
   ActivityIndicator,
   FlatList,
   type HostInstance,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -33,6 +34,7 @@ import { Composer } from "@/components/composer"
 import { GlassFill, liquidGlass } from "@/components/glass"
 import { Icon } from "@/components/icon"
 import { Markdown } from "@/components/markdown"
+import { MessageMenu } from "@/components/message-menu"
 import { FadeIn, LiveDot, PressableScale, Pulse, Rotate } from "@/components/motion"
 import { ActivityTray } from "@/components/activity-tray"
 import { SubagentCall } from "@/components/subagents"
@@ -48,17 +50,23 @@ import { motion } from "@/lib/motion"
 import { call } from "@/lib/connection"
 import {
   ApprovalCard,
+  BotAskCard,
+  BotSenderCard,
   InterruptedCallout,
-  QuestionCard,
+  PostedQuestionsCard,
+  QuestionRequestCard,
   SecretCard,
+  SetupFailedCallout,
   UsageLimitCallout,
   useAction,
   VmHandOverCard,
 } from "@/components/request-cards"
+import { useBotAsks, useWaitingSenders } from "@/lib/bots"
 import { handOverRequest, useThreadVm } from "@/lib/vm"
 import { loadHistoryAtom, useMessages } from "@/stores/messages"
+import { useQuestionDraft } from "@/stores/question-drafts"
 import { loadSubagentsAtom } from "@/stores/subagents"
-import { useThreadRoot } from "@/stores/threads"
+import { useThreadRoot, useThreads } from "@/stores/threads"
 
 const CARD_PADDING = 12
 const TRANSCRIPT_PADDING = 16
@@ -90,11 +98,13 @@ export function Chat({
   thread,
   active,
   focusMessageId,
+  focusQuery,
   ref,
 }: {
   thread: Thread
   active: boolean
   focusMessageId?: string
+  focusQuery?: string
   ref?: Ref<ChatHandle>
 }) {
   const theme = useTheme()
@@ -296,11 +306,20 @@ export function Chat({
     },
   }))
   const handOver = handOverRequest(useThreadVm(thread.id))
+  const failedSetup = useThreads((state) => {
+    const worktree = thread.worktreeId === null ? undefined : state.worktrees[thread.worktreeId]
+    return worktree?.status === "failed" ? worktree : undefined
+  })
+  const botAsks = useBotAsks(thread)
+  const waitingSenders = useWaitingSenders(thread)
   const hasRequests =
+    failedSetup !== undefined ||
     handOver !== undefined ||
     thread.status === "interrupted" ||
     thread.usageLimit !== null ||
-    hasPending
+    hasPending ||
+    botAsks.length > 0 ||
+    waitingSenders.length > 0
 
   const jumpToLatest = () => {
     selectionTap()
@@ -315,6 +334,8 @@ export function Chat({
       root={root}
       animateEntry={seen !== null && seen.fresh.has(item)}
       flashing={item === flashingId}
+      latest={index === 0}
+      revealQuery={item === pendingFocus ? focusQuery : undefined}
       waitingOnUser={awaitingInput && index === 0}
       cells={cells}
     />
@@ -413,12 +434,19 @@ export function Chat({
             style={[styles.requests, chatHeight > 0 && { maxHeight: chatHeight * REQUESTS_MAX_SHARE }]}
             contentContainerStyle={styles.requestList}
           >
+            {failedSetup !== undefined && <SetupFailedCallout key={failedSetup.id} worktree={failedSetup} />}
             {handOver !== undefined && <VmHandOverCard threadId={thread.id} request={handOver} />}
             {thread.status === "interrupted" && <InterruptedCallout key={thread.id} thread={thread} />}
             {thread.usageLimit !== null && (
               <UsageLimitCallout key={thread.id} thread={thread} limit={thread.usageLimit} />
             )}
             {hasPending && <PendingRequestCards threadId={thread.id} since={thread.updatedAt} />}
+            {botAsks.map((item) => (
+              <BotAskCard key={`${item.id}:${item.ask.question}`} item={item} />
+            ))}
+            {waitingSenders.map((sender) => (
+              <BotSenderCard key={`${sender.connectorId}:${sender.request.requestId}`} sender={sender} />
+            ))}
           </ScrollView>
         )}
         <ActivityTray thread={thread} />
@@ -448,7 +476,7 @@ function PendingRequestCards({ threadId, since }: { threadId: string; since: str
         <ApprovalCard key={request.id} request={request} since={since} />
       ))}
       {questions.map((request) => (
-        <QuestionCard key={request.id} request={request} since={since} />
+        <QuestionRequestCard key={request.id} request={request} since={since} />
       ))}
       {secretRequests.map((request) => (
         <SecretCard key={request.id} request={request} since={since} />
@@ -463,6 +491,8 @@ function TranscriptCell({
   root,
   animateEntry,
   flashing,
+  latest,
+  revealQuery,
   waitingOnUser,
   cells,
 }: {
@@ -471,6 +501,8 @@ function TranscriptCell({
   root: string | null
   animateEntry: boolean
   flashing: boolean
+  latest: boolean
+  revealQuery: string | undefined
   waitingOnUser: boolean
   cells: RefObject<Map<string, HostInstance>>
 }) {
@@ -484,7 +516,13 @@ function TranscriptCell({
   const body = (
     <>
       {flashing && <Flash style={styles.focusFlash} />}
-      <MessageView message={message} root={root} waitingOnUser={waitingOnUser} />
+      <MessageView
+        message={message}
+        root={root}
+        latest={latest}
+        revealQuery={revealQuery}
+        waitingOnUser={waitingOnUser}
+      />
     </>
   )
   return (
@@ -614,14 +652,37 @@ function QueuedRow({ threadId, message }: { threadId: string; message: QueuedMes
 function MessageView({
   message,
   root,
+  latest,
+  revealQuery,
   waitingOnUser,
 }: {
   message: Message
   root: string | null
+  latest: boolean
+  revealQuery: string | undefined
   waitingOnUser: boolean
 }) {
+  if (message.role !== "user") {
+    return (
+      <AssistantMessage
+        message={message}
+        root={root}
+        latest={latest}
+        revealQuery={revealQuery}
+        waitingOnUser={waitingOnUser}
+      />
+    )
+  }
+  return <UserMessage message={message} />
+}
+
+function UserMessage({ message }: { message: Message }) {
   const theme = useTheme()
-  if (message.role !== "user") return <AssistantMessage message={message} root={root} waitingOnUser={waitingOnUser} />
+  const [menuOpen, setMenuOpen] = useState(false)
+  const openMenu = () => {
+    selectionTap()
+    setMenuOpen(true)
+  }
   const attachments = message.parts.flatMap((part) => (part.type === "attachment" ? [part.attachment] : []))
   const bodyParts = message.parts.filter(
     (part) => part.type !== "attachment" && (part.type !== "text" || part.text !== ""),
@@ -636,17 +697,27 @@ function MessageView({
               attachment={attachment}
               threadId={message.threadId}
               compact={attachments.length > 1}
+              onLongPress={openMenu}
             />
           ))}
         </View>
       )}
       {bodyParts.length > 0 && (
-        <View style={[styles.user, { backgroundColor: theme.surface }]}>
+        <Pressable
+          testID="user-message"
+          accessibilityHint={copy("message_rewind_title")}
+          accessibilityActions={[{ name: "longpress" }]}
+          onAccessibilityAction={() => setMenuOpen(true)}
+          onPress={Platform.OS === "web" ? openMenu : undefined}
+          onLongPress={openMenu}
+          style={[styles.user, { backgroundColor: theme.surface }]}
+        >
           {bodyParts.map((part, index) => (
-            <PartView key={index} part={part} threadId={message.threadId} />
+            <PartView key={index} part={part} threadId={message.threadId} selectable={false} />
           ))}
-        </View>
+        </Pressable>
       )}
+      {menuOpen && <MessageMenu message={message} open onClose={() => setMenuOpen(false)} />}
     </View>
   )
 }
@@ -699,24 +770,54 @@ function WorkedFor({
   )
 }
 
+function searchedText(part: MessagePart): string {
+  switch (part.type) {
+    case "text":
+      return part.text
+    case "tool_call":
+      return `${part.name}\n${JSON.stringify(part.input)}`
+    case "file_change":
+      return part.path
+    default:
+      return ""
+  }
+}
+
+const blockMentions = (block: TranscriptBlock, query: string) => {
+  const needle = query.toLowerCase()
+  const parts = block.type === "part" ? [block.part] : block.parts.map(({ part }) => part)
+  return parts.some((part) => searchedText(part).toLowerCase().includes(needle))
+}
+
 export function AssistantMessage({
   message,
   root,
   foldsActivity = true,
+  latest = false,
+  revealQuery,
   waitingOnUser = false,
 }: {
   message: Message
   root: string | null
   foldsActivity?: boolean
+  latest?: boolean
+  revealQuery?: string
   waitingOnUser?: boolean
 }) {
-  const [activityShown, setActivityShown] = useState(false)
+  const fold = completedFold(message, foldsActivity)
+  const revealsHidden =
+    fold !== null && revealQuery !== undefined && fold.hidden.some((block) => blockMentions(block, revealQuery))
+  const [activityShown, setActivityShown] = useState(revealsHidden)
+  const [revealed, setRevealed] = useState(revealsHidden)
+  if (revealsHidden !== revealed) {
+    setRevealed(revealsHidden)
+    if (revealsHidden) setActivityShown(true)
+  }
   const parts = ownParts(message)
   const streaming = message.completedAt === null
   if (!streaming && parts.length === 0) return null
   const last = parts.at(-1)
   const writingIndex = streaming && last?.part.type === "text" ? last.index : undefined
-  const fold = completedFold(message, foldsActivity)
   const blocks = fold === null ? transcriptBlocks(message) : fold.visible
   return (
     <View aria-busy={streaming} style={styles.reply}>
@@ -729,9 +830,8 @@ export function AssistantMessage({
           <AssistantParts
             blocks={fold.hidden}
             root={root}
-            threadId={message.threadId}
+            message={message}
             streaming={false}
-            startedAt={message.createdAt}
             showElapsedTime={foldsActivity}
           />
         </WorkedFor>
@@ -739,11 +839,11 @@ export function AssistantMessage({
       <AssistantParts
         blocks={blocks}
         root={root}
-        threadId={message.threadId}
+        message={message}
         streaming={streaming}
-        startedAt={message.createdAt}
         showElapsedTime={foldsActivity}
         writingIndex={writingIndex}
+        latest={latest}
         waitingOnUser={waitingOnUser}
       />
       {streaming && parts.length === 0 && (
@@ -756,22 +856,23 @@ export function AssistantMessage({
 function AssistantParts({
   blocks,
   root,
-  threadId,
+  message,
   streaming,
-  startedAt,
   showElapsedTime,
   writingIndex,
+  latest = false,
   waitingOnUser = false,
 }: {
   blocks: ReadonlyArray<TranscriptBlock>
   root: string | null
-  threadId: string
+  message: Message
   streaming: boolean
-  startedAt: string
   showElapsedTime: boolean
   writingIndex?: number
+  latest?: boolean
   waitingOnUser?: boolean
 }) {
+  const { threadId } = message
   return blocks.map((block, position) => {
     const { index } = block
     if (block.type === "activity") {
@@ -783,18 +884,41 @@ function AssistantParts({
           streaming={streaming}
           trailing={position === blocks.length - 1 && writingIndex === undefined}
           waitingOnUser={waitingOnUser}
-          startedAt={startedAt}
+          startedAt={message.createdAt}
           showElapsedTime={showElapsedTime}
         />
       )
     }
     const { part } = block
-    return part.type === "text" ? (
-      <ReplyText key={index} text={part.text} streaming={index === writingIndex} root={root} threadId={threadId} />
-    ) : (
-      <PartView key={index} part={part} threadId={threadId} />
-    )
+    if (part.type === "text")
+      return (
+        <ReplyText key={index} text={part.text} streaming={index === writingIndex} root={root} threadId={threadId} />
+      )
+    if (part.type === "questions" && latest)
+      return <LatestQuestions key={index} id={`${message.id}:${index}`} message={message} part={part} />
+    return <PartView key={index} part={part} threadId={threadId} />
   })
+}
+
+function LatestQuestions({
+  id,
+  message,
+  part,
+}: {
+  id: string
+  message: Message
+  part: Extract<MessagePart, { type: "questions" }>
+}) {
+  const { answered } = useQuestionDraft(id)
+  if (answered || part.questions.length === 0) return <PartView part={part} threadId={message.threadId} />
+  return (
+    <PostedQuestionsCard
+      id={id}
+      threadId={message.threadId}
+      questions={part.questions}
+      since={message.completedAt ?? message.createdAt}
+    />
+  )
 }
 
 function ReplyText({
@@ -812,12 +936,20 @@ function ReplyText({
   return <Markdown text={revealed} streaming={streaming} root={root} threadId={threadId} gutter={TRANSCRIPT_PADDING} />
 }
 
-function PartView({ part, threadId }: { part: MessagePart; threadId: string }) {
+function PartView({
+  part,
+  threadId,
+  selectable = true,
+}: {
+  part: MessagePart
+  threadId: string
+  selectable?: boolean
+}) {
   const theme = useTheme()
   switch (part.type) {
     case "text":
       return (
-        <Text selectable style={[styles.text, { color: theme.text }]}>
+        <Text selectable={selectable} style={[styles.text, { color: theme.text }]}>
           {part.text}
         </Text>
       )

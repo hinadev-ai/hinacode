@@ -25,12 +25,13 @@ export class SandboxNotConfiguredError extends Schema.TaggedError<SandboxNotConf
 export const PROVIDER_NAMES: Record<SandboxProvider, string> = { boat: "boat.dev", instabox: "InstaBox" }
 
 export const USE_LABEL = "hinacode"
+export const LINK_LABEL = "hinacode-link"
 
 const ONE_SHOT_DELETE_AFTER_SECONDS = 86_400
 const SETUP_SCRIPT_TIMEOUT_SECONDS = 600
 const EXTRACT_TIMEOUT_SECONDS = 120
 
-export type ListedSandbox = Omit<Sandbox, "environmentId">
+export type ListedSandbox = Omit<Sandbox, "environmentId" | "kept"> & { readonly link: string | null }
 
 export interface SandboxExec {
   readonly exitCode: number
@@ -42,7 +43,7 @@ export interface SandboxHost<Create> {
   readonly provider: SandboxProvider
   readonly list: Effect.Effect<ReadonlyArray<ListedSandbox>, SandboxError>
   readonly options: Effect.Effect<SandboxCreateOptions, SandboxError>
-  readonly create: (create: Create, use: SandboxUse) => Effect.Effect<string, SandboxError>
+  readonly create: (create: Create, use: SandboxUse, link: string | null) => Effect.Effect<string, SandboxError>
   readonly wake: (id: string) => Effect.Effect<void, SandboxError>
   readonly stop: (id: string) => Effect.Effect<void, SandboxError>
   readonly remove: (id: string) => Effect.Effect<void, SandboxError>
@@ -65,6 +66,11 @@ const decodeUse = Schema.decodeUnknownOption(SandboxUse)
 const useOf = (labels: Readonly<Record<string, string>> | null | undefined) =>
   Option.getOrNull(decodeUse(labels?.[USE_LABEL]))
 
+const labelsOf = (use: SandboxUse, link: string | null) => ({
+  [USE_LABEL]: use,
+  ...(link !== null && { [LINK_LABEL]: link }),
+})
+
 const text = new TextDecoder()
 
 const STOPPED_BOAT_STATES = ["archived", "archiving", "stopped"]
@@ -76,6 +82,15 @@ const boatState = (state: string): SandboxState => {
   if (state === "error" || state === "failed") return "failed"
   return "starting"
 }
+
+const noLogins = (snapshot: string) =>
+  new SandboxError({
+    message: `The new sandbox holds no logins from your boat account, so an agent on it could not sign in. ${
+      snapshot === ""
+        ? "Add them at boat.dev."
+        : `The snapshot "${snapshot}" was saved without them. Save it again from a sandbox that has them, or pick another in Settings > Sandboxes.`
+    }`,
+  })
 
 export const boatHost = (client: BoatClient): BoatHost => ({
   provider: "boat",
@@ -93,6 +108,7 @@ export const boatHost = (client: BoatClient): BoatHost => ({
             cpus: size?.cpus ?? null,
             memoryMiB: size?.memoryMiB ?? null,
             use: useOf(sandbox.labels),
+            link: sandbox.labels?.[LINK_LABEL] ?? null,
           }
         }),
     ),
@@ -107,11 +123,11 @@ export const boatHost = (client: BoatClient): BoatHost => ({
       snapshots: snapshots.filter((snapshot) => snapshot.status === "ready").map((snapshot) => snapshot.name),
     })),
   ),
-  create: (create, use) =>
+  create: (create, use, link) =>
     asSandboxError(
       client.createSandbox({
         type: create.type,
-        labels: { [USE_LABEL]: use },
+        labels: labelsOf(use, link),
         ttlSeconds: create.autoStopHours === null ? null : create.autoStopHours * 3600,
         noEnv: create.noEnv,
         snapshots: create.snapshots,
@@ -121,7 +137,19 @@ export const boatHost = (client: BoatClient): BoatHost => ({
         ...(create.environment !== "" && { environment: create.environment }),
         ...(create.setupScript.trim() !== "" && { setupScript: create.setupScript }),
       }),
-    ).pipe(Effect.map(({ id }) => id)),
+    ).pipe(
+      Effect.map(({ id }) => id),
+      Effect.tap((id) =>
+        use === "machine" || create.noEnv
+          ? Effect.void
+          : asSandboxError(client.getSandbox(id)).pipe(
+              Effect.flatMap(({ holdsCreatorLogins }) =>
+                holdsCreatorLogins === false ? Effect.fail(noLogins(create.from.trim())) : Effect.void,
+              ),
+              Effect.onError(() => Effect.ignore(client.remove(id))),
+            ),
+      ),
+    ),
   wake: (id) =>
     asSandboxError(
       Effect.flatMap(client.getSandbox(id), (sandbox) => {
@@ -200,6 +228,7 @@ export const instaboxHost = (client: InstaboxClient): InstaboxHost => {
           cpus: machine.spec?.vcpus ?? null,
           memoryMiB: machine.spec?.memMiB ?? null,
           use: useOf(machine.metadata),
+          link: machine.metadata?.[LINK_LABEL] ?? null,
         })),
       ),
     ),
@@ -211,7 +240,7 @@ export const instaboxHost = (client: InstaboxClient): InstaboxHost => {
         snapshots,
       })),
     ),
-    create: (create, use) =>
+    create: (create, use, link) =>
       Effect.gen(function* () {
         const name = instaboxName(create.name)
         const { id } = yield* asSandboxError(
@@ -220,7 +249,7 @@ export const instaboxHost = (client: InstaboxClient): InstaboxHost => {
             ...("template" in create.from
               ? { templateId: create.from.template }
               : { snapshotId: create.from.snapshot }),
-            metadata: { [USE_LABEL]: use },
+            metadata: labelsOf(use, link),
             secrets: create.secrets,
             ...(use === "oneShot" && { deleteAfterSeconds: ONE_SHOT_DELETE_AFTER_SECONDS }),
           }),

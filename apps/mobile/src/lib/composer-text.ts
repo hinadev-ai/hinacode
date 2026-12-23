@@ -21,6 +21,15 @@ export function composerSpans(
   return skill ? [{ kind: "skill", text: token.slice(0, -1) }, { kind: "text", text: " " }, ...rest] : rest
 }
 
+export function editedRange(before: string, after: string) {
+  let start = 0
+  while (start < before.length && before[start] === after[start]) start++
+  let suffix = 0
+  const maxSuffix = Math.min(before.length, after.length) - start
+  while (suffix < maxSuffix && before[before.length - 1 - suffix] === after[after.length - 1 - suffix]) suffix++
+  return { start, end: after.length - suffix }
+}
+
 export function keepSkillWhole(before: string, after: string, commands: readonly AgentCommand[]) {
   const skill = leadingSkill(before, commands)
   if (skill === null || after.startsWith(skill.token) || after.length >= before.length) return after
@@ -71,8 +80,8 @@ export function composerDecorations(
         decorations.push({ kind: "chip", start, end, icon: builtin.has(span.text) ? "slash" : "skill" })
         break
       case "mention": {
-        const label = mentionLabels.get(span.text)
         const mention = parseMention(span.text)
+        const label = mention?.kind === "secret" ? mention.id : mentionLabels.get(span.text)
         if (label === undefined || mention === null) decorations.push({ kind: "token", start, end })
         else decorations.push({ kind: "mention", start, end, icon: mention.kind, label: shortLabel(label) })
         break

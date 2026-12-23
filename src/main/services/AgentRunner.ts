@@ -73,7 +73,9 @@ import { MagpieProvider } from "../agents/magpie/index.ts"
 import { OpencodeProvider } from "../agents/opencode/index.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
 import { SakanaProvider } from "../agents/sakana/index.ts"
+import { GrokProvider } from "../agents/grok/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
+import { connectionOf } from "../mcp/callLimit.ts"
 import { McpCredentials } from "../mcp/credentials.ts"
 import {
   AgentError,
@@ -240,6 +242,7 @@ export class AgentRunner extends Context.Service<
       readonly attachments: ReadonlyArray<Attachment>
       readonly messageId?: string | undefined
       readonly when: Effect.Effect<boolean, PersistenceError>
+      readonly priority?: SteerPriority | undefined
     }) => Effect.Effect<boolean, SendError>
     readonly interrupt: (threadId: string) => Effect.Effect<void>
     readonly stop: (threadId: string) => Effect.Effect<void>
@@ -303,6 +306,10 @@ export class AgentRunner extends Context.Service<
     readonly toolOutput: (call: ToolCallRef) => Effect.Effect<unknown, PersistenceError | NotFoundError>
     readonly listModels: (provider: ProviderId) => Effect.Effect<ReadonlyArray<ModelInfo>, AgentError>
     readonly limits: Effect.Effect<ReadonlyArray<AccountLimits>, PersistenceError>
+    readonly refreshLimits: (target?: {
+      readonly provider?: ProviderId
+      readonly accountId?: string | null
+    }) => Effect.Effect<ReadonlyArray<AccountLimits>, PersistenceError>
     readonly usage: (
       threadId: string,
     ) => Effect.Effect<ThreadUsage | null, AgentError | PersistenceError | NotFoundError>
@@ -427,18 +434,18 @@ const make = Effect.gen(function* () {
   const projects = yield* Projects
   const fs = yield* FileSystem.FileSystem
   const activeWorkspace = yield* makeActiveWorkspace
+  const restoreWorkspace = (threadId: string) =>
+    threads.get(threadId).pipe(
+      Effect.flatMap(({ worktreeId, status }) =>
+        worktreeId === null || status === "archived" ? Effect.void : Effect.asVoid(worktrees.restore(worktreeId)),
+      ),
+      Effect.andThen(activeWorkspace(threadId)),
+    )
   const restoredWorkspace = (threadId: string) =>
     activeWorkspace(threadId).pipe(
-      Effect.catchTag("FolderMissingError", (missing) =>
-        threads
-          .get(threadId)
-          .pipe(
-            Effect.flatMap(({ worktreeId }) =>
-              worktreeId === null
-                ? Effect.fail(missing)
-                : worktrees.restore(worktreeId).pipe(Effect.andThen(activeWorkspace(threadId))),
-            ),
-          ),
+      Effect.catchTag("FolderMissingError", () => Effect.succeed(null)),
+      Effect.flatMap((workspace) =>
+        workspace === null || workspace.worktreeRemoved ? restoreWorkspace(threadId) : Effect.succeed(workspace),
       ),
     )
 
@@ -451,6 +458,7 @@ const make = Effect.gen(function* () {
     pi: yield* PiProvider,
     antigravity: yield* AntigravityProvider,
     sakana: yield* SakanaProvider,
+    grok: yield* GrokProvider,
   }
 
   const listedModels = (provider: AgentProvider) =>
@@ -523,6 +531,17 @@ const make = Effect.gen(function* () {
     },
     capacity: 64,
     timeToLive: Duration.minutes(1),
+  })
+
+  const readAllLimits = Effect.gen(function* () {
+    const added = yield* accounts.list
+    const keys = Object.values(providers).flatMap(({ id }): ReadonlyArray<LimitsKey> => [
+      { provider: id, accountId: null },
+      ...added.filter((account) => account.provider === id).map((account) => ({ provider: id, accountId: account.id })),
+    ])
+    return yield* Effect.forEach(keys, (key) => Cache.get(cachedLimits, JSON.stringify(key)), {
+      concurrency: "unbounded",
+    })
   })
 
   const turns = yield* FiberMap.make<string>()
@@ -738,7 +757,7 @@ const make = Effect.gen(function* () {
   ) =>
     Effect.gen(function* () {
       const [mcpServer, { experimental, autoCompactTokens }] = yield* Effect.all([
-        mcp.connectionFor(thread.id),
+        Effect.map(mcp.connectionFor(thread.id), (connection) => connectionOf(provider.id, connection)),
         settings.get,
       ])
       const input: SessionInput = {
@@ -916,12 +935,13 @@ const make = Effect.gen(function* () {
       attachments: ReadonlyArray<Attachment>,
       when: Effect.Effect<boolean, PersistenceError>,
       messageId: string,
+      priority: SteerPriority,
     ) =>
       Effect.gen(function* () {
         if (finishing) return "finished" as const
         if (provider.steer === undefined || !(yield* when)) return false
         if (!waitsOnUser(thread.id)) {
-          return (yield* steerTurn(text, attachments, "now", messageId)) ? true : ("refused" as const)
+          return (yield* steerTurn(text, attachments, priority, messageId)) ? true : ("refused" as const)
         }
         const { queue } = yield* threads.get(thread.id)
         yield* updateThread({ id: thread.id, queue: [...queue, { id: messageId, text, attachments, steer: true }] })
@@ -933,12 +953,13 @@ const make = Effect.gen(function* () {
       attachments: ReadonlyArray<Attachment>,
       when: Effect.Effect<boolean, PersistenceError>,
       messageId: string,
+      priority: SteerPriority,
     ): Effect.Effect<boolean | "finished", SendError> =>
       Effect.gen(function* () {
         let refused = false
         while (true) {
           const openedBefore = Deferred.isDoneUnsafe(opened)
-          const steered = yield* steerOrHold(text, attachments, when, messageId)
+          const steered = yield* steerOrHold(text, attachments, when, messageId, priority)
           if (steered === true || steered === false || (steered === "finished" && !refused)) return steered
           refused = true
           yield* steered === "refused" && !openedBefore
@@ -1153,7 +1174,7 @@ const make = Effect.gen(function* () {
       const [home, environment, mcpServer, { experimental, autoCompactTokens }, startedAt] = yield* Effect.all([
         accounts.home(sameProvider ? thread.accountId : null),
         readEnvironment(thread, workspace),
-        mcp.connectionFor(threadId),
+        Effect.map(mcp.connectionFor(threadId), (connection) => connectionOf(request.provider, connection)),
         settings.get,
         nowIso,
       ])
@@ -1546,11 +1567,11 @@ const make = Effect.gen(function* () {
 
   const steerWhen: typeof AgentRunner.Service.steerWhen = (input) =>
     Effect.suspend(() => {
-      const { threadId, text, attachments, when, messageId = randomUUID() } = input
+      const { threadId, text, attachments, when, messageId = randomUUID(), priority = "now" } = input
       const turn = activeTurns.get(threadId)
       if (turn === undefined) return sendWhen(threadId, text, attachments, { messageId }, when)
       if (turn.provider.steer !== undefined) {
-        return Effect.flatMap(turn.steer(text, attachments, when, messageId), (steered) =>
+        return Effect.flatMap(turn.steer(text, attachments, when, messageId, priority), (steered) =>
           steered === "finished" ? steerWhen({ ...input, messageId }) : Effect.succeed(steered),
         )
       }
@@ -2278,18 +2299,28 @@ const make = Effect.gen(function* () {
       return live?.type === "tool_call" && live.output !== undefined ? Effect.succeed(live.output) : persisted
     },
     listModels: (id) => providers[id].listModels,
-    limits: Effect.gen(function* () {
-      const added = yield* accounts.list
-      const keys = Object.values(providers).flatMap(({ id }): ReadonlyArray<LimitsKey> => [
-        { provider: id, accountId: null },
-        ...added
-          .filter((account) => account.provider === id)
-          .map((account) => ({ provider: id, accountId: account.id })),
-      ])
-      return yield* Effect.forEach(keys, (key) => Cache.get(cachedLimits, JSON.stringify(key)), {
-        concurrency: "unbounded",
-      })
-    }),
+    limits: readAllLimits,
+    refreshLimits: (target) =>
+      Effect.gen(function* () {
+        if (target?.provider !== undefined) {
+          if (target.accountId !== undefined) {
+            const key: LimitsKey = { provider: target.provider, accountId: target.accountId }
+            yield* Cache.invalidate(cachedLimits, JSON.stringify(key))
+          } else {
+            const added = yield* accounts.list
+            const keys: ReadonlyArray<LimitsKey> = [
+              { provider: target.provider, accountId: null },
+              ...added
+                .filter((account) => account.provider === target.provider)
+                .map((account) => ({ provider: target.provider!, accountId: account.id })),
+            ]
+            yield* Effect.forEach(keys, (key) => Cache.invalidate(cachedLimits, JSON.stringify(key)))
+          }
+        } else {
+          yield* Cache.invalidateAll(cachedLimits)
+        }
+        return yield* readAllLimits
+      }),
     usage: (threadId) =>
       Effect.gen(function* () {
         const thread = yield* threads.get(threadId)

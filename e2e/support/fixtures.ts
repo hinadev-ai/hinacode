@@ -102,6 +102,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     async ({}, provide) => {
       const app = await spawnApp()
       try {
+        await app.page.setViewportSize({ width: 1280, height: 820 })
         await provide(app)
       } finally {
         await app.close()

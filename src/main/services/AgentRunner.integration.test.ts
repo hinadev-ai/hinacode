@@ -28,6 +28,7 @@ import { OpencodeProvider } from "../agents/opencode/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
 import { SakanaProvider } from "../agents/sakana/index.ts"
+import { GrokProvider } from "../agents/grok/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import { AgentError, type AgentProvider, type SessionInput, type SteerPriority, type Wake } from "../agents/provider.ts"
 import * as Db from "../db/client.ts"
@@ -192,6 +193,7 @@ const withPreparingThread = async (
     pi: wakeQueue(),
     antigravity: wakeQueue(),
     sakana: wakeQueue(),
+    grok: wakeQueue(),
   }
   const domain = Layer.mergeAll(
     Threads.layer.pipe(
@@ -464,6 +466,7 @@ const withPreparingThread = async (
             Layer.succeed(PiProvider, provider("pi")),
             Layer.succeed(AntigravityProvider, provider("antigravity")),
             Layer.succeed(SakanaProvider, provider("sakana")),
+            Layer.succeed(GrokProvider, provider("grok")),
             Layer.succeed(Secrets, Context.get(context, Secrets)),
             Layer.succeed(McpCredentials, {
               connectionFor: () =>
@@ -1859,6 +1862,24 @@ it("expands the document command in a steer", async () => {
     await streamed
     await Effect.runPromise(runner.steer(thread.id, "/document the result", []))
     expect(steers).toStrictEqual([{ text: expandDocumentCommand("/document the result"), priority: "now" }])
+  })
+})
+
+it("lets a steer wait for the running tool instead of aborting it", async () => {
+  await withPreparingThread(async ({ runner, thread, release, streamed, steers }) => {
+    release()
+    await Effect.runPromise(runner.send(thread.id, "streams, then waits", []))
+    await streamed
+    await Effect.runPromise(
+      runner.steerWhen({
+        threadId: thread.id,
+        text: "after this tool",
+        attachments: [],
+        when: Effect.succeed(true),
+        priority: "next",
+      }),
+    )
+    expect(steers).toStrictEqual([{ text: "after this tool", priority: "next" }])
   })
 })
 

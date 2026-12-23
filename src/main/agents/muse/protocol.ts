@@ -60,6 +60,7 @@ export const SkillList = Schema.Struct({ skills: Schema.Array(SkillCatalogEntry)
 
 export const SubscriptionUsage = Schema.Struct({
   observedAtMs: Schema.Number,
+  tier: Schema.optional(Schema.String),
   window: Schema.Struct({ usedPercent: Schema.Number, resetsAtMs: Schema.Number, windowDurationMins: Schema.Number }),
   weekly: Schema.Struct({ usedPercent: Schema.Number, resetsAtMs: Schema.Number }),
 })

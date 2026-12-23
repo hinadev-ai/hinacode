@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto"
 import { Context, Effect, Layer, Option, Schema, Semaphore } from "effect"
 import { SqlClient, SqlSchema } from "effect/sql"
-import { BotItem, BotItemStatus, isBotItemOpen } from "../../shared/domain.ts"
+import { BotItem, BotItemStatus, BotItemStep, isBotItemOpen } from "../../shared/domain.ts"
+import { Peers } from "../remote/peers.ts"
 import { AgentRunner, type SendError } from "./AgentRunner.ts"
 import { botChat } from "./botChat.ts"
 import { nowIso } from "./clock.ts"
@@ -26,6 +27,8 @@ export interface SaveBotItem {
   readonly note?: string | null | undefined
   readonly question?: string | undefined
   readonly options?: ReadonlyArray<string> | undefined
+  readonly targetThreadId?: string | null | undefined
+  readonly steps?: ReadonlyArray<BotItemStep> | undefined
 }
 
 export interface BotAnswer {
@@ -49,12 +52,13 @@ export class BotItems extends Context.Service<
   }
 >()("hinacode/BotItems") {}
 
-const { ask: _ask, ...itemFields } = BotItem.fields
+const { ask: _ask, steps: _steps, ...itemFields } = BotItem.fields
 
 const BotItemRow = Schema.Struct({
   ...itemFields,
   question: Schema.NullOr(Schema.String),
   options: Schema.fromJsonString(Schema.Array(Schema.String)),
+  steps: Schema.fromJsonString(Schema.Array(BotItemStep)),
 })
 
 const fromRow = ({ question, options, ...row }: typeof BotItemRow.Type): BotItem => ({
@@ -90,6 +94,7 @@ const make = Effect.gen(function* () {
   const runner = yield* AgentRunner
   const threads = yield* Threads
   const messages = yield* Messages
+  const peers = yield* Peers
   const answering = Semaphore.makeUnsafe(1)
   const chatContext = yield* Effect.context<AgentRunner | Events | Settings | Threads>()
 
@@ -127,11 +132,13 @@ const make = Effect.gen(function* () {
   const write = (item: BotItem) =>
     sql`UPDATE bot_item SET ${sql.update({
       threadId: item.threadId,
+      targetThreadId: item.targetThreadId,
       title: item.title,
       status: item.status,
       note: item.note,
       question: item.ask?.question ?? null,
       options: JSON.stringify(item.ask?.options ?? []),
+      steps: JSON.stringify(item.steps),
       updatedAt: item.updatedAt,
     })} WHERE id = ${item.id}`.pipe(Effect.mapError(persistence("botItems.write")))
 
@@ -144,6 +151,12 @@ const make = Effect.gen(function* () {
           .filter((item) => all || isBotItemOpen(item))
           .toSorted((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status]),
       ),
+    )
+
+  const isElsewhere = (threadId: string) =>
+    peers.ask("threads.list", undefined).pipe(
+      Effect.map((all) => all.some(({ id }) => id === threadId)),
+      Effect.orElseSucceed(() => false),
     )
 
   const save = (input: SaveBotItem) =>
@@ -163,16 +176,36 @@ const make = Effect.gen(function* () {
       const options =
         input.options?.flatMap((option) => blankToNull(option) ?? []) ??
         (question === null ? (current?.ask?.options ?? []) : [])
+      const targetThreadId =
+        input.targetThreadId === undefined ? (current?.targetThreadId ?? null) : blankToNull(input.targetThreadId)
+      if (targetThreadId !== null && input.targetThreadId !== undefined) {
+        const exists = yield* threads.get(targetThreadId).pipe(
+          Effect.as(true),
+          Effect.catchTag("NotFoundError", () => isElsewhere(targetThreadId)),
+        )
+        if (!exists) {
+          return yield* new BotItemError({ message: `Thread ${targetThreadId} does not exist.` })
+        }
+      }
+      const steps =
+        input.steps === undefined
+          ? (current?.steps ?? [])
+          : input.steps.flatMap((step) => {
+              const text = blankToNull(step.text)
+              return text === null ? [] : [{ text, status: step.status }]
+            })
       const now = yield* nowIso
       const item: BotItem = {
         id: current?.id ?? randomUUID(),
         projectId: input.projectId,
         number: current?.number ?? 0,
         threadId: current === undefined || question !== null ? input.threadId : current.threadId,
+        targetThreadId,
         title,
         status,
         note: input.note === undefined ? (current?.note ?? null) : blankToNull(input.note),
         ask: asked === undefined ? null : { question: asked, options },
+        steps,
         createdAt: current?.createdAt ?? now,
         updatedAt: now,
       }
@@ -181,11 +214,12 @@ const make = Effect.gen(function* () {
           ? yield* Effect.gen(function* () {
               const { next } = yield* nextNumber(input.projectId)
               const inserted = { ...item, number: next }
-              const { ask, ...row } = inserted
+              const { ask, steps: itemSteps, ...row } = inserted
               yield* sql`INSERT INTO bot_item ${sql.insert({
                 ...row,
                 question: ask?.question ?? null,
                 options: JSON.stringify(ask?.options ?? []),
+                steps: JSON.stringify(itemSteps),
               })}`
               return inserted
             }).pipe(sql.withTransaction, Effect.mapError(persistence("botItems.create")))

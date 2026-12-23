@@ -12,6 +12,7 @@ import { OpencodeProvider } from "./agents/opencode/index.ts"
 import { AntigravityProvider } from "./agents/antigravity/index.ts"
 import { PiProvider } from "./agents/pi/index.ts"
 import { SakanaProvider } from "./agents/sakana/index.ts"
+import { GrokProvider } from "./agents/grok/index.ts"
 import * as AppConnections from "./apps/AppConnections.ts"
 import * as AppServer from "./apps/server.ts"
 import * as Db from "./db/client.ts"
@@ -36,6 +37,9 @@ import * as Artifacts from "./services/Artifacts.ts"
 import * as Attachments from "./services/Attachments.ts"
 import * as Boat from "./services/boat/Boat.ts"
 import * as Instabox from "./services/instabox/Instabox.ts"
+import * as SandboxRecords from "./services/sandboxes/records.ts"
+import * as SandboxKeeper from "./services/sandboxes/SandboxKeeper.ts"
+import * as Placement from "./services/sandboxes/Placement.ts"
 import * as Sandboxes from "./services/sandboxes/Sandboxes.ts"
 import * as Settle from "./services/Settle.ts"
 import * as Browser from "./services/Browser.ts"
@@ -67,12 +71,14 @@ import * as SystemResources from "./services/SystemResources.ts"
 import * as Terminals from "./services/Terminals.ts"
 import * as ThreadNaming from "./services/ThreadNaming.ts"
 import * as Threads from "./services/Threads.ts"
+import * as ThreadTransfer from "./services/ThreadTransfer.ts"
 import * as TinyVm from "./services/tinyVm/TinyVm.ts"
 import type { Updates } from "./services/Updates.ts"
 import * as Worktrees from "./services/Worktrees.ts"
 import { makeAndroidDriver } from "./services/devices/android.ts"
 import { makeLimrunDriver } from "./services/devices/limrun.ts"
 import { LIMRUN_API_KEY_SECRET } from "../shared/device.ts"
+import { RemoteFeature } from "../shared/remote.ts"
 import { devicesLayer } from "./services/devices/Devices.ts"
 import { makeIosDriver } from "./services/devices/ios.ts"
 import { simhelperSources } from "./services/devices/simhelperSources.ts"
@@ -136,6 +142,10 @@ export const agentProviders = (env: NodeJS.ProcessEnv) => {
           SakanaProvider,
           ClaudeProvider.ClaudeProvider.useSync((claude) => ({ ...claude, id: "sakana" })),
         ),
+        Layer.effect(
+          GrokProvider,
+          ClaudeProvider.ClaudeProvider.useSync((claude) => ({ ...claude, id: "grok" })),
+        ),
       ).pipe(Layer.provideMerge(everyAgent)),
     }
   const claude = simulatedClaude("HINACODE_MOCK_CLAUDE", env)
@@ -151,6 +161,7 @@ export const agentProviders = (env: NodeJS.ProcessEnv) => {
       PiProvider.layer,
       AntigravityProvider.layer,
       SakanaProvider.layer,
+      GrokProvider.layer,
     ),
   }
 }
@@ -159,6 +170,41 @@ const linearLayer = (env: NodeJS.ProcessEnv) => {
   if (env["HINACODE_MOCK_LINEAR"] === undefined) return Linear.layer.pipe(Layer.provide(Secrets.layer))
   if (!env["HINACODE_USER_DATA"]) throw new Error("Linear simulation requires HINACODE_USER_DATA")
   return Linear.mockLayer
+}
+
+export const threadStore = (
+  userData: string,
+  settings: Layer.Layer<Settings.Settings, never, NodeServices.NodeServices>,
+) => {
+  const scratchRoot = join(userData, "scratch")
+  const chats = Layer.effectDiscard(Projects.Projects.use((projects) => projects.ensureChats(join(userData, "chats"))))
+  return Layer.mergeAll(
+    Threads.layer.pipe(
+      Layer.provideMerge(chats),
+      Layer.provideMerge(
+        Scratch.layer(scratchRoot, {
+          privatePaths: [
+            join(userData, "hinacode.sqlite*"),
+            join(userData, "chromium", "**"),
+            join(userData, "tiny-vm", "chromium-profile*"),
+          ],
+        }),
+      ),
+      Layer.provideMerge(Bots.layer(join(userData, "bots"))),
+      Layer.provideMerge(Secrets.layer),
+      Layer.provideMerge(Terminals.layer),
+      Layer.provideMerge(Worktrees.layer),
+      Layer.provideMerge(Projects.layer),
+      Layer.provideMerge(AgentAccounts.layer),
+      Layer.provideMerge(settings),
+    ),
+    Messages.layer,
+    Attachments.layer(join(userData, "attachments"), {
+      artifactsRoot: join(userData, "artifacts"),
+      scratchRoot,
+    }),
+    Artifacts.layer(join(userData, "artifacts")),
+  )
 }
 
 export const makeAppLayer = ({
@@ -186,35 +232,9 @@ export const makeAppLayer = ({
     }),
   ).pipe(Layer.provide(settings))
   const spans = new SpanLedger(STALL_MS)
-  const scratchRoot = join(userData, "scratch")
-  const chats = Layer.effectDiscard(Projects.Projects.use((projects) => projects.ensureChats(join(userData, "chats"))))
   const domain = Layer.mergeAll(
-    Threads.layer.pipe(
-      Layer.provideMerge(chats),
-      Layer.provideMerge(
-        Scratch.layer(scratchRoot, {
-          privatePaths: [
-            join(userData, "hinacode.sqlite*"),
-            join(userData, "chromium", "**"),
-            join(userData, "tiny-vm", "chromium-profile*"),
-          ],
-        }),
-      ),
-      Layer.provideMerge(Bots.layer(join(userData, "bots"))),
-      Layer.provideMerge(Secrets.layer),
-      Layer.provideMerge(Terminals.layer),
-      Layer.provideMerge(Worktrees.layer),
-      Layer.provideMerge(Projects.layer),
-      Layer.provideMerge(AgentAccounts.layer),
-      Layer.provideMerge(settings),
-    ),
+    threadStore(userData, settings),
     ClientSettings.layer(userData),
-    Messages.layer,
-    Attachments.layer(join(userData, "attachments"), {
-      artifactsRoot: join(userData, "artifacts"),
-      scratchRoot,
-    }),
-    Artifacts.layer(join(userData, "artifacts")),
     artifactInspector,
     Search.layer,
     Files.layer,
@@ -287,15 +307,25 @@ export const makeAppLayer = ({
     AppServer.layer.pipe(Layer.provide(Secrets.layer)),
     process.env["HINACODE_MEMORY_GUARD"] === "0" ? Layer.empty : memoryGuardLayer,
   ).pipe(
+    Layer.provideMerge(Placement.layer),
     Layer.provideMerge(
       Sandboxes.layer(process.env).pipe(
+        Layer.provide(SandboxKeeper.layer),
+        Layer.provide(SandboxRecords.layer),
         Layer.provide(Layer.mergeAll(boat, Instabox.layer(process.env).pipe(Layer.provide(Secrets.layer)))),
       ),
     ),
+    Layer.provideMerge(ThreadTransfer.layer),
     Layer.provideMerge(relayAccount),
     Layer.provideMerge(agents),
   )
-  return Layer.mergeAll(RemoteServer.layer, CliSocket.layer(userData), answerAsksLayer, hubClaimsLayer).pipe(
+  const remoteFeatures = serve === undefined ? RemoteFeature : RemoteFeature.filter((feature) => feature !== "reveal")
+  return Layer.mergeAll(
+    RemoteServer.layer(remoteFeatures),
+    CliSocket.layer(userData),
+    answerAsksLayer,
+    hubClaimsLayer,
+  ).pipe(
     Layer.provideMerge(Layer.effectDiscard(serve ? applyServeConfig(serve) : Effect.void)),
     Layer.provideMerge(services),
     Layer.provide(providers.layer.pipe(Layer.provide(Layer.mergeAll(settings, Secrets.layer, binaries)))),

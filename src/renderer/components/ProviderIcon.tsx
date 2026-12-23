@@ -37,6 +37,7 @@ const providerMarks = {
   pi: { Icon: PiIcon, color: "text-provider-pi" },
   antigravity: { Icon: AntigravityLogoIcon, color: "text-provider-antigravity" },
   sakana: { Icon: SakanaLogoIcon, color: "text-provider-sakana" },
+  grok: { Icon: RiGrokAiFill, color: "text-provider-grok" },
 } satisfies Record<ProviderId, Mark>
 
 const modelMarks = {
@@ -61,6 +62,7 @@ export const providerLabel = {
   pi: m.provider_pi,
   antigravity: m.provider_antigravity,
   sakana: m.provider_sakana,
+  grok: m.provider_grok,
 } satisfies Record<ProviderId, () => string>
 
 export const providerSignInHint = {
@@ -72,6 +74,7 @@ export const providerSignInHint = {
   pi: m.settings_account_signed_out_pi,
   antigravity: m.settings_account_signed_out_antigravity,
   sakana: m.settings_account_signed_out_sakana,
+  grok: m.settings_account_signed_out_grok,
 } satisfies Record<ProviderId, () => string>
 
 function Mark({ mark, muted, className }: { mark: Mark; muted: boolean; className?: string }) {

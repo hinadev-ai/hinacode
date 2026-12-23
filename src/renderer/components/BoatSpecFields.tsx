@@ -1,5 +1,6 @@
+import { cn } from "cn"
 import type { ReactNode } from "react"
-import type { BoatMachineCreate, BoatVmSize, SandboxCreateOptions } from "../../shared/domain.ts"
+import type { BoatMachineCreate, BoatVmSize, SandboxCreateOptions, SandboxSettings } from "../../shared/domain.ts"
 import { m } from "../paraglide/messages.js"
 import { Field, FieldContent, FieldDescription, FieldLabel } from "./ui/field.tsx"
 import { Input } from "./ui/input.tsx"
@@ -29,23 +30,28 @@ const SIZES: ReadonlyArray<{ readonly value: BoatVmSize; readonly cpus: number; 
   { value: "xlarge", cpus: 16, memory: 32 },
 ]
 
-const isSize = (value: unknown): value is BoatVmSize => SIZES.some((size) => size.value === value)
+export const isBoatSize = (value: unknown): value is BoatVmSize => SIZES.some((size) => size.value === value)
 
-const START_FROM_KEY = "boat.startFrom"
+export const boatSizeItems = () =>
+  SIZES.map((size) => ({
+    value: size.value,
+    label: m.boat_machine_size({ name: size.value, cpus: String(size.cpus), memory: String(size.memory) }),
+  }))
 
-export const rememberStartFrom = (snapshot: string) => localStorage.setItem(START_FROM_KEY, snapshot)
+export const snapshotItems = (options: ConfiguredBoatOptions, chosen: string) => [
+  { value: "", label: m.boat_machine_fresh_sandbox() },
+  ...options.snapshots.map((name) => ({ value: name, label: name })),
+  ...(chosen === "" || options.snapshots.includes(chosen)
+    ? []
+    : [{ value: chosen, label: m.boat_machine_snapshot_missing({ name: chosen }) }]),
+]
 
-const rememberedStartFrom = (options: ConfiguredBoatOptions) => {
-  const snapshot = localStorage.getItem(START_FROM_KEY) ?? ""
-  return options.snapshots.includes(snapshot) ? snapshot : ""
-}
-
-export const newBoatSpec = (options: ConfiguredBoatOptions, hours: number): BoatSpec => ({
-  type: "small",
-  from: rememberedStartFrom(options),
+export const newBoatSpec = (options: ConfiguredBoatOptions, settings: SandboxSettings): BoatSpec => ({
+  type: settings.size,
+  from: settings.snapshot ?? "",
   shareCode: "",
-  environment: options.environments.find((environment) => environment.isDefault)?.name ?? "",
-  hours: String(hours),
+  environment: settings.environment ?? options.environments.find((environment) => environment.isDefault)?.name ?? "",
+  hours: String(settings.autoStopHours),
   neverStop: false,
   noEnv: false,
   snapshots: true,
@@ -89,10 +95,6 @@ export function BoatSpecFields({
 }) {
   const patch = (next: Partial<BoatSpec>) => onChange({ ...spec, ...next })
   const hoursValid = spec.neverStop || validHours(spec) !== null
-  const fromItems = [
-    { value: "", label: m.boat_machine_fresh_sandbox() },
-    ...options.snapshots.map((name) => ({ value: name, label: name })),
-  ]
 
   return (
     <>
@@ -100,12 +102,9 @@ export function BoatSpecFields({
         <FieldLabel htmlFor={`${idPrefix}-type`}>{m.boat_machine_type()}</FieldLabel>
         <PlainSelect
           id={`${idPrefix}-type`}
-          items={SIZES.map((size) => ({
-            value: size.value,
-            label: m.boat_machine_size({ name: size.value, cpus: String(size.cpus), memory: String(size.memory) }),
-          }))}
+          items={boatSizeItems()}
           value={spec.type}
-          onChange={(value) => isSize(value) && patch({ type: value })}
+          onChange={(value) => isBoatSize(value) && patch({ type: value })}
         />
       </Field>
       <Field>
@@ -113,7 +112,7 @@ export function BoatSpecFields({
         <div className="flex flex-wrap gap-2">
           <PlainSelect
             id={`${idPrefix}-from`}
-            items={fromItems}
+            items={snapshotItems(options, spec.from)}
             value={spec.from}
             onChange={(value) => patch({ from: value })}
           />
@@ -207,15 +206,24 @@ export function PlainSelect({
   items,
   value,
   onChange,
+  isInvalid = false,
+  className,
 }: {
   id: string
   items: ReadonlyArray<{ readonly value: string; readonly label: ReactNode }>
   value: string
   onChange: (value: string) => void
+  isInvalid?: boolean
+  className?: string
 }) {
   return (
-    <Select items={items} value={value} onValueChange={(next) => typeof next === "string" && onChange(next)}>
-      <SelectTrigger id={id} className="max-w-full min-w-48">
+    <Select
+      items={items}
+      value={value}
+      // FIXME: Base UI resets the value itself, for no reason of the user's, when the chosen item leaves the list
+      onValueChange={(next, { reason }) => typeof next === "string" && reason !== "none" && onChange(next)}
+    >
+      <SelectTrigger id={id} aria-invalid={isInvalid || undefined} className={cn("max-w-full min-w-48", className)}>
         <SelectValue />
       </SelectTrigger>
       <SelectContent>

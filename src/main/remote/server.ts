@@ -29,7 +29,7 @@ import {
   REMOTE_PRE_READY_MAX_BYTES,
   REMOTE_PROTOCOL_VERSION,
   REMOTE_SEALED_FRAME_BYTES,
-  RemoteFeature,
+  type RemoteFeature,
 } from "../../shared/remote.ts"
 import { AppConnections } from "../apps/AppConnections.ts"
 import { dispatchHere } from "../environments/route.ts"
@@ -120,7 +120,7 @@ const forward = (port: number, request: IncomingMessage, response: ServerRespons
   pipeline(request, upstream, ignoreStreamEnd)
 }
 
-const make = Effect.gen(function* () {
+const make = Effect.fnUntraced(function* (features: ReadonlyArray<RemoteFeature>) {
   const access = yield* RemoteAccess
   const apps = yield* AppConnections
   const broadcast = yield* PushBroadcast
@@ -135,7 +135,7 @@ const make = Effect.gen(function* () {
     call: (raw) => dispatchHere(raw, null),
     subscribe: broadcast.subscribe,
     environment: access.identity,
-    features: RemoteFeature,
+    features,
     remote: true,
   })
   const sockets = new Set<WebSocket>()
@@ -360,4 +360,4 @@ const make = Effect.gen(function* () {
   )
 })
 
-export const layer = Layer.effectDiscard(make)
+export const layer = (features: ReadonlyArray<RemoteFeature>) => Layer.effectDiscard(make(features))

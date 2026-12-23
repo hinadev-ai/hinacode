@@ -1,6 +1,6 @@
 import { create } from "zustand"
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware"
-import type { Attachment, LineComment, RaceContender } from "../../shared/domain.ts"
+import type { Attachment, LineComment, RaceContender, RunsOn } from "../../shared/domain.ts"
 import { formatReplyQuote, type ReplyQuote } from "../lib/replyQuote.ts"
 import { storedEntries, storedThreadEntry, threadPartitionedStorage, withForeignEntries } from "../lib/threadStorage.ts"
 import { windowRole } from "../lib/windowEntry.ts"
@@ -15,6 +15,7 @@ export interface Draft {
   readonly comments: ReadonlyArray<LineComment>
   readonly quotes: ReadonlyArray<ReplyQuote>
   readonly raceContenders: ReadonlyArray<RaceContender>
+  readonly runOn?: RunsOn | undefined
 }
 
 const notStored: StateStorage = { getItem: () => null, setItem: () => undefined, removeItem: () => undefined }
@@ -95,6 +96,7 @@ export const hasContent = (draft: Draft) =>
 
 interface DraftsState {
   readonly byThreadId: Readonly<Record<string, Draft>>
+  readonly placing: Readonly<Record<string, Draft>>
   readonly setText: (threadId: string, text: string) => void
   readonly appendText: (threadId: string, text: string) => void
   readonly appendBlock: (threadId: string, block: string) => void
@@ -103,6 +105,7 @@ interface DraftsState {
   readonly removeAttachment: (threadId: string, attachmentId: string) => void
   readonly replaceAttachment: (threadId: string, attachmentId: string, next: Attachment) => void
   readonly setWorkspace: (threadId: string, workspace: Draft["workspace"]) => void
+  readonly setRunOn: (threadId: string, runOn: RunsOn | undefined) => void
   readonly addComment: (threadId: string, comment: LineComment) => void
   readonly updateComment: (threadId: string, commentId: string, body: string) => void
   readonly removeComment: (threadId: string, commentId: string) => void
@@ -111,6 +114,7 @@ interface DraftsState {
   readonly toggleRaceContender: (threadId: string, contender: RaceContender) => void
   readonly removeRaceContender: (threadId: string, contender: RaceContender) => void
   readonly take: (threadId: string) => Draft
+  readonly place: <T>(threadId: string, sent: Draft, work: () => Promise<T>) => Promise<T>
   readonly restore: (
     threadId: string,
     draft: Omit<Draft, "raceContenders"> & { readonly raceContenders?: Draft["raceContenders"] },
@@ -125,10 +129,30 @@ const withDraft = (byThreadId: Readonly<Record<string, Draft>>, threadId: string
     draft.workspace === null &&
     draft.comments.length === 0 &&
     draft.quotes.length === 0 &&
-    draft.raceContenders.length === 0
+    draft.raceContenders.length === 0 &&
+    draft.runOn === undefined
     ? rest
     : { ...rest, [threadId]: draft }
 }
+
+const joined = (
+  sent: Omit<Draft, "raceContenders"> & { readonly raceContenders?: Draft["raceContenders"] },
+  draft: Draft,
+): Draft => ({
+  text: [sent.text, draft.text].filter((text) => text !== "").join("\n"),
+  attachments: [...sent.attachments, ...draft.attachments],
+  workspace: draft.workspace ?? sent.workspace,
+  comments: [...sent.comments, ...draft.comments],
+  quotes: [...sent.quotes, ...draft.quotes],
+  raceContenders: [...(sent.raceContenders ?? []), ...draft.raceContenders],
+  ...((draft.runOn ?? sent.runOn) && { runOn: draft.runOn ?? sent.runOn }),
+})
+
+const withPlacing = ({ byThreadId, placing }: Pick<DraftsState, "byThreadId" | "placing">) =>
+  Object.entries(placing).reduce(
+    (drafts, [threadId, sent]) => withDraft(drafts, threadId, joined(sent, drafts[threadId] ?? emptyDraft)),
+    byThreadId,
+  )
 
 const restoredDrafts = (persisted: unknown): Record<string, Draft> => {
   const stored: unknown = (persisted as { byThreadId?: unknown } | undefined)?.byThreadId
@@ -151,6 +175,7 @@ export const useDrafts = create<DraftsState>()(
 
       return {
         byThreadId: {},
+        placing: {},
         setText: (threadId, text) => update(threadId, (draft) => ({ ...draft, text })),
         appendText: (threadId, text) =>
           update(threadId, (draft) => ({
@@ -175,6 +200,7 @@ export const useDrafts = create<DraftsState>()(
             ...draft,
             attachments: draft.attachments.map((attachment) => (attachment.id === attachmentId ? next : attachment)),
           })),
+        setRunOn: (threadId, runOn) => update(threadId, (draft) => ({ ...draft, runOn })),
         setWorkspace: (threadId, workspace) => update(threadId, (draft) => ({ ...draft, workspace })),
         addComment: (threadId, comment) =>
           update(threadId, (draft) => ({ ...draft, comments: [...draft.comments, comment] })),
@@ -216,22 +242,22 @@ export const useDrafts = create<DraftsState>()(
           update(threadId, () => emptyDraft)
           return draft
         },
-        restore: (threadId, sent) =>
-          update(threadId, (draft) => ({
-            text: [sent.text, draft.text].filter((text) => text !== "").join("\n"),
-            attachments: [...sent.attachments, ...draft.attachments],
-            workspace: draft.workspace ?? sent.workspace,
-            comments: [...sent.comments, ...draft.comments],
-            quotes: [...sent.quotes, ...draft.quotes],
-            raceContenders: [...(sent.raceContenders ?? []), ...draft.raceContenders],
-          })),
+        place: async (threadId, sent, work) => {
+          set(({ placing }) => ({ placing: { ...placing, [threadId]: sent } }))
+          try {
+            return await work()
+          } finally {
+            set(({ placing: { [threadId]: _placed, ...placing } }) => ({ placing }))
+          }
+        },
+        restore: (threadId, sent) => update(threadId, (draft) => joined(sent, draft)),
         discard: (threadId) => update(threadId, () => emptyDraft),
       }
     },
     {
       name: STORAGE_KEY,
       storage: createJSONStorage(() => storage ?? notStored),
-      partialize: (state) => ({ byThreadId: state.byThreadId }),
+      partialize: (state) => ({ byThreadId: withPlacing(state) }),
       merge: (persisted, current) => ({ ...current, byThreadId: restoredDrafts(persisted) }),
     },
   ),

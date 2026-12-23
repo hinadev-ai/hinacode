@@ -5,11 +5,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
-import { Effect, Layer, ManagedRuntime, Schema, Stream } from "effect"
+import { Deferred, Effect, Layer, ManagedRuntime, Schema, Stream } from "effect"
 import { SqlClient } from "effect/sql"
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest"
-import { unlistedModel } from "../../shared/agent.ts"
-import type { ExperimentalSettings } from "../../shared/domain.ts"
+import { type AgentEvent, unlistedModel } from "../../shared/agent.ts"
+import { isThreadBusy, type ExperimentalSettings } from "../../shared/domain.ts"
 import { RPC_CHANNEL } from "../../shared/channels.ts"
 import {
   PushEvent,
@@ -26,6 +26,7 @@ import { OpencodeProvider } from "../agents/opencode/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
 import { SakanaProvider } from "../agents/sakana/index.ts"
+import { GrokProvider } from "../agents/grok/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import type { AgentProvider } from "../agents/provider.ts"
 import { registerIpc } from "../ipc.ts"
@@ -94,6 +95,7 @@ const providers = Layer.mergeAll(
   Layer.succeed(PiProvider, provider("pi")),
   Layer.succeed(AntigravityProvider, provider("antigravity")),
   Layer.succeed(SakanaProvider, provider("sakana")),
+  Layer.succeed(GrokProvider, provider("grok")),
 )
 
 const makeCloudEvents = () => {
@@ -123,7 +125,49 @@ const makeCloudEvents = () => {
   )
 }
 
-const makeCloud = (dbPath: string) => makeTestAppLayer(dbPath, { providers, events: makeCloudEvents() })
+const answers: Array<unknown> = []
+const requestOf = (threadId: string, prompt: string): AgentEvent | undefined => {
+  const base = { threadId, provider: "claude" as const }
+  if (prompt.includes("Ask where")) {
+    const question = { id: "q", header: "Deploy", question: "Which target?", multiSelect: false, allowsText: true }
+    const options = [{ label: "Staging", description: "" }]
+    return {
+      type: "question_requested",
+      request: { ...base, id: "target", questions: [{ ...question, secret: false, options }] },
+    }
+  }
+  return prompt.includes("Ask to build")
+    ? {
+        type: "approval_requested",
+        request: { ...base, id: "build", kind: "command", title: "Build", detail: "make" },
+      }
+    : undefined
+}
+
+const turns = new Map<string, Deferred.Deferred<void>>()
+const askingProvider: AgentProvider = {
+  ...provider("claude"),
+  runTurn: ({ threadId, prompt }) => {
+    const request = requestOf(threadId, prompt)
+    if (request === undefined) return Stream.empty
+    const stopped = Deferred.makeUnsafe<void>()
+    turns.set(threadId, stopped)
+    return Stream.concat(Stream.make(request), Stream.drain(Stream.fromEffect(Deferred.await(stopped))))
+  },
+  interrupt: (threadId) =>
+    Effect.suspend(() => {
+      const turn = turns.get(threadId)
+      return turn === undefined ? Effect.void : Effect.asVoid(Deferred.succeed(turn, undefined))
+    }),
+  respondApproval: (id, decision) => Effect.sync(() => answers.push({ id, decision }) > 0),
+  respondQuestion: (id, given) => Effect.sync(() => void answers.push({ id, given })),
+}
+
+const makeCloud = (dbPath: string) =>
+  makeTestAppLayer(dbPath, {
+    providers: Layer.merge(providers, Layer.succeed(ClaudeProvider, askingProvider)),
+    events: makeCloudEvents(),
+  })
 const makeDesktop = (dbPath: string) => makeTestAppLayer(dbPath, { providers })
 type Runtime = ManagedRuntime.ManagedRuntime<Layer.Success<ReturnType<typeof makeDesktop>>, unknown>
 
@@ -557,6 +601,118 @@ const callAsApp = async (runtime: Runtime, name: string, args: Record<string, un
     await client.close()
   }
 }
+
+describe("a bot with threads on another machine", () => {
+  let bot = ""
+  let secondBot = ""
+
+  beforeAll(async () => {
+    const first = result(await invoke("projects.createBot", { name: "Conductor", purpose: "" }))
+    const second = result(await invoke("projects.createBot", { name: "Other", purpose: "" }, cloudId))
+    bot = result(await invoke("threads.draft", { projectId: first.id })).id
+    secondBot = result(await invoke("threads.draft", { projectId: second.id })).id
+  })
+
+  const listedBy = async (args: Record<string, unknown>) =>
+    JSON.parse((await callAs(desktop, bot, "list_threads", args)).text) as Array<{ id: string; machine?: unknown }>
+
+  test("lists them for every project and for the project of the same repository", async () => {
+    const machine = { id: cloudId, name: "cloud" }
+    expect(await listedBy({ scope: "all" })).toContainEqual(expect.objectContaining({ id: cloudThread, machine }))
+    expect(await listedBy({ project: desktopProject })).toContainEqual(
+      expect.objectContaining({ id: cloudThread, machine }),
+    )
+    expect((await listedBy({})).map(({ id }) => id)).not.toContain(cloudThread)
+  })
+
+  test("reads, waits for, sends to, queues on, stops, settles and reopens one", async () => {
+    expect((await callAs(desktop, bot, "read_thread", { threadId: cloudThread })).text).toContain(
+      "hello from the cloud",
+    )
+    expect((await callAs(desktop, bot, "wait_for_thread", { threadId: cloudThread })).isError).toBe(false)
+    const target = { threadId: cloudThread }
+    for (const [name, args] of [
+      ["send_to_thread", { ...target, prompt: "from the bot" }],
+      ["stop_thread", target],
+      ["send_to_thread", { ...target, prompt: "later", mode: "queue" }],
+      ["stop_thread", target],
+    ] as const)
+      expect(await callAs(desktop, bot, name, args)).toMatchObject({ isError: false })
+
+    const settledAt = async () => (await cloud.runPromise(Threads.use((threads) => threads.get(cloudThread)))).settledAt
+    await vi.waitFor(async () =>
+      expect(await callAs(desktop, bot, "manage_thread", { ...target, action: "settle" })).toMatchObject({
+        isError: false,
+      }),
+    )
+    expect(await settledAt()).not.toBeNull()
+    expect(await callAs(desktop, bot, "manage_thread", { ...target, action: "reopen" })).toMatchObject({
+      isError: false,
+    })
+    expect(await settledAt()).toBeNull()
+  })
+
+  test("answers its approval and question, queues behind its turn, and archives it", async () => {
+    const worker = result(await invoke("threads.create", { projectId: cloudProject, accessMode: "supervised" })).id
+    const target = { threadId: worker }
+    const succeeds = async (name: string, args: Record<string, unknown>) => {
+      const answer = await callAs(desktop, bot, name, { ...target, ...args })
+      if (answer.isError) throw new Error(answer.text)
+    }
+    const there = () => cloud.runPromise(Threads.use((threads) => threads.get(worker)))
+    const reads = (text: string) =>
+      vi.waitFor(async () => expect((await callAs(desktop, bot, "read_thread", target)).text).toContain(text))
+
+    await succeeds("send_to_thread", { prompt: "Ask to build" })
+    await reads("request_id: build")
+    await succeeds("respond_to_thread", { kind: "approval", requestId: "build", decision: "allow" })
+    await succeeds("stop_thread", {})
+    await vi.waitFor(async () => expect(isThreadBusy((await there()).status)).toBe(false))
+    await succeeds("send_to_thread", { prompt: "Ask where" })
+    await reads("request_id: target")
+    await succeeds("respond_to_thread", { kind: "question", requestId: "target", answers: { q: ["Staging"] } })
+    expect(answers).toMatchObject([
+      { id: "build", decision: "allow" },
+      { id: "target", given: { q: ["Staging"] } },
+    ])
+
+    await succeeds("send_to_thread", { prompt: "Then this", mode: "queue" })
+    expect((await there()).queue).toMatchObject([{ text: "Then this" }])
+    await succeeds("stop_thread", {})
+    await vi.waitFor(async () => {
+      await callAs(desktop, bot, "manage_thread", { ...target, action: "archive" })
+      expect((await there()).status).toBe("archived")
+    })
+    await cloud.runPromise(Threads.use((threads) => threads.remove(worker)))
+  })
+
+  test("links one to an item, and refuses a thread no machine has", async () => {
+    const saved = await callAs(desktop, bot, "save_bot_item", { title: "Cloud work", targetThreadId: cloudThread })
+    expect(saved.isError).toBe(false)
+    expect((await callAs(desktop, bot, "list_bot_items")).text).toContain(cloudThread)
+    const unknown = await callAs(desktop, bot, "save_bot_item", { title: "Nothing", targetThreadId: "nowhere" })
+    expect(unknown).toEqual({ isError: true, text: "Thread nowhere does not exist." })
+  })
+
+  test("on a cloud renames a desktop thread through the hub, but cannot change its access", async () => {
+    const worker = result(await invoke("threads.create", { projectId: desktopProject, accessMode: "supervised" })).id
+    const there = () => desktop.runPromise(Threads.use((threads) => threads.get(worker)))
+    const manage = (args: Record<string, unknown>) =>
+      callAs(cloud, secondBot, "manage_thread", { threadId: worker, ...args })
+
+    expect(await manage({ action: "rename", title: "Renamed" })).toMatchObject({ isError: false })
+    expect(await manage({ action: "switch_model", accessMode: "full" })).toEqual({
+      isError: true,
+      text: "Only a machine paired with that thread's machine can change its access. Try it from the desktop.",
+    })
+    expect(await there()).toMatchObject({ title: "Renamed", accessMode: "supervised" })
+    await desktop.runPromise(Threads.use((threads) => threads.remove(worker)))
+  })
+
+  test("cannot reach another machine's bot", async () => {
+    expect((await callAs(desktop, bot, "send_to_thread", { threadId: secondBot, prompt: "x" })).isError).toBe(true)
+  })
+})
 
 describe("an app connected to one machine", () => {
   test("lists the projects and threads of the other machines, named by machine", async () => {

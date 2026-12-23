@@ -13,6 +13,7 @@ import { m } from "../paraglide/messages.js"
 import { getLocale } from "../paraglide/runtime.js"
 import { ArtifactPreviewThumb } from "./ArtifactPreviewThumb.tsx"
 import { Highlighted } from "./FindHighlight.tsx"
+import { ShimmerText } from "./ShimmerText.tsx"
 
 type ToolCall = Extract<MessagePart, { type: "tool_call" }>
 
@@ -94,7 +95,7 @@ function CardMeta({ kind, publishing, version }: { kind: ArtifactKind; publishin
       <span>{kindLabels[kind]()}</span>
       {(publishing || version !== null) && <span aria-hidden>·</span>}
       {publishing ? (
-        <span className="text-shimmer">{m.artifact_card_publishing()}</span>
+        <ShimmerText as="span" text={m.artifact_card_publishing()} />
       ) : (
         version !== null && <span className="tabular-nums">{m.artifacts_version({ version })}</span>
       )}

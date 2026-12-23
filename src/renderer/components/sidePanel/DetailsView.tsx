@@ -24,6 +24,8 @@ import {
   worktreeCheckoutStateAtom,
 } from "../../lib/rpc.ts"
 import { m } from "../../paraglide/messages.js"
+import { useDrafts } from "../../stores/drafts.ts"
+import { useMessages } from "../../stores/messages.ts"
 import { useWorktrees } from "../../stores/worktrees.ts"
 import { ThreadPorts } from "../ThreadPorts.tsx"
 import { pullRequestStatusLabel } from "../ThreadPullRequests.tsx"
@@ -95,8 +97,17 @@ function RootWorkspace({ thread, canReveal }: { thread: Thread; canReveal: boole
   const projects = useAtomValue(projectsAtom)
   const project = AsyncResult.getOrElse(projects, () => []).find((candidate) => candidate.id === thread.projectId)
   const folder = project && threadFolder(project, thread.id)
+  const plansWorktree = useDrafts((state) => {
+    const draft = state.byThreadId[thread.id]
+    return draft !== undefined && (draft.workspace?.mode === "worktree" || draft.raceContenders.length > 0)
+  })
+  const unstarted = useMessages((state) => {
+    const history = state.byThread[thread.id]
+    return history?.status === "ready" && history.messages.length === 0
+  })
 
   if (project?.kind === "chats") return folder && canReveal ? <RevealButton path={folder} /> : null
+  if (plansWorktree && unstarted) return <p className="text-sm">{m.panel_workspace_new_worktree()}</p>
   return (
     <div className="flex flex-col gap-2">
       <p className="text-sm">{m.panel_workspace_root()}</p>

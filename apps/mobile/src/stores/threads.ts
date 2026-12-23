@@ -1,4 +1,5 @@
 import type { RpcRequest } from "@shared/contract.ts"
+import { earlierRunIds } from "@shared/routineRuns.ts"
 import { inboxGroup, rowState } from "@shared/threadStatus.ts"
 import { create } from "zustand"
 import { isThreadBusy, type Project, type Thread, type Worktree } from "@shared/domain.ts"
@@ -183,8 +184,12 @@ const inboxGroupOf = (thread: Thread) => inboxGroup(rowState(thread.status, fals
 export const inboxThreads = (threads: readonly Thread[]) =>
   threads.filter((thread) => thread.pinnedAt === null && inboxGroupOf(thread) === "ready").sort(newestFirst)
 
-export const settledThreads = (threads: readonly Thread[]) =>
-  threads.filter((thread) => thread.pinnedAt === null && inboxGroupOf(thread) === "settled").sort(newestFirst)
+export const settledThreads = (threads: readonly Thread[]) => {
+  const earlierRuns = earlierRunIds(threads)
+  return threads
+    .filter((thread) => thread.pinnedAt === null && inboxGroupOf(thread) === "settled" && !earlierRuns.has(thread.id))
+    .sort(newestFirst)
+}
 
 export const archivedThreads = (threads: readonly Thread[]) =>
   threads.filter((thread) => thread.status === "archived").sort(newestFirst)

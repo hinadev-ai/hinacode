@@ -161,6 +161,7 @@ export class Threads extends Context.Service<
   Threads,
   {
     readonly list: Effect.Effect<ReadonlyArray<Thread>, PersistenceError>
+    readonly sidechats: Effect.Effect<ReadonlyArray<Thread>, PersistenceError>
     readonly listByRace: (raceId: string) => Effect.Effect<ReadonlyArray<Thread>, PersistenceError>
     readonly setRaceId: (id: string, raceId: string | null) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly onAccount: (accountId: string) => Effect.Effect<ReadonlyArray<Thread>, PersistenceError>
@@ -184,6 +185,7 @@ export class Threads extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<string>, PersistenceError | NotFoundError | FolderMissingError | CommandError>
     readonly started: (id: string) => Effect.Effect<boolean, PersistenceError>
     readonly draft: (input: DraftThread) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError>
+    readonly whilePlacing: <A, E, R>(id: string, effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
     readonly latestActive: (projectId: string) => Effect.Effect<Option.Option<Thread>, PersistenceError>
     readonly latestActiveOrDraft: (
       input: DraftThread,
@@ -212,6 +214,7 @@ export class Threads extends Context.Service<
       Option.Option<Thread>,
       E | PersistenceError | NotFoundError | CommandError | WorktreeBusyError | ThreadBusyError
     >
+    readonly adopt: (thread: Thread) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly unarchive: (id: string) => Effect.Effect<Thread, ArchiveError>
     readonly settle: (id: string) => Effect.Effect<Thread, PersistenceError | NotFoundError | ThreadBusyError>
     readonly settleIf: (
@@ -304,6 +307,12 @@ const make = Effect.gen(function* () {
     execute: () =>
       sql`SELECT * FROM thread WHERE side_of IS NULL AND ${sql.in("provider", [...ProviderId.literals])} ORDER BY project_id, sort_index`,
   })
+  const findSidechats = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: ThreadRow,
+    execute: () =>
+      sql`SELECT * FROM thread WHERE side_of IS NOT NULL AND ${sql.in("provider", [...ProviderId.literals])} ORDER BY created_at`,
+  })
   const findByRace = SqlSchema.findAll({
     Request: Schema.String,
     Result: ThreadRow,
@@ -319,11 +328,15 @@ const make = Effect.gen(function* () {
     Result: ThreadRow,
     execute: (id) => sql`SELECT * FROM thread WHERE id = ${id}`,
   })
+  const placing = new Set<string>()
   const findDraft = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: ThreadRow,
-    execute: (projectId) =>
-      sql`SELECT * FROM thread WHERE project_id = ${projectId} AND status = 'draft' AND created_by = 'user' ORDER BY created_at DESC LIMIT 1`,
+    execute: (projectId) => sql`
+      SELECT * FROM thread
+      WHERE ${sql.and([sql`project_id = ${projectId} AND status = 'draft' AND created_by = 'user'`, ...[...placing].map((id) => sql`id != ${id}`)])}
+      ORDER BY created_at DESC LIMIT 1
+    `,
   })
   const findLatestActive = SqlSchema.findOneOption({
     Request: Schema.String,
@@ -541,6 +554,13 @@ const make = Effect.gen(function* () {
 
   const draft = (input: DraftThread) => writeDraft(input).pipe(drafting.withPermits(1))
 
+  const whilePlacing = <A, E, R>(id: string, effect: Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => placing.add(id)),
+      () => effect,
+      () => Effect.sync(() => placing.delete(id)),
+    )
+
   const latestActive = (projectId: string) =>
     findLatestActive(projectId).pipe(Effect.mapError(persistence("threads.latestActive")))
 
@@ -670,6 +690,32 @@ const make = Effect.gen(function* () {
       )
       const created = yield* findSidechat(parentId).pipe(Effect.mapError(persistence("threads.sidechat")))
       return Option.getOrElse(created, () => thread)
+    })
+
+  const adopt = (moved: Thread) =>
+    Effect.gen(function* () {
+      const failed = persistence("threads.adopt")
+      const isHere = (id: string | null) =>
+        id === null ? Effect.succeed(false) : findById(id).pipe(Effect.map(Option.isSome), Effect.mapError(failed))
+      const { next } = yield* nextSortIndex(moved.projectId).pipe(Effect.mapError(failed))
+      const thread: Thread = {
+        ...moved,
+        accountId: null,
+        providerSessionId: null,
+        forkedFrom: null,
+        sideOf: (yield* isHere(moved.sideOf)) ? moved.sideOf : null,
+        parentId: (yield* isHere(moved.parentId)) ? moved.parentId : null,
+        raceId: null,
+        status: moved.status === "archived" ? "archived" : "idle",
+        usageLimit: null,
+        sortIndex: next,
+        snoozedUntil: null,
+        scheduled: moved.scheduled.filter(({ failure }) => failure !== undefined),
+      }
+      const row = yield* encodeRow(thread).pipe(Effect.mapError(failed))
+      yield* sql`INSERT INTO thread ${sql.insert(row)}`.pipe(Effect.mapError(failed))
+      yield* syncChatFolder(thread, true)
+      return yield* get(thread.id)
     })
 
   const rebaseSidechat = (id: string, parent: Thread, forkPoint: ForkPoint | null) =>
@@ -1180,6 +1226,7 @@ const make = Effect.gen(function* () {
       Effect.catch((error) =>
         Effect.gen(function* () {
           yield* Effect.logWarning("could not restore an archived thread's worktree", error)
+          yield* sql`UPDATE worktree SET archived_head = NULL WHERE id = ${worktreeId}`
           const { branch } = yield* worktrees.get(worktreeId)
           yield* events.publish({ type: "worktree.setupNotice", id: worktreeId, branch, notice: "restoreFailed" })
         }),
@@ -1261,7 +1308,11 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const thread = yield* get(id)
       if (options?.removeWorktree) yield* removeOwnWorktree(thread)
-      yield* sql`DELETE FROM thread WHERE id = ${id}`.pipe(Effect.mapError(persistence("threads.delete")))
+      yield* sql`UPDATE bot_item SET target_thread_id = NULL WHERE target_thread_id = ${id}`.pipe(
+        Effect.andThen(sql`DELETE FROM thread WHERE id = ${id}`),
+        sql.withTransaction,
+        Effect.mapError(persistence("threads.delete")),
+      )
       yield* syncChatFolder(thread, false)
       yield* scratch.remove(id)
       yield* secrets.clearUnder(threadSecretPrefix(id))
@@ -1281,6 +1332,7 @@ const make = Effect.gen(function* () {
 
   return Threads.of({
     list: findAll(undefined).pipe(Effect.mapError(persistence("threads.list"))),
+    sidechats: findSidechats(undefined).pipe(Effect.mapError(persistence("threads.sidechats"))),
     listByRace: (raceId) => findByRace(raceId).pipe(Effect.mapError(persistence("threads.listByRace"))),
     setRaceId,
     onAccount: (accountId) => findOnAccount(accountId).pipe(Effect.mapError(persistence("threads.onAccount"))),
@@ -1289,11 +1341,13 @@ const make = Effect.gen(function* () {
     update,
     writes: Effect.map(PubSub.subscribe(written), Stream.fromSubscription),
     fork,
+    adopt,
     sidechat,
     sidechatOf: (parentId: string) => findSidechat(parentId).pipe(Effect.mapError(persistence("threads.sidechatOf"))),
     rebaseSidechat,
     started,
     draft,
+    whilePlacing,
     latestActive,
     latestActiveOrDraft,
     promoteDraft,

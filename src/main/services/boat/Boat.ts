@@ -32,6 +32,7 @@ interface BoatSandbox {
   readonly labels: Readonly<Record<string, string>>
   readonly type: string
   readonly subdomain: string
+  readonly holdsCreatorLogins: boolean | null
 }
 
 export interface BoatCreateOptions {
@@ -84,6 +85,7 @@ const SandboxObject = Schema.Struct({
   labels: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.String))),
   type: Schema.optional(Schema.NullOr(Schema.String)),
   subdomain: Schema.optional(Schema.NullOr(Schema.String)),
+  holdsCreatorLogins: Schema.optional(Schema.NullOr(Schema.Boolean)),
 })
 
 const EnvironmentsResponse = Schema.Struct({
@@ -176,6 +178,9 @@ const ErrorEnvelope = Schema.Struct({
       details: Schema.optional(Schema.Unknown),
     }),
   ),
+  window: Schema.optional(Schema.Literals(["minute", "hour", "day"])),
+  limit: Schema.optional(Schema.Number),
+  retryAfterSeconds: Schema.optional(Schema.Number),
   requestId: Schema.optional(Schema.String),
   requiredPlanDollars: Schema.optional(Schema.Number),
 })
@@ -238,6 +243,7 @@ const toBoatSandbox = (value: typeof SandboxObject.Type): BoatSandbox => ({
   labels: value.labels ?? {},
   type: value.type ?? "",
   subdomain: value.subdomain ?? "",
+  holdsCreatorLogins: value.holdsCreatorLogins ?? null,
 })
 
 const clampTimeout = (seconds: number) => Math.min(600, Math.max(1, Math.round(seconds)))
@@ -257,6 +263,24 @@ const BILLING_CODES = new Set([
   "account_frozen",
   "subscription_required",
 ])
+
+const inWords = (seconds: number) =>
+  seconds < 60
+    ? "in under a minute"
+    : seconds < 5400
+      ? `in ${Math.ceil(seconds / 60)} min`
+      : `in ${Math.ceil(seconds / 3600)} h`
+
+const refusedStart = (code: string | undefined, envelope: typeof ErrorEnvelope.Type | undefined) => {
+  if (code === "limit_reached")
+    return "Your boat plan runs no more sandboxes at once. Stop one, or raise the plan at boat.dev."
+  if (code === "rate_limited" && envelope?.window !== undefined) {
+    const allowed = envelope.limit === undefined ? "its" : `all ${envelope.limit}`
+    const again = envelope.retryAfterSeconds === undefined ? "later" : inWords(envelope.retryAfterSeconds)
+    return `Your boat account used ${allowed} sandbox starts for this ${envelope.window}. Try again ${again}.`
+  }
+  return "boat rate limited the request. Wait a moment and try again."
+}
 
 const errorOf = (status: number, body: string, sandboxId: string | undefined) => {
   const decoded = decodeErrorEnvelope(body)
@@ -286,8 +310,7 @@ const errorOf = (status: number, body: string, sandboxId: string | undefined) =>
           ? `Your boat plan does not include this. Upgrade it at boat.dev.${suffix}`
           : `Your boat plan does not include this. It needs the $${envelope.requiredPlanDollars} plan or higher at boat.dev.${suffix}`,
     })
-  if (status === 429)
-    return new BoatError({ message: `boat rate limited the request. Wait a moment and try again.${suffix}` })
+  if (status === 429) return new BoatError({ message: `${refusedStart(rawCode, envelope)}${suffix}` })
   if (status >= 500) return new BoatError({ message: `boat is unavailable right now (HTTP ${status}).${suffix}` })
   return new BoatError({ message: `boat: request failed (HTTP ${status}, code ${code}).${suffix}` })
 }
@@ -825,6 +848,10 @@ export const boatClient = (input: {
 
 export type BoatClient = ReturnType<typeof boatClient>
 
+interface BoatOptions {
+  readonly pollSeconds?: number
+}
+
 export class Boat extends Context.Service<
   Boat,
   {
@@ -833,7 +860,7 @@ export class Boat extends Context.Service<
   }
 >()("hinacode/Boat") {}
 
-const make = (env: Readonly<Record<string, string | undefined>>) =>
+const make = (env: Readonly<Record<string, string | undefined>>, options: BoatOptions) =>
   Effect.gen(function* () {
     const secrets = yield* Secrets
 
@@ -855,7 +882,9 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
     const baseUrlRaw = env["BOAT_API_BASE"]
     const baseUrl = baseUrlRaw !== undefined && baseUrlRaw.length > 0 ? baseUrlRaw : "https://boat.dev/api/v1"
 
-    const client = Effect.map(resolveApiKey, (apiKey) => boatClient({ baseUrl, apiKey: Redacted.make(apiKey) }))
+    const client = Effect.map(resolveApiKey, (apiKey) =>
+      boatClient({ baseUrl, apiKey: Redacted.make(apiKey), ...options }),
+    )
 
     return Boat.of({ client, hostSandbox })
   })
@@ -873,4 +902,5 @@ const sandboxCliToken = (home: string | undefined) => {
   }
 }
 
-export const layer = (env: Readonly<Record<string, string | undefined>>) => Layer.effect(Boat, make(env))
+export const layer = (env: Readonly<Record<string, string | undefined>>, options: BoatOptions = {}) =>
+  Layer.effect(Boat, make(env, options))

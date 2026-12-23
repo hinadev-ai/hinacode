@@ -13,6 +13,7 @@ export const ProviderId = Schema.Literals([
   "pi",
   "antigravity",
   "sakana",
+  "grok",
 ])
 export type ProviderId = typeof ProviderId.Type
 
@@ -125,6 +126,23 @@ export const presetModels = (
   return preset.length === 0 || !picked.some((model) => model.id !== keep) ? listed : picked
 }
 
+export const shownModelIds = (listed: ReadonlyArray<string>, preset: ReadonlyArray<string>): ReadonlySet<string> => {
+  const isListed = new Set(listed)
+  const kept = preset.filter((id) => isListed.has(id))
+  return new Set(kept.length === 0 ? listed : kept)
+}
+
+export const togglePreset = (
+  listed: ReadonlyArray<string>,
+  preset: ReadonlyArray<string>,
+  id: string,
+  show: boolean,
+): ReadonlyArray<string> => {
+  const shown = shownModelIds(listed, preset)
+  const next = listed.filter((other) => (other === id ? show : shown.has(other)))
+  return next.length === listed.length ? [] : next
+}
+
 export const AgentCommand = Schema.Struct({
   trigger: Schema.Literals(["/", "$"]),
   name: Schema.String,
@@ -156,6 +174,7 @@ export const ApprovalRequest = Schema.Struct({
   detail: Schema.String,
   input: Schema.optional(Schema.Unknown),
   sessionScope: Schema.optional(SessionScope),
+  allowForSession: Schema.optional(Schema.Boolean),
 })
 export type ApprovalRequest = typeof ApprovalRequest.Type
 
@@ -371,6 +390,22 @@ export const RUN_AGENT_TOOL = "run_agent"
 
 export const WAIT_AGENT_TOOL = "wait_agent"
 
+export const WAIT_CALL_TOOL = "wait_call"
+
+export const stillRunning = (tool: string, callId: string) =>
+  `${tool} is still running. Call ${WAIT_CALL_TOOL} with callId "${callId}" to keep waiting for its result. Do not call ${tool} again, and do not end your turn before it answers, because the call stops when the turn ends.`
+
+export const isStillRunning = (result: string) => /^\w+ is still running\. Call wait_call with callId "/.test(result)
+
+export const RUN_SCRIPT_TOOL = "run_script"
+
+export const RUN_SCRIPT_TIMEOUT_MINUTES = 4.5
+
+export const grantsForSession = (toolName: string) => ownToolName(toolName) !== RUN_SCRIPT_TOOL
+
+export const sessionDecision = (toolName: string, decision: ApprovalDecision): ApprovalDecision =>
+  decision === "allow_for_session" && !grantsForSession(toolName) ? "allow" : decision
+
 export const isRunAgentTool = (name: string) => ownToolName(name) === RUN_AGENT_TOOL
 
 export const PUBLISH_ARTIFACT_TOOL = "publish_artifact"
@@ -428,6 +463,13 @@ export const isVmHandOverTool = (name: string) => ownToolName(name) === VM_HAND_
 export const isCreateThreadTool = (name: string) => ownToolName(name) === CREATE_THREAD_TOOL
 
 export const createdThreadId = (result: string) => /^Created thread ([\w-]+)/.exec(result)?.[1] ?? null
+
+const SAVE_ROUTINE_TOOL = "save_routine"
+
+export const isSaveRoutineTool = (name: string) => ownToolName(name) === SAVE_ROUTINE_TOOL
+
+export const createdRoutineId = (result: string) =>
+  /^Created routine ".*" with id ([\w-]+)\. /s.exec(result)?.[1] ?? null
 
 export const toolArgument = (input: unknown, key: string): unknown => {
   if (!Predicate.isObject(input)) return undefined

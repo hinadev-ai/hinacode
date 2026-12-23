@@ -1,4 +1,5 @@
 import type { useNavigate } from "@tanstack/react-router"
+import type { RpcRequest } from "../../shared/contract.ts"
 import type { Project, Thread } from "../../shared/domain.ts"
 import { type Draft, emptyDraft, useDrafts } from "../stores/drafts.ts"
 import { useThreads } from "../stores/threads.ts"
@@ -36,6 +37,23 @@ export async function startThread(
 
 export async function moveDraft(thread: Thread, projectId: string, navigate: ReturnType<typeof useNavigate>) {
   await moveDraftTo(thread, await callPromise("threads.draft", { projectId }), navigate)
+}
+
+export async function placeDraft(
+  thread: Thread,
+  draft: Omit<RpcRequest<"threads.place">, "threadId">,
+  follow: { readonly isShown: () => boolean; readonly navigate: ReturnType<typeof useNavigate> },
+) {
+  const placed = await callPromise("threads.place", { threadId: thread.id, ...draft })
+  if (placed.thread.id !== thread.id) {
+    useThreads.getState().upsert(placed.thread)
+    const { byThreadId, setText } = useDrafts.getState()
+    setText(placed.thread.id, byThreadId[thread.id]?.text ?? "")
+    setText(thread.id, "")
+    if (follow.isShown())
+      await follow.navigate({ to: "/thread/$threadId", params: { threadId: placed.thread.id }, replace: true })
+  }
+  return placed
 }
 
 export async function moveDraftTo(thread: Thread, target: Thread, navigate: ReturnType<typeof useNavigate>) {

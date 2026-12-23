@@ -37,6 +37,7 @@ import { OpencodeProvider } from "./agents/opencode/index.ts"
 import { PiProvider } from "./agents/pi/index.ts"
 import { AntigravityProvider } from "./agents/antigravity/index.ts"
 import { SakanaProvider } from "./agents/sakana/index.ts"
+import { GrokProvider } from "./agents/grok/index.ts"
 import { MagpieProvider } from "./agents/magpie/index.ts"
 import { AgentError, type AgentProvider, type Wake } from "./agents/provider.ts"
 import { registerIpc } from "./ipc.ts"
@@ -334,6 +335,7 @@ const providers = Layer.mergeAll(
   Layer.succeed(PiProvider, scriptedProvider("pi")),
   Layer.succeed(AntigravityProvider, scriptedProvider("antigravity")),
   Layer.succeed(SakanaProvider, scriptedProvider("sakana")),
+  Layer.succeed(GrokProvider, scriptedProvider("grok")),
 )
 
 const makeLayer = (dbPath: string) => makeTestAppLayer(dbPath, { providers })
@@ -719,6 +721,25 @@ describe("projects, threads and settings over rpc", () => {
       invoke("threads.draft", { projectId: project.id }),
     ])
     expect(result(first).id).toBe(result(second).id)
+  })
+
+  test("New thread opens another draft while one is being placed", async () => {
+    const project = result(await invoke("projects.list", undefined))[0]!
+    const open = async () => result(await invoke("threads.draft", { projectId: project.id })).id
+    const placed = await open()
+    await runtime.runPromise(
+      Threads.Threads.use((threads) =>
+        threads.whilePlacing(
+          placed,
+          Effect.promise(async () => {
+            const other = await open()
+            expect(other).not.toBe(placed)
+            result(await invoke("threads.delete", { id: other, removeWorktree: false }))
+          }),
+        ),
+      ),
+    )
+    expect(await open()).toBe(placed)
   })
 
   test("a reused draft starts as the last new thread was set up", async () => {
@@ -1118,6 +1139,22 @@ describe("plan limits over rpc", () => {
       { provider: "pi", accountId: null, limits: null },
       { provider: "antigravity", accountId: null, limits: null },
       { provider: "sakana", accountId: null, limits: null },
+      { provider: "grok", accountId: null, limits: null },
+    ])
+
+    const refreshed = result(await invoke("limits.refresh", { provider: "claude", accountId: null }))
+    expect(refreshed.find((entry) => entry.provider === "claude" && entry.accountId === null)).toStrictEqual({
+      provider: "claude",
+      accountId: null,
+      limits: claudeLimits,
+    })
+
+    const providerRefreshed = result(await invoke("limits.refresh", { provider: "claude" }))
+    expect(
+      providerRefreshed.filter((entry) => entry.provider === "claude" && [null, personal.id].includes(entry.accountId)),
+    ).toStrictEqual([
+      { provider: "claude", accountId: null, limits: claudeLimits },
+      { provider: "claude", accountId: personal.id, limits: null },
     ])
   })
 })

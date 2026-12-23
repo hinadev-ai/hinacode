@@ -1,31 +1,39 @@
 import { useAtomRefresh, useAtomSet, useAtomValue } from "@effect/atom-react"
+import { Link } from "@tanstack/react-router"
 import { cn } from "cn"
 import { Cause } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { type FormEvent, startTransition, useActionState, useId, useState, useTransition } from "react"
 import type {
   Environment,
+  Project,
   Sandbox,
   SandboxAccount,
   SandboxAction,
+  SandboxKept,
   SandboxProvider,
   SandboxState,
 } from "../../../shared/domain.ts"
-import { environmentName, useClouds } from "../../lib/environments.ts"
+import { environmentName, environmentOf, useClouds } from "../../lib/environments.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
 import {
   actOnSandboxAtom,
   connectSandboxMachineAtom,
+  projectsAtom,
   sandboxAccountsAtom,
   sandboxKeySecret,
   saveSandboxSnapshotAtom,
+  updateSettingsAtom,
 } from "../../lib/rpc.ts"
+import { useSettings } from "../../lib/settings.ts"
+import { conjunctionFormat } from "../../lib/toolCall.ts"
 import { m } from "../../paraglide/messages.js"
+import { getLocale } from "../../paraglide/runtime.js"
+import { useThreads } from "../../stores/threads.ts"
 import { useUi } from "../../stores/ui.ts"
 import {
   type ConfiguredSandboxOptions,
   newSandboxSpec,
-  rememberSandboxSpec,
   sandboxCreateOf,
   SandboxOptions,
   SandboxProviderLabel,
@@ -46,7 +54,7 @@ import { Button } from "../ui/button.tsx"
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "../ui/field.tsx"
 import { Input } from "../ui/input.tsx"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx"
-import { rememberStartFrom } from "../BoatSpecFields.tsx"
+import { CloudThreadSettings } from "./CloudThreadSettings.tsx"
 import { SecretField } from "./IntegrationSettings.tsx"
 import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog.tsx"
 import { SettingsGroup, settingsGroupClass, SettingsPageAction } from "./SettingsSection.tsx"
@@ -92,16 +100,21 @@ export function SandboxSettings() {
   const hasSandboxes = accounts.some((account) => account?.status === "ready" && account.sandboxes.length > 0)
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-12">
       <SettingsPageAction>
         <RefreshButton />
       </SettingsPageAction>
-      {hasSandboxes && <SandboxFilterBar filter={filter} onChange={setFilter} />}
-      <div className="flex flex-col gap-12">
-        {accounts.map((account, index) => {
-          const provider = account?.provider ?? PROVIDERS[index]!
-          return <ProviderSection key={provider} provider={provider} account={account} filter={filter} />
-        })}
+      {accounts.some((account) => account?.provider === "boat" && account.status === "ready") && (
+        <CloudThreadSettings />
+      )}
+      <div className="flex flex-col gap-6">
+        {hasSandboxes && <SandboxFilterBar filter={filter} onChange={setFilter} />}
+        <div className="flex flex-col gap-12">
+          {accounts.map((account, index) => {
+            const provider = account?.provider ?? PROVIDERS[index]!
+            return <ProviderSection key={provider} provider={provider} account={account} filter={filter} />
+          })}
+        </div>
       </div>
     </div>
   )
@@ -283,6 +296,25 @@ const stateDot: Record<SandboxState, string> = {
   failed: "bg-destructive",
 }
 
+const workText = (kept: Extract<SandboxKept, { reason: "work" }>) =>
+  conjunctionFormat(getLocale()).format(
+    [
+      kept.uncommitted > 0 && m.sandboxes_work_files({ count: kept.uncommitted }),
+      kept.unpushed > 0 && m.sandboxes_work_commits({ count: kept.unpushed }),
+      kept.stashes > 0 && m.sandboxes_work_stashes({ count: kept.stashes }),
+    ].filter((text) => text !== false),
+  )
+
+const keptText = (kept: SandboxKept) =>
+  kept.reason === "failed"
+    ? m.sandboxes_kept_failed({ message: kept.message })
+    : m.sandboxes_kept_work({ work: workText(kept) })
+
+const deleteText = ({ environmentId, use }: Sandbox) => {
+  if (environmentId === null) return m.sandboxes_delete_body()
+  return use === "thread" ? m.sandboxes_delete_body_thread() : m.sandboxes_delete_body_machine()
+}
+
 const gigabytes = (mebibytes: number) => String(Number((mebibytes / 1024).toFixed(1)))
 
 const canStart = (state: SandboxState) => state === "stopped" || state === "paused"
@@ -327,6 +359,11 @@ function SandboxRow({ sandbox }: { sandbox: Sandbox }) {
             )}
             <SandboxPurpose sandbox={sandbox} />
           </span>
+          {sandbox.kept !== null && (
+            <span className="line-clamp-3 text-xs wrap-anywhere" title={keptText(sandbox.kept)}>
+              {keptText(sandbox.kept)}
+            </span>
+          )}
         </div>
         <div className="flex max-w-full flex-wrap items-center gap-2">
           {canStart(sandbox.state) && (
@@ -359,8 +396,29 @@ function SandboxRow({ sandbox }: { sandbox: Sandbox }) {
   )
 }
 
+function useThreadOn(environment: string | null) {
+  const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), (): ReadonlyArray<Project> => [])
+  const threads = useThreads((state) => state.byId)
+  if (environment === null) return undefined
+  const ids = new Set(projects.filter((project) => environmentOf(project) === environment).map(({ id }) => id))
+  return Object.values(threads).find((thread) => ids.has(thread.projectId))
+}
+
 function SandboxPurpose({ sandbox }: { sandbox: Sandbox }) {
   const clouds = useClouds()
+  const thread = useThreadOn(sandbox.use === "thread" ? sandbox.environmentId : null)
+  if (thread !== undefined) {
+    return (
+      <Link
+        to="/thread/$threadId"
+        params={{ threadId: thread.id }}
+        title={thread.title}
+        className="min-w-0 truncate rounded-xs underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {thread.title}
+      </Link>
+    )
+  }
   if (sandbox.environmentId !== null) {
     const name = environmentName(sandbox.environmentId, clouds)
     return (
@@ -411,10 +469,13 @@ function DeleteSandboxButton({
             <AlertDialogTitle className="wrap-anywhere">
               {m.sandboxes_delete_title({ name: sandbox.name })}
             </AlertDialogTitle>
-            <AlertDialogDescription>
-              {sandbox.environmentId === null ? m.sandboxes_delete_body() : m.sandboxes_delete_body_machine()}
-            </AlertDialogDescription>
+            <AlertDialogDescription>{deleteText(sandbox)}</AlertDialogDescription>
           </AlertDialogHeader>
+          {sandbox.kept?.reason === "work" && (
+            <p className="text-sm font-medium text-destructive">
+              {m.sandboxes_delete_work({ work: workText(sandbox.kept) })}
+            </p>
+          )}
           {error && (
             <p role="alert" className="text-sm text-destructive">
               {error}
@@ -434,6 +495,7 @@ function DeleteSandboxButton({
 
 function SaveSnapshotButton({ sandbox, disabled }: { sandbox: Sandbox; disabled: boolean }) {
   const save = useAtomSet(saveSandboxSnapshotAtom, { mode: "promise" })
+  const updateSettings = useAtomSet(updateSettingsAtom(null), { mode: "promise" })
   const [open, setOpen] = useState(false)
   const [name, setName] = useState("")
   const [error, setError] = useState<string | null>(null)
@@ -450,7 +512,7 @@ function SaveSnapshotButton({ sandbox, disabled }: { sandbox: Sandbox; disabled:
       setSaved(null)
       try {
         await save({ sandbox: { provider: sandbox.provider, id: sandbox.id }, name: snapshotName })
-        rememberStartFrom(snapshotName)
+        await updateSettings({ sandboxes: { snapshot: snapshotName } })
         setSaved(snapshotName)
       } catch (cause) {
         setError(errorMessage(cause))
@@ -522,7 +584,8 @@ function NewMachineForm({ options, onClose }: { options: ConfiguredSandboxOption
   const setAddProjectOpen = useUi((state) => state.setAddProjectOpen)
   const idPrefix = `sandbox-machine-${options.provider}`
   const [name, setName] = useState("")
-  const [spec, setSpec] = useState(() => newSandboxSpec(options, 1))
+  const { sandboxes } = useSettings(null)
+  const [spec, setSpec] = useState(() => newSandboxSpec(options, { ...sandboxes, autoStopHours: 1 }))
   const [error, setError] = useState<string | null>(null)
   const [added, setAdded] = useState<Environment | null>(null)
   const [pending, startConnect] = useTransition()
@@ -536,7 +599,6 @@ function NewMachineForm({ options, onClose }: { options: ConfiguredSandboxOption
       setAdded(null)
       try {
         setAdded(await connect({ create }))
-        rememberSandboxSpec(spec)
       } catch (cause) {
         setError(errorMessage(cause))
       }

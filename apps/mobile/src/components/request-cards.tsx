@@ -6,11 +6,12 @@ import type {
   QuestionRequest,
   SecretRequest,
 } from "@shared/agent.ts"
-import type { Thread } from "@shared/domain.ts"
+import type { Thread, Worktree } from "@shared/domain.ts"
 import { resetHasPassed, type UsageLimit } from "@shared/limits.ts"
+import { answerText } from "@shared/questions.ts"
 import { router } from "expo-router"
-import { type ReactNode, useState } from "react"
-import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native"
+import { type ReactNode, useRef, useState } from "react"
+import { Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, TextInput, View } from "react-native"
 import { Icon } from "@/components/icon"
 import { Disclosure, FadeIn, PressableScale, Rotate } from "@/components/motion"
 import { Button, CopyButton } from "@/components/ui"
@@ -20,9 +21,11 @@ import { useNow } from "@/hooks/use-now"
 import { useVmScreenServed } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
 import { approvalCommand } from "@/lib/approval-command"
+import type { AskingItem, WaitingSender } from "@/lib/bots"
 import { call } from "@/lib/connection"
 import { copy, locale } from "@/lib/copy"
 import { errorText } from "@/lib/error-text"
+import { logTail } from "@/lib/log-tail"
 import { motion } from "@/lib/motion"
 import { relativeTime } from "@/lib/relative-time"
 import {
@@ -221,7 +224,7 @@ export function ApprovalCard({
             placeholderTextColor={theme.textMuted}
             style={[styles.answer, { color: theme.text, backgroundColor: theme.surface, borderColor: theme.border }]}
           />
-          {moreShown && (
+          {moreShown && request.allowForSession !== false && (
             <Button
               testID="approval-allow-session"
               label={copy("mobile_chat_allow_session")}
@@ -434,7 +437,63 @@ export function InterruptedCallout({ thread, header }: { thread: Thread; header?
   )
 }
 
-export function QuestionCard({
+const SETUP_TAIL_LINES = 20
+const SETUP_TAIL_CHARS = 2000
+const ERROR_LINES = 6
+
+export function SetupFailedCallout({ worktree }: { worktree: Worktree }) {
+  const theme = useTheme()
+  const { busy, error, run } = useAction()
+  const log = useRef<ScrollViewInstance>(null)
+  const tail = logTail(worktree.setupLog, SETUP_TAIL_LINES, SETUP_TAIL_CHARS)
+  const retry = () => void run(() => call("worktrees.retrySetup", { id: worktree.id }))
+  return (
+    <Ticket testID="setup-failed" accessibilityRole="summary" ageBar={false}>
+      <View style={styles.cardHeading}>
+        <Icon name="Warning" size={16} color={theme.danger} />
+        <Text accessibilityRole="header" {...subheading} style={[styles.headLabel, styles.shrink, { color: theme.danger }]}>
+          {copy("panel_setup_failed")}
+        </Text>
+      </View>
+      {tail !== "" && (
+        <View style={[styles.command, { backgroundColor: theme.surface }]}>
+          <ScrollView
+            ref={log}
+            nestedScrollEnabled
+            accessibilityLabel={copy("panel_setup_log")}
+            style={[styles.commandBody, styles.setupLog]}
+            onContentSizeChange={() => log.current?.scrollToEnd({ animated: false })}
+          >
+            <Text selectable style={[styles.logText, { color: theme.text }]}>
+              {tail}
+            </Text>
+          </ScrollView>
+        </View>
+      )}
+      <Button
+        testID="setup-retry"
+        label={copy("panel_setup_retry")}
+        icon="Refresh"
+        variant="primary"
+        busy={busy}
+        onPress={retry}
+        style={styles.pillButton}
+      />
+      {error !== null && (
+        <Text
+          accessibilityRole="alert"
+          accessibilityLiveRegion="assertive"
+          numberOfLines={ERROR_LINES}
+          style={[styles.cardNote, { color: theme.danger }]}
+        >
+          {error}
+        </Text>
+      )}
+    </Ticket>
+  )
+}
+
+export function QuestionRequestCard({
   request,
   header,
   since,
@@ -443,39 +502,88 @@ export function QuestionCard({
   header?: ReactNode
   since?: string
 }) {
+  return (
+    <QuestionCard
+      id={request.id}
+      questions={request.questions}
+      header={header}
+      since={since}
+      onAnswer={async (answers) => {
+        await call("questions.respond", { requestId: request.id, answers })
+        forgetQuestionDraft(request.id)
+      }}
+    />
+  )
+}
+
+export function PostedQuestionsCard({
+  id,
+  threadId,
+  questions,
+  since,
+}: {
+  id: string
+  threadId: string
+  questions: readonly Question[]
+  since: string
+}) {
+  return (
+    <QuestionCard
+      id={id}
+      questions={questions}
+      since={since}
+      onAnswer={async (answers) => {
+        await call("threads.steer", { threadId, text: answerText(questions, answers) })
+        updateQuestionDraft(id, { answered: true })
+      }}
+    />
+  )
+}
+
+const own = <T,>(record: Readonly<Record<string, T>>, id: string) => (Object.hasOwn(record, id) ? record[id] : undefined)
+
+function QuestionCard({
+  id,
+  questions,
+  header,
+  since,
+  onAnswer,
+}: {
+  id: string
+  questions: readonly Question[]
+  header?: ReactNode
+  since?: string
+  onAnswer: (answers: QuestionAnswers) => Promise<void>
+}) {
   const theme = useTheme()
   const { busy, error, run } = useAction()
-  const { picked, typed, step } = useQuestionDraft(request.id)
-  const update = (change: Partial<QuestionDraft>) => updateQuestionDraft(request.id, change)
+  const { picked, typed, step } = useQuestionDraft(id)
+  const update = (change: Partial<QuestionDraft>) => updateQuestionDraft(id, change)
 
   const answers: QuestionAnswers = Object.fromEntries(
-    request.questions
+    questions
       .map((question) => {
-        const text = typed[question.id]?.trim() ?? ""
-        const options = picked[question.id] ?? []
+        const text = own(typed, question.id)?.trim() ?? ""
+        const options = own(picked, question.id) ?? []
         return [question.id, text === "" ? options : [...options, text]] as const
       })
       .filter(([, answer]) => answer.length > 0),
   )
-  const respond = (value: QuestionAnswers) =>
-    void run(async () => {
-      await call("questions.respond", { requestId: request.id, answers: value })
-      forgetQuestionDraft(request.id)
-    })
+  const respond = (value: QuestionAnswers) => void run(() => onAnswer(value))
 
-  const total = request.questions.length
+  const total = questions.length
   const single = total === 1
   const last = step >= total - 1
-  const question = request.questions[step]
+  const question = questions[step]
   const skipLabel = single ? copy("mobile_chat_skip") : copy("mobile_chat_skip_all")
 
   const pick = (question: Question, label: string) => {
     if (question.multiSelect) {
-      const selected = picked[question.id] ?? []
+      const selected = own(picked, question.id) ?? []
       const next = selected.includes(label) ? selected.filter((item) => item !== label) : [...selected, label]
       return update({ picked: { ...picked, [question.id]: next } })
     }
-    const typedNothing = (typed[question.id]?.trim() ?? "") === ""
+    const typedNothing = (own(typed, question.id)?.trim() ?? "") === ""
     update({
       picked: { ...picked, [question.id]: [label] },
       typed: { ...typed, [question.id]: "" },
@@ -508,7 +616,7 @@ export function QuestionCard({
           </Text>
           <View style={styles.options}>
             {question.options.map((option) => {
-              const selected = picked[question.id]?.includes(option.label) ?? false
+              const selected = own(picked, question.id)?.includes(option.label) ?? false
               return (
                 <Pressable
                   key={option.label}
@@ -539,7 +647,7 @@ export function QuestionCard({
           {question.allowsText && (
             <TextInput
               accessibilityLabel={copy("mobile_chat_answer_label", { question: question.question })}
-              value={typed[question.id] ?? ""}
+              value={own(typed, question.id) ?? ""}
               onChangeText={(text) => type(question, text)}
               secureTextEntry={question.secret}
               placeholder={copy("mobile_chat_answer_placeholder")}
@@ -597,6 +705,134 @@ export function QuestionCard({
   )
 }
 
+export function BotAskCard({ item }: { item: AskingItem }) {
+  const theme = useTheme()
+  const { busy, error, run } = useAction()
+  const [text, setText] = useState("")
+  const { question, options } = item.ask
+  const send = (reply: string) => {
+    const answer = reply.trim()
+    if (answer === "" || busy) return
+    void run(() => call("bots.answer", { projectId: item.projectId, number: item.number, question, text: answer }))
+  }
+  return (
+    <Ticket testID="bot-ask-card" accessibilityLabel={question} since={item.updatedAt}>
+      <TicketHead label={`#${item.number} ${item.title}`} since={item.updatedAt} />
+      <Text selectable style={[styles.cardBody, { color: theme.text }]}>
+        {question}
+      </Text>
+      {options.length > 0 && (
+        <View style={styles.options}>
+          {options.map((option) => (
+            <Pressable
+              key={option}
+              accessibilityRole="button"
+              accessibilityLabel={option}
+              aria-disabled={busy}
+              disabled={busy}
+              onPress={() => send(option)}
+              style={({ pressed }) => [
+                styles.option,
+                { borderColor: theme.border, backgroundColor: pressed ? theme.surfaceStrong : theme.surface },
+              ]}
+            >
+              <Text style={[styles.optionLabel, styles.grow, { color: theme.text }]}>{option}</Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
+      <View style={styles.decision}>
+        <TextInput
+          testID="bot-ask-answer"
+          accessibilityLabel={copy("bot_items_answer_label", { item: `#${item.number}` })}
+          value={text}
+          onChangeText={setText}
+          onSubmitEditing={() => send(text)}
+          editable={!busy}
+          returnKeyType="send"
+          placeholder={copy("bot_items_answer_placeholder")}
+          placeholderTextColor={theme.textMuted}
+          style={[styles.answer, styles.grow, { color: theme.text, backgroundColor: theme.surface, borderColor: theme.border }]}
+        />
+        <Button
+          testID="bot-ask-send"
+          label={copy("bot_items_send")}
+          variant="primary"
+          busy={busy}
+          disabled={text.trim() === ""}
+          onPress={() => send(text)}
+        />
+      </View>
+      {error !== null && (
+        <Text
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          numberOfLines={ASK_ERROR_LINES}
+          style={{ color: theme.danger }}
+        >
+          {error}
+        </Text>
+      )}
+    </Ticket>
+  )
+}
+
+export function BotSenderCard({ sender }: { sender: WaitingSender }) {
+  const theme = useTheme()
+  const { busy, error, run } = useAction()
+  const { projectId, connectorId, service, request } = sender
+  const target = { projectId, connectorId, senderId: request.id }
+  return (
+    <Ticket
+      testID="bot-sender-card"
+      accessibilityLabel={`${copy("bot_connection_waiting")}: ${request.name}`}
+      since={request.at}
+    >
+      <TicketHead label={copy("bot_connection_waiting")} since={request.at} />
+      <View>
+        <Text numberOfLines={1} style={[styles.cardTitle, { color: theme.text }]}>
+          {request.name}
+        </Text>
+        <Text numberOfLines={1} style={[styles.cardNote, { color: theme.textMuted }]}>
+          {service}
+        </Text>
+      </View>
+      <Text selectable numberOfLines={REQUEST_LINES} style={[styles.cardBody, { color: theme.text }]}>
+        {request.text}
+      </Text>
+      <View style={styles.decision}>
+        <Button
+          testID="bot-sender-dismiss"
+          label={copy("bot_connection_dismiss")}
+          disabled={busy}
+          onPress={() => void run(() => call("bots.forget", target))}
+          style={styles.approve}
+        />
+        <Button
+          testID="bot-sender-allow"
+          label={copy("bot_connection_allow")}
+          variant="primary"
+          busy={busy}
+          onPress={() => void run(() => call("bots.allow", { ...target, requestId: request.requestId }))}
+          style={styles.approve}
+        />
+      </View>
+      {error !== null && (
+        <Text
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          numberOfLines={ASK_ERROR_LINES}
+          style={{ color: theme.danger }}
+        >
+          {error}
+        </Text>
+      )}
+    </Ticket>
+  )
+}
+
+const REQUEST_LINES = 6
+const ASK_ERROR_LINES = 4
 const CARD_RADIUS = 16
 const CARD_PADDING = 16
 const DECISION_HEIGHT = 52
@@ -623,6 +859,7 @@ const styles = StyleSheet.create({
   cardBody: { fontSize: 15, lineHeight: 21 },
   cardNote: { fontSize: 13, lineHeight: 18 },
   shrink: { flexShrink: 1 },
+  grow: { flex: 1, minWidth: 0 },
   mono: { fontFamily: mono },
   command: {
     flexDirection: "row",
@@ -634,6 +871,8 @@ const styles = StyleSheet.create({
   },
   commandBody: { flex: 1, minWidth: 0 },
   commandText: { fontFamily: mono, fontSize: 14, lineHeight: 20 },
+  setupLog: { maxHeight: 160 },
+  logText: { fontFamily: mono, fontSize: 12, lineHeight: 17 },
   decision: { flexDirection: "row", alignItems: "center", gap: 10 },
   deny: {
     width: DECISION_HEIGHT,

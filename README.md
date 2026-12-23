@@ -6,7 +6,7 @@
 
 **Run many agents. Know which one needs you.**
 
-A delightful workstation for running Claude Code, Codex, Muse Code, opencode, pi, Antigravity, magpie, and Sakana AI in parallel, each in its own worktree, each visible at a glance.
+A delightful workstation for running Claude Code, Codex, Muse Code, opencode, pi, Antigravity, Grok Build, magpie, and Sakana AI in parallel, each in its own worktree, each visible at a glance.
 
 [![CI](https://github.com/hinadev-ai/hinacode/actions/workflows/ci.yml/badge.svg)](https://github.com/hinadev-ai/hinacode/actions/workflows/ci.yml)
 [![Build](https://github.com/hinadev-ai/hinacode/actions/workflows/build.yml/badge.svg)](https://github.com/hinadev-ai/hinacode/actions/workflows/build.yml)
@@ -38,7 +38,7 @@ Running one agent in a terminal works. Running five stops working: you lose trac
 HinaCode is a **delightful workstation for coding agents**. It handles the work around each agent: where it runs, when it needs you, what it changed, and how it ships. That way you can run agents in parallel and stay in control.
 
 - **Free and open source** under the MIT license. No markup, no proxy.
-- **Uses the agents you already pay for.** HinaCode runs the `claude`, `codex`, `muse`, `opencode`, `pi`, and `agy` CLIs you are signed in to, and runs `claude` through your magpie gateway or Sakana AI API key (`claude-fugu` / `codex-fugu` or Settings). Usage goes to those plans, API keys, or gateway, exactly as it does in a terminal.
+- **Uses the agents you already pay for.** HinaCode runs the `claude`, `codex`, `muse`, `opencode`, `pi`, `agy`, and `grok` CLIs you are signed in to, and runs `claude` through your magpie gateway or Sakana AI API key (`claude-fugu` / `codex-fugu` or Settings). Usage goes to those plans, API keys, or gateway, exactly as it does in a terminal.
 - **Local by default.** Your code only goes where those CLIs already send it. HinaCode keeps its data in a single SQLite file on your machine.
 - **Built with HinaCode, every day.** If the workflow hurts, we feel it first.
 
@@ -47,7 +47,7 @@ HinaCode is a **delightful workstation for coding agents**. It handles the work 
 ## Features
 
 - **A worktree per thread.** Branch from `main`, any branch, or an open pull request. Your setup script runs before the agent starts.
-- **Eight agents, one sidebar.** Pick Claude Code, Codex, Muse Code, opencode, pi, Antigravity, magpie, or Sakana AI per thread, and switch mid-thread.
+- **Nine agents, one sidebar.** Pick Claude Code, Codex, Muse Code, opencode, pi, Antigravity, Grok Build, magpie, or Sakana AI per thread, and switch mid-thread.
 - **Inbox.** Every active thread in one list, with approvals and questions marked.
 - **Inline approvals and questions.** Allow, deny with a note, or answer without leaving the thread.
 - **Steer or queue.** Change the agent's course mid-turn, or queue the next task behind it.
@@ -56,7 +56,7 @@ HinaCode is a **delightful workstation for coding agents**. It handles the work 
 - **Linked pull requests.** See checks and review state next to the thread. HinaCode tells the agent when checks fail or a review lands.
 - **Merge and clean up.** Squash and merge from the thread, and HinaCode removes the worktree.
 - **Routines.** Run a prompt on a schedule, from a webhook, or from the CLI, in the project folder or a new worktree.
-- **Built-in MCP server.** Agents can ask you for secrets, hand work to other threads, drive a disposable VM or mobile simulators, and use Linear.
+- **Built-in MCP server.** Agents can ask you for secrets, hand work to other threads, drive a disposable VM or mobile simulators, use Linear, and chain these tools in a sandboxed script.
 - **Remote machines and your phone.** Run `npx hinacode serve` on another machine, then approve, steer, and merge from the phone app.
 - **Other apps.** Add your machine's URL to a chat app or agent harness that speaks remote MCP, approve it with a one-time code, then start, read, and steer threads from there.
 
@@ -74,6 +74,7 @@ Install each CLI you want to use, sign in, and keep it on your `PATH`. HinaCode 
 | [opencode](https://opencode.ai)                       | `opencode` | `opencode auth login`            | Agent Client Protocol (ACP)   |
 | [pi](https://pi.dev)                                  | `pi`       | `pi auth login`                  | RPC mode over stdio           |
 | [Antigravity](https://antigravity.google/docs/cli)    | `agy`      | `agy acp --login`                | Agent Client Protocol (ACP)   |
+| [Grok Build](https://docs.grok.com/build/overview)    | `grok`     | `grok login`                     | Agent Client Protocol (ACP)   |
 | [magpie](https://usemagpie.ai)                        | `claude`   | run magpie                       | Agent SDK through the gateway |
 | [Sakana AI](https://console.sakana.ai/get-started)    | `claude`   | API key or `claude-fugu`         | Agent SDK through Sakana API  |
 
@@ -124,7 +125,7 @@ The daemon prints pairing URLs on startup. Add the machine in **Settings** on th
 ### Prerequisites
 
 - **Node** 24.22.1 or later (26.12.1 or later on Node 26) and **pnpm**
-- The agent CLIs you want to run (`claude`, `codex`, `muse`, `opencode`, `pi`, and/or `agy`), signed in and on your `PATH`. magpie threads need `claude` and a running magpie gateway; Sakana AI threads need `claude` and a Sakana API key (saved in Settings or configured by `claude-fugu` / `codex-fugu`).
+- The agent CLIs you want to run (`claude`, `codex`, `muse`, `opencode`, `pi`, `agy`, and/or `grok`), signed in and on your `PATH`. magpie threads need `claude` and a running magpie gateway; Sakana AI threads need `claude` and a Sakana API key (saved in Settings or configured by `claude-fugu` / `codex-fugu`).
 - **ripgrep** (`rg`) on your `PATH`, for global file search and its integration tests
 - Chrome or Chromium, only for Remote Browser tabs and their integration tests (`pnpm exec playwright install --with-deps chromium`)
 
@@ -225,7 +226,7 @@ Contributions are welcome. Read [AGENTS.md](AGENTS.md) first, then:
 Nothing. Every feature is free, and the code is open source under the MIT license.
 
 **Which agents does it run?**
-Claude Code, Codex, Muse Code, opencode, pi, Antigravity, magpie, and Sakana AI. Install each CLI you want to use and sign in to it. magpie and Sakana AI run Claude Code through their respective API endpoints.
+Claude Code, Codex, Muse Code, opencode, pi, Antigravity, Grok Build, magpie, and Sakana AI. Install each CLI you want to use and sign in to it. magpie and Sakana AI run Claude Code through their respective API endpoints.
 
 **Does my code leave my machine?**
 Only where the agent CLIs already send it. HinaCode runs locally and keeps its data in a SQLite file on your machine.

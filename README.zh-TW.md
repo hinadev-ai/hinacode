@@ -72,6 +72,7 @@ HinaCode **是一個令人愉悅的程式碼代理工作站**。它負責每個�
 | [Codex](https://openai.com/codex/)                    | `codex`    | `codex`（依登入流程操作）  | App-server protocol         |
 | Muse Code                                             | `muse`     | `muse login`               | MSP                         |
 | [opencode](https://opencode.ai)                       | `opencode` | `opencode auth login`      | Agent Client Protocol (ACP) |
+| [Grok Build](https://docs.grok.com/build/overview)    | `grok`     | `grok login`               | Agent Client Protocol (ACP) |
 | [magpie](https://usemagpie.ai)                        | `claude`   | 執行 magpie                | 透過閘道的 Agent SDK        |
 
 新增一個後端只需在 `src/main/agents/` 中實作一個 `AgentProvider`，並在 runner 中註冊。參閱[代理供應商指南](docs/agent-providers.md)。

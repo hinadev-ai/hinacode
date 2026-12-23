@@ -15,7 +15,6 @@ import {
 import { useFollowLatest } from "../lib/followLatest.ts"
 import { faviconOrigins, linkify } from "../lib/linkify.ts"
 import { useThreadRepository } from "../lib/threadRepository.ts"
-import { useRevealedText } from "../lib/useRevealedText.ts"
 import { skillLabelsOf } from "../lib/toolCall.ts"
 import { m } from "../paraglide/messages.js"
 import { useUi } from "../stores/ui.ts"
@@ -309,7 +308,7 @@ function AssistantBody({ message, showElapsedTime }: { message: Message; showEla
   const [activityShown, setActivityShown] = useFindDisclosure(revealsHidden ? reveal : null)
   if (!streaming && parts.length === 0) return null
   const last = parts.at(-1)
-  const writingIndex = streaming && last?.part.type === "text" ? last.index : undefined
+  const writingIndex = streaming && last?.part.type === "text" && last.part.text.trim() !== "" ? last.index : undefined
   const blocks = fold === null ? transcriptBlocks(message) : fold.visible
   return (
     <article
@@ -441,7 +440,7 @@ function AssistantParts({
     return (
       <FindPartContext key={index} value={index}>
         {part.type === "text" ? (
-          <ReplyText text={part.text} streaming={index === writingIndex} />
+          <Markdown text={part.text} streaming={index === writingIndex} quotable />
         ) : part.type === "questions" ? (
           <QuestionsPart message={message} part={part} />
         ) : (
@@ -465,11 +464,6 @@ function QuestionsPart({ message, part }: { message: Message; part: Extract<Mess
   ) : (
     <MessagePartView part={part} />
   )
-}
-
-function ReplyText({ text, streaming }: { text: string; streaming: boolean }) {
-  const revealed = useRevealedText(text, streaming)
-  return <Markdown text={revealed} streaming={streaming} quotable />
 }
 
 const PROJECT = "\uE000"
