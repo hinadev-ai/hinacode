@@ -176,7 +176,7 @@ export const threadStore = (
   userData: string,
   settings: Layer.Layer<Settings.Settings, never, NodeServices.NodeServices>,
 ) => {
-  const scratchRoot = join(userData, "scratch")
+  const scratchRoot = Scratch.scratchRootOf(userData)
   const chats = Layer.effectDiscard(Projects.Projects.use((projects) => projects.ensureChats(join(userData, "chats"))))
   return Layer.mergeAll(
     Threads.layer.pipe(

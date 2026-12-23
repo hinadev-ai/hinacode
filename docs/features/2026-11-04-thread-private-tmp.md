@@ -16,6 +16,7 @@ Borrow systemd's `PrivateTmp`. Each thread gets its own temp folder before its a
 - The path stays short on purpose. A Unix domain socket path must fit in 108 bytes, and tools put sockets under `TMPDIR`. The scratch folder's path is around 100 characters, so a `TMPDIR` inside it broke Chromium and other socket users.
 - `Scratch` owns both folders, so one service owns a thread's disk state. `ensureTmp` creates the tmp folder when `AgentRunner` builds a session, and `remove` deletes both folders on archive and delete, in the background. A missing folder is not an error.
 - Settling a thread deletes its tmp folder too, manually or by the merged and idle sweeps. Settle has already closed the agent session, its terminals and its listeners, so nothing still writes there. Archive can be days away or switched off, and a pile of settled threads would otherwise hold `/tmp` the same way busy ones do. The scratch folder stays until archive, because files there are meant to outlive a session.
+- Quitting stops every process whose `TMPDIR` is under this data dir's root. A server detached with `nohup` or `setsid` has left the agent's process tree, and the variable is what still ties it to HinaCode. Muse Code's commands and Windows are not covered. On macOS an app under `/Applications` is left alone, because `open` passes it the agent's environment.
 - Unarchiving and unsettling need nothing. The folder is created again on the next spawn.
 
 ## Providers
