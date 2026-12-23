@@ -784,6 +784,81 @@ describe("an app connected to one machine", () => {
   })
 })
 
+describe("artifacts on another machine", () => {
+  let cloudPoll = ""
+
+  const idIn = (text: string) => /^Published \w+ ([a-z0-9-]+) version/.exec(text)?.[1] ?? ""
+
+  beforeAll(async () => {
+    const published = await callAs(cloud, cloudThread, "publish_artifact", {
+      title: "Poll",
+      files: [{ path: "index.html", content: "<h1>Poll</h1>" }],
+    })
+    cloudPoll = idIn(published.text)
+    for (const [collection, choice] of [
+      ["votes", "b"],
+      ["drafts", "a"],
+    ]) {
+      const value = { choice }
+      await callAs(cloud, cloudThread, "write_artifact_data", { id: cloudPoll, collection, key: "developer", value })
+    }
+    await callAs(cloud, cloudThread, "comment_on_artifact", { id: cloudPoll, body: "Is this the final wording?" })
+  })
+
+  test("a desktop thread reads the page, comments and data of a cloud thread it can read", async () => {
+    const manifest = await callAs(desktop, desktopThread, "read_artifact", { id: cloudPoll })
+    expect(manifest.text).toContain('"title": "Poll"')
+    expect(manifest.text).toContain(`"id": "${cloudId}"`)
+    expect(manifest.text).toContain("Is this the final wording?")
+    expect(manifest.text).not.toContain('"author"')
+    expect(await callAs(desktop, desktopThread, "read_artifact", { id: cloudPoll, path: "index.html" })).toEqual({
+      isError: false,
+      text: "<h1>Poll</h1>",
+    })
+    const votes = await callAs(desktop, desktopThread, "read_artifact_data", { id: cloudPoll, collection: "votes" })
+    expect(JSON.parse(votes.text)).toMatchObject([{ collection: "votes", value: { choice: "b" } }])
+    expect(await callAs(desktop, desktopThread, "read_artifact", { id: cloudPoll, path: "gone.html" })).toEqual({
+      isError: true,
+      text: `Artifact ${cloudPoll} has no file "gone.html". Read the manifest to see its files.`,
+    })
+  })
+
+  test("a desktop thread lists it with its thread and machine only when asked for every conversation", async () => {
+    const all = await callAs(desktop, desktopThread, "list_artifacts", { all: true })
+    expect(JSON.parse(all.text)).toMatchObject([
+      { id: cloudPoll, threadId: cloudThread, machine: { id: cloudId, name: "cloud" } },
+    ])
+    expect((await callAs(desktop, desktopThread, "list_artifacts")).text).toBe(
+      "This conversation has no artifacts yet.",
+    )
+  })
+
+  test("a desktop thread that wants to change it is sent to the thread that made it", async () => {
+    const text = `Artifact ${cloudPoll} is on cloud, so it cannot be changed from here. Ask its thread ${cloudThread} with send_to_thread.`
+    for (const [name, args] of [
+      ["publish_artifact", { files: [{ path: "index.html", content: "<h1>Mine</h1>" }] }],
+      ["comment_on_artifact", { body: "Yes" }],
+      ["write_artifact_data", { collection: "votes", key: "developer", value: { choice: "a" } }],
+    ] as const)
+      expect(await callAs(desktop, desktopThread, name, { id: cloudPoll, ...args })).toEqual({ isError: true, text })
+  })
+
+  test("a desktop thread of another repository cannot see it", async () => {
+    expect(await callAs(desktop, otherRepoThread, "read_artifact", { id: cloudPoll })).toEqual({
+      isError: true,
+      text: `No artifact has the id "${cloudPoll}". Call list_artifacts to see the ids.`,
+    })
+    expect((await callAs(desktop, otherRepoThread, "list_artifacts", { all: true })).text).toBe("No artifacts yet.")
+  })
+
+  test("a cloud thread cannot see the desktop's artifacts", async () => {
+    const published = await callAs(desktop, desktopThread, "publish_document", { title: "Plan", markdown: "# Plan" })
+    const id = idIn(published.text)
+    expect(await callAs(cloud, cloudThread, "read_artifact", { id })).toMatchObject({ isError: true })
+    expect((await callAs(cloud, cloudThread, "list_artifacts", { all: true })).text).not.toContain(id)
+  })
+})
+
 describe("thread tools across machines", () => {
   test("a desktop thread reads a cloud thread of the same repository", async () => {
     const read = await callAs(desktop, desktopThread, "read_thread", { threadId: cloudThread })
