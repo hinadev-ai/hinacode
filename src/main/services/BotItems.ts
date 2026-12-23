@@ -310,7 +310,8 @@ const make = Effect.gen(function* () {
 
   const reportStop = (stopped: Thread) =>
     Effect.gen(function* () {
-      const tracking = yield* findTracking(stopped.id)
+      if (yield* runner.wasInterrupted(stopped.id)) return
+      const tracking = (yield* findTracking(stopped.id)).filter(({ threadId }) => threadId !== stopped.id)
       yield* Effect.forEach(
         tracking,
         (tracked) =>
