@@ -5,17 +5,24 @@ import { SpanLedger, traceLayer } from "./trace.ts"
 import { type DelayHistogram, STALL_MS, watchdogLayer } from "./watchdog.ts"
 
 const fakeHistogram = () => {
+  let hasTicked = true
   const delays = {
     max: 0,
+    tick: (ms = 0) => {
+      if (hasTicked) delays.max = Math.max(delays.max, ms * 1e6)
+      hasTicked = true
+    },
     stall: (ms: number) => {
-      delays.max = ms * 1e6
+      delays.tick()
+      delays.tick(ms)
     },
     reset: () => {
       delays.max = 0
+      hasTicked = false
     },
     enable: () => true,
     disable: () => true,
-  } satisfies DelayHistogram & { stall: (ms: number) => void }
+  } satisfies DelayHistogram & { tick: (ms?: number) => void; stall: (ms: number) => void }
   return delays
 }
 
@@ -64,6 +71,19 @@ describe("watchdogLayer", () => {
         }),
       )
       expect(logs).toEqual([])
+    }),
+  )
+
+  it.effect("sees a stall that starts before the first tick after a check", () =>
+    Effect.gen(function* () {
+      const logs = yield* watched((delays) =>
+        Effect.gen(function* () {
+          yield* TestClock.adjust("1 second")
+          delays.tick(300)
+          yield* TestClock.adjust("2 seconds")
+        }),
+      )
+      expect(logs).toEqual(["main event loop stalled for 300ms"])
     }),
   )
 

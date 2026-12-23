@@ -26,7 +26,7 @@ The Linux softlockup detector (`kernel/watchdog.c`) checks a timestamp that a ti
 
 `src/main/watchdog.ts` holds the whole feature.
 
-- **Measuring.** `perf_hooks.monitorEventLoopDelay` samples the loop from libuv every 10ms, off the JavaScript heap. A scoped fiber reads the histogram's max every second, then resets it. A max over `STALL_MS` is a stall. The check runs on the same loop it watches, so it reports a stall after it ends, never during.
+- **Measuring.** `perf_hooks.monitorEventLoopDelay` samples the loop from libuv every 10ms, off the JavaScript heap. A scoped fiber reads the histogram's max every second. A max of `STALL_MS` or more is a stall, and only then does the fiber reset the histogram. A reset also forgets the last tick, so a stall that starts before the next one goes unseen. Resetting on every check hid each stall that began within 10ms of it. The check runs on the same loop it watches, so it reports a stall after it ends, never during.
 - **Attributing.** `traceLayer` now always installs the tracer, whether or not `HINACODE_TRACE` names a file, and feeds a `SpanLedger`. The ledger keeps the set of open spans and the spans that ended since the last check and took at least `STALL_MS`. Spans that ended faster cannot explain a stall, so the ledger stays a handful of entries. On a stall, the log names up to three of those spans, the ones whose duration is closest to the stall first. The measured delay covers the whole blocked task, so the culprit `sql` span is slightly shorter than the stall and its `rpc` parent slightly longer, and both rank ahead of unrelated slow spans. A span that was awaiting I/O across the stall can also appear, so the log says "open around it", not "caused by".
 - **Rate limiting.** A `Budget` of `{ windowStart, reported, suppressed }` allows five reports per minute. The check rolls the window first, logging the suppressed count if there was one, then spends from it.
 - **Wiring.** `makeAppLayer` builds one ledger and hands it to `traceLayer` and `watchdogLayer`, so Electron (`index.ts`) and `hinacode serve` (`daemon.ts`) both run the watchdog.
@@ -41,5 +41,5 @@ The Linux softlockup detector (`kernel/watchdog.c`) checks a timestamp that a ti
 
 ## Verification
 
-- `src/main/watchdog.test.ts` drives the check loop with `TestClock` and an injected histogram. It covers the threshold, span attribution order, the five-per-minute budget and the suppressed count after the window rolls.
+- `src/main/watchdog.test.ts` drives the check loop with `TestClock` and an injected histogram. It covers the threshold, span attribution order, a stall right after a check, the five-per-minute budget and the suppressed count after the window rolls.
 - In the real app with `verify-hinacode`, a blocking operation in the main process logs one stall warning that names the rpc and the span that ran it.
