@@ -13,6 +13,7 @@ type Key = Extract<
   | "message_rewind_failed"
   | "message_rewind_title"
   | `rewind_${string}`
+  | `compaction_${string}`
   | `panel_setup_${string}`
   | `race_${string}`
   | `tool_own_${string}`
