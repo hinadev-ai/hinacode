@@ -9,6 +9,7 @@ import type { OpencodeProvider } from "./agents/opencode/index.ts"
 import type { AntigravityProvider } from "./agents/antigravity/index.ts"
 import type { PiProvider } from "./agents/pi/index.ts"
 import type { SakanaProvider } from "./agents/sakana/index.ts"
+import type { GrokProvider } from "./agents/grok/index.ts"
 import * as AppConnections from "./apps/AppConnections.ts"
 import * as AppServer from "./apps/server.ts"
 import * as Db from "./db/client.ts"
@@ -34,6 +35,9 @@ import { Routines } from "./services/routines/Routines.ts"
 import * as ClientSettings from "./services/ClientSettings.ts"
 import * as Boat from "./services/boat/Boat.ts"
 import * as Instabox from "./services/instabox/Instabox.ts"
+import * as SandboxRecords from "./services/sandboxes/records.ts"
+import * as SandboxKeeper from "./services/sandboxes/SandboxKeeper.ts"
+import * as Placement from "./services/sandboxes/Placement.ts"
 import * as Sandboxes from "./services/sandboxes/Sandboxes.ts"
 import * as Environments from "./services/Environments.ts"
 import { type Events, makeEventsLayer, type PushBroadcast, type WindowPush } from "./services/Events.ts"
@@ -59,6 +63,7 @@ import * as Settings from "./services/Settings.ts"
 import * as Settle from "./services/Settle.ts"
 import * as Terminals from "./services/Terminals.ts"
 import * as Threads from "./services/Threads.ts"
+import * as ThreadTransfer from "./services/ThreadTransfer.ts"
 import { ThreadNaming } from "./services/ThreadNaming.ts"
 import * as TinyVm from "./services/tinyVm/TinyVm.ts"
 import { unavailableDevicesLayer } from "./services/devices/unavailable.ts"
@@ -78,6 +83,7 @@ interface TestAppOptions {
     | PiProvider
     | AntigravityProvider
     | SakanaProvider
+    | GrokProvider
   >
   readonly events?: Layer.Layer<Events | PushBroadcast | WindowPush>
   readonly relay?: Relay.RelayOptions
@@ -152,19 +158,25 @@ export const makeTestAppLayer = (
   const environments = RelayAccount.layer({ serviceUrl: Relay.DEFAULT_RELAY_SERVICE_URL }).pipe(
     Layer.provide(Layer.mergeAll(Secrets.layer, agents)),
   )
+  const transfer = ThreadTransfer.layer.pipe(Layer.provide(agents))
   const sandboxes = Sandboxes.layer({}).pipe(
+    Layer.provide(SandboxKeeper.layer),
+    Layer.provide(SandboxRecords.layer),
     Layer.provide(
       Layer.mergeAll(
         Boat.layer({}).pipe(Layer.provide(Secrets.layer)),
         Instabox.layer({}).pipe(Layer.provide(Secrets.layer)),
         environments,
         agents,
+        transfer,
       ),
     ),
   )
   const base = Layer.mergeAll(
     agents,
     sandboxes,
+    Placement.layer.pipe(Layer.provide(Layer.mergeAll(agents, sandboxes))),
+    transfer,
     routinesStub,
     updatesStub,
     logins,

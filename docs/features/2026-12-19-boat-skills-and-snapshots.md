@@ -10,10 +10,10 @@ A developer who sets up a sandbox the way they like, with tools installed and lo
 
 ## User flow
 
-1. Create a sandbox, from **New sandbox…** in a thread or from Settings > Sandboxes. HinaCode copies the desktop's skills into it before HinaCode starts there.
+1. Create a sandbox, from **Custom sandbox…** in a thread or from Settings > Sandboxes. HinaCode copies the desktop's skills into it before HinaCode starts there.
 2. Set the sandbox up. Install tools, sign in, change dotfiles.
 3. Settings > Sandboxes, **Save snapshot** on the sandbox's row. Name the snapshot and save. The button reads `Saving…` until boat reports the snapshot ready.
-4. The next boat sandbox, in a thread or in Settings, starts **From** that snapshot. Picking another snapshot, or a fresh sandbox, when creating one makes that the new default.
+4. The next boat sandbox, in a thread or in Settings, starts **From** that snapshot. The dialog can pick another one for a single sandbox. The default changes in Settings > Sandboxes.
 
 Settling or archiving a thread already stops its sandbox once every thread on it is settled or archived (see `2026-11-07-boat-machines.md`). This change keeps that.
 
@@ -35,7 +35,7 @@ The action sits on every boat row of Settings > Sandboxes, which lists the whole
 
 Saving needs boat's $100 plan. Boat answers `403 plan_required` with `requiredPlanDollars` below it, and the client turns that into a message naming the plan. The message is built from the number, not from boat's text, like every other boat error.
 
-The default **From** is the renderer's `localStorage` key `boat.startFrom`, written after a save and after creating a thread sandbox. It applies only while boat still lists it as a ready saved snapshot, so a deleted snapshot falls back to a fresh sandbox.
+The default **From** is `Settings.sandboxes.snapshot`, set by a save or in Settings > Sandboxes (`2026-12-22-cloud-threads.md`). When boat no longer lists it as ready, the dialog and Settings show it as missing and a start fails with its name.
 
 ## Out of scope
 

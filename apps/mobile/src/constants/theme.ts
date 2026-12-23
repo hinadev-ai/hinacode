@@ -107,6 +107,7 @@ export const ProviderColors = {
     pi: Colors.light.text,
     antigravity: Colors.light.text,
     sakana: "#d91515",
+    grok: Colors.light.text,
   },
   dark: {
     claude: "#d97757",
@@ -117,6 +118,7 @@ export const ProviderColors = {
     pi: Colors.dark.text,
     antigravity: Colors.dark.text,
     sakana: "#f03e3e",
+    grok: Colors.dark.text,
   },
 } as const
 

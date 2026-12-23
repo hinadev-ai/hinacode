@@ -5,7 +5,7 @@ import { call } from "@/lib/connection"
 import { copy } from "@/lib/copy"
 
 type ServerThreadActionName = "pin" | "unpin" | "settle" | "unsettle" | "archive" | "unarchive"
-export type ThreadActionName = ServerThreadActionName | "copy-id" | "rename" | "fork" | "reveal" | "delete"
+export type ThreadActionName = ServerThreadActionName | "copy-id" | "rename" | "fork" | "reveal" | "delete" | "reset"
 
 export interface ThreadAction {
   readonly name: ThreadActionName
@@ -33,14 +33,20 @@ const forksSessions = {
   pi: false,
   antigravity: false,
   sakana: true,
+  grok: false,
 } satisfies Record<ProviderId, boolean>
 
 const changesBotChat: ReadonlySet<ThreadActionName> = new Set(["rename", "fork", "archive", "delete"])
 
+const reset: ThreadAction = { name: "reset", label: copy("bots_reset"), icon: "Refresh", group: 2 }
+
 export const botChatActions = (thread: Thread, revealable: boolean): readonly ThreadAction[] =>
   thread.status === "archived"
     ? threadActions(thread, revealable)
-    : threadActions(thread, revealable).filter(({ name }) => !changesBotChat.has(name))
+    : [
+        ...threadActions(thread, revealable).filter(({ name }) => !changesBotChat.has(name)),
+        ...(thread.status === "draft" || isThreadBusy(thread.status) ? [] : [reset]),
+      ]
 
 export function threadActions(thread: Thread, revealable: boolean): readonly ThreadAction[] {
   if (thread.status === "archived")
@@ -98,4 +104,5 @@ export const threadActionSymbols = {
   archive: "archivebox",
   unarchive: "tray.and.arrow.up",
   delete: "trash",
+  reset: "arrow.counterclockwise",
 } as const satisfies Record<ThreadActionName, string>

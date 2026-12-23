@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os"
 import { fileURLToPath } from "node:url"
 import tailwindcss from "@tailwindcss/vite"
 import { playwright } from "@vitest/browser-playwright"
@@ -6,8 +7,11 @@ import { defineConfig } from "vitest/config"
 import { withoutExcalidrawMermaid } from "./vite.excalidraw.ts"
 import { lazyLocales, paraglide } from "./vite.paraglide.ts"
 
+const MAX_WORKERS = 4
+
 export default defineConfig({
   test: {
+    maxWorkers: Math.max(1, Math.min(MAX_WORKERS, availableParallelism() - 1)),
     globalSetup: "./vitest.global-setup.ts",
     projects: [
       {

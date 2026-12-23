@@ -8,6 +8,7 @@ import { MAGPIE_KEY_SECRET, SAKANA_KEY_SECRET } from "../shared/providers.ts"
 import { AgentError } from "./agents/provider.ts"
 import { compactMessage, previewTranscriptMessage, transcriptPage } from "../shared/compactTranscript.ts"
 import { compactSubagentWork, previewSubagentWork } from "../shared/subagents.ts"
+import { currentTodos } from "../shared/todos.ts"
 import type {
   NativeNotification,
   NotificationPermission,
@@ -37,6 +38,7 @@ import { Attachments } from "./services/Attachments.ts"
 import { Browser } from "./services/Browser.ts"
 import { UnknownRootError } from "./services/errors.ts"
 import { ClientSettings } from "./services/ClientSettings.ts"
+import { Placement } from "./services/sandboxes/Placement.ts"
 import { Sandboxes } from "./services/sandboxes/Sandboxes.ts"
 import { Environments } from "./services/Environments.ts"
 import { Events } from "./services/Events.ts"
@@ -86,6 +88,7 @@ export type AppServices =
   | BotConnectors
   | AppConnections
   | Sandboxes
+  | Placement
   | AgentLogins
   | SessionImports
   | Projects
@@ -280,8 +283,10 @@ const handlers: Handlers = {
     }),
 
   "threads.list": () => Threads.use((threads) => threads.list),
+  "threads.sidechats": () => Threads.use((threads) => threads.sidechats),
   "threads.create": ({ projectId, title, provider: chosenProvider, model, effort, accessMode, worktree, createdBy }) =>
     Effect.gen(function* () {
+      yield* Placement.use((placement) => placement.requireMemory(projectId))
       const provider = chosenProvider ?? (yield* newThreadProvider)
       const defaults =
         model === undefined ? yield* newThreadOptions(provider) : { model, effort: undefined, fastMode: undefined }
@@ -372,7 +377,13 @@ const handlers: Handlers = {
   "threads.changes": ({ threadId, scope }) => Threads.use((threads) => threads.changes(threadId, scope)),
   "threads.undoTurn": ({ threadId }) => Threads.use((threads) => threads.undoTurn(threadId)),
   "threads.rewind": (input) => AgentRunner.use((runner) => runner.rewind(input)),
-  "threads.race": (input) => AgentRunner.use((runner) => runner.race(input)),
+  "threads.race": (input) =>
+    Threads.use((threads) => threads.get(input.threadId)).pipe(
+      Effect.flatMap((thread) =>
+        Placement.use((placement) => placement.admitDraft(thread, 1 + input.contenders.length)),
+      ),
+      Effect.andThen(AgentRunner.use((runner) => runner.race(input))),
+    ),
   "threads.pickRaceWinner": ({ threadId }) => AgentRunner.use((runner) => runner.pickRaceWinner(threadId)),
   "threads.archive": ({ threadId, discardChanges }) =>
     Threads.use((threads) => threads.archive(threadId, { discardChanges })).pipe(Effect.tap(announceThread)),
@@ -519,6 +530,7 @@ const handlers: Handlers = {
       return yield* probeSakana({ savedKey: Option.getOrNull(saved), typedKey: key })
     }).pipe(Effect.mapError((error) => new AgentError({ provider: "sakana", message: error.message }))),
   "limits.list": () => AgentRunner.use((runner) => runner.limits),
+  "limits.refresh": (target) => AgentRunner.use((runner) => runner.refreshLimits(target)),
   "accounts.list": () => AgentAccounts.use((accounts) => accounts.list),
   "accounts.create": (input) => AgentAccounts.use((accounts) => accounts.create(input)),
   "accounts.rename": ({ id, name }) => AgentAccounts.use((accounts) => accounts.rename(id, name)),
@@ -555,17 +567,22 @@ const handlers: Handlers = {
           : { ...transcript, ...transcriptPage(messages, page.before) }
       }),
     ),
+  "threads.todos": ({ threadId }) =>
+    AgentRunner.use((runner) => runner.transcript(threadId)).pipe(Effect.map(({ messages }) => currentTodos(messages))),
   "threads.toolOutput": (input) => AgentRunner.use((runner) => runner.toolOutput(input)),
   "threads.send": ({ threadId, prompt, attachments = [], workspace }) =>
     Effect.gen(function* () {
       const remember = yield* rememberWorkspaceMode(threadId, workspace?.mode ?? "local")
-      if ((yield* Threads.use((threads) => threads.get(threadId))).status === "archived") {
+      const current = yield* Threads.use((threads) => threads.get(threadId))
+      yield* Placement.use((placement) => placement.admitDraft(current))
+      if (current.status === "archived") {
         const thread = yield* Threads.use((threads) => threads.unarchive(threadId))
         yield* Events.use((events) => events.publish({ type: "thread.updated", thread }))
       }
       yield* AgentRunner.use((runner) => runner.send(threadId, prompt, attachments, { workspace }))
       yield* remember
     }),
+  "threads.place": (input) => Placement.use((placement) => placement.place(input)),
   "threads.steer": ({ threadId, text, attachments = [] }) =>
     AgentRunner.use((runner) => runner.steer(threadId, text, attachments)),
   "threads.queue": ({ threadId, text, attachments = [] }) =>

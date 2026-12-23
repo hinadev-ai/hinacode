@@ -14,6 +14,7 @@ import { TestClock } from "effect/testing"
 import {
   type ApprovalDecision,
   type AgentEvent,
+  createdRoutineId,
   createdThreadId,
   type McpConnection,
   type ProviderId,
@@ -29,6 +30,7 @@ import { OpencodeProvider } from "../agents/opencode/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
 import { SakanaProvider } from "../agents/sakana/index.ts"
+import { GrokProvider } from "../agents/grok/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import type { AgentProvider } from "../agents/provider.ts"
 import * as Db from "../db/client.ts"
@@ -62,12 +64,16 @@ import { unavailableDevicesLayer } from "../services/devices/unavailable.ts"
 import { HAND_BACK_GRACE, SCREEN_LEASE, TinyVm, layer as tinyVmLayer } from "../services/tinyVm/TinyVm.ts"
 import { Threads, layer as threadsLayer } from "../services/Threads.ts"
 import * as Worktrees from "../services/Worktrees.ts"
+import { connectionOf } from "./callLimit.ts"
 import { McpCredentials, layer as credentialsLayer } from "./credentials.ts"
 import { layer as serverLayer } from "./server.ts"
 import { readWhenIdle } from "./tools/threadViews.ts"
 import { SETTLE_MS } from "./tools/tinyVm.ts"
 import * as Scratch from "../services/Scratch.ts"
 import * as Search from "../services/Search.ts"
+import { Placement } from "../services/sandboxes/Placement.ts"
+import type { RunsOn } from "../../shared/domain.ts"
+import { type CloudThreadStart, SandboxMachineError, Sandboxes } from "../services/sandboxes/Sandboxes.ts"
 
 const pushes: Array<PushEvent> = []
 const reversingKeyring = safeStorageKeyring(
@@ -226,7 +232,23 @@ const fakeProvider = (id: ProviderId): AgentProvider => {
   }
 }
 
+const cloudStarts: Array<CloudThreadStart> = []
+let runsByDefault: RunsOn = "here"
+
 const stubs = Layer.mergeAll(
+  Layer.mock(Placement, {
+    decide: (_, wanted) => Effect.sync(() => wanted ?? runsByDefault),
+    requireMemory: () => Effect.void,
+  }),
+  Layer.succeed(Sandboxes, {
+    startThread: (input: CloudThreadStart) =>
+      Effect.suspend(() => {
+        cloudStarts.push(input)
+        return input.prompt === "no snapshot"
+          ? Effect.fail(new SandboxMachineError({ message: 'no ready snapshot named "gone"' }))
+          : Effect.succeed({ thread: { id: "cloud-1", title: input.options.title }, machine: { name: "boat-1" } })
+      }),
+  } as unknown as typeof Sandboxes.Service),
   Layer.succeed(
     ThreadNaming,
     ThreadNaming.of({ nameFromPrompt: () => Effect.void, regenerateTitle: () => Effect.die("unused") }),
@@ -239,6 +261,7 @@ const stubs = Layer.mergeAll(
   Layer.succeed(PiProvider, fakeProvider("pi")),
   Layer.succeed(AntigravityProvider, fakeProvider("antigravity")),
   Layer.succeed(SakanaProvider, fakeProvider("sakana")),
+  Layer.succeed(GrokProvider, fakeProvider("grok")),
   Layer.succeed(Events, { publish: (event) => Effect.sync(() => void pushes.push(event)) }),
   Layer.succeed(PushBroadcast, { subscribe: () => Effect.void }),
   Layer.mock(Environments, { list: Effect.succeed({ clouds: [] }), owner: () => undefined, deviceKey: "" }),
@@ -369,6 +392,8 @@ const settled = (call: Fiber.Fiber<ToolResult, unknown>) =>
     "1 minute",
     Effect.sync(() => Option.fromNullishOr(call.pollUnsafe())),
   ).pipe(Effect.andThen(Fiber.join(call)))
+
+const pendingCallId = (text: string) => /wait_call with callId "([^"]+)"/.exec(text)?.[1]
 
 const secretPath = (threadId: string, name: string) =>
   Effect.gen(function* () {
@@ -540,6 +565,63 @@ layer(testLayer)("mcp server transport", (it) => {
       }))
       expect(missing).toMatch(/no_such_tool.*not found/)
       expect(listed.isError).not.toBe(true)
+    }),
+  )
+})
+
+layer(testLayer)("run_script", (it) => {
+  it.effect("calls the caller's tools in parallel and returns only what the script prints and returns", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpCredentials
+      const pullRequests = yield* PullRequests.PullRequests
+      const { a, b } = yield* Seeded
+      yield* pullRequests.link(a, "https://github.com/o/r/pull/31")
+      yield* pullRequests.link(b, "https://github.com/o/r/pull/32")
+      const code = `
+        const [linked, published] = await Promise.all([
+          tools.list_thread_pull_requests(),
+          tools.publish_document({ title: "Notes", markdown: "# Notes" }),
+        ])
+        console.log(published.split(":")[0])
+        return { linked, artifacts: JSON.parse(await tools.list_artifacts()).map((artifact) => artifact.title) }`
+      const result = yield* callAs(yield* mcp.connectionFor(a), "run_script", { code })
+      expect(result.isError).toBe(false)
+      const [printed, ...returned] = result.text.split("\n")
+      expect(printed).toMatch(/^Published document [a-z0-9-]+ version 1$/)
+      expect(JSON.parse(returned.join("\n"))).toEqual({
+        linked: "- https://github.com/o/r/pull/31",
+        artifacts: ["Notes"],
+      })
+    }),
+  )
+
+  it.effect("cannot call itself or a tool the caller cannot see", () =>
+    Effect.gen(function* () {
+      const { a } = yield* Seeded
+      const connection = yield* (yield* McpCredentials).connectionFor(a)
+      const code = `return [typeof tools.run_script, typeof tools.vm_screenshot, typeof tools.list_threads].join(",")`
+      expect(yield* callAs(connection, "run_script", { code })).toMatchObject({
+        isError: false,
+        text: "undefined,undefined,function",
+      })
+      expect(yield* callAs(connection, "run_script", { code: `return typeof __call` })).toMatchObject({
+        isError: false,
+        text: "undefined",
+      })
+    }),
+  )
+
+  it.effect("fails with the output so far and the failing tool's message", () =>
+    Effect.gen(function* () {
+      const { a } = yield* Seeded
+      const connection = yield* (yield* McpCredentials).connectionFor(a)
+      const code = `console.log("reading"); await tools.read_artifact({ id: "missing", path: "index.html" })`
+      const result = yield* callAs(connection, "run_script", { code })
+      expect(result.isError).toBe(true)
+      expect(result.text).toMatch(/^reading\n\nScript error: Error: .+/)
+      expect(result.text).toMatch(
+        /Tool calls that finished before this took effect and were not undone\. Check which calls already ran, fix the script, and run only what is left\.$/,
+      )
     }),
   )
 })
@@ -783,6 +865,30 @@ layer(testLayer)("request_secret", (it) => {
     }),
   )
 
+  it.effect("keeps one request open while the agent waits for it across calls", () =>
+    Effect.gen(function* () {
+      const runner = yield* AgentRunner
+      const mcp = yield* McpCredentials
+      const { a } = yield* Seeded
+      yield* runner.send(a, "hi", [])
+      const connection = connectionOf("antigravity", yield* mcp.connectionFor(a))
+      const first = yield* settled(
+        yield* Effect.forkChild(callAs(connection, "request_secret", { name: "slow.token", description: "x" })),
+      )
+      expect(first.text).toMatch(/^request_secret is still running\./)
+      const callId = pendingCallId(first.text)
+      const { secretRequests } = yield* runner.transcript(a)
+      expect(secretRequests).toHaveLength(1)
+      yield* runner.respondSecret(secretRequests[0]!.id, VALUE)
+      const result = yield* callAs(connection, "wait_call", { callId })
+      expect(result).toMatchObject({
+        isError: false,
+        text: expect.stringContaining(yield* secretPath(a, "slow.token")),
+      })
+      yield* interruptTurn(a)
+    }),
+  )
+
   it.effect("a declined request is an error result and writes nothing", () =>
     Effect.gen(function* () {
       const runner = yield* AgentRunner
@@ -959,7 +1065,7 @@ layer(testLayer)("run_agent", (it) => {
       const runner = yield* AgentRunner
       const mcp = yield* McpCredentials
       const { a } = yield* Seeded
-      const connection = yield* mcp.connectionFor(a)
+      const connection = connectionOf("claude", yield* mcp.connectionFor(a))
       yield* runner.send(a, "hi", [])
 
       const started = yield* settled(
@@ -985,6 +1091,25 @@ layer(testLayer)("run_agent", (it) => {
         isError: true,
         text: "No agent not-an-agent runs in this thread's turn.",
       })
+      yield* interruptTurn(a)
+    }),
+  )
+
+  it.effect("tells the server how long each agent's client waits, also for a sub-agent of another provider", () =>
+    Effect.gen(function* () {
+      const runner = yield* AgentRunner
+      const mcp = yield* McpCredentials
+      const { a } = yield* Seeded
+      turnInputs.length = 0
+      yield* runner.send(a, "hi", [])
+      yield* callAs(yield* mcp.connectionFor(a), "run_agent", {
+        provider: "antigravity",
+        description: "Short job",
+        prompt: "Reply Done.",
+        model: "gemini-test",
+      })
+      const timeouts = turnInputs.map(({ mcpServer }) => new URL(mcpServer.url).searchParams.get("toolTimeout"))
+      expect(timeouts).toStrictEqual(["3600", "180"])
       yield* interruptTurn(a)
     }),
   )
@@ -1314,12 +1439,13 @@ layer(testLayer)("thread controls", (it) => {
   it.effect("wait_for_thread says a turn is still running after four minutes", () =>
     Effect.gen(function* () {
       const { a } = yield* Seeded
+      const connection = connectionOf("claude", yield* (yield* McpCredentials).connectionFor(a))
       const created = yield* callFrom(a, "create_thread", { title: "Slow", prompt: "Reply Late. after 6 minutes" })
       const child = createdThreadId(created.text)!
-      const early = yield* settled(yield* Effect.forkChild(callFrom(a, "wait_for_thread", { threadId: child })))
+      const early = yield* settled(yield* Effect.forkChild(callAs(connection, "wait_for_thread", { threadId: child })))
       expect(early.text.startsWith("Still running.\n\n<metadata>")).toBe(true)
       expect(early.text).toContain("status: running")
-      const late = yield* settled(yield* Effect.forkChild(callFrom(a, "wait_for_thread", { threadId: child })))
+      const late = yield* settled(yield* Effect.forkChild(callAs(connection, "wait_for_thread", { threadId: child })))
       expect(late.text).not.toContain("Still running.")
       expect(assistantReply(late.text)).toContain("Late.")
     }),
@@ -1559,6 +1685,40 @@ layer(testLayer)("bot workers", (it) => {
       expect((yield* callFrom(fresh.id, "list_threads")).text).toContain(worker)
       expect((yield* callFrom(fresh.id, "stop_thread", { threadId: worker })).isError).toBe(false)
       yield* (yield* AgentRunner).interrupt(worker)
+    }),
+  )
+
+  it.effect("a bot starts a worker on the cloud, and no thread starts here when that fails", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { b } = yield* Seeded
+      const bot = (yield* seedBot).threadId
+      const project = (yield* threads.get(b)).projectId
+      const before = (yield* threads.list).length
+      const start = (args: Record<string, unknown>) =>
+        callFrom(bot, "create_thread", { title: "Fix login", prompt: "Fix it", project, runOn: "cloud", ...args })
+
+      expect(yield* start({})).toMatchObject({
+        isError: false,
+        text: 'Created thread cloud-1 "Fix login" on the cloud sandbox boat-1 and sent it the prompt.',
+      })
+      expect(cloudStarts.at(-1)).toMatchObject({
+        projectId: project,
+        prompt: "Fix it",
+        options: { title: "Fix login", createdBy: `thread:${bot}` },
+      })
+      expect(yield* start({ prompt: "no snapshot" })).toMatchObject({
+        isError: true,
+        text: 'No thread was started. no ready snapshot named "gone"',
+      })
+      runsByDefault = "cloud"
+      const automatic = { runOn: undefined }
+      expect((yield* start(automatic)).text).toContain("on the cloud sandbox boat-1")
+      const failed = yield* start({ ...automatic, prompt: "no snapshot" })
+      expect(failed.isError).toBe(true)
+      expect(failed.text).toContain("Ask the user before you pass `runOn")
+      runsByDefault = "here"
+      expect((yield* threads.list).length).toBe(before)
     }),
   )
 
@@ -2041,6 +2201,7 @@ layer(testLayer)("routines", (it) => {
         nextRunAt: expect.any(String),
       })
       const id = String(routine?.["id"])
+      expect(createdRoutineId(created.text)).toBe(id)
       expect(yield* listRoutinesFrom(b)).toStrictEqual([])
       for (const [name, args] of [
         ["save_routine", { id, enabled: false }],
@@ -2070,6 +2231,17 @@ layer(testLayer)("routines", (it) => {
     }),
   )
 })
+
+const waitingForHandBack = (threadId: string) =>
+  Effect.flatMap(TinyVm, (vm) =>
+    until(
+      Effect.map(vm.get(threadId), (current) =>
+        current.status === "running" && current.control === "user" && current.agentWaiting
+          ? Option.some(current)
+          : Option.none(),
+      ),
+    ),
+  )
 
 const setTinyVm = (on: boolean, tinyVmTemplate = "default", tinyVmProfile = false) =>
   Effect.gen(function* () {
@@ -2471,6 +2643,156 @@ layer(testLayer)("tiny vm tools", (it) => {
       const taken = yield* vm.setControl(a, "user")
       expect(taken).toMatchObject({ control: "user" })
       expect(taken).not.toHaveProperty("request")
+    }),
+  )
+
+  it.effect("vm_hand_over answers before a client that allows a call 3 minutes gives up", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpCredentials
+      const { a } = yield* Seeded
+      yield* setTinyVm(true)
+      const call = yield* Effect.forkChild(
+        callAs(yield* mcp.connectionFor(a), "vm_hand_over", { request: "Sign in to GitHub" }),
+      )
+      yield* waitingForHandBack(a)
+      yield* TestClock.adjust("179 seconds")
+      yield* TestClock.withLive(Effect.sleep("200 millis"))
+      expect(call.pollUnsafe()).toBeDefined()
+    }),
+  )
+
+  it.effect("wait_call keeps a hand over going, and returns a hand back that came between two calls", () =>
+    Effect.gen(function* () {
+      const runner = yield* AgentRunner
+      const mcp = yield* McpCredentials
+      const vm = yield* TinyVm
+      const { a, b } = yield* Seeded
+      yield* setTinyVm(true)
+      yield* vm.setControl(a, "agent")
+      yield* runner.send(a, "hi", [])
+      const connection = connectionOf("antigravity", yield* mcp.connectionFor(a))
+      const first = yield* settled(
+        yield* Effect.forkChild(callAs(connection, "vm_hand_over", { request: "Enter the code" })),
+      )
+      expect(first).toMatchObject({ isError: false, text: expect.stringMatching(/^vm_hand_over is still running\./) })
+      expect(yield* vm.get(a)).toMatchObject({ control: "user", agentWaiting: true, request: "Enter the code" })
+
+      const callId = pendingCallId(first.text)
+      const again = yield* settled(yield* Effect.forkChild(callAs(connection, "wait_call", { callId })))
+      expect(again).toMatchObject({ isError: false, text: first.text })
+      expect(yield* callAs(yield* mcp.connectionFor(b), "wait_call", { callId })).toMatchObject({ isError: true })
+
+      yield* vm.setControl(a, "agent")
+      const result = yield* callAs(connection, "wait_call", { callId })
+      expect(result).toMatchObject({ isError: false, text: expect.stringContaining("handed control back") })
+      expect(result.images).toHaveLength(1)
+      expect(yield* vm.get(a)).toMatchObject({ control: "agent" })
+      expect(yield* callAs(connection, "wait_call", { callId })).toMatchObject({
+        isError: true,
+        text: `No call ${callId} is running in this turn.`,
+      })
+      yield* interruptTurn(a)
+    }),
+  )
+
+  it.effect("a call that is still running stops when its turn ends", () =>
+    Effect.gen(function* () {
+      const runner = yield* AgentRunner
+      const mcp = yield* McpCredentials
+      const vm = yield* TinyVm
+      const { a } = yield* Seeded
+      yield* setTinyVm(true)
+      yield* vm.setControl(a, "agent")
+      yield* runner.send(a, "hi", [])
+      const connection = connectionOf("antigravity", yield* mcp.connectionFor(a))
+      const first = yield* settled(yield* Effect.forkChild(callAs(connection, "vm_hand_over", { request: "Sign in" })))
+      expect(yield* vm.get(a)).toMatchObject({ agentWaiting: true })
+      yield* interruptTurn(a)
+      yield* until(
+        Effect.map(vm.get(a), (current) =>
+          current.status === "running" && current.control === "user" && !current.agentWaiting
+            ? Option.some(true)
+            : Option.none(),
+        ),
+      )
+      expect(yield* callAs(connection, "wait_call", { callId: pendingCallId(first.text) })).toMatchObject({
+        isError: true,
+      })
+    }),
+  )
+
+  it.effect("a call stops when its client cancels it, also while wait_call waits for it", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpCredentials
+      const vm = yield* TinyVm
+      const { a } = yield* Seeded
+      yield* setTinyVm(true)
+      yield* vm.setControl(a, "agent")
+      const connection = connectionOf("antigravity", yield* mcp.connectionFor(a))
+      const cancelled = (name: string, args: Record<string, unknown>) =>
+        Effect.gen(function* () {
+          const abort = new AbortController()
+          const call = yield* Effect.forkChild(
+            withClient(connection, (client) =>
+              client.callTool({ name, arguments: args }, undefined, { signal: abort.signal }).catch(() => "cancelled"),
+            ),
+          )
+          yield* waitingForHandBack(a)
+          yield* TestClock.withLive(Effect.sleep("200 millis"))
+          expect(call.pollUnsafe()).toBeUndefined()
+          abort.abort()
+          expect(yield* Fiber.join(call)).toBe("cancelled")
+          yield* until(
+            Effect.map(vm.get(a), (current) =>
+              current.status === "running" && current.control === "user" && !current.agentWaiting
+                ? Option.some(true)
+                : Option.none(),
+            ),
+          )
+        })
+
+      yield* cancelled("vm_hand_over", { request: "Sign in" })
+
+      yield* vm.setControl(a, "agent")
+      const first = yield* settled(yield* Effect.forkChild(callAs(connection, "vm_hand_over", { request: "Sign in" })))
+      const callId = pendingCallId(first.text)
+      yield* cancelled("wait_call", { callId })
+      expect(yield* callAs(connection, "wait_call", { callId })).toMatchObject({ isError: true })
+    }),
+  )
+
+  it.effect("holds a call for as long as the provider's own client allows", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpCredentials
+      const vm = yield* TinyVm
+      const { a } = yield* Seeded
+      yield* setTinyVm(true)
+      yield* vm.setControl(a, "agent")
+      const connection = connectionOf("claude", yield* mcp.connectionFor(a))
+      const call = yield* Effect.forkChild(callAs(connection, "vm_hand_over", { request: "Sign in" }))
+      yield* waitingForHandBack(a)
+      yield* TestClock.adjust("59 minutes")
+      yield* TestClock.withLive(Effect.sleep("200 millis"))
+      expect(call.pollUnsafe()).toBeUndefined()
+      yield* vm.setControl(a, "agent")
+      expect((yield* Fiber.join(call)).text).toContain("handed control back")
+    }),
+  )
+
+  it.effect("a script waits for its calls instead of getting their still running answer", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpCredentials
+      const vm = yield* TinyVm
+      const { a } = yield* Seeded
+      yield* setTinyVm(true)
+      yield* vm.setControl(a, "agent")
+      const connection = connectionOf("antigravity", yield* mcp.connectionFor(a))
+      const code = `return (await tools.vm_hand_over({ request: "Sign in" }))[0].text`
+      const first = yield* settled(yield* Effect.forkChild(callAs(connection, "run_script", { code })))
+      expect(first.text).toMatch(/^run_script is still running\./)
+      yield* vm.setControl(a, "agent")
+      const result = yield* callAs(connection, "wait_call", { callId: pendingCallId(first.text) })
+      expect(result).toMatchObject({ isError: false, text: expect.stringContaining("handed control back") })
     }),
   )
 

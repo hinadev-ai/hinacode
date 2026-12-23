@@ -276,6 +276,14 @@ export const commands = [
     run: () => useUi.getState().setResourcesOpen(true),
   },
   {
+    id: "usage.show",
+    section: "settings",
+    mainWindowOnly: true,
+    defaultKeys: "",
+    title: m.command_usage_show,
+    run: () => useUi.getState().setUsageOpen(true),
+  },
+  {
     id: "shortcuts.show",
     section: "settings",
     mainWindowOnly: true,

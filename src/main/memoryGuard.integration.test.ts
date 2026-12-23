@@ -7,12 +7,15 @@ import { Deferred, Effect } from "effect"
 import { TestClock } from "effect/testing"
 import { vi } from "vitest"
 import {
+  KILL_RELIEF_MS,
   memoryGuard,
   type MemoryFiles,
   type MemoryReading,
   readMemory,
+  readPhysicalMemory,
   readProcesses,
   STALL_HOLD_MS,
+  STALL_LIMIT_PERCENT,
   STOP_SETTLE_LIMIT_MS,
 } from "./memoryGuard.ts"
 import { registerAgentPid } from "./services/Ports.ts"
@@ -41,8 +44,23 @@ const machine = (name: string, files: Readonly<Record<string, string>>): MemoryF
     mkdirSync(dirname(join(dir, path)), { recursive: true })
     writeFileSync(join(dir, path), text)
   }
-  return { proc: join(dir, "proc"), cgroup: join(dir, "cgroup") }
+  return { proc: join(dir, "proc"), cgroup: join(dir, "cgroup"), run: join(dir, "run") }
 }
+
+describe("readPhysicalMemory", () => {
+  it("counts file cache under a memory limit as free, and leaves swap out", async () => {
+    const files = machine("cached", {
+      "proc/meminfo": meminfo({ total: 32 * MIB, available: 12 * MIB, swapTotal: 8 * MIB, swapFree: 8 * MIB }),
+      "proc/self/cgroup": "0::/app.slice\n",
+      "cgroup/app.slice/memory.max": `${18 * GIB}\n`,
+      "cgroup/app.slice/memory.current": `${17 * GIB}\n`,
+      "cgroup/app.slice/memory.stat": `inactive_file ${6 * GIB}\nactive_file ${2 * GIB}\n`,
+      "cgroup/app.slice/memory.swap.max": "max\n",
+    })
+
+    expect(await readPhysicalMemory(files)).toStrictEqual({ freeBytes: 9 * GIB, capacityBytes: 18 * GIB })
+  })
+})
 
 describe("readMemory", () => {
   it("reads the host's free memory and swap, and the worst stall on the way up its cgroups", async () => {
@@ -61,6 +79,33 @@ describe("readMemory", () => {
       freeBytes: 10 * GIB,
       capacityBytes: 24 * GIB,
     })
+  })
+
+  it.each([
+    { name: "nothing once memory and swap are both past 90%", available: 1, swapFree: 0.5, free: 0 },
+    { name: "the swap above its last tenth while memory is past 90%", available: 1, swapFree: 3, free: 2 },
+    { name: "the memory above its last tenth while swap is full", available: 5, swapFree: 0, free: 3 },
+  ])("counts $name as free where systemd-oomd runs", async ({ name, available, swapFree, free }) => {
+    const files = machine(`oomd ${name}`, {
+      "proc/meminfo": meminfo({
+        total: 20 * MIB,
+        available: available * MIB,
+        swapTotal: 10 * MIB,
+        swapFree: swapFree * MIB,
+      }),
+      "run/systemd/oom/io.systemd.ManagedOOM": "",
+    })
+
+    expect(await readMemory(files)).toStrictEqual({ stalledPercent: 0, freeBytes: free * GIB, capacityBytes: 27 * GIB })
+  })
+
+  it("counts all free memory where systemd-oomd runs without swap, since it only acts on pressure there", async () => {
+    const files = machine("oomd without swap", {
+      "proc/meminfo": meminfo({ total: 20 * MIB, available: 1 * MIB }),
+      "run/systemd/oom/io.systemd.ManagedOOM": "",
+    })
+
+    expect(await readMemory(files)).toStrictEqual({ stalledPercent: 0, freeBytes: GIB, capacityBytes: 20 * GIB })
   })
 
   it("reads the room under a cgroup limit that allows no swap", async () => {
@@ -119,16 +164,31 @@ const signal = (pid: number | undefined, name: NodeJS.Signals | 0) => {
   }
 }
 
+const detachingAgentScript = (bytes: number) => `
+  const shell = require("node:child_process").spawn(
+    "sh",
+    ["-c", '"$0" -e "$1" & echo "tool $!"', process.execPath, ${JSON.stringify(toolScript(bytes))}],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  )
+  let output = ""
+  shell.stdout.on("data", (chunk) => {
+    output += chunk
+    if (output.includes("ready")) process.stdout.write(/tool \\d+/.exec(output)[0] + "\\n")
+  })
+  setInterval(() => {}, 1000)
+`
+
 const running: Array<ChildProcess> = []
 afterEach(() => {
   for (const agent of running.splice(0)) signal(agent.pid === undefined ? undefined : -agent.pid, "SIGKILL")
 })
 
-const startAgent = (toolBytes: number) =>
+const startAgent = (toolBytes: number, script = agentScript, env = process.env) =>
   new Promise<Agent>((resolve) => {
-    const agent = spawn(process.execPath, ["-e", agentScript(toolBytes)], {
+    const agent = spawn(process.execPath, ["-e", script(toolBytes)], {
       stdio: ["ignore", "pipe", "ignore"],
       detached: true,
+      env,
     })
     running.push(agent)
     const lines = (prefix: string) =>
@@ -147,10 +207,20 @@ const startAgent = (toolBytes: number) =>
 const isAlive = (pid: number | undefined) => signal(pid, 0)
 
 const guarded = (reading: MemoryReading, abort: (threadId: string) => Effect.Effect<void> = () => Effect.void) => {
-  const state = { reading, reads: 0, aborted: [] as Array<{ readonly threadId: string; readonly message: string }> }
+  const state = {
+    reading,
+    reads: 0,
+    told: [] as Array<{ readonly threadId: string; readonly text: string; readonly priority?: string | undefined }>,
+    aborted: [] as Array<{ readonly threadId: string; readonly message: string }>,
+  }
   const guard = memoryGuard(
     {
       isBusy: () => Effect.succeed(true),
+      steerWhen: ({ threadId, text, priority }) =>
+        Effect.sync(() => {
+          state.told.push({ threadId, text, priority })
+          return true
+        }),
       abort: (threadId, message) =>
         Effect.andThen(
           Effect.sync(() => void state.aborted.push({ threadId, message })),
@@ -167,87 +237,184 @@ const guarded = (reading: MemoryReading, abort: (threadId: string) => Effect.Eff
       Effect.andThen(Effect.promise(readProcesses)),
       Effect.repeat({ until: () => state.reads >= count }),
     )
-  return { state, guard, untilRead }
+  const untilTold = (count: number) =>
+    Effect.promise(() => vi.waitFor(() => expect(state.told).toHaveLength(count), { timeout: 10_000 }))
+  const untilAborted = (count: number) =>
+    Effect.promise(() => vi.waitFor(() => expect(state.aborted).toHaveLength(count), { timeout: 10_000 }))
+  return { state, guard, untilRead, untilTold, untilAborted }
 }
 
+const RELIEF_CHECKS = KILL_RELIEF_MS / 1000
+const HOLD_CHECKS = STALL_HOLD_MS / 1000
+
 describe.runIf(process.platform === "linux")("memoryGuard", () => {
-  it.effect("kills the tools of the thread that holds the most and aborts its turn with the reason", () =>
+  it.effect("kills only the largest process of the heaviest thread, and tells its agent why", () =>
     Effect.gen(function* () {
       const [light, heavy] = yield* Effect.promise(() => Promise.all([startAgent(48 * MIB), startAgent(160 * MIB)]))
       const unregister = [
         registerAgentPid("light", () => light!.process.pid),
         registerAgentPid("heavy", () => heavy!.process.pid),
       ]
-      const short = { stalledPercent: 0, freeBytes: 20 * MIB, capacityBytes: 512 * MIB }
-      const heavyStopSettles = yield* Deferred.make<void>()
-      const { state, guard, untilRead } = guarded(short, (threadId) =>
-        threadId === "heavy" ? Deferred.await(heavyStopSettles) : Effect.void,
-      )
+      const { state, guard, untilRead, untilTold } = guarded({
+        stalledPercent: 0,
+        freeBytes: 20 * MIB,
+        capacityBytes: 512 * MIB,
+      })
 
       yield* guard
       yield* untilRead(1)
-      yield* Effect.promise(() => vi.waitFor(() => expect(state.aborted).toHaveLength(1), { timeout: 10_000 }))
+      yield* untilTold(1)
+      state.reading = { stalledPercent: 0, freeBytes: 200 * MIB, capacityBytes: 512 * MIB }
+      yield* untilRead(1 + RELIEF_CHECKS + HOLD_CHECKS)
 
-      expect(state.aborted[0]?.threadId).toBe("heavy")
-      expect(state.aborted[0]?.message).toMatch(
-        /^Stopped to free memory\. This machine was about to run out, and this thread's processes held the most: \d+ MB\. The largest was `node -e const held = Buffer\.alloc\(167772160, 1\); .+…` at \d+ MB\.$/,
-      )
+      expect(state.told).toStrictEqual([
+        {
+          threadId: "heavy",
+          text: expect.stringMatching(
+            /^HinaCode stopped `node -e const held = Buffer\.alloc\(167772160, 1\); .+…` to free memory\. This machine was about to run out, and the process held \d+ MB\. Everything else in this thread is still running\. If you need the command again, make it use less memory first\.$/,
+          ),
+          priority: "next",
+        },
+      ])
       expect(yield* Effect.promise(() => heavy!.toolExit)).toBe("SIGKILL")
+      expect(state.aborted).toStrictEqual([])
       expect({ heavyAgent: isAlive(heavy!.process.pid), lightTool: isAlive(light!.toolPid) }).toStrictEqual({
         heavyAgent: true,
         lightTool: true,
       })
-
-      Deferred.doneUnsafe(heavyStopSettles, Effect.void)
-      state.reading = { stalledPercent: 0, freeBytes: 10 * MIB, capacityBytes: 160 * MIB }
-      yield* untilRead(STALL_HOLD_MS / 1000 + 3)
-      yield* Effect.promise(() => vi.waitFor(() => expect(state.aborted).toHaveLength(2), { timeout: 10_000 }))
-      expect(state.aborted[1]?.threadId).toBe("light")
-      expect(yield* Effect.promise(() => light!.toolExit)).toBe("SIGKILL")
       for (const release of unregister) release()
     }).pipe(Effect.scoped),
   )
 
-  it.effect("stops one thread at a time and rests until that stop settles and the hold passes", () =>
+  it.effect("stops the heaviest thread whole when the shortage outlasts the kill", () =>
+    Effect.gen(function* () {
+      const [light, heavy] = yield* Effect.promise(() => Promise.all([startAgent(100 * MIB), startAgent(160 * MIB)]))
+      const unregister = [
+        registerAgentPid("light", () => light!.process.pid),
+        registerAgentPid("heavy", () => heavy!.process.pid),
+      ]
+      const { state, guard, untilRead, untilTold, untilAborted } = guarded({
+        stalledPercent: 0,
+        freeBytes: 10 * MIB,
+        capacityBytes: 300 * MIB,
+      })
+
+      yield* guard
+      yield* untilRead(1)
+      yield* untilTold(1)
+      expect(yield* Effect.promise(() => heavy!.toolExit)).toBe("SIGKILL")
+      yield* untilRead(RELIEF_CHECKS - 1)
+      expect(state.aborted).toStrictEqual([])
+
+      yield* untilRead(RELIEF_CHECKS + 2)
+      yield* untilAborted(1)
+      expect(state.told).toHaveLength(1)
+      expect(state.aborted[0]?.threadId).toBe("light")
+      expect(state.aborted[0]?.message).toMatch(
+        /^Stopped to free memory\. This machine was about to run out, and this thread's processes held the most: \d+ MB\. The largest was `node -e .+…` at \d+ MB\.$/,
+      )
+      expect(yield* Effect.promise(() => light!.toolExit)).toBe("SIGKILL")
+      expect(isAlive(light!.process.pid)).toBe(true)
+      for (const release of unregister) release()
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect("says the machine was stalled when that is why it acted", () =>
+    Effect.gen(function* () {
+      const agents = yield* Effect.promise(() => Promise.all([startAgent(100 * MIB), startAgent(160 * MIB)]))
+      const unregister = agents.map((agent, index) => registerAgentPid(`t${index}`, () => agent.process.pid))
+      const { state, guard, untilRead, untilTold, untilAborted } = guarded({
+        stalledPercent: STALL_LIMIT_PERCENT + 20,
+        freeBytes: 100 * MIB,
+        capacityBytes: 400 * MIB,
+      })
+
+      yield* guard
+      yield* untilRead(HOLD_CHECKS + 1)
+      yield* untilTold(1)
+      yield* untilRead(HOLD_CHECKS + 1 + RELIEF_CHECKS + 1)
+      yield* untilAborted(1)
+
+      const reason = "This machine was stalled waiting on memory, and"
+      expect(state.told[0]?.text).toContain(reason)
+      expect(state.aborted[0]?.message).toContain(reason)
+      for (const release of unregister) release()
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect("kills a tool that left its agent's process tree", () =>
+    Effect.gen(function* () {
+      const agent = yield* Effect.promise(() =>
+        startAgent(160 * MIB, detachingAgentScript, { ...process.env, TMPDIR: join(root, "thread-tmp") }),
+      )
+      const unregister = registerAgentPid("detached", () => agent.process.pid)
+      const detached = (yield* Effect.promise(readProcesses)).find(({ pid }) => pid === agent.toolPid)
+      expect(detached?.parent).not.toBe(agent.process.pid)
+      const { state, guard, untilRead, untilTold } = guarded({
+        stalledPercent: 0,
+        freeBytes: 20 * MIB,
+        capacityBytes: 400 * MIB,
+      })
+
+      yield* guard
+      yield* untilRead(1)
+      yield* untilTold(1)
+
+      expect(state.told[0]?.threadId).toBe("detached")
+      yield* Effect.promise(() => vi.waitFor(() => expect(isAlive(agent.toolPid)).toBe(false), { timeout: 10_000 }))
+      unregister()
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect("rests after stopping a thread until that stop settles and the hold passes", () =>
     Effect.gen(function* () {
       const agents = yield* Effect.promise(() => Promise.all([0, 1, 2].map(() => startAgent(100 * MIB))))
       const unregister = agents.map((agent, index) => registerAgentPid(`t${index}`, () => agent.process.pid))
-      const firstStopSettles = yield* Deferred.make<void>()
-      const { state, guard, untilRead } = guarded(
-        { stalledPercent: 0, freeBytes: 10 * MIB, capacityBytes: 500 * MIB },
-        () => Deferred.await(firstStopSettles),
+      const stopSettles = yield* Deferred.make<void>()
+      const { state, guard, untilRead, untilTold, untilAborted } = guarded(
+        { stalledPercent: 0, freeBytes: 10 * MIB, capacityBytes: 150 * MIB },
+        () => Deferred.await(stopSettles),
       )
 
       yield* guard
-      yield* untilRead(5)
-      expect(state.aborted).toHaveLength(1)
+      yield* untilRead(1)
+      yield* untilTold(1)
+      yield* untilRead(RELIEF_CHECKS + 2)
+      yield* untilAborted(1)
+      const stopped = state.reads
+      yield* untilRead(stopped + HOLD_CHECKS + 2)
+      expect(state.told).toHaveLength(1)
 
-      Deferred.doneUnsafe(firstStopSettles, Effect.void)
-      yield* untilRead(5 + STALL_HOLD_MS / 1000 - 2)
-      expect(state.aborted).toHaveLength(1)
+      Deferred.doneUnsafe(stopSettles, Effect.void)
+      const settled = state.reads
+      yield* untilRead(settled + HOLD_CHECKS - 2)
+      expect(state.told).toHaveLength(1)
 
-      yield* untilRead(5 + STALL_HOLD_MS / 1000 + 2)
-      yield* Effect.promise(() => vi.waitFor(() => expect(state.aborted).toHaveLength(2), { timeout: 10_000 }))
-      expect(new Set(state.aborted.map(({ threadId }) => threadId)).size).toBe(2)
+      yield* untilRead(settled + HOLD_CHECKS + 2)
+      yield* untilTold(2)
+      expect(state.aborted).toHaveLength(1)
       for (const release of unregister) release()
     }).pipe(Effect.scoped),
   )
 
-  it.effect("stops the next thread when a stop never settles", () =>
+  it.effect("moves on to the next thread when a stop never settles", () =>
     Effect.gen(function* () {
       const agents = yield* Effect.promise(() => Promise.all([0, 1, 2].map(() => startAgent(100 * MIB))))
       const unregister = agents.map((agent, index) => registerAgentPid(`t${index}`, () => agent.process.pid))
-      const { state, guard, untilRead } = guarded(
-        { stalledPercent: 0, freeBytes: 10 * MIB, capacityBytes: 500 * MIB },
+      const { state, guard, untilRead, untilTold, untilAborted } = guarded(
+        { stalledPercent: 0, freeBytes: 10 * MIB, capacityBytes: 150 * MIB },
         () => Effect.never,
       )
 
       yield* guard
-      yield* untilRead(5)
-      expect(state.aborted).toHaveLength(1)
+      yield* untilRead(1)
+      yield* untilTold(1)
+      yield* untilRead(RELIEF_CHECKS + 2)
+      yield* untilAborted(1)
 
-      yield* untilRead(5 + STOP_SETTLE_LIMIT_MS / 1000 + 2)
-      yield* Effect.promise(() => vi.waitFor(() => expect(state.aborted).toHaveLength(2), { timeout: 10_000 }))
+      yield* untilRead(state.reads + STOP_SETTLE_LIMIT_MS / 1000 + 2)
+      yield* untilTold(2)
+      expect(state.told[1]?.threadId).not.toBe(state.aborted[0]?.threadId)
       for (const release of unregister) release()
     }).pipe(Effect.scoped),
   )
@@ -261,7 +428,7 @@ describe.runIf(process.platform === "linux")("memoryGuard", () => {
       yield* guard
       yield* untilRead(3)
 
-      expect(state.aborted).toStrictEqual([])
+      expect({ told: state.told, aborted: state.aborted }).toStrictEqual({ told: [], aborted: [] })
       expect(isAlive(agent.toolPid)).toBe(true)
       unregister()
     }).pipe(Effect.scoped),

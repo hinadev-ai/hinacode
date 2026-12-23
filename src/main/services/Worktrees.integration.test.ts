@@ -1,10 +1,10 @@
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
 import * as SourceControl from "./SourceControl.ts"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, watch, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
-import { describe, expect, it } from "@effect/vitest"
+import { afterAll, describe, expect, it } from "@effect/vitest"
 import { NodeServices } from "@effect/platform-node"
 import { Context, Deferred, Effect, Fiber, Layer, ManagedRuntime, PubSub } from "effect"
 import { SqlClient } from "effect/sql"
@@ -97,6 +97,36 @@ const waitUntilDeleted = (path: string) =>
     check()
     return Effect.sync(() => watcher.close())
   })
+
+const LISTENER = "require('net').createServer().listen(0, '127.0.0.1', () => console.log(process.pid))"
+
+const isAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+const listenerPids: Array<number> = []
+afterAll(() => listenerPids.filter(isAlive).forEach((pid) => process.kill(pid, "SIGKILL")))
+
+const detachedListenerIn = (cwd: string) =>
+  Effect.promise(
+    () =>
+      new Promise<number>((resolve, reject) => {
+        const shell = spawn("sh", ["-c", `"$0" -e "$1" &`, process.execPath, LISTENER], {
+          cwd,
+          stdio: ["ignore", "pipe", "inherit"],
+        })
+        shell.once("error", reject)
+        shell.stdout.once("data", (chunk) => {
+          listenerPids.push(Number(chunk))
+          resolve(Number(chunk))
+        })
+      }),
+  )
 
 const waitForAllSetups = Worktrees.use((worktrees) => worktrees.list).pipe(
   Effect.flatMap(Effect.forEach((worktree) => waitUntilSetUp(worktree.id))),
@@ -469,15 +499,6 @@ const waitForSetupOutput = (worktreeId: string | null) =>
     }
   }).pipe(Effect.scoped)
 
-const isAlive = (pid: number) => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
-
 describe("worktree ownership", () => {
   it.live("a second thread on a taken branch gets its own branch and checkout", () =>
     withRepo(({ projectId }) =>
@@ -619,6 +640,28 @@ describe("worktree ownership", () => {
     ),
   )
 
+  it.live.skipIf(process.platform === "win32")(
+    "archiving stops a dev server left in the checkout it removes, and no other",
+    () =>
+      withRepo(({ root, projectId }) =>
+        Effect.gen(function* () {
+          const thread = yield* createThread(projectId, "served", "kk/served")
+          yield* waitUntilSetUp(thread.worktreeId)
+          const { path } = yield* worktreeOf(thread.worktreeId)
+          const inCheckout = yield* detachedListenerIn(path)
+          const inRoot = yield* detachedListenerIn(root)
+
+          yield* archiveRemovingWorktree(thread.id)
+          yield* waitUntilDeleted(path)
+
+          expect({ inCheckout: isAlive(inCheckout), inRoot: isAlive(inRoot) }).toStrictEqual({
+            inCheckout: false,
+            inRoot: true,
+          })
+        }),
+      ),
+  )
+
   it.live("archiving keeps a checkout with uncommitted changes unless the caller confirmed losing them", () =>
     withRepo(({ projectId }) =>
       Effect.gen(function* () {
@@ -638,6 +681,76 @@ describe("worktree ownership", () => {
         expect((yield* archiveRemovingWorktree(discarded.id, { discardChanges: true })).status).toBe("archived")
         expect((yield* worktreeOf(discarded.worktreeId)).status).toBe("removed")
         yield* waitUntilDeleted(discardedCheckout.path)
+      }),
+    ),
+  )
+
+  const asTester = ["-c", "user.email=t@t", "-c", "user.name=t"]
+
+  const archivedWithTwoCommits = (projectId: string, branch: string) =>
+    Effect.gen(function* () {
+      const thread = yield* createThread(projectId, "back again", branch)
+      yield* waitUntilSetUp(thread.worktreeId)
+      const { path } = yield* worktreeOf(thread.worktreeId)
+      for (const message of ["first", "second"]) git(path, ...asTester, "commit", "--allow-empty", "-qm", message)
+      const head = git(path, "rev-parse", "HEAD").trim()
+      yield* archiveRemovingWorktree(thread.id)
+      yield* waitUntilDeleted(path)
+      return { thread, path, head }
+    })
+
+  it.live.each([
+    { local: "is behind", moves: [["branch", "-f", "kk/back", "kk/back~1"]], keepsBranch: true },
+    { local: "is checked out in the project folder", moves: [["switch", "-q", "kk/back"]], keepsBranch: false },
+    {
+      local: "went another way",
+      moves: [
+        ["branch", "-f", "kk/back", "kk/back~1"],
+        ["switch", "-q", "kk/back"],
+        [...asTester, "commit", "--allow-empty", "-qm", "other"],
+        ["switch", "-q", "-"],
+      ],
+      keepsBranch: false,
+    },
+  ])("a thread comes back at the commit it left when its local branch $local", ({ moves, keepsBranch }) =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const { thread, head } = yield* archivedWithTwoCommits(projectId, "kk/back")
+        for (const move of moves) git(root, ...move)
+        yield* Threads.use((threads) => threads.unarchive(thread.id))
+        const restored = yield* worktreeOf(thread.worktreeId)
+        expect(restored.branch).toBe(keepsBranch ? "kk/back" : `kk/back-${restored.id.slice(0, 5)}`)
+        expect(git(restored.path, "branch", "--show-current").trim()).toBe(restored.branch)
+        expect(git(restored.path, "rev-parse", "HEAD").trim()).toBe(head)
+      }),
+    ),
+  )
+
+  it.live("a thread comes back with the commits its local branch gained meanwhile", () =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const { thread } = yield* archivedWithTwoCommits(projectId, "kk/ahead")
+        git(root, "switch", "-q", "kk/ahead")
+        git(root, ...asTester, "commit", "--allow-empty", "-qm", "third")
+        git(root, "switch", "-q", "-")
+        yield* Threads.use((threads) => threads.unarchive(thread.id))
+        const restored = yield* worktreeOf(thread.worktreeId)
+        expect(restored.branch).toBe("kk/ahead")
+        expect(git(restored.path, "log", "-1", "--format=%s").trim()).toBe("third")
+      }),
+    ),
+  )
+
+  it.live("a thread whose worktree cannot come back stays in the project folder for good", () =>
+    withRepo(({ projectId }) =>
+      Effect.gen(function* () {
+        const { thread, path } = yield* archivedWithTwoCommits(projectId, "kk/blocked")
+        mkdirSync(path, { recursive: true })
+        writeFileSync(join(path, "in-the-way.txt"), "mine")
+        yield* Threads.use((threads) => threads.unarchive(thread.id))
+        rmSync(path, { recursive: true })
+        yield* Worktrees.use((worktrees) => worktrees.restore(thread.worktreeId!))
+        expect((yield* worktreeOf(thread.worktreeId)).status).toBe("removed")
       }),
     ),
   )

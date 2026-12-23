@@ -54,6 +54,7 @@ export const learnFromAnswer = (
     case "projects.update":
       return each(result, learnProject(teach))
     case "threads.list":
+    case "threads.sidechats":
     case "threads.create":
     case "threads.draft":
     case "threads.update":

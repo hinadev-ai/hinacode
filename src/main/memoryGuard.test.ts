@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest"
 import {
   heaviestWorthShedding,
   judge,
+  KILL_RELIEF_MS,
   memoryByThread,
   type ProcessUsage,
+  shortageSince,
   STALL_HOLD_MS,
   STALL_LIMIT_PERCENT,
 } from "./memoryGuard.ts"
@@ -15,29 +17,47 @@ const stalled = { ...roomy, stalledPercent: STALL_LIMIT_PERCENT }
 
 describe("judge", () => {
   it("sheds at once when less than the reserve is free", () => {
-    expect(judge(null, { ...roomy, freeBytes: GIB - 1 }, 0)).toStrictEqual({ stalledSince: null, shed: true })
-    expect(judge(null, { ...roomy, freeBytes: GIB }, 0)).toStrictEqual({ stalledSince: null, shed: false })
+    expect(judge(null, { ...roomy, freeBytes: GIB - 1 }, 0)).toStrictEqual({ stalledSince: null, shortage: "free" })
+    expect(judge(null, { ...roomy, freeBytes: GIB }, 0)).toStrictEqual({ stalledSince: null, shortage: null })
   })
 
   it("keeps a tenth of a small machine in reserve", () => {
     const small = { stalledPercent: 0, capacityBytes: 4 * GIB }
-    expect(judge(null, { ...small, freeBytes: 0.4 * GIB - 1 }, 0).shed).toBe(true)
-    expect(judge(null, { ...small, freeBytes: 0.4 * GIB }, 0).shed).toBe(false)
+    expect(judge(null, { ...small, freeBytes: 0.4 * GIB - 1 }, 0).shortage).toBe("free")
+    expect(judge(null, { ...small, freeBytes: 0.4 * GIB }, 0).shortage).toBe(null)
   })
 
   it("sheds once memory has stalled for the whole hold", () => {
     const started = judge(null, stalled, 1_000)
-    expect(started).toStrictEqual({ stalledSince: 1_000, shed: false })
-    expect(judge(started.stalledSince, stalled, 1_000 + STALL_HOLD_MS - 1).shed).toBe(false)
+    expect(started).toStrictEqual({ stalledSince: 1_000, shortage: null })
+    expect(judge(started.stalledSince, stalled, 1_000 + STALL_HOLD_MS - 1).shortage).toBe(null)
     expect(judge(started.stalledSince, stalled, 1_000 + STALL_HOLD_MS)).toStrictEqual({
       stalledSince: 1_000 + STALL_HOLD_MS,
-      shed: true,
+      shortage: "stall",
     })
   })
 
   it("forgets the stall when it eases below the limit", () => {
     const eased = { ...roomy, stalledPercent: STALL_LIMIT_PERCENT - 0.01 }
-    expect(judge(1_000, eased, 1_000 + STALL_HOLD_MS)).toStrictEqual({ stalledSince: null, shed: false })
+    expect(judge(1_000, eased, 1_000 + STALL_HOLD_MS)).toStrictEqual({ stalledSince: null, shortage: null })
+  })
+})
+
+describe("shortageSince", () => {
+  const kill = { at: 1_000, stalledPercent: 70 }
+  const later = kill.at + KILL_RELIEF_MS
+
+  it("lets a stall that ended with the kill fade out of the average", () => {
+    expect(shortageSince(kill, { ...roomy, stalledPercent: 52 }, later)).toBe(null)
+  })
+
+  it("reports a stall that went on after the kill", () => {
+    expect(shortageSince(kill, { ...roomy, stalledPercent: 70 }, later)).toBe("stall")
+    expect(shortageSince({ ...kill, stalledPercent: 45 }, { ...roomy, stalledPercent: 60 }, later)).toBe("stall")
+  })
+
+  it("reports memory that is still under the reserve", () => {
+    expect(shortageSince(kill, { ...roomy, stalledPercent: 0, freeBytes: GIB - 1 }, later)).toBe("free")
   })
 })
 
@@ -54,6 +74,7 @@ const processes: ReadonlyArray<ProcessUsage> = [
   { pid: 400, parent: hinacode, bytes: 10 * MIB },
   { pid: 410, parent: 400, bytes: 8192 * MIB },
 ]
+const noTmp = new Map<number, string>()
 const agents = new Map([
   ["light", new Set([300])],
   ["heavy", new Set([200, 250])],
@@ -61,7 +82,7 @@ const agents = new Map([
 
 describe("memoryByThread", () => {
   it("adds up each thread's agents and everything under them, heaviest thread and tool first", () => {
-    expect(memoryByThread(processes, agents)).toStrictEqual([
+    expect(memoryByThread(processes, agents, noTmp)).toStrictEqual([
       {
         threadId: "heavy",
         bytes: (300 + 1024 + 2048 + 250 + 100) * MIB,
@@ -75,8 +96,34 @@ describe("memoryByThread", () => {
     ])
   })
 
+  it("counts a process that left the agent's tree by the thread's temp folder, with everything under it", () => {
+    const detached: ReadonlyArray<ProcessUsage> = [
+      ...processes,
+      { pid: 900, parent: 1, bytes: 1500 * MIB },
+      { pid: 901, parent: 900, bytes: 200 * MIB },
+      { pid: 910, parent: 1, bytes: 4096 * MIB },
+    ]
+    const threadTmp = new Map([
+      [300, "/tmp/light"],
+      [310, "/tmp/light"],
+      [900, "/tmp/light"],
+      [910, "/tmp/someone-else"],
+    ])
+    expect(memoryByThread(detached, new Map([["light", new Set([300])]]), threadTmp)).toStrictEqual([
+      {
+        threadId: "light",
+        bytes: (300 + 500 + 1500 + 200) * MIB,
+        tools: [
+          { pid: 900, parent: 1, bytes: 1500 * MIB },
+          { pid: 310, parent: 300, bytes: 500 * MIB },
+          { pid: 901, parent: 900, bytes: 200 * MIB },
+        ],
+      },
+    ])
+  })
+
   it("counts an agent that has exited as nothing", () => {
-    expect(memoryByThread(processes, new Map([["gone", new Set([999])]]))).toStrictEqual([
+    expect(memoryByThread(processes, new Map([["gone", new Set([999])]]), noTmp)).toStrictEqual([
       { threadId: "gone", bytes: 0, tools: [] },
     ])
   })
@@ -102,12 +149,14 @@ describe("heaviestWorthShedding", () => {
       { pid: 510, parent: 500, bytes: 9 * GIB },
       { pid: 800, parent: 1, bytes: 5.7 * GIB },
     ]
-    expect(heaviestWorthShedding(memoryByThread(busy, idleThreads), capacity, nearlyFull)?.threadId).toBe("a")
+    expect(heaviestWorthShedding(memoryByThread(busy, idleThreads, noTmp), capacity, nearlyFull)?.threadId).toBe("a")
   })
 
   it("leaves idle agent threads alone when something else holds most of the memory", () => {
     const outsidePressure: ReadonlyArray<ProcessUsage> = [...idleAgents, { pid: 800, parent: 1, bytes: 14.3 * GIB }]
-    expect(heaviestWorthShedding(memoryByThread(outsidePressure, idleThreads), capacity, nearlyFull)).toBe(undefined)
+    expect(heaviestWorthShedding(memoryByThread(outsidePressure, idleThreads, noTmp), capacity, nearlyFull)).toBe(
+      undefined,
+    )
   })
 
   it("stands down when the heaviest thread could not restore the reserve on its own", () => {

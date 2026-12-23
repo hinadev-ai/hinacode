@@ -9,6 +9,7 @@ import {
   type Thread,
   type ThreadStatus,
 } from "../../shared/domain.ts"
+import { Peers } from "../remote/peers.ts"
 import { AgentRunner, type SendError } from "./AgentRunner.ts"
 import { botChat } from "./botChat.ts"
 import { nowIso } from "./clock.ts"
@@ -109,6 +110,7 @@ const make = Effect.gen(function* () {
   const runner = yield* AgentRunner
   const threads = yield* Threads
   const messages = yield* Messages
+  const peers = yield* Peers
   const answering = Semaphore.makeUnsafe(1)
   const chatContext = yield* Effect.context<AgentRunner | Events | Settings | Threads>()
 
@@ -173,6 +175,12 @@ const make = Effect.gen(function* () {
       ),
     )
 
+  const isElsewhere = (threadId: string) =>
+    peers.ask("threads.list", undefined).pipe(
+      Effect.map((all) => all.some(({ id }) => id === threadId)),
+      Effect.orElseSucceed(() => false),
+    )
+
   const save = (input: SaveBotItem) =>
     Effect.gen(function* () {
       const current = input.number === undefined ? undefined : yield* find(input.projectId, input.number)
@@ -192,10 +200,10 @@ const make = Effect.gen(function* () {
         (question === null ? (current?.ask?.options ?? []) : [])
       const targetThreadId =
         input.targetThreadId === undefined ? (current?.targetThreadId ?? null) : blankToNull(input.targetThreadId)
-      if (targetThreadId !== null) {
+      if (targetThreadId !== null && input.targetThreadId !== undefined) {
         const exists = yield* threads.get(targetThreadId).pipe(
           Effect.as(true),
-          Effect.catchTag("NotFoundError", () => Effect.succeed(false)),
+          Effect.catchTag("NotFoundError", () => isElsewhere(targetThreadId)),
         )
         if (!exists) {
           return yield* new BotItemError({ message: `Thread ${targetThreadId} does not exist.` })

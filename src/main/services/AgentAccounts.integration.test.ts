@@ -103,6 +103,7 @@ describe("agent accounts", () => {
               pi: null,
               antigravity: null,
               sakana: null,
+              grok: null,
             },
           }),
         )
@@ -147,6 +148,7 @@ describe("agent accounts", () => {
               pi: null,
               antigravity: null,
               sakana: null,
+              grok: null,
             },
           }),
         )

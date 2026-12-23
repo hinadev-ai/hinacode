@@ -8,6 +8,7 @@ import {
   isCreateThreadTool,
   isPublishArtifactTool,
   isRunAgentTool,
+  isSaveRoutineTool,
   isVmHandOverTool,
   ProviderId,
   Question,
@@ -651,8 +652,11 @@ export const createsThread = (call: { readonly name: string; readonly status: To
 export const handsOverVm = (call: { readonly name: string; readonly status: ToolCallStatus }) =>
   isVmHandOverTool(call.name) && call.status !== "error"
 
+export const savesRoutine = (call: { readonly name: string; readonly status: ToolCallStatus }) =>
+  isSaveRoutineTool(call.name) && call.status !== "error"
+
 export const rendersAsCard = (call: { readonly name: string; readonly status: ToolCallStatus }) =>
-  publishesArtifact(call) || createsThread(call) || handsOverVm(call)
+  publishesArtifact(call) || createsThread(call) || handsOverVm(call) || savesRoutine(call)
 
 const MessageRole = Schema.Literals(["user", "assistant"])
 type MessageRole = typeof MessageRole.Type
@@ -788,7 +792,8 @@ export const vmProviderBeforeTheChoice: VmProvider = "sbx"
 export const BoatVmSize = Schema.Literals(["small", "default", "large", "xlarge"])
 export type BoatVmSize = typeof BoatVmSize.Type
 
-const BoatAutoStopHours = Schema.Number.check(Schema.isBetween({ minimum: 1, maximum: 720 }))
+export const BOAT_AUTO_STOP_RANGE = { minimum: 1, maximum: 720 } as const
+const BoatAutoStopHours = Schema.Number.check(Schema.isBetween(BOAT_AUTO_STOP_RANGE))
 
 export const BoatMachineCreate = Schema.Struct({
   name: Schema.String,
@@ -802,6 +807,43 @@ export const BoatMachineCreate = Schema.Struct({
   setupScript: Schema.String,
 })
 export type BoatMachineCreate = typeof BoatMachineCreate.Type
+
+export const BOAT_SHARE_CODE_PREFIX = "bsh_"
+
+export const STOP_AFTER_IDLE_RANGE = { minimum: 5, maximum: 240 } as const
+
+export const MAX_RUNNING_RANGE = { minimum: 1, maximum: 300 } as const
+
+export const RunsOn = Schema.Literals(["here", "cloud"])
+export type RunsOn = typeof RunsOn.Type
+
+export const ThreadPlacement = Schema.Literals(["local", "cloud", "auto"])
+export type ThreadPlacement = typeof ThreadPlacement.Type
+
+export const SandboxSettings = Schema.Struct({
+  snapshot: Schema.NullOr(Schema.String),
+  size: BoatVmSize,
+  environment: Schema.NullOr(Schema.String),
+  autoStopHours: BoatAutoStopHours,
+  stopAfterIdleMinutes: Schema.Int.check(Schema.isBetween(STOP_AFTER_IDLE_RANGE)).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(10)),
+  ),
+  placement: ThreadPlacement.pipe(Schema.withDecodingDefaultKey(Effect.succeed("local" as const))),
+  maxRunning: Schema.Int.check(Schema.isBetween(MAX_RUNNING_RANGE)).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(10)),
+  ),
+})
+export type SandboxSettings = typeof SandboxSettings.Type
+
+const defaultSandboxSettings: SandboxSettings = {
+  snapshot: null,
+  size: "small",
+  environment: null,
+  autoStopHours: 8,
+  stopAfterIdleMinutes: 10,
+  placement: "local",
+  maxRunning: 10,
+}
 
 export const SandboxProvider = Schema.Literals(["boat", "instabox"])
 export type SandboxProvider = typeof SandboxProvider.Type
@@ -824,6 +866,17 @@ export const SandboxSnapshotSave = Schema.Struct({
 })
 export type SandboxSnapshotSave = typeof SandboxSnapshotSave.Type
 
+export const SandboxKept = Schema.Union([
+  Schema.Struct({
+    reason: Schema.Literal("work"),
+    uncommitted: Schema.Number,
+    stashes: Schema.Number,
+    unpushed: Schema.Number,
+  }),
+  Schema.Struct({ reason: Schema.Literal("failed"), message: Schema.String }),
+])
+export type SandboxKept = typeof SandboxKept.Type
+
 export const Sandbox = Schema.Struct({
   ...SandboxRef.fields,
   name: Schema.String,
@@ -832,6 +885,7 @@ export const Sandbox = Schema.Struct({
   memoryMiB: Schema.NullOr(Schema.Number),
   use: Schema.NullOr(SandboxUse),
   environmentId: Schema.NullOr(Schema.String),
+  kept: Schema.NullOr(SandboxKept),
 })
 export type Sandbox = typeof Sandbox.Type
 
@@ -1003,6 +1057,7 @@ export const perProvider = <S extends Schema.Top>(value: S, fallback: S["Encoded
     pi: field,
     antigravity: field,
     sakana: field,
+    grok: field,
   })
 }
 
@@ -1015,6 +1070,7 @@ const eachProvider = <A>(value: A): Record<ProviderId, A> => ({
   pi: value,
   antigravity: value,
   sakana: value,
+  grok: value,
 })
 
 export const DEFAULT_BRANCH_NAMING_INSTRUCTIONS = "Start with hinacode/."
@@ -1067,6 +1123,7 @@ export const Settings = Schema.Struct({
   defaultAccessMode: AccessMode,
   archive: ArchiveSettings,
   experimental: ExperimentalSettings,
+  sandboxes: SandboxSettings.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultSandboxSettings))),
   worktreeRoot: Schema.NullOr(Schema.String.check(Schema.isPattern(/^\//))),
   actions: Schema.Array(ProjectAction).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   magpieEndpoint: Schema.NullOr(Schema.String.check(Schema.isPattern(/^https?:\/\/\S+$/))).pipe(
@@ -1120,6 +1177,7 @@ export const defaultSettings: Settings = {
     tinyVmEnv: {},
     tinyVmSetupScript: "",
   },
+  sandboxes: defaultSandboxSettings,
   worktreeRoot: null,
   selfHostedRelay: null,
   actions: [],
@@ -1302,6 +1360,24 @@ export const PullRequestLink = Schema.Struct({
   watch: Schema.NullOr(PullRequestWatch),
 })
 export type PullRequestLink = typeof PullRequestLink.Type
+
+export const ThreadExport = Schema.Struct({
+  thread: Thread,
+  messages: Schema.Array(Message),
+  pullRequests: Schema.Array(PullRequestLink),
+  worktree: Schema.NullOr(Schema.Struct({ worktree: Worktree, head: Schema.NullOr(Schema.String) })),
+  folders: Schema.Array(
+    Schema.Struct({ kind: Schema.Literals(["attachments", "scratch", "artifact"]), path: Schema.String }),
+  ),
+})
+export type ThreadExport = typeof ThreadExport.Type
+
+export const PlacedDraft = Schema.Struct({
+  thread: Thread,
+  attachments: Schema.Array(Attachment),
+  workspace: Schema.optional(WorkspaceChoice),
+})
+export type PlacedDraft = typeof PlacedDraft.Type
 
 export const LinearIssue = Schema.Struct({
   id: Schema.String,

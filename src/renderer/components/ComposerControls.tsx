@@ -28,7 +28,15 @@ import { flushSync } from "react-dom"
 import { type ModelInfo, presetModels, ProviderId, unlistedModel } from "../../shared/agent.ts"
 import { type AccessBehavior, accessBehavior } from "../../shared/access.ts"
 import type { RpcRequest } from "../../shared/contract.ts"
-import { AccessMode, enabledProviders, type OpenPullRequest, type Project, type Thread } from "../../shared/domain.ts"
+import {
+  AccessMode,
+  enabledProviders,
+  type OpenPullRequest,
+  type Project,
+  type RunsOn,
+  type Thread,
+  type ThreadPlacement,
+} from "../../shared/domain.ts"
 import { parsePullRequestSelector } from "../../shared/github.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import {
@@ -903,28 +911,29 @@ const contextWord =
   "rounded-sm underline decoration-muted-foreground/60 decoration-dotted decoration-2 underline-offset-[0.2em]"
 
 interface ContextOption {
-  readonly projectId: string
+  readonly value: string
   readonly label: string
 }
 
 function ContextSwitch({
-  thread,
   label,
+  value,
+  onChoose,
   options,
   children,
 }: {
-  thread: Thread
   label: string
+  value: string
+  onChoose: (value: string) => Promise<void>
   options: ReadonlyArray<ContextOption>
   children?: ReactNode
 }) {
-  const navigate = useNavigate()
   const [isMoving, startMoving] = useTransition()
   if (options.length < 2 && !children) return <span className={contextWord}>{label}</span>
-  const move = (projectId: string) =>
+  const choose = (next: string) =>
     startMoving(async () => {
       try {
-        await moveDraft(thread, projectId, navigate)
+        await onChoose(next)
       } catch (cause) {
         toast.error(errorMessage(cause))
       }
@@ -941,12 +950,9 @@ function ContextSwitch({
         {label}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="center" className="w-auto min-w-44">
-        <DropdownMenuRadioGroup
-          value={thread.projectId}
-          onValueChange={(projectId: string) => projectId !== thread.projectId && move(projectId)}
-        >
+        <DropdownMenuRadioGroup value={value} onValueChange={(next: string) => next !== value && choose(next)}>
           {options.map((option) => (
-            <DropdownMenuRadioItem key={option.projectId} value={option.projectId} closeOnClick>
+            <DropdownMenuRadioItem key={option.value} value={option.value} closeOnClick>
               {option.label}
             </DropdownMenuRadioItem>
           ))}
@@ -964,10 +970,15 @@ export function ThreadProjectSwitch({ thread }: { thread: Thread }) {
   const current = projects.find((project) => project.id === thread.projectId)
   const options = projects
     .filter((project) => project.kind === "folder" && environmentOf(project) === environmentOf(current))
-    .map((project) => ({ projectId: project.id, label: project.name }))
+    .map((project) => ({ value: project.id, label: project.name }))
   return (
     <>
-      <ContextSwitch thread={thread} label={current ? projectName(current) : ""} options={options}>
+      <ContextSwitch
+        label={current ? projectName(current) : ""}
+        value={thread.projectId}
+        onChoose={(projectId) => moveDraft(thread, projectId, navigate)}
+        options={options}
+      >
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => startTransition(() => setAdding(true))}>
           {m.project_add_existing()}
@@ -987,6 +998,42 @@ export function ThreadProjectSwitch({ thread }: { thread: Thread }) {
   )
 }
 
+type Place = RunsOn | "auto"
+
+const defaultPlace: Record<ThreadPlacement, Place> = { local: "here", cloud: "cloud", auto: "auto" }
+
+const places = (placement: ThreadPlacement): ReadonlyArray<Place> =>
+  placement === "auto" ? ["auto", "here", "cloud"] : ["here", "cloud"]
+
+const placeLabel: Record<Place, () => string> = {
+  auto: m.cloud_threads_placement_auto,
+  here: m.environment_this_machine,
+  cloud: m.environment_cloud_sandbox,
+}
+
+const placeInline: Record<Place, () => string> = {
+  auto: m.environment_automatic_inline,
+  here: m.environment_this_machine_inline,
+  cloud: m.environment_cloud_sandbox_inline,
+}
+
+function usePlaceChoice(threadId: string, isPlaceable: boolean) {
+  const { placement } = useSettings(null).sandboxes
+  const place = useDrafts((state) => state.byThreadId[threadId]?.runOn) ?? defaultPlace[placement]
+  if (!isPlaceable) return null
+  return {
+    place,
+    label: placeInline[place](),
+    options: places(placement).map((value) => ({ value, label: placeLabel[value]() })),
+    choose: (value: string) => {
+      const chosen = places(placement).find((candidate) => candidate === value)
+      if (chosen === undefined) return false
+      useDrafts.getState().setRunOn(threadId, chosen === "auto" ? undefined : chosen)
+      return true
+    },
+  }
+}
+
 export function ThreadEnvironmentSwitch({ thread }: { thread: Thread }) {
   const navigate = useNavigate()
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), (): ReadonlyArray<Project> => [])
@@ -998,10 +1045,6 @@ export function ThreadEnvironmentSwitch({ thread }: { thread: Thread }) {
   const members =
     groupProjects(projects).find((group) => group.projects.some((project) => project.id === thread.projectId))
       ?.projects ?? []
-  const options = members.map((project) => ({
-    projectId: project.id,
-    label: environmentName(environmentOf(project), clouds),
-  }))
   const cloneSource = clonableRepository(current)
   const reachable: ReadonlyArray<EnvironmentId> = [
     ...(inBrowser() ? [] : [null]),
@@ -1014,9 +1057,22 @@ export function ThreadEnvironmentSwitch({ thread }: { thread: Thread }) {
   const inlineName = (id: EnvironmentId) =>
     id === null ? m.environment_this_machine_inline() : environmentName(id, clouds)
   const sandboxProject = current?.repository !== undefined && !inBrowser() ? current : undefined
+  const choice = usePlaceChoice(thread.id, environment === null && sandboxProject?.kind === "folder")
+  const options = members.flatMap((project) =>
+    choice !== null && project.id === thread.projectId
+      ? choice.options
+      : [{ value: project.id, label: environmentName(environmentOf(project), clouds) }],
+  )
   return (
     <>
-      <ContextSwitch thread={thread} label={inlineName(environment)} options={options}>
+      <ContextSwitch
+        label={choice?.label ?? inlineName(environment)}
+        value={choice?.place ?? thread.projectId}
+        onChoose={async (value) => {
+          if (!choice?.choose(value)) await moveDraft(thread, value, navigate)
+        }}
+        options={options}
+      >
         {(missing.length > 0 || sandboxProject !== undefined) && (
           <>
             <DropdownMenuSeparator />

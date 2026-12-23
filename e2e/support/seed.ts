@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { defaultClientSettings } from "../../src/shared/domain.ts"
+import { defaultClientSettings, type Message } from "../../src/shared/domain.ts"
 
 const writeJson = (path: string, value: unknown) => writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`)
 
@@ -75,6 +75,14 @@ export class Seed {
         .run(id, projectId, worktreeId, title, provider, status, createdBy, settledAt, projectId, createdAt, createdAt),
     )
     return id
+  }
+
+  message({ id, threadId, role, parts, createdAt, completedAt }: Message): void {
+    this.#with((db) =>
+      db
+        .prepare("INSERT INTO message(id, thread_id, role, parts, created_at, completed_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(id, threadId, role, JSON.stringify(parts), createdAt, completedAt),
+    )
   }
 
   setting(key: string, value: unknown): void {

@@ -1,8 +1,15 @@
 import { Option, Predicate, Schema } from "effect"
-import type { ApprovalDecision, ApprovalKind, ApprovalRequest, ProviderId } from "../../../shared/agent.ts"
+import {
+  type ApprovalDecision,
+  type ApprovalKind,
+  type ApprovalRequest,
+  grantsForSession,
+  type ProviderId,
+  type SessionScope,
+} from "../../../shared/agent.ts"
 import type { AccessMode } from "../../../shared/domain.ts"
 import type { PermissionOption, RequestPermissionParams } from "./protocol.ts"
-import { toolCommand, toolPath, type ToolState } from "./updates.ts"
+import { toolCommand, toolName, toolPath, type ToolState } from "./updates.ts"
 
 const autoAllowedKinds = new Set(["read", "search", "fetch", "think", "edit"])
 
@@ -35,13 +42,22 @@ const DiffContent = Schema.Struct({
 })
 const decodeDiffContent = Schema.decodeUnknownOption(DiffContent)
 
-const changeSummary = (params: RequestPermissionParams): string | undefined => {
+export const sessionScope = (tool: ToolState): SessionScope => {
+  const name = toolName(tool)
+  return tool.kind === "execute"
+    ? { tool: name, kind: "command", value: toolCommand(tool) }
+    : { tool: name, kind: "tool", value: name }
+}
+
+const changeSummary = (tool: ToolState, params: RequestPermissionParams): string | undefined => {
   const diff = Predicate.isObject(params.toolCall.rawInput) ? params.toolCall.rawInput["diff"] : undefined
   if (typeof diff === "string" && diff !== "") return diff
-  const blocks = (params.toolCall.content ?? []).flatMap((block) => Option.toArray(decodeDiffContent(block)))
+  const blocks = tool.content.flatMap((block) => Option.toArray(decodeDiffContent(block)))
   if (blocks.length === 0) return undefined
   return blocks.map((block) => `${block.path}\n${block.newText}`).join("\n\n")
 }
+
+const inputText = ({ rawInput }: ToolState) => (Predicate.isObject(rawInput) ? JSON.stringify(rawInput, null, 2) : "")
 
 const describe = (
   tool: ToolState,
@@ -52,7 +68,7 @@ const describe = (
     case "execute":
       return { kind: "command", title: "Run command", detail: toolCommand(tool) }
     case "edit":
-      return { kind: "patch", title: "Edit file", detail: changeSummary(params) ?? path }
+      return { kind: "patch", title: "Edit file", detail: changeSummary(tool, params) ?? path }
     case "delete":
       return { kind: "patch", title: "Delete file", detail: path }
     case "move":
@@ -60,7 +76,7 @@ const describe = (
     case "read":
       return { kind: "tool", title: "Read file", detail: path }
     default:
-      return { kind: "tool", title: tool.title === "" ? "Use a tool" : tool.title, detail: path }
+      return { kind: "tool", title: tool.title === "" ? "Use a tool" : tool.title, detail: path || inputText(tool) }
   }
 }
 
@@ -87,6 +103,7 @@ export const toApprovalRequest = (input: {
   readonly provider: ProviderId
   readonly tool: ToolState
   readonly params: RequestPermissionParams
+  readonly sessionScope?: SessionScope
 }): ApprovalRequest => ({
   id: input.id,
   threadId: input.threadId,
@@ -94,4 +111,6 @@ export const toApprovalRequest = (input: {
   callId: input.params.toolCall.toolCallId,
   ...describe(input.tool, input.params),
   input: input.tool.rawInput ?? input.params.toolCall.rawInput,
+  ...(input.sessionScope && { sessionScope: input.sessionScope }),
+  ...(!grantsForSession(toolName(input.tool)) && { allowForSession: false }),
 })

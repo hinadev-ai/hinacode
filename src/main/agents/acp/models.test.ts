@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@effect/vitest"
-import { modelSelector, toModelInfos } from "./models.ts"
+import { effortLevels, modelSelector, toModelInfos } from "./models.ts"
 
 const model = (id: string, label: string) => ({
   id,
@@ -35,6 +35,14 @@ describe("toModelInfos", () => {
 
   test("lists nothing when the agent offers no model choice", () => {
     expect(toModelInfos({}, "opencode")).toStrictEqual([])
+  })
+})
+
+describe("effortLevels", () => {
+  test("runs from the lowest to the highest, whatever order the agent lists", () => {
+    const options = ["high", "default", "medium", "low"].map((value) => ({ value, name: value }))
+    const effort = { id: "effort", category: "thought_level", type: "select", currentValue: "high", options }
+    expect(effortLevels({ configOptions: [effort] })).toStrictEqual(["low", "medium", "high"])
   })
 })
 

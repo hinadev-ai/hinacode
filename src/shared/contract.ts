@@ -63,6 +63,7 @@ import {
   ScheduledMessage,
   Routine,
   BotItem,
+  BotItemStep,
   BotConnector,
   BotConnectRequest,
   Changes,
@@ -123,6 +124,7 @@ import {
   ExternalSession,
   NativeSessionId,
   Thread,
+  PlacedDraft,
   Timestamp,
   ThreadSearchHit,
   UpdateStatus,
@@ -149,6 +151,7 @@ import {
   RepositoryPullRequests,
   PullRequestMatch,
   perProvider,
+  RunsOn,
   type SettingsPatch,
 } from "./domain.ts"
 import { GitHubRepository, GitRefName, RepositoryPath, RepositoryVisibility } from "./github.ts"
@@ -473,6 +476,7 @@ export const RpcMethods = {
   ),
   "projects.delete": rpc(Schema.Struct({ id: Schema.String }), Schema.Void),
   "threads.list": rpc(Schema.Void, Schema.Array(Thread)),
+  "threads.sidechats": rpc(Schema.Void, Schema.Array(Thread)),
   "threads.create": rpc(
     Schema.Struct({
       projectId: Schema.String,
@@ -677,6 +681,13 @@ export const RpcMethods = {
   ),
   "agents.update": rpc(Schema.Struct({ provider: UpdatableProviderId }), Schema.String),
   "limits.list": rpc(Schema.Void, Schema.Array(AccountLimits)),
+  "limits.refresh": rpc(
+    Schema.Struct({
+      provider: Schema.optionalKey(ProviderId),
+      accountId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    }),
+    Schema.Array(AccountLimits),
+  ),
   "accounts.list": rpc(Schema.Void, Schema.Array(AgentProfile)),
   "accounts.create": rpc(
     Schema.Struct({
@@ -750,6 +761,7 @@ export const RpcMethods = {
       sequenceScope: Schema.optional(Schema.Literal("thread")),
     }),
   ),
+  "threads.todos": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Array(BotItemStep)),
   "threads.toolOutput": rpc(
     Schema.Struct({ threadId: Schema.String, messageId: Schema.optional(Schema.String), callId: Schema.String }),
     Schema.Unknown,
@@ -762,6 +774,16 @@ export const RpcMethods = {
       workspace: Schema.optional(WorkspaceChoice),
     }),
     Schema.Void,
+  ),
+  "threads.place": rpc(
+    Schema.Struct({
+      threadId: Schema.String,
+      attachments: Schema.Array(Attachment),
+      workspace: Schema.optional(WorkspaceChoice),
+      count: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
+      runOn: Schema.optional(RunsOn),
+    }),
+    PlacedDraft,
   ),
   "threads.interrupt": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Void),
   "threads.warm": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Void),
@@ -1131,6 +1153,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "projects.update": "mutation",
   "projects.delete": "mutation",
   "threads.list": "read",
+  "threads.sidechats": "read",
   "threads.create": "mutation",
   "threads.draft": "mutation",
   "threads.update": "mutation",
@@ -1224,6 +1247,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "sakana.test": "read",
   "agents.update": "mutation",
   "limits.list": "read",
+  "limits.refresh": "read",
   "accounts.list": "read",
   "accounts.create": "mutation",
   "accounts.rename": "mutation",
@@ -1247,8 +1271,10 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "updates.check": "mutation",
   "updates.install": "mutation",
   "threads.transcript": "read",
+  "threads.todos": "read",
   "threads.toolOutput": "read",
   "threads.send": "mutation",
+  "threads.place": "mutation",
   "threads.queue": "mutation",
   "threads.unqueue": "mutation",
   "threads.schedule": "mutation",

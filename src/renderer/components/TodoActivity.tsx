@@ -29,7 +29,7 @@ const statusIcon: Record<TodoStatus, { readonly icon: IconComponent; readonly cl
 
 const pausedIcon = { icon: CircleIcon, className: "" }
 
-function TodoIcon({ status, busy, className }: { status: TodoStatus; busy: boolean; className?: string }) {
+export function TodoIcon({ status, busy, className }: { status: TodoStatus; busy: boolean; className?: string }) {
   const { icon: Icon, className: statusClassName } = status === "in_progress" && !busy ? pausedIcon : statusIcon[status]
   return <Icon aria-hidden className={cn("size-3.5 shrink-0", statusClassName, className)} />
 }

@@ -4,12 +4,13 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { isSea } from "node:sea"
 import { fileURLToPath } from "node:url"
-import { Effect, Layer, ManagedRuntime, References } from "effect"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { Effect, Layer, ManagedRuntime, References, Schema } from "effect"
 import QRCode from "qrcode"
 import packageJson from "../../package.json" with { type: "json" }
-import type { RemotePairing } from "../shared/domain.ts"
+import { type RemotePairing, ThreadExport } from "../shared/domain.ts"
 import { isAddressNotUpYet, isPortInUse, pairingUrl } from "../shared/remote.ts"
-import { makeAppLayer } from "./app.ts"
+import { makeAppLayer, threadStore } from "./app.ts"
 import * as CloudUpdater from "./cloudUpdater.ts"
 import { chromiumDir, desktopPid, isAlive } from "./dataDir.ts"
 import * as Db from "./db/client.ts"
@@ -27,8 +28,14 @@ import {
   type ServeFlags,
 } from "./serve.ts"
 import { makeEventsLayer } from "./services/Events.ts"
+import { layer as FaviconsLayer } from "./services/Favicons.ts"
+import { layer as GitLayer } from "./services/Git.ts"
+import { layer as GitHubLayer } from "./services/GitHub.ts"
+import { layer as PullRequestsLayer } from "./services/PullRequests.ts"
 import { layer as SecretsLayer, noKeyring } from "./services/Secrets.ts"
 import { layer as SettingsLayer, Settings } from "./services/Settings.ts"
+import { layer as SourceControlLayer } from "./services/SourceControl.ts"
+import { layer as ThreadTransferLayer, ThreadTransfer } from "./services/ThreadTransfer.ts"
 import { hydratePath } from "./shellPath.ts"
 
 const QUIT_TIMEOUT_MS = 5000
@@ -221,6 +228,32 @@ export const pair = async (userData: string) => {
     const pairing = await runtime.runPromise(RemoteAccess.use((access) => access.pairing))
     const tunnel = await runtime.runPromise(storedTunnel)
     process.stdout.write(await pairingText(userData, { ...pairing, relay: tunnel?.hostname ?? null }))
+  } finally {
+    await runtime.dispose()
+  }
+}
+
+export const exportThreads = async (userData: string) => {
+  const database = join(userData, "hinacode.sqlite")
+  if (!existsSync(database)) throw new Error(`there is no cloud in ${userData}`)
+  lockDataDir(userData)
+  const runtime = ManagedRuntime.make(
+    ThreadTransferLayer.pipe(
+      Layer.provideMerge(PullRequestsLayer),
+      Layer.provideMerge(threadStore(userData, SettingsLayer(userData))),
+      Layer.provideMerge(SourceControlLayer),
+      Layer.provideMerge(Layer.mergeAll(GitLayer, GitHubLayer, FaviconsLayer, Db.layer(database), noKeyring)),
+      Layer.provideMerge(makeEventsLayer(() => {})),
+      Layer.provide(NodeServices.layer),
+      Layer.provide(Layer.succeed(References.MinimumLogLevel, "Error")),
+    ),
+  )
+  try {
+    const threads = await runtime.runPromise(ThreadTransfer.use((transfer) => transfer.exportAll))
+    const json = JSON.stringify(Schema.encodeSync(Schema.Array(ThreadExport))(threads))
+    await new Promise<void>((resolve, reject) =>
+      process.stdout.write(json, (error) => (error ? reject(error) : resolve())),
+    )
   } finally {
     await runtime.dispose()
   }
