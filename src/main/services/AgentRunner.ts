@@ -242,6 +242,7 @@ export class AgentRunner extends Context.Service<
       readonly attachments: ReadonlyArray<Attachment>
       readonly messageId?: string | undefined
       readonly when: Effect.Effect<boolean, PersistenceError>
+      readonly priority?: SteerPriority | undefined
     }) => Effect.Effect<boolean, SendError>
     readonly interrupt: (threadId: string) => Effect.Effect<void>
     readonly stop: (threadId: string) => Effect.Effect<void>
@@ -934,12 +935,13 @@ const make = Effect.gen(function* () {
       attachments: ReadonlyArray<Attachment>,
       when: Effect.Effect<boolean, PersistenceError>,
       messageId: string,
+      priority: SteerPriority,
     ) =>
       Effect.gen(function* () {
         if (finishing) return "finished" as const
         if (provider.steer === undefined || !(yield* when)) return false
         if (!waitsOnUser(thread.id)) {
-          return (yield* steerTurn(text, attachments, "now", messageId)) ? true : ("refused" as const)
+          return (yield* steerTurn(text, attachments, priority, messageId)) ? true : ("refused" as const)
         }
         const { queue } = yield* threads.get(thread.id)
         yield* updateThread({ id: thread.id, queue: [...queue, { id: messageId, text, attachments, steer: true }] })
@@ -951,12 +953,13 @@ const make = Effect.gen(function* () {
       attachments: ReadonlyArray<Attachment>,
       when: Effect.Effect<boolean, PersistenceError>,
       messageId: string,
+      priority: SteerPriority,
     ): Effect.Effect<boolean | "finished", SendError> =>
       Effect.gen(function* () {
         let refused = false
         while (true) {
           const openedBefore = Deferred.isDoneUnsafe(opened)
-          const steered = yield* steerOrHold(text, attachments, when, messageId)
+          const steered = yield* steerOrHold(text, attachments, when, messageId, priority)
           if (steered === true || steered === false || (steered === "finished" && !refused)) return steered
           refused = true
           yield* steered === "refused" && !openedBefore
@@ -1564,11 +1567,11 @@ const make = Effect.gen(function* () {
 
   const steerWhen: typeof AgentRunner.Service.steerWhen = (input) =>
     Effect.suspend(() => {
-      const { threadId, text, attachments, when, messageId = randomUUID() } = input
+      const { threadId, text, attachments, when, messageId = randomUUID(), priority = "now" } = input
       const turn = activeTurns.get(threadId)
       if (turn === undefined) return sendWhen(threadId, text, attachments, { messageId }, when)
       if (turn.provider.steer !== undefined) {
-        return Effect.flatMap(turn.steer(text, attachments, when, messageId), (steered) =>
+        return Effect.flatMap(turn.steer(text, attachments, when, messageId, priority), (steered) =>
           steered === "finished" ? steerWhen({ ...input, messageId }) : Effect.succeed(steered),
         )
       }

@@ -1865,6 +1865,24 @@ it("expands the document command in a steer", async () => {
   })
 })
 
+it("lets a steer wait for the running tool instead of aborting it", async () => {
+  await withPreparingThread(async ({ runner, thread, release, streamed, steers }) => {
+    release()
+    await Effect.runPromise(runner.send(thread.id, "streams, then waits", []))
+    await streamed
+    await Effect.runPromise(
+      runner.steerWhen({
+        threadId: thread.id,
+        text: "after this tool",
+        attachments: [],
+        when: Effect.succeed(true),
+        priority: "next",
+      }),
+    )
+    expect(steers).toStrictEqual([{ text: "after this tool", priority: "next" }])
+  })
+})
+
 it("keeps the text streamed before a steer in the reply the steer closes", async () => {
   await withPreparingThread(async ({ runner, thread, release, streamed, transcript, steers }) => {
     release()
