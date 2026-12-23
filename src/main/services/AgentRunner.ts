@@ -250,6 +250,7 @@ export class AgentRunner extends Context.Service<
     readonly isBusy: (threadId: string) => Effect.Effect<boolean>
     readonly release: <A, E>(threadId: string, whileIdle: Effect.Effect<A, E>) => Effect.Effect<Option.Option<A>, E>
     readonly turnEnded: (threadId: string) => Effect.Effect<void>
+    readonly wasInterrupted: (threadId: string) => Effect.Effect<boolean>
     readonly warm: (threadId: string) => Effect.Effect<void>
     readonly resumeAtReset: (
       threadId: string,
@@ -547,6 +548,7 @@ const make = Effect.gen(function* () {
   const turns = yield* FiberMap.make<string>()
   const deliveries = yield* FiberMap.make<string>()
   const busyThreads = new Set<string>()
+  const interruptedThreads = new Set<string>()
   const pendingSends = new Map<string, Deferred.Deferred<void>>()
   const pendingScheduledSends = new Map<string, Deferred.Deferred<void>>()
   const activeTurns = new Map<string, ReturnType<typeof makeTurn>>()
@@ -805,6 +807,7 @@ const make = Effect.gen(function* () {
     let persistedAt = Date.now()
     let persistedBytes = 0
     let abortMessage: string | undefined
+    interruptedThreads.delete(thread.id)
     const dirty = new Map<string, Message>()
     const subagentCalls = new Set<string>()
     const pullRequestCalls = new Set<string>()
@@ -1110,6 +1113,7 @@ const make = Effect.gen(function* () {
     const interrupt = (message?: string) =>
       Effect.gen(function* () {
         abortMessage ??= message
+        if (abortMessage === undefined) interruptedThreads.add(thread.id)
         yield* Deferred.succeed(stop, undefined)
         yield* provider.interrupt(thread.id)
       })
@@ -2247,6 +2251,7 @@ const make = Effect.gen(function* () {
     isBusy: (threadId) => Effect.sync(() => isBusy(threadId)),
     release,
     turnEnded,
+    wasInterrupted: (threadId) => Effect.sync(() => interruptedThreads.has(threadId)),
     warm,
     setAccessMode: (threadId, accessMode) =>
       Effect.gen(function* () {
