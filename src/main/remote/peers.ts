@@ -19,6 +19,10 @@ type PairedMethod =
   | "threads.unarchive"
   | "approvals.respond"
   | "questions.respond"
+  | "artifacts.list"
+  | "artifacts.file"
+  | "artifacts.feedback"
+  | "artifacts.readData"
 
 const isAskable = Schema.is(AskableMethod)
 

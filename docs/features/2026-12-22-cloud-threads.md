@@ -75,6 +75,8 @@ A stopped sandbox needs its thread readable too. Before HinaCode stops one, it s
 
 An artifact is often the result of the whole thread, so its files, document or whiteboard, page data, comments and previews are stored too, up to 64 MiB for each sandbox with the newest first. Reading one starts nothing. Editing it, commenting on it, or a page that saves data starts the sandbox. An artifact or a command list that cannot be read does not keep the sandbox running.
 
+The thread that started a cloud thread usually needs that result. `read_artifact`, `read_artifact_data` and `list_artifacts` with `all` therefore look on the other machines too, for the threads `read_thread` can read there. They get the stored answers when the sandbox is stopped, so they do not start it. The artifact calls are not in `AskableMethod`, so a sandbox cannot make them on the machine that started it.
+
 ### What a stopped sandbox looks like
 
 A sandbox is made for one thread, usually by another thread, and it stops when the work is done. That is how it normally ends, so it must not look like a machine that dropped its connection.
@@ -148,7 +150,7 @@ Orca's ephemeral VMs record a VM before it exists, retry a failed cleanup from t
 
 ### Limits
 
-- An agent reads the artifacts on its own machine only. The thread that started a cloud thread can read its artifacts once it is settled and moved here.
+- An agent only reads the artifacts of a thread on another machine. To change one, it asks that thread. A sandbox cannot read the artifacts on this machine.
 - A phone reaches a cloud thread through the sandbox itself, so it cannot read or wake one that is stopped, and still shows it as offline. Open it on the desktop.
 - A phone starts threads on the machine it is connected to. It does not start a sandbox.
 - A reload while a sandbox starts keeps the text on this machine. The sandbox that was starting then holds an empty draft, and HinaCode stops it when idle but does not delete it.
