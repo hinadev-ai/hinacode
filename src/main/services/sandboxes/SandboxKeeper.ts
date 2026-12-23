@@ -725,7 +725,7 @@ const make = Effect.gen(function* () {
         if (unreachableSince.has(environmentId)) yield* environments.setPower(environmentId, null)
         return yield* afterUnusableAnswers(environmentId, stopBroken(record, sandboxId, UNREACHABLE))
       }
-      if (state === "stopped") yield* environments.setPower(environmentId, "stopped")
+      if (state === "stopped" && !waking.has(record.id)) yield* environments.setPower(environmentId, "stopped")
       if (state !== "stopped" || record.kept !== null || strays.hasWoken || leftAlone.has(environmentId)) return
       strays.hasWoken = true
       leftAlone.add(environmentId)
