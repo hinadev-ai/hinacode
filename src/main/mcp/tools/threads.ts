@@ -16,6 +16,7 @@ import { Search } from "../../services/Search.ts"
 import { Settle } from "../../services/Settle.ts"
 import { Threads } from "../../services/Threads.ts"
 import { Worktrees } from "../../services/Worktrees.ts"
+import { threadReach } from "./threadReach.ts"
 import {
   DEFAULT_LIST_LIMIT,
   Effort,
@@ -303,14 +304,9 @@ export const threadToolsLayer = ThreadTools.toLayer(
     const placement = yield* Placement
     const { identity } = yield* RemoteAccess
 
-    const publishThread = (thread: Thread) => events.publish({ type: "thread.updated", thread })
+    const { startedBy, repositoryOf, elsewhere } = yield* threadReach
 
-    const startedBy = (caller: Thread, isBot: boolean) =>
-      Effect.gen(function* () {
-        const chats = isBot ? (yield* threads.list).filter(({ projectId }) => projectId === caller.projectId) : []
-        const creators = new Set([caller, ...chats].map(({ id }) => `thread:${id}`))
-        return (thread: Thread) => creators.has(thread.createdBy)
-      })
+    const publishThread = (thread: Thread) => events.publish({ type: "thread.updated", thread })
 
     const manageableThread = (targetId: string) =>
       Effect.gen(function* () {
@@ -362,40 +358,6 @@ export const threadToolsLayer = ThreadTools.toLayer(
           })
         }
         return target.id
-      })
-
-    const repositoryOf = (projectId: string) =>
-      Effect.map(projects.listWithRepositories, (all) => all.find((project) => project.id === projectId)?.repository)
-
-    const elsewhere = (caller: Thread) =>
-      Effect.gen(function* () {
-        const isBot = (yield* projects.get(caller.projectId)).kind === "bot"
-        const repository = yield* repositoryOf(caller.projectId)
-        if (!isBot && repository === undefined) return []
-        const startedHere = yield* startedBy(caller, isBot)
-        const [known, all, machines] = yield* Effect.all(
-          [
-            peers.ask("projects.list", undefined),
-            peers.ask("threads.list", undefined),
-            peers.ask("machines.list", undefined).pipe(Effect.orElseSucceed(() => [])),
-          ],
-          { concurrency: "unbounded" },
-        )
-        const owners = new Map(known.map((project) => [project.id, project]))
-        const isReachable = (thread: Thread) => {
-          const project = owners.get(thread.projectId)
-          if (project === undefined) return false
-          if (isBot) return project.kind !== "bot"
-          return startedHere(thread) || project.repository === repository
-        }
-        const machineOf = new Map(
-          machines.flatMap(({ id, name, projectIds }) => projectIds.map((projectId) => [projectId, { id, name }])),
-        )
-        return all.filter(isReachable).map((thread) => ({
-          thread,
-          project: owners.get(thread.projectId)!,
-          machine: machineOf.get(thread.projectId),
-        }))
       })
 
     const otherMachines = (repository: string | undefined) =>
