@@ -1,8 +1,10 @@
 import { expect, type Page } from "@playwright/test"
+import { randomUUID } from "node:crypto"
 import { Given, Then, When, type Names } from "../support/fixtures.ts"
-import { routineAuthor } from "../../src/shared/domain.ts"
+import { type Routine, routineAuthor } from "../../src/shared/domain.ts"
+import type { HinacodeApp } from "../support/app.ts"
 import { rpc } from "../support/rpc.ts"
-import { SEEDED_AT } from "../support/seed.ts"
+import { type Seed, SEEDED_AT } from "../support/seed.ts"
 
 const routineRow = (page: Page, names: Names, name: string) =>
   page.getByRole("listitem").filter({ has: page.getByText(names.of(name), { exact: true }) })
@@ -114,6 +116,92 @@ Then(
     await expect(overviewRun(app.page, position)).toHaveAttribute("aria-current", "page")
   },
 )
+
+interface ScenarioFixtures {
+  readonly app: HinacodeApp
+  readonly names: Names
+  readonly seed: Seed
+  readonly threadIds: Map<string, string>
+}
+
+const saveInThread = async (
+  { app, names, seed, threadIds }: ScenarioFixtures,
+  title: string,
+  { projectId }: Routine,
+  call: { readonly name: string; readonly input: unknown; readonly output: string },
+) => {
+  const threadId = seed.thread({ projectId, title: names.of(title) })
+  threadIds.set(title, threadId)
+  seed.message({
+    id: randomUUID(),
+    threadId,
+    role: "assistant",
+    parts: [{ type: "tool_call", callId: "save-routine", status: "done", ...call }],
+    createdAt: SEEDED_AT,
+    completedAt: SEEDED_AT,
+    usage: null,
+    forkPoint: null,
+  })
+  await app.page.evaluate(() => localStorage.setItem("hinacode.location", "/"))
+  await app.reload()
+}
+
+Given(
+  "the agent saved the routine {string} in a thread {string}",
+  async ({ app, names, seed, threadIds }, name: string, title: string) => {
+    const routine = await findRoutine(app.page, names, name)
+    await saveInThread({ app, names, seed, threadIds }, title, routine, {
+      name: "mcp__hinacode__save_routine",
+      input: { name: routine.name, prompt: routine.prompt, cron: routine.schedule?.cron },
+      output: `Created routine "${routine.name}" with id ${routine.id}. Next run at ${SEEDED_AT}.`,
+    })
+  },
+)
+
+Given(
+  "a Codex agent changed the routine {string} in a thread {string}",
+  async ({ app, names, seed, threadIds }, name: string, title: string) => {
+    const routine = await findRoutine(app.page, names, name)
+    await saveInThread({ app, names, seed, threadIds }, title, routine, {
+      name: "save_routine",
+      input: {
+        type: "mcpToolCall",
+        id: "item_1",
+        server: "hinacode",
+        tool: "save_routine",
+        arguments: { id: routine.id, workspace: "local" },
+      },
+      output: `Updated routine "${routine.name}". Next run at ${SEEDED_AT}.`,
+    })
+  },
+)
+
+const routineCard = (page: Page, names: Names, name: string) =>
+  page.locator("article").getByRole("button", { name: `Routine: ${names.of(name)}` })
+
+Then("the routine card of {string} says it runs {string}", async ({ app, names }, name: string, timing: string) => {
+  const words = new RegExp(`^${timing.replaceAll(" ", "\\s")}$`)
+  await expect(routineCard(app.page, names, name).getByText(words)).toBeVisible()
+})
+
+When("I open the routine card of {string}", async ({ app, names }, name: string) => {
+  await routineCard(app.page, names, name).click()
+})
+
+const routinePanel = (page: Page) => page.getByRole("tabpanel", { name: "Routines", exact: true })
+
+Then(
+  "the side panel shows the routine {string} with the prompt {string}",
+  async ({ app, names }, name: string, prompt: string) => {
+    const panel = routinePanel(app.page)
+    await expect(panel.getByRole("heading", { name: names.of(name), exact: true })).toBeVisible()
+    await expect(panel.getByRole("region", { name: "Prompt", exact: true })).toContainText(prompt)
+  },
+)
+
+When("I pause the routine from the side panel", async ({ app }) => {
+  await routinePanel(app.page).getByRole("switch").click()
+})
 
 When("I get a new webhook secret for {string}", async ({ app, names, webhook }, name: string) => {
   const page = app.page

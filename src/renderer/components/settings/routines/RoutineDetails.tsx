@@ -36,7 +36,10 @@ export function RoutineDetails({ routine, environment, machine }: RoutineDetails
   return (
     <div className="flex flex-col gap-5 pb-2">
       <Webhook routineId={routine.id} environment={environment} machine={machine} />
-      <RecentRuns routineId={routine.id} />
+      <section aria-label={m.routines_runs_title()} className="flex flex-col gap-2">
+        <h4 className="text-sm font-medium">{m.routines_runs_title()}</h4>
+        <RecentRuns routineId={routine.id} />
+      </section>
     </div>
   )
 }
@@ -194,33 +197,28 @@ function RunList({ runs }: { runs: ReadonlyArray<RoutineRun> }) {
   )
 }
 
-function RecentRuns({ routineId }: { routineId: string }) {
+export function RecentRuns({ routineId }: { routineId: string }) {
   const runs = useAtomValue(routineRunsAtom(routineId))
   const refresh = useAtomRefresh(routineRunsAtom(routineId))
 
-  return (
-    <section aria-label={m.routines_runs_title()} className="flex flex-col gap-2">
-      <h4 className="text-sm font-medium">{m.routines_runs_title()}</h4>
-      {AsyncResult.builder(runs)
-        .onInitial(() => <SkeletonList label={m.routines_loading()} rowClassName="h-8" />)
-        .onSuccess((list) =>
-          list.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{m.routines_never_run()}</p>
-          ) : (
-            <RunList runs={list} />
-          ),
-        )
-        .onError((cause) => (
-          <div className="flex items-center gap-2">
-            <p className="text-sm text-destructive">{errorMessage(cause)}</p>
-            <Button variant="ghost" size="sm" onClick={refresh}>
-              {m.common_retry()}
-            </Button>
-          </div>
-        ))
-        .orElse(() => null)}
-    </section>
-  )
+  return AsyncResult.builder(runs)
+    .onInitial(() => <SkeletonList label={m.routines_loading()} rowClassName="h-8" />)
+    .onSuccess((list) =>
+      list.length === 0 ? (
+        <p className="text-sm text-muted-foreground">{m.routines_never_run()}</p>
+      ) : (
+        <RunList runs={list} />
+      ),
+    )
+    .onError((cause) => (
+      <div className="flex items-center gap-2">
+        <p className="text-sm text-destructive">{errorMessage(cause)}</p>
+        <Button variant="ghost" size="sm" onClick={refresh}>
+          {m.common_retry()}
+        </Button>
+      </div>
+    ))
+    .orElse(() => null)
 }
 
 function RunRow({ run }: { run: RoutineRun }) {
@@ -228,15 +226,15 @@ function RunRow({ run }: { run: RoutineRun }) {
     <li className="flex flex-col gap-1 py-2 text-sm">
       <div className="flex items-center gap-2">
         <RunStatusBadge status={run.status} />
-        <span className="text-muted-foreground">{runSourceLabel[run.source]()}</span>
-        <time dateTime={run.createdAt} className="text-muted-foreground tabular-nums">
+        <span className="text-xs text-muted-foreground">{runSourceLabel[run.source]()}</span>
+        <time dateTime={run.createdAt} className="text-xs text-muted-foreground tabular-nums">
           {formatTime(run.createdAt)}
         </time>
         {run.threadId !== null && (
           <Link
             to="/thread/$threadId"
             params={{ threadId: run.threadId }}
-            className="ms-auto underline underline-offset-4"
+            className="ms-auto shrink-0 underline underline-offset-4"
           >
             {m.routines_open_thread()}
           </Link>

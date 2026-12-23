@@ -33,6 +33,7 @@ const sidePanelViewIds = [
   "devices",
   "sidechat",
   "artifacts",
+  "routines",
   "bot",
 ] as const
 export type SidePanelViewId = (typeof sidePanelViewIds)[number]
