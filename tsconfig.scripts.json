@@ -10,7 +10,8 @@
     "scripts/**/*.ts",
     "packages/*/src/**/*.ts",
     "apps/mobile/scripts/*.mts",
-    "src/preload/index.d.ts"
+    "src/preload/index.d.ts",
+    "src/main/**/raw.d.ts"
   ],
   "exclude": [
     "packages/icons/**",

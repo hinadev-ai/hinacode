@@ -188,6 +188,26 @@ script clears every PR watch and disables every routine in the copy, so no routi
 Each launch reopens the last route, so after the first run startup includes opening a thread. `PORT` picks the CDP
 port (default 9290) and `DISPLAY_FOR_PERF` the X display (default `:99`).
 
+## Measure freezes of the main process
+
+`stalls.ts` boots the whole main process from source without a window and makes the calls that have frozen it. It
+reports the longest gap between ticks of a 1 ms timer, which is how long every thread and client had to wait.
+
+```sh
+node scripts/perf/stalls.ts base     # on the base commit
+node scripts/perf/stalls.ts after    # on the change
+node scripts/perf/stalls.ts compare base after
+```
+
+Replace `node` with `ELECTRON_RUN_AS_NODE=1 pnpm exec electron` to measure the runtime of the desktop app.
+
+The first run seeds `.context/perf/stalls-profile` with 1.4 GB: 10,556 messages with the size distribution of a
+heavily used profile, one 24 MB thread, 30 large artifacts, and a folder of attachments whose thread is gone but whose
+files are still mentioned. Set `PROFILE_DIR` to put it elsewhere. Each workload runs once to warm up and `RUNS`
+(default 7) times for the result, which lands in `.context/perf/<label>-stalls.json`. No agent starts, because the
+instance runs with `HINACODE_MOCK_AGENTS=stream`. Compare medians from the same machine and a similar load, since other
+work on the machine moves the longest gap by up to 1.6 times.
+
 ## Measure many agents streaming at once
 
 `fanout.ts` copies a profile, opens its largest thread, and starts the `long-turn` simulation on the next `THREADS`
