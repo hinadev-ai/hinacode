@@ -10,6 +10,8 @@ const MIB = 1024 ** 2
 export const STALL_LIMIT_PERCENT = 40
 export const STALL_HOLD_MS = 10_000
 export const STOP_SETTLE_LIMIT_MS = 60_000
+export const KILL_RELIEF_MS = 6_000
+const STALL_AVERAGE_MS = 10_000
 const CHECK_INTERVAL = "1 second"
 const REST_AFTER_NOTHING_TO_SHED_MS = 30_000
 const COMMAND_CHARS = 80
@@ -36,6 +38,13 @@ interface Usage {
 }
 
 export interface MemoryReading extends Room {
+  readonly stalledPercent: number
+}
+
+type Shortage = "free" | "stall"
+
+interface ProcessKill {
+  readonly at: number
   readonly stalledPercent: number
 }
 
@@ -209,15 +218,24 @@ export const memoryByThread = (
     .toSorted((a, b) => b.bytes - a.bytes)
 }
 
+const belowReserve = (reading: MemoryReading) => reading.freeBytes < reserveBytes(reading.capacityBytes)
+
 export const judge = (
   stalledSince: number | null,
   reading: MemoryReading,
   now: number,
-): { readonly stalledSince: number | null; readonly shed: boolean } => {
+): { readonly stalledSince: number | null; readonly shortage: Shortage | null } => {
   const since = reading.stalledPercent >= STALL_LIMIT_PERCENT ? (stalledSince ?? now) : null
-  if (reading.freeBytes < reserveBytes(reading.capacityBytes)) return { stalledSince: since, shed: true }
-  if (since === null || now - since < STALL_HOLD_MS) return { stalledSince: since, shed: false }
-  return { stalledSince: now, shed: true }
+  if (belowReserve(reading)) return { stalledSince: since, shortage: "free" }
+  if (since === null || now - since < STALL_HOLD_MS) return { stalledSince: since, shortage: null }
+  return { stalledSince: now, shortage: "stall" }
+}
+
+export const shortageSince = (kill: ProcessKill, reading: MemoryReading, now: number): Shortage | null => {
+  if (belowReserve(reading)) return "free"
+  const weightFromBefore = Math.exp((kill.at - now) / STALL_AVERAGE_MS)
+  const stalledSinceKill = (reading.stalledPercent - kill.stalledPercent * weightFromBefore) / (1 - weightFromBefore)
+  return stalledSinceKill >= STALL_LIMIT_PERCENT ? "stall" : null
 }
 
 export const heaviestWorthShedding = (
@@ -235,13 +253,25 @@ export const heaviestWorthShedding = (
 const size = (bytes: number) =>
   bytes >= GIB ? `${(bytes / GIB).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / MIB))} MB`
 
-export const shedMessage = (memory: ThreadMemory, largestCommand: string) => {
+const reasons = {
+  free: "This machine was about to run out",
+  stall: "This machine was stalled waiting on memory",
+} satisfies Record<Shortage, string>
+
+const stopMessage = (shortage: Shortage, memory: ThreadMemory, largestCommand: string) => {
   const largest = memory.tools[0]
-  const held = `Stopped to free memory. This machine was about to run out, and this thread's processes held the most: ${size(memory.bytes)}.`
+  const held = `Stopped to free memory. ${reasons[shortage]}, and this thread's processes held the most: ${size(memory.bytes)}.`
   return largest === undefined || largestCommand === ""
     ? held
     : `${held} The largest was \`${largestCommand}\` at ${size(largest.bytes)}.`
 }
+
+const killMessage = (shortage: Shortage, { bytes }: ProcessUsage, command: string) =>
+  `HinaCode stopped ${command === "" ? "a process" : `\`${command}\``} to free memory. ${reasons[shortage]}, and the process held ${size(bytes)}. ` +
+  "Everything else in this thread is still running. If you need the command again, make it use less memory first."
+
+const logged = (reading: MemoryReading) =>
+  `${size(reading.freeBytes)} of ${size(reading.capacityBytes)} free, ${reading.stalledPercent}% stalled`
 
 const kill = (pid: number) => {
   try {
@@ -253,7 +283,7 @@ const kill = (pid: number) => {
 }
 
 export const memoryGuard = (
-  runner: Pick<typeof AgentRunner.Service, "isBusy" | "abort">,
+  runner: Pick<typeof AgentRunner.Service, "isBusy" | "abort" | "steerWhen">,
   read: Effect.Effect<MemoryReading>,
 ) =>
   Effect.gen(function* () {
@@ -261,6 +291,7 @@ export const memoryGuard = (
     const shedding = new Set<string>()
     let stalledSince: number | null = null
     let restUntil = 0
+    let lastKill: ProcessKill | null = null
 
     const runningAgents = Effect.gen(function* () {
       const byThread = new Map<string, Set<number>>()
@@ -272,34 +303,62 @@ export const memoryGuard = (
       return byThread
     })
 
-    const shedHeaviest = (reading: MemoryReading) =>
+    const heaviestThread = (reading: MemoryReading) =>
       Effect.gen(function* () {
         const agents = yield* runningAgents
-        if (agents.size === 0) return false
+        if (agents.size === 0) return undefined
         const processes = yield* Effect.promise(readProcesses)
         const threadTmp = yield* Effect.promise(() => readThreadTmp(processes.map(({ pid }) => pid)))
         const threads = memoryByThread(processes, agents, threadTmp)
-        const victim = heaviestWorthShedding(threads, reading.capacityBytes, reading.freeBytes)
-        if (victim === undefined) return false
-        const [largest] = victim.tools
-        const message = shedMessage(
-          victim,
-          largest === undefined ? "" : yield* Effect.promise(() => commandOf(largest.pid)),
+        return heaviestWorthShedding(threads, reading.capacityBytes, reading.freeBytes)
+      })
+
+    const killProcess = (threadId: string, largest: ProcessUsage, text: string, reading: MemoryReading) =>
+      Effect.gen(function* () {
+        kill(largest.pid)
+        const at = yield* Clock.currentTimeMillis
+        lastKill = { at, stalledPercent: reading.stalledPercent }
+        restUntil = at + KILL_RELIEF_MS
+        yield* runner
+          .steerWhen({ threadId, text, attachments: [], when: runner.isBusy(threadId), priority: "next" })
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("memory guard could not tell a thread about its process", cause),
+            ),
+            Effect.forkIn(scope),
+          )
+        yield* Effect.logWarning(
+          `memory guard killed process ${largest.pid} of thread ${threadId} holding ${size(largest.bytes)}: ${logged(reading)}`,
         )
-        if (!(yield* runner.isBusy(victim.threadId))) return true
-        for (const tool of victim.tools) kill(tool.pid)
-        shedding.add(victim.threadId)
+      })
+
+    const stopThread = ({ threadId, bytes, tools }: ThreadMemory, message: string, reading: MemoryReading) =>
+      Effect.gen(function* () {
+        for (const tool of tools) kill(tool.pid)
+        shedding.add(threadId)
         restUntil = (yield* Clock.currentTimeMillis) + STOP_SETTLE_LIMIT_MS
         const settled = Effect.gen(function* () {
-          shedding.delete(victim.threadId)
+          shedding.delete(threadId)
           restUntil = (yield* Clock.currentTimeMillis) + STALL_HOLD_MS
         })
-        yield* runner.abort(victim.threadId, message).pipe(Effect.ensuring(settled), Effect.forkIn(scope))
-        yield* Effect.logWarning(
-          `memory guard stopped thread ${victim.threadId} holding ${size(victim.bytes)}: ` +
-            `${size(reading.freeBytes)} of ${size(reading.capacityBytes)} free, ${reading.stalledPercent}% stalled`,
-        )
-        return true
+        yield* runner.abort(threadId, message).pipe(Effect.ensuring(settled), Effect.forkIn(scope))
+        yield* Effect.logWarning(`memory guard stopped thread ${threadId} holding ${size(bytes)}: ${logged(reading)}`)
+      })
+
+    const shed = (reading: MemoryReading, shortage: Shortage, killWasNotEnough: boolean) =>
+      Effect.gen(function* () {
+        const victim = yield* heaviestThread(reading)
+        if (victim === undefined) {
+          restUntil = (yield* Clock.currentTimeMillis) + REST_AFTER_NOTHING_TO_SHED_MS
+          return
+        }
+        const [largest] = victim.tools
+        const command = largest === undefined ? "" : yield* Effect.promise(() => commandOf(largest.pid))
+        if (!(yield* runner.isBusy(victim.threadId))) return
+        const largestRestoresReserve = largest !== undefined && largest.bytes >= reserveBytes(reading.capacityBytes)
+        yield* largestRestoresReserve && !killWasNotEnough
+          ? killProcess(victim.threadId, largest, killMessage(shortage, largest, command), reading)
+          : stopThread(victim, stopMessage(shortage, victim, command), reading)
       })
 
     const check = Effect.gen(function* () {
@@ -307,8 +366,11 @@ export const memoryGuard = (
       const now = yield* Clock.currentTimeMillis
       const verdict = judge(stalledSince, reading, now)
       stalledSince = verdict.stalledSince
-      if (!verdict.shed || now < restUntil) return
-      if (!(yield* shedHeaviest(reading))) restUntil = now + REST_AFTER_NOTHING_TO_SHED_MS
+      if (now < restUntil) return
+      const outlasting = lastKill === null ? null : shortageSince(lastKill, reading, now)
+      lastKill = null
+      const shortage = outlasting ?? verdict.shortage
+      if (shortage !== null) yield* shed(reading, shortage, outlasting !== null)
     }).pipe(Effect.catchCause((cause) => Effect.logWarning("memory guard check failed", cause)))
 
     yield* Effect.schedule(check, Schedule.spaced(CHECK_INTERVAL)).pipe(Effect.forkScoped)

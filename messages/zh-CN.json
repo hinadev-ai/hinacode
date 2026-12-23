@@ -829,6 +829,7 @@
   "routines_runs_title": "最近的运行",
   "routines_runs_more": "再显示 {count} 条",
   "routines_never_run": "还没有运行过。",
+  "routine_card_title": "例行任务：{name}",
   "sidebar_project_actions": "「{project}」的操作",
   "sidebar_project_edit": "编辑…",
   "sidebar_project_new_thread": "新建对话",

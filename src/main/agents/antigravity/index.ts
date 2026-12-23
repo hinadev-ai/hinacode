@@ -37,6 +37,7 @@ export class AntigravityProvider extends Context.Service<AntigravityProvider, Ag
       account: binary.pipe(Effect.as({ type: "external", service: "Antigravity" } as const)),
       planLimits: readAntigravityPlanLimits(binary),
       forgetSession: deleteConversation,
+      asksWithForms: true,
     }),
   )
 }

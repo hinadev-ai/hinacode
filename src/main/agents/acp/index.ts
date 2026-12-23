@@ -19,6 +19,7 @@ import { AGENT_IMAGE_MAX_BYTES, AGENT_IMAGE_TYPES } from "../../../shared/agentI
 import type { AccessMode, Attachment } from "../../../shared/domain.ts"
 import type { PlanLimits } from "../../../shared/limits.ts"
 import { providerInfo } from "../../../shared/providers.ts"
+import { answerText } from "../../../shared/questions.ts"
 import { registerAgentPid } from "../../services/Ports.ts"
 import { installedBinary } from "../binary.ts"
 import { attachmentContext } from "../elementContext.ts"
@@ -33,6 +34,7 @@ import {
 } from "./approvals.ts"
 import { type AcpClient, type AcpFailure, type Incoming, makeAcpClient, type RequestId } from "./client.ts"
 import type { AcpDialect, ClientRequest } from "./dialect.ts"
+import { elicitedQuestions } from "./elicitation.ts"
 import { AGENT_DEFAULT_EFFORT, effortLevels, effortSelector, modelMeta, modelSelector, toModelInfos } from "./models.ts"
 import {
   AUTH_REQUIRED,
@@ -58,6 +60,7 @@ interface AcpAgentConfig {
   readonly planLimits?: Effect.Effect<PlanLimits | null, AgentError>
   readonly forgetSession?: (sessionId: string) => Effect.Effect<void>
   readonly dialect?: AcpDialect
+  readonly asksWithForms?: boolean
 }
 
 const CLIENT_VERSION = "0.1.0"
@@ -207,11 +210,16 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
       if (announced !== undefined) commands.set(threadId, announced)
     }
 
+    const readClientRequest = (method: string, params: unknown) =>
+      config.asksWithForms === true && method === "elicitation/create"
+        ? elicitedQuestions(params)
+        : (dialect?.clientRequest(method, params) ?? null)
+
     const refusalOf = (request: ClientRequest) => (request.kind === "plan" ? request.reply(false) : request.reply({}))
 
     const answerUnowned = (client: AcpClient, message: Incoming) => {
       if (message.kind !== "request") return
-      const request = dialect?.clientRequest(message.method, message.params) ?? null
+      const request = readClientRequest(message.method, message.params)
       if (request === null && message.method !== "session/request_permission") {
         Effect.runSync(client.respondError(message.id, METHOD_NOT_FOUND, `${message.method} is not supported`))
         return
@@ -232,7 +240,11 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
           "initialize",
           {
             protocolVersion: PROTOCOL_VERSION,
-            clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+            clientCapabilities: {
+              fs: { readTextFile: false, writeTextFile: false },
+              terminal: false,
+              ...(config.asksWithForms === true && { elicitation: { form: {} } }),
+            },
             clientInfo: { name: "hinacode", title: "HinaCode", version: CLIENT_VERSION },
           },
           InitializeResponse,
@@ -423,6 +435,12 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
           request: { id, threadId, provider: config.id, questions: request.questions },
         })
         yield* Deferred.await(answers).pipe(
+          Effect.tap((chosen) =>
+            Effect.sync(() => {
+              const tool = request.toolCallId === undefined ? undefined : run.mapper?.tool(request.toolCallId)
+              if (tool !== undefined) tool.rawOutput = answerText(request.questions, chosen)
+            }),
+          ),
           Effect.flatMap((chosen) => answerRequest(run, requestId, request.reply(chosen))),
           Effect.forkScoped,
         )
@@ -559,7 +577,7 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
                 yield* requestPermission(input.threadId, run, message.id, message.params, emit)
                 continue
               }
-              const request = dialect?.clientRequest(message.method, message.params) ?? null
+              const request = readClientRequest(message.method, message.params)
               if (request !== null) yield* answerClientRequest(input.threadId, run, message.id, request, emit)
             } else if (message.kind === "notification" && message.method === "session/update") {
               const notification = decodeNotification(message.params)

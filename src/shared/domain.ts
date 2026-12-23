@@ -8,6 +8,7 @@ import {
   isCreateThreadTool,
   isPublishArtifactTool,
   isRunAgentTool,
+  isSaveRoutineTool,
   isVmHandOverTool,
   ProviderId,
   Question,
@@ -651,8 +652,11 @@ export const createsThread = (call: { readonly name: string; readonly status: To
 export const handsOverVm = (call: { readonly name: string; readonly status: ToolCallStatus }) =>
   isVmHandOverTool(call.name) && call.status !== "error"
 
+export const savesRoutine = (call: { readonly name: string; readonly status: ToolCallStatus }) =>
+  isSaveRoutineTool(call.name) && call.status !== "error"
+
 export const rendersAsCard = (call: { readonly name: string; readonly status: ToolCallStatus }) =>
-  publishesArtifact(call) || createsThread(call) || handsOverVm(call)
+  publishesArtifact(call) || createsThread(call) || handsOverVm(call) || savesRoutine(call)
 
 const MessageRole = Schema.Literals(["user", "assistant"])
 type MessageRole = typeof MessageRole.Type

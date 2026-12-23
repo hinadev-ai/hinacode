@@ -5,6 +5,7 @@ import type { Message, MessagePart } from "../../src/shared/domain.ts"
 import type { HinacodeApp } from "../support/app.ts"
 import { Given, Then, When } from "../support/fixtures.ts"
 import { rpc } from "../support/rpc.ts"
+import type { Seed } from "../support/seed.ts"
 
 const responses = new WeakMap<HinacodeApp, Message>()
 const finishedAnswer = "The finished answer stays visible."
@@ -15,7 +16,7 @@ const activityRow = (page: Page) => responseArticle(page).locator('[data-slot="a
 
 Given(
   "the thread {string} has a {word} response that took {int} seconds",
-  async ({ app, threadIds }, title: string, state: string, seconds: number) => {
+  async ({ app, seed, threadIds }, title: string, state: string, seconds: number) => {
     if (state !== "finished" && state !== "running" && state !== "text-only") {
       throw new Error(`Unknown response state ${state}`)
     }
@@ -54,23 +55,14 @@ Given(
       forkPoint: null,
     }
     responses.set(app, response)
-    await seedResponse(app, response)
+    await seedResponse(app, seed, response)
   },
 )
 
-async function seedResponse(app: HinacodeApp, response: Message) {
+async function seedResponse(app: HinacodeApp, seed: Seed, response: Message) {
+  seed.message(response)
   const db = new DatabaseSync(app.dbPath)
   try {
-    db.prepare(
-      "INSERT INTO message(id, thread_id, role, parts, created_at, completed_at) VALUES (?, ?, ?, ?, ?, ?)",
-    ).run(
-      response.id,
-      response.threadId,
-      response.role,
-      JSON.stringify(response.parts),
-      response.createdAt,
-      response.completedAt,
-    )
     if (response.completedAt === null)
       db.prepare("UPDATE thread SET status = 'running' WHERE id = ?").run(response.threadId)
   } finally {
