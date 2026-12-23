@@ -14,6 +14,7 @@ import { TestClock } from "effect/testing"
 import {
   type ApprovalDecision,
   type AgentEvent,
+  createdRoutineId,
   createdThreadId,
   type McpConnection,
   type ProviderId,
@@ -2200,6 +2201,7 @@ layer(testLayer)("routines", (it) => {
         nextRunAt: expect.any(String),
       })
       const id = String(routine?.["id"])
+      expect(createdRoutineId(created.text)).toBe(id)
       expect(yield* listRoutinesFrom(b)).toStrictEqual([])
       for (const [name, args] of [
         ["save_routine", { id, enabled: false }],

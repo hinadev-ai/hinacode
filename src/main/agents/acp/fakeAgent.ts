@@ -254,6 +254,23 @@ const prompt = async (message: Message) => {
     update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } })
     return send({ id: message.id, result: { stopReason: "end_turn", ...grokReport } })
   }
+  if (text === "form" || text === "unreadable form") {
+    const tool = { toolCallId: "call_ask", name: "ask_question", kind: "other", title: "Run ask_question" }
+    update(sessionId, { sessionUpdate: "tool_call", ...tool, status: "in_progress", rawInput: { questions: [] } })
+    update(sessionId, { sessionUpdate: "tool_call_update", ...tool, status: "pending" })
+    const colour = {
+      q1: { type: "string", title: "Which colour?", oneOf: [{ const: "1", title: "Red" }] },
+      q1_other: { type: "string", title: "Other" },
+    }
+    const reply = await askUser(sessionId, "elicitation/create", {
+      mode: "form",
+      message: "The agent has 1 question.",
+      requestedSchema: { type: "object", properties: text === "form" ? colour : { port: { type: "number" } } },
+    })
+    update(sessionId, { sessionUpdate: "tool_call_update", ...tool, status: "completed" })
+    update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } })
+    return send({ id: message.id, result: { stopReason: "end_turn" } })
+  }
   if (text === "ask to script") {
     await ask("session/request_permission", {
       sessionId,

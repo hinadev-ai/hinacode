@@ -838,6 +838,7 @@
   "routines_runs_title": "最近的執行",
   "routines_runs_more": "再顯示 {count} 筆",
   "routines_never_run": "尚未執行過。",
+  "routine_card_title": "排程：{name}",
   "sidebar_project_actions": "「{project}」的操作",
   "sidebar_project_edit": "編輯…",
   "sidebar_project_new_thread": "新對話串",
