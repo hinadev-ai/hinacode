@@ -28,6 +28,7 @@ const setup = (
   env: Record<string, string> = {},
   forgetSession?: (sessionId: string) => Effect.Effect<void>,
   dialect?: AcpDialect,
+  asksWithForms = false,
 ) => {
   const logPath = join(mkdtempSync(join(tmpdir(), "kk-fake-acp-")), "log.jsonl")
   writeFileSync(logPath, "")
@@ -40,6 +41,7 @@ const setup = (
     account: Effect.succeed({ type: "external", service: "fake" }),
     ...(forgetSession && { forgetSession }),
     ...(dialect && { dialect }),
+    asksWithForms,
   })
   const received = (): Array<Logged> =>
     readFileSync(logPath, "utf8")
@@ -116,6 +118,9 @@ const input = (fields: Partial<RunTurnInput> = {}): RunTurnInput => ({
   unreadablePaths: [],
   ...fields,
 })
+
+const textOf = (events: ReadonlyArray<AgentEvent>) =>
+  events.flatMap((event) => (event.type === "text_delta" ? [event.text] : [])).join("")
 
 type Provider = Effect.Success<ReturnType<typeof setup>["provider"]>
 
@@ -700,12 +705,62 @@ describe("an ACP permission request sent after Stop", () => {
   )
 })
 
+describe("an ACP agent that asks with forms", () => {
+  const withForms = () => setup({}, undefined, undefined, true)
+
+  const ask = (provider: Provider) =>
+    Effect.gen(function* () {
+      const turn = yield* startTurn(provider, input({ prompt: "form" }))
+      const asked = yield* turn.until((event) => event.type === "question_requested")
+      if (asked.type !== "question_requested") throw new Error("no question")
+      return { turn, request: asked.request }
+    })
+
+  it.live("answers inside the running turn and records the answer on the tool call", () =>
+    Effect.gen(function* () {
+      const { provider: make, received } = withForms()
+      const provider = yield* make
+      const { turn, request } = yield* ask(provider)
+      yield* provider.respondQuestion(request.id, { q1: ["Red"] })
+      yield* Fiber.join(turn.fiber)
+      expect(received().find(({ method }) => method === "initialize")?.params?.["clientCapabilities"]).toMatchObject({
+        elicitation: { form: {} },
+      })
+      expect(received().filter(({ method }) => method === "session/prompt")).toHaveLength(1)
+      expect(turn.events).toContainEqual({
+        type: "tool_call_finished",
+        callId: "call_ask",
+        output: "Which colour?\nRed",
+        isError: false,
+      })
+      expect(JSON.parse(textOf(turn.events))).toStrictEqual({ action: "accept", content: { q1: "1" } })
+      expect(turn.events.at(-1)?.type).toBe("turn_completed")
+    }),
+  )
+
+  it.live("resolves the open question when the turn is stopped", () =>
+    Effect.gen(function* () {
+      const provider = yield* withForms().provider
+      const { turn } = yield* ask(provider)
+      yield* provider.interrupt("t1")
+      yield* Fiber.join(turn.fiber)
+      expect(types(turn.events)).toContain("question_resolved")
+    }),
+  )
+
+  it.live("refuses a form it cannot show instead of leaving the agent waiting", () =>
+    Effect.gen(function* () {
+      const provider = yield* withForms().provider
+      const events = yield* runToEnd(provider, input({ prompt: "unreadable form" }))
+      expect(types(events)).not.toContain("question_requested")
+      expect(JSON.parse(textOf(events))).toMatchObject({ code: -32601 })
+    }),
+  )
+})
+
 describe("an ACP agent with its own dialect", () => {
   const onGrok = (env: Record<string, string> = {}) =>
     setup({ FAKE_ACP_DIALECT: "grok", ...env }, undefined, grokDialect)
-
-  const textOf = (events: ReadonlyArray<AgentEvent>) =>
-    events.flatMap((event) => (event.type === "text_delta" ? [event.text] : [])).join("")
 
   const approval = (event: AgentEvent) => event.type === "approval_requested"
 

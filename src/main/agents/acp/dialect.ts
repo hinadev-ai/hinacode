@@ -4,6 +4,7 @@ import type { ToolCallFields } from "./protocol.ts"
 export type ClientRequest =
   | {
       readonly kind: "questions"
+      readonly toolCallId?: string
       readonly questions: ReadonlyArray<Question>
       readonly reply: (answers: QuestionAnswers) => unknown
     }
