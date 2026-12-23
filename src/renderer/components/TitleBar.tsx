@@ -6,8 +6,6 @@ import { inBrowser } from "../lib/runtime.ts"
 import { useUi } from "../stores/ui.ts"
 import { cn } from "../lib/utils.ts"
 import { BotsLink } from "./bots/BotNavigation.tsx"
-import { AccountMenu } from "./AccountMenu.tsx"
-import { AppControls } from "./AppControls.tsx"
 import { ChordKeys } from "./ChordKeys.tsx"
 import { Button } from "./ui/button.tsx"
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
@@ -58,15 +56,7 @@ export function TitleBar({
           {chord && <ChordKeys chord={chord} />}
         </TooltipContent>
       </Tooltip>
-      {!docked && (
-        <>
-          <AppControls />
-          {compact && <BotsLink />}
-          <div className="ml-auto flex">
-            <AccountMenu />
-          </div>
-        </>
-      )}
+      {compact && <BotsLink />}
     </header>
   )
 }

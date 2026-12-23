@@ -8,7 +8,7 @@ A developer runs agents on this machine and on paired clouds (`2026-10-15-deskto
 
 ## User flow
 
-1. The sidebar footer has a gauge button next to Settings. When the sidebar is hidden or the window is narrow, the button is in the title bar. Clicking it, or running **Show machine resources** from the command palette, opens a popover.
+1. The sidebar footer has a gauge button next to Settings. Clicking it, or running **Show machine resources** from the command palette, opens a popover. The command shows the sidebar first when it is hidden.
 2. The popover lists this machine first, then each paired cloud. Each row shows CPU and memory over the last 10 minutes as a sparkline with the current value, and every disk HinaCode writes to as a bar. Under each value is its detail: the 1-minute load average and the core count, memory in GB, and free space. Under the name, the row says how many agents are working there.
 3. CPU, memory and disk turn amber at 90%.
 4. A cloud that is not connected shows its state instead of numbers, in the words the sidebar uses. A cloud on an older HinaCode says to update it.

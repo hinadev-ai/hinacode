@@ -94,6 +94,7 @@ import { ProjectMenu } from "./ProjectMenu.tsx"
 import { ChordKeys } from "./ChordKeys.tsx"
 import { useInboxCount } from "./DockBadge.tsx"
 import { nestChildren } from "../lib/threadTree.ts"
+import { SidebarFooter } from "./SidebarFooter.tsx"
 import {
   DraftRows,
   ARCHIVED_GROUP,
@@ -264,6 +265,7 @@ export function Sidebar({
         >
           <DialogTitle className="sr-only">{m.sidebar_label()}</DialogTitle>
           {content}
+          <SidebarFooter />
         </DialogPrimitive.Popup>
       </DialogPortal>
     </Dialog>

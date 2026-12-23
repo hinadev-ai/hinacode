@@ -26,7 +26,7 @@ type SignedInAccount = Extract<RelayAccountStatus, { state: "signedIn" }>
 
 const identityOf = (account: SignedInAccount | null) => account?.name ?? account?.email ?? null
 
-export function AccountMenu({ named = false }: { named?: boolean }) {
+export function AccountMenu() {
   const status = AsyncResult.getOrElse(useAtomValue(relayAccountAtom), () => null)
   const signIn = useAtomSet(signInRelayAtom, { mode: "promise" })
   const [signingIn, startSignIn] = useTransition()
@@ -50,16 +50,15 @@ export function AccountMenu({ named = false }: { named?: boolean }) {
           render={
             <Button
               variant="ghost"
-              size={named ? "default" : "icon-sm"}
-              aria-label={named && account?.name ? `${m.account_menu_label()} ${account.name}` : m.account_menu_label()}
-              className={named ? "min-w-0 shrink gap-2 px-2.5" : "rounded-full"}
+              aria-label={account?.name ? `${m.account_menu_label()} ${account.name}` : m.account_menu_label()}
+              className="min-w-0 shrink gap-2"
             />
           }
         >
-          <AccountAvatar account={account} signingIn={signingIn} className={named ? "size-5" : "size-full"} />
-          {named && <span className="truncate">{account?.name ?? m.account_menu_label()}</span>}
+          <AccountAvatar account={account} signingIn={signingIn} />
+          <span className="truncate">{account?.name ?? m.account_menu_label()}</span>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align={named ? "start" : "end"} className="min-w-48">
+        <DropdownMenuContent align="start" className="min-w-48">
           {identity && (
             <DropdownMenuGroup>
               <DropdownMenuLabel className="truncate">{identity}</DropdownMenuLabel>
@@ -89,22 +88,13 @@ export function AccountMenu({ named = false }: { named?: boolean }) {
   )
 }
 
-function AccountAvatar({
-  account,
-  signingIn,
-  className,
-}: {
-  account: SignedInAccount | null
-  signingIn: boolean
-  className: string
-}) {
+function AccountAvatar({ account, signingIn }: { account: SignedInAccount | null; signingIn: boolean }) {
   const identity = identityOf(account)
   return (
     <span
       className={cn(
-        "flex shrink-0 items-center justify-center rounded-full",
+        "flex size-5 shrink-0 items-center justify-center rounded-full",
         account && "border border-sidebar-border",
-        className,
       )}
     >
       {account?.avatar ? (

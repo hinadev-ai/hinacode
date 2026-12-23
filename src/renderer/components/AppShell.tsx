@@ -84,7 +84,7 @@ export function AppShell() {
           {docked && <div className="w-0 min-w-full overflow-hidden">{titleBar}</div>}
           {docked && onSettings && <SettingsNav />}
           <Sidebar compact={compact} replaced={onSettings || onBots} finalFocus={sidebarButtonRef} />
-          {docked && <SidebarFooter />}
+          {docked && <SidebarFooter className="border-r" />}
         </div>
         <main
           id="main-content"
