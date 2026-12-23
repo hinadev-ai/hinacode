@@ -196,6 +196,7 @@ const fakeEnvironments = (cloud: FakeCloud) =>
             yield* sql`DELETE FROM environment WHERE id = ${id}`.pipe(Effect.orDie)
           }),
         reconnect: (id: string) => Effect.sync(() => void cloud.reconnected.push(id)),
+        setPower: () => Effect.void,
         list: Effect.succeed({ clouds: [] }),
         sleeping: Effect.succeed(new Set<string>()),
         hook: () => Effect.void,
@@ -365,6 +366,21 @@ describe("Sandboxes on boat", () => {
       const script = installScript(fake.commands)
       expect(script).toContain("npm install -g /tmp/hinacode-dev.tgz")
       expect(script).toContain("HINACODE_SERVE_AUTO_UPDATE=0")
+    })
+  })
+
+  it("starts a thread's stopped sandbox when its machine is reconnected", async () => {
+    await withFake(async (fake) => {
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      const { cloud } = await runSandboxes(boatEnv(fake), (sandboxes) =>
+        Effect.gen(function* () {
+          yield* sandboxes.forThread(threadInput())
+          fake.seedSandbox(fake.sandboxIds()[0]!, "archived", { hinacode: "thread" })
+          yield* sandboxes.reconnect(CLOUD_ID)
+        }),
+      )
+      expect(fake.resumed).toHaveLength(1)
+      expect(cloud.reconnected).toEqual([CLOUD_ID])
     })
   })
 

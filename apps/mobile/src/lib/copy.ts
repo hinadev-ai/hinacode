@@ -8,8 +8,12 @@ import { type CatalogLocale, resolveCatalogLocale } from "./locale"
 type Key = Extract<
   keyof typeof en,
   | `mobile_${string}`
-  | `message_rewind_${string}`
+  | `message_rewind_chat_${string}`
+  | `message_rewind_description_${string}`
+  | "message_rewind_failed"
+  | "message_rewind_title"
   | `rewind_${string}`
+  | `compaction_${string}`
   | `panel_setup_${string}`
   | `race_${string}`
   | `tool_own_${string}`
@@ -41,6 +45,7 @@ type Key = Extract<
 >
 
 type PluralKey =
+  | "message_rewind_restored"
   | "tool_kind_command"
   | "tool_kind_read"
   | "tool_kind_write"

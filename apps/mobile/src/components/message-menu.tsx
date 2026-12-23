@@ -9,7 +9,7 @@ import { Notice } from "@/components/ui"
 import { useThreadConnection } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
 import { call } from "@/lib/connection"
-import { copy } from "@/lib/copy"
+import { copy, copyPlural } from "@/lib/copy"
 import { notifySuccess } from "@/lib/haptics"
 import { refreshChanges } from "@/lib/thread-changes"
 import { useDrafts } from "@/stores/drafts"
@@ -46,7 +46,7 @@ export function MessageMenu({ message, open, onClose }: { message: Message; open
       notifySuccess()
       if (files === "restore" && result.restoredFiles.length > 0) {
         AccessibilityInfo.announceForAccessibility(
-          copy("message_rewind_restored", { count: String(result.restoredFiles.length) }),
+          copyPlural("message_rewind_restored", result.restoredFiles.length),
         )
       }
       onClose()

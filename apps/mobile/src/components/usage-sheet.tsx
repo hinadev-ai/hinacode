@@ -508,7 +508,7 @@ function UsageRow({ window, now }: { window: LimitWindow; now: number }) {
 
   return (
     <View style={styles.row}>
-      <Text numberOfLines={1} style={[styles.windowLabel, { color: theme.textResting }]}>
+      <Text style={[styles.windowLabel, { color: theme.textResting }]}>
         {label}
       </Text>
       {countdown !== null && (

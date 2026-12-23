@@ -24,6 +24,11 @@ const deleteTree = (path: string) =>
 
 const timestamp = (iso: string) => new Date(iso).toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-")
 
+export const scratchRootOf = (userData: string) => join(userData, "scratch")
+
+export const tmpRootOf = (scratchRoot: string) =>
+  join(tmpdir(), `hc-${createHash("sha256").update(scratchRoot).digest("hex").slice(0, TMP_ROOT_HASH_LENGTH)}`)
+
 export const isShareableScratchFile = (root: string, path: string) =>
   isInside(root, path) && relative(root, path).split(sep)[1] !== SECRETS_FOLDER
 
@@ -51,7 +56,7 @@ export class Scratch extends Context.Service<
 export const layer = (
   root: string,
   {
-    tmpRoot = join(tmpdir(), `hc-${createHash("sha256").update(root).digest("hex").slice(0, TMP_ROOT_HASH_LENGTH)}`),
+    tmpRoot = tmpRootOf(root),
     deleteFolder = deleteTree,
     privatePaths = [],
   }: {

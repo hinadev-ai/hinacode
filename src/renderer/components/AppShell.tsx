@@ -101,7 +101,7 @@ export function AppShell() {
               <div className="min-w-0 flex-1">
                 <WorkspaceTabBar />
               </div>
-              <div className="flex h-titlebar items-center border-b bg-sidebar/40 px-2 window-drag">
+              <div className="flex h-titlebar items-end border-b bg-sidebar/40 px-2 pb-px window-drag">
                 <BotsLink />
               </div>
             </div>

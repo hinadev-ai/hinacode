@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react"
 import { useParams, useSearch } from "@tanstack/react-router"
 import { AsyncResult } from "effect/reactivity"
-import type { Environments, EnvironmentStatus, Project } from "../../shared/domain.ts"
+import { type Environments, type EnvironmentStatus, isSwitchedOff, type Project } from "../../shared/domain.ts"
 import { linearReviewUrl } from "../../shared/github.ts"
 import { REMOTE_PROTOCOL_VERSION } from "../../shared/remote.ts"
 import { m } from "../paraglide/messages.js"
@@ -32,7 +32,10 @@ export function useCloud(environment: EnvironmentId): Cloud | undefined {
   return useClouds().find((cloud) => cloud.id === environment)
 }
 
-export const isStale = (cloud: Cloud | undefined) => cloud !== undefined && cloud.status !== "connected"
+export const isStale = (cloud: Cloud | undefined) =>
+  cloud !== undefined && cloud.status !== "connected" && !isSwitchedOff(cloud.status)
+
+export const useMachines = () => useClouds().filter((cloud) => !isSwitchedOff(cloud.status))
 
 export const environmentName = (environment: EnvironmentId, clouds: ReadonlyArray<Cloud>) =>
   environment === null
@@ -46,6 +49,8 @@ export const statusLabel: Record<EnvironmentStatus, () => string> = {
   approval: m.environment_status_approval,
   connected: m.environment_status_connected,
   offline: m.environment_status_offline,
+  stopped: m.sandboxes_state_stopped,
+  starting: m.sandboxes_state_starting,
   unauthorized: m.environment_status_unauthorized,
   incompatible: m.environment_status_incompatible,
 }
@@ -55,13 +60,15 @@ export const statusDot: Record<EnvironmentStatus, string> = {
   approval: "bg-attention",
   connected: "bg-success",
   offline: "bg-destructive",
+  stopped: "bg-muted-foreground/50",
+  starting: "bg-muted-foreground",
   unauthorized: "bg-attention",
   incompatible: "bg-attention",
 }
 
 export function useSettingsEnvironment(): EnvironmentId {
   const { environment } = useSearch({ strict: false })
-  const clouds = useClouds()
+  const clouds = useMachines()
   if (clouds.some((cloud) => cloud.id === environment)) return environment ?? null
   return inBrowser() ? (clouds[0]?.id ?? null) : null
 }
@@ -108,6 +115,9 @@ export function useCloudStateText(cloud: Cloud): string | null {
       return null
     case "connecting":
       return m.environment_status_connecting()
+    case "stopped":
+    case "starting":
+      return statusLabel[cloud.status]()
     case "approval":
       return approvalText(cloud)
     case "offline":
