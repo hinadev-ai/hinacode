@@ -257,7 +257,13 @@ export const toUniverWorkbookData = (id: string, workbook: SheetWorkbook): Parti
   sheets: Object.fromEntries(workbook.tabs.map((tab) => [tab.id, toUniverSheet(tab)])),
 })
 
-export const fromUniverWorkbookData = (snapshot: IWorkbookData, activeTabId?: string): SheetWorkbook => {
+type FormulaLookup = (sheetId: string, row: number, column: number) => string | undefined
+
+export const fromUniverWorkbookData = (
+  snapshot: IWorkbookData,
+  formulaAt: FormulaLookup,
+  activeTabId?: string,
+): SheetWorkbook => {
   const order = snapshot.sheetOrder.length > 0 ? snapshot.sheetOrder : Object.keys(snapshot.sheets)
   const tabs: SheetTab[] = []
 
@@ -273,7 +279,8 @@ export const fromUniverWorkbookData = (snapshot: IWorkbookData, activeTabId?: st
         const colIndex = Number(colKey)
         const cell = rawCell as Nullable<ICellData>
         if (!Number.isInteger(colIndex) || colIndex < 0 || cell === undefined || cell === null) continue
-        const formula = typeof cell.f === "string" && cell.f.startsWith("=") ? cell.f : null
+        const text = cell.f ?? (cell.si ? formulaAt(sheetId, rowIndex, colIndex) : undefined)
+        const formula = text?.startsWith("=") ? text : null
         const computed = cellScalar(cell)
         const format = fromUniverStyle(extractStyle(cell.s, snapshot.styles))
         if (formula === null && (computed === null || computed === "") && format === undefined) continue
