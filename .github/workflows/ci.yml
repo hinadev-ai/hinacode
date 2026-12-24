@@ -317,8 +317,7 @@ jobs:
       - run: pnpm build
         env:
           NODE_OPTIONS: --max-old-space-size=4096
-      # With two workers on this runner, Electron sometimes hangs while it quits.
-      - run: pnpm test:e2e --workers 1
+      - run: pnpm test:e2e
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
