@@ -1,5 +1,5 @@
 import { Effect, Layer, Option, Predicate, Schema } from "effect"
-import { type RpcMethod, RpcMethods } from "../../shared/contract.ts"
+import type { RpcMethod } from "../../shared/contract.ts"
 import { routes } from "../../shared/routes.ts"
 import { type AppServices, type DesktopCalls, dispatch, type HandlerError, RpcCall } from "../rpc.ts"
 import { inlineSource } from "../services/Attachments.ts"
@@ -16,16 +16,15 @@ const payloadId = (payload: unknown, key: string) => {
   return typeof id === "string" ? id : undefined
 }
 
-const inlineLocalAttachment = (method: RpcMethod, payload: unknown): Effect.Effect<unknown, HandlerError> =>
-  method !== "attachments.stage"
+const takesFile: ReadonlySet<RpcMethod> = new Set<RpcMethod>(["attachments.stage", "artifacts.importSheet"])
+const decodeLocalFile = Schema.decodeUnknownOption(Schema.Struct({ source: Schema.Struct({ path: Schema.String }) }))
+
+const inlineLocalFile = (method: RpcMethod, payload: unknown): Effect.Effect<unknown, HandlerError> => {
+  const file = takesFile.has(method) ? Option.getOrUndefined(decodeLocalFile(payload)) : undefined
+  return file === undefined
     ? Effect.succeed(payload)
-    : Schema.decodeUnknownEffect(RpcMethods[method].request)(payload).pipe(
-        Effect.flatMap((request) =>
-          "path" in request.source
-            ? Effect.map(inlineSource(request.source.path), (source) => ({ ...request, source }))
-            : Effect.succeed(request),
-        ),
-      )
+    : Effect.map(inlineSource(file.source.path), (source) => ({ ...Object(payload), source }))
+}
 
 const isOwnThread = (threadId: string) =>
   Threads.use((threads) => threads.get(threadId)).pipe(
@@ -63,7 +62,7 @@ export const route = (raw: unknown, desktop: DesktopCalls | null) =>
     const owner = where.to === "owner" && owned !== undefined ? environments.owner(where.entity, owned) : undefined
     const target = where.to === "named" ? environment : owner
     if (target !== undefined) {
-      return yield* inlineLocalAttachment(method, payload).pipe(
+      return yield* inlineLocalFile(method, payload).pipe(
         Effect.flatMap((forwarded) => environments.forward(target, { method, payload: forwarded })),
         Effect.catch((error) => Effect.succeed({ error: { tag: error._tag, message: error.message } })),
       )

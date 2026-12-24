@@ -7,6 +7,7 @@ type FeedbackPromptInput = {
   readonly artifact: ArtifactRef
   readonly comment: ArtifactComment
   readonly elements?: string
+  readonly cells?: string
   readonly mentioned?: boolean
 }
 
@@ -14,6 +15,7 @@ const kindNames: Record<ArtifactKind, string> = {
   page: "page",
   document: "document",
   whiteboard: "whiteboard",
+  sheet: "sheet",
 }
 
 const quoted = (text: string) =>
@@ -22,7 +24,7 @@ const quoted = (text: string) =>
     .map((line) => `> ${line}`)
     .join("\n")
 
-const anchorLines = (comment: ArtifactComment, elements: string | undefined) => {
+const anchorLines = (comment: ArtifactComment, elements: string | undefined, cells: string | undefined) => {
   switch (comment.anchor.kind) {
     case "artifact":
       return []
@@ -30,6 +32,8 @@ const anchorLines = (comment: ArtifactComment, elements: string | undefined) => 
       return [quoted(comment.anchor.quote)]
     case "elements":
       return [`About elements ${comment.anchor.ids.join(", ")}:`, ...(elements === undefined ? [] : [elements])]
+    case "cells":
+      return [`About ${comment.anchor.tab}!${comment.anchor.range}:`, ...(cells === undefined ? [] : [cells])]
   }
 }
 
@@ -40,16 +44,19 @@ const answerLine = (kind: ArtifactKind, comment: ArtifactComment) => {
       ? "Answer with comment_on_artifact, and change the whiteboard with publish_whiteboard if needed, placing new elements next to these."
       : "Answer with comment_on_artifact, and change the whiteboard with publish_whiteboard if needed."
   }
+  if (kind === "sheet") {
+    return "Answer with comment_on_artifact, and update the sheet with publish_sheet if needed."
+  }
   return "Answer with comment_on_artifact."
 }
 
-export const artifactFeedbackPrompt = ({ artifact, comment, elements, mentioned }: FeedbackPromptInput) => {
+export const artifactFeedbackPrompt = ({ artifact, comment, elements, cells, mentioned }: FeedbackPromptInput) => {
   const kind = artifact.kind ?? "page"
   const latest = comment.messages.at(-1)
   const what = comment.messages.length > 1 ? "Reply" : "Comment"
   return [
     `${what} on ${kindNames[kind]} ${JSON.stringify(artifact.title)} (artifact ${artifact.id}, comment ${comment.id}):`,
-    ...anchorLines(comment, elements),
+    ...anchorLines(comment, elements, cells),
     latest?.body ?? "",
     "",
     ...(mentioned === true ? ["You were mentioned. Read the artifact with read_artifact first."] : []),

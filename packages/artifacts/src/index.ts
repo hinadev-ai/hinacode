@@ -9,6 +9,7 @@ export {
   DOCUMENT_ENTRY,
   isArtifactId,
   normalizeArtifactPath,
+  SHEET_ENTRY,
   WHITEBOARD_ENTRY,
 } from "./artifact.ts"
 export { CHART_GUIDE } from "./chartGuide.ts"
@@ -43,4 +44,7 @@ export {
   type PublishInput,
 } from "./store.ts"
 export { type ArtifactTool, artifactTools, registerArtifactTools } from "./tools.ts"
+export { describeCellRange, describeWorkbook, mergeWorkbook, parseWorkbook, type SheetPatch } from "./sheet.ts"
+export * from "./sheetModel.ts"
+export { workbookFromCsv, workbookFromXlsx, workbookToCsv, workbookToXlsx } from "./sheetXlsx.ts"
 export { describeScene, parseScene, type WhiteboardElement, type WhiteboardScene } from "./whiteboard.ts"

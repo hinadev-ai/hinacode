@@ -1,9 +1,12 @@
 import {
   ArtifactError,
   type ArtifactStore,
+  describeCellRange,
   describeScene,
   type ListedArtifact,
   parseScene,
+  parseWorkbook,
+  SHEET_ENTRY,
   WHITEBOARD_ENTRY,
 } from "@hinacode/artifacts"
 import { Context, Effect, Layer, Schema } from "effect"
@@ -61,6 +64,16 @@ const selectedElements = async (store: ArtifactStore, id: string, ids: ReadonlyA
     (element) => isSelected(element.id) || isSelected(element["containerId"]),
   )
   return selected.length === 0 ? undefined : describeScene(selected)
+}
+
+const selectedCells = async (
+  store: ArtifactStore,
+  id: string,
+  anchor: { readonly tab: string; readonly range: string },
+) => {
+  const file = await store.file(id, SHEET_ENTRY)
+  const workbook = file === null ? null : parseWorkbook(new TextDecoder().decode(file.bytes))
+  return workbook === null ? undefined : describeCellRange(workbook, anchor)
 }
 
 const attempt = <A>(run: () => Promise<A>) =>
@@ -181,6 +194,8 @@ const make = Effect.gen(function* () {
         anchor.kind === "elements"
           ? yield* Effect.promise(() => selectedElements(store, artifact.id, anchor.ids))
           : undefined
+      const cells =
+        anchor.kind === "cells" ? yield* Effect.promise(() => selectedCells(store, artifact.id, anchor)) : undefined
       const settled = yield* Effect.forEach(yield* recipients(message.body, artifact.threadId), (threadId) => {
         const messageId = deliveryId(message, threadId)
         const prompt = artifactFeedbackPrompt({
@@ -188,6 +203,7 @@ const make = Effect.gen(function* () {
           comment,
           mentioned: threadId !== artifact.threadId,
           ...(elements === undefined ? {} : { elements }),
+          ...(cells === undefined ? {} : { cells }),
         })
         return Effect.flatMap(handedOver(threadId, messageId), (done) =>
           done ? Effect.succeed(true) : deliver(threadId, prompt, attachments, messageId),

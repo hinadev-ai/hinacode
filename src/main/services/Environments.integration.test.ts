@@ -392,6 +392,19 @@ describe("desktop environments", () => {
     expect(failure(await invoke("attachments.read", { path: picked }, cloudId)).tag).toBe("AttachmentError")
   })
 
+  test("a sheet created or imported on a cloud thread opens on that cloud", async () => {
+    const csv = join(dir, "sales.csv")
+    writeFileSync(csv, "Month,Total\nJan,10\n")
+    const imported = result(await invoke("artifacts.importSheet", { threadId: cloudThread, source: { path: csv } }))
+    const created = result(await invoke("artifacts.createSheet", { threadId: cloudThread, title: "Plan" }))
+
+    expect([imported.environmentId, created.environmentId]).toEqual([cloudId, cloudId])
+    const { workbook } = result(await invoke("artifacts.readSheet", { id: imported.id }))
+    expect(workbook.tabs[0]?.cells["B2"]).toEqual({ input: 10 })
+    expect(result(await invoke("artifacts.readSheet", { id: created.id })).workbook.tabs).toHaveLength(1)
+    for (const { id } of [imported, created]) result(await invoke("artifacts.delete", { id }))
+  })
+
   test("a device screenshot from a cloud thread is saved on the desktop for the local file manager", async () => {
     const saved = await electron.handlers.get(RPC_CHANNEL)!(
       { sender: {}, senderFrame: { url: appUrl, parent: null } },

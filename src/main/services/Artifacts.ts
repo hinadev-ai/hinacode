@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { watch } from "node:fs"
-import { mkdir, readdir, readFile, rename as renameFile, rm, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { mkdir, readdir, readFile, rename as renameFile, rm, stat, writeFile } from "node:fs/promises"
+import { basename, extname, join } from "node:path"
 import {
   ArtifactConflictError,
   ArtifactDataConflictError,
@@ -9,11 +9,17 @@ import {
   type ArtifactStore,
   type DataWrite,
   DOCUMENT_ENTRY,
+  EMPTY_WORKBOOK,
   isArtifactId,
+  MAX_ARTIFACT_BYTES,
   openArtifactStore,
   parseScene,
+  parseWorkbook,
   type PublishInput,
+  SHEET_ENTRY,
   WHITEBOARD_ENTRY,
+  workbookFromCsv,
+  workbookFromXlsx,
 } from "@hinacode/artifacts"
 import { Context, Effect, Layer, Schema } from "effect"
 import type {
@@ -25,12 +31,17 @@ import type {
   DataWriteResult,
   DocumentContent,
   DocumentSaveResult,
+  SheetContent,
+  SheetSaveResult,
+  SheetWorkbook,
   WhiteboardContent,
   WhiteboardSaveResult,
   WhiteboardScene,
 } from "../../shared/artifact.ts"
+import type { FileSource } from "../../shared/contract.ts"
 import { documentOutline } from "../../shared/documentOutline.ts"
 import { pageSummary } from "../../shared/pageSummary.ts"
+import { sheetPreview } from "../../shared/sheetThumbnail.ts"
 import { whiteboardPreview } from "../../shared/whiteboardThumbnail.ts"
 import type { ArtifactScreenshot } from "./ArtifactInspector.ts"
 import { decodeDataUrl } from "./Attachments.ts"
@@ -47,6 +58,10 @@ export class DocumentImageError extends Schema.TaggedError<DocumentImageError>()
 }) {}
 
 export class ArtifactDataError extends Schema.TaggedError<ArtifactDataError>()("ArtifactDataError", {
+  message: Schema.String,
+}) {}
+
+export class SheetImportError extends Schema.TaggedError<SheetImportError>()("SheetImportError", {
   message: Schema.String,
 }) {}
 
@@ -79,6 +94,18 @@ export class Artifacts extends Context.Service<
       readonly baseRevision: number
       readonly scene: WhiteboardScene
     }) => Effect.Effect<WhiteboardSaveResult, NotFoundError>
+    readonly createSheet: (input: { readonly threadId: string; readonly title: string }) => Effect.Effect<Artifact>
+    readonly importSheet: (input: {
+      readonly threadId: string
+      readonly source: FileSource
+      readonly title?: string
+    }) => Effect.Effect<Artifact, SheetImportError>
+    readonly readSheet: (id: string) => Effect.Effect<SheetContent, NotFoundError>
+    readonly saveSheet: (input: {
+      readonly id: string
+      readonly baseRevision: number
+      readonly workbook: SheetWorkbook
+    }) => Effect.Effect<SheetSaveResult, NotFoundError>
     readonly rename: (id: string, title: string) => Effect.Effect<Artifact, NotFoundError>
     readonly addDocumentImage: (input: {
       readonly id: string
@@ -232,6 +259,12 @@ const make = (root: string) =>
           const { boxes, elementCount } = whiteboardPreview(scene?.elements ?? [])
           return { kind: "whiteboard", boxes, elementCount }
         }
+        if (current.kind === "sheet") {
+          const found = yield* Effect.promise(() => store.file(id, SHEET_ENTRY))
+          const workbook = found === null ? null : parseWorkbook(new TextDecoder().decode(found.bytes))
+          const { tabs, sample } = sheetPreview(workbook ?? EMPTY_WORKBOOK)
+          return { kind: "sheet", tabs, sample }
+        }
         const entryFile = yield* Effect.promise(() => store.file(id, current.entry))
         const summary = entryFile === null ? null : pageSummary(new TextDecoder().decode(entryFile.bytes))
         const cached = yield* Effect.promise(() => readCachedPreview(id, current.version, scheme))
@@ -356,6 +389,86 @@ const make = (root: string) =>
     const createWhiteboard = ({ threadId, title }: { threadId: string; title: string }) =>
       create({ kind: "whiteboard", title, scene: { elements: [] }, threadId, author: "developer" })
 
+    const readSheet = (id: string) =>
+      Effect.flatMap(
+        Effect.promise(() => store.file(id, SHEET_ENTRY)),
+        (found) => {
+          const workbook = found?.kind === "sheet" ? parseWorkbook(new TextDecoder().decode(found.bytes)) : null
+          return found === null || workbook === null
+            ? Effect.fail(new NotFoundError({ entity: "sheet", id }))
+            : Effect.succeed({ version: found.version, revision: found.revision, workbook })
+        },
+      )
+
+    const saveSheet = ({ id, baseRevision, workbook }: { id: string; baseRevision: number; workbook: SheetWorkbook }) =>
+      Effect.gen(function* () {
+        const current = yield* Effect.promise(() => store.get(id))
+        if (current === null || current.kind !== "sheet") {
+          return yield* new NotFoundError({ entity: "sheet", id })
+        }
+        return yield* Effect.tryPromise({
+          try: () =>
+            store.publish({
+              kind: "sheet",
+              id,
+              workbook,
+              baseRevision,
+              author: "developer",
+            }),
+          catch: (cause) => cause,
+        }).pipe(
+          Effect.map(({ version, revision }): SheetSaveResult => ({ type: "saved", version, revision })),
+          Effect.catch((cause) =>
+            cause instanceof ArtifactConflictError
+              ? Effect.map(readSheet(id), (latest): SheetSaveResult => ({ type: "conflict", ...latest }))
+              : Effect.die(cause),
+          ),
+        )
+      })
+
+    const createSheet = ({ threadId, title }: { threadId: string; title: string }) =>
+      create({ kind: "sheet", title, workbook: EMPTY_WORKBOOK, threadId, author: "developer" })
+
+    const importFailed = (cause: unknown) =>
+      new SheetImportError({ message: cause instanceof Error ? cause.message : String(cause) })
+
+    const importedFile = async (source: FileSource) => {
+      const name = "path" in source ? basename(source.path) : source.name
+      const tooLarge = `${name} is too large. A spreadsheet holds at most ${MAX_ARTIFACT_BYTES / 1024 / 1024} MB.`
+      if ("path" in source) {
+        const file = await stat(source.path)
+        if (!file.isFile()) throw new Error(`${name} is not a file.`)
+        if (file.size > MAX_ARTIFACT_BYTES) throw new Error(tooLarge)
+        return { name, bytes: await readFile(source.path) }
+      }
+      const bytes = decodeDataUrl(source.dataUrl)?.data
+      if (bytes === undefined) throw new Error(`${name} is not a base64 data URL.`)
+      if (bytes.byteLength > MAX_ARTIFACT_BYTES) throw new Error(tooLarge)
+      return { name, bytes }
+    }
+
+    const importSheet = ({ threadId, source, title }: { threadId: string; source: FileSource; title?: string }) =>
+      Effect.tryPromise({
+        try: async () => {
+          const { name, bytes } = await importedFile(source)
+          const extension = extname(name).toLowerCase()
+          if (extension !== ".xlsx" && extension !== ".csv") throw new Error(`${name} is not an .xlsx or .csv file.`)
+          const fileTitle = basename(name, extname(name)).trim() || "Spreadsheet"
+          const workbook =
+            extension === ".xlsx"
+              ? await workbookFromXlsx(bytes)
+              : workbookFromCsv(new TextDecoder("utf-8", { fatal: true }).decode(bytes), fileTitle)
+          return store.publish({
+            kind: "sheet",
+            title: title?.trim() || fileTitle,
+            workbook,
+            threadId,
+            author: "developer",
+          })
+        },
+        catch: importFailed,
+      }).pipe(Effect.tap((created) => Effect.promise(() => announce(created.id))))
+
     const rename = (id: string, title: string) =>
       Effect.flatMap(
         Effect.promise(() => store.get(id)),
@@ -429,6 +542,10 @@ const make = (root: string) =>
       createWhiteboard,
       readWhiteboard,
       saveWhiteboard,
+      createSheet,
+      importSheet,
+      readSheet,
+      saveSheet,
       rename,
       addDocumentImage,
       readData,

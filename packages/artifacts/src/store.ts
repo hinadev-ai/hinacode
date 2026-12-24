@@ -12,6 +12,7 @@ import {
   DOCUMENT_ENTRY,
   isArtifactId,
   normalizeArtifactPath,
+  SHEET_ENTRY,
   WHITEBOARD_ENTRY,
 } from "./artifact.ts"
 import {
@@ -34,6 +35,9 @@ import {
   type CommentMessage,
   emptyFeedback,
 } from "./feedback.ts"
+import { z } from "zod"
+import { mergeWorkbook, parseWorkbook, type SheetPatch, SheetWorkbookSchema, workbookFile } from "./sheet.ts"
+import type { SheetWorkbook } from "./sheetModel.ts"
 import {
   duplicateId,
   EMPTY_SCENE,
@@ -86,15 +90,23 @@ type ContentInput =
   | { kind?: "page"; entry?: string; files: FileInput[] }
   | { kind: "document"; markdown: string }
   | { kind: "whiteboard"; scene: WhiteboardScene }
+  | { kind: "sheet"; workbook: SheetWorkbook }
 
 export type PublishInput =
   | (PublishCommon & ContentInput)
   | (PublishCommon & { kind: "whiteboard"; patch: WhiteboardPatch })
+  | (PublishCommon & { kind: "sheet"; patch: SheetPatch })
 
 const sceneOf = (scene: WhiteboardScene) => {
   const duplicate = duplicateId(scene.elements.map((element) => element.id))
   if (duplicate !== undefined) throw new ArtifactError(`The element id "${duplicate}" appears more than once.`)
   return sceneFile(scene)
+}
+
+const checkedWorkbook = (workbook: SheetWorkbook) => {
+  const parsed = SheetWorkbookSchema.safeParse(workbook)
+  if (!parsed.success) throw new ArtifactError(`The workbook is not valid. ${z.prettifyError(parsed.error)}`)
+  return parsed.data
 }
 
 const contentOf = (input: ContentInput): { kind: ArtifactKind; entry: string; files: FileInput[] } => {
@@ -107,6 +119,12 @@ const contentOf = (input: ContentInput): { kind: ArtifactKind; entry: string; fi
         entry: WHITEBOARD_ENTRY,
         files: [{ path: WHITEBOARD_ENTRY, content: sceneOf(input.scene) }],
       }
+    case "sheet":
+      return {
+        kind: "sheet",
+        entry: SHEET_ENTRY,
+        files: [{ path: SHEET_ENTRY, content: workbookFile(checkedWorkbook(input.workbook)) }],
+      }
     case "page":
     case undefined:
       return { kind: "page", entry: input.entry ?? "index.html", files: input.files }
@@ -117,6 +135,7 @@ const updateTool: Record<ArtifactKind, string> = {
   page: "publish_artifact",
   document: "publish_document",
   whiteboard: "publish_whiteboard",
+  sheet: "publish_sheet",
 }
 
 const checkPatch = ({ upsert, remove = [] }: WhiteboardPatch) => {
@@ -280,6 +299,9 @@ const anchorOn = (artifact: Artifact, anchor: CommentAnchor): CommentAnchor => {
       `Artifact ${artifact.id} is a ${artifact.kind}. Only a whiteboard's comments name elements.`,
     )
   }
+  if (parsed.data.kind === "cells" && artifact.kind !== "sheet") {
+    throw new ArtifactError(`Artifact ${artifact.id} is a ${artifact.kind}. Only a sheet's comments name cells.`)
+  }
   return parsed.data
 }
 
@@ -359,6 +381,14 @@ export const openArtifactStore = (root: string, options: { now?: () => Date } = 
     return scene
   }
 
+  const currentWorkbook = async (artifact: Artifact | null) => {
+    if (artifact === null) return null
+    const text = await readFile(join(root, artifact.id, String(artifact.version), SHEET_ENTRY), "utf8")
+    const workbook = parseWorkbook(text)
+    if (workbook === null) throw new ArtifactError(`Sheet ${artifact.id} holds a workbook that cannot be read.`)
+    return workbook
+  }
+
   const prepare = (input: ContentInput) => {
     const content = contentOf(input)
     const files = decodeFiles(content.files)
@@ -373,8 +403,9 @@ export const openArtifactStore = (root: string, options: { now?: () => Date } = 
 
   const publish = async (input: PublishInput): Promise<Artifact> => {
     if (input.id === undefined) titleOf(input.title)
-    const patch = "patch" in input ? input.patch : undefined
-    if (patch !== undefined) checkPatch(patch)
+    const whiteboardPatch = input.kind === "whiteboard" && "patch" in input ? input.patch : undefined
+    const sheetPatch = input.kind === "sheet" && "patch" in input ? input.patch : undefined
+    if (whiteboardPatch !== undefined) checkPatch(whiteboardPatch)
     const prepared = "patch" in input ? null : prepare(input)
     if (input.id !== undefined && !isArtifactId(input.id)) {
       throw new ArtifactError(
@@ -395,10 +426,15 @@ export const openArtifactStore = (root: string, options: { now?: () => Date } = 
       }
       const { entry, files } =
         prepared ??
-        prepare({
-          kind: "whiteboard",
-          scene: mergeScene(await currentScene(previous), patch ?? { upsert: [] }),
-        })
+        (sheetPatch !== undefined
+          ? prepare({
+              kind: "sheet",
+              workbook: mergeWorkbook(await currentWorkbook(previous), sheetPatch),
+            })
+          : prepare({
+              kind: "whiteboard",
+              scene: mergeScene(await currentScene(previous), whiteboardPatch ?? { upsert: [] }),
+            }))
 
       const author = input.author ?? "agent"
       const inPlace = previous !== null && author === "developer" && previous.author === "developer"

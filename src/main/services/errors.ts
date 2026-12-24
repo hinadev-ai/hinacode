@@ -22,6 +22,7 @@ export class NotFoundError extends Schema.TaggedError<NotFoundError>()("NotFound
     "artifact",
     "document",
     "whiteboard",
+    "sheet",
     "message",
     "checkpoint",
   ]),
