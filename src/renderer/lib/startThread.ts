@@ -27,7 +27,7 @@ export async function startThread(
     useThreads.getState().upsert(draft)
     if (target && target !== "new-tab") useDrafts.getState().setWorkspace(draft.id, target)
     else await pickRememberedWorkspace(draft, project)
-    if (target === "new-tab" && project.kind !== "bot") useWorkspaceTabs.getState().open(threadTab(draft.id))
+    if (target === "new-tab") useWorkspaceTabs.getState().open(threadTab(draft.id))
     await navigate({ to: "/thread/$threadId", params: { threadId: draft.id } })
     useUi.getState().requestComposerFocus()
   } catch (cause) {

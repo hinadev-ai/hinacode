@@ -200,22 +200,6 @@ test("cancelling the new tab palette does not change how the next click opens", 
   expect(tabIds()).toStrictEqual(["thread:t3"])
 })
 
-test("navigating to a bot thread leaves the tabs alone", async () => {
-  const router = makeRouter("/thread/t1")
-  await render(<RouterProvider router={router} />)
-  await expect.element(tabByName("Fix auth flow")).toBeVisible()
-  const seen = new Set<string>()
-  const unsubscribe = useWorkspaceTabs.subscribe((state) => state.tabs.forEach((tab) => seen.add(tab.id)))
-
-  await router.navigate({ to: "/thread/$threadId", params: { threadId: "bot1" } })
-  await expect.element(page.getByTestId("route")).toHaveTextContent("thread:bot1")
-  await router.navigate({ to: "/thread/$threadId", params: { threadId: "t2" } })
-  await expect.element(tabByName("Add workspace tabs")).toHaveAttribute("aria-selected", "true")
-  unsubscribe()
-  expect(seen.has("thread:bot1")).toBe(false)
-  expect(tabIds()).toStrictEqual(["thread:t2"])
-})
-
 test("mod-click on a sidebar thread opens and activates another tab", async () => {
   const router = makeRouter("/thread/t1", { sidebar: true })
   await render(<RouterProvider router={router} />)
@@ -238,7 +222,7 @@ test("mod-click on a sidebar thread opens and activates another tab", async () =
   await page.getByRole("link", { name: "Ask the helper" }).click()
   await userEvent.keyboard("{/Meta}")
   await expect.element(page.getByTestId("route")).toHaveTextContent("thread:bot1")
-  expect(tabIds()).toStrictEqual(["thread:t1", "thread:t3"])
+  expect(tabIds()).toStrictEqual(["thread:t1", "thread:t3", "thread:bot1"])
 })
 
 test("following a worker thread reveals its conversation instead of leaving the work drawer over it", async () => {

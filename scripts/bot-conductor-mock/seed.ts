@@ -56,10 +56,10 @@ const webRepo = initRepo("web-app")
 const apiRepo = initRepo("api-server")
 const mobileRepo = initRepo("mobile-client")
 
-const botHome = (id: string, name: string, soul: string, memory: string) => {
+const botHome = (id: string, instructions: string, memory: string) => {
   const home = join(data, "bots", id)
   mkdirSync(join(home, "memory"), { recursive: true })
-  writeFileSync(join(home, "SOUL.md"), soul)
+  writeFileSync(join(home, "INSTRUCTIONS.md"), instructions)
   writeFileSync(join(home, "MEMORY.md"), memory)
   return home
 }
@@ -84,19 +84,18 @@ const seed = Effect.gen(function* () {
   const apiId = randomUUID()
   const mobileId = randomUUID()
   const conductorId = randomUUID()
-  const releaseBotId = randomUUID()
+  const releaseId = randomUUID()
 
   const conductorHome = botHome(
     conductorId,
-    "Conductor",
     [
-      "# Conductor",
+      "# Billing v2",
       "",
-      "Coordinates parallel coding threads across web-app, api-server, and mobile-client.",
+      "Move billing to webhook v2 across web-app and api-server without downtime.",
       "",
       "## How I work",
-      "- Triage quota-limited, interrupted, and approval-waiting threads before escalating.",
-      "- Keep multi-step rollouts tracked as BotItems with linked threads and checklists.",
+      "- Branch from main and open one draft pull request per thread.",
+      "- Run `pnpm test` before you call work done.",
       "",
     ].join("\n"),
     [
@@ -108,9 +107,8 @@ const seed = Effect.gen(function* () {
   )
 
   const releaseHome = botHome(
-    releaseBotId,
-    "Release Bot",
-    "# Release Bot\n\nPrepares release notes, version bumps, and changelog PRs.\n",
+    releaseId,
+    "# Weekly release\n\nPrepares release notes, version bumps, and changelog PRs.\n",
     "# Memory\n- 2026-12-15: Cut weekly releases on Thursday mornings.\n",
   )
 
@@ -118,8 +116,8 @@ const seed = Effect.gen(function* () {
     { id: webId, name: "web-app", rootPath: webRepo, kind: "folder" },
     { id: apiId, name: "api-server", rootPath: apiRepo, kind: "folder" },
     { id: mobileId, name: "mobile-client", rootPath: mobileRepo, kind: "folder" },
-    { id: conductorId, name: "Conductor", rootPath: conductorHome, kind: "bot" },
-    { id: releaseBotId, name: "Release Bot", rootPath: releaseHome, kind: "bot" },
+    { id: conductorId, name: "Billing v2", rootPath: conductorHome, kind: "bot" },
+    { id: releaseId, name: "Weekly release", rootPath: releaseHome, kind: "bot" },
   ]) {
     yield* sql`INSERT INTO project ${sql.insert({
       id: project.id,
@@ -131,11 +129,20 @@ const seed = Effect.gen(function* () {
     })}`
   }
 
+  for (const [projectId, folderId] of [
+    [conductorId, webId],
+    [conductorId, apiId],
+    [conductorId, mobileId],
+    [releaseId, webId],
+  ] as const) {
+    yield* sql`INSERT INTO project_folder ${sql.insert({ projectId, folderId })}`
+  }
+
   const conductorChatId = randomUUID()
   yield* sql`INSERT INTO thread ${sql.insert({
     id: conductorChatId,
     projectId: conductorId,
-    title: "Conductor",
+    title: "Billing v2",
     provider: "claude",
     model: "claude-opus-5-5",
     status: "idle",
@@ -148,8 +155,8 @@ const seed = Effect.gen(function* () {
   const releaseChatId = randomUUID()
   yield* sql`INSERT INTO thread ${sql.insert({
     id: releaseChatId,
-    projectId: releaseBotId,
-    title: "Release Bot",
+    projectId: releaseId,
+    title: "Weekly release",
     provider: "claude",
     model: "claude-sonnet-5-5",
     status: "idle",
@@ -364,9 +371,7 @@ const seed = Effect.gen(function* () {
     id: randomUUID(),
     threadId: conductorChatId,
     role: "user",
-    parts: JSON.stringify([
-      { type: "text", text: "Give me a pulse check across all projects and handle anything routine." },
-    ]),
+    parts: JSON.stringify([{ type: "text", text: "Give me a pulse check and handle anything routine." }]),
     createdAt: ago(5),
     completedAt: ago(5),
   })}`
@@ -379,12 +384,12 @@ const seed = Effect.gen(function* () {
       {
         type: "text",
         text: [
-          "Scanned 30 threads across **web-app**, **api-server**, and **mobile-client**:",
+          "Here is where the project stands:",
           "",
-          `- **Running (8):** including @thread:${onboardingId} and 7 other workers.`,
-          `- **Quota limited (4):** tracking recovery for @thread:${quota1Id} and 3 others in item #2.`,
-          `- **Interrupted (2):** ready to continue @thread:${interruptedId}.`,
-          `- **Needs your decision (1):** @thread:${billingId} asked whether to enforce strict webhook signatures for legacy clients right away. Answer in the **Bot** panel to unblock it.`,
+          `- **Running (5):** including @thread:${onboardingId} and 4 other threads.`,
+          `- **Quota limited (2):** tracking recovery for @thread:${quota1Id} and one more in task #2.`,
+          `- **Interrupted (1):** ready to continue @thread:${interruptedId}.`,
+          `- **Needs your decision (1):** @thread:${billingId} asked whether to enforce strict webhook signatures for legacy clients right away. Answer in the **Tasks** tab to unblock it.`,
         ].join("\n"),
       },
     ]),
@@ -409,14 +414,14 @@ const seed = Effect.gen(function* () {
     },
     {
       number: 2,
-      title: "Recover 4 quota-limited threads",
+      title: "Recover 2 quota-limited threads",
       status: "in_progress",
       targetThreadId: quota1Id,
       note: "Moving Claude threads to spare account; Codex thread waiting on reset.",
       question: null,
       options: [],
       steps: [
-        { text: "Scan workspace attention threads", status: "completed" },
+        { text: "Find the threads that stopped", status: "completed" },
         { text: "Check account limits via list_accounts", status: "completed" },
         { text: "Switch Claude threads to Spare Claude", status: "in_progress" },
         { text: "Enable resume_at_reset on Codex thread", status: "pending" },
@@ -480,7 +485,7 @@ const seed = Effect.gen(function* () {
     {
       name: "Morning fleet triage",
       prompt:
-        "Inspect all workspace threads with list_threads({ scope: 'all', summary: true }), recover quota-limited and interrupted workers, and summarize anything needing my input.",
+        "Inspect the project's threads with list_threads({ summary: true }), recover quota-limited and interrupted workers, and summarize anything needing my input.",
       schedule: { cron: "0 9 * * 1-5", timezone: "Asia/Tokyo" },
       nextRunAt: ahead(540),
       enabled: 1,
@@ -488,7 +493,7 @@ const seed = Effect.gen(function* () {
     {
       name: "Hourly quota & stuck sweep",
       prompt:
-        "Check list_threads({ scope: 'all', status: 'attention' }) and list_accounts(). Switch accounts or enable resume_at_reset for limited threads automatically.",
+        "Check list_threads({ status: 'attention' }) and list_accounts(). Switch accounts or enable resume_at_reset for limited threads automatically.",
       schedule: { cron: "0 * * * *", timezone: "Asia/Tokyo" },
       nextRunAt: ahead(45),
       enabled: 1,
@@ -513,4 +518,4 @@ const seed = Effect.gen(function* () {
 })
 
 await Effect.runPromise(seed.pipe(Effect.provide(Db.layer(database))))
-console.log(`Seeded Bot Conductor mock workspace at ${data}. Open Bots -> Conductor to try it.`)
+console.log(`Seeded a mock workspace at ${data}. Open Threads, then the project Billing v2.`)

@@ -607,8 +607,12 @@ describe("a bot with threads on another machine", () => {
   let secondBot = ""
 
   beforeAll(async () => {
-    const first = result(await invoke("projects.createBot", { name: "Conductor", purpose: "" }))
-    const second = result(await invoke("projects.createBot", { name: "Other", purpose: "" }, cloudId))
+    const first = result(
+      await invoke("projects.createBot", { name: "Conductor", purpose: "", folderIds: [desktopProject] }),
+    )
+    const second = result(
+      await invoke("projects.createBot", { name: "Other", purpose: "", folderIds: [cloudProject] }, cloudId),
+    )
     bot = result(await invoke("threads.draft", { projectId: first.id })).id
     secondBot = result(await invoke("threads.draft", { projectId: second.id })).id
   })
@@ -687,10 +691,10 @@ describe("a bot with threads on another machine", () => {
   })
 
   test("links one to an item, and refuses a thread no machine has", async () => {
-    const saved = await callAs(desktop, bot, "save_bot_item", { title: "Cloud work", targetThreadId: cloudThread })
+    const saved = await callAs(desktop, bot, "save_project_task", { title: "Cloud work", targetThreadId: cloudThread })
     expect(saved.isError).toBe(false)
-    expect((await callAs(desktop, bot, "list_bot_items")).text).toContain(cloudThread)
-    const unknown = await callAs(desktop, bot, "save_bot_item", { title: "Nothing", targetThreadId: "nowhere" })
+    expect((await callAs(desktop, bot, "list_project_tasks")).text).toContain(cloudThread)
+    const unknown = await callAs(desktop, bot, "save_project_task", { title: "Nothing", targetThreadId: "nowhere" })
     expect(unknown).toEqual({ isError: true, text: "Thread nowhere does not exist." })
   })
 

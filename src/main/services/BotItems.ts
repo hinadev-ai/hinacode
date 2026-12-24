@@ -82,7 +82,7 @@ const STATUS_ORDER: Record<BotItemStatus, number> = {
 }
 
 export const answerMessage = (item: BotItem, question: string, answer: string) =>
-  `[HinaCode] Your owner answered item #${item.number} "${item.title}".\nQuestion: ${question}\nAnswer: ${answer}`
+  `[HinaCode] The user answered task #${item.number} "${item.title}".\nQuestion: ${question}\nAnswer: ${answer}`
 
 const workerStops: Partial<Record<ThreadStatus, string>> = {
   idle: "ended its turn",
@@ -91,7 +91,7 @@ const workerStops: Partial<Record<ThreadStatus, string>> = {
 }
 
 export const workerStoppedMessage = (item: Pick<BotItem, "number" | "title">, worker: Thread) =>
-  `[HinaCode] @thread:${worker.id}, linked to item #${item.number} "${item.title}", ${workerStops[worker.status]}. Read it, then update the item.`
+  `[HinaCode] @thread:${worker.id}, linked to task #${item.number} "${item.title}", ${workerStops[worker.status]}. Read it, then update the task.`
 
 export const asksOwner = (sql: SqlClient.SqlClient, threadId: string) =>
   sql`SELECT 1 FROM bot_item
@@ -145,7 +145,7 @@ const make = Effect.gen(function* () {
       Effect.mapError(persistence("botItems.find")),
       Effect.flatMap(
         Option.match({
-          onNone: () => Effect.fail(new BotItemError({ message: `This bot has no item #${number}.` })),
+          onNone: () => Effect.fail(new BotItemError({ message: `This project has no task #${number}.` })),
           onSome: (row) => Effect.succeed(fromRow(row)),
         }),
       ),

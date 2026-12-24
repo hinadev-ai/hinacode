@@ -645,10 +645,10 @@ describe("desktop environments", () => {
   })
 
   test("a bot made on a cloud lives in the cloud's data dir, and its first chat opens there", async () => {
-    const bot = result(await invoke("projects.createBot", { name: "Ann", purpose: "" }, cloudId))
+    const bot = result(await invoke("projects.createBot", { name: "Ann", purpose: "", folderIds: [] }, cloudId))
     expect(bot.environmentId).toBe(cloudId)
     expect(dirname(bot.rootPath)).toBe(join(dir, "cloud", "bots"))
-    expect(existsSync(join(bot.rootPath, "SOUL.md"))).toBe(true)
+    expect(existsSync(join(bot.rootPath, "INSTRUCTIONS.md"))).toBe(true)
 
     const draft = result(await invoke("threads.draft", { projectId: bot.id }))
     expect(draft.projectId).toBe(bot.id)

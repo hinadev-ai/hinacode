@@ -24,7 +24,7 @@ import { DEVICE_LIST_TAB, deviceTabKey, selectAfterClosing, useDeviceTabs } from
 import { useLocale } from "../stores/locale.ts"
 import { adjacent, selectThreadTabs, shownSurface, usePanelTabs } from "../stores/panelTabs.ts"
 import { useTerminals } from "../stores/terminals.ts"
-import { selectOpenableThread, selectProjectThreads, useThreads } from "../stores/threads.ts"
+import { isStartedByBot, selectProjectThreads, selectThreadsStartedByBot, useThreads } from "../stores/threads.ts"
 import { selectSidePanelShown, selectSidePanelView, type SidePanelViewId, useUi } from "../stores/ui.ts"
 import { activeTabOf, navigateToTab, useWorkspaceTabs } from "../stores/workspaceTabs.ts"
 
@@ -69,9 +69,15 @@ export const isCommandAvailable = (command: Command, experimental: ExperimentalS
 
 const threadsInSidebarOrder = (projects: ReadonlyArray<Project>) => {
   const state = useThreads.getState()
-  return projects
-    .filter((project) => project.kind !== "bot")
-    .flatMap((project) => selectProjectThreads(project.id)(state))
+  const bots = projects.filter((project) => project.kind === "bot")
+  const botIds = new Set(bots.map(({ id }) => id))
+  return [
+    ...bots.flatMap(({ id }) => [...selectProjectThreads(id)(state), ...selectThreadsStartedByBot(id)(state)]),
+    ...projects
+      .filter(({ id }) => !botIds.has(id))
+      .flatMap(({ id }) => selectProjectThreads(id)(state))
+      .filter((thread) => !isStartedByBot(state, botIds, thread)),
+  ]
 }
 
 const goToSiblingThread = (ctx: CommandContext, step: 1 | -1) => {
@@ -127,15 +133,6 @@ const closeActiveWorkspaceTab = (ctx: CommandContext, allowHome = false): boolea
   if (windowRole.kind !== "main") return false
   const workspace = useWorkspaceTabs.getState()
   const active = activeTabOf(workspace)
-  if (ctx.history.location.pathname === "/bots") {
-    navigateToTab(ctx.navigate, active)
-    return true
-  }
-  const projectId = ctx.threadId && selectOpenableThread(ctx.threadId)(useThreads.getState())?.projectId
-  if (ctx.projects.some((project) => project.kind === "bot" && project.id === projectId)) {
-    void ctx.navigate({ to: "/bots" })
-    return true
-  }
   if (!active) return false
   if (!allowHome && workspace.tabs.length <= 1 && active.kind === "home") return false
   const next = workspace.close(active.id)
@@ -425,6 +422,13 @@ export const commands = [
     defaultKeys: "",
     title: m.command_view_bot,
     run: (ctx) => showView(ctx, "bot"),
+  },
+  {
+    id: "view.context",
+    section: "view",
+    defaultKeys: "",
+    title: m.command_view_context,
+    run: (ctx) => showView(ctx, "context"),
   },
   {
     id: "browser.newTab",

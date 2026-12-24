@@ -183,13 +183,6 @@ const pickSplitCandidate = (
   return recent ?? candidates[0] ?? null
 }
 
-const useTabbableLocation = (pathname: string, projects: ReadonlyArray<Project>): boolean => {
-  const tab = tabForLocation(pathname)
-  const threadId = tab?.kind === "thread" ? tab.threadId : null
-  const projectId = useThreads((state) => (threadId === null ? null : selectOpenableThread(threadId)(state)?.projectId))
-  return threadId === null || projects.some((project) => project.id === projectId && project.kind !== "bot")
-}
-
 function ThreadTabDot({ thread }: { readonly thread: Thread }) {
   return <StatusDot state={useThreadRowState(thread)} />
 }
@@ -206,12 +199,11 @@ export function WorkspaceTabBar() {
   const modJumpActive = useModJumpActive()
   const [menuFor, setMenuFor] = useState<string | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
-  const tabbableLocation = useTabbableLocation(pathname, projects)
 
   useEffect(() => {
     const tab = tabForLocation(pathname)
-    if (tab !== null && tabbableLocation) useWorkspaceTabs.getState().open(tab, "navigate")
-  }, [pathname, tabbableLocation])
+    if (tab !== null) useWorkspaceTabs.getState().open(tab, "navigate")
+  }, [pathname])
 
   const handleThreadRemoved = useEffectEvent((threadId: string) => {
     const currentId = tabForLocation(router.state.location.pathname)?.id

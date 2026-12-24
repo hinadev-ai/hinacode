@@ -44,6 +44,7 @@ import type {
   Attachment,
   ExperimentalSettings,
   Message,
+  Project,
   QueuedMessage,
   RaceContender,
   RaceWinnerResult,
@@ -53,7 +54,14 @@ import type {
   Thread,
   WorkspaceChoice,
 } from "../../shared/domain.ts"
-import { enabledProviders, isThreadBusy, spawnsSubagent } from "../../shared/domain.ts"
+import {
+  authorThreadIdOf,
+  enabledProviders,
+  INSTRUCTIONS_FILE,
+  MEMORY_FILE,
+  isThreadBusy,
+  spawnsSubagent,
+} from "../../shared/domain.ts"
 import { previewPush } from "../../shared/compactTranscript.ts"
 import { foldTranscript } from "../../shared/foldEvent.ts"
 import { resumeGraceMs } from "../../shared/limits.ts"
@@ -63,7 +71,7 @@ import { CodexProvider } from "../agents/codex/index.ts"
 import { expandDocumentCommand, withDocumentCommand } from "../agents/document.ts"
 import { handoffPrompt } from "../agents/handoff.ts"
 import { latestForkPoint, sidechatPrompt, unseenSince } from "../agents/sidechat.ts"
-import { botInstructions, type BotContext } from "../agents/botInstructions.ts"
+import { projectInstructions, type ProjectRole } from "../agents/projectInstructions.ts"
 import { agentInstructions, type AgentEnvironment } from "../agents/instructions.ts"
 import { pickedSubagentModel, spawningCallId, subagentChoices } from "../agents/runAgent.ts"
 import { subagentReport } from "../agents/subagentReport.ts"
@@ -478,31 +486,42 @@ const make = Effect.gen(function* () {
 
   const readOrNull = (path: string) => fs.readFileString(path).pipe(Effect.orElseSucceed(() => null))
 
-  const botContext = (projectId: string) =>
+  const projectBrief = ({ name, rootPath }: Project) =>
+    Effect.all(
+      {
+        name: Effect.succeed(name),
+        instructions: readOrNull(join(rootPath, INSTRUCTIONS_FILE)),
+        memory: readOrNull(join(rootPath, MEMORY_FILE)),
+      },
+      { concurrency: "unbounded" },
+    )
+
+  const owningProject = (thread: Pick<Thread, "projectId" | "createdBy">) =>
     Effect.gen(function* () {
-      const project = yield* projects.get(projectId).pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
-      if (project?.kind !== "bot") return null
-      const [soul, memory, all] = yield* Effect.all(
-        [
-          readOrNull(join(project.rootPath, "SOUL.md")),
-          readOrNull(join(project.rootPath, "MEMORY.md")),
-          projects.listWithRepositories,
-        ],
-        { concurrency: "unbounded" },
-      )
-      const context: BotContext = {
-        name: project.name,
-        soul,
-        memory,
-        projects: all.filter((each) => each.kind === "folder"),
-      }
-      return context
+      const own = yield* projects.get(thread.projectId)
+      if (own.kind === "bot") return { role: "coordinator" as const, project: own }
+      const creatorId = authorThreadIdOf(thread)
+      if (creatorId === null) return null
+      const project = yield* projects.get((yield* threads.get(creatorId)).projectId)
+      return project.kind === "bot" ? { role: "thread" as const, project } : null
+    }).pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
+
+  const projectRole = (
+    thread: Pick<Thread, "projectId" | "createdBy">,
+  ): Effect.Effect<ProjectRole | null, PersistenceError> =>
+    Effect.gen(function* () {
+      const owner = yield* owningProject(thread)
+      if (owner === null) return null
+      const brief = yield* projectBrief(owner.project)
+      if (owner.role === "thread") return { role: "thread", brief }
+      const all = yield* projects.listWithRepositories
+      return { role: "coordinator", brief, folders: all.filter(({ id }) => owner.project.folderIds.includes(id)) }
     })
 
   const subagentInstructions = (
     experimental: ExperimentalSettings,
     environment: AgentEnvironment,
-    bot: BotContext | null = null,
+    project: ProjectRole | null = null,
   ) =>
     Effect.gen(function* () {
       const settingsValue = yield* settings.get
@@ -516,7 +535,7 @@ const make = Effect.gen(function* () {
         environment,
         subagentChoices(listed, settingsValue.modelPresets, enabled),
         yield* deviceHubName(experimental.devicesOn),
-        bot === null ? null : botInstructions(bot),
+        project === null ? null : projectInstructions(project),
       )
     })
 
@@ -775,7 +794,7 @@ const make = Effect.gen(function* () {
         forkAt: thread.providerSessionId === null ? (thread.forkedFrom?.checkpoint ?? null) : null,
         home,
         mcpServer,
-        instructions: yield* subagentInstructions(experimental, environment, yield* botContext(thread.projectId)),
+        instructions: yield* subagentInstructions(experimental, environment, yield* projectRole(thread)),
         unreadablePaths: environment.unreadablePaths,
       }
       return input
@@ -1860,7 +1879,7 @@ const make = Effect.gen(function* () {
         return yield* new AgentError({ provider: "hinacode", message: "Cannot rewind an archived thread" })
       }
       if ((yield* projects.get(thread.projectId)).kind === "bot") {
-        return yield* new AgentError({ provider: "hinacode", message: "Bot conversations cannot be rewound" })
+        return yield* new AgentError({ provider: "hinacode", message: "A project's conversation cannot be rewound" })
       }
       const runRewind = Effect.gen(function* () {
         if (files === "restore") {

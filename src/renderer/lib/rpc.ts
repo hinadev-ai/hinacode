@@ -114,6 +114,8 @@ export const botProjectsAtom = Atom.make((get) =>
   AsyncResult.getOrElse(get(projectsAtom), () => []).filter((project) => project.kind === "bot"),
 )
 
+export const botIdsAtom = Atom.make((get): ReadonlySet<string> => new Set(get(botProjectsAtom).map(({ id }) => id)))
+
 type InEnvironment<T> = T & { readonly environment: EnvironmentId }
 
 export const botItemsAtom = familyOf((environment: EnvironmentId, projectId: string) =>

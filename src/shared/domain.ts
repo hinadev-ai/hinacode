@@ -54,8 +54,12 @@ export const Project = Schema.Struct({
   linearReview: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   kind: ProjectKind.pipe(Schema.withDecodingDefaultKey(Effect.succeed("folder" as const))),
   actions: Schema.Array(ProjectAction).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  folderIds: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 })
 export type Project = typeof Project.Type
+
+export const worksIn = (project: Pick<Project, "id" | "folderIds">, projectId: string) =>
+  project.id === projectId || project.folderIds.includes(projectId)
 
 export const CloneProgress = Schema.Struct({ phase: Schema.String, percent: Schema.Number })
 export type CloneProgress = typeof CloneProgress.Type
@@ -1480,8 +1484,18 @@ export const Routine = Schema.Struct({
 })
 export type Routine = typeof Routine.Type
 
+export const INSTRUCTIONS_FILE = "INSTRUCTIONS.md"
+export const MEMORY_FILE = "MEMORY.md"
+export const MEMORY_LINE_CAP = 200
+export const memoryLineCount = (memory: string) => memory.trimEnd().split("\n").length
+
 const ROUTINE_AUTHOR = "routine:"
 export const routineAuthor = (routineId: string) => `${ROUTINE_AUTHOR}${routineId}`
+const THREAD_AUTHOR = "thread:"
+export const threadAuthor = (threadId: string) => `${THREAD_AUTHOR}${threadId}`
+export const authorThreadIdOf = ({ createdBy }: Pick<Thread, "createdBy">) =>
+  createdBy.startsWith(THREAD_AUTHOR) ? createdBy.slice(THREAD_AUTHOR.length) : null
+
 export const routineIdOf = ({ createdBy }: Pick<Thread, "createdBy">) =>
   createdBy.startsWith(ROUTINE_AUTHOR) ? createdBy.slice(ROUTINE_AUTHOR.length) : null
 

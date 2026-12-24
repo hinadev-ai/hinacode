@@ -24,7 +24,7 @@ import {
   PinIcon,
   PlusIcon,
   RefreshIcon,
-  RobotIcon,
+  StackIcon,
   UnarchiveIcon,
   UnpinIcon,
 } from "@hinacode/icons"
@@ -93,7 +93,7 @@ function startItem(project: Project, ctx: PaletteContext, picker: boolean): Pale
     }
   }
   if (project.kind === "bot")
-    return { ...base, group: "projects", title: project.name, icon: <RobotIcon aria-hidden className={iconClass} /> }
+    return { ...base, group: "projects", title: project.name, icon: <StackIcon aria-hidden className={iconClass} /> }
   return {
     ...base,
     group: "projects",

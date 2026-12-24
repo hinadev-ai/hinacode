@@ -47,6 +47,7 @@ interface UpdateProject {
   readonly setupScript?: string | null | undefined
   readonly linearReview?: boolean | undefined
   readonly actions?: ReadonlyArray<ProjectAction> | undefined
+  readonly folderIds?: ReadonlyArray<string> | undefined
 }
 
 type RootError = ProjectRootInvalidError | ProjectRootDeniedError
@@ -74,6 +75,7 @@ export class Projects extends Context.Service<
     readonly insertBot: (input: {
       readonly name: string
       readonly rootPath: string
+      readonly folderIds: ReadonlyArray<string>
     }) => Effect.Effect<Project, WriteError>
     readonly icon: (id: string) => Effect.Effect<string | null, PersistenceError | NotFoundError>
     readonly repoConfig: (id: string) => Effect.Effect<RepoConfig | null, PersistenceError | NotFoundError>
@@ -120,6 +122,7 @@ const ProjectRow = Schema.Struct({
   ...Project.fields,
   linearReview: Schema.BooleanFromBit,
   actions: Schema.fromJsonString(Schema.Array(ProjectAction)),
+  folderIds: Schema.fromJsonString(Schema.Array(Schema.String)),
 })
 
 const make = Effect.gen(function* () {
@@ -130,15 +133,17 @@ const make = Effect.gen(function* () {
   const events = yield* Events
   const cloneCancels = new Map<string, Deferred.Deferred<void>>()
 
+  const folderIds = sql`(SELECT json_group_array(folder_id) FROM project_folder WHERE project_id = project.id) AS folder_ids`
+
   const findAll = SqlSchema.findAll({
     Request: Schema.Void,
     Result: ProjectRow,
-    execute: () => sql`SELECT * FROM project ORDER BY created_at`,
+    execute: () => sql`SELECT *, ${folderIds} FROM project ORDER BY created_at`,
   })
   const findById = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: ProjectRow,
-    execute: (id) => sql`SELECT * FROM project WHERE id = ${id}`,
+    execute: (id) => sql`SELECT *, ${folderIds} FROM project WHERE id = ${id}`,
   })
 
   const get = (id: string) =>
@@ -185,24 +190,40 @@ const make = Effect.gen(function* () {
       yield* fs.makeDirectory(rootPath, { recursive: true })
     }).pipe(Effect.catchTag("PlatformError", (error) => Effect.fail(rootError(rootPath)(error))))
 
-  const insert = (input: CreateProject, kind: ProjectKind = "folder") =>
+  const linkFolders = (projectId: string, folders: ReadonlyArray<string>) =>
+    sql`DELETE FROM project_folder WHERE project_id = ${projectId}`.pipe(
+      Effect.andThen(
+        sql`INSERT INTO project_folder (project_id, folder_id)
+          SELECT ${projectId}, id FROM project WHERE kind = 'folder' AND ${sql.in("id", folders)}`,
+      ),
+    )
+
+  const insert = (input: CreateProject, kind: ProjectKind = "folder", folders: ReadonlyArray<string> = []) =>
     Effect.gen(function* () {
       const now = yield* nowIso
-      const { linearReview, actions, ...row }: Project = {
+      const {
+        linearReview,
+        actions,
+        folderIds: _,
+        ...row
+      }: Project = {
         id: randomUUID(),
         ...input,
         linearReview: false,
         kind,
         actions: [],
+        folderIds: [],
         createdAt: now,
         updatedAt: now,
       }
       yield* sql`INSERT INTO project ${sql.insert(row)}`.pipe(
+        Effect.andThen(linkFolders(row.id, folders)),
+        sql.withTransaction,
         Effect.mapError(mapWriteError("projects.create", input.rootPath)),
       )
       yield* Cache.invalidate(repositories, input.rootPath)
       yield* events.publish({ type: "projects.changed" })
-      return { ...row, linearReview, actions }
+      return { ...row, linearReview, actions, folderIds: folders }
     })
 
   const publish = (rootPath: string, visibility: RepositoryVisibility) =>
@@ -284,7 +305,7 @@ const make = Effect.gen(function* () {
   const findChats = SqlSchema.findOne({
     Request: Schema.Void,
     Result: ProjectRow,
-    execute: () => sql`SELECT * FROM project WHERE kind = 'chats'`,
+    execute: () => sql`SELECT *, ${folderIds} FROM project WHERE kind = 'chats'`,
   })
 
   const ensureChats = (rootPath: string) =>
@@ -321,6 +342,7 @@ const make = Effect.gen(function* () {
         setupScript: input.setupScript === undefined ? current.setupScript : input.setupScript,
         linearReview: input.linearReview ?? current.linearReview,
         actions: input.actions ?? current.actions,
+        folderIds: current.kind === "bot" ? (input.folderIds ?? current.folderIds) : [],
         updatedAt: yield* nowIso,
       }
       yield* sql`
@@ -329,7 +351,11 @@ const make = Effect.gen(function* () {
             linear_review = ${next.linearReview ? 1 : 0}, actions = ${JSON.stringify(next.actions)},
             updated_at = ${next.updatedAt}
         WHERE id = ${next.id}
-      `.pipe(Effect.mapError(mapWriteError("projects.update", next.rootPath)))
+      `.pipe(
+        Effect.andThen(linkFolders(next.id, next.folderIds)),
+        sql.withTransaction,
+        Effect.mapError(mapWriteError("projects.update", next.rootPath)),
+      )
       yield* Cache.invalidate(repositories, current.rootPath)
       yield* Cache.invalidate(repositories, next.rootPath)
       yield* events.publish({ type: "projects.changed" })
@@ -370,7 +396,7 @@ const make = Effect.gen(function* () {
         ),
       ),
     ensureChats,
-    insertBot: ({ name, rootPath }) => insert({ name, rootPath, setupScript: null }, "bot"),
+    insertBot: ({ name, rootPath, folderIds }) => insert({ name, rootPath, setupScript: null }, "bot", folderIds),
     remove: (id) =>
       sql`
         UPDATE bot_item SET target_thread_id = NULL

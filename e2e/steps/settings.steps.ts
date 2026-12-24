@@ -39,7 +39,7 @@ When("I open settings", async ({ app }) => {
 
 When("I go back to threads", async ({ app }) => {
   await app.page.getByRole("button", { name: "Back to threads", exact: true }).click()
-  await expect(app.page.getByRole("navigation", { name: "Projects and threads" })).toBeVisible()
+  await expect(app.page.getByRole("navigation", { name: "Projects, folders and threads" })).toBeVisible()
 })
 
 Given("the Claude Code CLI is installed", async ({ app }) => {

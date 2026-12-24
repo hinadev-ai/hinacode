@@ -50,7 +50,7 @@ import { WorktreePreparation } from "./WorktreePreparation.tsx"
 import { Badge } from "./ui/badge.tsx"
 import { Button } from "./ui/button.tsx"
 import { projectName } from "../lib/projectName.ts"
-import { ChevronDownIcon, RobotIcon } from "@hinacode/icons"
+import { ChevronDownIcon, StackIcon } from "@hinacode/icons"
 
 const FIND_DEBOUNCE_MS = 100
 const FloatingDevice = lazy(() => import("./sidePanel/devices/FloatingDevice.tsx"))
@@ -170,7 +170,7 @@ function ThreadBreadcrumb({ thread, agent }: { thread: Thread; agent: string | u
       <ol className="flex min-w-0 items-center gap-1.5 text-sm">
         {project?.kind === "bot" ? (
           <li className="grid size-8 shrink-0 place-items-center rounded-lg bg-sidebar-accent text-sidebar-foreground">
-            <RobotIcon aria-hidden className="size-5" />
+            <StackIcon aria-hidden className="size-5" />
           </li>
         ) : (
           <li title={providerLabel[thread.provider]()} className="flex shrink-0">

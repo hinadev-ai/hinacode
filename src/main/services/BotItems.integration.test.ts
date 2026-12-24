@@ -146,7 +146,7 @@ layer(makeTestAppLayer(join(base, "hinacode.sqlite"), { providers, events: recor
       expect(answered).toMatchObject({ status: "in_progress", ask: null })
       expect(yield* Queue.take(delivered)).toStrictEqual({
         threadId,
-        text: `[HinaCode] Your owner answered item #${number} "Pick a database".\nQuestion: Postgres or SQLite?\nAnswer: SQLite`,
+        text: `[HinaCode] The user answered task #${number} "Pick a database".\nQuestion: Postgres or SQLite?\nAnswer: SQLite`,
       })
       const again = yield* Effect.flip(
         items.answer({ projectId, number, question: "Postgres or SQLite?", text: "Postgres" }),
@@ -380,7 +380,7 @@ layer(makeTestAppLayer(join(base, "hinacode.sqlite"), { providers, events: recor
         expect(wake.threadId).toBe(threadId)
         expect(
           wake.text.endsWith(
-            `[HinaCode] @thread:${worker}, linked to item #${number} "Add changelog", ${says}. Read it, then update the item.`,
+            `[HinaCode] @thread:${worker}, linked to task #${number} "Add changelog", ${says}. Read it, then update the task.`,
           ),
         ).toBe(true)
       }

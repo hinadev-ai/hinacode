@@ -1644,7 +1644,13 @@ layer(testLayer)("thread controls", (it) => {
   )
 })
 
-const seedBot = Effect.suspend(() => seedThread({ rootPath: mkdtempSync(join(repos, "bot-")), kind: "bot" }))
+const seedBot = Effect.gen(function* () {
+  const { b } = yield* Seeded
+  const bot = yield* seedThread({ rootPath: mkdtempSync(join(repos, "bot-")), kind: "bot" })
+  const folder = (yield* Threads.use((threads) => threads.get(b))).projectId
+  yield* Projects.Projects.use((projects) => projects.update({ id: bot.projectId, folderIds: [folder] }))
+  return bot
+})
 
 layer(testLayer)("bot workers", (it) => {
   it.effect("a bot thread starts a worker in a folder project and finds it again", () =>
@@ -1730,7 +1736,7 @@ layer(testLayer)("bot workers", (it) => {
       const target = (yield* threads.get(b)).projectId
       const notBot = yield* callFrom(a, "create_thread", { title: "t", prompt: "p", project: target })
       expect(notBot.isError).toBe(true)
-      expect(notBot.text).toContain("Only a bot")
+      expect(notBot.text).toContain("Only a project's conversation")
 
       const notFolder = yield* callFrom(bot.threadId, "create_thread", {
         title: "t",
@@ -1738,7 +1744,7 @@ layer(testLayer)("bot workers", (it) => {
         project: bot.projectId,
       })
       expect(notFolder.isError).toBe(true)
-      expect(notFolder.text).toContain("not a folder project")
+      expect(notFolder.text).toContain("has no folder")
 
       const unplaced = yield* callFrom(bot.threadId, "create_thread", { title: "t", prompt: "p" })
       expect(unplaced.isError).toBe(true)
@@ -1750,7 +1756,7 @@ layer(testLayer)("bot workers", (it) => {
         project: "project-gone",
       })
       expect(missing.isError).toBe(true)
-      expect(missing.text).toContain("No project has id project-gone")
+      expect(missing.text).toContain("has no folder project-gone")
 
       const both = yield* callFrom(bot.threadId, "create_thread", {
         title: "t",
@@ -1805,13 +1811,16 @@ layer(testLayer)("bot workers", (it) => {
       expect((yield* callFrom(later, "stop_thread", { threadId: worker })).isError).toBe(false)
 
       const peerBot = yield* callFrom(otherBot, "send_to_thread", { threadId: first.threadId, prompt: "x" })
-      expect(peerBot).toMatchObject({ isError: true, text: `Thread ${first.threadId} belongs to another bot.` })
+      expect(peerBot).toMatchObject({
+        isError: true,
+        text: `Thread ${first.threadId} is not in a folder of this project.`,
+      })
     }),
   )
 
-  it.effect("a bot can steer user folder threads as conductor, but cannot steer another bot", () =>
+  it.effect("a project steers threads in its folders, but not another project or a folder it does not have", () =>
     Effect.gen(function* () {
-      const { b } = yield* Seeded
+      const { a, b } = yield* Seeded
       const bot = (yield* seedBot).threadId
       const otherBot = (yield* seedBot).threadId
 
@@ -1821,9 +1830,11 @@ layer(testLayer)("bot workers", (it) => {
       expect(stopped.isError).toBe(false)
 
       for (const name of ["send_to_thread", "stop_thread"]) {
-        const result = yield* callFrom(bot, name, { threadId: otherBot, prompt: "x" })
-        expect(result.isError).toBe(true)
-        expect(result.text).toContain(`Thread ${otherBot} belongs to another bot`)
+        for (const threadId of [otherBot, a]) {
+          const result = yield* callFrom(bot, name, { threadId, prompt: "x" })
+          expect(result.isError).toBe(true)
+          expect(result.text).toContain(`Thread ${threadId} is not in a folder of this project`)
+        }
       }
     }),
   )
@@ -1839,7 +1850,7 @@ layer(testLayer)("bot conductor", (it) => {
 
       const refused = yield* callFrom(a, "list_threads", { scope: "all" })
       expect(refused.isError).toBe(true)
-      expect(refused.text).toContain("Only a bot thread")
+      expect(refused.text).toContain("Only a project's conversation")
 
       const limited = yield* threads.create({
         projectId: targetProject,
@@ -2094,7 +2105,7 @@ layer(testLayer)("bot conductor", (it) => {
         prompt: "Check",
       })
       expect(nonBot.isError).toBe(true)
-      expect(nonBot.text).toContain("Only a bot thread")
+      expect(nonBot.text).toContain("Only a project's conversation")
 
       const created = yield* callFrom(bot, "save_routine", {
         project: targetProject,
@@ -2121,21 +2132,21 @@ layer(testLayer)("bot conductor", (it) => {
 })
 
 layer(testLayer)("bot items", (it) => {
-  it.effect("a bot thread saves items, asks with save_bot_item and lists open ones", () =>
+  it.effect("a bot thread saves items, asks with save_project_task and lists open ones", () =>
     Effect.gen(function* () {
       const bot = (yield* seedBot).threadId
-      const created = yield* callFrom(bot, "save_bot_item", { title: "Fix login", status: "in_progress" })
+      const created = yield* callFrom(bot, "save_project_task", { title: "Fix login", status: "in_progress" })
       expect(created).toMatchObject({ isError: false, text: expect.stringContaining("#1") })
 
-      const asked = yield* callFrom(bot, "save_bot_item", {
+      const asked = yield* callFrom(bot, "save_project_task", {
         number: 1,
         question: "Merge now or wait for review?",
         options: ["Merge now", "Wait"],
       })
       expect(asked.isError).toBe(false)
-      yield* callFrom(bot, "save_bot_item", { title: "Old chore", status: "done" })
+      yield* callFrom(bot, "save_project_task", { title: "Old chore", status: "done" })
 
-      const open = JSON.parse((yield* callFrom(bot, "list_bot_items")).text) as Array<Record<string, unknown>>
+      const open = JSON.parse((yield* callFrom(bot, "list_project_tasks")).text) as Array<Record<string, unknown>>
       expect(open).toStrictEqual([
         expect.objectContaining({
           number: 1,
@@ -2144,10 +2155,10 @@ layer(testLayer)("bot items", (it) => {
           options: ["Merge now", "Wait"],
         }),
       ])
-      const all = JSON.parse((yield* callFrom(bot, "list_bot_items", { all: true })).text) as Array<unknown>
+      const all = JSON.parse((yield* callFrom(bot, "list_project_tasks", { all: true })).text) as Array<unknown>
       expect(all).toHaveLength(2)
 
-      const missing = yield* callFrom(bot, "save_bot_item", { number: 9, status: "done" })
+      const missing = yield* callFrom(bot, "save_project_task", { number: 9, status: "done" })
       expect(missing).toMatchObject({ isError: true, text: expect.stringContaining("#9") })
     }),
   )
@@ -2156,12 +2167,12 @@ layer(testLayer)("bot items", (it) => {
     Effect.gen(function* () {
       const { a } = yield* Seeded
       for (const [name, args] of [
-        ["list_bot_items", {}],
-        ["save_bot_item", { title: "x" }],
+        ["list_project_tasks", {}],
+        ["save_project_task", { title: "x" }],
       ] as const) {
         const result = yield* callFrom(a, name, args)
         expect(result.isError).toBe(true)
-        expect(result.text).toContain("only in a bot")
+        expect(result.text).toContain("only in a project's conversation")
       }
     }),
   )

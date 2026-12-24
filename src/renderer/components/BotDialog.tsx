@@ -1,4 +1,5 @@
-import { useAtomSet } from "@effect/atom-react"
+import { useAtomSet, useAtomValue } from "@effect/atom-react"
+import { AsyncResult } from "effect/reactivity"
 import { useNavigate } from "@tanstack/react-router"
 import {
   type ComponentProps,
@@ -8,7 +9,8 @@ import {
   useActionState,
   useState,
 } from "react"
-import { createBotAtom, type EnvironmentId } from "../lib/rpc.ts"
+import { environmentOf } from "../lib/environments.ts"
+import { createBotAtom, type EnvironmentId, projectsAtom } from "../lib/rpc.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { startThread } from "../lib/startThread.ts"
 import { m } from "../paraglide/messages.js"
@@ -22,7 +24,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "./ui/dialog.tsx"
-import { Field, FieldError, FieldGroup, FieldLabel } from "./ui/field.tsx"
+import { Checkbox } from "./ui/checkbox.tsx"
+import { Field, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "./ui/field.tsx"
 import { Input } from "./ui/input.tsx"
 import { Textarea } from "./ui/textarea.tsx"
 import { useDefaultEnvironment, WhereField } from "./WhereField.tsx"
@@ -59,6 +62,9 @@ function BotForm({ onCreated }: { onCreated: () => void }) {
   const defaultEnvironment = useDefaultEnvironment()
   const [environment, setEnvironment] = useState<EnvironmentId>(defaultEnvironment)
   const [name, setName] = useState("")
+  const folders = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => []).filter(
+    (project) => project.kind === "folder" && environmentOf(project) === environment,
+  )
 
   const [error, submit, isPending] = useActionState(async (_: string | null, form: FormData) => {
     try {
@@ -66,6 +72,7 @@ function BotForm({ onCreated }: { onCreated: () => void }) {
         environment,
         name: name.trim(),
         purpose: String(form.get("purpose") ?? "").trim(),
+        folderIds: form.getAll("folder").map(String),
       })
       onCreated()
       void startThread(bot, navigate)
@@ -111,6 +118,23 @@ function BotForm({ onCreated }: { onCreated: () => void }) {
           />
         </Field>
         <WhereField editable value={environment} onChange={setEnvironment} />
+        {folders.length > 0 && (
+          <FieldSet key={environment ?? ""}>
+            <FieldLegend variant="label">{m.bot_folders_label()}</FieldLegend>
+            <div className="-mx-1 flex max-h-40 flex-col gap-2 overflow-y-auto px-1 py-1.5">
+              {folders.map((folder) => (
+                <Field key={folder.id} orientation="horizontal">
+                  <Checkbox id={`bot-folder-${folder.id}`} name="folder" value={folder.id} />
+                  <FieldLabel htmlFor={`bot-folder-${folder.id}`} className="min-w-0 font-normal">
+                    <span className="truncate" title={folder.rootPath}>
+                      {folder.name}
+                    </span>
+                  </FieldLabel>
+                </Field>
+              ))}
+            </div>
+          </FieldSet>
+        )}
       </FieldGroup>
       {error && <FieldError>{error}</FieldError>}
       <DialogFooter>

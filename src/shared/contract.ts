@@ -1,4 +1,4 @@
-import { Predicate, Schema, Struct } from "effect"
+import { Effect, Predicate, Schema, Struct } from "effect"
 import {
   Artifact,
   ArtifactExportRequest,
@@ -451,7 +451,14 @@ export const RpcMethods = {
     }),
     Project,
   ),
-  "projects.createBot": rpc(Schema.Struct({ name: BotName, purpose: Schema.String }), Project),
+  "projects.createBot": rpc(
+    Schema.Struct({
+      name: BotName,
+      purpose: Schema.String,
+      folderIds: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+    }),
+    Project,
+  ),
   "projects.clone": rpc(
     Schema.Struct({
       cloneId: Schema.String,
@@ -471,6 +478,7 @@ export const RpcMethods = {
       setupScript: Schema.optional(Schema.NullOr(Schema.String)),
       linearReview: Schema.optional(Schema.Boolean),
       actions: Schema.optional(Schema.Array(ProjectAction)),
+      folderIds: Schema.optional(Schema.Array(Schema.String)),
     }),
     Project,
   ),

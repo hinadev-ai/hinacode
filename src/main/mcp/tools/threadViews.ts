@@ -141,7 +141,7 @@ export const ListLimit = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum
 
 export const ThreadListScope = Schema.Literals(["mine", "all"]).annotate({
   description:
-    "`mine` (default) lists this project's threads and workers you started. `all` (bot threads only) lists threads across all of the user's projects, on this machine and the others.",
+    "`mine` (default) lists this project's threads and the ones you started. `all`, only in a project's conversation, lists every thread in its folders, on this machine and the others.",
 })
 export type ThreadListScope = typeof ThreadListScope.Type
 

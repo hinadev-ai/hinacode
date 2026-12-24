@@ -1,7 +1,6 @@
 import { getRouteApi } from "@tanstack/react-router"
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from "react"
-import { BotTools } from "../components/bots/BotTools.tsx"
 import { useBotName } from "../lib/useIsChat.ts"
 import { FloatingTinyVm } from "../components/FloatingTinyVm.tsx"
 import { ThreadOpenWith } from "../components/OpenWith.tsx"
@@ -69,8 +68,7 @@ export function ThreadRoute() {
     return <p className="m-auto text-sm text-muted-foreground">{m.thread_not_found()}</p>
   }
 
-  const splitActive =
-    !bot && !expanded && splitThread !== undefined && splitThread.id !== thread.id && !splitInOtherWindow
+  const splitActive = !expanded && splitThread !== undefined && splitThread.id !== thread.id && !splitInOtherWindow
 
   const ratioForClientX = (clientX: number): number | null => {
     const rect = splitContainerRef.current?.getBoundingClientRect()
@@ -142,19 +140,19 @@ export function ThreadRoute() {
               </>
             }
             actions={
-              bot ? (
-                <BotTools thread={thread} toggleRef={toggleRef} />
-              ) : (
-                <>
-                  <ThreadOpenWith thread={thread} />
-                  <RunsMenu thread={thread} />
-                  <ActionsMenu thread={thread} />
-                  <ThreadWindowButton thread={thread} />
-                  <TerminalToggle threadId={thread.id} />
-                  {!docked && <PanelToggle buttonRef={toggleRef} expanded={overlayOpen} onToggle={togglePanel} />}
-                  {docked && !dockedOpen && <PanelToggle expanded={false} onToggle={togglePanel} className="-me-1" />}
-                </>
-              )
+              <>
+                {!bot && (
+                  <>
+                    <ThreadOpenWith thread={thread} />
+                    <RunsMenu thread={thread} />
+                    <ActionsMenu thread={thread} />
+                  </>
+                )}
+                <ThreadWindowButton thread={thread} />
+                <TerminalToggle threadId={thread.id} />
+                {!docked && <PanelToggle buttonRef={toggleRef} expanded={overlayOpen} onToggle={togglePanel} />}
+                {docked && !dockedOpen && <PanelToggle expanded={false} onToggle={togglePanel} className="-me-1" />}
+              </>
             }
           />
           <TerminalDrawer threadId={thread.id} />

@@ -1,6 +1,6 @@
 import { RegistryProvider } from "@effect/atom-react"
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router"
-import { Suspense } from "react"
+import { type ReactNode, Suspense } from "react"
 import { beforeEach, expect, test } from "vitest"
 import { page } from "vitest/browser"
 import { render } from "vitest-browser-react"
@@ -8,6 +8,7 @@ import type { HinacodeBridge } from "../../../shared/contract.ts"
 import { defaultSettings, type BotItem, type Project, type Routine, type Thread } from "../../../shared/domain.ts"
 import "../../index.css"
 import { useThreads } from "../../stores/threads.ts"
+import { BotContextView } from "./BotContextView.tsx"
 import { BotView } from "./BotView.tsx"
 
 const at = "2026-12-01T00:00:00.000Z"
@@ -20,6 +21,7 @@ const project = (id: string, kind: Project["kind"]): Project => ({
   createdAt: at,
   updatedAt: at,
   linearReview: false,
+  folderIds: [],
   kind,
   actions: [],
 })
@@ -94,7 +96,13 @@ const bridge: HinacodeBridge = {
           createdAt: at,
         },
       }
-    if (method === "threads.steer") return { result: undefined }
+    if (method === "projects.update") {
+      const { id, folderIds } = payload as { id: string; folderIds: ReadonlyArray<string> }
+      projects = projects.map((each) => (each.id === id ? { ...each, folderIds } : each))
+      return { result: projects.find((each) => each.id === id) }
+    }
+    if (method === "fs.read") return { result: { content: "# Conductor\n", truncated: false, binary: false } }
+    if (method === "fs.watch") return { result: undefined }
     if (method === "pullRequests.all") return { result: [] }
     if (method === "projects.currentBranch") return { result: "main" }
     return { error: { tag: "NotStubbed", message: method } }
@@ -148,7 +156,7 @@ beforeEach(() => {
   ]
   useThreads.getState().replaceAll([
     botChat,
-    makeThread("worker-running", { title: "Build API", status: "running" }),
+    makeThread("worker-running", { title: "Build API", status: "running", createdBy: `thread:${botChat.id}` }),
     makeThread("worker-limited", {
       title: "Fix flaky auth test",
       status: "limited",
@@ -158,8 +166,8 @@ beforeEach(() => {
   ])
 })
 
-const open = async () => {
-  const rootRoute = createRootRoute({ component: () => <BotView thread={botChat} /> })
+const open = async (view: ReactNode) => {
+  const rootRoute = createRootRoute({ component: () => view })
   const threadRoute = createRoute({ getParentRoute: () => rootRoute, path: "/thread/$threadId" })
   const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/settings" })
   const router = createRouter({
@@ -177,36 +185,38 @@ const open = async () => {
   return router
 }
 
-test("shows workspace pulse, triages attention threads, links item threads, shows steps, and runs routines", async () => {
-  const router = await open()
-
-  await expect.element(page.getByText("3 active")).toBeVisible()
-  await expect.element(page.getByText("1 running")).toBeVisible()
-  await expect.element(page.getByText("2 need attention")).toBeVisible()
-  await expect.element(page.getByText("1 waiting")).toBeVisible()
-  await expect.element(page.getByText("1 quota limited")).toBeVisible()
-
-  await page.getByRole("button", { name: "Triage with bot" }).click()
-  await expect
-    .poll(() => calls.find((call) => call.method === "threads.steer")?.payload)
-    .toMatchObject({ threadId: botChat.id })
-
-  await expect.element(page.getByText("Bot VM")).toBeVisible()
-  await page.getByRole("button", { name: "Start VM" }).click()
-  await expect
-    .poll(() => calls.find((call) => call.method === "vm.start")?.payload)
-    .toStrictEqual({ threadId: botChat.id })
+test("tasks show their steps, link their thread and list the threads the project started", async () => {
+  const router = await open(<BotView thread={botChat} />)
 
   await expect.element(page.getByText("1 of 2 done")).toBeVisible()
   await expect.element(page.getByText("List limited threads")).toBeVisible()
-  await expect.element(page.getByText("Switch spare accounts")).toBeVisible()
+  await expect.element(page.getByRole("link", { name: "Build API Running" })).toBeVisible()
+  await expect.element(page.getByRole("link", { name: /Database migration/ })).not.toBeInTheDocument()
 
-  await expect.element(page.getByText("Morning triage")).toBeVisible()
+  await page.getByRole("link", { name: "Open thread Fix flaky auth test" }).click()
+  await expect.poll(() => router.state.location.pathname).toBe("/thread/worker-limited")
+})
+
+test("context links folders, runs routines and starts the VM", async () => {
+  await open(<BotContextView thread={botChat} />)
+
+  await page.getByRole("button", { name: "Add a folder" }).click()
+  await page.getByRole("menuitem", { name: "web" }).click()
+  await expect
+    .poll(() => calls.find((call) => call.method === "projects.update")?.payload)
+    .toStrictEqual({ id: "Conductor", folderIds: ["web"] })
+  await page.getByRole("button", { name: "Remove web" }).click()
+  await expect
+    .poll(() => calls.findLast((call) => call.method === "projects.update")?.payload)
+    .toStrictEqual({ id: "Conductor", folderIds: [] })
+
   await page.getByRole("button", { name: "Run Morning triage" }).click()
   await expect
     .poll(() => calls.find((call) => call.method === "routines.run")?.payload)
     .toStrictEqual({ id: "routine-1" })
 
-  await page.getByRole("link", { name: "Open thread Fix flaky auth test" }).click()
-  await expect.poll(() => router.state.location.pathname).toBe("/thread/worker-limited")
+  await page.getByRole("button", { name: "Start VM" }).click()
+  await expect
+    .poll(() => calls.find((call) => call.method === "vm.start")?.payload)
+    .toStrictEqual({ threadId: botChat.id })
 })

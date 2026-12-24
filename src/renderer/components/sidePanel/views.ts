@@ -1,13 +1,16 @@
+import { useAtomValue } from "@effect/atom-react"
 import { RiGitPullRequestLine } from "react-icons/ri"
 import { type ComponentType, lazy } from "react"
 import type { ExperimentalSettings, Project, Thread } from "../../../shared/domain.ts"
 import type { CommandId } from "../../keybindings/commands.ts"
-import type { EnvironmentId } from "../../lib/rpc.ts"
+import { askingBotsAtom, type EnvironmentId } from "../../lib/rpc.ts"
 import { useSettings } from "../../lib/settings.ts"
 import { m } from "../../paraglide/messages.js"
+import { selectOpenableThread, useThreads } from "../../stores/threads.ts"
 import type { SidePanelViewId } from "../../stores/ui.ts"
 import { useRunningSubagentCount } from "../ThreadAgents.tsx"
 import { ArtifactsHeader, ArtifactsView } from "./ArtifactsView.tsx"
+import { BotContextView } from "./BotContextView.tsx"
 import { BotView } from "./BotView.tsx"
 import { BrowserTabStrip } from "./BrowserTabStrip.tsx"
 import { useUnseenDeviceActivityLabel } from "../../stores/deviceActivity.ts"
@@ -17,6 +20,7 @@ import { SidechatHeader, SidechatView } from "./SidechatView.tsx"
 import { AgentsView, PullRequestsView } from "./SimpleViews.tsx"
 import { PullRequestsHeader, useLinkedPullRequestsLabel } from "../ThreadPullRequests.tsx"
 import {
+  BookIcon,
   BranchIcon,
   ChatsIcon,
   ComputerIcon,
@@ -51,6 +55,15 @@ export interface SidePanelView {
   readonly visible?: (project: Project) => boolean
 }
 
+const isBot = (project: Project) => project.kind === "bot"
+const isNotBot = (project: Project) => project.kind !== "bot"
+
+function useQuestionLabel(threadId: string) {
+  const projectId = useThreads((state) => selectOpenableThread(threadId)(state)?.projectId)
+  const asking = useAtomValue(askingBotsAtom)
+  return projectId !== undefined && asking.has(projectId) ? m.bot_items_needs_you() : null
+}
+
 export const sidePanelViews: ReadonlyArray<SidePanelView> = [
   {
     id: "bot",
@@ -58,7 +71,16 @@ export const sidePanelViews: ReadonlyArray<SidePanelView> = [
     title: m.panel_tab_bot,
     commandId: "view.bot",
     component: BotView,
-    visible: (project) => project.kind === "bot",
+    dot: useQuestionLabel,
+    visible: isBot,
+  },
+  {
+    id: "context",
+    icon: BookIcon,
+    title: m.panel_tab_context,
+    commandId: "view.context",
+    component: BotContextView,
+    visible: isBot,
   },
   {
     id: "details",
@@ -66,10 +88,25 @@ export const sidePanelViews: ReadonlyArray<SidePanelView> = [
     title: m.panel_tab_details,
     commandId: "view.details",
     component: DetailsView,
+    visible: isNotBot,
   },
   { id: "files", icon: FilesIcon, title: m.panel_tab_files, commandId: "view.files", component: FilesView },
-  { id: "changes", icon: FileDiffIcon, title: m.panel_changes, commandId: "view.changes", component: ChangesView },
-  { id: "git", icon: BranchIcon, title: m.panel_tab_git, commandId: "view.git", component: GitGraphView },
+  {
+    id: "changes",
+    icon: FileDiffIcon,
+    title: m.panel_changes,
+    commandId: "view.changes",
+    component: ChangesView,
+    visible: isNotBot,
+  },
+  {
+    id: "git",
+    icon: BranchIcon,
+    title: m.panel_tab_git,
+    commandId: "view.git",
+    component: GitGraphView,
+    visible: isNotBot,
+  },
   {
     id: "pullRequests",
     icon: RiGitPullRequestLine,

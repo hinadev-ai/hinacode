@@ -69,6 +69,7 @@ import botItemConductor from "./migrations/0067_bot_item_conductor.ts"
 import botItemRemoteTarget from "./migrations/0068_bot_item_remote_target.ts"
 import sandboxPhase from "./migrations/0069_sandbox_phase.ts"
 import grokProvider from "./migrations/0070_grok_provider.ts"
+import projectFolder from "./migrations/0071_project_folder.ts"
 
 const run = Migrator.make({})
 
@@ -143,6 +144,7 @@ export const runMigrations = run({
     "68_bot_item_remote_target": botItemRemoteTarget,
     "69_sandbox_phase": sandboxPhase,
     "70_grok_provider": grokProvider,
+    "71_project_folder": projectFolder,
   }),
 }).pipe(
   Effect.tap((ran) =>

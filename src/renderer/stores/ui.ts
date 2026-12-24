@@ -34,6 +34,7 @@ const sidePanelViewIds = [
   "sidechat",
   "artifacts",
   "bot",
+  "context",
 ] as const
 export type SidePanelViewId = (typeof sidePanelViewIds)[number]
 
@@ -353,7 +354,7 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
   showView: (threadId, view, options) =>
     set((state) => ({
       sidePanelViews: { ...state.sidePanelViews, [threadId]: view },
-      lastSidePanelView: view === "browser" || view === "bot" ? state.lastSidePanelView : view,
+      lastSidePanelView: view === "browser" || view === "bot" || view === "context" ? state.lastSidePanelView : view,
       viewFocusRequest: options?.focus ? view : null,
       ...showPanel(),
     })),

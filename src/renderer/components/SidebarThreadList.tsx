@@ -399,7 +399,7 @@ function ProjectLine({ project, projectId, trailing }: { project: string; projec
   )
 }
 
-function useThreadTabActions(thread: Thread, isBot: boolean) {
+function useThreadTabActions(thread: Thread) {
   const navigate = useNavigate()
   return {
     onClick(event: MouseEvent<HTMLAnchorElement>) {
@@ -408,19 +408,19 @@ function useThreadTabActions(thread: Thread, isBot: boolean) {
       if (!event.metaKey && !event.ctrlKey) return
       event.preventDefault()
       const tab = threadTab(thread.id)
-      if (!isBot) useWorkspaceTabs.getState().open(tab)
+      useWorkspaceTabs.getState().open(tab)
       navigateToTab(navigate, tab)
     },
     onAuxClick(event: MouseEvent<HTMLAnchorElement>) {
       if (event.button !== 1) return
       event.preventDefault()
-      if (!isBot) useWorkspaceTabs.getState().open(threadTab(thread.id), "background")
+      useWorkspaceTabs.getState().open(threadTab(thread.id), "background")
     },
   }
 }
 
 function DraftRow({ thread, title, project }: { thread: Thread; title: string; project: string | null }) {
-  const tabActions = useThreadTabActions(thread, false)
+  const tabActions = useThreadTabActions(thread)
   const discard = () => {
     const discarded = useDrafts.getState().take(thread.id)
     toast(m.sidebar_unsent_discarded(), {
@@ -527,7 +527,7 @@ const ThreadRow = memo(function ThreadRow({
     return draft !== undefined && hasContent(draft)
   })
   const when = drafted ? m.sidebar_thread_draft() : <ActivityTime {...meta} />
-  const tabActions = useThreadTabActions(thread, meta.isBot)
+  const tabActions = useThreadTabActions(thread)
 
   const draggable = reorderable && menu.mode !== "renaming" && !menu.reopenable
   const rowElRef = useRef<HTMLLIElement | null>(null)
