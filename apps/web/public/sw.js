@@ -48,6 +48,7 @@ const openNotifiedPage = async ({ click, page: pageUrl }) => {
   const pages = (await self.clients.matchAll({ type: "window" })).filter((page) => page.frameType === "top-level")
   const page = pages.find((candidate) => candidate.url === pageUrl) ?? pages[0]
   if (page === undefined) return self.clients.openWindow("/")
+  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Client.postMessage takes no targetOrigin
   if (click !== undefined) page.postMessage({ type: "hinacode.notificationClick", click })
   await page.focus()
 }
