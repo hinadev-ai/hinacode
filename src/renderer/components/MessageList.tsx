@@ -161,7 +161,7 @@ function JumpToLatest({
 }) {
   const streaming = isStreaming(lastMessage)
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-[calc(var(--dock-height,0px)+0.75rem)] flex justify-center clear-overview">
+    <div className="pointer-events-none absolute inset-x-0 bottom-[calc(var(--dock-height,0px)+0.75rem)] flex clear-overview justify-center">
       <Button
         variant="outline"
         size={streaming ? "sm" : "icon"}

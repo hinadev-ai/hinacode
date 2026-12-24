@@ -181,7 +181,7 @@ function ThreadBreadcrumb({ thread, agent }: { thread: Thread; agent: string | u
         {project && project.kind !== "bot" && (
           <li
             dir="auto"
-            className="max-w-48 min-w-8 shrink-[100] truncate text-muted-foreground"
+            className="max-w-48 min-w-8 shrink-100 truncate text-muted-foreground"
             title={projectName(project)}
           >
             {projectName(project)}
