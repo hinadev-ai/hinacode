@@ -144,10 +144,10 @@ const transcriptThreadId = (event: typeof PushEvent.Encoded) =>
       ? event.message.threadId
       : undefined
 
-export const reachesPhone = (event: typeof PushEvent.Encoded, watching: ReadonlySet<string> | null) => {
+export const reachesPhone = (event: typeof PushEvent.Encoded, isWatched: (threadId: string) => boolean) => {
   if (event.type === "thread.event" && noticeEvents.has(event.event.type)) return true
   const threadId = transcriptThreadId(event)
-  return threadId === undefined || watching === null || watching.has(threadId)
+  return threadId === undefined || isWatched(threadId)
 }
 
 export interface PairingTarget {

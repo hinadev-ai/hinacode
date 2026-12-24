@@ -28,6 +28,7 @@ import type { EnvironmentIdentity } from "./access.ts"
 const HEARTBEAT_INTERVAL = Duration.seconds(20)
 const ADDRESS_RETRY = Schedule.min([Schedule.exponential("500 millis"), Schedule.spaced("30 seconds")])
 const CALL_KEY_TTL_MS = Duration.toMillis(Duration.minutes(5))
+const OPENING_MS = Duration.toMillis(Duration.seconds(10))
 export const MAX_CALL_KEYS = 2000
 
 const decodeClientFrame = Schema.decodeUnknownOption(ClientFrame)
@@ -93,7 +94,15 @@ interface KeyedCall {
 interface Peer {
   awaitingPong: boolean
   watching: ReadonlySet<string> | null
+  readonly openingUntil: Map<string, number>
 }
+
+const asksForHistory = Schema.is(
+  Schema.Struct({
+    method: Schema.Literal("threads.transcript"),
+    payload: Schema.Struct({ threadId: Schema.String }),
+  }),
+)
 
 type SessionFrame = Extract<ClientFrame, { type: "call" | "ping" | "watch" }>
 
@@ -122,7 +131,9 @@ export const makeSessions = <R>({ call, subscribe, environment, features, remote
         hosts,
       }: { compactEvents: boolean; relay?: string; hosts?: NonEmptyReadonlyArray<string> },
     ) => {
-      const peer: Peer = { awaitingPong: false, watching: null }
+      const peer: Peer = { awaitingPong: false, watching: null, openingUntil: new Map() }
+      const isWatched = (threadId: string) =>
+        peer.watching === null || peer.watching.has(threadId) || now() < (peer.openingUntil.get(threadId) ?? 0)
       peers.set(channel, peer)
       channel.onPong(() => {
         peer.awaitingPong = false
@@ -131,7 +142,7 @@ export const makeSessions = <R>({ call, subscribe, environment, features, remote
       const subscription = runFork(
         Effect.scoped(
           subscribe((event) => {
-            if (desktopOnlyPushes.has(event.type) || !reachesPhone(event, peer.watching)) return
+            if (desktopOnlyPushes.has(event.type) || !reachesPhone(event, isWatched)) return
             const outgoing = compactEvents ? compactPush(event) : event
             if (outgoing !== null) channel.send({ type: "event", event: outgoing })
           }).pipe(Effect.andThen(Effect.never)),
@@ -194,11 +205,15 @@ export const makeSessions = <R>({ call, subscribe, environment, features, remote
 
     const receive = (channel: SessionChannel, frame: SessionFrame) => {
       if (frame.type === "ping") return channel.send({ type: "pong", at: frame.at })
+      const peer = peers.get(channel)
       if (frame.type === "watch") {
-        const peer = peers.get(channel)
-        if (peer !== undefined) peer.watching = new Set(frame.threadIds)
+        if (peer === undefined) return
+        peer.watching = new Set(frame.threadIds)
+        for (const threadId of frame.threadIds) peer.openingUntil.delete(threadId)
         return
       }
+      if (asksForHistory(frame) && !peer?.watching?.has(frame.payload.threadId))
+        peer?.openingUntil.set(frame.payload.threadId, now() + OPENING_MS)
       const { id, method, payload, key } = frame
       const result = key !== undefined && mutations.has(method) ? runOnce(key, method, payload) : run(method, payload)
       void result.then((envelope) => channel.send({ type: "result", id, envelope }))
