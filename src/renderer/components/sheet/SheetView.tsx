@@ -15,10 +15,17 @@ import {
   createUniver,
   type FUniver,
   type ICellData,
+  IContextService,
+  IUniverInstanceService,
   mergeLocales,
   WrapStrategy,
 } from "@univerjs/presets"
-import { type FWorkbook, type FWorksheet, UniverSheetsCorePreset } from "@univerjs/preset-sheets-core"
+import {
+  DISABLE_AUTO_FOCUS_KEY,
+  type FWorkbook,
+  type FWorksheet,
+  UniverSheetsCorePreset,
+} from "@univerjs/preset-sheets-core"
 import "@univerjs/preset-sheets-core/lib/index.css"
 import "./sheet.css"
 import { AsyncResult, Atom } from "effect/reactivity"
@@ -312,6 +319,7 @@ function SheetWorkspace({
           formulaBar: false,
           footer: false,
           contextMenu: true,
+          disableAutoFocus: true,
         }),
       ],
     })
@@ -322,6 +330,14 @@ function SheetWorkspace({
     const initialActive = activeTabOf(workbook)
     const initialSheet = initialActive === undefined ? null : book.getSheetBySheetId(initialActive.id)
     if (initialSheet) book.setActiveSheet(initialSheet)
+
+    // FIXME: disableAutoFocus stops Univer from taking the focus on load, but also makes the grid ignore typing
+    const activateGrid = () => {
+      const injector = univer.__getInjector()
+      injector.get(IContextService).setContextValue(DISABLE_AUTO_FOCUS_KEY, false)
+      injector.get(IUniverInstanceService).focusUnit(book.getId())
+    }
+    host.addEventListener("pointerdown", activateGrid, { once: true, capture: true })
 
     const highlights = createAgentHighlights(book)
     handleRef.current = { univerAPI, book, highlights }

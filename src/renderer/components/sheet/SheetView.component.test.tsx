@@ -354,3 +354,27 @@ test("keeps an identifier with leading zeros as text, and clears a cell", async 
   await type("A2", "=1+1")
   await expect.poll(() => lastCell("A2"), { timeout: 3000 }).toEqual({ input: "=1+1", value: 2 })
 })
+
+test("opening a sheet leaves the focus alone, and typing on a clicked cell edits it", async () => {
+  await render(<input aria-label="Message" />)
+  const message = page.getByRole("textbox", { name: "Message" })
+  await message.click()
+  await openSheet()
+  await userEvent.keyboard("hello")
+  await expect.element(message).toHaveValue("hello")
+
+  const grid = document.querySelector("[data-sheet-grid]")!
+  const selected = page.getByRole("textbox", { name: "Cell or range address" })
+  await expect
+    .poll(
+      async () => {
+        await userEvent.click(grid, { position: { x: 90, y: 105 } })
+        return (selected.element() as HTMLInputElement).value
+      },
+      { interval: 700, timeout: 10_000 },
+    )
+    .toBe("A4")
+  await userEvent.keyboard("Infra{Enter}")
+  await expect.poll(() => lastCell("A4")?.input, { timeout: 3000 }).toBe("Infra")
+  await expect.element(message).toHaveValue("hello")
+})
