@@ -2,7 +2,7 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import { cn } from "cn"
 import { Cause } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { type KeyboardEvent, useEffect, useRef, useState, useTransition } from "react"
+import { type KeyboardEvent, startTransition, useEffect, useRef, useState, useTransition } from "react"
 import {
   INSTRUCTIONS_FILE,
   isThreadBusy,
@@ -50,39 +50,17 @@ export function BotFiles({ root, status }: { root: string; status: ThreadStatus 
 
 const withoutTitle = (text: string) => text.replace(/^# .*(\n|$)/, "")
 
-type Draft = { readonly base: string | null; readonly text: string }
-
 type Problem = { readonly kind: "conflict" } | { readonly kind: "failed"; readonly message: string }
 
-interface BotFileSectionProps {
+interface BotFile {
   readonly root: string
-  readonly busy: boolean
   readonly path: typeof MEMORY_FILE | typeof INSTRUCTIONS_FILE
-  readonly title: string
-  readonly empty: string
 }
 
-function BotFileSection({ root, busy, path, title, empty }: BotFileSectionProps) {
+function useBotFile({ root, path, busy }: BotFile & { readonly busy: boolean }) {
   const contentAtom = fileContentAtom(JSON.stringify([root, path]))
   const result = useAtomValue(contentAtom)
   const reload = useAtomRefresh(contentAtom)
-  const [draft, setDraft] = useState<Draft | null>(null)
-  const [saved, setSaved] = useState<string | null>(null)
-  const [problem, setProblem] = useState<Problem | null>(null)
-  const [saving, startSaving] = useTransition()
-  const editButtonRef = useRef<HTMLButtonElement>(null)
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const returnFocus = useRef(false)
-  const editing = draft !== null
-  const readFailure = AsyncResult.isFailure(result) ? Cause.squash(result.cause) : null
-  const missing = readFailure instanceof RpcError && readFailure.tag === "FsAccessError"
-  const disk = AsyncResult.isSuccess(result) ? result.value.content : null
-
-  const [seenDisk, setSeenDisk] = useState(disk)
-  if (disk !== seenDisk) {
-    setSeenDisk(disk)
-    setSaved(null)
-  }
 
   // FIXME: remote machines do not send fs.changed, so a project there only shows its edits when its turn ends
   const wasBusy = useRef(busy)
@@ -99,14 +77,57 @@ function BotFileSection({ root, busy, path, title, empty }: BotFileSectionProps)
     [reload, root],
   )
 
+  return { result, reload }
+}
+
+interface BotFileSectionProps extends BotFile {
+  readonly busy: boolean
+  readonly title: string
+  readonly empty: string
+}
+
+function BotFileSection({ root, busy, path, title, empty }: BotFileSectionProps) {
+  const { result, reload } = useBotFile({ root, path, busy })
+  const [editing, setEditing] = useState(false)
+  const [saved, setSaved] = useState<string | null>(null)
+  const editButtonRef = useRef<HTMLButtonElement>(null)
+  const returnFocus = useRef(false)
+  const readFailure = AsyncResult.isFailure(result) ? Cause.squash(result.cause) : null
+  const missing = readFailure instanceof RpcError && readFailure.tag === "FsAccessError"
+  const disk = AsyncResult.isSuccess(result) ? result.value.content : null
+
+  const [seenDisk, setSeenDisk] = useState(disk)
+  if (disk !== seenDisk) {
+    setSeenDisk(disk)
+    setSaved(null)
+  }
+
   useEffect(() => {
-    const textarea = textareaRef.current
-    if (editing && textarea) {
-      textarea.focus()
-      textarea.setSelectionRange(textarea.value.length, textarea.value.length)
-    } else if (returnFocus.current) editButtonRef.current?.focus()
-    returnFocus.current = false
+    if (!editing && returnFocus.current) editButtonRef.current?.focus()
+    returnFocus.current = editing
   }, [editing])
+
+  const shown = saved ?? disk
+
+  if (editing) {
+    return (
+      <Section title={title} action={<FileName path={path} />}>
+        <BotFileEditor
+          root={root}
+          path={path}
+          initial={shown}
+          onCancel={() => startTransition(() => setEditing(false))}
+          onSaved={(text) => {
+            startTransition(() => {
+              setSaved(text)
+              setEditing(false)
+            })
+            reload()
+          }}
+        />
+      </Section>
+    )
+  }
 
   if (AsyncResult.isInitial(result)) {
     return (
@@ -116,7 +137,7 @@ function BotFileSection({ root, busy, path, title, empty }: BotFileSectionProps)
     )
   }
 
-  if (AsyncResult.isFailure(result) && !missing) {
+  if (readFailure !== null && !missing) {
     return (
       <Section title={title}>
         <FieldError>{m.bot_file_read_failed({ file: path, message: errorMessage(readFailure) })}</FieldError>
@@ -124,29 +145,82 @@ function BotFileSection({ root, busy, path, title, empty }: BotFileSectionProps)
     )
   }
 
-  const shown = saved ?? disk
   const editable = missing || (AsyncResult.isSuccess(result) && !result.value.truncated && !result.value.binary)
-  const lines = path === MEMORY_FILE ? memoryLineCount(draft?.text ?? shown ?? "") : 0
 
-  const startEditing = () => {
-    setProblem(null)
-    setDraft({ base: shown, text: shown ?? "" })
-  }
-  const stopEditing = () => {
-    returnFocus.current = true
-    setProblem(null)
-    setDraft(null)
-  }
+  return (
+    <Section
+      title={title}
+      action={
+        <div className="flex items-center gap-2">
+          <FileName path={path} />
+          {editable && (
+            <Button
+              ref={editButtonRef}
+              variant="ghost"
+              size="xs"
+              aria-label={m.bot_file_edit_label({ file: path })}
+              action={() => setEditing(true)}
+            >
+              {m.bot_file_edit()}
+            </Button>
+          )}
+        </div>
+      }
+    >
+      <BotFileText path={path} text={shown} empty={empty} />
+      <MemoryLines path={path} text={shown ?? ""} />
+    </Section>
+  )
+}
+
+function FileName({ path }: Pick<BotFile, "path">) {
+  return <span className="font-mono text-xs text-muted-foreground">{path}</span>
+}
+
+function BotFileText({ path, text, empty }: Pick<BotFile, "path"> & { text: string | null; empty: string }) {
+  if (text === null) return <p className="text-sm text-muted-foreground">{m.bot_file_missing({ file: path })}</p>
+  const body = withoutTitle(text)
+  if (body.trim() === "") return <p className="text-sm text-muted-foreground">{empty}</p>
+  return <Markdown text={body} className="prose-sm prose-headings:text-sm" />
+}
+
+function MemoryLines({ path, text }: Pick<BotFile, "path"> & { text: string }) {
+  const lines = path === MEMORY_FILE ? memoryLineCount(text) : 0
+  if (lines < MEMORY_NEAR_CAP) return null
+  return (
+    <p className={cn("text-xs", lines > MEMORY_LINE_CAP ? "text-attention" : "text-muted-foreground")}>
+      {m.bot_memory_lines({ count: lines, cap: MEMORY_LINE_CAP })}
+    </p>
+  )
+}
+
+interface BotFileEditorProps extends BotFile {
+  readonly initial: string | null
+  readonly onCancel: () => void
+  readonly onSaved: (text: string) => void
+}
+
+function BotFileEditor({ root, path, initial, onCancel, onSaved }: BotFileEditorProps) {
+  const [base, setBase] = useState(initial)
+  const [text, setText] = useState(initial ?? "")
+  const [problem, setProblem] = useState<Problem | null>(null)
+  const [saving, startSaving] = useTransition()
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+
+  useEffect(() => {
+    const textarea = textareaRef.current
+    textarea?.focus()
+    textarea?.setSelectionRange(textarea.value.length, textarea.value.length)
+  }, [])
+
   const save = () => {
-    if (draft === null || saving) return
+    if (saving) return
     startSaving(async () => {
       try {
         // FIXME: fs.write refuses a missing file, so create it empty and write over ""
-        if (draft.base === null) await callPromise("fs.create", { root, path, kind: "file" }).catch(() => undefined)
-        await callPromise("fs.write", { root, path, content: draft.text, expected: draft.base ?? "" })
-        setSaved(draft.text)
-        stopEditing()
-        reload()
+        if (base === null) await callPromise("fs.create", { root, path, kind: "file" }).catch(() => undefined)
+        await callPromise("fs.write", { root, path, content: text, expected: base ?? "" })
+        onSaved(text)
       } catch (cause) {
         setProblem(
           cause instanceof RpcError && cause.tag === "FsWriteConflict"
@@ -160,10 +234,10 @@ function BotFileSection({ root, busy, path, title, empty }: BotFileSectionProps)
     startSaving(async () => {
       try {
         const { content } = await callPromise("fs.read", { root, path })
-        setDraft({ base: content, text: content })
+        setBase(content)
+        setText(content)
         setProblem(null)
         textareaRef.current?.focus()
-        reload()
       } catch (cause) {
         setProblem({ kind: "failed", message: errorMessage(cause) })
       }
@@ -173,76 +247,45 @@ function BotFileSection({ root, busy, path, title, empty }: BotFileSectionProps)
     if (event.key === "Escape") {
       event.preventDefault()
       event.stopPropagation()
-      if (!saving) stopEditing()
+      if (!saving) onCancel()
     } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault()
       save()
     }
   }
 
-  const action = (
-    <div className="flex items-center gap-2">
-      <span className="font-mono text-xs text-muted-foreground">{path}</span>
-      {!editing && editable && (
-        <Button
-          ref={editButtonRef}
-          variant="ghost"
-          size="xs"
-          aria-label={m.bot_file_edit_label({ file: path })}
-          action={startEditing}
-        >
-          {m.bot_file_edit()}
-        </Button>
-      )}
-    </div>
-  )
-
   return (
-    <Section title={title} action={action}>
-      {editing ? (
-        <div className="flex flex-col gap-2">
-          <Textarea
-            ref={textareaRef}
-            aria-label={m.bot_file_text_label({ file: path })}
-            aria-invalid={problem !== null || undefined}
-            className="max-h-96"
-            value={draft.text}
-            readOnly={saving}
-            onChange={(event) => setDraft({ ...draft, text: event.target.value })}
-            onKeyDown={onKeyDown}
-          />
-          {problem?.kind === "conflict" && (
-            <div className="flex flex-col items-start gap-1">
-              <FieldError>{m.bot_file_conflict({ file: path })}</FieldError>
-              <Button variant="outline" size="xs" disabled={saving} onClick={loadLatest}>
-                {m.bot_file_load_latest()}
-              </Button>
-            </div>
-          )}
-          {problem?.kind === "failed" && (
-            <FieldError>{m.bot_file_save_failed({ file: path, message: problem.message })}</FieldError>
-          )}
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" size="sm" disabled={saving} action={stopEditing}>
-              {m.bot_file_cancel()}
-            </Button>
-            <Button size="sm" disabled={saving} onClick={save}>
-              {m.bot_file_save()}
-            </Button>
-          </div>
+    <div className="flex flex-col gap-2">
+      <Textarea
+        ref={textareaRef}
+        aria-label={m.bot_file_text_label({ file: path })}
+        aria-invalid={problem !== null || undefined}
+        className="max-h-96"
+        value={text}
+        readOnly={saving}
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={onKeyDown}
+      />
+      {problem?.kind === "conflict" && (
+        <div className="flex flex-col items-start gap-1">
+          <FieldError>{m.bot_file_conflict({ file: path })}</FieldError>
+          <Button variant="outline" size="xs" disabled={saving} onClick={loadLatest}>
+            {m.bot_file_load_latest()}
+          </Button>
         </div>
-      ) : shown === null ? (
-        <p className="text-sm text-muted-foreground">{m.bot_file_missing({ file: path })}</p>
-      ) : withoutTitle(shown ?? "").trim() === "" ? (
-        <p className="text-sm text-muted-foreground">{empty}</p>
-      ) : (
-        <Markdown text={withoutTitle(shown ?? "")} className="prose-sm prose-headings:text-sm" />
       )}
-      {lines >= MEMORY_NEAR_CAP && (
-        <p className={cn("text-xs", lines > MEMORY_LINE_CAP ? "text-attention" : "text-muted-foreground")}>
-          {m.bot_memory_lines({ count: lines, cap: MEMORY_LINE_CAP })}
-        </p>
+      {problem?.kind === "failed" && (
+        <FieldError>{m.bot_file_save_failed({ file: path, message: problem.message })}</FieldError>
       )}
-    </Section>
+      <div className="flex justify-end gap-2">
+        <Button variant="ghost" size="sm" disabled={saving} action={onCancel}>
+          {m.bot_file_cancel()}
+        </Button>
+        <Button size="sm" disabled={saving} onClick={save}>
+          {m.bot_file_save()}
+        </Button>
+      </div>
+      <MemoryLines path={path} text={text} />
+    </div>
   )
 }
