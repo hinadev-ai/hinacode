@@ -2,7 +2,15 @@ import type { Project, Thread } from "@shared/domain.ts"
 import { router } from "expo-router"
 import { type ReactElement, useEffect, useRef, useState } from "react"
 import { BackHandler, type FlatList, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
-import Animated, { LayoutAnimationConfig, useReducedMotion } from "react-native-reanimated"
+import Animated, {
+  LayoutAnimationConfig,
+  type SharedValue,
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated"
 import { Icon, type IconName } from "@/components/icon"
 import { Reveal, Rotate, Spinner } from "@/components/motion"
 import { SearchField } from "@/components/search-field"
@@ -13,7 +21,7 @@ import { resetThreadFilter, ThreadFilterPill } from "@/components/thread-filter"
 import { SearchResults } from "@/components/thread-search"
 import { Button, EmptyState, IconButton, Notice, type Tab, UnderlineTabs } from "@/components/ui"
 import { UsageSheet } from "@/components/usage-sheet"
-import { cssEase, duration, listEntering, listExiting, listLayout } from "@/constants/motion"
+import { duration, ease, listLayout } from "@/constants/motion"
 import { HIT, radius } from "@/constants/theme"
 import { useActiveSignal, useThreadsActive } from "@/hooks/use-active"
 import { serverName, useProjectServer, useThreadFilter } from "@/hooks/use-server"
@@ -87,9 +95,20 @@ export function HomeContent({
   const connection = useConnection((state) => state.status)
   const awaiting = useConnection((state) => state.servers.find((server) => server.approval?.accepted === false))
   const [query, setQuery] = useState("")
-  const [searchShown, setSearchShown] = useState(true)
-  const [searchHeight, setSearchHeight] = useState<number>()
+  const [searchHeight, setSearchHeight] = useState(0)
+  const searchHeightValue = useSharedValue(0)
+  const searchProgress = useSharedValue(1)
   const reduced = useReducedMotion()
+
+  useEffect(() => {
+    if (query.trim() === "") return
+    searchProgress.set(reduced ? 1 : withTiming(1, { duration: duration.base, easing: ease.out }))
+  }, [query, reduced, searchProgress])
+
+  const searchBarStyle = useAnimatedStyle(() => ({
+    opacity: searchProgress.get(),
+    transform: [{ translateY: (1 - searchProgress.get()) * -searchHeightValue.get() }],
+  }))
 
   useEffect(() => {
     if (query === "") return
@@ -162,7 +181,7 @@ export function HomeContent({
   )
 
   const filterRow = (
-    <View style={styles.filter}>
+    <View style={[styles.filter, searchHeight > 0 && { paddingTop: searchHeight + 6 }]}>
       <ThreadFilterPill />
     </View>
   )
@@ -198,20 +217,27 @@ export function HomeContent({
       {notice}
       {status}
       {hasProjects && (
-        <>
+        <View style={styles.listArea}>
+          {query.trim() === "" ? (
+            <HomeList selectedId={selectedId} header={filterRow} searchProgress={searchProgress} />
+          ) : (
+            <SearchResults query={query} header={filterRow} />
+          )}
           <Animated.View
+            onLayout={(event) => {
+              const measured = event.nativeEvent.layout.height
+              if (measured > 0 && measured !== searchHeight) {
+                setSearchHeight(measured)
+                searchHeightValue.set(measured)
+              }
+            }}
             style={[
-              styles.searchClip,
-              searchHeight !== undefined && {
-                height: searchShown ? searchHeight : 0,
-                opacity: searchShown ? 1 : 0,
-                transitionProperty: ["height", "opacity"],
-                transitionDuration: reduced ? 0 : duration.base,
-                transitionTimingFunction: cssEase.out,
-              },
+              styles.searchBar,
+              !transparent && { backgroundColor: theme.background },
+              searchBarStyle,
             ]}
           >
-            <View style={styles.search} onLayout={(event) => setSearchHeight(event.nativeEvent.layout.height)}>
+            <View style={styles.search}>
               <SearchField
                 testID="thread-search"
                 value={query}
@@ -221,12 +247,7 @@ export function HomeContent({
               />
             </View>
           </Animated.View>
-          {query.trim() === "" ? (
-            <HomeList selectedId={selectedId} header={filterRow} onScrollDirection={(up) => setSearchShown(up)} />
-          ) : (
-            <SearchResults query={query} header={filterRow} />
-          )}
-        </>
+        </View>
       )}
     </View>
   )
@@ -249,9 +270,6 @@ type HomeItem =
 
 const threadItems = (prefix: string, threads: readonly Thread[], showProject: boolean): HomeItem[] =>
   threads.map((thread) => ({ kind: "thread", key: `${prefix}:${thread.id}`, thread, showProject }))
-
-const threadIds = (items: readonly HomeItem[]): ReadonlySet<string> =>
-  new Set(items.flatMap((item) => (item.kind === "thread" ? [item.thread.id] : [])))
 
 function homeItems(
   tab: HomeTab,
@@ -327,12 +345,12 @@ function HomeList({
   selectedId,
   nativeHeader = false,
   header,
-  onScrollDirection,
+  searchProgress,
 }: {
   selectedId?: string
   nativeHeader?: boolean
   header?: ReactElement
-  onScrollDirection?: (up: boolean) => void
+  searchProgress?: SharedValue<number>
 }) {
   const theme = useTheme()
   const signal = useActiveSignal()
@@ -343,14 +361,13 @@ function HomeList({
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
   const listed = withinFilter(useThreadFilter(), projects, listedThreads(byId))
   const items = homeItems(tab, listed.projects, listed.threads, collapsed)
-  const [shown, setShown] = useState(() => ({ tab, threadIds: threadIds(items) }))
   const list = useRef<FlatList<HomeItem>>(null)
-  const scrollY = useRef(0)
+  const scrollY = useSharedValue(0)
+  const searchVisible = useSharedValue(1)
   const restoreY = useRef<number | null>(null)
-  if (shown.tab !== tab) setShown({ tab, threadIds: threadIds(items) })
 
   const selectTab = (homeTab: HomeTab) => {
-    restoreY.current = scrollY.current
+    restoreY.current = scrollY.get()
     usePreferences.getState().set({ homeTab })
   }
 
@@ -359,6 +376,18 @@ function HomeList({
     if (!next.delete(projectId)) next.add(projectId)
     setCollapsed(next)
   }
+
+  const onScroll = useAnimatedScrollHandler((event) => {
+    const y = event.contentOffset.y
+    const moved = y - scrollY.get()
+    const pastEnd = y + event.layoutMeasurement.height > event.contentSize.height
+    scrollY.set(y)
+    if (searchProgress === undefined) return
+    const next = y <= 0 ? 1 : !pastEnd && Math.abs(moved) > SCROLL_INTENT ? (moved < 0 ? 1 : 0) : searchVisible.get()
+    if (next === searchVisible.get()) return
+    searchVisible.set(next)
+    searchProgress.set(reduced ? next : withTiming(next, { duration: duration.base, easing: ease.out }))
+  })
 
   return (
     <LayoutAnimationConfig key={tab} skipEntering>
@@ -378,15 +407,7 @@ function HomeList({
           list.current?.scrollToOffset({ offset: restoreY.current, animated: false })
           restoreY.current = null
         }}
-        onScroll={(event) => {
-          const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
-          const y = contentOffset.y
-          const moved = y - scrollY.current
-          const pastEnd = y + layoutMeasurement.height > contentSize.height
-          scrollY.current = y
-          if (y <= 0) onScrollDirection?.(true)
-          else if (!pastEnd && Math.abs(moved) > SCROLL_INTENT) onScrollDirection?.(moved < 0)
-        }}
+        onScroll={onScroll}
         scrollEventThrottle={16}
         contentContainerStyle={[styles.list, nativeHeader && styles.belowNewThread]}
         ListHeaderComponent={header}
@@ -395,8 +416,6 @@ function HomeList({
             item={item}
             tab={tab}
             selectedId={selectedId}
-            arrived={item.kind === "thread" && !shown.threadIds.has(item.thread.id)}
-            reduced={reduced}
             onToggleProject={toggle}
             onSelectTab={selectTab}
           />
@@ -410,16 +429,12 @@ function HomeRow({
   item,
   tab,
   selectedId,
-  arrived,
-  reduced,
   onToggleProject,
   onSelectTab,
 }: {
   item: HomeItem
   tab: HomeTab
   selectedId?: string
-  arrived: boolean
-  reduced: boolean
   onToggleProject: (projectId: string) => void
   onSelectTab: (tab: HomeTab) => void
 }) {
@@ -438,14 +453,7 @@ function HomeRow({
         />
       )
     case "thread": {
-      const row = (
-        <ThreadRow
-          thread={item.thread}
-          showProject={item.showProject}
-          entering={arrived && !reduced ? listEntering : undefined}
-          exiting={reduced ? undefined : listExiting}
-        />
-      )
+      const row = <ThreadRow thread={item.thread} showProject={item.showProject} />
       return item.thread.id === selectedId ? (
         <View style={[styles.selected, { backgroundColor: theme.surface }]}>{row}</View>
       ) : (
@@ -538,7 +546,8 @@ const styles = StyleSheet.create({
   notice: { gap: 8, paddingHorizontal: 16, paddingTop: 8 },
   retry: { alignSelf: "flex-start" },
   loading: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingVertical: 32 },
-  searchClip: { overflow: "hidden" },
+  listArea: { flex: 1, overflow: "hidden" },
+  searchBar: { position: "absolute", top: 0, left: 0, right: 0, zIndex: 1 },
   search: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 4 },
   filter: { alignItems: "flex-start", paddingHorizontal: 8, paddingVertical: 6 },
   list: { paddingHorizontal: 8, paddingBottom: 32 },

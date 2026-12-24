@@ -45,7 +45,7 @@ export function ThreadControlBar({
                 transform: [{ translateX: Math.max(index, 0) * TAB_WIDTH }],
                 transitionProperty: "transform",
                 transitionDuration: reduced ? 0 : duration.base,
-                transitionTimingFunction: cssEase.out,
+                transitionTimingFunction: cssEase.inOut,
               },
             ]}
           />

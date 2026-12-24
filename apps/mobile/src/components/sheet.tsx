@@ -26,25 +26,18 @@ import { scheduleOnRN } from "react-native-worklets"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { Icon, type IconName } from "@/components/icon"
 import { IconButton } from "@/components/ui"
-import { cssEase, duration, ease, listEntering, sheetEntering } from "@/constants/motion"
+import { cssEase, duration, ease, listEntering, project, rubberband, sheetEntering } from "@/constants/motion"
 import { HIT, mono, radius, subheading } from "@/constants/theme"
 import { GroupedCard } from "@/components/grouped-card"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
+import { impactLight } from "@/lib/haptics"
 
 const SHEET_PADDING = 12
 const SHEET_RADIUS = 28
 const SHEET_MAX_WIDTH = 640
-const DISMISS_SHARE = 0.35
-const DISMISS_VELOCITY = 900
-const PROJECTION = 0.2
-const SETTLE = { damping: 32, stiffness: 340, mass: 1 } as const
+const DISMISS_SHARE = 0.4
 const MAX_LIFT = 24
-
-const rubberBand = (distance: number) => {
-  "worklet"
-  return -Math.sqrt(-distance) * 4
-}
 
 export function Sheet({
   title,
@@ -127,7 +120,7 @@ function SheetBody({
 
   const drag = usePanGesture({
     enabled: !fullScreen,
-    activeOffsetY: [-4, 4],
+    activeOffsetY: [-10, 10],
     onActivate: () => {
       "worklet"
       cancelAnimation(offset)
@@ -136,30 +129,33 @@ function SheetBody({
     onUpdate: (event) => {
       "worklet"
       const next = start.get() + event.translationY
-      offset.set(next < 0 ? rubberBand(next) : next)
+      offset.set(next < 0 ? rubberband(next, MAX_LIFT) : next)
     },
     onDeactivate: (event) => {
       "worklet"
-      const projected = offset.get() + event.velocityY * PROJECTION
-      if (projected > height.get() * DISMISS_SHARE || event.velocityY > DISMISS_VELOCITY) {
+      const projected = offset.get() + project(event.velocityY)
+      if (!event.canceled && projected > height.get() * DISMISS_SHARE) {
         if (reduced) {
           scheduleOnRN(onClose)
           return
         }
-        const remaining = Math.max(0, height.get() - offset.get())
-        const time = Math.min(duration.sheet, Math.max(120, (remaining / Math.max(event.velocityY, 1)) * 1000))
         offset.set(
-          withTiming(height.get(), { duration: time, easing: ease.out }, (finished) => {
-            if (finished) scheduleOnRN(onClose)
-          }),
+          withSpring(
+            height.get(),
+            { duration: duration.sheet, dampingRatio: 1, velocity: event.velocityY, overshootClamping: true },
+            (finished) => {
+              if (finished) scheduleOnRN(onClose)
+            },
+          ),
         )
       } else {
-        offset.set(reduced ? 0 : withSpring(0, { ...SETTLE, velocity: event.velocityY }))
+        if (offset.get() > 0) scheduleOnRN(impactLight)
+        offset.set(reduced ? 0 : withSpring(0, { duration: duration.sheet, dampingRatio: 0.8, velocity: event.velocityY }))
       }
     },
   })
 
-  const sheetMotion = useAnimatedStyle(() => ({ transform: [{ translateY: Math.max(offset.get(), -MAX_LIFT) }] }))
+  const sheetMotion = useAnimatedStyle(() => ({ transform: [{ translateY: offset.get() }] }))
   const scrimMotion = useAnimatedStyle(() => ({
     opacity: interpolate(offset.get(), [0, height.get()], [1, 0], "clamp"),
   }))

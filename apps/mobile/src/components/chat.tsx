@@ -26,7 +26,7 @@ import {
   Text,
   View,
 } from "react-native"
-import { useReducedMotion } from "react-native-reanimated"
+import Animated, { useReducedMotion } from "react-native-reanimated"
 import { ArtifactCard } from "@/components/artifact-card"
 import { AttachmentView } from "@/components/attachment-view"
 import { Flash } from "@/components/flash"
@@ -40,7 +40,7 @@ import { ActivityTray } from "@/components/activity-tray"
 import { formatTokens, SubagentCall } from "@/components/subagents"
 import { ActivityGroup, FileChangeRow, ReasoningRow, ToolCallRow } from "@/components/tool-call"
 import { Button, Notice } from "@/components/ui"
-import { duration, ease, rise } from "@/constants/motion"
+import { cssEase, duration, ease } from "@/constants/motion"
 import { HIT, mono, radius } from "@/constants/theme"
 import { useRevealedText } from "@/hooks/use-revealed-text"
 import { useTheme } from "@/hooks/use-theme"
@@ -75,8 +75,16 @@ const JUMP_ATTEMPTS = 60
 const FLASH_MS = 2100
 const SCROLL_TO_LATEST_THRESHOLD = 160
 
-const risesInFlippedCell = { ...rise.initial, y: -rise.initial.y }
+const flippedCellEnter = {
+  from: { opacity: 0, transform: [{ translateY: -4 }] },
+  to: { opacity: 1, transform: [{ translateY: 0 }] },
+}
+const flippedCellFade = {
+  from: { opacity: 0 },
+  to: { opacity: 1 },
+}
 const emptyIds: readonly string[] = []
+const emptyIdSet: ReadonlySet<string> = new Set()
 const emptyList: readonly never[] = []
 const idKey = (id: string) => id
 
@@ -129,8 +137,29 @@ export function Chat({
   useAtomMount(loadHistoryAtom(thread.id))
   useAtomMount(loadSubagentsAtom(thread.id))
 
-  const [initialIds, setInitialIds] = useState<ReadonlySet<string> | null>(null)
-  if (status === "ready" && initialIds === null) setInitialIds(new Set(messageIds))
+  const [seen, setSeen] = useState<{ ids: ReadonlySet<string>; fresh: ReadonlySet<string> } | null>(null)
+  if (status === "ready") {
+    if (seen === null) {
+      setSeen({ ids: new Set(messageIds), fresh: emptyIdSet })
+    } else if (messageIds.length > 0 && !seen.ids.has(messageIds[0]!)) {
+      const fresh = new Set<string>()
+      for (const id of messageIds) {
+        if (seen.ids.has(id)) break
+        fresh.add(id)
+      }
+      const ids = new Set(seen.ids)
+      for (const id of messageIds) ids.add(id)
+      setSeen({ ids, fresh })
+    }
+  }
+  const fresh = seen?.fresh
+  useEffect(() => {
+    if (fresh === undefined || fresh.size === 0) return
+    const timer = setTimeout(() => {
+      setSeen((current) => (current === null || current.fresh.size === 0 ? current : { ids: current.ids, fresh: emptyIdSet }))
+    }, duration.base + 50)
+    return () => clearTimeout(timer)
+  }, [fresh])
   const [dockHeight, setDockHeight] = useState(0)
   const [chatHeight, setChatHeight] = useState(0)
   const [handledFocus, setHandledFocus] = useState<string>()
@@ -301,7 +330,7 @@ export function Chat({
       threadId={thread.id}
       messageId={item}
       root={root}
-      animateEntry={initialIds !== null && !initialIds.has(item)}
+      animateEntry={seen !== null && seen.fresh.has(item)}
       flashing={item === flashingId}
       latest={index === 0}
       revealQuery={item === pendingFocus ? focusQuery : undefined}
@@ -475,6 +504,8 @@ function TranscriptCell({
   waitingOnUser: boolean
   cells: RefObject<Map<string, HostInstance>>
 }) {
+  const reduced = useReducedMotion()
+  const [enters] = useState(animateEntry)
   const message = useMessages((state) => {
     const history = state.byThread[threadId]
     return history?.status === "ready" ? history.byId[messageId] : undefined
@@ -503,10 +534,16 @@ function TranscriptCell({
         }
       }}
     >
-      {animateEntry ? (
-        <motion.View initial={risesInFlippedCell} animate={rise.animate}>
+      {enters ? (
+        <Animated.View
+          style={{
+            animationName: reduced ? flippedCellFade : flippedCellEnter,
+            animationDuration: duration.base,
+            animationTimingFunction: cssEase.out,
+          }}
+        >
           {body}
-        </motion.View>
+        </Animated.View>
       ) : (
         body
       )}

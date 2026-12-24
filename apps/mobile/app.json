@@ -12,6 +12,7 @@
       "bundleIdentifier": "com.hinadev.hinacode",
       "appleTeamId": "ZY99H6ZA58",
       "infoPlist": {
+        "CADisableMinimumFrameDurationOnPhone": true,
         "NSLocalNetworkUsageDescription": "HinaCode connects to your desktop directly when both are on the same network."
       }
     },

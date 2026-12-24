@@ -417,7 +417,7 @@ function ValueRow({
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   start: { width: HIT, height: HIT, borderRadius: radius.full, alignItems: "center", justifyContent: "center" },
-  prompt: { borderRadius: radius.xl, borderWidth: StyleSheet.hairlineWidth, padding: 16 },
+  prompt: { borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, padding: 16 },
   promptInput: { minHeight: 140, maxHeight: 280, fontSize: 17, lineHeight: 24, padding: 0, textAlignVertical: "top" },
   value: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 8 },
   dot: { width: 8, height: 8, borderRadius: radius.full },

@@ -1,14 +1,46 @@
-import type { ReactNode } from "react"
-import { type PressableProps, type StyleProp, StyleSheet, type TextStyle, View, type ViewStyle } from "react-native"
+import { type ReactNode, useState } from "react"
+import { Pressable, type PressableProps, type StyleProp, StyleSheet, type TextStyle, View, type ViewStyle } from "react-native"
 import Animated, { useReducedMotion } from "react-native-reanimated"
 import { Icon } from "@/components/icon"
-import { cssEase, duration, ease, PRESSED_SCALE, pressSpring } from "@/constants/motion"
+import { cssEase, duration, ease, PRESSED_SCALE } from "@/constants/motion"
 import { Colors } from "@/constants/theme"
 import { useScheme, useTheme } from "@/hooks/use-theme"
 import { motion } from "@/lib/motion"
 
-export function PressableScale(props: Omit<PressableProps, "style"> & { style?: StyleProp<ViewStyle> }) {
-  return <motion.Pressable {...props} whileTap={{ scale: PRESSED_SCALE }} transition={pressSpring} />
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
+
+export function PressableScale({
+  style,
+  onPressIn,
+  onPressOut,
+  pressRetentionOffset = 16,
+  ...props
+}: Omit<PressableProps, "style"> & { style?: StyleProp<ViewStyle> }) {
+  const [pressed, setPressed] = useState(false)
+  const reduced = useReducedMotion()
+  return (
+    <AnimatedPressable
+      {...props}
+      pressRetentionOffset={pressRetentionOffset}
+      onPressIn={(event) => {
+        setPressed(true)
+        onPressIn?.(event)
+      }}
+      onPressOut={(event) => {
+        setPressed(false)
+        onPressOut?.(event)
+      }}
+      style={[
+        style,
+        {
+          transform: [{ scale: pressed && !reduced ? PRESSED_SCALE : 1 }],
+          transitionProperty: "transform",
+          transitionDuration: reduced ? 0 : duration.press,
+          transitionTimingFunction: cssEase.out,
+        },
+      ]}
+    />
+  )
 }
 
 const pulse = {
@@ -131,25 +163,52 @@ export function FadeIn({
 
 export function IconSwap({ showSecond, first, second }: { showSecond: boolean; first: ReactNode; second: ReactNode }) {
   const reduced = useReducedMotion()
-  const layer = (visible: boolean) => ({ opacity: visible ? 1 : 0, scale: visible || reduced ? 1 : 0.25 })
-  const transition = { ease: ease.swap }
+  const swapTransition = {
+    transitionDuration: duration.fast,
+    transitionTimingFunction: cssEase.swap,
+  }
   return (
-    <View>
-      <motion.View animate={layer(!showSecond)} transition={transition}>
+    <View style={styles.swap}>
+      <Animated.View
+        style={{
+          opacity: showSecond ? 0 : 1,
+          transform: [{ scale: !showSecond || reduced ? 1 : 0.25 }],
+          transitionProperty: ["opacity", "transform"],
+          ...swapTransition,
+        }}
+      >
         {first}
-      </motion.View>
-      <motion.View animate={layer(showSecond)} transition={transition} style={styles.overlay}>
+      </Animated.View>
+      <Animated.View
+        style={[
+          styles.overlay,
+          {
+            opacity: showSecond ? 1 : 0,
+            transform: [{ scale: showSecond || reduced ? 1 : 0.25 }],
+            transitionProperty: ["opacity", "transform"],
+            ...swapTransition,
+          },
+        ]}
+      >
         {second}
-      </motion.View>
+      </Animated.View>
     </View>
   )
 }
 
 export function Rotate({ turned, children }: { turned: boolean; children: ReactNode }) {
+  const reduced = useReducedMotion()
   return (
-    <motion.View animate={{ rotate: turned ? 90 : 0 }} transition={{ duration: duration.fast }}>
+    <Animated.View
+      style={{
+        transform: [{ rotate: turned ? "90deg" : "0deg" }],
+        transitionProperty: "transform",
+        transitionDuration: reduced ? 0 : duration.fast,
+        transitionTimingFunction: cssEase.out,
+      }}
+    >
       {children}
-    </motion.View>
+    </Animated.View>
   )
 }
 
@@ -192,6 +251,7 @@ export function LiveDot({ color, size = 7 }: { color: string; size?: number }) {
 }
 
 const styles = StyleSheet.create({
+  swap: { alignItems: "center", justifyContent: "center" },
   overlay: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center" },
   ring: { ...StyleSheet.absoluteFill, margin: 2, borderRadius: 999, borderWidth: 1 },
 })

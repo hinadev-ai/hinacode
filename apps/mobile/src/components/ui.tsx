@@ -49,7 +49,12 @@ export function Button({
       aria-disabled={inactive}
       aria-busy={busy}
       disabled={inactive}
-      style={[styles.button, { backgroundColor: colors.bg, borderColor: colors.border }, style]}
+      style={[
+        styles.button,
+        icon !== undefined && styles.buttonWithIcon,
+        { backgroundColor: colors.bg, borderColor: colors.border },
+        style,
+      ]}
       {...props}
     >
       {busy ? (
@@ -368,7 +373,7 @@ export function SegmentedControl<T extends string>({
               transform: [{ translateX: SEGMENT_GAP + index * (thumbWidth + SEGMENT_GAP) }],
               transitionProperty: "transform",
               transitionDuration: reduced ? 0 : duration.base,
-              transitionTimingFunction: cssEase.out,
+              transitionTimingFunction: cssEase.inOut,
             },
           ]}
         />
@@ -470,7 +475,8 @@ export function UnderlineTabs<T extends string>({
               width: active.width,
               transform: [{ translateX: active.x }],
               transitionProperty: ["transform", "width"],
-              ...transition,
+              transitionDuration: reduced ? 0 : duration.base,
+              transitionTimingFunction: cssEase.inOut,
             },
           ]}
         />
@@ -517,6 +523,10 @@ const styles = StyleSheet.create({
     gap: 6,
     alignItems: "center",
     justifyContent: "center",
+  },
+  buttonWithIcon: {
+    paddingLeft: 12,
+    paddingRight: 14,
   },
   buttonLabel: { fontSize: 15, fontWeight: "600" },
   iconButton: {
