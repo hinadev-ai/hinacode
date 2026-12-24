@@ -1,7 +1,7 @@
 import { _electron as electron, type ElectronApplication, type Page } from "@playwright/test"
 import electronBinary, { type BrowserWindow as ElectronWindow } from "electron"
 import { Schema } from "effect"
-import { spawn } from "node:child_process"
+import { type ChildProcess, spawn } from "node:child_process"
 import { mkdtempSync, rmSync } from "node:fs"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
@@ -50,23 +50,16 @@ export interface HinacodeApp {
 const SHUTDOWN_TIMEOUT_MS = 5000
 
 // FIXME: on GitHub's macOS runners, Electron sometimes hangs in its native shutdown after the app has quit. An app that never quits is left to fail its scenario.
-const quit = async (app: ElectronApplication) => {
-  const electronProcess = app.process()
-  let timer: NodeJS.Timeout | undefined
+const killIfShutdownHangs = (electronProcess: ChildProcess) =>
   electronProcess.stdout?.on("data", (chunk: Buffer) => {
     if (!chunk.includes("e2e: app quit")) return
     // oxlint-disable-next-line hinacode/no-wall-clock-in-test -- a hung process has no event to wait on.
-    timer = setTimeout(() => {
+    const timer = setTimeout(() => {
       console.log("e2e: Electron hung after the app quit, killing it")
       electronProcess.kill("SIGKILL")
     }, SHUTDOWN_TIMEOUT_MS)
+    electronProcess.once("close", () => clearTimeout(timer))
   })
-  try {
-    await app.close()
-  } finally {
-    clearTimeout(timer)
-  }
-}
 
 const freePort = () =>
   new Promise<number>((done, fail) => {
@@ -113,6 +106,7 @@ const launch = async (
   options: SpawnAppOptions,
 ): Promise<{ app: ElectronApplication; page: Page } & StartupAppearance> => {
   const app = await electron.launch({ executablePath, args: appArgs, cwd: projectRoot, env: appEnv(userData, options) })
+  killIfShutdownHangs(app.process())
   try {
     await app.evaluate(
       ({ app: electronApp, BrowserWindow }) =>
@@ -163,7 +157,7 @@ export const spawnApp = async (options: SpawnAppOptions = {}): Promise<HinacodeA
       return current.firstPaint
     },
     restart: async () => {
-      await quit(current.app)
+      await current.app.close()
       current = await launch(userData, options)
     },
     reload: async () => {
@@ -244,7 +238,7 @@ export const spawnApp = async (options: SpawnAppOptions = {}): Promise<HinacodeA
       }),
     close: async () => {
       try {
-        await quit(current.app)
+        await current.app.close()
       } finally {
         removeProfile()
       }
