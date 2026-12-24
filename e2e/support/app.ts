@@ -47,6 +47,27 @@ export interface HinacodeApp {
   readonly close: () => Promise<void>
 }
 
+const SHUTDOWN_TIMEOUT_MS = 5000
+
+// FIXME: on GitHub's macOS runners, Electron sometimes hangs in its native shutdown after the app has quit. An app that never quits is left to fail its scenario.
+const quit = async (app: ElectronApplication) => {
+  const electronProcess = app.process()
+  let timer: NodeJS.Timeout | undefined
+  electronProcess.stdout?.on("data", (chunk: Buffer) => {
+    if (!chunk.includes("e2e: app quit")) return
+    // oxlint-disable-next-line hinacode/no-wall-clock-in-test -- a hung process has no event to wait on.
+    timer = setTimeout(() => {
+      console.log("e2e: Electron hung after the app quit, killing it")
+      electronProcess.kill("SIGKILL")
+    }, SHUTDOWN_TIMEOUT_MS)
+  })
+  try {
+    await app.close()
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 const freePort = () =>
   new Promise<number>((done, fail) => {
     const server = createServer()
@@ -142,7 +163,7 @@ export const spawnApp = async (options: SpawnAppOptions = {}): Promise<HinacodeA
       return current.firstPaint
     },
     restart: async () => {
-      await current.app.close()
+      await quit(current.app)
       current = await launch(userData, options)
     },
     reload: async () => {
@@ -223,7 +244,7 @@ export const spawnApp = async (options: SpawnAppOptions = {}): Promise<HinacodeA
       }),
     close: async () => {
       try {
-        await current.app.close()
+        await quit(current.app)
       } finally {
         removeProfile()
       }
