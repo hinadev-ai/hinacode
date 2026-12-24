@@ -25,6 +25,7 @@ import { headerStatus } from "@/lib/header-status"
 import { useNow } from "@/hooks/use-now"
 import { useSplitLayout } from "@/hooks/use-split-layout"
 import { useTheme } from "@/hooks/use-theme"
+import { useThreadTitle } from "@/hooks/use-thread-title"
 import { copy } from "@/lib/copy"
 import { relativeTime } from "@/lib/relative-time"
 import { routineIdOf, type Thread } from "@shared/domain.ts"
@@ -83,7 +84,7 @@ export default function ThreadScreen() {
     chat.current?.jumpTo(messageId)
   }
 
-  const title = thread?.title || copy("mobile_notify_untitled")
+  const title = useThreadTitle(thread, copy("mobile_notify_untitled"))
 
   return (
     <SafeAreaView

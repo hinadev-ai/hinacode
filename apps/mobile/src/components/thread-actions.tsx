@@ -13,6 +13,7 @@ import { Notice } from "@/components/ui"
 import { useActiveSignal, useThreadsActive } from "@/hooks/use-active"
 import { useThreadFeature } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
+import { useThreadTitle } from "@/hooks/use-thread-title"
 import { call } from "@/lib/connection"
 import { copy } from "@/lib/copy"
 import { errorText } from "@/lib/error-text"
@@ -47,9 +48,9 @@ const promptTitle = (current: string) =>
     )
   })
 
-const confirmDelete = (thread: Thread) =>
+const confirmDelete = (threadTitle: string) =>
   new Promise<boolean>((resolve) => {
-    const title = copy("mobile_thread_delete_title", { title: thread.title || copy("mobile_home_untitled") })
+    const title = copy("mobile_thread_delete_title", { title: threadTitle })
     const body = copy("mobile_thread_delete_body")
     if (Platform.OS === "web") return resolve(window.confirm(`${title}\n\n${body}`))
     Alert.alert(
@@ -105,6 +106,7 @@ export function useThreadActions(thread: Thread) {
   const [running, setRunning] = useState<ThreadActionName | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [renaming, setRenaming] = useState(false)
+  const title = useThreadTitle(thread, copy("mobile_home_untitled"))
 
   const attempt = async (name: ThreadActionName, action: () => Promise<void>) => {
     setRunning(name)
@@ -146,8 +148,8 @@ export function useThreadActions(thread: Thread) {
           setRenaming(true)
           return false
         }
-        const title = await promptTitle(thread.title)
-        return title === null ? false : rename(title)
+        const next = await promptTitle(thread.title)
+        return next === null ? false : rename(next)
       }
       case "fork":
         return attempt(name, async () => {
@@ -174,7 +176,7 @@ export function useThreadActions(thread: Thread) {
           })
         })
       case "delete":
-        if (!(await confirmDelete(thread))) return false
+        if (!(await confirmDelete(title))) return false
         return attempt(name, async () => {
           await call("threads.delete", { id: thread.id, removeWorktree: false })
           useThreads.getState().remove(thread.id)
@@ -300,7 +302,7 @@ export function ThreadActionsSheet({
   onOpenRuns?: (() => void) | undefined
 }) {
   const theme = useTheme()
-  const title = thread.title || copy("mobile_home_untitled")
+  const title = useThreadTitle(thread, copy("mobile_home_untitled"))
   const close = () => {
     state.clearError()
     onClose()

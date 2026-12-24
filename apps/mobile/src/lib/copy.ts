@@ -42,6 +42,7 @@ type Key = Extract<
   | `bots_reset${string}`
   | "common_undo"
   | "new_chat"
+  | "thread_draft_title"
 >
 
 type PluralKey =
