@@ -18,6 +18,7 @@ import { CloseTabsDialog } from "./sidePanel/CloseTabsDialog.tsx"
 import { SnoozeDialog } from "./SnoozeDialog.tsx"
 import { SettingsNav } from "./settings/SettingsNav.tsx"
 import { Sidebar } from "./Sidebar.tsx"
+import { SidebarFooter } from "./SidebarFooter.tsx"
 import { ThreadSwitcher } from "./ThreadSwitcher.tsx"
 import { TitleBar } from "./TitleBar.tsx"
 import { WorkspaceTabBar } from "./WorkspaceTabBar.tsx"
@@ -67,13 +68,7 @@ export function AppShell() {
   }, [bots])
 
   const docked = !onBots && !compact && sidebarOpen
-  const titleBar = (
-    <TitleBar
-      compact={compact}
-      sidebarButtonRef={sidebarButtonRef}
-      className={docked ? "border-r border-sidebar-border" : undefined}
-    />
-  )
+  const titleBar = <TitleBar compact={compact} docked={docked} sidebarButtonRef={sidebarButtonRef} />
 
   return (
     <div className="relative flex h-dvh flex-col overflow-clip text-foreground">
@@ -89,6 +84,7 @@ export function AppShell() {
           {docked && <div className="w-0 min-w-full overflow-hidden">{titleBar}</div>}
           {docked && onSettings && <SettingsNav />}
           <Sidebar compact={compact} replaced={onSettings || onBots} finalFocus={sidebarButtonRef} />
+          {docked && <SidebarFooter className="border-r" />}
         </div>
         <main
           id="main-content"
