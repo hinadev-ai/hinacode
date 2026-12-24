@@ -1,8 +1,10 @@
 import {
   BooleanNumber,
   CellValueType,
+  getNumfmtParseValueFilter,
   HorizontalAlign,
   type ICellData,
+  isTextFormat,
   type IStyleData,
   type IWorkbookData,
   type IWorksheetData,
@@ -17,7 +19,7 @@ import type {
   SheetWorkbook,
   SheetWrap,
 } from "../../../shared/artifact.ts"
-import { formatAddress, parseAddress, tabBounds } from "@hinacode/artifacts/sheet-model"
+import { formatAddress, isFormula, parseAddress, parseCellInput, tabBounds } from "@hinacode/artifacts/sheet-model"
 
 const MIN_ROWS = 100
 const MIN_COLUMNS = 26
@@ -204,7 +206,7 @@ const NO_STYLE = {
 }
 const NO_CONTENT = { v: null, t: null, f: null, si: null, p: null }
 
-export const univerContent = (cell: SheetCell | undefined): ICellData => {
+const univerContent = (cell: SheetCell | undefined): ICellData => {
   const { s: _style, ...content } = cell === undefined ? {} : toUniverCell(cell)
   return { ...NO_CONTENT, ...content }
 }
@@ -212,6 +214,17 @@ export const univerContent = (cell: SheetCell | undefined): ICellData => {
 export const replaceUniverCell = (cell: SheetCell | undefined): ICellData => {
   const style = toUniverStyle(cell?.format)
   return { ...univerContent(cell), s: style === undefined ? null : ({ ...NO_STYLE, ...style } as IStyleData) }
+}
+
+export const typedUniverCell = (text: string, currentFormat: string): ICellData => {
+  if (text === "") return univerContent(undefined)
+  const input = parseCellInput(text)
+  const parsed =
+    typeof input === "string" && !isFormula(input) && !isTextFormat(currentFormat)
+      ? getNumfmtParseValueFilter(input)
+      : null
+  if (typeof parsed?.v !== "number" || !parsed.z) return univerContent({ input })
+  return { ...univerContent({ input: parsed.v }), s: { n: { pattern: parsed.z } } }
 }
 
 const freezeAt = (count: number) => (count > 0 ? count : -1)
