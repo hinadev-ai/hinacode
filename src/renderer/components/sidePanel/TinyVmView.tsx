@@ -1,7 +1,7 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
-import { type DragEvent, lazy, type ReactNode, Suspense, useRef, useState, useTransition } from "react"
+import { type DragEvent, lazy, type ReactNode, startTransition, Suspense, useRef, useState, useTransition } from "react"
 import type { RpcRequest } from "../../../shared/contract.ts"
 import type { Thread, ThreadVm, VmControl, VmTemplate } from "../../../shared/domain.ts"
 import { useThreadEnvironment } from "../../lib/environments.ts"
@@ -152,10 +152,10 @@ export function VmDropOverlay({ drop }: { drop: VmDrop }) {
 }
 
 export function useVmAction() {
-  const [pending, startTransition] = useTransition()
+  const [pending, startAction] = useTransition()
   const [error, setError] = useState<string | null>(null)
   const run = (action: () => Promise<unknown>) =>
-    startTransition(async () => {
+    startAction(async () => {
       setError(null)
       try {
         await action()
@@ -203,7 +203,13 @@ function VmState({ threadId, vm }: { threadId: string; vm: ThreadVm }) {
   const [pick, setPick] = useState<VmStartPick>({})
   const start = () => run(() => callPromise("vm.start", { threadId, ...pick }))
 
-  const pickers = <VmPickers threadId={threadId} pick={pick} onPick={(next) => setPick({ ...pick, ...next })} />
+  const pickers = (
+    <VmPickers
+      threadId={threadId}
+      pick={pick}
+      onPick={(next) => startTransition(() => setPick({ ...pick, ...next }))}
+    />
+  )
 
   switch (vm.status) {
     case "none":
@@ -409,7 +415,7 @@ function Running({ threadId, vm }: { threadId: string; vm: RunningVm }) {
               vm={vm}
               fullscreenControls={control}
               onHandBack={() => run(() => callPromise("vm.control", { threadId, control: "agent" }))}
-              onReconnect={() => setAttempt((count) => count + 1)}
+              onReconnect={() => startTransition(() => setAttempt((count) => count + 1))}
               drop={drop}
             />
           </Suspense>
