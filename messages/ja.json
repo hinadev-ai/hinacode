@@ -3830,6 +3830,7 @@
   "sheet_tab_rename": "名前を変更",
   "sheet_tab_duplicate": "複製",
   "sheet_tab_delete": "削除",
+  "sheet_tab_name_taken": "同じ名前のシートがあります",
   "mobile_artifacts_sheet": "シート",
   "mobile_artifact_untitled_sheet": "無題のスプレッドシート",
   "mobile_sheet_empty": "このスプレッドシートは空です"

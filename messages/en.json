@@ -4047,6 +4047,7 @@
   "sheet_tab_rename": "Rename",
   "sheet_tab_duplicate": "Duplicate",
   "sheet_tab_delete": "Delete",
+  "sheet_tab_name_taken": "Another sheet has this name",
   "mobile_artifacts_sheet": "Sheet",
   "mobile_artifact_untitled_sheet": "Untitled spreadsheet",
   "mobile_sheet_empty": "This spreadsheet is empty"
