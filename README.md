@@ -100,11 +100,11 @@ The headless server runs anywhere Node 24 does (see [Remote and headless](#remot
 
 1. **Install and sign in to at least one agent CLI.** See [Supported agents](#supported-agents).
 2. **Download and open HinaCode.**
-3. **Add a project.** Pick a local repository, or create one from GitHub.
+3. **Add a folder.** Pick a local repository, or create one from GitHub.
 4. **Start a thread.** Choose an agent and a model, write a prompt, and send it. HinaCode creates a worktree, runs your setup script, and starts the agent.
 5. **Watch the sidebar.** Answer approvals and questions in place, review the diff, and merge the pull request from the thread when it is green.
 
-> Importing a project trusts it: its `.claude` settings, hooks, and `CLAUDE.md` load the same way they do in the CLI. See [ADR 0008](docs/adr/0008-import-trusts-the-project.md).
+> Adding a folder trusts it: its `.claude` settings, hooks, and `CLAUDE.md` load the same way they do in the CLI. See [ADR 0008](docs/adr/0008-import-trusts-the-project.md).
 
 ---
 
