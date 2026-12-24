@@ -1,8 +1,8 @@
 import {
-  type Artifact,
   ArtifactError,
   type ArtifactStore,
   describeScene,
+  type ListedArtifact,
   parseScene,
   WHITEBOARD_ENTRY,
 } from "@hinacode/artifacts"
@@ -73,14 +73,14 @@ const attempt = <A>(run: () => Promise<A>) =>
   )
 
 type Undelivered = {
-  readonly artifact: Artifact
+  readonly artifact: ListedArtifact
   readonly comment: ArtifactComment
   readonly message: CommentMessage
 }
 
 const deliveryId = (message: CommentMessage, threadId: string) => `${message.id}-${threadId}`
 
-const undeliveredIn = (artifact: Artifact, feedback: Feedback): ReadonlyArray<Undelivered> =>
+const undeliveredIn = (artifact: ListedArtifact, feedback: Feedback): ReadonlyArray<Undelivered> =>
   feedback.comments.flatMap((comment) =>
     comment.messages.flatMap((message, index) =>
       message.undelivered === true
@@ -106,7 +106,7 @@ const make = Effect.gen(function* () {
   const existing = (id: string) =>
     Effect.flatMap(
       Effect.promise(() => store.get(id)),
-      (artifact): Effect.Effect<Artifact, NotFoundError> =>
+      (artifact): Effect.Effect<ListedArtifact, NotFoundError> =>
         artifact === null ? Effect.fail(new NotFoundError({ entity: "artifact", id })) : Effect.succeed(artifact),
     )
 
@@ -222,7 +222,7 @@ const make = Effect.gen(function* () {
       attempt(() => store.resolveComment(id, commentId, resolved)),
     )
 
-  const undeliveredOf = (artifact: Artifact) =>
+  const undeliveredOf = (artifact: ListedArtifact) =>
     Effect.tryPromise(() => store.feedback(artifact.id)).pipe(
       Effect.map((saved) => (saved === null ? [] : undeliveredIn(artifact, saved))),
       Effect.catch((cause) =>

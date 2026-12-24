@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto"
+import { subscribe, unsubscribe } from "node:diagnostics_channel"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, describe, expect, it } from "@effect/vitest"
-import { Effect, Layer } from "effect"
+import { Deferred, Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql"
-import type { Attachment } from "../../shared/domain.ts"
+import type { Attachment, Message } from "../../shared/domain.ts"
 import * as Db from "../db/client.ts"
 import { seedThread } from "../db/testing.ts"
 import { Attachments, layer as attachmentsLayer } from "./Attachments.ts"
@@ -29,19 +30,36 @@ const inFreshRoot = <A, E, R>(test: (root: string, artifactsRoot: string) => Eff
 const stagePng = (threadId: string, name: string) =>
   Attachments.use((attachments) => attachments.stage(threadId, { dataUrl: "data:image/png;base64,iVBORw0KGgo=", name }))
 
+const messageWith = (threadId: string, parts: Message["parts"]): Message => ({
+  id: randomUUID(),
+  threadId,
+  role: "user",
+  parts,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  completedAt: "2026-01-01T00:00:00.000Z",
+  usage: null,
+  forkPoint: null,
+})
+
+const insert = (message: Message) => Messages.use((messages) => messages.insert(message))
+
 const sendWith = (threadId: string, attachment: Attachment) =>
-  Messages.use((messages) =>
-    messages.insert({
-      id: randomUUID(),
-      threadId,
-      role: "user",
-      parts: [{ type: "attachment", attachment }],
-      createdAt: "2026-01-01T00:00:00.000Z",
-      completedAt: "2026-01-01T00:00:00.000Z",
-      usage: null,
-      forkPoint: null,
-    }),
+  insert(messageWith(threadId, [{ type: "attachment", attachment }]))
+
+const watchMessageReads = Effect.gen(function* () {
+  const events: Array<"messages read" | "message closed"> = []
+  const first = yield* Deferred.make<void>()
+  const notice = (query: unknown) => {
+    if (!(query as { sql: string }).sql.includes("CAST(parts AS BLOB)")) return
+    events.push("messages read")
+    Deferred.doneUnsafe(first, Effect.void)
+  }
+  yield* Effect.acquireRelease(
+    Effect.sync(() => subscribe("sqlite.db.query", notice)),
+    () => Effect.sync(() => unsubscribe("sqlite.db.query", notice)),
   )
+  return { events, firstRead: Deferred.await(first) }
+})
 
 const deleteThread = (threadId: string) =>
   Effect.gen(function* () {
@@ -126,6 +144,52 @@ describe("Attachments", () => {
 
         expect(existsSync(queued.path)).toBe(true)
       }),
+    ),
+  )
+
+  it.effect("keeps a file whose message closes while the sweep is reading messages", () =>
+    inFreshRoot(() =>
+      Effect.gen(function* () {
+        const { threadId: deleted, projectId } = yield* seedThread({ rootPath: "/repo" })
+        const { threadId: live } = yield* seedThread({ rootPath: "/repo", projectId })
+        const shown = yield* stagePng(deleted, "shown.png")
+        const unsent = yield* stagePng(deleted, "unsent.png")
+        const closed = messageWith(live, [{ type: "attachment", attachment: shown }])
+        const open = { ...closed, completedAt: null }
+        yield* insert(open)
+        const later = Array.from({ length: 20 }, () => messageWith(live, [{ type: "text", text: "later" }]))
+        yield* Effect.forEach(later, insert, { discard: true })
+        const { events, firstRead } = yield* watchMessageReads
+        const close = Messages.use((messages) => messages.update(closed, open)).pipe(
+          Effect.andThen(Effect.sync(() => events.push("message closed"))),
+        )
+
+        yield* Effect.all([deleteThread(deleted), Effect.andThen(firstRead, close)], { concurrency: "unbounded" })
+
+        expect(events).toContain("message closed")
+        expect(events.at(-1)).toBe("messages read")
+        expect(existsSync(shown.path)).toBe(true)
+        expect(existsSync(unsent.path)).toBe(false)
+      }).pipe(Effect.scoped),
+    ),
+  )
+
+  it.effect("stops reading messages once every file is mentioned", () =>
+    inFreshRoot(() =>
+      Effect.gen(function* () {
+        const { threadId: deleted, projectId } = yield* seedThread({ rootPath: "/repo" })
+        const { threadId: live } = yield* seedThread({ rootPath: "/repo", projectId })
+        const shown = yield* stagePng(deleted, "shown.png")
+        yield* sendWith(live, shown)
+        const later = Array.from({ length: 20 }, () => messageWith(live, [{ type: "text", text: "later" }]))
+        yield* Effect.forEach(later, insert, { discard: true })
+        const { events } = yield* watchMessageReads
+
+        yield* deleteThread(deleted)
+
+        expect(events.length).toBeLessThanOrEqual(2)
+        expect(existsSync(shown.path)).toBe(true)
+      }).pipe(Effect.scoped),
     ),
   )
 

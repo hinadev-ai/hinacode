@@ -167,7 +167,7 @@ const describeComment = (comment: ArtifactComment) =>
     ...comment.messages.map((message) => `  ${authorName(message.author)}: ${message.body.replaceAll("\n", "\n    ")}`),
   ].join("\n")
 
-const describeFeedback = async (store: ArtifactStore, artifact: Artifact) => {
+const describeFeedback = async (store: ArtifactStore, artifact: Pick<Artifact, "id" | "kind">) => {
   const feedback = await store.feedback(artifact.id)
   const open = feedback?.comments.filter((comment) => !comment.resolved) ?? []
   const sections = open.length === 0 ? [] : [`Open comments:\n${open.map(describeComment).join("\n")}`]
@@ -311,16 +311,17 @@ export const artifactTools = {
     }),
     handle: async (store, { all }, { threadId }) => {
       const everyone = all === true || threadId === undefined
-      const artifacts = (await store.list()).filter((artifact) => everyone || artifact.threadId === threadId)
+      const artifacts = await store.list(everyone ? undefined : threadId)
       if (artifacts.length === 0) return everyone ? "No artifacts yet." : "This conversation has no artifacts yet."
       return JSON.stringify(
-        artifacts.map(({ id, kind, title, version, updatedAt, threadId: thread }) => ({
+        artifacts.map(({ id, kind, title, version, updatedAt, threadId: thread, machine }) => ({
           id,
           ...(kind === "page" ? {} : { kind }),
           title,
           version,
           updatedAt,
           ...(all === true && thread !== undefined ? { threadId: thread } : {}),
+          ...(machine === undefined ? {} : { machine }),
         })),
         null,
         2,

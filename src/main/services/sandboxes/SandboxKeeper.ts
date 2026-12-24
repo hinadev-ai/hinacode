@@ -1,4 +1,5 @@
 import { Clock, Context, Effect, Layer, Option, Schedule, Schema, Semaphore } from "effect"
+import { Artifact } from "../../../shared/artifact.ts"
 import { Subagent } from "../../../shared/agent.ts"
 import { methodKind, type RpcMethod } from "../../../shared/contract.ts"
 import {
@@ -12,7 +13,13 @@ import {
   ThreadExport,
   Worktree,
 } from "../../../shared/domain.ts"
-import { type CloudHooks, Environments, type MachineAnswerError } from "../Environments.ts"
+import {
+  type CloudHooks,
+  Environments,
+  type ForwardedCall,
+  type KeptCall,
+  type MachineAnswerError,
+} from "../Environments.ts"
 import type { PersistenceError } from "../errors.ts"
 import { Events } from "../Events.ts"
 import { Projects } from "../Projects.ts"
@@ -63,6 +70,44 @@ const MACHINE_LISTS = [
   "artifacts.list",
 ] as const satisfies ReadonlyArray<RpcMethod>
 
+const KEPT_ARTIFACT_BYTES = 64 * 1024 * 1024
+
+const contentOf = ({ id, kind = "page" }: Artifact): ReadonlyArray<ForwardedCall> => {
+  switch (kind) {
+    case "page":
+      return [{ method: "artifacts.readData", payload: { id } }]
+    case "document":
+      return [{ method: "artifacts.readDocument", payload: { id } }]
+    case "whiteboard":
+      return [{ method: "artifacts.readWhiteboard", payload: { id } }]
+  }
+}
+
+const artifactCalls = (artifacts: ReadonlyArray<Artifact>): ReadonlyArray<KeptCall> => {
+  let left = KEPT_ARTIFACT_BYTES
+  return artifacts
+    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .filter(({ files }) => {
+      const size = files.reduce((total, file) => total + file.size, 0)
+      if (size > left) return false
+      left -= size
+      return true
+    })
+    .flatMap((artifact) => [
+      ...contentOf(artifact),
+      ...artifact.files.map(({ path }) => ({
+        method: "artifacts.file" as const,
+        payload: { id: artifact.id, path },
+      })),
+      { method: "artifacts.feedback" as const, payload: { id: artifact.id } },
+      ...(["light", "dark"] as const).map((scheme) => ({
+        method: "artifacts.preview" as const,
+        payload: { id: artifact.id, scheme },
+      })),
+    ])
+    .map((call) => ({ ...call, optional: true }))
+}
+
 const PASSIVE_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "fs.watch",
   "projects.fetch",
@@ -92,6 +137,7 @@ export class SandboxKeeper extends Context.Service<
 const decodeThreads = Schema.decodeUnknownOption(Schema.Array(Thread))
 const decodeProjects = Schema.decodeUnknownOption(Schema.Array(Project))
 const decodeWorktrees = Schema.decodeUnknownOption(Schema.Array(Worktree))
+const decodeArtifacts = Schema.decodeUnknownOption(Schema.Array(Artifact))
 const decodeLinks = Schema.decodeUnknownOption(Schema.Array(PullRequestLink))
 const decodeExports = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(ThreadExport)))
 const decodeList = Schema.decodeUnknownOption(Schema.Array(Schema.Unknown))
@@ -194,19 +240,27 @@ const make = Effect.gen(function* () {
     threads: ReadonlyArray<Thread>,
     isAtRest: (now: ReadonlyArray<Thread>) => boolean,
   ) =>
-    environments.sleep(
-      environmentId,
-      [
-        ...threads.filter(isStarted).flatMap(({ id: threadId }) => [
-          { method: "threads.transcript" as const, payload: { threadId } },
-          { method: "threads.transcript" as const, payload: { threadId, compact: true } },
-          { method: "pullRequests.list" as const, payload: { threadId } },
-        ]),
-        ...MACHINE_LISTS.map((method) => ({ method, payload: undefined })),
-        { method: "threads.sidechats", payload: undefined },
-        { method: "threads.list", payload: undefined },
-      ],
-      (answers) => Option.exists(decodeThreads(answers.slice(-2).flat()), isAtRest),
+    Effect.flatMap(
+      read(environmentId, "artifacts.list", undefined, decodeArtifacts).pipe(
+        Effect.orElseSucceed((): ReadonlyArray<Artifact> => []),
+      ),
+      (artifacts) =>
+        environments.sleep(
+          environmentId,
+          [
+            ...artifactCalls(artifacts),
+            ...threads.filter(isStarted).flatMap(({ id: threadId }) => [
+              { method: "threads.transcript" as const, payload: { threadId } },
+              { method: "threads.transcript" as const, payload: { threadId, compact: true } },
+              { method: "pullRequests.list" as const, payload: { threadId } },
+              { method: "commands.list" as const, payload: { threadId }, optional: true as const },
+            ]),
+            ...MACHINE_LISTS.map((method) => ({ method, payload: undefined })),
+            { method: "threads.sidechats", payload: undefined },
+            { method: "threads.list", payload: undefined },
+          ],
+          (answers) => Option.exists(decodeThreads(answers.slice(-2).flat()), isAtRest),
+        ),
     )
 
   const wakeAlone = (environmentId: string) =>
@@ -217,8 +271,10 @@ const make = Effect.gen(function* () {
       const wakeUp = found.host.wake(found.sandboxId)
       yield* state === "running" || state === "starting"
         ? wakeUp
-        : withRoom(Effect.sync(() => waking.add(found.record.id))).pipe(
+        : environments.setPower(environmentId, "starting").pipe(
+            Effect.andThen(withRoom(Effect.sync(() => waking.add(found.record.id)))),
             Effect.andThen(wakeUp),
+            Effect.onError(() => environments.setPower(environmentId, "stopped")),
             Effect.ensuring(Effect.sync(() => waking.delete(found.record.id))),
           )
       yield* found.host
@@ -248,6 +304,7 @@ const make = Effect.gen(function* () {
         )
         if (!slept) leftAlone.add(environmentId)
         yield* found.host.stop(found.sandboxId)
+        yield* environments.setPower(environmentId, "stopped")
       }),
     )
 
@@ -664,8 +721,11 @@ const make = Effect.gen(function* () {
         if (state === "running") return yield* alone(environmentId, stopLeftover(environmentId))
         return yield* followPullRequests(environmentId, record.kept !== null)
       }
-      if (state === "running")
+      if (state === "running") {
+        if (unreachableSince.has(environmentId)) yield* environments.setPower(environmentId, null)
         return yield* afterUnusableAnswers(environmentId, stopBroken(record, sandboxId, UNREACHABLE))
+      }
+      if (state === "stopped" && !waking.has(record.id)) yield* environments.setPower(environmentId, "stopped")
       if (state !== "stopped" || record.kept !== null || strays.hasWoken || leftAlone.has(environmentId)) return
       strays.hasWoken = true
       leftAlone.add(environmentId)

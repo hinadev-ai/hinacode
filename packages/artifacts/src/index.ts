@@ -24,6 +24,7 @@ export {
 export {
   type ArtifactComment,
   type ArtifactFeedback,
+  ArtifactFeedbackSchema,
   type CommentAnchor,
   type CommentAuthor,
   type CommentMessage,
@@ -36,6 +37,7 @@ export {
   type ArtifactStore,
   ArtifactError,
   type CommentInput,
+  type ListedArtifact,
   MAX_ARTIFACT_BYTES,
   openArtifactStore,
   type PublishInput,

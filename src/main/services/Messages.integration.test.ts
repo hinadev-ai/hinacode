@@ -105,6 +105,35 @@ const partRows = (messageId: string) =>
     `
   })
 
+describe("Messages.list", () => {
+  it.effect("returns a long history in order and lets other work run while it reads", () =>
+    withMessages(
+      Effect.gen(function* () {
+        const messages = yield* Messages.Messages
+        const { threadId } = yield* seedThread({ rootPath: "/repo" })
+        const history = [5, 4, 3, 2, 1, 0].map((id): Message => ({
+          id: `message-${id}`,
+          threadId,
+          role: "assistant",
+          parts: [text(`${id} ${"x".repeat(600 * 1024)}`)],
+          createdAt: "2026-11-03T00:00:00.000Z",
+          completedAt: id === 0 ? null : "2026-11-03T00:00:01.000Z",
+          usage: null,
+          forkPoint: null,
+        }))
+        yield* Effect.forEach(history, messages.insert, { discard: true })
+        let turns = 0
+        const otherWork = Effect.forever(Effect.sync(() => turns++))
+
+        const listed = yield* Effect.raceFirst(messages.list(threadId), otherWork)
+
+        expect(listed).toStrictEqual(history)
+        expect(turns).toBeGreaterThanOrEqual(history.length)
+      }),
+    ),
+  )
+})
+
 describe("Messages.update", () => {
   it.effect("saves only the parts of an open message that changed", () =>
     withMessages(

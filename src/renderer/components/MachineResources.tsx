@@ -4,6 +4,7 @@ import type { ReactNode } from "react"
 import {
   diskFullness,
   type DiskUsage,
+  isSwitchedOff,
   isThreadBusy,
   type MachineResources,
   type Project,
@@ -128,7 +129,7 @@ function MachineTable() {
 
 function CloudRow({ cloud }: { cloud: Cloud }) {
   const state = useCloudStateText(cloud)
-  const Icon = state === null ? CloudIcon : CloudOffIcon
+  const Icon = state === null || isSwitchedOff(cloud.status) ? CloudIcon : CloudOffIcon
   const needsYou = needsAttention(cloud)
   return (
     <MachineRow

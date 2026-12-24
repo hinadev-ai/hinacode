@@ -32,7 +32,7 @@ import {
   pickProjectGroup,
   type ProjectGroup as Group,
 } from "../../shared/projectGroups.ts"
-import { projectsAtom } from "../lib/rpc.ts"
+import { type EnvironmentId, projectsAtom } from "../lib/rpc.ts"
 import { arrangeRows, deleteGroup, moveGroup, renameGroup, setGroupCollapsed } from "../lib/sidebarGroups.ts"
 import { useSidebarGroups } from "../lib/useSidebarGroups.ts"
 import { type InboxGroup, inboxGroup, rowState } from "../../shared/threadStatus.ts"
@@ -94,6 +94,7 @@ import { ProjectMenu } from "./ProjectMenu.tsx"
 import { ChordKeys } from "./ChordKeys.tsx"
 import { useInboxCount } from "./DockBadge.tsx"
 import { nestChildren } from "../lib/threadTree.ts"
+import { SidebarFooter } from "./SidebarFooter.tsx"
 import {
   DraftRows,
   ARCHIVED_GROUP,
@@ -209,11 +210,11 @@ export function Sidebar({
               <SidebarTabTrigger value="threads" icon={ChatIcon} label={m.sidebar_tab_threads()} />
             </TabsList>
             <Link to="/settings" search={{ page: "routines" }} className={cn(sidebarTabClass, "flex items-center")}>
-              <BoltIcon aria-hidden className="shrink-0" />
+              <BoltIcon aria-hidden className="size-4 shrink-0" />
               <span className="truncate">{m.settings_routines()}</span>
             </Link>
             <Link to="/pull-requests" className={cn(sidebarTabClass, "flex items-center")}>
-              <RiGitPullRequestLine aria-hidden className="shrink-0" />
+              <RiGitPullRequestLine aria-hidden className="size-4 shrink-0" />
               <span className="truncate">{m.pr_page_title()}</span>
             </Link>
           </div>
@@ -264,6 +265,7 @@ export function Sidebar({
         >
           <DialogTitle className="sr-only">{m.sidebar_label()}</DialogTitle>
           {content}
+          <SidebarFooter />
         </DialogPrimitive.Popup>
       </DialogPortal>
     </Dialog>
@@ -758,8 +760,7 @@ function EnvironmentFilterItems({ environments }: { environments: ReadonlyArray<
           {m.sidebar_filter_all_environments()}
         </DropdownMenuItem>
         {environments.map(({ id, cloud }) => {
-          const EnvironmentIcon =
-            cloud === undefined ? LaptopIcon : cloud.status === "connected" ? CloudIcon : CloudOffIcon
+          const EnvironmentIcon = cloud === undefined ? LaptopIcon : isStale(cloud) ? CloudOffIcon : CloudIcon
           return (
             <DropdownMenuCheckboxItem
               key={id ?? ""}
@@ -1137,8 +1138,9 @@ interface NewThreadButtonProps {
 
 function NewThreadButton({ projects, buttonRef, onNewThread }: NewThreadButtonProps) {
   const clouds = useClouds()
-  const project =
-    projects.find((member) => !isStale(clouds.find((cloud) => cloud.id === environmentOf(member)))) ?? projects[0]
+  const isReachable = (environment: EnvironmentId) =>
+    environment === null || clouds.some(({ id, status }) => id === environment && status === "connected")
+  const project = projects.find((member) => isReachable(environmentOf(member))) ?? projects[0]
   return (
     <Button
       ref={buttonRef}

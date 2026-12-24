@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { afterAll, describe, expect, it } from "@effect/vitest"
 import { NodeServices } from "@effect/platform-node"
-import { Context, Deferred, Effect, Fiber, Layer, ManagedRuntime, PubSub } from "effect"
+import { Context, Deferred, Effect, Fiber, Layer, ManagedRuntime, PubSub, Schedule } from "effect"
 import { SqlClient } from "effect/sql"
 import { TestClock } from "effect/testing"
 import type { PushEvent } from "../../shared/contract.ts"
@@ -97,6 +97,11 @@ const waitUntilDeleted = (path: string) =>
     check()
     return Effect.sync(() => watcher.close())
   })
+
+const waitUntilUnregistered = (root: string, path: string) =>
+  Effect.sync(() => git(root, "worktree", "list", "--porcelain")).pipe(
+    Effect.repeat({ until: (list) => !list.includes(basename(path)), schedule: Schedule.spaced("10 millis") }),
+  )
 
 const LISTENER = "require('net').createServer().listen(0, '127.0.0.1', () => console.log(process.pid))"
 
@@ -687,7 +692,7 @@ describe("worktree ownership", () => {
 
   const asTester = ["-c", "user.email=t@t", "-c", "user.name=t"]
 
-  const archivedWithTwoCommits = (projectId: string, branch: string) =>
+  const archivedWithTwoCommits = (root: string, projectId: string, branch: string) =>
     Effect.gen(function* () {
       const thread = yield* createThread(projectId, "back again", branch)
       yield* waitUntilSetUp(thread.worktreeId)
@@ -695,7 +700,7 @@ describe("worktree ownership", () => {
       for (const message of ["first", "second"]) git(path, ...asTester, "commit", "--allow-empty", "-qm", message)
       const head = git(path, "rev-parse", "HEAD").trim()
       yield* archiveRemovingWorktree(thread.id)
-      yield* waitUntilDeleted(path)
+      yield* waitUntilUnregistered(root, path)
       return { thread, path, head }
     })
 
@@ -715,7 +720,7 @@ describe("worktree ownership", () => {
   ])("a thread comes back at the commit it left when its local branch $local", ({ moves, keepsBranch }) =>
     withRepo(({ root, projectId }) =>
       Effect.gen(function* () {
-        const { thread, head } = yield* archivedWithTwoCommits(projectId, "kk/back")
+        const { thread, head } = yield* archivedWithTwoCommits(root, projectId, "kk/back")
         for (const move of moves) git(root, ...move)
         yield* Threads.use((threads) => threads.unarchive(thread.id))
         const restored = yield* worktreeOf(thread.worktreeId)
@@ -729,7 +734,7 @@ describe("worktree ownership", () => {
   it.live("a thread comes back with the commits its local branch gained meanwhile", () =>
     withRepo(({ root, projectId }) =>
       Effect.gen(function* () {
-        const { thread } = yield* archivedWithTwoCommits(projectId, "kk/ahead")
+        const { thread } = yield* archivedWithTwoCommits(root, projectId, "kk/ahead")
         git(root, "switch", "-q", "kk/ahead")
         git(root, ...asTester, "commit", "--allow-empty", "-qm", "third")
         git(root, "switch", "-q", "-")
@@ -742,9 +747,9 @@ describe("worktree ownership", () => {
   )
 
   it.live("a thread whose worktree cannot come back stays in the project folder for good", () =>
-    withRepo(({ projectId }) =>
+    withRepo(({ root, projectId }) =>
       Effect.gen(function* () {
-        const { thread, path } = yield* archivedWithTwoCommits(projectId, "kk/blocked")
+        const { thread, path } = yield* archivedWithTwoCommits(root, projectId, "kk/blocked")
         mkdirSync(path, { recursive: true })
         writeFileSync(join(path, "in-the-way.txt"), "mine")
         yield* Threads.use((threads) => threads.unarchive(thread.id))

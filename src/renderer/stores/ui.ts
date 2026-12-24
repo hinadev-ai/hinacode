@@ -207,6 +207,9 @@ export const selectSidePanelView =
 const showPanel = () =>
   getPanelLayout() === "wide" ? { sidePanelOpen: true } : { sidePanelOverlayOpen: true, sidebarOverlayOpen: false }
 
+const revealSidebar = () =>
+  getPanelLayout() === "compact" ? { sidebarOverlayOpen: true, sidePanelOverlayOpen: false } : { sidebarOpen: true }
+
 const hidePanel = () =>
   getPanelLayout() === "wide" ? { sidePanelOpen: false, sidePanelExpanded: false } : { sidePanelOverlayOpen: false }
 
@@ -373,8 +376,8 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
     if (addProjectOpen) rememberOpener()
     set({ addProjectOpen, addProjectEnvironment: environment })
   },
-  setResourcesOpen: (resourcesOpen) => set({ resourcesOpen }),
-  setUsageOpen: (usageOpen) => set({ usageOpen }),
+  setResourcesOpen: (resourcesOpen) => set({ resourcesOpen, ...(resourcesOpen && revealSidebar()) }),
+  setUsageOpen: (usageOpen) => set({ usageOpen, ...(usageOpen && revealSidebar()) }),
   setShortcutsOpen: (shortcutsOpen) => {
     if (shortcutsOpen) rememberOpener()
     set((state) => ({

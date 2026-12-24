@@ -143,11 +143,16 @@ export type ArtifactFileContent = {
   kind: ArtifactKind
 }
 
+export type ListedArtifact = Omit<Artifact, "author"> & {
+  author?: ArtifactAuthor
+  machine?: { id: string; name: string }
+}
+
 export type ArtifactStore = {
   root: string
   publish(input: PublishInput): Promise<Artifact>
-  get(id: string): Promise<Artifact | null>
-  list(): Promise<Artifact[]>
+  get(id: string): Promise<ListedArtifact | null>
+  list(threadId?: string): Promise<ListedArtifact[]>
   file(id: string, path: string): Promise<ArtifactFileContent | null>
   remove(id: string): Promise<boolean>
   rename(id: string, title: string): Promise<Artifact>
@@ -326,10 +331,13 @@ export const openArtifactStore = (root: string, options: { now?: () => Date } = 
     }
   }
 
-  const list = async () => {
+  const list = async (threadId?: string) => {
     const entries = await readdir(root, { withFileTypes: true }).catch(() => [])
     const artifacts = await Promise.all(entries.filter((entry) => entry.isDirectory()).map((entry) => get(entry.name)))
-    return artifacts.filter((artifact) => artifact !== null).toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    return artifacts
+      .filter((artifact) => artifact !== null)
+      .filter((artifact) => threadId === undefined || artifact.threadId === threadId)
+      .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   }
 
   const writeJson = async (id: string, name: string, value: unknown, assertLocked: () => void) => {

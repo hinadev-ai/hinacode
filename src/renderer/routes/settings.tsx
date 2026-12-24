@@ -25,7 +25,7 @@ import {
 import { WorktreeSettings } from "../components/settings/WorktreeSettings.tsx"
 import { Button } from "../components/ui/button.tsx"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select.tsx"
-import { environmentName, useClouds, useSettingsEnvironment } from "../lib/environments.ts"
+import { environmentName, useClouds, useMachines, useSettingsEnvironment } from "../lib/environments.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { usePanelLayout } from "../lib/panelLayout.ts"
 import { type EnvironmentId, settingsAtom } from "../lib/rpc.ts"
@@ -129,7 +129,7 @@ const THIS_MACHINE = ""
 function SettingsEnvironmentPicker({ labelId }: { labelId: string }) {
   const navigate = useNavigate({ from: "/settings" })
   const value = useSettingsEnvironment()
-  const clouds = useClouds()
+  const clouds = useMachines()
   if (clouds.length === 0) return null
   const onChange = (next: EnvironmentId) =>
     void navigate({ search: (previous) => ({ ...previous, environment: next ?? undefined }), replace: true })

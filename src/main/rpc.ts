@@ -9,6 +9,7 @@ import { AgentError } from "./agents/provider.ts"
 import { compactMessage, previewTranscriptMessage, transcriptPage } from "../shared/compactTranscript.ts"
 import { compactSubagentWork, previewSubagentWork } from "../shared/subagents.ts"
 import { currentTodos } from "../shared/todos.ts"
+import { isSwitchedOff } from "../shared/domain.ts"
 import type {
   NativeNotification,
   NotificationPermission,
@@ -455,7 +456,7 @@ const handlers: Handlers = {
   "environments.add": (input) => Environments.use((environments) => environments.add(input)),
   "environments.remove": ({ id }) => Environments.use((environments) => environments.remove(id)),
   "environments.rename": ({ id, name }) => Environments.use((environments) => environments.rename(id, name)),
-  "environments.reconnect": ({ id }) => Environments.use((environments) => environments.reconnect(id)),
+  "environments.reconnect": ({ id }) => Sandboxes.use((sandboxes) => sandboxes.reconnect(id)),
   "environments.confirmHost": ({ id, accepted }) =>
     Environments.use((environments) => environments.confirmHost(id, accepted)),
   "environments.repair": ({ id }) => Environments.use((environments) => environments.repair(id)),
@@ -681,7 +682,9 @@ const handlers: Handlers = {
     hub === undefined ? Devices.use((devices) => devices.checks()) : callHub(hub, "devices.checks", {}),
   "devices.hubs": () =>
     Environments.use((environments) => environments.list).pipe(
-      Effect.map(({ clouds }) => clouds.map(({ id, name, status }) => ({ id, name, status }))),
+      Effect.map(({ clouds }) =>
+        clouds.filter(({ status }) => !isSwitchedOff(status)).map(({ id, name, status }) => ({ id, name, status })),
+      ),
     ),
   "device.get": ({ threadId }) => Devices.use((devices) => devices.get(threadId)),
   "device.attach": ({ threadId, deviceId, client }) =>

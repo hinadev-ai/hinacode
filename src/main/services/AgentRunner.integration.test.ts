@@ -89,6 +89,7 @@ interface Probe {
   readonly snapshot: () => void
   readonly pauseSnapshot: () => void
   readonly pauseNextUpdate: () => { readonly reached: Promise<void>; readonly resume: () => void }
+  readonly pauseNextHistoryOf: (threadId: string) => { readonly reached: Promise<void>; readonly resume: () => void }
   readonly turnBase: () => Promise<string | null>
   readonly storedMessages: (threadId: string) => Promise<ReadonlyArray<Message>>
   readonly failNextInsert: (matches: (message: Message) => boolean) => void
@@ -160,6 +161,10 @@ const withPreparingThread = async (
   let holdInsertion = options.pauseInsertion ?? false
   let failingInsert: ((message: Message) => boolean) | undefined
   let holdSnapshot = options.pauseSnapshot ?? false
+  const historyHolds = new Map<
+    string,
+    { readonly reached: PromiseWithResolvers<void>; readonly resumed: PromiseWithResolvers<void> }
+  >()
   let updateHold:
     | { readonly reached: PromiseWithResolvers<void>; readonly resumed: PromiseWithResolvers<void> }
     | undefined
@@ -259,6 +264,12 @@ const withPreparingThread = async (
         const untilStopped = Stream.fromQueue(interruptions).pipe(
           Stream.takeUntil(({ type }) => type === "turn_failed"),
         )
+        if (input.prompt === "replies once stopped") {
+          return Stream.concat(
+            Stream.drain(untilStopped),
+            Stream.make<ReadonlyArray<AgentEvent>>({ type: "text_delta", text: "late reply" }, completed),
+          )
+        }
         if (input.prompt === "waits for Stop") return untilStopped
         if (input.prompt === "holds its start" || input.prompt === "holds its start, then fails") {
           opening.add(input.threadId)
@@ -528,6 +539,17 @@ const withPreparingThread = async (
             ),
             Layer.succeed(Messages.Messages, {
               ...messages,
+              list: (threadId) =>
+                Effect.gen(function* () {
+                  const listed = yield* messages.list(threadId)
+                  const hold = historyHolds.get(threadId)
+                  historyHolds.delete(threadId)
+                  if (hold !== undefined) {
+                    hold.reached.resolve()
+                    yield* Effect.promise(() => hold.resumed.promise)
+                  }
+                  return listed
+                }),
               insert: (message) =>
                 Effect.gen(function* () {
                   if (holdInsertion && message.role === "user") {
@@ -640,6 +662,11 @@ const withPreparingThread = async (
         pauseNextUpdate: () => {
           const hold = { reached: Promise.withResolvers<void>(), resumed: Promise.withResolvers<void>() }
           updateHold = hold
+          return { reached: hold.reached.promise, resume: () => hold.resumed.resolve() }
+        },
+        pauseNextHistoryOf: (threadId) => {
+          const hold = { reached: Promise.withResolvers<void>(), resumed: Promise.withResolvers<void>() }
+          historyHolds.set(threadId, hold)
           return { reached: hold.reached.promise, resume: () => hold.resumed.resolve() }
         },
         storedMessages: (threadId) => domainRuntime.runPromise(messages.list(threadId)),
@@ -1298,6 +1325,28 @@ it("forks a side chat from the last finished turn and hands it the running one",
     },
     { forkable: true },
   )
+})
+
+it("hands a side chat the whole reply when the turn ends while its history is read", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, turns, pauseNextHistoryOf }) => {
+    release()
+    await Effect.runPromise(runner.send(thread.id, "replies once stopped", []))
+    await vi.waitFor(() => expect(turns).toHaveLength(1))
+    const side = await Effect.runPromise(threads.sidechat(thread.id))
+    const readingForkPoint = pauseNextHistoryOf(thread.id)
+    const sent = Effect.runPromise(runner.send(side.id, "why?", []))
+    await readingForkPoint.reached
+    const readingUnseen = pauseNextHistoryOf(thread.id)
+    readingForkPoint.resume()
+    await readingUnseen.reached
+    await Effect.runPromise(runner.interrupt(thread.id))
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.isBusy(thread.id))).toBe(false))
+    readingUnseen.resume()
+    await sent
+    await vi.waitFor(() => expect(turns).toHaveLength(2))
+
+    expect(turns[1]!.input.prompt).toContain("late reply")
+  })
 })
 
 it("hands a recovered side chat its own conversation", async () => {

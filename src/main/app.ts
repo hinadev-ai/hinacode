@@ -20,6 +20,7 @@ import { answerAsksLayer } from "./environments/route.ts"
 import { hubClaimsLayer } from "./services/devices/hubClaims.ts"
 import * as Mcp from "./mcp/index.ts"
 import { memoryGuardLayer } from "./memoryGuard.ts"
+import { oneStartPerTurnLayer } from "./processStarts.ts"
 import * as RemoteAccess from "./remote/access.ts"
 import * as CliSocket from "./remote/cliSocket.ts"
 import * as Peers from "./remote/peers.ts"
@@ -82,6 +83,7 @@ import { RemoteFeature } from "../shared/remote.ts"
 import { devicesLayer } from "./services/devices/Devices.ts"
 import { makeIosDriver } from "./services/devices/ios.ts"
 import { simhelperSources } from "./services/devices/simhelperSources.ts"
+import { appendStall } from "./stallLog.ts"
 import { SpanLedger, traceLayer } from "./trace.ts"
 import { STALL_MS, watchdogLayer } from "./watchdog.ts"
 
@@ -176,7 +178,7 @@ export const threadStore = (
   userData: string,
   settings: Layer.Layer<Settings.Settings, never, NodeServices.NodeServices>,
 ) => {
-  const scratchRoot = join(userData, "scratch")
+  const scratchRoot = Scratch.scratchRootOf(userData)
   const chats = Layer.effectDiscard(Projects.Projects.use((projects) => projects.ensureChats(join(userData, "chats"))))
   return Layer.mergeAll(
     Threads.layer.pipe(
@@ -334,8 +336,8 @@ export const makeAppLayer = ({
     Layer.provideMerge(Layer.mergeAll(Git.layer, GitHub.layer, Favicons.layer)),
     Layer.provideMerge(makeEventsLayer(toWindows)),
     Layer.provide(Layer.mergeAll(Db.layer(join(userData, "hinacode.sqlite")), keyring)),
-    Layer.provide(NodeServices.layer),
-    Layer.provideMerge(watchdogLayer(spans)),
+    Layer.provide(Layer.provideMerge(oneStartPerTurnLayer, NodeServices.layer)),
+    Layer.provideMerge(watchdogLayer(spans, appendStall(join(userData, "stalls.ndjson")))),
     Layer.provideMerge(traceLayer(process.env["HINACODE_TRACE"], spans)),
   )
 }
