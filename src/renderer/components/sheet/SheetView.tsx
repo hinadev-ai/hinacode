@@ -171,6 +171,8 @@ const readRangeSelection = (sheet: FWorksheet | null | undefined): SheetSelectio
 const rowRange = (sheet: FWorksheet, row: number) => sheet.getRange(row, 0, 1, sheet.getMaxColumns()).getRange()
 const columnRange = (sheet: FWorksheet, column: number) => sheet.getRange(0, column, sheet.getMaxRows(), 1).getRange()
 
+const isDraggedShut = (pixels: number | undefined) => pixels !== undefined && Math.round(pixels) === 0
+
 const syncLayout = (univerAPI: FUniver, sheet: FWorksheet, tab: SheetTab, current: SheetTab | undefined) => {
   // FIXME: hideRows and hideColumns also move the user's selection, so run the mutations they wrap
   const setHidden = (id: string, ranges: ReadonlyArray<IRange>) => {
@@ -190,8 +192,8 @@ const syncLayout = (univerAPI: FUniver, sheet: FWorksheet, tab: SheetTab, curren
 
   const worksheet = sheet.getSheet()
   const { defaultColumnWidth, defaultRowHeight } = worksheet.getConfig()
-  const draggedShutColumns = (current?.hiddenColumns ?? []).filter(
-    (column) => worksheet.getColumnManager().getColumn(column)?.w === 0,
+  const draggedShutColumns = (current?.hiddenColumns ?? []).filter((column) =>
+    isDraggedShut(worksheet.getColumnManager().getColumn(column)?.w),
   )
   for (const column of [...Object.keys(current?.widths ?? {}), ...draggedShutColumns]) {
     if (tab.widths?.[column] === undefined) sheet.setColumnWidth(Number(column), defaultColumnWidth)
@@ -199,7 +201,9 @@ const syncLayout = (univerAPI: FUniver, sheet: FWorksheet, tab: SheetTab, curren
   for (const [column, width] of Object.entries(tab.widths ?? {})) {
     if (current?.widths?.[column] !== width) sheet.setColumnWidth(Number(column), width)
   }
-  const draggedShutRows = (current?.hiddenRows ?? []).filter((row) => worksheet.getRowManager().getRow(row)?.h === 0)
+  const draggedShutRows = (current?.hiddenRows ?? []).filter((row) =>
+    isDraggedShut(worksheet.getRowManager().getRow(row)?.h),
+  )
   for (const row of [...Object.keys(current?.heights ?? {}), ...draggedShutRows]) {
     if (tab.heights?.[row] !== undefined) continue
     sheet.setRowHeightsForced(Number(row), 1, defaultRowHeight)
