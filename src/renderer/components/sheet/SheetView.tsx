@@ -14,6 +14,7 @@ import {
   createUniver,
   type FUniver,
   type ICellData,
+  type IRange,
   IContextService,
   IUniverInstanceService,
   mergeLocales,
@@ -167,46 +168,49 @@ const readRangeSelection = (sheet: FWorksheet | null | undefined): SheetSelectio
   return { rangeLabel, formulaValue, format, frozenRows: freeze.ySplit }
 }
 
-const hiddenAxes = {
-  row: {
-    hide: "sheet.mutation.set-row-hidden",
-    show: "sheet.mutation.set-row-visible",
-    rangeAt: (sheet: FWorksheet, index: number) => sheet.getRange(index, 0, 1, sheet.getMaxColumns()).getRange(),
-  },
-  column: {
-    hide: "sheet.mutation.set-col-hidden",
-    show: "sheet.mutation.set-col-visible",
-    rangeAt: (sheet: FWorksheet, index: number) => sheet.getRange(0, index, sheet.getMaxRows(), 1).getRange(),
-  },
-}
+const rowRange = (sheet: FWorksheet, row: number) => sheet.getRange(row, 0, 1, sheet.getMaxColumns()).getRange()
+const columnRange = (sheet: FWorksheet, column: number) => sheet.getRange(0, column, sheet.getMaxRows(), 1).getRange()
 
-const syncHidden = (
-  univerAPI: FUniver,
-  sheet: FWorksheet,
-  axis: keyof typeof hiddenAxes,
-  hidden: ReadonlyArray<number> = [],
-  current: ReadonlyArray<number> = [],
-) => {
-  const { hide, show, rangeAt } = hiddenAxes[axis]
-  const wanted = new Set(hidden)
-  const existing = new Set(current)
+const syncLayout = (univerAPI: FUniver, sheet: FWorksheet, tab: SheetTab, current: SheetTab | undefined) => {
   // FIXME: hideRows and hideColumns also move the user's selection, so run the mutations they wrap
-  const apply = (id: string, indexes: ReadonlyArray<number>) => {
-    if (indexes.length === 0) return
+  const setHidden = (id: string, ranges: ReadonlyArray<IRange>) => {
+    if (ranges.length === 0) return
     univerAPI.syncExecuteCommand(id, {
       unitId: sheet.getWorkbook().getUnitId(),
       subUnitId: sheet.getSheetId(),
-      ranges: indexes.map((index) => rangeAt(sheet, index)),
+      ranges,
     })
   }
-  apply(
-    hide,
-    hidden.filter((index) => !existing.has(index)),
+  const rowsIn = (rows: ReadonlyArray<number> = []) => rows.map((row) => rowRange(sheet, row))
+  const columnsIn = (columns: ReadonlyArray<number> = []) => columns.map((column) => columnRange(sheet, column))
+
+  // FIXME: Univer ignores the width of a hidden column, so show everything while sizes change
+  setHidden("sheet.mutation.set-row-visible", rowsIn(current?.hiddenRows))
+  setHidden("sheet.mutation.set-col-visible", columnsIn(current?.hiddenColumns))
+
+  const worksheet = sheet.getSheet()
+  const { defaultColumnWidth, defaultRowHeight } = worksheet.getConfig()
+  const draggedShutColumns = (current?.hiddenColumns ?? []).filter(
+    (column) => worksheet.getColumnManager().getColumn(column)?.w === 0,
   )
-  apply(
-    show,
-    current.filter((index) => !wanted.has(index)),
-  )
+  for (const column of [...Object.keys(current?.widths ?? {}), ...draggedShutColumns]) {
+    if (tab.widths?.[column] === undefined) sheet.setColumnWidth(Number(column), defaultColumnWidth)
+  }
+  for (const [column, width] of Object.entries(tab.widths ?? {})) {
+    if (current?.widths?.[column] !== width) sheet.setColumnWidth(Number(column), width)
+  }
+  const draggedShutRows = (current?.hiddenRows ?? []).filter((row) => worksheet.getRowManager().getRow(row)?.h === 0)
+  for (const row of [...Object.keys(current?.heights ?? {}), ...draggedShutRows]) {
+    if (tab.heights?.[row] !== undefined) continue
+    sheet.setRowHeightsForced(Number(row), 1, defaultRowHeight)
+    sheet.setRowAutoHeight(Number(row), 1)
+  }
+  for (const [row, height] of Object.entries(tab.heights ?? {})) {
+    if (current?.heights?.[row] !== height) sheet.setRowHeightsForced(Number(row), 1, height)
+  }
+
+  setHidden("sheet.mutation.set-row-hidden", rowsIn(tab.hiddenRows))
+  setHidden("sheet.mutation.set-col-hidden", columnsIn(tab.hiddenColumns))
 }
 
 const syncTabIntoUniver = (univerAPI: FUniver, sheet: FWorksheet, tab: SheetTab, current: SheetTab | undefined) => {
@@ -224,23 +228,7 @@ const syncTabIntoUniver = (univerAPI: FUniver, sheet: FWorksheet, tab: SheetTab,
   }
   if (Object.keys(updates).length > 0) sheet.getRange(0, 0).setValues(updates)
 
-  for (const [column, width] of Object.entries(tab.widths ?? {})) {
-    if (current?.widths?.[column] !== width) sheet.setColumnWidth(Number(column), width)
-  }
-  const { defaultColumnWidth, defaultRowHeight } = sheet.getSheet().getConfig()
-  for (const column of Object.keys(current?.widths ?? {})) {
-    if (tab.widths?.[column] === undefined) sheet.setColumnWidth(Number(column), defaultColumnWidth)
-  }
-  for (const [row, height] of Object.entries(tab.heights ?? {})) {
-    if (current?.heights?.[row] !== height) sheet.setRowHeightsForced(Number(row), 1, height)
-  }
-  for (const row of Object.keys(current?.heights ?? {})) {
-    if (tab.heights?.[row] !== undefined) continue
-    sheet.setRowHeightsForced(Number(row), 1, defaultRowHeight)
-    sheet.setRowAutoHeight(Number(row), 1)
-  }
-  syncHidden(univerAPI, sheet, "row", tab.hiddenRows, current?.hiddenRows)
-  syncHidden(univerAPI, sheet, "column", tab.hiddenColumns, current?.hiddenColumns)
+  syncLayout(univerAPI, sheet, tab, current)
   const { xSplit, ySplit } = sheet.getFreeze()
   const freeze = univerFreeze(tab)
   if (xSplit !== freeze.xSplit || ySplit !== freeze.ySplit) sheet.setFreeze(freeze)

@@ -242,7 +242,9 @@ export const univerFreeze = (tab: SheetTab) => ({
 export const univerSize = (tab: SheetTab) => {
   const { rows, columns } = tabBounds(tab)
   const pastLast = (sizes: SheetTab["widths"], hidden: ReadonlyArray<number> = []) =>
-    [...Object.keys(sizes ?? {}).map(Number), ...hidden].reduce((end, index) => Math.max(end, index + 1), 0)
+    [...Object.keys(sizes ?? {}).map(Number), ...hidden]
+      .filter(Number.isInteger)
+      .reduce((end, index) => Math.max(end, index + 1), 0)
   return {
     rowCount: Math.max(MIN_ROWS, rows + EXTRA_ROWS, pastLast(tab.heights, tab.hiddenRows)),
     columnCount: Math.max(MIN_COLUMNS, columns + EXTRA_COLUMNS, pastLast(tab.widths, tab.hiddenColumns)),
