@@ -20,6 +20,7 @@ import { answerAsksLayer } from "./environments/route.ts"
 import { hubClaimsLayer } from "./services/devices/hubClaims.ts"
 import * as Mcp from "./mcp/index.ts"
 import { memoryGuardLayer } from "./memoryGuard.ts"
+import { oneStartPerTurnLayer } from "./processStarts.ts"
 import * as RemoteAccess from "./remote/access.ts"
 import * as CliSocket from "./remote/cliSocket.ts"
 import * as Peers from "./remote/peers.ts"
@@ -334,7 +335,7 @@ export const makeAppLayer = ({
     Layer.provideMerge(Layer.mergeAll(Git.layer, GitHub.layer, Favicons.layer)),
     Layer.provideMerge(makeEventsLayer(toWindows)),
     Layer.provide(Layer.mergeAll(Db.layer(join(userData, "hinacode.sqlite")), keyring)),
-    Layer.provide(NodeServices.layer),
+    Layer.provide(Layer.provideMerge(oneStartPerTurnLayer, NodeServices.layer)),
     Layer.provideMerge(watchdogLayer(spans)),
     Layer.provideMerge(traceLayer(process.env["HINACODE_TRACE"], spans)),
   )
