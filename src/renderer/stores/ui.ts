@@ -145,6 +145,7 @@ export interface UiState {
   readonly pickerRequest: { readonly picker: ComposerPicker; readonly inSidechat: boolean } | null
   readonly addProjectOpen: boolean
   readonly resourcesOpen: boolean
+  readonly updateOpen: boolean
   readonly usageOpen: boolean
   readonly shortcutsOpen: boolean
   readonly shortcutsOpenCount: number
@@ -181,6 +182,7 @@ export interface UiState {
   readonly requestPicker: (picker: ComposerPicker) => void
   readonly setAddProjectOpen: (open: boolean, environment?: EnvironmentId) => void
   readonly setResourcesOpen: (open: boolean) => void
+  readonly setUpdateOpen: (open: boolean) => void
   readonly setUsageOpen: (open: boolean) => void
   readonly setShortcutsOpen: (open: boolean) => void
   readonly setSnoozeThreadId: (threadId: string | null) => void
@@ -290,6 +292,7 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
   pickerRequest: null,
   addProjectOpen: false,
   resourcesOpen: false,
+  updateOpen: false,
   usageOpen: false,
   shortcutsOpen: false,
   shortcutsOpenCount: 0,
@@ -378,6 +381,7 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
     set({ addProjectOpen, addProjectEnvironment: environment })
   },
   setResourcesOpen: (resourcesOpen) => set({ resourcesOpen, ...(resourcesOpen && revealSidebar()) }),
+  setUpdateOpen: (updateOpen) => set({ updateOpen, ...(updateOpen && revealSidebar()) }),
   setUsageOpen: (usageOpen) => set({ usageOpen, ...(usageOpen && revealSidebar()) }),
   setShortcutsOpen: (shortcutsOpen) => {
     if (shortcutsOpen) rememberOpener()

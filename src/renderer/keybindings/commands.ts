@@ -25,6 +25,7 @@ import { useLocale } from "../stores/locale.ts"
 import { adjacent, selectThreadTabs, shownSurface, usePanelTabs } from "../stores/panelTabs.ts"
 import { useTerminals } from "../stores/terminals.ts"
 import { isStartedByBot, selectProjectThreads, selectThreadsStartedByBot, useThreads } from "../stores/threads.ts"
+import { openAppUpdate } from "../lib/openAppUpdate.ts"
 import { selectSidePanelShown, selectSidePanelView, type SidePanelViewId, useUi } from "../stores/ui.ts"
 import { activeTabOf, navigateToTab, useWorkspaceTabs } from "../stores/workspaceTabs.ts"
 
@@ -786,7 +787,7 @@ export const commands = [
     section: "settings",
     defaultKeys: "",
     title: m.update_check,
-    run: () => void callPromise("updates.check", undefined),
+    run: openAppUpdate,
   },
 ] as const satisfies ReadonlyArray<Command>
 
