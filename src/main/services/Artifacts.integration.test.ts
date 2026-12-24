@@ -1,4 +1,5 @@
 import { mkdtempSync } from "node:fs"
+import { writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "@effect/vitest"
@@ -344,6 +345,63 @@ describe("Artifacts", () => {
         elementCount: 3,
       })
       expect(boardPreview.kind === "whiteboard" ? boardPreview.boxes.length : 0).toBe(3)
+      expect(missing._tag).toBe("NotFoundError")
+    }),
+  )
+
+  it.effect("creates, reads, saves with conflict detection, previews, and imports sheets", () =>
+    Effect.gen(function* () {
+      const root = mkdtempSync(join(tmpdir(), "kk-artifacts-"))
+      const csvPath = join(root, "sales.csv")
+      yield* Effect.promise(() => writeFile(csvPath, "Region,Sales\nTokyo,1200\nOsaka,900\n", "utf8"))
+
+      const [created, read, saved, stale, preview, imported, missing] = yield* withArtifacts(root, () =>
+        Artifacts.use((artifacts) =>
+          Effect.gen(function* () {
+            const sheet = yield* artifacts.createSheet({ threadId: "t-1", title: "Budget" })
+            const current = yield* artifacts.readSheet(sheet.id)
+            const nextWorkbook = {
+              tabs: [
+                {
+                  id: "sheet1",
+                  name: "Sheet 1",
+                  cells: {
+                    A1: { input: "Item" },
+                    B1: { input: 500 },
+                  },
+                },
+              ],
+              activeTab: "sheet1",
+            }
+            const firstSave = yield* artifacts.saveSheet({
+              id: sheet.id,
+              baseRevision: current.revision,
+              workbook: nextWorkbook,
+            })
+            const conflictSave = yield* artifacts.saveSheet({
+              id: sheet.id,
+              baseRevision: current.revision,
+              workbook: current.workbook,
+            })
+            const sheetPreview = yield* artifacts.artifactPreview(sheet.id, "light")
+            const importedSheet = yield* artifacts.importSheet({ threadId: "t-1", source: { path: csvPath } })
+            const gone = yield* Effect.flip(artifacts.readSheet("missing-sheet"))
+            return [sheet, current, firstSave, conflictSave, sheetPreview, importedSheet, gone] as const
+          }),
+        ),
+      )
+
+      expect(created.kind).toBe("sheet")
+      expect(read.revision).toBe(1)
+      expect(saved).toEqual({ type: "saved", version: 1, revision: 2 })
+      expect(stale).toMatchObject({ type: "conflict", revision: 2 })
+      expect(preview).toEqual({
+        kind: "sheet",
+        tabs: [{ name: "Sheet 1", rows: 1, columns: 2 }],
+        sample: [["Item", "500"]],
+      })
+      expect(imported.kind).toBe("sheet")
+      expect(imported.title).toBe("sales")
       expect(missing._tag).toBe("NotFoundError")
     }),
   )

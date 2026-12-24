@@ -78,6 +78,27 @@ export function ArtifactThumbnail({
             <Box key={index} box={box} color={theme.text} />
           ))}
         </Svg>
+      ) : preview?.kind === "sheet" && preview.sample.length > 0 ? (
+        <Svg width="100%" height="100%" viewBox="0 0 100 62.5">
+          <Rect x={6} y={6} width={88} height={10} rx={1.5} fill={theme.text} fillOpacity={0.12} />
+          <Rect x={6} y={6} width={88} height={50.5} rx={2} fill="none" stroke={theme.text} strokeOpacity={0.18} strokeWidth={0.8} />
+          {preview.sample.slice(0, 5).map((row, rowIndex) =>
+            row.slice(0, 4).map((value, colIndex) =>
+              value === "" ? null : (
+                <Rect
+                  key={`${rowIndex}-${colIndex}`}
+                  x={8 + colIndex * 22}
+                  y={9.5 + rowIndex * 10}
+                  width={Math.min(18, Math.max(5, value.length * 1.5))}
+                  height={2.4}
+                  rx={1}
+                  fill={theme.text}
+                  fillOpacity={rowIndex === 0 ? 0.55 : 0.3}
+                />
+              ),
+            ),
+          )}
+        </Svg>
       ) : (
         !loading && <Icon name={artifactKinds[kind].icon} size={20} color={theme.textMuted} />
       )}

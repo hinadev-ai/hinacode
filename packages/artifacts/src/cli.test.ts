@@ -28,6 +28,7 @@ test("the stdio MCP server publishes into $HINACODE_ARTIFACTS", async () => {
     "list_artifacts",
     "publish_artifact",
     "publish_document",
+    "publish_sheet",
     "publish_whiteboard",
     "read_artifact",
     "read_artifact_data",

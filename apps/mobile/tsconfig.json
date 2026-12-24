@@ -9,6 +9,7 @@
       "@/*": ["./src/*"],
       "@shared/*": ["../../src/shared/*"],
       "@hinacode/icons": ["../../packages/icons/src/index.ts"],
+      "@hinacode/artifacts/sheet-model": ["../../packages/artifacts/src/sheetModel.ts"],
       "@hinacode/composer-editor": ["../../packages/composer-editor/src/index.ts"],
       "@hinacode/perf-frames": ["../../packages/perf-frames/src/index.ts"],
       "@hinacode/document-view": ["../../packages/document-view/src/index.ts"],

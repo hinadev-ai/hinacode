@@ -111,6 +111,24 @@ function Anchor({
         </button>
       )
     }
+    case "cells": {
+      const label = (
+        <p className="font-mono text-xs text-muted-foreground">
+          {anchor.tab}!{anchor.range}
+        </p>
+      )
+      if (onShow === undefined) return label
+      return (
+        <button
+          type="button"
+          title={m.comments_show_cells()}
+          onClick={onShow}
+          className="rounded-sm text-start outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {label}
+        </button>
+      )
+    }
     case "text": {
       const quote = (
         <blockquote className="line-clamp-3 border-s-2 border-attention/60 ps-2 text-start text-xs whitespace-pre-wrap text-muted-foreground">

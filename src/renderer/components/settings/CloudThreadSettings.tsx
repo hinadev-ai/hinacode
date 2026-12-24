@@ -16,6 +16,7 @@ import {
   boatSizeItems,
   type ConfiguredBoatOptions,
   isBoatSize,
+  isSnapshotMissing,
   PlainSelect,
   snapshotItems,
 } from "../BoatSpecFields.tsx"
@@ -86,8 +87,8 @@ function CloudThreadFields({ options }: { options: ConfiguredBoatOptions }) {
           <PlainSelect
             id="cloud-threads-from"
             className={CONTROL}
-            isInvalid={snapshot !== null && !options.snapshots.includes(snapshot)}
-            items={snapshotItems(options, snapshot ?? "")}
+            isInvalid={isSnapshotMissing(options.snapshots, snapshot ?? "")}
+            items={snapshotItems(options.snapshots, snapshot ?? "")}
             value={snapshot ?? ""}
             onChange={(name) => save({ snapshot: name || null })}
           />

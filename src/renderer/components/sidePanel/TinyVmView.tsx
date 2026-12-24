@@ -2,6 +2,7 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
 import { type DragEvent, lazy, type ReactNode, Suspense, useRef, useState, useTransition } from "react"
+import type { RpcRequest } from "../../../shared/contract.ts"
 import type { Thread, ThreadVm, VmControl, VmTemplate } from "../../../shared/domain.ts"
 import { useThreadEnvironment } from "../../lib/environments.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
@@ -10,6 +11,7 @@ import { inBrowser } from "../../lib/runtime.ts"
 import { useSettings } from "../../lib/settings.ts"
 import { m } from "../../paraglide/messages.js"
 import { useUi } from "../../stores/ui.ts"
+import { isSnapshotMissing, PlainSelect, snapshotItems } from "../BoatSpecFields.tsx"
 import { ChordKeys } from "../ChordKeys.tsx"
 import { HoldToConfirmButton } from "../HoldToConfirmButton.tsx"
 import { Button } from "../ui/button.tsx"
@@ -72,7 +74,7 @@ export function TinyVmView({ thread }: { thread: Thread }) {
     <div className="flex min-h-0 flex-1 flex-col">
       {AsyncResult.builder(vm)
         .onInitial(() => null)
-        .onSuccess((state) => <VmState threadId={thread.id} vm={state} />)
+        .onSuccess((state) => <VmState key={thread.id} threadId={thread.id} vm={state} />)
         .onError((cause) => <Failure message={errorMessage(cause)} retry={m.sidebar_retry()} onRetry={refresh} />)
         .orElse(() => null)}
     </div>
@@ -194,13 +196,22 @@ export function VmTemplateSelect({ id, templates, value, onChange, className }: 
   )
 }
 
+type VmStartPick = Omit<RpcRequest<"vm.start">, "threadId">
+
 function VmState({ threadId, vm }: { threadId: string; vm: ThreadVm }) {
   const { pending, error, run } = useVmAction()
-  const start = () => run(() => callPromise("vm.start", { threadId }))
+  const [pick, setPick] = useState<VmStartPick>({})
+  const start = () => run(() => callPromise("vm.start", { threadId, ...pick }))
+
+  const pickers = <VmPickers threadId={threadId} pick={pick} onPick={(next) => setPick({ ...pick, ...next })} />
 
   switch (vm.status) {
     case "none":
-      return <NoVm threadId={threadId} />
+      return (
+        <NoVm threadId={threadId} pending={pending} error={error} onStart={start}>
+          {pickers}
+        </NoVm>
+      )
     case "starting":
       return <Spinner label={m.vm_starting()} />
     case "failed":
@@ -211,25 +222,92 @@ function VmState({ threadId, vm }: { threadId: string; vm: ThreadVm }) {
           retry={m.vm_retry()}
           pending={pending}
           onRetry={start}
-        />
+        >
+          {pickers}
+        </Failure>
       )
     case "running":
       return <Running threadId={threadId} vm={vm} />
   }
 }
 
-function NoVm({ threadId }: { threadId: string }) {
-  const { pending, error, run } = useVmAction()
+function VmPickers({
+  threadId,
+  pick,
+  onPick,
+}: {
+  threadId: string
+  pick: VmStartPick
+  onPick: (next: VmStartPick) => void
+}) {
   const environment = useThreadEnvironment(threadId)
   const { experimental } = useSettings(environment)
   const host = useAtomValue(vmHostAtom(environment))
-  const [picked, setPicked] = useState<string | null>(null)
-  const templates =
+  const connected =
     AsyncResult.isSuccess(host) &&
     host.value.status === "connected" &&
     host.value.provider === experimental.tinyVmProvider
-      ? host.value.templates
-      : []
+      ? host.value
+      : null
+  const templates = connected?.templates ?? []
+  const snapshots = connected?.snapshots ?? null
+  const isBoat = experimental.tinyVmProvider === "boat"
+  const template = pick.template ?? (isBoat ? experimental.tinyVmBoatSize : experimental.tinyVmTemplate)
+  const savedSnapshot = isBoat ? experimental.tinyVmBoatSnapshot : null
+  const snapshot = (pick.snapshot === undefined ? savedSnapshot : pick.snapshot) ?? ""
+
+  return (
+    <>
+      {templates.length > 1 && (
+        <div className="flex w-56 flex-col gap-1.5 text-left">
+          <label htmlFor={`vm-template-${threadId}`} className="text-xs text-muted-foreground">
+            {m.vm_template_label()}
+          </label>
+          <VmTemplateSelect
+            id={`vm-template-${threadId}`}
+            templates={templates}
+            value={template}
+            onChange={(name) => onPick({ template: name })}
+            className="w-full"
+          />
+        </div>
+      )}
+      {((snapshots !== null && snapshots.length > 0) || savedSnapshot !== null) && (
+        <div className="flex w-56 flex-col gap-1.5 text-left">
+          <label htmlFor={`vm-snapshot-${threadId}`} className="text-xs text-muted-foreground">
+            {m.vm_snapshot_label()}
+          </label>
+          <PlainSelect
+            id={`vm-snapshot-${threadId}`}
+            items={snapshotItems(snapshots, snapshot)}
+            value={snapshot}
+            isInvalid={isSnapshotMissing(snapshots, snapshot)}
+            onChange={(name) => onPick({ snapshot: name || null })}
+            className="w-full"
+          />
+          <p className="text-xs text-pretty text-muted-foreground">{m.vm_snapshot_resume_note()}</p>
+        </div>
+      )}
+    </>
+  )
+}
+
+function NoVm({
+  threadId,
+  pending,
+  error,
+  onStart,
+  children,
+}: {
+  threadId: string
+  pending: boolean
+  error: string | null
+  onStart: () => void
+  children: ReactNode
+}) {
+  const environment = useThreadEnvironment(threadId)
+  const { experimental } = useSettings(environment)
+  const host = useAtomValue(vmHostAtom(environment))
   const hostProblem =
     AsyncResult.isSuccess(host) && host.value.provider === experimental.tinyVmProvider
       ? host.value.status === "notConfigured"
@@ -240,10 +318,6 @@ function NoVm({ threadId }: { threadId: string }) {
           ? m.settings_tiny_vm_unreachable({ url: host.value.url, message: host.value.message })
           : null
       : null
-  const template =
-    picked ?? (experimental.tinyVmProvider === "boat" ? experimental.tinyVmBoatSize : experimental.tinyVmTemplate)
-  const start = () => run(() => callPromise("vm.start", { threadId, template }))
-
   return (
     <Centered>
       <ComputerIcon aria-hidden className="size-6 text-muted-foreground" />
@@ -257,22 +331,9 @@ function NoVm({ threadId }: { threadId: string }) {
           </p>
         )}
       </div>
-      {templates.length > 1 && (
-        <div className="flex w-56 flex-col gap-1.5 text-left">
-          <label htmlFor={`vm-template-${threadId}`} className="text-xs text-muted-foreground">
-            {m.vm_template_label()}
-          </label>
-          <VmTemplateSelect
-            id={`vm-template-${threadId}`}
-            templates={templates}
-            value={template}
-            onChange={setPicked}
-            className="w-full"
-          />
-        </div>
-      )}
+      {children}
       {hostProblem === null ? (
-        <Button variant="outline" size="sm" disabled={pending} onClick={start}>
+        <Button variant="outline" size="sm" disabled={pending} onClick={onStart}>
           {m.vm_start()}
         </Button>
       ) : (
@@ -479,6 +540,7 @@ export function Spinner({ label }: { label: string }) {
 }
 
 interface FailureProps {
+  readonly children?: ReactNode
   readonly title?: string
   readonly message: string
   readonly retry: string
@@ -486,7 +548,7 @@ interface FailureProps {
   readonly onRetry: () => void
 }
 
-function Failure({ title, message, retry, pending = false, onRetry }: FailureProps) {
+function Failure({ title, message, retry, pending = false, onRetry, children }: FailureProps) {
   return (
     <Centered>
       <WarningIcon aria-hidden className="size-6 text-destructive" />
@@ -494,6 +556,7 @@ function Failure({ title, message, retry, pending = false, onRetry }: FailurePro
         {title && <h3 className="text-sm font-medium">{title}</h3>}
         <p className="max-w-80 font-mono text-xs wrap-break-word text-muted-foreground">{message}</p>
       </div>
+      {children}
       <Button variant="outline" size="sm" disabled={pending} onClick={onRetry}>
         {retry}
       </Button>

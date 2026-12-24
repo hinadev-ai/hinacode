@@ -37,6 +37,7 @@ import {
   type ForwardedCall,
   type InvalidPairingUrl,
 } from "../Environments.ts"
+import { missingSnapshotMessage } from "../boat/Boat.ts"
 import { skillEntries } from "../boat/skills.ts"
 import { encodeTar } from "../tinyVm/tar.ts"
 import type { NotFoundError, PersistenceError } from "../errors.ts"
@@ -106,11 +107,6 @@ const createFrom = (settings: SandboxSettings): SandboxThread["create"] => ({
   monitoring: true,
   setupScript: "",
 })
-
-const missingSnapshot = (name: string, ready: ReadonlyArray<string>) =>
-  new SandboxMachineError({
-    message: `boat.dev has no ready snapshot named "${name}", so no sandbox was started. ${ready.length === 0 ? "The account has no ready snapshots." : `Ready snapshots: ${ready.join(", ")}.`} Pick another in Settings > Sandboxes.`,
-  })
 
 const decodeRemoteRelay = Schema.decodeUnknownOption(Schema.Struct({ relay: RelayStatus }))
 const decodeProject = Schema.decodeUnknownOption(Project)
@@ -232,7 +228,7 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         if (name === "" || name.startsWith(BOAT_SHARE_CODE_PREFIX)) return
         const found = yield* Effect.flatMap(hosts.boat, (host) => host.options)
         if (found.provider !== "boat" || !found.configured || found.snapshots.includes(name)) return
-        return yield* missingSnapshot(name, found.snapshots)
+        return yield* new SandboxMachineError({ message: missingSnapshotMessage(name, found.snapshots, "Sandboxes") })
       })
 
     const machineSandbox = (create: SandboxCreate) =>

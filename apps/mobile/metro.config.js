@@ -7,12 +7,13 @@ const messages = path.resolve(__dirname, "../../messages")
 const icons = path.resolve(__dirname, "../../packages/icons")
 const composerEditor = path.resolve(__dirname, "../../packages/composer-editor")
 const perfFrames = path.resolve(__dirname, "../../packages/perf-frames")
+const artifacts = path.resolve(__dirname, "../../packages/artifacts")
 const documentView = path.resolve(__dirname, "../../packages/document-view")
 
 // FIXME: Metro only resolves files inside a watched folder, and src/shared/document imports the root's patched Tiptap.
 const rootModules = path.resolve(__dirname, "../../node_modules")
 
-config.watchFolders = [shared, messages, icons, composerEditor, perfFrames, documentView, rootModules]
+config.watchFolders = [shared, messages, icons, composerEditor, perfFrames, documentView, artifacts, rootModules]
 config.resolver.nodeModulesPaths = [path.resolve(__dirname, "node_modules"), path.resolve(__dirname, "../../node_modules")]
 
 // FIXME: Metro would resolve `effect` for src/shared, and React for packages without node_modules, from the repo root and bundle a second copy.

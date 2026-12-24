@@ -279,6 +279,7 @@ export const actOnSandboxAtom = Atom.fn((input: RpcRequest<"sandboxes.act">) =>
 export const saveSandboxSnapshotAtom = Atom.fn((input: RpcRequest<"sandboxes.saveSnapshot">) =>
   call("sandboxes.saveSnapshot", input).pipe(
     Effect.tap(() => Atom.refresh(sandboxOptionsAtom(input.sandbox.provider))),
+    Effect.tap(() => Atom.refresh(vmHostAtom(null))),
   ),
 )
 

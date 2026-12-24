@@ -23,6 +23,8 @@ interface FakeBoat {
   readonly stops: () => number
   readonly commands: ReadonlyArray<string>
   readonly requests: Array<string>
+  readonly createBodies: ReadonlyArray<Record<string, unknown>>
+  readonly refuseSnapshots: () => void
   readonly setFailStop: (fail: boolean) => void
   readonly expireNextResume: () => void
 }
@@ -38,6 +40,8 @@ const startFakeBoat: Effect.Effect<FakeBoat, never, Scope.Scope> = Effect.gen(fu
   const files = new Map<string, Buffer>()
   const commands: Array<string> = []
   const requests: Array<string> = []
+  const createBodies: Array<Record<string, unknown>> = []
+  let snapshotsRefused = false
   const states = new Map<string, string>()
   let created = 0
   let resumes = 0
@@ -139,6 +143,7 @@ const startFakeBoat: Effect.Effect<FakeBoat, never, Scope.Scope> = Effect.gen(fu
       const bodyText = (await readBody(request)).toString()
       const body = bodyText === "" ? {} : (JSON.parse(bodyText) as Record<string, unknown>)
       if (request.method === "POST" && route === "/sandboxes") {
+        createBodies.push(body)
         created += 1
         const id = `bx_fake${String(created).padStart(4, "0")}`
         states.set(id, "ready")
@@ -158,6 +163,17 @@ const startFakeBoat: Effect.Effect<FakeBoat, never, Scope.Scope> = Effect.gen(fu
             state,
             labels: { hinacode: "1" },
           })),
+        })
+      }
+      if (request.method === "GET" && route === "/saved-snapshots") {
+        if (snapshotsRefused) return sendJson(response, 500, { ok: false, type: "sandbox.error" })
+        return sendJson(response, 200, {
+          ok: true,
+          snapshots: [
+            { name: "my-setup", status: "ready" },
+            { name: "other", status: "ready" },
+            { name: "wip", status: "saving" },
+          ],
         })
       }
       if (request.method === "GET" && route === "/limits") {
@@ -327,6 +343,10 @@ const startFakeBoat: Effect.Effect<FakeBoat, never, Scope.Scope> = Effect.gen(fu
     stops: () => stops,
     commands,
     requests,
+    createBodies,
+    refuseSnapshots: () => {
+      snapshotsRefused = true
+    },
     setFailStop: (fail) => {
       failStop = fail
     },
@@ -336,13 +356,18 @@ const startFakeBoat: Effect.Effect<FakeBoat, never, Scope.Scope> = Effect.gen(fu
   }
 })
 
-const makeRuntime = (fake: FakeBoat, dir: string, env: Readonly<Record<string, string>> = {}) =>
+const makeRuntime = (
+  fake: FakeBoat,
+  dir: string,
+  env: Readonly<Record<string, string>> = {},
+  tinyVmBoatSnapshot: string | null = null,
+) =>
   ManagedRuntime.make(
     Layer.unwrap(
       Effect.gen(function* () {
         const settings = yield* Settings.Settings
         yield* settings.set({
-          experimental: { ...defaultSettings.experimental, tinyVm: true, tinyVmProvider: "boat" },
+          experimental: { ...defaultSettings.experimental, tinyVm: true, tinyVmProvider: "boat", tinyVmBoatSnapshot },
         })
         const boat = Boat.layer({ BOAT_API_KEY: "test-key", BOAT_API_BASE: fake.url, ...env }).pipe(
           Layer.provide(Secrets.layer),
@@ -540,6 +565,86 @@ it.effect("concurrent starts keep every mapping, a failed stop keeps the VM, an 
         yield* Effect.promise(() => readFile(join(dir, "boat-sandboxes.json"), "utf8")),
       ) as Record<string, string>
       expect(nextMap["thread-1"]).toBe("bx_fake0003")
+    }),
+  ),
+)
+
+const withVm = (
+  snapshot: string | null,
+  env: Readonly<Record<string, string>>,
+  use: (
+    fake: FakeBoat,
+    run: <A, E>(effect: Effect.Effect<A, E, TinyVm>) => Effect.Effect<A>,
+  ) => Effect.Effect<void, never, Scope.Scope>,
+) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fake = yield* startFakeBoat
+      const dir = mkdtempSync(join(tmpdir(), "hinacode-boat-vm-snapshot-"))
+      const runtime = yield* Effect.acquireRelease(
+        Effect.sync(() => makeRuntime(fake, dir, env, snapshot)),
+        (value) => Effect.promise(() => value.dispose()),
+      )
+      yield* use(fake, (effect) => Effect.promise(() => runtime.runPromise(effect)))
+    }),
+  )
+
+it.effect("a new VM starts from the snapshot in settings, unless its start picks another or none", () =>
+  withVm("my-setup", {}, (fake, run) =>
+    Effect.gen(function* () {
+      expect(yield* run(TinyVm.use((vm) => vm.host))).toMatchObject({ snapshots: ["my-setup", "other"] })
+      yield* run(TinyVm.use((vm) => vm.start("thread-1")))
+      yield* run(TinyVm.use((vm) => vm.start("thread-2", { template: "large", snapshot: "other" })))
+      yield* run(TinyVm.use((vm) => vm.start("thread-3", { snapshot: null })))
+      expect(fake.createBodies.map(({ type, from }) => ({ type, from }))).toEqual([
+        { type: "default", from: "my-setup" },
+        { type: "large", from: "other" },
+        { type: "default", from: undefined },
+      ])
+    }),
+  ),
+)
+
+it.effect("a snapshot that is not ready fails the start by name and creates nothing", () =>
+  withVm("wip", {}, (fake, run) =>
+    Effect.gen(function* () {
+      const failed = yield* run(TinyVm.use((vm) => vm.start("thread-1")))
+      expect(failed).toMatchObject({ status: "failed" })
+      expect(failed.status === "failed" && failed.message).toContain(
+        'no ready snapshot named "wip", so no sandbox was started. Ready snapshots: my-setup, other. Pick another in Settings > Experimental.',
+      )
+      expect(fake.created()).toBe(0)
+    }),
+  ),
+)
+
+it.effect("a stopped VM resumes its own disk even after its snapshot is gone", () =>
+  withVm("my-setup", {}, (fake, run) =>
+    Effect.gen(function* () {
+      yield* run(TinyVm.use((vm) => vm.start("thread-1")))
+      yield* run(TinyVm.use((vm) => vm.stop("thread-1")))
+      expect(yield* run(TinyVm.use((vm) => vm.start("thread-1", { snapshot: "gone" })))).toMatchObject({
+        status: "running",
+        sandboxId: "bx_fake0001",
+      })
+      expect(fake.created()).toBe(1)
+    }),
+  ),
+)
+
+it.effect("the host stays connected and offers no snapshots when boat will not list them", () =>
+  withVm(null, {}, (fake, run) =>
+    Effect.gen(function* () {
+      fake.refuseSnapshots()
+      expect(yield* run(TinyVm.use((vm) => vm.host))).toMatchObject({ status: "connected", snapshots: null })
+    }),
+  ),
+)
+
+it.effect("inside a boat sandbox the host offers no snapshots, because the VM is that sandbox", () =>
+  withVm(null, { BOAT_ID: "bx_host" }, (_fake, run) =>
+    Effect.gen(function* () {
+      expect(yield* run(TinyVm.use((vm) => vm.host))).toMatchObject({ status: "connected", snapshots: null })
     }),
   ),
 )

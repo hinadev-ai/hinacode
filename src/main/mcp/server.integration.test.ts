@@ -749,7 +749,47 @@ layer(testLayer)("artifact tools", (it) => {
       expect(feedback?.comments[0]?.messages[0]?.author).toEqual({ kind: "agent", threadId: a })
 
       const invalid = yield* callAs(connection, "comment_on_artifact", { id, quote: "x", elements: ["api"], body: "?" })
-      expect(invalid).toMatchObject({ isError: true, text: "quote: Pass quote or elements, not both." })
+      expect(invalid).toMatchObject({ isError: true, text: "quote: Pass at most one of quote, elements, or cells." })
+    }),
+  )
+
+  it.effect("publish_sheet publishes, updates cells, and opens beside the thread when auto_open is set", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpCredentials
+      const { a } = yield* Seeded
+      const connection = yield* mcp.connectionFor(a)
+      const { store } = yield* Artifacts.Artifacts
+      pushes.length = 0
+
+      const published = yield* callAs(connection, "publish_sheet", {
+        title: "Q1 Plan",
+        auto_open: true,
+        tabs: [
+          {
+            id: "budget",
+            name: "Budget",
+            cells: { A1: { input: "Team" }, B1: { input: 42000 } },
+          },
+        ],
+      })
+      const id = /^Published sheet ([a-z0-9-]+) version 1: "Q1 Plan"\./.exec(published.text)?.[1]
+      expect(published.isError).toBe(false)
+      expect(id).toBeDefined()
+      expect(pushes.filter((push) => push.type === "artifact.opened")).toEqual([
+        { type: "artifact.opened", threadId: a, id },
+      ])
+
+      const commented = yield* callAs(connection, "comment_on_artifact", {
+        id,
+        cells: { tab: "Budget", range: "B1" },
+        body: "Verify Q1 budget.",
+      })
+      expect(commented).toMatchObject({
+        isError: false,
+        text: expect.stringMatching(/^Started comment c_\w+ on artifact /),
+      })
+      const feedback = yield* Effect.promise(() => store.feedback(id ?? ""))
+      expect(feedback?.comments[0]?.anchor).toEqual({ kind: "cells", tab: "Budget", range: "B1" })
     }),
   )
 
@@ -2513,7 +2553,7 @@ layer(testLayer)("tiny vm tools", (it) => {
       expect(started).toMatchObject({ status: "running", template: "browser" })
       expect(fake.createdTemplates.slice(before)).toStrictEqual(["browser"])
 
-      const overridden = yield* vm.start(b, "default")
+      const overridden = yield* vm.start(b, { template: "default" })
       expect(overridden).toMatchObject({ status: "running", template: "default" })
       expect(fake.createdTemplates.at(-1)).toBe("default")
 
