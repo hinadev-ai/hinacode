@@ -1,9 +1,11 @@
-import type { Artifact } from "../../shared/artifact.ts"
+import type { Artifact, SheetWorkbook } from "../../shared/artifact.ts"
 import { snapshotArtifactHtml } from "../../shared/artifactHtml.ts"
 import type { ArtifactSnapshot, SnapshotFile } from "../../shared/artifactShare.ts"
 import { parseArtifactTheme } from "../../shared/artifactTheme.ts"
 import { escapeText, themedDocumentHtml } from "../../shared/documentPrint.ts"
+import { cellDisplayText, formatAddress, tabBounds } from "@hinacode/artifacts/sheet-model"
 import { liveDocument, liveDocumentKey } from "../components/documentEditor/liveDocuments.ts"
+import { liveSheet, liveSheetKey } from "../components/sheet/liveSheets.ts"
 import { m } from "../paraglide/messages.js"
 import { blobFromDataUrl, readAsDataUrl } from "./dataUrl.ts"
 import { callPromise } from "./rpc.ts"
@@ -67,12 +69,56 @@ const whiteboardSnapshot = async (artifact: Artifact, theme: string): Promise<Ar
   return { title: artifact.title, entry: "index.html", files: [await htmlFile("index.html", html)] }
 }
 
+const renderSheetTables = (workbook: SheetWorkbook) =>
+  workbook.tabs
+    .map((tab) => {
+      const { rows, columns } = tabBounds(tab)
+      if (rows === 0 || columns === 0) {
+        return `<section><h2>${escapeText(tab.name)}</h2><p class="empty">Empty sheet</p></section>`
+      }
+      const trs: string[] = []
+      for (let row = 0; row < rows; row += 1) {
+        const tds: string[] = []
+        for (let column = 0; column < columns; column += 1) {
+          const cell = tab.cells[formatAddress(row, column)]
+          const tag = row === 0 && (tab.frozenRows ?? 0) > 0 ? "th" : "td"
+          const style: string[] = []
+          if (cell?.format?.bold) style.push("font-weight:600")
+          if (cell?.format?.italic) style.push("font-style:italic")
+          if (cell?.format?.align) style.push(`text-align:${cell.format.align}`)
+          const attr = style.length > 0 ? ` style="${style.join(";")}"` : ""
+          tds.push(`<${tag}${attr}>${escapeText(cellDisplayText(cell))}</${tag}>`)
+        }
+        trs.push(`<tr>${tds.join("")}</tr>`)
+      }
+      return `<section><h2>${escapeText(tab.name)}</h2><div class="wrap"><table><tbody>${trs.join("")}</tbody></table></div></section>`
+    })
+    .join("")
+
+const sheetSnapshot = async (artifact: Artifact, theme: string): Promise<ArtifactSnapshot> => {
+  const open = liveSheet(liveSheetKey(artifact.environmentId, artifact.id))
+  const workbook =
+    open !== undefined
+      ? open.workbook()
+      : (await callPromise("artifacts.readSheet", { id: artifact.id }, { environment: artifact.environmentId }))
+          .workbook
+  const dark = parseArtifactTheme(theme)?.scheme === "dark"
+  const bg = dark ? "#121212" : "#ffffff"
+  const fg = dark ? "#f4f4f5" : "#18181b"
+  const muted = dark ? "#27272a" : "#f4f4f5"
+  const border = dark ? "#3f3f46" : "#e4e4e7"
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${WHITEBOARD_POLICY}"><title>${escapeText(artifact.title)}</title><style>body{margin:0;padding:24px;background:${bg};color:${fg};font:13px/1.45 system-ui,sans-serif}h1{font-size:18px;margin:0 0 16px}h2{font-size:14px;margin:20px 0 8px}.wrap{overflow-x:auto}table{border-collapse:collapse;width:max-content;min-width:100%}th,td{border:1px solid ${border};padding:6px 10px;text-align:left;white-space:nowrap}th{background:${muted};font-weight:600}.empty{opacity:.6}</style></head><body><h1>${escapeText(artifact.title)}</h1>${renderSheetTables(workbook)}</body></html>`
+  return { title: artifact.title, entry: "index.html", files: [await htmlFile("index.html", html)] }
+}
+
 export const artifactSnapshot = (artifact: Artifact, theme: string) => {
   switch (artifact.kind) {
     case "document":
       return documentSnapshot(artifact, theme)
     case "whiteboard":
       return whiteboardSnapshot(artifact, theme)
+    case "sheet":
+      return sheetSnapshot(artifact, theme)
     default:
       return pageSnapshot(artifact, theme)
   }

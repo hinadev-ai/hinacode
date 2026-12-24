@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
+import { workbookToCsv, workbookToXlsx } from "@hinacode/artifacts"
 import { app, type BrowserWindow, dialog, net } from "electron"
 import { artifactUrl } from "../shared/channels.ts"
 import type { ArtifactExportRequest } from "../shared/artifact.ts"
@@ -15,6 +16,8 @@ const formats: Record<ExportFormat, { readonly extension: string; readonly name:
   pdf: { extension: "pdf", name: "PDF" },
   "document-pdf": { extension: "pdf", name: "PDF" },
   "document-markdown": { extension: "md", name: "Markdown" },
+  "sheet-xlsx": { extension: "xlsx", name: "Excel Workbook" },
+  "sheet-csv": { extension: "csv", name: "CSV" },
 }
 
 const exportFileName = (title: string, format: ExportFormat) =>
@@ -39,6 +42,12 @@ const renderDocumentPdf = async (title: string, body: string, theme: string) => 
 }
 
 const render = (request: ArtifactExportRequest) => {
+  if (request.format === "sheet-xlsx") {
+    return workbookToXlsx(request.workbook)
+  }
+  if (request.format === "sheet-csv") {
+    return workbookToCsv(request.workbook, request.tabId)
+  }
   if ("body" in request)
     return request.format === "document-pdf"
       ? renderDocumentPdf(request.title, request.body, request.theme)

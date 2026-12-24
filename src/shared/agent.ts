@@ -414,10 +414,13 @@ export const PUBLISH_DOCUMENT_TOOL = "publish_document"
 
 export const PUBLISH_WHITEBOARD_TOOL = "publish_whiteboard"
 
+export const PUBLISH_SHEET_TOOL = "publish_sheet"
+
 const kindOfPublishTool = new Map<string, ArtifactKind>([
   [PUBLISH_ARTIFACT_TOOL, "page"],
   [PUBLISH_DOCUMENT_TOOL, "document"],
   [PUBLISH_WHITEBOARD_TOOL, "whiteboard"],
+  [PUBLISH_SHEET_TOOL, "sheet"],
 ])
 
 export const publishedKind = (name: string) => kindOfPublishTool.get(ownToolName(name)) ?? null
@@ -428,14 +431,14 @@ export const isPublishDocumentTool = (name: string) => publishedKind(name) === "
 
 export const publishedArtifact = (result: string): { id: string; version: number } | null => {
   const [, id, version] =
-    /^Published (?:artifact|document|whiteboard) ([a-z0-9][a-z0-9-]*) version (\d+)/.exec(result) ?? []
+    /^Published (?:artifact|document|whiteboard|sheet) ([a-z0-9][a-z0-9-]*) version (\d+)/.exec(result) ?? []
   return id === undefined ? null : { id, version: Number(version) }
 }
 
 export const publishedArtifactId = (result: string) => publishedArtifact(result)?.id ?? null
 
 export const publishedTitle = (result: string) =>
-  /^Published (?:artifact|document|whiteboard) [a-z0-9][a-z0-9-]* version \d+: "(.*)"\./.exec(result)?.[1] ?? null
+  /^Published (?:artifact|document|whiteboard|sheet) [a-z0-9][a-z0-9-]* version \d+: "(.*)"\./.exec(result)?.[1] ?? null
 
 const textOfBlock = (block: unknown) =>
   typeof block === "object" && block !== null && Reflect.get(block, "type") === "text"

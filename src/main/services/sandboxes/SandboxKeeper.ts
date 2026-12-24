@@ -80,6 +80,8 @@ const contentOf = ({ id, kind = "page" }: Artifact): ReadonlyArray<ForwardedCall
       return [{ method: "artifacts.readDocument", payload: { id } }]
     case "whiteboard":
       return [{ method: "artifacts.readWhiteboard", payload: { id } }]
+    case "sheet":
+      return [{ method: "artifacts.readSheet", payload: { id } }]
   }
 }
 

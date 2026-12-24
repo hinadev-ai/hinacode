@@ -11,6 +11,9 @@ import {
   DataWriteResult,
   DocumentContent,
   DocumentSaveResult,
+  SheetContent,
+  SheetSaveResult,
+  SheetWorkbook,
   WhiteboardContent,
   WhiteboardSaveResult,
   WhiteboardScene,
@@ -222,6 +225,12 @@ const settingsPatch = <A>(settings: Schema.Codec<A, unknown> & { readonly fields
   ) as unknown as Schema.Codec<SettingsPatch<A>, SettingsPatch<A>>
 
 const rpc = <Req extends Schema.Top, Res extends Schema.Top>(request: Req, response: Res) => ({ request, response })
+
+export const FileSource = Schema.Union([
+  Schema.Struct({ path: Schema.String }),
+  Schema.Struct({ dataUrl: Schema.String, name: Schema.String }),
+])
+export type FileSource = typeof FileSource.Type
 
 export const RpcMethods = {
   "devices.list": rpc(Schema.Struct({ threadId: Schema.String }), DeviceHost),
@@ -960,10 +969,7 @@ export const RpcMethods = {
   "attachments.stage": rpc(
     Schema.Struct({
       threadId: Schema.String,
-      source: Schema.Union([
-        Schema.Struct({ path: Schema.String }),
-        Schema.Struct({ dataUrl: Schema.String, name: Schema.String }),
-      ]),
+      source: FileSource,
     }),
     Attachment,
   ),
@@ -1035,6 +1041,16 @@ export const RpcMethods = {
   "artifacts.saveWhiteboard": rpc(
     Schema.Struct({ id: Schema.String, baseRevision: Schema.Number, scene: WhiteboardScene }),
     WhiteboardSaveResult,
+  ),
+  "artifacts.createSheet": rpc(Schema.Struct({ threadId: Schema.String, title: Schema.String }), Artifact),
+  "artifacts.importSheet": rpc(
+    Schema.Struct({ threadId: Schema.String, source: FileSource, title: Schema.optionalKey(Schema.String) }),
+    Artifact,
+  ),
+  "artifacts.readSheet": rpc(Schema.Struct({ id: Schema.String }), SheetContent),
+  "artifacts.saveSheet": rpc(
+    Schema.Struct({ id: Schema.String, baseRevision: Schema.Number, workbook: SheetWorkbook }),
+    SheetSaveResult,
   ),
   "artifacts.feedback": rpc(Schema.Struct({ id: Schema.String }), ArtifactFeedback),
   "artifacts.readData": rpc(DataReadRequest, Schema.Array(ArtifactRecord)),
@@ -1381,6 +1397,10 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "artifacts.createWhiteboard": "mutation",
   "artifacts.readWhiteboard": "read",
   "artifacts.saveWhiteboard": "mutation",
+  "artifacts.createSheet": "mutation",
+  "artifacts.importSheet": "mutation",
+  "artifacts.readSheet": "read",
+  "artifacts.saveSheet": "mutation",
   "artifacts.feedback": "read",
   "artifacts.readData": "read",
   "artifacts.writeData": "mutation",

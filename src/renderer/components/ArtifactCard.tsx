@@ -64,7 +64,14 @@ const kindLabels = {
   page: m.artifact_card_page,
   document: m.artifact_card_document,
   whiteboard: m.artifact_card_whiteboard,
+  sheet: m.artifact_card_sheet,
 } satisfies Record<ArtifactKind, () => string>
+
+const sheetTabsSummary = (tabs: ReadonlyArray<{ readonly name: string }>) => {
+  const names = tabs.map((tab) => tab.name).filter((name) => name !== "")
+  if (names.length === 0) return null
+  return listFormat(getLocale()).format(names.slice(0, 3))
+}
 
 const cardContent = (call: ToolCall, result: string | null) => {
   const kind = publishedKind(call.name) ?? "page"
@@ -132,7 +139,9 @@ function CardFrame({
       ? preview.summary
       : preview?.kind === "document"
         ? (preview.outline.lede ?? sectionsLine(preview.outline.blocks))
-        : null)
+        : preview?.kind === "sheet"
+          ? sheetTabsSummary(preview.tabs)
+          : null)
 
   return (
     <button
