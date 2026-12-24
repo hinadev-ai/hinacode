@@ -1,0 +1,12 @@
+[data-sheet-grid] {
+  --univer-font-family: var(--font-sans);
+}
+
+[data-sheet-grid] .univer-workbench-container {
+  font-family: var(--font-sans);
+}
+
+[data-sheet-grid] .univer-app-layout-header,
+[data-sheet-grid] .univer-app-layout-footer {
+  display: none;
+}

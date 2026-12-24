@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react"
-import type { Artifact, WhiteboardScene } from "@shared/artifact.ts"
+import type { Artifact, SheetWorkbook, WhiteboardScene } from "@shared/artifact.ts"
 import type { ArtifactTheme } from "@shared/artifactTheme.ts"
+import { escapeText } from "@shared/documentPrint.ts"
+import { cellDisplayText, formatAddress, tabBounds } from "@hinacode/artifacts/sheet-model"
 import { Cause, Effect, Option } from "effect"
 import { AsyncResult, Atom } from "effect/reactivity"
 import { Stack, useLocalSearchParams } from "expo-router"
@@ -27,6 +29,7 @@ type Params = { id: string; artifactId: string; title?: string }
 type Viewable =
   | { readonly kind: "page"; readonly artifact: Artifact; readonly page: StagedPage }
   | { readonly kind: "whiteboard"; readonly artifact: Artifact; readonly scene: WhiteboardScene }
+  | { readonly kind: "sheet"; readonly artifact: Artifact; readonly workbook: SheetWorkbook }
 
 type LoadRequest = Parameters<NonNullable<ComponentProps<typeof WebView>["onShouldStartLoadWithRequest"]>>[0]
 
@@ -47,6 +50,10 @@ const viewableAtom = familyOf((id: string, server: string | null, _attempt: numb
       if (artifact.kind === "whiteboard") {
         const { scene } = yield* request("artifacts.readWhiteboard", { id }, options)
         return { kind: "whiteboard", artifact, scene } satisfies Viewable
+      }
+      if (artifact.kind === "sheet") {
+        const { workbook } = yield* request("artifacts.readSheet", { id }, options)
+        return { kind: "sheet", artifact, workbook } satisfies Viewable
       }
       const page = yield* Effect.tryPromise({
         try: () => stagePage(artifact, options?.server),
@@ -166,6 +173,8 @@ function ArtifactBody({
         <Loading />
       ) : viewable.kind === "page" ? (
         <PageView page={viewable.page} title={title} />
+      ) : viewable.kind === "sheet" ? (
+        <SheetReadView workbook={viewable.workbook} title={title} />
       ) : (
         <WhiteboardView scene={viewable.scene} title={title} />
       )}
@@ -223,6 +232,49 @@ function WhiteboardView({ scene, title }: { scene: WhiteboardScene; title: strin
       testID="artifact-whiteboard"
       accessibilityLabel={title}
       source={{ html: whiteboardHtml(drawing, scheme) }}
+      originWhitelist={["*"]}
+      javaScriptEnabled={false}
+      incognito
+      style={[styles.flex, { backgroundColor: theme.background }]}
+    />
+  )
+}
+
+const sheetHtml = (workbook: SheetWorkbook, scheme: Scheme) => {
+  const bg = scheme === "dark" ? "#121212" : "#ffffff"
+  const fg = scheme === "dark" ? "#f4f4f5" : "#18181b"
+  const headerBg = scheme === "dark" ? "#27272a" : "#f4f4f5"
+  const border = scheme === "dark" ? "#3f3f46" : "#e4e4e7"
+  const sections = workbook.tabs
+    .map((tab) => {
+      const { rows, columns } = tabBounds(tab)
+      if (rows === 0 || columns === 0) return `<h2>${escapeText(tab.name)}</h2><p class="empty">—</p>`
+      const trs: string[] = []
+      for (let row = 0; row < rows; row += 1) {
+        const tds: string[] = []
+        for (let column = 0; column < columns; column += 1) {
+          const cell = tab.cells[formatAddress(row, column)]
+          const tag = row === 0 && (tab.frozenRows ?? 0) > 0 ? "th" : "td"
+          tds.push(`<${tag}>${escapeText(cellDisplayText(cell))}</${tag}>`)
+        }
+        trs.push(`<tr>${tds.join("")}</tr>`)
+      }
+      return `<h2>${escapeText(tab.name)}</h2><div class="wrap"><table><tbody>${trs.join("")}</tbody></table></div>`
+    })
+    .join("")
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;padding:12px 16px 24px;background:${bg};color:${fg};font:13px/1.4 -apple-system,system-ui,sans-serif}h2{font-size:13px;font-weight:600;margin:16px 0 8px}h2:first-child{margin-top:0}.wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}table{border-collapse:collapse;min-width:100%}th,td{border:1px solid ${border};padding:6px 10px;text-align:left;white-space:nowrap}th{background:${headerBg};font-weight:600}.empty{opacity:.6}</style></head><body>${sections}</body></html>`
+}
+
+function SheetReadView({ workbook, title }: { workbook: SheetWorkbook; title: string }) {
+  const theme = useTheme()
+  const scheme = useScheme()
+  const hasCells = workbook.tabs.some((tab) => Object.keys(tab.cells).length > 0)
+  if (!hasCells) return <EmptyState icon="Table" title={copy("mobile_sheet_empty")} />
+  return (
+    <WebView
+      testID="artifact-sheet"
+      accessibilityLabel={title}
+      source={{ html: sheetHtml(workbook, scheme) }}
       originWhitelist={["*"]}
       javaScriptEnabled={false}
       incognito

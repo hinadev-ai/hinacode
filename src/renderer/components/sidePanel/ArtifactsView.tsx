@@ -39,8 +39,10 @@ import {
   CopyIcon,
   FileTextIcon,
   FlowIcon,
+  ImportIcon,
   PlusIcon,
   SearchIcon,
+  TableIcon,
   TrashIcon,
 } from "@hinacode/icons"
 import { useDrafts } from "../../stores/drafts.ts"
@@ -51,6 +53,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "../ui/conte
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu.tsx"
 import { SkeletonList } from "../ui/skeleton.tsx"
 import { liveDocument, liveDocumentKey } from "../documentEditor/liveDocuments.ts"
+import { liveSheet, liveSheetKey } from "../sheet/liveSheets.ts"
 import { Section, ViewBody } from "./Section.tsx"
 import { ArtifactKindIcon } from "./ArtifactKindIcon.tsx"
 import { ArtifactPageView } from "./ArtifactPageView.tsx"
@@ -64,6 +67,8 @@ const DocumentView = lazy(() =>
 const WhiteboardView = lazy(() =>
   import("../whiteboard/WhiteboardView.tsx").then((module) => ({ default: module.WhiteboardView })),
 )
+
+const SheetView = lazy(() => import("../sheet/SheetView.tsx").then((module) => ({ default: module.SheetView })))
 
 const noArtifacts: ReadonlyArray<Artifact> = []
 
@@ -245,6 +250,23 @@ function ExportMenu({ artifact }: { artifact: Artifact }) {
     const body = format === "document-pdf" ? await open.html() : open.markdown()
     return exportArtifact({ format, title: artifact.title, theme, body })
   }
+  const saveSheet = async (format: "sheet-xlsx" | "sheet-csv") => {
+    const open = liveSheet(liveSheetKey(artifact.environmentId, artifact.id))
+    const loaded =
+      open === undefined
+        ? await callPromise("artifacts.readSheet", { id: artifact.id }, { environment: artifact.environmentId }).catch(
+            (cause: unknown) => void toast.error(m.artifacts_export_failed({ message: errorMessage(cause) })),
+          )
+        : undefined
+    const workbook = open?.workbook() ?? loaded?.workbook
+    if (workbook === undefined) return
+    const tabId = open?.activeTabId() ?? workbook.activeTab
+    return exportArtifact(
+      format === "sheet-xlsx"
+        ? { format, title: artifact.title, workbook }
+        : { format, title: artifact.title, workbook, ...(tabId === undefined ? {} : { tabId }) },
+    )
+  }
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -264,6 +286,13 @@ function ExportMenu({ artifact }: { artifact: Artifact }) {
               {m.artifacts_export_pdf()}
             </DropdownMenuItem>
           </>
+        ) : artifact.kind === "sheet" ? (
+          <>
+            <DropdownMenuItem onClick={() => void saveSheet("sheet-xlsx")}>
+              {m.artifacts_export_xlsx()}
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => void saveSheet("sheet-csv")}>{m.artifacts_export_csv()}</DropdownMenuItem>
+          </>
         ) : (
           <>
             <DropdownMenuItem onClick={() => void save("html")}>{m.artifacts_export_html()}</DropdownMenuItem>
@@ -282,6 +311,9 @@ export function ArtifactsView({ thread }: { thread: Thread }) {
     return (
       <WhiteboardView key={`${selected.environmentId ?? ""}:${selected.id}`} threadId={thread.id} artifact={selected} />
     )
+  }
+  if (selected?.kind === "sheet") {
+    return <SheetView key={`${selected.environmentId ?? ""}:${selected.id}`} threadId={thread.id} artifact={selected} />
   }
   if (selected !== undefined && isDocument(selected)) {
     return (
@@ -310,6 +342,7 @@ const FILTER_OPTIONS: ReadonlyArray<readonly [ArtifactKindFilter, () => string]>
   ["page", m.artifacts_filter_page],
   ["document", m.artifacts_filter_document],
   ["whiteboard", m.artifacts_filter_whiteboard],
+  ["sheet", m.artifacts_filter_sheet],
 ]
 
 function ArtifactList({ threadId }: { threadId: string }) {
@@ -465,6 +498,18 @@ function NewArtifactMenu({ threadId }: { threadId: string }) {
       callPromise("artifacts.createWhiteboard", { threadId, title: m.whiteboard_untitled() }),
       m.whiteboard_create_failed,
     )
+  const createSheet = () =>
+    create(callPromise("artifacts.createSheet", { threadId, title: m.sheet_untitled() }), m.sheet_create_failed)
+  const importSheet = async () => {
+    try {
+      const paths = await callPromise("dialog.pickFiles", undefined)
+      const path = paths.find((candidate) => /\.(?:xlsx|csv)$/i.test(candidate))
+      if (path === undefined) return
+      await create(callPromise("artifacts.importSheet", { threadId, source: { path } }), m.sheet_import_failed)
+    } catch (cause) {
+      toast.error(m.sheet_import_failed({ message: errorMessage(cause) }))
+    }
+  }
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<Button variant="ghost" size="xs" />}>
@@ -480,6 +525,16 @@ function NewArtifactMenu({ threadId }: { threadId: string }) {
           <FlowIcon aria-hidden />
           {m.artifacts_new_whiteboard()}
         </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => void createSheet()}>
+          <TableIcon aria-hidden />
+          {m.artifacts_new_sheet()}
+        </DropdownMenuItem>
+        {!inBrowser() && (
+          <DropdownMenuItem onClick={() => void importSheet()}>
+            <ImportIcon aria-hidden />
+            {m.artifacts_import_sheet()}
+          </DropdownMenuItem>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -514,7 +569,13 @@ function ArtifactRow({ threadId, artifact }: { threadId: string; artifact: Artif
   const previewLoading = AsyncResult.isInitial(previewResult)
   const kind = artifactKindOf(artifact)
   const summary =
-    preview?.kind === "page" ? preview.summary : preview?.kind === "document" ? preview.outline.lede : null
+    preview?.kind === "page"
+      ? preview.summary
+      : preview?.kind === "document"
+        ? preview.outline.lede
+        : preview?.kind === "sheet"
+          ? preview.tabs.map((tab) => tab.name).join(", ") || null
+          : null
 
   const remove = async () => {
     try {

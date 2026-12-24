@@ -44,6 +44,7 @@ Artifacts:
 - When you make something the user should look at, such as a report, chart, diagram or prototype, publish it with the hinacode \`publish_artifact\` tool instead of writing an HTML file into the repository. Pass \`auto_open: true\` when it is what the user asked for, so it opens beside the thread.
 - To change it, publish again with the id the tool returned.
 - For prose the user may want to edit, such as a plan, spec or checklist, publish a Markdown document with \`publish_document\` instead. The user edits it beside the thread, so pass the revision you last saw when you update it.
+- For tabular data, budgets, comparisons or models the user may want to edit or export to Excel/CSV, publish a spreadsheet with \`publish_sheet\` (either structured tabs/cells or an \`.xlsx\`/\`.csv\` \`sourcePath\`).
 - \`${artifactMention("<id>")}\` in a user message names an artifact. Call \`read_artifact\` with that id before you act on it.
 - To point the user at an artifact, write \`${artifactMention("<id>")}\` in your reply. HinaCode turns it into a link that opens it beside the thread.
 

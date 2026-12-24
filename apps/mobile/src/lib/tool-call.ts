@@ -280,6 +280,7 @@ const toolIcons: Record<string, IconName> = {
   unwatch_pull_request: "RiGitPullRequestLine",
   publish_artifact: "Layout",
   publish_whiteboard: "Layout",
+  publish_sheet: "Table",
   list_artifacts: "Layout",
   read_artifact: "Layout",
   read_artifact_data: "Layout",

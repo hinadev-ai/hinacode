@@ -964,6 +964,7 @@ export const ExperimentalSettings = Schema.Struct({
   tinyVm: Schema.Boolean,
   tinyVmProvider: VmProvider.pipe(Schema.withDecodingDefaultKey(Effect.succeed(vmProviderBeforeTheChoice))),
   tinyVmBoatSize: BoatVmSize.pipe(Schema.withDecodingDefaultKey(Effect.succeed("default" as const))),
+  tinyVmBoatSnapshot: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   tinyVmTemplate: Schema.String,
   tinyVmProfile: Schema.Boolean,
   tinyVmEnv: Schema.Record(Schema.String, Schema.String),
@@ -1174,6 +1175,7 @@ export const defaultSettings: Settings = {
     tinyVm: false,
     tinyVmProvider: "boat",
     tinyVmBoatSize: "default",
+    tinyVmBoatSnapshot: null,
     tinyVmTemplate: "default",
     tinyVmProfile: false,
     devices: false,
@@ -1312,6 +1314,7 @@ export const VmHostStatus = Schema.Union([
     sandboxes: Schema.Number,
     maxSandboxes: Schema.Number,
     templates: Schema.Array(VmTemplate),
+    snapshots: Schema.NullOr(Schema.Array(Schema.String)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   }),
   Schema.Struct({ status: Schema.Literal("notConfigured"), provider: VmProvider }),
   Schema.Struct({

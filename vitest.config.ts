@@ -6,6 +6,7 @@ import react from "@vitejs/plugin-react"
 import { defineConfig } from "vitest/config"
 import { withoutExcalidrawMermaid } from "./vite.excalidraw.ts"
 import { lazyLocales, paraglide } from "./vite.paraglide.ts"
+import { withoutUniverHyphenation } from "./vite.univer.ts"
 
 const MAX_WORKERS = 4
 
@@ -40,9 +41,25 @@ export default defineConfig({
       },
       {
         resolve: { alias: { "@": fileURLToPath(new URL("./src/renderer", import.meta.url)) } },
-        plugins: [react(), tailwindcss(), paraglide(), lazyLocales(), withoutExcalidrawMermaid()],
+        plugins: [
+          react(),
+          tailwindcss(),
+          paraglide(),
+          lazyLocales(),
+          withoutExcalidrawMermaid(),
+          withoutUniverHyphenation(),
+        ],
         // FIXME: Vite finds lazily imported dependencies only when a test loads them, then re-optimizes and reloads mid-run
-        optimizeDeps: { include: ["pele/lazy", "shiki/core", "shiki/engine/javascript", "@excalidraw/excalidraw"] },
+        optimizeDeps: {
+          include: [
+            "pele/lazy",
+            "shiki/core",
+            "shiki/engine/javascript",
+            "@excalidraw/excalidraw",
+            "@univerjs/presets",
+            "@univerjs/preset-sheets-core",
+          ],
+        },
         test: {
           name: "component",
           include: ["src/renderer/**/*.component.test.tsx"],

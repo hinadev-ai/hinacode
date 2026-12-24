@@ -78,6 +78,8 @@ export const learnFromAnswer = (
     case "artifacts.list":
     case "artifacts.createDocument":
     case "artifacts.createWhiteboard":
+    case "artifacts.createSheet":
+    case "artifacts.importSheet":
       return each(result, learnId(teach, "artifact"))
     case "threads.transcript":
       for (const name of ["approvals", "questions", "secretRequests"])
@@ -132,6 +134,8 @@ const stampedAnswers: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "artifacts.list",
   "artifacts.createDocument",
   "artifacts.createWhiteboard",
+  "artifacts.createSheet",
+  "artifacts.importSheet",
 ])
 
 const stamp = (result: unknown, environmentId: string): unknown =>

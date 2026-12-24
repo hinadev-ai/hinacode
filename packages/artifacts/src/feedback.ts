@@ -22,6 +22,11 @@ export const CommentAnchorSchema = z.discriminatedUnion("kind", [
     suffix: z.string(),
   }),
   z.object({ kind: z.literal("elements"), ids: z.array(z.string().min(1)).min(1, "Name at least one element.") }),
+  z.object({
+    kind: z.literal("cells"),
+    tab: z.string().min(1, "Name the sheet tab."),
+    range: z.string().min(1, "Name a cell or range such as A1 or B2:D6."),
+  }),
 ])
 
 export const ArtifactCommentSchema = z.object({
