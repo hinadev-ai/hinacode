@@ -178,10 +178,12 @@ const mergeSizes = (base: SheetSizes, remote: SheetSizes, local: SheetSizes) => 
   return sizes
 }
 
-const mergeHidden = (base: SheetHidden = [], remote: SheetHidden = [], local: SheetHidden = []) =>
-  [...new Set([...remote, ...local])]
-    .filter((index) => pick(base.includes(index), remote.includes(index), local.includes(index)))
+const mergeHidden = (base: SheetHidden, remote: SheetHidden, local: SheetHidden) => {
+  const [before, theirs, ours] = [new Set(base), new Set(remote), new Set(local)]
+  return [...new Set([...theirs, ...ours])]
+    .filter((index) => pick(before.has(index), theirs.has(index), ours.has(index)))
     .sort((left, right) => left - right)
+}
 
 const mergeTab = (base: SheetTab | undefined, remote: SheetTab, local: SheetTab): SheetTab => {
   const cells: Record<string, SheetCell> = {}

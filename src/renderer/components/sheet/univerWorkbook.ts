@@ -241,9 +241,11 @@ export const univerFreeze = (tab: SheetTab) => ({
 
 export const univerSize = (tab: SheetTab) => {
   const { rows, columns } = tabBounds(tab)
+  const pastLast = (sizes: SheetTab["widths"], hidden: ReadonlyArray<number> = []) =>
+    [...Object.keys(sizes ?? {}).map(Number), ...hidden].reduce((end, index) => Math.max(end, index + 1), 0)
   return {
-    rowCount: Math.max(MIN_ROWS, rows + EXTRA_ROWS),
-    columnCount: Math.max(MIN_COLUMNS, columns + EXTRA_COLUMNS),
+    rowCount: Math.max(MIN_ROWS, rows + EXTRA_ROWS, pastLast(tab.heights, tab.hiddenRows)),
+    columnCount: Math.max(MIN_COLUMNS, columns + EXTRA_COLUMNS, pastLast(tab.widths, tab.hiddenColumns)),
   }
 }
 
@@ -258,8 +260,21 @@ const withHidden = <A extends { hd?: BooleanNumber }>(
 const mapSizes = <A>(sizes: SheetTab["widths"], toData: (pixels: number) => A) =>
   Object.fromEntries(Object.entries(sizes ?? {}).map(([index, pixels]) => [index, toData(pixels)]))
 
-const hiddenIn = (axis: IObjectArrayPrimitiveType<{ hd?: BooleanNumber }> | undefined) =>
-  Object.entries(axis ?? {}).flatMap(([index, data]) => (data?.hd === BooleanNumber.TRUE ? [Number(index)] : []))
+const readAxis = <A extends { hd?: BooleanNumber }>(
+  axis: IObjectArrayPrimitiveType<A> | undefined,
+  sizeOf: (data: A) => number | undefined,
+) => {
+  const sizes: Record<string, number> = {}
+  const hidden: number[] = []
+  for (const [index, data] of Object.entries(axis ?? {})) {
+    if (data === undefined || data === null) continue
+    const pixels = sizeOf(data)
+    const size = pixels === undefined ? undefined : Math.round(pixels)
+    if (size !== undefined && size > 0) sizes[index] = size
+    if (data.hd === BooleanNumber.TRUE || size === 0) hidden.push(Number(index))
+  }
+  return { sizes, hidden }
+}
 
 const toUniverSheet = (tab: SheetTab): Partial<IWorksheetData> => {
   const cellData: Record<number, Record<number, ICellData>> = {}
@@ -329,19 +344,10 @@ export const fromUniverWorkbookData = (
         }
       }
     }
-    const widths: Record<string, number> = {}
-    for (const [colKey, colData] of Object.entries(raw.columnData ?? {})) {
-      if (colData !== undefined && typeof colData.w === "number" && colData.w > 0) {
-        widths[colKey] = Math.round(colData.w)
-      }
-    }
-    const heights: Record<string, number> = {}
-    for (const [rowKey, rowData] of Object.entries(raw.rowData ?? {})) {
-      const resized = rowData?.ia === BooleanNumber.FALSE && typeof rowData.h === "number" && rowData.h > 0
-      if (resized) heights[rowKey] = Math.round(rowData.h)
-    }
-    const hiddenRows = hiddenIn(raw.rowData)
-    const hiddenColumns = hiddenIn(raw.columnData)
+    const { sizes: widths, hidden: hiddenColumns } = readAxis(raw.columnData, (column) => column.w)
+    const { sizes: heights, hidden: hiddenRows } = readAxis(raw.rowData, (row) =>
+      row.ia === BooleanNumber.FALSE ? (row.h ?? raw.defaultRowHeight) : undefined,
+    )
     const frozenRows = raw.freeze && raw.freeze.ySplit > 0 ? raw.freeze.ySplit : undefined
     const frozenColumns = raw.freeze && raw.freeze.xSplit > 0 ? raw.freeze.xSplit : undefined
     tabs.push({

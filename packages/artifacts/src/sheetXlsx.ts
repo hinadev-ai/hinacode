@@ -99,7 +99,12 @@ export const workbookToXlsx = async (workbook: SheetWorkbook): Promise<Uint8Arra
     }
     for (const [row, px] of Object.entries(tab.heights ?? {}))
       worksheet.getRow(Number(row) + 1).height = px * POINTS_PER_PIXEL
-    for (const row of tab.hiddenRows ?? []) worksheet.getRow(row + 1).hidden = true
+    for (const index of tab.hiddenRows ?? []) {
+      const row = worksheet.getRow(index + 1)
+      row.hidden = true
+      // FIXME: ExcelJS leaves out rows that have no height and no cells, even hidden ones
+      row.getCell(1)
+    }
     for (const column of tab.hiddenColumns ?? []) worksheet.getColumn(column + 1).hidden = true
     for (const [address, cell] of Object.entries(tab.cells)) {
       if (parseAddress(address) === null) continue
