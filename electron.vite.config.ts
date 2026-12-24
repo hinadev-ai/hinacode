@@ -1,7 +1,7 @@
 import { createRequire, isBuiltin } from "node:module"
 import { resolve } from "node:path"
 import tailwindcss from "@tailwindcss/vite"
-import { defineConfig } from "electron-vite"
+import { defineConfig, type UserConfig } from "electron-vite"
 import { withoutExcalidrawMermaid } from "./vite.excalidraw.ts"
 import { lazyLocales, paraglide } from "./vite.paraglide.ts"
 import { react } from "./vite.react.ts"
@@ -10,7 +10,7 @@ import { withoutUniverHyphenation } from "./vite.univer.ts"
 // FIXME: Electron 44 downloads its binary on the first require("electron"), which electron-vite 5 never calls
 process.env.ELECTRON_EXEC_PATH ??= createRequire(import.meta.url)("electron")
 
-export default defineConfig({
+const config: UserConfig = {
   main: {
     plugins: [paraglide()],
     esbuild: { minifyIdentifiers: false, minifySyntax: false },
@@ -45,4 +45,12 @@ export default defineConfig({
       withoutUniverHyphenation(),
     ],
   },
-})
+}
+
+// FIXME: electron-vite keeps the finished main build in memory, and the renderer build then outgrows Node's 4 GB heap
+const parts: Record<string, UserConfig> = {
+  main: { main: config.main, preload: config.preload },
+  renderer: { renderer: config.renderer },
+}
+
+export default defineConfig(parts[process.env.HINACODE_BUILD_PART ?? ""] ?? config)
