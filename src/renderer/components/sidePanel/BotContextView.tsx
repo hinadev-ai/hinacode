@@ -3,16 +3,19 @@ import {
   ChevronRightIcon,
   ClockIcon,
   CloseIcon,
+  CloudIcon,
   ComputerIcon,
   FolderIcon,
+  LaptopIcon,
   PlayIcon,
   PlusIcon,
   SpinnerIcon,
 } from "@hinacode/icons"
 import { Link } from "@tanstack/react-router"
 import { AsyncResult } from "effect/reactivity"
+import { RiPauseLine } from "react-icons/ri"
 import { toast } from "sonner"
-import type { Project, Routine, Thread, ThreadVm } from "../../../shared/domain.ts"
+import type { Project, ProjectPlacement, Routine, Thread, ThreadVm } from "../../../shared/domain.ts"
 import { environmentOf, useThreadEnvironment } from "../../lib/environments.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
 import {
@@ -46,6 +49,7 @@ export function BotContextView({ thread }: { thread: Thread }) {
 
   return (
     <ViewBody>
+      <BotExecution bot={bot} />
       <BotFolders
         bot={bot}
         folders={projects.filter((project) => project.kind === "folder" && environmentOf(project) === environment)}
@@ -55,6 +59,83 @@ export function BotContextView({ thread }: { thread: Thread }) {
       <BotConnections projectId={bot.id} botName={bot.name} environment={environment} />
       <BotVmSection threadId={thread.id} environment={environment} />
     </ViewBody>
+  )
+}
+
+const placementChoices: ReadonlyArray<{
+  readonly value: ProjectPlacement | null
+  readonly label: () => string
+}> = [
+  { value: null, label: m.bot_placement_default },
+  { value: "cloud", label: m.bot_placement_cloud },
+  { value: "auto", label: m.bot_placement_auto },
+  { value: "local", label: m.bot_placement_local },
+]
+
+function BotExecution({ bot }: { bot: Project }) {
+  const updateProject = useAtomSet(updateProjectAtom, { mode: "promise" })
+  const current = bot.placement ?? null
+  const paused = bot.paused === true
+
+  const setPlacement = async (placement: ProjectPlacement | null) => {
+    try {
+      await updateProject({ id: bot.id, placement })
+    } catch (cause) {
+      toast.error(m.bot_placement_failed({ message: errorMessage(cause) }))
+    }
+  }
+
+  const togglePaused = async () => {
+    try {
+      await updateProject({ id: bot.id, paused: !paused })
+    } catch (cause) {
+      toast.error(m.bot_pause_failed({ message: errorMessage(cause) }))
+    }
+  }
+
+  return (
+    <Section
+      title={m.bot_execution_title()}
+      action={
+        <Button variant={paused ? "default" : "ghost"} size="xs" action={togglePaused}>
+          {paused ? <PlayIcon aria-hidden /> : <RiPauseLine aria-hidden className="size-3.5" />}
+          {paused ? m.bot_resume() : m.bot_pause()}
+        </Button>
+      }
+    >
+      <div className="flex flex-col gap-2">
+        <fieldset aria-label={m.bot_placement_label()} className="grid grid-cols-4 gap-1 rounded-lg bg-muted p-1">
+          {placementChoices.map((choice) => {
+            const selected = current === choice.value
+            return (
+              <Button
+                key={choice.value ?? "default"}
+                variant="ghost"
+                size="xs"
+                aria-pressed={selected}
+                action={() => setPlacement(choice.value)}
+                className={cn(
+                  "h-7 gap-1 px-1.5 text-xs transition-[background-color,color,box-shadow] duration-150 ease-out motion-reduce:transition-none",
+                  selected
+                    ? "bg-background font-medium text-foreground shadow-xs ring-1 ring-border hover:bg-background"
+                    : "text-muted-foreground hover:bg-transparent hover:text-foreground",
+                )}
+              >
+                {choice.value === "cloud" && <CloudIcon aria-hidden className="size-3 shrink-0" />}
+                {choice.value === "local" && <LaptopIcon aria-hidden className="size-3 shrink-0" />}
+                <span className="truncate">{choice.label()}</span>
+              </Button>
+            )
+          })}
+        </fieldset>
+        <p className="text-[11px] text-muted-foreground">{m.bot_placement_hint()}</p>
+        {paused && (
+          <p className="rounded-lg border border-attention/30 bg-attention/5 px-2.5 py-1.5 text-xs text-attention">
+            {m.bot_paused_hint()}
+          </p>
+        )}
+      </div>
+    </Section>
   )
 }
 
@@ -103,6 +184,14 @@ function BotFolders({ bot, folders }: { bot: Project; folders: ReadonlyArray<Pro
               <span dir="auto" className="min-w-0 flex-1 truncate" title={folder.rootPath}>
                 {folder.name}
               </span>
+              {folder.repository !== undefined && (
+                <span
+                  title={m.bot_folder_cloud_ready()}
+                  className="inline-flex shrink-0 items-center text-muted-foreground"
+                >
+                  <CloudIcon aria-hidden className="size-3.5" />
+                </span>
+              )}
               <Button
                 variant="ghost"
                 size="icon-xs"

@@ -218,8 +218,6 @@ export const routes: Record<RpcMethod, Route> = {
   "threads.draft": owner("project", "projectId"),
   "worktrees.create": owner("project", "projectId"),
   "routines.create": owner("project", "projectId"),
-  "bots.items": owner("project", "projectId"),
-  "bots.answer": owner("project", "projectId"),
   "bots.connectors": owner("project", "projectId"),
   "bots.connect": owner("project", "projectId"),
   "bots.disconnect": owner("project", "projectId"),

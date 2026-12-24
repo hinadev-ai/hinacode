@@ -107,7 +107,6 @@ const statusDotClass = (state: RowState): string | null => {
     case "running":
     case "background":
       return "animate-working-dot bg-working motion-reduce:animate-none"
-    case "needs_you":
     case "awaiting_approval":
     case "interrupted":
     case "limited":
@@ -138,7 +137,6 @@ const rowStateLabel = (state: RowState): string | null => {
       return m.thread_status_running()
     case "background":
       return m.thread_status_background()
-    case "needs_you":
     case "awaiting_approval":
       return m.thread_status_awaiting_approval()
     case "interrupted":

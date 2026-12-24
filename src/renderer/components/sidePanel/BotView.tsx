@@ -1,321 +1,271 @@
-import { useAtomRefresh, useAtomSet, useAtomValue } from "@effect/atom-react"
-import { ArrowUpRightIcon, ChevronRightIcon } from "@hinacode/icons"
+import { CheckCircleIcon, ChevronDownIcon, SearchIcon } from "@hinacode/icons"
 import { Link } from "@tanstack/react-router"
-import { Cause } from "effect"
-import { AsyncResult } from "effect/reactivity"
-import { type KeyboardEvent, startTransition, useActionState, useId, useState } from "react"
-import { useShallow } from "zustand/react/shallow"
-import {
-  type BotItem,
-  type BotItemStatus,
-  type BotItemStep,
-  isBotItemOpen,
-  isThreadBusy,
-  type Thread,
-} from "../../../shared/domain.ts"
-import type { RowState } from "../../../shared/threadStatus.ts"
-import { useThreadEnvironment } from "../../lib/environments.ts"
+import { type ReactNode, useId, useState } from "react"
+import { toast } from "sonner"
+import type { PullRequest, PullRequestLink, Thread } from "../../../shared/domain.ts"
+import type { ProjectGroup, RowState } from "../../../shared/threadStatus.ts"
+import { useCloud, useThreadEnvironment } from "../../lib/environments.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
-import { answerBotAtom, botItemsAtom, type EnvironmentId, threadTodosAtom } from "../../lib/rpc.ts"
+import { useProjectThreads } from "../../lib/projectThreads.ts"
+import { rowDetail } from "../../lib/rowDetail.ts"
+import { callPromise } from "../../lib/rpc.ts"
+import { useNow } from "../../lib/useNow.ts"
 import { cn } from "../../lib/utils.ts"
 import { m } from "../../paraglide/messages.js"
-import { selectThreadsStartedByBot, useThreads } from "../../stores/threads.ts"
+import { getLocale } from "../../paraglide/runtime.js"
+import { useActivity } from "../../stores/activity.ts"
+import { usePullRequests } from "../../stores/pullRequests.ts"
+import { lastActivity } from "../../stores/threads.ts"
 import { useUi } from "../../stores/ui.ts"
-import { ErrorNotice } from "../ErrorNotice.tsx"
-import { SidebarThreadList, StatusIndicator, useRowDetail, useThreadRowState } from "../SidebarThreadList.tsx"
-import { TodoIcon, TodoRow } from "../TodoActivity.tsx"
+import { CloudMark } from "../CloudMark.tsx"
+import { checksIndicator, reviewLabel, StatusIcon } from "../pullRequest/indicators.tsx"
+import { SidebarPullRequests } from "../SidebarPullRequests.tsx"
+import { ActivityTime, StatusIndicator } from "../SidebarThreadList.tsx"
+import { currentStep, StepDial, useThreadSteps } from "../ThreadSteps.tsx"
 import { Button } from "../ui/button.tsx"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx"
-import { FieldError } from "../ui/field.tsx"
-import { Textarea } from "../ui/textarea.tsx"
-import { Section, ViewBody } from "./Section.tsx"
+import { Input } from "../ui/input.tsx"
+import { ViewBody } from "./Section.tsx"
 
-const noItems: ReadonlyArray<BotItem> = []
-const noTodos: ReadonlyArray<BotItemStep> = []
+const PAGE = 8
+const noLinks: ReadonlyArray<PullRequestLink> = []
+const SEARCH_FROM = 10
 
-const STARTED_PAGE_SIZE = 8
+const causes: ReadonlyArray<RowState> = [
+  "awaiting_approval",
+  "unseen_failed",
+  "pr_conflicting",
+  "pr_checksFailing",
+  "pr_changesRequested",
+  "interrupted",
+  "limited",
+]
 
-const sectionTitle = {
-  needs_you: m.bot_items_needs_you,
-  in_progress: m.bot_items_in_progress,
-  waiting: m.bot_items_waiting,
-} satisfies Partial<Record<BotItemStatus, () => string>>
+type Row = ReturnType<ReturnType<typeof useProjectThreads>>[number]
+
+interface Stop {
+  readonly id: string
+  readonly title: string
+  readonly glyph: ReactNode
+  readonly rows: ReadonlyArray<Row>
+}
+
+const causeTitle = ({ cause, attention, thread }: Row, now: number) =>
+  rowDetail({
+    state: cause,
+    line: undefined,
+    limit: thread.usageLimit,
+    attention,
+    showActivity: false,
+    now,
+    locale: getLocale(),
+  })?.text ?? m.project_threads_needs_you()
+
+const needsYouStops = (rows: ReadonlyArray<Row>, now: number): ReadonlyArray<Stop> =>
+  causes.flatMap((cause) => {
+    const byTitle = Map.groupBy(
+      rows.filter((row) => row.cause === cause),
+      (row) => causeTitle(row, now),
+    )
+    return Array.from(byTitle, ([title, stopRows]) => ({
+      id: `${cause} ${title}`,
+      title,
+      glyph: <StatusIndicator state={cause} />,
+      rows: stopRows,
+    }))
+  })
+
+const groupStops: ReadonlyArray<{
+  readonly id: ProjectGroup
+  readonly title: () => string
+  readonly glyph: ReactNode
+}> = [
+  { id: "review", title: m.project_threads_review, glyph: <StatusIcon status="open" colored /> },
+  { id: "working", title: m.project_threads_working, glyph: <StatusIndicator state="running" /> },
+  { id: "finished", title: m.project_threads_finished, glyph: <CheckCircleIcon className="size-3.5" /> },
+  {
+    id: "settled",
+    title: m.sidebar_settled,
+    glyph: <CheckCircleIcon className="size-3.5 text-muted-foreground" />,
+  },
+]
 
 export function BotView({ thread }: { thread: Thread }) {
-  const environment = useThreadEnvironment(thread.id)
-  const result = useAtomValue(botItemsAtom(environment, thread.projectId))
-  const refresh = useAtomRefresh(botItemsAtom(environment, thread.projectId))
-  const items = AsyncResult.getOrElse(result, () => noItems)
-  const started = useThreads(useShallow(selectThreadsStartedByBot(thread.projectId)))
+  const threadsIn = useProjectThreads(thread.projectId)
+  const now = useNow()
+  const [query, setQuery] = useState("")
+  const stops: ReadonlyArray<Stop> = [
+    ...needsYouStops(threadsIn("needsYou"), now),
+    ...groupStops.map(({ id, title, glyph }) => ({ id, title: title(), glyph, rows: threadsIn(id) })),
+  ]
+  const total = stops.reduce((sum, { rows }) => sum + rows.length, 0)
+  const wanted = total < SEARCH_FROM ? "" : query.trim().toLocaleLowerCase()
+  const searching = wanted !== ""
+  const shown = stops
+    .map((stop) => ({
+      ...stop,
+      rows: stop.rows.filter(({ thread: { title } }) => title.toLocaleLowerCase().includes(wanted)),
+    }))
+    .filter(({ rows }) => rows.length > 0)
 
   return (
     <ViewBody>
-      {AsyncResult.isFailure(result) ? (
-        <div className="flex flex-col items-start gap-2">
-          <ErrorNotice
-            cause={Cause.squash(result.cause)}
-            describe={(message) => m.bot_items_load_failed({ message })}
+      {total >= SEARCH_FROM && (
+        <div className="relative">
+          <SearchIcon
+            aria-hidden
+            className="pointer-events-none absolute inset-y-0 start-2.5 my-auto size-3.5 text-muted-foreground"
           />
-          <Button variant="outline" size="sm" onClick={refresh}>
-            {m.common_retry()}
-          </Button>
+          <Input
+            type="search"
+            aria-label={m.project_threads_search()}
+            placeholder={m.project_threads_search()}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            className="ps-8"
+          />
         </div>
-      ) : AsyncResult.isInitial(result) ? (
-        <output className="text-sm text-muted-foreground">{m.bots_loading()}</output>
+      )}
+      {shown.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          {total === 0 ? m.project_threads_empty() : m.project_threads_no_match()}
+        </p>
       ) : (
-        <BotItemSections items={items} environment={environment} />
-      )}
-      {items.length === 0 && started.length === 0 && AsyncResult.isSuccess(result) && (
-        <p className="text-sm text-muted-foreground">{m.bot_items_empty()}</p>
-      )}
-      {started.length > 0 && (
-        <Section
-          title={m.bots_started_threads()}
-          action={<span className="text-xs text-muted-foreground tabular-nums">{started.length}</span>}
-        >
-          <SidebarThreadList
-            group={`bot-${thread.projectId}`}
-            threads={started}
-            reorderable={false}
-            showProject
-            pageSize={STARTED_PAGE_SIZE}
-            className="-mx-2.5"
-          />
-        </Section>
+        <div className="relative flex flex-col gap-4 before:absolute before:inset-y-3.5 before:start-[6.5px] before:w-px before:bg-foreground/20">
+          {shown.map((stop) => (
+            <StopSection key={`${stop.id} ${searching}`} stop={stop} defaultOpen={searching || stop.id !== "settled"} />
+          ))}
+        </div>
       )}
     </ViewBody>
   )
 }
 
-function BotItemSections({ items, environment }: { items: ReadonlyArray<BotItem>; environment: EnvironmentId }) {
-  const closed = items.filter((item) => !isBotItemOpen(item))
+function StopSection({ stop: { id, title, glyph, rows }, defaultOpen }: { stop: Stop; defaultOpen: boolean }) {
+  const headingId = useId()
+  const [limit, setLimit] = useState(PAGE)
+  const hidden = rows.length - limit
+  const interrupted = rows.filter(({ cause, group }) => group === "needsYou" && cause === "interrupted")
 
   return (
-    <>
-      {(["needs_you", "in_progress", "waiting"] as const).map((status) => {
-        const shown = items.filter((item) => item.status === status)
-        return (
-          shown.length > 0 && (
-            <Section key={status} title={sectionTitle[status]()}>
-              <ul className="flex flex-col gap-2">
-                {shown.map((item) => (
-                  <li key={item.id}>
-                    {item.ask ? (
-                      <AskCard key={item.ask.question} item={item} ask={item.ask} environment={environment} />
-                    ) : (
-                      <ItemRow item={item} />
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </Section>
-          )
-        )
-      })}
-      {closed.length > 0 && (
-        <Collapsible>
-          <CollapsibleTrigger className="group/trigger -ml-1 flex items-center gap-1 rounded-sm px-1 text-xs font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-panel-open:text-foreground">
-            <ChevronRightIcon
-              aria-hidden
-              className="size-3.5 shrink-0 transition-transform group-data-panel-open/trigger:rotate-90 motion-reduce:transition-none"
-            />
-            {m.bot_items_closed({ count: closed.length })}
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <ul className="mt-2 flex flex-col gap-2">
-              {closed.map((item) => (
-                <li key={item.id}>
-                  <ItemRow item={item} />
-                </li>
-              ))}
-            </ul>
-          </CollapsibleContent>
-        </Collapsible>
-      )}
-    </>
-  )
-}
-
-function ItemTitle({ item }: { item: BotItem }) {
-  const doneSteps = item.steps.filter((step) => step.status === "completed").length
-  return (
-    <p dir="auto" className="flex items-baseline gap-1.5 text-sm font-medium wrap-anywhere">
-      <span className="min-w-0 flex-1">
-        <span className="text-muted-foreground tabular-nums">#{item.number}</span> {item.title}
-        {item.status === "cancelled" && <span className="text-muted-foreground"> · {m.bot_items_cancelled()}</span>}
-      </span>
-      {item.steps.length > 0 && (
-        <span className="shrink-0 text-xs font-normal text-muted-foreground tabular-nums">
-          {m.composer_todos_progress({ done: String(doneSteps), total: String(item.steps.length) })}
+    <Collapsible defaultOpen={defaultOpen} render={<section aria-labelledby={headingId} className="flex flex-col" />}>
+      <div className="flex min-h-7 min-w-0 items-center gap-2.5">
+        <span
+          aria-hidden
+          className="relative flex h-5 w-3.5 shrink-0 items-center justify-center bg-background [&_.sr-only]:hidden"
+        >
+          {glyph}
         </span>
-      )}
-    </p>
-  )
-}
-
-function LinkedThread({ threadId, live }: { threadId: string; live: boolean }) {
-  const target = useThreads((state) => state.byId[threadId])
-  if (target === undefined) return null
-  return <LinkedThreadCard thread={target} live={live} />
-}
-
-function LinkedThreadCard({ thread, live }: { thread: Thread; live: boolean }) {
-  const state = useThreadRowState(thread)
-  const progressId = useId()
-  const working = live && thread.status !== "archived" && thread.settledAt === null
-  return (
-    <Link
-      to="/thread/$threadId"
-      params={{ threadId: thread.id }}
-      aria-label={m.bot_conductor_open_thread({ title: thread.title })}
-      aria-describedby={working ? progressId : undefined}
-      onClick={() => useUi.getState().setSidePanelOverlayOpen(false)}
-      className="mt-1 flex max-w-full min-w-0 flex-col gap-0.5 self-start rounded-md border border-border/70 bg-muted/40 px-2 py-0.5 text-xs text-foreground transition-colors outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-    >
-      <span className="flex min-w-0 items-center gap-1.5">
-        <StatusIndicator state={state} />
-        <span dir="auto" className="truncate">
-          {thread.title}
-        </span>
-        <ArrowUpRightIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-      </span>
-      {working && <WorkerProgress id={progressId} thread={thread} state={state} />}
-    </Link>
-  )
-}
-
-function WorkerProgress({ id, thread, state }: { id: string; thread: Thread; state: RowState }) {
-  const environment = useThreadEnvironment(thread.id)
-  const todos = AsyncResult.getOrElse(useAtomValue(threadTodosAtom(environment, thread.id)), () => noTodos)
-  const detail = useRowDetail(thread, state, true, true)
-  const done = todos.filter((todo) => todo.status === "completed").length
-  const current = todos.find((todo) => todo.status === "in_progress") ?? todos.find((todo) => todo.status === "pending")
-
-  return (
-    <span id={id} className="flex min-w-0 flex-col gap-0.5">
-      {todos.length > 0 && (
-        <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-          <span className="shrink-0 tabular-nums">
-            {m.composer_todos_progress({ done: String(done), total: String(todos.length) })}
-          </span>
-          {current && (
-            <>
-              <TodoIcon status={current.status} busy={isThreadBusy(thread.status)} />
-              <span dir="auto" className="truncate text-foreground">
-                {current.text}
-              </span>
-            </>
-          )}
-        </span>
-      )}
-      {detail && (
-        <span title={detail.text} className={cn("truncate text-muted-foreground", detail.code && "font-mono")}>
-          {detail.text}
-        </span>
-      )}
-    </span>
-  )
-}
-
-function ItemRow({ item }: { item: BotItem }) {
-  const seen = new Map<string, number>()
-  const keyedSteps = item.steps.map((step) => {
-    const count = (seen.get(step.text) ?? 0) + 1
-    seen.set(step.text, count)
-    return { key: count === 1 ? step.text : `${step.text}#${count}`, step }
-  })
-  return (
-    <div className="flex flex-col gap-0.5">
-      <ItemTitle item={item} />
-      {item.note && <p className="text-xs wrap-anywhere text-muted-foreground">{item.note}</p>}
-      {item.targetThreadId !== null && <LinkedThread threadId={item.targetThreadId} live={isBotItemOpen(item)} />}
-      {keyedSteps.length > 0 && (
-        <ul className="mt-1.5 flex flex-col gap-1 text-xs">
-          {keyedSteps.map(({ key, step }) => (
-            <TodoRow key={key} todo={step} busy={item.status === "in_progress"} />
+        <CollapsibleTrigger className="group/trigger flex min-h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md text-start text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <h3 id={headingId} className="min-w-0 truncate font-medium">
+            {title}{" "}
+            <span className="ms-0.5 rounded-full bg-muted px-1.5 py-0.5 text-xs font-normal text-muted-foreground tabular-nums">
+              {rows.length}
+            </span>
+          </h3>
+          <ChevronDownIcon
+            aria-hidden
+            className="size-3.5 shrink-0 -rotate-90 text-muted-foreground transition duration-150 ease-out group-data-panel-open/trigger:rotate-0 group-data-panel-open/trigger:opacity-0 group-hover/trigger:opacity-100 group-focus-visible/trigger:opacity-100 motion-reduce:transition-none"
+          />
+        </CollapsibleTrigger>
+        {interrupted.length > 0 && <ContinueButton rows={interrupted} />}
+      </div>
+      <CollapsibleContent>
+        <ul className="flex flex-col">
+          {rows.slice(0, limit).map((row) => (
+            <ThreadRow key={row.thread.id} row={row} settled={id === "settled"} />
           ))}
         </ul>
-      )}
-    </div>
+        {hidden > 0 && (
+          <button
+            type="button"
+            onClick={() => setLimit(rows.length)}
+            className="ms-6 min-h-7 rounded-md text-xs text-muted-foreground transition-colors duration-150 ease-out outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
+          >
+            {m.sandboxes_show_more({ count: hidden })}
+          </button>
+        )}
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 
-interface AskCardProps {
-  readonly item: BotItem
-  readonly ask: NonNullable<BotItem["ask"]>
-  readonly environment: EnvironmentId
+function ContinueButton({ rows }: { rows: ReadonlyArray<Row> }) {
+  const continueAll = async () => {
+    const results = await Promise.allSettled(
+      rows.map(({ thread }) => callPromise("threads.continue", { threadId: thread.id })),
+    )
+    const failed = results.find((result) => result.status === "rejected")
+    if (failed !== undefined) toast.error(errorMessage(failed.reason))
+  }
+  return (
+    <Button variant="outline" size="xs" action={continueAll}>
+      {rows.length === 1 ? m.thread_interrupted_continue() : m.project_threads_continue_all()}
+    </Button>
+  )
 }
 
-function AskCard({ item, ask, environment }: AskCardProps) {
-  const answerBot = useAtomSet(answerBotAtom, { mode: "promise" })
-  const [text, setText] = useState("")
-  const [error, answer, isPending] = useActionState(async (_: string | null, reply: string) => {
-    try {
-      await answerBot({
-        environment,
-        projectId: item.projectId,
-        number: item.number,
-        question: ask.question,
-        text: reply,
-      })
-      useUi.getState().setSidePanelOverlayOpen(false)
-      useUi.getState().requestComposerFocus()
-      return null
-    } catch (cause) {
-      return errorMessage(cause)
-    }
-  }, null)
-  const send = (reply: string) => {
-    if (reply.trim() === "" || isPending) return
-    startTransition(() => answer(reply.trim()))
-  }
-  const sendOnEnter = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing || event.key !== "Enter" || event.shiftKey) return
-    event.preventDefault()
-    send(text)
-  }
+function ThreadRow({ row, settled }: { row: Row; settled: boolean }) {
+  const { thread, state } = row
+  const environment = useThreadEnvironment(thread.id)
+  const cloud = useCloud(environment)
+  const links = usePullRequests((store) => store.byThreadId[thread.id]) ?? noLinks
+  const steps = useThreadSteps(thread.id)
+  const working = row.group === "working"
+  const unread = !settled && state === "unseen_completed"
+  const line = useThreadLine(row, currentStep(steps)?.text)
 
   return (
-    <section
-      aria-label={ask.question}
-      className="flex min-w-0 flex-col gap-3 rounded-xl border border-attention/30 bg-attention/5 p-3"
-    >
-      <ItemRow item={item} />
-      <p dir="auto" className="text-sm wrap-anywhere">
-        {ask.question}
-      </p>
-      {ask.options.length > 0 && (
-        <div className="flex flex-wrap gap-2">
-          {ask.options.map((option) => (
-            <Button
-              key={option}
-              size="sm"
-              variant="outline"
-              className="h-auto max-w-full py-1 text-start wrap-anywhere whitespace-normal"
-              disabled={isPending}
-              onClick={() => send(option)}
-            >
-              {option}
-            </Button>
-          ))}
+    <li className="group/row relative flex min-w-0 items-start gap-2.5">
+      <span className="relative flex h-8 w-3.5 shrink-0 items-center justify-center">
+        <StepDial steps={steps} tone={unread ? "unread" : working ? "live" : settled ? "past" : "resting"} />
+        {unread && <span className="sr-only">{m.thread_status_unseen_completed()}</span>}
+      </span>
+      <div className="-me-2 flex min-w-0 flex-1 flex-col rounded-md py-1.5 pe-2 transition-colors duration-150 ease-out group-hover/row:bg-muted/50 motion-reduce:transition-none">
+        <div className="flex min-w-0 items-center gap-2">
+          <Link
+            to="/thread/$threadId"
+            params={{ threadId: thread.id }}
+            title={thread.title}
+            onClick={() => useUi.getState().setSidePanelOverlayOpen(false)}
+            className="min-w-0 flex-1 text-sm outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring"
+          >
+            <span dir="auto" className={cn("block truncate", settled && "text-muted-foreground")}>
+              {thread.title}
+            </span>
+          </Link>
+          <div className="flex h-5 shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+            {links.length > 0 && <SidebarPullRequests threadId={thread.id} links={links} environment={environment} />}
+            {cloud && <CloudMark cloud={cloud} className="size-3" />}
+            <ActivityTime updatedAt={lastActivity(thread)} snoozedUntil={null} />
+          </div>
         </div>
-      )}
-      <div className="flex items-end gap-2">
-        <Textarea
-          className="min-h-8 flex-1 bg-background"
-          aria-label={m.bot_items_answer_label({ item: `#${item.number}` })}
-          placeholder={m.bot_items_answer_placeholder()}
-          rows={1}
-          value={text}
-          disabled={isPending}
-          onChange={(event) => setText(event.target.value)}
-          onKeyDown={sendOnEnter}
-        />
-        <Button disabled={text.trim() === "" || isPending} onClick={() => send(text)}>
-          {m.bot_items_send()}
-        </Button>
+        {line !== null && (
+          <p
+            dir="auto"
+            className="line-clamp-2 text-xs leading-relaxed wrap-anywhere text-muted-foreground first-letter:uppercase"
+          >
+            {line}
+          </p>
+        )}
       </div>
-      {error && <FieldError>{error}</FieldError>}
-    </section>
+    </li>
   )
+}
+
+const reviewSummary = (pullRequests: ReadonlyArray<PullRequest | undefined>) => {
+  const open = pullRequests.filter((pullRequest) => pullRequest?.status === "open")
+  if (open.some((pullRequest) => pullRequest?.checks === "pending")) return checksIndicator.pending.label()
+  if (open.some((pullRequest) => pullRequest?.review === "reviewRequired")) return reviewLabel.reviewRequired()
+  if (open.every((pullRequest) => pullRequest?.review === "approved")) return reviewLabel.approved()
+  return open.some((pullRequest) => pullRequest?.checks === "passing") ? checksIndicator.passing.label() : null
+}
+
+function useThreadLine({ thread, cause, group, pullRequests }: Row, step: string | undefined) {
+  const line = useActivity((activity) => activity.byThreadId[thread.id])
+  if (group === "review") return reviewSummary(pullRequests)
+  if (group === "working") return step ?? (line?.kind === "activity" ? line.text : null)
+  if (cause === "awaiting_approval") return line?.kind === "ask" ? line.text : null
+  if (cause === "unseen_failed") return line?.kind === "failure" ? line.text : null
+  return null
 }

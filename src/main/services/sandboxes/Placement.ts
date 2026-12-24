@@ -38,8 +38,15 @@ export class ShortOnMemoryError extends Schema.TaggedError<ShortOnMemoryError>()
 export class Placement extends Context.Service<
   Placement,
   {
-    readonly decide: (projectId: string, wanted?: RunsOn) => Effect.Effect<RunsOn, PersistenceError>
-    readonly requireMemory: (projectId: string) => Effect.Effect<void, PersistenceError | ShortOnMemoryError>
+    readonly decide: (
+      projectId: string,
+      wanted?: RunsOn,
+      ownerProjectId?: string | null,
+    ) => Effect.Effect<RunsOn, PersistenceError>
+    readonly requireMemory: (
+      projectId: string,
+      ownerProjectId?: string | null,
+    ) => Effect.Effect<void, PersistenceError | ShortOnMemoryError>
     readonly admitDraft: (thread: Thread, count?: number) => Effect.Effect<void, PersistenceError | ShortOnMemoryError>
     readonly place: (input: {
       readonly threadId: string
@@ -86,12 +93,23 @@ export const make = (memory: Effect.Effect<Memory>) =>
         all.some(({ id, kind, repository }) => id === projectId && kind === "folder" && repository !== undefined),
       )
 
-    const decide = (projectId: string, wanted?: RunsOn, count = 1) =>
+    const placementFor = (ownerProjectId: string | null | undefined) =>
+      Effect.gen(function* () {
+        if (ownerProjectId !== undefined && ownerProjectId !== null) {
+          const owner = yield* projects
+            .get(ownerProjectId)
+            .pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
+          if (owner?.placement !== undefined && owner.placement !== null) return owner.placement
+        }
+        return (yield* settings.get).sandboxes.placement
+      })
+
+    const decide = (projectId: string, wanted?: RunsOn, ownerProjectId?: string | null, count = 1) =>
       Semaphore.withPermit(
         deciding,
         Effect.gen(function* () {
           if (wanted === "cloud") return wanted
-          const { placement } = (yield* settings.get).sandboxes
+          const placement = yield* placementFor(ownerProjectId)
           if (wanted === "here" || placement === "local" || !(yield* canRunInCloud(projectId)))
             return yield* beginHere(count)
           if (placement === "cloud" || (yield* shortage(count)) !== null) return "cloud"
@@ -99,11 +117,11 @@ export const make = (memory: Effect.Effect<Memory>) =>
         }),
       )
 
-    const requireMemory = (projectId: string, count = 1) =>
+    const requireMemory = (projectId: string, ownerProjectId?: string | null, count = 1) =>
       Semaphore.withPermit(
         deciding,
         Effect.gen(function* () {
-          const { placement } = (yield* settings.get).sandboxes
+          const placement = yield* placementFor(ownerProjectId)
           if (placement !== "local" && (yield* canRunInCloud(projectId))) {
             const short = yield* shortage(count)
             if (short !== null) return yield* short
@@ -113,7 +131,9 @@ export const make = (memory: Effect.Effect<Memory>) =>
       )
 
     const admitDraft = (thread: Thread, count = 1) =>
-      thread.status !== "draft" || admitted.delete(thread.id) ? Effect.void : requireMemory(thread.projectId, count)
+      thread.status !== "draft" || admitted.delete(thread.id)
+        ? Effect.void
+        : requireMemory(thread.projectId, thread.ownerProjectId, count)
 
     const requireOnGitHub = (projectId: string, target: CheckoutTarget) =>
       Effect.gen(function* () {
@@ -180,7 +200,7 @@ export const make = (memory: Effect.Effect<Memory>) =>
         const thread = yield* threads.get(threadId)
         const stays = { thread, attachments: files, workspace }
         if (thread.status !== "draft") return stays
-        if ((yield* decide(thread.projectId, runOn, count)) === "here") {
+        if ((yield* decide(thread.projectId, runOn, thread.ownerProjectId, count)) === "here") {
           admitted.add(threadId)
           return stays
         }
@@ -197,6 +217,7 @@ export const make = (memory: Effect.Effect<Memory>) =>
         const moved = yield* sandboxes.draftThread({
           projectId: thread.projectId,
           branch: !forksBranch && there?.target._tag === "branch" ? there.target.ref : null,
+          ownerProjectId: thread.ownerProjectId,
           options: { provider, model, effort, fastMode, accessMode },
           secrets: yield* secretsOf(threadId),
           files: yield* Effect.forEach(files, (attachment) =>

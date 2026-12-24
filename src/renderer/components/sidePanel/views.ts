@@ -1,9 +1,9 @@
-import { useAtomValue } from "@effect/atom-react"
 import { RiGitPullRequestLine } from "react-icons/ri"
 import { type ComponentType, lazy } from "react"
 import type { ExperimentalSettings, Project, Thread } from "../../../shared/domain.ts"
 import type { CommandId } from "../../keybindings/commands.ts"
-import { askingBotsAtom, type EnvironmentId } from "../../lib/rpc.ts"
+import type { EnvironmentId } from "../../lib/rpc.ts"
+import { useProjectThreads } from "../../lib/projectThreads.ts"
 import { useSettings } from "../../lib/settings.ts"
 import { m } from "../../paraglide/messages.js"
 import { selectOpenableThread, useThreads } from "../../stores/threads.ts"
@@ -58,10 +58,10 @@ export interface SidePanelView {
 const isBot = (project: Project) => project.kind === "bot"
 const isNotBot = (project: Project) => project.kind !== "bot"
 
-function useQuestionLabel(threadId: string) {
+function useNeedsYouLabel(threadId: string) {
   const projectId = useThreads((state) => selectOpenableThread(threadId)(state)?.projectId)
-  const asking = useAtomValue(askingBotsAtom)
-  return projectId !== undefined && asking.has(projectId) ? m.bot_items_needs_you() : null
+  const threadsIn = useProjectThreads(projectId ?? "")
+  return threadsIn("needsYou").length > 0 ? m.project_threads_needs_you() : null
 }
 
 export const sidePanelViews: ReadonlyArray<SidePanelView> = [
@@ -71,7 +71,7 @@ export const sidePanelViews: ReadonlyArray<SidePanelView> = [
     title: m.panel_tab_bot,
     commandId: "view.bot",
     component: BotView,
-    dot: useQuestionLabel,
+    dot: useNeedsYouLabel,
     visible: isBot,
   },
   {
@@ -90,7 +90,14 @@ export const sidePanelViews: ReadonlyArray<SidePanelView> = [
     component: DetailsView,
     visible: isNotBot,
   },
-  { id: "files", icon: FilesIcon, title: m.panel_tab_files, commandId: "view.files", component: FilesView },
+  {
+    id: "files",
+    icon: FilesIcon,
+    title: m.panel_tab_files,
+    commandId: "view.files",
+    component: FilesView,
+    visible: isNotBot,
+  },
   {
     id: "changes",
     icon: FileDiffIcon,
@@ -115,6 +122,7 @@ export const sidePanelViews: ReadonlyArray<SidePanelView> = [
     component: PullRequestsView,
     header: PullRequestsHeader,
     dot: useLinkedPullRequestsLabel,
+    visible: isNotBot,
   },
   {
     id: "agents",
@@ -131,6 +139,7 @@ export const sidePanelViews: ReadonlyArray<SidePanelView> = [
     commandId: "view.sidechat",
     component: SidechatView,
     header: SidechatHeader,
+    visible: isNotBot,
   },
   {
     id: "browser",

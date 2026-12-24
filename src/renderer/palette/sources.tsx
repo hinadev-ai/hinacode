@@ -10,7 +10,7 @@ import { m } from "../paraglide/messages.js"
 import { selectOpenableThread, selectProjectThreads, useThreads } from "../stores/threads.ts"
 import { type ThreadAction, useUi } from "../stores/ui.ts"
 import { useWorktrees } from "../stores/worktrees.ts"
-import { isThreadBusy, type Project, ThemeId, threadFolder, Thread } from "../../shared/domain.ts"
+import { isProjectArchived, isThreadBusy, type Project, ThemeId, threadFolder, Thread } from "../../shared/domain.ts"
 import type { PaletteContext, PaletteItem, PaletteSource } from "./types.ts"
 import {
   ArchiveIcon,
@@ -49,7 +49,7 @@ const startableProjects = (ctx: PaletteContext) => {
   const chats = pickChats(ctx.projects, ctx.clouds, environmentOf(currentProject(ctx)))
   const firstChats = ctx.projects.find((project) => project.kind === "chats")
   return ctx.projects.flatMap((project) => {
-    if (project.kind !== "chats") return [project]
+    if (project.kind !== "chats") return isProjectArchived(project) ? [] : [project]
     return project === firstChats && chats ? [chats] : []
   })
 }
@@ -182,6 +182,10 @@ export const openFile = (ctx: PaletteContext, path: string) => {
   const worktree = thread.worktreeId ? useWorktrees.getState().byId[thread.worktreeId] : undefined
   const live = worktree?.status === "removed" ? undefined : worktree
   const project = ctx.projects.find((candidate) => candidate.id === thread.projectId)
+  if (project?.kind === "bot") {
+    useUi.getState().showView(thread.id, "context", { focus: true })
+    return
+  }
   const root = live?.path ?? (project && threadFolder(project, thread.sideOf ?? thread.id))
   if (root !== undefined) openFileTab(thread.id, { root, path, mode: "kept" })
 }

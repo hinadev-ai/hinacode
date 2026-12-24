@@ -41,7 +41,6 @@
   "bots_reset_done": "Conversation of {bot} reset. Its memory is kept.",
   "bots_reset_failed": "Could not reset the conversation: {message}",
   "bots_empty": "A project is one conversation that starts threads for you and asks when it needs you.",
-  "bots_started_threads": "Threads",
   "bot_dialog_title": "New project",
   "bot_dialog_description": "You talk to one conversation. It starts threads for the work, follows them, and asks when it needs you.",
   "bot_name_label": "Name",
@@ -197,8 +196,10 @@
   "tool_own_create_thread": "Create thread",
   "tool_own_list_machines": "List machines",
   "tool_own_list_threads": "List threads",
-  "tool_own_list_project_tasks": "List tasks",
-  "tool_own_save_project_task": "Save task",
+  "tool_own_list_projects": "List projects",
+  "tool_own_send_to_project": "Message project",
+  "tool_own_read_project_note": "Read project note",
+  "tool_own_write_project_note": "Write project note",
   "tool_own_list_routines": "List routines",
   "tool_own_save_routine": "Save routine",
   "tool_own_run_routine": "Run routine",
@@ -2594,21 +2595,34 @@
   "command_view_devices": "Show devices",
   "panel_tab_artifacts": "Artifacts",
   "command_view_artifacts": "Show artifacts",
-  "panel_tab_bot": "Tasks",
+  "panel_tab_bot": "Threads",
   "panel_tab_context": "Context",
-  "command_view_bot": "Show tasks",
+  "command_view_bot": "Show project threads",
   "command_view_context": "Show context",
-  "thread_status_needs_you": "Needs you",
-  "bot_items_needs_you": "Needs you",
-  "bot_items_in_progress": "In progress",
-  "bot_items_waiting": "Waiting",
-  "bot_items_closed": "Done ({count})",
-  "bot_items_cancelled": "Cancelled",
-  "bot_items_load_failed": "Could not load the tasks: {message}",
-  "bot_items_empty": "This project lists its work here. Give it something to do.",
-  "bot_items_answer_label": "Answer for task {item}",
-  "bot_items_answer_placeholder": "Answer in your own words",
-  "bot_items_send": "Send",
+  "project_threads_needs_you": "Needs you",
+  "project_threads_review": "Ready for review",
+  "project_threads_continue_all": "Continue all",
+  "project_threads_working": "Working",
+  "project_threads_finished": "Finished",
+  "project_threads_empty": "Threads this project starts show up here. Give it something to do.",
+  "project_threads_progress": "{done} of {total} done",
+  "project_threads_earlier_steps": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} earlier step",
+        "countPlural=other": "{count} earlier steps"
+      }
+    }
+  ],
+  "project_threads_search": "Search threads",
+  "project_threads_no_match": "No matching threads",
+  "bot_event_worker_finished": "finished",
+  "bot_event_worker_waiting": "needs your answer",
+  "bot_event_worker_limited": "hit its usage limit",
+  "project_instructions_updated": "Project instructions updated",
+  "project_instructions_view": "View",
   "bot_instructions_title": "Instructions",
   "bot_instructions_empty": "No instructions yet. Every thread of this project starts from what you write here.",
   "bot_memory_title": "Memory",
@@ -3947,7 +3961,6 @@
   "tool_own_respond_to_thread": "Respond to thread",
   "tool_own_list_accounts": "List accounts",
   "tool_own_open_thread": "Open thread",
-  "bot_conductor_open_thread": "Open thread {title}",
   "bot_conductor_routines": "Routines",
   "bot_conductor_routines_manage": "Manage",
   "bot_conductor_routine_run": "Run {name}",
@@ -3965,5 +3978,82 @@
   "bot_vm_open": "Open",
   "bot_vm_start_failed": "Could not start the VM: {message}",
   "bot_vm_disabled_hint": "Enable Tiny VM in settings to give this project its own desktop.",
-  "bot_vm_settings": "VM settings"
+  "bot_vm_settings": "VM settings",
+  "bot_pause": "Pause project",
+  "bot_resume": "Resume project",
+  "bot_paused_badge": "Paused",
+  "bot_paused_hint": "Pauses automatic wakeups, scheduled routines, and peer messages until you resume.",
+  "bot_pause_failed": "Could not update project state: {message}",
+  "bot_settings_title": "Project settings",
+  "bot_settings_models": "Models",
+  "bot_settings_coordinator": "Coordinator",
+  "bot_settings_threads": "Threads",
+  "bot_settings_same_as_coordinator": "Same as coordinator",
+  "bot_settings_danger": "Danger zone",
+  "bot_settings_failed": "Could not change the project: {message}",
+  "bot_archive": "Archive project",
+  "bot_archive_hint": "Archived projects leave the sidebar, and their wake-ups and routines stop until you restore them.",
+  "bot_archive_done": "Archived {project}",
+  "bot_archive_failed": "Could not archive the project: {message}",
+  "bot_archived_badge": "Archived",
+  "bot_archived_title": "Archived projects",
+  "bot_restore": "Restore project",
+  "bot_restore_confirm": "Restore",
+  "bot_restore_named": "Restore {project}",
+  "bot_restore_failed": "Could not restore the project: {message}",
+  "bot_delete": "Delete project",
+  "bot_delete_hint": "Delete this project and all of its threads. This cannot be undone.",
+  "bot_delete_body": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "The project and its {count} thread are deleted, with their messages. Its folders and your code stay. This cannot be undone.",
+        "countPlural=other": "The project and its {count} threads are deleted, with their messages. Its folders and your code stay. This cannot be undone."
+      }
+    }
+  ],
+  "bot_delete_unreachable": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} thread on a machine that is not connected stays there.",
+        "countPlural=other": "{count} threads on machines that are not connected stay there."
+      }
+    }
+  ],
+  "bot_delete_remove_worktrees": "Also remove the threads' worktrees, with any uncommitted changes, and their branches if merged",
+  "bot_execution_title": "Execution",
+  "bot_placement_label": "Where new threads run",
+  "bot_placement_hint": "Cloud runs each thread in its own boat.dev sandbox that sleeps when idle.",
+  "bot_placement_default": "Default",
+  "bot_placement_cloud": "Cloud",
+  "bot_placement_auto": "Auto",
+  "bot_placement_local": "Local",
+  "bot_placement_failed": "Could not change placement: {message}",
+  "bot_bar_label": "Project overview",
+  "bot_bar_running": "{count} running",
+  "bot_bar_sleeping": "{count} sleeping",
+  "bot_bar_sleeping_tip": "Idle boat.dev sandboxes stop automatically to save cost. Reading stays instant; sending wakes them.",
+  "bot_bar_needs_you": "{count} needs you",
+  "bot_bar_prs": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} PR",
+        "countPlural=other": "{count} PRs"
+      }
+    }
+  ],
+  "bot_bar_new_thread": "New thread",
+  "bot_folder_cloud_ready": "GitHub repository, ready for cloud sandboxes",
+  "bot_event_worker_update": "Worker update",
+  "bot_event_peer_message": "From {project}",
+  "bot_event_show_detail": "Show details",
+  "bot_event_hide_detail": "Hide details",
+  "sidebar_thread_move_to_project": "Move to project",
+  "sidebar_thread_remove_from_project": "Remove from project",
+  "sidebar_thread_move_failed": "Could not move thread: {message}"
 }

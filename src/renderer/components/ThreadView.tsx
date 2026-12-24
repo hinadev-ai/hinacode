@@ -37,6 +37,7 @@ import { FindBar } from "./FindBar.tsx"
 import { FindPatternContext } from "./FindHighlight.tsx"
 import { EmptyThread, MessageList } from "./MessageList.tsx"
 import { QuestionRequestCard } from "./QuestionCard.tsx"
+import { ProjectBar } from "./bots/ProjectBar.tsx"
 import { RaceBar } from "./RaceBar.tsx"
 import { SecretRequestCard } from "./SecretRequestCard.tsx"
 import { SubagentTranscript, useSubagentLabel } from "./SubagentView.tsx"
@@ -100,6 +101,7 @@ export function ThreadView({ thread, agent, actions, overlay, headerClassName }:
         <ThreadBreadcrumb thread={thread} agent={agent} />
         <div className="ms-auto flex shrink-0 items-center gap-2 empty:hidden">{actions}</div>
       </header>
+      {agent === undefined && <ProjectBar thread={thread} />}
       {agent === undefined && <RaceBar thread={thread} />}
       <div
         ref={regionRef}

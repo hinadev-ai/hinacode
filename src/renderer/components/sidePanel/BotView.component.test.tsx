@@ -1,15 +1,28 @@
 import { RegistryProvider } from "@effect/atom-react"
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router"
+import { Schema } from "effect"
 import { type ReactNode, Suspense } from "react"
 import { beforeEach, expect, test } from "vitest"
 import { page } from "vitest/browser"
 import { render } from "vitest-browser-react"
-import type { HinacodeBridge } from "../../../shared/contract.ts"
-import { defaultSettings, type BotItem, type Project, type Routine, type Thread } from "../../../shared/domain.ts"
+import { type HinacodeBridge, RpcMethods } from "../../../shared/contract.ts"
+import {
+  defaultClientSettings,
+  defaultSettings,
+  type Project,
+  type Routine,
+  type Thread,
+} from "../../../shared/domain.ts"
 import "../../index.css"
 import { useThreads } from "../../stores/threads.ts"
+import { usePullRequests } from "../../stores/pullRequests.ts"
+import { useUnseen } from "../../stores/unseen.ts"
+import { ProjectBar } from "../bots/ProjectBar.tsx"
+import { ProjectSettingsDialog } from "../bots/ProjectSettingsDialog.tsx"
 import { BotContextView } from "./BotContextView.tsx"
 import { BotView } from "./BotView.tsx"
+import { ThreadSidePanel } from "../ThreadSidePanel.tsx"
+import { useUi } from "../../stores/ui.ts"
 
 const at = "2026-12-01T00:00:00.000Z"
 
@@ -57,11 +70,12 @@ const makeThread = (id: string, fields: Partial<Thread>): Thread => ({
 })
 
 let projects: ReadonlyArray<Project> = []
-let items: ReadonlyArray<BotItem> = []
 let routines: ReadonlyArray<Routine> = []
 let calls: Array<{ readonly method: string; readonly payload: unknown }> = []
 
 const botChat = makeThread("bot-chat", { projectId: "Conductor", title: "Conductor" })
+
+const started = { ownerProjectId: "Conductor", createdBy: `thread:${botChat.id}` }
 
 const bridge: HinacodeBridge = {
   rpc: async (method, payload) => {
@@ -81,7 +95,33 @@ const bridge: HinacodeBridge = {
           control: "agent",
         },
       }
-    if (method === "bots.items") return { result: items }
+    if (method === "threads.draft") return { result: botChat }
+    if (method === "threads.update") return { result: { ...botChat, ...(payload as Partial<Thread>) } }
+    if (method === "threads.delete" || method === "projects.delete") return { result: undefined }
+    if (method === "agents.account") {
+      const { provider } = payload as { provider: string }
+      return { result: provider === "claude" ? { type: "apiKey" } : { type: "signedOut" } }
+    }
+    if (method === "models.list")
+      return {
+        result: ["claude-opus-5-5", "claude-sonnet-5-5"].map((id) => ({
+          id,
+          label: id === "claude-opus-5-5" ? "Opus 5.5" : "Sonnet 5.5",
+          provider: "claude",
+          efforts: ["low", "high"],
+          defaultEffort: "high",
+          fastMode: false,
+          autoMode: false,
+        })),
+      }
+    if (method === "threads.todos")
+      return {
+        result: [
+          { text: "Read the schema", status: "completed" },
+          { text: "Add the endpoint", status: "in_progress" },
+        ],
+      }
+    if (method === "threads.continue") return { result: undefined }
     if (method === "bots.connectors") return { result: [] }
     if (method === "routines.list") return { result: routines }
     if (method === "routines.run")
@@ -97,10 +137,49 @@ const bridge: HinacodeBridge = {
         },
       }
     if (method === "projects.update") {
-      const { id, folderIds } = payload as { id: string; folderIds: ReadonlyArray<string> }
-      projects = projects.map((each) => (each.id === id ? { ...each, folderIds } : each))
-      return { result: projects.find((each) => each.id === id) }
+      const patch = payload as {
+        id: string
+        folderIds?: ReadonlyArray<string>
+        paused?: boolean
+        placement?: Project["placement"]
+        threadModel?: Project["threadModel"]
+        archived?: boolean
+      }
+      projects = projects.map((each) =>
+        each.id === patch.id
+          ? {
+              ...each,
+              ...(patch.folderIds !== undefined ? { folderIds: patch.folderIds } : {}),
+              ...(patch.paused !== undefined ? { paused: patch.paused } : {}),
+              ...(patch.placement !== undefined ? { placement: patch.placement } : {}),
+              ...(patch.threadModel !== undefined ? { threadModel: patch.threadModel } : {}),
+              ...(patch.archived !== undefined ? { archivedAt: patch.archived ? at : null } : {}),
+            }
+          : each,
+      )
+      return { result: projects.find((each) => each.id === patch.id) }
     }
+    if (method === "github.pullRequest")
+      return {
+        result: {
+          url: "https://github.com/hinadev-ai/hinacode/pull/42",
+          number: 42,
+          title: "Cloud-first projects",
+          status: "open",
+          checks: "passing",
+          review: null,
+          mergeable: "mergeable",
+          author: "kalan",
+          headRefName: "feat/cloud",
+          baseRefName: "main",
+          additions: 40,
+          deletions: 10,
+          viewerReview: null,
+        },
+      }
+    if (method === "clientSettings.get")
+      return { result: Schema.encodeSync(RpcMethods["clientSettings.get"].response)(defaultClientSettings) }
+    if (method === "environments.list") return { result: { clouds: [] } }
     if (method === "fs.read") return { result: { content: "# Conductor\n", truncated: false, binary: false } }
     if (method === "fs.watch") return { result: undefined }
     if (method === "pullRequests.all") return { result: [] }
@@ -116,26 +195,10 @@ Object.defineProperty(window, "hinacode", { value: bridge })
 
 beforeEach(() => {
   calls = []
+  useUi.setState({ projectSettingsId: null })
+  useUnseen.setState({ byThreadId: {} })
+  usePullRequests.setState({ byThreadId: {} })
   projects = [project("web", "folder"), project("Conductor", "bot")]
-  items = [
-    {
-      id: "item-1",
-      projectId: "Conductor",
-      number: 1,
-      threadId: botChat.id,
-      targetThreadId: "worker-limited",
-      title: "Unblock quota-limited PRs",
-      status: "in_progress",
-      note: "Checking spare account limits",
-      ask: null,
-      steps: [
-        { text: "List limited threads", status: "completed" },
-        { text: "Switch spare accounts", status: "in_progress" },
-      ],
-      createdAt: at,
-      updatedAt: at,
-    },
-  ]
   routines = [
     {
       id: "routine-1",
@@ -156,13 +219,16 @@ beforeEach(() => {
   ]
   useThreads.getState().replaceAll([
     botChat,
-    makeThread("worker-running", { title: "Build API", status: "running", createdBy: `thread:${botChat.id}` }),
+    makeThread("worker-running", { ...started, title: "Build API", status: "running" }),
     makeThread("worker-limited", {
+      ...started,
       title: "Fix flaky auth test",
       status: "limited",
       usageLimit: { kind: "usage", message: "Limit reached", reset: null },
     }),
-    makeThread("worker-question", { title: "Database migration", status: "awaiting_approval" }),
+    makeThread("worker-finished", { ...started, title: "Audit exports" }),
+    makeThread("worker-settled", { ...started, title: "Drop v1 metrics", settledAt: at }),
+    makeThread("someone-else", { title: "Database migration", status: "awaiting_approval" }),
   ])
 })
 
@@ -185,16 +251,53 @@ const open = async (view: ReactNode) => {
   return router
 }
 
-test("tasks show their steps, link their thread and list the threads the project started", async () => {
+const stop = (name: string) => page.getByRole("region", { name, exact: true })
+
+test("lists the project's threads under what they have in common, with the current step of a working one", async () => {
   const router = await open(<BotView thread={botChat} />)
 
-  await expect.element(page.getByText("1 of 2 done")).toBeVisible()
-  await expect.element(page.getByText("List limited threads")).toBeVisible()
-  await expect.element(page.getByRole("link", { name: "Build API Running" })).toBeVisible()
-  await expect.element(page.getByRole("link", { name: /Database migration/ })).not.toBeInTheDocument()
+  await expect.element(stop("Usage limit 1").getByRole("link", { name: "Fix flaky auth test" })).toBeVisible()
+  await expect.element(stop("Working 1").getByRole("link", { name: "Build API" })).toBeVisible()
+  await expect.element(stop("Working 1").getByText("Add the endpoint")).toBeVisible()
+  await expect.element(stop("Working 1").getByText("1 of 2 done")).toBeInTheDocument()
+  await expect.element(stop("Finished 1").getByRole("link", { name: "Audit exports" })).toBeVisible()
+  await expect.element(page.getByRole("link", { name: "Database migration" })).not.toBeInTheDocument()
 
-  await page.getByRole("link", { name: "Open thread Fix flaky auth test" }).click()
+  await expect.element(page.getByRole("link", { name: "Drop v1 metrics" })).not.toBeInTheDocument()
+  await page.getByRole("button", { name: "Settled 1" }).click()
+  await expect.element(stop("Settled 1").getByRole("link", { name: "Drop v1 metrics" })).toBeVisible()
+
+  await page.getByRole("link", { name: "Fix flaky auth test" }).click()
   await expect.poll(() => router.state.location.pathname).toBe("/thread/worker-limited")
+})
+
+test("interrupted threads share one stop, and one button continues all of them", async () => {
+  for (const id of ["cut-1", "cut-2"])
+    useThreads.getState().upsert(makeThread(id, { ...started, title: id, status: "interrupted" }))
+  await open(<BotView thread={botChat} />)
+
+  await expect.element(stop("Interrupted 2").getByRole("link", { name: "cut-2" })).toBeVisible()
+  await stop("Interrupted 2").getByRole("button", { name: "Continue all" }).click()
+  await expect
+    .poll(() => calls.filter(({ method }) => method === "threads.continue").map(({ payload }) => payload))
+    .toStrictEqual(expect.arrayContaining([{ threadId: "cut-1" }, { threadId: "cut-2" }]))
+  expect(calls.filter(({ method }) => method === "threads.continue")).toHaveLength(2)
+})
+
+test("a finished thread with an open pull request is ready for review, and marked until it is opened", async () => {
+  const link = { url: "https://github.com/hinadev-ai/hinacode/pull/42", createdAt: at, watch: null }
+  usePullRequests.getState().replace("worker-finished", [{ ...link, id: "pr-1", threadId: "worker-finished" }])
+  useUnseen.setState({ byThreadId: { "worker-finished": "completed" } })
+  await open(<BotView thread={botChat} />)
+
+  const review = stop("Ready for review 1")
+  await expect.element(review.getByRole("link", { name: "Audit exports" })).toBeVisible()
+  await expect.element(review.getByRole("link", { name: "Open pull request #42" })).toBeVisible()
+  await expect.element(review.getByText("Checks passing")).toBeVisible()
+  await expect.element(review.getByText("Finished, not yet opened")).toBeInTheDocument()
+
+  useUnseen.getState().clear("worker-finished")
+  await expect.element(review.getByText("Finished, not yet opened")).not.toBeInTheDocument()
 })
 
 test("context links folders, runs routines and starts the VM", async () => {
@@ -219,4 +322,113 @@ test("context links folders, runs routines and starts the VM", async () => {
   await expect
     .poll(() => calls.find((call) => call.method === "vm.start")?.payload)
     .toStrictEqual({ threadId: botChat.id })
+
+  await page.getByRole("button", { name: "Cloud" }).click()
+  await expect
+    .poll(() => calls.findLast((call) => call.method === "projects.update")?.payload)
+    .toStrictEqual({ id: "Conductor", placement: "cloud" })
+
+  await page.getByRole("button", { name: "Pause project" }).click()
+  await expect
+    .poll(() => calls.findLast((call) => call.method === "projects.update")?.payload)
+    .toStrictEqual({ id: "Conductor", paused: true })
+})
+
+test("project bar shows live counts and aggregates pull requests across project threads", async () => {
+  usePullRequests.getState().replace("worker-running", [
+    {
+      id: "pr-1",
+      threadId: "worker-running",
+      url: "https://github.com/hinadev-ai/hinacode/pull/42",
+      createdAt: at,
+      watch: null,
+    },
+  ])
+  await open(
+    <>
+      <ProjectBar thread={botChat} />
+      <BotView thread={botChat} />
+    </>,
+  )
+
+  await expect.element(page.getByText("1 running")).toBeVisible()
+  await expect.element(page.getByText("1 PR")).toBeVisible()
+  await expect.element(page.getByText("#42")).toBeVisible()
+})
+
+test("a project has no Files, Source control or Side chat tab, and falls back to Threads", async () => {
+  useUi.setState({ sidePanelOpen: true, sidePanelViews: { [botChat.id]: "files" } })
+  await open(<ThreadSidePanel thread={botChat} />)
+
+  await expect.element(page.getByRole("tab", { name: "Threads" })).toHaveAttribute("aria-selected", "true")
+  await expect.element(page.getByRole("tab", { name: "Context" })).toBeVisible()
+  for (const name of ["Files", "Source control", "Side chat"])
+    await expect.element(page.getByRole("tab", { name })).not.toBeInTheDocument()
+})
+
+const openSettings = async () => {
+  await open(
+    <>
+      <ProjectBar thread={botChat} />
+      <ProjectSettingsDialog />
+    </>,
+  )
+  await page.getByRole("button", { name: "Project settings" }).click()
+  await expect.element(page.getByRole("dialog", { name: "Project settings" })).toBeVisible()
+}
+
+const lastPayload = (method: string) => calls.findLast((call) => call.method === method)?.payload
+
+test("project settings pick a model for the coordinator and one for its threads", async () => {
+  await openSettings()
+
+  await page.getByRole("button", { name: /^Coordinator:/ }).click()
+  await page.getByRole("menuitemradio", { name: "Opus 5.5" }).click()
+  await expect
+    .poll(() => lastPayload("threads.update"))
+    .toStrictEqual({ id: botChat.id, model: "claude-opus-5-5", effort: null })
+
+  const threadsModel = page.getByRole("button", { name: /^Threads:/ })
+  const threadsMenu = page.getByRole("menu", { name: /^Threads:/ })
+  await expect.element(threadsModel).toHaveTextContent("Same as coordinator")
+  await threadsModel.click()
+  await threadsMenu.getByRole("menuitemradio", { name: "Sonnet 5.5" }).click()
+  await expect.element(threadsModel).toHaveTextContent("Sonnet 5.5High")
+  await threadsModel.click()
+  await threadsMenu.getByRole("menuitem", { name: "Effort" }).click()
+  await page.getByRole("menuitemradio", { name: "Low" }).click()
+  await expect
+    .poll(() => lastPayload("projects.update"))
+    .toStrictEqual({
+      id: "Conductor",
+      threadModel: { provider: "claude", model: "claude-sonnet-5-5", effort: "low" },
+    })
+
+  await threadsModel.click()
+  await threadsMenu.getByRole("menuitemradio", { name: "Same as coordinator" }).click()
+  await expect.poll(() => lastPayload("projects.update")).toStrictEqual({ id: "Conductor", threadModel: null })
+})
+
+test("archiving a project closes its settings, and the bar offers to restore it", async () => {
+  await openSettings()
+  await page.getByRole("button", { name: "Archive" }).click()
+  await expect.element(page.getByRole("dialog", { name: "Project settings" })).not.toBeInTheDocument()
+  await expect.element(page.getByText("Archived", { exact: true })).toBeVisible()
+
+  await page.getByRole("button", { name: "Restore project" }).click()
+  await expect.poll(() => lastPayload("projects.update")).toStrictEqual({ id: "Conductor", archived: false })
+})
+
+test("deleting a project deletes the threads it owns and no other", async () => {
+  await openSettings()
+  await page.getByRole("button", { name: "Delete" }).click()
+  const confirm = page.getByRole("alertdialog")
+  await expect.element(confirm.getByText("its 5 threads", { exact: false })).toBeVisible()
+  expect(calls.some(({ method }) => method === "threads.delete")).toBe(false)
+
+  await confirm.getByRole("button", { name: "Delete" }).click()
+  await expect.poll(() => lastPayload("projects.delete")).toStrictEqual({ id: "Conductor" })
+  expect(calls.filter(({ method }) => method === "threads.delete").map(({ payload }) => payload)).toStrictEqual(
+    ["worker-running", "worker-limited", "worker-finished", "worker-settled"].map((id) => ({ id })),
+  )
 })

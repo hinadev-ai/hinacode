@@ -10,6 +10,7 @@ import {
   BotSender,
   type Message,
   Timestamp,
+  projectOnHold,
 } from "../../shared/domain.ts"
 import { fenceFor } from "../../shared/fence.ts"
 import { AgentRunner, type SendError } from "./AgentRunner.ts"
@@ -30,7 +31,7 @@ import { type CommandError } from "./Git.ts"
 import { GitHub } from "./GitHub.ts"
 import { Linear } from "./Linear.ts"
 import { Messages } from "./Messages.ts"
-import { newThreadOptions, newThreadProvider } from "./newThread.ts"
+import { coordinatorOptions } from "./botChat.ts"
 import { type NotFoundError, type PersistenceError, persistence } from "./errors.ts"
 import { Projects } from "./Projects.ts"
 import { Secrets } from "./Secrets.ts"
@@ -319,16 +320,15 @@ const make = (options: BotConnectorsOptions) =>
           if (steered) return existing.threadId
           yield* forgetRequest(messageId)
         }
-        const provider = yield* Effect.provide(newThreadProvider, settingsContext)
-        const defaults = yield* newThreadOptions(provider).pipe(
+        const options = yield* coordinatorOptions(row.projectId).pipe(
           Effect.provide(settingsContext),
           Effect.provideService(AgentRunner, runner),
+          Effect.provideService(Threads, threads),
         )
         const thread = yield* threads.create({
           projectId: row.projectId,
           title: titleFrom(inbound.text),
-          provider,
-          ...defaults,
+          ...options,
         })
         yield* sql`INSERT OR REPLACE INTO bot_conversation ${sql.insert({
           connectorId: row.id,
@@ -381,6 +381,7 @@ const make = (options: BotConnectorsOptions) =>
         )
         if (outcome === undefined) return
         const bot = yield* projects.get(outcome.row.projectId)
+        if (projectOnHold(bot) !== null) return
         if (outcome.allowed) {
           yield* deliver(outcome.row, transport, inbound).pipe(
             Effect.catch((error) =>

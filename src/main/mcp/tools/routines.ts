@@ -223,14 +223,17 @@ export const routineToolsLayer = RoutineTools.toLayer(
             }
             const thread = yield* callingThread
             const targetProjectId = yield* targetProjectForCreate(thread.projectId, input.project)
+            const own = yield* projects.get(thread.projectId)
+            const base = targetProjectId === thread.projectId ? thread : (own.threadModel ?? thread)
             const created = yield* routines.create({
               projectId: targetProjectId,
+              ownerProjectId: targetProjectId === thread.projectId ? null : thread.projectId,
               name: input.name,
               prompt: input.prompt,
               enabled: input.enabled ?? true,
               workspace: input.workspace ?? "local",
               schedule: (yield* scheduleFrom(input, null)) ?? null,
-              ...modelFor(input, thread),
+              ...modelFor(input, base),
             })
             return `Created routine "${created.name}" with id ${created.id}. ${whenItRuns(created)}`
           }

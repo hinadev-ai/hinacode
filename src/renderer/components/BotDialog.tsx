@@ -1,6 +1,8 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react"
+import { CloudIcon, LaptopIcon } from "@hinacode/icons"
 import { AsyncResult } from "effect/reactivity"
 import { useNavigate } from "@tanstack/react-router"
+import { cn } from "cn"
 import {
   type ComponentProps,
   type FormEvent,
@@ -9,6 +11,7 @@ import {
   useActionState,
   useState,
 } from "react"
+import type { ProjectPlacement } from "../../shared/domain.ts"
 import { environmentOf } from "../lib/environments.ts"
 import { createBotAtom, type EnvironmentId, projectsAtom } from "../lib/rpc.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
@@ -62,6 +65,7 @@ function BotForm({ onCreated }: { onCreated: () => void }) {
   const defaultEnvironment = useDefaultEnvironment()
   const [environment, setEnvironment] = useState<EnvironmentId>(defaultEnvironment)
   const [name, setName] = useState("")
+  const [placement, setPlacement] = useState<ProjectPlacement | null>(null)
   const folders = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => []).filter(
     (project) => project.kind === "folder" && environmentOf(project) === environment,
   )
@@ -73,6 +77,7 @@ function BotForm({ onCreated }: { onCreated: () => void }) {
         name: name.trim(),
         purpose: String(form.get("purpose") ?? "").trim(),
         folderIds: form.getAll("folder").map(String),
+        placement,
       })
       onCreated()
       void startThread(bot, navigate)
@@ -118,6 +123,40 @@ function BotForm({ onCreated }: { onCreated: () => void }) {
           />
         </Field>
         <WhereField editable value={environment} onChange={setEnvironment} />
+        <Field>
+          <FieldLabel>{m.bot_placement_label()}</FieldLabel>
+          <fieldset aria-label={m.bot_placement_label()} className="grid grid-cols-4 gap-1 rounded-lg bg-muted p-1">
+            {(
+              [
+                { value: "cloud", label: m.bot_placement_cloud },
+                { value: "auto", label: m.bot_placement_auto },
+                { value: "local", label: m.bot_placement_local },
+                { value: null, label: m.bot_placement_default },
+              ] as const
+            ).map((choice) => {
+              const selected = placement === choice.value
+              return (
+                <button
+                  key={choice.value ?? "default"}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => setPlacement(choice.value)}
+                  className={cn(
+                    "inline-flex h-8 items-center justify-center gap-1.5 rounded-md px-2 text-xs transition-[background-color,color,box-shadow] duration-150 ease-out outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
+                    selected
+                      ? "bg-background font-medium text-foreground shadow-xs ring-1 ring-border"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {choice.value === "cloud" && <CloudIcon aria-hidden className="size-3.5 shrink-0" />}
+                  {choice.value === "local" && <LaptopIcon aria-hidden className="size-3.5 shrink-0" />}
+                  <span className="truncate">{choice.label()}</span>
+                </button>
+              )
+            })}
+          </fieldset>
+          <p className="text-xs text-muted-foreground">{m.bot_placement_hint()}</p>
+        </Field>
         {folders.length > 0 && (
           <FieldSet key={environment ?? ""}>
             <FieldLegend variant="label">{m.bot_folders_label()}</FieldLegend>

@@ -1,0 +1,172 @@
+import { useAtomSet, useAtomValue } from "@effect/atom-react"
+import { ArchiveIcon, TrashIcon, UnarchiveIcon } from "@hinacode/icons"
+import { AsyncResult } from "effect/reactivity"
+import { useRef, useState } from "react"
+import { toast } from "sonner"
+import {
+  isProjectArchived,
+  isThreadBusy,
+  type Project,
+  type ProjectThreadModel,
+  type Thread,
+} from "../../../shared/domain.ts"
+import { environmentOf } from "../../lib/environments.ts"
+import { errorMessage } from "../../lib/errorMessage.ts"
+import { callPromise, projectsAtom, updateProjectAtom } from "../../lib/rpc.ts"
+import { useArchiveProject } from "../../lib/useArchiveProject.ts"
+import { useProjectBusy } from "../../lib/useProjectBusy.ts"
+import { m } from "../../paraglide/messages.js"
+import { selectBotChat, useThreads } from "../../stores/threads.ts"
+import { returnFocus, useUi } from "../../stores/ui.ts"
+import { DeleteProjectDialog } from "../DeleteProjectDialog.tsx"
+import { Button } from "../ui/button.tsx"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../ui/dialog.tsx"
+import { Field, FieldContent, FieldDescription, FieldTitle } from "../ui/field.tsx"
+import { ProjectModelField } from "./ProjectModelField.tsx"
+
+export async function openProjectSettings(project: Project) {
+  try {
+    useThreads.getState().upsert(await callPromise("threads.draft", { projectId: project.id }))
+    useUi.getState().setProjectSettingsId(project.id)
+  } catch (cause) {
+    toast.error(m.bot_settings_failed({ message: errorMessage(cause) }))
+  }
+}
+
+const close = () => useUi.getState().setProjectSettingsId(null)
+
+export function ProjectSettingsDialog() {
+  const projectId = useUi((state) => state.projectSettingsId)
+  const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), (): ReadonlyArray<Project> => [])
+  const project = projects.find((candidate) => candidate.id === projectId)
+  const [deleting, setDeleting] = useState<Project | null>(null)
+  const mainRef = useRef<HTMLElement | null>(null)
+
+  return (
+    <>
+      <Dialog open={project !== undefined} onOpenChange={(open) => (open ? undefined : close())}>
+        <DialogContent className="max-w-lg" finalFocus={returnFocus}>
+          {project && (
+            <>
+              <DialogHeader>
+                <DialogTitle>{m.bot_settings_title()}</DialogTitle>
+                <DialogDescription dir="auto" className="truncate">
+                  {project.name}
+                </DialogDescription>
+              </DialogHeader>
+              <ProjectSettings
+                key={project.id}
+                project={project}
+                onDelete={() => {
+                  close()
+                  setDeleting(project)
+                }}
+              />
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+      {deleting && (
+        <DeleteProjectDialog
+          project={deleting}
+          open
+          onOpenChange={(open) => {
+            if (!open) setDeleting(null)
+          }}
+          focusAfterDelete={mainRef}
+        />
+      )}
+    </>
+  )
+}
+
+function ProjectSettings({ project, onDelete }: { project: Project; onDelete: () => void }) {
+  const environment = environmentOf(project)
+  const chat = useThreads(
+    (state) =>
+      selectBotChat(project.id)(state) ?? Object.values(state.drafts).find((draft) => draft.projectId === project.id),
+  )
+  const updateProject = useAtomSet(updateProjectAtom, { mode: "promise" })
+  const { archive, restore } = useArchiveProject()
+  const busy = useProjectBusy(project.id)
+  const archived = isProjectArchived(project)
+
+  const saveCoordinator = async (thread: Thread, next: ProjectThreadModel) => {
+    const { provider, model, effort } = next
+    try {
+      useThreads.getState().upsert(
+        await callPromise("threads.update", {
+          id: thread.id,
+          ...(provider === thread.provider ? {} : { provider }),
+          model,
+          effort,
+        }),
+      )
+    } catch (cause) {
+      toast.error(m.bot_settings_failed({ message: errorMessage(cause) }))
+    }
+  }
+
+  const saveThreads = async (threadModel: ProjectThreadModel | null) => {
+    try {
+      await updateProject({ id: project.id, threadModel })
+    } catch (cause) {
+      toast.error(m.bot_settings_failed({ message: errorMessage(cause) }))
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-5">
+      <section aria-label={m.bot_settings_models()} className="flex flex-col gap-3">
+        <h3 className="text-sm font-medium">{m.bot_settings_models()}</h3>
+        {chat && (
+          <ProjectModelField
+            label={m.bot_settings_coordinator()}
+            environment={environment}
+            value={{ provider: chat.provider, model: chat.model, effort: chat.effort }}
+            ownAgentOnly={isThreadBusy(chat.status)}
+            onChange={(next) => next !== null && void saveCoordinator(chat, next)}
+          />
+        )}
+        <ProjectModelField
+          label={m.bot_settings_threads()}
+          environment={environment}
+          value={project.threadModel ?? null}
+          inheritLabel={m.bot_settings_same_as_coordinator()}
+          onChange={(next) => void saveThreads(next)}
+        />
+      </section>
+      <Field orientation="horizontal" className="border-t border-border pt-5">
+        <FieldContent>
+          <FieldTitle>{archived ? m.bot_restore() : m.bot_archive()}</FieldTitle>
+          <FieldDescription>{m.bot_archive_hint()}</FieldDescription>
+        </FieldContent>
+        <Button
+          variant="outline"
+          size="sm"
+          action={async () => {
+            if (archived) return restore(project)
+            close()
+            await archive(project)
+          }}
+        >
+          {archived ? <UnarchiveIcon aria-hidden /> : <ArchiveIcon aria-hidden />}
+          {archived ? m.bot_restore_confirm() : m.sidebar_thread_archive()}
+        </Button>
+      </Field>
+      <section aria-label={m.bot_settings_danger()} className="flex flex-col gap-3">
+        <h3 className="text-sm font-medium">{m.bot_settings_danger()}</h3>
+        <Field orientation="horizontal">
+          <FieldContent>
+            <FieldTitle>{m.bot_delete()}</FieldTitle>
+            <FieldDescription>{m.bot_delete_hint()}</FieldDescription>
+          </FieldContent>
+          <Button variant="destructive" size="sm" disabled={busy} onClick={onDelete}>
+            <TrashIcon aria-hidden />
+            {m.project_delete_confirm()}
+          </Button>
+        </Field>
+      </section>
+    </div>
+  )
+}

@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react"
-import { Link } from "@tanstack/react-router"
 import { AsyncResult } from "effect/reactivity"
 import { type ReactElement, use } from "react"
 import { MENTION, parseMention } from "../../shared/mentions.ts"
@@ -11,6 +10,7 @@ import { useTerminals } from "../stores/terminals.ts"
 import { useThreads } from "../stores/threads.ts"
 import { Highlighted } from "./FindHighlight.tsx"
 import { MentionThread } from "./MentionThread.ts"
+import { ThreadPeekLink } from "./ThreadPeek.tsx"
 import { KeyIcon } from "@hinacode/icons"
 
 const mentionClass = "text-syntax-token underline-offset-2 hover:underline"
@@ -19,9 +19,9 @@ function ThreadMention({ id, token }: { id: string; token: string }) {
   const thread = useThreads((state) => state.byId[id])
   if (thread === undefined) return <Highlighted text={token} />
   return (
-    <Link to="/thread/$threadId" params={{ threadId: thread.id }} className={mentionClass}>
+    <ThreadPeekLink thread={thread} className={mentionClass}>
       <Highlighted text={`@${thread.title}`} />
-    </Link>
+    </ThreadPeekLink>
   )
 }
 

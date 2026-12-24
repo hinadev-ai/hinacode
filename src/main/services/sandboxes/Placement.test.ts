@@ -21,9 +21,12 @@ const TOTAL = 32 * GIB
 const ENOUGH = 6.5 * GIB
 
 const projects = [
-  { id: "app", kind: "folder", repository: "acme/app" },
-  { id: "notes", kind: "folder" },
-  { id: "bot", kind: "bot", repository: "acme/app" },
+  { id: "app", kind: "folder", rootPath: "/here/app", repository: "acme/app" },
+  { id: "notes", kind: "folder", rootPath: "/here/notes" },
+  { id: "bot", kind: "bot", rootPath: "/here/bot", repository: "acme/app" },
+  { id: "bot-cloud", kind: "bot", rootPath: "/here/bot-cloud", placement: "cloud" },
+  { id: "bot-local", kind: "bot", rootPath: "/here/bot-local", placement: "local" },
+  { id: "bot-default", kind: "bot", rootPath: "/here/bot-default", placement: null },
 ] as unknown as ReadonlyArray<Project & { repository?: string }>
 
 const draft = {
@@ -74,7 +77,8 @@ const withPlacement = <A, E>(
         Layer.mergeAll(
           Layer.mock(Projects, {
             listWithRepositories: Effect.succeed(projects),
-            get: () => Effect.succeed({ rootPath: "/here/app" } as Project),
+            get: (id) =>
+              Effect.succeed((projects.find((project) => project.id === id) ?? { rootPath: "/here/app" }) as Project),
           }),
           Layer.mock(Git, {
             run: () => Effect.sync(() => `${world.commitsAhead}\n`),
@@ -178,6 +182,31 @@ describe("where a new thread runs", () => {
         expect(yield* placement.decide("app", "cloud")).toBe("cloud")
         world.available = 0
         expect(yield* placement.decide("app", "here")).toBe("here")
+      }),
+    ),
+  )
+
+  it.effect("honors the owning project's placement override before global settings", () =>
+    withPlacement({ placement: "local" }, (placement, world) =>
+      Effect.gen(function* () {
+        expect(yield* placement.decide("app", undefined, "bot-cloud")).toBe("cloud")
+        expect(yield* placement.decide("app", undefined, "bot-default")).toBe("here")
+        expect(yield* placement.decide("notes", undefined, "bot-cloud")).toBe("here")
+        world.available = 3 * GIB
+        expect((yield* Effect.flip(placement.admitDraft({ ...draft, ownerProjectId: "bot-cloud" })))._tag).toBe(
+          "ShortOnMemoryError",
+        )
+        yield* placement.admitDraft({ ...draft, ownerProjectId: "bot-local" })
+      }),
+    ),
+  )
+
+  it.effect("allows a local-only project to override global cloud placement", () =>
+    withPlacement({ placement: "cloud" }, (placement, world) =>
+      Effect.gen(function* () {
+        expect(yield* placement.decide("app", undefined, "bot-local")).toBe("here")
+        world.available = 0
+        yield* placement.admitDraft({ ...draft, ownerProjectId: "bot-local" })
       }),
     ),
   )

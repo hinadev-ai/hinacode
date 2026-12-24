@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 import { Context, Effect, FileSystem, Layer } from "effect"
-import { INSTRUCTIONS_FILE, MEMORY_FILE, type Project } from "../../shared/domain.ts"
+import { INSTRUCTIONS_FILE, MEMORY_FILE, type Project, type ProjectPlacement } from "../../shared/domain.ts"
 import { instructionsStarter, memoryStarter } from "../agents/projectInstructions.ts"
 import { type PersistenceError, persistence } from "./errors.ts"
 import { Projects } from "./Projects.ts"
@@ -13,6 +13,7 @@ export class Bots extends Context.Service<
       readonly name: string
       readonly purpose: string
       readonly folderIds: ReadonlyArray<string>
+      readonly placement?: ProjectPlacement | null | undefined
     }) => Effect.Effect<Project, PersistenceError>
   }
 >()("hinacode/Bots") {}
@@ -45,13 +46,13 @@ export const layer = (root: string) =>
       )
 
       return Bots.of({
-        create: ({ name, purpose, folderIds }) =>
+        create: ({ name, purpose, folderIds, placement = null }) =>
           Effect.gen(function* () {
             const home = join(root, randomUUID())
             yield* fs.makeDirectory(join(home, "memory"), { recursive: true })
             yield* fs.writeFileString(join(home, INSTRUCTIONS_FILE), instructionsStarter(name, purpose))
             yield* fs.writeFileString(join(home, MEMORY_FILE), memoryStarter)
-            return yield* projects.insertBot({ name, rootPath: home, folderIds })
+            return yield* projects.insertBot({ name, rootPath: home, folderIds, placement })
           }).pipe(Effect.mapError(persistence("bots.create"))),
       })
     }),

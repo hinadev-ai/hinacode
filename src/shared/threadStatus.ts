@@ -33,17 +33,15 @@ export const pullRequestAttention = (
     pullRequests.some((pullRequest) => pullRequest !== undefined && needs(pullRequest, attention)),
   )
 
-export type RowState = ThreadStatus | "background" | "needs_you" | `unseen_${Outcome}` | `pr_${PullRequestAttention}`
+export type RowState = ThreadStatus | "background" | `unseen_${Outcome}` | `pr_${PullRequestAttention}`
 
 export const rowState = (
   status: ThreadStatus,
   background: boolean,
   unseen: Outcome | undefined,
   pullRequest: PullRequestAttention | undefined,
-  needsYou = false,
 ): RowState => {
   if (status !== "idle") return status
-  if (needsYou) return "needs_you"
   if (unseen === "failed") return "unseen_failed"
   if (background) return "background"
   if (unseen !== undefined) return `unseen_${unseen}`
@@ -52,7 +50,6 @@ export const rowState = (
 
 export const rowEmphasis = {
   awaiting_approval: "attention",
-  needs_you: "attention",
   interrupted: "attention",
   limited: "attention",
   unseen_completed: "attention",
@@ -77,13 +74,26 @@ export const inboxGroup = (state: RowState, settledAt: string | null): InboxGrou
   return settledAt === null ? "ready" : "settled"
 }
 
+export type ProjectGroup = "needsYou" | "review" | "working" | "finished" | "settled"
+
+export const projectGroup = (
+  state: RowState,
+  settledAt: string | null,
+  pullRequests: ReadonlyArray<PullRequestState | undefined>,
+): ProjectGroup => {
+  if (rowEmphasis[state] === "working") return "working"
+  if (settledAt !== null) return "settled"
+  if (needsAttention(state) && state !== "unseen_completed") return "needsYou"
+  if (pullRequestAttention(pullRequests) !== undefined) return "needsYou"
+  return pullRequests.some((pullRequest) => pullRequest?.status === "open") ? "review" : "finished"
+}
+
 export type IndicatorTone = "foreground" | "muted" | "attention" | "success" | "danger" | "prOpen" | "prMerged"
 
 export const rowStatusIndicator = {
   running: { icon: "RiPulseLine", tone: "muted" },
   background: { icon: "RiTimeLine", tone: "muted" },
   awaiting_approval: { icon: "RiQuestionFill", tone: "foreground" },
-  needs_you: { icon: "RiQuestionFill", tone: "foreground" },
   interrupted: { icon: "RiStopCircleLine", tone: "attention" },
   limited: { icon: "RiHourglassFill", tone: "attention" },
   unseen_completed: { icon: "RiCheckboxCircleFill", tone: "success" },

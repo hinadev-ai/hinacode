@@ -151,6 +151,7 @@ export interface UiState {
   readonly shortcutsOpenCount: number
   readonly snoozeThreadId: string | null
   readonly importSessionProjectId: string | null
+  readonly projectSettingsId: string | null
   readonly addProjectEnvironment: EnvironmentId
   readonly findThreadId: string | null
   readonly findQuery: string
@@ -187,6 +188,7 @@ export interface UiState {
   readonly setShortcutsOpen: (open: boolean) => void
   readonly setSnoozeThreadId: (threadId: string | null) => void
   readonly setImportSessionProjectId: (projectId: string | null) => void
+  readonly setProjectSettingsId: (projectId: string | null) => void
   readonly openFind: (threadId: string, query?: string, messageId?: string) => void
   readonly closeFind: () => void
   readonly setFindQuery: (query: string) => void
@@ -299,6 +301,7 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
   addProjectEnvironment: null,
   snoozeThreadId: null,
   importSessionProjectId: null,
+  projectSettingsId: null,
   findThreadId: null,
   findQuery: "",
   findMessageId: null,
@@ -395,6 +398,10 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
     set({ snoozeThreadId })
   },
   setImportSessionProjectId: (importSessionProjectId) => set({ importSessionProjectId }),
+  setProjectSettingsId: (projectSettingsId) => {
+    if (projectSettingsId !== null) rememberOpener()
+    set({ projectSettingsId })
+  },
   openFind: (threadId, query, messageId) =>
     set((state) => ({
       findThreadId: threadId,

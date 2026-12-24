@@ -39,7 +39,6 @@ import { formatSnoozeTime } from "../lib/snooze.ts"
 import { nestChildren } from "../lib/threadTree.ts"
 import { pullRequestDetail, type RowDetail, rowDetail } from "../lib/rowDetail.ts"
 import {
-  askingBotsAtom,
   callPromise,
   currentBranchAtom,
   type EnvironmentId,
@@ -695,7 +694,6 @@ const statusIcons: Partial<Record<RowState, { label: () => string; Icon: IconCom
     Icon: QuestionIcon,
     className: `${awaiting.className} after:absolute after:inset-0.5 after:animate-attention after:rounded-full after:border after:border-current after:[animation-fill-mode:forwards] motion-reduce:after:hidden`,
   },
-  needs_you: { label: m.thread_status_needs_you, ...toIcon(rowStatusIndicator.needs_you), Icon: QuestionIcon },
   interrupted: { label: m.thread_status_interrupted, ...toIcon(rowStatusIndicator.interrupted) },
   limited: { label: m.thread_status_limited, ...toIcon(rowStatusIndicator.limited), Icon: HourglassIcon },
   unseen_completed: {
@@ -742,7 +740,6 @@ export function useThreadRowState(thread: Thread): RowState {
     useBackgroundTasks((state) => (state.byThreadId[thread.id]?.length ?? 0) > 0),
     useUnseen((unseen) => unseen.byThreadId[thread.id]),
     usePullRequestAttention(thread),
-    useAtomValue(askingBotsAtom).has(thread.projectId) && thread.status !== "archived",
   )
 }
 

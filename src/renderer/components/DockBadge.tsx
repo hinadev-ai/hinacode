@@ -3,11 +3,11 @@ import { AsyncResult } from "effect/reactivity"
 import { useEffect, useSyncExternalStore } from "react"
 import { toast } from "sonner"
 import { useShallow } from "zustand/react/shallow"
-import { threadFolder, type TrayThreadItem } from "../../shared/domain.ts"
+import { isProjectArchived, threadFolder, type TrayThreadItem } from "../../shared/domain.ts"
 import { needsAttention, rowEmphasis, rowState } from "../../shared/threadStatus.ts"
 import { environmentOf } from "../lib/environments.ts"
 import { rowDetail } from "../lib/rowDetail.ts"
-import { askingBotsAtom, callPromise, onPushEvent, projectsAtom, pullRequestAttentionsAtom } from "../lib/rpc.ts"
+import { callPromise, onPushEvent, projectsAtom, pullRequestAttentionsAtom } from "../lib/rpc.ts"
 import { inBrowser } from "../lib/runtime.ts"
 import { dismissThreadNotification } from "../lib/threadNotifications.ts"
 import { threadTitle } from "../lib/threadTitle.ts"
@@ -19,7 +19,13 @@ import { useBackgroundTasks } from "../stores/backgroundTasks.ts"
 import { useLocale } from "../stores/locale.ts"
 import { useMessages } from "../stores/messages.ts"
 import { usePullRequests } from "../stores/pullRequests.ts"
-import { lastActivity, selectAwakeThreads, selectOpenableThread, useThreads } from "../stores/threads.ts"
+import {
+  isStartedByBot,
+  lastActivity,
+  selectAwakeThreads,
+  selectOpenableThread,
+  useThreads,
+} from "../stores/threads.ts"
 import { useUnseen } from "../stores/unseen.ts"
 import { useWorktrees } from "../stores/worktrees.ts"
 
@@ -42,18 +48,24 @@ const threadIdFromPathname = (pathname: string): string | null => {
 
 const useTraySummary = (scope: "app" | "inbox") => {
   const now = useNow()
-  const awake = useThreads(useShallow(selectAwakeThreads(now)))
+  const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
+  const archivedIds = new Set(projects.filter(isProjectArchived).map(({ id }) => id))
+  const awake = useThreads(
+    useShallow((state) =>
+      selectAwakeThreads(now)(state).filter(
+        (thread) => !archivedIds.has(thread.projectId) && !isStartedByBot(state, archivedIds, thread),
+      ),
+    ),
+  )
   const unseen = useUnseen((state) => state.byThreadId)
   const background = useBackgroundTasks((state) => state.byThreadId)
   const activity = useActivity((state) => state.byThreadId)
   const links = usePullRequests((state) => state.byThreadId)
   const locale = useLocale((state) => state.locale)
-  const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
   const threads =
     scope === "app"
       ? awake
       : awake.filter((thread) => projects.some((project) => project.id === thread.projectId && project.kind !== "bot"))
-  const asking = useAtomValue(askingBotsAtom)
   const pullRequests = useAtomValue(
     pullRequestAttentionsAtom(
       threads.map((thread) => [
@@ -75,7 +87,6 @@ const useTraySummary = (scope: "app" | "inbox") => {
       (background[thread.id]?.length ?? 0) > 0,
       unseen[thread.id],
       pullRequests[index],
-      asking.has(thread.projectId),
     )
     const emphasis = rowEmphasis[state]
     if (emphasis !== "attention" && emphasis !== "working") continue

@@ -1,6 +1,15 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react"
 import { cn } from "cn"
-import { createContext, Fragment, type ReactElement, type ReactNode, type RefObject, use, useRef } from "react"
+import {
+  createContext,
+  Fragment,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+  use,
+  useRef,
+  useState,
+} from "react"
 import type { AgentCommand } from "../../shared/agent.ts"
 import type { Message, MessagePart } from "../../shared/domain.ts"
 import { fenceCode, highlight, isUnorderedBullet, type KnownTokens, type Segment } from "../../shared/composerSyntax.ts"
@@ -40,7 +49,11 @@ import { PostedQuestionsCard } from "./QuestionCard.tsx"
 import { ReplySelectionToolbar } from "./ReplySelectionToolbar.tsx"
 import { TurnChanges } from "./TurnChanges.tsx"
 import { TurnNavigator } from "./TurnNavigator.tsx"
-import { ArrowDownIcon, ChevronRightIcon } from "@hinacode/icons"
+import { ArrowDownIcon, ChevronRightIcon, StackIcon } from "@hinacode/icons"
+import type { RowState } from "../../shared/threadStatus.ts"
+import { useThreads } from "../stores/threads.ts"
+import { ActivityTime } from "./SidebarThreadList.tsx"
+import { ThreadGlyph, ThreadPeekLink } from "./ThreadPeek.tsx"
 import { turnsOf } from "../../shared/turns.ts"
 import { Button } from "./ui/button.tsx"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible.tsx"
@@ -267,11 +280,148 @@ function SentText({ text, commands }: { text: string; commands: ReadonlyArray<Ag
   })
 }
 
+const workerStops = {
+  "ended its turn": { state: "idle", label: m.bot_event_worker_finished },
+  "waits for an approval or an answer": { state: "awaiting_approval", label: m.bot_event_worker_waiting },
+  "hit its usage limit": { state: "limited", label: m.bot_event_worker_limited },
+} as const satisfies Record<string, { readonly state: RowState; readonly label: () => string }>
+
+type WorkerStop = keyof typeof workerStops
+
+const isWorkerStop = (text: string): text is WorkerStop => Object.hasOwn(workerStops, text)
+
+const WORKER_MESSAGE_PATTERN = /^\[HinaCode\] @thread:(\S+) ("(?:[^"\\]|\\.)*")(?: \(on (.+)\))? ([a-z ]+)\.$/
+
+type CoordinatorEvent =
+  | {
+      readonly kind: "worker"
+      readonly threadId: string
+      readonly title: string
+      readonly machine: string | null
+      readonly stop: WorkerStop
+    }
+  | { readonly kind: "peer"; readonly fromProject: string; readonly summary: string; readonly detail: string }
+
+const PEER_MESSAGE_PATTERN =
+  /^<peer-message from-project="([^"]+)" from-project-id="[^"]*" from-thread="([^"]*)">\n(?:Peer input from another project[^\n]*:\n)?([\s\S]*?)\n<\/peer-message>$/
+
+const unescapeXml = (value: string) =>
+  value
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&")
+
+function parseCoordinatorEvent(messageId: string, text: string): CoordinatorEvent | null {
+  const trimmed = text.trim()
+  if (messageId.startsWith("bot-worker-")) {
+    const [, threadId, title, machine, stop] = trimmed.match(WORKER_MESSAGE_PATTERN) ?? []
+    if (threadId !== undefined && title !== undefined && stop !== undefined && isWorkerStop(stop))
+      return { kind: "worker", threadId, title: String(JSON.parse(title)), machine: machine ?? null, stop }
+  }
+  if (messageId.startsWith("peer-msg-")) {
+    const peer = trimmed.match(PEER_MESSAGE_PATTERN)
+    if (peer) {
+      const [, rawProject = "", , rawBody = ""] = peer
+      const fromProject = unescapeXml(rawProject)
+      const body = unescapeXml(rawBody)
+      const firstLine = body.split("\n").find((line) => line.trim() !== "") ?? body
+      return { kind: "peer", fromProject, summary: firstLine.trim(), detail: body.trim() }
+    }
+  }
+  return null
+}
+
+const eventRow =
+  "mx-auto w-full max-w-3xl clear-overview px-4 py-1 text-sm text-muted-foreground in-data-turn-rail:clear-turn-rail"
+
+function WorkerEventRow({
+  message,
+  event,
+}: {
+  message: Message
+  event: Extract<CoordinatorEvent, { kind: "worker" }>
+}) {
+  const thread = useThreads((state) => state.byId[event.threadId])
+  const { state, label } = workerStops[event.stop]
+  const title = thread?.title ?? event.title
+  return (
+    <article
+      aria-label={m.bot_event_worker_update()}
+      data-message-id={message.id}
+      data-coordinator-event="worker"
+      className={eventRow}
+    >
+      <div className="flex min-h-7 min-w-0 items-center gap-2.5">
+        <ThreadGlyph state={state} settled={false} />
+        {thread === undefined ? (
+          <span className="min-w-0 truncate text-foreground">{title}</span>
+        ) : (
+          <ThreadPeekLink
+            thread={thread}
+            className="min-w-0 truncate rounded-sm text-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {title}
+          </ThreadPeekLink>
+        )}
+        <span className="shrink-0 text-xs">{label()}</span>
+        {event.machine !== null && <span className="max-w-32 min-w-0 truncate text-xs">{event.machine}</span>}
+        <span className="ms-auto shrink-0 text-xs">
+          <ActivityTime updatedAt={message.createdAt} snoozedUntil={null} />
+        </span>
+      </div>
+    </article>
+  )
+}
+
+function PeerEventRow({
+  message,
+  event,
+  commands,
+}: {
+  message: Message
+  event: Extract<CoordinatorEvent, { kind: "peer" }>
+  commands: ReadonlyArray<AgentCommand>
+}) {
+  const [open, setOpen] = useState(false)
+  return (
+    <article
+      aria-label={m.bot_event_peer_message({ project: event.fromProject })}
+      data-message-id={message.id}
+      data-coordinator-event="peer"
+      className={eventRow}
+    >
+      <Collapsible open={open} onOpenChange={setOpen}>
+        <CollapsibleTrigger
+          title={open ? m.bot_event_hide_detail() : m.bot_event_show_detail()}
+          className="group/trigger flex min-h-7 w-full min-w-0 items-center gap-2.5 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <StackIcon aria-hidden className="size-3.5 shrink-0" />
+          <span className="max-w-[40%] shrink-0 truncate text-foreground">{event.fromProject}</span>
+          <span className="min-w-0 truncate text-xs">{event.summary}</span>
+          <ChevronRightIcon
+            aria-hidden
+            className="size-3.5 shrink-0 opacity-60 transition-[rotate,opacity] duration-150 ease-out group-hover/trigger:opacity-100 group-data-panel-open/trigger:rotate-90 motion-reduce:transition-none"
+          />
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <div className="ms-6 pb-1 leading-relaxed wrap-break-word whitespace-pre-wrap text-foreground">
+            <SentText text={event.detail} commands={commands} />
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
+    </article>
+  )
+}
+
 function MessageBody({ message }: { message: Message }) {
   const { showElapsedTime, commands } = use(TranscriptContext)
   if (message.role === "user") {
     const text = message.parts.map((part) => (part.type === "text" ? part.text : "")).join("")
     const attachments = message.parts.flatMap((part) => (part.type === "attachment" ? [part.attachment] : []))
+    const event = attachments.length === 0 ? parseCoordinatorEvent(message.id, text) : null
+    if (event?.kind === "worker") return <WorkerEventRow message={message} event={event} />
+    if (event?.kind === "peer") return <PeerEventRow message={message} event={event} commands={commands} />
     return (
       <article
         aria-label={m.message_you()}

@@ -96,9 +96,11 @@ export const renderMetadata = (thread: Thread, pullRequestUrls: ReadonlyArray<st
     "</metadata>",
   ].join("\n")
 
+import type { MachinePowerState } from "./threadReach.ts"
+
 export type Place =
   | { readonly here: true; readonly project?: string }
-  | { readonly here: false; readonly machine: MachineRef | undefined }
+  | { readonly here: false; readonly machine: MachineRef | undefined; readonly power?: MachinePowerState | undefined }
 type MachineRef = Pick<Machine, "id" | "name">
 export const HERE: Place = { here: true }
 
@@ -113,6 +115,13 @@ export const renderEnvironment = (worktree: Worktree | null, place: Place) =>
           place.machine === undefined
             ? "machine: another one, so its paths are not on this machine"
             : `machine: ${place.machine.name} (${place.machine.id}), not this one, so its paths are not here`,
+          ...(place.power === undefined
+            ? []
+            : [
+                place.power === "sleeping"
+                  ? "power: sleeping (cached snapshot; reading did not wake the sandbox; send_to_thread wakes it)"
+                  : `power: ${place.power}`,
+              ]),
         ]),
     ...(worktree === null
       ? ["workspace: project root"]

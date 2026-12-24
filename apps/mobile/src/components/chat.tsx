@@ -50,7 +50,6 @@ import { motion } from "@/lib/motion"
 import { call } from "@/lib/connection"
 import {
   ApprovalCard,
-  BotAskCard,
   BotSenderCard,
   InterruptedCallout,
   PostedQuestionsCard,
@@ -61,7 +60,7 @@ import {
   useAction,
   VmHandOverCard,
 } from "@/components/request-cards"
-import { useBotAsks, useWaitingSenders } from "@/lib/bots"
+import { useWaitingSenders } from "@/lib/bots"
 import { handOverRequest, useThreadVm } from "@/lib/vm"
 import { loadHistoryAtom, useMessages } from "@/stores/messages"
 import { useQuestionDraft } from "@/stores/question-drafts"
@@ -279,7 +278,6 @@ export function Chat({
     const worktree = thread.worktreeId === null ? undefined : state.worktrees[thread.worktreeId]
     return worktree?.status === "failed" ? worktree : undefined
   })
-  const botAsks = useBotAsks(thread)
   const waitingSenders = useWaitingSenders(thread)
   const hasRequests =
     failedSetup !== undefined ||
@@ -287,7 +285,6 @@ export function Chat({
     thread.status === "interrupted" ||
     thread.usageLimit !== null ||
     hasPending ||
-    botAsks.length > 0 ||
     waitingSenders.length > 0
 
   const jumpToLatest = () => {
@@ -410,9 +407,6 @@ export function Chat({
               <UsageLimitCallout key={thread.id} thread={thread} limit={thread.usageLimit} />
             )}
             {hasPending && <PendingRequestCards threadId={thread.id} since={thread.updatedAt} />}
-            {botAsks.map((item) => (
-              <BotAskCard key={`${item.id}:${item.ask.question}`} item={item} />
-            ))}
             {waitingSenders.map((sender) => (
               <BotSenderCard key={`${sender.connectorId}:${sender.request.requestId}`} sender={sender} />
             ))}

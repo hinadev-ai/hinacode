@@ -8,7 +8,7 @@ import { AsyncResult } from "effect/reactivity"
 import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react"
 import { RiGitPullRequestLine, RiInbox2Line, RiPulseLine } from "react-icons/ri"
 import { useShallow } from "zustand/react/shallow"
-import type { Project, SidebarGroup, Thread } from "../../shared/domain.ts"
+import { isProjectArchived, type Project, type SidebarGroup, type Thread } from "../../shared/domain.ts"
 import { pickedEnvironmentIds, pickEnvironment } from "../../shared/environmentFilter.ts"
 import { pickChats } from "../lib/chats.ts"
 import {
@@ -32,16 +32,13 @@ import {
   pickProjectGroup,
   type ProjectGroup as Group,
 } from "../../shared/projectGroups.ts"
-import { botIdsAtom, botProjectsAtom, type EnvironmentId, projectsAtom } from "../lib/rpc.ts"
+import { activeBotProjectsAtom, botIdsAtom, type EnvironmentId, projectsAtom } from "../lib/rpc.ts"
 import { arrangeRows, deleteGroup, moveGroup, renameGroup, setGroupCollapsed } from "../lib/sidebarGroups.ts"
 import { useSidebarGroups } from "../lib/useSidebarGroups.ts"
-import { type InboxGroup, inboxGroup, rowState } from "../../shared/threadStatus.ts"
-import { pullRequestAttentionsAtom } from "../lib/rpc.ts"
-import { useBackgroundTasks } from "../stores/backgroundTasks.ts"
-import { useSending } from "../stores/sending.ts"
+import { useThreadRowStates } from "../lib/threadRowStates.ts"
+import { type InboxGroup, inboxGroup } from "../../shared/threadStatus.ts"
 import { type Draft, hasContent, useDrafts } from "../stores/drafts.ts"
-import { useUnseen } from "../stores/unseen.ts"
-import { loadAllPullRequestsAtom, usePullRequests } from "../stores/pullRequests.ts"
+import { loadAllPullRequestsAtom } from "../stores/pullRequests.ts"
 import { SIDEBAR_BOUNDS, SIDEBAR_DEFAULT_WIDTH } from "../lib/panelSize.ts"
 import { startThread } from "../lib/startThread.ts"
 import { useNow } from "../lib/useNow.ts"
@@ -308,11 +305,14 @@ const projectThreadKeys = (
     encodeThreadKey(thread.id, nested),
   )
 
-function useMatchingThreads(select: (state: Pick<ThreadsState, "byId">) => ReadonlyArray<Thread>, query: Query) {
-  const projects = useFilteredProjects(AsyncResult.getOrElse(useAtomValue(projectsAtom), () => []))
+function useMatchingThreads(select: (state: ListedThreads) => ReadonlyArray<Thread>, query: Query) {
+  const allProjects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
+  const projects = useFilteredProjects(allProjects)
+  const archivedIds = new Set(allProjects.filter(isProjectArchived).map(({ id }) => id))
   return useThreads(
     useShallow((state) =>
       select(state).filter((thread) => {
+        if (archivedIds.has(thread.projectId) || isStartedByBot(state, archivedIds, thread)) return false
         const project = projects.find((candidate) => candidate.id === thread.projectId)
         return project !== undefined && (includes(projectName(project), query) || includes(thread.title, query))
       }),
@@ -488,25 +488,10 @@ function useWrittenDrafts(projects: ReadonlyArray<Project>, query: Query) {
 }
 
 function useInboxGroups(threads: ReadonlyArray<Thread>) {
-  const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
-  const unseen = useUnseen((state) => state.byThreadId)
-  const background = useBackgroundTasks((state) => state.byThreadId)
-  const sending = useSending((state) => state.threadIds)
-  const links = usePullRequests((state) => state.byThreadId)
-  const lookups = threads.map((thread) => {
-    const project = projects.find((candidate) => candidate.id === thread.projectId)
-    return [environmentOf(project), (links[thread.id] ?? []).map((link) => link.url)] as const
-  })
-  const attentions = useAtomValue(pullRequestAttentionsAtom(lookups))
-  const entries = threads.map((thread, index) => {
-    const state = rowState(
-      thread.status,
-      (background[thread.id]?.length ?? 0) > 0 || sending.has(thread.id),
-      unseen[thread.id],
-      attentions[index],
-    )
-    return { thread, group: inboxGroup(state, thread.settledAt) }
-  })
+  const entries = useThreadRowStates(threads).map(({ thread, state }) => ({
+    thread,
+    group: inboxGroup(state, thread.settledAt),
+  }))
   const threadsIn = (group: InboxGroup) => entries.filter((entry) => entry.group === group).map((entry) => entry.thread)
   return {
     ready: threadsIn("ready").toSorted(newestActivityFirst),
@@ -914,7 +899,7 @@ function ProjectList({ query, onAddProject }: { query: Query; onAddProject: () =
 }
 
 function BotsSection({ query }: { query: Query }) {
-  const bots = useAtomValue(botProjectsAtom)
+  const bots = useAtomValue(activeBotProjectsAtom)
   const { hidden } = useHiddenEnvironments(AsyncResult.getOrElse(useAtomValue(projectsAtom), () => []))
   const shownIds = useThreads(
     useShallow((state) =>

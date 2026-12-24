@@ -82,6 +82,11 @@ export const isStartedByBot = (
   botIds: ReadonlySet<string>,
   thread: Thread,
 ) => {
+  if (thread.ownerProjectId !== undefined) {
+    return (
+      thread.ownerProjectId !== null && thread.ownerProjectId !== thread.projectId && botIds.has(thread.ownerProjectId)
+    )
+  }
   const creatorId = authorThreadIdOf(thread)
   if (creatorId === null) return false
   const creator = state.byId[creatorId] ?? Object.values(state.sidechats).find((side) => side.id === creatorId)

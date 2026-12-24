@@ -10,9 +10,11 @@ import {
   isRunAgentTool,
   isSaveRoutineTool,
   isVmHandOverTool,
+  isWriteProjectNoteTool,
   ProviderId,
   Question,
   TokenUsage,
+  toolArgument,
 } from "./agent.ts"
 import { PickedDeviceElement } from "./device.ts"
 import { parsePullRequestSelector, PullRequestSelector } from "./github.ts"
@@ -35,6 +37,23 @@ export const BotName = Schema.String.check(
 export const ProjectAction = Schema.Struct({ name: Schema.String, command: Schema.String })
 export type ProjectAction = typeof ProjectAction.Type
 
+export const ProjectPlacement = Schema.Literals(["local", "cloud", "auto"])
+export type ProjectPlacement = typeof ProjectPlacement.Type
+
+export const ProjectThreadModel = Schema.Struct({
+  provider: ProviderId,
+  model: Schema.String,
+  effort: Schema.NullOr(Schema.String),
+})
+export type ProjectThreadModel = typeof ProjectThreadModel.Type
+
+export const ProjectBrief = Schema.Struct({
+  name: Schema.String,
+  instructions: Schema.NullOr(Schema.String),
+  memory: Schema.NullOr(Schema.String),
+})
+export type ProjectBrief = typeof ProjectBrief.Type
+
 export const RepoConfig = Schema.Struct({
   setupScript: Schema.optional(Schema.String),
   settleScript: Schema.optional(Schema.String),
@@ -55,8 +74,19 @@ export const Project = Schema.Struct({
   kind: ProjectKind.pipe(Schema.withDecodingDefaultKey(Effect.succeed("folder" as const))),
   actions: Schema.Array(ProjectAction).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   folderIds: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  paused: Schema.optional(Schema.Boolean),
+  placement: Schema.optional(Schema.NullOr(ProjectPlacement)),
+  threadModel: Schema.optional(Schema.NullOr(ProjectThreadModel)),
+  archivedAt: Schema.optional(Schema.NullOr(Timestamp)),
 })
 export type Project = typeof Project.Type
+
+export const isProjectArchived = ({ archivedAt }: Pick<Project, "archivedAt">) => (archivedAt ?? null) !== null
+
+export const projectOnHold = (project: Pick<Project, "paused" | "archivedAt">) => {
+  if (isProjectArchived(project)) return "archived"
+  return project.paused === true ? "paused" : null
+}
 
 export const worksIn = (project: Pick<Project, "id" | "folderIds">, projectId: string) =>
   project.id === projectId || project.folderIds.includes(projectId)
@@ -604,6 +634,8 @@ export const Thread = Schema.Struct({
   turnEndedAt: Schema.NullOr(Timestamp).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   queue: Schema.Array(QueuedMessage),
   scheduled: Schema.Array(ScheduledMessage).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  ownerProjectId: Schema.optional(Schema.NullOr(Schema.String)),
+  projectBrief: Schema.optional(Schema.NullOr(ProjectBrief)),
   createdBy: Schema.String,
   createdAt: Timestamp,
   updatedAt: Timestamp,
@@ -659,8 +691,30 @@ export const handsOverVm = (call: { readonly name: string; readonly status: Tool
 export const savesRoutine = (call: { readonly name: string; readonly status: ToolCallStatus }) =>
   isSaveRoutineTool(call.name) && call.status !== "error"
 
-export const rendersAsCard = (call: { readonly name: string; readonly status: ToolCallStatus }) =>
-  publishesArtifact(call) || createsThread(call) || handsOverVm(call) || savesRoutine(call)
+export const rewritesInstructions = (call: {
+  readonly name: string
+  readonly status: ToolCallStatus
+  readonly input: unknown
+}) => {
+  const path = toolArgument(call.input, "path")
+  return (
+    isWriteProjectNoteTool(call.name) &&
+    call.status === "done" &&
+    typeof path === "string" &&
+    path.trim() === INSTRUCTIONS_FILE
+  )
+}
+
+export const rendersAsCard = (call: {
+  readonly name: string
+  readonly status: ToolCallStatus
+  readonly input: unknown
+}) =>
+  publishesArtifact(call) ||
+  createsThread(call) ||
+  rewritesInstructions(call) ||
+  handsOverVm(call) ||
+  savesRoutine(call)
 
 const MessageRole = Schema.Literals(["user", "assistant"])
 type MessageRole = typeof MessageRole.Type
@@ -1499,36 +1553,11 @@ export const authorThreadIdOf = ({ createdBy }: Pick<Thread, "createdBy">) =>
 export const routineIdOf = ({ createdBy }: Pick<Thread, "createdBy">) =>
   createdBy.startsWith(ROUTINE_AUTHOR) ? createdBy.slice(ROUTINE_AUTHOR.length) : null
 
-export const BotItemStatus = Schema.Literals(["in_progress", "waiting", "needs_you", "done", "cancelled"])
-export type BotItemStatus = typeof BotItemStatus.Type
-
-export const BotItemStepStatus = Schema.Literals(["pending", "in_progress", "completed", "cancelled"])
-export type BotItemStepStatus = typeof BotItemStepStatus.Type
-
-export const BotItemStep = Schema.Struct({
+export const ThreadTodo = Schema.Struct({
   text: Schema.String,
-  status: BotItemStepStatus,
+  status: Schema.Literals(["pending", "in_progress", "completed", "cancelled"]),
 })
-export type BotItemStep = typeof BotItemStep.Type
-
-export const BotAsk = Schema.Struct({ question: Schema.String, options: Schema.Array(Schema.String) })
-export type BotAsk = typeof BotAsk.Type
-
-export const BotItem = Schema.Struct({
-  id: Schema.String,
-  projectId: Schema.String,
-  number: Schema.Number,
-  threadId: Schema.NullOr(Schema.String),
-  targetThreadId: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
-  title: Schema.String,
-  status: BotItemStatus,
-  note: Schema.NullOr(Schema.String),
-  ask: Schema.NullOr(BotAsk),
-  steps: Schema.Array(BotItemStep).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-  createdAt: Timestamp,
-  updatedAt: Timestamp,
-})
-export type BotItem = typeof BotItem.Type
+export type ThreadTodo = typeof ThreadTodo.Type
 
 export const BotConnectorKind = Schema.Literals(["telegram", "slack", "github", "linear"])
 export type BotConnectorKind = typeof BotConnectorKind.Type
@@ -1573,8 +1602,6 @@ export const BotConnector = Schema.Struct({
 export type BotConnector = typeof BotConnector.Type
 
 export const botSlug = (botName: string) => botName.trim().toLowerCase().replace(/\s+/g, "-")
-
-export const isBotItemOpen = (item: Pick<BotItem, "status">) => item.status !== "done" && item.status !== "cancelled"
 
 export const NativeSessionId = Schema.String.check(
   Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i),

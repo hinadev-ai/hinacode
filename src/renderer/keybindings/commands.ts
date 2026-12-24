@@ -4,7 +4,13 @@ import { Effect } from "effect"
 import { AsyncResult, AtomRegistry } from "effect/reactivity"
 import type { RpcRequest } from "../../shared/contract.ts"
 import { threadDeviceId } from "../../shared/device.ts"
-import { type ClientSettings, type ExperimentalSettings, Locale, type Project } from "../../shared/domain.ts"
+import {
+  type ClientSettings,
+  type ExperimentalSettings,
+  isProjectArchived,
+  Locale,
+  type Project,
+} from "../../shared/domain.ts"
 import { registry } from "../lib/registry.ts"
 import { openThreadWindow } from "../lib/threadWindow.ts"
 import { inBrowser } from "../lib/runtime.ts"
@@ -24,7 +30,7 @@ import { DEVICE_LIST_TAB, deviceTabKey, selectAfterClosing, useDeviceTabs } from
 import { useLocale } from "../stores/locale.ts"
 import { adjacent, selectThreadTabs, shownSurface, usePanelTabs } from "../stores/panelTabs.ts"
 import { useTerminals } from "../stores/terminals.ts"
-import { isStartedByBot, selectProjectThreads, selectThreadsStartedByBot, useThreads } from "../stores/threads.ts"
+import { isStartedByBot, selectProjectThreads, useThreads } from "../stores/threads.ts"
 import { openAppUpdate } from "../lib/openAppUpdate.ts"
 import { selectSidePanelShown, selectSidePanelView, type SidePanelViewId, useUi } from "../stores/ui.ts"
 import { activeTabOf, navigateToTab, useWorkspaceTabs } from "../stores/workspaceTabs.ts"
@@ -73,7 +79,7 @@ const threadsInSidebarOrder = (projects: ReadonlyArray<Project>) => {
   const bots = projects.filter((project) => project.kind === "bot")
   const botIds = new Set(bots.map(({ id }) => id))
   return [
-    ...bots.flatMap(({ id }) => [...selectProjectThreads(id)(state), ...selectThreadsStartedByBot(id)(state)]),
+    ...bots.filter((bot) => !isProjectArchived(bot)).flatMap(({ id }) => selectProjectThreads(id)(state)),
     ...projects
       .filter(({ id }) => !botIds.has(id))
       .flatMap(({ id }) => selectProjectThreads(id)(state))

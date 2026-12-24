@@ -1,11 +1,15 @@
-import { Clock, Duration, Effect, Schema } from "effect"
+import { join } from "node:path"
+import { Clock, Duration, Effect, FileSystem, Schema } from "effect"
 import { Toolkit } from "effect/ai"
 import { ApprovalDecision, ProviderId, QuestionAnswers } from "../../../shared/agent.ts"
 import {
   AccessMode,
+  INSTRUCTIONS_FILE,
   isThreadBusy,
+  MEMORY_FILE,
   RunsOn,
   type Project,
+  type ProjectBrief,
   type Thread,
   threadAuthor,
   worksIn,
@@ -115,7 +119,7 @@ export const ThreadTools = Toolkit.make(
       project: Schema.optionalKey(
         Schema.String.annotate({
           description:
-            "Only in a project's conversation: id of the folder to start the thread in, from the folders listed in your <project> instructions. Runs on this machine, or on a cloud sandbox with `runOn`, so it cannot be combined with `machine`. Defaults to this project.",
+            'Only in a project\'s conversation: id of the folder to start the thread in, from the folders listed in your <project> instructions. Combine with `runOn: "cloud"` for a boat.dev sandbox or `machine` for a paired machine. Defaults to this project.',
         }),
       ),
       runOn: Schema.optionalKey(RunOn),
@@ -129,7 +133,15 @@ export const ThreadTools = Toolkit.make(
   }),
   McpTool.make("list_machines", {
     description:
-      "List the user's machines that HinaCode connects: id, name, and whether each has a project for this GitHub repository, which create_thread needs to run a thread there. `self` marks this machine. When a machine has no such project, ask the user to add it there.",
+      "List the user's machines that HinaCode connects: id, name, and whether each has a project for this GitHub repository, which create_thread needs to run a thread there. `self` marks this machine. In a project's conversation, pass `project` with one of your folder ids to check machines for that folder's repository. When a machine has no such project, ask the user to add it there.",
+    parameters: Schema.Struct({
+      project: Schema.optionalKey(
+        Schema.String.annotate({
+          description:
+            "Optional folder id from your <project> instructions to check which machines hold its repository.",
+        }),
+      ),
+    }),
   }),
   McpTool.make("list_threads", {
     description:
@@ -312,9 +324,58 @@ export const threadToolsLayer = ThreadTools.toLayer(
     const peers = yield* Peers
     const sandboxes = yield* Sandboxes
     const placement = yield* Placement
+    const fs = yield* FileSystem.FileSystem
     const { identity } = yield* RemoteAccess
 
     const { startedBy, repositoryOf, elsewhere } = yield* threadReach
+
+    const BRIEF_MAX_CHARS = 16_000
+    const capText = (value: string | null) =>
+      value === null || value.length <= BRIEF_MAX_CHARS ? value : `${value.slice(0, BRIEF_MAX_CHARS)}\n[truncated]`
+
+    const readBrief = (project: Pick<Project, "name" | "rootPath">): Effect.Effect<ProjectBrief> =>
+      Effect.all(
+        {
+          name: Effect.succeed(project.name),
+          instructions: fs.readFileString(join(project.rootPath, INSTRUCTIONS_FILE)).pipe(
+            Effect.map(capText),
+            Effect.orElseSucceed(() => null),
+          ),
+          memory: fs.readFileString(join(project.rootPath, MEMORY_FILE)).pipe(
+            Effect.map(capText),
+            Effect.orElseSucceed(() => null),
+          ),
+        },
+        { concurrency: "unbounded" },
+      )
+
+    const fallbackBriefPrefix = (brief: ProjectBrief) => {
+      const parts = [brief.instructions?.trim(), brief.memory?.trim()].filter(
+        (part): part is string => part !== undefined && part !== "",
+      )
+      return parts.length === 0
+        ? ""
+        : `<project-brief name="${brief.name.replace(/"/g, "'")}">\n${parts.join("\n\n")}\n</project-brief>\n\n`
+    }
+
+    const resolveOwnership = (caller: Thread) =>
+      Effect.gen(function* () {
+        const own = yield* projects.get(caller.projectId)
+        if (own.kind === "bot") {
+          return { ownerProjectId: own.id, projectBrief: yield* readBrief(own) }
+        }
+        const explicitOwner = caller.ownerProjectId ?? null
+        if (explicitOwner !== null) {
+          const owner = yield* projects
+            .get(explicitOwner)
+            .pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
+          if (owner !== null && owner.kind === "bot") {
+            return { ownerProjectId: owner.id, projectBrief: yield* readBrief(owner) }
+          }
+          return { ownerProjectId: explicitOwner, projectBrief: caller.projectBrief ?? null }
+        }
+        return { ownerProjectId: null, projectBrief: caller.projectBrief ?? null }
+      })
 
     const publishThread = (thread: Thread) => events.publish({ type: "thread.updated", thread })
 
@@ -401,7 +462,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
           })),
         )).find(({ thread }) => thread.id === targetId)
         if (found === undefined) return yield* Effect.fail(gone)
-        const place: Place = { here: false, machine: found.machine }
+        const place: Place = { here: false, machine: found.machine, power: found.power }
         return { thread: found.thread, place }
       })
 
@@ -439,30 +500,39 @@ export const threadToolsLayer = ThreadTools.toLayer(
         Effect.gen(function* () {
           const threadId = yield* McpTool.CallingThread
           const caller = yield* threads.get(threadId)
-          const sameProvider = provider === undefined || provider === caller.provider
+          const callerProject = yield* projects.get(caller.projectId)
+          const chosen = callerProject.kind === "bot" ? (callerProject.threadModel ?? null) : null
+          const base = chosen ?? { provider: caller.provider, model: caller.model, effort: undefined }
+          const sameProvider = provider === undefined || provider === base.provider
           if (model === undefined && !sameProvider) {
-            return yield* Effect.fail({ message: "Pass `model` when `provider` differs from this thread's." })
+            return yield* Effect.fail({
+              message: "Pass `model` when `provider` differs from the default for new threads.",
+            })
           }
+          const { ownerProjectId, projectBrief } = yield* resolveOwnership(caller)
           const options = {
             title,
-            provider: provider ?? caller.provider,
-            model: model ?? caller.model,
-            effort,
+            provider: provider ?? base.provider,
+            model: model ?? base.model,
+            effort:
+              effort ?? (sameProvider && (model ?? base.model) === base.model ? (base.effort ?? undefined) : undefined),
             accessMode: caller.accessMode,
             worktree,
             createdBy: threadAuthor(threadId),
-          }
-          if (project !== undefined && machine !== undefined) {
-            return yield* Effect.fail({
-              message:
-                "A thread in one of the project's folders runs on this machine. Pass either `project` or `machine`, not both.",
-            })
+            ownerProjectId,
+            projectBrief,
           }
           if (machine !== undefined && runOn !== undefined) {
             return yield* Effect.fail({ message: "Pass either `machine` or `runOn`, not both." })
           }
+          if (project === undefined && callerProject.kind === "bot") {
+            return yield* Effect.fail({
+              message: "Pass `project` with the id of the folder this work is for, from your <project> instructions.",
+            })
+          }
+          const projectId = project === undefined ? caller.projectId : yield* workerProject(caller, project)
           if (machine !== undefined && machine !== identity.id) {
-            const repository = yield* repositoryOf(caller.projectId)
+            const repository = yield* repositoryOf(projectId)
             if (repository === undefined) {
               return yield* Effect.fail({ message: NO_GITHUB_ORIGIN })
             }
@@ -472,32 +542,32 @@ export const threadToolsLayer = ThreadTools.toLayer(
             if (target === undefined) {
               return yield* Effect.fail({ message: `No machine has id ${machine}. Call list_machines for the ids.` })
             }
-            const projectId = target.projectIds[0]
-            if (projectId === undefined) {
+            const targetProjectId = target.projectIds[0]
+            if (targetProjectId === undefined) {
               return yield* Effect.fail({
                 message: `${target.name} has no project for ${repository}. Ask the user to add ${repository} as a project on ${target.name}, then try again.`,
               })
             }
-            const thread = yield* peers.ask("threads.create", { projectId, ...options })
+            const thread = yield* peers.ask("threads.create", { projectId: targetProjectId, ...options })
             if (worktree !== undefined && thread.worktreeId === null) {
               return yield* Effect.fail({
                 message: `${target.name} runs an older HinaCode that ignores \`worktree\`, so thread ${thread.id} was created there without one and not started. Ask the user to update HinaCode on ${target.name}.`,
               })
             }
-            yield* peers.ask("threads.steer", { threadId: thread.id, text: prompt }).pipe(
+            const deliveredPrompt =
+              options.projectBrief !== null && (thread.ownerProjectId ?? null) === null
+                ? `${fallbackBriefPrefix(options.projectBrief)}${prompt}`
+                : prompt
+            yield* peers.ask("threads.steer", { threadId: thread.id, text: deliveredPrompt }).pipe(
               Effect.mapError((error) => ({
                 message: `Created thread ${thread.id} on ${target.name} but could not start its first turn: ${error.message}`,
               })),
             )
             return `Created thread ${thread.id} "${thread.title}" on ${target.name} and sent it the prompt.`
           }
-          if (project === undefined && (yield* projects.get(caller.projectId)).kind === "bot") {
-            return yield* Effect.fail({
-              message: "Pass `project` with the id of the folder this work is for, from your <project> instructions.",
-            })
-          }
-          const projectId = project === undefined ? caller.projectId : yield* workerProject(caller, project)
-          if ((yield* placement.decide(projectId, machine === undefined ? runOn : "here")) === "cloud") {
+          if (
+            (yield* placement.decide(projectId, machine === undefined ? runOn : "here", ownerProjectId)) === "cloud"
+          ) {
             const { thread, machine: sandbox } = yield* sandboxes.startThread({ projectId, options, prompt }).pipe(
               Effect.mapError((error) => ({
                 message:
@@ -511,6 +581,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
           const thread = yield* threads.create({
             projectId,
             ...options,
+            projectBrief: null,
             parentId: nested ? threadId : undefined,
           })
           yield* events.publish({ type: "thread.updated", thread })
@@ -521,10 +592,11 @@ export const threadToolsLayer = ThreadTools.toLayer(
           )
           return `Created thread ${thread.id} "${thread.title}" and sent it the prompt.`
         }),
-      list_machines: () =>
+      list_machines: ({ project }) =>
         Effect.gen(function* () {
           const caller = yield* threads.get(yield* McpTool.CallingThread)
-          const repository = yield* repositoryOf(caller.projectId)
+          const targetProjectId = project === undefined ? caller.projectId : yield* workerProject(caller, project)
+          const repository = yield* repositoryOf(targetProjectId)
           const others = yield* otherMachines(repository).pipe(Effect.catch(() => Effect.succeed([])))
           return JSON.stringify([
             { id: identity.id, name: identity.name, self: true, hasProject: true },
@@ -603,9 +675,9 @@ export const threadToolsLayer = ThreadTools.toLayer(
             })),
             ...others
               .filter(({ thread }) => !localIds.has(thread.id))
-              .map(({ thread, machine }): { readonly thread: Thread; readonly place: Place } => ({
+              .map(({ thread, machine, power }): { readonly thread: Thread; readonly place: Place } => ({
                 thread,
-                place: { here: false, machine },
+                place: { here: false, machine, power },
               })),
           ].filter(({ thread }) => thread.status !== "draft")
 
@@ -622,6 +694,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
                 : { projectId: thread.projectId, project: place.project }
               : {
                   machine: place.machine ?? "another machine",
+                  ...(place.power === undefined ? {} : { power: place.power }),
                   ...(isBot ? { project: labelOf(thread.projectId) } : {}),
                 }),
           })

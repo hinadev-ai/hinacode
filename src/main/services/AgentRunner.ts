@@ -120,6 +120,7 @@ import { Messages, type ToolCallRef } from "./Messages.ts"
 import { touchesPullRequest } from "./pullRequestCommand.ts"
 import { PullRequests } from "./PullRequests.ts"
 import { Attachments, extensionForMime } from "./Attachments.ts"
+import { BOAT_API_KEY_SECRET } from "./boat/Boat.ts"
 import { Environments } from "./Environments.ts"
 import { Scratch } from "./Scratch.ts"
 import { Secrets, threadSecretPrefix } from "./Secrets.ts"
@@ -496,26 +497,50 @@ const make = Effect.gen(function* () {
       { concurrency: "unbounded" },
     )
 
-  const owningProject = (thread: Pick<Thread, "projectId" | "createdBy">) =>
+  const owningProject = (thread: Pick<Thread, "projectId" | "createdBy" | "ownerProjectId">) =>
     Effect.gen(function* () {
       const own = yield* projects.get(thread.projectId)
       if (own.kind === "bot") return { role: "coordinator" as const, project: own }
+      if (thread.ownerProjectId !== undefined) {
+        if (thread.ownerProjectId === null || thread.ownerProjectId === thread.projectId) return null
+        const owner = yield* projects
+          .get(thread.ownerProjectId)
+          .pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
+        return owner !== null && owner.kind === "bot" ? { role: "thread" as const, project: owner } : null
+      }
       const creatorId = authorThreadIdOf(thread)
       if (creatorId === null) return null
       const project = yield* projects.get((yield* threads.get(creatorId)).projectId)
       return project.kind === "bot" ? { role: "thread" as const, project } : null
     }).pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
 
+  const inCloudSandbox = Boolean(process.env["BOAT_ID"])
+
+  const hasCloudSandboxes = Effect.gen(function* () {
+    if (Boolean(process.env["BOAT_API_KEY"]) || inCloudSandbox) return true
+    const stored = yield* secrets.get(BOAT_API_KEY_SECRET).pipe(Effect.orElseSucceed(() => Option.none<string>()))
+    return Option.isSome(stored) && stored.value.length > 0
+  })
+
   const projectRole = (
-    thread: Pick<Thread, "projectId" | "createdBy">,
+    thread: Pick<Thread, "projectId" | "createdBy" | "ownerProjectId" | "projectBrief">,
   ): Effect.Effect<ProjectRole | null, PersistenceError> =>
     Effect.gen(function* () {
       const owner = yield* owningProject(thread)
-      if (owner === null) return null
+      if (owner === null) {
+        const portable = thread.projectBrief ?? null
+        return portable === null ? null : { role: "thread", brief: portable, inCloudSandbox }
+      }
       const brief = yield* projectBrief(owner.project)
-      if (owner.role === "thread") return { role: "thread", brief }
-      const all = yield* projects.listWithRepositories
-      return { role: "coordinator", brief, folders: all.filter(({ id }) => owner.project.folderIds.includes(id)) }
+      if (owner.role === "thread") return { role: "thread", brief, inCloudSandbox }
+      const [all, sandboxesEnabled] = yield* Effect.all([projects.listWithRepositories, hasCloudSandboxes])
+      return {
+        role: "coordinator",
+        brief,
+        placement: owner.project.placement,
+        sandboxesEnabled,
+        folders: all.filter(({ id }) => owner.project.folderIds.includes(id)),
+      }
     })
 
   const subagentInstructions = (
@@ -781,6 +806,7 @@ const make = Effect.gen(function* () {
         Effect.map(mcp.connectionFor(thread.id), (connection) => connectionOf(provider.id, connection)),
         settings.get,
       ])
+      const project = yield* projectRole(thread)
       const input: SessionInput = {
         threadId: thread.id,
         cwd,
@@ -794,7 +820,8 @@ const make = Effect.gen(function* () {
         forkAt: thread.providerSessionId === null ? (thread.forkedFrom?.checkpoint ?? null) : null,
         home,
         mcpServer,
-        instructions: yield* subagentInstructions(experimental, environment, yield* projectRole(thread)),
+        coordinator: project?.role === "coordinator",
+        instructions: yield* subagentInstructions(experimental, environment, project),
         unreadablePaths: environment.unreadablePaths,
       }
       return input
@@ -1943,6 +1970,8 @@ const make = Effect.gen(function* () {
                 accessMode: lead.accessMode,
                 accountId: contender.accountId,
                 raceId,
+                ownerProjectId: lead.ownerProjectId ?? null,
+                projectBrief: lead.projectBrief ?? null,
               })
               .pipe(Effect.tap((thread) => push.publish({ type: "thread.updated", thread }))),
           )
