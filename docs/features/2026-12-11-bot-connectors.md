@@ -2,13 +2,15 @@
 
 Date: 2026-12-11
 
+Bots are now [projects](2026-12-24-projects.md). Read "bot" below as a project.
+
 ## Problem
 
 Teammates and the developer ask for work where they already talk: Slack, Telegram, GitHub issues and Linear issues. A bot that only listens inside HinaCode makes them switch apps or relay the request by hand.
 
 ## User flow
 
-1. In a bot thread's **Bot** tab, **Connect** offers Telegram, Slack, GitHub and Linear. Each form asks only for what that service needs, and the tokens go to the machine the bot runs on.
+1. In a project's **Context** tab, **Connect** offers Telegram, Slack, GitHub and Linear. Each form asks only for what that service needs, and the tokens go to the machine the bot runs on.
 2. On GitHub and Linear, the account HinaCode acts as (the `gh` login, or the Linear API key's user) is on **Who can ask** from the start, so the owner never waits for approval. Telegram and Slack tokens belong to the bot itself, so nobody is allowed at first there. Anyone else who writes is not allowed yet. HinaCode stores the request under **Waiting for approval** with who sent it and what they asked, and answers on Telegram and Slack that the owner has to approve them. **Allow** runs the request shown on screen and then adds that person to **Who can ask**. If the person wrote again in the meantime, Allow refuses until the owner has seen the newer request. A request that fails to start stays waiting.
 3. An allowed person's message starts a chat in the bot, titled from the message, or continues the chat that already belongs to that conversation: a Telegram chat, a Slack thread, a GitHub issue or pull request, or a Linear issue.
 4. When the bot's turn ends, HinaCode posts its final reply back to the request that started or steered it. A turn the owner started in HinaCode, even in a chat linked to a conversation, is never posted. A reply that is only `[silent]` posts nothing. When a request from an allowed person can't start, they are told so and the connection shows why.
