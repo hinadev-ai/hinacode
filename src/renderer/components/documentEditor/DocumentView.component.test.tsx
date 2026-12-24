@@ -237,16 +237,14 @@ test("stores a pasted image with the document and inlines it when printed", asyn
 
 test("puts a pasted image where it was pasted, even if the selection changes while it is stored", async () => {
   const editor = await openDocument()
-  let finishStoring = () => {}
-  imageStored = new Promise((resolve) => {
-    finishStoring = resolve
-  })
+  const storing = Promise.withResolvers<void>()
+  imageStored = storing.promise
 
   await pasteAtEnd((data) => data.items.add(new File([PIXEL_PNG], "shot.png", { type: "image/png" })))
   await expect.poll(() => storedImages.length).toBe(1)
   await editor.getByRole("heading", { name: "Release plan" }).click()
   await userEvent.keyboard("{End}{Shift>}{Home}{/Shift}")
-  finishStoring()
+  storing.resolve()
 
   await expect.poll(() => saves.at(-1)?.markdown ?? "", { timeout: 3000 }).toContain("first.\n\n![](images/pasted.png)")
   expect(saves.at(-1)?.markdown).toMatch(/^# Release plan\n/)
@@ -369,10 +367,8 @@ test("offers to keep the developer's edits or take the agent's when a save confl
 })
 
 test("saves the edits of a document closed again while its first close is still saving", async () => {
-  let releaseSave: () => void = () => {}
-  saveReleased = new Promise((resolve) => {
-    releaseSave = resolve
-  })
+  const saving = Promise.withResolvers<void>()
+  saveReleased = saving.promise
   await openDocument()
   await typeAtEnd(" First.")
   await cleanup()
@@ -383,7 +379,7 @@ test("saves the edits of a document closed again while its first close is still 
   expect(secondEditor).toHaveProperty("editor")
   await cleanup()
   await expect.poll(() => "editor" in secondEditor).toBe(false)
-  releaseSave()
+  saving.resolve()
 
   await expect.poll(() => saves.length).toBe(2)
   expect(saves[1]?.baseRevision).toBe(2)

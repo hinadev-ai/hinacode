@@ -371,21 +371,21 @@ const machines = async (session = "alice-session") => {
 const setEnabled = (id: string | undefined, enabled: boolean, session = "alice-session") =>
   call("PATCH", `/v1/hosts/${id}`, { bearer: session, body: { enabled } })
 
-describe("the web app", () => {
-  const preflight = (origin: string) =>
-    app.request(
-      "https://relay.test/v1/machines",
-      {
-        method: "OPTIONS",
-        headers: {
-          Origin: origin,
-          "Access-Control-Request-Method": "GET",
-          "Access-Control-Request-Headers": "authorization",
-        },
+const preflight = (origin: string) =>
+  app.request(
+    "https://relay.test/v1/machines",
+    {
+      method: "OPTIONS",
+      headers: {
+        Origin: origin,
+        "Access-Control-Request-Method": "GET",
+        "Access-Control-Request-Headers": "authorization",
       },
-      env,
-    )
+    },
+    env,
+  )
 
+describe("the web app", () => {
   it("lets the web app's origin list the machines with a Clerk session", async () => {
     const response = await preflight("https://code.test")
     expect(response.status).toBe(204)
@@ -609,6 +609,11 @@ const signIn = async (session: string, name = "laptop") => {
 
 const hostsSeenBy = (bearer: string) => call("GET", "/v1/hosts", { bearer })
 
+const hostCount = async (session: string) => {
+  const response = await hostsSeenBy(await signIn(session))
+  return ((await response.json()) as { hosts: unknown[] }).hosts.length
+}
+
 describe("signing in on the web app", () => {
   it("hands the web app the Clerk key it signs in with", async () => {
     const response = await call("GET", "/v1/config")
@@ -674,12 +679,8 @@ describe("signing in a device", () => {
     const link = await startLink()
     await approve(link.userCode, "alice-session")
     await claim(link.deviceCode)
-    const count = async (session: string) => {
-      const response = await hostsSeenBy(await signIn(session))
-      return ((await response.json()) as { hosts: unknown[] }).hosts.length
-    }
-    expect(await count("alice-session")).toBe(1)
-    expect(await count("bob-session")).toBe(0)
+    expect(await hostCount("alice-session")).toBe(1)
+    expect(await hostCount("bob-session")).toBe(0)
   })
 
   it("does not count towards the machine limit or add a machine", async () => {
