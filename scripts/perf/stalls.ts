@@ -311,6 +311,7 @@ const measure = async (label: string) => {
   report.peakRssMb = Math.round(process.resourceUsage().maxRSS / KIB)
   await app.stop()
   rmSync(projects.root, { recursive: true, force: true })
+  mkdirSync(resultsDir, { recursive: true })
   writeFileSync(join(resultsDir, `${label}-stalls.json`), `${JSON.stringify(report, null, 2)}\n`)
   console.table(
     Object.fromEntries(
