@@ -307,6 +307,12 @@ jobs:
       - run: for attempt in 1 2 3 4 5; do pnpm exec install-electron && exit 0; sleep $((attempt * 15)); done; exit 1
       # Search runs ripgrep.
       - run: brew install ripgrep
+      # The Linux e2e jobs save this cache.
+      - uses: actions/cache/restore@v6
+        with:
+          path: node_modules/.cache/react-compiler/src/renderer
+          key: react-compiler-electron-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: react-compiler-electron-${{ hashFiles('pnpm-lock.yaml') }}-
       # Node caps its heap at 2 GB on this 7 GB runner, and the renderer build needs more.
       - run: pnpm build
         env:
