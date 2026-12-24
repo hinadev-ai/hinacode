@@ -83,6 +83,7 @@ import { RemoteFeature } from "../shared/remote.ts"
 import { devicesLayer } from "./services/devices/Devices.ts"
 import { makeIosDriver } from "./services/devices/ios.ts"
 import { simhelperSources } from "./services/devices/simhelperSources.ts"
+import { appendStall } from "./stallLog.ts"
 import { SpanLedger, traceLayer } from "./trace.ts"
 import { STALL_MS, watchdogLayer } from "./watchdog.ts"
 
@@ -336,7 +337,7 @@ export const makeAppLayer = ({
     Layer.provideMerge(makeEventsLayer(toWindows)),
     Layer.provide(Layer.mergeAll(Db.layer(join(userData, "hinacode.sqlite")), keyring)),
     Layer.provide(Layer.provideMerge(oneStartPerTurnLayer, NodeServices.layer)),
-    Layer.provideMerge(watchdogLayer(spans)),
+    Layer.provideMerge(watchdogLayer(spans, appendStall(join(userData, "stalls.ndjson")))),
     Layer.provideMerge(traceLayer(process.env["HINACODE_TRACE"], spans)),
   )
 }

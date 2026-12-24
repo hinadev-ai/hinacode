@@ -1,5 +1,5 @@
 import { monitorEventLoopDelay } from "node:perf_hooks"
-import { Clock, Effect, Layer, Schedule } from "effect"
+import { Clock, DateTime, Effect, Layer, Schedule } from "effect"
 import type { SlowSpan, SpanLedger } from "./trace.ts"
 
 export const STALL_MS = 100
@@ -9,6 +9,12 @@ const BUDGET_BURST = 5
 const NAMED_SPANS = 3
 
 export type DelayHistogram = Pick<ReturnType<typeof monitorEventLoopDelay>, "max" | "reset" | "enable" | "disable">
+
+export interface Stall {
+  readonly at: string
+  readonly ms: number
+  readonly spans: ReadonlyArray<SlowSpan>
+}
 
 export interface Budget {
   readonly windowStart: number
@@ -29,16 +35,19 @@ const spendBudget = (budget: Budget) =>
 const describeSpan = (span: SlowSpan) =>
   `${span.name}${span.detail ? ` ${span.detail}` : ""} (${Math.round(span.ms)}ms)`
 
-const stallMessage = (stallMs: number, slow: ReadonlyArray<SlowSpan>) => {
-  const named = slow
-    .toSorted((a, b) => Math.abs(a.ms - stallMs) - Math.abs(b.ms - stallMs))
-    .slice(0, NAMED_SPANS)
-    .map(describeSpan)
-  const stalled = `main event loop stalled for ${Math.round(stallMs)}ms`
-  return named.length === 0 ? stalled : `${stalled}, spans open around it: ${named.join(", ")}`
+const closestSpans = (stallMs: number, slow: ReadonlyArray<SlowSpan>) =>
+  slow.toSorted((a, b) => Math.abs(a.ms - stallMs) - Math.abs(b.ms - stallMs)).slice(0, NAMED_SPANS)
+
+const stallMessage = ({ ms, spans }: Stall) => {
+  const stalled = `main event loop stalled for ${Math.round(ms)}ms`
+  return spans.length === 0 ? stalled : `${stalled}, spans open around it: ${spans.map(describeSpan).join(", ")}`
 }
 
-export const watchdogLayer = (ledger: SpanLedger, delays: DelayHistogram = monitorEventLoopDelay()) =>
+export const watchdogLayer = (
+  ledger: SpanLedger,
+  save: (stall: Stall) => Effect.Effect<void>,
+  delays: DelayHistogram = monitorEventLoopDelay(),
+) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
       yield* Effect.acquireRelease(
@@ -57,9 +66,15 @@ export const watchdogLayer = (ledger: SpanLedger, delays: DelayHistogram = monit
           yield* Effect.logWarning(`main event loop watchdog suppressed ${rolled.suppressed} stalls`)
         if (stallMs < STALL_MS) return
         delays.reset()
+        const stall = {
+          at: DateTime.formatIso(yield* DateTime.now),
+          ms: stallMs,
+          spans: closestSpans(stallMs, slow),
+        }
         const spent = spendBudget(budget)
         budget = spent.budget
-        if (spent.report) yield* Effect.logWarning(stallMessage(stallMs, slow))
+        if (spent.report) yield* Effect.logWarning(stallMessage(stall))
+        yield* save(stall)
       })
 
       yield* Effect.schedule(check, Schedule.spaced(CHECK_INTERVAL)).pipe(Effect.forkScoped)
