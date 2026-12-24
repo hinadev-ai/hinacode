@@ -6,6 +6,7 @@ import { Effect, Layer, Queue, Stream } from "effect"
 import { type AgentEvent, unlistedModel } from "../../shared/agent.ts"
 import type { PushEvent } from "../../shared/contract.ts"
 import { threadAuthor } from "../../shared/domain.ts"
+import { AgentBinaries } from "../agents/binary.ts"
 import { ClaudeProvider } from "../agents/claude/index.ts"
 import { CodexProvider } from "../agents/codex/index.ts"
 import { MuseProvider } from "../agents/muse/index.ts"
@@ -62,6 +63,11 @@ const providers = Layer.mergeAll(
   Layer.succeed(GrokProvider, provider("grok")),
 )
 
+const installedAgents = Layer.succeed(AgentBinaries, {
+  configured: Effect.succeed({}),
+  simulated: new Set<AgentProvider["id"]>(["claude", "codex"]),
+})
+
 const recordedEvents = Layer.mergeAll(
   Layer.succeed(Events, Events.of({ publish })),
   Layer.succeed(WindowPush, WindowPush.of({ send: () => Effect.void })),
@@ -73,9 +79,11 @@ const recordedEvents = Layer.mergeAll(
 
 const seedBot = Effect.suspend(() => seedThread({ rootPath: mkdtempSync(join(base, "bot-")), kind: "bot" }))
 
-layer(makeTestAppLayer(join(base, "hinacode.sqlite"), { providers, events: recordedEvents }), {
-  excludeTestServices: true,
-})("ProjectWorkers", (it) => {
+const appLayer = makeTestAppLayer(join(base, "hinacode.sqlite"), { providers, events: recordedEvents }).pipe(
+  Layer.provideMerge(installedAgents),
+)
+
+layer(appLayer, { excludeTestServices: true })("ProjectWorkers", (it) => {
   const quiet = Effect.gen(function* () {
     yield* Effect.sleep("150 millis")
     expect(yield* Queue.size(delivered)).toBe(0)
