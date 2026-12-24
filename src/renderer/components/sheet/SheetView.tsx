@@ -185,6 +185,17 @@ const syncTabIntoUniver = (sheet: FWorksheet, tab: SheetTab, current: SheetTab |
   for (const [column, width] of Object.entries(tab.widths ?? {})) {
     if (current?.widths?.[column] !== width) sheet.setColumnWidth(Number(column), width)
   }
+  for (const [row, height] of Object.entries(tab.heights ?? {})) {
+    if (current?.heights?.[row] !== height) sheet.setRowHeightsForced(Number(row), 1, height)
+  }
+  for (const row of tab.hiddenRows ?? []) if (!current?.hiddenRows?.includes(row)) sheet.hideRows(row)
+  for (const row of current?.hiddenRows ?? []) if (!tab.hiddenRows?.includes(row)) sheet.showRows(row)
+  for (const column of tab.hiddenColumns ?? []) {
+    if (!current?.hiddenColumns?.includes(column)) sheet.hideColumns(column)
+  }
+  for (const column of current?.hiddenColumns ?? []) {
+    if (!tab.hiddenColumns?.includes(column)) sheet.showColumns(column)
+  }
   const { xSplit, ySplit } = sheet.getFreeze()
   const freeze = univerFreeze(tab)
   if (xSplit !== freeze.xSplit || ySplit !== freeze.ySplit) sheet.setFreeze(freeze)

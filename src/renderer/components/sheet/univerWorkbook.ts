@@ -5,9 +5,12 @@ import {
   HorizontalAlign,
   type ICellData,
   isTextFormat,
+  type IColumnData,
+  type IRowData,
   type IStyleData,
   type IWorkbookData,
   type IWorksheetData,
+  type IObjectArrayPrimitiveType,
   type Nullable,
   WrapStrategy,
 } from "@univerjs/presets"
@@ -244,6 +247,20 @@ export const univerSize = (tab: SheetTab) => {
   }
 }
 
+const withHidden = <A extends { hd?: BooleanNumber }>(
+  data: Record<string, A>,
+  hidden: ReadonlyArray<number> = [],
+): Record<string, A | { hd: BooleanNumber }> => ({
+  ...data,
+  ...Object.fromEntries(hidden.map((index) => [index, { ...data[index], hd: BooleanNumber.TRUE }])),
+})
+
+const mapSizes = <A>(sizes: SheetTab["widths"], toData: (pixels: number) => A) =>
+  Object.fromEntries(Object.entries(sizes ?? {}).map(([index, pixels]) => [index, toData(pixels)]))
+
+const hiddenIn = (axis: IObjectArrayPrimitiveType<{ hd?: BooleanNumber }> | undefined) =>
+  Object.entries(axis ?? {}).flatMap(([index, data]) => (data?.hd === BooleanNumber.TRUE ? [Number(index)] : []))
+
 const toUniverSheet = (tab: SheetTab): Partial<IWorksheetData> => {
   const cellData: Record<number, Record<number, ICellData>> = {}
   for (const [address, cell] of Object.entries(tab.cells)) {
@@ -257,7 +274,14 @@ const toUniverSheet = (tab: SheetTab): Partial<IWorksheetData> => {
     name: tab.name,
     ...univerSize(tab),
     cellData,
-    columnData: Object.fromEntries(Object.entries(tab.widths ?? {}).map(([column, w]) => [column, { w }])),
+    columnData: withHidden(
+      mapSizes(tab.widths, (w): Partial<IColumnData> => ({ w })),
+      tab.hiddenColumns,
+    ),
+    rowData: withHidden(
+      mapSizes(tab.heights, (h): Partial<IRowData> => ({ h, ia: BooleanNumber.FALSE })),
+      tab.hiddenRows,
+    ),
     freeze: univerFreeze(tab),
   }
 }
@@ -311,6 +335,13 @@ export const fromUniverWorkbookData = (
         widths[colKey] = Math.round(colData.w)
       }
     }
+    const heights: Record<string, number> = {}
+    for (const [rowKey, rowData] of Object.entries(raw.rowData ?? {})) {
+      const resized = rowData?.ia === BooleanNumber.FALSE && typeof rowData.h === "number" && rowData.h > 0
+      if (resized) heights[rowKey] = Math.round(rowData.h)
+    }
+    const hiddenRows = hiddenIn(raw.rowData)
+    const hiddenColumns = hiddenIn(raw.columnData)
     const frozenRows = raw.freeze && raw.freeze.ySplit > 0 ? raw.freeze.ySplit : undefined
     const frozenColumns = raw.freeze && raw.freeze.xSplit > 0 ? raw.freeze.xSplit : undefined
     tabs.push({
@@ -319,6 +350,9 @@ export const fromUniverWorkbookData = (
       ...(frozenRows === undefined ? {} : { frozenRows }),
       ...(frozenColumns === undefined ? {} : { frozenColumns }),
       ...(Object.keys(widths).length > 0 ? { widths } : {}),
+      ...(Object.keys(heights).length > 0 ? { heights } : {}),
+      ...(hiddenRows.length > 0 ? { hiddenRows } : {}),
+      ...(hiddenColumns.length > 0 ? { hiddenColumns } : {}),
       cells,
     })
   }

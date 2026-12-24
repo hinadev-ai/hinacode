@@ -59,6 +59,9 @@ export const SheetTab = Schema.Struct({
   frozenRows: Schema.optionalKey(Schema.Number),
   frozenColumns: Schema.optionalKey(Schema.Number),
   widths: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
+  heights: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
+  hiddenRows: Schema.optionalKey(Schema.Array(Schema.Number)),
+  hiddenColumns: Schema.optionalKey(Schema.Array(Schema.Number)),
   cells: Schema.Record(Schema.String, SheetCell),
 })
 export type SheetTab = typeof SheetTab.Type
