@@ -38,12 +38,20 @@ export const boatSizeItems = () =>
     label: m.boat_machine_size({ name: size.value, cpus: String(size.cpus), memory: String(size.memory) }),
   }))
 
-export const snapshotItems = (options: ConfiguredBoatOptions, chosen: string) => [
+export const isSnapshotMissing = (snapshots: ReadonlyArray<string> | null, chosen: string) =>
+  chosen !== "" && snapshots !== null && !snapshots.includes(chosen)
+
+export const snapshotItems = (snapshots: ReadonlyArray<string> | null, chosen: string) => [
   { value: "", label: m.boat_machine_fresh_sandbox() },
-  ...options.snapshots.map((name) => ({ value: name, label: name })),
-  ...(chosen === "" || options.snapshots.includes(chosen)
+  ...(snapshots ?? []).map((name) => ({ value: name, label: name })),
+  ...(chosen === "" || snapshots?.includes(chosen)
     ? []
-    : [{ value: chosen, label: m.boat_machine_snapshot_missing({ name: chosen }) }]),
+    : [
+        {
+          value: chosen,
+          label: isSnapshotMissing(snapshots, chosen) ? m.boat_machine_snapshot_missing({ name: chosen }) : chosen,
+        },
+      ]),
 ]
 
 export const newBoatSpec = (options: ConfiguredBoatOptions, settings: SandboxSettings): BoatSpec => ({
@@ -112,7 +120,7 @@ export function BoatSpecFields({
         <div className="flex flex-wrap gap-2">
           <PlainSelect
             id={`${idPrefix}-from`}
-            items={snapshotItems(options, spec.from)}
+            items={snapshotItems(options.snapshots, spec.from)}
             value={spec.from}
             onChange={(value) => patch({ from: value })}
           />

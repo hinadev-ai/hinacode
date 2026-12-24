@@ -900,7 +900,14 @@ export const RpcMethods = {
     TerminalAttachment,
   ),
   "vm.get": rpc(Schema.Struct({ threadId: Schema.String }), ThreadVm),
-  "vm.start": rpc(Schema.Struct({ threadId: Schema.String, template: Schema.optional(Schema.String) }), ThreadVm),
+  "vm.start": rpc(
+    Schema.Struct({
+      threadId: Schema.String,
+      template: Schema.optional(Schema.String),
+      snapshot: Schema.optional(Schema.NullOr(Schema.String)),
+    }),
+    ThreadVm,
+  ),
   "vm.stop": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Void),
   "vm.control": rpc(Schema.Struct({ threadId: Schema.String, control: VmControl }), ThreadVm),
   "vm.host": rpc(Schema.Void, VmHostStatus),

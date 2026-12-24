@@ -15,7 +15,14 @@ import {
   type VmProvider,
   type VmScreenChunk,
 } from "../../../shared/domain.ts"
-import { Boat, type BoatClient, BoatError, BoatSnapshotExpiredError, isBoatReady } from "../boat/Boat.ts"
+import {
+  Boat,
+  type BoatClient,
+  BoatError,
+  BoatSnapshotExpiredError,
+  isBoatReady,
+  missingSnapshotMessage,
+} from "../boat/Boat.ts"
 import { Events, PushBroadcast } from "../Events.ts"
 import { Projects } from "../Projects.ts"
 import { Settings } from "../Settings.ts"
@@ -56,6 +63,16 @@ interface SandboxClient {
 
 export class VmError extends Schema.TaggedError<VmError>()("VmError", { message: Schema.String }) {}
 
+export interface VmStartChoice {
+  readonly template?: string | undefined
+  readonly snapshot?: string | null | undefined
+}
+
+interface VmMachine {
+  readonly template: string
+  readonly snapshot: string | null
+}
+
 interface VmExec {
   readonly command: string
   readonly timeoutSeconds: number
@@ -67,7 +84,7 @@ export class TinyVm extends Context.Service<
   {
     readonly enabled: () => boolean
     readonly get: (threadId: string) => Effect.Effect<ThreadVm>
-    readonly start: (threadId: string, template?: string) => Effect.Effect<ThreadVm>
+    readonly start: (threadId: string, choice?: VmStartChoice) => Effect.Effect<ThreadVm>
     readonly stop: (threadId: string) => Effect.Effect<void>
     readonly setControl: (threadId: string, control: VmControl) => Effect.Effect<ThreadVm>
     readonly host: Effect.Effect<VmHostStatus>
@@ -276,6 +293,7 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
     let enabled = experimental.tinyVm
     let provider: VmProvider = experimental.tinyVmProvider
     let boatSize: BoatVmSize = experimental.tinyVmBoatSize
+    let boatSnapshot = experimental.tinyVmBoatSnapshot
     let configuredTemplate = experimental.tinyVmTemplate.trim() || "default"
     let configuredEnv = experimental.tinyVmEnv
     let setupScript = experimental.tinyVmSetupScript
@@ -550,7 +568,14 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
         })
       })
 
-    const boatStart = (boat: BoatClient, threadId: string, size: string) =>
+    const requireSnapshot = (boat: BoatClient, name: string) =>
+      Effect.gen(function* () {
+        const ready = yield* boat.readySnapshots().pipe(Effect.mapError(toVmError))
+        if (!ready.includes(name))
+          return yield* new VmError({ message: missingSnapshotMessage(name, ready, "Experimental") })
+      })
+
+    const boatStart = (boat: BoatClient, threadId: string, { template, snapshot }: VmMachine) =>
       Effect.gen(function* () {
         if (hostSandbox !== undefined) return { id: hostSandbox, fresh: false }
         const map = yield* readBoatMap
@@ -570,9 +595,11 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
           )
           if (adopted !== undefined) return adopted
         }
+        if (snapshot !== null) yield* requireSnapshot(boat, snapshot)
         const created = yield* boat
           .createSandbox({
-            type: size,
+            type: template,
+            ...(snapshot !== null && { from: snapshot }),
             env: configuredEnv,
             name: `hinacode-vm-${threadId}`.slice(0, 120),
             labels: { "hinacode-kind": "tiny-vm" },
@@ -582,10 +609,10 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
         return { id: created.id, fresh: true }
       })
 
-    const prepareBoatSandbox = (threadId: string, size: string) =>
+    const prepareBoatSandbox = (threadId: string, machine: VmMachine) =>
       Effect.gen(function* () {
         const boat = yield* boatClientEffect
-        const started = yield* boatStart(boat, threadId, size)
+        const started = yield* boatStart(boat, threadId, machine)
         if (started.fresh) {
           yield* runBoatPrepare(boat, started.id).pipe(
             Effect.andThen(runSetupScript(boat, started.id)),
@@ -618,7 +645,7 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
         return { sandboxId: sandbox.id, profile, dispose: Effect.ignore(sbx.remove(sandbox.id)) }
       })
 
-    const create = (threadId: string, done: Deferred.Deferred<ThreadVm>, template: string) =>
+    const create = (threadId: string, done: Deferred.Deferred<ThreadVm>, machine: VmMachine) =>
       Effect.suspend(() => {
         if (!enabled)
           return settle(threadId, done, {
@@ -627,7 +654,9 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
           })
         const startingProvider = provider
         const prepared =
-          startingProvider === "boat" ? prepareBoatSandbox(threadId, template) : prepareSbxSandbox(threadId, template)
+          startingProvider === "boat"
+            ? prepareBoatSandbox(threadId, machine)
+            : prepareSbxSandbox(threadId, machine.template)
         return prepared.pipe(
           Effect.matchEffect({
             onFailure: (error) => settle(threadId, done, { status: "failed", message: error.message }),
@@ -637,7 +666,7 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
                   status: "running",
                   provider: startingProvider,
                   sandboxId,
-                  template,
+                  template: machine.template,
                   profile,
                   control: "agent",
                 })
@@ -650,18 +679,19 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
         )
       })
 
-    const start = (threadId: string, templateOverride?: string) =>
+    const start = (threadId: string, choice: VmStartChoice = {}) =>
       Effect.suspend((): Effect.Effect<ThreadVm> => {
         const vm = current(threadId)
         if (vm.status === "running") return Effect.succeed(vm)
         const pending = creations.get(threadId)
         if (pending) return Deferred.await(pending)
-        const picked = templateOverride?.trim()
+        const picked = choice.template?.trim()
         const template = provider === "boat" ? (isBoatSize(picked) ? picked : boatSize) : picked || configuredTemplate
+        const snapshot = choice.snapshot === undefined ? boatSnapshot : choice.snapshot
         const done = Deferred.makeUnsafe<ThreadVm>()
         creations.set(threadId, done)
         return setVm(threadId, { status: "starting" }).pipe(
-          Effect.andThen(Effect.forkIn(create(threadId, done, template), scope)),
+          Effect.andThen(Effect.forkIn(create(threadId, done, { template, snapshot }), scope)),
           Effect.andThen(Deferred.await(done)),
         )
       })
@@ -1023,6 +1053,7 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
                 url: sbx.url,
                 ...status,
                 templates,
+                snapshots: null,
               })),
             ),
           ),
@@ -1048,6 +1079,17 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
       }),
     )
 
+    const boatSnapshots = (client: BoatClient): Effect.Effect<ReadonlyArray<string> | null> =>
+      hostSandbox === undefined
+        ? client
+            .readySnapshots()
+            .pipe(
+              Effect.catch((error) =>
+                Effect.as(Effect.logWarning("tiny vm: cannot list boat snapshots", error.message), null),
+              ),
+            )
+        : Effect.succeed(null)
+
     const boatHost: Effect.Effect<VmHostStatus> = Option.match(boatService, {
       onNone: () => Effect.succeed<VmHostStatus>({ status: "notConfigured", provider: "boat" }),
       onSome: (boat) =>
@@ -1055,14 +1097,14 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
           Effect.flatMap((client) =>
             client.status.pipe(
               Effect.flatMap((status) =>
-                client.templates.pipe(
-                  Effect.orElseSucceed(() => []),
-                  Effect.map((templates): VmHostStatus => ({
+                Effect.all([client.templates, boatSnapshots(client)], { concurrency: "unbounded" }).pipe(
+                  Effect.map(([templates, snapshots]): VmHostStatus => ({
                     status: "connected",
                     provider: "boat",
                     url: client.url,
                     ...status,
                     templates,
+                    snapshots,
                   })),
                 ),
               ),
@@ -1281,6 +1323,7 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
           enabled = value.experimental.tinyVm
           provider = value.experimental.tinyVmProvider
           boatSize = value.experimental.tinyVmBoatSize
+          boatSnapshot = value.experimental.tinyVmBoatSnapshot
           configuredTemplate = value.experimental.tinyVmTemplate.trim() || "default"
           configuredEnv = value.experimental.tinyVmEnv
           setupScript = value.experimental.tinyVmSetupScript
@@ -1318,7 +1361,7 @@ const make = (source: LoginSource, dataDir: string, desktopRedirect = true) =>
     return TinyVm.of({
       enabled: () => enabled,
       get: (threadId) => Effect.map(ownerOf(threadId), current),
-      start: (threadId, template) => Effect.flatMap(ownerOf(threadId), (owner) => start(owner, template)),
+      start: (threadId, choice) => Effect.flatMap(ownerOf(threadId), (owner) => start(owner, choice)),
       stop: (threadId) => Effect.flatMap(ownerOf(threadId), stop),
       setControl: (threadId, control) => Effect.flatMap(ownerOf(threadId), (owner) => setControl(owner, control)),
       handOver: (threadId, request) => Effect.flatMap(ownerOf(threadId), (owner) => handOver(owner, request)),

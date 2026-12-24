@@ -727,7 +727,7 @@ const handlers: Handlers = {
   "device.screenshot.save": ({ threadId, dataUrl, name }) =>
     Attachments.use((attachments) => attachments.stage(threadId, { dataUrl, name })),
   "vm.get": ({ threadId }) => TinyVm.use((vm) => vm.get(threadId)),
-  "vm.start": ({ threadId, template }) => TinyVm.use((vm) => vm.start(threadId, template)),
+  "vm.start": ({ threadId, ...choice }) => TinyVm.use((vm) => vm.start(threadId, choice)),
   "vm.stop": ({ threadId }) => TinyVm.use((vm) => vm.stop(threadId)),
   "vm.control": ({ threadId, control }) => TinyVm.use((vm) => vm.setControl(threadId, control)),
   "vm.host": () => TinyVm.use((vm) => vm.host),

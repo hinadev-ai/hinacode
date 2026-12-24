@@ -2408,7 +2408,7 @@ layer(testLayer)("tiny vm tools", (it) => {
       expect(started).toMatchObject({ status: "running", template: "browser" })
       expect(fake.createdTemplates.slice(before)).toStrictEqual(["browser"])
 
-      const overridden = yield* vm.start(b, "default")
+      const overridden = yield* vm.start(b, { template: "default" })
       expect(overridden).toMatchObject({ status: "running", template: "default" })
       expect(fake.createdTemplates.at(-1)).toBe("default")
 

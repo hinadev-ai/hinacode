@@ -114,13 +114,13 @@ export const boatHost = (client: BoatClient): BoatHost => ({
     ),
   ),
   options: asSandboxError(
-    Effect.all([client.environments(), client.savedSnapshots()], { concurrency: "unbounded" }),
+    Effect.all([client.environments(), client.readySnapshots()], { concurrency: "unbounded" }),
   ).pipe(
     Effect.map(([environments, snapshots]) => ({
       provider: "boat" as const,
       configured: true as const,
       environments: environments.map(({ name, isDefault }) => ({ name, isDefault: isDefault ?? false })),
-      snapshots: snapshots.filter((snapshot) => snapshot.status === "ready").map((snapshot) => snapshot.name),
+      snapshots,
     })),
   ),
   create: (create, use, link) =>

@@ -60,6 +60,9 @@ export const BOAT_SIZES: ReadonlyArray<{
   { name: "xlarge", cpus: 16, memoryMiB: 32768 },
 ]
 
+export const missingSnapshotMessage = (name: string, ready: ReadonlyArray<string>, settingsPage: string) =>
+  `boat.dev has no ready snapshot named "${name}", so no sandbox was started. ${ready.length === 0 ? "The account has no ready snapshots." : `Ready snapshots: ${ready.join(", ")}.`} Pick another in Settings > ${settingsPage}.`
+
 const BOAT_READY_STATES: ReadonlyArray<string> = ["ready", "idle", "running"]
 export const isBoatReady = (state: string) => BOAT_READY_STATES.includes(state)
 
@@ -773,6 +776,11 @@ export const boatClient = (input: {
       Effect.map((response) => response.snapshots),
     )
 
+  const readySnapshots = () =>
+    Effect.map(savedSnapshots(), (snapshots) =>
+      snapshots.filter((snapshot) => snapshot.status === "ready").map((snapshot) => snapshot.name),
+    )
+
   const saveSnapshot = (sandboxId: string, name: string) => {
     const poll = (attempt: number): Effect.Effect<void, BoatError | SandboxGoneError | BoatSnapshotExpiredError> =>
       Effect.flatMap(savedSnapshots(), (snapshots) => {
@@ -840,6 +848,7 @@ export const boatClient = (input: {
     limits,
     environments,
     savedSnapshots,
+    readySnapshots,
     saveSnapshot,
     getSandbox,
     waitReady,
