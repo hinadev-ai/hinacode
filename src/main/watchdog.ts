@@ -49,7 +49,6 @@ export const watchdogLayer = (ledger: SpanLedger, delays: DelayHistogram = monit
 
       const check = Effect.gen(function* () {
         const stallMs = delays.max / 1e6
-        delays.reset()
         const now = yield* Clock.currentTimeNanos
         const slow = ledger.drainSlow(now)
         const rolled = rollBudget(budget, Number(now / 1_000_000n))
@@ -57,6 +56,7 @@ export const watchdogLayer = (ledger: SpanLedger, delays: DelayHistogram = monit
         if (rolled.suppressed > 0)
           yield* Effect.logWarning(`main event loop watchdog suppressed ${rolled.suppressed} stalls`)
         if (stallMs < STALL_MS) return
+        delays.reset()
         const spent = spendBudget(budget)
         budget = spent.budget
         if (spent.report) yield* Effect.logWarning(stallMessage(stallMs, slow))
