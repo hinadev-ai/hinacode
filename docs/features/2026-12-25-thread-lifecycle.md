@@ -25,18 +25,20 @@ Both come from the same gap. A thread's row says that it is idle, but not why. E
 
 "Announced" means the change reaches `Threads.writes`, the in-process stream that the coordinator reports read. "Pushed" means `thread.updated` goes to windows, phones and other machines. They are separate calls.
 
-| Change                                             | Where                                                             | Announced                           | Pushed        |
-| -------------------------------------------------- | ----------------------------------------------------------------- | ----------------------------------- | ------------- |
-| Turn starts                                        | `AgentRunner.ts:1487`, `:2033` for a turn the agent starts itself | yes, before the transaction commits | by the caller |
-| Turn completes, fails, hits a limit, asks, resumes | `turnState.ts:30-47` through `AgentRunner.ts:918`                 | yes                                 | yes           |
-| Turn ends without a final event, or on quit        | `AgentRunner.ts:1107-1112`                                        | yes                                 | yes           |
-| Crash, seen at the next start                      | `Threads.ts:1404`, called at `AgentRunner.ts:621`                 | **no**                              | **no**        |
-| A limit is lifted by changing account or agent     | `AgentRunner.ts:1825`, `Threads.ts:798`                           | yes                                 | by the caller |
-| Rewind                                             | `Threads.ts:1027-1128`                                            | yes                                 | by the caller |
-| Draft becomes a thread                             | `Threads.ts:600`                                                  | **no**                              | by the caller |
-| Archive                                            | `Threads.ts:1189`                                                 | **no**                              | by the caller |
-| Unarchive                                          | `Threads.ts:1273`                                                 | yes                                 | by the caller |
-| Settle and reopen (`settled_at`, not status)       | `Threads.ts:802`                                                  | yes                                 | by the caller |
+| Change                                             | Where                                             | Announced                           | Pushed        |
+| -------------------------------------------------- | ------------------------------------------------- | ----------------------------------- | ------------- |
+| Turn starts from a message                         | `AgentRunner.ts:1487`                             | yes, before the transaction commits | by the caller |
+| Turn starts from the agent's own wake              | `AgentRunner.ts:2033`                             | yes                                 | yes           |
+| Turn completes, fails, hits a limit, asks, resumes | `turnState.ts:27-45` through `AgentRunner.ts:924` | yes                                 | yes           |
+| Turn ends without a final event, or on quit        | `AgentRunner.ts:1107-1112`                        | yes                                 | yes           |
+| Crash, seen at the next start                      | `Threads.ts:1404`, called at `AgentRunner.ts:621` | **no**                              | **no**        |
+| A limit is lifted by changing account              | `AgentRunner.ts:1825`                             | yes                                 | yes           |
+| A limit is lifted by changing agent                | `Threads.ts:798`                                  | yes                                 | by the caller |
+| Rewind                                             | `Threads.ts:1027-1128`                            | yes                                 | by the caller |
+| Draft becomes a thread                             | `Threads.ts:600`                                  | **no**                              | by the caller |
+| Archive                                            | `Threads.ts:1189`                                 | **no**                              | by the caller |
+| Unarchive                                          | `Threads.ts:1273`                                 | yes                                 | by the caller |
+| Settle and reopen (`settled_at`, not status)       | `Threads.ts:802`                                  | yes                                 | by the caller |
 
 About 30 places push `thread.updated` by hand after a write.
 
@@ -46,9 +48,9 @@ About 30 places push `thread.updated` by hand after a write.
 | ------------------------------------ | ------------------------------------ | ------------------------------------------------------------- |
 | Tell the coordinator                 | `ProjectWorkers.ts:111-115`          | `Threads.writes`, pushes from other machines, a map in memory |
 | Desktop notification and unread mark | `threadNotifications.ts:137`, `:166` | `turn_completed`, `turn_failed` and similar transcript events |
-| Phone notification and unread mark   | `notifier.tsx:49`, `:79`             | the same transcript events                                    |
+| Phone notification and unread mark   | `notifier.tsx:49`, `:76`             | the same transcript events                                    |
 | `hinacode` CLI exit code             | `outcome.ts:15`                      | the same transcript events                                    |
-| Sidebar, Needs you, tray, dock badge | `threadStatus.ts:39`, `:97`          | the row, plus the unread mark each device keeps for itself    |
+| Sidebar, Needs you, tray, dock badge | `threadStatus.ts:38`, `:51`, `:79`   | the row, plus the unread mark each device keeps for itself    |
 | Pull request watcher                 | `PullRequestWatcher.ts:17`, `:40`    | the row, once a minute                                        |
 | Resume at reset, scheduled messages  | `AgentRunner.ts:2014`                | `Threads.writes` as a timer hint, then the rows               |
 | Auto-settle and archive              | `Settle.ts:37-54`                    | the rows, in a sweep                                          |
@@ -67,10 +69,11 @@ The readers of the row are correct after a restart. The readers of events are no
 | User stops a thread on another machine                                                       | reported             | `wasInterrupted` is asked only for local threads (`:81`)                                             |
 | User stops a thread, HinaCode restarts, the project is resumed                               | reported             | `wasInterrupted` is a set in memory (`AgentRunner.ts:595`)                                           |
 | Crash between Stop and the end of the turn                                                   | shown as Interrupted | The press is not saved, so the next start cannot tell                                                |
-| A stop already told, then a message is scheduled on that thread, then its machine reconnects | doubled              | The message id holds `updatedAt` (`:97`), which any edit moves                                       |
+| User stops the coordinator while threads work                                                | it starts again      | Its status is `idle`, so the next report opens a new turn                                            |
+| A stop already told, then a message is scheduled on that thread, then its machine reconnects | doubled              | The message id holds `updatedAt` (`:97`), which most writes move                                     |
 | Phone or window was away when a turn failed                                                  | devices disagree     | The unread mark comes from an event that device never got                                            |
 
-A quit closes the reports before it cuts the turns, so nothing goes out on the way down. When another machine goes away its threads keep running. On reconnect its list is read again (`:151`), which finds finished threads but not interrupted ones.
+A quit closes the reports before it cuts the turns, so nothing goes out on the way down. When another machine goes away its threads keep running. On reconnect its list is read again (`:151`). That finds a stop only if the thread was last seen running, or if the stop is newer than the coordinator's last change. It never finds an interrupted thread.
 
 ## Design
 
@@ -103,14 +106,14 @@ The state is derived from status and reason. Two decisions follow from what reac
 | Idle                                            | Running, Archived                                        |
 | Archived                                        | Running, Idle                                            |
 
-Any state except Running and Waiting can also be deleted. Once Stop is pressed, the turn can only end as Stopped, whatever the agent reports and also across a crash. A usage limit that arrives then keeps `status = limited` with the reason `stopped`.
+Any state except Running and Waiting can also be deleted. Once Stop is pressed, the turn can only end as Stopped, whatever the agent reports and also across a crash. If a usage limit ends that turn, `status` is `limited` and the reason is `stopped`, which reads as Stopped.
 
 ### Data
 
 ```sql
 -- thread
 stop_reason    TEXT              -- finished | failed | limited | interrupted | stopped | waiting | null
-stop_seq       INTEGER NOT NULL DEFAULT 0
+stop_seq       INTEGER NOT NULL  -- starts at updated_at in ms
 stop_asked_by  TEXT              -- "user" or "thread:<id>", from the press until the next turn
 
 CREATE TABLE worker_report (
@@ -123,6 +126,10 @@ CREATE TABLE worker_report (
 ```
 
 `Thread` gains one optional field, `lastStop: { seq, reason, askedBy }`. `stop_seq` is `max(previous + 1, current time in ms)`. It grows with every stop, also when the clock goes back, and it can be compared with the `updatedAt` that an older machine sends instead.
+
+A press is saved before the agent is told to stop, which can take seconds. A press can also arrive while a turn is starting. The transaction that writes `running` therefore checks for it and saves it too, instead of clearing it.
+
+`Threads.adopt`, which brings a thread home from a retired sandbox, keeps the reason and the number.
 
 ### Do we need an event bus?
 
@@ -148,45 +155,48 @@ An outbox table of events was the main alternative. It would also store stops th
 
 One sweep per project, one at a time. It runs when an owned thread changes, the coordinator comes to rest, the project is resumed, a machine connects, and HinaCode starts.
 
-1. If the project is on hold or the coordinator is not at rest, do nothing. The change that ends this runs the sweep again.
+1. If the project is on hold or the coordinator is not at rest, do nothing. At rest means idle, and not because the user pressed Stop on it. The change that ends this runs the sweep again.
 2. Read the owned threads. Take every one with a reportable stop newer than its `worker_report`.
 3. Save their numbers under one new message id, in one transaction.
-4. Drop those that work again by now. Send one message with one line per thread, then set `sent_at`.
+4. Read the rows again and drop every claim whose thread works again, has a newer number, or was stopped or put away. Send one message with one line per thread left. `steerWhen` checks step 1 once more as it stores the message.
+5. Set `sent_at` for the whole claim, also when nothing was left to send.
 
-If HinaCode dies after step 3, the next sweep finds the row without `sent_at`. It checks whether that message id is in the transcript or the queue, and sends only if it is not.
+If HinaCode dies after step 3, the next sweep finds the claim without `sent_at`. It checks whether that message id is in the transcript or the queue, and sends only if it is not.
 
-| Thread                                            | Coordinator hears                                                                                                                                       |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Interrupted                                       | "was interrupted by a restart"                                                                                                                          |
-| Failed                                            | "failed"                                                                                                                                                |
-| Finished                                          | "ended its turn", unless a queued message continues it                                                                                                  |
-| Waiting                                           | "waits for an approval or an answer", if it still does                                                                                                  |
-| Limited                                           | "hit its usage limit", if it still is                                                                                                                   |
-| Stopped, by the user or by the coordinator itself | nothing                                                                                                                                                 |
-| Settled                                           | Finished and Failed are still told, because a thread can settle itself as its last step. Interrupted and Limited are not, because someone put them away |
-| Archived or deleted                               | nothing                                                                                                                                                 |
+| Thread                                            | Coordinator hears                                                                                                                                                      |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Interrupted                                       | "was interrupted by a restart"                                                                                                                                         |
+| Failed                                            | "failed"                                                                                                                                                               |
+| Finished                                          | "ended its turn", unless the runner still holds the thread for a queued message. If that message cannot start, the runner announces the row again and the stop is told |
+| Waiting                                           | "waits for an approval or an answer", if it still does                                                                                                                 |
+| Limited                                           | "hit its usage limit", if it still is                                                                                                                                  |
+| Stopped, by the user or by the coordinator itself | nothing                                                                                                                                                                |
+| Settled                                           | Finished and Failed are still told, because a thread can settle itself as its last step. Interrupted and Limited are not, because someone put them away                |
+| Archived or deleted                               | nothing                                                                                                                                                                |
 
-| Situation                                    | What happens                                                                                                                                                             |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Restart cuts many threads                    | They change in one statement before the first sweep, so there is one message. Another machine's restart gives one more                                                   |
-| Coordinator is busy                          | Stops collect and arrive together when its turn ends                                                                                                                     |
-| Coordinator was interrupted too              | The report waits until the user continues it or writes to it. Its row is under Needs you. This keeps the rule that an interrupted conversation does not start on its own |
-| Coordinator is limited or waits for the user | The report waits                                                                                                                                                         |
-| Project is paused or archived                | The report waits, across restarts too, and comes as one message on resume                                                                                                |
-| Conversation was reset                       | A new conversation gets the report, as today                                                                                                                             |
-| Paired machine goes away                     | Nothing is sent, because its threads may still work. On reconnect the sweep reads its list                                                                               |
-| Sandbox goes to sleep                        | The sweep reads the list kept from before it slept                                                                                                                       |
+| Situation                                    | What happens                                                                                                                                                                                              |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Restart cuts many threads                    | They change in one statement before the first sweep, so there is one message. Another machine's restart gives one more                                                                                    |
+| Coordinator is busy                          | Stops collect and arrive together when its turn ends                                                                                                                                                      |
+| Coordinator was interrupted too              | The report waits until the user continues it or writes to it. Its row is under Needs you. This keeps the rule that an interrupted conversation does not start on its own                                  |
+| The user pressed Stop on the coordinator     | The report waits until the user writes to it. Stop would otherwise last only until the next thread finishes                                                                                               |
+| Coordinator is limited or waits for the user | The report waits                                                                                                                                                                                          |
+| Project is paused or archived                | The report waits, across restarts too, and comes as one message on resume                                                                                                                                 |
+| Conversation was reset                       | A new conversation gets the report, as today                                                                                                                                                              |
+| Paired machine goes away                     | Nothing is sent, because its threads may still work. The sweep asks connected machines and sleeping sandboxes only, never the list remembered for one that is offline. On reconnect it reads the new list |
+| Sandbox goes to sleep                        | The sweep reads the list kept from before it slept                                                                                                                                                        |
 
 **Work the user stopped.** `list_threads` and `read_thread` show "stopped by the user". `send_to_thread` and `manage_thread` refuse to start such a thread unless the call says `user_asked: true`, and the refusal explains that. Threads the coordinator stopped itself have no such guard, because its instructions tell it to stop and redirect them.
 
 ### CI limit
 
-A **round** is one run of the checks on one commit. The watch stores `ci: { failed, head, told }` in its existing JSON, where `told` holds the URLs of the jobs already reported.
+A **round** is one run of the checks on one commit. The watch stores `ci: { failed, head, told }` in its existing JSON, where `told` holds the name and URL of each job already reported.
 
-- The first code failure in a round adds one to `failed` and wakes the thread at once. Waiting for the slowest job would cost up to 45 minutes here.
+- The first code failure in a round adds one to `failed` and wakes the thread at once. Waiting for the slowest job can cost up to 45 minutes here, the longest job timeout.
 - A check that fails later in the same round is told too and does not count again. Otherwise lint, unit and e2e failing on one commit would use up the limit.
 - The third failed round in a row goes to the user and not to the thread. The thread gets two tries to fix it, after the first and after the second failure.
-- `failed` is stored before the thread is woken, so a crash between the two cannot hide a round.
+- `failed` is stored before the thread is woken, so a crash between the two cannot hide a round. While the thread waits for the user or a limit, no round is opened, but a passing run still resets the count.
+- A reset gives the watch a new `generation`. `updateWatch` already drops writes from an older one, so a poll that is under way cannot bring the old count back.
 
 | Event                                                     | Effect on the count                                                                                                                                    |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -197,9 +207,9 @@ A **round** is one run of the checks on one commit. The watch stores `ci: { fail
 | Rerun that fails again                                    | One more round                                                                                                                                         |
 | Job cancelled, for a newer push or for lack of a runner   | None. It neither counts nor resets                                                                                                                     |
 
-A rerun is recognised by its job URL, because GitHub gives each rerun a new job. Today only the name is compared, so a rerun that fails again between two polls is never reported.
+A rerun is a check already told in this round that fails again under another URL. GitHub gives each rerun a new job, which I checked on three runs. Today only the name is compared, so a rerun that fails again between two polls is never reported.
 
-`GitHub.ts:634` counts `CANCELLED` as failing. In the last 40 failed runs of this repository, all 44 cancelled jobs had no runner and no steps, and all 8 failed jobs had both. `CheckRun` gains an optional `cancelled: true`. Its `status` stays `failing`, so the UI and older apps do not change. When a run is over and only cancelled jobs are left, the thread is told once per commit to rerun them and not to change code.
+`GitHub.ts:634` counts `CANCELLED` as failing. In the last 40 failed runs of this repository, all 44 cancelled jobs had no runner and no steps, and all 8 failed jobs had both. `CheckRun` gains an optional `cancelled: true`, for GitLab's `canceled` too. Its `status` stays `failing`, so the UI and older apps do not change. When a run is over and only cancelled jobs are left, the thread is told once per commit to rerun them and not to change code.
 
 At the limit only failing checks go quiet. A review, a comment or a conflict still wakes the thread, because it is new input. The cap of 25 wakes stays as a last resort.
 
@@ -207,10 +217,11 @@ The user is told without a new push event. `thread.pullRequests` already carries
 
 ## Compatibility
 
-- **Older phone or desktop.** Unknown fields are dropped when a thread or watch is decoded. The app behaves as it does today.
-- **Older machine, newer coordinator.** It sends no `lastStop`. The sweep then uses today's rule: status for the reason and `updatedAt` for the number, reported only when newer than the conversation. An interrupted thread is reported. A failed turn and a hand-stopped one still read as "ended its turn", because that machine does not say.
+- **Older phone or desktop.** Unknown fields are dropped when a thread or watch is decoded. At the CI limit it shows failing checks as today, but no count, notification or **Keep trying**. Writing to the thread works.
+- **Newer phone or desktop, older machine.** Without `lastStop`, notifications and unread marks keep using the transcript events.
+- **Older machine, newer coordinator.** It sends no `lastStop`. The sweep takes the reason from the status, and the number from `turnEndedAt` for an idle or limited thread and `updatedAt` for the rest. Creating a worker saves its creation time as already told, so its first stop counts even if the coordinator is busy. A worker from before the update is first compared with the conversation's `updatedAt`, as today. An interrupted thread is reported. A failed turn and a hand-stopped one still read as "ended its turn", because that machine does not say.
 - **Newer machine, older coordinator.** As today.
-- **Stop from another machine.** `threads.interrupt` gains an optional `by`. Without it the press counts as the user's, which is the safe side.
+- **Calls from another machine.** `threads.interrupt`, `send`, `steer`, `queue` and `continue` gain an optional `by`. Without it the call counts as the user's. An older coordinator can therefore still restart a stopped thread on a newer machine, or reset its CI count, until it is updated.
 - **Message format.** One line per thread, in today's format, under a `bot-worker-` id. `MessageList.tsx:291` learns to read several lines and the new words. An older window shows the text as it is.
 - **Migration.** Two, both additive: the `thread` columns, then `worker_report`. Existing threads have no reason, so an update reports nothing from the past. The CI count needs none. #1394 and #1391 also add migrations, so numbers are picked at merge.
 
@@ -229,7 +240,7 @@ TLC found two holes in earlier drafts of this design:
 
 It also confirms why the press has to be saved: with Stop only in memory, a crash before the turn ends turns Stopped into Interrupted, and the coordinator is told.
 
-It leaves out archiving, reopening, queued messages, a reset conversation, reviews and comments, the note about cancelled jobs, and older machines. It assumes that a sweep's transaction is atomic and that the user in the end restarts the app, resumes the project and continues the coordinator. It has at most two threads.
+It leaves out archiving, reopening, queued messages, a Stop pressed while a turn is starting, a reset conversation, how long a read of GitHub takes, reviews and comments, the note about cancelled jobs, and older machines. It assumes that a sweep's transaction is atomic and that the user in the end restarts the app, resumes the project and continues the coordinator. It has at most two threads.
 
 To keep code and model together, `threadLifecycle.test.ts` reads the `Transitions` set from `ThreadLifecycle.tla` and compares it with the table in `threadLifecycle.ts`. The counterexamples become integration tests with the same steps. A change to either protocol changes its spec in the same pull request, as `specs/README.md` already asks.
 
