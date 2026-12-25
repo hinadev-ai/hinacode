@@ -209,6 +209,7 @@
   "tool_own_list_threads": "列出對話串",
   "tool_own_list_projects": "列出專案",
   "tool_own_create_project": "建立專案",
+  "tool_own_add_project_folders": "為專案新增資料夾",
   "tool_own_send_to_project": "傳訊給專案",
   "tool_own_read_project_note": "讀取專案筆記",
   "tool_own_write_project_note": "寫入專案筆記",

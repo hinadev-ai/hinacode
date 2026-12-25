@@ -665,6 +665,28 @@ test("a message queued behind one that never started runs at once, unless the us
   expect(await received(billing.chat)).toHaveLength(1)
 })
 
+test("a project the caller cannot see takes no folders from it, and is not confirmed to exist", async () => {
+  const { project, run, folderThread, tool, rpc } = app()
+  const shop = await project("Shop", true)
+  const billing = await project("Secret billing", false)
+  const caller = await folderThread(null)
+  const { projectId: folder } = await run(Threads.use((threads) => threads.get(caller)))
+  const add = (from: string, id: string) => tool(from, "add_project_folders", { projectId: id, folders: [folder] })
+  const linked = async () => (await run(Projects.use((projects) => projects.get(billing.id)))).folderIds
+
+  for (const from of [caller, shop.chat]) {
+    const hidden = await add(from, billing.id)
+    expect(hidden.isError).toBe(true)
+    expect(hidden.text.replace(billing.id, "ID")).toBe((await add(from, "nobody")).text.replace("nobody", "ID"))
+    expect(hidden.text).not.toContain("Secret billing")
+  }
+  expect(await linked()).toEqual([])
+
+  await rpc("projects.update", { id: billing.id, peerMessages: true })
+  expect((await add(caller, billing.id)).isError).toBe(false)
+  expect(await linked()).toEqual([folder])
+})
+
 test("a taken name does not reveal a project the caller cannot see", async () => {
   const { project, folderThread, tool, rpc } = app()
   const shop = await project("Shop", true)
