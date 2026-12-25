@@ -175,7 +175,12 @@ test("a message written while the machine is away survives a reload and arrives 
   await expect(transcript(page).getByText("First message", { exact: true })).toBeVisible()
   const other = await page.context().newPage()
   await other.goto(web.appUrl)
-  const openThread = (tab: Page) => sidebar(tab).locator('a[href^="/thread/"]').first().click()
+  const openThread = (tab: Page) =>
+    sidebar(tab)
+      .getByRole("listitem")
+      .filter({ has: tab.getByRole("button", { name: `New thread in ${project}`, exact: true }) })
+      .locator('a[href^="/thread/"]')
+      .click()
   await openThread(other)
   await expect(transcript(other).getByText("First message", { exact: true })).toBeVisible()
 
