@@ -2,7 +2,7 @@
 
 Date: 2026-12-25
 
-Status: accepted. The first three steps of the plan are being built. Line numbers are from 09c36e845 with step 1 applied.
+Status: accepted. The first four steps of the plan are being built. Line numbers are from 09c36e845 with step 1 applied.
 
 ## Problem
 
@@ -255,12 +255,12 @@ It leaves out a failure reported after the turn finished, archiving, reopening, 
 
 To keep code and model together, `threadLifecycle.test.ts` reads the `Transitions` set from `ThreadLifecycle.tla` and compares it with the table in `threadLifecycle.ts`. The counterexamples become integration tests with the same steps. A change to either protocol changes its spec in the same pull request, as `specs/README.md` already asks.
 
-## Open questions
+## Decisions
 
-The user has not decided these. Step 4 of the plan waits for both, and the first three steps depend on neither.
+The user settled both questions this design had left open.
 
-1. **May a coordinator continue interrupted threads by itself after a restart?** Its instructions already allow it (`projectInstructions.ts:126`), so once it hears about them, work can resume without a click. This design assumes yes.
-2. **Does Stop on the coordinator hold reports until the user writes to it?** This design and `ThreadReports.tla` assume yes. The catch is that a forgotten Stop keeps the project quiet.
+1. **A coordinator may continue interrupted threads by itself after a restart.** Only threads of its own project, only interrupted ones, and never one the user stopped. HinaCode itself still resumes nothing. If the coordinator was interrupted too, it waits for the user.
+2. **Stop on the coordinator holds reports until the user writes to it again.** Nothing is lost meanwhile. The project says in one line that reports are on hold, so a forgotten Stop does not look like a broken project.
 
 ## Plan
 
