@@ -2179,6 +2179,40 @@ layer(testLayer)("bot workers", (it) => {
     }),
   )
 
+  it.effect("stopping a turn just as it asks leaves no approval behind", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const runner = yield* AgentRunner
+      const own = yield* seededFolder("own")
+      for (let delay = 0; delay < 40; delay++) {
+        const caller = yield* workingThread(own)
+        const stopping = yield* Effect.forkChild(interruptTurn(caller))
+        for (let turn = 0; turn < delay; turn++) yield* Effect.yieldNow
+        const asked = yield* Effect.exit(runner.askUser(caller, { title: "Link", detail: "other" }))
+        yield* Fiber.join(stopping)
+        expect(asked._tag).toBe("Failure")
+        expect(yield* approvalsOf(caller)).toEqual([])
+        expect((yield* threads.get(caller)).status, `after ${delay} yields`).toBe("idle")
+      }
+    }),
+  )
+
+  it.effect("an unused project follows a default access mode the user tightens later", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const settings = yield* Settings.Settings
+      const { a } = yield* Seeded
+      const created = yield* callFrom(a, "create_project", { name: "Tightened" })
+      const { id } = JSON.parse(created.text) as { readonly id: string }
+      const { defaultAccessMode } = yield* settings.get
+      yield* settings.set({ defaultAccessMode: "supervised" })
+      yield* callFrom(a, "send_to_project", { projectId: id, message: "Reply hello" })
+      yield* settings.set({ defaultAccessMode })
+      const chats = (yield* threads.list).filter(({ projectId }) => projectId === id)
+      expect(chats.map(({ accessMode }) => accessMode)).toEqual(["supervised"])
+    }),
+  )
+
   it.effect("create_project never asks about a call that would fail, and checks the name again after the answer", () =>
     Effect.gen(function* () {
       const own = yield* seededFolder("own")

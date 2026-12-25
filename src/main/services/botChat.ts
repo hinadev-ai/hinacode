@@ -1,5 +1,5 @@
 import { Effect, Option } from "effect"
-import { enabledProviders, type Project } from "../../shared/domain.ts"
+import { enabledProviders, narrowerAccess, type Project } from "../../shared/domain.ts"
 import { installedProviders } from "../agents/binary.ts"
 import { Events } from "./Events.ts"
 import { newThreadOptions, newThreadProvider } from "./newThread.ts"
@@ -10,15 +10,18 @@ export const coordinatorOptions = (projectId: string) =>
   Effect.gen(function* () {
     const settings = yield* Settings.use((service) => service.get)
     const usable = enabledProviders(settings, yield* installedProviders)
-    const last = (yield* Threads.use((threads) => threads.list))
-      .filter((thread) => thread.projectId === projectId && usable.includes(thread.provider))
-      .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
+    const chats = (yield* Threads.use((threads) => threads.list))
+      .filter((thread) => thread.projectId === projectId)
+      .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))
+    const { defaultAccessMode } = settings
+    const accessMode = narrowerAccess(chats[0]?.accessMode ?? defaultAccessMode, defaultAccessMode)
+    const last = chats.find((thread) => usable.includes(thread.provider))
     if (last !== undefined) {
-      const { provider, model, effort, fastMode, accessMode, status } = last
-      return { provider, model, effort, fastMode, ...(status === "draft" ? { accessMode } : {}) }
+      const { provider, model, effort, fastMode } = last
+      return { provider, model, effort, fastMode, accessMode }
     }
     const provider = yield* newThreadProvider
-    return { provider, ...(yield* newThreadOptions(provider)) }
+    return { provider, ...(yield* newThreadOptions(provider)), accessMode }
   })
 
 export const botChat = (bot: Pick<Project, "id" | "name">) =>

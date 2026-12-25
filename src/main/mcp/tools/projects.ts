@@ -4,12 +4,12 @@ import { Clock, Effect, FileSystem, Schema, Semaphore } from "effect"
 import { Toolkit } from "effect/ai"
 import { ProviderId } from "../../../shared/agent.ts"
 import {
-  AccessMode,
   BotName,
   enabledProviders,
   INSTRUCTIONS_FILE,
   isProjectArchived,
   MEMORY_FILE,
+  narrowerAccess,
   type Project,
   projectOnHold,
   ProjectPlacement,
@@ -21,10 +21,11 @@ import { installedProviders } from "../../agents/binary.ts"
 import { pickedSubagentModel } from "../../agents/runAgent.ts"
 import { AgentRunner } from "../../services/AgentRunner.ts"
 import { Bots } from "../../services/Bots.ts"
-import { botChat, coordinatorOptions } from "../../services/botChat.ts"
+import { botChat } from "../../services/botChat.ts"
 import { BotNameInvalidError } from "../../services/errors.ts"
 import { Events } from "../../services/Events.ts"
 import { CREATE_PROJECT_TOOL, foldersOutsideReach } from "../../services/folderReach.ts"
+import { newThreadOptions, newThreadProvider } from "../../services/newThread.ts"
 import { Projects } from "../../services/Projects.ts"
 import { Settings } from "../../services/Settings.ts"
 import { Threads } from "../../services/Threads.ts"
@@ -88,9 +89,6 @@ const listedProject = (project: Project, byId: ReadonlyMap<string, Project>) => 
 })
 
 const listedFolder = ({ id, name, repository }: Project) => ({ id, name, repository })
-
-const narrower = (a: AccessMode, b: AccessMode) =>
-  AccessMode.literals.indexOf(a) < AccessMode.literals.indexOf(b) ? a : b
 
 const nameKey = (name: string) => name.trim().toLowerCase()
 
@@ -189,6 +187,11 @@ export const projectToolsLayer = ProjectTools.toLayer(
       }
       return project
     })
+
+    const defaultOptions = Effect.gen(function* () {
+      const provider = yield* newThreadProvider
+      return { provider, ...(yield* newThreadOptions(provider)) }
+    }).pipe(Effect.provide(chatContext))
 
     const checkedModel = ({ provider, model, effort }: typeof ProjectModel.Type) =>
       Effect.gen(function* () {
@@ -301,6 +304,10 @@ export const projectToolsLayer = ProjectTools.toLayer(
           const coordinatorModel =
             input.coordinatorModel === undefined ? undefined : yield* checkedModel(input.coordinatorModel)
           const threadModel = input.threadModel === undefined ? undefined : yield* checkedModel(input.threadModel)
+          const options =
+            coordinatorModel === undefined
+              ? yield* defaultOptions
+              : { ...coordinatorModel, fastMode: (yield* settings.get).defaultFastMode[coordinatorModel.provider] }
           const folderIds = [...new Set(input.folders)]
 
           const checked = Effect.gen(function* () {
@@ -325,7 +332,8 @@ export const projectToolsLayer = ProjectTools.toLayer(
 
           return yield* Effect.gen(function* () {
             const byId = yield* checked
-            const { defaultFastMode, defaultAccessMode } = yield* settings.get
+            const { accessMode: callerMode } = yield* threads.get(caller.id)
+            const accessMode = narrowerAccess(callerMode, (yield* settings.get).defaultAccessMode)
             const project = yield* bots.create({
               name,
               purpose: input.instructions ?? "",
@@ -334,15 +342,11 @@ export const projectToolsLayer = ProjectTools.toLayer(
             })
             yield* Effect.gen(function* () {
               if (threadModel !== undefined) yield* projects.update({ id: project.id, threadModel })
-              const options =
-                coordinatorModel === undefined
-                  ? yield* coordinatorOptions(project.id).pipe(Effect.provide(chatContext))
-                  : { ...coordinatorModel, fastMode: defaultFastMode[coordinatorModel.provider] }
               const thread = yield* threads.latestActiveOrDraft({
                 projectId: project.id,
                 title: name,
                 ...options,
-                accessMode: narrower(caller.accessMode, defaultAccessMode),
+                accessMode,
               })
               yield* events.publish({ type: "thread.updated", thread })
             }).pipe(

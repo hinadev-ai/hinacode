@@ -135,7 +135,7 @@ import { SourceControl } from "./SourceControl.ts"
 import { Worktrees } from "./Worktrees.ts"
 import { AgentAccounts } from "./AgentAccounts.ts"
 import { type ActiveWorkspace, makeActiveWorkspace } from "./workspace.ts"
-import { initialTurnState, step, type TurnEffect } from "./turnState.ts"
+import { concernsWaiting, initialTurnState, step, type TurnEffect } from "./turnState.ts"
 
 const PERSIST_INTERVAL_MS = 500
 const RUN_AGENT_WAIT = Duration.minutes(4)
@@ -963,6 +963,7 @@ const make = Effect.gen(function* () {
 
     const handle = (received: AgentEvent) =>
       Effect.gen(function* () {
+        if (finishing && concernsWaiting(received)) return
         const event: AgentEvent =
           received.type === "tool_call_finished"
             ? {
@@ -2248,12 +2249,12 @@ const make = Effect.gen(function* () {
   const askUser = (threadId: string, ask: { readonly title: string; readonly detail: string }) =>
     Effect.gen(function* () {
       const turn = activeTurns.get(threadId)
-      if (turn === undefined || turn.isFinishing()) {
-        return yield* new AgentError({ provider: "hinacode", message: "No turn is running on this thread." })
-      }
       const { provider } = yield* threads.get(threadId)
       const id = randomUUID()
       const answer = yield* Deferred.make<UserAnswer, AgentError>()
+      if (turn === undefined || turn.isFinishing()) {
+        return yield* new AgentError({ provider: "hinacode", message: "No turn is running on this thread." })
+      }
       userApprovals.set(id, { threadId, answer })
       const request: ApprovalRequest = {
         id,
@@ -2279,7 +2280,7 @@ const make = Effect.gen(function* () {
   const requestSecret = (threadId: string, name: string, description: string) =>
     Effect.gen(function* () {
       const turn = activeTurns.get(threadId)
-      if (turn === undefined) {
+      if (turn === undefined || turn.isFinishing()) {
         return yield* new AgentError({ provider: "hinacode", message: "No turn is running on this thread." })
       }
       const request: SecretRequest = { id: randomUUID(), threadId, name, description }
