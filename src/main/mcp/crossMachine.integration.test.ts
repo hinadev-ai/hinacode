@@ -162,7 +162,8 @@ const askingProvider: AgentProvider = {
   ...provider("claude"),
   runTurn: ({ threadId, prompt }) => {
     const request = requestOf(threadId, prompt)
-    if (request === undefined && prompt !== "Keep working") return Stream.make<ReadonlyArray<AgentEvent>>({ type: "turn_completed" })
+    if (request === undefined && prompt !== "Keep working")
+      return Stream.make<ReadonlyArray<AgentEvent>>({ type: "turn_completed" })
     const stopped = Deferred.makeUnsafe<void>()
     turns.set(threadId, stopped)
     return Stream.concat(
