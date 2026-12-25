@@ -457,6 +457,19 @@ describe("a thread that changed meanwhile", () => {
     },
   )
 
+  it("keeps the access of a stopped message, so that a wider thread still asks", async () => {
+    const server = makeServer({ old: true })
+    const app = client(server, disk())
+    server.state.online = false
+    await app.outbox.enqueue(write("one", { access: "supervised" }))
+    await app.outbox.hold("a")
+    server.state.online = true
+    await app.outbox.retry(app.first().id, "full")
+    await settle()
+    expect(server.texts()).toEqual([])
+    expect(app.first()).toMatchObject({ status: { type: "failed", reason: "access" } })
+  })
+
   it("holds waiting messages after Stop until the user sends them", async () => {
     const server = makeServer()
     const app = client(server, disk())
