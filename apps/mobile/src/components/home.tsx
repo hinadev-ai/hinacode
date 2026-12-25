@@ -24,6 +24,7 @@ import { UsageSheet } from "@/components/usage-sheet"
 import { duration, ease, listLayout } from "@/constants/motion"
 import { HIT, radius } from "@/constants/theme"
 import { useActiveSignal, useThreadsActive } from "@/hooks/use-active"
+import { useHeldWhileTouched } from "@/hooks/use-held-while-touched"
 import { useRowSignals } from "@/hooks/use-row-signals"
 import { serverName, useProjectServer, useThreadFilter } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
@@ -374,8 +375,9 @@ function HomeList({
   const byId = useThreadsActive((state) => state.byId, signal)
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
   const signals = useRowSignals()
-  const listed = withinFilter(useThreadFilter(), projects, listedThreads(byId))
-  const items = homeItems(tab, listed.projects, listed.threads, collapsed, signals)
+  const { value: shown, listProps } = useHeldWhileTouched({ projects, byId, signals })
+  const listed = withinFilter(useThreadFilter(), shown.projects, listedThreads(shown.byId))
+  const items = homeItems(tab, listed.projects, listed.threads, collapsed, shown.signals)
   const list = useRef<FlatList<HomeItem>>(null)
   const scrollY = useSharedValue(0)
   const searchVisible = useSharedValue(1)
@@ -407,6 +409,7 @@ function HomeList({
   return (
     <LayoutAnimationConfig key={tab} skipEntering>
       <Animated.FlatList
+        {...listProps}
         testID="home-list"
         style={nativeHeader ? { backgroundColor: theme.background } : undefined}
         contentInsetAdjustmentBehavior={nativeHeader ? "automatic" : "never"}
