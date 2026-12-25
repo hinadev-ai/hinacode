@@ -285,6 +285,9 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
             contenders: choosesWorkspace ? raceContenders : [],
             delivery,
           })
+          const attached = useThreads.getState().byId[placed.thread.id]?.worktreeId
+          if (attached && placed.workspace?.mode === "local" && raceContenders.length === 0)
+            toast(m.thread_works_in_existing_worktree())
         }
       } catch (cause) {
         const { id } = placed.thread

@@ -51,7 +51,8 @@ import { errorText } from "@/lib/error-text"
 import { impactLight } from "@/lib/haptics"
 import { familyOf, beforeFirstHandshake, reportFailure } from "@/lib/remote"
 import { pickImages, stageImage } from "@/lib/stage-images"
-import { type DraftImage, useDrafts } from "@/stores/drafts"
+import { type DraftImage, useDrafts, type Workspace } from "@/stores/drafts"
+import { useBanner } from "@/stores/banner"
 import { useMessages } from "@/stores/messages"
 import { modelsLoadAtom, modelsOn, modelsSheetAtom, useModels } from "@/stores/models"
 import {
@@ -65,6 +66,16 @@ import {
 import { updateThread, useThreads } from "@/stores/threads"
 
 type OnError = (message: string) => void
+
+function announceExistingWorktree(threadId: string, workspace: Workspace | undefined) {
+  const thread = useThreads.getState().byId[threadId]
+  if (workspace?.mode !== "local" || !thread?.worktreeId) return
+  useBanner.getState().show({
+    kind: "worktree",
+    title: thread.title,
+    body: copy("thread_works_in_existing_worktree"),
+  })
+}
 
 const LINE_HEIGHT = 20
 const INPUT_PADDING = 6
@@ -223,6 +234,7 @@ export function Composer({ thread }: { thread: Thread }) {
               workspace: workspace && { mode: workspace.mode, target: toCheckoutTarget(workspace.ref) },
             }),
       )
+      announceExistingWorktree(thread.id, workspace)
     } catch (cause) {
       useDrafts.getState().restore(thread.id, sent)
       setError(errorText(cause))
