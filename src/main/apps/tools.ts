@@ -65,7 +65,7 @@ const AppTools = Toolkit.make(
   }),
   AppTool.make("read_thread", {
     description:
-      "Read one thread. Returns text: its status, agent and model, project and workspace, linked pull requests, what it is waiting on the developer for (approvals, questions and secrets can only be answered in HinaCode), and its latest messages.",
+      "Read one thread. Returns text: its status, agent and model, project and workspace, linked pull requests, what it is waiting on the developer for (approvals, questions and secrets can only be answered in HinaCode), and its latest messages. Consecutive tool calls share one line that marks only the ones not done, and edited files are relative to its workspace.",
     parameters: Schema.Struct({ threadId: ThreadId, limit: Schema.optionalKey(ReadLimit) }),
   }),
   AppTool.make("wait_for_thread", {
@@ -185,11 +185,12 @@ const appToolsLayer = AppTools.toLayer(
         }
         const { thread } = located
         const { worktreeId } = thread
-        const [transcript, worktree, links, labels] = yield* Effect.all([
+        const [transcript, worktree, project, links, labels] = yield* Effect.all([
           runner.transcript(threadId),
           worktreeId === null
             ? Effect.succeed(null)
             : worktrees.get(worktreeId).pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null))),
+          projects.get(thread.projectId),
           pullRequests.list(threadId),
           projectLabels(projects),
         ])
@@ -198,6 +199,7 @@ const appToolsLayer = AppTools.toLayer(
           place: { here: true, project: labels.get(thread.projectId) },
           transcript,
           worktree,
+          project,
           pullRequestUrls: links.map((link) => link.url),
           limit,
         })
