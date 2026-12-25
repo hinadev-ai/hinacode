@@ -15,6 +15,12 @@ export type SheetSaveStatus =
 
 export type SheetSync = ReturnType<typeof createSheetSync>
 
+type SheetGrid = {
+  readonly onRemote: (workbook: SheetWorkbook, agentChanges: ReadonlyArray<ChangedCell>) => void
+  readonly labelResults: (workbook: SheetWorkbook, calculating: boolean) => SheetWorkbook
+  readonly onLabelled: () => void
+}
+
 type Draft = {
   readonly workbook: SheetWorkbook
   readonly baseWorkbook: SheetWorkbook
@@ -45,12 +51,23 @@ export function createSheetSync(options: {
   let savedEdits = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   let queue: Promise<unknown> = Promise.resolve()
-  let onRemoteWorkbook: ((workbook: SheetWorkbook, agentChanges: ReadonlyArray<ChangedCell>) => void) | null = null
+  let outdated = false
+  let labelled = initial
+  let grid: SheetGrid | undefined
 
   const enqueue = <A>(operation: () => Promise<A>) => {
     const next = queue.then(operation)
     queue = next.catch(() => undefined)
     return next
+  }
+
+  const label = () => {
+    if (grid === undefined || (labelled === currentWorkbook && !outdated)) return
+    currentWorkbook = grid.labelResults(currentWorkbook, outdated)
+    labelled = currentWorkbook
+    seen = workbookSignature(currentWorkbook)
+    outdated = false
+    if (!closed) grid.onLabelled()
   }
 
   let handedOff: Draft | undefined
@@ -80,10 +97,12 @@ export function createSheetSync(options: {
     base = content.revision
     latest = Math.max(latest, content.revision)
     seen = workbookSignature(merged)
-    if (!closed && onRemoteWorkbook !== null) {
+    labelled = merged
+    outdated = true
+    if (!closed && grid !== undefined) {
       applying = true
       try {
-        onRemoteWorkbook(merged, agentChanges)
+        grid.onRemote(merged, agentChanges)
       } finally {
         applying = false
       }
@@ -97,6 +116,7 @@ export function createSheetSync(options: {
       for (let attempt = 0; attempt < MERGE_ATTEMPTS; attempt += 1) {
         if (edits === savedEdits) return base
         const edit = edits
+        label()
         const payload = currentWorkbook
         onStatus({ type: "saving" })
         const outcome = await callPromise(
@@ -135,16 +155,25 @@ export function createSheetSync(options: {
   return {
     current: () => currentWorkbook,
     isApplying: () => applying,
-    attach: (handler: (workbook: SheetWorkbook, agentChanges: ReadonlyArray<ChangedCell>) => void) => {
-      onRemoteWorkbook = handler
+    honest: () =>
+      grid !== undefined && (outdated || edits !== savedEdits)
+        ? grid.labelResults(currentWorkbook, outdated)
+        : labelled,
+    isStale: (tabId: string, address: string) =>
+      labelled.tabs.find((tab) => tab.id === tabId)?.cells[address]?.stale === true,
+    attach: (next: SheetGrid) => {
+      grid = next
     },
-    detach: () => {
-      onRemoteWorkbook = null
-    },
-    changed: (workbook: SheetWorkbook) => {
+    changed: (workbook: SheetWorkbook, calculating: boolean) => {
       if (closed || applying) return
       const signature = workbookSignature(workbook)
-      if (signature === seen) return
+      if (signature === seen) {
+        if (calculating || !outdated) return
+        outdated = false
+        currentWorkbook = workbook
+        return label()
+      }
+      outdated = calculating
       seen = signature
       currentWorkbook = workbook
       edits += 1
@@ -167,6 +196,7 @@ export function createSheetSync(options: {
       clearTimeout(timer)
       closed = true
       if (edits === savedEdits) return
+      label()
       handedOff = { workbook: currentWorkbook, baseWorkbook, revision: base, saved: save() }
       unsavedSheets.set(key, handedOff)
     },

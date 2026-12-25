@@ -3,6 +3,7 @@ import {
   type ChangedCell,
   diffCells,
   formatRange,
+  isFormula,
   parseAddress,
   parseRange,
   sameCell,
@@ -14,6 +15,7 @@ import {
   createUniver,
   type FUniver,
   type ICellData,
+  ICommandService,
   IContextService,
   IUniverInstanceService,
   mergeLocales,
@@ -23,6 +25,7 @@ import {
   DISABLE_AUTO_FOCUS_KEY,
   type FWorkbook,
   type FWorksheet,
+  IFunctionService,
   UniverSheetsCorePreset,
 } from "@univerjs/preset-sheets-core"
 import "@univerjs/preset-sheets-core/lib/index.css"
@@ -32,6 +35,7 @@ import { startTransition, use, useEffect, useRef, useState } from "react"
 import type { Artifact, ArtifactComment, SheetContent, SheetTab, SheetWorkbook } from "../../../shared/artifact.ts"
 import { useTheme } from "../../lib/appearance.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
+import { saveBeforeLeaving } from "../../lib/pendingSaves.ts"
 import { call, callPromise, type EnvironmentId, familyOf, onPushEvent } from "../../lib/rpc.ts"
 import { useClientSettings } from "../../lib/settings.ts"
 import { cn } from "../../lib/utils.ts"
@@ -43,7 +47,9 @@ import { liveSheetKey, registerLiveSheet } from "./liveSheets.ts"
 import { SheetFormatDock, type SheetFormatAction, type SheetSelectionFormat } from "./SheetFormatDock.tsx"
 import { type SheetCellTarget, SheetFormulaBar } from "./SheetFormulaBar.tsx"
 import { SheetTabBar, type SheetTabInfo } from "./SheetTabBar.tsx"
-import { createSheetSync, type SheetSaveStatus } from "./sheetSync.ts"
+import { createResultLabels } from "./outdatedResults.ts"
+import { isCalculatedResult, trackCalculation } from "./calculation.ts"
+import { createSheetSync, type SheetSaveStatus, type SheetSync } from "./sheetSync.ts"
 import { univerLocale } from "./univerLocale.ts"
 import {
   fromUniverWorkbookData,
@@ -97,6 +103,7 @@ type SheetUi = {
   readonly tabs: ReadonlyArray<SheetTabInfo>
   readonly activeTabId: string
   readonly selection: SheetSelection
+  readonly stale: boolean
 }
 
 const activeTabOf = (workbook: SheetWorkbook) =>
@@ -108,6 +115,7 @@ const initialUiOf = (workbook: SheetWorkbook): SheetUi => {
   return {
     tabs: workbook.tabs.map(({ id, name }) => ({ id, name })),
     activeTabId: active?.id ?? "",
+    stale: cell?.stale === true,
     selection: {
       rangeLabel: "A1",
       formulaValue: String(cell?.input ?? ""),
@@ -228,12 +236,16 @@ type SheetHandle = {
   readonly highlights: AgentHighlights
 }
 
-const readBookUi = (book: FWorkbook): SheetUi => {
+const readBookUi = (book: FWorkbook, sync: SheetSync): SheetUi => {
   const sheet = book.getActiveSheet()
+  const activeTabId = sheet?.getSheetId() ?? ""
+  const selection = readRangeSelection(sheet)
+  const [address = ""] = selection.rangeLabel.split(":")
   return {
     tabs: book.getSheets().map((item) => ({ id: item.getSheetId(), name: item.getSheetName() })),
-    activeTabId: sheet?.getSheetId() ?? "",
-    selection: readRangeSelection(sheet),
+    activeTabId,
+    selection,
+    stale: isFormula(selection.formulaValue) && sync.isStale(activeTabId, address),
   }
 }
 
@@ -263,7 +275,7 @@ function SheetWorkspace({
   const openComments = loadedFeedback(feedback).comments.filter((comment) => !comment.resolved).length
 
   const [ui, setUi] = useState(() => initialUiOf(loaded.workbook))
-  const { tabs, activeTabId } = ui
+  const { tabs, activeTabId, stale } = ui
   const { rangeLabel, formulaValue, frozenRows, format: selectionFormat } = ui.selection
 
   const [sync] = useState(() =>
@@ -302,7 +314,7 @@ function SheetWorkspace({
       parsed.end.column - parsed.start.column + 1,
     )
     range.activate()
-    setUi(readBookUi(book))
+    setUi(readBookUi(book, sync))
   }
 
   useEffect(() => {
@@ -328,7 +340,7 @@ function SheetWorkspace({
       ],
     })
 
-    const workbook = sync.current()
+    const workbook = sync.honest()
     const data = toUniverWorkbookData(artifact.id, workbook)
     const book = univerAPI.createWorkbook(data)
     const initialActive = activeTabOf(workbook)
@@ -347,35 +359,50 @@ function SheetWorkspace({
     handleRef.current = { univerAPI, book, highlights }
 
     const readLive = () => readBook(book)
-    sync.attach((workbook, agentChanges) => {
-      syncBookIntoUniver(book, workbook, agentChanges, highlights)
-      setAgentEditCount(highlights.count())
-      setUi(readBookUi(book))
+    const labelResults = createResultLabels(
+      new Set([...univer.__getInjector().get(IFunctionService).getExecutors().keys()].map(String)),
+    )
+    const commands = univer.__getInjector().get(ICommandService)
+    const calculation = trackCalculation(commands, () => {
+      setUi(readBookUi(book, sync))
+      sync.changed(readLive(), false)
+    })
+    sync.attach({
+      onRemote: (workbook, agentChanges) => {
+        syncBookIntoUniver(book, workbook, agentChanges, highlights)
+        calculation.edited()
+        setAgentEditCount(highlights.count())
+        setUi(readBookUi(book, sync))
+      },
+      labelResults,
+      onLabelled: () => setUi(readBookUi(book, sync)),
     })
 
     const unregisterLive = registerLiveSheet(liveSheetKey(artifact.environmentId, artifact.id), {
-      workbook: readLive,
+      workbook: () => ({ ...sync.honest(), activeTab: book.getActiveSheet()?.getSheetId() }),
       activeTabId: () => book.getActiveSheet()?.getSheetId(),
     })
 
     const selectionSub = book.onSelectionChange(() => {
-      setUi(readBookUi(book))
+      setUi(readBookUi(book, sync))
     })
 
     const activeSheetSub = univerAPI.addEvent(univerAPI.Event.ActiveSheetChanged, () => {
       highlights.draw()
-      setUi(readBookUi(book))
+      setUi(readBookUi(book, sync))
     })
 
-    const commandSub = book.onCommandExecuted((command) => {
+    const commandSub = commands.onCommandExecuted((command, options) => {
+      if ((command.params as { unitId?: string } | undefined)?.unitId !== book.getId()) return
       if (IGNORED_COMMANDS.has(command.id)) return
       if (!MUTATION_COMMAND_PREFIX.test(command.id)) return
-      if (sync.isApplying()) return
+      if (sync.isApplying() || isCalculatedResult(command, options)) return
+      calculation.edited()
       const live = readLive()
       highlights.drop(diffCells(sync.current(), live))
       setAgentEditCount(highlights.count())
-      setUi(readBookUi(book))
-      sync.changed(live)
+      setUi(readBookUi(book, sync))
+      sync.changed(live, true)
     })
 
     const stopEvents = onPushEvent((event) => {
@@ -385,14 +412,16 @@ function SheetWorkspace({
     })
 
     sync.open()
+    const stopSaving = saveBeforeLeaving(sync.save)
 
     return () => {
       stopEvents()
+      stopSaving()
       selectionSub.dispose()
       activeSheetSub.dispose()
       commandSub.dispose()
+      calculation.dispose()
       unregisterLive()
-      sync.detach()
       highlights.clear()
       sync.close()
       handleRef.current = null
@@ -415,7 +444,7 @@ function SheetWorkspace({
     const range = book?.getSheetBySheetId(tabId)?.getRange(address)
     if (book === undefined || range === undefined) return
     range.setValue(typedUniverCell(value, range.getNumberFormat()))
-    setUi(readBookUi(book))
+    setUi(readBookUi(book, sync))
   }
 
   const toggleFreezeHeader = () => {
@@ -424,7 +453,7 @@ function SheetWorkspace({
     if (book === undefined || sheet === null || sheet === undefined) return
     const next = sheet.getFreeze().ySplit > 0 ? 0 : 1
     sheet.setFrozenRows(next)
-    setUi(readBookUi(book))
+    setUi(readBookUi(book, sync))
   }
 
   const applyFormatAction = (action: SheetFormatAction) => {
@@ -503,7 +532,7 @@ function SheetWorkspace({
         range.clearFormat()
         break
     }
-    setUi(readBookUi(book))
+    setUi(readBookUi(book, sync))
   }
 
   const selectTab = (tabId: string) => {
@@ -512,7 +541,7 @@ function SheetWorkspace({
     const sheet = book.getSheetBySheetId(tabId)
     if (sheet === null || sheet === undefined) return
     book.setActiveSheet(sheet)
-    setUi(readBookUi(book))
+    setUi(readBookUi(book, sync))
   }
 
   const addTab = () => {
@@ -523,7 +552,7 @@ function SheetWorkspace({
     while (existing.has(`Sheet ${index}`)) index += 1
     const created = book.insertSheet(`Sheet ${index}`)
     book.setActiveSheet(created)
-    setUi(readBookUi(book))
+    setUi(readBookUi(book, sync))
   }
 
   const renameTab = (tabId: string, name: string) => {
@@ -531,7 +560,7 @@ function SheetWorkspace({
     const sheet = book?.getSheetBySheetId(tabId)
     if (book === undefined || sheet === null || sheet === undefined) return
     sheet.setName(name)
-    setUi(readBookUi(book))
+    setUi(readBookUi(book, sync))
   }
 
   const duplicateTab = (tabId: string) => {
@@ -541,7 +570,7 @@ function SheetWorkspace({
     if (sheet === null || sheet === undefined) return
     book.setActiveSheet(sheet)
     book.duplicateActiveSheet()
-    setUi(readBookUi(book))
+    setUi(readBookUi(book, sync))
   }
 
   const deleteTab = (tabId: string) => {
@@ -550,7 +579,7 @@ function SheetWorkspace({
     const sheet = book.getSheetBySheetId(tabId)
     if (sheet === null || sheet === undefined) return
     book.deleteSheet(sheet)
-    setUi(readBookUi(book))
+    setUi(readBookUi(book, sync))
   }
 
   const activeTabName = tabs.find((tab) => tab.id === activeTabId)?.name ?? tabs[0]?.name ?? "Sheet 1"
@@ -594,6 +623,7 @@ function SheetWorkspace({
         activeTabId={activeTabId}
         rangeLabel={rangeLabel}
         formulaValue={formulaValue}
+        stale={stale}
         frozenRows={frozenRows}
         openComments={openComments}
         commentsOpen={comments.open}

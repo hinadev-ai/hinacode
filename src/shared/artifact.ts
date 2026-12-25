@@ -49,6 +49,7 @@ export type SheetCellFormat = typeof SheetCellFormat.Type
 export const SheetCell = Schema.Struct({
   input: SheetCellValue,
   value: Schema.optionalKey(Schema.NullOr(SheetCellValue)),
+  stale: Schema.optionalKey(Schema.Boolean),
   format: Schema.optionalKey(SheetCellFormat),
 })
 export type SheetCell = typeof SheetCell.Type

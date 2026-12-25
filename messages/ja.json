@@ -3930,6 +3930,7 @@
   "sheet_name_box_label": "セルまたは範囲",
   "sheet_formula_bar_label": "数式バー",
   "sheet_formula_bar_placeholder": "値または数式（例: =SUM(A1:A10)）",
+  "sheet_result_may_be_old": "最新でない可能性があります",
   "sheet_agent_edited": "エージェントが {count} 件更新",
   "sheet_clear_agent_highlights": "ハイライトをクリア",
   "sheet_freeze_header": "見出し行を固定",

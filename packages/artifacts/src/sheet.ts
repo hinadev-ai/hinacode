@@ -40,6 +40,7 @@ export const SheetCellFormatSchema = z.object({
 export const SheetCellSchema = z.object({
   input: SheetCellValueSchema,
   value: z.union([SheetCellValueSchema, z.null()]).optional(),
+  stale: z.boolean().optional(),
   format: SheetCellFormatSchema.optional(),
 })
 
@@ -102,7 +103,7 @@ const mapFormulas = (tab: SheetTab, rewrite: (formula: string) => string): Sheet
   cells: Object.fromEntries(
     Object.entries(tab.cells).map(([key, cell]) => {
       if (!isFormula(cell.input)) return [key, cell]
-      const { value: _stale, ...rest } = cell
+      const { value: _value, stale: _stale, ...rest } = cell
       return [key, { ...rest, input: rewrite(cell.input) }]
     }),
   ),
@@ -203,8 +204,13 @@ export const mergeWorkbook = (current: SheetWorkbook | null, patch: SheetPatch):
   return { tabs: remaining, activeTab: (active ?? remaining[0])?.id }
 }
 
+const describeResult = ({ value, stale }: SheetCell) => {
+  if (value === undefined || value === null) return " (not calculated yet)"
+  return ` => ${value}${stale ? " (may be out of date)" : ""}`
+}
+
 const describeCell = (address: string, cell: SheetCell) => {
-  const result = isFormula(cell.input) && cell.value !== undefined && cell.value !== null ? ` => ${cell.value}` : ""
+  const result = isFormula(cell.input) ? describeResult(cell) : ""
   const date = dateText(isFormula(cell.input) ? cell.value : cell.input, cell.format?.number)
   return `  ${address}: ${cell.input}${result}${date === null ? "" : ` (${date})`}`
 }

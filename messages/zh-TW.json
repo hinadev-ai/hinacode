@@ -3993,6 +3993,7 @@
   "sheet_name_box_label": "儲存格或範圍",
   "sheet_formula_bar_label": "資料編輯列",
   "sheet_formula_bar_placeholder": "值或公式（例如 =SUM(A1:A10)）",
+  "sheet_result_may_be_old": "可能不是最新結果",
   "sheet_agent_edited": "代理已更新 {count} 處",
   "sheet_clear_agent_highlights": "清除更新標示",
   "sheet_freeze_header": "凍結標題列",
