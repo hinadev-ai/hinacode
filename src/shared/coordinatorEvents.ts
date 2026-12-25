@@ -39,12 +39,22 @@ const WORKER_LINE = /^\[HinaCode\] @thread:(\S+) ("(?:[^"\\]|\\.)*")(?: \(on (.+
 
 const isKnown = (words: string): words is keyof typeof stopOfWords => Object.hasOwn(stopOfWords, words)
 
+const readTitle = (quoted: string) => {
+  try {
+    return String(JSON.parse(quoted))
+  } catch {
+    return null
+  }
+}
+
 function parseWorkerLine(line: string): WorkerEvent | null {
-  const [, threadId, title, machine = null, words] = WORKER_LINE.exec(line) ?? []
-  if (threadId === undefined || title === undefined || words === undefined) return null
+  const [, threadId, quoted, machine = null, words] = WORKER_LINE.exec(line) ?? []
+  if (threadId === undefined || quoted === undefined || words === undefined) return null
+  const title = readTitle(quoted)
+  if (title === null) return null
   return {
     threadId,
-    title: String(JSON.parse(title)),
+    title,
     machine,
     stop: isKnown(words) ? stopOfWords[words] : null,
     words,
@@ -63,11 +73,29 @@ export function parseCoordinatorEvent(messageId: string, text: string): Coordina
   return peer === null ? null : { kind: "peer", peer }
 }
 
-const CUT_NOTICE_START = /^(…?)\[?[^\s"]*(?: @thread:[\w-]+)? "/
-const NOTICE_TITLE_END = /(?<!\\)"(?= (?:\(on |ended |waits |hit |was |failed\.))/
+const NOTICE_START = "[HinaCode] @thread:"
+const WHOLE_PREFIX = /\[HinaCode\] @thread:[\w-]+ "/g
+const PREFIX_WITHOUT_START = /^…(?:[^\s"]*(?: @thread:[\w-]+)? )?"(?! )/
+const PREFIX_WITHOUT_END = /\s*\[HinaCode\] @thread:[\w-]* ?…$/
+const TITLE_QUOTE = /(?<!\\)"/g
 
-export function coordinatorSnippet(messageId: string, snippet: string): string {
-  if (isWorkerReportId(messageId))
-    return snippet.replace(CUT_NOTICE_START, "$1").replace(NOTICE_TITLE_END, "").replace(/\\"/g, '"')
+const withoutCutPrefix = (snippet: string) => {
+  const text = snippet.replace(PREFIX_WITHOUT_END, "…")
+  for (let length = NOTICE_START.length; length > 0; length--) {
+    const cut = `${NOTICE_START.slice(0, length)}…`
+    if (text.endsWith(cut)) return `${text.slice(0, -cut.length).trimEnd()}…`
+  }
+  return text
+}
+
+const workerSnippet = (snippet: string) =>
+  withoutCutPrefix(snippet)
+    .replace(WHOLE_PREFIX, "")
+    .replace(PREFIX_WITHOUT_START, "…")
+    .replace(TITLE_QUOTE, "")
+    .replace(/\\"/g, '"')
+
+export function coordinatorSnippet(messageId: string, snippet: string): string | null {
+  if (isWorkerReportId(messageId)) return workerSnippet(snippet)
   return isPeerMessageId(messageId) ? peerMessageSnippet(snippet) : snippet
 }

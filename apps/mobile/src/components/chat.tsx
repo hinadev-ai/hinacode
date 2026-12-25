@@ -2,6 +2,7 @@ import { useAtomMount } from "@effect/atom-react"
 import { completedFold, ownParts, type TranscriptBlock, transcriptBlocks } from "@shared/activityFold.ts"
 import { parseCoordinatorEvent } from "@shared/coordinatorEvents.ts"
 import { formatWorkDuration } from "@shared/workDuration.ts"
+import { mentionToken, parseMention } from "@shared/mentions.ts"
 import { pendingRequestCount } from "@shared/pendingRequests.ts"
 import type { Compaction } from "@shared/agent.ts"
 import {
@@ -37,7 +38,7 @@ import { PeerMessageRow, ThreadReports } from "@/components/coordinator-events"
 import { GlassFill, liquidGlass } from "@/components/glass"
 import { Icon } from "@/components/icon"
 import { Markdown } from "@/components/markdown"
-import { MentionText } from "@/components/mention-text"
+import { MentionText, openMention } from "@/components/mention-text"
 import { OutboxList } from "@/components/outbox-list"
 import { MessageMenu } from "@/components/message-menu"
 import { FadeIn, LiveDot, PressableScale, Pulse, Rotate } from "@/components/motion"
@@ -51,6 +52,7 @@ import { useMentionNames } from "@/hooks/use-mention-names"
 import { useRevealedText } from "@/hooks/use-revealed-text"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
+import { type MentionPart, mentionParts } from "@/lib/mentions"
 import { messagePreview } from "@/lib/message-preview"
 import { reportRuns } from "@/lib/report-runs"
 import { selectionTap } from "@/lib/haptics"
@@ -182,7 +184,9 @@ export function Chat({
   const cellOf = (messageId: string) =>
     cellIds.includes(messageId) ? messageId : cellIds.find((cellId) => runs.get(cellId)?.includes(messageId))
   const focusCell = pendingFocus === undefined ? undefined : cellOf(pendingFocus)
-  const [jumpedCell, setJumpedCell] = useState<string>()
+  const [jumped, setJumped] = useState<{ messageId: string; count: number }>()
+  const focusedCell = focusMessageId === undefined ? undefined : cellOf(focusMessageId)
+  const jumpedCell = jumped === undefined ? undefined : cellOf(jumped.messageId)
   const jump = useRef<{ id: string; attempt: number; flash: boolean } | null>(null)
   const jumpTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -305,15 +309,15 @@ export function Chat({
   }, [pageBeforeFocus, thread.id])
 
   useEffect(() => {
-    if (pendingFocus === undefined || focusIndex === -1 || refreshing) return
+    if (pendingFocus === undefined || focusCell === undefined || refreshing) return
     focusJump()
-  }, [pendingFocus, focusIndex, refreshing])
+  }, [pendingFocus, focusCell, refreshing])
 
   useImperativeHandle(ref, () => ({
     jumpTo: (messageId) => {
       if (focusMessageId !== undefined) setHandledFocus(focusMessageId)
       const cell = cellOf(messageId) ?? messageId
-      setJumpedCell(cell)
+      setJumped((last) => ({ messageId, count: (last?.count ?? 0) + 1 }))
       startJump(cell, false)
     },
   }))
@@ -346,7 +350,13 @@ export function Chat({
       animateEntry={seen !== null && seen.fresh.has(item)}
       flashing={item === flashingId}
       latest={index === 0}
-      revealed={item === focusCell || item === jumpedCell}
+      reveal={
+        item === jumpedCell
+          ? `${jumped?.messageId}:${jumped?.count}`
+          : item === focusedCell
+            ? focusMessageId
+            : undefined
+      }
       revealQuery={item === focusCell ? focusQuery : undefined}
       waitingOnUser={awaitingInput && index === 0}
       cells={cells}
@@ -503,7 +513,7 @@ function TranscriptCell({
   animateEntry,
   flashing,
   latest,
-  revealed,
+  reveal,
   revealQuery,
   waitingOnUser,
   cells,
@@ -515,7 +525,7 @@ function TranscriptCell({
   animateEntry: boolean
   flashing: boolean
   latest: boolean
-  revealed: boolean
+  reveal: string | undefined
   revealQuery: string | undefined
   waitingOnUser: boolean
   cells: RefObject<Map<string, HostInstance>>
@@ -535,7 +545,7 @@ function TranscriptCell({
           message={message}
           root={root}
           latest={latest}
-          revealed={revealed}
+          reveal={reveal}
           revealQuery={revealQuery}
           waitingOnUser={waitingOnUser}
         />
@@ -543,7 +553,7 @@ function TranscriptCell({
         <ThreadReports
           threadId={threadId}
           messageIds={reportIds}
-          revealed={revealed}
+          reveal={reveal}
           renderMessage={(report) => <UserMessage message={report} />}
         />
       )}
@@ -679,14 +689,14 @@ function MessageView({
   message,
   root,
   latest,
-  revealed,
+  reveal,
   revealQuery,
   waitingOnUser,
 }: {
   message: Message
   root: string | null
   latest: boolean
-  revealed: boolean
+  reveal: string | undefined
   revealQuery: string | undefined
   waitingOnUser: boolean
 }) {
@@ -708,7 +718,7 @@ function MessageView({
     )
   }
   const event = parseCoordinatorEvent(message.id, messageText(message))
-  if (event?.kind === "peer") return <PeerMessageRow peer={event.peer} threadId={message.threadId} revealed={revealed} />
+  if (event?.kind === "peer") return <PeerMessageRow peer={event.peer} threadId={message.threadId} reveal={reveal} />
   return <UserMessage message={message} />
 }
 
@@ -723,6 +733,10 @@ function UserMessage({ message }: { message: Message }) {
   const bodyParts = message.parts.filter(
     (part) => part.type !== "attachment" && (part.type !== "text" || part.text !== ""),
   )
+  const text = messageText(message)
+  const mentions = mentionParts(text, useMentionNames(text, message.threadId)).filter(
+    (part) => typeof part !== "string" && part.opens,
+  ) as Exclude<MentionPart, string>[]
   return (
     <View accessibilityLabel={copy("mobile_chat_you")} style={styles.userGroup}>
       {attachments.length > 0 && (
@@ -742,14 +756,30 @@ function UserMessage({ message }: { message: Message }) {
         <Pressable
           testID="user-message"
           accessibilityHint={copy("message_rewind_title")}
-          accessibilityActions={[{ name: "longpress" }]}
-          onAccessibilityAction={() => setMenuOpen(true)}
+          accessibilityActions={[
+            { name: "longpress" },
+            ...mentions.map((mention) => ({
+              name: mentionToken(mention),
+              label: copy("mobile_home_open_ticket", { title: mention.label.slice(1) }),
+            })),
+          ]}
+          onAccessibilityAction={({ nativeEvent: { actionName } }) => {
+            const mention = parseMention(actionName)
+            if (mention === null) setMenuOpen(true)
+            else openMention(mention, message.threadId)
+          }}
           onPress={Platform.OS === "web" ? openMenu : undefined}
           onLongPress={openMenu}
           style={[styles.user, { backgroundColor: theme.surface }]}
         >
           {bodyParts.map((part, index) => (
-            <PartView key={index} part={part} threadId={message.threadId} selectable={false} />
+            <PartView
+              key={index}
+              part={part}
+              threadId={message.threadId}
+              selectable={false}
+              onLongPressMention={openMenu}
+            />
           ))}
         </Pressable>
       )}
@@ -976,17 +1006,19 @@ function PartView({
   part,
   threadId,
   selectable = true,
+  onLongPressMention,
 }: {
   part: MessagePart
   threadId: string
   selectable?: boolean
+  onLongPressMention?: () => void
 }) {
   const theme = useTheme()
   switch (part.type) {
     case "text":
       return (
         <Text selectable={selectable} style={[styles.text, { color: theme.text }]}>
-          <MentionText text={part.text} threadId={threadId} />
+          <MentionText text={part.text} threadId={threadId} onLongPress={onLongPressMention} />
         </Text>
       )
     case "reasoning":
@@ -1001,7 +1033,11 @@ function PartView({
     case "attachment":
       return <AttachmentView attachment={part.attachment} threadId={threadId} />
     case "questions":
-      return <Text style={[styles.text, { color: theme.text }]}>{part.text}</Text>
+      return (
+        <Text style={[styles.text, { color: theme.text }]}>
+          <MentionText text={part.text} threadId={threadId} />
+        </Text>
+      )
     case "compaction":
       return (
         <Text style={{ color: part.compaction.status === "failed" ? theme.danger : theme.textMuted }}>

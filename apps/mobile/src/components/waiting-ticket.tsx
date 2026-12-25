@@ -19,7 +19,7 @@ import { plainMentions } from "@/lib/mentions"
 import { openThread } from "@/lib/navigation"
 import { relativeTime } from "@/lib/relative-time"
 import type { RowReason } from "@/lib/row-reason"
-import { answeredInThread, type CardText, cardText, quickQuestion } from "@/lib/waiting-card"
+import { answeredInThread, type CardText, cardText, questionText, quickQuestion } from "@/lib/waiting-card"
 import { forgetQuestionDraft, useQuestionDraft } from "@/stores/question-drafts"
 import { useThreadBranchName, useThreads } from "@/stores/threads"
 
@@ -131,7 +131,7 @@ function CompactCard({
   const { step } = useQuestionDraft(open.request.id)
   const [fits, setFits] = useState(false)
   const written = cardText(open, step)
-  const names = useMentionNames(written.body)
+  const names = useMentionNames(open.kind === "question" ? questionText(open.request.questions) : "")
   const text = open.kind === "question" ? { ...written, body: plainMentions(written.body, names) } : written
   const { busy, error, answer } = useAnswer()
   const question = quickQuestion(open)
@@ -174,8 +174,8 @@ function CompactCard({
             <Button
               key={option.label}
               testID="card-option"
-              label={option.label}
-              accessibilityHint={option.description}
+              label={plainMentions(option.label, names)}
+              accessibilityHint={plainMentions(option.description, names)}
               disabled={busy}
               {...answerPress(pick(question.id, option.label))}
               style={secondary}

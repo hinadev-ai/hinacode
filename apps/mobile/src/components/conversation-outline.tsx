@@ -67,16 +67,21 @@ function ConversationOutlineSheet({
     text: textOf(message),
   }))
   const names = useMentionNames(written.map(({ text }) => text).join("\n"))
-  const senderOf = (message: Message, text: string) => {
-    if (message.role !== "user") return agent
+  const described = (message: Message, text: string) => {
+    if (message.role !== "user") return { sender: agent, shown: plainMentions(text, names) }
     const event = parseCoordinatorEvent(message.id, text)
-    if (event === null) return copy("mobile_chat_you")
-    return event.kind === "peer" ? peerMessageLabel(event.peer) : copy("bot_event_worker_update")
+    if (event?.kind === "peer")
+      return { sender: peerMessageLabel(event.peer), shown: plainMentions(event.peer.body, names) }
+    return {
+      sender: copy(event === null ? "mobile_chat_you" : "bot_event_worker_update"),
+      shown: messagePreview(message.id, text, names),
+    }
   }
   const rows = written.flatMap(({ message, text }) => {
-    const shown = plainText(message.role === "user" ? messagePreview(message.id, text, names) : plainMentions(text, names))
-    if (shown === "" || !shown.toLowerCase().includes(needle)) return []
-    return [{ message, text: shown, sender: senderOf(message, text) }]
+    const { sender, shown } = described(message, text)
+    const row = plainText(shown)
+    if (row === "" || !row.toLowerCase().includes(needle)) return []
+    return [{ message, text: row, sender }]
   })
   const close = () => {
     setQuery("")

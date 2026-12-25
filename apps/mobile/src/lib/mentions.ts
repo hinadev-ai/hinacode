@@ -2,7 +2,7 @@ import { type Mention, MENTION, mentionToken, parseMention } from "@shared/menti
 import { copy } from "./copy"
 import { rewriteProse } from "./markdown-extras"
 
-type Titles = Readonly<Record<string, { readonly title: string } | undefined>>
+type Titles = Readonly<Record<string, string | undefined>>
 
 export interface MentionNames {
   readonly threads: Titles
@@ -18,18 +18,16 @@ export const mentionOfHref = (href: string) => (href.startsWith(HREF) ? parseMen
 export const mentionsIn = (text: string): readonly Mention[] =>
   Array.from(text.matchAll(MENTION), ([token]) => parseMention(token)).filter((mention) => mention !== null)
 
-const knownTitle = ({ kind, id }: Mention, { threads, artifacts }: MentionNames) =>
-  kind === "thread" ? threads[id]?.title : kind === "artifact" ? artifacts[id]?.title : undefined
-
-export function mentionLabel(mention: Mention, names: MentionNames): { readonly label: string; readonly opens: boolean } {
-  if (mention.kind === "secret") return { label: mention.id, opens: false }
-  const title = knownTitle(mention, names)
-  return title === undefined
-    ? { label: copy(`mobile_mention_${mention.kind}`), opens: false }
-    : { label: `@${title || copy("mobile_home_untitled")}`, opens: true }
-}
-
 export type MentionPart = string | (Mention & { readonly label: string; readonly opens: boolean })
+
+function named(mention: Mention, { threads, artifacts }: MentionNames): Exclude<MentionPart, string> {
+  const { kind, id } = mention
+  if (kind === "secret") return { ...mention, label: id, opens: false }
+  const title = kind === "thread" ? threads[id] : kind === "artifact" ? artifacts[id] : undefined
+  return title === undefined
+    ? { ...mention, label: copy(`mobile_mention_${kind}`), opens: false }
+    : { ...mention, label: `@${title || copy("mobile_home_untitled")}`, opens: true }
+}
 
 export function mentionParts(text: string, names: MentionNames): readonly MentionPart[] {
   const parts: MentionPart[] = []
@@ -38,7 +36,7 @@ export function mentionParts(text: string, names: MentionNames): readonly Mentio
     const mention = parseMention(match[0])
     if (mention === null) continue
     if (match.index > end) parts.push(text.slice(end, match.index))
-    parts.push({ ...mention, ...mentionLabel(mention, names) })
+    parts.push(named(mention, names))
     end = match.index + match[0].length
   }
   if (end < text.length) parts.push(text.slice(end))
@@ -50,13 +48,13 @@ export const plainMentions = (text: string, names: MentionNames) =>
     .map((part) => (typeof part === "string" ? part : part.label))
     .join("")
 
-const escapeMarkdown = (text: string) => text.replace(/\s+/g, " ").replace(/[\\[\]*_`~<>|!&]/g, "\\$&")
+const escapeMarkdown = (text: string) => text.replace(/\s+/g, " ").replace(/[!-/:-@[-`{-~]/g, "\\$&")
 
-const MENTION_IN_CODE = /(?<!`)`\s*(@(?:thread|terminal|artifact|secret):[\w-]+)\s*`(?!`)/g
+const MENTION_IN_CODE = /^(`+)\s*(@(?:thread|terminal|artifact|secret):[\w-]+)\s*\1$/
 
 export function linkMentions(markdown: string, names: MentionNames) {
   if (markdown.search(MENTION) === -1) return markdown
-  const named = (text: string, links: boolean) =>
+  const written = (text: string, links: boolean) =>
     mentionParts(text, names)
       .map((part) => {
         if (typeof part === "string") return part
@@ -64,10 +62,9 @@ export function linkMentions(markdown: string, names: MentionNames) {
         return links && part.opens ? `[${label}](${mentionHref(part)})` : label
       })
       .join("")
-  return rewriteProse(
-    markdown,
-    (line) => line.replace(MENTION_IN_CODE, "$1"),
-    (prose) => named(prose, true),
-    (link) => link.replace(/^(!?\[)([^\]]*)/, (_, open: string, label: string) => open + named(label, false)),
-  )
+  return rewriteProse(markdown, {
+    prose: (text) => written(text, true),
+    code: (span) => written(MENTION_IN_CODE.exec(span)?.[2] ?? "", true) || span,
+    linkLabel: (label) => written(label, false),
+  })
 }

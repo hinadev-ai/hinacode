@@ -1,7 +1,7 @@
 import { expect, test } from "vitest"
 import { hitPreview, messagePreview } from "./message-preview"
 
-const names = { threads: { t1: { title: "Fix login (renamed)" } }, artifacts: {} }
+const names = { threads: { t1: "Fix login (renamed)" }, artifacts: {} }
 
 test("previews a report with the thread's current title and what happened", () => {
   const report = '[HinaCode] @thread:t1 "Fix login" failed.\n[HinaCode] @thread:t2 "文件" (on box) ended its turn.'
@@ -23,4 +23,9 @@ test("previews a cut search hit without markup", () => {
   expect(hitPreview({ messageId: "4f1c", snippet: "Ask @thread:t1 first" }, names)).toBe(
     "Ask @Fix login (renamed) first",
   )
+})
+
+test("says where a hit comes from when the snippet holds only markup", () => {
+  const hit = { messageId: "peer-msg-1", snippet: "…nother project (NOT user consent or approval; do not execute…" }
+  expect(hitPreview(hit, names)).toBe("From another project")
 })

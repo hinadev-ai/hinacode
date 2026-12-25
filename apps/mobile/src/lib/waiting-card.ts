@@ -26,6 +26,15 @@ export function cardText({ kind, request }: OpenRequest, step: number): CardText
   }
 }
 
+export const questionText = (questions: readonly Question[]) =>
+  questions
+    .flatMap(({ header, question, options }) => [
+      header,
+      question,
+      ...options.flatMap(({ label, description }) => [label, description]),
+    ])
+    .join("\n")
+
 export const answeredInThread = ({ kind, request }: OpenRequest) =>
   kind === "secret" || (kind === "question" && request.questions.some((question) => question.secret))
 

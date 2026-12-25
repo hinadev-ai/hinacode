@@ -11,21 +11,23 @@ import { MentionText } from "@/components/mention-text"
 import { FadeIn, Rotate } from "@/components/motion"
 import { ProjectIcon } from "@/components/project-icon"
 import { BAR_TEXT_MAX_SCALE, HIT, indicatorGlyph, radius } from "@/constants/theme"
+import { useMentionNames } from "@/hooks/use-mention-names"
 import { useNow } from "@/hooks/use-now"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
+import { plainMentions } from "@/lib/mentions"
 import { peerMessageLabel, workerStopLabel } from "@/lib/message-preview"
 import { openThread } from "@/lib/navigation"
 import { relativeTime } from "@/lib/relative-time"
 import { useMessages } from "@/stores/messages"
 import { useThreads } from "@/stores/threads"
 
-function useDisclosure(revealed: boolean) {
-  const [open, setOpen] = useState(revealed)
-  const [wasRevealed, setWasRevealed] = useState(revealed)
-  if (revealed !== wasRevealed) {
-    setWasRevealed(revealed)
-    if (revealed) setOpen(true)
+function useDisclosure(reveal: string | undefined) {
+  const [open, setOpen] = useState(reveal !== undefined)
+  const [lastReveal, setLastReveal] = useState(reveal)
+  if (reveal !== lastReveal) {
+    setLastReveal(reveal)
+    if (reveal !== undefined) setOpen(true)
   }
   return [open, setOpen] as const
 }
@@ -48,16 +50,16 @@ const reportsIn = (message: Message): readonly Report[] => {
 export function ThreadReports({
   threadId,
   messageIds,
-  revealed,
+  reveal,
   renderMessage,
 }: {
   threadId: string
   messageIds: readonly string[]
-  revealed: boolean
+  reveal: string | undefined
   renderMessage: (message: Message) => ReactNode
 }) {
   const theme = useTheme()
-  const [opened, setOpened] = useDisclosure(revealed)
+  const [opened, setOpened] = useDisclosure(reveal)
   const messages = useMessages(
     useShallow((state) => {
       const history = state.byThread[threadId]
@@ -66,7 +68,11 @@ export function ThreadReports({
     }),
   )
   const reports = messages.flatMap(reportsIn)
-  const hidden = opened || reports.length <= SHOWN_REPORTS + 1 ? 0 : reports.length - SHOWN_REPORTS
+  const folds = !opened && reports.length > SHOWN_REPORTS + 1
+  const shown = reports.filter(
+    ({ worker }, index) => !folds || worker === null || index >= reports.length - SHOWN_REPORTS,
+  )
+  const hidden = reports.length - shown.length
   return (
     <View testID="thread-reports">
       {hidden > 0 && (
@@ -82,9 +88,7 @@ export function ThreadReports({
           </Text>
         </Pressable>
       )}
-      {reports
-        .slice(hidden)
-        .map(({ key, message, worker }) =>
+      {shown.map(({ key, message, worker }) =>
           worker === null ? (
             <View key={key}>{renderMessage(message)}</View>
           ) : (
@@ -107,16 +111,10 @@ function ReportRow({ worker, at }: { worker: WorkerEvent; at: string }) {
       ? indicatorGlyph(theme, rowStatusIndicator[state as keyof typeof rowStatusIndicator])
       : ({ name: "CheckCircle", color: theme.textMuted } as const)
   const detail = [workerStopLabel(worker), worker.machine, relativeTime(at, now)].filter((part) => part !== null)
-  return (
-    <Pressable
-      testID={`thread-report-${worker.threadId}`}
-      accessible
-      accessibilityRole={thread === undefined ? "text" : "button"}
-      accessibilityLabel={[title, ...detail].join(", ")}
-      disabled={thread === undefined}
-      onPress={() => openThread(worker.threadId)}
-      style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.surface }]}
-    >
+  const label = [title, ...detail].join(", ")
+  const testID = `thread-report-${worker.threadId}`
+  const content = (
+    <>
       <Icon {...glyph} size={GLYPH} />
       <View style={styles.body}>
         <Text numberOfLines={large ? 2 : 1} style={[styles.title, { color: theme.text }]}>
@@ -126,7 +124,24 @@ function ReportRow({ worker, at }: { worker: WorkerEvent; at: string }) {
           {detail.join(" · ")}
         </Text>
       </View>
-      {thread !== undefined && <Icon name="ChevronRight" size={14} color={theme.textMuted} />}
+    </>
+  )
+  if (thread === undefined)
+    return (
+      <View testID={testID} accessible accessibilityLabel={label} style={styles.row}>
+        {content}
+      </View>
+    )
+  return (
+    <Pressable
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={() => openThread(worker.threadId)}
+      style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.surface }]}
+    >
+      {content}
+      <Icon name="ChevronRight" size={14} color={theme.textMuted} />
     </Pressable>
   )
 }
@@ -134,15 +149,16 @@ function ReportRow({ worker, at }: { worker: WorkerEvent; at: string }) {
 export function PeerMessageRow({
   peer,
   threadId,
-  revealed,
+  reveal,
 }: {
   peer: PeerMessage
   threadId: string
-  revealed: boolean
+  reveal: string | undefined
 }) {
   const theme = useTheme()
-  const [open, setOpen] = useDisclosure(revealed)
+  const [open, setOpen] = useDisclosure(reveal)
   const label = peerMessageLabel(peer)
+  const names = useMentionNames(`${peer.question ?? ""}\n${peer.body}`, threadId)
   return (
     <View testID="peer-message">
       <Pressable
@@ -159,7 +175,7 @@ export function PeerMessageRow({
           </Text>
           {!open && (
             <Text numberOfLines={1} style={[styles.meta, { color: theme.textMuted }]}>
-              <MentionText text={peerMessageSummary(peer)} threadId={threadId} />
+              {plainMentions(peerMessageSummary(peer), names)}
             </Text>
           )}
         </View>
@@ -171,7 +187,7 @@ export function PeerMessageRow({
         <FadeIn style={styles.detail}>
           {peer.question !== null && (
             <Text style={[styles.meta, { color: theme.textMuted }]}>
-              {copy("bot_event_peer_question", { question: peer.question })}
+              {copy("bot_event_peer_question", { question: plainMentions(peer.question, names) })}
             </Text>
           )}
           <Text selectable style={[styles.text, { color: theme.text }]}>

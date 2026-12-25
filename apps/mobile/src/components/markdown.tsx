@@ -142,6 +142,7 @@ function MarkdownBlock({
   text,
   root,
   folder,
+  threadId,
   style,
   onLinkPress,
   onImagePress,
@@ -149,14 +150,16 @@ function MarkdownBlock({
   text: string
   root: string | null
   folder: string | undefined
+  threadId: string | undefined
   style: MarkdownStyle
   onLinkPress: (event: { url: string }) => void
   onImagePress: (event: { url: string }) => void
 }) {
-  const markdown = linkMentions(useHostedImages(text, root, folder), useMentionNames(text))
+  const markdown = useHostedImages(text, root, folder)
+  const names = useMentionNames(text, threadId)
   return (
     <EnrichedMarkdownText
-      markdown={rewriteMarkdownExtras(markdown)}
+      markdown={linkMentions(rewriteMarkdownExtras(markdown), names)}
       flavor="github"
       markdownStyle={style}
       md4cFlags={FLAGS}
@@ -172,6 +175,7 @@ function SettledBlocks({
   blocks,
   root,
   folder,
+  threadId,
   style,
   onLinkPress,
   onImagePress,
@@ -179,6 +183,7 @@ function SettledBlocks({
   blocks: ReadonlyArray<string>
   root: string | null
   folder: string | undefined
+  threadId: string | undefined
   style: MarkdownStyle
   onLinkPress: (event: { url: string }) => void
   onImagePress: (event: { url: string }) => void
@@ -191,6 +196,7 @@ function SettledBlocks({
           text={block}
           root={root}
           folder={folder}
+          threadId={threadId}
           style={style}
           onLinkPress={onLinkPress}
           onImagePress={onImagePress}
@@ -244,6 +250,7 @@ export function Markdown({
           text={text}
           root={root}
           folder={folder}
+          threadId={threadId}
           style={style}
           onLinkPress={onLinkPress}
           onImagePress={onImagePress}
@@ -254,6 +261,7 @@ export function Markdown({
             blocks={split.settled}
             root={root}
             folder={folder}
+            threadId={threadId}
             style={style}
             onLinkPress={onLinkPress}
             onImagePress={onImagePress}
@@ -264,6 +272,7 @@ export function Markdown({
               text={tailText}
               root={root}
               folder={folder}
+              threadId={threadId}
               style={style}
               onLinkPress={onLinkPress}
               onImagePress={onImagePress}

@@ -69,14 +69,22 @@ function mapProseLines(
   return lines.join("\n")
 }
 
-export const rewriteProse = (
-  markdown: string,
-  line: (line: string) => string,
-  prose: (prose: string) => string,
-  link: (link: string) => string,
-) =>
-  mapProseLines(markdown, (text) =>
-    outsideCode(line(text), (rest) => outside(LINK_OR_AUTOLINK, rest, prose, link)),
+const CODE_OR_LINK = /(?<!`)(`+)(?!`).*?[^`]\1(?!`)|!?\[(?:[^\]`]|`[^`]*`)*\]\([^)]*\)|<[^>\s]+>/g
+const LINK_LABEL = /^(!?\[)([\s\S]*)(\]\([^)]*\))$/
+
+interface ProseRewrite {
+  readonly prose: (text: string) => string
+  readonly code: (span: string) => string
+  readonly linkLabel: (label: string) => string
+}
+
+export const rewriteProse = (markdown: string, { prose, code, linkLabel }: ProseRewrite) =>
+  mapProseLines(markdown, (line) =>
+    outside(CODE_OR_LINK, line, prose, (match) => {
+      if (match.startsWith("`")) return code(match)
+      const [, open, label, end] = LINK_LABEL.exec(match) ?? []
+      return label === undefined ? match : `${open}${outsideCode(label, linkLabel)}${end}`
+    }),
   )
 
 const labelBareFence = (line: string) => (BARE_FENCE.test(line) ? `${line.trimEnd()}text` : line)
