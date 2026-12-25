@@ -115,6 +115,13 @@ PressStop ==
   /\ asked' = TRUE
   /\ UNCHANGED <<status, settled, snoozed, pinned, stop>>
 
+\* AgentRunner.ts liftStop: the user writes into a turn that the agent opened after Stop. The code refuses this once Stop
+\* is pressed on that turn itself; the model allows it in any turn.
+LiftStop ==
+  /\ Busy /\ asked
+  /\ asked' = FALSE
+  /\ UNCHANGED <<status, settled, snoozed, pinned, stop>>
+
 \* A turn that ends, however it ends, after Stop was pressed was stopped by hand.
 Rest(to, why) ==
   /\ status' = to /\ snoozed' = FALSE
@@ -210,7 +217,7 @@ Unpin ==
 
 Next ==
   \/ PromoteDraft \/ Send \/ StartsItself \/ SendToArchived \/ Delete
-  \/ PressStop \/ TurnEnds \/ TurnFails \/ FailsLate \/ TurnLimited \/ Interrupted
+  \/ PressStop \/ LiftStop \/ TurnEnds \/ TurnFails \/ FailsLate \/ TurnLimited \/ Interrupted
   \/ BackToIdle \/ AskApproval \/ ResolveApproval
   \/ SettleByHand \/ SweepSettles \/ Reopen \/ Archive \/ Unarchive
   \/ Snooze \/ Wake \/ Pin \/ Unpin

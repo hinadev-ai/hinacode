@@ -93,7 +93,7 @@ function ProjectBarContent({
   const prCount = prUrls.size
   const archived = isProjectArchived(bot)
   const paused = !archived && bot.paused === true
-  const holdsReports = !archived && !paused && isStopped(thread)
+  const holdsReports = !archived && !paused && thread.status === "idle" && isStopped(thread)
   const { restore } = useArchiveProject()
 
   const togglePaused = async () => {

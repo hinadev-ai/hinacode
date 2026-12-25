@@ -1601,6 +1601,35 @@ it("keeps the user's Stop pressed while the worktree is prepared, also over an a
   })
 })
 
+it("holds the queue through a turn the agent opens after Stop, and lifts the Stop once the user writes", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, turns, wake }) => {
+    release()
+    const current = () => Effect.runPromise(threads.get(thread.id))
+    const reads = (expected: object) => vi.waitFor(async () => expect(await current()).toMatchObject(expected))
+    await Effect.runPromise(runner.send(thread.id, "accepted input", []))
+    await reads({ status: "idle", providerSessionId: "claude-session-1" })
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    await reads({ status: "running" })
+    await Effect.runPromise(runner.queue(thread.id, "accepted input", []))
+    await Effect.runPromise(runner.interrupt(thread.id))
+    await reads({ status: "idle", lastStop: { reason: "stopped", askedBy: "user" } })
+    const { seq } = (await current()).lastStop!
+
+    void wake("claude", "claude-session-1", [{ type: "turn_completed" }])
+    await vi.waitFor(async () => expect((await current()).lastStop!.seq).toBeGreaterThan(seq))
+    await reads({ status: "idle", lastStop: { reason: "stopped", askedBy: "user" }, queue: [{}] })
+    expect(turns).toHaveLength(2)
+
+    void wake("claude", "claude-session-1")
+    await reads({ status: "running", lastStop: { askedBy: "user" } })
+    await Effect.runPromise(runner.queue(thread.id, "from the user", []))
+    await reads({ status: "running", lastStop: { askedBy: null } })
+    await Effect.runPromise(runner.interrupt(thread.id))
+    await Effect.runPromise(runner.queue(thread.id, "after Stop", []))
+    await reads({ lastStop: { askedBy: "user" } })
+  })
+})
+
 it("does not deliver an agent's scheduled message to a thread the user stopped, until the user sends it", async () => {
   await withPreparingThread(async ({ runner, threads, thread, release, turns }) => {
     release()

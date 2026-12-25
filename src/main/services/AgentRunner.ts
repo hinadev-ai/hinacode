@@ -1121,6 +1121,7 @@ const make = Effect.gen(function* () {
         )
       }
       if (state.outcome !== "completed" || (yield* Deferred.isDone(stop))) return
+      if (isStopped(yield* threads.get(thread.id))) return
       next = yield* nextQueued(thread.id)
     }).pipe(
       Effect.catch((error) => Effect.logError("failed to finish turn", error)),
@@ -1178,6 +1179,7 @@ const make = Effect.gen(function* () {
       run,
       follow,
       handle,
+      stop,
       interrupt,
       messages: () => turnMessages,
       isFinishing: () => finishing,
@@ -1403,6 +1405,12 @@ const make = Effect.gen(function* () {
     threads
       .askStop(threadId, by, options)
       .pipe(Effect.catch((error) => Effect.logWarning("could not save a pressed Stop", threadId, error)))
+
+  const liftStop = (threadId: string) =>
+    Effect.suspend(() => {
+      const turn = activeTurns.get(threadId)
+      return turn === undefined || Deferred.isDoneUnsafe(turn.stop) ? Effect.void : threads.liftStop(threadId)
+    })
 
   const announce = (threadId: string) =>
     threads.get(threadId).pipe(
@@ -2242,8 +2250,11 @@ const make = Effect.gen(function* () {
   const interrupt = (threadId: string, by = "user") =>
     Effect.gen(function* () {
       const starting = pendingSends.get(threadId)
-      if (activeTurns.has(threadId)) yield* saveStop(threadId, by)
-      else if (starting !== undefined) starting.askedBy = by === "user" ? by : (starting.askedBy ?? by)
+      const running = activeTurns.get(threadId)
+      if (running !== undefined) {
+        yield* Deferred.succeed(running.stop, undefined)
+        yield* saveStop(threadId, by)
+      } else if (starting !== undefined) starting.askedBy = by === "user" ? by : (starting.askedBy ?? by)
       yield* stopBackgroundWork(threadId)
       const turn = activeTurns.get(threadId)
       if (turn !== undefined) return yield* turn.interrupt()
@@ -2319,7 +2330,8 @@ const make = Effect.gen(function* () {
 
   return AgentRunner.of({
     send,
-    queue,
+    queue: (threadId, text, attachments, options) =>
+      Effect.andThen(liftStop(threadId), queue(threadId, text, attachments, options)),
     unqueue,
     schedule,
     reschedule,
@@ -2334,7 +2346,10 @@ const make = Effect.gen(function* () {
     race,
     pickRaceWinner,
     steer: (threadId, text, attachments) =>
-      steerWhen({ threadId, text, attachments, when: Effect.succeed(true) }).pipe(Effect.asVoid),
+      liftStop(threadId).pipe(
+        Effect.andThen(steerWhen({ threadId, text, attachments, when: Effect.succeed(true) })),
+        Effect.asVoid,
+      ),
     steerWhen,
     interrupt,
     stop: (threadId) => Effect.andThen(interrupt(threadId), turnEnded(threadId)),

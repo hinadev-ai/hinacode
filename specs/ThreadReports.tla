@@ -13,7 +13,7 @@ CONSTANTS
   Workers,      \* threads the coordinator started
   Remote,       \* the ones that run on another machine
   Variant,
-  MaxTurns,     \* turns and questions per worker
+  MaxTurns,     \* turns, questions and messages that lift a Stop, per worker
   MaxRestarts,  \* quits and crashes, on either machine
   MaxHolds,     \* times the user pauses the project
   MaxDrops,     \* times the link to the other machine drops
@@ -137,6 +137,15 @@ PressStop(w) ==
   /\ Runs(w) /\ Busy(row[w]) /\ ~row[w].asked
   /\ row' = [row EXCEPT ![w].asked = TRUE, ![w].byUser = TRUE]
   /\ UNCHANGED <<turns, poke>> /\ ThreadOnly
+
+\* AgentRunner.ts liftStop. The user writes into the turn, so it counts as wanted again. A thread that waits gets a new
+\* number, because Stop can have dropped the claim that held the old one.
+LiftStop(w) ==
+  /\ Runs(w) /\ Busy(row[w]) /\ row[w].asked /\ turns[w] < MaxTurns
+  /\ turns' = [turns EXCEPT ![w] = @ + 1]
+  /\ Put(w, [row[w] EXCEPT !.asked = FALSE, !.byUser = FALSE,
+                           !.seq = IF row[w].stop = "waiting" THEN @ + 1 ELSE @])
+  /\ ThreadOnly
 
 \* Threads.ts settle.
 Settle(w) ==
@@ -328,7 +337,7 @@ MarkSent ==
 
 Next ==
   \/ \E w \in Workers :
-       StartTurn(w) \/ StartsItself(w) \/ Finish(w) \/ Fail(w) \/ HitLimit(w) \/ Ask(w) \/ Answer(w) \/ PressStop(w) \/ Settle(w)
+       StartTurn(w) \/ StartsItself(w) \/ Finish(w) \/ Fail(w) \/ HitLimit(w) \/ Ask(w) \/ Answer(w) \/ PressStop(w) \/ LiftStop(w) \/ Settle(w)
   \/ Crash \/ Quit \/ Start \/ RemoteRestart
   \/ UserWrites \/ UserStopsCoordinator \/ CoordinatorLimited \/ CoordinatorRests \/ Pause \/ Resume \/ Drop \/ Reconnect
   \/ Look \/ Send \/ MarkSent

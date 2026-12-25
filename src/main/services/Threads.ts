@@ -188,6 +188,7 @@ export class Threads extends Context.Service<
       by: string,
       options?: { readonly starting?: boolean },
     ) => Effect.Effect<void, PersistenceError>
+    readonly liftStop: (id: string) => Effect.Effect<void, PersistenceError>
     readonly forgetFailures: (id: string) => Effect.Effect<void, PersistenceError>
     readonly update: (input: UpdateThread) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly writes: Effect.Effect<Stream.Stream<Thread>, never, Scope.Scope>
@@ -831,6 +832,26 @@ const make = Effect.gen(function* () {
       WHERE id = ${id} AND (${starting ? 1 : 0} OR (status IN ('running', 'awaiting_approval') AND (json_extract(last_stop, '$.askedBy') IS NULL OR (${by} = 'user' AND json_extract(last_stop, '$.askedBy') <> 'user'))))
     `.pipe(Effect.asVoid, Effect.mapError(persistence("threads.askStop")))
 
+  const liftStop = (id: string) =>
+    Effect.gen(function* () {
+      const now = Date.parse(yield* nowIso)
+      const lifted = yield* sql`
+        UPDATE thread SET last_stop = json_set(last_stop, '$.askedBy', NULL, '$.seq', CASE
+          WHEN json_extract(last_stop, '$.reason') = 'waiting'
+          THEN max(json_extract(last_stop, '$.seq') + 1, CAST(${now} AS INTEGER))
+          ELSE json_extract(last_stop, '$.seq') END)
+        WHERE id = ${id} AND status IN ('running', 'awaiting_approval') AND json_extract(last_stop, '$.askedBy') IS NOT NULL
+        RETURNING id
+      `
+      if (lifted.length === 0) return
+      const thread = yield* get(id)
+      yield* events.publish({ type: "thread.updated", thread })
+      yield* PubSub.publish(written, thread)
+    }).pipe(
+      Effect.catchTag("NotFoundError", () => Effect.void),
+      Effect.mapError(persistence("threads.liftStop")),
+    )
+
   const forgetFailures = (id: string) =>
     sql`UPDATE thread SET last_stop = json_remove(last_stop, '$.failures') WHERE id = ${id}`.pipe(
       Effect.asVoid,
@@ -1451,6 +1472,7 @@ const make = Effect.gen(function* () {
     create,
     update,
     askStop,
+    liftStop,
     forgetFailures,
     writes: Effect.map(PubSub.subscribe(written), Stream.fromSubscription),
     fork,

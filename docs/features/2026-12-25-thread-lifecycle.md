@@ -136,7 +136,7 @@ CREATE TABLE worker_report (
 
 A press is saved before the agent is told to stop, which can take seconds. A press can also arrive while a turn is starting. The runner then stops the start at once, remembers the press, and saves it as soon as the row says `running`. The write of `running` clears the press left from the turn before. If the start is stopped before the row says `running`, for example while its worktree is prepared, the press is saved on the resting row.
 
-An agent can open a turn by itself, for example when a background shell ends. The user did not write, so a pressed Stop stays through that turn, and it ends as Stopped too. A press by the user replaces an earlier one by an agent.
+An agent can open a turn by itself, for example when a background shell ends. The user did not write, so a pressed Stop stays through that turn, and it ends as Stopped too. Queued messages stay in the queue as well. A message the user sends into such a turn lifts the Stop. A press by the user replaces an earlier one by an agent.
 
 A rewind, a move off a limit and archiving clear only the reason. Who pressed Stop and the count of failures stay until the next turn, so none of them is a way around the user's Stop.
 

@@ -295,6 +295,37 @@ layer(appLayer, { excludeTestServices: true })("ProjectWorkers", (it) => {
     }),
   )
 
+  it.effect("tells that a thread waits once a message lifts the user's Stop", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const owner = yield* seedBot
+      const worker = yield* startWorker(owner)
+      yield* stopConversation(worker)
+      yield* threads.update({ id: worker, status: "running", startsItself: true })
+      yield* threads.update({ id: worker, status: "awaiting_approval" })
+      yield* quiet
+      const before = (yield* threads.get(worker)).lastStop!.seq
+      yield* threads.liftStop(worker)
+      expect((yield* threads.get(worker)).lastStop!.seq).toBeGreaterThan(before)
+      expect((yield* Queue.take(delivered)).text).toContain("waits for an approval")
+      yield* quiet
+    }),
+  )
+
+  it.effect("tells held reports to the newest conversation when the stopped one is deleted", () =>
+    Effect.gen(function* () {
+      const owner = yield* seedBot
+      const worker = yield* startWorker(owner)
+      yield* stopConversation(owner.threadId)
+      yield* runWorker(worker)
+      yield* quiet
+      yield* Threads.use((threads) => threads.remove(owner.threadId))
+      yield* publish({ type: "thread.removed", id: owner.threadId })
+      expect((yield* Queue.take(delivered)).text).toContain(`@thread:${worker}`)
+      yield* quiet
+    }),
+  )
+
   it.effect("a stopped conversation that was archived and reopened still waits for the user", () =>
     Effect.gen(function* () {
       const threads = yield* Threads

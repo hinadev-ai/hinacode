@@ -32,7 +32,7 @@ export const clearStop = (last: LastStop | null | undefined): LastStop | null =>
   return { ...kept, reason: null, ...(failures !== undefined && last.reason !== "finished" && { failures }) }
 }
 
-export const isStopped = ({ status, lastStop }: Stoppable) => status === "idle" && (lastStop?.askedBy ?? null) !== null
+export const isStopped = ({ lastStop }: Pick<Thread, "lastStop">) => (lastStop?.askedBy ?? null) !== null
 
 export interface StopChange {
   readonly status: ThreadStatus

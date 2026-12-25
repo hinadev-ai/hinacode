@@ -165,13 +165,13 @@ const make = Effect.gen(function* () {
 
   const stateOfClaim = ({ threadId, environmentId, stopSeq }: Claim) =>
     Effect.gen(function* () {
-      const row =
-        environmentId === null ? yield* orNull(threads.get(threadId)) : elsewhere.get(environmentId)?.get(threadId)
+      const here = yield* orNull(threads.get(threadId))
+      const row = here ?? (environmentId === null ? null : elsewhere.get(environmentId)?.get(threadId))
       if (row === null || row === undefined)
         return environmentId !== null && !listed.has(environmentId) ? "holds" : "over"
       const stop = stopToReport(row)
       if (stop?.seq !== stopSeq) return "over"
-      const isHeld = environmentId === null && stop.reason !== "waiting" && (yield* runner.isBusy(threadId))
+      const isHeld = here !== null && stop.reason !== "waiting" && (yield* runner.isBusy(threadId))
       return isHeld ? "held" : "holds"
     })
 
@@ -384,7 +384,7 @@ const make = Effect.gen(function* () {
   if (broadcast !== undefined) {
     const runFork = Effect.runForkWith(yield* Effect.context<never>())
     yield* broadcast.subscribe((event) => {
-      if (event.type === "projects.changed") runFork(lookEverywhere)
+      if (event.type === "projects.changed" || event.type === "thread.removed") runFork(lookEverywhere)
     })
   }
   yield* lookEverywhere
