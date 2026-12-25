@@ -111,18 +111,11 @@ Not counted, and deleted with the sandbox: files that git ignores, the plugin li
 
 `Placement` decides once for the composer, for `create_thread` and for bots. A caller that names a place gets it. Otherwise the setting decides, and only for a project folder with a GitHub origin. Bots, chats and other folders stay on this machine.
 
-Automatic uses the cloud when
-
-```text
-available memory < reserve + 2.5 GiB × (threads started here in the last 2 minutes + 1)
-reserve = max(2 GiB, an eighth of the machine's memory)
-```
-
-The numbers come from 486 samples over 41 minutes with two to eight threads running on a machine with 30 GiB. Half of the Claude threads used under 120 MB and one in ten used over 400 MB. The memory goes to what a thread starts: 1% of the samples were over 6.8 GB, and one test run took 11 GB. At any one time a thread used 340 MB on average, and 2.8 GB on average in the worst minute. A typical cost would let far too many threads in, so the rule keeps room for one thread at that worst minute. A thread takes its memory after it starts, so the threads of the last two minutes count in full. Without that, a bot that starts twenty at once would see free memory twenty times. A race counts every thread in it.
+Automatic uses the cloud while less than 4 GiB of memory is available. Until 2026-12-26 it kept a reserve and 2.5 GiB for every thread started in the last 2 minutes, which sent threads away from a 30 GiB machine at 6.3 GiB and refused those that could not move. The user preferred to fill the machine and leave a shortage to the memory guard.
 
 Available memory is physical memory without swap. On Linux it is the smaller of what the machine has free and what the memory limit of HinaCode's own cgroup leaves, with file cache counted as free.
 
-Nothing falls back to this machine when the cloud fails. The composer keeps the text and shows the error, and `create_thread` answers with it. A client that cannot place a draft, such as the phone or `hinacode run`, and a routine always start here. While memory is short they are refused with the numbers, and a routine records a skipped run.
+Nothing falls back to this machine when the cloud fails. The composer keeps the text and shows the error, and `create_thread` answers with it. A client that cannot place a draft, such as the phone or `hinacode run`, and a routine always start here, and so does a thread of a project that cannot go to the cloud. Memory never refuses a start. Below 4 GiB, a thread that starts here without the user having chosen this machine opens with a warning in its transcript. The warning is a `text` part with a `lowMemory` key, so an older client that does not know the key shows it as text. Scheduled first messages and bot connectors do not check memory.
 
 A draft moves with its agent, model, access mode, attachments, saved secrets and the branch that is checked out here. Uncommitted changes stay here. A branch that is not on GitHub, or that has commits GitHub lacks, is refused before a sandbox starts. The text stays stored with the draft until the sandbox answers, so a reload during a start does not lose it.
 

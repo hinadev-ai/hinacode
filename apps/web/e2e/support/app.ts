@@ -10,6 +10,7 @@ const clerkUiStub = "window.__internal_ClerkUICtor = function () {}"
 
 const clerkStub = `window.Clerk = {
   isSignedIn: false,
+  user: { id: "user_web_e2e" },
   session: { getToken: async () => ${JSON.stringify(CLERK_SESSION_TOKEN)} },
   load: async () => {
     window.Clerk.isSignedIn = sessionStorage.getItem(${JSON.stringify(CLERK_SIGNED_IN)}) === "1"

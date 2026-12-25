@@ -608,10 +608,8 @@ export class Transport {
         continue
       }
       this.pending.delete(call.id)
-      const mayHaveRun = call.sent && call.key !== undefined
-      call.reject(
-        new RpcError("Timeout", mayHaveRun ? this.options.messages.mayHaveRun : this.options.messages.notSent),
-      )
+      const { notConnected, mayHaveRun, notSent } = this.options.messages
+      call.reject(new RpcError("Timeout", call.key === undefined ? notConnected : call.sent ? mayHaveRun : notSent))
     }
     if (next !== Infinity) this.offlineTimer = setTimeout(() => this.expireOfflineCalls(), next)
   }

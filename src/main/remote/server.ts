@@ -259,7 +259,8 @@ const make = Effect.fnUntraced(function* (features: ReadonlyArray<RemoteFeature>
     const receiveSession = (session: Extract<Phase, { step: "ready" }>, raw: Buffer, isBinary: boolean) => {
       const frame = isBinary ? openFrame(session.cipher, raw) : undefined
       if (frame === undefined || frame.type === "hello" || frame.type === "approval") return malformed()
-      if (frame.type === "hub") return void (session.hub ??= peers.join((ask) => session.channel.send(ask)))
+      if (frame.type === "hub")
+        return void (session.hub ??= peers.join((ask) => session.channel.send(ask), frame.deliversFiles ?? false))
       if (frame.type === "answer") {
         const { envelope } = frame
         return session.hub?.answer(frame.id, "error" in envelope ? envelope : { result: envelope.result })

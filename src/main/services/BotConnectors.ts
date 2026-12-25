@@ -300,6 +300,7 @@ const make = (options: BotConnectorsOptions) =>
 
     const deliver = (row: ConnectorRow, transport: Transport, inbound: Inbound) =>
       Effect.gen(function* () {
+        yield* projects.resetPeerCount(row.projectId)
         const prompt = requestPrompt(inbound.sender.name, transport.service, inbound.text, inbound.about)
         const existing = Option.getOrUndefined(
           yield* findConversation({ connectorId: row.id, key: inbound.conversation }).pipe(
@@ -472,6 +473,7 @@ const make = (options: BotConnectorsOptions) =>
 
     const postReply = (threadId: string) =>
       Effect.gen(function* () {
+        yield* runner.turnEnded(threadId)
         const turn = finishedTurn(yield* messages.list(threadId))
         if (turn === undefined) return
         const request = Option.getOrUndefined(

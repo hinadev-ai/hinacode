@@ -3,9 +3,10 @@ import { expect, test } from "vitest"
 import { page, userEvent } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import { type HinacodeBridge, RpcMethods } from "../../shared/contract.ts"
-import { defaultClientSettings, Thread } from "../../shared/domain.ts"
+import { defaultClientSettings, Thread, type Worktree } from "../../shared/domain.ts"
 import "../index.css"
 import { selectOpenableThread, useThreads } from "../stores/threads.ts"
+import { useWorktrees } from "../stores/worktrees.ts"
 import { ThreadView } from "./ThreadView.tsx"
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover.tsx"
 
@@ -110,4 +111,37 @@ test("renaming from the header keeps the field focused after another popup has c
   await expect.element(page.getByRole("menu")).not.toBeInTheDocument()
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   await expect.element(field, { timeout: 0 }).toHaveFocus()
+})
+
+const shared: Worktree = {
+  id: "w-shared",
+  projectId: "p-1",
+  path: "/work/shared",
+  branch: "fix/login",
+  baseRef: "main",
+  status: "ready",
+  setupLog: "",
+  createdAt: "2026-11-01T00:00:00.000Z",
+}
+
+test("deleting a reset thread keeps its worktree unless asked, and its old conversation cannot remove it", async () => {
+  useWorktrees.getState().upsert(shared)
+  const live: Thread = { ...archived, id: "t-live", status: "idle", title: "Live", worktreeId: shared.id }
+  const old: Thread = { ...archived, id: "t-old", title: "Old", worktreeId: shared.id }
+  useThreads.getState().upsert(live)
+  useThreads.getState().upsert(old)
+  const openDelete = async (title: string) => {
+    await page.getByRole("button", { name: `Actions for ${title}` }).click()
+    await page.getByRole("menuitem", { name: "Delete…" }).click()
+    await expect.element(page.getByRole("button", { name: "Delete thread", exact: true })).toBeVisible()
+  }
+
+  const view = await render(<OpenThread id={live.id} />)
+  await openDelete("Live")
+  await expect.element(page.getByRole("checkbox")).not.toBeChecked()
+  await view.unmount()
+
+  await render(<OpenThread id={old.id} />)
+  await openDelete("Old")
+  await expect.element(page.getByRole("checkbox")).not.toBeInTheDocument()
 })

@@ -36,12 +36,13 @@ import { type Job, Scheduler } from "../Scheduler.ts"
 import * as SourceControl from "../SourceControl.ts"
 import * as Scratch from "../Scratch.ts"
 import * as Secrets from "../Secrets.ts"
+import * as ThreadSecrets from "../ThreadSecrets.ts"
 import * as Settings from "../Settings.ts"
 import * as Terminals from "../Terminals.ts"
 import * as ThreadNaming from "../ThreadNaming.ts"
 import * as Threads from "../Threads.ts"
 import * as Worktrees from "../Worktrees.ts"
-import { Placement, ShortOnMemoryError } from "../sandboxes/Placement.ts"
+import { Placement } from "../sandboxes/Placement.ts"
 import { MAX_ROUTINES, Routines, layer as routinesLayer, WEBHOOK_SECRET } from "./Routines.ts"
 
 const provider = (id: AgentProvider["id"]): AgentProvider => ({
@@ -55,7 +56,7 @@ const provider = (id: AgentProvider["id"]): AgentProvider => ({
   steer: () => Effect.succeed(true),
   interrupt: () => Effect.void,
   respondApproval: () => Effect.succeed(false),
-  respondQuestion: () => Effect.void,
+  respondQuestion: () => Effect.succeed(true),
   setAccessMode: () => Effect.void,
 })
 
@@ -95,12 +96,12 @@ interface Harness {
   readonly jobs: Map<string, Job>
 }
 
-let isShortOnMemory = false
+let lowMemory: number | null = null
 
 const makeLayer = ({ pushes, jobs }: Harness, port: number) => {
   const dataDir = mkdtempSync(join(tmpdir(), "kk-routines-"))
   writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ routines: { bindHost: "127.0.0.1", port } }))
-  const secrets = Secrets.layer.pipe(Layer.provide(Secrets.noKeyring))
+  const secrets = ThreadSecrets.layer.pipe(Layer.provideMerge(Secrets.layer), Layer.provide(Secrets.noKeyring))
   const domain = Layer.mergeAll(
     Threads.layer.pipe(
       Layer.provideMerge(Scratch.layer(mkdtempSync(join(tmpdir(), "kk-routines-scratch-")))),
@@ -128,10 +129,7 @@ const makeLayer = ({ pushes, jobs }: Harness, port: number) => {
   return routinesLayer.pipe(
     Layer.provide(
       Layer.mock(Placement, {
-        requireMemory: () =>
-          Effect.suspend(() =>
-            isShortOnMemory ? Effect.fail(new ShortOnMemoryError({ available: 1, needed: 2 })) : Effect.void,
-          ),
+        lowMemoryHere: () => Effect.sync(() => lowMemory),
       }),
     ),
     Layer.provideMerge(agents),
@@ -355,18 +353,25 @@ describe("routine scheduling", () => {
     ),
   )
 
-  it.effect("skips a run with the reason while memory is short, and runs the next one", () =>
+  it.effect("runs while memory is short, and leaves the warning in the thread it started", () =>
     withApp(({ projectId, jobs }) =>
       Effect.gen(function* () {
         const routine = yield* createRoutine(projectId)
-        isShortOnMemory = true
-        yield* fireDueSlot(jobs, routine.id).pipe(Effect.ensuring(Effect.sync(() => (isShortOnMemory = false))))
-        expect(yield* runsOf(routine.id)).toMatchObject([
-          { status: "skipped", threadId: null, error: expect.stringContaining("of memory free") },
+        lowMemory = 3 * 1024 ** 3
+        yield* fireDueSlot(jobs, routine.id).pipe(Effect.ensuring(Effect.sync(() => (lowMemory = null))))
+        const [run] = yield* runsOf(routine.id)
+        expect(run).toMatchObject({ status: "started", error: null })
+        const runner = yield* AgentRunner.AgentRunner
+        yield* finished(run!.threadId)
+        const { messages } = yield* runner.transcript(run!.threadId!)
+        expect(messages.map(({ role }) => role)).toEqual(["user", "assistant", "assistant"])
+        expect(messages[1]?.parts).toEqual([
+          {
+            type: "text",
+            text: "This machine is low on memory, with 3.0 GB free. This thread may be slow or get stopped.",
+            lowMemory: { availableBytes: 3 * 1024 ** 3 },
+          },
         ])
-        expect(yield* Threads.Threads.use((threads) => threads.list)).toEqual([])
-        yield* fireDueSlot(jobs, routine.id)
-        expect((yield* runsOf(routine.id)).map(({ status }) => status).toSorted()).toEqual(["skipped", "started"])
       }),
     ),
   )

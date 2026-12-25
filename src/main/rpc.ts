@@ -9,7 +9,8 @@ import { AgentError } from "./agents/provider.ts"
 import { compactMessage, previewTranscriptMessage, transcriptPage } from "../shared/compactTranscript.ts"
 import { compactSubagentWork, previewSubagentWork } from "../shared/subagents.ts"
 import { currentTodos } from "../shared/todos.ts"
-import { isSwitchedOff } from "../shared/domain.ts"
+import { isSwitchedOff, isWiderAccess } from "../shared/domain.ts"
+import { stoppedSince } from "../shared/threadLifecycle.ts"
 import type {
   NativeNotification,
   NotificationPermission,
@@ -38,7 +39,17 @@ import { ArtifactInspector } from "./services/ArtifactInspector.ts"
 import { Artifacts } from "./services/Artifacts.ts"
 import { Attachments } from "./services/Attachments.ts"
 import { Browser } from "./services/Browser.ts"
-import { NotFoundError, UnknownRootError } from "./services/errors.ts"
+import { FileReceiver } from "./services/FileReceiver.ts"
+import { FileSender } from "./services/FileSender.ts"
+import {
+  NotFoundError,
+  ThreadAccessError,
+  ThreadArchivedError,
+  ThreadResetError,
+  ThreadStoppedError,
+  UnknownRootError,
+} from "./services/errors.ts"
+import { Messages } from "./services/Messages.ts"
 import { ClientSettings } from "./services/ClientSettings.ts"
 import { Placement } from "./services/sandboxes/Placement.ts"
 import { Sandboxes } from "./services/sandboxes/Sandboxes.ts"
@@ -65,6 +76,7 @@ import { RemoteAccess } from "./remote/access.ts"
 import { Relay } from "./remote/relay.ts"
 import { BotConnectors } from "./services/BotConnectors.ts"
 import { Bots } from "./services/Bots.ts"
+import { Deliveries } from "./services/Deliveries.ts"
 import { Projects } from "./services/Projects.ts"
 import { PullRequestGuides } from "./services/PullRequestGuides.ts"
 import { PullRequests } from "./services/PullRequests.ts"
@@ -85,6 +97,8 @@ import { callHub } from "./services/devices/hub.ts"
 import { Worktrees } from "./services/Worktrees.ts"
 
 export type AppServices =
+  | Deliveries
+  | Messages
   | AgentAccounts
   | Bots
   | BotConnectors
@@ -121,6 +135,8 @@ export type AppServices =
   | SourceControl
   | Linear
   | Files
+  | FileReceiver
+  | FileSender
   | Favicons
   | Updates
   | RemoteAccess
@@ -214,6 +230,13 @@ const rememberWorkspaceMode = (threadId: string, mode: WorkspaceChoice["mode"]) 
       : Effect.void
   })
 
+const warnBeforeFirstTurn = (thread: Thread) =>
+  Effect.gen(function* () {
+    if (thread.sideOf !== null || (yield* Threads.use((threads) => threads.started(thread.id)))) return
+    const lowMemory = yield* Placement.use((placement) => placement.lowMemoryAtSend(thread))
+    yield* AgentRunner.use((runner) => runner.warnLowMemory(thread.id, lowMemory))
+  })
+
 const knownRoot = (root: string) =>
   Effect.gen(function* () {
     const projects = yield* Projects.use((service) => service.list)
@@ -241,6 +264,85 @@ const closeTerminals = (threadId: string) => Terminals.use((terminals) => termin
 
 const startGuideForHead = (detail: PullRequestDetail) =>
   codeHostOfUrl(detail.url) === "github" ? PullRequestGuides.use((guides) => guides.ensure(detail)) : Effect.void
+
+const userWrote = (threadId: string, by?: string) =>
+  Effect.gen(function* () {
+    if (by !== undefined) return
+    yield* PullRequests.use((pullRequests) => pullRequests.resetCi(threadId))
+    const { projectId } = yield* Threads.use((threads) => threads.get(threadId))
+    yield* Projects.use((projects) => projects.resetPeerCount(projectId))
+  })
+
+const reopen = (thread: Thread) =>
+  thread.status === "archived"
+    ? Effect.flatMap(
+        Threads.use((threads) => threads.unarchive(thread.id)),
+        announceThread,
+      )
+    : Effect.void
+
+const prepareSend = (threadId: string, workspace: WorkspaceChoice | undefined) =>
+  Effect.gen(function* () {
+    const remember = yield* rememberWorkspaceMode(threadId, workspace?.mode ?? "local")
+    const current = yield* Threads.use((threads) => threads.get(threadId))
+    yield* warnBeforeFirstTurn(current)
+    yield* reopen(current)
+    return remember
+  })
+
+const sendMessage = ({ threadId, prompt, attachments = [], workspace, by }: RpcRequest<"threads.send">) =>
+  Effect.gen(function* () {
+    yield* userWrote(threadId, by)
+    const remember = yield* prepareSend(threadId, workspace)
+    yield* AgentRunner.use((runner) => runner.send(threadId, prompt, attachments, { workspace }))
+    yield* remember
+  })
+
+const acceptMessage = (message: RpcRequest<"threads.deliver">) =>
+  Effect.gen(function* () {
+    const { id, threadId, text, seen } = message
+    const messages = yield* Messages
+    const threads = yield* Threads
+    const deliveries = yield* Deliveries
+    const refusal = Effect.gen(function* () {
+      const thread = yield* threads.get(threadId)
+      const { status, accessMode } = thread
+      if (!message.reopen && status === "archived") return new ThreadArchivedError({ id: threadId })
+      if (!message.reopen && seen !== null && !(yield* messages.hasUpTo(threadId, seen)))
+        return new ThreadResetError({ id: threadId })
+      if (deliveries.isStopped(id) || stoppedSince(thread, message.stop))
+        return new ThreadStoppedError({ id: threadId })
+      return isWiderAccess(accessMode, message.access) ? new ThreadAccessError({ id: threadId }) : null
+    })
+    const refused = yield* refusal
+    if (refused !== null) return yield* refused
+    const when = refusal.pipe(
+      Effect.map((reason) => reason === null),
+      Effect.catchTag("NotFoundError", () => Effect.succeed(false)),
+    )
+    const staged = yield* Effect.forEach(message.files, (file) =>
+      Attachments.use((service) => service.stage(threadId, file)),
+    )
+    const attachments = [...message.attachments, ...staged]
+    const runner = yield* AgentRunner
+    const thread = yield* threads.get(threadId)
+    const busy = yield* runner.isBusy(threadId)
+    const started = yield* threads.started(threadId)
+    const starts = !busy && !started
+    const workspace = starts && thread.worktreeId === null ? message.workspace : undefined
+    const refusedSince = yield* refusal
+    if (refusedSince !== null) return yield* refusedSince
+    const remember = starts ? yield* prepareSend(threadId, workspace) : Effect.void
+    if (!starts) yield* reopen(thread)
+    const accepted = yield* busy && started && message.steer
+      ? runner.steerWhen({ threadId, text, attachments, messageId: id, when, orQueue: true })
+      : runner.queue(threadId, text, attachments, { messageId: id, when, workspace })
+    if (!accepted) return yield* (yield* refusal) ?? new ThreadResetError({ id: threadId })
+    yield* userWrote(threadId, message.by).pipe(
+      Effect.catch((error) => Effect.logWarning("could not reset the counts for a delivered message", error)),
+    )
+    yield* remember
+  })
 
 const handlers: Handlers = {
   "browser.open": (input) => Browser.use((browser) => browser.open(input)),
@@ -306,7 +408,6 @@ const handlers: Handlers = {
     projectBrief,
   }) =>
     Effect.gen(function* () {
-      yield* Placement.use((placement) => placement.requireMemory(projectId))
       const provider = chosenProvider ?? (yield* newThreadProvider)
       const defaults =
         model === undefined ? yield* newThreadOptions(provider) : { model, effort: undefined, fastMode: undefined }
@@ -413,11 +514,10 @@ const handlers: Handlers = {
   "threads.changes": ({ threadId, scope }) => Threads.use((threads) => threads.changes(threadId, scope)),
   "threads.undoTurn": ({ threadId }) => Threads.use((threads) => threads.undoTurn(threadId)),
   "threads.rewind": (input) => AgentRunner.use((runner) => runner.rewind(input)),
+  "threads.reset": ({ threadId }) => AgentRunner.use((runner) => runner.reset(threadId)),
   "threads.race": (input) =>
     Threads.use((threads) => threads.get(input.threadId)).pipe(
-      Effect.flatMap((thread) =>
-        Placement.use((placement) => placement.admitDraft(thread, 1 + input.contenders.length)),
-      ),
+      Effect.flatMap(warnBeforeFirstTurn),
       Effect.andThen(AgentRunner.use((runner) => runner.race(input))),
     ),
   "threads.pickRaceWinner": ({ threadId }) => AgentRunner.use((runner) => runner.pickRaceWinner(threadId)),
@@ -593,7 +693,7 @@ const handlers: Handlers = {
   "fs.list": ({ root, path }) => Files.use((files) => files.list(root, path)),
   "fs.read": ({ root, path }) => Files.use((files) => files.read(root, path)),
   "fs.preview": ({ root, path }) => Files.use((files) => files.preview(root, path)),
-  "fs.readChunk": ({ root, path, offset }) => Files.use((files) => files.readChunk(root, path, offset)),
+  "fs.readChunk": ({ root, path, offset, length }) => Files.use((files) => files.readChunk(root, path, offset, length)),
   "fs.write": ({ root, path, content, expected }) => Files.use((files) => files.write(root, path, content, expected)),
   "fs.create": ({ root, path, kind }) => Files.use((files) => files.create(root, path, kind)),
   "fs.rename": ({ root, from, to }) => Files.use((files) => files.rename(root, from, to)),
@@ -618,39 +718,49 @@ const handlers: Handlers = {
   "threads.todos": ({ threadId }) =>
     AgentRunner.use((runner) => runner.transcript(threadId)).pipe(Effect.map(({ messages }) => currentTodos(messages))),
   "threads.toolOutput": (input) => AgentRunner.use((runner) => runner.toolOutput(input)),
-  "threads.send": ({ threadId, prompt, attachments = [], workspace }) =>
-    Effect.gen(function* () {
-      const remember = yield* rememberWorkspaceMode(threadId, workspace?.mode ?? "local")
-      const current = yield* Threads.use((threads) => threads.get(threadId))
-      yield* Placement.use((placement) => placement.admitDraft(current))
-      if (current.status === "archived") {
-        const thread = yield* Threads.use((threads) => threads.unarchive(threadId))
-        yield* Events.use((events) => events.publish({ type: "thread.updated", thread }))
-      }
-      yield* AgentRunner.use((runner) => runner.send(threadId, prompt, attachments, { workspace }))
-      yield* remember
-    }),
+  "threads.send": (input) => sendMessage(input),
+  "threads.deliver": (input) => Deliveries.use((deliveries) => deliveries.once(input, acceptMessage(input))),
   "threads.place": (input) => Placement.use((placement) => placement.place(input)),
-  "threads.steer": ({ threadId, text, attachments = [] }) =>
-    AgentRunner.use((runner) => runner.steer(threadId, text, attachments)),
-  "threads.queue": ({ threadId, text, attachments = [] }) =>
-    AgentRunner.use((runner) => runner.queue(threadId, text, attachments)),
+  "threads.steer": ({ threadId, text, attachments = [], by }) =>
+    Effect.gen(function* () {
+      yield* userWrote(threadId, by)
+      yield* warnBeforeFirstTurn(yield* Threads.use((threads) => threads.get(threadId)))
+      yield* AgentRunner.use((runner) => runner.steer(threadId, text, attachments))
+    }),
+  "threads.queue": ({ threadId, text, attachments = [], by }) =>
+    Effect.andThen(
+      userWrote(threadId, by),
+      AgentRunner.use((runner) => Effect.asVoid(runner.queue(threadId, text, attachments))),
+    ),
   "threads.unqueue": ({ threadId, id }) => AgentRunner.use((runner) => runner.unqueue(threadId, id)),
   "threads.schedule": ({ threadId, text, attachments = [], workspace, sendAt }) =>
-    AgentRunner.use((runner) => runner.schedule({ threadId, text, attachments, workspace, sendAt })),
+    Effect.andThen(
+      userWrote(threadId),
+      AgentRunner.use((runner) => runner.schedule({ threadId, text, attachments, workspace, sendAt })),
+    ),
   "threads.reschedule": ({ threadId, id, sendAt }) =>
     AgentRunner.use((runner) => runner.reschedule(threadId, id, sendAt)),
   "threads.unschedule": ({ threadId, id }) => AgentRunner.use((runner) => runner.unschedule(threadId, id)),
-  "threads.interrupt": ({ threadId }) => AgentRunner.use((runner) => runner.interrupt(threadId)),
+  "threads.interrupt": ({ threadId, by }) =>
+    Effect.gen(function* () {
+      if (by === undefined) yield* Deliveries.use((deliveries) => deliveries.stop(threadId))
+      yield* AgentRunner.use((runner) => runner.interrupt(threadId, by))
+    }),
   "threads.warm": ({ threadId }) => AgentRunner.use((runner) => runner.warm(threadId)),
   "threads.reveal": ({ threadId }) => Events.use((events) => events.publish({ type: "thread.reveal", threadId })),
   "approvals.respond": ({ requestId, decision, note }, _, byUser) =>
     AgentRunner.use((runner) => runner.respondApproval(requestId, decision, note, byUser)),
-  "questions.respond": ({ requestId, answers }) =>
-    AgentRunner.use((runner) => runner.respondQuestion(requestId, answers)),
+  "questions.respond": ({ requestId, answers, by }) =>
+    Effect.gen(function* () {
+      const runner = yield* AgentRunner
+      const threadId = yield* runner.askedIn(requestId)
+      const isAnswered = Object.values(answers).some((given) => given.length > 0)
+      if (threadId !== null && isAnswered) yield* userWrote(threadId, by)
+      return (yield* runner.respondQuestion(requestId, answers)) ? undefined : ("stale" as const)
+    }),
   "secrets.respond": ({ requestId, value }) => AgentRunner.use((runner) => runner.respondSecret(requestId, value)),
   "secrets.attach": ({ threadId, name, value }) =>
-    AgentRunner.use((runner) => Effect.asVoid(runner.saveSecret(threadId, name, value))),
+    AgentRunner.use((runner) => runner.saveSecret(threadId, name, value)),
 
   "secrets.has": ({ name }) => Secrets.use((secrets) => secrets.has(name)),
   "secrets.storage": () => Secrets.use((secrets) => Effect.succeed(secrets.backend)),
@@ -799,6 +909,16 @@ const handlers: Handlers = {
   "attachments.stage": ({ threadId, source }) => Attachments.use((attachments) => attachments.stage(threadId, source)),
   "attachments.read": ({ path }) => Attachments.use((attachments) => attachments.read(path)),
   "dialog.pickFiles": (_, desktop) => desktop?.pickFiles ?? Effect.succeed([]),
+
+  "files.receive.begin": (input) => FileReceiver.use((receiver) => receiver.begin(input)),
+  "files.receive.chunk": (input) => FileReceiver.use((receiver) => receiver.chunk(input)),
+  "files.receive.end": (input) => FileReceiver.use((receiver) => receiver.end(input)),
+  "files.receive.cancel": ({ id }) => FileReceiver.use((receiver) => receiver.cancel(id)),
+  "fileTransfers.list": () => FileSender.use((sender) => sender.list),
+  "fileTransfers.start": (input) => FileSender.use((sender) => sender.start(input)),
+  "fileTransfers.retry": ({ id }) => FileSender.use((sender) => sender.retry(id)),
+  "fileTransfers.cancel": ({ id }) => FileSender.use((sender) => sender.cancel(id)),
+  "fileTransfers.dismiss": ({ id }) => FileSender.use((sender) => sender.dismiss(id)),
 
   "routines.list": () => Routines.use((routines) => routines.list),
   "bots.connectors": ({ projectId }) => BotConnectors.use((connectors) => connectors.list(projectId)),

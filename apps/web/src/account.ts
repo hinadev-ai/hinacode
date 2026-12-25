@@ -1,4 +1,5 @@
 import { Option, Schema } from "effect"
+import { clearOutbox } from "@/lib/outboxStore.ts"
 import { m } from "@/paraglide/messages.js"
 import { type Clerk, loadClerk } from "./clerk.ts"
 import { type RelayMachine, RelayMachineList } from "../../../src/shared/relayMachines.ts"
@@ -34,6 +35,14 @@ export const renameMachine = (environmentId: string, name: string) =>
 export const withLocalNames = (machines: ReadonlyArray<RelayMachine>) => {
   const names = machineNames()
   return machines.map((machine) => ({ ...machine, name: names[machine.environmentId] ?? machine.name }))
+}
+
+const OUTBOX_OWNER_KEY = "hinacode.outboxOwner"
+
+const claimOutbox = async (userId: string) => {
+  if (localStorage.getItem(OUTBOX_OWNER_KEY) === userId) return
+  await clearOutbox()
+  localStorage.setItem(OUTBOX_OWNER_KEY, userId)
 }
 
 const SIGNED_OUT_KEY = "hinacode.signedOut"
@@ -135,7 +144,14 @@ const signInWithClerk = async (serviceUrl: string, clerk: Clerk): Promise<Approv
     forgetAccount()
   }
   const sessionToken = await clerk.session?.getToken().catch(() => null)
-  if (!sessionToken) return { _tag: "failed", message: m.web_sign_in_unavailable() }
+  const userId = clerk.user?.id
+  if (!sessionToken || userId === undefined) return { _tag: "failed", message: m.web_sign_in_unavailable() }
+  try {
+    await claimOutbox(userId)
+  } catch (cause) {
+    console.error("Could not clear another account's waiting messages", cause)
+    return { _tag: "failed", message: m.web_sign_in_unavailable() }
+  }
   return createDevice(serviceUrl, sessionToken)
 }
 
@@ -196,6 +212,7 @@ const endDevice = async (account: RelayAccount) => {
     method: "DELETE",
     headers: { Authorization: `Bearer ${account.credential}` },
   }).catch(() => undefined)
+  await clearOutbox().catch((cause: unknown) => console.error("Could not clear waiting messages", cause))
   forgetAccount()
 }
 

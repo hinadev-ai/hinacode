@@ -340,7 +340,7 @@ describe("Transport", () => {
       await vi.advanceTimersByTimeAsync(0)
       expect(latest().calls()).toEqual([])
       expect(send.error).toMatchObject({ tag: "Timeout", message: MESSAGES.notSent })
-      expect(read.error).toMatchObject({ tag: "Timeout", message: MESSAGES.notSent })
+      expect(read.error).toMatchObject({ tag: "Timeout", message: MESSAGES.notConnected })
     })
 
     it("counts earlier outages when a late ready arrives", async () => {

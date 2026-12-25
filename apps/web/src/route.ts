@@ -103,7 +103,7 @@ export const makeRoute = ({
     const where = routes[method]
     const owned = where.to === "owner" ? payloadId(payload, where.key) : undefined
     const target =
-      where.to === "named"
+      where.to === "named" || where.to === "all"
         ? environment
         : where.to === "owner" && owned !== undefined
           ? owners.owner(where.entity, owned)

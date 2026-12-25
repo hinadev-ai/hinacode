@@ -70,3 +70,13 @@ test("omits cloud sandbox guidance when sandboxes are not enabled", () => {
   const cloudWorker = projectInstructions({ role: "thread", brief, inCloudSandbox: true })
   expect(cloudWorker).toContain("cloud sandbox")
 })
+
+test.each([false, true])(
+  "asks a project's thread to say what it did not check (cloud sandbox: %s)",
+  (inCloudSandbox) => {
+    const brief = { name: "Launch", instructions: null, memory: null }
+    expect(projectInstructions({ role: "thread", brief, inCloudSandbox })).toContain(
+      "Say what you did not check and why",
+    )
+  },
+)

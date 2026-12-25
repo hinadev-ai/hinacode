@@ -19,6 +19,7 @@ import {
 import { PickedDeviceElement } from "./device.ts"
 import { parsePullRequestSelector, PullRequestSelector } from "./github.ts"
 import { UsageLimit } from "./limits.ts"
+import { sendsToProject } from "./peerMessage.ts"
 import { EntrySource } from "./relayMachines.ts"
 
 export const Timestamp = Schema.String
@@ -75,6 +76,7 @@ export const Project = Schema.Struct({
   actions: Schema.Array(ProjectAction).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   folderIds: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   paused: Schema.optional(Schema.Boolean),
+  peerMessages: Schema.optional(Schema.Boolean),
   placement: Schema.optional(Schema.NullOr(ProjectPlacement)),
   threadModel: Schema.optional(Schema.NullOr(ProjectThreadModel)),
   archivedAt: Schema.optional(Schema.NullOr(Timestamp)),
@@ -278,6 +280,7 @@ export const CheckRun = Schema.Struct({
   name: Schema.String,
   status: CheckRunStatus,
   url: Schema.NullOr(Schema.String),
+  cancelled: Schema.optional(Schema.Boolean),
 })
 export type CheckRun = typeof CheckRun.Type
 
@@ -568,6 +571,9 @@ export const isThreadPutAway = (thread: {
 export const AccessMode = Schema.Literals(["supervised", "auto", "full"])
 export type AccessMode = typeof AccessMode.Type
 
+export const isWiderAccess = (mode: AccessMode, than: AccessMode) =>
+  AccessMode.literals.indexOf(mode) > AccessMode.literals.indexOf(than)
+
 export const narrowerAccess = (a: AccessMode, b: AccessMode) =>
   AccessMode.literals.indexOf(a) < AccessMode.literals.indexOf(b) ? a : b
 
@@ -613,6 +619,16 @@ export const ScheduledMessage = Schema.Struct({
 })
 export type ScheduledMessage = typeof ScheduledMessage.Type
 
+export const StopReason = Schema.Literals(["finished", "failed", "limited", "interrupted", "stopped", "waiting"])
+export type StopReason = typeof StopReason.Type
+
+export const LastStop = Schema.Struct({
+  seq: Schema.Int,
+  reason: Schema.NullOr(StopReason),
+  askedBy: Schema.NullOr(Schema.String),
+})
+export type LastStop = typeof LastStop.Type
+
 export const Thread = Schema.Struct({
   id: Schema.String,
   projectId: Schema.String,
@@ -636,6 +652,7 @@ export const Thread = Schema.Struct({
   snoozedUntil: Schema.NullOr(Timestamp).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   settledAt: Schema.NullOr(Timestamp).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   turnEndedAt: Schema.NullOr(Timestamp).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  lastStop: Schema.optional(Schema.NullOr(LastStop)),
   queue: Schema.Array(QueuedMessage),
   scheduled: Schema.Array(ScheduledMessage).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   ownerProjectId: Schema.optional(Schema.NullOr(Schema.String)),
@@ -646,8 +663,15 @@ export const Thread = Schema.Struct({
 })
 export type Thread = typeof Thread.Type
 
+export const ThreadReset = Schema.Struct({ thread: Thread, archived: Schema.NullOr(Thread) })
+export type ThreadReset = typeof ThreadReset.Type
+
 export const MessagePart = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("text"), text: Schema.String }),
+  Schema.Struct({
+    type: Schema.Literal("text"),
+    text: Schema.String,
+    lowMemory: Schema.optionalKey(Schema.Struct({ availableBytes: Schema.Number })),
+  }),
   Schema.Struct({ type: Schema.Literal("reasoning"), text: Schema.String }),
   Schema.Struct({
     type: Schema.Literal("tool_call"),
@@ -718,7 +742,8 @@ export const rendersAsCard = (call: {
   createsThread(call) ||
   rewritesInstructions(call) ||
   handsOverVm(call) ||
-  savesRoutine(call)
+  savesRoutine(call) ||
+  sendsToProject(call)
 
 const MessageRole = Schema.Literals(["user", "assistant"])
 type MessageRole = typeof MessageRole.Type
@@ -1420,6 +1445,27 @@ export const PullRequestWatchSnapshot = Schema.Struct({
 })
 export type PullRequestWatchSnapshot = typeof PullRequestWatchSnapshot.Type
 
+const ToldCheck = Schema.Struct({
+  name: Schema.String,
+  url: Schema.NullOr(Schema.String),
+  over: Schema.optional(Schema.Boolean),
+})
+
+export const CiRounds = Schema.Struct({
+  failed: Schema.Int,
+  head: Schema.NullOr(Schema.String),
+  told: Schema.Array(ToldCheck),
+  askedRerun: Schema.optional(Schema.String),
+})
+export type CiRounds = typeof CiRounds.Type
+
+export const PullRequestAlert = Schema.Struct({
+  url: Schema.String,
+  reason: Schema.Literals(["ciLimit", "capped", "unreadable"]),
+  check: Schema.NullOr(Schema.String),
+})
+export type PullRequestAlert = typeof PullRequestAlert.Type
+
 export const PullRequestWatch = Schema.Struct({
   generation: Schema.String,
   events: Schema.Array(WatchEventKind),
@@ -1428,6 +1474,7 @@ export const PullRequestWatch = Schema.Struct({
   failures: Schema.Int,
   lastPolledAt: Schema.NullOr(Timestamp),
   lastWokeAt: Schema.NullOr(Timestamp),
+  ci: Schema.optional(CiRounds),
 })
 export type PullRequestWatch = typeof PullRequestWatch.Type
 
@@ -1540,6 +1587,7 @@ export type RoutineRun = typeof RoutineRun.Type
 export const Routine = Schema.Struct({
   id: Schema.String,
   projectId: Schema.String,
+  ownerProjectId: Schema.optional(Schema.NullOr(Schema.String)),
   name: Schema.String,
   enabled: Schema.Boolean,
   prompt: Schema.String,

@@ -4,6 +4,7 @@ import { routes } from "../../shared/routes.ts"
 import { type AppServices, type DesktopCalls, dispatch, type HandlerError, RpcCall } from "../rpc.ts"
 import { inlineSource } from "../services/Attachments.ts"
 import { Environments } from "../services/Environments.ts"
+import { RemoteAccess } from "../remote/access.ts"
 import { deviceHub, forwardToHub } from "../services/devices/hub.ts"
 import { Threads } from "../services/Threads.ts"
 
@@ -60,7 +61,7 @@ export const route = (raw: unknown, desktop: DesktopCalls | null) =>
     const where = routes[method]
     const owned = where.to === "owner" ? payloadId(payload, where.key) : undefined
     const owner = where.to === "owner" && owned !== undefined ? environments.owner(where.entity, owned) : undefined
-    const target = where.to === "named" ? environment : owner
+    const target = where.to === "named" || where.to === "all" ? environment : owner
     if (target !== undefined) {
       return yield* inlineLocalFile(method, payload).pipe(
         Effect.flatMap((forwarded) =>
@@ -84,6 +85,7 @@ export const answerAsksLayer = Layer.effectDiscard(
   Effect.gen(function* () {
     const services = yield* Effect.context<AppServices | Environments>()
     const environments = yield* Environments
+    const { identity } = yield* RemoteAccess
     yield* environments.answerAsks((call) =>
       call.method === "threads.update" && changesAccess(call.payload)
         ? Effect.succeed({
@@ -93,7 +95,9 @@ export const answerAsksLayer = Layer.effectDiscard(
                 "Only a machine paired with that thread's machine can change its access. Try it from the desktop.",
             },
           })
-        : route(call, null).pipe(Effect.provideContext(services)),
+        : route({ ...call, environment: call.machine === identity.id ? undefined : call.machine }, null).pipe(
+            Effect.provideContext(services),
+          ),
     )
   }),
 )

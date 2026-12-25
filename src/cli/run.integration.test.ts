@@ -84,7 +84,7 @@ const scripted = (id: AgentProvider["id"]): AgentProvider => ({
   interrupt: () => Effect.void,
   respondApproval: (requestId) =>
     Effect.as(Deferred.succeed(answered.get(requestId) ?? Deferred.makeUnsafe<void>(), undefined), true),
-  respondQuestion: () => Effect.void,
+  respondQuestion: () => Effect.succeed(true),
   setAccessMode: () => Effect.void,
 })
 

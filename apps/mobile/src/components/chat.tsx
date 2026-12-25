@@ -12,6 +12,7 @@ import {
   spawnsSubagent,
   type Thread,
 } from "@shared/domain.ts"
+import { lowMemoryOf } from "@shared/turns.ts"
 import { useFocusEffect } from "expo-router"
 import { type ReactNode, type Ref, type RefObject, startTransition, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react"
 import {
@@ -28,12 +29,13 @@ import {
 } from "react-native"
 import Animated, { useReducedMotion } from "react-native-reanimated"
 import { ArtifactCard } from "@/components/artifact-card"
-import { AttachmentView } from "@/components/attachment-view"
+import { AttachmentView, formatBytes } from "@/components/attachment-view"
 import { Flash } from "@/components/flash"
 import { Composer } from "@/components/composer"
 import { GlassFill, liquidGlass } from "@/components/glass"
 import { Icon } from "@/components/icon"
 import { Markdown } from "@/components/markdown"
+import { OutboxList } from "@/components/outbox-list"
 import { MessageMenu } from "@/components/message-menu"
 import { FadeIn, LiveDot, PressableScale, Pulse, Rotate } from "@/components/motion"
 import { ActivityTray } from "@/components/activity-tray"
@@ -442,6 +444,7 @@ export function Chat({
           </ScrollView>
         )}
         <ActivityTray thread={thread} />
+        <OutboxList thread={thread} />
         <QueueList thread={thread} />
         <Composer thread={thread} />
       </View>
@@ -654,6 +657,12 @@ function MessageView({
   revealQuery: string | undefined
   waitingOnUser: boolean
 }) {
+  const lowMemory = lowMemoryOf(message)
+  if (lowMemory !== null) {
+    return (
+      <Notice tone="attention" text={copy("mobile_chat_low_memory", { free: formatBytes(lowMemory.availableBytes) })} />
+    )
+  }
   if (message.role !== "user") {
     return (
       <AssistantMessage

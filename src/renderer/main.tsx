@@ -19,7 +19,7 @@ import { terminalExited, writeTerminal } from "./lib/terminalScreens.ts"
 import { useClientSettings } from "./lib/settings.ts"
 import { windowRole } from "./lib/windowEntry.ts"
 import { inBrowser } from "./lib/runtime.ts"
-import { notifyThreadEvent, recordUnseenOutcome } from "./lib/threadNotifications.ts"
+import { notifyPullRequestAlert, notifyThreadEvent, recordUnseenOutcome } from "./lib/threadNotifications.ts"
 import { notifyDevicesChanged } from "./lib/deviceNotifications.ts"
 import { m } from "./paraglide/messages.js"
 import { router } from "./router.tsx"
@@ -32,6 +32,7 @@ import { useActivity } from "./stores/activity.ts"
 import { reloadThreadDraft, useDrafts } from "./stores/drafts.ts"
 import { useLocale } from "./stores/locale.ts"
 import { useMessages } from "./stores/messages.ts"
+import { loadMachines, machineChanged, startOutbox } from "./stores/outbox.ts"
 import { usePullRequestGuides } from "./stores/pullRequestGuides.ts"
 import { loadAllPullRequestsAtom, usePullRequests } from "./stores/pullRequests.ts"
 import { useSubagents } from "./stores/subagents.ts"
@@ -55,6 +56,8 @@ const setupNoticeMessage = {
   restoreFailed: m.panel_restore_failed,
 } satisfies Record<SetupNotice, (inputs: { branch: string }) => string>
 
+const mounted = Promise.withResolvers<void>()
+
 function App() {
   const locale = useLocale((state) => state.locale)
   const { appearance } = useClientSettings()
@@ -67,6 +70,7 @@ function App() {
   useLayoutEffect(() => {
     void callPromise("app.ready", undefined)
   }, [])
+  useEffect(() => mounted.resolve(), [])
   // FIXME: Paraglide messages read the locale when called, so the tree remounts on locale change
   return (
     <LazyMotion features={domMax}>
@@ -114,7 +118,10 @@ onPushEvent((event) => {
     }
     case "message.created":
     case "message.updated":
+      return useMessages.getState().receive(event)
     case "transcript.truncated":
+      useActivity.getState().forget(event.threadId)
+      useUnseen.getState().clear(event.threadId)
       return useMessages.getState().receive(event)
     case "transcript.lost":
       return void useMessages.getState().reload(event.threadId)
@@ -134,8 +141,12 @@ onPushEvent((event) => {
       return useWorktrees.getState().appendSetupLog(event.id, event.chunk)
     case "worktree.setupNotice":
       return toast.warning(setupNoticeMessage[event.notice]({ branch: event.branch }))
-    case "thread.pullRequests":
-      return usePullRequests.getState().replace(event.threadId, event.links)
+    case "thread.pullRequests": {
+      usePullRequests.getState().replace(event.threadId, event.links)
+      if (event.alert === undefined || !ownsThread(event.threadId)) return
+      const settings = AsyncResult.getOrElse(registry.get(clientSettingsAtom), () => null)
+      return settings && notifyPullRequestAlert(event.threadId, event.alert, settings.notifications)
+    }
     case "thread.reveal":
       if (windowRole.kind !== "main") return
       if (!ownsThread(event.threadId)) return void callPromise("windows.openThread", { threadId: event.threadId })
@@ -144,8 +155,9 @@ onPushEvent((event) => {
     case "artifact.opened":
       return void revealArtifact(event.threadId, event.id)
     case "notification.reply":
-      if (!ownsThread(event.threadId)) return
-      return void handleNotificationReply(event.threadId, event.reply, event.questionId)
+      return void mounted.promise.then(() =>
+        ownsThread(event.threadId) ? handleNotificationReply(event.threadId, event.reply, event.questionId) : undefined,
+      )
     case "notification.action":
       if (!ownsThread(event.threadId)) return
       return handleNotificationAction(event.threadId, event.actionIndex)
@@ -166,6 +178,7 @@ onPushEvent((event) => {
     case "terminal.updated":
       return useTerminals.getState().replaceSession(event.session)
     case "environment.status":
+      if (windowRole.kind !== "pullRequest") machineChanged(event.id, event.status)
       if (event.status !== "connected") return
       registry.refresh(projectsAtom)
       registry.refresh(loadAllPullRequestsAtom)
@@ -174,6 +187,8 @@ onPushEvent((event) => {
       reattachTerminals(event.id)
       return void loadLists()
     case "environments.changed":
+      if (windowRole.kind !== "pullRequest")
+        loadMachines().catch((cause: unknown) => console.error("Could not list machines", cause))
       registry.refresh(projectsAtom)
       return void loadLists()
     case "projects.changed":
@@ -231,6 +246,8 @@ const reattachTerminals = (environmentId: string) => {
     if (onCloud(threadId)) for (const session of terminals.sessions) void attach(session.id)
   }
 }
+
+if (windowRole.kind !== "pullRequest") startOutbox()
 
 const [settings] = await Promise.all([
   Effect.runPromise(AtomRegistry.getResult(registry, clientSettingsAtom)),

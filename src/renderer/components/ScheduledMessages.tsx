@@ -2,6 +2,7 @@ import { useAutoAnimate } from "@formkit/auto-animate/react"
 import { startTransition, useState, useTransition } from "react"
 import { checkoutRef, type ScheduledMessage, type Thread, toCheckoutTarget } from "../../shared/domain.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
+import { stageLocalFiles } from "../lib/localFiles.ts"
 import { promptWithComments } from "../lib/lineComments.ts"
 import { promptWithQuotes } from "../lib/replyQuote.ts"
 import { listMotion } from "../lib/listMotion.ts"
@@ -88,16 +89,18 @@ export function ScheduleButton({
         : undefined
     onError(null)
     startScheduling(async () => {
-      await callPromise("threads.schedule", {
-        threadId: thread.id,
-        text: promptWithComments(promptWithQuotes(sent.text, sent.quotes), sent.comments),
-        attachments: sent.attachments,
-        workspace,
-        sendAt: at.toISOString(),
-      }).catch((cause: unknown) => {
+      try {
+        await callPromise("threads.schedule", {
+          threadId: thread.id,
+          text: promptWithComments(promptWithQuotes(sent.text, sent.quotes), sent.comments),
+          attachments: await stageLocalFiles(thread.id, sent.attachments),
+          workspace,
+          sendAt: at.toISOString(),
+        })
+      } catch (cause) {
         useDrafts.getState().restore(thread.id, sent)
         onError(errorMessage(cause))
-      })
+      }
     })
   }
 

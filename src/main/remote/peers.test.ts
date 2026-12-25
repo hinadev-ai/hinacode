@@ -18,7 +18,7 @@ const askThroughHub = <A>(
   ask: (peers: typeof Peers.Service) => A,
 ) =>
   Peers.use((peers) => {
-    const hub = peers.join((frame) => hub.answer(frame.id, answer))
+    const hub = peers.join((frame) => hub.answer(frame.id, answer), false)
     return ask(peers) as Effect.Effect<unknown, { message: string }>
   }).pipe(Effect.provide(Layer.provide(layer, cloud)), Effect.runPromise)
 
@@ -59,4 +59,29 @@ test("answering an approval never goes through the hub", async () => {
     peers.ask("approvals.respond", { requestId: "elsewhere", decision: "allow" }),
   )
   await expect(respond).rejects.toThrow("Only a machine paired")
+})
+
+test("a transfer stays with the desktop it started through, and ends when that one leaves", async () => {
+  const asked: Array<string> = []
+  const outcome = await Peers.use((peers) =>
+    Effect.gen(function* () {
+      const joinAs = (name: string, deliversFiles: boolean) => {
+        const hub = peers.join((frame) => {
+          asked.push(`${name} ${frame.method} for ${frame.machine}`)
+          hub.answer(frame.id, { result: null })
+        }, deliversFiles)
+        return hub
+      }
+      joinAs("old", false)
+      expect(peers.courier()).toBeUndefined()
+      const first = joinAs("first", true)
+      const courier = peers.courier()!
+      joinAs("second", true)
+      yield* courier.deliver("studio", "files.receive.cancel", { id: "1" })
+      first.leave()
+      return yield* courier.deliver("studio", "files.receive.cancel", { id: "1" })
+    }),
+  ).pipe(Effect.provide(Layer.provide(layer, cloud)), Effect.runPromise)
+  expect(asked).toStrictEqual(["first files.receive.cancel for studio"])
+  expect(outcome).toMatchObject({ error: { tag: "HubGone" } })
 })

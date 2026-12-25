@@ -107,6 +107,16 @@ describe("Claude session approvals", () => {
     expect(next.result.behavior).toBe("deny")
   })
 
+  test("send_files is asked about every time, also after allowing one for the session", async () => {
+    const { call } = setup()
+    const input = { paths: ["/home/me/plan.pdf"], machine: "studio" }
+    await call("mcp__hinacode__send_files", input, "allow_for_session")
+
+    const next = await call("mcp__hinacode__send_files", input)
+    expect(next.prompted).toBe(true)
+    expect(next.request?.sessionScope).toBeUndefined()
+  })
+
   test("the approval card is told what allow for session covers", async () => {
     const { call } = setup()
     const scopeOf = async (toolName: string, input: Record<string, unknown>) =>

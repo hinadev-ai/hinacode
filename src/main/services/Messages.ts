@@ -57,6 +57,8 @@ export class Messages extends Context.Service<
   {
     readonly list: (threadId: string) => Effect.Effect<ReadonlyArray<Message>, PersistenceError>
     readonly has: (id: string) => Effect.Effect<boolean, PersistenceError>
+    readonly hasUpTo: (threadId: string, at: string) => Effect.Effect<boolean, PersistenceError>
+    readonly findInProject: (projectId: string, id: string) => Effect.Effect<Option.Option<Message>, PersistenceError>
     readonly toolOutput: (call: ToolCallRef) => Effect.Effect<Option.Option<unknown>, PersistenceError>
     readonly insert: (message: Message) => Effect.Effect<void, PersistenceError>
     readonly update: (
@@ -99,6 +101,15 @@ const make = Effect.gen(function* () {
           AND (created_at, rowid) BETWEEN (${first.createdAt}, ${first.rowid}) AND (${last.createdAt}, ${last.rowid})
         ORDER BY created_at, rowid
       `.pipe(Effect.tap(Effect.yieldNow)),
+  })
+
+  const findInProject = SqlSchema.findOneOption({
+    Request: Schema.Struct({ projectId: Schema.String, id: Schema.String }),
+    Result: MessageReadRow,
+    execute: ({ projectId, id }) => sql`
+      SELECT ${messageColumns} FROM message JOIN thread ON thread.id = message.thread_id
+      WHERE message.id = ${id} AND thread.project_id = ${projectId}
+    `,
   })
 
   const findToolOutput = SqlSchema.findOneOption({
@@ -227,6 +238,16 @@ const make = Effect.gen(function* () {
       sql`SELECT 1 FROM message WHERE id = ${id}`.pipe(
         Effect.map((rows) => rows.length > 0),
         Effect.mapError(persistence("messages.has")),
+      ),
+    hasUpTo: (threadId, at) =>
+      sql`SELECT 1 FROM message WHERE thread_id = ${threadId} AND created_at <= ${at} LIMIT 1`.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError(persistence("messages.hasUpTo")),
+      ),
+    findInProject: (projectId, id) =>
+      findInProject({ projectId, id }).pipe(
+        Effect.map(Option.map(toMessage)),
+        Effect.mapError(persistence("messages.findInProject")),
       ),
     toolOutput: (call) =>
       findToolOutput(call).pipe(

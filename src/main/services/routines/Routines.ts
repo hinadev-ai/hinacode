@@ -47,6 +47,7 @@ export class RoutineError extends Schema.TaggedError<RoutineError>()("RoutineErr
 
 export interface UpdateRoutine extends Partial<Omit<RoutineInput, "projectId">> {
   readonly id: string
+  readonly ownerProjectId?: string | undefined
 }
 
 type Failure = PersistenceError | NotFoundError | RoutineError
@@ -360,12 +361,6 @@ const make = Effect.gen(function* () {
       if (source === "schedule") yield* pauseAfterRepeatedFailures(routine)
     })
 
-  const memoryRefusal = (routine: RoutineRow) =>
-    placement.requireMemory(routine.projectId).pipe(
-      Effect.as(null),
-      Effect.catchTag("ShortOnMemoryError", ({ message }) => Effect.succeed(message)),
-    )
-
   const startRun = (routine: RoutineRow, source: RoutineRunSource, payload: string | null, eventKey: string | null) =>
     Effect.gen(function* () {
       const project = yield* projects
@@ -390,16 +385,13 @@ const make = Effect.gen(function* () {
       )
       if (Option.isNone(claimed)) return yield* recordSkip(routine, source, null, `Already ran for ${eventKey}`)
       const runId = claimed.value
-      const refusal = yield* memoryRefusal(routine)
-      if (refusal !== null) {
-        yield* sql`UPDATE routine_run SET status = 'skipped', event_key = NULL, error = ${refusal} WHERE id = ${runId}`
-        return yield* publishRun(runId)
-      }
+      const lowMemory = yield* placement.lowMemoryHere(routine.ownerProjectId)
       const created = yield* createThread(routine, runId).pipe(
         Effect.map(Option.some),
         Effect.catchCause((cause) => Effect.as(markFailed(routine, source, runId, cause), Option.none())),
       )
       if (Option.isNone(created)) return yield* findRun(runId)
+      yield* runner.warnLowMemory(created.value.thread.id, lowMemory)
       yield* created.value.start(promptWithPayload(routine.prompt, payload)).pipe(
         Effect.catchCause((cause) => markFailed(routine, source, runId, cause)),
         Effect.catchCause((cause) => Effect.logError("could not record a failed routine run", routine.id, cause)),
@@ -568,7 +560,8 @@ const make = Effect.gen(function* () {
       yield* sql`
         UPDATE routine
         SET name = ${encoded.name}, prompt = ${encoded.prompt}, provider = ${encoded.provider}, model = ${encoded.model},
-            effort = ${encoded.effort}, workspace = ${encoded.workspace}, updated_at = ${encoded.updatedAt} ${timing}
+            effort = ${encoded.effort}, workspace = ${encoded.workspace}, owner_project_id = ${encoded.ownerProjectId},
+            updated_at = ${encoded.updatedAt} ${timing}
         WHERE id = ${id}
       `.pipe(Effect.mapError(persistence("routines.update")))
       if (timingChanged) yield* sync(next)

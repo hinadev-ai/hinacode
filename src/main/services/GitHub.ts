@@ -694,6 +694,7 @@ const toCheckRun = (entry: RollupEntry): CheckRun => {
           : name,
     status: checkOutcome(entry) ?? "skipped",
     url: entry.detailsUrl || entry.targetUrl || null,
+    ...(entry.conclusion === "CANCELLED" && { cancelled: true }),
   }
 }
 

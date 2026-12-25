@@ -11,6 +11,7 @@ export interface ClerkSignInOptions {
 
 export interface Clerk {
   readonly isSignedIn: boolean
+  readonly user: { readonly id: string } | null | undefined
   readonly session: { readonly getToken: () => Promise<string | null> } | null | undefined
   readonly load: (options: { readonly ui: { readonly ClerkUI: unknown } }) => Promise<void>
   readonly mountSignIn: (element: HTMLElement, options: ClerkSignInOptions) => void

@@ -600,7 +600,7 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         )
         const sent = yield* environments.forward(machine.id, {
           method: "threads.steer",
-          payload: { threadId: created.id, text: prompt },
+          payload: { threadId: created.id, text: prompt, by: thread.createdBy },
         })
         if (!("error" in sent)) return { thread: created, machine }
         if (MAY_HAVE_ARRIVED.has(sent.error.tag))

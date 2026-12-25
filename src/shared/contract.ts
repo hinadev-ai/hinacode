@@ -1,4 +1,5 @@
 import { Effect, Predicate, Schema, Struct } from "effect"
+import { FileTransfer, ReceiveBegin, ReceiveCancel, ReceiveChunk, ReceiveEnd, TransferRequest } from "./fileTransfer.ts"
 import {
   Artifact,
   ArtifactExportRequest,
@@ -113,6 +114,7 @@ import {
   PullRequestEdit,
   PullRequestFile,
   PullRequestGuideState,
+  PullRequestAlert,
   PullRequestLink,
   LinearIssue,
   MachineResources,
@@ -131,6 +133,7 @@ import {
   ExternalSession,
   NativeSessionId,
   Thread,
+  ThreadReset,
   PlacedDraft,
   Timestamp,
   ThreadSearchHit,
@@ -231,10 +234,9 @@ const settingsPatch = <A>(settings: Schema.Codec<A, unknown> & { readonly fields
 
 const rpc = <Req extends Schema.Top, Res extends Schema.Top>(request: Req, response: Res) => ({ request, response })
 
-export const FileSource = Schema.Union([
-  Schema.Struct({ path: Schema.String }),
-  Schema.Struct({ dataUrl: Schema.String, name: Schema.String }),
-])
+const InlineFile = Schema.Struct({ dataUrl: Schema.String, name: Schema.String })
+
+export const FileSource = Schema.Union([Schema.Struct({ path: Schema.String }), InlineFile])
 export type FileSource = typeof FileSource.Type
 
 export const RpcMethods = {
@@ -496,6 +498,7 @@ export const RpcMethods = {
       actions: Schema.optional(Schema.Array(ProjectAction)),
       folderIds: Schema.optional(Schema.Array(Schema.String)),
       paused: Schema.optional(Schema.Boolean),
+      peerMessages: Schema.optional(Schema.Boolean),
       placement: Schema.optional(Schema.NullOr(ProjectPlacement)),
       threadModel: Schema.optional(Schema.NullOr(ProjectThreadModel)),
       archived: Schema.optional(Schema.Boolean),
@@ -580,6 +583,7 @@ export const RpcMethods = {
     Schema.Struct({ threadId: Schema.String, messageId: Schema.String, files: RewindFilesMode }),
     RewoundTurn,
   ),
+  "threads.reset": rpc(Schema.Struct({ threadId: Schema.String }), ThreadReset),
   "threads.race": rpc(
     Schema.Struct({
       threadId: Schema.String,
@@ -771,9 +775,19 @@ export const RpcMethods = {
       root: Schema.String,
       path: Schema.String,
       offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+      length: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
     }),
     Schema.Struct({ data: Schema.String, size: Schema.Number }),
   ),
+  "files.receive.begin": rpc(ReceiveBegin, Schema.Struct({ id: Schema.String })),
+  "files.receive.chunk": rpc(ReceiveChunk, Schema.Void),
+  "files.receive.end": rpc(ReceiveEnd, Schema.Struct({ path: Schema.String })),
+  "files.receive.cancel": rpc(ReceiveCancel, Schema.Void),
+  "fileTransfers.list": rpc(Schema.Void, Schema.Array(FileTransfer)),
+  "fileTransfers.start": rpc(TransferRequest, FileTransfer),
+  "fileTransfers.retry": rpc(Schema.Struct({ id: Schema.String }), Schema.Void),
+  "fileTransfers.cancel": rpc(Schema.Struct({ id: Schema.String }), Schema.Void),
+  "fileTransfers.dismiss": rpc(Schema.Struct({ id: Schema.String }), Schema.Void),
   "fs.write": rpc(
     Schema.Struct({
       root: Schema.String,
@@ -822,6 +836,24 @@ export const RpcMethods = {
       prompt: Schema.String,
       attachments: Schema.optional(Schema.Array(Attachment)),
       workspace: Schema.optional(WorkspaceChoice),
+      by: Schema.optional(Schema.String),
+    }),
+    Schema.Void,
+  ),
+  "threads.deliver": rpc(
+    Schema.Struct({
+      id: Schema.String.check(Schema.isNonEmpty()),
+      threadId: Schema.String,
+      text: Schema.String,
+      attachments: Schema.Array(Attachment),
+      files: Schema.Array(InlineFile),
+      workspace: Schema.optional(WorkspaceChoice),
+      steer: Schema.Boolean,
+      seen: Schema.NullOr(Timestamp),
+      reopen: Schema.Boolean,
+      access: AccessMode,
+      stop: Schema.NullOr(Schema.Int),
+      by: Schema.optional(Schema.String),
     }),
     Schema.Void,
   ),
@@ -835,7 +867,7 @@ export const RpcMethods = {
     }),
     PlacedDraft,
   ),
-  "threads.interrupt": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Void),
+  "threads.interrupt": rpc(Schema.Struct({ threadId: Schema.String, by: Schema.optional(Schema.String) }), Schema.Void),
   "threads.warm": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Void),
   "threads.reveal": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Void),
   "approvals.respond": rpc(
@@ -846,7 +878,10 @@ export const RpcMethods = {
     }),
     Schema.Void,
   ),
-  "questions.respond": rpc(Schema.Struct({ requestId: Schema.String, answers: QuestionAnswers }), Schema.Void),
+  "questions.respond": rpc(
+    Schema.Struct({ requestId: Schema.String, answers: QuestionAnswers, by: Schema.optional(Schema.String) }),
+    Schema.Union([Schema.Literal("stale"), Schema.Void]),
+  ),
   "secrets.has": rpc(Schema.Struct({ name: Schema.String }), Schema.Boolean),
   "secrets.storage": rpc(Schema.Void, KeyringBackend),
   "secrets.set": rpc(Schema.Struct({ name: Schema.String, value: Schema.String }), Schema.Void),
@@ -977,6 +1012,7 @@ export const RpcMethods = {
       threadId: Schema.String,
       text: Schema.String,
       attachments: Schema.optional(Schema.Array(Attachment)),
+      by: Schema.optional(Schema.String),
     }),
     Schema.Void,
   ),
@@ -985,6 +1021,7 @@ export const RpcMethods = {
       threadId: Schema.String,
       text: Schema.String,
       attachments: Schema.optional(Schema.Array(Attachment)),
+      by: Schema.optional(Schema.String),
     }),
     Schema.Void,
   ),
@@ -1227,6 +1264,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "threads.changes": "read",
   "threads.undoTurn": "mutation",
   "threads.rewind": "mutation",
+  "threads.reset": "mutation",
   "threads.race": "mutation",
   "threads.pickRaceWinner": "mutation",
   "threads.fork": "mutation",
@@ -1316,6 +1354,15 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "fs.read": "read",
   "fs.preview": "read",
   "fs.readChunk": "read",
+  "files.receive.begin": "mutation",
+  "files.receive.chunk": "read",
+  "files.receive.end": "mutation",
+  "files.receive.cancel": "mutation",
+  "fileTransfers.list": "read",
+  "fileTransfers.start": "mutation",
+  "fileTransfers.retry": "mutation",
+  "fileTransfers.cancel": "mutation",
+  "fileTransfers.dismiss": "mutation",
   "fs.write": "mutation",
   "fs.create": "mutation",
   "fs.rename": "mutation",
@@ -1330,6 +1377,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "threads.todos": "read",
   "threads.toolOutput": "read",
   "threads.send": "mutation",
+  "threads.deliver": "mutation",
   "threads.place": "mutation",
   "threads.queue": "mutation",
   "threads.unqueue": "mutation",
@@ -1494,6 +1542,11 @@ export const desktopOnlyMethods: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "shell.openWith",
   "shell.dragFile",
   "shell.download",
+  "fileTransfers.list",
+  "fileTransfers.start",
+  "fileTransfers.retry",
+  "fileTransfers.cancel",
+  "fileTransfers.dismiss",
   "notifications.permission",
   "notifications.askPermission",
   "notifications.show",
@@ -1549,6 +1602,8 @@ export const desktopOnlyPushes: ReadonlySet<PushEvent["type"]> = new Set<PushEve
   "notification.action",
   "quit.armed",
   "environments.changed",
+  "fileTransfer.changed",
+  "fileTransfer.dismissed",
   "environment.status",
   "appConnections.changed",
 ])
@@ -1629,6 +1684,7 @@ export const PushEvent = Schema.Union([
     type: Schema.Literal("thread.pullRequests"),
     threadId: Schema.String,
     links: Schema.Array(PullRequestLink),
+    alert: Schema.optional(PullRequestAlert),
   }),
   Schema.Struct({ type: Schema.Literal("pullRequest.guide"), url: Schema.String, state: PullRequestGuideState }),
   Schema.Struct({ type: Schema.Literal("github.pullRequest"), url: Schema.String }),
@@ -1667,6 +1723,8 @@ export const PushEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("update.changed") }),
   Schema.Struct({ type: Schema.Literal("environment.status"), id: Schema.String, status: EnvironmentStatus }),
   Schema.Struct({ type: Schema.Literal("environments.changed") }),
+  Schema.Struct({ type: Schema.Literal("fileTransfer.changed"), transfer: FileTransfer }),
+  Schema.Struct({ type: Schema.Literal("fileTransfer.dismissed"), id: Schema.String }),
   Schema.Struct({ type: Schema.Literal("appConnections.changed"), status: AppConnectionsStatus }),
   Schema.Struct({
     type: Schema.Literal("remote.devices.changed"),

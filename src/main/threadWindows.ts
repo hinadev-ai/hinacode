@@ -57,6 +57,7 @@ export const threadWindows = <W extends ThreadWindow>({
   return {
     open: openWindow,
     close: (threadId: string) => windows.get(threadId)?.close(),
+    get: (threadId: string) => windows.get(threadId),
     threadIds: () => [...windows.keys()],
     restore: (saved: ReadonlyArray<SavedThreadWindow>) => {
       for (const { threadId, bounds } of saved) openWindow(threadId, bounds)

@@ -37,3 +37,13 @@ Feature: Notifications
     And the agent in "Background" emits "turn_completed"
     And the agent in "Background" emits "turn_failed"
     Then the only notification is for "Background" and reads "Failed: Turn interrupted"
+
+  Scenario: A reply sent while no window is open is kept when its question is gone
+    Given the app keeps running without a window
+    And the window does not have focus
+    When the agent in "Background" emits "question_requested"
+    Then a desktop notification for "Background" was shown
+    When I close every window
+    And I reply "use main" to the notification for "Background"
+    And I open the thread "Background" from the sidebar
+    Then the composer holds "use main"

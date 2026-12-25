@@ -560,16 +560,17 @@ export const threadToolsLayer = ThreadTools.toLayer(
               options.projectBrief !== null && (thread.ownerProjectId ?? null) === null
                 ? `${fallbackBriefPrefix(options.projectBrief)}${prompt}`
                 : prompt
-            yield* peers.ask("threads.steer", { threadId: thread.id, text: deliveredPrompt }).pipe(
-              Effect.mapError((error) => ({
-                message: `Created thread ${thread.id} on ${target.name} but could not start its first turn: ${error.message}`,
-              })),
-            )
+            yield* peers
+              .ask("threads.steer", { threadId: thread.id, text: deliveredPrompt, by: `thread:${threadId}` })
+              .pipe(
+                Effect.mapError((error) => ({
+                  message: `Created thread ${thread.id} on ${target.name} but could not start its first turn: ${error.message}`,
+                })),
+              )
             return `Created thread ${thread.id} "${thread.title}" on ${target.name} and sent it the prompt.`
           }
-          if (
-            (yield* placement.decide(projectId, machine === undefined ? runOn : "here", ownerProjectId)) === "cloud"
-          ) {
+          const place = yield* placement.decide(projectId, machine === undefined ? runOn : "here", ownerProjectId)
+          if (place.on === "cloud") {
             const { thread, machine: sandbox } = yield* sandboxes.startThread({ projectId, options, prompt }).pipe(
               Effect.mapError((error) => ({
                 message:
@@ -586,6 +587,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
             projectBrief: null,
             parentId: nested ? threadId : undefined,
           })
+          yield* runner.warnLowMemory(thread.id, place.lowMemory)
           yield* events.publish({ type: "thread.updated", thread })
           yield* runner.send(thread.id, prompt, []).pipe(
             Effect.mapError((error) => ({
@@ -790,8 +792,25 @@ export const threadToolsLayer = ThreadTools.toLayer(
       search_threads: ({ query, limit }) =>
         Effect.gen(function* () {
           const self = yield* McpTool.CallingThread
-          const [all, labels] = yield* Effect.all([threads.list, projectLabels(projects)])
-          return yield* searchThreads({ threads: all, labels, search }, query, { limit, self })
+          const [caller, all, labels, everyProject] = yield* Effect.all([
+            threads.get(self),
+            threads.list,
+            projectLabels(projects),
+            projects.list,
+          ])
+          const coordinators = new Map(
+            everyProject.flatMap((project) =>
+              project.kind === "bot" ? [[project.id, project.peerMessages === true]] : [],
+            ),
+          )
+          const ownId = coordinators.has(caller.projectId) ? caller.projectId : (caller.ownerProjectId ?? null)
+          const visible = all.filter(({ projectId, ownerProjectId = null }) => {
+            const isConversation = coordinators.has(projectId)
+            const belongsTo = isConversation ? projectId : ownerProjectId
+            if (belongsTo === null || belongsTo === ownId) return true
+            return coordinators.get(belongsTo) === true && !(isConversation && ownId !== null)
+          })
+          return yield* searchThreads({ threads: visible, labels, search }, query, { limit, self })
         }).pipe(Effect.mapError(failMessage)),
       read_thread: ({ threadId: targetId, limit }) => readThread(targetId, limit),
       wait_for_thread: ({ threadId: targetId, limit }) =>
@@ -855,12 +874,20 @@ export const threadToolsLayer = ThreadTools.toLayer(
           if (mode === "queue") {
             yield* here
               ? runner.queue(targetId, prompt, [])
-              : peers.ask("threads.queue", { threadId: targetId, text: prompt })
+              : peers.ask("threads.queue", {
+                  threadId: targetId,
+                  text: prompt,
+                  by: `thread:${yield* McpTool.CallingThread}`,
+                })
             return `Queued message on thread ${targetId}.`
           }
           yield* here
             ? runner.steer(targetId, prompt, [])
-            : peers.ask("threads.steer", { threadId: targetId, text: prompt })
+            : peers.ask("threads.steer", {
+                threadId: targetId,
+                text: prompt,
+                by: `thread:${yield* McpTool.CallingThread}`,
+              })
           return isThreadBusy(target.status)
             ? `Steered the running turn of thread ${targetId}.`
             : `Started a new turn on thread ${targetId}.`
@@ -870,7 +897,8 @@ export const threadToolsLayer = ThreadTools.toLayer(
           const {
             place: { here },
           } = yield* peerThread(targetId)
-          yield* here ? runner.interrupt(targetId) : peers.ask("threads.interrupt", { threadId: targetId })
+          const by = `thread:${yield* McpTool.CallingThread}`
+          yield* here ? runner.interrupt(targetId, by) : peers.ask("threads.interrupt", { threadId: targetId, by })
           return `Interrupted thread ${targetId}.`
         }),
       manage_thread: ({
@@ -1086,15 +1114,16 @@ export const threadToolsLayer = ThreadTools.toLayer(
                 "Pass `answers` (mapping each `question_id` to an array of strings, or `{}` to skip) when `kind` is `question`.",
             })
           }
-          const pending = transcript.questions.find((request) => request.id === requestId)
-          if (pending === undefined) {
-            return yield* Effect.fail({
-              message: `No pending question request ${requestId} on thread ${targetId}. Call read_thread to inspect current pending requests.`,
-            })
-          }
-          yield* here
+          const stale = Effect.fail({
+            message: `No pending question request ${requestId} on thread ${targetId}. Call read_thread to inspect current pending requests.`,
+          })
+          if (!transcript.questions.some((request) => request.id === requestId)) return yield* stale
+          const delivered = yield* here
             ? runner.respondQuestion(requestId, answers)
-            : peers.ask("questions.respond", { requestId, answers })
+            : peers
+                .ask("questions.respond", { requestId, answers, by: `thread:${yield* McpTool.CallingThread}` })
+                .pipe(Effect.map((answer) => answer !== "stale"))
+          if (!delivered) return yield* stale
           return `Answered question request ${requestId} on thread ${targetId}.`
         }).pipe(Effect.mapError(failMessage)),
       list_accounts: () =>
