@@ -281,3 +281,9 @@ export const spawnApp = async (options: SpawnAppOptions = {}): Promise<HinacodeA
     },
   }
 }
+
+export const leave = async (app: HinacodeApp, how: string) => {
+  if (how === "reload the page") await app.reload()
+  else if (how === "quit the app") await app.restart()
+  else await app.closeWindow()
+}

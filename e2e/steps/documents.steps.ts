@@ -1,4 +1,5 @@
 import { expect } from "@playwright/test"
+import { leave } from "../support/app.ts"
 import { Given, Then, When } from "../support/fixtures.ts"
 import { callTool } from "../support/mcp.ts"
 import { rpc } from "../support/rpc.ts"
@@ -18,13 +19,11 @@ Given("the agent opens a document {string} that says {string}", async ({ app, ag
 
 When(
   /^I type "(.*)" at the end of the document "(.*)" and (close the window|quit the app|reload the page)$/,
-  async ({ app }, text: string, title: string, leave: string) => {
+  async ({ app }, text: string, title: string, how: string) => {
     await editorOf(app.page, title).getByRole("paragraph").last().click()
     await app.page.keyboard.press("End")
     await app.page.keyboard.type(text)
-    if (leave === "reload the page") await app.reload()
-    else if (leave === "quit the app") await app.restart()
-    else await app.closeWindow()
+    await leave(app, how)
   },
 )
 
