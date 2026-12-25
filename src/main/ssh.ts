@@ -3,7 +3,7 @@ import { userInfo } from "node:os"
 import { Effect, Schema } from "effect"
 import { isSwitchedOff, SshAccess } from "../shared/domain.ts"
 import { isTailscaleHost } from "../shared/remote.ts"
-import { tailscaleAddress } from "./network.ts"
+import { isPrivateAddress, tailscaleAddress } from "./network.ts"
 import { Environments, LocalAddresses } from "./services/Environments.ts"
 import { Sandboxes } from "./services/sandboxes/Sandboxes.ts"
 import type { SandboxError, SandboxSsh } from "./services/sandboxes/hosts.ts"
@@ -11,12 +11,6 @@ import { pinHostKey, publicKeyOf, readSshConfig } from "./sshConfig.ts"
 
 const SSH_PORT = 22
 const PROBE_TIMEOUT_MS = 2_000
-
-export interface SshHost {
-  readonly user: string
-  readonly host: string
-  readonly port: number
-}
 
 const fail = (tag: string, message: string) => Effect.fail({ _tag: tag, message })
 
@@ -57,20 +51,27 @@ export const sshCandidates = (
 
 const HOST_KEY = /^(?:ssh|ecdsa)-[\w@.-]+ [A-Za-z0-9+/=]+$/
 
+export const isUsableSandboxSsh = ({ user, host, port, hostKey }: SandboxSsh) =>
+  isSafeUser(user) &&
+  isIPv4(host) &&
+  !isPrivateAddress(host) &&
+  Number.isInteger(port) &&
+  port >= 1 &&
+  port <= 65535 &&
+  HOST_KEY.test(hostKey)
+
 const sandboxSshHost = (authorize: (publicKey: string) => Effect.Effect<SandboxSsh, SandboxError>, name: string) =>
   Effect.gen(function* () {
-    const config = yield* Effect.promise(() => readSshConfig(name))
-    const publicKey = yield* Effect.promise(() => publicKeyOf(config))
+    const publicKey = yield* Effect.promise(async () => publicKeyOf(await readSshConfig()))
     if (publicKey === null) return yield* fail("NoSshKeyError", name)
     const ssh = yield* authorize(publicKey)
-    const isUsable =
-      isSafeUser(ssh.user) && isIPv4(ssh.host) && Number.isInteger(ssh.port) && HOST_KEY.test(ssh.hostKey)
-    if (!isUsable) return yield* fail("NoSshRouteError", name)
+    if (!isUsableSandboxSsh(ssh)) return yield* fail("NoSshRouteError", name)
+    const { hostKey, ...endpoint } = ssh
     yield* Effect.tryPromise({
-      try: () => pinHostKey(config, ssh),
+      try: async () => pinHostKey((await readSshConfig(endpoint)).knownHosts, endpoint, hostKey),
       catch: (cause) => ({ _tag: "KnownHostsError", message: String(cause) }),
     })
-    return { user: ssh.user, host: ssh.host, port: ssh.port }
+    return endpoint
   })
 
 export const sshHostOf = (environmentId: string) =>

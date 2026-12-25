@@ -5,11 +5,11 @@ import { delimiter, join } from "node:path"
 import { nativeImage } from "electron"
 import { Effect, Schema } from "effect"
 import type { Opener, OpenerId, OpenTarget } from "../shared/domain.ts"
-import type { SshHost } from "./ssh.ts"
+import type { SshEndpoint } from "./sshConfig.ts"
 
 interface RemoteLauncher {
   readonly bundledCli: string
-  readonly args: (host: SshHost, target: Pick<OpenTarget, "path" | "kind">) => ReadonlyArray<string>
+  readonly args: (host: SshEndpoint, target: Pick<OpenTarget, "path" | "kind">) => ReadonlyArray<string>
 }
 
 interface Launcher {
@@ -25,7 +25,7 @@ const uriPath = (path: string) => {
   return rooted.split("/").map(encodeURIComponent).join("/")
 }
 
-const destination = ({ host, port }: SshHost) => (port === 22 ? host : `${host}:${port}`)
+const destination = ({ host, port }: SshEndpoint) => (port === 22 ? host : `${host}:${port}`)
 
 const vscodeRemote = (cli: string): RemoteLauncher => ({
   bundledCli: `Contents/Resources/app/bin/${cli}`,
@@ -159,7 +159,7 @@ export const openWith = (path: string, id: OpenerId): Effect.Effect<void, Opener
   launchWith(id, (location) => (process.platform === "darwin" ? openBundle(location, path) : runCli(location, [path])))
 
 export const openRemoteWith = (
-  host: SshHost,
+  host: SshEndpoint,
   target: Pick<OpenTarget, "path" | "kind">,
   id: OpenerId,
 ): Effect.Effect<void, OpenerError> =>

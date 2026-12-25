@@ -1,6 +1,6 @@
 import { type AddressInfo, createServer, type Server } from "node:net"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { firstAnswering, isSafeUser, sshCandidates } from "./ssh.ts"
+import { firstAnswering, isSafeUser, isUsableSandboxSsh, sshCandidates } from "./ssh.ts"
 
 describe("sshCandidates", () => {
   const onTailnet = new Set(["127.0.0.1", "192.168.1.9", "100.64.0.9"])
@@ -37,6 +37,27 @@ describe("isSafeUser", () => {
   it("refuses a user that ssh would read as an option or a second host", () => {
     expect(["dev", "first.last", "_svc-1"].every(isSafeUser)).toBe(true)
     expect(["", "-oProxyCommand=x", "dev@other", "dev user"].some(isSafeUser)).toBe(false)
+  })
+})
+
+describe("isUsableSandboxSsh", () => {
+  const ssh = { user: "user", host: "203.0.113.7", port: 19067, hostKey: "ssh-ed25519 AAAA" }
+
+  it("takes a public endpoint", () => {
+    expect(isUsableSandboxSsh(ssh)).toBe(true)
+  })
+
+  it.each([
+    { user: "-oProxyCommand=x" },
+    { host: "fdb0::43" },
+    { host: "example.com" },
+    { host: "127.0.0.1" },
+    { host: "192.168.1.6" },
+    { port: 0 },
+    { port: Number.NaN },
+    { hostKey: "ssh-ed25519 AAAA\nexample.com ssh-ed25519 AAAA" },
+  ])("refuses %o", (part) => {
+    expect(isUsableSandboxSsh({ ...ssh, ...part })).toBe(false)
   })
 })
 

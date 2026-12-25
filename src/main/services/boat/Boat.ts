@@ -770,7 +770,7 @@ export const boatClient = (input: {
       within(REQUEST_TIMEOUT_SECONDS),
       Effect.map(({ sshUser, machineIp, sshEndpoint, hostKey }) => {
         const [host = machineIp, port = "22"] = sshEndpoint?.split(":") ?? []
-        return { user: sshUser, host, port: Number(port), hostKey }
+        return { user: sshUser, host, port: Number(port), hostKey: hostKey.trim() }
       }),
     )
 

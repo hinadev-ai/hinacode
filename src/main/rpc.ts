@@ -59,7 +59,8 @@ import { botChat } from "./services/botChat.ts"
 import { newThreadOptions, newThreadProvider } from "./services/newThread.ts"
 import { Ports } from "./services/Ports.ts"
 import { networkAddresses } from "./network.ts"
-import { sshAccess, type SshHost, sshHostOf } from "./ssh.ts"
+import { sshAccess, sshHostOf } from "./ssh.ts"
+import type { SshEndpoint } from "./sshConfig.ts"
 import { RemoteAccess } from "./remote/access.ts"
 import { Relay } from "./remote/relay.ts"
 import { BotConnectors } from "./services/BotConnectors.ts"
@@ -161,7 +162,7 @@ export interface DesktopCalls {
   readonly openers: Effect.Effect<ReadonlyArray<Opener>>
   readonly openWith: (path: string, opener: OpenerId) => Effect.Effect<void, HandlerError>
   readonly openRemoteWith: (
-    host: SshHost,
+    host: SshEndpoint,
     target: Pick<OpenTarget, "path" | "kind">,
     opener: OpenerId,
   ) => Effect.Effect<void, HandlerError>
