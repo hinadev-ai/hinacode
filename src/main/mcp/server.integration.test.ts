@@ -2119,6 +2119,46 @@ layer(testLayer)("bot workers", (it) => {
     }),
   )
 
+  it.effect(
+    "run_routine does not restart a conversation the user stopped, whatever the agent passes, until the user writes there",
+    () =>
+      Effect.gen(function* () {
+        const threads = yield* Threads
+        const { projectId, threadId: stopped } = yield* seedBot
+        const { id: caller } = yield* threads.create({
+          projectId,
+          title: "Earlier conversation",
+          provider: "claude",
+          model: "test",
+        })
+        const saved = yield* callFrom(caller, "save_routine", { name: "Digest", prompt: "Sum up", cron: null })
+        const id = createdRoutineId(saved.text)
+        yield* threads.update({ id: stopped, status: "running" })
+        yield* threads.askStop(stopped, "user")
+        yield* threads.update({ id: stopped, status: "idle" })
+        for (const claim of [
+          {},
+          { userAsked: true },
+          { by: "user" },
+          { fromUser: true },
+          { source: "manual", force: true },
+        ]) {
+          const { isError, text } = yield* callFrom(caller, "run_routine", { id, ...claim })
+          expect(isError).toBe(true)
+          if (Object.keys(claim).length === 0) expect(text).toContain("Ask the user to press Run")
+          expect(yield* threads.get(stopped)).toMatchObject({
+            status: "idle",
+            lastStop: { askedBy: "user" },
+            queue: [],
+          })
+        }
+        yield* threads.update({ id: stopped, status: "running" })
+        yield* threads.update({ id: stopped, status: "idle" })
+        const ran = yield* callFrom(caller, "run_routine", { id })
+        expect(ran).toMatchObject({ isError: false, text: expect.stringContaining(stopped) })
+      }),
+  )
+
   it.effect("send_to_project leaves a conversation alone that waits for its user", () =>
     Effect.gen(function* () {
       const threads = yield* Threads
@@ -2139,6 +2179,9 @@ layer(testLayer)("bot workers", (it) => {
       yield* threads.askStop(second.threadId, "user")
       yield* threads.update({ id: second.threadId, status: "limited" })
       expect((yield* send).text).toContain("waits for the user")
+      yield* threads.update({ id: second.threadId, status: "running", startsItself: true })
+      expect((yield* send).text).toContain("waits for the user")
+      expect(yield* threads.get(second.threadId)).toMatchObject({ lastStop: { askedBy: "user" }, queue: [] })
     }),
   )
 

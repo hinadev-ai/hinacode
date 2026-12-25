@@ -159,6 +159,7 @@ interface AgentRequest {
 }
 
 interface QueueOptions {
+  readonly fromUser?: boolean | undefined
   readonly messageId?: string | undefined
   readonly when?: Effect.Effect<boolean, PersistenceError> | undefined
 }
@@ -2527,7 +2528,7 @@ const make = Effect.gen(function* () {
   return AgentRunner.of({
     send,
     queue: (threadId, text, attachments, options) =>
-      Effect.andThen(liftStop(threadId), queue(threadId, text, attachments, options)),
+      Effect.andThen(options?.fromUser ? liftStop(threadId) : Effect.void, queue(threadId, text, attachments, options)),
     unqueue,
     schedule,
     reschedule,

@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
 import { Toolkit } from "effect/ai"
 import { ProviderId } from "../../../shared/agent.ts"
 import {
@@ -13,6 +13,7 @@ import { threadMention } from "../../../shared/mentions.ts"
 import { Projects } from "../../services/Projects.ts"
 import { Routines } from "../../services/routines/Routines.ts"
 import { Threads } from "../../services/Threads.ts"
+import { agentMayNotStart } from "../../../shared/threadLifecycle.ts"
 import * as McpTool from "./tool.ts"
 
 const RoutineId = Schema.String.annotate({ description: "The routine's id, as `list_routines` returns it." })
@@ -87,7 +88,8 @@ export const RoutineTools = Toolkit.make(
     parameters: SaveRoutineParameters,
   }),
   McpTool.make("run_routine", {
-    description: "Run a routine once now, whether or not it is enabled, to try it. Returns the thread the run started.",
+    description:
+      "Run a routine once now, whether or not it is enabled, to try it. Returns the thread the run started. Refuses when the run would restart a conversation the user stopped.",
     parameters: Schema.Struct({ id: RoutineId }),
   }),
   McpTool.make("delete_routine", {
@@ -251,7 +253,16 @@ export const routineToolsLayer = RoutineTools.toLayer(
         }).pipe(Effect.mapError(message)),
       run_routine: ({ id }) =>
         Effect.gen(function* () {
-          yield* manageableRoutine(id)
+          const { projectId } = yield* manageableRoutine(id)
+          const project = yield* projects.get(projectId)
+          const chat = project.kind === "bot" ? Option.getOrNull(yield* threads.latestActive(projectId)) : null
+          const held = chat === null ? null : agentMayNotStart(chat)
+          if (held !== null) {
+            const why = held === "stopped" ? "The user stopped this conversation" : "This conversation keeps failing"
+            return yield* Effect.fail({
+              message: `${why}. Ask the user to press Run on the routine or to write there.`,
+            })
+          }
           const run = yield* routines.run(id, "manual", null)
           if (run.status === "failed") return yield* Effect.fail({ message: `The run failed: ${run.error}` })
           if (run.threadId === null) return `The run was ${run.status}: ${run.error}`

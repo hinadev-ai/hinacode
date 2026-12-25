@@ -662,7 +662,7 @@ const handlers: Handlers = {
   "threads.queue": ({ threadId, text, attachments = [], by }) =>
     Effect.andThen(
       admit(threadId, by),
-      AgentRunner.use((runner) => runner.queue(threadId, text, attachments)),
+      AgentRunner.use((runner) => runner.queue(threadId, text, attachments, { fromUser: true })),
     ),
   "threads.unqueue": ({ threadId, id }) => AgentRunner.use((runner) => runner.unqueue(threadId, id)),
   "threads.schedule": ({ threadId, text, attachments = [], workspace, sendAt }) =>

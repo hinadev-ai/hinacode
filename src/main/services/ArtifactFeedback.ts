@@ -150,7 +150,11 @@ const make = Effect.gen(function* () {
       Effect.flatMap((owned) =>
         runner
           .steerWhen({ threadId, text: prompt, attachments: owned, messageId, when, fromUser: true })
-          .pipe(Effect.catchTag("AgentError", () => runner.queue(threadId, prompt, owned, { messageId, when }))),
+          .pipe(
+            Effect.catchTag("AgentError", () =>
+              runner.queue(threadId, prompt, owned, { messageId, when, fromUser: true }),
+            ),
+          ),
       ),
       Effect.as(true),
       Effect.catchTag("NotFoundError", (error) =>
