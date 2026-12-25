@@ -27,6 +27,7 @@ const byTag: Readonly<Record<string, (detail: string) => string>> = {
   BotChatPendingError: () => m.error_bot_chat_pending(),
   FsAccessError: () => m.error_fs_access(),
   FolderMissingError: () => m.error_folder_missing(),
+  BranchTakenError: () => m.error_branch_taken(),
   EnvironmentUnauthorized: () => m.error_environment_unauthorized(),
   NoWaitingDeviceError: () => m.error_no_waiting_device(),
   EnvironmentVersionMismatch: (name) => m.error_environment_version_mismatch({ name }),

@@ -1736,8 +1736,10 @@ describe("picking a branch that another worktree has checked out", () => {
         expect((yield* startOnBranch(projectId, "feat/deleted")).thread.worktreeId).toBeNull()
         expect(headOfRoot(root)).toBe("feat/deleted")
 
-        const restored = yield* Worktrees.use((worktrees) => worktrees.restore(first.worktreeId!))
-        expect(restored.branch).toMatch(/^feat\/deleted-[0-9a-f]{5}$/)
+        const refused = yield* Effect.flip(Worktrees.use((worktrees) => worktrees.restore(first.worktreeId!)))
+        expect(refused._tag).toBe("BranchTakenError")
+        expect((yield* worktreeOf(first.worktreeId)).branch).toBe("feat/deleted")
+        expect(git(root, "branch", "--list", "feat/deleted-*").trim()).toBe("")
       }),
     ),
   )
@@ -1779,6 +1781,7 @@ describe("picking a branch that another worktree has checked out", () => {
       Effect.gen(function* () {
         addWorktree(root, "feat/taken")
         git(root, "branch", "free")
+        rmSync(addWorktree(root, "feat/deleted", "other-place"), { recursive: true })
         expect(yield* Worktrees.use((worktrees) => worktrees.takenBranches(projectId))).toStrictEqual(["feat/taken"])
       }),
     ),

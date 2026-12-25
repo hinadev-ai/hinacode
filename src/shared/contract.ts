@@ -619,6 +619,7 @@ export const RpcMethods = {
   "projects.currentBranch": rpc(Schema.Struct({ id: Schema.String }), Schema.String),
   "projects.defaultBranch": rpc(Schema.Struct({ id: Schema.String }), Schema.String),
   "projects.branches": rpc(Schema.Struct({ id: Schema.String }), Schema.Array(Schema.String)),
+  "projects.takenBranches": rpc(Schema.Struct({ id: Schema.String }), Schema.Array(Schema.String)),
   "projects.pullRequests": rpc(Schema.Struct({ id: Schema.String }), Schema.Array(OpenPullRequest)),
   "projects.repositoryPullRequests": rpc(
     Schema.Struct({ id: Schema.String, fresh: Schema.optionalKey(Schema.Boolean) }),
@@ -1227,6 +1228,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "projects.currentBranch": "read",
   "projects.defaultBranch": "read",
   "projects.branches": "read",
+  "projects.takenBranches": "read",
   "projects.pullRequests": "read",
   "projects.repositoryPullRequests": "read",
   "projects.searchPullRequests": "read",
