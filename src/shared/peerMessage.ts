@@ -82,6 +82,7 @@ export const peerMessageSummary = ({ body }: Pick<PeerMessage, "body">) => first
 const CLOSING_TAG = /\s*<(?:\/.*)?…?$/
 const CUT_ENTITY = /&[a-z]*…$/
 const ATTRIBUTE = /(?:project|project-id|from-thread|message-id|in-reply-to|question)="/
+const CUT_ATTRIBUTES = /^(?:<peer-message|…[^"]*(?:"[^"]*)?"?)(?: [a-z-]+="[^"]*")*(?: [a-z-]*(?:="?[^"]*)?)?…?$/
 const SHORTEST_CUT = 3
 
 const withoutPreamble = (text: string) => {
@@ -93,8 +94,8 @@ const withoutPreamble = (text: string) => {
 export function peerMessageSnippet(snippet: string): string | null {
   const open = snippet.replace(CLOSING_TAG, "")
   const text = open.slice(open.indexOf(">") + 1).trimStart()
-  const inner = text.replace(/^…/, "").replace(/…$/, "")
-  if (PREAMBLE.includes(inner) || (text === open.trimStart() && ATTRIBUTE.test(text))) return null
+  const inner = text.replace(/^…/, "").replace(/…$/, "").trim()
+  if (PREAMBLE.includes(inner) || (ATTRIBUTE.test(text) && CUT_ATTRIBUTES.test(text))) return null
   const cutStart = text.startsWith("…") ? "…" : ""
   const body = withoutPreamble(text.slice(cutStart.length))
   return unescapeXml(cutStart + body.replace(CUT_ENTITY, "…"))

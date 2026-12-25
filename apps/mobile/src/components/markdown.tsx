@@ -142,7 +142,7 @@ function MarkdownBlock({
   text,
   root,
   folder,
-  threadId,
+  mentionedIn,
   style,
   onLinkPress,
   onImagePress,
@@ -150,16 +150,17 @@ function MarkdownBlock({
   text: string
   root: string | null
   folder: string | undefined
-  threadId: string | undefined
+  mentionedIn: string | undefined
   style: MarkdownStyle
   onLinkPress: (event: { url: string }) => void
   onImagePress: (event: { url: string }) => void
 }) {
   const markdown = useHostedImages(text, root, folder)
-  const names = useMentionNames(text, threadId)
+  const names = useMentionNames(mentionedIn === undefined ? "" : text, mentionedIn)
+  const shown = rewriteMarkdownExtras(markdown)
   return (
     <EnrichedMarkdownText
-      markdown={linkMentions(rewriteMarkdownExtras(markdown), names)}
+      markdown={mentionedIn === undefined ? shown : linkMentions(shown, names)}
       flavor="github"
       markdownStyle={style}
       md4cFlags={FLAGS}
@@ -175,7 +176,7 @@ function SettledBlocks({
   blocks,
   root,
   folder,
-  threadId,
+  mentionedIn,
   style,
   onLinkPress,
   onImagePress,
@@ -183,7 +184,7 @@ function SettledBlocks({
   blocks: ReadonlyArray<string>
   root: string | null
   folder: string | undefined
-  threadId: string | undefined
+  mentionedIn: string | undefined
   style: MarkdownStyle
   onLinkPress: (event: { url: string }) => void
   onImagePress: (event: { url: string }) => void
@@ -196,7 +197,7 @@ function SettledBlocks({
           text={block}
           root={root}
           folder={folder}
-          threadId={threadId}
+          mentionedIn={mentionedIn}
           style={style}
           onLinkPress={onLinkPress}
           onImagePress={onImagePress}
@@ -211,6 +212,7 @@ export function Markdown({
   root,
   folder,
   threadId,
+  mentions = false,
   gutter = 0,
   measure = "reply",
   streaming = false,
@@ -219,10 +221,12 @@ export function Markdown({
   root: string | null
   folder?: string
   threadId?: string
+  mentions?: boolean
   gutter?: number
   measure?: MarkdownMeasure
   streaming?: boolean
 }) {
+  const mentionedIn = mentions ? threadId : undefined
   const [streamed] = useState(streaming)
   const scheme = useScheme()
   const [openImage, setOpenImage] = useState<string | null>(null)
@@ -250,7 +254,7 @@ export function Markdown({
           text={text}
           root={root}
           folder={folder}
-          threadId={threadId}
+          mentionedIn={mentionedIn}
           style={style}
           onLinkPress={onLinkPress}
           onImagePress={onImagePress}
@@ -261,7 +265,7 @@ export function Markdown({
             blocks={split.settled}
             root={root}
             folder={folder}
-            threadId={threadId}
+            mentionedIn={mentionedIn}
             style={style}
             onLinkPress={onLinkPress}
             onImagePress={onImagePress}
@@ -272,7 +276,7 @@ export function Markdown({
               text={tailText}
               root={root}
               folder={folder}
-              threadId={threadId}
+              mentionedIn={mentionedIn}
               style={style}
               onLinkPress={onLinkPress}
               onImagePress={onImagePress}

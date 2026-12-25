@@ -9,13 +9,14 @@ import { artifactsAtom, threadShowing } from "@/lib/artifacts"
 import { mentionParts } from "@/lib/mentions"
 import { openThread } from "@/lib/navigation"
 import { registry } from "@/lib/remote"
+import { useThreads } from "@/stores/threads"
 
 export function openMention({ kind, id }: Mention, threadId: string) {
   if (kind === "thread") return openThread(id)
   if (kind !== "artifact") return
   const known = AsyncResult.getOrElse(registry.get(artifactsAtom(undefined)), (): readonly Artifact[] => [])
   const artifact = known.find((each) => each.id === id)
-  const shownIn = artifact === undefined ? undefined : threadShowing(artifact, threadId)
+  const shownIn = artifact === undefined ? undefined : threadShowing(useThreads.getState(), artifact, threadId)
   if (artifact !== undefined && shownIn !== undefined)
     openArtifact(shownIn, { id, kind: artifact.kind ?? "page", title: artifact.title })
 }

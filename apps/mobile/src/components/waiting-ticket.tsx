@@ -134,7 +134,7 @@ function CompactCard({
   const names = useMentionNames(open.kind === "question" ? questionText(open.request.questions) : "")
   const text = open.kind === "question" ? { ...written, body: plainMentions(written.body, names) } : written
   const { busy, error, answer } = useAnswer()
-  const question = quickQuestion(open)
+  const question = quickQuestion(open, (label) => plainMentions(label, names))
   const showMore = onExpand ?? (() => openThread(thread.id))
   const decide = (decision: ApprovalDecision) => () =>
     answer(() => call("approvals.respond", { requestId: open.request.id, decision }))

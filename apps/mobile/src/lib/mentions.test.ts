@@ -8,6 +8,7 @@ const names = {
 
 test("shows titles, and a neutral label for what the phone does not know", () => {
   expect(plainMentions("Ask @thread:t1 about @artifact:a1.", names)).toBe("Ask @Fix login about @登入流程.")
+  expect(plainMentions("@artifact:toString", names)).toBe("an artifact")
   expect(plainMentions("@thread:t3 @thread:gone @artifact:gone @terminal:x1 @secret:API_KEY", names)).toBe(
     "@Untitled a thread an artifact a terminal API_KEY",
   )
@@ -37,6 +38,11 @@ test("keeps Markdown around a mention whole", () => {
     "[See `foo` and \\@Fix login](https://example.com)",
   )
   expect(linkMentions("`` `@thread:t1` ``", names)).toBe("`` `@thread:t1` ``")
+  expect(linkMentions("[[WIP] about @thread:t1](https://example.com)", names)).toBe(
+    "[[WIP] about \\@Fix login](https://example.com)",
+  )
+  expect(linkMentions("[about @thread:t1][ref]", names)).toBe("[about \\@Fix login][ref]")
+  expect(linkMentions("https://example.com/@thread:t1", names)).toBe("https://example.com/@thread:t1")
   expect(linkMentions("@secret:---", names)).toBe("\\-\\-\\-")
 })
 

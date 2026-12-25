@@ -23,7 +23,8 @@ export type MentionPart = string | (Mention & { readonly label: string; readonly
 function named(mention: Mention, { threads, artifacts }: MentionNames): Exclude<MentionPart, string> {
   const { kind, id } = mention
   if (kind === "secret") return { ...mention, label: id, opens: false }
-  const title = kind === "thread" ? threads[id] : kind === "artifact" ? artifacts[id] : undefined
+  const titles = kind === "thread" ? threads : kind === "artifact" ? artifacts : {}
+  const title = Object.hasOwn(titles, id) ? titles[id] : undefined
   return title === undefined
     ? { ...mention, label: copy(`mobile_mention_${kind}`), opens: false }
     : { ...mention, label: `@${title || copy("mobile_home_untitled")}`, opens: true }

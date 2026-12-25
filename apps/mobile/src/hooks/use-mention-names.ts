@@ -11,7 +11,7 @@ const noArtifacts: Atom.Atom<AsyncResult.AsyncResult<readonly Artifact[], RpcErr
   AsyncResult.success([]),
 )
 
-export function useMentionNames(text: string, threadId = ""): MentionNames {
+export function useMentionNames(text: string, threadId?: string): MentionNames {
   const mentions = mentionsIn(text)
   const idsOf = (wanted: "thread" | "artifact") => mentions.flatMap(({ kind, id }) => (kind === wanted ? [id] : []))
   const threadIds = idsOf("thread")
@@ -23,11 +23,16 @@ export function useMentionNames(text: string, threadId = ""): MentionNames {
     useAtomValue(artifactIds.length > 0 ? artifactsAtom(undefined) : noArtifacts),
     (): readonly Artifact[] => [],
   )
-  const artifacts = Object.fromEntries(
-    published.flatMap((artifact) =>
-      artifactIds.includes(artifact.id) && threadShowing(artifact, threadId) !== undefined
-        ? [[artifact.id, artifact.title]]
-        : [],
+  const mentioned = published.filter(({ id }) => artifactIds.includes(id))
+  const artifacts = useThreads(
+    useShallow((state) =>
+      Object.fromEntries(
+        mentioned.flatMap((artifact) =>
+          threadId === undefined || threadShowing(state, artifact, threadId) !== undefined
+            ? [[artifact.id, artifact.title]]
+            : [],
+        ),
+      ),
     ),
   )
   return { threads, artifacts }

@@ -1,5 +1,5 @@
 import type { Artifact } from "@shared/artifact.ts"
-import { useThreads } from "@/stores/threads"
+import type { Project, Thread } from "@shared/domain.ts"
 import { rpcFamily } from "./remote"
 
 export const artifactsAtom = rpcFamily("artifacts.list", {
@@ -7,10 +7,10 @@ export const artifactsAtom = rpcFamily("artifacts.list", {
 })
 
 export function threadShowing(
+  { byId, projects }: { readonly byId: Readonly<Record<string, Thread>>; readonly projects: readonly Project[] },
   { threadId, environmentId }: Pick<Artifact, "threadId" | "environmentId">,
   mentionedIn: string,
 ) {
-  const { byId, projects } = useThreads.getState()
   if (threadId !== undefined && threadId !== null && byId[threadId] !== undefined) return threadId
   const projectId = byId[mentionedIn]?.projectId
   const project = projects.find(({ id }) => id === projectId)

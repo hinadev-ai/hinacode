@@ -46,11 +46,14 @@ const WIDE_WIDTH = 16
 const labelWidth = (label: string) =>
   [...label].reduce((width, char) => width + (char.charCodeAt(0) > 0xff ? WIDE_WIDTH : LATIN_WIDTH), OPTION_PADDING)
 
-export function quickQuestion({ kind, request }: OpenRequest): Question | null {
+export function quickQuestion(
+  { kind, request }: OpenRequest,
+  shown: (label: string) => string = (label) => label,
+): Question | null {
   if (kind !== "question") return null
   const [question, ...more] = request.questions
   if (question === undefined || more.length > 0) return null
   if (question.multiSelect || question.secret || question.options.length === 0) return null
-  const width = question.options.reduce((sum, option) => sum + labelWidth(option.label), 0)
+  const width = question.options.reduce((sum, option) => sum + labelWidth(shown(option.label)), 0)
   return width <= OPTIONS_WIDTH ? question : null
 }

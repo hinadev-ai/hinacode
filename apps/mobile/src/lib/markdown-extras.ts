@@ -69,8 +69,9 @@ function mapProseLines(
   return lines.join("\n")
 }
 
-const CODE_OR_LINK = /(?<!`)(`+)(?!`).*?[^`]\1(?!`)|!?\[(?:[^\]`]|`[^`]*`)*\]\([^)]*\)|<[^>\s]+>/g
-const LINK_LABEL = /^(!?\[)([\s\S]*)(\]\([^)]*\))$/
+const CODE_OR_LINK =
+  /(?<!`)(`+)(?!`).*?[^`]\1(?!`)|!?\[(?:\\.|[^\\[\]`]|`[^`]*`|\[[^[\]]*\])*\](?:\([^)]*\)|\[[^\]]*\])|<[^>\s]+>|https?:\/\/[^\s<>()]+/g
+const LINK_LABEL = /^(!?\[)([\s\S]*)(\]\([^)]*\)|\]\[[^\]]*\])$/
 
 interface ProseRewrite {
   readonly prose: (text: string) => string

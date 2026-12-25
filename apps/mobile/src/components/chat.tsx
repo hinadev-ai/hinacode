@@ -353,7 +353,7 @@ export function Chat({
       reveal={
         item === jumpedCell
           ? `${jumped?.messageId}:${jumped?.count}`
-          : item === focusedCell
+          : jumped === undefined && item === focusedCell
             ? focusMessageId
             : undefined
       }
@@ -999,7 +999,7 @@ function ReplyText({
   threadId: string
 }) {
   const revealed = useRevealedText(text, streaming)
-  return <Markdown text={revealed} streaming={streaming} root={root} threadId={threadId} gutter={TRANSCRIPT_PADDING} />
+  return <Markdown text={revealed} streaming={streaming} root={root} threadId={threadId} mentions gutter={TRANSCRIPT_PADDING} />
 }
 
 function PartView({
