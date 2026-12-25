@@ -4,7 +4,7 @@ import type { PullRequestLink, PullRequestWatch, Thread } from "../../shared/dom
 import { AgentRunner } from "./AgentRunner.ts"
 import { nowIso } from "./clock.ts"
 import { SourceControl } from "./SourceControl.ts"
-import { snapshotFromDetail, watchEvents, watchMessage, watchStoppedMessage } from "./pullRequestWatch.ts"
+import { watchMessage, watchNews, watchStoppedMessage } from "./pullRequestWatch.ts"
 import { PullRequests } from "./PullRequests.ts"
 import { Threads } from "./Threads.ts"
 
@@ -72,12 +72,13 @@ const make = Effect.gen(function* () {
           yield* wake(link, watch.generation, watchStoppedMessage(link.url, reason))
         }
       }
-      yield* pullRequests.updateWatch(link.id, watch.generation, null)
+      const alert = { url: link.url, reason: "unreadable", check: null } as const
+      yield* pullRequests.updateWatch(link.id, watch.generation, null, isPutAway(thread) ? undefined : alert)
     })
 
   const poll = (link: PullRequestLink) =>
     Effect.gen(function* () {
-      const watch = link.watch
+      let watch = link.watch
       if (watch === null) return
       if (isPutAway(yield* threads.get(link.threadId))) {
         yield* pullRequests.updateWatch(link.id, watch.generation, null)
@@ -101,35 +102,47 @@ const make = Effect.gen(function* () {
       }
 
       const detail = read.success
-      const snapshot = snapshotFromDetail(detail)
-      const events = watchEvents(watch.snapshot, snapshot, watch.events)
+      const news = watchNews(watch, detail)
+      const { snapshot, events, ci } = news
       const terminal = detail.status === "merged" || detail.status === "closed"
       const thread = yield* threads.get(link.threadId)
 
+      if (waitsOnUser(thread) && (events.length > 0 || news.forUser !== null)) {
+        yield* record(link, watch, { failures: 0, lastPolledAt: now, ...(detail.checks === "passing" && { ci }) })
+        return
+      }
+      if (news.forUser !== null) {
+        const told = { ...watch, ci }
+        const alert = { url: link.url, reason: "ciLimit", check: news.forUser.name || null } as const
+        if (!(yield* pullRequests.updateWatch(link.id, watch.generation, told, alert))) return
+        watch = told
+      }
       if (events.length === 0) {
         yield* terminal
           ? pullRequests.updateWatch(link.id, watch.generation, null)
-          : record(link, watch, { snapshot, failures: 0, lastPolledAt: now })
-        return
-      }
-      if (waitsOnUser(thread)) {
-        yield* record(link, watch, { failures: 0, lastPolledAt: now })
+          : record(link, watch, { snapshot, ci, failures: 0, lastPolledAt: now })
         return
       }
       if (!(yield* stillCurrent(link.id, watch.generation))) return
+      if (news.opened !== null) {
+        const opened = { ...watch, ci: news.opened }
+        if (!(yield* pullRequests.updateWatch(link.id, watch.generation, opened))) return
+        watch = opened
+      }
 
       const wakes = watch.wakes + 1
       const capped = !terminal && wakes >= MAX_WAKES
       const text = capped
-        ? `${watchMessage(detail, watch.snapshot, events, { ended: true })}\n\nWatching has ended after ${MAX_WAKES} updates. Call the hinacode \`watch_pull_request\` tool to watch it again.`
-        : watchMessage(detail, watch.snapshot, events)
+        ? `${watchMessage(detail, watch.snapshot, news, { ended: true })}\n\nWatching has ended after ${MAX_WAKES} updates. Call the hinacode \`watch_pull_request\` tool to watch it again.`
+        : watchMessage(detail, watch.snapshot, news)
       if (!(yield* wake(link, watch.generation, text))) {
         yield* record(link, watch, { failures: 0, lastPolledAt: now })
         return
       }
+      const alert = capped ? ({ url: link.url, reason: "capped", check: null } as const) : undefined
       yield* terminal || capped
-        ? pullRequests.updateWatch(link.id, watch.generation, null)
-        : record(link, watch, { snapshot, wakes, failures: 0, lastPolledAt: now, lastWokeAt: now })
+        ? pullRequests.updateWatch(link.id, watch.generation, null, alert)
+        : record(link, watch, { snapshot, ci, wakes, failures: 0, lastPolledAt: now, lastWokeAt: now })
     }).pipe(Effect.catchCause((cause) => Effect.logWarning("pull request watch poll failed", link.url, cause)))
 
   const sweep = Semaphore.withPermit(

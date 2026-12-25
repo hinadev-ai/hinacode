@@ -277,6 +277,7 @@ export const CheckRun = Schema.Struct({
   name: Schema.String,
   status: CheckRunStatus,
   url: Schema.NullOr(Schema.String),
+  cancelled: Schema.optional(Schema.Boolean),
 })
 export type CheckRun = typeof CheckRun.Type
 
@@ -1415,6 +1416,27 @@ export const PullRequestWatchSnapshot = Schema.Struct({
 })
 export type PullRequestWatchSnapshot = typeof PullRequestWatchSnapshot.Type
 
+const ToldCheck = Schema.Struct({
+  name: Schema.String,
+  url: Schema.NullOr(Schema.String),
+  over: Schema.optional(Schema.Boolean),
+})
+
+export const CiRounds = Schema.Struct({
+  failed: Schema.Int,
+  head: Schema.NullOr(Schema.String),
+  told: Schema.Array(ToldCheck),
+  askedRerun: Schema.optional(Schema.String),
+})
+export type CiRounds = typeof CiRounds.Type
+
+export const PullRequestAlert = Schema.Struct({
+  url: Schema.String,
+  reason: Schema.Literals(["ciLimit", "capped", "unreadable"]),
+  check: Schema.NullOr(Schema.String),
+})
+export type PullRequestAlert = typeof PullRequestAlert.Type
+
 export const PullRequestWatch = Schema.Struct({
   generation: Schema.String,
   events: Schema.Array(WatchEventKind),
@@ -1423,6 +1445,7 @@ export const PullRequestWatch = Schema.Struct({
   failures: Schema.Int,
   lastPolledAt: Schema.NullOr(Timestamp),
   lastWokeAt: Schema.NullOr(Timestamp),
+  ci: Schema.optional(CiRounds),
 })
 export type PullRequestWatch = typeof PullRequestWatch.Type
 

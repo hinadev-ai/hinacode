@@ -1,6 +1,7 @@
 import { AsyncResult } from "effect/reactivity"
 import type { AgentEvent, QuestionRequest } from "../../shared/agent.ts"
-import type { NotificationSettings, Thread, ThreadAlert } from "../../shared/domain.ts"
+import { pullRequestNumberLabelOfUrl } from "../../shared/codeHost.ts"
+import type { NotificationSettings, PullRequestAlert, Thread, ThreadAlert } from "../../shared/domain.ts"
 import { outcomeOf } from "../../shared/threadStatus.ts"
 import { m } from "../paraglide/messages.js"
 import { router } from "../router.tsx"
@@ -168,6 +169,70 @@ export const isNotificationsMuted = (settings: Pick<NotificationSettings, "muted
   return Number.isFinite(timestamp) && timestamp > now
 }
 
+const raise = (
+  surface: Surface,
+  thread: Thread,
+  raised: RaisedAlert,
+  settings: NotificationSettings,
+  { supportsReply, questionId }: { readonly supportsReply: boolean; readonly questionId: string | null },
+) => {
+  const fallback = () =>
+    notify(surface, {
+      alert: raised.alert,
+      body: raised.body,
+      title: thread.title,
+      sound: settings.sound,
+      tag: thread.id,
+      onClick: () => openThread(thread.id),
+    })
+  if (surface !== "desktop" || inBrowser()) return fallback()
+  const actions =
+    raised.alert === "completed"
+      ? [m.notification_action_open(), m.notification_action_snooze()]
+      : [m.notification_action_open()]
+  void callPromise("notifications.show", {
+    id: crypto.randomUUID(),
+    threadId: thread.id,
+    title: thread.title,
+    subtitle: subtitleFor(thread),
+    body: raised.nativeBody,
+    kind: raised.alert,
+    sound: settings.sound,
+    bounce: settings.dockBounce,
+    replyPlaceholder: supportsReply ? m.notification_reply_placeholder() : null,
+    questionId,
+    actions,
+  })
+    .then((shown) => {
+      if (!shown) fallback()
+    })
+    .catch(() => fallback())
+}
+
+const pullRequestAlertText = ({ url, reason, check }: PullRequestAlert) => {
+  const pullRequest = pullRequestNumberLabelOfUrl(url)
+  switch (reason) {
+    case "ciLimit":
+      return check === null
+        ? m.pull_request_alert_ci_limit({ pullRequest })
+        : m.pull_request_alert_ci_limit_check({ pullRequest, check })
+    case "capped":
+      return m.pull_request_alert_capped({ pullRequest })
+    case "unreadable":
+      return m.pull_request_alert_unreadable({ pullRequest })
+  }
+}
+
+export const notifyPullRequestAlert = (threadId: string, alert: PullRequestAlert, settings: NotificationSettings) => {
+  const thread = useThreads.getState().byId[threadId]
+  if (thread === undefined || !settings.needsInput || isNotificationsMuted(settings)) return
+  const body = pullRequestAlertText(alert)
+  raise(document.hasFocus() ? "toast" : "desktop", thread, { alert: "needsInput", body, nativeBody: body }, settings, {
+    supportsReply: false,
+    questionId: null,
+  })
+}
+
 export const notifyThreadEvent = (threadId: string, event: AgentEvent, settings: NotificationSettings) => {
   if (event.type === "question_resolved") dismissThreadNotification(threadId, event.requestId)
   const finish = trackTurnLifecycle(threadId, event)
@@ -184,41 +249,10 @@ export const notifyThreadEvent = (threadId: string, event: AgentEvent, settings:
     return
   const surface = surfaceFor(threadId)
   if (surface === null) return
-  const fallback = () =>
-    notify(surface, {
-      alert: raised.alert,
-      body: raised.body,
-      title: thread.title,
-      sound: settings.sound,
-      tag: threadId,
-      onClick: () => openThread(threadId),
-    })
-  if (surface === "desktop" && !inBrowser()) {
-    const supportsReply =
+  raise(surface, thread, raised, settings, {
+    supportsReply:
       event.type === "turn_completed" ||
-      (event.type === "question_requested" && inlineQuestion(event.request) !== undefined)
-    const actions =
-      raised.alert === "completed"
-        ? [m.notification_action_open(), m.notification_action_snooze()]
-        : [m.notification_action_open()]
-    void callPromise("notifications.show", {
-      id: crypto.randomUUID(),
-      threadId,
-      title: thread.title,
-      subtitle: subtitleFor(thread),
-      body: raised.nativeBody,
-      kind: raised.alert,
-      sound: settings.sound,
-      bounce: settings.dockBounce,
-      replyPlaceholder: supportsReply ? m.notification_reply_placeholder() : null,
-      questionId: event.type === "question_requested" ? event.request.id : null,
-      actions,
-    })
-      .then((shown) => {
-        if (!shown) fallback()
-      })
-      .catch(() => fallback())
-    return
-  }
-  fallback()
+      (event.type === "question_requested" && inlineQuestion(event.request) !== undefined),
+    questionId: event.type === "question_requested" ? event.request.id : null,
+  })
 }

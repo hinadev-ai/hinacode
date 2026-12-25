@@ -1,5 +1,6 @@
 import type { AgentEvent } from "@shared/agent.ts"
-import type { ThreadVm } from "@shared/domain.ts"
+import { pullRequestNumberLabelOfUrl } from "@shared/codeHost.ts"
+import type { PullRequestAlert, ThreadVm } from "@shared/domain.ts"
 import { copy } from "@/lib/copy"
 import { handOverRequest } from "@/lib/vm"
 
@@ -28,6 +29,19 @@ export function threadAlert(event: AgentEvent): ThreadAlert | null {
     default:
       return null
   }
+}
+
+export function pullRequestAlert({ url, reason, check }: PullRequestAlert): ThreadAlert {
+  const pullRequest = pullRequestNumberLabelOfUrl(url)
+  const body = {
+    ciLimit: () =>
+      check === null
+        ? copy("pull_request_alert_ci_limit", { pullRequest })
+        : copy("pull_request_alert_ci_limit_check", { pullRequest, check }),
+    capped: () => copy("pull_request_alert_capped", { pullRequest }),
+    unreadable: () => copy("pull_request_alert_unreadable", { pullRequest }),
+  }[reason]
+  return { kind: "needsInput", body: body() }
 }
 
 export function handOverAlert(previous: ThreadVm | undefined, next: ThreadVm): ThreadAlert | null {

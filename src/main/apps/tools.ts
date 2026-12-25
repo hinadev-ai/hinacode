@@ -399,7 +399,9 @@ const appToolsLayer = AppTools.toLayer(
               ? threads.update(patch).pipe(Effect.tap((thread) => events.publish({ type: "thread.updated", thread })))
               : peers.ask("threads.update", patch)
           }
-          yield* here ? runner.steer(threadId, prompt, []) : peers.ask("threads.steer", { threadId, text: prompt })
+          yield* here
+            ? runner.steer(threadId, prompt, [])
+            : peers.ask("threads.steer", { threadId, text: prompt, by: `app:${yield* CallingApp}` })
           return isThreadBusy(target.status)
             ? `Steered the running turn of thread ${threadId}.`
             : `Started a new turn on thread ${threadId}.`

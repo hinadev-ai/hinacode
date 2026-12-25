@@ -75,11 +75,15 @@ Rerun(again) ==
   /\ heard' = {h \in heard : h[1] \notin again}
   /\ UNCHANGED <<head, pushes, crashes, messages>> /\ UNCHANGED Watch
 
-\* The user writes to the thread, or presses Keep trying. A reset starts a new watch generation, so a poll or wake that
+\* The user writes to the thread. Below the limit the open round stays, so a failure the thread knows is not repeated.
+\* At the limit, or when the round was not told yet, it is told again as round one. A reset starts a new watch generation, so a poll or wake that
 \* was under way is dropped, as PullRequests.ts updateWatch does today. A message from the coordinator does not reset.
 UserWrites ==
   /\ messages < MaxMessages /\ messages' = messages + 1
-  /\ count' = 0 /\ round' = 0 /\ told' = {} /\ phase' = "rest" /\ woken' = 0 /\ fresh' = TRUE /\ heard' = {}
+  /\ count' = 0 /\ phase' = "rest" /\ woken' = 0
+  /\ IF NeedsUser \/ told = {}
+     THEN round' = 0 /\ told' = {} /\ fresh' = TRUE /\ heard' = {}
+     ELSE UNCHANGED <<round, told, fresh, heard>>
   /\ UNCHANGED <<head, result, job, pushes, reruns, crashes>>
 
 Crash ==
