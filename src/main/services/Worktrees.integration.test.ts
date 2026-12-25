@@ -1956,11 +1956,12 @@ const makeInterference = (command: string, times: number, interfere: (run: GitRu
   const wrapGit = (inner: Git.Git["Service"]) =>
     Git.Git.of({
       ...inner,
-      run: (cwd, args, options) => {
-        if (!state.armed || !args.join(" ").startsWith(command)) return inner.run(cwd, args, options)
-        state.attempts += 1
-        return (state.attempts <= times ? interfere(inner.run) : inner.run)(cwd, args, options)
-      },
+      run: (cwd, args, options) =>
+        Effect.suspend(() => {
+          if (!state.armed || !args.join(" ").startsWith(command)) return inner.run(cwd, args, options)
+          state.attempts += 1
+          return (state.attempts <= times ? interfere(inner.run) : inner.run)(cwd, args, options)
+        }),
     })
   return { state, wrapGit }
 }

@@ -605,6 +605,7 @@
   "error_folder_missing": "文件夹已被移动或删除。",
   "error_branch_taken": "此对话的工作树已不存在，其分支现在在另一个文件夹中签出。请在该分支上开始新对话，或将那个文件夹切换到其他分支。",
   "error_worktree_unreachable": "此分支的工作树已锁定，或位于未连接的磁盘上。请重新连接磁盘或解除锁定，或选择其他分支。",
+  "error_worktrees_changing": "另一个程序正在更改此项目的工作树，请稍后重试。",
   "error_details": "详细信息",
   "error_unexpected": "发生意外错误：{detail}",
   "panel_pr_badge": "PR {state}",
