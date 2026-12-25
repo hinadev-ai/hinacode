@@ -35,8 +35,10 @@ import { AppConnections } from "../apps/AppConnections.ts"
 import { dispatchHere } from "../environments/route.ts"
 import { isPrivateAddress } from "../network.ts"
 import { PushBroadcast } from "../services/Events.ts"
+import { Routines } from "../services/routines/Routines.ts"
+import { isRoutineHookPath } from "../services/routines/webhook.ts"
 import { Settings } from "../services/Settings.ts"
-import { advertisedHosts, type Hello, RemoteAccess, relayHostname, type Waiting } from "./access.ts"
+import { advertisedHosts, appsRelayHostname, type Hello, RemoteAccess, relayHostname, type Waiting } from "./access.ts"
 import { type Hub, Peers } from "./peers.ts"
 import { Relay } from "./relay.ts"
 import {
@@ -97,11 +99,15 @@ const hostnameOf = (host: string | undefined) =>
 
 const ignoreStreamEnd = () => {}
 
-const forward = (port: number, request: IncomingMessage, response: ServerResponse) => {
+const forward = (
+  target: { readonly host: string; readonly port: number },
+  request: IncomingMessage,
+  response: ServerResponse,
+) => {
   const upstream = httpRequest(
     {
-      host: "127.0.0.1",
-      port,
+      host: target.host,
+      port: target.port,
       method: request.method,
       path: request.url,
       headers: request.headers,
@@ -123,6 +129,7 @@ const forward = (port: number, request: IncomingMessage, response: ServerRespons
 const make = Effect.fnUntraced(function* (features: ReadonlyArray<RemoteFeature>) {
   const access = yield* RemoteAccess
   const apps = yield* AppConnections
+  const routines = yield* Routines
   const broadcast = yield* PushBroadcast
   const settings = yield* Settings
   const peers = yield* Peers
@@ -141,13 +148,19 @@ const make = Effect.fnUntraced(function* (features: ReadonlyArray<RemoteFeature>
   const sockets = new Set<WebSocket>()
   const countConnected = () => runFork(access.report({ connected: sessions.count() }))
 
-  const forwardToApps = (request: IncomingMessage, response: ServerResponse) => {
-    const relayHost = relayHostname(Effect.runSync(access.status).relay)
-    const port = apps.port()
-    if (relayHost === null || port === null || hostnameOf(request.headers.host) !== relayHost.toLowerCase()) {
+  const forwardHttp = (request: IncomingMessage, response: ServerResponse) => {
+    const relayHost = appsRelayHostname(Effect.runSync(access.status).relay)
+    if (relayHost === null || hostnameOf(request.headers.host) !== relayHost.toLowerCase()) {
       return void response.writeHead(404).end()
     }
-    forward(port, request, response)
+    if (isRoutineHookPath(request.url)) {
+      const target = routines.webhookTarget()
+      if (target === null) return void response.writeHead(404).end()
+      return forward(target, request, response)
+    }
+    const port = apps.port()
+    if (port === null) return void response.writeHead(404).end()
+    forward({ host: "127.0.0.1", port }, request, response)
   }
 
   const accept = (socket: WebSocket) => {
@@ -303,7 +316,7 @@ const make = Effect.fnUntraced(function* (features: ReadonlyArray<RemoteFeature>
       },
       accept,
       maxPayload: REMOTE_SEALED_FRAME_BYTES,
-      request: forwardToApps,
+      request: forwardHttp,
     }).pipe(
       Effect.tapError(({ message }) =>
         isAddressNotUpYet(message)

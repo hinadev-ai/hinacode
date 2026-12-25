@@ -306,6 +306,7 @@ export const makeAppLayer = ({
     AgentLogins.layer(join(userData, "cache")),
     SessionImports.layer,
     AppConnections.followRelayLayer,
+    Routines.followRelayLayer,
     AppServer.layer.pipe(Layer.provide(Secrets.layer)),
     process.env["HINACODE_MEMORY_GUARD"] === "0" ? Layer.empty : memoryGuardLayer,
   ).pipe(
