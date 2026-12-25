@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { dirname, relative, resolve } from "node:path"
-import { Clock, Effect, FileSystem, Option, Schema, Semaphore } from "effect"
+import { Clock, Effect, Exit, FileSystem, Option, Schema, Semaphore } from "effect"
 import { Toolkit } from "effect/ai"
 import { ProviderId } from "../../../shared/agent.ts"
 import {
@@ -70,6 +70,8 @@ const ProjectModel = Schema.Struct({
   ),
 })
 
+const isStopped = ({ lastStop }: Pick<Thread, "lastStop">) => (lastStop?.askedBy ?? null) !== null
+
 const listedProject = (project: Project, byId: ReadonlyMap<string, Project>) => ({
   id: project.id,
   name: project.name,
@@ -80,6 +82,11 @@ const listedProject = (project: Project, byId: ReadonlyMap<string, Project>) => 
     return folder === undefined ? [] : [listedFolder(folder)]
   }),
 })
+
+const seesOthers = (own: Project | null) => own !== null && (own.kind !== "bot" || own.peerMessages === true)
+
+const isVisibleTo = (own: Project | null, project: Project) =>
+  project.id === own?.id || (seesOthers(own) && project.peerMessages === true && !isProjectArchived(project))
 
 const listedFolder = ({ id, name, repository }: Project) => ({ id, name, repository })
 
@@ -262,6 +269,42 @@ export const projectToolsLayer = ProjectTools.toLayer(
           .pipe(Effect.catchTag("NotFoundError", () => Effect.fail({ message: projectElsewhere })))
       })
 
+    const visibleSender = (caller: Thread) =>
+      senderOf(caller).pipe(
+        Effect.catchIf(
+          (error) => !("_tag" in error),
+          () => Effect.succeed(null),
+        ),
+      )
+
+    const openLine = (senderId: string, projectId: string) =>
+      Effect.gen(function* () {
+        const sender = yield* projects.get(senderId)
+        if (!seesOthers(sender)) return yield* Effect.fail({ message: ownSideOff })
+        const target = yield* projects
+          .get(projectId)
+          .pipe(Effect.catchTag("NotFoundError", () => Effect.fail({ message: otherSideOff(projectId) })))
+        if (target.kind !== "bot" || target.peerMessages !== true) {
+          return yield* Effect.fail({ message: otherSideOff(projectId) })
+        }
+        const hold = projectOnHold(target)
+        if (hold !== null) {
+          return yield* Effect.fail({ message: `Project "${target.name}" is ${hold}, so no message was delivered.` })
+        }
+        return { sender, target }
+      })
+
+    const openChat = (target: Project) =>
+      Effect.gen(function* () {
+        const chat = yield* botChat(target).pipe(Effect.provide(chatContext))
+        if (chat.status === "interrupted" || isStopped(chat)) {
+          return yield* Effect.fail({
+            message: `Project "${target.name}" was stopped and waits for the user, so no message was delivered.`,
+          })
+        }
+        return chat
+      })
+
     const answered = (projectId: string, senderId: string, replyTo: string) =>
       Effect.gen(function* () {
         const found = Option.getOrUndefined(yield* messages.findInProject(projectId, replyTo))
@@ -313,22 +356,12 @@ export const projectToolsLayer = ProjectTools.toLayer(
           const caller = yield* threads.get(yield* McpTool.CallingThread)
           const all = yield* projects.listWithRepositories
           const byId = new Map(all.map((project) => [project.id, project]))
-          const own = yield* senderOf(caller).pipe(
-            Effect.catchIf(
-              (error) => !("_tag" in error),
-              () => Effect.succeed(null),
-            ),
-          )
-          const isolated = own === null || (own.kind === "bot" && own.peerMessages !== true)
-          const listed = all.filter(
-            (project) =>
-              project.kind === "bot" &&
-              (project.id === own?.id || (!isolated && project.peerMessages === true && !isProjectArchived(project))),
-          )
+          const own = yield* visibleSender(caller)
+          const listed = all.filter((project) => project.kind === "bot" && isVisibleTo(own, project))
           const note =
             own === null
               ? projectElsewhere
-              : isolated
+              : !seesOthers(own)
                 ? ownSideOff
                 : listed.every(({ id }) => id === own.id)
                   ? `No other project takes messages. The user turns on ${SETTING} in a project's settings.`
@@ -366,6 +399,11 @@ export const projectToolsLayer = ProjectTools.toLayer(
             const all = yield* projects.listWithRepositories
             const byId = new Map(all.map((project) => [project.id, project]))
             const same = all.find((project) => project.kind === "bot" && nameKey(project.name) === nameKey(name))
+            if (same !== undefined && !isVisibleTo(yield* visibleSender(caller), same)) {
+              return yield* Effect.fail({
+                message: `The name "${name}" is taken. Nothing was created. Ask the user for another name.`,
+              })
+            }
             if (same !== undefined) {
               return yield* Effect.fail({
                 message: `A project named "${same.name}" already exists${isProjectArchived(same) ? ", archived," : ""} with id ${same.id}. Nothing was created. Use that one, or ask the user for another name.`,
@@ -414,29 +452,14 @@ export const projectToolsLayer = ProjectTools.toLayer(
         Effect.gen(function* () {
           const text = message.trim()
           if (text === "") return yield* Effect.fail({ message: "Pass a non-empty message." })
-          const sender = yield* senderOf(yield* threads.get(yield* McpTool.CallingThread))
-          const isProject = sender.kind === "bot"
-          if (projectId === sender.id) {
+          const { id: senderId } = yield* senderOf(yield* threads.get(yield* McpTool.CallingThread))
+          if (projectId === senderId) {
             return yield* Effect.fail({ message: "Cannot send a peer message to your own project." })
           }
-          if (isProject && sender.peerMessages !== true) return yield* Effect.fail({ message: ownSideOff })
-          const target = yield* projects
-            .get(projectId)
-            .pipe(Effect.catchTag("NotFoundError", () => Effect.fail({ message: otherSideOff(projectId) })))
-          if (target.kind !== "bot" || target.peerMessages !== true) {
-            return yield* Effect.fail({ message: otherSideOff(projectId) })
-          }
-          const hold = projectOnHold(target)
-          if (hold !== null) {
-            return yield* Effect.fail({ message: `Project "${target.name}" is ${hold}, so no message was delivered.` })
-          }
+          const { sender, target } = yield* openLine(senderId, projectId)
+          const isProject = sender.kind === "bot"
           const answers = replyTo === undefined ? null : yield* answered(sender.id, target.id, replyTo)
-          const chat = yield* botChat(target).pipe(Effect.provide(chatContext))
-          if (chat.status === "interrupted" || (chat.lastStop?.askedBy ?? null) !== null) {
-            return yield* Effect.fail({
-              message: `Project "${target.name}" was stopped and waits for the user, so no message was delivered.`,
-            })
-          }
+          const chat = yield* openChat(target)
           const now = yield* Clock.currentTimeMillis
           const pairKey = [sender.id, target.id].toSorted().join(":")
           const recent = (recentPeerSends.get(pairKey) ?? []).filter((at) => now - at < PEER_RATE_WINDOW_MS)
@@ -459,7 +482,10 @@ export const projectToolsLayer = ProjectTools.toLayer(
             body: text,
             answers,
           })
-          const when = projects.exchangeMessages(sender.id, target.id)
+          const when = Effect.gen(function* () {
+            if (!(yield* projects.exchangeMessages(sender.id, target.id))) return false
+            return !isStopped(yield* threads.get(chat.id))
+          }).pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(false)))
           const accepted = yield* runner
             .steerWhen({ threadId: chat.id, text: frame, attachments: [], messageId: id, when })
             .pipe(
@@ -468,8 +494,19 @@ export const projectToolsLayer = ProjectTools.toLayer(
                   ? runner.queue(chat.id, frame, [], { messageId: id, when })
                   : Effect.fail(error),
               ),
+              Effect.onExit((exit) =>
+                Exit.isSuccess(exit) && exit.value
+                  ? Effect.void
+                  : Effect.ignore(projects.uncountPeerMessage(sender.id, target.id)),
+              ),
             )
-          if (!accepted) return yield* Effect.fail({ message: otherSideOff(projectId) })
+          if (!accepted) {
+            yield* openLine(sender.id, target.id)
+            yield* openChat(target)
+            return yield* Effect.fail({
+              message: `The conversation of "${target.name}" was reset at that moment, so the message was not delivered. Send it again if it still matters.`,
+            })
+          }
           return `Sent message ${id} to project "${target.name}". ${
             isProject
               ? "Any answer arrives later in this project's conversation, so do not wait for it."

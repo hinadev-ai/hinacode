@@ -96,6 +96,7 @@ export class Projects extends Context.Service<
     }) => Effect.Effect<Project, WriteError>
     readonly exchangeMessages: (senderId: string, receiverId: string) => Effect.Effect<boolean, PersistenceError>
     readonly countPeerMessage: (senderId: string, receiverId: string) => Effect.Effect<boolean, PersistenceError>
+    readonly uncountPeerMessage: (senderId: string, receiverId: string) => Effect.Effect<void, PersistenceError>
     readonly resetPeerCount: (id: string) => Effect.Effect<void, PersistenceError>
     readonly icon: (id: string) => Effect.Effect<string | null, PersistenceError | NotFoundError>
     readonly repoConfig: (id: string) => Effect.Effect<RepoConfig | null, PersistenceError | NotFoundError>
@@ -443,6 +444,14 @@ const make = Effect.gen(function* () {
     )
   }
 
+  const uncountPeerMessage = (senderId: string, receiverId: string) => {
+    const [firstId, secondId] = [senderId, receiverId].toSorted()
+    return sql`
+      UPDATE project_peer_count SET count = count - 1
+      WHERE first_id = ${firstId} AND second_id = ${secondId} AND count > 0
+    `.pipe(Effect.asVoid, Effect.mapError(persistence("projects.uncountPeerMessage")))
+  }
+
   const resetPeerCount = (id: string) =>
     sql`DELETE FROM project_peer_count WHERE first_id = ${id} OR second_id = ${id}`.pipe(
       Effect.asVoid,
@@ -477,6 +486,7 @@ const make = Effect.gen(function* () {
     update,
     exchangeMessages,
     countPeerMessage,
+    uncountPeerMessage,
     resetPeerCount,
     icon,
     repoConfig: (id) =>

@@ -34,6 +34,26 @@ let dir = ""
 let open: ReadonlyArray<ReturnType<typeof start>> = []
 const held = new Map<string, Deferred.Deferred<void>>()
 
+const goOn = (threadId: string): AgentEvent => ({
+  type: "question_requested",
+  request: {
+    id: `question-${threadId}`,
+    threadId,
+    provider: "claude",
+    questions: [
+      {
+        id: "q",
+        header: "Limit",
+        question: "Go on?",
+        multiSelect: false,
+        allowsText: true,
+        secret: false,
+        options: [],
+      },
+    ],
+  },
+})
+
 const provider = (id: ProviderId, steers: boolean): AgentProvider => ({
   id,
   listModels: Effect.succeed([unlistedModel(`${id}-model`, id)]),
@@ -43,10 +63,11 @@ const provider = (id: ProviderId, steers: boolean): AgentProvider => ({
   listCommands: () => Effect.succeed([]),
   runTurn: ({ threadId, prompt }) => {
     const done: AgentEvent = { type: "turn_completed" }
-    if (!prompt.startsWith("Hold")) return Stream.make(done)
+    if (!/^(Hold|Ask)/.test(prompt)) return Stream.make(done)
     const release = Deferred.makeUnsafe<void>()
     held.set(threadId, release)
-    return Stream.fromEffect(Deferred.await(release).pipe(Effect.as(done)))
+    const ending = Stream.fromEffect(Deferred.await(release).pipe(Effect.as(done)))
+    return prompt.startsWith("Ask") ? Stream.concat(Stream.make(goOn(threadId)), ending) : ending
   },
   ...(steers && { steer: () => Effect.succeed(true) }),
   interrupt: (threadId) => Effect.sync(() => void Deferred.doneUnsafe(held.get(threadId)!, Effect.void)),
@@ -134,7 +155,41 @@ const start = () => {
     await idle(chat)
   }
 
-  return { runtime, run, rpc, project, folderThread, tool, send, thread, received, idle, hold, release }
+  const useUp = (a: { readonly id: string }, b: { readonly id: string }, left = 0) =>
+    run(
+      Effect.forEach(
+        Array.from({ length: PEER_MESSAGE_LIMIT - left }),
+        () => Projects.use((projects) => projects.countPeerMessage(a.id, b.id)),
+        { discard: true },
+      ),
+    )
+
+  const stallStart = async () => {
+    const threads = await run(Threads)
+    const reached = Promise.withResolvers<void>()
+    const go = Deferred.makeUnsafe<void>()
+    vi.spyOn(threads, "captureWorkingTree").mockImplementationOnce(() =>
+      Effect.sync(() => reached.resolve()).pipe(Effect.andThen(Deferred.await(go)), Effect.as(null)),
+    )
+    return { reached: reached.promise, go: () => Deferred.doneUnsafe(go, Effect.void) }
+  }
+
+  return {
+    runtime,
+    run,
+    rpc,
+    project,
+    folderThread,
+    tool,
+    send,
+    thread,
+    received,
+    idle,
+    hold,
+    release,
+    useUp,
+    stallStart,
+  }
 }
 
 const app = () => {
@@ -152,6 +207,7 @@ afterEach(async () => {
   held.clear()
   for (const { runtime } of open) await runtime.dispose()
   open = []
+  vi.restoreAllMocks()
   rmSync(dir, { recursive: true, force: true })
 })
 
@@ -449,4 +505,180 @@ test("no tool changes the setting", async () => {
   ).not.toBe(false)
   expect((await send(shop.chat, shop, "x")).isError).toBe(true)
   expect((await run(Projects.use((projects) => projects.get(shop.id)))).peerMessages).toBe(false)
+})
+
+const LIMIT_REACHED = expect.stringContaining("without one from the user")
+
+test("the user's answer on a question card or a scheduled message opens the limit again, an agent's does not", async () => {
+  const { project, rpc, send, useUp } = app()
+  const shop = await project("Shop", true)
+  const billing = await project("Billing", true)
+  await rpc("threads.send", { threadId: shop.chat, prompt: "Ask" })
+  await expect.poll(() => held.has(shop.chat)).toBe(true)
+  const answer = { requestId: `question-${shop.chat}`, answers: { q: ["Yes"] } }
+
+  await useUp(shop, billing)
+  await rpc("questions.respond", { ...answer, by: `thread:${billing.chat}` })
+  await rpc("questions.respond", { ...answer, answers: {} })
+  expect(await send(shop.chat, billing, "Hi")).toMatchObject({ isError: true, text: LIMIT_REACHED })
+  await rpc("questions.respond", answer)
+  expect((await send(shop.chat, billing, "Hi")).isError).toBe(false)
+
+  await useUp(shop, billing)
+  await rpc("threads.schedule", { threadId: billing.chat, text: "Later", sendAt: "2999-01-01T00:00:00.000Z" })
+  expect((await send(shop.chat, billing, "Hi")).isError).toBe(false)
+})
+
+test("a message an agent sends from a paired machine does not open the limit", async () => {
+  const { project, rpc, send, idle, useUp } = app()
+  const shop = await project("Shop", true)
+  const billing = await project("Billing", true)
+  await useUp(shop, billing)
+  const by = "thread:elsewhere"
+  await rpc("threads.send", { threadId: shop.chat, prompt: "Hi", by })
+  await idle(shop.chat)
+  await rpc("threads.steer", { threadId: shop.chat, text: "Hi", by })
+  await idle(shop.chat)
+  await rpc("threads.queue", { threadId: shop.chat, text: "Hi", by })
+  expect(await send(shop.chat, billing, "Hi")).toMatchObject({ isError: true, text: LIMIT_REACHED })
+})
+
+test("search hides the threads of a project that takes no messages", async () => {
+  const { run, project, folderThread, tool, rpc } = app()
+  const shop = await project("Shop", true)
+  const secret = await project("Secret plan", false)
+  const theirs = await folderThread(secret.id)
+  await run(Threads.use((threads) => threads.update({ id: theirs, title: "Secret plan worker" })))
+  const loose = await folderThread(null)
+  const found = async (from: string) =>
+    (JSON.parse((await tool(from, "search_threads", { query: "Secret plan" })).text) as Array<{ id: string }>)
+      .map(({ id }) => id)
+      .toSorted()
+
+  for (const from of [shop.chat, await folderThread(shop.id), loose]) expect(await found(from)).toEqual([])
+  expect(await found(secret.chat)).toEqual([secret.chat, theirs].toSorted())
+  expect(await found(theirs)).toEqual([secret.chat, theirs].toSorted())
+
+  await rpc("projects.update", { id: secret.id, peerMessages: true })
+  expect(await found(shop.chat)).toEqual([theirs])
+  expect(await found(loose)).toEqual([secret.chat, theirs].toSorted())
+})
+
+test("a message that was not delivered does not use up the limit", async () => {
+  const { project, rpc, send, idle, useUp, stallStart } = app()
+  const shop = await project("Shop", true)
+  const billing = await project("Billing", true)
+  await useUp(shop, billing, 1)
+
+  const declined = await stallStart()
+  const first = send(shop.chat, billing, "Declined")
+  await declined.reached
+  await rpc("projects.update", { id: billing.id, peerMessages: false })
+  declined.go()
+  expect((await first).isError).toBe(true)
+  await rpc("projects.update", { id: billing.id, peerMessages: true })
+
+  const stopped = await stallStart()
+  const second = send(shop.chat, billing, "Stopped")
+  await stopped.reached
+  expect(await send(billing.chat, shop, "Meanwhile")).toMatchObject({ isError: true, text: LIMIT_REACHED })
+  await rpc("threads.interrupt", { threadId: billing.chat })
+  stopped.go()
+  expect((await second).isError).toBe(true)
+
+  await idle(billing.chat)
+  expect((await send(billing.chat, shop, "The last one")).isError).toBe(false)
+  expect(await send(billing.chat, shop, "Too many")).toMatchObject({ isError: true, text: LIMIT_REACHED })
+})
+
+test("a message dropped by a reset does not blame the setting", async () => {
+  const { project, run, send } = app()
+  const shop = await project("Shop", true)
+  const billing = await project("Billing", true)
+  const runner = await run(AgentRunner)
+  vi.spyOn(runner, "steerWhen").mockReturnValueOnce(Effect.succeed(false))
+  const refused = await send(shop.chat, billing, "Hi")
+  expect(refused).toMatchObject({ isError: true, text: expect.stringContaining("not delivered") })
+  expect(refused.text).not.toContain("Messages with other projects")
+})
+
+test("a message declined because the project was paused says so", async () => {
+  const { project, rpc, send, stallStart } = app()
+  const shop = await project("Shop", true)
+  const billing = await project("Billing", true)
+  const start = await stallStart()
+  const sent = send(shop.chat, billing, "Hi")
+  await start.reached
+  await rpc("projects.update", { id: billing.id, paused: true })
+  start.go()
+  expect(await sent).toMatchObject({ isError: true, text: expect.stringContaining("is paused") })
+})
+
+test("a project stopped while a message was starting it stays stopped until the user writes", async () => {
+  const { project, rpc, send, received, idle, stallStart } = app()
+  const shop = await project("Shop", true)
+  const billing = await project("Billing", true)
+  const start = await stallStart()
+  const sent = send(shop.chat, billing, "Hi")
+  await start.reached
+  await rpc("threads.interrupt", { threadId: billing.chat })
+  start.go()
+  expect((await sent).isError).toBe(true)
+
+  expect(await send(shop.chat, billing, "Again")).toMatchObject({
+    isError: true,
+    text: expect.stringContaining("was stopped"),
+  })
+  expect(await received(billing.chat)).toEqual([])
+  await rpc("threads.send", { threadId: billing.chat, prompt: "Go on" })
+  await idle(billing.chat)
+  expect((await send(shop.chat, billing, "Again")).isError).toBe(false)
+})
+
+test("a message queued behind one that never started runs at once, unless the user pressed Stop", async () => {
+  const { project, rpc, send, received, idle, stallStart } = app()
+  const shop = await project("Shop", true)
+  const search = await project("Search", true)
+  const billing = await project("Billing", true)
+
+  const declined = await stallStart()
+  const first = send(shop.chat, billing, "Declined")
+  await declined.reached
+  const second = send(search.chat, billing, "Waiting")
+  await rpc("projects.update", { id: shop.id, peerMessages: false })
+  declined.go()
+  expect((await first).isError).toBe(true)
+  expect((await second).isError).toBe(false)
+  await expect.poll(() => received(billing.chat)).toMatchObject([{ body: "Waiting" }])
+  await idle(billing.chat)
+
+  await rpc("projects.update", { id: shop.id, peerMessages: true })
+  const stopped = await stallStart()
+  const third = send(shop.chat, billing, "Stopped")
+  await stopped.reached
+  const fourth = send(search.chat, billing, "Too late")
+  await rpc("threads.interrupt", { threadId: billing.chat })
+  stopped.go()
+  expect((await third).isError).toBe(true)
+  await fourth
+  await idle(billing.chat)
+  expect(await received(billing.chat)).toHaveLength(1)
+})
+
+test("a taken name does not reveal a project the caller cannot see", async () => {
+  const { project, folderThread, tool, rpc } = app()
+  const shop = await project("Shop", true)
+  const billing = await project("Secret Billing", false)
+  const make = (from: string) => tool(from, "create_project", { name: "secret billing" })
+  for (const from of [shop.chat, await folderThread(null)]) {
+    const refused = await make(from)
+    expect(refused).toMatchObject({ isError: true, text: expect.stringContaining("is taken") })
+    expect(refused.text).not.toContain(billing.id)
+    expect(refused.text).not.toContain("Secret Billing")
+  }
+  await rpc("projects.update", { id: billing.id, peerMessages: true })
+  expect((await make(shop.chat)).text).toContain(billing.id)
+  await rpc("projects.update", { id: billing.id, archived: true })
+  expect((await make(shop.chat)).text).not.toMatch(new RegExp(`archived|${billing.id}`))
+  expect((await make(billing.chat)).text).toContain(billing.id)
 })

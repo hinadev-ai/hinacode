@@ -852,7 +852,7 @@ export const RpcMethods = {
     Schema.Void,
   ),
   "questions.respond": rpc(
-    Schema.Struct({ requestId: Schema.String, answers: QuestionAnswers }),
+    Schema.Struct({ requestId: Schema.String, answers: QuestionAnswers, by: Schema.optional(Schema.String) }),
     Schema.Union([Schema.Literal("stale"), Schema.Void]),
   ),
   "secrets.has": rpc(Schema.Struct({ name: Schema.String }), Schema.Boolean),

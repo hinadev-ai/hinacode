@@ -664,10 +664,14 @@ const handlers: Handlers = {
   "threads.reveal": ({ threadId }) => Events.use((events) => events.publish({ type: "thread.reveal", threadId })),
   "approvals.respond": ({ requestId, decision, note }) =>
     AgentRunner.use((runner) => runner.respondApproval(requestId, decision, note)),
-  "questions.respond": ({ requestId, answers }) =>
-    AgentRunner.use((runner) => runner.respondQuestion(requestId, answers)).pipe(
-      Effect.map((delivered) => (delivered ? undefined : ("stale" as const))),
-    ),
+  "questions.respond": ({ requestId, answers, by }) =>
+    Effect.gen(function* () {
+      const runner = yield* AgentRunner
+      const threadId = yield* runner.askedIn(requestId)
+      const isAnswered = Object.values(answers).some((given) => given.length > 0)
+      if (threadId !== null && isAnswered) yield* userWrote(threadId, by)
+      return (yield* runner.respondQuestion(requestId, answers)) ? undefined : ("stale" as const)
+    }),
   "secrets.respond": ({ requestId, value }) => AgentRunner.use((runner) => runner.respondSecret(requestId, value)),
   "secrets.attach": ({ threadId, name, value }) =>
     AgentRunner.use((runner) => runner.saveSecret(threadId, name, value)),

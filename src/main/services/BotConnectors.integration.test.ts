@@ -25,6 +25,7 @@ import { BotConnectors } from "./BotConnectors.ts"
 import type { GitHubApi } from "./botConnectors/github.ts"
 import type { LinearGraphQL } from "./botConnectors/linear.ts"
 import { Events, makeEventsLayer } from "./Events.ts"
+import { Projects } from "./Projects.ts"
 import { Secrets } from "./Secrets.ts"
 import { Threads } from "./Threads.ts"
 import { CommandError } from "./Git.ts"
@@ -551,6 +552,16 @@ layer(
       const reply = yield* eventually(() => telegram.sent.find((message) => message.text === "On it: Please?"))
       expect(reply).toMatchObject({ chat_id: 42, reply_to_message_id: first + 1 })
 
+      const projects = yield* Projects
+      const other = yield* seedBot
+      const usedUp = Effect.map(projects.countPeerMessage(projectId, other.projectId), (counted) => !counted)
+      while (!(yield* usedUp)) continue
+      telegramMessage({ id: 43, first_name: "Stranger" }, "Go on")
+      yield* eventually(() =>
+        Effect.runSync(connectors.list(projectId))[0]?.pending.find((request) => request.id === "43"),
+      )
+      expect(yield* usedUp).toBe(true)
+
       const followUp = telegramMessage(ada, "Also the signup test")
       const next = yield* eventually(() => prompts.find((entry) => entry.prompt.includes("Also the signup test")))
       expect(next.threadId).toBe(asked.threadId)
@@ -558,6 +569,7 @@ layer(
         telegram.sent.find((message) => message.text === "On it: Also the signup test"),
       )
       expect(answered.reply_to_message_id).toBe(followUp)
+      expect(yield* usedUp).toBe(false)
 
       const sentBefore = telegram.sent.length
       telegramMessage(ada, "Thanks, say nothing")

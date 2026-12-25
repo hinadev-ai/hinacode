@@ -125,7 +125,7 @@ const modelFor = (input: SaveInput, base: Pick<Routine, "provider" | "model" | "
 }
 
 const listed = (
-  { projectId, createdAt: _created, updatedAt: _updated, lastRun, ...routine }: Routine,
+  { projectId, ownerProjectId: _owner, createdAt: _created, updatedAt: _updated, lastRun, ...routine }: Routine,
   projectName?: string,
 ) => ({
   ...routine,
@@ -170,6 +170,21 @@ export const routineToolsLayer = RoutineTools.toLayer(
         }
         if (own !== undefined && worksIn(own, routine.projectId)) return routine
         return yield* Effect.fail({ message: `No routine ${id} in this project. Call list_routines for the ids.` })
+      })
+
+    const changeableRoutine = (id: string) =>
+      Effect.gen(function* () {
+        const routine = yield* manageableRoutine(id)
+        const caller = yield* callingThread
+        const own = yield* projects.get(caller.projectId)
+        const ownId = own.kind === "bot" ? own.id : (caller.ownerProjectId ?? null)
+        const owner = routine.ownerProjectId ?? null
+        if (owner !== null && owner !== ownId) {
+          return yield* Effect.fail({
+            message: `Routine ${id} belongs to another project, so only that project or the user can change or run it.`,
+          })
+        }
+        return { routine, workerOf: own.kind === "bot" ? null : ownId }
       })
 
     const targetProjectForCreate = (callerProjectId: string, project: string | undefined) =>
@@ -237,9 +252,10 @@ export const routineToolsLayer = RoutineTools.toLayer(
             })
             return `Created routine "${created.name}" with id ${created.id}. ${whenItRuns(created)}`
           }
-          const current = yield* manageableRoutine(input.id)
+          const { routine: current, workerOf } = yield* changeableRoutine(input.id)
           const updated = yield* routines.update({
             id: current.id,
+            ownerProjectId: workerOf ?? undefined,
             name: input.name,
             prompt: input.prompt,
             enabled: input.enabled,
@@ -251,7 +267,7 @@ export const routineToolsLayer = RoutineTools.toLayer(
         }).pipe(Effect.mapError(message)),
       run_routine: ({ id }) =>
         Effect.gen(function* () {
-          yield* manageableRoutine(id)
+          yield* changeableRoutine(id)
           const run = yield* routines.run(id, "manual", null)
           if (run.status === "failed") return yield* Effect.fail({ message: `The run failed: ${run.error}` })
           if (run.threadId === null) return `The run was ${run.status}: ${run.error}`

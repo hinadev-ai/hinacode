@@ -1580,6 +1580,7 @@ export type RoutineRun = typeof RoutineRun.Type
 export const Routine = Schema.Struct({
   id: Schema.String,
   projectId: Schema.String,
+  ownerProjectId: Schema.optional(Schema.NullOr(Schema.String)),
   name: Schema.String,
   enabled: Schema.Boolean,
   prompt: Schema.String,

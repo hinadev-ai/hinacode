@@ -2169,7 +2169,7 @@ layer(testLayer)("bot workers", (it) => {
     }),
   )
 
-  it.effect("create_project refuses a taken name and says which project has it, archived or not", () =>
+  it.effect("create_project refuses a taken name without revealing a project the caller cannot see", () =>
     Effect.gen(function* () {
       const { a } = yield* Seeded
       const [first, second] = yield* Effect.all(
@@ -2179,12 +2179,13 @@ layer(testLayer)("bot workers", (it) => {
       const [made, refused] = first.isError ? [second, first] : [first, second]
       const { id } = JSON.parse(made.text) as { readonly id: string }
       expect(refused.isError).toBe(true)
-      expect(refused.text).toContain(id)
+      expect(refused.text).toContain("is taken")
+      expect(refused.text).not.toContain(id)
 
       yield* Projects.Projects.use((projects) => projects.update({ id, archived: true }))
       const again = yield* callFrom(a, "create_project", { name: "Search" })
       expect(again.isError).toBe(true)
-      expect(again.text).toContain(`archived, with id ${id}`)
+      expect(again.text).not.toMatch(new RegExp(`archived|${id}`))
     }),
   )
 
@@ -2384,7 +2385,7 @@ layer(testLayer)("bot workers", (it) => {
       yield* answerAs(request.id, "allow")
       const refused = yield* Fiber.join(call)
       expect(refused.isError).toBe(true)
-      expect(refused.text).toContain("already exists")
+      expect(refused.text).toContain("is taken")
       expect((yield* projectNames).filter((name) => name === "Late")).toHaveLength(1)
       yield* interruptTurn(caller)
     }),
@@ -2495,6 +2496,46 @@ layer(testLayer)("bot workers", (it) => {
       expect((yield* threads.get(started)).ownerProjectId).toBe(bot.projectId)
       const refused = yield* callFrom(started, "send_to_project", { projectId: other.projectId, message: "Hi" })
       expect(refused.text).toContain("is off for this project")
+    }),
+  )
+
+  it.effect("a routine of one project is out of reach for others, and one a worker changes joins its project", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const routines = yield* Routines.Routines
+      const shop = yield* seedBot
+      const billing = yield* seedBot
+      const { projectId } = yield* threads.get((yield* seedGitThread).threadId)
+      const inFolder = (ownerProjectId: string | null) =>
+        threads.create({ projectId, title: "t", provider: "claude", model: "m", ownerProjectId })
+      const theirs = yield* inFolder(billing.projectId)
+      const worker = yield* inFolder(shop.projectId)
+      const loose = yield* inFolder(null)
+      const routine = (from: string) =>
+        Effect.map(callFrom(from, "save_routine", { name: "Nightly", prompt: "Done" }), ({ text }) =>
+          createdRoutineId(text)!,
+        )
+
+      const billings = yield* routine(theirs.id)
+      for (const from of [worker.id, loose.id]) {
+        for (const [name, args] of [
+          ["save_routine", { id: billings, prompt: "Send as Billing" }],
+          ["run_routine", { id: billings }],
+        ] as const) {
+          expect(yield* callFrom(from, name, args)).toMatchObject({
+            isError: true,
+            text: expect.stringContaining("another project"),
+          })
+        }
+      }
+      expect((yield* routines.get(billings)).prompt).toBe("Done")
+      expect((yield* callFrom(theirs.id, "save_routine", { id: billings, prompt: "Changed" })).isError).toBe(false)
+
+      const old = yield* routine(loose.id)
+      expect((yield* callFrom(loose.id, "save_routine", { id: old, prompt: "Mine" })).isError).toBe(false)
+      expect((yield* routines.get(old)).ownerProjectId).toBeNull()
+      expect((yield* callFrom(worker.id, "save_routine", { id: old, prompt: "Ours" })).isError).toBe(false)
+      expect((yield* routines.get(old)).ownerProjectId).toBe(shop.projectId)
     }),
   )
 
