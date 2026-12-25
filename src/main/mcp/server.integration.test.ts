@@ -2443,6 +2443,48 @@ layer(testLayer)("bot workers", (it) => {
       }),
   )
 
+  it.effect("add_project_folders keeps a folder the user links while repositories are looked up", () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects.Projects
+      const git = yield* Git.Git
+      const own = yield* seededFolder("own")
+      const kept = yield* seededFolder("kept")
+      const other = yield* seededFolder("other")
+      const bot = yield* coordinatorOf([kept])
+      const caller = yield* workingThread(own)
+      const call = yield* Effect.forkChild(
+        callFrom(caller, "add_project_folders", { projectId: bot.projectId, folders: [other] }),
+      )
+      const request = yield* askedOn(caller)
+      const meanwhile = yield* seededFolder("meanwhile")
+      const { rootPath } = yield* projects.get(meanwhile)
+      const lookupStarted = yield* Deferred.make<void>()
+      const lookupResume = yield* Deferred.make<void>()
+      const { run } = git
+      const held = vi
+        .spyOn(git, "run")
+        .mockImplementation((cwd, args, options) =>
+          cwd === rootPath
+            ? Deferred.succeed(lookupStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(lookupResume)),
+                Effect.andThen(run(cwd, args, options)),
+              )
+            : run(cwd, args, options),
+        )
+      yield* Effect.gen(function* () {
+        yield* answerAs(request.id, "allow")
+        yield* Deferred.await(lookupStarted)
+        yield* projects.update({ id: bot.projectId, folderIds: [kept, meanwhile] })
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(lookupResume, undefined)),
+        Effect.ensuring(Effect.sync(() => held.mockRestore())),
+      )
+      expect((yield* Fiber.join(call)).isError).toBe(false)
+      expect(yield* linkedTo(bot.projectId)).toEqual([kept, meanwhile, other].toSorted())
+      yield* interruptTurn(caller)
+    }),
+  )
+
   it.effect("add_project_folders refuses bad targets and folders, archived projects and cloud sandboxes", () =>
     Effect.gen(function* () {
       const projects = yield* Projects.Projects
