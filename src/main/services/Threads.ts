@@ -187,6 +187,7 @@ export class Threads extends Context.Service<
       input: CreateThread,
     ) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError | WorktreesChangingError>
     readonly askStop: (id: string, by: string) => Effect.Effect<void, PersistenceError>
+    readonly stopBeforeStart: (id: string, by: string) => Effect.Effect<void, PersistenceError>
     readonly update: (input: UpdateThread) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly writes: Effect.Effect<Stream.Stream<Thread>, never, Scope.Scope>
     readonly fork: (
@@ -840,6 +841,13 @@ const make = Effect.gen(function* () {
       SET last_stop = json_set(coalesce(last_stop, '{"seq":0,"reason":null,"askedBy":null}'), '$.askedBy', ${by})
       WHERE id = ${id} AND status IN ('running', 'awaiting_approval') AND json_extract(last_stop, '$.askedBy') IS NULL
     `.pipe(Effect.asVoid, Effect.mapError(persistence("threads.askStop")))
+
+  const stopBeforeStart = (id: string, by: string) =>
+    sql`
+      UPDATE thread
+      SET last_stop = json_set(coalesce(last_stop, '{"seq":0,"reason":null,"askedBy":null}'), '$.askedBy', ${by})
+      WHERE id = ${id} AND status NOT IN ('running', 'awaiting_approval', 'archived')
+    `.pipe(Effect.asVoid, Effect.mapError(persistence("threads.stopBeforeStart")))
 
   const resetInterrupted = Effect.gen(function* () {
     const now = Date.parse(yield* nowIso)
@@ -1537,6 +1545,7 @@ const make = Effect.gen(function* () {
     create,
     update,
     askStop,
+    stopBeforeStart,
     writes: Effect.map(PubSub.subscribe(written), Stream.fromSubscription),
     fork,
     adopt,

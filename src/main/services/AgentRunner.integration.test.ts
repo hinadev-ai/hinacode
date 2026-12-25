@@ -778,6 +778,44 @@ it("interrupts an unsent first message and releases its send claim", async () =>
   })
 })
 
+it("runs a message queued behind a send that was declined before its turn started", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, waiting, turns, release }) => {
+    let allowed = true
+    const declined = Effect.runPromise(
+      runner.steerWhen({
+        threadId: thread.id,
+        text: "declined",
+        attachments: [],
+        when: Effect.sync(() => allowed),
+      }),
+    )
+    await waiting
+    await Effect.runPromise(runner.queue(thread.id, "behind it", []))
+    allowed = false
+    release()
+    expect(await declined).toBe(false)
+    await vi.waitFor(() => expect(turns.map(({ input }) => input.prompt)).toEqual(["behind it"]))
+    expect((await Effect.runPromise(threads.get(thread.id))).queue).toEqual([])
+  })
+})
+
+it("keeps a message queued behind a send that the user stopped before its turn started", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, waiting, turns, release }) => {
+    const sent = Effect.runPromiseExit(runner.send(thread.id, "stopped", []))
+    await waiting
+    await Effect.runPromise(runner.queue(thread.id, "behind it", []))
+    await Effect.runPromise(runner.interrupt(thread.id))
+    release()
+    expect(Exit.isFailure(await sent)).toBe(true)
+    const { queue, lastStop } = await Effect.runPromise(threads.get(thread.id))
+    expect(queue).toMatchObject([{ text: "behind it" }])
+    expect(lastStop).toMatchObject({ askedBy: "user" })
+    expect(turns).toEqual([])
+    await Effect.runPromise(runner.send(thread.id, "go on", []))
+    expect((await Effect.runPromise(threads.get(thread.id))).lastStop?.askedBy ?? null).toBeNull()
+  })
+})
+
 it("uses the current provider, account and model after preparation", async () => {
   await withPreparingThread(async ({ runner, threads, accounts, root, thread, waiting, turns, release }) => {
     const sent = Effect.runPromiseExit(runner.send(thread.id, "use my new selection", []))
