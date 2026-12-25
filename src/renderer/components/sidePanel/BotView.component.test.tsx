@@ -211,6 +211,7 @@ beforeEach(() => {
       effort: null,
       workspace: "local",
       schedule: { cron: "0 9 * * 1-5", timezone: "UTC" },
+      webhookFilter: null,
       nextRunAt: "2026-12-02T09:00:00.000Z",
       lastRun: null,
       createdAt: at,
