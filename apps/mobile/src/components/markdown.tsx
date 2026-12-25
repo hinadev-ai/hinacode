@@ -7,12 +7,15 @@ import {
   splitStreamingBlocks,
   stabilizeStreamingTail,
 } from "@shared/streamingMarkdown.ts"
+import { openMention } from "@/components/mention-text"
 import { ImageLightbox } from "@/components/image-lightbox"
 import { Colors, mono, type Palette, radius, SyntaxColors } from "@/constants/theme"
 import { type Scheme, useScheme } from "@/hooks/use-theme"
 import { useHostedImages } from "@/hooks/use-hosted-images"
+import { useMentionNames } from "@/hooks/use-mention-names"
 import { rewriteMarkdownExtras } from "@/lib/markdown-extras"
 import { resolveFileLink } from "@/lib/markdown-paths"
+import { linkMentions, mentionOfHref } from "@/lib/mentions"
 import { openWebUrl } from "@/lib/open-url"
 import "./markdown.css"
 
@@ -150,7 +153,7 @@ function MarkdownBlock({
   onLinkPress: (event: { url: string }) => void
   onImagePress: (event: { url: string }) => void
 }) {
-  const markdown = useHostedImages(text, root, folder)
+  const markdown = linkMentions(useHostedImages(text, root, folder), useMentionNames(text))
   return (
     <EnrichedMarkdownText
       markdown={rewriteMarkdownExtras(markdown)}
@@ -225,6 +228,8 @@ export function Markdown({
   const onLinkPress = ({ url }: { url: string }) => {
     if (url === PENDING_LINK_HREF) return
     if (/^https?:/i.test(url)) return openWebUrl(url)
+    const mention = mentionOfHref(url)
+    if (mention !== null) return openMention(mention, threadId ?? "")
     if (threadId === undefined) return
     const path = resolveFileLink(url, root, folder)
     if (path !== null) router.push({ pathname: "/thread/[id]/file", params: { id: threadId, path } })

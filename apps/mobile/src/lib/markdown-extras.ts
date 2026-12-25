@@ -19,11 +19,16 @@ const codeSpan = (text: string) => (text.includes("`") ? `\`\` ${text} \`\`` : `
 
 const keysAsCode = (prose: string) => prose.replace(KBD, (_, key: string) => codeSpan(key))
 
-function outside(protect: RegExp, text: string, rewrite: (rest: string) => string) {
+function outside(
+  protect: RegExp,
+  text: string,
+  rewrite: (rest: string) => string,
+  keep: (match: string) => string = (match) => match,
+) {
   let result = ""
   let last = 0
   for (const match of text.matchAll(protect)) {
-    result += rewrite(text.slice(last, match.index)) + match[0]
+    result += rewrite(text.slice(last, match.index)) + keep(match[0])
     last = match.index + match[0].length
   }
   return result + rewrite(text.slice(last))
@@ -63,6 +68,16 @@ function mapProseLines(
   }
   return lines.join("\n")
 }
+
+export const rewriteProse = (
+  markdown: string,
+  line: (line: string) => string,
+  prose: (prose: string) => string,
+  link: (link: string) => string,
+) =>
+  mapProseLines(markdown, (text) =>
+    outsideCode(line(text), (rest) => outside(LINK_OR_AUTOLINK, rest, prose, link)),
+  )
 
 const labelBareFence = (line: string) => (BARE_FENCE.test(line) ? `${line.trimEnd()}text` : line)
 

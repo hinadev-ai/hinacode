@@ -34,6 +34,8 @@ import { answerPress } from "@/lib/answer-press"
 import { approvalCommand } from "@/lib/approval-command"
 import type { WaitingSender } from "@/lib/bots"
 import { call } from "@/lib/connection"
+import { useMentionNames } from "@/hooks/use-mention-names"
+import { plainMentions } from "@/lib/mentions"
 import { copy, locale } from "@/lib/copy"
 import { errorText } from "@/lib/error-text"
 import { logTail } from "@/lib/log-tail"
@@ -567,6 +569,7 @@ function QuestionCard({
   const { busy, error, run } = useAction()
   const { picked, typed, step } = useQuestionDraft(id)
   const update = (change: Partial<QuestionDraft>) => updateQuestionDraft(id, change)
+  const names = useMentionNames(questions.map((question) => question.question).join("\n"))
 
   const answers: QuestionAnswers = Object.fromEntries(
     questions
@@ -620,7 +623,7 @@ function QuestionCard({
           )}
           <Text style={[styles.cardTitle, { color: theme.text }]}>
             {single && question.header !== "" ? `${question.header}: ` : ""}
-            {question.question}
+            {plainMentions(question.question, names)}
           </Text>
           <View style={styles.options}>
             {question.options.map((option) => {

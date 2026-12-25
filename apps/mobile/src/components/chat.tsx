@@ -1,5 +1,6 @@
 import { useAtomMount } from "@effect/atom-react"
 import { completedFold, ownParts, type TranscriptBlock, transcriptBlocks } from "@shared/activityFold.ts"
+import { parseCoordinatorEvent } from "@shared/coordinatorEvents.ts"
 import { formatWorkDuration } from "@shared/workDuration.ts"
 import { pendingRequestCount } from "@shared/pendingRequests.ts"
 import type { Compaction } from "@shared/agent.ts"
@@ -12,7 +13,7 @@ import {
   spawnsSubagent,
   type Thread,
 } from "@shared/domain.ts"
-import { lowMemoryOf } from "@shared/turns.ts"
+import { lowMemoryOf, messageText } from "@shared/turns.ts"
 import { useFocusEffect } from "expo-router"
 import { type ReactNode, type Ref, type RefObject, startTransition, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react"
 import {
@@ -32,9 +33,11 @@ import { ArtifactCard } from "@/components/artifact-card"
 import { AttachmentView, formatBytes } from "@/components/attachment-view"
 import { Flash } from "@/components/flash"
 import { Composer } from "@/components/composer"
+import { PeerMessageRow, ThreadReports } from "@/components/coordinator-events"
 import { GlassFill, liquidGlass } from "@/components/glass"
 import { Icon } from "@/components/icon"
 import { Markdown } from "@/components/markdown"
+import { MentionText } from "@/components/mention-text"
 import { OutboxList } from "@/components/outbox-list"
 import { MessageMenu } from "@/components/message-menu"
 import { FadeIn, LiveDot, PressableScale, Pulse, Rotate } from "@/components/motion"
@@ -44,9 +47,12 @@ import { ActivityGroup, FileChangeRow, ReasoningRow, ToolCallRow } from "@/compo
 import { Button, Notice } from "@/components/ui"
 import { cssEase, duration, ease } from "@/constants/motion"
 import { HIT, mono, radius } from "@/constants/theme"
+import { useMentionNames } from "@/hooks/use-mention-names"
 import { useRevealedText } from "@/hooks/use-revealed-text"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
+import { messagePreview } from "@/lib/message-preview"
+import { reportRuns } from "@/lib/report-runs"
 import { selectionTap } from "@/lib/haptics"
 import { motion } from "@/lib/motion"
 import { call } from "@/lib/connection"
@@ -172,6 +178,11 @@ export function Chat({
   const cells = useRef(new Map<string, HostInstance>())
   const committedIds = useRef<readonly string[]>([])
   const scrollOffset = useRef(0)
+  const { cells: cellIds, runs } = reportRuns(messageIds)
+  const cellOf = (messageId: string) =>
+    cellIds.includes(messageId) ? messageId : cellIds.find((cellId) => runs.get(cellId)?.includes(messageId))
+  const focusCell = pendingFocus === undefined ? undefined : cellOf(pendingFocus)
+  const [jumpedCell, setJumpedCell] = useState<string>()
   const jump = useRef<{ id: string; attempt: number; flash: boolean } | null>(null)
   const jumpTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -195,8 +206,8 @@ export function Chat({
   }, [active, awaitingInput])
 
   useEffect(() => {
-    committedIds.current = messageIds
-  }, [messageIds])
+    committedIds.current = cellIds
+  }, [cellIds])
 
   const stopJump = () => {
     jump.current = null
@@ -239,7 +250,7 @@ export function Chat({
       if (target.flash) {
         target.flash = false
         triggerFlash(target.id)
-        setHandledFocus(target.id)
+        setHandledFocus(focusMessageId)
       }
       cell.measureInWindow((_cellX, cellTop) =>
         list.getNativeScrollRef()?.measureInWindow((_listX, listTop) => {
@@ -264,7 +275,7 @@ export function Chat({
 
   const focusJump = useEffectEvent(() => {
     if (pendingFocus === undefined || useMessages.getState().refreshing.has(thread.id)) return
-    startJump(pendingFocus, true)
+    if (focusCell !== undefined) startJump(focusCell, true)
   })
 
   useEffect(
@@ -301,7 +312,9 @@ export function Chat({
   useImperativeHandle(ref, () => ({
     jumpTo: (messageId) => {
       if (focusMessageId !== undefined) setHandledFocus(focusMessageId)
-      startJump(messageId, false)
+      const cell = cellOf(messageId) ?? messageId
+      setJumpedCell(cell)
+      startJump(cell, false)
     },
   }))
   const handOver = handOverRequest(useThreadVm(thread.id))
@@ -328,11 +341,13 @@ export function Chat({
     <TranscriptCell
       threadId={thread.id}
       messageId={item}
+      reportIds={runs.get(item)}
       root={root}
       animateEntry={seen !== null && seen.fresh.has(item)}
       flashing={item === flashingId}
       latest={index === 0}
-      revealQuery={item === pendingFocus ? focusQuery : undefined}
+      revealed={item === focusCell || item === jumpedCell}
+      revealQuery={item === focusCell ? focusQuery : undefined}
       waitingOnUser={awaitingInput && index === 0}
       cells={cells}
     />
@@ -363,7 +378,7 @@ export function Chat({
           style={styles.flex}
           inverted
           maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
-          data={messageIds}
+          data={cellIds}
           keyExtractor={idKey}
           renderItem={renderMessage}
           initialNumToRender={6}
@@ -483,20 +498,24 @@ function PendingRequestCards({ threadId, since }: { threadId: string; since: str
 function TranscriptCell({
   threadId,
   messageId,
+  reportIds,
   root,
   animateEntry,
   flashing,
   latest,
+  revealed,
   revealQuery,
   waitingOnUser,
   cells,
 }: {
   threadId: string
   messageId: string
+  reportIds: readonly string[] | undefined
   root: string | null
   animateEntry: boolean
   flashing: boolean
   latest: boolean
+  revealed: boolean
   revealQuery: string | undefined
   waitingOnUser: boolean
   cells: RefObject<Map<string, HostInstance>>
@@ -511,13 +530,23 @@ function TranscriptCell({
   const body = (
     <>
       {flashing && <Flash style={styles.focusFlash} />}
-      <MessageView
-        message={message}
-        root={root}
-        latest={latest}
-        revealQuery={revealQuery}
-        waitingOnUser={waitingOnUser}
-      />
+      {reportIds === undefined ? (
+        <MessageView
+          message={message}
+          root={root}
+          latest={latest}
+          revealed={revealed}
+          revealQuery={revealQuery}
+          waitingOnUser={waitingOnUser}
+        />
+      ) : (
+        <ThreadReports
+          threadId={threadId}
+          messageIds={reportIds}
+          revealed={revealed}
+          renderMessage={(report) => <UserMessage message={report} />}
+        />
+      )}
     </>
   )
   return (
@@ -615,8 +644,10 @@ function QueueList({ thread }: { thread: Thread }) {
 function QueuedRow({ threadId, message }: { threadId: string; message: QueuedMessage }) {
   const theme = useTheme()
   const { busy, error, run } = useAction()
+  const names = useMentionNames(message.text)
   const summary =
-    message.text.trim() || copy("mobile_chat_queue_attachments", { count: String(message.attachments.length) })
+    messagePreview(message.id, message.text, names).trim() ||
+    copy("mobile_chat_queue_attachments", { count: String(message.attachments.length) })
   return (
     <View style={styles.queuedRow}>
       <View style={styles.queuedText}>
@@ -648,12 +679,14 @@ function MessageView({
   message,
   root,
   latest,
+  revealed,
   revealQuery,
   waitingOnUser,
 }: {
   message: Message
   root: string | null
   latest: boolean
+  revealed: boolean
   revealQuery: string | undefined
   waitingOnUser: boolean
 }) {
@@ -674,6 +707,8 @@ function MessageView({
       />
     )
   }
+  const event = parseCoordinatorEvent(message.id, messageText(message))
+  if (event?.kind === "peer") return <PeerMessageRow peer={event.peer} threadId={message.threadId} revealed={revealed} />
   return <UserMessage message={message} />
 }
 
@@ -951,7 +986,7 @@ function PartView({
     case "text":
       return (
         <Text selectable={selectable} style={[styles.text, { color: theme.text }]}>
-          {part.text}
+          <MentionText text={part.text} threadId={threadId} />
         </Text>
       )
     case "reasoning":

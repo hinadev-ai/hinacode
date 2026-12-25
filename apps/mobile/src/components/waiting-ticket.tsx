@@ -7,6 +7,7 @@ import { Rotate, Spinner } from "@/components/motion"
 import { ApprovalCard, CardShell, QuestionRequestCard, useAction } from "@/components/request-cards"
 import { Button, IconButton } from "@/components/ui"
 import { BAR_TEXT_MAX_SCALE, HIT, mono, radius, subheading } from "@/constants/theme"
+import { useMentionNames } from "@/hooks/use-mention-names"
 import { useNow } from "@/hooks/use-now"
 import { useTheme } from "@/hooks/use-theme"
 import { useWatchedHistory } from "@/hooks/use-watched-history"
@@ -14,6 +15,7 @@ import { answerPress } from "@/lib/answer-press"
 import { call } from "@/lib/connection"
 import { copy } from "@/lib/copy"
 import { type OpenRequest, openRequests } from "@/lib/home-summary"
+import { plainMentions } from "@/lib/mentions"
 import { openThread } from "@/lib/navigation"
 import { relativeTime } from "@/lib/relative-time"
 import type { RowReason } from "@/lib/row-reason"
@@ -128,7 +130,9 @@ function CompactCard({
   const secondary = [styles.action, styles.secondary, { borderColor: useTheme().border }]
   const { step } = useQuestionDraft(open.request.id)
   const [fits, setFits] = useState(false)
-  const text = cardText(open, step)
+  const written = cardText(open, step)
+  const names = useMentionNames(written.body)
+  const text = open.kind === "question" ? { ...written, body: plainMentions(written.body, names) } : written
   const { busy, error, answer } = useAnswer()
   const question = quickQuestion(open)
   const showMore = onExpand ?? (() => openThread(thread.id))

@@ -8,7 +8,9 @@ import { HIT, radius } from "@/constants/theme"
 import { serverName } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
 import { useConnection } from "@/lib/connection"
+import { useMentionNames } from "@/hooks/use-mention-names"
 import { copy } from "@/lib/copy"
+import { plainMentions } from "@/lib/mentions"
 import { newServerId } from "@/lib/stored-target"
 import { useBanner } from "@/stores/banner"
 import { useDrafts } from "@/stores/drafts"
@@ -100,7 +102,7 @@ function OutboxRow({ message, thread, first, note }: { message: OutboxMessage; t
   const { busy, error, run } = useAction()
   const sending = useOutbox((state) => state.sending.has(message.id))
   const problem = needsChoice(message) && !sending ? problemOf(message) : null
-  const summary = summaryOf(message)
+  const summary = plainMentions(summaryOf(message), useMentionNames(message.text))
   const action = (icon: IconName, label: string, work: () => Promise<unknown>) => (
     <PressableScale
       accessibilityRole="button"
