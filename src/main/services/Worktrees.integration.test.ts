@@ -1990,6 +1990,7 @@ describe("another worktree changing at the same moment", () => {
     "fatal: Invalid path '/repo/.git/worktrees': No such file or directory\n",
     "fatal: failed to read '.git/worktrees/other/locked': No such file or directory\n",
     "fatal: failed to read .git/worktrees/other/commondir: Success\n",
+    "fatal: failed to read .git/worktrees/other/commondir: Numerical result out of range\n",
   ]) {
     it.live(`creates a thread although the list first stops with ${stderr.trim()}`, () => {
       const { state, wrapGit } = makeInterference("worktree list", 1, failWith(stderr))

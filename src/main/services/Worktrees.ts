@@ -156,11 +156,14 @@ const HEADS = "refs/heads/"
 
 const ENGLISH = { LC_ALL: "C" }
 
-const RECORD_CHANGED =
-  /^fatal: (?:Invalid path|failed to read|could not create directory of) '?(?:.*\/)?worktrees(?:\/[^/]+){0,2}'?: (?:No such file or directory|Success|No error|Undefined error: 0)\s*$/m
+const RECORD_GONE =
+  /^fatal: (?:Invalid path|failed to read|could not create directory of) '?(?:.*\/)?worktrees(?:\/[^/]+){0,2}'?: No such file or directory\s*$/m
+// FIXME: git reports an empty `commondir` with whatever error came before it, often "Success"
+const RECORD_HALF_WRITTEN =
+  /^fatal: failed to read (?:.*\/)?worktrees\/[^/]+\/commondir: (?!Permission denied|Operation not permitted|Input\/output error)/m
 
 const isRecordChanged = (error: unknown): error is CommandError =>
-  error instanceof CommandError && RECORD_CHANGED.test(error.stderr)
+  error instanceof CommandError && (RECORD_GONE.test(error.stderr) || RECORD_HALF_WRITTEN.test(error.stderr))
 
 // FIXME: git reads the records of all worktrees and stops when another git is adding or removing one of them
 const besideWorktreeChanges = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
