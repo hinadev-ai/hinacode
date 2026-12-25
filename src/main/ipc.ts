@@ -39,7 +39,7 @@ export interface DesktopHooks {
     readonly items: ReadonlyArray<TrayThreadItem>
   }) => void
   readonly showNotification?: (request: NativeNotification) => boolean
-  readonly closeNotification?: (threadId: string) => void
+  readonly closeNotification?: (threadId: string, questionId?: string) => void
   readonly testNotification?: (title: string, body: string) => boolean
 }
 
@@ -120,7 +120,7 @@ const desktopCalls = (window: BrowserWindow | null, windows: SecondaryWindows, h
   notificationPermission,
   askNotificationPermission,
   showNotification: (request) => Effect.sync(() => hooks?.showNotification?.(request) ?? false),
-  closeNotification: (threadId) => Effect.sync(() => hooks?.closeNotification?.(threadId)),
+  closeNotification: (threadId, questionId) => Effect.sync(() => hooks?.closeNotification?.(threadId, questionId)),
   testNotification: (title, body) => Effect.sync(() => hooks?.testNotification?.(title, body) ?? false),
 })
 

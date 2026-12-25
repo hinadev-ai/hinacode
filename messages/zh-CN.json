@@ -3688,6 +3688,8 @@
   "tray_section_attention": "需要关注",
   "tray_section_working": "运行中",
   "notification_reply_placeholder": "发送回复…",
+  "notification_reply_stale": "该问题已被回答或已变更。",
+  "notification_reply_drafted": "你的回复已保存为会话草稿。",
   "notification_action_open": "打开会话",
   "notification_action_snooze": "稍后提醒 1 小时",
   "notification_approval_detail": "需要批准：{detail}",
