@@ -1,7 +1,7 @@
 import { _electron as electron, type ElectronApplication, type Page } from "@playwright/test"
 import electronBinary, { type BrowserWindow as ElectronWindow } from "electron"
 import { Schema } from "effect"
-import { spawn } from "node:child_process"
+import { type ChildProcess, spawn } from "node:child_process"
 import { mkdtempSync, rmSync } from "node:fs"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
@@ -48,6 +48,20 @@ export interface HinacodeApp {
   readonly close: () => Promise<void>
 }
 
+const SHUTDOWN_TIMEOUT_MS = 5000
+
+// FIXME: on GitHub's macOS runners, Electron sometimes hangs in its native shutdown after the app has quit. An app that never quits is left to fail its scenario.
+const killIfShutdownHangs = (electronProcess: ChildProcess) =>
+  electronProcess.stdout?.on("data", (chunk: Buffer) => {
+    if (!chunk.includes("e2e: app quit")) return
+    // oxlint-disable-next-line hinacode/no-wall-clock-in-test -- a hung process has no event to wait on.
+    const timer = setTimeout(() => {
+      console.log("e2e: Electron hung after the app quit, killing it")
+      electronProcess.kill("SIGKILL")
+    }, SHUTDOWN_TIMEOUT_MS)
+    electronProcess.once("close", () => clearTimeout(timer))
+  })
+
 const freePort = () =>
   new Promise<number>((done, fail) => {
     const server = createServer()
@@ -93,6 +107,7 @@ const launch = async (
   options: SpawnAppOptions,
 ): Promise<{ app: ElectronApplication; page: Page } & StartupAppearance> => {
   const app = await electron.launch({ executablePath, args: appArgs, cwd: projectRoot, env: appEnv(userData, options) })
+  killIfShutdownHangs(app.process())
   try {
     await app.evaluate(
       ({ app: electronApp, BrowserWindow }) =>
