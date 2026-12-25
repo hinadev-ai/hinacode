@@ -227,7 +227,7 @@ export const routineToolsLayer = RoutineTools.toLayer(
             const base = targetProjectId === thread.projectId ? thread : (own.threadModel ?? thread)
             const created = yield* routines.create({
               projectId: targetProjectId,
-              ownerProjectId: targetProjectId === thread.projectId ? null : thread.projectId,
+              ownerProjectId: targetProjectId === thread.projectId ? (thread.ownerProjectId ?? null) : thread.projectId,
               name: input.name,
               prompt: input.prompt,
               enabled: input.enabled ?? true,

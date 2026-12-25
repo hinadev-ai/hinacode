@@ -15,6 +15,7 @@ import {
 } from "../../shared/domain.ts"
 import { readRepoConfig } from "./projectConfig.ts"
 import { type GitHubRepository, parseGitHubRepository, type RepositoryVisibility } from "../../shared/github.ts"
+import { PEER_MESSAGE_LIMIT } from "../../shared/peerMessage.ts"
 import { nowIso } from "./clock.ts"
 import {
   BotNameInvalidError,
@@ -57,6 +58,7 @@ interface UpdateProject {
   readonly actions?: ReadonlyArray<ProjectAction> | undefined
   readonly folderIds?: ReadonlyArray<string> | undefined
   readonly paused?: boolean | undefined
+  readonly peerMessages?: boolean | undefined
   readonly placement?: ProjectPlacement | null | undefined
   readonly threadModel?: ProjectThreadModel | null | undefined
   readonly archived?: boolean | undefined
@@ -92,6 +94,9 @@ export class Projects extends Context.Service<
       readonly placement?: ProjectPlacement | null | undefined
       readonly icon?: string | null | undefined
     }) => Effect.Effect<Project, WriteError>
+    readonly exchangeMessages: (senderId: string, receiverId: string) => Effect.Effect<boolean, PersistenceError>
+    readonly countPeerMessage: (senderId: string, receiverId: string) => Effect.Effect<boolean, PersistenceError>
+    readonly resetPeerCount: (id: string) => Effect.Effect<void, PersistenceError>
     readonly icon: (id: string) => Effect.Effect<string | null, PersistenceError | NotFoundError>
     readonly repoConfig: (id: string) => Effect.Effect<RepoConfig | null, PersistenceError | NotFoundError>
   }
@@ -137,6 +142,7 @@ const ProjectRow = Schema.Struct({
   ...Project.fields,
   linearReview: Schema.BooleanFromBit,
   paused: Schema.BooleanFromBit,
+  peerMessages: Schema.BooleanFromBit,
   placement: Schema.NullOr(ProjectPlacement),
   threadModel: Schema.NullOr(Schema.fromJsonString(ProjectThreadModel)),
   archivedAt: Schema.NullOr(Schema.String),
@@ -230,6 +236,7 @@ const make = Effect.gen(function* () {
       const {
         linearReview,
         paused,
+        peerMessages,
         actions,
         folderIds: _,
         ...row
@@ -238,6 +245,7 @@ const make = Effect.gen(function* () {
         ...input,
         linearReview: false,
         paused: false,
+        peerMessages: false,
         placement: kind === "bot" ? placement : null,
         icon: kind === "bot" ? icon : null,
         kind,
@@ -253,7 +261,7 @@ const make = Effect.gen(function* () {
       )
       yield* Cache.invalidate(repositories, input.rootPath)
       yield* events.publish({ type: "projects.changed" })
-      return { ...row, linearReview, paused, actions, folderIds: folders }
+      return { ...row, linearReview, paused, peerMessages, actions, folderIds: folders }
     })
 
   const publish = (rootPath: string, visibility: RepositoryVisibility) =>
@@ -376,6 +384,7 @@ const make = Effect.gen(function* () {
         actions: input.actions ?? current.actions,
         folderIds: current.kind === "bot" ? (input.folderIds ?? current.folderIds) : [],
         paused: current.kind === "bot" ? (input.paused ?? current.paused ?? false) : false,
+        peerMessages: isBot && (input.peerMessages ?? current.peerMessages ?? false),
         placement:
           current.kind === "bot"
             ? input.placement === undefined
@@ -396,7 +405,7 @@ const make = Effect.gen(function* () {
         UPDATE project
         SET name = ${next.name}, root_path = ${next.rootPath}, setup_script = ${next.setupScript},
             linear_review = ${next.linearReview ? 1 : 0}, actions = ${JSON.stringify(next.actions)},
-            paused = ${next.paused ? 1 : 0}, placement = ${next.placement ?? null},
+            paused = ${next.paused ? 1 : 0}, peer_messages = ${next.peerMessages ? 1 : 0}, placement = ${next.placement ?? null},
             thread_model = ${next.threadModel === null ? null : JSON.stringify(next.threadModel)},
             archived_at = ${next.archivedAt ?? null}, icon = ${next.icon ?? null}, updated_at = ${next.updatedAt}
         WHERE id = ${next.id}
@@ -410,6 +419,35 @@ const make = Effect.gen(function* () {
       yield* events.publish({ type: "projects.changed" })
       return next
     })
+
+  const exchangeMessages = (senderId: string, receiverId: string) =>
+    sql`
+      SELECT 1 FROM project receiver JOIN project sender ON sender.id = ${senderId}
+      WHERE receiver.id = ${receiverId} AND receiver.kind = 'bot' AND receiver.peer_messages = 1
+        AND receiver.paused = 0 AND receiver.archived_at IS NULL
+        AND (sender.kind != 'bot' OR sender.peer_messages = 1)
+    `.pipe(
+      Effect.map((rows) => rows.length > 0),
+      Effect.mapError(persistence("projects.exchangeMessages")),
+    )
+
+  const countPeerMessage = (senderId: string, receiverId: string) => {
+    const [firstId, secondId] = [senderId, receiverId].toSorted()
+    return sql`
+      INSERT INTO project_peer_count ${sql.insert({ firstId, secondId, count: 1 })}
+      ON CONFLICT (first_id, second_id) DO UPDATE SET count = count + 1 WHERE count < ${PEER_MESSAGE_LIMIT}
+      RETURNING count
+    `.pipe(
+      Effect.map((rows) => rows.length > 0),
+      Effect.mapError(persistence("projects.countPeerMessage")),
+    )
+  }
+
+  const resetPeerCount = (id: string) =>
+    sql`DELETE FROM project_peer_count WHERE first_id = ${id} OR second_id = ${id}`.pipe(
+      Effect.asVoid,
+      Effect.mapError(persistence("projects.resetPeerCount")),
+    )
 
   const readIcon = (path: string) =>
     Effect.gen(function* () {
@@ -437,6 +475,9 @@ const make = Effect.gen(function* () {
     clone,
     cancelClone,
     update,
+    exchangeMessages,
+    countPeerMessage,
+    resetPeerCount,
     icon,
     repoConfig: (id) =>
       get(id).pipe(

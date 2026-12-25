@@ -241,6 +241,12 @@ const closeTerminals = (threadId: string) => Terminals.use((terminals) => termin
 const startGuideForHead = (detail: PullRequestDetail) =>
   codeHostOfUrl(detail.url) === "github" ? PullRequestGuides.use((guides) => guides.ensure(detail)) : Effect.void
 
+const userWrote = (threadId: string) =>
+  Effect.gen(function* () {
+    const { projectId } = yield* Threads.use((threads) => threads.get(threadId))
+    yield* Projects.use((projects) => projects.resetPeerCount(projectId))
+  })
+
 const handlers: Handlers = {
   "browser.open": (input) => Browser.use((browser) => browser.open(input)),
   "browser.command": (input) => Browser.use((browser) => browser.command(input)),
@@ -626,14 +632,15 @@ const handlers: Handlers = {
         const thread = yield* Threads.use((threads) => threads.unarchive(threadId))
         yield* Events.use((events) => events.publish({ type: "thread.updated", thread }))
       }
+      yield* Projects.use((projects) => projects.resetPeerCount(current.projectId))
       yield* AgentRunner.use((runner) => runner.send(threadId, prompt, attachments, { workspace }))
       yield* remember
     }),
   "threads.place": (input) => Placement.use((placement) => placement.place(input)),
   "threads.steer": ({ threadId, text, attachments = [] }) =>
-    AgentRunner.use((runner) => runner.steer(threadId, text, attachments)),
+    userWrote(threadId).pipe(Effect.andThen(AgentRunner.use((runner) => runner.steer(threadId, text, attachments)))),
   "threads.queue": ({ threadId, text, attachments = [] }) =>
-    AgentRunner.use((runner) => runner.queue(threadId, text, attachments)),
+    userWrote(threadId).pipe(Effect.andThen(AgentRunner.use((runner) => runner.queue(threadId, text, attachments)))),
   "threads.unqueue": ({ threadId, id }) => AgentRunner.use((runner) => runner.unqueue(threadId, id)),
   "threads.schedule": ({ threadId, text, attachments = [], workspace, sendAt }) =>
     AgentRunner.use((runner) => runner.schedule({ threadId, text, attachments, workspace, sendAt })),

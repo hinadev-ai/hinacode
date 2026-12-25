@@ -790,8 +790,17 @@ export const threadToolsLayer = ThreadTools.toLayer(
       search_threads: ({ query, limit }) =>
         Effect.gen(function* () {
           const self = yield* McpTool.CallingThread
-          const [all, labels] = yield* Effect.all([threads.list, projectLabels(projects)])
-          return yield* searchThreads({ threads: all, labels, search }, query, { limit, self })
+          const [caller, all, labels, everyProject] = yield* Effect.all([
+            threads.get(self),
+            threads.list,
+            projectLabels(projects),
+            projects.list,
+          ])
+          const coordinated = new Set(everyProject.flatMap(({ id, kind }) => (kind === "bot" ? [id] : [])))
+          const ownId = coordinated.has(caller.projectId) ? caller.projectId : (caller.ownerProjectId ?? null)
+          const visible =
+            ownId === null ? all : all.filter(({ projectId }) => projectId === ownId || !coordinated.has(projectId))
+          return yield* searchThreads({ threads: visible, labels, search }, query, { limit, self })
         }).pipe(Effect.mapError(failMessage)),
       read_thread: ({ threadId: targetId, limit }) => readThread(targetId, limit),
       wait_for_thread: ({ threadId: targetId, limit }) =>

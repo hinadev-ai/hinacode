@@ -20,6 +20,7 @@ import {
   Stream,
 } from "effect"
 import { SqlClient } from "effect/sql"
+import { isPeerMessageId, parsePeerMessage, peerMessageSender } from "../../shared/peerMessage.ts"
 import { type RpcResponse, type TranscriptPush, transcriptThreadId } from "../../shared/contract.ts"
 import type {
   AccountHome,
@@ -648,17 +649,28 @@ const make = Effect.gen(function* () {
   const updateThread = (input: Parameters<typeof threads.update>[0]) =>
     threads.update(input).pipe(Effect.tap((thread) => push.publish({ type: "thread.updated", thread })))
 
+  const mayDeliver = (threadId: string, { id, text }: QueuedMessage) =>
+    Effect.gen(function* () {
+      if (!isPeerMessageId(id)) return true
+      const senderId = peerMessageSender(id) ?? parsePeerMessage(text)?.fromProjectId ?? null
+      return senderId !== null && (yield* projects.exchangeMessages(senderId, (yield* threads.get(threadId)).projectId))
+    })
+
   const nextQueued = (threadId: string) =>
     Effect.gen(function* () {
       const { queue } = yield* threads.get(threadId)
       const unsent = yield* Effect.filter(queue, (queued) => Effect.map(messages.has(queued.id), (sent) => !sent))
       if (unsent.length < queue.length) yield* updateThread({ id: threadId, queue: unsent })
-      return unsent[0]
+      for (const queued of unsent) if (yield* mayDeliver(threadId, queued)) return queued
+      return undefined
     })
 
-  const isQueued = (threadId: string, id: string) =>
+  const isReady = (threadId: string, id: string) =>
     threads.get(threadId).pipe(
-      Effect.map(({ queue }) => queue.some((queued) => queued.id === id)),
+      Effect.flatMap(({ queue }) => {
+        const message = queue.find((queued) => queued.id === id)
+        return message === undefined ? Effect.succeed(false) : mayDeliver(threadId, message)
+      }),
       Effect.catchTag("NotFoundError", () => Effect.succeed(false)),
     )
 
@@ -1002,6 +1014,7 @@ const make = Effect.gen(function* () {
       if (provider.steer === undefined || waitsOnUser(thread.id)) return
       const held = (yield* threads.get(thread.id)).queue.filter((message) => message.steer)
       for (const message of held) {
+        if (!(yield* mayDeliver(thread.id, message))) continue
         const dequeue = Effect.gen(function* () {
           const { queue } = yield* threads.get(thread.id)
           yield* updateThread({ id: thread.id, queue: queue.filter((queued) => queued.id !== message.id) })
@@ -1626,7 +1639,7 @@ const make = Effect.gen(function* () {
       message.text,
       message.attachments,
       { messageId: message.id },
-      isQueued(threadId, message.id),
+      isReady(threadId, message.id),
     ).pipe(
       Effect.catch((error) => Effect.logWarning("queued message did not start", error).pipe(Effect.as(false))),
       Effect.flatMap((started) => (started ? Effect.void : startNextQueued(threadId, message))),
@@ -1634,7 +1647,7 @@ const make = Effect.gen(function* () {
 
   const startNextQueued = (threadId: string, skipped: QueuedMessage) =>
     Effect.gen(function* () {
-      if (busyThreads.has(threadId) || (yield* isQueued(threadId, skipped.id))) return undefined
+      if (busyThreads.has(threadId) || (yield* isReady(threadId, skipped.id))) return undefined
       const next = yield* nextQueued(threadId)
       if (next !== undefined) busyThreads.add(threadId)
       return next

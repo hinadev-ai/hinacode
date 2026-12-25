@@ -73,6 +73,7 @@ import projectFolder from "./migrations/0071_project_folder.ts"
 import projectCoordination from "./migrations/0072_project_coordination.ts"
 import worktreeExternal from "./migrations/0073_worktree_external.ts"
 import projectIcon from "./migrations/0074_project_icon.ts"
+import projectPeerMessages from "./migrations/0076_project_peer_messages.ts"
 
 const run = Migrator.make({})
 
@@ -151,6 +152,7 @@ export const runMigrations = run({
     "72_project_coordination": projectCoordination,
     "73_worktree_external": worktreeExternal,
     "74_project_icon": projectIcon,
+    "76_project_peer_messages": projectPeerMessages,
   }),
 }).pipe(
   Effect.tap((ran) =>
