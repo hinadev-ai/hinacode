@@ -206,16 +206,16 @@ export const spawnApp = async (options: SpawnAppOptions = {}): Promise<HinacodeA
           const { capturedNativeNotifications = [] } = globalThis as {
             capturedNativeNotifications?: Array<InstanceType<typeof Notification>>
           }
-          capturedNativeNotifications
-            .find((notification) => notification.title === input.title)
-            ?.emit("reply", {}, input.reply)
+          const notification = capturedNativeNotifications.find(({ title }) => title === input.title)
+          if (!notification?.hasReply) throw new Error(`no notification titled ${input.title} takes a reply`)
+          notification.emit("reply", {}, input.reply)
         },
         { title, reply },
       )
       const page = await opened
+      current = { ...current, page }
       await waitForRenderer(page)
       if (viewport !== null) await page.setViewportSize(viewport)
-      current = { ...current, page }
     },
     pushEvents: async (events, intervalMs = 0) => {
       await current.app.evaluate(

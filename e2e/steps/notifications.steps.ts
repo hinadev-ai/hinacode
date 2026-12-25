@@ -4,6 +4,7 @@ import { defaultClientSettings } from "../../src/shared/domain.ts"
 import type { HinacodeApp as App } from "../support/app.ts"
 import { Given, Then, When } from "../support/fixtures.ts"
 import { rpc } from "../support/rpc.ts"
+import { composerText } from "../support/ui.ts"
 
 interface Captured {
   readonly title: string
@@ -123,11 +124,11 @@ When("I reply {string} to the notification for {string}", async ({ app, names },
 })
 
 Then("the composer holds {string}", async ({ app }, text: string) => {
-  await expect(app.page.getByLabel("Message", { exact: true })).toHaveText(text)
+  await expect.poll(() => composerText(app.page.getByLabel("Message", { exact: true }))).toBe(text)
 })
 
 Then("a desktop notification for {string} was shown", async ({ app, names }, title: string) => {
-  await expect.poll(() => captured(app)).toContainEqual(expect.objectContaining({ title: names.of(title) }))
+  await expect.poll(() => app.nativeNotifications()).toContainEqual(expect.objectContaining({ title: names.of(title) }))
 })
 
 When("I turn off the setting {string}", async ({ app }, label: string) => {
