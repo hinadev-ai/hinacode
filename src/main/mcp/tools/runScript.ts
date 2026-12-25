@@ -5,6 +5,7 @@ import {
   RUN_AGENT_TOOL,
   RUN_SCRIPT_TIMEOUT_MINUTES,
   RUN_SCRIPT_TOOL,
+  SEND_FILES_TOOL,
   WAIT_AGENT_TOOL,
   WAIT_CALL_TOOL,
 } from "../../../shared/agent.ts"
@@ -17,6 +18,7 @@ const WAITS_UNTIL_DEADLINE = new Set([
   RUN_AGENT_TOOL,
   WAIT_AGENT_TOOL,
   WAIT_CALL_TOOL,
+  SEND_FILES_TOOL,
   "create_thread",
   "wait_for_thread",
   "request_secret",

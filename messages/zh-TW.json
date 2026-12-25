@@ -195,6 +195,7 @@
   "tool_task_update": "更新任務",
   "tool_own_create_thread": "建立對話串",
   "tool_own_list_machines": "列出機器",
+  "tool_own_send_files": "傳送檔案到機器",
   "tool_own_list_threads": "列出對話串",
   "tool_own_list_projects": "列出專案",
   "tool_own_send_to_project": "傳訊給專案",

@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 
-export const TRANSFER_CHUNK_BYTES = 256 * 1024
+export const MAX_TRANSFER_CHUNK_BYTES = 256 * 1024
 export const MAX_TRANSFER_FILE_BYTES = 10 * 1024 ** 3
 export const TRANSFER_FOLDER = "HinaCode"
 
@@ -29,9 +29,8 @@ const clipped = (text: string, bytes: number) => {
 export const safeFileName = (untrusted: string): string => {
   const base = untrusted.split(/[\\/]/).at(-1) ?? ""
   const cleaned = base
-    .toWellFormed()
     .normalize("NFC")
-    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "")
+    .replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu, "")
     .replace(/[<>:"|?*]/g, "_")
     .trim()
     .replace(/[. ]+$/, "")
@@ -63,7 +62,7 @@ export type ReceiveBegin = typeof ReceiveBegin.Type
 export const ReceiveChunk = Schema.Struct({
   id: TransferId,
   offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  data: Schema.String.check(Schema.isMaxLength(Math.ceil(TRANSFER_CHUNK_BYTES / 3) * 4)),
+  data: Schema.String.check(Schema.isMaxLength(Math.ceil(MAX_TRANSFER_CHUNK_BYTES / 3) * 4)),
 })
 export type ReceiveChunk = typeof ReceiveChunk.Type
 
@@ -74,3 +73,33 @@ export const ReceiveEnd = Schema.Struct({
 export type ReceiveEnd = typeof ReceiveEnd.Type
 
 export const ReceiveCancel = Schema.Struct({ id: TransferId })
+
+export const TransferSource = Schema.Union([
+  Schema.Struct({ root: Schema.String, path: Schema.String }),
+  Schema.Struct({ path: Schema.String }),
+])
+export type TransferSource = typeof TransferSource.Type
+
+export const TransferFile = Schema.Struct({
+  name: Schema.String,
+  size: Schema.NullOr(Schema.Number),
+  sent: Schema.Number,
+  path: Schema.NullOr(Schema.String),
+})
+export type TransferFile = typeof TransferFile.Type
+
+export const FileTransfer = Schema.Struct({
+  id: Schema.String,
+  machine: Schema.Struct({ id: Schema.String, name: Schema.String, self: Schema.Boolean }),
+  files: Schema.Array(TransferFile),
+  state: Schema.Union([
+    Schema.Struct({ status: Schema.Literals(["sending", "done", "cancelled"]) }),
+    Schema.Struct({ status: Schema.Literal("failed"), message: Schema.String }),
+  ]),
+})
+export type FileTransfer = typeof FileTransfer.Type
+
+export const TransferRequest = Schema.Struct({
+  sources: Schema.Array(TransferSource).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
+  machine: Schema.NullOr(Schema.String),
+})

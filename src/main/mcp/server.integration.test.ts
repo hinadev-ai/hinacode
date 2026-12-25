@@ -46,6 +46,7 @@ import * as Routines from "../services/routines/Routines.ts"
 import { Scheduler } from "../services/Scheduler.ts"
 import { AgentRunner, layer as runnerLayer } from "../services/AgentRunner.ts"
 import { ThreadNaming } from "../services/ThreadNaming.ts"
+import { FileSender } from "../services/FileSender.ts"
 import { Events, PushBroadcast } from "../services/Events.ts"
 import { Environments } from "../services/Environments.ts"
 import * as Git from "../services/Git.ts"
@@ -275,8 +276,10 @@ const stubs = Layer.mergeAll(
     Peers.of({
       ask: () => Effect.fail({ message: "This machine has no other machines." }),
       join: () => ({ answer: () => {}, leave: () => {} }),
+      courier: () => undefined,
     }),
   ),
+  Layer.mock(FileSender, {}),
 )
 
 const core = Layer.mergeAll(

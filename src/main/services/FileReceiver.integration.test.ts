@@ -19,7 +19,7 @@ import { NodeServices } from "@effect/platform-node"
 import { afterEach, beforeEach, expect, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import type { SqlClient } from "effect/sql"
-import { MAX_TRANSFER_FILE_BYTES, TRANSFER_CHUNK_BYTES } from "../../shared/fileTransfer.ts"
+import { MAX_TRANSFER_CHUNK_BYTES, MAX_TRANSFER_FILE_BYTES } from "../../shared/fileTransfer.ts"
 import * as Db from "../db/client.ts"
 import { seedThread } from "../db/testing.ts"
 import { DownloadsFolder, FileReceiver, layer } from "./FileReceiver.ts"
@@ -60,8 +60,8 @@ const deliver = (name: string, bytes: Buffer, folder?: string, digest = sha256(b
   Effect.gen(function* () {
     const receiver = yield* FileReceiver
     const { id } = yield* receiver.begin({ name, size: bytes.length, ...(folder !== undefined && { folder }) })
-    for (let offset = 0; offset < bytes.length; offset += TRANSFER_CHUNK_BYTES) {
-      const data = bytes.subarray(offset, offset + TRANSFER_CHUNK_BYTES).toString("base64")
+    for (let offset = 0; offset < bytes.length; offset += MAX_TRANSFER_CHUNK_BYTES) {
+      const data = bytes.subarray(offset, offset + MAX_TRANSFER_CHUNK_BYTES).toString("base64")
       yield* receiver.chunk({ id, offset, data })
     }
     return yield* receiver.end({ id, sha256: digest })
@@ -72,7 +72,7 @@ const received = () => join(downloads, "HinaCode")
 it.effect("stores a file in Downloads/HinaCode, readable and not executable", () =>
   run(
     Effect.gen(function* () {
-      const bytes = randomBytes(TRANSFER_CHUNK_BYTES * 2 + 17)
+      const bytes = randomBytes(MAX_TRANSFER_CHUNK_BYTES * 2 + 17)
       const { path } = yield* deliver("写真.bin", bytes)
       expect(path).toBe(join(received(), "写真.bin"))
       expect(readFileSync(path).equals(bytes)).toBe(true)

@@ -186,6 +186,7 @@
   "tool_task_update": "更新任务",
   "tool_own_create_thread": "创建对话",
   "tool_own_list_machines": "列出机器",
+  "tool_own_send_files": "发送文件到机器",
   "tool_own_list_threads": "列出对话",
   "tool_own_list_projects": "列出项目",
   "tool_own_send_to_project": "发送消息给项目",

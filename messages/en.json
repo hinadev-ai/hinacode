@@ -195,6 +195,7 @@
   "tool_task_update": "Update task",
   "tool_own_create_thread": "Create thread",
   "tool_own_list_machines": "List machines",
+  "tool_own_send_files": "Send files to machine",
   "tool_own_list_threads": "List threads",
   "tool_own_list_projects": "List projects",
   "tool_own_send_to_project": "Message project",

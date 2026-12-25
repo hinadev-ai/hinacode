@@ -94,7 +94,6 @@ const placeWithoutOverwriting = async (part: string, folder: string, name: strin
     const path = join(folder, numberedName(name, copy))
     try {
       await link(part, path)
-      await rm(part, { force: true })
       return path
     } catch (cause) {
       if (codeOf(cause) === "EEXIST") continue

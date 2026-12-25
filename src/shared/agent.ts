@@ -402,7 +402,11 @@ export const RUN_SCRIPT_TOOL = "run_script"
 
 export const RUN_SCRIPT_TIMEOUT_MINUTES = 4.5
 
-export const grantsForSession = (toolName: string) => ownToolName(toolName) !== RUN_SCRIPT_TOOL
+export const SEND_FILES_TOOL = "send_files"
+
+const ASKS_EVERY_TIME: ReadonlySet<string> = new Set([RUN_SCRIPT_TOOL, SEND_FILES_TOOL])
+
+export const grantsForSession = (toolName: string) => !ASKS_EVERY_TIME.has(ownToolName(toolName) ?? "")
 
 export const sessionDecision = (toolName: string, decision: ApprovalDecision): ApprovalDecision =>
   decision === "allow_for_session" && !grantsForSession(toolName) ? "allow" : decision

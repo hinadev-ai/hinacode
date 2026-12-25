@@ -9,6 +9,7 @@ test.each([
   ["", "file"],
   ["a\u0000b\nc.txt", "abc.txt"],
   ["photo\u202Egpj.exe", "photogpj.exe"],
+  ["half\uD83C.txt", "half.txt"],
   ["CON", "_CON"],
   ["nul.txt", "_nul.txt"],
   ["com1.tar.gz", "_com1.tar.gz"],
