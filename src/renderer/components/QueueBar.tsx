@@ -1,9 +1,11 @@
+import { useAtomValue } from "@effect/atom-react"
 import { useAutoAnimate } from "@formkit/auto-animate/react"
 import { listMotion } from "../lib/listMotion.ts"
 import { isThreadBusy, type QueuedMessage, type Thread } from "../../shared/domain.ts"
 import { providerInfo } from "../../shared/providers.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
-import { callPromise } from "../lib/rpc.ts"
+import { isPeerMessageId, parsePeerMessage, peerMessageSummary } from "../../shared/peerMessage.ts"
+import { botProjectsAtom, callPromise } from "../lib/rpc.ts"
 import { m } from "../paraglide/messages.js"
 import { useDrafts } from "../stores/drafts.ts"
 import { useDebouncedValue } from "../lib/useDebouncedValue.ts"
@@ -16,8 +18,13 @@ import { ClockIcon, CloseIcon, type IconComponent, PencilIcon, PlayIcon, ShieldI
 // Between two queued turns the runner reports the thread idle for about 100 ms before the next turn starts.
 const PAUSE_DELAY_MS = 1000
 
-const summaryOf = (message: QueuedMessage) =>
-  message.text.trim() || m.queue_attachments({ count: message.attachments.length })
+const peerOf = (message: QueuedMessage) => (isPeerMessageId(message.id) ? parsePeerMessage(message.text) : null)
+
+const summaryOf = (message: QueuedMessage) => {
+  const peer = peerOf(message)
+  if (peer !== null) return `${m.bot_event_peer_message({ project: peer.fromProject })}: ${peerMessageSummary(peer)}`
+  return message.text.trim() || m.queue_attachments({ count: message.attachments.length })
+}
 
 export function QueueBar({
   thread,
@@ -29,7 +36,14 @@ export function QueueBar({
   onError: (message: string) => void
 }) {
   const [listRef] = useAutoAnimate<HTMLUListElement>(listMotion)
-  const idle = !isThreadBusy(thread.status)
+  const projects = useAtomValue(botProjectsAtom)
+  const takesMessages = (id: string | null) => projects.find((project) => project.id === id)?.peerMessages === true
+  const isHeld = (message: QueuedMessage) => {
+    const peer = peerOf(message)
+    if (peer === null) return false
+    return !takesMessages(thread.projectId) || (peer.fromProjectId !== null && !takesMessages(peer.fromProjectId))
+  }
+  const idle = !isThreadBusy(thread.status) && !thread.queue.every(isHeld)
   const paused = useDebouncedValue(idle, PAUSE_DELAY_MS) && idle
   if (thread.queue.length === 0) return null
 
@@ -85,14 +99,22 @@ export function QueueBar({
             <ActivityRow
               actions={
                 <>
-                  {paused ? (
-                    <QueueAction icon={PlayIcon} label={m.queue_send_now()} action={() => sendNow(message.id)} />
-                  ) : (
-                    providerInfo[thread.provider].steersRunningTurn && (
-                      <QueueAction icon={SteerIcon} label={m.queue_steer_now()} action={() => sendNow(message.id)} />
-                    )
+                  {!isPeerMessageId(message.id) && (
+                    <>
+                      {paused ? (
+                        <QueueAction icon={PlayIcon} label={m.queue_send_now()} action={() => sendNow(message.id)} />
+                      ) : (
+                        providerInfo[thread.provider].steersRunningTurn && (
+                          <QueueAction
+                            icon={SteerIcon}
+                            label={m.queue_steer_now()}
+                            action={() => sendNow(message.id)}
+                          />
+                        )
+                      )}
+                      <QueueAction icon={PencilIcon} label={m.queue_edit()} action={() => edit(message.id)} />
+                    </>
                   )}
-                  <QueueAction icon={PencilIcon} label={m.queue_edit()} action={() => edit(message.id)} />
                   <QueueAction icon={CloseIcon} label={m.queue_remove()} action={() => remove(message.id)} />
                 </>
               }
@@ -105,7 +127,11 @@ export function QueueBar({
               <span className="truncate text-foreground" title={summaryOf(message)}>
                 {summaryOf(message)}
               </span>
-              {message.steer && <span className="shrink-0 text-muted-foreground">{m.queue_after_approval()}</span>}
+              {isHeld(message) ? (
+                <span className="shrink-0 text-muted-foreground">{m.queue_peer_held()}</span>
+              ) : (
+                message.steer && <span className="shrink-0 text-muted-foreground">{m.queue_after_approval()}</span>
+              )}
             </ActivityRow>
           </li>
         ))}

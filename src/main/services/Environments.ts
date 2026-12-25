@@ -616,9 +616,11 @@ const make = Effect.gen(function* () {
   const expire = (cloud: Cloud, call: Pending) => {
     const { name } = cloud.environment
     const message =
-      call.sent && call.key !== undefined
-        ? `${name} was unreachable for a minute. The call may still have run there.`
-        : `Not sent. ${name} was unreachable for a minute.`
+      call.key === undefined
+        ? `Not connected to ${name}.`
+        : call.sent
+          ? `${name} was unreachable for a minute. The call may still have run there.`
+          : `Not sent. ${name} was unreachable for a minute.`
     settle(cloud, call, { error: { tag: "Timeout", message } })
   }
 

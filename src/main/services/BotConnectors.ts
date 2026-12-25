@@ -30,10 +30,9 @@ import { Events, PushBroadcast } from "./Events.ts"
 import { type CommandError } from "./Git.ts"
 import { GitHub } from "./GitHub.ts"
 import { Linear } from "./Linear.ts"
-import { Messages } from "./Messages.ts"
+import { Messages, userMessageId } from "./Messages.ts"
 import { coordinatorOptions } from "./botChat.ts"
 import { type NotFoundError, type PersistenceError, persistence } from "./errors.ts"
-import { userMessageId } from "./Messages.ts"
 import { Projects } from "./Projects.ts"
 import { Secrets } from "./Secrets.ts"
 import { Settings } from "./Settings.ts"
@@ -301,6 +300,7 @@ const make = (options: BotConnectorsOptions) =>
 
     const deliver = (row: ConnectorRow, transport: Transport, inbound: Inbound) =>
       Effect.gen(function* () {
+        yield* projects.resetPeerCount(row.projectId)
         const prompt = requestPrompt(inbound.sender.name, transport.service, inbound.text, inbound.about)
         const existing = Option.getOrUndefined(
           yield* findConversation({ connectorId: row.id, key: inbound.conversation }).pipe(

@@ -94,6 +94,7 @@ interface Probe {
   readonly pauseSnapshot: () => void
   readonly pauseNextUpdate: () => { readonly reached: Promise<void>; readonly resume: () => void }
   readonly pauseNextHistoryOf: (threadId: string) => { readonly reached: Promise<void>; readonly resume: () => void }
+  readonly pauseNextPick: () => { readonly reached: Promise<void>; readonly resume: () => void }
   readonly turnBase: () => Promise<string | null>
   readonly storedMessages: (threadId: string) => Promise<ReadonlyArray<Message>>
   readonly failNextInsert: (matches: (message: Message) => boolean) => void
@@ -170,6 +171,9 @@ const withPreparingThread = async (
     { readonly reached: PromiseWithResolvers<void>; readonly resumed: PromiseWithResolvers<void> }
   >()
   let updateHold:
+    | { readonly reached: PromiseWithResolvers<void>; readonly resumed: PromiseWithResolvers<void> }
+    | undefined
+  let pickHold:
     | { readonly reached: PromiseWithResolvers<void>; readonly resumed: PromiseWithResolvers<void> }
     | undefined
   const turns: Probe["turns"] = []
@@ -565,6 +569,16 @@ const withPreparingThread = async (
             ),
             Layer.succeed(Messages.Messages, {
               ...messages,
+              has: (id) =>
+                Effect.gen(function* () {
+                  const hold = pickHold
+                  pickHold = undefined
+                  if (hold !== undefined) {
+                    hold.reached.resolve()
+                    yield* Effect.promise(() => hold.resumed.promise)
+                  }
+                  return yield* messages.has(id)
+                }),
               list: (threadId) =>
                 Effect.gen(function* () {
                   const listed = yield* messages.list(threadId)
@@ -701,6 +715,11 @@ const withPreparingThread = async (
           updateHold = hold
           return { reached: hold.reached.promise, resume: () => hold.resumed.resolve() }
         },
+        pauseNextPick: () => {
+          const hold = { reached: Promise.withResolvers<void>(), resumed: Promise.withResolvers<void>() }
+          pickHold = hold
+          return { reached: hold.reached.promise, resume: () => hold.resumed.resolve() }
+        },
         pauseNextHistoryOf: (threadId) => {
           const hold = { reached: Promise.withResolvers<void>(), resumed: Promise.withResolvers<void>() }
           historyHolds.set(threadId, hold)
@@ -775,6 +794,71 @@ it("interrupts an unsent first message and releases its send claim", async () =>
     expect(turns).toStrictEqual([])
     expect((await Effect.runPromise(runner.transcript(thread.id))).messages).toStrictEqual([])
     expect(Exit.isSuccess(await Effect.runPromiseExit(runner.send(thread.id, "try again", [])))).toBe(true)
+  })
+})
+
+it("runs a message queued behind a send that was declined before its turn started", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, waiting, turns, release }) => {
+    let allowed = true
+    const declined = Effect.runPromise(
+      runner.steerWhen({
+        threadId: thread.id,
+        text: "declined",
+        attachments: [],
+        when: Effect.sync(() => allowed),
+      }),
+    )
+    await waiting
+    await Effect.runPromise(runner.queue(thread.id, "behind it", []))
+    allowed = false
+    release()
+    expect(await declined).toBe(false)
+    await vi.waitFor(() => expect(turns.map(({ input }) => input.prompt)).toEqual(["behind it"]))
+    expect((await Effect.runPromise(threads.get(thread.id))).queue).toEqual([])
+  })
+})
+
+it.each([
+  { claim: "starts", when: true, ran: ["claims the thread"], left: ["behind it"] },
+  { claim: "is declined", when: false, ran: ["behind it"], left: [] },
+])("a send that claims the thread while a queued message is picked, and $claim", async ({ when, ran, left }) => {
+  await withPreparingThread(async ({ runner, threads, thread, waiting, turns, release, pauseNextPick }) => {
+    let allowed = true
+    const steer = (text: string, admitted: () => boolean) =>
+      Effect.runPromise(runner.steerWhen({ threadId: thread.id, text, attachments: [], when: Effect.sync(admitted) }))
+    const declined = steer("declined", () => allowed)
+    await waiting
+    await Effect.runPromise(runner.queue(thread.id, "behind it", []))
+    const pick = pauseNextPick()
+    allowed = false
+    release()
+    await pick.reached
+    const claimed = steer("claims the thread", () => when)
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.isBusy(thread.id))).toBe(true))
+    pick.resume()
+    expect(await declined).toBe(false)
+    expect(await claimed).toBe(when)
+    await vi.waitFor(() => expect(turns.length).toBeGreaterThan(0))
+    await Effect.runPromise(Effect.sleep("200 millis"))
+    expect(turns.map(({ input }) => input.prompt)).toEqual(ran)
+    expect((await Effect.runPromise(threads.get(thread.id))).queue.map(({ text }) => text)).toEqual(left)
+  })
+})
+
+it("keeps a message queued behind a send that the user stopped before its turn started", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, waiting, turns, release }) => {
+    const sent = Effect.runPromiseExit(runner.send(thread.id, "stopped", []))
+    await waiting
+    await Effect.runPromise(runner.queue(thread.id, "behind it", []))
+    await Effect.runPromise(runner.interrupt(thread.id))
+    release()
+    expect(Exit.isFailure(await sent)).toBe(true)
+    const { queue, lastStop } = await Effect.runPromise(threads.get(thread.id))
+    expect(queue).toMatchObject([{ text: "behind it" }])
+    expect(lastStop).toMatchObject({ askedBy: "user" })
+    expect(turns).toEqual([])
+    await Effect.runPromise(runner.send(thread.id, "go on", []))
+    expect((await Effect.runPromise(threads.get(thread.id))).lastStop?.askedBy ?? null).toBeNull()
   })
 })
 
@@ -1627,7 +1711,7 @@ it("keeps a Stop pressed while the turn is starting", async () => {
 
 it("keeps the user's Stop pressed while the worktree is prepared, also over an agent's earlier one", async () => {
   await withPreparingThread(async ({ runner, threads, thread, release, waiting, turns }) => {
-    await Effect.runPromise(threads.askStop(thread.id, "thread:boss", { starting: true }))
+    await Effect.runPromise(threads.stopBeforeStart(thread.id, "thread:boss"))
     const sending = Effect.runPromiseExit(runner.send(thread.id, "accepted input", []))
     await waiting
     await Effect.runPromise(runner.interrupt(thread.id))
@@ -1676,7 +1760,7 @@ it("sends the user's scheduled message that comes due in a turn the agent opened
       vi.waitFor(async () => expect(await Effect.runPromise(threads.get(thread.id))).toMatchObject(expected))
     await Effect.runPromise(runner.send(thread.id, "accepted input", []))
     await reads({ status: "idle", providerSessionId: "claude-session-1" })
-    await Effect.runPromise(threads.askStop(thread.id, "user", { starting: true }))
+    await Effect.runPromise(threads.stopBeforeStart(thread.id, "user"))
     void wake("claude", "claude-session-1")
     await reads({ status: "running", lastStop: { askedBy: "user" } })
     await Effect.runPromise(
@@ -1694,7 +1778,7 @@ it("does not deliver an agent's scheduled message to a thread the user stopped, 
     const schedule = (text: string, by?: string) =>
       Effect.runPromise(runner.schedule({ threadId: thread.id, text, attachments: [], sendAt: later, by }))
     await schedule("accepted input", "thread:boss")
-    await Effect.runPromise(threads.askStop(thread.id, "user", { starting: true }))
+    await Effect.runPromise(threads.stopBeforeStart(thread.id, "user"))
     const [planned] = (await Effect.runPromise(threads.get(thread.id))).scheduled
     await Effect.runPromise(threads.update({ id: thread.id, scheduled: [{ ...planned!, sendAt: overdue }] }))
     await Effect.runPromise(runner.sendDueSchedules)

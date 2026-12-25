@@ -147,6 +147,13 @@ LiftStop(w) ==
                            !.seq = IF row[w].stop = "waiting" THEN @ + 1 ELSE @])
   /\ ThreadOnly
 
+\* AgentRunner.ts releaseSend. Stop on a send whose turn never started. What the turn before did is still told when it
+\* finished, and stays quiet otherwise, because the report would invite the coordinator to go on.
+StopBeforeStart(w) ==
+  /\ Runs(w) /\ ~Busy(row[w]) /\ ~row[w].asked
+  /\ row' = [row EXCEPT ![w].asked = TRUE, ![w].byUser = row[w].stop # "finished"]
+  /\ UNCHANGED <<turns, poke>> /\ ThreadOnly
+
 \* Threads.ts settle.
 Settle(w) ==
   /\ Runs(w) /\ ~Busy(row[w]) /\ row[w].stop # "none" /\ ~row[w].settled
@@ -260,7 +267,7 @@ Views(w) == IF w \in Local \/ link THEN {row[w]} ELSE {kept[w], older[w]}
 
 \* A thread that waits for an answer when the user presses Stop is quiet from the press, not from the end of its turn.
 Wakes(r) ==
-  /\ ~r.asked
+  /\ ~r.asked \/ (r.status = "idle" /\ r.stop = "finished")
   /\ r.stop \in {"finished", "failed", "limited", "interrupted", "waiting"}
   /\ ~(r.settled /\ r.status \in {"limited", "interrupted"})
 
@@ -337,7 +344,8 @@ MarkSent ==
 
 Next ==
   \/ \E w \in Workers :
-       StartTurn(w) \/ StartsItself(w) \/ Finish(w) \/ Fail(w) \/ HitLimit(w) \/ Ask(w) \/ Answer(w) \/ PressStop(w) \/ LiftStop(w) \/ Settle(w)
+       StartTurn(w) \/ StartsItself(w) \/ Finish(w) \/ Fail(w) \/ HitLimit(w) \/ Ask(w) \/ Answer(w) \/ PressStop(w) \/ StopBeforeStart(w) \/ LiftStop(w)
+       \/ Settle(w)
   \/ Crash \/ Quit \/ Start \/ RemoteRestart
   \/ UserWrites \/ UserStopsCoordinator \/ CoordinatorLimited \/ CoordinatorRests \/ Pause \/ Resume \/ Drop \/ Reconnect
   \/ Look \/ Send \/ MarkSent

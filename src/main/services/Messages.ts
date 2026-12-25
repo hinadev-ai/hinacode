@@ -4,6 +4,7 @@ import { SqlClient, SqlSchema } from "effect/sql"
 import { ForkPoint, TokenUsage } from "../../shared/agent.ts"
 import { Message, MessagePart } from "../../shared/domain.ts"
 import { failRunningParts } from "../../shared/foldEvent.ts"
+import { userMessageIdAt } from "../../shared/userMessageId.ts"
 import { nowIso } from "./clock.ts"
 import { type PersistenceError, persistence } from "./errors.ts"
 
@@ -28,10 +29,7 @@ const toMessage = ({ hasCheckpoint, ...rest }: typeof MessageReadRow.Type): Mess
 
 const USER_MESSAGE = `user-${"[0-9]".repeat(13)}-*`
 
-export const userMessageId = Effect.map(
-  Clock.currentTimeMillis,
-  (now) => `user-${String(now).padStart(13, "0")}-${randomUUID()}`,
-)
+export const userMessageId = Effect.map(Clock.currentTimeMillis, (now) => userMessageIdAt(now, randomUUID()))
 
 const BYTES_PER_TURN = 1024 * 1024
 
@@ -66,6 +64,8 @@ export class Messages extends Context.Service<
     readonly list: (threadId: string) => Effect.Effect<ReadonlyArray<Message>, PersistenceError>
     readonly userWroteAt: (threadId: string) => Effect.Effect<number | null, PersistenceError>
     readonly has: (id: string) => Effect.Effect<boolean, PersistenceError>
+    readonly hasUpTo: (threadId: string, at: string) => Effect.Effect<boolean, PersistenceError>
+    readonly findInProject: (projectId: string, id: string) => Effect.Effect<Option.Option<Message>, PersistenceError>
     readonly toolOutput: (call: ToolCallRef) => Effect.Effect<Option.Option<unknown>, PersistenceError>
     readonly insert: (message: Message) => Effect.Effect<void, PersistenceError>
     readonly update: (
@@ -108,6 +108,15 @@ const make = Effect.gen(function* () {
           AND (created_at, rowid) BETWEEN (${first.createdAt}, ${first.rowid}) AND (${last.createdAt}, ${last.rowid})
         ORDER BY created_at, rowid
       `.pipe(Effect.tap(Effect.yieldNow)),
+  })
+
+  const findInProject = SqlSchema.findOneOption({
+    Request: Schema.Struct({ projectId: Schema.String, id: Schema.String }),
+    Result: MessageReadRow,
+    execute: ({ projectId, id }) => sql`
+      SELECT ${messageColumns} FROM message JOIN thread ON thread.id = message.thread_id
+      WHERE message.id = ${id} AND thread.project_id = ${projectId}
+    `,
   })
 
   const findToolOutput = SqlSchema.findOneOption({
@@ -233,16 +242,27 @@ const make = Effect.gen(function* () {
         Effect.mapError(persistence("messages.list")),
       ),
     userWroteAt: (threadId) =>
-      sql<{ readonly id: string | null }>`
-        SELECT max(id) AS id FROM message WHERE thread_id = ${threadId} AND id GLOB ${USER_MESSAGE}
+      sql<{ readonly at: number | null }>`
+        SELECT max(min(CAST(substr(id, 6, 13) AS INTEGER), CAST(unixepoch(created_at, 'subsec') * 1000 AS INTEGER))) AS at
+        FROM message WHERE thread_id = ${threadId} AND id GLOB ${USER_MESSAGE}
       `.pipe(
-        Effect.map(([row]) => (row?.id ? Number(row.id.split("-")[1]) : null)),
+        Effect.map(([row]) => row?.at ?? null),
         Effect.mapError(persistence("messages.userWroteAt")),
       ),
     has: (id) =>
       sql`SELECT 1 FROM message WHERE id = ${id}`.pipe(
         Effect.map((rows) => rows.length > 0),
         Effect.mapError(persistence("messages.has")),
+      ),
+    hasUpTo: (threadId, at) =>
+      sql`SELECT 1 FROM message WHERE thread_id = ${threadId} AND created_at <= ${at} LIMIT 1`.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError(persistence("messages.hasUpTo")),
+      ),
+    findInProject: (projectId, id) =>
+      findInProject({ projectId, id }).pipe(
+        Effect.map(Option.map(toMessage)),
+        Effect.mapError(persistence("messages.findInProject")),
       ),
     toolOutput: (call) =>
       findToolOutput(call).pipe(

@@ -31,6 +31,7 @@ import {
 } from "@/lib/storage"
 import { addPairing, newServerId, type StoredServer } from "@/lib/stored-target"
 import { isTranscriptPush, useMessages } from "@/stores/messages"
+import { startOutbox } from "@/stores/outbox"
 import { usePreferences } from "@/stores/preferences"
 import { usePullRequests } from "@/stores/pull-requests"
 import { useRelayAccount } from "@/stores/relay-account"
@@ -93,6 +94,7 @@ function finishStart(servers: readonly StoredServer[], deviceKey: Awaited<Return
   followNetwork()
   routePushes()
   followConnection()
+  startOutbox()
   useMessages.subscribe((state, previous) => {
     if (state.watched !== previous.watched) setWatching([...state.watched])
   })

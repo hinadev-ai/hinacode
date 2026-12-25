@@ -1,5 +1,6 @@
 import type { StateStorage } from "zustand/middleware"
 import type { RememberedAnswers } from "./connection"
+import type { OutboxFiles } from "./outbox-store"
 import { DEVICE_KEY, newDeviceKey, readDeviceKey } from "./device-key"
 import { parseRelayAccount, RELAY_ACCOUNT_KEY, type RelayAccount } from "./relay-account"
 import { parsePreferences, PREFERENCES_KEY, type Preferences } from "./preferences"
@@ -72,3 +73,16 @@ export const documentStorage: StateStorage = localStorage
 
 export const flushAnswers = () => {}
 export const flushDocumentStorage = () => {}
+
+const OUTBOX_PREFIX = "hinacode.outbox."
+
+export const outboxFiles: OutboxFiles = {
+  list: () => Object.keys(localStorage).filter((key) => key.startsWith(OUTBOX_PREFIX)),
+  read: (key) => localStorage.getItem(key) ?? "",
+  setAside: (key) => {
+    localStorage.setItem(`damaged.${key}`, localStorage.getItem(key) ?? "")
+    localStorage.removeItem(key)
+  },
+  write: (id, text) => localStorage.setItem(OUTBOX_PREFIX + id, text),
+  remove: (id) => localStorage.removeItem(OUTBOX_PREFIX + id),
+}

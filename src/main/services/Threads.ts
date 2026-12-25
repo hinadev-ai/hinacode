@@ -17,7 +17,7 @@ import { customAlphabet } from "nanoid"
 import { SqlClient, SqlSchema } from "effect/sql"
 import { ForkPoint, ProviderId } from "../../shared/agent.ts"
 import { UsageLimit } from "../../shared/limits.ts"
-import { clearStop, nextStop, stateOf, transitions } from "../../shared/threadLifecycle.ts"
+import { clearStop, nextStop, resetStop, stateOf, transitions } from "../../shared/threadLifecycle.ts"
 import {
   type AccessMode,
   authorThreadIdOf,
@@ -187,11 +187,8 @@ export class Threads extends Context.Service<
     readonly create: (
       input: CreateThread,
     ) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError | WorktreesChangingError>
-    readonly askStop: (
-      id: string,
-      by: string,
-      options?: { readonly starting?: boolean },
-    ) => Effect.Effect<void, PersistenceError>
+    readonly askStop: (id: string, by: string) => Effect.Effect<void, PersistenceError>
+    readonly stopBeforeStart: (id: string, by: string) => Effect.Effect<void, PersistenceError>
     readonly liftStop: (id: string) => Effect.Effect<void, PersistenceError>
     readonly forgetFailures: (id: string) => Effect.Effect<void, PersistenceError>
     readonly update: (input: UpdateThread) => Effect.Effect<Thread, PersistenceError | NotFoundError>
@@ -841,11 +838,11 @@ const make = Effect.gen(function* () {
 
   const encodeLastStop = (lastStop: LastStop | null | undefined) => (lastStop ? JSON.stringify(lastStop) : null)
 
-  const askStop = (id: string, by: string, { starting = false }: { readonly starting?: boolean } = {}) =>
+  const askStop = (id: string, by: string) =>
     sql`
       UPDATE thread
       SET last_stop = json_set(coalesce(last_stop, '{"seq":0,"reason":null,"askedBy":null}'), '$.askedBy', ${by})
-      WHERE id = ${id} AND (${starting ? 1 : 0} OR (status IN ('running', 'awaiting_approval') AND (json_extract(last_stop, '$.askedBy') IS NULL OR (${by} = 'user' AND json_extract(last_stop, '$.askedBy') <> 'user'))))
+      WHERE id = ${id} AND status IN ('running', 'awaiting_approval') AND (json_extract(last_stop, '$.askedBy') IS NULL OR (${by} = 'user' AND json_extract(last_stop, '$.askedBy') <> 'user'))
     `.pipe(Effect.asVoid, Effect.mapError(persistence("threads.askStop")))
 
   const liftStop = (id: string) =>
@@ -873,6 +870,17 @@ const make = Effect.gen(function* () {
       Effect.asVoid,
       Effect.mapError(persistence("threads.forgetFailures")),
     )
+
+  const stopBeforeStart = (id: string, by: string) =>
+    Effect.flatMap(
+      nowIso,
+      (now) => sql`
+      UPDATE thread
+      SET last_stop = json_set(coalesce(last_stop, '{"seq":0,"reason":null,"askedBy":null}'),
+        '$.askedBy', ${by}, '$.askedAt', CAST(${Date.parse(now)} AS INTEGER))
+      WHERE id = ${id} AND status NOT IN ('running', 'awaiting_approval', 'archived')
+    `,
+    ).pipe(Effect.asVoid, Effect.mapError(persistence("threads.stopBeforeStart")))
 
   const resetInterrupted = Effect.gen(function* () {
     const now = Date.parse(yield* nowIso)
@@ -1204,6 +1212,10 @@ const make = Effect.gen(function* () {
             `
             const nextBaseTree = Option.isSome(priorCheckpoint) ? priorCheckpoint.value.baseTree : null
             const nextEndTree = Option.isSome(priorCheckpoint) ? priorCheckpoint.value.endTree : null
+            const [lastReply] = yield* sql<{ readonly completedAt: string | null }>`
+              SELECT MAX(completed_at) AS completed_at FROM message
+              WHERE thread_id = ${threadId} AND role = 'assistant'
+            `
             const nextThread: Thread = {
               ...thread,
               providerSessionId: null,
@@ -1211,6 +1223,7 @@ const make = Effect.gen(function* () {
               accountId,
               status: "idle",
               usageLimit: null,
+              turnEndedAt: lastReply?.completedAt ?? null,
               lastStop: clearStop(thread.lastStop),
               updatedAt: now,
             }
@@ -1225,6 +1238,7 @@ const make = Effect.gen(function* () {
                   last_stop = ${encoded.lastStop ?? null},
                   turn_base_tree = ${nextBaseTree},
                   turn_end_tree = ${nextEndTree},
+                  turn_ended_at = ${encoded.turnEndedAt},
                   updated_at = ${encoded.updatedAt}
               WHERE id = ${threadId}
             `
@@ -1287,7 +1301,7 @@ const make = Effect.gen(function* () {
               providerSessionId: null,
               forkedFrom: null,
               status: thread.status === "draft" ? "draft" : "idle",
-              lastStop: clearStop(thread.lastStop && { ...thread.lastStop, failures: undefined }),
+              lastStop: resetStop(thread.lastStop),
               settledAt: null,
               usageLimit: null,
               turnEndedAt: null,
@@ -1577,6 +1591,7 @@ const make = Effect.gen(function* () {
     create,
     update,
     askStop,
+    stopBeforeStart,
     liftStop,
     forgetFailures,
     writes: Effect.map(PubSub.subscribe(written), Stream.fromSubscription),

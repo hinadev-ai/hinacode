@@ -47,6 +47,7 @@ import * as Browser from "./services/Browser.ts"
 import * as Routines from "./services/routines/Routines.ts"
 import * as Scheduler from "./services/Scheduler.ts"
 import * as ClientSettings from "./services/ClientSettings.ts"
+import * as Deliveries from "./services/Deliveries.ts"
 import * as Environments from "./services/Environments.ts"
 import { type Events, makeEventsLayer } from "./services/Events.ts"
 import * as Favicons from "./services/Favicons.ts"
@@ -304,7 +305,7 @@ export const makeAppLayer = ({
     devices,
     linearLayer(process.env),
   ).pipe(Layer.provide(domain))
-  const agents = Layer.mergeAll(ProjectWorkers.layer, BotConnectors.layer()).pipe(
+  const agents = Layer.mergeAll(ProjectWorkers.layer, BotConnectors.layer(), Deliveries.layer).pipe(
     Layer.provideMerge(AgentRunner.layer.pipe(Layer.provideMerge(Layer.mergeAll(domain, features)))),
   )
   const relayAccount = RelayAccount.layer({ serviceUrl: relayServiceUrl }).pipe(Layer.provide(Secrets.layer))

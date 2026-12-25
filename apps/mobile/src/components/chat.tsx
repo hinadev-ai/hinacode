@@ -35,6 +35,7 @@ import { Composer } from "@/components/composer"
 import { GlassFill, liquidGlass } from "@/components/glass"
 import { Icon } from "@/components/icon"
 import { Markdown } from "@/components/markdown"
+import { OutboxList } from "@/components/outbox-list"
 import { MessageMenu } from "@/components/message-menu"
 import { FadeIn, LiveDot, PressableScale, Pulse, Rotate } from "@/components/motion"
 import { ActivityTray } from "@/components/activity-tray"
@@ -443,6 +444,7 @@ export function Chat({
           </ScrollView>
         )}
         <ActivityTray thread={thread} />
+        <OutboxList thread={thread} />
         <QueueList thread={thread} />
         <Composer thread={thread} />
       </View>

@@ -254,6 +254,7 @@ export const routes: Record<RpcMethod, Route> = {
   "threads.todos": thread,
   "threads.toolOutput": thread,
   "threads.send": thread,
+  "threads.deliver": named,
   "threads.place": thread,
   "threads.continue": thread,
   "threads.steer": thread,

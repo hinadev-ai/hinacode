@@ -122,6 +122,13 @@ LiftStop ==
   /\ asked' = FALSE
   /\ UNCHANGED <<status, settled, snoozed, pinned, stop>>
 
+\* AgentRunner.ts startClaimed: Stop on a send whose turn never started. The next turn clears it. The turn before has
+\* ended by then, so it cannot fail late.
+StopBeforeStart ==
+  /\ status \in {"draft", "idle", "interrupted", "limited"} /\ ~asked
+  /\ asked' = TRUE
+  /\ UNCHANGED <<status, settled, snoozed, pinned, stop>>
+
 \* A turn that ends, however it ends, after Stop was pressed was stopped by hand.
 Rest(to, why) ==
   /\ status' = to /\ snoozed' = FALSE
@@ -135,7 +142,7 @@ TurnEnds == Busy /\ Rest("idle", "finished")
 TurnFails == Busy /\ Rest("idle", "failed")
 
 \* The agent reports a failure after it completed the turn.
-FailsLate == status = "idle" /\ stop = "finished" /\ Rest("idle", "failed")
+FailsLate == ~asked /\ status = "idle" /\ stop = "finished" /\ Rest("idle", "failed")
 
 TurnLimited == Busy /\ Rest("limited", "limited")
 
@@ -217,7 +224,7 @@ Unpin ==
 
 Next ==
   \/ PromoteDraft \/ Send \/ StartsItself \/ SendToArchived \/ Delete
-  \/ PressStop \/ LiftStop \/ TurnEnds \/ TurnFails \/ FailsLate \/ TurnLimited \/ Interrupted
+  \/ PressStop \/ LiftStop \/ StopBeforeStart \/ TurnEnds \/ TurnFails \/ FailsLate \/ TurnLimited \/ Interrupted
   \/ BackToIdle \/ AskApproval \/ ResolveApproval
   \/ SettleByHand \/ SweepSettles \/ Reopen \/ Archive \/ Unarchive
   \/ Snooze \/ Wake \/ Pin \/ Unpin

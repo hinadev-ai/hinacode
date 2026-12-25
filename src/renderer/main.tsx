@@ -32,6 +32,7 @@ import { useActivity } from "./stores/activity.ts"
 import { reloadThreadDraft, useDrafts } from "./stores/drafts.ts"
 import { useLocale } from "./stores/locale.ts"
 import { useMessages } from "./stores/messages.ts"
+import { loadMachines, machineChanged, startOutbox } from "./stores/outbox.ts"
 import { usePullRequestGuides } from "./stores/pullRequestGuides.ts"
 import { loadAllPullRequestsAtom, usePullRequests } from "./stores/pullRequests.ts"
 import { useSubagents } from "./stores/subagents.ts"
@@ -177,6 +178,7 @@ onPushEvent((event) => {
     case "terminal.updated":
       return useTerminals.getState().replaceSession(event.session)
     case "environment.status":
+      if (windowRole.kind !== "pullRequest") machineChanged(event.id, event.status)
       if (event.status !== "connected") return
       registry.refresh(projectsAtom)
       registry.refresh(loadAllPullRequestsAtom)
@@ -185,6 +187,8 @@ onPushEvent((event) => {
       reattachTerminals(event.id)
       return void loadLists()
     case "environments.changed":
+      if (windowRole.kind !== "pullRequest")
+        loadMachines().catch((cause: unknown) => console.error("Could not list machines", cause))
       registry.refresh(projectsAtom)
       return void loadLists()
     case "projects.changed":
@@ -242,6 +246,8 @@ const reattachTerminals = (environmentId: string) => {
     if (onCloud(threadId)) for (const session of terminals.sessions) void attach(session.id)
   }
 }
+
+if (windowRole.kind !== "pullRequest") startOutbox()
 
 const [settings] = await Promise.all([
   Effect.runPromise(AtomRegistry.getResult(registry, clientSettingsAtom)),

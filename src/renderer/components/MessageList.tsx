@@ -1,17 +1,9 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react"
 import { cn } from "cn"
-import {
-  createContext,
-  Fragment,
-  type ReactElement,
-  type ReactNode,
-  type RefObject,
-  use,
-  useRef,
-  useState,
-} from "react"
+import { createContext, Fragment, type ReactElement, type ReactNode, type RefObject, use, useRef } from "react"
 import type { AgentCommand } from "../../shared/agent.ts"
 import type { Message, MessagePart } from "../../shared/domain.ts"
+import { isPeerMessageId, parsePeerMessage, type PeerMessage } from "../../shared/peerMessage.ts"
 import { fenceCode, highlight, isUnorderedBullet, type KnownTokens, type Segment } from "../../shared/composerSyntax.ts"
 import { formatWorkDuration } from "../../shared/workDuration.ts"
 import {
@@ -27,8 +19,6 @@ import { useThreadRepository } from "../lib/threadRepository.ts"
 import { skillLabelsOf } from "../lib/toolCall.ts"
 import { m } from "../paraglide/messages.js"
 import { useUi } from "../stores/ui.ts"
-import { useAtomValue } from "@effect/atom-react"
-import { botProjectsAtom } from "../lib/rpc.ts"
 import { ShimmerText } from "./ShimmerText.tsx"
 import { AttachmentView } from "./AttachmentView.tsx"
 import { CommandChip } from "./CommandChip.tsx"
@@ -48,7 +38,7 @@ import {
   useFindDisclosure,
   WorkingDots,
 } from "./MessagePart.tsx"
-import { ProjectMark } from "./ProjectMark.tsx"
+import { PeerMessageRow } from "./PeerMessageRow.tsx"
 import { PostedQuestionsCard } from "./QuestionCard.tsx"
 import { ReplySelectionToolbar } from "./ReplySelectionToolbar.tsx"
 import { TurnChanges } from "./TurnChanges.tsx"
@@ -307,23 +297,7 @@ interface WorkerEvent {
 
 type CoordinatorEvent =
   | { readonly kind: "workers"; readonly workers: ReadonlyArray<WorkerEvent> }
-  | {
-      readonly kind: "peer"
-      readonly fromProject: string
-      readonly projectId: string
-      readonly summary: string
-      readonly detail: string
-    }
-
-const PEER_MESSAGE_PATTERN =
-  /^<peer-message from-project="([^"]+)" from-project-id="([^"]*)" from-thread="([^"]*)">\n(?:Peer input from another project[^\n]*:\n)?([\s\S]*?)\n<\/peer-message>$/
-
-const unescapeXml = (value: string) =>
-  value
-    .replace(/&quot;/g, '"')
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&")
+  | { readonly kind: "peer"; readonly peer: PeerMessage }
 
 function parseWorkerEvent(line: string): WorkerEvent | null {
   const [, threadId, title, machine, stop] = line.match(WORKER_MESSAGE_PATTERN) ?? []
@@ -338,15 +312,9 @@ function parseCoordinatorEvent(messageId: string, text: string): CoordinatorEven
     const workers = lines.flatMap((line) => parseWorkerEvent(line) ?? [])
     if (workers.length === lines.length) return { kind: "workers", workers }
   }
-  if (messageId.startsWith("peer-msg-")) {
-    const peer = trimmed.match(PEER_MESSAGE_PATTERN)
-    if (peer) {
-      const [, rawProject = "", projectId = "", , rawBody = ""] = peer
-      const fromProject = unescapeXml(rawProject)
-      const body = unescapeXml(rawBody)
-      const firstLine = body.split("\n").find((line) => line.trim() !== "") ?? body
-      return { kind: "peer", fromProject, projectId, summary: firstLine.trim(), detail: body.trim() }
-    }
+  if (isPeerMessageId(messageId)) {
+    const peer = parsePeerMessage(trimmed)
+    if (peer !== null) return { kind: "peer", peer }
   }
   return null
 }
@@ -395,45 +363,34 @@ function WorkerEventRow({ message, event }: { message: Message; event: WorkerEve
   )
 }
 
-const noIcon = { icon: null }
-
 function PeerEventRow({
   message,
-  event,
+  peer,
   commands,
 }: {
   message: Message
-  event: Extract<CoordinatorEvent, { kind: "peer" }>
+  peer: PeerMessage
   commands: ReadonlyArray<AgentCommand>
 }) {
-  const project = useAtomValue(botProjectsAtom).find(({ id }) => id === event.projectId)
-  const [open, setOpen] = useState(false)
   return (
     <article
-      aria-label={m.bot_event_peer_message({ project: event.fromProject })}
+      aria-label={m.bot_event_peer_message({ project: peer.fromProject })}
       data-message-id={message.id}
       data-coordinator-event="peer"
       className={eventRow}
     >
-      <Collapsible open={open} onOpenChange={setOpen}>
-        <CollapsibleTrigger
-          title={open ? m.bot_event_hide_detail() : m.bot_event_show_detail()}
-          className="group/trigger flex min-h-7 w-full min-w-0 items-center gap-2.5 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <ProjectMark project={project ?? noIcon} className="size-3.5" />
-          <span className="max-w-[40%] shrink-0 truncate text-foreground">{event.fromProject}</span>
-          <span className="min-w-0 truncate text-xs">{event.summary}</span>
-          <ChevronRightIcon
-            aria-hidden
-            className="size-3.5 shrink-0 opacity-60 transition-[rotate,opacity] duration-150 ease-out group-hover/trigger:opacity-100 group-data-panel-open/trigger:rotate-90 motion-reduce:transition-none"
-          />
-        </CollapsibleTrigger>
-        <CollapsibleContent>
-          <div className="ms-6 pb-1 leading-relaxed wrap-break-word whitespace-pre-wrap text-foreground">
-            <SentText text={event.detail} commands={commands} />
-          </div>
-        </CollapsibleContent>
-      </Collapsible>
+      <PeerMessageRow
+        projectId={peer.fromProjectId}
+        label={
+          peer.question === null
+            ? m.bot_event_peer_message({ project: peer.fromProject })
+            : m.bot_event_peer_answer({ project: peer.fromProject })
+        }
+        body={peer.body}
+        note={peer.question === null ? null : m.bot_event_peer_question({ question: peer.question })}
+      >
+        <SentText text={peer.body} commands={commands} />
+      </PeerMessageRow>
     </article>
   )
 }
@@ -445,7 +402,7 @@ function MessageBody({ message }: { message: Message }) {
     const attachments = message.parts.flatMap((part) => (part.type === "attachment" ? [part.attachment] : []))
     const event = attachments.length === 0 ? parseCoordinatorEvent(message.id, text) : null
     if (event?.kind === "workers") return <WorkerEventRows message={message} workers={event.workers} />
-    if (event?.kind === "peer") return <PeerEventRow message={message} event={event} commands={commands} />
+    if (event?.kind === "peer") return <PeerEventRow message={message} peer={event.peer} commands={commands} />
     return (
       <article
         aria-label={m.message_you()}

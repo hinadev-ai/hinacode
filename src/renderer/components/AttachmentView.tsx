@@ -13,6 +13,7 @@ import { getLocale } from "../paraglide/runtime.js"
 import { Button } from "./ui/button.tsx"
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "./ui/dialog.tsx"
 import { CloseIcon, FileIcon, PencilIcon } from "@hinacode/icons"
+import { localFileUrl } from "../lib/localFiles.ts"
 import { resourceUrl } from "../lib/resourceUrl.ts"
 
 const format = (value: number, unit: string, unitDisplay: "short" | "long" = "short") =>
@@ -54,8 +55,10 @@ function FileAttachment({ attachment }: { attachment: Attachment }) {
 const pickedLabel = ({ element, deviceElement }: Attachment) =>
   element ? elementLabel(element) : deviceElement ? deviceElementLabel(deviceElement.element) : null
 
-const useAttachmentSrc = (attachment: Attachment) =>
-  resourceUrl(attachmentUrl(attachment.path, useOpenThreadEnvironment()))
+const useAttachmentSrc = (attachment: Attachment) => {
+  const environment = useOpenThreadEnvironment()
+  return localFileUrl(attachment) ?? resourceUrl(attachmentUrl(attachment.path, environment))
+}
 
 function ImageAttachment({ attachment, compact = false }: { attachment: Attachment; compact?: boolean }) {
   const { element, deviceElement } = attachment

@@ -1,9 +1,11 @@
 // oxlint-disable jsx-a11y/prefer-tag-over-role -- The live notice holds a button, which <output> cannot.
 import { Link } from "@tanstack/react-router"
+import { useShallow } from "zustand/react/shallow"
 import {
   approvalText,
   type Cloud,
   incompatibleText,
+  isStale,
   needsYou as needsAttention,
   refusalText,
   repairsFromRelay,
@@ -16,12 +18,14 @@ import { formatRelativeTime } from "../lib/relativeTime.ts"
 import { useNow } from "../lib/useNow.ts"
 import { m } from "../paraglide/messages.js"
 import { useLocale } from "../stores/locale.ts"
+import { useOutbox } from "../stores/outbox.ts"
+import { selectThread, useThreads } from "../stores/threads.ts"
 import { ConfirmHostButtons, RepairButton } from "./HostApproval.tsx"
 import { ReconnectButton } from "./ReconnectButton.tsx"
 import { ReloadPageButton } from "./ReloadPageButton.tsx"
 import { inBrowser } from "../lib/runtime.ts"
 import { buttonVariants } from "./ui/button.tsx"
-import { CloudIcon, CloudOffIcon, WarningIcon } from "@hinacode/icons"
+import { ClockIcon, CloudIcon, CloudOffIcon, WarningIcon } from "@hinacode/icons"
 
 export function CloudNotice({ threadId }: { threadId: string }) {
   const cloud = useCloud(useThreadEnvironment(threadId))
@@ -36,6 +40,28 @@ export function MachineApprovalNotices({ className }: { className?: string }) {
     <div className={className}>
       {waiting.map((cloud) => (
         <CloudNoticeBody key={cloud.id} cloud={cloud} />
+      ))}
+    </div>
+  )
+}
+
+export function UnlistedMessagesNotices({ className }: { className?: string }) {
+  const messages = useOutbox((state) => state.messages)
+  const listed = useThreads(useShallow((state) => messages.map(({ threadId }) => selectThread(threadId)(state)?.id)))
+  const machines = new Set(messages.filter(({ threadId }) => !listed.includes(threadId)).map(({ machine }) => machine))
+  const waiting = useClouds().filter((cloud) => isStale(cloud) && machines.has(cloud.id))
+  if (waiting.length === 0) return null
+  return (
+    <div className={className}>
+      {waiting.map(({ id, name }) => (
+        <p
+          key={id}
+          role="status"
+          className="mb-2 flex items-center gap-3 rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground"
+        >
+          <ClockIcon aria-hidden className="size-4 shrink-0" />
+          <span className="min-w-0 flex-1 wrap-break-word">{m.outbox_unlisted({ name })}</span>
+        </p>
       ))}
     </div>
   )

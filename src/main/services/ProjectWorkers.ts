@@ -4,6 +4,7 @@ import { SqlClient } from "effect/sql"
 import {
   authorThreadIdOf,
   isSwitchedOff,
+  isThreadBusy,
   type Project,
   projectOnHold,
   type StopReason,
@@ -51,7 +52,8 @@ export const stopToReport = (thread: Thread): Stop | null => {
   if (thread.lastStop === undefined) return olderMachineStop(thread)
   if (thread.lastStop === null) return null
   const { seq, reason, askedBy } = thread.lastStop
-  return askedBy !== null || reason === null || reason === "stopped" ? null : { seq, reason }
+  const wasPressed = askedBy !== null && (reason !== "finished" || isThreadBusy(thread.status))
+  return wasPressed || reason === null || reason === "stopped" ? null : { seq, reason }
 }
 
 export const reportLine = (

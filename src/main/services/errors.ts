@@ -42,6 +42,38 @@ export class SecretReferenceError extends Schema.TaggedError<SecretReferenceErro
   }
 }
 
+export class ThreadArchivedError extends Schema.TaggedError<ThreadArchivedError>()("ThreadArchivedError", {
+  id: Schema.String,
+}) {
+  override get message(): string {
+    return "This thread was archived after the message was written"
+  }
+}
+
+export class ThreadAccessError extends Schema.TaggedError<ThreadAccessError>()("ThreadAccessError", {
+  id: Schema.String,
+}) {
+  override get message(): string {
+    return "This thread has wider access than when the message was written"
+  }
+}
+
+export class ThreadStoppedError extends Schema.TaggedError<ThreadStoppedError>()("ThreadStoppedError", {
+  id: Schema.String,
+}) {
+  override get message(): string {
+    return "This thread was stopped after the message was written"
+  }
+}
+
+export class ThreadResetError extends Schema.TaggedError<ThreadResetError>()("ThreadResetError", {
+  id: Schema.String,
+}) {
+  override get message(): string {
+    return "This thread was reset after the message was written"
+  }
+}
+
 export class ProjectPathTakenError extends Schema.TaggedError<ProjectPathTakenError>()("ProjectPathTakenError", {
   rootPath: Schema.String,
 }) {

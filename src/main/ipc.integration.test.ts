@@ -1636,6 +1636,19 @@ describe("low memory over rpc", () => {
   const start = {
     "threads.send": (threadId: string) => invoke("threads.send", { threadId, prompt: "simulate a session" }),
     "threads.steer": (threadId: string) => invoke("threads.steer", { threadId, text: "simulate a session" }),
+    "threads.deliver": (threadId: string) =>
+      invoke("threads.deliver", {
+        id: `low-memory-${threadId}`,
+        threadId,
+        text: "simulate a session",
+        attachments: [],
+        files: [],
+        steer: false,
+        seen: null,
+        reopen: false,
+        access: "full",
+        stop: null,
+      }),
   }
 
   beforeAll(async () => {
@@ -1663,7 +1676,7 @@ describe("low memory over rpc", () => {
     },
   )
 
-  test.each(["threads.send", "threads.steer", "threads.race"] as const)(
+  test.each(["threads.send", "threads.steer", "threads.deliver", "threads.race"] as const)(
     "a Stop while %s reads the memory cancels the start and is remembered",
     async (method) => {
       const project = result(await invoke("projects.list", undefined))[0]!

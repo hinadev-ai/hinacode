@@ -7,6 +7,7 @@ import type { Artifact, ArtifactFeedback, SheetContent, SheetWorkbook } from "..
 import { type HinacodeBridge, type PushEvent, RpcMethods } from "../../../shared/contract.ts"
 import { defaultClientSettings, type Thread } from "../../../shared/domain.ts"
 import "../../index.css"
+import { savePending } from "../../lib/pendingSaves.ts"
 import { useArtifacts } from "../../stores/artifacts.ts"
 import { ArtifactsView } from "../sidePanel/ArtifactsView.tsx"
 import { SheetView } from "./SheetView.tsx"
@@ -256,6 +257,15 @@ const publish = (workbook: SheetWorkbook) => {
   stored = { version: stored.version + 1, revision: stored.revision + 1, workbook }
   push({ type: "artifact.updated", artifact: sheetAt(stored.revision) })
 }
+
+test("saves the last edit before the window closes, without waiting for a pause", async () => {
+  await openSheet()
+  await type("A2", "Research")
+
+  await savePending()
+
+  expect(lastCell("A2")?.input).toBe("Research")
+})
 
 test("saves an edit once and recalculates the formulas that use it, on every tab", async () => {
   await openSheet()

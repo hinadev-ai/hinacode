@@ -73,8 +73,10 @@ import projectFolder from "./migrations/0071_project_folder.ts"
 import projectCoordination from "./migrations/0072_project_coordination.ts"
 import worktreeExternal from "./migrations/0073_worktree_external.ts"
 import projectIcon from "./migrations/0074_project_icon.ts"
+import projectPeerMessages from "./migrations/0077_project_peer_messages.ts"
 import threadLastStop from "./migrations/0075_thread_last_stop.ts"
-import workerReport from "./migrations/0076_worker_report.ts"
+import deliveredMessage from "./migrations/0078_delivered_message.ts"
+import workerReport from "./migrations/0079_worker_report.ts"
 
 const run = Migrator.make({})
 
@@ -154,7 +156,9 @@ export const runMigrations = run({
     "73_worktree_external": worktreeExternal,
     "74_project_icon": projectIcon,
     "75_thread_last_stop": threadLastStop,
-    "76_worker_report": workerReport,
+    "77_project_peer_messages": projectPeerMessages,
+    "78_delivered_message": deliveredMessage,
+    "79_worker_report": workerReport,
   }),
 }).pipe(
   Effect.tap((ran) =>

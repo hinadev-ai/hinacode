@@ -32,7 +32,20 @@ export const clearStop = (last: LastStop | null | undefined): LastStop | null =>
   return { ...kept, reason: null, ...(failures !== undefined && last.reason !== "finished" && { failures }) }
 }
 
+export const RESET = "reset"
+
+export const resetStop = (last: LastStop | null | undefined): LastStop | null =>
+  last ? { seq: last.seq, reason: null, askedBy: last.askedBy === "user" ? RESET : last.askedBy } : null
+
 export const isStopped = ({ lastStop }: Pick<Thread, "lastStop">) => (lastStop?.askedBy ?? null) !== null
+
+export const pressedStop = ({ lastStop }: Pick<Thread, "lastStop">): number | null =>
+  lastStop?.askedBy === "user" ? lastStop.seq : null
+
+export const stoppedSince = (thread: Pick<Thread, "lastStop">, seen: number | null) => {
+  const stop = pressedStop(thread)
+  return stop !== null && stop !== seen
+}
 
 export interface StopChange {
   readonly status: ThreadStatus
@@ -72,7 +85,7 @@ export const nextStop = (before: Stoppable, change: StopChange, now: number): La
 export const FAILURE_LIMIT = 3
 
 export const agentMayNotStart = ({ lastStop }: Pick<Thread, "lastStop">): "stopped" | "failing" | null => {
-  if (lastStop?.askedBy === "user") return "stopped"
+  if (lastStop?.askedBy === "user" || lastStop?.askedBy === RESET) return "stopped"
   return (lastStop?.failures ?? 0) >= FAILURE_LIMIT && lastStop?.reason !== "finished" ? "failing" : null
 }
 
@@ -86,7 +99,7 @@ export const userWroteAfterStop = (
 ) =>
   wroteAt !== null &&
   !(isThreadBusy(status) && isStopped({ lastStop })) &&
-  wroteAt > (lastStop ? lastStop.seq : Date.parse(updatedAt))
+  wroteAt > (lastStop ? Math.max(lastStop.seq, lastStop.askedAt ?? 0) : Date.parse(updatedAt))
 
 export const senderMayNotStart = (
   thread: Pick<Thread, "status" | "lastStop" | "updatedAt">,
