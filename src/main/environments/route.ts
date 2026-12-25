@@ -44,11 +44,11 @@ const deviceHubFor = (method: RpcMethod, payload: unknown) =>
     return (yield* isOwnThread(threadId)) ? hub : undefined
   })
 
-export const dispatchHere = (raw: unknown, desktop: DesktopCalls | null) =>
+export const dispatchHere = (raw: unknown, desktop: DesktopCalls | null, byUser = desktop !== null) =>
   Effect.gen(function* () {
     const decoded = Option.getOrUndefined(decodeRpcCall(raw))
     const hub = decoded === undefined ? undefined : yield* deviceHubFor(decoded.method, decoded.payload)
-    if (decoded === undefined || hub === undefined) return yield* dispatch(raw, desktop)
+    if (decoded === undefined || hub === undefined) return yield* dispatch(raw, desktop, byUser)
     return yield* forwardToHub(hub, decoded.method, decoded.payload)
   })
 
@@ -61,10 +61,12 @@ export const route = (raw: unknown, desktop: DesktopCalls | null) =>
     const where = routes[method]
     const owned = where.to === "owner" ? payloadId(payload, where.key) : undefined
     const owner = where.to === "owner" && owned !== undefined ? environments.owner(where.entity, owned) : undefined
-    const target = where.to === "named" ? environment : owner
+    const target = where.to === "named" || where.to === "all" ? environment : owner
     if (target !== undefined) {
       return yield* inlineLocalFile(method, payload).pipe(
-        Effect.flatMap((forwarded) => environments.forward(target, { method, payload: forwarded })),
+        Effect.flatMap((forwarded) =>
+          environments.forward(target, { method, payload: forwarded, byUser: desktop !== null }),
+        ),
         Effect.catch((error) => Effect.succeed({ error: { tag: error._tag, message: error.message } })),
       )
     }

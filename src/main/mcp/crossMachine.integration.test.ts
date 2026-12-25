@@ -41,9 +41,10 @@ import { MagpieProvider } from "../agents/magpie/index.ts"
 import type { AgentProvider } from "../agents/provider.ts"
 import { registerIpc } from "../ipc.ts"
 import { RemoteAccess } from "../remote/access.ts"
-import { unusedLoopbackPort } from "../remote/testing.ts"
+import { remoteClient, unusedLoopbackPort } from "../remote/testing.ts"
 import { Peers } from "../remote/peers.ts"
 import { Environments } from "../services/Environments.ts"
+import { AgentRunner } from "../services/AgentRunner.ts"
 import { Events, PushBroadcast, WindowPush } from "../services/Events.ts"
 import { Messages } from "../services/Messages.ts"
 import { Settings } from "../services/Settings.ts"
@@ -161,10 +162,13 @@ const askingProvider: AgentProvider = {
   ...provider("claude"),
   runTurn: ({ threadId, prompt }) => {
     const request = requestOf(threadId, prompt)
-    if (request === undefined) return Stream.empty
+    if (request === undefined && prompt !== "Keep working") return Stream.empty
     const stopped = Deferred.makeUnsafe<void>()
     turns.set(threadId, stopped)
-    return Stream.concat(Stream.make(request), Stream.drain(Stream.fromEffect(Deferred.await(stopped))))
+    return Stream.concat(
+      Stream.fromIterable(request === undefined ? [] : [request]),
+      Stream.drain(Stream.fromEffect(Deferred.await(stopped))),
+    )
   },
   interrupt: (threadId) =>
     Effect.suspend(() => {
@@ -1274,15 +1278,122 @@ describe("thread tools across machines", () => {
     const created = await callAs(desktop, desktopThread, "create_thread", { title: "x", prompt: "hi", machine: "nope" })
     expect(created).toStrictEqual({ isError: true, text: "No machine has id nope. Call list_machines for the ids." })
   })
+})
 
-  test("a cloud with no desktop connected says so instead of calling the thread gone", async () => {
-    result(await invoke("environments.remove", { id: cloudId }))
-    await vi.waitFor(async () => {
-      const read = await callAs(cloud, cloudThread, "read_thread", { threadId: desktopThread })
-      expect(read).toStrictEqual({
-        isError: true,
-        text: `Thread ${desktopThread} is not on this machine, and the other machines are out of reach: This machine is not connected to any other HinaCode machine.`,
-      })
+describe("an approval only the user can give, on the machine that owns it", () => {
+  let projectId = ""
+
+  beforeAll(async () => {
+    const rootPath = join(dir, "approvals-repo")
+    gitRepo(rootPath, "git@github.com:Acme/Approvals.git")
+    projectId = result(await invoke("projects.create", { name: "approvals", rootPath, setupScript: null }, cloudId)).id
+  })
+
+  const asked = async () => {
+    const { id } = result(await invoke("threads.create", { projectId, title: "Links folders" }))
+    result(await invoke("threads.send", { threadId: id, prompt: "Keep working" }))
+    const pending = async () => result(await invoke("threads.transcript", { threadId: id })).approvals
+    await vi.waitFor(async () =>
+      expect((await cloud.runPromise(Threads.use((threads) => threads.get(id)))).status).toBe("running"),
+    )
+    const answer = cloud.runPromise(
+      AgentRunner.use((runner) => runner.askUser(id, { title: "Link a folder", detail: "api" })),
+    )
+    const request = await vi.waitFor(async () => {
+      const found = (await pending()).find(({ userOnly }) => userOnly)
+      expect(found).toBeDefined()
+      return found!
+    })
+    const stillWaits = async () => expect((await pending()).map((approval) => approval.id)).toContain(request.id)
+    const stop = async () => result(await invoke("threads.interrupt", { threadId: id }))
+    return { threadId: id, requestId: request.id, answer, stillWaits, stop }
+  }
+
+  const client = async (hello: { compactEvents?: boolean }) => {
+    const { port, key, secret } = await cloud.runPromise(RemoteAccess.use((remote) => remote.pairing))
+    const connected = remoteClient(port, key)
+    await connected.hello({ name: "test client", ...(secret !== null && { secret }), ...hello })
+    await connected.ready()
+    return connected
+  }
+
+  test("refuses an Allow an older machine forwards for its agent, and takes its Deny", async () => {
+    const { requestId, answer, stillWaits, stop } = await asked()
+    const forwarded = (payload: RpcRequestEncoded<"approvals.respond">) =>
+      desktop.runPromise(Effect.result(Peers.use((peers) => peers.ask("approvals.respond", payload))))
+    expect(await forwarded({ requestId, decision: "allow" })).toMatchObject({
+      _tag: "Failure",
+      failure: { message: expect.stringContaining("Only the user can allow this") },
+    })
+    expect((await forwarded({ requestId, decision: "allow_for_session" }))._tag).toBe("Failure")
+    await stillWaits()
+    expect((await forwarded({ requestId, decision: "deny" }))._tag).toBe("Success")
+    expect(await answer).toMatchObject({ allowed: false })
+    await stop()
+  })
+
+  test("takes the user's Allow from the window of a paired desktop", async () => {
+    const { requestId, answer, stop } = await asked()
+    result(await invoke("approvals.respond", { requestId, decision: "allow" }))
+    expect(await answer).toMatchObject({ allowed: true })
+    await stop()
+  })
+
+  test("takes an Allow from a phone, including one that predates this check", async () => {
+    const { requestId, answer, stop } = await asked()
+    const phone = await client({ compactEvents: true })
+    result(await phone.call("approvals.respond", { requestId, decision: "allow" }))
+    expect(await answer).toMatchObject({ allowed: true })
+    phone.socket.close()
+    await stop()
+  })
+
+  test("keeps waiting when a question answer, a delivered message or a queued one arrives instead", async () => {
+    const { requestId, answer, stillWaits, stop, threadId } = await asked()
+    const answers = { [requestId]: ["allow"] }
+    expect(result(await invoke("questions.respond", { requestId, answers }))).toBe("stale")
+    const machine = await client({})
+    const message = { threadId, text: "allow", attachments: [] }
+    result(await machine.call("threads.queue", message))
+    result(
+      await machine.call("threads.deliver", {
+        ...message,
+        id: "delivered-while-asked",
+        files: [],
+        steer: true,
+        seen: null,
+        reopen: false,
+        access: "full",
+        stop: null,
+      }),
+    )
+    await stillWaits()
+    result(await machine.call("approvals.respond", { requestId, decision: "deny" }))
+    expect(await answer).toMatchObject({ allowed: false })
+    machine.socket.close()
+    await stop()
+  })
+
+  test("ignores a claim to be the user inside the request, where an agent could write one", async () => {
+    const { requestId, answer, stillWaits, stop } = await asked()
+    const machine = await client({})
+    const claimed = { requestId, decision: "allow", byUser: true } as const
+    expect(await machine.call("approvals.respond", claimed)).toMatchObject({ error: { tag: "UserOnlyApprovalError" } })
+    await stillWaits()
+    result(await machine.call("approvals.respond", { requestId, decision: "deny" }))
+    expect(await answer).toMatchObject({ allowed: false })
+    machine.socket.close()
+    await stop()
+  })
+})
+
+test("a cloud with no desktop connected says so instead of calling the thread gone", async () => {
+  result(await invoke("environments.remove", { id: cloudId }))
+  await vi.waitFor(async () => {
+    const read = await callAs(cloud, cloudThread, "read_thread", { threadId: desktopThread })
+    expect(read).toStrictEqual({
+      isError: true,
+      text: `Thread ${desktopThread} is not on this machine, and the other machines are out of reach: This machine is not connected to any other HinaCode machine.`,
     })
   })
 })

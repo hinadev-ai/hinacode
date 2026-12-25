@@ -120,6 +120,7 @@ import {
   type WorktreeUnreachableError,
   type BranchTakenError,
   WorkspaceSharedError,
+  UserOnlyApprovalError,
 } from "./errors.ts"
 import { Git, type CommandError } from "./Git.ts"
 import type { GitHubError, PullRequestUrlInvalidError } from "./GitHub.ts"
@@ -143,6 +144,7 @@ import { Worktrees } from "./Worktrees.ts"
 import { AgentAccounts } from "./AgentAccounts.ts"
 import { type ActiveWorkspace, makeActiveWorkspace } from "./workspace.ts"
 import { concernsWaiting, initialTurnState, step, type TurnEffect } from "./turnState.ts"
+import { inCloudSandbox } from "./sandboxes/inCloudSandbox.ts"
 
 const PERSIST_INTERVAL_MS = 500
 const RUN_AGENT_WAIT = Duration.minutes(4)
@@ -161,6 +163,7 @@ interface AgentRequest {
 }
 
 interface QueueOptions {
+  readonly workspace?: WorkspaceChoice | undefined
   readonly messageId?: string | undefined
   readonly when?: Effect.Effect<boolean, PersistenceError> | undefined
 }
@@ -282,6 +285,7 @@ export class AgentRunner extends Context.Service<
       readonly messageId?: string | undefined
       readonly when: Effect.Effect<boolean, PersistenceError>
       readonly priority?: SteerPriority | undefined
+      readonly orQueue?: boolean
     }) => Effect.Effect<boolean, SendError>
     readonly interrupt: (threadId: string, by?: string) => Effect.Effect<void>
     readonly stop: (threadId: string) => Effect.Effect<void>
@@ -326,7 +330,8 @@ export class AgentRunner extends Context.Service<
       requestId: string,
       decision: ApprovalDecision,
       note?: string,
-    ) => Effect.Effect<void, PersistenceError | NotFoundError>
+      byUser?: boolean,
+    ) => Effect.Effect<void, PersistenceError | NotFoundError | UserOnlyApprovalError>
     readonly askUser: (
       threadId: string,
       ask: { readonly title: string; readonly detail: string },
@@ -562,10 +567,10 @@ const make = Effect.gen(function* () {
       return project.kind === "bot" ? { role: "thread" as const, project } : null
     }).pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
 
-  const inCloudSandbox = Boolean(process.env["BOAT_ID"])
+  const isSandboxed = inCloudSandbox()
 
   const hasCloudSandboxes = Effect.gen(function* () {
-    if (Boolean(process.env["BOAT_API_KEY"]) || inCloudSandbox) return true
+    if (process.env["BOAT_API_KEY"] || process.env["BOAT_ID"]) return true
     const stored = yield* secrets.get(BOAT_API_KEY_SECRET).pipe(Effect.orElseSucceed(() => Option.none<string>()))
     return Option.isSome(stored) && stored.value.length > 0
   })
@@ -577,10 +582,10 @@ const make = Effect.gen(function* () {
       const owner = yield* owningProject(thread)
       if (owner === null) {
         const portable = thread.projectBrief ?? null
-        return portable === null ? null : { role: "thread", brief: portable, inCloudSandbox }
+        return portable === null ? null : { role: "thread", brief: portable, inCloudSandbox: isSandboxed }
       }
       const brief = yield* projectBrief(owner.project)
-      if (owner.role === "thread") return { role: "thread", brief, inCloudSandbox }
+      if (owner.role === "thread") return { role: "thread", brief, inCloudSandbox: isSandboxed }
       const [all, sandboxesEnabled] = yield* Effect.all([projects.listWithRepositories, hasCloudSandboxes])
       return {
         role: "coordinator",
@@ -747,13 +752,14 @@ const make = Effect.gen(function* () {
       return Semaphore.withPermit(lock, effect)
     }
 
-  const respondApproval = (requestId: string, decision: ApprovalDecision, note?: string) =>
-    Effect.suspend(() => {
+  const respondApproval = (requestId: string, decision: ApprovalDecision, note?: string, byUser = false) =>
+    Effect.suspend((): Effect.Effect<void, PersistenceError | NotFoundError | UserOnlyApprovalError> => {
       const request = approvals.get(requestId)
       if (request === undefined) return Effect.void
       const text = note?.trim() || undefined
       const asked = userApprovals.get(requestId)
       if (asked !== undefined) {
+        if (decision !== "deny" && !byUser) return Effect.fail(new UserOnlyApprovalError({ requestId }))
         return Effect.asVoid(Deferred.succeed(asked.answer, { allowed: decision !== "deny", note: text }))
       }
       return Effect.gen(function* () {
@@ -1655,9 +1661,11 @@ const make = Effect.gen(function* () {
       const release = (started: boolean) =>
         Effect.gen(function* () {
           if (!started && pending.askedBy !== undefined) {
-            yield* threads
-              .stopBeforeStart(threadId, pending.askedBy)
-              .pipe(Effect.catch((error) => Effect.logWarning("could not save a pressed Stop", threadId, error)))
+            yield* threads.stopBeforeStart(threadId, pending.askedBy).pipe(
+              Effect.andThen(threads.get(threadId)),
+              Effect.flatMap((thread) => push.publish({ type: "thread.updated", thread })),
+              Effect.catch((error) => Effect.logWarning("could not save a pressed Stop", threadId, error)),
+            )
           }
           if (pendingSends.get(threadId) === pending) pendingSends.delete(threadId)
           if (options.scheduledId !== undefined) pendingScheduledSends.delete(options.scheduledId)
@@ -1698,7 +1706,7 @@ const make = Effect.gen(function* () {
     threadId: string,
     text: string,
     attachments: ReadonlyArray<Attachment>,
-    { messageId = randomUUID(), when = Effect.succeed(true) }: QueueOptions = {},
+    { messageId = randomUUID(), when = Effect.succeed(true), workspace }: QueueOptions = {},
   ) =>
     Effect.gen(function* () {
       yield* afterReset(threadId)
@@ -1711,7 +1719,7 @@ const make = Effect.gen(function* () {
         yield* updateThread({ id: threadId, queue: [...thread.queue, { id: messageId, text, attachments }] })
         return "queued" as const
       }).pipe(exclusive(threadId))
-      if (queued === "send") return yield* sendWhen(threadId, text, attachments, { messageId }, when)
+      if (queued === "send") return yield* sendWhen(threadId, text, attachments, { messageId, workspace }, when)
       return queued === "queued"
     })
 
@@ -1760,8 +1768,8 @@ const make = Effect.gen(function* () {
       const { threadId, text, attachments, when, messageId = randomUUID(), priority = "now" } = input
       if (resetting.has(threadId)) return Effect.andThen(afterReset(threadId), steerWhen({ ...input, messageId }))
       const turn = activeTurns.get(threadId)
-      if (turn === undefined) return sendWhen(threadId, text, attachments, { messageId }, when)
-      if (turn.provider.steer !== undefined) {
+      if (turn === undefined && !input.orQueue) return sendWhen(threadId, text, attachments, { messageId }, when)
+      if (turn?.provider.steer !== undefined) {
         return Effect.flatMap(turn.steer(text, attachments, when, messageId, priority), (steered) =>
           steered === "finished" ? steerWhen({ ...input, messageId }) : Effect.succeed(steered),
         )

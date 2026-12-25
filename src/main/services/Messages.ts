@@ -57,6 +57,7 @@ export class Messages extends Context.Service<
   {
     readonly list: (threadId: string) => Effect.Effect<ReadonlyArray<Message>, PersistenceError>
     readonly has: (id: string) => Effect.Effect<boolean, PersistenceError>
+    readonly hasUpTo: (threadId: string, at: string) => Effect.Effect<boolean, PersistenceError>
     readonly findInProject: (projectId: string, id: string) => Effect.Effect<Option.Option<Message>, PersistenceError>
     readonly toolOutput: (call: ToolCallRef) => Effect.Effect<Option.Option<unknown>, PersistenceError>
     readonly insert: (message: Message) => Effect.Effect<void, PersistenceError>
@@ -237,6 +238,11 @@ const make = Effect.gen(function* () {
       sql`SELECT 1 FROM message WHERE id = ${id}`.pipe(
         Effect.map((rows) => rows.length > 0),
         Effect.mapError(persistence("messages.has")),
+      ),
+    hasUpTo: (threadId, at) =>
+      sql`SELECT 1 FROM message WHERE thread_id = ${threadId} AND created_at <= ${at} LIMIT 1`.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError(persistence("messages.hasUpTo")),
       ),
     findInProject: (projectId, id) =>
       findInProject({ projectId, id }).pipe(

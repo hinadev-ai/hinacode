@@ -39,6 +39,7 @@ import * as SandboxRecords from "./services/sandboxes/records.ts"
 import * as SandboxKeeper from "./services/sandboxes/SandboxKeeper.ts"
 import * as Placement from "./services/sandboxes/Placement.ts"
 import * as Sandboxes from "./services/sandboxes/Sandboxes.ts"
+import * as Deliveries from "./services/Deliveries.ts"
 import * as Environments from "./services/Environments.ts"
 import { type Events, makeEventsLayer, type PushBroadcast, type WindowPush } from "./services/Events.ts"
 import * as Favicons from "./services/Favicons.ts"
@@ -148,7 +149,7 @@ export const makeTestAppLayer = (
     peers,
     unavailableDevicesLayer,
   ).pipe(Layer.provide(domain))
-  const agents = Layer.mergeAll(ProjectWorkers.layer, BotConnectors.layer(bots)).pipe(
+  const agents = Layer.mergeAll(ProjectWorkers.layer, BotConnectors.layer(bots), Deliveries.layer).pipe(
     Layer.provideMerge(
       AgentRunner.layer.pipe(
         Layer.provide(providers),

@@ -107,7 +107,7 @@ pnpm install:ios            # or: pnpm install:ios <device UDID>
 1. On the desktop, open Settings, Connections, and turn on Allow remote control.
 2. In the app, tap Scan QR code and point it at the QR code, or paste the `hinacode://connect?host=...&port=...&token=...` URL (it repeats `host` for each address the app may try) into Pairing URL and tap Connect. Opening that URL on the phone also pairs, since the app registers the `hinacode` scheme.
 
-The phone retains the thread while reconnecting and queues actions for up to a minute offline. Supported desktops deduplicate retried mutations and let the terminal attach to its existing shell and retained output.
+The phone retains the thread while reconnecting and queues actions for up to a minute offline. Messages wait on the phone until the desktop is back, also after the app closes (see `docs/features/2026-12-25-offline-messages.md`). Supported desktops deduplicate retried mutations and let the terminal attach to its existing shell and retained output.
 
 Pair with every machine you use, desktop or `hinacode serve`: Settings, Servers, Add server takes another URL. A desktop does not pass its clouds on to the phone. The thread list merges every server's projects, folders and threads and names the server of each once two are paired; Add folder asks which server to use. Tap a server in Settings to rename it, reconnect it, pair it again or forget it.
 

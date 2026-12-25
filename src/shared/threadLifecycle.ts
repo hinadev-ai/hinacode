@@ -29,6 +29,14 @@ export const stateOf = ({ status, lastStop }: Stoppable): ThreadState => {
 export const clearStop = (last: LastStop | null | undefined): LastStop | null =>
   last ? { ...last, reason: null, askedBy: null } : null
 
+export const pressedStop = ({ lastStop }: Pick<Thread, "lastStop">): number | null =>
+  lastStop?.askedBy === "user" ? lastStop.seq : null
+
+export const stoppedSince = (thread: Stoppable, seen: number | null) => {
+  const stop = pressedStop(thread)
+  return stop !== null && stop !== seen && !isThreadBusy(thread.status)
+}
+
 export interface StopChange {
   readonly status: ThreadStatus
   readonly stop?: StopReason | undefined

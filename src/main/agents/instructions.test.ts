@@ -65,10 +65,10 @@ test("omits cloud sandbox guidance when sandboxes are not enabled", () => {
   expect(cloudCoord).toContain("Placement policy for this project: cloud")
 
   const localWorker = projectInstructions({ role: "thread", brief, inCloudSandbox: false })
-  expect(localWorker).not.toContain("boat.dev")
+  expect(localWorker).not.toContain("cloud sandbox")
 
   const cloudWorker = projectInstructions({ role: "thread", brief, inCloudSandbox: true })
-  expect(cloudWorker).toContain("boat.dev")
+  expect(cloudWorker).toContain("cloud sandbox")
 })
 
 test.each([false, true])(

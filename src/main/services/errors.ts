@@ -42,6 +42,38 @@ export class SecretReferenceError extends Schema.TaggedError<SecretReferenceErro
   }
 }
 
+export class ThreadArchivedError extends Schema.TaggedError<ThreadArchivedError>()("ThreadArchivedError", {
+  id: Schema.String,
+}) {
+  override get message(): string {
+    return "This thread was archived after the message was written"
+  }
+}
+
+export class ThreadAccessError extends Schema.TaggedError<ThreadAccessError>()("ThreadAccessError", {
+  id: Schema.String,
+}) {
+  override get message(): string {
+    return "This thread has wider access than when the message was written"
+  }
+}
+
+export class ThreadStoppedError extends Schema.TaggedError<ThreadStoppedError>()("ThreadStoppedError", {
+  id: Schema.String,
+}) {
+  override get message(): string {
+    return "This thread was stopped after the message was written"
+  }
+}
+
+export class ThreadResetError extends Schema.TaggedError<ThreadResetError>()("ThreadResetError", {
+  id: Schema.String,
+}) {
+  override get message(): string {
+    return "This thread was reset after the message was written"
+  }
+}
+
 export class ProjectPathTakenError extends Schema.TaggedError<ProjectPathTakenError>()("ProjectPathTakenError", {
   rootPath: Schema.String,
 }) {
@@ -55,6 +87,14 @@ export class BotNameInvalidError extends Schema.TaggedError<BotNameInvalidError>
 }) {
   override get message(): string {
     return "A project's name must be 1 to 64 characters on one line, with no spaces at either end"
+  }
+}
+
+export class UserOnlyApprovalError extends Schema.TaggedError<UserOnlyApprovalError>()("UserOnlyApprovalError", {
+  requestId: Schema.String,
+}) {
+  override get message(): string {
+    return "Only the user can allow this. Answer it on the machine that runs the thread, or in an up-to-date HinaCode app paired with it."
   }
 }
 

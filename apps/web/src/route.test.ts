@@ -87,6 +87,13 @@ describe("routing a web call", () => {
     })
   })
 
+  it("asks only the named machine for a list, and passes its error on", async () => {
+    const { first, route } = setup()
+    expect(await route.call("threads.list", undefined, "second")).toEqual({ result: [{ id: "t-second" }] })
+    expect(await route.call("threads.sidechats", undefined, "second")).toMatchObject({ error: { tag: "Missing" } })
+    expect(first.calls).toEqual([])
+  })
+
   it("sends a call about an entity to the machine that listed it", async () => {
     const { first, second, route } = setup()
     await route.call("threads.list", {})

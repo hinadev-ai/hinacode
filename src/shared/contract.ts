@@ -234,10 +234,9 @@ const settingsPatch = <A>(settings: Schema.Codec<A, unknown> & { readonly fields
 
 const rpc = <Req extends Schema.Top, Res extends Schema.Top>(request: Req, response: Res) => ({ request, response })
 
-export const FileSource = Schema.Union([
-  Schema.Struct({ path: Schema.String }),
-  Schema.Struct({ dataUrl: Schema.String, name: Schema.String }),
-])
+const InlineFile = Schema.Struct({ dataUrl: Schema.String, name: Schema.String })
+
+export const FileSource = Schema.Union([Schema.Struct({ path: Schema.String }), InlineFile])
 export type FileSource = typeof FileSource.Type
 
 export const RpcMethods = {
@@ -841,6 +840,23 @@ export const RpcMethods = {
     }),
     Schema.Void,
   ),
+  "threads.deliver": rpc(
+    Schema.Struct({
+      id: Schema.String.check(Schema.isNonEmpty()),
+      threadId: Schema.String,
+      text: Schema.String,
+      attachments: Schema.Array(Attachment),
+      files: Schema.Array(InlineFile),
+      workspace: Schema.optional(WorkspaceChoice),
+      steer: Schema.Boolean,
+      seen: Schema.NullOr(Timestamp),
+      reopen: Schema.Boolean,
+      access: AccessMode,
+      stop: Schema.NullOr(Schema.Int),
+      by: Schema.optional(Schema.String),
+    }),
+    Schema.Void,
+  ),
   "threads.place": rpc(
     Schema.Struct({
       threadId: Schema.String,
@@ -1361,6 +1377,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "threads.todos": "read",
   "threads.toolOutput": "read",
   "threads.send": "mutation",
+  "threads.deliver": "mutation",
   "threads.place": "mutation",
   "threads.queue": "mutation",
   "threads.unqueue": "mutation",

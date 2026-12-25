@@ -4,6 +4,13 @@ import { DEFAULT_RELAY_SERVICE_URL } from "../../remote/relay.ts"
 import { machineScript } from "./machineScript.ts"
 
 describe("machineScript", () => {
+  it("marks the machine as a cloud sandbox, whichever provider runs it", () => {
+    for (const serveHost of [null, "127.0.0.1"]) {
+      const script = machineScript({ devPackage: false, ownState: true, serveHost, relay: { mode: "off" } })
+      expect(script).toContain("Environment=HINACODE_SANDBOX=1\n")
+    }
+  })
+
   it("omits --relay when relay is off", () => {
     const script = machineScript({ devPackage: false, ownState: false, serveHost: "127.0.0.1", relay: { mode: "off" } })
     expect(script).toContain('ExecStart=/bin/bash -lc "exec hinacode serve --host 127.0.0.1 --port 48081"')

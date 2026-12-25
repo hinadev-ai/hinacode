@@ -63,6 +63,7 @@ describe("runMigrations", () => {
       yield* sql`ALTER TABLE thread DROP COLUMN turn_ended_at`
       yield* sql`DROP TABLE app_connection`
       yield* sql`DROP TABLE remote_device`
+      yield* sql`DROP TABLE delivered_message`
       yield* sql`DROP TABLE project_folder`
       yield* sql`ALTER TABLE project DROP COLUMN paused`
       yield* sql`ALTER TABLE project DROP COLUMN placement`
@@ -132,6 +133,7 @@ describe("runMigrations", () => {
         [74, "project_icon"],
         [75, "thread_last_stop"],
         [77, "project_peer_messages"],
+        [78, "delivered_message"],
       ])
       expect(yield* columnsOf("bot_item")).toContain("target_thread_id")
       expect(yield* columnsOf("bot_item")).toContain("steps")
@@ -163,7 +165,7 @@ describe("runMigrations", () => {
 
       expect(upgraded.thread).toStrictEqual({ title: "t", provider: "claude" })
       expect(upgraded.ids.slice(0, 4)).toStrictEqual([1, 2, 3, 4])
-      expect(upgraded.ids.at(-1)).toBe(77)
+      expect(upgraded.ids.at(-1)).toBe(78)
       expect(upgraded.projectColumns).toContain("trusted")
     }),
   )
@@ -193,6 +195,7 @@ describe("runMigrations", () => {
   it.effect("migration 69 keeps each sandbox with its machine, as one that is ready", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
+      yield* sql`DROP TABLE delivered_message`
       yield* sql`DROP TABLE project_folder`
       yield* sql`ALTER TABLE project DROP COLUMN paused`
       yield* sql`ALTER TABLE project DROP COLUMN placement`
@@ -272,7 +275,7 @@ describe("runMigrations", () => {
           const sql = yield* SqlClient.SqlClient
           const seeded = yield* seedThread({ rootPath: "/repo" })
           yield* sql`ALTER TABLE thread ADD COLUMN from_the_future TEXT NOT NULL DEFAULT 'kept'`
-          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (78, 'from_the_future')`
+          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (79, 'from_the_future')`
           return seeded
         }),
       )
@@ -292,7 +295,7 @@ describe("runMigrations", () => {
         ran: [],
         thread: { title: "t", provider: "claude" },
         future: { fromTheFuture: "kept" },
-        ids: expect.arrayContaining([77, 78]),
+        ids: expect.arrayContaining([78, 79]),
       })
     }),
   )

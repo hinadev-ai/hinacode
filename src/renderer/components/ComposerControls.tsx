@@ -95,6 +95,8 @@ import {
   UnlockIcon,
 } from "@hinacode/icons"
 import { projectName } from "../lib/projectName.ts"
+import { trackAccessChange } from "../../shared/accessChanges.ts"
+import { isMachineReachable } from "../stores/outbox.ts"
 
 interface ControlProps {
   readonly thread: Thread
@@ -295,7 +297,14 @@ export function ThreadPicker({
   const showsHints = tabs.some((candidate) => candidate.hint !== undefined)
   const [listRows, setListRows] = useState(0)
   if (open && models.length > listRows) setListRows(models.length)
-  const set = (patch: Omit<RpcRequest<"threads.update">, "id">) => void update({ ...patch, id: thread.id }, onError)
+  const clouds = useClouds()
+  const set = (patch: Omit<RpcRequest<"threads.update">, "id">) => {
+    const change = () => update({ ...patch, id: thread.id }, onError)
+    if (patch.accessMode === undefined) return void change()
+    if (environment !== null && !isMachineReachable(environment))
+      return onError(m.access_not_changed_offline({ name: environmentName(environment, clouds) }))
+    void trackAccessChange(thread.id, patch.accessMode, change)
+  }
   const registry = use(RegistryContext)
   const tabProviders = [...new Set(tabs.map((candidate) => candidate.provider))]
   const refreshModels = () => {

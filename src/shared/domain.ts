@@ -571,6 +571,9 @@ export const isThreadPutAway = (thread: {
 export const AccessMode = Schema.Literals(["supervised", "auto", "full"])
 export type AccessMode = typeof AccessMode.Type
 
+export const isWiderAccess = (mode: AccessMode, than: AccessMode) =>
+  AccessMode.literals.indexOf(mode) > AccessMode.literals.indexOf(than)
+
 export const narrowerAccess = (a: AccessMode, b: AccessMode) =>
   AccessMode.literals.indexOf(a) < AccessMode.literals.indexOf(b) ? a : b
 
