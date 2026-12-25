@@ -98,8 +98,11 @@ const waitUntilDeleted = (path: string) =>
     return Effect.sync(() => watcher.close())
   })
 
+// FIXME: `git worktree list` fails while another git deletes `.git/worktrees` along with its last worktree.
 const waitUntilUnregistered = (root: string, path: string) =>
-  Effect.sync(() => git(root, "worktree", "list", "--porcelain")).pipe(
+  Effect.try(() => git(root, "worktree", "list", "--porcelain")).pipe(
+    Effect.retry({ times: 3, schedule: Schedule.spaced("10 millis") }),
+    Effect.orDie,
     Effect.repeat({ until: (list) => !list.includes(basename(path)), schedule: Schedule.spaced("10 millis") }),
   )
 

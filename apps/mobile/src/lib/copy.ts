@@ -43,6 +43,8 @@ type Key = Extract<
   | "tool_kind_mcp"
   | "composer_todos_progress"
   | `reset_${string}`
+  | "sidebar_detail_failed"
+  | "thread_status_awaiting_approval"
   | "new_chat"
 >
 

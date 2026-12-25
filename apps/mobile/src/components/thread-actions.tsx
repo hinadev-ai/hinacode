@@ -2,7 +2,7 @@ import type { Thread } from "@shared/domain.ts"
 import { setStringAsync } from "expo-clipboard"
 import { Link, useNavigationContainerRef } from "expo-router"
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react"
-import { AccessibilityInfo, Alert, Platform, Pressable, Text } from "react-native"
+import { AccessibilityInfo, Alert, Platform, Pressable, Text, View, type ViewProps } from "react-native"
 import { isIOS } from "@/components/glass"
 import { Icon } from "@/components/icon"
 import { IconSwap, Spinner } from "@/components/motion"
@@ -215,14 +215,18 @@ export function ThreadActionsTarget({
     if (action !== undefined && !(await actions.run(action.name))) setOpen(true)
   }
 
+  const semantics: ViewProps = {
+    testID,
+    accessibilityRole: "button",
+    accessibilityLabel,
+    accessibilityHint: copy("mobile_thread_actions_hint"),
+    accessibilityActions: actions.actions.map((action) => ({ name: action.name, label: action.label })),
+    onAccessibilityAction: (event) => void runFromAccessibility(event.nativeEvent.actionName),
+  }
+
   const row = (
     <Pressable
-      testID={testID}
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      accessibilityHint={copy("mobile_thread_actions_hint")}
-      accessibilityActions={actions.actions.map((action) => ({ name: action.name, label: action.label }))}
-      onAccessibilityAction={(event) => void runFromAccessibility(event.nativeEvent.actionName)}
+      {...(isIOS ? undefined : semantics)}
       onPress={isIOS ? undefined : () => openThread(thread.id)}
       onLongPress={isIOS ? undefined : () => setOpen(true)}
     >
@@ -233,17 +237,20 @@ export function ThreadActionsTarget({
   return (
     <>
       {isIOS ? (
-        <Link
-          href={{ pathname: "/thread/[id]", params: { id: thread.id } }}
-          asChild
-          onPress={(event) => {
-            event.preventDefault()
-            openThread(thread.id)
-          }}
-        >
-          <Link.Trigger>{row}</Link.Trigger>
-          {threadContextMenu(thread, actions)}
-        </Link>
+        // FIXME: expo-router's native link view hides its child from VoiceOver, so the wrapper carries the row's semantics.
+        <View accessible {...semantics} onAccessibilityTap={() => openThread(thread.id)}>
+          <Link
+            href={{ pathname: "/thread/[id]", params: { id: thread.id } }}
+            asChild
+            onPress={(event) => {
+              event.preventDefault()
+              openThread(thread.id)
+            }}
+          >
+            <Link.Trigger>{row}</Link.Trigger>
+            {threadContextMenu(thread, actions)}
+          </Link>
+        </View>
       ) : (
         row
       )}
