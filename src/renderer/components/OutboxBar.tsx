@@ -1,7 +1,8 @@
+import { useState } from "react"
 import { toast } from "sonner"
 import { useShallow } from "zustand/react/shallow"
 import { ClockIcon, CloseIcon, PencilIcon, RefreshIcon } from "@hinacode/icons"
-import { checkoutRef, type Thread } from "../../shared/domain.ts"
+import { checkoutRef } from "../../shared/domain.ts"
 import { mayHaveArrived, needsChoice, type OutboxMessage } from "../../shared/outbox.ts"
 import { environmentName, isStale, useClouds } from "../lib/environments.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
@@ -12,6 +13,7 @@ import { useDrafts } from "../stores/drafts.ts"
 import { outbox, useOutbox } from "../stores/outbox.ts"
 import { ActivityRow } from "./ActivityRow.tsx"
 import { QueueAction } from "./QueueBar.tsx"
+import { FieldError } from "./ui/field.tsx"
 
 const SHOWN_AFTER_MS = 1000
 
@@ -50,15 +52,15 @@ const take = async (id: string) => {
 }
 
 export function OutboxBar({
-  thread,
+  threadId,
   onEdit,
   onError,
 }: {
-  thread: Thread
+  threadId: string
   onEdit: () => void
   onError: (message: string) => void
 }) {
-  const messages = useOutbox(useShallow((state) => state.messages.filter(({ threadId }) => threadId === thread.id)))
+  const messages = useOutbox(useShallow((state) => state.messages.filter((message) => message.threadId === threadId)))
   const sending = useOutbox((state) => state.sending)
   const clouds = useClouds()
   const machine = messages[0]?.machine
@@ -76,11 +78,11 @@ export function OutboxBar({
   }
 
   const edit = async (id: string) => {
-    if (hasDraft(thread.id)) return onError(m.outbox_edit_blocked())
+    if (hasDraft(threadId)) return onError(m.outbox_edit_blocked())
     const message = await take(id)
     if (message === null) return
     const { text, attachments, files, workspace } = message
-    useDrafts.getState().restore(thread.id, {
+    useDrafts.getState().restore(threadId, {
       text,
       attachments: [...attachments, ...files.map(holdLocalFile)],
       workspace: workspace && { mode: workspace.mode, ref: checkoutRef(workspace.target) },
@@ -148,5 +150,21 @@ export function OutboxBar({
         )
       })}
     </ul>
+  )
+}
+
+export function MissingThread({ threadId }: { threadId: string }) {
+  const machine = useOutbox((state) => state.messages.find((message) => message.threadId === threadId)?.machine)
+  const clouds = useClouds()
+  const [error, setError] = useState<string | null>(null)
+  if (machine === undefined) return <p className="m-auto text-sm text-muted-foreground">{m.thread_not_found()}</p>
+  return (
+    <div className="m-auto flex w-full max-w-md flex-col gap-3 px-6">
+      <p className="text-sm text-balance text-muted-foreground">
+        {m.outbox_unlisted({ name: environmentName(machine, clouds) })}
+      </p>
+      <OutboxBar threadId={threadId} onEdit={() => {}} onError={setError} />
+      {error !== null && <FieldError>{error}</FieldError>}
+    </div>
   )
 }
