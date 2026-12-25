@@ -50,7 +50,7 @@ Edges ==
 \* The lifecycle state, derived from the two stored columns. Settled is beside it, not in it: a finished, failed,
 \* limited or interrupted thread can each be settled or not.
 State ==
-  CASE status = "idle" /\ stop # "none" -> stop
+  CASE status \in {"idle", "limited"} /\ stop # "none" -> stop
     [] status = "awaiting_approval" -> "waiting"
     [] OTHER -> status
 
@@ -157,8 +157,8 @@ Reopen ==
 \* ThreadBusyError.
 Archive ==
   /\ status \in {"idle", "interrupted", "limited"}
-  /\ status' = "archived"
-  /\ UNCHANGED <<settled, snoozed, pinned, stop, asked>>
+  /\ status' = "archived" /\ stop' = "none"
+  /\ UNCHANGED <<settled, snoozed, pinned, asked>>
 
 \* Threads.ts unarchive clears settled_at and snoozed_until.
 Unarchive ==
@@ -225,7 +225,7 @@ DraftsHaveNoHistory == status = "draft" => ~settled /\ ~snoozed
 
 \* The stop reason never contradicts the status, so no reader has to choose between them.
 StopFitsStatus ==
-  CASE status \in {"draft", "running"} -> stop = "none"
+  CASE status \in {"draft", "running", "archived"} -> stop = "none"
     [] status = "awaiting_approval" -> stop = "waiting"
     [] status = "interrupted" -> stop = "interrupted"
     [] status = "limited" -> stop \in {"limited", "stopped"}

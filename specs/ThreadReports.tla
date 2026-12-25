@@ -27,7 +27,7 @@ VARIABLES
   poke,      \* in memory: something changed, look at the rows
   phase,     \* in memory: where the sweep is; a crash forgets it
   jobs,      \* in memory, "today" only: stops waiting for the coordinator's turn to end
-  coord,     \* status of the coordinator's conversation
+  coord,     \* the coordinator's conversation; "limited" also stands for one that waits for the user
   chats,
   paused,
   holds,
@@ -125,7 +125,7 @@ HitLimit(w) ==
   /\ UNCHANGED turns /\ ThreadOnly
 
 Ask(w) ==
-  /\ Runs(w) /\ row[w].status = "running" /\ ~row[w].asked /\ turns[w] < MaxTurns
+  /\ Runs(w) /\ row[w].status = "running" /\ turns[w] < MaxTurns
   /\ turns' = [turns EXCEPT ![w] = @ + 1]
   /\ Put(w, [row[w] EXCEPT !.status = "awaiting_approval", !.stop = "waiting", !.seq = @ + 1])
   /\ ThreadOnly
@@ -190,11 +190,13 @@ Start ==
   /\ poke' = (Variant # "noSweepAtStart")
   /\ UNCHANGED <<turns, restarts, phase, jobs, chats, hold, told, batch, msgs, net>>
 
-RemoteRestart(w) ==
-  /\ w \in Remote /\ Busy(row[w]) /\ restarts < MaxRestarts
+\* The other machine restarts, which cuts all its turns and drops the link.
+RemoteRestart ==
+  /\ restarts < MaxRestarts /\ \E w \in Remote : Busy(row[w])
   /\ restarts' = restarts + 1
-  /\ Put(w, Cut(row[w], 0))
-  /\ UNCHANGED <<turns, up, phase, chat, hold, told, batch, msgs, net>>
+  /\ row' = [w \in Workers |-> IF w \in Remote THEN Cut(row[w], restarts + 1) ELSE row[w]]
+  /\ link' = FALSE
+  /\ UNCHANGED <<turns, up, poke, phase, jobs, chat, hold, told, batch, msgs, drops, kept, older>>
 
 -----------------------------------------------------------------------------
 (* The coordinator, the project and the link. *)
@@ -202,8 +204,14 @@ RemoteRestart(w) ==
 Around == UNCHANGED <<thread, app, phase, jobs, told, batch, msgs>>
 
 UserWrites ==
-  /\ up /\ chats < MaxChats /\ coord \in {"idle", "interrupted", "limited"}
+  /\ up /\ chats < MaxChats /\ coord \in {"idle", "interrupted", "limited", "stopped"}
   /\ coord' = "running" /\ chats' = chats + 1
+  /\ UNCHANGED <<poke, hold, net>> /\ Around
+
+\* Stop on the coordinator itself. It stays quiet until the user writes to it.
+UserStopsCoordinator ==
+  /\ up /\ chats < MaxChats /\ coord = "running"
+  /\ coord' = "stopped" /\ chats' = chats + 1
   /\ UNCHANGED <<poke, hold, net>> /\ Around
 
 CoordinatorLimited ==
@@ -211,7 +219,7 @@ CoordinatorLimited ==
   /\ coord' = "limited" /\ chats' = chats + 1
   /\ UNCHANGED <<poke, hold, net>> /\ Around
 
-\* A turn ends, a limit resets, or the user presses Continue and that turn ends.
+\* A turn ends, a limit resets, or the user continues or writes to it and that turn ends.
 CoordinatorRests ==
   /\ up /\ coord # "idle"
   /\ coord' = "idle" /\ poke' = TRUE
@@ -333,9 +341,8 @@ TodaySends ==
 Next ==
   \/ \E w \in Workers :
        StartTurn(w) \/ Finish(w) \/ Fail(w) \/ HitLimit(w) \/ Ask(w) \/ Answer(w) \/ PressStop(w) \/ Settle(w)
-       \/ RemoteRestart(w)
-  \/ Crash \/ Quit \/ Start
-  \/ UserWrites \/ CoordinatorLimited \/ CoordinatorRests \/ Pause \/ Resume \/ Drop \/ Reconnect
+  \/ Crash \/ Quit \/ Start \/ RemoteRestart
+  \/ UserWrites \/ UserStopsCoordinator \/ CoordinatorLimited \/ CoordinatorRests \/ Pause \/ Resume \/ Drop \/ Reconnect
   \/ Look \/ Send \/ MarkSent \/ TodaySends
 
 Spec == Init /\ [][Next]_vars
@@ -349,7 +356,7 @@ LiveSpec ==
 
 TypeOK ==
   /\ \A w \in Workers : row[w] \in Rows /\ turns[w] \in 0..MaxTurns
-  /\ phase \in {"rest", "claimed", "sent"} /\ coord \in {"idle", "running", "interrupted", "limited"}
+  /\ phase \in {"rest", "claimed", "sent"} /\ coord \in {"idle", "running", "interrupted", "limited", "stopped"}
   /\ {up, poke, paused, link} \subseteq BOOLEAN
 
 \* Every change of a row is a step of ThreadLifecycle.tla.
@@ -359,10 +366,11 @@ NeverTwice == "twice" \notin broken
 InOrder == "order" \notin broken
 UserStopIsQuiet == "user" \notin broken
 
-\* Threads cut by one restart of this machine are listed in one message.
+\* Threads cut by one restart of a machine are listed in one message.
 OneMessagePerRestart == "split" \notin broken
 
-\* A paused project and an interrupted or limited coordinator are left alone.
+\* A paused project is left alone, and so is a coordinator that was interrupted, limited or stopped. It can be
+\* running if the user wrote to it between the look and the send; the message then joins that turn.
 HoldIsQuiet == [][heard' # heard => ~paused /\ coord \in {"idle", "running"}]_vars
 
 IsReported(w) == heard[w] = row[w].seq
