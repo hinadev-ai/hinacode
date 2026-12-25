@@ -81,5 +81,34 @@ test("creates a routine on the agent default model once name, schedule and promp
   await expect.element(submit).toBeEnabled()
   await submit.click()
   await expect.poll(() => created).toHaveLength(1)
-  expect(created[0]).toMatchObject({ provider: "claude", model: "" })
+  expect(created[0]).toMatchObject({ provider: "claude", model: "", webhookFilter: null })
+})
+
+test("creates a routine with a GitHub CI failure webhook filter", async () => {
+  created.length = 0
+  render(
+    <RegistryProvider>
+      <RoutineDialog state={{ mode: "create" }} projects={[project]} onClose={() => {}} />
+    </RegistryProvider>,
+  )
+  await page.getByRole("textbox", { name: "Name" }).fill("Fix main CI")
+  await page.getByRole("combobox", { name: "Webhook filter" }).click()
+  await page.getByRole("option", { name: "GitHub events" }).click()
+  await page.getByRole("combobox", { name: "Prompt" }).click()
+  await cdp().send("Input.insertText", { text: "Investigate failed CI on main" })
+
+  const submit = page.getByRole("button", { name: "Create routine" })
+  await expect.element(submit).toBeEnabled()
+  await submit.click()
+  await expect.poll(() => created).toHaveLength(1)
+  expect(created[0]).toMatchObject({
+    name: "Fix main CI",
+    webhookFilter: {
+      kind: "github",
+      events: ["workflow_run"],
+      actions: ["completed"],
+      conclusions: ["failure"],
+      branches: ["main"],
+    },
+  })
 })

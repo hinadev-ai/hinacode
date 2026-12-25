@@ -3,7 +3,7 @@ import { cn } from "cn"
 import { Link } from "@tanstack/react-router"
 import { AsyncResult } from "effect/reactivity"
 import { useId, useState, useTransition } from "react"
-import type { Routine, RoutineRun } from "../../../../shared/domain.ts"
+import type { Routine, RoutineRun, RoutineWebhookFilter } from "../../../../shared/domain.ts"
 import { errorMessage } from "../../../lib/errorMessage.ts"
 import { type EnvironmentId, callPromise, routineRunsAtom, routineWebhookAtom } from "../../../lib/rpc.ts"
 import { m } from "../../../paraglide/messages.js"
@@ -35,11 +35,27 @@ interface RoutineDetailsProps {
 export function RoutineDetails({ routine, environment, machine }: RoutineDetailsProps) {
   return (
     <div className="flex flex-col gap-5 pb-2">
-      <Webhook routineId={routine.id} environment={environment} machine={machine} />
+      <Webhook
+        routineId={routine.id}
+        webhookFilter={routine.webhookFilter}
+        environment={environment}
+        machine={machine}
+      />
       <RecentRuns routineId={routine.id} />
     </div>
   )
 }
+
+const formatFilterSummary = (filter: RoutineWebhookFilter) =>
+  [
+    filter.events.join(", "),
+    filter.actions?.join(", "),
+    filter.conclusions?.join(", "),
+    filter.branches?.join(", "),
+    filter.workflows?.join(", "),
+  ]
+    .filter((part): part is string => part !== undefined && part !== "")
+    .join(" · ")
 
 const curlExample = (url: string) =>
   [
@@ -50,14 +66,17 @@ const curlExample = (url: string) =>
 
 function Webhook({
   routineId,
+  webhookFilter,
   environment,
   machine,
 }: {
   routineId: string
+  webhookFilter: RoutineWebhookFilter | null
   environment: EnvironmentId
   machine: string
 }) {
   const id = useId()
+  const localId = useId()
   const result = useAtomValue(routineWebhookAtom(environment, routineId))
   const refresh = useAtomRefresh(routineWebhookAtom(environment, routineId))
   const [secret, setSecret] = useState<string | null>(null)
@@ -81,27 +100,43 @@ function Webhook({
       <FieldLabel htmlFor={id}>{m.routines_webhook_url_label()}</FieldLabel>
       {AsyncResult.builder(result)
         .onInitial(() => <SkeletonList label={m.routines_loading()} rowClassName="h-8" />)
-        .onSuccess(({ url, hasSecret, listenError }) => (
-          <>
-            <CopyField id={id} value={url} copyLabel={m.routines_copy_url()} />
-            {listenError && <FieldError>{m.routines_listen_failed({ message: listenError })}</FieldError>}
-            <div className="flex items-start gap-1.5">
-              <pre className="min-w-0 flex-1 overflow-x-auto rounded-lg border border-input bg-muted/40 px-2.5 py-2 font-mono text-xs">
-                {curlExample(url)}
-              </pre>
-              <CopyButton value={curlExample(url)} label={m.routines_copy_curl()} />
-            </div>
-            <div className="flex items-center gap-2">
-              {hasSecret ? (
-                <RotateSecret machine={machine} pending={pending} onConfirm={rotate} />
-              ) : (
-                <Button variant="outline" size="sm" disabled={pending} onClick={rotate}>
-                  {m.routines_secret_create()}
-                </Button>
+        .onSuccess(({ url, relayUrl, hasSecret, listenError }) => {
+          const primaryUrl = relayUrl ?? url
+          return (
+            <>
+              <CopyField id={id} value={primaryUrl} copyLabel={m.routines_copy_url()} />
+              {relayUrl !== null && (
+                <div className="flex flex-col gap-1">
+                  <FieldLabel htmlFor={localId} className="text-xs text-muted-foreground">
+                    {m.routines_webhook_local_url_label()}
+                  </FieldLabel>
+                  <CopyField id={localId} value={url} copyLabel={m.routines_copy_url()} />
+                </div>
               )}
-            </div>
-          </>
-        ))
+              {webhookFilter !== null && (
+                <p className="font-mono text-xs wrap-anywhere text-muted-foreground">
+                  {m.routines_webhook_filter_summary({ summary: formatFilterSummary(webhookFilter) })}
+                </p>
+              )}
+              {listenError && <FieldError>{m.routines_listen_failed({ message: listenError })}</FieldError>}
+              <div className="flex items-start gap-1.5">
+                <pre className="min-w-0 flex-1 overflow-x-auto rounded-lg border border-input bg-muted/40 px-2.5 py-2 font-mono text-xs">
+                  {curlExample(primaryUrl)}
+                </pre>
+                <CopyButton value={curlExample(primaryUrl)} label={m.routines_copy_curl()} />
+              </div>
+              <div className="flex items-center gap-2">
+                {hasSecret ? (
+                  <RotateSecret machine={machine} pending={pending} onConfirm={rotate} />
+                ) : (
+                  <Button variant="outline" size="sm" disabled={pending} onClick={rotate}>
+                    {m.routines_secret_create()}
+                  </Button>
+                )}
+              </div>
+            </>
+          )
+        })
         .onError((cause) => <FieldError>{errorMessage(cause)}</FieldError>)
         .orElse(() => null)}
       {error && <FieldError>{error}</FieldError>}

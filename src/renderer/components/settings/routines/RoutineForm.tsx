@@ -2,6 +2,7 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react"
 import { BranchIcon } from "@hinacode/icons"
 import { cn } from "cn"
 import { AsyncResult } from "effect/reactivity"
+import { Option, Schema } from "effect"
 import { type FormEvent, lazy, startTransition, Suspense, useActionState, useState } from "react"
 import { type AgentCommand, ProviderId } from "../../../../shared/agent.ts"
 import {
@@ -9,6 +10,7 @@ import {
   isCronExpression,
   type Project,
   type Routine,
+  RoutineWebhookFilter,
   type RoutineWorkspace,
   startingProvider,
 } from "../../../../shared/domain.ts"
@@ -43,10 +45,81 @@ const pillClass =
   "h-7 border-0 bg-transparent px-2 text-xs text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent dark:hover:bg-accent"
 const isProviderId = (value: unknown): value is ProviderId => ProviderId.literals.some((id) => id === value)
 
+interface WebhookFilterDraft {
+  readonly mode: "any" | "github"
+  readonly events: string
+  readonly actions: string
+  readonly conclusions: string
+  readonly branches: string
+  readonly workflows: string
+}
+
+const defaultGitHubFilterDraft: WebhookFilterDraft = {
+  mode: "github",
+  events: "workflow_run",
+  actions: "completed",
+  conclusions: "failure",
+  branches: "main",
+  workflows: "",
+}
+
+const emptyFilterDraft: WebhookFilterDraft = {
+  ...defaultGitHubFilterDraft,
+  mode: "any",
+}
+
+const filterDraftFrom = (filter: RoutineWebhookFilter | null): WebhookFilterDraft =>
+  filter === null
+    ? emptyFilterDraft
+    : {
+        mode: "github",
+        events: filter.events.join(", "),
+        actions: filter.actions?.join(", ") ?? "",
+        conclusions: filter.conclusions?.join(", ") ?? "",
+        branches: filter.branches?.join(", ") ?? "",
+        workflows: filter.workflows?.join(", ") ?? "",
+      }
+
+const parseFilterValues = (raw: string): readonly [string, ...Array<string>] | undefined => {
+  const values = raw
+    .split(",")
+    .map((value) => value.trim())
+    .filter((value) => value !== "")
+  return values.length > 0 ? [values[0]!, ...values.slice(1)] : undefined
+}
+
+const toWebhookFilter = (draft: WebhookFilterDraft): RoutineWebhookFilter | null => {
+  if (draft.mode === "any") return null
+  const events = parseFilterValues(draft.events)
+  if (events === undefined) return null
+  const actions = parseFilterValues(draft.actions)
+  const conclusions = parseFilterValues(draft.conclusions)
+  const branches = parseFilterValues(draft.branches)
+  const workflows = parseFilterValues(draft.workflows)
+  return {
+    kind: "github",
+    events,
+    ...(actions !== undefined && { actions }),
+    ...(conclusions !== undefined && { conclusions }),
+    ...(branches !== undefined && { branches }),
+    ...(workflows !== undefined && { workflows }),
+  }
+}
+
+const decodeWebhookFilter = Schema.decodeUnknownOption(RoutineWebhookFilter)
+
+const webhookFilterError = (draft: WebhookFilterDraft): string | null => {
+  if (draft.mode === "any") return null
+  if (parseFilterValues(draft.events) === undefined) return m.routines_webhook_events_required()
+  const filter = toWebhookFilter(draft)
+  return filter !== null && Option.isSome(decodeWebhookFilter(filter)) ? null : m.routines_webhook_filter_invalid()
+}
+
 interface Draft {
   readonly name: string
   readonly projectId: string
   readonly schedule: ScheduleDraft
+  readonly webhookFilter: WebhookFilterDraft
   readonly prompt: string
   readonly provider: ProviderId | null
   readonly model: string
@@ -59,6 +132,7 @@ const emptyDraft = (projectId: string): Draft => ({
   name: "",
   projectId,
   schedule: defaultScheduleDraft,
+  webhookFilter: emptyFilterDraft,
   prompt: "",
   provider: null,
   model: AGENT_DEFAULT_MODEL,
@@ -71,6 +145,7 @@ const draftFrom = (routine: Routine): Draft => ({
   name: routine.name,
   projectId: routine.projectId,
   schedule: fromCron(routine.schedule?.cron ?? null),
+  webhookFilter: filterDraftFrom(routine.webhookFilter),
   prompt: routine.prompt,
   provider: routine.provider,
   model: routine.model,
@@ -126,6 +201,8 @@ function RoutineForm({ state, projects, onDone }: RoutineFormProps) {
   const commands = AsyncResult.getOrElse(commandsResult, () => noCommands)
   const cron = toCron(draft.schedule)
   const invalidSchedule = cron !== null && !isCronExpression(cron, timezone)
+  const filterError = webhookFilterError(draft.webhookFilter)
+  const invalidWebhookFilter = filterError !== null
 
   const [error, submit, isPending] = useActionState(async (_: string | null, input: Draft) => {
     if (input.prompt.trim() === "") return m.routines_prompt_required()
@@ -138,6 +215,7 @@ function RoutineForm({ state, projects, onDone }: RoutineFormProps) {
       effort: input.effort,
       workspace: input.workspace,
       schedule: cron === null ? null : { cron, timezone },
+      webhookFilter: toWebhookFilter(input.webhookFilter),
     }
     try {
       if (editing) await callPromise("routines.update", { id: state.routine.id, ...fields })
@@ -188,6 +266,11 @@ function RoutineForm({ state, projects, onDone }: RoutineFormProps) {
         </Select>
       </div>
       <SchedulePicker value={draft.schedule} timezone={timezone} onChange={(schedule) => patch({ schedule })} />
+      <WebhookFilterFields
+        value={draft.webhookFilter}
+        error={filterError}
+        onChange={(webhookFilter) => patch({ webhookFilter })}
+      />
       <div className="flex flex-col rounded-lg border border-input bg-transparent focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 dark:bg-input/30 [&_.cm-content]:min-h-32!">
         <Suspense fallback={<div className="min-h-32" />}>
           <ComposerInput
@@ -241,11 +324,107 @@ function RoutineForm({ state, projects, onDone }: RoutineFormProps) {
           {m.routines_enabled_label()}
         </Label>
         <DialogClose render={<Button type="button" variant="outline" />}>{m.common_cancel()}</DialogClose>
-        <Button type="submit" disabled={isPending || invalidSchedule || project === undefined}>
+        <Button type="submit" disabled={isPending || invalidSchedule || invalidWebhookFilter || project === undefined}>
           {editing ? m.settings_save() : m.routines_create()}
         </Button>
       </DialogFooter>
     </form>
+  )
+}
+
+function WebhookFilterFields({
+  value,
+  error,
+  onChange,
+}: {
+  readonly value: WebhookFilterDraft
+  readonly error: string | null
+  readonly onChange: (next: WebhookFilterDraft) => void
+}) {
+  const modeItems = [
+    { value: "any", label: m.routines_webhook_filter_any() },
+    { value: "github", label: m.routines_webhook_filter_github() },
+  ]
+  const update = (next: Partial<WebhookFilterDraft>) => onChange({ ...value, ...next })
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center gap-2">
+        <Label className="shrink-0 text-xs text-muted-foreground">{m.routines_webhook_filter_label()}</Label>
+        <Select
+          items={modeItems}
+          value={value.mode}
+          onValueChange={(next) => {
+            if (next === "any" || next === "github") update({ mode: next })
+          }}
+        >
+          <SelectTrigger size="sm" aria-label={m.routines_webhook_filter_label()} className="w-40">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {modeItems.map((item) => (
+              <SelectItem key={item.value} value={item.value}>
+                {item.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      {value.mode === "github" && (
+        <div className="grid grid-cols-2 gap-2 rounded-lg border border-input bg-muted/30 p-2.5">
+          <label className="flex flex-col gap-1">
+            <span className="text-xs text-muted-foreground">{m.routines_webhook_events_label()}</span>
+            <Input
+              value={value.events}
+              onChange={(event) => update({ events: event.target.value })}
+              placeholder={m.routines_webhook_events_placeholder()}
+              spellCheck={false}
+              className="h-8 font-mono text-xs"
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-xs text-muted-foreground">{m.routines_webhook_actions_label()}</span>
+            <Input
+              value={value.actions}
+              onChange={(event) => update({ actions: event.target.value })}
+              placeholder={m.routines_webhook_actions_placeholder()}
+              spellCheck={false}
+              className="h-8 font-mono text-xs"
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-xs text-muted-foreground">{m.routines_webhook_conclusions_label()}</span>
+            <Input
+              value={value.conclusions}
+              onChange={(event) => update({ conclusions: event.target.value })}
+              placeholder={m.routines_webhook_conclusions_placeholder()}
+              spellCheck={false}
+              className="h-8 font-mono text-xs"
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-xs text-muted-foreground">{m.routines_webhook_branches_label()}</span>
+            <Input
+              value={value.branches}
+              onChange={(event) => update({ branches: event.target.value })}
+              placeholder={m.routines_webhook_branches_placeholder()}
+              spellCheck={false}
+              className="h-8 font-mono text-xs"
+            />
+          </label>
+          <label className="col-span-2 flex flex-col gap-1">
+            <span className="text-xs text-muted-foreground">{m.routines_webhook_workflows_label()}</span>
+            <Input
+              value={value.workflows}
+              onChange={(event) => update({ workflows: event.target.value })}
+              placeholder={m.routines_webhook_workflows_placeholder()}
+              spellCheck={false}
+              className="h-8 font-mono text-xs"
+            />
+          </label>
+        </div>
+      )}
+      {error && <FieldError>{error}</FieldError>}
+    </div>
   )
 }
 
