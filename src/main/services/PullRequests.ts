@@ -165,7 +165,7 @@ const make = Effect.gen(function* () {
         failures: 0,
         lastPolledAt: null,
         lastWokeAt: null,
-        ...(current.watch?.ci !== undefined && { ci: { ...current.watch.ci, told: [] } }),
+        ...(current.watch?.ci !== undefined && { ci: current.watch.ci }),
       })
     })
 

@@ -7,7 +7,7 @@
    a round adds one to the count, and a check that fails later in the same round is told without counting again. The
    round that brings the count to Limit goes to the user, and the thread is left alone until the count resets.
 
-   Variant = "design" is the proposal, "today" is the watcher as of 21ec6de4e, and every other value breaks one rule. *)
+   Variant = "design" is the code, and every other value breaks one rule. *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
@@ -35,15 +35,14 @@ VARIABLES
 vars == <<head, result, job, pushes, reruns, crashes, messages, count, round, told, phase, woken, fresh, heard>>
 world == <<head, result, job, pushes, reruns, crashes, messages>>
 
-Today == Variant = "today"
 Results == {"pending", "failed", "cancelled", "passed"}
 FailingChecks ==
   {c \in Checks : result[c] = "failed" \/ (Variant = "countsCancelled" /\ result[c] = "cancelled")}
-Failing == {<<c, IF Today \/ Variant = "byName" THEN 0 ELSE job[c]>> : c \in FailingChecks}
+Failing == {<<c, IF Variant = "byName" THEN 0 ELSE job[c]>> : c \in FailingChecks}
 CodeFailed == \E c \in Checks : result[c] = "failed"
 
-\* Shown under Needs you, and a notification. It is read from the stored count, so a restart cannot lose it.
-NeedsUser == ~Today /\ count >= Limit
+\* The write that stores the third failure also carries the notification. The row is under Needs you while checks fail.
+NeedsUser == count >= Limit
 
 Init ==
   /\ head = 1 /\ result = [c \in Checks |-> "pending"] /\ job = [c \in Checks |-> 1]
@@ -86,6 +85,13 @@ UserWrites ==
      ELSE UNCHANGED <<round, told, fresh, heard>>
   /\ UNCHANGED <<head, result, job, pushes, reruns, crashes>>
 
+\* PullRequests.ts watch, on a pull request the thread watches already. A wake that was
+\* under way is dropped, which is the same as Crash.
+Rewatch ==
+  /\ phase = "rest"
+  /\ told' = IF Variant = "forgetsOnRewatch" THEN {} ELSE told
+  /\ UNCHANGED world /\ UNCHANGED <<count, round, phase, woken, fresh, heard>>
+
 Crash ==
   /\ crashes < MaxCrashes /\ crashes' = crashes + 1
   /\ phase' = "rest"
@@ -98,7 +104,7 @@ News == Failing \ Told
 
 \* One poll. The count is stored before the thread is woken, so a crash in between cannot hide a round.
 PollFailure ==
-  /\ ~Today /\ phase = "rest" /\ News # {}
+  /\ phase = "rest" /\ News # {}
   /\ round' = head /\ told' = IF Variant = "marksToldFirst" THEN Failing ELSE Told
   /\ count' = IF ~Closed \/ count = Limit THEN count
               ELSE IF Variant = "noLimit" THEN count ELSE count + 1
@@ -124,24 +130,17 @@ PollGreen ==
   /\ count' = 0 /\ round' = 0 /\ told' = {} /\ woken' = 0 /\ fresh' = TRUE /\ heard' = {}
   /\ UNCHANGED world /\ UNCHANGED phase
 
-\* pullRequestWatch.ts newFailingChecks: names not told on this commit, with no count.
-TodayPolls ==
-  /\ Today /\ News # {}
-  /\ round' = head /\ told' = Failing /\ woken' = (IF Closed THEN woken + 1 ELSE woken)
-  /\ heard' = Failing
-  /\ UNCHANGED world /\ UNCHANGED <<count, phase, fresh>>
-
 Next ==
-  \/ Push \/ UserWrites \/ Crash
+  \/ Push \/ UserWrites \/ Rewatch \/ Crash
   \/ \E c \in Checks, r \in {"failed", "cancelled", "passed"} : CheckEnds(c, r)
   \/ \E again \in SUBSET Checks : Rerun(again)
-  \/ PollFailure \/ Wake \/ PollGreen \/ TodayPolls
+  \/ PollFailure \/ Wake \/ PollGreen
 
 Spec == Init /\ [][Next]_vars
 
 \* The watcher keeps polling. Pushes, reruns and results may stop at any time.
 LiveSpec ==
-  /\ Spec /\ WF_vars(PollFailure) /\ WF_vars(PollGreen) /\ WF_vars(TodayPolls) /\ WF_vars(Wake)
+  /\ Spec /\ WF_vars(PollFailure) /\ WF_vars(PollGreen) /\ WF_vars(Wake)
 
 TypeOK ==
   /\ result \in [Checks -> Results] /\ count \in 0..Limit /\ round \in 0..head /\ told \subseteq Checks \X Nat
@@ -149,6 +148,10 @@ TypeOK ==
 
 \* The third failure in a row goes to the user, so the thread was woken for at most two.
 FewWakesInARow == woken < Limit
+
+\* A poll wakes the thread only for a failure it has not heard, also after it watches the pull request again.
+\* A crash between storing a round and the wake can repeat one, because losing it would be worse.
+NothingRepeats == [][PollFailure /\ crashes = 0 /\ count' < Limit => Failing \ heard # {}]_vars
 
 \* A job that was cancelled, for a newer push or for lack of a runner, says nothing about the code.
 OnlyFailuresCount == [][count' > count => CodeFailed /\ count' = count + 1]_vars

@@ -435,6 +435,40 @@ describe("PullRequestWatcher CI limit", () => {
       }),
     )
 
+    it.effect("counts a rerun, and repeats nothing, when the thread keeps watching the same pull request", () =>
+      Effect.gen(function* () {
+        const { threadId, url } = yield* watchedThread("rewatch-rerun", (u) => detailFor(u))
+        const watchAgain = PullRequests.use((pullRequests) => pullRequests.watch(threadId, url))
+        yield* poll(url, failsOn(url, "one", ["test", 1]))
+        yield* watchAgain
+        yield* sweep
+        expect(wakesFor(threadId)).toHaveLength(1)
+
+        yield* poll(url, failsOn(url, "two", ["test", 2]))
+        yield* watchAgain
+        yield* poll(url, failsOn(url, "two", ["test", 3]))
+        expect(wakesFor(threadId)).toHaveLength(2)
+        expect(alertsFor(threadId)).toStrictEqual([{ url, reason: "ciLimit", check: "test" }])
+      }),
+    )
+
+    it.effect("does not tell the user about a thread that was settled while GitHub answered", () =>
+      Effect.gen(function* () {
+        const { threadId, url } = yield* watchedThread("settled-meanwhile", (u) => detailFor(u))
+        for (const head of ["one", "two"]) yield* poll(url, failsOn(url, head, ["test", 1]))
+        details.set(url, failsOn(url, "three", ["test", 1]))
+        const hold = { asked: yield* Deferred.make<void>(), release: yield* Deferred.make<void>() }
+        held.set(url, hold)
+        const running = yield* Effect.forkChild(sweep)
+        yield* Deferred.await(hold.asked)
+        yield* Threads.use((threads) => threads.settle(threadId))
+        yield* Deferred.succeed(hold.release, undefined)
+        yield* Fiber.join(running)
+        expect(alertsFor(threadId)).toStrictEqual([])
+        expect((yield* linkOf(threadId))?.watch).toBeNull()
+      }),
+    )
+
     it.effect("does not repeat a failure that an older version already told", () =>
       Effect.gen(function* () {
         const { threadId } = yield* watchedThread("upgraded", (u) => failsOn(u, "one", ["test", 1]))

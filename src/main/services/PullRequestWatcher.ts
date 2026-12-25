@@ -106,6 +106,10 @@ const make = Effect.gen(function* () {
       const { snapshot, events, ci } = news
       const terminal = detail.status === "merged" || detail.status === "closed"
       const thread = yield* threads.get(link.threadId)
+      if (isPutAway(thread)) {
+        yield* pullRequests.updateWatch(link.id, watch.generation, null)
+        return
+      }
 
       if (waitsOnUser(thread) && (events.length > 0 || news.forUser !== null)) {
         yield* record(link, watch, { failures: 0, lastPolledAt: now, ...(detail.checks === "passing" && { ci }) })
