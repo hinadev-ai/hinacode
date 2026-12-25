@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterAll, afterEach, describe, expect, it } from "@effect/vitest"
-import { Deferred, Effect } from "effect"
+import { Clock, Deferred, Duration, Effect } from "effect"
 import { TestClock } from "effect/testing"
 import { vi } from "vitest"
 import {
@@ -212,12 +212,13 @@ const guarded = (reading: MemoryReading, abort: (threadId: string) => Effect.Eff
     reading,
     reads: 0,
     readTakes: 0,
+    isBusy: (_threadId: string) => true,
     told: [] as Array<{ readonly threadId: string; readonly text: string; readonly priority?: string | undefined }>,
     aborted: [] as Array<{ readonly threadId: string; readonly message: string }>,
   }
   const guard = memoryGuard(
     {
-      isBusy: () => Effect.succeed(true),
+      isBusy: (threadId) => Effect.sync(() => state.isBusy(threadId)),
       steerWhen: ({ threadId, text, priority }) =>
         Effect.sync(() => {
           state.told.push({ threadId, text, priority })
@@ -475,6 +476,277 @@ describe.runIf(process.platform === "linux")("memoryGuard", () => {
       expect(state.told).toHaveLength(1)
       for (const release of unregister) release()
     }).pipe(Effect.scoped),
+  )
+
+  it.effect("does not stop a thread on a reading from before the recovery that arrives after the relief", () =>
+    Effect.gen(function* () {
+      const agents = yield* Effect.promise(() => Promise.all([startAgent(100 * MIB), startAgent(160 * MIB)]))
+      const unregister = agents.map((agent, index) => registerAgentPid(`t${index}`, () => agent.process.pid))
+      const { state, guard, untilRead, untilTold } = guarded({
+        stalledPercent: 75,
+        freeBytes: 100 * MIB,
+        capacityBytes: 400 * MIB,
+      })
+
+      yield* guard
+      yield* untilRead(HOLD_CHECKS + 1)
+      yield* untilTold(1)
+      state.readTakes = KILL_RELIEF_MS - 1_000
+      yield* untilRead(HOLD_CHECKS + 2)
+      state.readTakes = 0
+      for (let second = KILL_RELIEF_MS / 1000; second < 15; second++) {
+        state.reading = { ...state.reading, stalledPercent: 75 * Math.exp(-(second - 1) / 10) }
+        yield* untilRead(state.reads + 1)
+      }
+
+      expect(state.told).toHaveLength(1)
+      expect(state.aborted).toStrictEqual([])
+      for (const release of unregister) release()
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect.each([600, 800])("judges the relief as soon as it is over when a reading takes %s ms", (readTakes) =>
+    Effect.gen(function* () {
+      const agents = yield* Effect.promise(() => Promise.all([startAgent(100 * MIB), startAgent(160 * MIB)]))
+      const unregister = agents.map((agent, index) => registerAgentPid(`t${index}`, () => agent.process.pid))
+      const { state, guard, untilRead, untilTold } = guarded({
+        stalledPercent: 75,
+        freeBytes: 100 * MIB,
+        capacityBytes: 400 * MIB,
+      })
+
+      yield* guard
+      yield* untilRead(HOLD_CHECKS + 1)
+      yield* untilTold(1)
+      state.readTakes = readTakes
+      yield* TestClock.adjust("1 second")
+      yield* TestClock.adjust(KILL_RELIEF_MS - 1_000 + readTakes)
+      yield* Effect.promise(() => vi.waitFor(() => expect(state.aborted).toHaveLength(1), { timeout: 3_000 }))
+      for (const release of unregister) release()
+    }).pipe(Effect.scoped),
+  )
+
+  const HOUR_MS = 3_600_000
+  it.effect.each([
+    { change: "jumps an hour ahead", by: HOUR_MS, recovers: true, stopped: 0 },
+    { change: "is set back an hour", by: -HOUR_MS, recovers: false, stopped: 1 },
+  ])("stops $stopped threads when the wall clock $change after a kill", ({ by, recovers, stopped }) =>
+    Effect.gen(function* () {
+      const agents = yield* Effect.promise(() => Promise.all([startAgent(100 * MIB), startAgent(160 * MIB)]))
+      const unregister = agents.map((agent, index) => registerAgentPid(`t${index}`, () => agent.process.pid))
+      const { state, guard, untilRead, untilTold } = guarded({
+        stalledPercent: 75,
+        freeBytes: 100 * MIB,
+        capacityBytes: 400 * MIB,
+      })
+      const clock = yield* Clock.Clock
+      let shift = 0
+      const shifted = {
+        ...clock,
+        currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe() + shift,
+        currentTimeMillis: Effect.sync(() => clock.currentTimeMillisUnsafe() + shift),
+      }
+
+      yield* guard.pipe(Effect.provideService(Clock.Clock, shifted))
+      yield* untilRead(HOLD_CHECKS + 1)
+      yield* untilTold(1)
+      shift = by
+      for (let second = 1; second <= RELIEF_CHECKS + 1; second++) {
+        if (recovers) state.reading = { ...state.reading, stalledPercent: 75 * Math.exp(-second / 10) }
+        yield* untilRead(state.reads + 1)
+      }
+
+      expect(state.told).toHaveLength(1)
+      expect(state.aborted).toHaveLength(stopped)
+      for (const release of unregister) release()
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect("starts over when the process was frozen between two readings", () =>
+    Effect.gen(function* () {
+      const agent = yield* Effect.promise(() => startAgent(160 * MIB))
+      const unregister = registerAgentPid("paused", () => agent.process.pid)
+      const { state, guard, untilRead } = guarded({
+        stalledPercent: 75,
+        freeBytes: 100 * MIB,
+        capacityBytes: 400 * MIB,
+      })
+      const clock = yield* Clock.Clock
+      let frozenMs = 0
+      const freezing = {
+        ...clock,
+        currentTimeMillis: Effect.sync(() => clock.currentTimeMillisUnsafe() + frozenMs),
+        monotonicTimeNanos: Effect.sync(() => clock.monotonicTimeNanosUnsafe() + BigInt(frozenMs) * 1_000_000n),
+      }
+
+      yield* guard.pipe(Effect.provideService(Clock.Clock, freezing))
+      yield* untilRead(1)
+      frozenMs = 20_000
+      yield* untilRead(2)
+      state.reading = { ...state.reading, stalledPercent: 0 }
+      yield* untilRead(5)
+
+      expect({ told: state.told, aborted: state.aborted }).toStrictEqual({ told: [], aborted: [] })
+      unregister()
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect.each([5_100, 9_500, 12_000])("still takes both steps when every reading takes %s ms", (readTakes) =>
+    Effect.gen(function* () {
+      const agents = yield* Effect.promise(() => Promise.all([startAgent(100 * MIB), startAgent(160 * MIB)]))
+      const unregister = agents.map((agent, index) => registerAgentPid(`t${index}`, () => agent.process.pid))
+      const { state, guard, untilRead, untilTold, untilAborted } = guarded({
+        stalledPercent: 75,
+        freeBytes: 100 * MIB,
+        capacityBytes: 400 * MIB,
+      })
+      state.readTakes = readTakes
+
+      yield* guard
+      yield* untilRead(3)
+      yield* untilTold(1)
+      yield* untilRead(6)
+      yield* untilAborted(1)
+
+      expect(state.told).toHaveLength(1)
+      for (const release of unregister) release()
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect("keeps the reading at the end of the relief when timers fire a fraction early", () =>
+    Effect.gen(function* () {
+      const agents = yield* Effect.promise(() => Promise.all([startAgent(100 * MIB), startAgent(160 * MIB)]))
+      const unregister = agents.map((agent, index) => registerAgentPid(`t${index}`, () => agent.process.pid))
+      const { state, guard, untilRead, untilTold } = guarded({
+        stalledPercent: 75,
+        freeBytes: 100 * MIB,
+        capacityBytes: 400 * MIB,
+      })
+      const clock = yield* Clock.Clock
+      const early = {
+        ...clock,
+        sleep: (duration: Duration.Duration) =>
+          clock.sleep(Duration.millis(Math.max(0.1, Duration.toMillis(duration) - 0.9))),
+      }
+
+      yield* guard.pipe(Effect.provideService(Clock.Clock, early))
+      yield* untilRead(HOLD_CHECKS + 1)
+      yield* untilTold(1)
+      state.readTakes = 300
+      yield* untilRead(HOLD_CHECKS + 2)
+      yield* TestClock.adjust(KILL_RELIEF_MS - 1_000 + 2 * state.readTakes - 100)
+      yield* Effect.promise(() => vi.waitFor(() => expect(state.aborted).toHaveLength(1), { timeout: 3_000 }))
+      for (const release of unregister) release()
+    }).pipe(Effect.scoped),
+  )
+
+  const afterStall = (second: number) => {
+    const updates = Math.floor(second / 2)
+    return updates === 0 ? 75 : (75 * Math.exp(-0.2) + 100 * (1 - Math.exp(-0.2))) * Math.exp(-0.2 * (updates - 1))
+  }
+
+  it.effect("forgets a kill from before the process was frozen", () =>
+    Effect.gen(function* () {
+      const agents = yield* Effect.promise(() => Promise.all([startAgent(100 * MIB), startAgent(160 * MIB)]))
+      const unregister = agents.map((agent, index) => registerAgentPid(`t${index}`, () => agent.process.pid))
+      const { state, guard, untilRead, untilTold } = guarded({
+        stalledPercent: 75,
+        freeBytes: 100 * MIB,
+        capacityBytes: 400 * MIB,
+      })
+      const clock = yield* Clock.Clock
+      let frozenMs = 0
+      const freezing = {
+        ...clock,
+        monotonicTimeNanos: Effect.sync(() => clock.monotonicTimeNanosUnsafe() + BigInt(frozenMs) * 1_000_000n),
+      }
+
+      yield* guard.pipe(Effect.provideService(Clock.Clock, freezing))
+      yield* untilRead(HOLD_CHECKS + 1)
+      yield* untilTold(1)
+      frozenMs = 20_000
+      yield* untilRead(HOLD_CHECKS + 2)
+      state.reading = { ...state.reading, stalledPercent: 0 }
+      yield* untilRead(HOLD_CHECKS + 5)
+
+      expect(state.told).toHaveLength(1)
+      expect(state.aborted).toStrictEqual([])
+      for (const release of unregister) release()
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect("spares the thread when readings were slow only until the kill", () =>
+    Effect.gen(function* () {
+      const agents = yield* Effect.promise(() => Promise.all([startAgent(100 * MIB), startAgent(160 * MIB)]))
+      const unregister = agents.map((agent, index) => registerAgentPid(`t${index}`, () => agent.process.pid))
+      const { state, guard, untilRead, untilTold } = guarded({
+        stalledPercent: 60,
+        freeBytes: 100 * MIB,
+        capacityBytes: 400 * MIB,
+      })
+      state.readTakes = 5_100
+
+      yield* guard
+      yield* untilRead(2)
+      yield* TestClock.adjust(state.readTakes)
+      yield* untilTold(1)
+      state.readTakes = 0
+      for (let second = 1; second <= RELIEF_CHECKS + 2; second++) {
+        state.reading = { ...state.reading, stalledPercent: 80 * Math.exp(-(second - 1) / 10) }
+        yield* TestClock.adjust("1 second")
+        yield* Effect.promise(readProcesses)
+      }
+
+      expect(state.told).toHaveLength(1)
+      expect(state.aborted).toStrictEqual([])
+      for (const release of unregister) release()
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect.each([
+    { case: "the stall goes on", recovers: false, within: RELIEF_CHECKS + 1, stopped: ["next"] },
+    { case: "the stall ends with that turn", recovers: true, within: 12, stopped: [] },
+  ])(
+    "stops $stopped after the thread to stop ended its own turn during the scan, when $case",
+    ({ recovers, within, stopped }) =>
+      Effect.gen(function* () {
+        const agents = yield* Effect.promise(() =>
+          Promise.all([startAgent(200 * MIB), startAgent(140 * MIB), startAgent(80 * MIB)]),
+        )
+        const unregister = ["killed", "ending", "next"].map((id, index) =>
+          registerAgentPid(id, () => agents[index]!.process.pid),
+        )
+        const { state, guard, untilRead, untilTold } = guarded({
+          stalledPercent: 75,
+          freeBytes: 200 * MIB,
+          capacityBytes: 400 * MIB,
+        })
+
+        yield* guard
+        yield* untilRead(HOLD_CHECKS + 1)
+        yield* untilTold(1)
+        const asked: Array<string> = []
+        state.isBusy = (threadId) => {
+          asked.push(threadId)
+          return threadId !== "ending" || asked.filter((id) => id === "ending").length === 1
+        }
+        yield* untilRead(state.reads + RELIEF_CHECKS)
+        yield* Effect.promise(() =>
+          vi.waitFor(() => expect(asked.filter((id) => id === "ending")).toHaveLength(2), { timeout: 10_000 }),
+        )
+        for (let second = 1; second <= within; second++) {
+          if (recovers) state.reading = { ...state.reading, stalledPercent: afterStall(second) }
+          yield* untilRead(state.reads + 1)
+        }
+        yield* Effect.promise(() =>
+          vi.waitFor(() => expect(state.aborted.map(({ threadId }) => threadId)).toStrictEqual(stopped), {
+            timeout: 3_000,
+          }),
+        )
+
+        expect(state.told).toHaveLength(1)
+        for (const release of unregister) release()
+      }).pipe(Effect.scoped),
   )
 
   it.effect("does not blame a second process for a stall that ended with the first kill", () =>

@@ -17,7 +17,7 @@ The kernel's OOM killer ends the same way. It kills one process, and a systemd u
 
    > HinaCode stopped `python3 bench.py` to free memory. This machine was stalled waiting on memory, and the process held 12.9 GB. Everything else in this thread is still running. If you need the command again, make it use less memory first.
 
-3. If the machine is still short five to six seconds later, or no single process holds enough, HinaCode stops the heaviest thread whole. Its turn fails with the reason:
+3. If the machine is still short five seconds later, or no single process holds enough, HinaCode stops the heaviest thread whole. Its turn fails with the reason:
 
    > Stopped to free memory. This machine was about to run out, and this thread's processes held the most: 3.6 GB. The largest was `node node_modules/.bin/vitest run` at 2.0 GB.
 
@@ -56,11 +56,15 @@ Both read `avg10`, which the kernel updates every 2 seconds and which follows a 
 | --------------- | ------------ | -------------- | ------------------------ | ------------------------------- |
 | 10 s and 6 s    | 15.4 to 18.5 | 21.4 to 25.6   | 19.4                     | always                          |
 | 5 s and 6 s     | 10.3 to 13.4 | 16.4 to 20.5   | 19.4                     | always                          |
-| 2 s and 5 s     | 7.3 to 10.4  | 12.4 to 16.5   | 19.4                     | never                           |
+| 2 s and 5 s     | 7.3 to 10.5  | 12.3 to 15.8   | 19.4                     | never                           |
 
 The times are seconds since a sudden full stall began, simulated over every alignment of the kernel's, the guard's and `systemd-oomd`'s clocks, with up to 0.3 s for the process scan and 1 s for the memory to come back.
 
 A full stall of 5 seconds, such as a build starting, stays under the rule. One of 6 to 9 seconds can cost a process that holds the reserve, but not a thread: when no process is that large, the guard waits out the relief before it stops the thread. For 10 seconds after a kill the guard ignores the average, and it rests 10 seconds after a thread stops, because the average still holds the old stall and would blame a second thread for it.
+
+### The clock
+
+The guard measures with the monotonic clock, so setting the time cannot keep it off or end a wait early. On Linux that clock stands still while the machine sleeps, so a suspend adds nothing to a wait. When a check starts more than 10 seconds late, because the process was frozen, the guard forgets the readings from before and starts over. Slow readings don't count as late, because a machine that short of memory needs the guard most. A timer that wakes that late in a stall does count, because the guard cannot tell it from a freeze.
 
 ### The thread to stop
 
@@ -81,7 +85,11 @@ One process often holds nearly all of a thread's memory. On 2026-12-15 the guard
 2. Tell the thread through `AgentRunner.steerWhen` with priority `next`, which waits for the running tools. `now` would abort them. An agent that cannot be steered gets the message after its turn.
 3. At the first check at least 5 seconds later, judge what happened since the kill. If the machine is still short, stop the heaviest thread whole.
 
-`avg10` cannot answer step 3 by itself, because it still remembers the stall from before the kill. `shortageSince` takes that part out: `(now - then * e^(-t/10)) / (1 - e^(-t/10))`. The first reading at least 1.5 seconds after the kill is the baseline, because a large process takes a moment to exit. When the stall delays the guard itself and no reading arrives in time to leave 2 seconds after it, the reading from the kill stays the baseline. A shorter wait would cover too few of the kernel's 2 second updates to tell the two stalls apart.
+`avg10` cannot answer step 3 by itself, because it still remembers the stall from before the kill. `shortageSince` takes that part out: `(now - then * e^(-t/10)) / (1 - e^(-t/10))`. The first reading at least 1.5 seconds after the kill is the baseline, because a large process takes a moment to exit. When the stall delays the guard itself and no reading arrives in time to leave 2 seconds after it, the reading from the kill stays the baseline. A reading that began before the 5 seconds were over never decides step 3, however late it arrives, because the machine may have recovered since. The next one starts as soon as the 5 seconds end.
+
+If the thread's turn ends while the guard looks for it in step 3, the guard stops nothing. After a stall it waits another 5 seconds, as after a kill, and judges again. The memory of the ended turn may have been enough. When free memory was short, the next check starts again at step 1.
+
+A wait shorter than 5 seconds would cover too few of the kernel's 2 second updates to tell the two stalls apart.
 
 ### The whole thread
 
