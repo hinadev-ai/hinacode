@@ -35,6 +35,7 @@ import {
   type UndoneTurn,
   type CheckoutTarget,
   type WorkspaceChoice,
+  type Worktree,
 } from "../../shared/domain.ts"
 import { parseGitHubRepository } from "../../shared/github.ts"
 import { nowIso } from "./clock.ts"
@@ -46,6 +47,7 @@ import {
   persistence,
   PullRequestElsewhereError,
   type RootBusyError,
+  type WorktreeUnreachableError,
   BotChatPendingError,
   ThreadBusyError,
   ThreadStartedError,
@@ -54,7 +56,7 @@ import {
 import { AgentAccounts } from "./AgentAccounts.ts"
 import { Events } from "./Events.ts"
 import { folderFiles } from "./folderFiles.ts"
-import { slugifyBranch } from "./branchName.ts"
+import { placeholderBranch } from "./branchName.ts"
 import { type CommandError, Git } from "./Git.ts"
 import { GitHub, type GitHubError } from "./GitHub.ts"
 import { Projects } from "./Projects.ts"
@@ -212,6 +214,7 @@ export class Threads extends Context.Service<
       | Schema.SchemaError
       | PullRequestElsewhereError
       | RootBusyError
+      | WorktreeUnreachableError
     >
     readonly archive: (id: string, options?: ArchiveOptions) => Effect.Effect<Thread, ArchiveError>
     readonly archiveIf: <E>(
@@ -903,16 +906,27 @@ const make = Effect.gen(function* () {
       return head
     })
 
+  const moveInto = (thread: Thread, worktree: Worktree | null) =>
+    Effect.gen(function* () {
+      if (worktree === null) return thread
+      const updatedAt = yield* nowIso
+      yield* sql`UPDATE thread SET worktree_id = ${worktree.id}, updated_at = ${updatedAt} WHERE id = ${thread.id}`.pipe(
+        Effect.mapError(persistence("threads.moveInto")),
+      )
+      return { ...thread, worktreeId: worktree.id, updatedAt }
+    })
+
   const checkoutRoot = (thread: Thread, target: CheckoutTarget) =>
     Effect.gen(function* () {
       if (target._tag === "pullRequest") {
         const head = yield* resolvePullRequest(thread.projectId, target.selector)
-        yield* worktrees.checkoutPullRequest(thread.projectId, head, thread.id)
-        return { thread, pullRequestUrl: head.url }
+        const existing = yield* worktrees.checkoutPullRequest(thread.projectId, head, thread.id)
+        return { thread: yield* moveInto(thread, existing), pullRequestUrl: head.url }
       }
       const ref = target.ref.trim()
       if (ref !== "" && ref !== (yield* worktrees.currentBranch(thread.projectId))) {
-        yield* worktrees.checkout(thread.projectId, ref, thread.id)
+        const existing = yield* worktrees.checkout(thread.projectId, ref, thread.id)
+        return { thread: yield* moveInto(thread, existing), pullRequestUrl: null }
       }
       return { thread, pullRequestUrl: null }
     })
@@ -931,16 +945,12 @@ const make = Effect.gen(function* () {
           : {
               worktree: yield* worktrees.create({
                 projectId: thread.projectId,
-                branch: `hinacode/${slugifyBranch(thread.title) || randomName()}`,
+                branch: placeholderBranch(thread),
                 baseRef: target.ref.trim() || (yield* worktrees.currentBranch(thread.projectId)),
               }),
               pullRequestUrl: null,
             }
-      const updatedAt = yield* nowIso
-      yield* sql`UPDATE thread SET worktree_id = ${worktree.id}, updated_at = ${updatedAt} WHERE id = ${thread.id}`.pipe(
-        Effect.mapError(persistence("threads.attachWorktree")),
-      )
-      return { thread: { ...thread, worktreeId: worktree.id, updatedAt }, pullRequestUrl }
+      return { thread: yield* moveInto(thread, worktree), pullRequestUrl }
     })
 
   const prepareWorkspace = (id: string, { mode, target }: WorkspaceChoice) =>

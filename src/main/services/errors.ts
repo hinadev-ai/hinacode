@@ -140,6 +140,24 @@ export class RootBusyError extends Schema.TaggedError<RootBusyError>()("RootBusy
   }
 }
 
+export class BranchTakenError extends Schema.TaggedError<BranchTakenError>()("BranchTakenError", {
+  branch: Schema.String,
+  path: Schema.String,
+}) {
+  override get message(): string {
+    return `This thread's worktree is missing, and its branch ${this.branch} is now checked out in ${this.path}. Start a new thread on that branch, or switch that folder to another branch.`
+  }
+}
+
+export class WorktreeUnreachableError extends Schema.TaggedError<WorktreeUnreachableError>()(
+  "WorktreeUnreachableError",
+  { branch: Schema.String, path: Schema.String },
+) {
+  override get message(): string {
+    return `${this.branch} belongs to the worktree at ${this.path}, which is locked or on a drive that is not connected. Reconnect or unlock it, or pick another branch.`
+  }
+}
+
 export class AccountInUseError extends Schema.TaggedError<AccountInUseError>()("AccountInUseError", {
   id: Schema.String,
   threads: Schema.Number,

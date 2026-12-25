@@ -436,6 +436,7 @@ const handlers: Handlers = {
   "projects.currentBranch": ({ id }) => Worktrees.use((worktrees) => worktrees.currentBranch(id)),
   "projects.defaultBranch": ({ id }) => Worktrees.use((worktrees) => worktrees.defaultBranch(id)),
   "projects.branches": ({ id }) => Worktrees.use((worktrees) => worktrees.branches(id)),
+  "projects.takenBranches": ({ id }) => Worktrees.use((worktrees) => worktrees.takenBranches(id)),
   "projects.fetch": ({ id }) => Worktrees.use((worktrees) => worktrees.fetch(id)),
   "projects.pullRequests": ({ id }) =>
     Projects.use((projects) => projects.get(id)).pipe(
