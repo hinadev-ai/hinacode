@@ -9,6 +9,7 @@ import type { ThreadSwitcher as Switcher } from "../lib/threadSwitcher.ts"
 import { m } from "../paraglide/messages.js"
 import { useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
+import { BotMark } from "./ProjectMark.tsx"
 import { ProviderIcon } from "./ProviderIcon.tsx"
 import { StatusIndicator, useThreadRowState } from "./SidebarThreadList.tsx"
 import { projectNameOf } from "../lib/projectName.ts"
@@ -106,7 +107,10 @@ function SwitcherRow({ thread, highlighted, current, onChoose }: SwitcherRowProp
         <span dir="auto" className="min-w-0 truncate">
           {thread.title}
         </span>
-        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{project}</span>
+        <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted-foreground">
+          <BotMark project={projects.find(({ id }) => id === thread.projectId)} className="size-3.5" />
+          <span className="truncate">{project}</span>
+        </span>
         {current && <span className="shrink-0 text-xs text-muted-foreground">{m.thread_switcher_current()}</span>}
         <StatusIndicator state={state} />
       </button>

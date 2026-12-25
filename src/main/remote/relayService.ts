@@ -1,5 +1,5 @@
 import { Duration, Effect, Option, Predicate, Schema } from "effect"
-import { type ArtifactSnapshot, ShareLink } from "../../shared/artifactShare.ts"
+import { type SharedSnapshot, ShareLink } from "../../shared/artifactShare.ts"
 import { RelayHostList, RelayMachineList } from "../../shared/relayMachines.ts"
 
 export const EXPIRED = "The sign-in link expired. Link this machine again."
@@ -208,7 +208,7 @@ export const relayService = (fetch: Fetch, serviceUrl: string) => {
           answer.status === 404 ? Effect.succeed(null) : decode("read the public link", ShareLink, answer),
         ),
       ),
-    publishShare: (credential: string, artifactId: string, snapshot: ArtifactSnapshot) =>
+    publishShare: (credential: string, artifactId: string, snapshot: SharedSnapshot) =>
       asAccount("publish the link", "PUT", sharePath(artifactId), credential, snapshot).pipe(
         Effect.flatMap((answer) => decode("publish the link", ShareLink, answer)),
       ),

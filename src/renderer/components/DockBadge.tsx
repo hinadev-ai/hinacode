@@ -1,23 +1,34 @@
+import { detectPlatform } from "@tanstack/react-hotkeys"
 import { useAtomValue } from "@effect/atom-react"
 import { AsyncResult } from "effect/reactivity"
 import { useEffect, useSyncExternalStore } from "react"
 import { toast } from "sonner"
 import { useShallow } from "zustand/react/shallow"
 import { isProjectArchived, threadFolder, type TrayThreadItem } from "../../shared/domain.ts"
+import { type ProjectIconId, projectIconId } from "../../shared/projectIcons.ts"
+import { projectIconImage } from "../lib/projectIconImage.ts"
 import { needsAttention, rowEmphasis, rowState } from "../../shared/threadStatus.ts"
 import { environmentOf } from "../lib/environments.ts"
+import { errorMessage, toastError } from "../lib/errorMessage.ts"
+import { notify, showSystemNotification } from "../lib/notify.ts"
 import { rowDetail } from "../lib/rowDetail.ts"
 import { callPromise, onPushEvent, projectsAtom, pullRequestAttentionsAtom } from "../lib/rpc.ts"
 import { inBrowser } from "../lib/runtime.ts"
-import { dismissThreadNotification } from "../lib/threadNotifications.ts"
+import {
+  dismissThreadNotification,
+  inlineQuestion,
+  MAX_DETAIL_CHARS,
+  openThread,
+  truncate,
+} from "../lib/threadNotifications.ts"
 import { threadTitle } from "../lib/threadTitle.ts"
 import { useNow } from "../lib/useNow.ts"
 import { m } from "../paraglide/messages.js"
 import { router } from "../router.tsx"
 import { useActivity } from "../stores/activity.ts"
 import { useBackgroundTasks } from "../stores/backgroundTasks.ts"
+import { hasContent, useDrafts } from "../stores/drafts.ts"
 import { useLocale } from "../stores/locale.ts"
-import { useMessages } from "../stores/messages.ts"
 import { usePullRequests } from "../stores/pullRequests.ts"
 import {
   isStartedByBot,
@@ -43,6 +54,19 @@ const threadIdFromPathname = (pathname: string): string | null => {
     return decodeURIComponent(match[1])
   } catch {
     return match[1]
+  }
+}
+
+interface TrayRow extends Omit<TrayThreadItem, "icon"> {
+  readonly projectIcon: ProjectIconId | null
+}
+
+const withImage = async ({ projectIcon, ...item }: TrayRow): Promise<TrayThreadItem> => {
+  if (projectIcon === null || detectPlatform() !== "mac") return item
+  try {
+    return { ...item, icon: await projectIconImage(projectIcon) }
+  } catch {
+    return item
   }
 }
 
@@ -75,9 +99,9 @@ const useTraySummary = (scope: "app" | "inbox") => {
     ),
   )
 
-  const projectNames = new Map(projects.map((project) => [project.id, project.name]))
-  const attentionRows: Array<{ readonly activity: string; readonly item: TrayThreadItem }> = []
-  const workingRows: Array<{ readonly activity: string; readonly item: TrayThreadItem }> = []
+  const projectById = new Map(projects.map((project) => [project.id, project]))
+  const attentionRows: Array<{ readonly activity: string; readonly item: TrayRow }> = []
+  const workingRows: Array<{ readonly activity: string; readonly item: TrayRow }> = []
 
   for (let index = 0; index < threads.length; index++) {
     const thread = threads[index]!
@@ -100,15 +124,17 @@ const useTraySummary = (scope: "app" | "inbox") => {
         now,
         locale,
       })?.text ?? null
+    const project = projectById.get(thread.projectId)
     const entry = {
       activity: lastActivity(thread),
       item: {
         id: thread.id,
         title: thread.title,
-        project: projectNames.get(thread.projectId) ?? "",
+        project: project?.name ?? "",
         status: emphasis,
         detail,
-      } satisfies TrayThreadItem,
+        projectIcon: project?.kind === "bot" ? projectIconId(project) : null,
+      } satisfies TrayRow,
     }
     if (needsAttention(state)) attentionRows.push(entry)
     else workingRows.push(entry)
@@ -117,7 +143,7 @@ const useTraySummary = (scope: "app" | "inbox") => {
   attentionRows.sort((a, b) => b.activity.localeCompare(a.activity))
   workingRows.sort((a, b) => b.activity.localeCompare(a.activity))
 
-  const items: ReadonlyArray<TrayThreadItem> = [
+  const items: ReadonlyArray<TrayRow> = [
     ...attentionRows.slice(0, MAX_TRAY_ATTENTION).map((row) => row.item),
     ...workingRows.slice(0, MAX_TRAY_WORKING).map((row) => row.item),
   ]
@@ -133,20 +159,46 @@ export function useInboxCount() {
   return useTraySummary("inbox").attentionCount
 }
 
-export const handleNotificationReply = (threadId: string, reply: string) => {
-  const history = useMessages.getState().byThread[threadId]
-  const pendingQuestion =
-    history?.status === "ready" && history.questions.length === 1 ? history.questions[0] : undefined
-  const singleQuestion =
-    pendingQuestion !== undefined && pendingQuestion.questions.length === 1 ? pendingQuestion.questions[0] : undefined
-  if (pendingQuestion !== undefined && singleQuestion !== undefined && singleQuestion.allowsText) {
-    void callPromise("questions.respond", {
-      requestId: pendingQuestion.id,
-      answers: { [singleQuestion.id]: [reply] },
-    }).catch(() => undefined)
+const keepReply = (threadId: string, reply: string, reason: string) => {
+  const draft = useDrafts.getState().byThreadId[threadId]
+  const onClick = () => openThread(threadId)
+  if (draft === undefined || !hasContent(draft)) {
+    useDrafts.getState().setText(threadId, reply)
+    notify(document.hasFocus() ? "toast" : "desktop", {
+      alert: "needsInput",
+      title: reason,
+      body: m.notification_reply_drafted(),
+      sound: false,
+      onClick,
+    })
     return
   }
-  void callPromise("threads.send", { threadId, prompt: reply }).catch(() => undefined)
+  toast.warning(reason, {
+    description: reply,
+    classNames: { description: "line-clamp-4 wrap-anywhere" },
+    duration: Infinity,
+    action: {
+      label: m.context_menu_copy(),
+      onClick: () => void navigator.clipboard.writeText(reply).catch(toastError),
+    },
+  })
+  if (!document.hasFocus()) void showSystemNotification({ title: reason, body: reply, onClick }).catch(() => undefined)
+}
+
+export const handleNotificationReply = async (threadId: string, reply: string, questionId: string | null) => {
+  try {
+    if (questionId === null) {
+      await callPromise("threads.send", { threadId, prompt: reply })
+      return
+    }
+    const { questions } = await callPromise("threads.transcript", { threadId, compact: true, page: {} })
+    const request = questions.find(({ id }) => id === questionId)
+    const question = request && inlineQuestion(request)
+    if (question === undefined) return keepReply(threadId, reply, m.notification_reply_stale())
+    await callPromise("questions.respond", { requestId: questionId, answers: { [question.id]: [reply] } })
+  } catch (cause) {
+    keepReply(threadId, reply, truncate(errorMessage(cause), MAX_DETAIL_CHARS))
+  }
 }
 
 export const handleNotificationAction = (threadId: string, actionIndex: number) => {
@@ -200,9 +252,15 @@ export function DockBadge() {
     const parsed = JSON.parse(trayPayload) as {
       readonly attentionCount: number
       readonly runningCount: number
-      readonly items: ReadonlyArray<TrayThreadItem>
+      readonly items: ReadonlyArray<TrayRow>
     }
-    void callPromise("app.syncTray", parsed).catch(() => undefined)
+    let stale = false
+    void Promise.all(parsed.items.map(withImage))
+      .then((items) => (stale ? undefined : callPromise("app.syncTray", { ...parsed, items })))
+      .catch(() => undefined)
+    return () => {
+      stale = true
+    }
   }, [trayPayload])
 
   useEffect(() => {

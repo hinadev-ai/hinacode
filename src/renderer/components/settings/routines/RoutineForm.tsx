@@ -15,6 +15,7 @@ import {
 import { defaultScheduleDraft, fromCron, type ScheduleDraft, toCron } from "../../../../shared/routineSchedule.ts"
 import { environmentOf } from "../../../lib/environments.ts"
 import { errorMessage } from "../../../lib/errorMessage.ts"
+import { BotMark } from "../../ProjectMark.tsx"
 import { type EnvironmentId, modelsAtom, projectCommandsAtom, routinesAtom, callPromise } from "../../../lib/rpc.ts"
 import { useInstalledProviders, useSettings } from "../../../lib/settings.ts"
 import { m } from "../../../paraglide/messages.js"
@@ -181,6 +182,7 @@ function RoutineForm({ state, projects, onDone }: RoutineFormProps) {
           <SelectContent>
             {projectItems.map((item) => (
               <SelectItem key={item.value} value={item.value}>
+                <BotMark project={projects.find(({ id }) => id === item.value)} className="size-4" />
                 {item.label}
               </SelectItem>
             ))}

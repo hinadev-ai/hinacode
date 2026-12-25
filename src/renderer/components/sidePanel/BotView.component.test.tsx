@@ -144,6 +144,7 @@ const bridge: HinacodeBridge = {
         placement?: Project["placement"]
         threadModel?: Project["threadModel"]
         archived?: boolean
+        icon?: string | null
       }
       projects = projects.map((each) =>
         each.id === patch.id
@@ -153,6 +154,7 @@ const bridge: HinacodeBridge = {
               ...(patch.paused !== undefined ? { paused: patch.paused } : {}),
               ...(patch.placement !== undefined ? { placement: patch.placement } : {}),
               ...(patch.threadModel !== undefined ? { threadModel: patch.threadModel } : {}),
+              ...(patch.icon !== undefined ? { icon: patch.icon } : {}),
               ...(patch.archived !== undefined ? { archivedAt: patch.archived ? at : null } : {}),
             }
           : each,
@@ -407,6 +409,20 @@ test("project settings pick a model for the coordinator and one for its threads"
   await threadsModel.click()
   await threadsMenu.getByRole("menuitemradio", { name: "Same as coordinator" }).click()
   await expect.poll(() => lastPayload("projects.update")).toStrictEqual({ id: "Conductor", threadModel: null })
+})
+
+test("project settings change the project's icon at once", async () => {
+  await open(
+    <>
+      <ProjectBar thread={botChat} />
+      <ProjectSettingsDialog />
+    </>,
+  )
+  await page.getByRole("button", { name: "Project settings" }).click()
+  await page.getByRole("button", { name: "Change icon: Default" }).click()
+  await page.getByRole("button", { name: "Money", exact: true }).click()
+  await expect.element(page.getByRole("button", { name: "Change icon: Money" })).toBeVisible()
+  expect(calls).toContainEqual({ method: "projects.update", payload: { id: "Conductor", icon: "coin" } })
 })
 
 test("archiving a project closes its settings, and the bar offers to restore it", async () => {

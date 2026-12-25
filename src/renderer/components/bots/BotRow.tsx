@@ -1,11 +1,12 @@
 import { useAtomValue } from "@effect/atom-react"
-import { FolderIcon, PlusIcon, StackIcon } from "@hinacode/icons"
+import { FolderIcon, PlusIcon } from "@hinacode/icons"
 import { useNavigate, useParams } from "@tanstack/react-router"
 import { AsyncResult } from "effect/reactivity"
 import { useState } from "react"
 import { RiPauseLine } from "react-icons/ri"
 import { useShallow } from "zustand/react/shallow"
 import type { Project, Thread } from "../../../shared/domain.ts"
+import { projectIconId } from "../../../shared/projectIcons.ts"
 import { environmentOf, useCloud } from "../../lib/environments.ts"
 import { projectsAtom } from "../../lib/rpc.ts"
 import { startThread } from "../../lib/startThread.ts"
@@ -18,6 +19,7 @@ import {
   useThreads,
 } from "../../stores/threads.ts"
 import { CloudMark } from "../CloudMark.tsx"
+import { ProjectMark } from "../ProjectMark.tsx"
 import { SidebarThreadList, StatusIndicator, useThreadRowState } from "../SidebarThreadList.tsx"
 import { Button } from "../ui/button.tsx"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu.tsx"
@@ -50,6 +52,7 @@ export function BotRow({ bot, query, onDelete }: BotRowProps) {
     (project) =>
       project.kind === "folder" && environmentOf(project) === environmentOf(bot) && bot.folderIds.includes(project.id),
   )
+  const hasIcon = projectIconId(bot) !== null
   const paused = bot.paused === true
   const [menuOpen, setMenuOpen] = useState(false)
 
@@ -70,10 +73,10 @@ export function BotRow({ bot, query, onDelete }: BotRowProps) {
           action={() => startThread(bot, navigate)}
           className="h-8 min-w-0 flex-1 justify-start gap-1.5 ps-1.5 pe-0 text-sm hover:bg-transparent dark:hover:bg-transparent"
         >
-          {cloud ? (
+          {cloud && !hasIcon ? (
             <CloudMark cloud={cloud} className="size-4" />
           ) : (
-            <StackIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            <ProjectMark project={bot} className="size-4 text-muted-foreground" />
           )}
           <span
             dir="auto"
@@ -86,6 +89,7 @@ export function BotRow({ bot, query, onDelete }: BotRowProps) {
           >
             {bot.name}
           </span>
+          {cloud && hasIcon && <CloudMark cloud={cloud} className="size-3.5" />}
           {paused && (
             <span title={m.bot_paused_badge()} className="inline-flex shrink-0 items-center text-muted-foreground">
               <RiPauseLine aria-hidden className="size-3.5" />

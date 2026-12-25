@@ -46,6 +46,7 @@ import {
   useWorkspaceTabs,
   type WorkspaceTab,
 } from "../stores/workspaceTabs.ts"
+import { BotMark } from "./ProjectMark.tsx"
 import { ThreadProviderIcon, providerLabel } from "./ProviderIcon.tsx"
 import { useThreadRowState } from "./SidebarThreadList.tsx"
 import { Button } from "./ui/button.tsx"
@@ -607,7 +608,10 @@ function TabMenuRow({
         )}
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-xs font-medium">{label}</span>
+        <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium">
+          <BotMark project={project} className="size-3.5 text-muted-foreground" />
+          <span className="truncate">{label}</span>
+        </span>
         {project && <span className="truncate text-2xs text-muted-foreground">{projectLabel(project)}</span>}
       </span>
       {isSplit && <RiLayoutColumnLine aria-hidden className="size-3.5 shrink-0 text-working" />}
@@ -653,11 +657,13 @@ function ThreadWorkspaceTabItem({ thread, ...props }: WorkspaceTabItemProps & { 
       label={label}
       tooltip={tooltip}
       leading={statusDotClass(rowState) === null ? null : <StatusDot state={rowState} />}
+      mark={<BotMark project={project} className="size-3.5" />}
       hoverPreview={
         <ThreadTabHoverPreview
           label={label}
           thread={thread}
           rowState={rowState}
+          project={project}
           projectName={projectName}
           onSplit={props.onSplit}
         />
@@ -688,12 +694,14 @@ function ThreadTabHoverPreview({
   label,
   thread,
   rowState,
+  project,
   projectName,
   onSplit,
 }: {
   readonly thread: Thread
   readonly label: string
   readonly rowState: RowState
+  readonly project: Project | undefined
   readonly projectName: string | undefined
   readonly onSplit: () => void
 }) {
@@ -728,7 +736,12 @@ function ThreadTabHoverPreview({
           <p className="line-clamp-2 text-xs font-medium text-foreground">{label}</p>
           {(projectName || branch) && (
             <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
-              {projectName && <span className="truncate">{projectName}</span>}
+              {projectName && (
+                <span className="flex min-w-0 items-center gap-1">
+                  <BotMark project={project} className="size-3" />
+                  <span className="truncate">{projectName}</span>
+                </span>
+              )}
               {branch && (
                 <span className="inline-flex max-w-36 items-center gap-0.5 truncate font-mono">
                   <BranchIcon aria-hidden className="size-3 shrink-0" />
@@ -766,6 +779,7 @@ interface TabShellProps extends WorkspaceTabItemProps {
   readonly label: string
   readonly tooltip: string
   readonly leading: ReactNode
+  readonly mark?: ReactNode
   readonly hoverPreview?: ReactNode
 }
 
@@ -781,6 +795,7 @@ function TabShell({
   label,
   tooltip,
   leading,
+  mark,
   hoverPreview,
   onSelect,
   onClose,
@@ -843,6 +858,7 @@ function TabShell({
       )}
     >
       {leading !== null && <span className="flex size-3.5 shrink-0 items-center justify-center">{leading}</span>}
+      {mark}
       <span className="min-w-0 truncate">{label}</span>
       {showCap && (
         <span
