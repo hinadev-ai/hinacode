@@ -2551,6 +2551,7 @@ layer(testLayer)("bot workers", (it) => {
         for (const [name, args] of [
           ["save_routine", { id: billings, prompt: "Send as Billing" }],
           ["run_routine", { id: billings }],
+          ["delete_routine", { id: billings }],
         ] as const) {
           expect(yield* callFrom(from, name, args)).toMatchObject({
             isError: true,

@@ -181,7 +181,7 @@ export const routineToolsLayer = RoutineTools.toLayer(
         const owner = routine.ownerProjectId ?? null
         if (owner !== null && owner !== ownId) {
           return yield* Effect.fail({
-            message: `Routine ${id} belongs to another project, so only that project or the user can change or run it.`,
+            message: `Routine ${id} belongs to another project, so only that project or the user can change, run or delete it.`,
           })
         }
         return { routine, workerOf: own.kind === "bot" ? null : ownId }
@@ -275,7 +275,7 @@ export const routineToolsLayer = RoutineTools.toLayer(
         }).pipe(Effect.mapError(message)),
       delete_routine: ({ id }) =>
         Effect.gen(function* () {
-          const routine = yield* manageableRoutine(id)
+          const { routine } = yield* changeableRoutine(id)
           yield* routines.remove(id)
           return `Deleted routine "${routine.name}".`
         }).pipe(Effect.mapError(message)),

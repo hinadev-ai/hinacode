@@ -1,5 +1,12 @@
 import { Effect, FiberMap, Layer, Option, Schema, Stream } from "effect"
-import { authorThreadIdOf, type Project, projectOnHold, Thread, type ThreadStatus } from "../../shared/domain.ts"
+import {
+  authorThreadIdOf,
+  isThreadBusy,
+  type Project,
+  projectOnHold,
+  Thread,
+  type ThreadStatus,
+} from "../../shared/domain.ts"
 import { AgentRunner } from "./AgentRunner.ts"
 import { botChat } from "./botChat.ts"
 import { Environments } from "./Environments.ts"
@@ -78,7 +85,8 @@ const make = Effect.gen(function* () {
 
   const reportStop = (stopped: Thread, environmentId?: string) =>
     Effect.gen(function* () {
-      if (stopped.lastStop?.askedBy || stopped.lastStop?.reason === "stopped") return
+      const isStopping = isThreadBusy(stopped.status) && (stopped.lastStop?.askedBy ?? null) !== null
+      if (isStopping || stopped.lastStop?.reason === "stopped") return
       const coordinator = yield* coordinatorOf(stopped)
       if (coordinator === null) return
       if (projectOnHold(coordinator.project) !== null) {

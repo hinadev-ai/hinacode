@@ -234,6 +234,21 @@ layer(appLayer, { excludeTestServices: true })("ProjectWorkers", (it) => {
     }),
   )
 
+  it.effect("tells a paused project about a finished thread, also after a message to it was stopped", () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects
+      const owner = yield* seedBot
+      const worker = yield* startWorker(owner)
+      yield* projects.update({ id: owner.projectId, paused: true })
+      yield* runWorker(worker)
+      yield* quiet
+      yield* Threads.use((threads) => threads.stopBeforeStart(worker, "user"))
+
+      yield* projects.update({ id: owner.projectId, paused: false })
+      expect((yield* Queue.take(delivered)).text).toContain(`@thread:${worker}`)
+    }),
+  )
+
   it.effect("holds a stop while the project is paused and tells it once when it resumes", () =>
     Effect.gen(function* () {
       const projects = yield* Projects

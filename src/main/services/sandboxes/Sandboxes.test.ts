@@ -544,7 +544,10 @@ describe("Sandboxes on boat", () => {
           method: "threads.create",
           payload: { projectId: "project-2", title: "Fix login", createdBy: "thread:bot-1" },
         },
-        { method: "threads.steer", payload: { threadId: "worker-1", text: "Fix the flaky login test" } },
+        {
+          method: "threads.steer",
+          payload: { threadId: "worker-1", text: "Fix the flaky login test", by: "thread:bot-1" },
+        },
       ])
       expect(result).toMatchObject({ thread: { id: "worker-1" }, machine: { id: CLOUD_ID } })
     })

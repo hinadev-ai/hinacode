@@ -153,8 +153,8 @@ export const runMigrations = run({
     "72_project_coordination": projectCoordination,
     "73_worktree_external": worktreeExternal,
     "74_project_icon": projectIcon,
-    "77_project_peer_messages": projectPeerMessages,
     "75_thread_last_stop": threadLastStop,
+    "77_project_peer_messages": projectPeerMessages,
   }),
 }).pipe(
   Effect.tap((ran) =>
