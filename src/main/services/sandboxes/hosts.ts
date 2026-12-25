@@ -39,6 +39,13 @@ export interface SandboxExec {
   readonly stderr: string
 }
 
+export interface SandboxSsh {
+  readonly user: string
+  readonly host: string
+  readonly port: number
+  readonly hostKey: string
+}
+
 export interface SandboxHost<Create> {
   readonly provider: SandboxProvider
   readonly list: Effect.Effect<ReadonlyArray<ListedSandbox>, SandboxError>
@@ -51,6 +58,7 @@ export interface SandboxHost<Create> {
   readonly writeFile: (id: string, path: string, bytes: Uint8Array) => Effect.Effect<void, SandboxError>
   readonly extractInHome: (id: string, tar: Uint8Array) => Effect.Effect<void, SandboxError>
   readonly saveSnapshot: ((id: string, name: string) => Effect.Effect<void, SandboxError>) | null
+  readonly authorizeSsh: ((id: string, publicKey: string) => Effect.Effect<SandboxSsh, SandboxError>) | null
   readonly publish: (id: string, port: number) => Effect.Effect<string, SandboxError>
   readonly nameOf: (id: string) => Effect.Effect<string, SandboxError>
   readonly serveHost: string | null
@@ -171,6 +179,20 @@ export const boatHost = (client: BoatClient): BoatHost => ({
   writeFile: (id, path, bytes) => asSandboxError(client.writeFileBytes(id, path, bytes)),
   extractInHome: (id, tar) => asSandboxError(client.putFiles(id, "~", tar)),
   saveSnapshot: (id, name) => asSandboxError(client.saveSnapshot(id, name)),
+  authorizeSsh: (id, publicKey) =>
+    Effect.gen(function* () {
+      const { state } = yield* client.getSandbox(id)
+      if (!isBoatReady(state))
+        return yield* new SandboxError({ message: `The sandbox is ${boatState(state)}. Start it, then try again.` })
+      return yield* client.authorizeSsh(id, publicKey)
+    }).pipe(
+      Effect.mapError(
+        ({ _tag, message }) =>
+          new SandboxError({
+            message: _tag === "SandboxGoneError" ? "The sandbox no longer exists on boat.dev." : message,
+          }),
+      ),
+    ),
   publish: (id, port) => asSandboxError(client.hostPort(id, port, { public: true, localhost: true })),
   nameOf: (id) => asSandboxError(client.getSandbox(id)).pipe(Effect.map((sandbox) => sandbox.name || id)),
   serveHost: "127.0.0.1",
@@ -284,6 +306,7 @@ export const instaboxHost = (client: InstaboxClient): InstaboxHost => {
           })
       }),
     saveSnapshot: null,
+    authorizeSsh: null,
     publish: (id, port) => asSandboxError(client.publish(id, port)),
     nameOf: (id) => asSandboxError(client.get(id)).pipe(Effect.map((machine) => machine.name)),
     serveHost: null,

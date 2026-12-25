@@ -162,6 +162,13 @@ const DesktopResponse = Schema.Struct({
 
 const HostResponse = Schema.Struct({ url: Schema.String })
 
+const SshKeyResponse = Schema.Struct({
+  sshUser: Schema.String,
+  machineIp: Schema.String,
+  sshEndpoint: Schema.NullOr(Schema.String),
+  hostKey: Schema.String,
+})
+
 const LimitsResponse = Schema.Struct({
   canStart: Schema.Boolean,
   currentLimits: Schema.optional(Schema.Struct({ activeSandboxes: Schema.optional(Schema.Number) })),
@@ -755,6 +762,18 @@ export const boatClient = (input: {
       Effect.map(({ url }) => url),
     )
 
+  const authorizeSsh = (id: string, publicKey: string) =>
+    jsonRequest(SshKeyResponse, "POST /sandboxes/{id}/sshkey", "POST", sandboxPath(id, "/sshkey"), {
+      sandboxId: id,
+      body: { key: publicKey },
+    }).pipe(
+      within(REQUEST_TIMEOUT_SECONDS),
+      Effect.map(({ sshUser, machineIp, sshEndpoint, hostKey }) => {
+        const [host = machineIp, port = "22"] = sshEndpoint?.split(":") ?? []
+        return { user: sshUser, host, port: Number(port), hostKey: hostKey.trim() }
+      }),
+    )
+
   const limits = () =>
     jsonRequest(LimitsResponse, "GET /limits", "GET", "/limits").pipe(
       within(REQUEST_TIMEOUT_SECONDS),
@@ -845,6 +864,7 @@ export const boatClient = (input: {
     listAll,
     writeFileBytes,
     hostPort,
+    authorizeSsh,
     limits,
     environments,
     savedSnapshots,

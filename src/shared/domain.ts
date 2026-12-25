@@ -1046,9 +1046,17 @@ export const Opener = Schema.Struct({
   id: OpenerId,
   name: Schema.String,
   opensFiles: Schema.Boolean,
+  opensRemote: Schema.Boolean,
   icon: Schema.NullOr(Schema.String),
 })
 export type Opener = typeof Opener.Type
+
+export const OpenTarget = Schema.Struct({
+  path: Schema.String,
+  kind: Schema.Literals(["folder", "file"]),
+  environmentId: Schema.NullOr(Schema.String),
+})
+export type OpenTarget = typeof OpenTarget.Type
 
 export const SidebarGroup = Schema.Struct({ id: Schema.String, name: Schema.String, collapsed: Schema.Boolean })
 export type SidebarGroup = typeof SidebarGroup.Type
@@ -1661,6 +1669,9 @@ export const NetworkAddress = Schema.Struct({
   address: Schema.String,
 })
 export type NetworkAddress = typeof NetworkAddress.Type
+
+export const SshAccess = Schema.Struct({ user: Schema.String, tailscaleAddress: Schema.NullOr(Schema.String) })
+export type SshAccess = typeof SshAccess.Type
 
 export const ResourceSample = Schema.Struct({
   at: Schema.Number,

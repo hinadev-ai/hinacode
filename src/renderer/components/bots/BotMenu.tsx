@@ -96,7 +96,7 @@ export function BotMenu({ bot, chat, open, onOpenChange, onDelete }: BotMenuProp
             <RefreshIcon aria-hidden />
             {m.bots_reset()}
           </DropdownMenuItem>
-          {environmentOf(bot) === null && <OpenWithSubmenu path={bot.rootPath} target="folder" />}
+          <OpenWithSubmenu target={{ path: bot.rootPath, kind: "folder", environmentId: environmentOf(bot) }} />
           <DropdownMenuItem onClick={() => void archive(bot)}>
             <ArchiveIcon aria-hidden />
             {m.sidebar_thread_archive()}

@@ -10,7 +10,7 @@ import { route } from "./environments/route.ts"
 import { APPLICATION_SUPPORT, importProfile, listProfiles } from "./browserProfiles.ts"
 import { askNotificationPermission, notificationPermission } from "./notificationPermission.ts"
 import type { AppServices, DesktopCalls } from "./rpc.ts"
-import { listOpeners, openWith } from "./openers.ts"
+import { listOpeners, openRemoteWith, openWith } from "./openers.ts"
 import { BROWSER_PARTITION, externalUrl, isTrustedSender } from "./security.ts"
 import { dispatchTouch, emulateTouch } from "./webviewTouch.ts"
 
@@ -92,6 +92,7 @@ const desktopCalls = (window: BrowserWindow | null, windows: SecondaryWindows, h
   },
   openers: listOpeners,
   openWith,
+  openRemoteWith,
   dragFile: (path) =>
     Effect.tryPromise({
       try: async () => {

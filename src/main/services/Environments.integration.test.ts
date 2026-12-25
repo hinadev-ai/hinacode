@@ -311,6 +311,19 @@ describe("desktop environments", () => {
     )
   })
 
+  test("knows the address its direct link reached, and refuses to open an editor on this machine instead", async () => {
+    await vi.waitFor(async () =>
+      expect(await desktop.runPromise(Environments.use((environments) => environments.directAddress(cloudId)))).toBe(
+        "127.0.0.1",
+      ),
+    )
+    const target = { path: cloudRepo, kind: "folder", environmentId: cloudId, opener: "cursor" } as const
+    expect(failure(await invoke("shell.openWith", target))).toStrictEqual({
+      tag: "NoSshRouteError",
+      message: "home-server",
+    })
+  })
+
   test("lists merge this desktop and the cloud, and new projects go where the call names", async () => {
     const local = result(await invoke("projects.create", { name: "here", rootPath: localRepo, setupScript: null }))
     const remote = result(
@@ -1267,6 +1280,9 @@ describe("desktop environments over a flaky link", () => {
 
       const read = forward("hung-direct", { method: "projects.list", payload: undefined })
       await vi.waitFor(() => expect(relay.calls).toHaveLength(1))
+      expect(
+        await desktop.runPromise(Environments.use((environments) => environments.directAddress("hung-direct"))),
+      ).toBeNull()
       relay.send({ type: "result", id: relay.calls[0]!.id, envelope: { result: [] } })
       expect(await read).toStrictEqual({ result: [] })
     } finally {

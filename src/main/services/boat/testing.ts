@@ -451,6 +451,17 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
         })
       }
 
+      if (suffix === "/sshkey" && request.method === "POST") {
+        const hasOwnAddress = jsonBody["key"] === "ssh-ed25519 own-address"
+        return sendJson(response, 200, {
+          ok: true,
+          sshUser: "user",
+          machineIp: hasOwnAddress ? "203.0.113.8" : "fdb0::43",
+          sshEndpoint: hasOwnAddress ? null : "203.0.113.7:19067",
+          hostKey: "ssh-ed25519 AAAA",
+        })
+      }
+
       if (suffix === "/host" && request.method === "POST") {
         hostBodies.push(jsonBody)
         const port = typeof jsonBody["port"] === "number" ? jsonBody["port"] : 0

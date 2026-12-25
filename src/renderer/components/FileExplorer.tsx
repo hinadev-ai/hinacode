@@ -143,7 +143,8 @@ interface FileExplorerProps {
 }
 
 export function FileExplorer({ thread, root, worktreeId }: FileExplorerProps) {
-  const onCloud = useThreadEnvironment(thread.id) !== null
+  const environmentId = useThreadEnvironment(thread.id)
+  const onCloud = environmentId !== null
   const canReveal = !onCloud && !inBrowser()
   const canDownload = onCloud && !inBrowser()
   const rootName = nameOf(root)
@@ -563,12 +564,13 @@ export function FileExplorer({ thread, root, worktreeId }: FileExplorerProps) {
                     {m.explorer_download()}
                   </DropdownMenuItem>
                 )}
-                {canReveal && (
-                  <OpenWithSubmenu
-                    path={`${root}/${selectedEntry.path}`}
-                    target={selectedEntry.kind === "dir" ? "folder" : "file"}
-                  />
-                )}
+                <OpenWithSubmenu
+                  target={{
+                    path: `${root}/${selectedEntry.path}`,
+                    kind: selectedEntry.kind === "dir" ? "folder" : "file",
+                    environmentId,
+                  }}
+                />
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={() => startNaming(root, { kind: "rename", path: selectedEntry.path })}>
                   <PencilIcon aria-hidden />

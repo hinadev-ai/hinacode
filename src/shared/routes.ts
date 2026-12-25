@@ -194,6 +194,7 @@ export const routes: Record<RpcMethod, Route> = {
   "github.review": named,
   "vm.host": named,
   "network.addresses": named,
+  "network.ssh": named,
   "system.resources": named,
   "remote.status": named,
   "remote.pairing": named,

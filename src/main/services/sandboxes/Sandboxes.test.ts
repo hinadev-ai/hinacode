@@ -384,6 +384,26 @@ describe("Sandboxes on boat", () => {
     })
   })
 
+  it("opens SSH on a running sandbox, and says why a stopped one has none", async () => {
+    await withFake(async (fake) => {
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      await runSandboxes(boatEnv(fake), (sandboxes) =>
+        Effect.gen(function* () {
+          yield* sandboxes.forThread(threadInput())
+          const id = fake.sandboxIds()[0]!
+          expect(yield* sandboxes.sshAuthorizer("not-a-sandbox")).toBeNull()
+          const authorize = (yield* sandboxes.sshAuthorizer(CLOUD_ID))!
+          fake.seedSandbox(id, "ready", { hinacode: "thread" })
+          expect(yield* authorize("ssh-ed25519 key")).toMatchObject({ host: "203.0.113.7", port: 19067 })
+          fake.seedSandbox(id, "archived", { hinacode: "thread" })
+          expect((yield* Effect.flip(authorize("ssh-ed25519 key"))).message).toBe(
+            "The sandbox is stopped. Start it, then try again.",
+          )
+        }),
+      )
+    })
+  })
+
   it("resumes a stopped sandbox and keeps its auto-stop", async () => {
     await withFake(async (fake) => {
       fake.seedSandbox("sb-old", "archived")

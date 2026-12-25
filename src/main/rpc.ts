@@ -15,6 +15,7 @@ import type {
   NotificationPermission,
   Opener,
   OpenerId,
+  OpenTarget,
   PermissionRequestOutcome,
   OpenPullRequest,
   Project,
@@ -58,6 +59,8 @@ import { botChat } from "./services/botChat.ts"
 import { newThreadOptions, newThreadProvider } from "./services/newThread.ts"
 import { Ports } from "./services/Ports.ts"
 import { networkAddresses } from "./network.ts"
+import { sshAccess, sshHostOf } from "./ssh.ts"
+import type { SshEndpoint } from "./sshConfig.ts"
 import { RemoteAccess } from "./remote/access.ts"
 import { Relay } from "./remote/relay.ts"
 import { BotConnectors } from "./services/BotConnectors.ts"
@@ -156,6 +159,11 @@ export interface DesktopCalls {
   readonly reveal: (path: string) => Effect.Effect<void>
   readonly openers: Effect.Effect<ReadonlyArray<Opener>>
   readonly openWith: (path: string, opener: OpenerId) => Effect.Effect<void, HandlerError>
+  readonly openRemoteWith: (
+    host: SshEndpoint,
+    target: Pick<OpenTarget, "path" | "kind">,
+    opener: OpenerId,
+  ) => Effect.Effect<void, HandlerError>
   readonly dragFile: (path: string) => Effect.Effect<void, HandlerError>
   readonly downloadsFolder: string
   readonly openExternal: (url: string) => Effect.Effect<void>
@@ -466,7 +474,12 @@ const handlers: Handlers = {
   "git.show": ({ root, hash }) => knownRoot(root).pipe(Effect.andThen(Git.use((git) => git.show(root, hash)))),
   "shell.reveal": ({ path }, desktop) => desktop?.reveal(path) ?? Effect.void,
   "shell.openers": (_, desktop) => desktop?.openers ?? Effect.succeed([]),
-  "shell.openWith": ({ path, opener }, desktop) => desktop?.openWith(path, opener) ?? Effect.void,
+  "shell.openWith": ({ path, kind, environmentId, opener }, desktop) => {
+    if (desktop === null) return Effect.void
+    return environmentId === null
+      ? desktop.openWith(path, opener)
+      : Effect.flatMap(sshHostOf(environmentId), (host) => desktop.openRemoteWith(host, { path, kind }, opener))
+  },
   "shell.dragFile": ({ root, path }, desktop) =>
     desktop ? localFileOf(root, path).pipe(Effect.flatMap(desktop.dragFile)) : Effect.void,
   "shell.download": ({ root, path }, desktop) =>
@@ -825,6 +838,7 @@ const handlers: Handlers = {
     AgentRunner.use((runner) => runner.listProjectCommands(projectId, provider)),
 
   "network.addresses": () => Effect.sync(() => networkAddresses()),
+  "network.ssh": () => Effect.sync(sshAccess),
   "system.resources": () =>
     Effect.gen(function* () {
       const projects = yield* Projects.use((service) => service.list)
