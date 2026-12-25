@@ -1767,8 +1767,8 @@ describe("queued messages over rpc", () => {
     expect(await invoke("threads.steer", again)).toMatchObject({
       error: { message: expect.stringContaining("Only the user can start it again") },
     })
-    const stoppedAt = (await threadOf(thread.id)).lastStop!.seq
-    expect(await invoke("threads.steer", { ...again, by: `asked:elsewhere:${stoppedAt - 1}` })).toMatchObject({
+    const stoppedAt = (await threadOf(thread.id)).lastStop!.askedAt!
+    expect(await invoke("threads.steer", { ...again, by: `asked:elsewhere:${stoppedAt}` })).toMatchObject({
       error: { message: expect.stringContaining("Only the user can start it again") },
     })
 

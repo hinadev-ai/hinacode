@@ -308,6 +308,7 @@ const make = (options: BotConnectorsOptions) =>
           ),
         )
         if (existing !== undefined) {
+          yield* threads.forgetFailures(existing.threadId)
           const messageId = yield* recordRequest(row, existing.threadId, inbound)
           const steered = yield* runner
             .steerWhen({

@@ -510,9 +510,10 @@ test("no tool changes the setting", async () => {
 const LIMIT_REACHED = expect.stringContaining("without one from the user")
 
 test("the user's answer on a question card or a scheduled message opens the limit again, an agent's does not", async () => {
-  const { project, rpc, send, useUp } = app()
+  const { project, rpc, run, send, useUp } = app()
   const shop = await project("Shop", true)
   const billing = await project("Billing", true)
+  const wroteAt = () => run(Messages.use((messages) => messages.userWroteAt(shop.chat)))
   await rpc("threads.send", { threadId: shop.chat, prompt: "Ask" })
   await expect.poll(() => held.has(shop.chat)).toBe(true)
   const answer = { requestId: `question-${shop.chat}`, answers: { q: ["Yes"] } }
@@ -520,8 +521,10 @@ test("the user's answer on a question card or a scheduled message opens the limi
   await useUp(shop, billing)
   await rpc("questions.respond", { ...answer, by: `thread:${billing.chat}` })
   await rpc("questions.respond", { ...answer, answers: {} })
+  const beforeAnswer = await wroteAt()
   expect(await send(shop.chat, billing, "Hi")).toMatchObject({ isError: true, text: LIMIT_REACHED })
   await rpc("questions.respond", answer)
+  expect(await wroteAt()).toBeGreaterThan(beforeAnswer!)
   expect((await send(shop.chat, billing, "Hi")).isError).toBe(false)
 
   await useUp(shop, billing)

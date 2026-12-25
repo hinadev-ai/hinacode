@@ -32,15 +32,22 @@ export const clearStop = (last: LastStop | null | undefined): LastStop | null =>
   return { ...kept, reason: null, ...(failures !== undefined && last.reason !== "finished" && { failures }) }
 }
 
+type Press = Pick<LastStop, "askedBy" | "askedAt">
+
+const pressOf = (last: LastStop | null): Press => ({
+  askedBy: last?.askedBy ?? null,
+  ...(last?.askedBy != null && last.askedAt !== undefined && { askedAt: last.askedAt }),
+})
+
 export const RESET = "reset"
 
 export const resetStop = (last: LastStop | null | undefined): LastStop | null =>
-  last ? { seq: last.seq, reason: null, askedBy: last.askedBy === "user" ? RESET : last.askedBy } : null
+  last ? { seq: last.seq, reason: null, ...pressOf(last), ...(last.askedBy === "user" && { askedBy: RESET }) } : null
 
 export const isStopped = ({ lastStop }: Pick<Thread, "lastStop">) => (lastStop?.askedBy ?? null) !== null
 
 export const pressedStop = ({ lastStop }: Pick<Thread, "lastStop">): number | null =>
-  lastStop?.askedBy === "user" ? lastStop.seq : null
+  lastStop?.askedBy === "user" ? (lastStop.askedAt ?? lastStop.seq) : null
 
 export const stoppedSince = (thread: Pick<Thread, "lastStop">, seen: number | null) => {
   const stop = pressedStop(thread)
@@ -59,25 +66,26 @@ const reasonFor = (status: ThreadStatus): StopReason =>
 export const nextStop = (before: Stoppable, change: StopChange, now: number): LastStop | null => {
   const last = before.lastStop ?? null
   const withFailures = (failures: number) => (failures === 0 ? {} : { failures })
-  const stopped = (reason: StopReason, askedBy: string | null = null): LastStop => ({
+  const stopped = (reason: StopReason, press: Press = pressOf(null)): LastStop => ({
     seq: Math.max((last?.seq ?? 0) + 1, now),
     reason,
-    askedBy,
+    ...press,
     ...withFailures((last?.failures ?? 0) + (reason === "failed" || reason === "interrupted" ? 1 : 0)),
   })
   const wasBusy = isThreadBusy(before.status)
-  const pressed = wasBusy || change.startsItself ? (last?.askedBy ?? null) : null
+  const pressed = pressOf(wasBusy || change.startsItself ? last : null)
 
   if (change.status === "running")
     return {
       seq: last?.seq ?? 0,
       reason: null,
-      askedBy: pressed,
+      ...pressed,
       ...withFailures(last?.reason === "finished" ? 0 : (last?.failures ?? 0)),
     }
   if (change.status === "awaiting_approval")
     return before.status === "awaiting_approval" ? last : stopped("waiting", pressed)
-  if (wasBusy) return pressed === null ? stopped(change.stop ?? reasonFor(change.status)) : stopped("stopped", pressed)
+  if (wasBusy)
+    return pressed.askedBy === null ? stopped(change.stop ?? reasonFor(change.status)) : stopped("stopped", pressed)
   if (change.stop === "failed" && stateOf(before) === "finished") return stopped("failed")
   return change.status === before.status ? last : clearStop(last)
 }
@@ -93,19 +101,23 @@ const ASKED = /^asked:.+:(\d+)$/
 
 export const askedBy = (threadId: string, wroteAt: number) => `asked:${threadId}:${wroteAt}`
 
-export const userWroteAfterStop = (
-  { status, lastStop, updatedAt }: Pick<Thread, "status" | "lastStop" | "updatedAt">,
-  wroteAt: number | null,
-) =>
-  wroteAt !== null &&
-  !(isThreadBusy(status) && isStopped({ lastStop })) &&
-  wroteAt > (lastStop ? Math.max(lastStop.seq, lastStop.askedAt ?? 0) : Date.parse(updatedAt))
+const stoppedAt = ({ lastStop, updatedAt }: Pick<Thread, "lastStop" | "updatedAt">) => {
+  if (!lastStop) return Date.parse(updatedAt)
+  return lastStop.askedBy === "user" || lastStop.askedBy === RESET ? (lastStop.askedAt ?? lastStop.seq) : lastStop.seq
+}
+
+export const userWroteAfterStop = (thread: Pick<Thread, "status" | "lastStop" | "updatedAt">, wroteAt: number | null) =>
+  wroteAt !== null && !(isThreadBusy(thread.status) && isStopped(thread)) && wroteAt > stoppedAt(thread)
+
+export const claimHolds = (thread: Pick<Thread, "status" | "lastStop" | "updatedAt">, by: string) => {
+  const wroteAt = ASKED.exec(by)?.[1]
+  return wroteAt !== undefined && userWroteAfterStop(thread, Number(wroteAt))
+}
 
 export const senderMayNotStart = (
   thread: Pick<Thread, "status" | "lastStop" | "updatedAt">,
   by: string | undefined,
 ): ReturnType<typeof agentMayNotStart> => {
   if (by === undefined || by.startsWith("app:")) return null
-  const wroteAt = ASKED.exec(by)?.[1]
-  return wroteAt !== undefined && userWroteAfterStop(thread, Number(wroteAt)) ? null : agentMayNotStart(thread)
+  return claimHolds(thread, by) ? null : agentMayNotStart(thread)
 }

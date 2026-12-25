@@ -10,7 +10,7 @@ import { compactMessage, previewTranscriptMessage, transcriptPage } from "../sha
 import { compactSubagentWork, previewSubagentWork } from "../shared/subagents.ts"
 import { currentTodos } from "../shared/todos.ts"
 import { isSwitchedOff, isWiderAccess } from "../shared/domain.ts"
-import { senderMayNotStart, stoppedSince } from "../shared/threadLifecycle.ts"
+import { claimHolds, senderMayNotStart, stoppedSince } from "../shared/threadLifecycle.ts"
 import { isUserMessageId } from "../shared/userMessageId.ts"
 import type {
   NativeNotification,
@@ -243,7 +243,7 @@ const admit = (threadId: string, by: string | undefined) =>
 
 const allowTriesAgain = (threadId: string, by: string | undefined) =>
   Effect.gen(function* () {
-    if (by !== undefined && !by.startsWith("asked:")) return
+    if (by !== undefined && !claimHolds(yield* Threads.use((threads) => threads.get(threadId)), by)) return
     yield* PullRequests.use((pullRequests) => pullRequests.resetCi(threadId))
     yield* Threads.use((threads) => threads.forgetFailures(threadId))
   })
@@ -330,6 +330,7 @@ const acceptMessage = (message: RpcRequest<"threads.deliver">) =>
     const messages = yield* Messages
     const threads = yield* Threads
     const deliveries = yield* Deliveries
+    const runner = yield* AgentRunner
     if (message.by !== undefined && isUserMessageId(id))
       return yield* new AgentError({ provider: "hinacode", message: "Only the user's own messages can have this id." })
     yield* admit(threadId, message.by)
@@ -339,8 +340,8 @@ const acceptMessage = (message: RpcRequest<"threads.deliver">) =>
       if (!message.reopen && status === "archived") return new ThreadArchivedError({ id: threadId })
       if (!message.reopen && seen !== null && !(yield* messages.hasUpTo(threadId, seen)))
         return new ThreadResetError({ id: threadId })
-      if (deliveries.isStopped(id) || stoppedSince(thread, message.stop))
-        return new ThreadStoppedError({ id: threadId })
+      const missedStop = stoppedSince(thread, message.stop) && !(yield* runner.isStopping(threadId))
+      if (deliveries.isStopped(id) || missedStop) return new ThreadStoppedError({ id: threadId })
       return isWiderAccess(accessMode, message.access) ? new ThreadAccessError({ id: threadId }) : null
     })
     const refused = yield* refusal
@@ -353,7 +354,6 @@ const acceptMessage = (message: RpcRequest<"threads.deliver">) =>
       Attachments.use((service) => service.stage(threadId, file)),
     )
     const attachments = [...message.attachments, ...staged]
-    const runner = yield* AgentRunner
     const thread = yield* threads.get(threadId)
     const busy = yield* runner.isBusy(threadId)
     const started = yield* threads.started(threadId)
@@ -797,7 +797,10 @@ const handlers: Handlers = {
       const threadId = yield* runner.askedIn(requestId)
       const isAnswered = Object.values(answers).some((given) => given.length > 0)
       if (threadId !== null && isAnswered) yield* userWrote(threadId, by)
-      return (yield* runner.respondQuestion(requestId, answers)) ? undefined : ("stale" as const)
+      const isDelivered = yield* runner.respondQuestion(requestId, answers)
+      if (isDelivered && threadId !== null && isAnswered && by === undefined)
+        yield* Messages.use((messages) => messages.userAnswered(threadId))
+      return isDelivered ? undefined : ("stale" as const)
     }),
   "secrets.respond": ({ requestId, value }) => AgentRunner.use((runner) => runner.respondSecret(requestId, value)),
   "secrets.attach": ({ threadId, name, value }) =>

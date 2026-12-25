@@ -2311,6 +2311,24 @@ layer(testLayer)("bot workers", (it) => {
     }),
   )
 
+  it.effect("userAsked does not count for what the user wrote before a Stop, also after a reset", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { b } = yield* Seeded
+      const { threadId: caller } = yield* seedBot
+      const threadId = yield* childOf(b, "Stopped, then reset")
+      const claim = callFrom(caller, "send_to_thread", { threadId, prompt: "Go on", userAsked: true })
+      yield* threads.update({ id: threadId, status: "running" })
+      yield* threads.update({ id: threadId, status: "idle" })
+      yield* userWrites(caller)
+      yield* threads.stopBeforeStart(threadId, "user")
+      yield* threads.reset(threadId)
+      expect((yield* claim).isError).toBe(true)
+      yield* userWrites(caller)
+      expect((yield* claim).isError).toBe(false)
+    }),
+  )
+
   it.effect("userAsked does not count while the Stop is still taking effect", () =>
     Effect.gen(function* () {
       const threads = yield* Threads

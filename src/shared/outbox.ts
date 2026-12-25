@@ -410,7 +410,7 @@ export class Outbox {
         if (thread.status === "archived") return failed("archived")
         if (message.seen !== null && seenOf(thread) === null) return failed("reset")
       }
-      if (stoppedSince(thread, message.stop)) return failed("stopped")
+      if (!isThreadBusy(thread.status) && stoppedSince(thread, message.stop)) return failed("stopped")
       if (isWiderAccess(thread.accessMode, message.access)) return failed("access")
       for (const source of message.files)
         attachments.push(await call(machine, "attachments.stage", { threadId, source }, threadId))

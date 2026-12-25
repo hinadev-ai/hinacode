@@ -301,6 +301,7 @@ export class AgentRunner extends Context.Service<
     readonly stop: (threadId: string) => Effect.Effect<void>
     readonly abort: (threadId: string, message: string) => Effect.Effect<void>
     readonly isBusy: (threadId: string) => Effect.Effect<boolean>
+    readonly isStopping: (threadId: string) => Effect.Effect<boolean>
     readonly release: <A, E>(threadId: string, whileIdle: Effect.Effect<A, E>) => Effect.Effect<Option.Option<A>, E>
     readonly turnEnded: (threadId: string) => Effect.Effect<void>
     readonly warm: (threadId: string) => Effect.Effect<void>
@@ -1509,9 +1510,10 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.catch((error) => Effect.logWarning("thread naming failed", error)))
 
   const saveStop = (threadId: string, by: string) =>
-    threads
-      .askStop(threadId, by)
-      .pipe(Effect.catch((error) => Effect.logWarning("could not save a pressed Stop", threadId, error)))
+    threads.askStop(threadId, by).pipe(
+      Effect.andThen(announce(threadId)),
+      Effect.catch((error) => Effect.logWarning("could not save a pressed Stop", threadId, error)),
+    )
 
   const liftStop = (threadId: string) =>
     Effect.suspend(() => {
@@ -2650,6 +2652,11 @@ const make = Effect.gen(function* () {
     stop: (threadId) => Effect.andThen(interrupt(threadId), turnEnded(threadId)),
     abort,
     isBusy: (threadId) => Effect.sync(() => isBusy(threadId)),
+    isStopping: (threadId) =>
+      Effect.sync(() => {
+        const turn = activeTurns.get(threadId)
+        return turn !== undefined && Deferred.isDoneUnsafe(turn.stop)
+      }),
     release,
     turnEnded: (threadId) => Effect.andThen(turnEnded(threadId), afterReset(threadId)),
     warm,

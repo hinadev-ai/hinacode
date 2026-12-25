@@ -839,17 +839,22 @@ const make = Effect.gen(function* () {
   const encodeLastStop = (lastStop: LastStop | null | undefined) => (lastStop ? JSON.stringify(lastStop) : null)
 
   const askStop = (id: string, by: string) =>
-    sql`
+    Effect.flatMap(
+      nowIso,
+      (now) => sql`
       UPDATE thread
-      SET last_stop = json_set(coalesce(last_stop, '{"seq":0,"reason":null,"askedBy":null}'), '$.askedBy', ${by})
-      WHERE id = ${id} AND status IN ('running', 'awaiting_approval') AND (json_extract(last_stop, '$.askedBy') IS NULL OR (${by} = 'user' AND json_extract(last_stop, '$.askedBy') <> 'user'))
-    `.pipe(Effect.asVoid, Effect.mapError(persistence("threads.askStop")))
+      SET last_stop = json_set(coalesce(last_stop, '{"seq":0,"reason":null,"askedBy":null}'),
+        '$.askedBy', ${by}, '$.askedAt', CAST(${Date.parse(now)} AS INTEGER))
+      WHERE id = ${id} AND status IN ('running', 'awaiting_approval')
+        AND (json_extract(last_stop, '$.askedBy') IS NULL OR ${by} = 'user')
+    `,
+    ).pipe(Effect.asVoid, Effect.mapError(persistence("threads.askStop")))
 
   const liftStop = (id: string) =>
     Effect.gen(function* () {
       const now = Date.parse(yield* nowIso)
       const lifted = yield* sql`
-        UPDATE thread SET last_stop = json_set(last_stop, '$.askedBy', NULL, '$.seq', CASE
+        UPDATE thread SET last_stop = json_set(json_remove(last_stop, '$.askedAt'), '$.askedBy', NULL, '$.seq', CASE
           WHEN json_extract(last_stop, '$.reason') = 'waiting'
           THEN max(json_extract(last_stop, '$.seq') + 1, CAST(${now} AS INTEGER))
           ELSE json_extract(last_stop, '$.seq') END)
@@ -887,12 +892,12 @@ const make = Effect.gen(function* () {
     yield* sql`
       UPDATE thread
       SET status = iif(json_extract(last_stop, '$.askedBy') IS NULL, 'interrupted', 'idle'), snoozed_until = NULL,
-          last_stop = json_object(
+          last_stop = json_patch(json_object(
             'seq', max(coalesce(json_extract(last_stop, '$.seq'), 0) + 1, CAST(${now} AS INTEGER)),
             'reason', iif(json_extract(last_stop, '$.askedBy') IS NULL, 'interrupted', 'stopped'),
             'askedBy', json_extract(last_stop, '$.askedBy'),
             'failures', coalesce(json_extract(last_stop, '$.failures'), 0) + (json_extract(last_stop, '$.askedBy') IS NULL)
-          )
+          ), json_object('askedAt', json_extract(last_stop, '$.askedAt')))
       WHERE status IN ('running', 'awaiting_approval')
     `
   }).pipe(Effect.mapError(persistence("threads.resetInterrupted")))

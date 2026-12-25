@@ -498,7 +498,10 @@ export const threadToolsLayer = ThreadTools.toLayer(
         const by = `thread:${caller.id}`
         const wroteAt = userAsked ? yield* messages.userWroteAt(caller.id) : null
         if (wroteAt !== null && userWroteAfterStop(target, wroteAt)) {
-          if (here) yield* threads.forgetFailures(target.id)
+          if (here) {
+            yield* pullRequests.resetCi(target.id)
+            yield* threads.forgetFailures(target.id)
+          }
           return { by: askedBy(caller.id, wroteAt) }
         }
         const refusal = whyNotRestart(target)

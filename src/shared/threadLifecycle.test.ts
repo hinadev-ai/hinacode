@@ -2,7 +2,16 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, test } from "vitest"
 import type { LastStop, ThreadStatus } from "./domain.ts"
-import { agentMayNotStart, clearStop, nextStop, stateOf, type ThreadState, transitions } from "./threadLifecycle.ts"
+import {
+  agentMayNotStart,
+  clearStop,
+  nextStop,
+  pressedStop,
+  resetStop,
+  stateOf,
+  type ThreadState,
+  transitions,
+} from "./threadLifecycle.ts"
 
 const spec = readFileSync(join(import.meta.dirname, "../../specs/ThreadLifecycle.tla"), "utf8")
 const modelled = [...(/^Transitions ==\n([\s\S]*?)\}\n/m.exec(spec)?.[1] ?? "").matchAll(/<<"(\w+)", "(\w+)">>/g)]
@@ -129,4 +138,14 @@ describe("nextStop", () => {
       askedBy: null,
     })
   })
+})
+
+test("a press of Stop keeps its own time until the user's next turn", () => {
+  const pressed = { status: "running" as const, lastStop: { ...stop(null, "user"), askedAt: 7 } }
+  const ended = { status: "idle" as const, lastStop: nextStop(pressed, { status: "idle" }, NOW) }
+  expect(ended.lastStop).toEqual({ seq: NOW, reason: "stopped", askedBy: "user", askedAt: 7 })
+  const own = nextStop(ended, { status: "running", startsItself: true }, NOW)
+  expect(pressedStop({ lastStop: own })).toBe(7)
+  expect(resetStop(ended.lastStop)).toEqual({ seq: NOW, reason: null, askedBy: "reset", askedAt: 7 })
+  expect(nextStop(ended, { status: "running" }, NOW)).toEqual({ seq: NOW, reason: null, askedBy: null })
 })
