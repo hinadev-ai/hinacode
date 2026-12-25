@@ -429,7 +429,7 @@ const withPreparingThread = async (
         Effect.andThen(Queue.offer(resolutions, { type: "approval_resolved", requestId })),
         Effect.as(decision === "deny" && note !== undefined),
       ),
-    respondQuestion: () => Effect.void,
+    respondQuestion: () => Effect.succeed(true),
   })
   try {
     const project = await domainRuntime.runPromise(

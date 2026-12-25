@@ -82,7 +82,7 @@ const provider = (id: AgentProvider["id"]): AgentProvider => ({
   steer: () => Effect.succeed(true),
   interrupt: () => Effect.void,
   respondApproval: () => Effect.succeed(false),
-  respondQuestion: () => Effect.void,
+  respondQuestion: () => Effect.succeed(true),
   setAccessMode: () => Effect.void,
 })
 
@@ -160,7 +160,7 @@ const askingProvider: AgentProvider = {
       return turn === undefined ? Effect.void : Effect.asVoid(Deferred.succeed(turn, undefined))
     }),
   respondApproval: (id, decision) => Effect.sync(() => answers.push({ id, decision }) > 0),
-  respondQuestion: (id, given) => Effect.sync(() => void answers.push({ id, given })),
+  respondQuestion: (id, given) => Effect.sync(() => answers.push({ id, given }) > 0),
 }
 
 const makeCloud = (dbPath: string) =>

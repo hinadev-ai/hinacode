@@ -79,8 +79,8 @@ export function makeQuestions<S extends QuestionSession>(
   const respond = (requestId: string, answers: QuestionAnswers) =>
     Effect.suspend(() => {
       const deferred = pending.get(requestId)
-      return deferred === undefined ? Effect.void : Deferred.succeed(deferred, answers)
-    }).pipe(Effect.asVoid)
+      return deferred === undefined ? Effect.succeed(false) : Deferred.succeed(deferred, answers)
+    })
 
   return { ask, respond }
 }

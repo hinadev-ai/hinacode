@@ -177,7 +177,11 @@ export const handleNotificationReply = async (threadId: string, reply: string, q
     const request = questions.find(({ id }) => id === questionId)
     const question = request && inlineQuestion(request)
     if (question === undefined) return keepReply(threadId, reply, m.notification_reply_stale())
-    await callPromise("questions.respond", { requestId: questionId, answers: { [question.id]: [reply] } })
+    const answer = await callPromise("questions.respond", {
+      requestId: questionId,
+      answers: { [question.id]: [reply] },
+    })
+    if (answer === "stale") keepReply(threadId, reply, m.notification_reply_stale())
   } catch (cause) {
     keepReply(threadId, reply, truncate(errorMessage(cause), MAX_DETAIL_CHARS))
   }

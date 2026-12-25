@@ -301,7 +301,7 @@ export class AgentRunner extends Context.Service<
       decision: ApprovalDecision,
       note?: string,
     ) => Effect.Effect<void, PersistenceError | NotFoundError>
-    readonly respondQuestion: (requestId: string, answers: QuestionAnswers) => Effect.Effect<void>
+    readonly respondQuestion: (requestId: string, answers: QuestionAnswers) => Effect.Effect<boolean>
     readonly requestSecret: (
       threadId: string,
       name: string,
@@ -2315,7 +2315,7 @@ const make = Effect.gen(function* () {
     respondQuestion: (requestId, answers) =>
       Effect.suspend(() => {
         const request = questions.get(requestId)
-        if (request === undefined) return Effect.void
+        if (request === undefined) return Effect.succeed(false)
         return providers[request.provider].respondQuestion(requestId, answers)
       }),
     requestSecret,

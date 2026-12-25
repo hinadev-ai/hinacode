@@ -39,7 +39,7 @@ const fakeClaude = () => {
     steer: () => Effect.succeed(true),
     interrupt: () => Effect.void,
     respondApproval: () => Effect.succeed(false),
-    respondQuestion: () => Effect.void,
+    respondQuestion: () => Effect.succeed(true),
     setAccessMode: () => Effect.void,
   })
   const layer = Layer.mergeAll(
