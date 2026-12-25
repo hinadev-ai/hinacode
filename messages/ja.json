@@ -2583,6 +2583,8 @@
   "bot_event_worker_finished": "完了",
   "bot_event_worker_waiting": "回答待ち",
   "bot_event_worker_limited": "使用量上限に到達",
+  "bot_event_worker_failed": "失敗",
+  "bot_event_worker_interrupted": "中断",
   "project_instructions_updated": "プロジェクトの指示を更新しました",
   "project_instructions_view": "表示",
   "bot_instructions_title": "指示",

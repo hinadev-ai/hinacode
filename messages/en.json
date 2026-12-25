@@ -2691,6 +2691,8 @@
   "bot_event_worker_finished": "finished",
   "bot_event_worker_waiting": "needs your answer",
   "bot_event_worker_limited": "hit its usage limit",
+  "bot_event_worker_failed": "failed",
+  "bot_event_worker_interrupted": "was interrupted",
   "project_instructions_updated": "Project instructions updated",
   "project_instructions_view": "View",
   "bot_instructions_title": "Instructions",

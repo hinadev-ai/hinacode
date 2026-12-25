@@ -76,4 +76,13 @@ export const parsePeerMessage = (text: string): PeerMessage | null => {
 
 export const peerMessageSummary = ({ body }: Pick<PeerMessage, "body">) => firstLineOf(body)
 
+const FRAME_START = /^(…?).*?without asking the user\):\s*/
+const FRAME_END = /\s*<\/peer-mes[^>]*(?:>|$)/
+const CUT_BEFORE_BODY = /^<peer-message from-project="([^"]*)/
+
+export function peerMessageSnippet(snippet: string): string {
+  const body = snippet.replace(FRAME_START, "$1").replace(FRAME_END, "")
+  return unescapeXml(CUT_BEFORE_BODY.exec(body)?.[1] ?? body)
+}
+
 export const sendsToProject = (call: { readonly name: string }) => ownToolName(call.name) === "send_to_project"

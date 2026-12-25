@@ -2673,6 +2673,8 @@
   "bot_event_worker_finished": "已完成",
   "bot_event_worker_waiting": "等待你回复",
   "bot_event_worker_limited": "已达用量上限",
+  "bot_event_worker_failed": "失败",
+  "bot_event_worker_interrupted": "已中断",
   "project_instructions_updated": "已更新项目指示",
   "project_instructions_view": "查看",
   "bot_instructions_title": "指令",
