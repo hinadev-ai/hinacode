@@ -223,7 +223,7 @@ The user is told without a new push event. `thread.pullRequests` already carries
 - **Newer machine, older coordinator.** As today.
 - **Calls from another machine.** `threads.interrupt`, `send`, `steer`, `queue` and `continue` gain an optional `by`. Without it the call counts as the user's. An older coordinator can therefore still restart a stopped thread on a newer machine, or reset its CI count, until it is updated.
 - **Message format.** One line per thread, in today's format, under a `bot-worker-` id. `MessageList.tsx:291` learns to read several lines and the new words. An older window shows the text as it is.
-- **Migration.** Two, both additive: the `thread` columns, then `worker_report`. Existing threads have no reason, so an update reports nothing from the past. The CI count needs none. #1394 and #1391 also add migrations, so numbers are picked at merge.
+- **Migration.** Two, both additive: the `thread` columns, then `worker_report`. Existing threads have no reason, so an update reports nothing from the past. The CI count needs none. #1394 has since taken 73 and #1391 adds one too, so numbers are picked at merge.
 
 ## Model
 
