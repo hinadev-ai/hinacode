@@ -30,6 +30,7 @@ const project = (id: string, repository: string, kind: Project["kind"] = "folder
   updatedAt: "2026-12-01T00:00:00.000Z",
   repository,
   linearReview: false,
+  folderIds: [],
   kind,
   actions: [],
 })

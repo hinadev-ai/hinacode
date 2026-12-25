@@ -1,6 +1,6 @@
 import { Duration, Effect, Option, Schedule, Schema } from "effect"
 import { AsyncResult, Atom } from "effect/reactivity"
-import { ProviderId } from "../../shared/agent.ts"
+import { type ModelInfo, ProviderId } from "../../shared/agent.ts"
 import type { ArtifactSnapshot } from "../../shared/artifactShare.ts"
 import {
   PushEvent,
@@ -11,7 +11,7 @@ import {
   transcriptThreadId,
 } from "../../shared/contract.ts"
 import { looksLikeDirectoryPath } from "../../shared/directoryPath.ts"
-import type { BotItem, SandboxProvider, Thread } from "../../shared/domain.ts"
+import { isProjectArchived, type SandboxProvider, type Thread } from "../../shared/domain.ts"
 import { PULL_REQUEST_REFRESH } from "../../shared/github.ts"
 import { msUntilNextReset } from "../../shared/planLimits.ts"
 import { pullRequestAttention } from "../../shared/threadStatus.ts"
@@ -114,33 +114,13 @@ export const botProjectsAtom = Atom.make((get) =>
   AsyncResult.getOrElse(get(projectsAtom), () => []).filter((project) => project.kind === "bot"),
 )
 
-type InEnvironment<T> = T & { readonly environment: EnvironmentId }
-
-export const botItemsAtom = familyOf((environment: EnvironmentId, projectId: string) =>
-  Atom.make((get) => {
-    get.addFinalizer(
-      onPushEvent(
-        (event) =>
-          ((event.type === "bot.items.changed" && event.projectId === projectId) ||
-            event.type === "environment.status" ||
-            event.type === "environments.changed") &&
-          get.refreshSelf(),
-      ),
-    )
-    return call("bots.items", { projectId }, { environment })
-  }).pipe(Atom.keepAlive),
+export const activeBotProjectsAtom = Atom.make((get) =>
+  get(botProjectsAtom).filter((project) => !isProjectArchived(project)),
 )
 
-const noItems: ReadonlyArray<BotItem> = []
+export const botIdsAtom = Atom.make((get): ReadonlySet<string> => new Set(get(botProjectsAtom).map(({ id }) => id)))
 
-export const askingBotsAtom = Atom.make((get): ReadonlySet<string> => {
-  const asking = new Set<string>()
-  for (const bot of get(botProjectsAtom)) {
-    const items = AsyncResult.getOrElse(get(botItemsAtom(bot.environmentId ?? null, bot.id)), () => noItems)
-    if (items.some((item) => item.status === "needs_you")) asking.add(bot.id)
-  }
-  return asking
-})
+type InEnvironment<T> = T & { readonly environment: EnvironmentId }
 
 const changesTodos = (threadId: string, event: RendererPushEvent) => {
   switch (event.type) {
@@ -168,12 +148,6 @@ export const threadTodosAtom = familyOf((environment: EnvironmentId, threadId: s
     get.addFinalizer(onPushEvent((event) => changesTodos(threadId, event) && get.refreshSelf()))
     return call("threads.todos", { threadId }, { environment })
   }),
-)
-
-export const answerBotAtom = Atom.fn(({ environment, ...input }: InEnvironment<RpcRequest<"bots.answer">>) =>
-  call("bots.answer", input, { environment }).pipe(
-    Effect.tap(() => Atom.refresh(botItemsAtom(environment, input.projectId))),
-  ),
 )
 
 export const botConnectorsAtom = familyOf((environment: EnvironmentId, projectId: string) =>
@@ -413,6 +387,14 @@ const isSetUp = (account: AsyncResult.AsyncResult<RpcResponse<"agents.account">,
 
 export const setUpProvidersAtom = Atom.family((environment: EnvironmentId) =>
   Atom.make((get) => ProviderId.literals.filter((provider) => isSetUp(get(accountAtom(environment, provider, null))))),
+)
+
+export const setUpModelsAtom = Atom.family((environment: EnvironmentId) =>
+  Atom.make((get) =>
+    get(setUpProvidersAtom(environment)).flatMap((provider) =>
+      AsyncResult.getOrElse(get(modelsAtom(environment, provider)), (): ReadonlyArray<ModelInfo> => []),
+    ),
+  ),
 )
 
 export const refreshAccountAtom = Atom.fn(
@@ -690,6 +672,11 @@ export const pullRequestAttentionAtom = familyOf((environment: EnvironmentId, ur
 export const pullRequestAttentionsAtom = familyOf(
   (threads: ReadonlyArray<readonly [EnvironmentId, ReadonlyArray<string>]>) =>
     Atom.make((get) => threads.map(([environment, urls]) => get(pullRequestAttentionAtom(environment, urls)))),
+)
+
+export const threadPullRequestsAtom = familyOf(
+  (threads: ReadonlyArray<readonly [EnvironmentId, ReadonlyArray<string>]>) =>
+    Atom.make((get) => threads.map(([environment, urls]) => get(pullRequestStatusesAtom(environment, urls)))),
 )
 
 const pullRequestDetailLookup = gitHubLookup(

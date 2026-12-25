@@ -1,6 +1,6 @@
 import { expect, it } from "vitest"
 import type { AgentEvent } from "./agent.ts"
-import { inboxGroup, openChecks, outcomeOf, pullRequestAttention, rowState } from "./threadStatus.ts"
+import { inboxGroup, openChecks, outcomeOf, projectGroup, pullRequestAttention, rowState } from "./threadStatus.ts"
 
 it("shows an unopened result only on an idle thread", () => {
   expect(rowState("idle", false, "completed", undefined)).toBe("unseen_completed")
@@ -21,11 +21,6 @@ it("shows background work instead of a finished turn, but not instead of a faile
   expect(rowState("idle", true, undefined, "checksFailing")).toBe("background")
   expect(rowState("idle", true, "failed", undefined)).toBe("unseen_failed")
   expect(rowState("running", true, undefined, undefined)).toBe("running")
-})
-
-it("shows a bot's open question on an idle thread ahead of its unopened result", () => {
-  expect(rowState("idle", false, "completed", "conflicting", true)).toBe("needs_you")
-  expect(rowState("running", false, undefined, undefined, true)).toBe("running")
 })
 
 const fine = { status: "open", checks: "passing", review: null, mergeable: "mergeable" } as const
@@ -70,4 +65,30 @@ it("groups a thread in the inbox by whether it settled, unless it is archived or
   expect(inboxGroup("idle", null)).toBe("ready")
   expect(inboxGroup("idle", settledAt)).toBe("settled")
   expect(inboxGroup("pr_conflicting", settledAt)).toBe("settled")
+})
+
+it("groups a project's threads by what they need, with a finished turn apart from a blocked one", () => {
+  const settledAt = "2026-11-03T00:00:00.000Z"
+  expect(projectGroup("running", null, [])).toBe("working")
+  expect(projectGroup("background", settledAt, [])).toBe("working")
+  expect(projectGroup("awaiting_approval", null, [])).toBe("needsYou")
+  expect(projectGroup("limited", null, [])).toBe("needsYou")
+  expect(projectGroup("pr_checksFailing", null, [])).toBe("needsYou")
+  expect(projectGroup("unseen_completed", null, [])).toBe("finished")
+  expect(projectGroup("idle", null, [])).toBe("finished")
+  expect(projectGroup("interrupted", settledAt, [])).toBe("settled")
+})
+
+it("puts a finished thread up for review while it has an open pull request that needs no fix", () => {
+  const settledAt = "2026-11-03T00:00:00.000Z"
+  const open = { status: "open", checks: "pending", review: null, mergeable: "mergeable" } as const
+  const merged = { ...open, status: "merged" } as const
+  expect(projectGroup("idle", null, [open])).toBe("review")
+  expect(projectGroup("unseen_completed", null, [merged, open])).toBe("review")
+  expect(projectGroup("running", null, [open])).toBe("working")
+  expect(projectGroup("awaiting_approval", null, [open])).toBe("needsYou")
+  expect(projectGroup("unseen_completed", null, [{ ...open, checks: "failing" }])).toBe("needsYou")
+  expect(projectGroup("idle", null, [{ ...open, status: "draft" }])).toBe("finished")
+  expect(projectGroup("idle", null, [merged, undefined])).toBe("finished")
+  expect(projectGroup("idle", settledAt, [open])).toBe("settled")
 })

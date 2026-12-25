@@ -30,7 +30,6 @@ const splitDotClass = (state: RowState): string => {
     case "running":
     case "background":
       return "animate-working-dot bg-working motion-reduce:animate-none"
-    case "needs_you":
     case "awaiting_approval":
     case "interrupted":
     case "limited":

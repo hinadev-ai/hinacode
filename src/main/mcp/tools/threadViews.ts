@@ -96,9 +96,11 @@ export const renderMetadata = (thread: Thread, pullRequestUrls: ReadonlyArray<st
     "</metadata>",
   ].join("\n")
 
+import type { MachinePowerState } from "./threadReach.ts"
+
 export type Place =
   | { readonly here: true; readonly project?: string }
-  | { readonly here: false; readonly machine: MachineRef | undefined }
+  | { readonly here: false; readonly machine: MachineRef | undefined; readonly power?: MachinePowerState | undefined }
 type MachineRef = Pick<Machine, "id" | "name">
 export const HERE: Place = { here: true }
 
@@ -113,6 +115,13 @@ export const renderEnvironment = (worktree: Worktree | null, place: Place) =>
           place.machine === undefined
             ? "machine: another one, so its paths are not on this machine"
             : `machine: ${place.machine.name} (${place.machine.id}), not this one, so its paths are not here`,
+          ...(place.power === undefined
+            ? []
+            : [
+                place.power === "sleeping"
+                  ? "power: sleeping (cached snapshot; reading did not wake the sandbox; send_to_thread wakes it)"
+                  : `power: ${place.power}`,
+              ]),
         ]),
     ...(worktree === null
       ? ["workspace: project root"]
@@ -141,7 +150,7 @@ export const ListLimit = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum
 
 export const ThreadListScope = Schema.Literals(["mine", "all"]).annotate({
   description:
-    "`mine` (default) lists this project's threads and workers you started. `all` (bot threads only) lists threads across all of the user's projects, on this machine and the others.",
+    "`mine` (default) lists this project's threads and the ones you started. `all`, only in a project's conversation, lists every thread in its folders, on this machine and the others.",
 })
 export type ThreadListScope = typeof ThreadListScope.Type
 

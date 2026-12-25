@@ -9,7 +9,7 @@ import { Deferred, Effect, Layer, ManagedRuntime, Schema, Stream } from "effect"
 import { SqlClient } from "effect/sql"
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest"
 import { type AgentEvent, unlistedModel } from "../../shared/agent.ts"
-import { isThreadBusy, type ExperimentalSettings } from "../../shared/domain.ts"
+import { isThreadBusy, threadAuthor, type ExperimentalSettings } from "../../shared/domain.ts"
 import { RPC_CHANNEL } from "../../shared/channels.ts"
 import {
   PushEvent,
@@ -607,8 +607,12 @@ describe("a bot with threads on another machine", () => {
   let secondBot = ""
 
   beforeAll(async () => {
-    const first = result(await invoke("projects.createBot", { name: "Conductor", purpose: "" }))
-    const second = result(await invoke("projects.createBot", { name: "Other", purpose: "" }, cloudId))
+    const first = result(
+      await invoke("projects.createBot", { name: "Conductor", purpose: "", folderIds: [desktopProject] }),
+    )
+    const second = result(
+      await invoke("projects.createBot", { name: "Other", purpose: "", folderIds: [cloudProject] }, cloudId),
+    )
     bot = result(await invoke("threads.draft", { projectId: first.id })).id
     secondBot = result(await invoke("threads.draft", { projectId: second.id })).id
   })
@@ -686,12 +690,35 @@ describe("a bot with threads on another machine", () => {
     await cloud.runPromise(Threads.use((threads) => threads.remove(worker)))
   })
 
-  test("links one to an item, and refuses a thread no machine has", async () => {
-    const saved = await callAs(desktop, bot, "save_bot_item", { title: "Cloud work", targetThreadId: cloudThread })
-    expect(saved.isError).toBe(false)
-    expect((await callAs(desktop, bot, "list_bot_items")).text).toContain(cloudThread)
-    const unknown = await callAs(desktop, bot, "save_bot_item", { title: "Nothing", targetThreadId: "nowhere" })
-    expect(unknown).toEqual({ isError: true, text: "Thread nowhere does not exist." })
+  test("wakes the desktop coordinator when a worker it started on another machine ends its turn", async () => {
+    const { projectId: ownerProjectId } = await desktop.runPromise(Threads.use((threads) => threads.get(bot)))
+    const worker = result(
+      await invoke("threads.create", {
+        projectId: cloudProject,
+        title: "Remote wakeup",
+        createdBy: threadAuthor(bot),
+        ownerProjectId,
+      }),
+    ).id
+    try {
+      const sent = await callAs(desktop, bot, "send_to_thread", {
+        threadId: worker,
+        prompt: "Finish the task",
+      })
+      expect(sent.isError).toBe(false)
+
+      await vi.waitFor(async () => {
+        const messages = await desktop.runPromise(Messages.use((store) => store.list(bot)))
+        const texts = messages
+          .filter((message) => message.role === "user")
+          .map((message) => message.parts.map((part) => (part.type === "text" ? part.text : "")).join(""))
+        expect(
+          texts.some((text) => text.includes(`@thread:${worker} "Remote wakeup" (on cloud) ended its turn.`)),
+        ).toBe(true)
+      })
+    } finally {
+      await cloud.runPromise(Threads.use((threads) => threads.remove(worker)))
+    }
   })
 
   test("on a cloud renames a desktop thread through the hub, but cannot change its access", async () => {

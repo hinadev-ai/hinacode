@@ -16,6 +16,7 @@ import {
   type Thread,
   Timestamp,
   type WorkspaceChoice,
+  projectOnHold,
 } from "../../../shared/domain.ts"
 import { AgentRunner } from "../AgentRunner.ts"
 import { botChat } from "../botChat.ts"
@@ -50,12 +51,16 @@ export interface UpdateRoutine extends Partial<Omit<RoutineInput, "projectId">> 
 
 type Failure = PersistenceError | NotFoundError | RoutineError
 
+export interface CreateRoutineInput extends RoutineInput {
+  readonly ownerProjectId?: string | null | undefined
+}
+
 export class Routines extends Context.Service<
   Routines,
   {
     readonly list: Effect.Effect<ReadonlyArray<Routine>, PersistenceError>
     readonly get: (id: string) => Effect.Effect<Routine, PersistenceError | NotFoundError>
-    readonly create: (input: RoutineInput) => Effect.Effect<Routine, Failure>
+    readonly create: (input: CreateRoutineInput) => Effect.Effect<Routine, Failure>
     readonly update: (input: UpdateRoutine) => Effect.Effect<Routine, Failure>
     readonly remove: (id: string) => Effect.Effect<void, PersistenceError>
     readonly run: (
@@ -75,6 +80,7 @@ export class Routines extends Context.Service<
 const RoutineRow = Schema.Struct({
   id: Schema.String,
   projectId: Schema.String,
+  ownerProjectId: Schema.NullOr(Schema.String),
   name: Schema.String,
   enabled: Schema.BooleanFromBit,
   prompt: Schema.String,
@@ -322,6 +328,7 @@ const make = Effect.gen(function* () {
         model: yield* modelFor(routine),
         effort: routine.effort,
         createdBy: routineAuthor(routine.id),
+        ownerProjectId: routine.ownerProjectId,
       })
       yield* events.publish({ type: "thread.updated", thread })
       yield* sql`UPDATE routine_run SET thread_id = ${thread.id} WHERE id = ${runId}`
@@ -361,6 +368,22 @@ const make = Effect.gen(function* () {
 
   const startRun = (routine: RoutineRow, source: RoutineRunSource, payload: string | null, eventKey: string | null) =>
     Effect.gen(function* () {
+      const project = yield* projects
+        .get(routine.projectId)
+        .pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
+      const hold = project === null ? null : projectOnHold(project)
+      if (source !== "manual" && hold !== null) {
+        return yield* recordSkip(routine, source, eventKey, `Project "${project?.name}" is ${hold}.`)
+      }
+      if (source !== "manual" && routine.ownerProjectId !== null) {
+        const owner = yield* projects
+          .get(routine.ownerProjectId)
+          .pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
+        const ownerHold = owner === null ? null : projectOnHold(owner)
+        if (ownerHold !== null) {
+          return yield* recordSkip(routine, source, eventKey, `Project "${owner?.name}" is ${ownerHold}.`)
+        }
+      }
       const claimed = yield* insertRun({ routineId: routine.id, source, eventKey, payload, status: "started" }).pipe(
         Effect.map(Option.some),
         Effect.catchIf(isUniqueViolation, () => Effect.succeedNone),
@@ -498,7 +521,7 @@ const make = Effect.gen(function* () {
 
   const write = (row: RoutineRow, operation: string) => encodeRow(row).pipe(Effect.mapError(persistence(operation)))
 
-  const create = (input: RoutineInput) =>
+  const create = (input: CreateRoutineInput) =>
     Effect.gen(function* () {
       yield* validate(input)
       yield* projects.get(input.projectId)
@@ -515,6 +538,7 @@ const make = Effect.gen(function* () {
       const row: RoutineRow = {
         ...input,
         id: randomUUID(),
+        ownerProjectId: input.ownerProjectId ?? null,
         name: input.name.trim(),
         model: input.model.trim(),
         nextRunAt: nextRunAfter(input, now),

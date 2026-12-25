@@ -43,7 +43,7 @@ const settingsPages: ReadonlyArray<SettingsPage> = [
     scope: "app",
     label: m.settings_general,
     icon: SettingsIcon,
-    keywords: [m.settings_language, m.settings_version],
+    keywords: [m.settings_language],
   },
   {
     id: "appearance",

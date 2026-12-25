@@ -17,6 +17,7 @@ const project: Project = {
   createdAt: "1970-01-01T00:00:00.000Z",
   updatedAt: "1970-01-01T00:00:00.000Z",
   linearReview: false,
+  folderIds: [],
   kind: "folder",
   actions: [],
 }

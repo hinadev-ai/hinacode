@@ -377,6 +377,7 @@ export interface RunTurnInput {
   readonly home: AccountHome | null
   readonly mcpServer: McpConnection
   readonly instructions: string
+  readonly coordinator?: boolean | undefined
   readonly unreadablePaths: ReadonlyArray<string>
   readonly onOpen?: Effect.Effect<void>
 }
@@ -466,6 +467,10 @@ export const isVmHandOverTool = (name: string) => ownToolName(name) === VM_HAND_
 export const isCreateThreadTool = (name: string) => ownToolName(name) === CREATE_THREAD_TOOL
 
 export const createdThreadId = (result: string) => /^Created thread ([\w-]+)/.exec(result)?.[1] ?? null
+
+const WRITE_PROJECT_NOTE_TOOL = "write_project_note"
+
+export const isWriteProjectNoteTool = (name: string) => ownToolName(name) === WRITE_PROJECT_NOTE_TOOL
 
 const SAVE_ROUTINE_TOOL = "save_routine"
 

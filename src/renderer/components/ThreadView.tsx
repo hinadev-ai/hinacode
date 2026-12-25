@@ -37,6 +37,7 @@ import { FindBar } from "./FindBar.tsx"
 import { FindPatternContext } from "./FindHighlight.tsx"
 import { EmptyThread, MessageList } from "./MessageList.tsx"
 import { QuestionRequestCard } from "./QuestionCard.tsx"
+import { ProjectBar } from "./bots/ProjectBar.tsx"
 import { RaceBar } from "./RaceBar.tsx"
 import { SecretRequestCard } from "./SecretRequestCard.tsx"
 import { SubagentTranscript, useSubagentLabel } from "./SubagentView.tsx"
@@ -50,7 +51,7 @@ import { WorktreePreparation } from "./WorktreePreparation.tsx"
 import { Badge } from "./ui/badge.tsx"
 import { Button } from "./ui/button.tsx"
 import { projectName } from "../lib/projectName.ts"
-import { ChevronDownIcon, RobotIcon } from "@hinacode/icons"
+import { ChevronDownIcon, StackIcon } from "@hinacode/icons"
 
 const FIND_DEBOUNCE_MS = 100
 const FloatingDevice = lazy(() => import("./sidePanel/devices/FloatingDevice.tsx"))
@@ -100,6 +101,7 @@ export function ThreadView({ thread, agent, actions, overlay, headerClassName }:
         <ThreadBreadcrumb thread={thread} agent={agent} />
         <div className="ms-auto flex shrink-0 items-center gap-2 empty:hidden">{actions}</div>
       </header>
+      {agent === undefined && <ProjectBar thread={thread} />}
       {agent === undefined && <RaceBar thread={thread} />}
       <div
         ref={regionRef}
@@ -170,7 +172,7 @@ function ThreadBreadcrumb({ thread, agent }: { thread: Thread; agent: string | u
       <ol className="flex min-w-0 items-center gap-1.5 text-sm">
         {project?.kind === "bot" ? (
           <li className="grid size-8 shrink-0 place-items-center rounded-lg bg-sidebar-accent text-sidebar-foreground">
-            <RobotIcon aria-hidden className="size-5" />
+            <StackIcon aria-hidden className="size-5" />
           </li>
         ) : (
           <li title={providerLabel[thread.provider]()} className="flex shrink-0">

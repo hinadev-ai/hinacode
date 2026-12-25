@@ -84,7 +84,11 @@ function ActivityTab({ view, threadId, chord, selected, focusable, panelId }: Ac
             aria-selected={selected}
             aria-controls={selected ? panelId : undefined}
             tabIndex={focusable ? 0 : -1}
-            onClick={() => useUi.getState().toggleView(threadId, view.id, { focus: view.id === "sidechat" })}
+            onClick={() => {
+              const { showView, toggleSidePanel } = useUi.getState()
+              if (selected) toggleSidePanel()
+              else showView(threadId, view.id, { focus: view.id === "sidechat" })
+            }}
             className={cn(
               "relative flex size-9 items-center justify-center rounded-md text-muted-foreground pressable outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
               selected && "bg-muted text-foreground",

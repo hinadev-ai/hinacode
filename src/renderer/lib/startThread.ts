@@ -21,13 +21,17 @@ export async function startThread(
   project: Project,
   navigate: ReturnType<typeof useNavigate>,
   target?: NonNullable<Draft["workspace"]> | "new-tab",
+  ownerProjectId?: string,
 ) {
   try {
-    const draft = await callPromise("threads.draft", { projectId: project.id })
+    const draft = await callPromise("threads.draft", {
+      projectId: project.id,
+      ...(ownerProjectId === undefined ? {} : { ownerProjectId }),
+    })
     useThreads.getState().upsert(draft)
     if (target && target !== "new-tab") useDrafts.getState().setWorkspace(draft.id, target)
     else await pickRememberedWorkspace(draft, project)
-    if (target === "new-tab" && project.kind !== "bot") useWorkspaceTabs.getState().open(threadTab(draft.id))
+    if (target === "new-tab") useWorkspaceTabs.getState().open(threadTab(draft.id))
     await navigate({ to: "/thread/$threadId", params: { threadId: draft.id } })
     useUi.getState().requestComposerFocus()
   } catch (cause) {

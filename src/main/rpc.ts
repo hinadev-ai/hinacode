@@ -38,7 +38,7 @@ import { ArtifactInspector } from "./services/ArtifactInspector.ts"
 import { Artifacts } from "./services/Artifacts.ts"
 import { Attachments } from "./services/Attachments.ts"
 import { Browser } from "./services/Browser.ts"
-import { UnknownRootError } from "./services/errors.ts"
+import { NotFoundError, UnknownRootError } from "./services/errors.ts"
 import { ClientSettings } from "./services/ClientSettings.ts"
 import { Placement } from "./services/sandboxes/Placement.ts"
 import { Sandboxes } from "./services/sandboxes/Sandboxes.ts"
@@ -64,7 +64,6 @@ import type { SshEndpoint } from "./sshConfig.ts"
 import { RemoteAccess } from "./remote/access.ts"
 import { Relay } from "./remote/relay.ts"
 import { BotConnectors } from "./services/BotConnectors.ts"
-import { BotItems } from "./services/BotItems.ts"
 import { Bots } from "./services/Bots.ts"
 import { Projects } from "./services/Projects.ts"
 import { PullRequestGuides } from "./services/PullRequestGuides.ts"
@@ -88,7 +87,6 @@ import { Worktrees } from "./services/Worktrees.ts"
 export type AppServices =
   | AgentAccounts
   | Bots
-  | BotItems
   | BotConnectors
   | AppConnections
   | Sandboxes
@@ -190,6 +188,7 @@ type Handlers = {
 const rememberNewThreadOptions = (thread: Thread) =>
   Effect.gen(function* () {
     if (yield* Threads.use((threads) => threads.started(thread.id))) return
+    if ((yield* Projects.use((projects) => projects.get(thread.projectId))).kind === "bot") return
     const settings = yield* Settings.use((service) => service.get)
     const provider = thread.provider
     yield* Settings.use((service) =>
@@ -293,7 +292,18 @@ const handlers: Handlers = {
 
   "threads.list": () => Threads.use((threads) => threads.list),
   "threads.sidechats": () => Threads.use((threads) => threads.sidechats),
-  "threads.create": ({ projectId, title, provider: chosenProvider, model, effort, accessMode, worktree, createdBy }) =>
+  "threads.create": ({
+    projectId,
+    title,
+    provider: chosenProvider,
+    model,
+    effort,
+    accessMode,
+    worktree,
+    createdBy,
+    ownerProjectId,
+    projectBrief,
+  }) =>
     Effect.gen(function* () {
       yield* Placement.use((placement) => placement.requireMemory(projectId))
       const provider = chosenProvider ?? (yield* newThreadProvider)
@@ -309,25 +319,41 @@ const handlers: Handlers = {
           accessMode,
           worktree,
           createdBy,
+          ownerProjectId,
+          projectBrief,
         }),
       )
       yield* Events.use((events) => events.publish({ type: "thread.updated", thread }))
       return thread
     }),
-  "threads.draft": ({ projectId }) =>
+  "threads.draft": ({ projectId, ownerProjectId, projectBrief }) =>
     Effect.gen(function* () {
       const project = yield* Projects.use((projects) => projects.get(projectId))
       if (project.kind === "bot") return yield* botChat(project)
+      const owner =
+        typeof ownerProjectId === "string"
+          ? yield* Projects.use((projects) => projects.get(ownerProjectId)).pipe(
+              Effect.catchTag("NotFoundError", () => Effect.succeed(null)),
+            )
+          : null
       const provider = yield* newThreadProvider
-      const options = yield* newThreadOptions(provider)
+      const options = owner?.threadModel ?? { provider, ...(yield* newThreadOptions(provider)) }
       const thread = yield* Threads.use((threads) =>
-        threads.draft({ projectId, title: randomName(), provider, ...options }),
+        threads.draft({ projectId, title: randomName(), ...options, ownerProjectId, projectBrief }),
       )
       yield* Events.use((events) => events.publish({ type: "thread.updated", thread }))
       return thread
     }),
   "threads.update": (input) =>
     Effect.gen(function* () {
+      if (input.ownerProjectId !== undefined && input.ownerProjectId !== null) {
+        const owner = yield* Projects.use((projects) => projects.get(input.ownerProjectId!)).pipe(
+          Effect.catchTag("NotFoundError", () => Effect.succeed(null)),
+        )
+        if (owner !== null && owner.kind !== "bot") {
+          return yield* new NotFoundError({ entity: "project", id: input.ownerProjectId })
+        }
+      }
       const { provider: switchTo } = input
       const thread =
         switchTo === undefined
@@ -767,8 +793,6 @@ const handlers: Handlers = {
   "dialog.pickFiles": (_, desktop) => desktop?.pickFiles ?? Effect.succeed([]),
 
   "routines.list": () => Routines.use((routines) => routines.list),
-  "bots.items": ({ projectId }) => BotItems.use((items) => items.list(projectId, { all: true })),
-  "bots.answer": (input) => BotItems.use((items) => items.answer(input)),
   "bots.connectors": ({ projectId }) => BotConnectors.use((connectors) => connectors.list(projectId)),
   "bots.connect": (input) => BotConnectors.use((connectors) => connectors.connect(input)),
   "bots.disconnect": (input) => BotConnectors.use((connectors) => connectors.disconnect(input)),

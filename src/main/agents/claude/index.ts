@@ -105,6 +105,22 @@ const isEffortLevel = (effort: string | null): effort is EffortLevel =>
 const ULTRATHINK = "ultrathink"
 const ULTRACODE = "ultracode"
 
+export const COORDINATOR_DISALLOWED_TOOLS: ReadonlyArray<string> = [
+  "Bash",
+  "PowerShell",
+  "Edit",
+  "Write",
+  "NotebookEdit",
+  "Read",
+  "Glob",
+  "Grep",
+  "LSP",
+  "EnterWorktree",
+  "ExitWorktree",
+  "Agent",
+]
+const COORDINATOR_DISALLOWED_SET = new Set(COORDINATOR_DISALLOWED_TOOLS)
+
 const effortLevelOf = (effort: string | null): EffortLevel | null =>
   effort === ULTRACODE ? "xhigh" : isEffortLevel(effort) ? effort : null
 
@@ -154,6 +170,7 @@ interface Session extends MapState, ApprovalSession {
   effort: string | null
   fastMode: boolean
   readonly instructions: PinnedInstructions
+  readonly coordinator: boolean
   readonly autoCompactTokens: number | null
   readonly launch: Readonly<Record<string, string>>
   readonly settingsFile: string
@@ -752,6 +769,7 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
           ...(input.effort === ULTRACODE && { ultracode: true }),
           ...readDenials(input.unreadablePaths),
         })
+        const coordinator = Boolean(input.coordinator)
         const handle = yield* Effect.try({
           try: () =>
             query({
@@ -763,6 +781,7 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
                 cwd: input.cwd,
                 model: input.model,
                 ...(effort === null ? {} : { effort }),
+                ...(coordinator ? { disallowedTools: [...COORDINATOR_DISALLOWED_TOOLS] } : {}),
                 settings: settingsFile,
                 ...(resume === undefined ? {} : { resume }),
                 ...(input.forkAt !== null && { forkSession: true, resumeSessionAt: input.forkAt }),
@@ -774,10 +793,18 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
                 allowDangerouslySkipPermissions: true,
                 thinking: { type: "adaptive", display: "summarized" },
                 agentProgressSummaries: true,
-                canUseTool: (toolName, toolInput, options) =>
-                  toolName === QUESTION_TOOL
+                canUseTool: (toolName, toolInput, options) => {
+                  if (coordinator && COORDINATOR_DISALLOWED_SET.has(toolName)) {
+                    return Promise.resolve({
+                      behavior: "deny" as const,
+                      message:
+                        "Coordinator sessions cannot run shell commands or access repository files directly. Dispatch a worker thread with create_thread, or use read_project_note / write_project_note for project notes.",
+                    })
+                  }
+                  return toolName === QUESTION_TOOL
                     ? questions.ask(session, toolInput, options)
-                    : approvals.ask(session, toolName, toolInput, options),
+                    : approvals.ask(session, toolName, toolInput, options)
+                },
                 mcpServers: { hinacode: hinacodeMcpServer(input.mcpServer) },
                 abortController: abort,
                 // FIXME: the SDK keeps a stderr tail only for a CLI it spawns itself
@@ -808,6 +835,7 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
           effort: input.effort,
           fastMode: input.fastMode,
           instructions,
+          coordinator,
           autoCompactTokens: input.autoCompactTokens,
           launch,
           settingsFile,
@@ -878,6 +906,7 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
           if (
             sameContext(existing, input) &&
             sameLaunch(existing.launch, launch) &&
+            existing.coordinator === Boolean(input.coordinator) &&
             existing.autoCompactTokens === input.autoCompactTokens
           )
             return claim(existing)

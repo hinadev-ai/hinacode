@@ -5,7 +5,7 @@ import { TinyVm } from "../../services/tinyVm/TinyVm.ts"
 import * as PendingCalls from "../pendingCalls.ts"
 import { AgentTools, agentToolsLayer } from "./agents.ts"
 import { registerArtifactTools } from "./artifacts.ts"
-import { BotItemTools, botItemToolsLayer } from "./botItems.ts"
+import { ProjectTools, projectToolsLayer } from "./projects.ts"
 import { DeviceTools, deviceToolsLayer } from "./devices.ts"
 import { LinearTools, linearToolsLayer } from "./linear.ts"
 import { PullRequestTools, pullRequestToolsLayer } from "./pullRequests.ts"
@@ -27,7 +27,7 @@ export const layer = Layer.effectDiscard(
       Toolkit.merge(
         SecretTools,
         ThreadTools,
-        BotItemTools,
+        ProjectTools,
         AgentTools,
         ReviewTools,
         PullRequestTools,
@@ -53,7 +53,7 @@ export const layer = Layer.effectDiscard(
     Layer.mergeAll(
       secretToolsLayer,
       threadToolsLayer,
-      botItemToolsLayer,
+      projectToolsLayer,
       agentToolsLayer,
       reviewToolsLayer,
       pullRequestToolsLayer,

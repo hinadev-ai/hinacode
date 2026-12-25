@@ -9,11 +9,11 @@ hinacode ships as a downloaded app, and main moves fast. Today a developer has t
 ## User flow
 
 1. The developer installs HinaCode once from the DMG on this repository's GitHub releases page.
-2. While hinacode runs, it checks for a newer release at launch and every four hours, and downloads it in the background. Nothing on screen changes while that happens.
-3. Once the zip downloads, Settings, General offers `Restart to update`. An updater error clears readiness and hides the button.
+2. While hinacode runs, it checks for a newer release at launch and every four hours, and downloads it in the background. Only the update icon in the sidebar footer changes while that happens.
+3. Once the zip downloads, the icon gets a green dot, and its card offers `Restart to update`. An updater error clears readiness and hides the button.
 4. Clicking it quits hinacode, swaps in the new version and relaunches. Running turns get the same five-second quit window as a normal quit.
 5. If the developer ignores the button, the update installs the next time they quit hinacode.
-6. Settings, General shows the running version and what the updater is doing. `Check for updates` checks right away, and becomes `Restart to update` once a release has downloaded.
+6. Hovering the icon shows the running version. Clicking it, or running `Check for updates`, opens the card and checks right away. If the check fails, the card says why and offers `Retry`.
 
 ## Design
 

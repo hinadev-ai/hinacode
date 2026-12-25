@@ -34,6 +34,7 @@ const sidePanelViewIds = [
   "sidechat",
   "artifacts",
   "bot",
+  "context",
 ] as const
 export type SidePanelViewId = (typeof sidePanelViewIds)[number]
 
@@ -144,11 +145,13 @@ export interface UiState {
   readonly pickerRequest: { readonly picker: ComposerPicker; readonly inSidechat: boolean } | null
   readonly addProjectOpen: boolean
   readonly resourcesOpen: boolean
+  readonly updateOpen: boolean
   readonly usageOpen: boolean
   readonly shortcutsOpen: boolean
   readonly shortcutsOpenCount: number
   readonly snoozeThreadId: string | null
   readonly importSessionProjectId: string | null
+  readonly projectSettingsId: string | null
   readonly addProjectEnvironment: EnvironmentId
   readonly findThreadId: string | null
   readonly findQuery: string
@@ -180,10 +183,12 @@ export interface UiState {
   readonly requestPicker: (picker: ComposerPicker) => void
   readonly setAddProjectOpen: (open: boolean, environment?: EnvironmentId) => void
   readonly setResourcesOpen: (open: boolean) => void
+  readonly setUpdateOpen: (open: boolean) => void
   readonly setUsageOpen: (open: boolean) => void
   readonly setShortcutsOpen: (open: boolean) => void
   readonly setSnoozeThreadId: (threadId: string | null) => void
   readonly setImportSessionProjectId: (projectId: string | null) => void
+  readonly setProjectSettingsId: (projectId: string | null) => void
   readonly openFind: (threadId: string, query?: string, messageId?: string) => void
   readonly closeFind: () => void
   readonly setFindQuery: (query: string) => void
@@ -289,12 +294,14 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
   pickerRequest: null,
   addProjectOpen: false,
   resourcesOpen: false,
+  updateOpen: false,
   usageOpen: false,
   shortcutsOpen: false,
   shortcutsOpenCount: 0,
   addProjectEnvironment: null,
   snoozeThreadId: null,
   importSessionProjectId: null,
+  projectSettingsId: null,
   findThreadId: null,
   findQuery: "",
   findMessageId: null,
@@ -353,7 +360,7 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
   showView: (threadId, view, options) =>
     set((state) => ({
       sidePanelViews: { ...state.sidePanelViews, [threadId]: view },
-      lastSidePanelView: view === "browser" || view === "bot" ? state.lastSidePanelView : view,
+      lastSidePanelView: view === "browser" || view === "bot" || view === "context" ? state.lastSidePanelView : view,
       viewFocusRequest: options?.focus ? view : null,
       ...showPanel(),
     })),
@@ -377,6 +384,7 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
     set({ addProjectOpen, addProjectEnvironment: environment })
   },
   setResourcesOpen: (resourcesOpen) => set({ resourcesOpen, ...(resourcesOpen && revealSidebar()) }),
+  setUpdateOpen: (updateOpen) => set({ updateOpen, ...(updateOpen && revealSidebar()) }),
   setUsageOpen: (usageOpen) => set({ usageOpen, ...(usageOpen && revealSidebar()) }),
   setShortcutsOpen: (shortcutsOpen) => {
     if (shortcutsOpen) rememberOpener()
@@ -390,6 +398,10 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
     set({ snoozeThreadId })
   },
   setImportSessionProjectId: (importSessionProjectId) => set({ importSessionProjectId }),
+  setProjectSettingsId: (projectSettingsId) => {
+    if (projectSettingsId !== null) rememberOpener()
+    set({ projectSettingsId })
+  },
   openFind: (threadId, query, messageId) =>
     set((state) => ({
       findThreadId: threadId,

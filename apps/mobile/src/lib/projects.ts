@@ -1,7 +1,7 @@
 import type { Project, ProjectKind, Thread } from "@shared/domain.ts"
 import type { IconName } from "@/components/icon"
 
-export const projectKindIcon: Record<ProjectKind, IconName> = { folder: "Folder", chats: "Chat", bot: "Robot" }
+export const projectKindIcon: Record<ProjectKind, IconName> = { folder: "Folder", chats: "Chat", bot: "Stack" }
 
 export const baseName = (path: string) => path.trim().split(/[\\/]/).filter(Boolean).at(-1) ?? ""
 

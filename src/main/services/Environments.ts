@@ -116,6 +116,7 @@ export class Environments extends Context.Service<
     readonly owner: (entity: Entity, id: string) => string | undefined
     readonly answerAsks: (answer: (call: ForwardedCall) => Effect.Effect<RpcEnvelope<unknown>>) => Effect.Effect<void>
     readonly hook: (hooks: CloudHooks) => Effect.Effect<void>
+    readonly onPush: (listener: (environmentId: string, event: PushEvent) => Effect.Effect<void>) => Effect.Effect<void>
   }
 >()("hinacode/Environments") {}
 
@@ -544,6 +545,7 @@ const make = Effect.gen(function* () {
   let nextCallId = 1
   let answer: (call: ForwardedCall) => Effect.Effect<RpcEnvelope<unknown>> = () => Effect.succeed(notAnswering)
   let hooks: CloudHooks = { pushed: () => Effect.void, answered: () => Effect.void, offlineMutation: () => Effect.void }
+  const pushListeners: Array<(environmentId: string, event: PushEvent) => Effect.Effect<void>> = []
   const now = () => clock.currentTimeMillisUnsafe()
   const nowIso = () => new Date(now()).toISOString()
 
@@ -579,7 +581,9 @@ const make = Effect.gen(function* () {
       cloud.approval = approval
       cloud.refusal = refusal
       if (same) return Effect.void
-      return events.publish({ type: "environment.status", id: cloud.environment.id, status })
+      const event: PushEvent = { type: "environment.status", id: cloud.environment.id, status }
+      for (const listener of pushListeners) runFork(listener(cloud.environment.id, event))
+      return events.publish(event)
     })
 
   const setPower = (id: string, power: MachinePower | null) =>
@@ -803,6 +807,7 @@ const make = Effect.gen(function* () {
                 case "event":
                   learnFromPush(owners, id, frame.event)
                   runFork(hooks.pushed(id, frame.event))
+                  for (const listener of pushListeners) runFork(listener(id, frame.event))
                   return runFork(windows.send(stampPush(frame.event, id)))
                 case "ask":
                   return runFork(
@@ -1367,6 +1372,10 @@ const make = Effect.gen(function* () {
     hook: (next) =>
       Effect.sync(() => {
         hooks = next
+      }),
+    onPush: (listener) =>
+      Effect.sync(() => {
+        pushListeners.push(listener)
       }),
   })
 })

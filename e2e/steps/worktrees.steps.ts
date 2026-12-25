@@ -135,7 +135,7 @@ Then("the diff of {string} shows {string}", async ({ app }, file: string, text: 
 
 Then("the worktree is removed from disk but its branch is kept", async ({ app, repo }) => {
   const panel = await threadView(app.page, "Details")
-  await expect(panel.getByText("The worktree was removed. New runs use the project root.")).toBeVisible()
+  await expect(panel.getByText("The worktree was removed. New runs use the folder itself.")).toBeVisible()
   const { path, branch } = await openWorktree(app.page)
   await expect.poll(() => existsSync(path)).toBe(false)
   expect(gitWorktrees(repo)).not.toContain(`worktree ${path}`)

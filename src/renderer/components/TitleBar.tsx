@@ -5,7 +5,6 @@ import { m } from "../paraglide/messages.js"
 import { inBrowser } from "../lib/runtime.ts"
 import { useUi } from "../stores/ui.ts"
 import { cn } from "../lib/utils.ts"
-import { BotsLink } from "./bots/BotNavigation.tsx"
 import { ChordKeys } from "./ChordKeys.tsx"
 import { Button } from "./ui/button.tsx"
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
@@ -56,7 +55,6 @@ export function TitleBar({
           {chord && <ChordKeys chord={chord} />}
         </TooltipContent>
       </Tooltip>
-      {compact && <BotsLink />}
     </header>
   )
 }

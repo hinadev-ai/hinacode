@@ -232,7 +232,12 @@ const make = Effect.gen(function* () {
   const subagentChanges = yield* Queue.unbounded<SubagentChange>()
   const loadedThreads = new Map<
     string,
-    { readonly autoCompactTokens: number | null; readonly instructions: string; readonly sandboxed: boolean }
+    {
+      readonly autoCompactTokens: number | null
+      readonly instructions: string
+      readonly sandboxed: boolean
+      readonly coordinator: boolean
+    }
   >()
   const loadedSessions = new Map<string, { readonly client: CodexClient; readonly codexThreadId: string }>()
   const terminalsByThread = new Map<string, Terminals>()
@@ -547,7 +552,8 @@ const make = Effect.gen(function* () {
           )
 
           const userSandbox = input.accessMode === "full" ? null : yield* readSandboxConfig(client, input.cwd)
-          const access = threadAccess(input.accessMode, input.unreadablePaths, userSandbox)
+          const coordinator = Boolean(input.coordinator)
+          const access = threadAccess(input.accessMode, input.unreadablePaths, userSandbox, coordinator)
           const overrides = {
             cwd: input.cwd,
             model: input.model,
@@ -572,7 +578,9 @@ const make = Effect.gen(function* () {
           const sandboxed = access.config !== undefined
           const reloads =
             loaded !== undefined &&
-            (loaded.autoCompactTokens !== input.autoCompactTokens || loaded.sandboxed !== sandboxed)
+            (loaded.autoCompactTokens !== input.autoCompactTokens ||
+              loaded.sandboxed !== sandboxed ||
+              loaded.coordinator !== coordinator)
           if (resumed !== null && reloads) {
             // FIXME: Codex ignores thread/resume config for a thread it has loaded
             yield* client.request("thread/unsubscribe", { threadId: resumed })
@@ -608,6 +616,7 @@ const make = Effect.gen(function* () {
             autoCompactTokens: input.autoCompactTokens,
             instructions: input.instructions,
             sandboxed,
+            coordinator,
           })
           loadedSessions.set(input.threadId, { client, codexThreadId: thread.id })
           yield* emit({ type: "session_bound", providerSessionId: thread.id })
@@ -623,7 +632,7 @@ const make = Effect.gen(function* () {
               cwd: input.cwd,
               ...(input.effort === null ? {} : { effort: input.effort }),
               serviceTier: input.fastMode ? FAST_SERVICE_TIER : null,
-              ...turnAccess(input.accessMode, sandbox),
+              ...turnAccess(input.accessMode, sandbox, coordinator),
             }
             const { turn } = yield* client.request<TurnStartResponse>("turn/start", turnStart)
             return turn.id

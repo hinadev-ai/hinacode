@@ -16,16 +16,18 @@ const approvalPolicies: Record<AccessMode, AskForApproval> = {
   full: "never",
 }
 
-const sandboxPolicy = (accessMode: AccessMode): SandboxPolicy =>
-  accessMode === "full"
-    ? { type: "dangerFullAccess" }
-    : {
-        type: "workspaceWrite",
-        writableRoots: [],
-        networkAccess: false,
-        excludeTmpdirEnvVar: false,
-        excludeSlashTmp: false,
-      }
+const sandboxPolicy = (accessMode: AccessMode, coordinator: boolean): SandboxPolicy =>
+  coordinator
+    ? { type: "readOnly", networkAccess: false }
+    : accessMode === "full"
+      ? { type: "dangerFullAccess" }
+      : {
+          type: "workspaceWrite",
+          writableRoots: [],
+          networkAccess: false,
+          excludeTmpdirEnvVar: false,
+          excludeSlashTmp: false,
+        }
 
 type ThreadAccess = Pick<ThreadStartParams, "approvalPolicy" | "sandbox"> & {
   readonly config?: {
@@ -56,19 +58,22 @@ export const threadAccess = (
   accessMode: AccessMode,
   unreadablePaths: ReadonlyArray<string>,
   userSandbox: SandboxConfig | null,
+  coordinator = false,
 ): ThreadAccess =>
-  accessMode === "full"
-    ? { approvalPolicy: approvalPolicies.full, sandbox: "danger-full-access" }
-    : {
-        approvalPolicy: approvalPolicies[accessMode],
-        config: {
-          default_permissions: PERMISSION_PROFILE,
-          permissions: { [PERMISSION_PROFILE]: permissionProfile(unreadablePaths, userSandbox) },
-        },
-      }
+  coordinator
+    ? { approvalPolicy: approvalPolicies[accessMode], sandbox: "read-only" }
+    : accessMode === "full"
+      ? { approvalPolicy: approvalPolicies.full, sandbox: "danger-full-access" }
+      : {
+          approvalPolicy: approvalPolicies[accessMode],
+          config: {
+            default_permissions: PERMISSION_PROFILE,
+            permissions: { [PERMISSION_PROFILE]: permissionProfile(unreadablePaths, userSandbox) },
+          },
+        }
 
-export const turnAccess = (accessMode: AccessMode, current: SandboxPolicy) => {
-  const wanted = sandboxPolicy(accessMode)
+export const turnAccess = (accessMode: AccessMode, current: SandboxPolicy, coordinator = false) => {
+  const wanted = sandboxPolicy(accessMode, coordinator)
   return {
     approvalPolicy: approvalPolicies[accessMode],
     // FIXME: a replaced sandbox policy drops the user's sandbox_workspace_write config

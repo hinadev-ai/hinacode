@@ -92,5 +92,5 @@ test("a chat keeps its folder out of view and still offers to reveal it", async 
 
   await expect.element(page.getByRole("button", { name: "Show in folder" })).toBeVisible()
   expect(page.getByText("/data/hinacode/chats", { exact: false }).elements()).toEqual([])
-  expect(page.getByText("Runs in the project root").elements()).toEqual([])
+  expect(page.getByText("Runs in the folder itself").elements()).toEqual([])
 })
