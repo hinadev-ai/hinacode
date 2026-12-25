@@ -898,11 +898,7 @@ const make = Effect.gen(function* () {
             : input.ownerProjectId !== undefined
               ? null
               : (current.projectBrief ?? null),
-        lastStop: nextStop(
-          current,
-          { status: input.status ?? current.status, stop: input.stop },
-          Date.parse(now),
-        ),
+        lastStop: nextStop(current, { status: input.status ?? current.status, stop: input.stop }, Date.parse(now)),
         updatedAt: arranges && !reopening ? current.updatedAt : now,
       }
       const from = stateOf(current)
