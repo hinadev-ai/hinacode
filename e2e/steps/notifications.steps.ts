@@ -110,6 +110,26 @@ When("I click the notification for {string}", async ({ app, names }, title: stri
   await app.clickNativeNotification(names.of(title))
 })
 
+Given("the app keeps running without a window", ({ $test }) => {
+  $test.skip(process.platform !== "darwin", "Only macOS keeps the app running and takes inline replies")
+})
+
+When("I close every window", async ({ app }) => {
+  await app.closeWindows()
+})
+
+When("I reply {string} to the notification for {string}", async ({ app, names }, reply: string, title: string) => {
+  await app.replyOpeningWindow(names.of(title), reply)
+})
+
+Then("the composer holds {string}", async ({ app }, text: string) => {
+  await expect(app.page.getByLabel("Message", { exact: true })).toHaveText(text)
+})
+
+Then("a desktop notification for {string} was shown", async ({ app, names }, title: string) => {
+  await expect.poll(() => captured(app)).toContainEqual(expect.objectContaining({ title: names.of(title) }))
+})
+
 When("I turn off the setting {string}", async ({ app }, label: string) => {
   const toggle = app.page.getByRole("switch", { name: label, exact: true })
   await toggle.click()
