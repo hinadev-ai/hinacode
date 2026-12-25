@@ -191,7 +191,12 @@ const syncTabIntoUniver = (sheet: FWorksheet, tab: SheetTab, current: SheetTab |
   if (xSplit !== freeze.xSplit || ySplit !== freeze.ySplit) sheet.setFreeze(freeze)
 }
 
-const readBook = (book: FWorkbook) => fromUniverWorkbookData(book.save(), book.getActiveSheet()?.getSheetId())
+const readBook = (book: FWorkbook) =>
+  fromUniverWorkbookData(
+    book.save(),
+    (sheetId, row, column) => book.getSheetBySheetId(sheetId)?.getRange(row, column).getFormula(),
+    book.getActiveSheet()?.getSheetId(),
+  )
 
 const syncBookIntoUniver = (
   book: FWorkbook,
