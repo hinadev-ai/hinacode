@@ -183,7 +183,7 @@ export const ThreadTools = Toolkit.make(
   }),
   McpTool.make("read_thread", {
     description:
-      "Read another thread, of any project on this machine or of this project on another of the user's machines: its status, agent, model, account, usage limit, scheduled messages, active todos, workspace, linked pull requests, pending approvals/questions/secrets (with request_id and question_id), and latest messages.",
+      "Read another thread, of any project on this machine or of this project on another of the user's machines: its status, agent, model, account, usage limit, scheduled messages, active todos, workspace, linked pull requests, pending approvals/questions/secrets (with request_id and question_id), and latest messages. Consecutive tool calls share one line that marks only the ones not done, and edited files are relative to its workspace.",
     parameters: Schema.Struct({
       threadId: AnyThreadId,
       limit: Schema.optionalKey(ReadLimit),
@@ -478,11 +478,12 @@ export const threadToolsLayer = ThreadTools.toLayer(
         const { thread: target, place } = yield* locate(targetId, "anyProject")
         if (!place.here) return yield* readRemoteThread(peers, target, place, limit)
         const { worktreeId } = target
-        const [transcript, worktree, links] = yield* Effect.all([
+        const [transcript, worktree, project, links] = yield* Effect.all([
           runner.transcript(targetId),
           worktreeId === null
             ? Effect.succeed(null)
             : worktrees.get(worktreeId).pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null))),
+          projects.get(target.projectId),
           pullRequests.list(targetId),
         ])
         return renderThread({
@@ -490,6 +491,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
           place,
           transcript,
           worktree,
+          project,
           pullRequestUrls: links.map((link) => link.url),
           limit,
         })
