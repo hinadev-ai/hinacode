@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { dirname, relative, resolve } from "node:path"
 import { Clock, Effect, FileSystem, Schema } from "effect"
 import { Toolkit } from "effect/ai"
-import { isStopped } from "../../../shared/threadLifecycle.ts"
+import { agentMayNotStart } from "../../../shared/threadLifecycle.ts"
 import { INSTRUCTIONS_FILE, isProjectArchived, MEMORY_FILE, projectOnHold } from "../../../shared/domain.ts"
 import { AgentRunner } from "../../services/AgentRunner.ts"
 import { botChat } from "../../services/botChat.ts"
@@ -204,12 +204,15 @@ export const projectToolsLayer = ProjectTools.toLayer(
           recent.push(now)
           recentPeerSends.set(pairKey, recent)
           const chat = yield* botChat(target).pipe(Effect.provide(chatContext))
-          if (isStopped(chat)) {
-            return yield* Effect.fail({
-              message: `The user stopped the conversation of "${target.name}", so no message was delivered.`,
-            })
-          }
-          yield* runner.steerWhen({
+          const waits = Effect.map(
+            threads.get(chat.id),
+            (current) => current.status === "interrupted" || agentMayNotStart(current) !== null,
+          )
+          const refused = Effect.fail({
+            message: `The conversation of "${target.name}" was stopped, interrupted or keeps failing, and waits for the user, so no message was delivered.`,
+          })
+          if (yield* waits) return yield* refused
+          const isDelivered = yield* runner.steerWhen({
             threadId: chat.id,
             text: peerMessageFrame({
               fromProjectName: sourceProject.name,
@@ -219,8 +222,11 @@ export const projectToolsLayer = ProjectTools.toLayer(
             }),
             attachments: [],
             messageId: `peer-msg-${randomUUID()}`,
-            when: Effect.succeed(true),
+            when: Effect.map(waits, (isWaiting) => !isWaiting).pipe(
+              Effect.catchTag("NotFoundError", () => Effect.succeed(false)),
+            ),
           })
+          if (!isDelivered) return yield* refused
           return `Delivered peer message to project "${target.name}" (@thread:${chat.id}).`
         }).pipe(Effect.mapError((error) => ({ message: "message" in error ? error.message : String(error) }))),
     })

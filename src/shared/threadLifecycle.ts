@@ -37,6 +37,7 @@ export const isStopped = ({ status, lastStop }: Stoppable) => status === "idle" 
 export interface StopChange {
   readonly status: ThreadStatus
   readonly stop?: StopReason | undefined
+  readonly startsItself?: boolean | undefined
 }
 
 const reasonFor = (status: ThreadStatus): StopReason =>
@@ -52,7 +53,7 @@ export const nextStop = (before: Stoppable, change: StopChange, now: number): La
     ...withFailures((last?.failures ?? 0) + (reason === "failed" || reason === "interrupted" ? 1 : 0)),
   })
   const wasBusy = isThreadBusy(before.status)
-  const pressed = wasBusy ? (last?.askedBy ?? null) : null
+  const pressed = wasBusy || change.startsItself ? (last?.askedBy ?? null) : null
 
   if (change.status === "running")
     return {

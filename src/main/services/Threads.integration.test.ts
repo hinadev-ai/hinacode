@@ -143,6 +143,7 @@ describe("Threads", () => {
       })
       const cut = yield* running
       const pressed = yield* running
+      yield* threads.askStop(pressed, "thread:early")
       yield* threads.askStop(pressed, "user")
       yield* threads.askStop(pressed, "thread:late")
 

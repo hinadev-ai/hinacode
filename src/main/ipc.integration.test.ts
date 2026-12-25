@@ -1642,6 +1642,10 @@ describe("queued messages over rpc", () => {
     heldTurn.resolve()
     await expect.poll(async () => (await threadOf(thread.id)).status).toBe("idle")
     expect(await userTexts(thread.id)).toStrictEqual(["simulate a held turn"])
+    const again = { threadId: thread.id, text: "go on", by: "thread:elsewhere" }
+    expect(await invoke("threads.steer", again)).toMatchObject({
+      error: { message: expect.stringContaining("Only the user can start it again") },
+    })
 
     const [queued] = (await threadOf(thread.id)).queue
     expect(result(await invoke("threads.unqueue", { threadId: thread.id, id: queued!.id }))).toMatchObject({

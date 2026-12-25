@@ -99,6 +99,13 @@ StartTurn(w) ==
                            !.byUser = FALSE, !.cut = 0])
   /\ ThreadOnly
 
+\* AgentRunner.ts startWake.
+StartsItself(w) ==
+  /\ Runs(w) /\ ~Busy(row[w]) /\ turns[w] < MaxTurns
+  /\ turns' = [turns EXCEPT ![w] = @ + 1]
+  /\ Put(w, [row[w] EXCEPT !.status = "running", !.stop = "none", !.settled = FALSE, !.cut = 0])
+  /\ ThreadOnly
+
 Finish(w) ==
   /\ Runs(w) /\ Busy(row[w])
   /\ Put(w, Stopped(row[w], "idle", "finished", 0))
@@ -321,7 +328,7 @@ MarkSent ==
 
 Next ==
   \/ \E w \in Workers :
-       StartTurn(w) \/ Finish(w) \/ Fail(w) \/ HitLimit(w) \/ Ask(w) \/ Answer(w) \/ PressStop(w) \/ Settle(w)
+       StartTurn(w) \/ StartsItself(w) \/ Finish(w) \/ Fail(w) \/ HitLimit(w) \/ Ask(w) \/ Answer(w) \/ PressStop(w) \/ Settle(w)
   \/ Crash \/ Quit \/ Start \/ RemoteRestart
   \/ UserWrites \/ UserStopsCoordinator \/ CoordinatorLimited \/ CoordinatorRests \/ Pause \/ Resume \/ Drop \/ Reconnect
   \/ Look \/ Send \/ MarkSent

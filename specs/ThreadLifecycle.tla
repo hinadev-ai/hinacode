@@ -92,6 +92,14 @@ PromoteDraft ==
 
 Send == StartWork({"draft", "idle", "interrupted", "limited"})
 
+\* AgentRunner.ts startWake: the agent opens a turn by itself, for example when a background shell ends. The user did
+\* not write, so a pressed Stop stays.
+StartsItself ==
+  /\ status \in {"idle", "interrupted", "limited"}
+  /\ status' = "running" /\ settled' = FALSE /\ snoozed' = FALSE
+  /\ stop' = "none"
+  /\ UNCHANGED <<pinned, asked>>
+
 \* rpc.ts threads.send unarchives an archived thread first.
 SendToArchived == StartWork({"archived"})
 
@@ -201,7 +209,7 @@ Unpin ==
   /\ UNCHANGED <<status, settled, snoozed, stop, asked>>
 
 Next ==
-  \/ PromoteDraft \/ Send \/ SendToArchived \/ Delete
+  \/ PromoteDraft \/ Send \/ StartsItself \/ SendToArchived \/ Delete
   \/ PressStop \/ TurnEnds \/ TurnFails \/ FailsLate \/ TurnLimited \/ Interrupted
   \/ BackToIdle \/ AskApproval \/ ResolveApproval
   \/ SettleByHand \/ SweepSettles \/ Reopen \/ Archive \/ Unarchive

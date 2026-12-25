@@ -1968,6 +1968,29 @@ layer(testLayer)("bot workers", (it) => {
     }),
   )
 
+  it.effect("send_to_project leaves a conversation alone that waits for its user", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const [first, second] = [yield* seedBot, yield* seedBot]
+      const turn = (status: "idle" | "interrupted" | "limited", stop?: "failed") =>
+        Effect.andThen(
+          threads.update({ id: second.threadId, status: "running" }),
+          threads.update({ id: second.threadId, status, stop }),
+        )
+      const send = callFrom(first.threadId, "send_to_project", { projectId: second.projectId, message: "Hello" })
+      yield* turn("interrupted")
+      expect((yield* send).text).toContain("waits for the user")
+      yield* turn("idle", "failed")
+      yield* turn("idle", "failed")
+      expect((yield* send).text).toContain("waits for the user")
+      yield* threads.forgetFailures(second.threadId)
+      yield* threads.update({ id: second.threadId, status: "running" })
+      yield* threads.askStop(second.threadId, "user")
+      yield* threads.update({ id: second.threadId, status: "limited" })
+      expect((yield* send).text).toContain("waits for the user")
+    }),
+  )
+
   it.effect("removing a thread from its project clears project brief and revokes coordinator access", () =>
     Effect.gen(function* () {
       const threads = yield* Threads

@@ -4,6 +4,7 @@ import { availableUpdates, installUpdate } from "./agents/updates.ts"
 import { binaryStatuses } from "./agents/binary.ts"
 import { bindKey, keyFor, probe } from "./agents/magpie/gateway.ts"
 import { probe as probeSakana } from "./agents/sakana/client.ts"
+import { agentMayNotStart } from "../shared/threadLifecycle.ts"
 import { MAGPIE_KEY_SECRET, SAKANA_KEY_SECRET } from "../shared/providers.ts"
 import { AgentError } from "./agents/provider.ts"
 import { compactMessage, previewTranscriptMessage, transcriptPage } from "../shared/compactTranscript.ts"
@@ -213,13 +214,22 @@ const rememberWorkspaceMode = (threadId: string, mode: WorkspaceChoice["mode"]) 
       : Effect.void
   })
 
-const giveTriesBack = (threadId: string, by: string | undefined) =>
+const admit = (threadId: string, by: string | undefined) =>
   by === undefined
     ? Effect.andThen(
         PullRequests.use((pullRequests) => pullRequests.resetCi(threadId)),
         Threads.use((threads) => threads.forgetFailures(threadId)),
       )
-    : Effect.void
+    : by.startsWith("thread:")
+      ? Effect.gen(function* () {
+          const thread = yield* Threads.use((threads) => threads.get(threadId))
+          if (agentMayNotStart(thread) !== null)
+            return yield* new AgentError({
+              provider: thread.provider,
+              message: "The user stopped this thread, or it keeps failing. Only the user can start it again.",
+            })
+        })
+      : Effect.void
 
 const knownRoot = (root: string) =>
   Effect.gen(function* () {
@@ -405,7 +415,7 @@ const handlers: Handlers = {
   "threads.resumeAtReset": ({ id, enabled }) => AgentRunner.use((runner) => runner.resumeAtReset(id, enabled)),
   "threads.continue": ({ threadId, by }) =>
     Effect.andThen(
-      giveTriesBack(threadId, by),
+      admit(threadId, by),
       AgentRunner.use((runner) => runner.continueInterrupted(threadId)),
     ),
   "threads.switchAccount": ({ id, accountId, resend }) =>
@@ -631,7 +641,7 @@ const handlers: Handlers = {
   "threads.toolOutput": (input) => AgentRunner.use((runner) => runner.toolOutput(input)),
   "threads.send": ({ threadId, prompt, attachments = [], workspace, by }) =>
     Effect.gen(function* () {
-      yield* giveTriesBack(threadId, by)
+      yield* admit(threadId, by)
       const remember = yield* rememberWorkspaceMode(threadId, workspace?.mode ?? "local")
       const current = yield* Threads.use((threads) => threads.get(threadId))
       yield* Placement.use((placement) => placement.admitDraft(current))
@@ -645,18 +655,18 @@ const handlers: Handlers = {
   "threads.place": (input) => Placement.use((placement) => placement.place(input)),
   "threads.steer": ({ threadId, text, attachments = [], by }) =>
     Effect.andThen(
-      giveTriesBack(threadId, by),
+      admit(threadId, by),
       AgentRunner.use((runner) => runner.steer(threadId, text, attachments)),
     ),
   "threads.queue": ({ threadId, text, attachments = [], by }) =>
     Effect.andThen(
-      giveTriesBack(threadId, by),
+      admit(threadId, by),
       AgentRunner.use((runner) => runner.queue(threadId, text, attachments)),
     ),
   "threads.unqueue": ({ threadId, id }) => AgentRunner.use((runner) => runner.unqueue(threadId, id)),
   "threads.schedule": ({ threadId, text, attachments = [], workspace, sendAt }) =>
     Effect.andThen(
-      giveTriesBack(threadId, undefined),
+      admit(threadId, undefined),
       AgentRunner.use((runner) => runner.schedule({ threadId, text, attachments, workspace, sendAt })),
     ),
   "threads.reschedule": ({ threadId, id, sendAt }) =>

@@ -20,7 +20,7 @@ import {
   Stream,
 } from "effect"
 import { SqlClient } from "effect/sql"
-import { agentMayNotStart } from "../../shared/threadLifecycle.ts"
+import { agentMayNotStart, isStopped } from "../../shared/threadLifecycle.ts"
 import { type RpcResponse, type TranscriptPush, transcriptThreadId } from "../../shared/contract.ts"
 import type {
   AccountHome,
@@ -1404,6 +1404,12 @@ const make = Effect.gen(function* () {
       .askStop(threadId, by, options)
       .pipe(Effect.catch((error) => Effect.logWarning("could not save a pressed Stop", threadId, error)))
 
+  const announce = (threadId: string) =>
+    threads.get(threadId).pipe(
+      Effect.flatMap((thread) => push.publish({ type: "thread.updated", thread })),
+      Effect.ignore,
+    )
+
   const startTurn = (
     threadId: string,
     prompt: string,
@@ -1549,7 +1555,7 @@ const make = Effect.gen(function* () {
         Effect.onError(() => {
           const sending = pendingSends.get(threadId)
           return sending?.stop === stop && sending.askedBy !== undefined
-            ? saveStop(threadId, sending.askedBy, { starting: true })
+            ? Effect.andThen(saveStop(threadId, sending.askedBy, { starting: true }), announce(threadId))
             : Effect.void
         }),
         Effect.ensuring(
@@ -2066,7 +2072,7 @@ const make = Effect.gen(function* () {
           const { cwd } = yield* activeWorkspace(threadId)
           const assistant = openAssistantMessage(threadId, yield* nowIso)
           yield* insertMessage(assistant)
-          yield* updateThread({ id: threadId, status: "running" })
+          yield* updateThread({ id: threadId, status: "running", startsItself: true })
           return makeTurn(thread, source, cwd, home, assistant, Deferred.makeUnsafe<void>())
         }).pipe(worktrees.exclusive, exclusive(threadId))
         if (turn === null) return
@@ -2101,7 +2107,12 @@ const make = Effect.gen(function* () {
 
   const canReportSubagent = (threadId: string, provider: ProviderId) =>
     threads.get(threadId).pipe(
-      Effect.map((thread) => thread.provider === provider && (thread.status === "idle" || thread.status === "running")),
+      Effect.map(
+        (thread) =>
+          thread.provider === provider &&
+          (thread.status === "idle" || thread.status === "running") &&
+          !isStopped(thread),
+      ),
       Effect.catchTag("NotFoundError", () => Effect.succeed(false)),
     )
 
@@ -2232,7 +2243,7 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const starting = pendingSends.get(threadId)
       if (activeTurns.has(threadId)) yield* saveStop(threadId, by)
-      else if (starting !== undefined) starting.askedBy ??= by
+      else if (starting !== undefined) starting.askedBy = by === "user" ? by : (starting.askedBy ?? by)
       yield* stopBackgroundWork(threadId)
       const turn = activeTurns.get(threadId)
       if (turn !== undefined) return yield* turn.interrupt()

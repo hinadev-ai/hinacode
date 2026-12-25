@@ -129,6 +129,7 @@ export interface UpdateThread {
   readonly accessMode?: AccessMode | undefined
   readonly status?: ThreadStatus | undefined
   readonly stop?: StopReason | undefined
+  readonly startsItself?: boolean | undefined
   readonly usageLimit?: UsageLimit | null | undefined
   readonly sortIndex?: number | undefined
   readonly pinned?: boolean | undefined
@@ -185,7 +186,7 @@ export class Threads extends Context.Service<
     readonly askStop: (
       id: string,
       by: string,
-      options?: { readonly starting: boolean },
+      options?: { readonly starting?: boolean },
     ) => Effect.Effect<void, PersistenceError>
     readonly forgetFailures: (id: string) => Effect.Effect<void, PersistenceError>
     readonly update: (input: UpdateThread) => Effect.Effect<Thread, PersistenceError | NotFoundError>
@@ -823,11 +824,11 @@ const make = Effect.gen(function* () {
 
   const encodeLastStop = (lastStop: LastStop | null | undefined) => (lastStop ? JSON.stringify(lastStop) : null)
 
-  const askStop = (id: string, by: string, { starting } = { starting: false }) =>
+  const askStop = (id: string, by: string, { starting = false }: { readonly starting?: boolean } = {}) =>
     sql`
       UPDATE thread
       SET last_stop = json_set(coalesce(last_stop, '{"seq":0,"reason":null,"askedBy":null}'), '$.askedBy', ${by})
-      WHERE id = ${id} AND (${starting ? 1 : 0} OR (status IN ('running', 'awaiting_approval') AND json_extract(last_stop, '$.askedBy') IS NULL))
+      WHERE id = ${id} AND (${starting ? 1 : 0} OR (status IN ('running', 'awaiting_approval') AND (json_extract(last_stop, '$.askedBy') IS NULL OR (${by} = 'user' AND json_extract(last_stop, '$.askedBy') <> 'user'))))
     `.pipe(Effect.asVoid, Effect.mapError(persistence("threads.askStop")))
 
   const forgetFailures = (id: string) =>
@@ -860,7 +861,11 @@ const make = Effect.gen(function* () {
       const arranges = onlyArranges(input)
       const settling = input.settled === true
       const reopening = input.settled === false
-      const lastStop = nextStop(current, { status: input.status ?? current.status, stop: input.stop }, Date.parse(now))
+      const lastStop = nextStop(
+        current,
+        { status: input.status ?? current.status, stop: input.stop, startsItself: input.startsItself },
+        Date.parse(now),
+      )
       const status = input.status ?? current.status
       const next: Thread = {
         ...current,

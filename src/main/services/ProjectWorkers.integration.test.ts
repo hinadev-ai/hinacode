@@ -324,6 +324,7 @@ layer(appLayer, { excludeTestServices: true })("ProjectWorkers", (it) => {
       yield* sql`INSERT INTO worker_report ${sql.insert({
         threadId: worker,
         projectId: owner.projectId,
+        authorId: owner.threadId,
         environmentId: null,
         stopSeq: lastStop!.seq,
         line: "claimed line",
@@ -334,6 +335,55 @@ layer(appLayer, { excludeTestServices: true })("ProjectWorkers", (it) => {
       yield* quiet
       yield* Queue.offer(held, undefined)
       expect((yield* Queue.take(delivered)).text).toContain("claimed line")
+      yield* quiet
+    }),
+  )
+
+  it.effect("tells each conversation of a project about its own threads, and Stop on one holds only that one", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const first = yield* seedBot
+      const { id: secondId } = yield* threads.create({
+        projectId: first.projectId,
+        title: "From Slack",
+        provider: "claude",
+        model: "claude-model",
+      })
+      const second = { projectId: first.projectId, threadId: secondId }
+      const [ofFirst, ofSecond] = [yield* startWorker(first), yield* startWorker(second)]
+      yield* runWorker(ofFirst)
+      const wake = yield* Queue.take(delivered)
+      expect(wake.threadId).toBe(first.threadId)
+      yield* quiet
+
+      yield* stopConversation(first.threadId)
+      yield* runWorker(ofFirst)
+      yield* runWorker(ofSecond)
+      const other = yield* Queue.take(delivered)
+      expect(other.threadId).toBe(secondId)
+      expect(other.text).not.toContain(ofFirst)
+      yield* quiet
+    }),
+  )
+
+  it.effect("a turn the agent opens by itself does not lift the user's Stop", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const owner = yield* seedBot
+      const [ended, stopped] = [yield* startWorker(owner), yield* startWorker(owner)]
+      yield* stopConversation(owner.threadId)
+      yield* runWorker(ended)
+      yield* threads.update({ id: owner.threadId, status: "running", startsItself: true })
+      yield* threads.update({ id: owner.threadId, status: "idle" })
+      yield* quiet
+      yield* stopConversation(stopped)
+      yield* threads.update({ id: stopped, status: "running", startsItself: true })
+      yield* threads.update({ id: stopped, status: "idle" })
+      yield* threads.update({ id: owner.threadId, status: "running" })
+      yield* threads.update({ id: owner.threadId, status: "idle" })
+      const { text } = yield* Queue.take(delivered)
+      expect(text).toContain(ended)
+      expect(text).not.toContain(stopped)
       yield* quiet
     }),
   )
@@ -590,6 +640,7 @@ describe("ProjectWorkers with another machine", () => {
         yield* sql`INSERT INTO worker_report ${sql.insert({
           threadId: "r1",
           projectId: owner.projectId,
+          authorId: owner.threadId,
           environmentId: "m1",
           stopSeq: 5,
           line: '[HinaCode] @thread:r1 "Remote work" (on boat) failed.',
@@ -616,6 +667,7 @@ describe("ProjectWorkers with another machine", () => {
         yield* sql`INSERT INTO worker_report ${sql.insert({
           threadId: "r1",
           projectId: owner.projectId,
+          authorId: owner.threadId,
           environmentId: "m1",
           stopSeq: 5,
           line: "claimed line",
@@ -628,6 +680,23 @@ describe("ProjectWorkers with another machine", () => {
       }),
     ),
   )
+
+  test("an older machine's thread that keeps waiting is told once, until it works again", () =>
+    onBoat((boat) =>
+      Effect.gen(function* () {
+        const owner = yield* seedBot
+        const { lastStop: _none, ...older } = yield* remoteWorker(owner, "r1")
+        const waits = (updatedAt: string): Thread => ({ ...older, status: "awaiting_approval", updatedAt })
+        yield* boat.change(waits("2099-01-01T00:00:00.000Z"))
+        expect((yield* Queue.take(delivered)).text).toContain("waits for an approval")
+        yield* boat.change(waits("2099-01-01T00:00:01.000Z"))
+        yield* boat.link("connected")
+        yield* quiet
+        yield* boat.change({ ...older, status: "running" })
+        yield* boat.change(waits("2099-01-01T00:00:02.000Z"))
+        expect((yield* Queue.take(delivered)).text).toContain("waits for an approval")
+      }),
+    ))
 
   test("a list read before a stop does not hide the stop that was pushed meanwhile", () =>
     onBoat((boat) =>

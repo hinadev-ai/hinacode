@@ -6,6 +6,7 @@ export default Effect.gen(function* () {
   yield* sql`CREATE TABLE worker_report (
     thread_id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+    author_id TEXT NOT NULL,
     environment_id TEXT,
     stop_seq INTEGER NOT NULL,
     line TEXT NOT NULL,

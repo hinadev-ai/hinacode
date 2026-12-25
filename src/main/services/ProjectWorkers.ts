@@ -63,6 +63,7 @@ export const reportLine = (
 
 interface Report {
   readonly threadId: string
+  readonly authorId: string
   readonly environmentId: string | null
   readonly stopSeq: number
   readonly line: string
@@ -98,6 +99,11 @@ const make = Effect.gen(function* () {
   const listed = new Set<string>()
   const sweeps = yield* FiberSet.make()
 
+  const sinceItChanged = (known: Thread | undefined, thread: Thread): Thread =>
+    thread.lastStop === undefined && known?.status === thread.status && thread.status !== "idle"
+      ? { ...thread, updatedAt: known.updatedAt }
+      : thread
+
   const orNull = <A, E, R>(effect: Effect.Effect<A, E | { readonly _tag: "NotFoundError" }, R>) =>
     effect.pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
 
@@ -106,12 +112,19 @@ const make = Effect.gen(function* () {
       project !== null && project.kind === "bot" && projectOnHold(project) === null ? project : null,
     )
 
-  const isStartedBy = (project: Project, worker: Thread) =>
+  const authorIn = (project: Project, worker: Thread) =>
     Effect.gen(function* () {
       const authorId = authorThreadIdOf(worker)
-      if (authorId === null || worker.ownerProjectId !== project.id || worker.projectId === project.id) return false
+      if (authorId === null || worker.ownerProjectId !== project.id || worker.projectId === project.id) return null
       const author = yield* orNull(threads.get(authorId))
-      return author === null || author.projectId === project.id
+      return author === null || author.projectId === project.id ? authorId : null
+    })
+
+  const conversationFor = (project: Project, authorId: string) =>
+    Effect.gen(function* () {
+      const author = yield* orNull(threads.get(authorId))
+      if (author !== null && author.projectId === project.id && author.status !== "archived") return author
+      return Option.getOrNull(yield* threads.latestActive(project.id))
     })
 
   const newReports = (project: Project) =>
@@ -136,18 +149,15 @@ const make = Effect.gen(function* () {
       for (const { environmentId, machine, workers } of places) {
         for (const worker of workers) {
           const stop = worker.ownerProjectId === project.id ? stopToReport(worker) : null
-          if (
-            stop === null ||
-            stop.seq <= Math.max(reportsSince, told.get(worker.id) ?? 0) ||
-            !(yield* isStartedBy(project, worker))
-          )
-            continue
+          if (stop === null || stop.seq <= Math.max(reportsSince, told.get(worker.id) ?? 0)) continue
+          const authorId = yield* authorIn(project, worker)
+          if (authorId === null) continue
           if (environmentId === null && stop.reason !== "waiting" && (yield* runner.isBusy(worker.id))) {
             isHeld = true
             continue
           }
           const line = reportLine(worker, stop.reason, machine)
-          reports.push({ threadId: worker.id, environmentId, stopSeq: stop.seq, line })
+          reports.push({ threadId: worker.id, authorId, environmentId, stopSeq: stop.seq, line })
         }
       }
       return { reports, isHeld }
@@ -166,7 +176,7 @@ const make = Effect.gen(function* () {
     })
 
   const unsentClaims = (projectId: string) => sql<Claim>`
-    SELECT thread_id, environment_id, stop_seq, line, message_id FROM worker_report
+    SELECT thread_id, author_id, environment_id, stop_seq, line, message_id FROM worker_report
     WHERE project_id = ${projectId} AND sent_at IS NULL ORDER BY rowid
   `
 
@@ -176,11 +186,11 @@ const make = Effect.gen(function* () {
       due,
       (report) => sql`
         INSERT INTO worker_report ${sql.insert({ ...report, projectId, messageId, sentAt: null })}
-        ON CONFLICT (thread_id) DO UPDATE SET project_id = excluded.project_id, environment_id = excluded.environment_id,
+        ON CONFLICT (thread_id) DO UPDATE SET project_id = excluded.project_id, author_id = excluded.author_id, environment_id = excluded.environment_id,
           stop_seq = excluded.stop_seq, line = excluded.line, message_id = excluded.message_id, sent_at = NULL
       `,
       { discard: true },
-    ).pipe(sql.withTransaction)
+    ).pipe(sql.withTransaction, Effect.as(messageId))
   }
 
   const markSent = (messageId: string) =>
@@ -189,7 +199,7 @@ const make = Effect.gen(function* () {
   const isHandedOver = (chat: Thread | null, messageId: string) =>
     chat?.queue.some((queued) => queued.id === messageId) ? Effect.succeed(true) : messages.has(messageId)
 
-  const send = (project: Project, claims: ReadonlyArray<Claim>, messageId: string) =>
+  const send = (project: Project, conversation: Thread | null, claims: ReadonlyArray<Claim>, messageId: string) =>
     Effect.gen(function* () {
       const states = yield* Effect.forEach(claims, stateOfClaim)
       if (states.includes("held")) {
@@ -198,7 +208,7 @@ const make = Effect.gen(function* () {
       }
       const lines = claims.filter((_, index) => states[index] === "holds").map(({ line }) => line)
       if (lines.length === 0) return true
-      const chat = yield* botChat(project).pipe(Effect.provide(chatContext))
+      const chat = conversation ?? (yield* botChat(project).pipe(Effect.provide(chatContext)))
       return yield* runner.steerWhen({
         threadId: chat.id,
         text: lines.join("\n"),
@@ -212,31 +222,60 @@ const make = Effect.gen(function* () {
       })
     })
 
+  const deliver = (project: Project, chat: Thread | null, claims: ReadonlyArray<Claim>) =>
+    Effect.gen(function* () {
+      const messageId = claims[0]!.messageId
+      const isHandedOverAlready = yield* isHandedOver(chat, messageId)
+      if (!isHandedOverAlready) {
+        if (!(yield* isFree(project.id, chat)) || !(yield* send(project, chat, claims, messageId))) return
+      }
+      yield* markSent(messageId)
+      yield* look(project.id)
+    })
+
+  const isFree = (projectId: string, chat: Thread | null) =>
+    Effect.gen(function* () {
+      if (chat === null) return true
+      if (!isAtRest(chat)) return false
+      if (!(yield* runner.isBusy(chat.id))) return true
+      yield* lookAgain(projectId, HELD_TIME)
+      return false
+    })
+
+  const byConversation = <T extends Report>(project: Project, reports: ReadonlyArray<T>) =>
+    Effect.gen(function* () {
+      const groups = new Map<string | null, { readonly chat: Thread | null; readonly reports: Array<T> }>()
+      for (const report of reports) {
+        const chat = yield* conversationFor(project, report.authorId)
+        const group = groups.get(chat?.id ?? null) ?? { chat, reports: [] }
+        group.reports.push(report)
+        groups.set(chat?.id ?? null, group)
+      }
+      return groups
+    })
+
   const sweep = (projectId: string): Effect.Effect<void> =>
     Effect.gen(function* () {
       const project = yield* openProject(projectId)
       if (project === null) return
-      const chat = Option.getOrNull(yield* threads.latestActive(projectId))
-      let claims = yield* unsentClaims(projectId)
-      const [unsent] = claims
-      if (unsent !== undefined && (yield* isHandedOver(chat, unsent.messageId))) {
-        yield* markSent(unsent.messageId)
-        return yield* look(projectId)
+      const unsent = Map.groupBy(yield* unsentClaims(projectId), ({ messageId }) => messageId)
+      const awaited = new Set<string | null>()
+      for (const claims of unsent.values()) {
+        const chat = yield* conversationFor(project, claims[0]!.authorId)
+        awaited.add(chat?.id ?? null)
+        yield* deliver(project, chat, claims)
       }
-      if (chat !== null && !isAtRest(chat)) return
-      if (chat !== null && (yield* runner.isBusy(chat.id))) return yield* lookAgain(projectId, HELD_TIME)
-
-      if (unsent === undefined) {
-        const { reports, isHeld } = yield* newReports(project)
-        if (isHeld) yield* lookAgain(projectId, HELD_TIME)
-        if (reports.length === 0) return
-        yield* claim(projectId, reports)
-        claims = yield* unsentClaims(projectId)
+      const { reports, isHeld } = yield* newReports(project)
+      if (isHeld) yield* lookAgain(projectId, HELD_TIME)
+      for (const [chatId, group] of yield* byConversation(project, reports)) {
+        if (awaited.has(chatId) || !(yield* isFree(projectId, group.chat))) continue
+        const messageId = yield* claim(projectId, group.reports)
+        yield* deliver(
+          project,
+          group.chat,
+          group.reports.map((report) => ({ ...report, messageId })),
+        )
       }
-      const [first] = claims
-      if (first === undefined || !(yield* send(project, claims, first.messageId))) return
-      yield* markSent(first.messageId)
-      yield* look(projectId)
     }).pipe(
       Effect.catchCause((cause) =>
         Effect.andThen(
@@ -296,8 +335,9 @@ const make = Effect.gen(function* () {
     )
   }
 
-  const readMachines = (environmentIds: ReadonlyArray<string>) =>
+  const readMachines = (environmentIds: ReadonlyArray<string>): Effect.Effect<void> =>
     Effect.gen(function* () {
+      const refused: Array<string> = []
       if (environments === undefined || !(yield* projects.list).some(({ kind }) => kind === "bot")) return
       yield* Effect.forEach(
         environmentIds,
@@ -306,16 +346,22 @@ const make = Effect.gen(function* () {
             const before = new Map(elsewhere.get(id))
             return Effect.map(environments.forward(id, { method: "threads.list", payload: undefined }), (envelope) => {
               const answer = "error" in envelope ? Option.none() : decodeThreads(envelope.result)
+              if ("error" in envelope) return void refused.push(id)
               if (Option.isNone(answer)) return
               const owned = answer.value.filter(({ ownerProjectId }) => (ownerProjectId ?? null) !== null)
               const pushedMeanwhile = [...(elsewhere.get(id) ?? [])].filter(([key, row]) => before.get(key) !== row)
-              elsewhere.set(id, new Map([...owned.map((row) => [row.id, row] as const), ...pushedMeanwhile]))
+              const rows = owned.map((row) => [row.id, sinceItChanged(before.get(row.id), row)] as const)
+              elsewhere.set(id, new Map([...rows, ...pushedMeanwhile]))
               listed.add(id)
             })
           }),
         { discard: true, concurrency: "unbounded" },
       )
       yield* lookEverywhere
+      const { clouds } = yield* environments.list
+      const retried = refused.filter((id) => clouds.some((cloud) => cloud.id === id && cloud.status === "connected"))
+      if (retried.length > 0)
+        yield* FiberSet.run(sweeps, Effect.andThen(Effect.sleep(RETRY_TIME), readMachines(retried)))
     }).pipe(Effect.catchCause((cause) => Effect.logWarning("could not read another machine's threads", cause)))
 
   yield* (yield* threads.writes).pipe(Stream.runForEach(lookAbout), Effect.forkScoped)
@@ -328,7 +374,7 @@ const make = Effect.gen(function* () {
       }
       if (event.type !== "thread.updated" || (event.thread.ownerProjectId ?? null) === null) return Effect.void
       const known = elsewhere.get(environmentId) ?? new Map<string, Thread>()
-      elsewhere.set(environmentId, known.set(event.thread.id, event.thread))
+      elsewhere.set(environmentId, known.set(event.thread.id, sinceItChanged(known.get(event.thread.id), event.thread)))
       return lookAbout(event.thread)
     })
     const { clouds } = yield* environments.list
