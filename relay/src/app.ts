@@ -3,6 +3,7 @@ import { Hono, type Context } from "hono"
 import { cors } from "hono/cors"
 import { CloudflareError, makeCloudflare, type Fetch } from "./cloudflare"
 import { linkPage, signedInPage, signInPage } from "./page"
+import { withLinkPreview } from "./share-page"
 import { type Host, type Link, runStore, type Share } from "./store"
 
 export type { Fetch } from "./cloudflare"
@@ -78,7 +79,11 @@ const Snapshot = Schema.Struct({
       base64: Schema.String,
     }),
   ).check(Schema.isMaxLength(200)),
+  cover: Schema.optionalKey(Schema.String),
 })
+const MAX_COVER_BYTES = 512 * 1024
+const COVER_TYPE = "image/jpeg"
+const STATIC_COVER = { url: "https://hinacode.app/og.png", alt: "HinaCode" }
 const SHARED_FILE_HEADERS = {
   "Content-Security-Policy": "sandbox allow-scripts",
   "X-Content-Type-Options": "nosniff",
@@ -96,6 +101,12 @@ const decodeBase64 = (base64: string) => {
   } catch {
     return null
   }
+}
+
+const decodeCover = (base64: string) => {
+  const bytes = decodeBase64(base64)
+  const isJpeg = bytes?.[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
+  return bytes && isJpeg && bytes.length <= MAX_COVER_BYTES ? bytes : null
 }
 
 const decodeFiles = (snapshot: typeof Snapshot.Type) => {
@@ -609,10 +620,15 @@ export const makeApp = (deps: Deps) => {
       updatedAt: now,
     }
     const prefix = `${share.id}/${share.revision}/`
+    const coverBytes = input.value.cover === undefined ? null : decodeCover(input.value.cover)
+    const cover = coverBytes && { path: `cover-${share.revision}.jpg`, type: COVER_TYPE, bytes: coverBytes }
     try {
       await Promise.all(
-        files.map((file) =>
-          c.env.SHARES.put(prefix + file.path, file.bytes, { httpMetadata: { contentType: file.type } }),
+        [...files, ...(cover ? [cover] : [])].map((file) =>
+          c.env.SHARES.put(prefix + file.path, file.bytes, {
+            httpMetadata: { contentType: file.type },
+            ...(cover && file.path === share.entry && { customMetadata: { cover: cover.path } }),
+          }),
         ),
       )
     } catch (error) {
@@ -647,7 +663,25 @@ export const makeApp = (deps: Deps) => {
     const path = decodePath(segments)
     const share = Option.getOrNull(await runStore(c.env.DB, (store) => store.shareById(id)))
     if (!share || path === null) return c.text("Not found", 404)
-    const key = `${share.id}/${share.revision}/${path === "" ? share.entry : path}`
+    const isEntry = path === "" || path === share.entry
+    const key = `${share.id}/${share.revision}/${isEntry ? share.entry : path}`
+    if (isEntry) {
+      const entry = await c.env.SHARES.get(key)
+      if (!entry) return c.text("Not found", 404)
+      const contentType = entry.httpMetadata?.contentType ?? "application/octet-stream"
+      const etag = `"${share.revision}"`
+      const headers = { ...SHARED_FILE_HEADERS, "Content-Type": contentType, ETag: etag }
+      if (c.req.header("If-None-Match")?.includes(etag)) return new Response(null, { status: 304, headers })
+      if (!contentType.startsWith("text/html")) return new Response(entry.body, { headers })
+      const { url } = shareLink(c, share)
+      const cover = entry.customMetadata?.cover
+      const preview = await withLinkPreview(entry.body, {
+        title: share.title,
+        url,
+        cover: cover ? { url: new URL(cover, url).href, alt: share.title } : STATIC_COVER,
+      })
+      return new Response(preview, { headers })
+    }
     const object = await c.env.SHARES.get(key, { onlyIf: c.req.raw.headers })
     if (!object) return c.text("Not found", 404)
     const headers = {
