@@ -999,7 +999,7 @@ describe("Codex questions", () => {
         yield* untilEvent(turn, (event) => event.type === "question_requested")
         const request = pendingQuestion(turn)
         expect(request.questions).toMatchObject([{ id: "color", allowsText: true, multiSelect: false, secret: false }])
-        yield* provider.respondQuestion(request.id, { color: ["green"] })
+        expect(yield* provider.respondQuestion(request.id, { color: ["green"] })).toBe(true)
         yield* finishesSoon(turn.fiber)
         expect(received().find((message) => message.id === 901)).toStrictEqual({
           id: 901,
@@ -1024,7 +1024,7 @@ describe("Codex questions", () => {
         yield* finishesSoon(turn.fiber)
         yield* waitFor(() => received().some((message) => message.id === 901))
         expect(received().find((message) => message.id === 901)).toStrictEqual({ id: 901, result: { answers: {} } })
-        yield* provider.respondQuestion(request.id, { color: ["late"] })
+        expect(yield* provider.respondQuestion(request.id, { color: ["late"] })).toBe(false)
         setControl({})
         const next = yield* startTurn("question-thread")
         yield* finishesSoon(next.fiber)
@@ -1043,7 +1043,7 @@ describe("Codex questions", () => {
         const request = pendingQuestion(turn)
         setControl({ cancelQuestion: true })
         yield* finishesSoon(turn.fiber)
-        yield* provider.respondQuestion(request.id, { color: ["late"] })
+        expect(yield* provider.respondQuestion(request.id, { color: ["late"] })).toBe(false)
         expect(turn.events.some((event) => event.type === "question_resolved" && event.requestId === request.id)).toBe(
           true,
         )

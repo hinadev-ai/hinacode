@@ -1068,8 +1068,8 @@ const make = Effect.gen(function* () {
   const respondQuestion = (requestId: string, answers: QuestionAnswers) =>
     Effect.suspend(() => {
       const deferred = questions.get(requestId)
-      return deferred ? Deferred.succeed(deferred, answers) : Effect.void
-    }).pipe(Effect.asVoid)
+      return deferred ? Deferred.succeed(deferred, answers) : Effect.succeed(false)
+    })
 
   return {
     id: "codex",

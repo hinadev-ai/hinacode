@@ -55,6 +55,8 @@ const setupNoticeMessage = {
   restoreFailed: m.panel_restore_failed,
 } satisfies Record<SetupNotice, (inputs: { branch: string }) => string>
 
+const mounted = Promise.withResolvers<void>()
+
 function App() {
   const locale = useLocale((state) => state.locale)
   const { appearance } = useClientSettings()
@@ -67,6 +69,7 @@ function App() {
   useLayoutEffect(() => {
     void callPromise("app.ready", undefined)
   }, [])
+  useEffect(() => mounted.resolve(), [])
   // FIXME: Paraglide messages read the locale when called, so the tree remounts on locale change
   return (
     <LazyMotion features={domMax}>
@@ -147,8 +150,9 @@ onPushEvent((event) => {
     case "artifact.opened":
       return void revealArtifact(event.threadId, event.id)
     case "notification.reply":
-      if (!ownsThread(event.threadId)) return
-      return void handleNotificationReply(event.threadId, event.reply, event.questionId)
+      return void mounted.promise.then(() =>
+        ownsThread(event.threadId) ? handleNotificationReply(event.threadId, event.reply, event.questionId) : undefined,
+      )
     case "notification.action":
       if (!ownsThread(event.threadId)) return
       return handleNotificationAction(event.threadId, event.actionIndex)

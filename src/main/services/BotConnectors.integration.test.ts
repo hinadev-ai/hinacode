@@ -67,7 +67,7 @@ const provider = (id: AgentProvider["id"]): AgentProvider => ({
       ? Effect.void
       : Effect.andThen(Deferred.succeed(closing.reached, undefined), Deferred.await(closing.resume)),
   respondApproval: () => Effect.succeed(false),
-  respondQuestion: () => Effect.void,
+  respondQuestion: () => Effect.succeed(true),
   setAccessMode: () => Effect.void,
 })
 

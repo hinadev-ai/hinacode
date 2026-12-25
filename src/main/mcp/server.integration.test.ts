@@ -96,6 +96,7 @@ const approvalDecisions: Array<{ readonly requestId: string; readonly decision: 
 let approvalAnswered = Deferred.makeUnsafe<void>()
 const questionResponses: Array<{ readonly requestId: string; readonly answers: QuestionAnswers }> = []
 let questionAnswered = Deferred.makeUnsafe<void>()
+let answeredElsewhere = false
 
 const repos = mkdtempSync(join(tmpdir(), "kk-mcp-repos-"))
 afterAll(() => rmSync(repos, { recursive: true, force: true }))
@@ -250,10 +251,11 @@ const fakeProvider = (id: ProviderId): AgentProvider => {
         Effect.as(true),
       ),
     respondQuestion: (requestId, answers) =>
-      Effect.sync(() => void questionResponses.push({ requestId, answers })).pipe(
-        Effect.andThen(Deferred.succeed(questionAnswered, undefined)),
-        Effect.asVoid,
-      ),
+      answeredElsewhere
+        ? Effect.succeed(false)
+        : Effect.sync(() => void questionResponses.push({ requestId, answers })).pipe(
+            Effect.andThen(Deferred.succeed(questionAnswered, undefined)),
+          ),
     setAccessMode: () => Effect.void,
   }
 }
@@ -2805,6 +2807,17 @@ layer(testLayer)("bot conductor", (it) => {
       expect(readQuestion.text).toContain("request_id: sub-question")
       expect(readQuestion.text).toContain("question_id: q-deploy")
       expect(readQuestion.text).toContain("Staging")
+
+      answeredElsewhere = true
+      const late = yield* callFrom(bot, "respond_to_thread", {
+        threadId: questionThread.id,
+        kind: "question",
+        requestId: "sub-question",
+        answers: { "q-deploy": ["Production"] },
+      })
+      answeredElsewhere = false
+      expect(late.isError).toBe(true)
+      expect(late.text).toContain("No pending question request sub-question")
 
       const answered = yield* callFrom(bot, "respond_to_thread", {
         threadId: questionThread.id,

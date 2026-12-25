@@ -848,7 +848,10 @@ export const RpcMethods = {
     }),
     Schema.Void,
   ),
-  "questions.respond": rpc(Schema.Struct({ requestId: Schema.String, answers: QuestionAnswers }), Schema.Void),
+  "questions.respond": rpc(
+    Schema.Struct({ requestId: Schema.String, answers: QuestionAnswers }),
+    Schema.Union([Schema.Literal("stale"), Schema.Void]),
+  ),
   "secrets.has": rpc(Schema.Struct({ name: Schema.String }), Schema.Boolean),
   "secrets.storage": rpc(Schema.Void, KeyringBackend),
   "secrets.set": rpc(Schema.Struct({ name: Schema.String, value: Schema.String }), Schema.Void),

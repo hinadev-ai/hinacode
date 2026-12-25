@@ -74,7 +74,7 @@ const provider = (id: AgentProvider["id"]): AgentProvider => ({
     }),
   interrupt: () => Effect.void,
   respondApproval: () => Effect.succeed(false),
-  respondQuestion: () => Effect.void,
+  respondQuestion: () => Effect.succeed(true),
   setAccessMode: () => Effect.void,
 })
 
