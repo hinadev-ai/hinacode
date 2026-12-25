@@ -10,7 +10,7 @@ import { useTheme } from "@/hooks/use-theme"
 import { useConnection } from "@/lib/connection"
 import { copy } from "@/lib/copy"
 import { errorText } from "@/lib/error-text"
-import { projectKindIcon, projectsByActivity } from "@/lib/projects"
+import { projectIcon, projectsByActivity } from "@/lib/projects"
 import { createThread } from "@/lib/start-thread"
 import { useDrafts } from "@/stores/drafts"
 import { listedThreads, useThreads } from "@/stores/threads"
@@ -118,7 +118,7 @@ function LocationSheet({
             <OptionRow
               key={project.id}
               label={project.name}
-              icon={projectKindIcon[project.kind]}
+              icon={projectIcon(project)}
               selected={project.id === thread.projectId}
               disabled={moving}
               onPress={() => void move(project)}

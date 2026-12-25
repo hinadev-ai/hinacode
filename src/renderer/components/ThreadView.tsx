@@ -37,6 +37,7 @@ import { FindBar } from "./FindBar.tsx"
 import { FindPatternContext } from "./FindHighlight.tsx"
 import { EmptyThread, MessageList } from "./MessageList.tsx"
 import { QuestionRequestCard } from "./QuestionCard.tsx"
+import { ProjectMark } from "./ProjectMark.tsx"
 import { ProjectBar } from "./bots/ProjectBar.tsx"
 import { RaceBar } from "./RaceBar.tsx"
 import { SecretRequestCard } from "./SecretRequestCard.tsx"
@@ -51,7 +52,7 @@ import { WorktreePreparation } from "./WorktreePreparation.tsx"
 import { Badge } from "./ui/badge.tsx"
 import { Button } from "./ui/button.tsx"
 import { projectName } from "../lib/projectName.ts"
-import { ChevronDownIcon, StackIcon } from "@hinacode/icons"
+import { ChevronDownIcon } from "@hinacode/icons"
 
 const FIND_DEBOUNCE_MS = 100
 const FloatingDevice = lazy(() => import("./sidePanel/devices/FloatingDevice.tsx"))
@@ -172,7 +173,7 @@ function ThreadBreadcrumb({ thread, agent }: { thread: Thread; agent: string | u
       <ol className="flex min-w-0 items-center gap-1.5 text-sm">
         {project?.kind === "bot" ? (
           <li className="grid size-8 shrink-0 place-items-center rounded-lg bg-sidebar-accent text-sidebar-foreground">
-            <StackIcon aria-hidden className="size-5" />
+            <ProjectMark project={project} className="size-5" />
           </li>
         ) : (
           <li title={providerLabel[thread.provider]()} className="flex shrink-0">

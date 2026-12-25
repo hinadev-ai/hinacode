@@ -1,4 +1,5 @@
 import { ProjectIcon } from "../components/ProjectIcon.tsx"
+import { ProjectMark } from "../components/ProjectMark.tsx"
 import { ProviderIcon } from "../components/ProviderIcon.tsx"
 import { ThemeSwatch } from "../components/ThemeScope.tsx"
 import { openFileTab } from "../components/sidePanel/surfaces.ts"
@@ -24,7 +25,6 @@ import {
   PinIcon,
   PlusIcon,
   RefreshIcon,
-  StackIcon,
   UnarchiveIcon,
   UnpinIcon,
 } from "@hinacode/icons"
@@ -93,7 +93,12 @@ function startItem(project: Project, ctx: PaletteContext, picker: boolean): Pale
     }
   }
   if (project.kind === "bot")
-    return { ...base, group: "projects", title: project.name, icon: <StackIcon aria-hidden className={iconClass} /> }
+    return {
+      ...base,
+      group: "projects",
+      title: project.name,
+      icon: <ProjectMark project={project} className={iconClass} />,
+    }
   return {
     ...base,
     group: "projects",
