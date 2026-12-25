@@ -477,11 +477,13 @@ layer(appAt(join(base, "hinacode.sqlite")), { excludeTestServices: true })("thre
       const threadId = yield* newThread
       const attachments = yield* Attachments
       const { stage } = attachments
+      const services = yield* Effect.context<Effect.Services<ReturnType<typeof dispatch>>>()
       const stopDuringUpload = (by?: string) =>
         vi
           .spyOn(attachments, "stage")
           .mockImplementationOnce((id, file) =>
             dispatch({ method: "threads.interrupt", payload: { threadId, by } }, null).pipe(
+              Effect.provideContext(services),
               Effect.andThen(stage(id, file)),
             ),
           )
