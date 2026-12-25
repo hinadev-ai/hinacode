@@ -212,17 +212,16 @@ const guarded = (reading: MemoryReading, abort: (threadId: string) => Effect.Eff
     reading,
     reads: 0,
     readTakes: 0,
+    stopping: false,
     told: [] as Array<{ readonly threadId: string; readonly text: string; readonly priority?: string | undefined }>,
     aborted: [] as Array<{ readonly threadId: string; readonly message: string }>,
   }
   const guard = memoryGuard(
     {
       isBusy: () => Effect.succeed(true),
-      steerWhen: ({ threadId, text, priority }) =>
-        Effect.sync(() => {
-          state.told.push({ threadId, text, priority })
-          return true
-        }),
+      isStopping: () => Effect.sync(() => state.stopping),
+      steerWhen: ({ threadId, text, priority, when }) =>
+        Effect.tap(when, (tells) => Effect.sync(() => void (tells && state.told.push({ threadId, text, priority })))),
       abort: (threadId, message) =>
         Effect.andThen(
           Effect.sync(() => void state.aborted.push({ threadId, message })),
@@ -276,6 +275,28 @@ const HOLD_CHECKS = STALL_HOLD_MS / 1000
 const FADE_CHECKS = STALL_FADE_MS / 1000
 
 describe.runIf(process.platform === "linux")("memoryGuard", () => {
+  it.effect("does not leave a note in the queue of a thread the user is stopping", () =>
+    Effect.gen(function* () {
+      const agent = yield* Effect.promise(() => startAgent(160 * MIB))
+      const unregister = registerAgentPid("stopping", () => agent.process.pid)
+      const { state, guard, untilRead } = guarded({
+        stalledPercent: 0,
+        freeBytes: 20 * MIB,
+        capacityBytes: 512 * MIB,
+      })
+      state.stopping = true
+
+      yield* guard
+      yield* untilRead(1)
+      state.reading = { stalledPercent: 0, freeBytes: 200 * MIB, capacityBytes: 512 * MIB }
+      yield* untilRead(1 + RELIEF_CHECKS + FADE_CHECKS)
+
+      expect(yield* Effect.promise(() => agent.toolExit)).toBe("SIGKILL")
+      expect(state.told).toStrictEqual([])
+      unregister()
+    }).pipe(Effect.scoped),
+  )
+
   it.effect("kills only the largest process of the heaviest thread, and tells its agent why", () =>
     Effect.gen(function* () {
       const [light, heavy] = yield* Effect.promise(() => Promise.all([startAgent(48 * MIB), startAgent(160 * MIB)]))

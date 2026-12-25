@@ -2524,10 +2524,15 @@ const make = Effect.gen(function* () {
       if (running !== undefined) {
         yield* Deferred.succeed(running.stop, undefined)
         yield* saveStop(threadId, press)
-      } else if (starting !== undefined && (by === "user" || starting.pressed === undefined)) starting.pressed = press
+      } else if (starting !== undefined) {
+        if (by === "user" || starting.pressed === undefined) starting.pressed = press
+        yield* Deferred.succeed(starting.stop, undefined)
+      }
       yield* stopBackgroundWork(threadId)
+      const pressedStop = running?.stop ?? starting?.stop
       const turn = activeTurns.get(threadId)
-      if (turn !== undefined) return yield* turn.interrupt()
+      if (turn !== undefined && (pressedStop === undefined || turn.stop === pressedStop)) return yield* turn.interrupt()
+      if (pressedStop !== undefined) return
       const pending = pendingSends.get(threadId)
       if (pending !== undefined) yield* Deferred.succeed(pending.stop, undefined)
     })

@@ -286,7 +286,7 @@ const kill = (pid: number) => {
 }
 
 export const memoryGuard = (
-  runner: Pick<typeof AgentRunner.Service, "isBusy" | "abort" | "steerWhen">,
+  runner: Pick<typeof AgentRunner.Service, "isBusy" | "isStopping" | "abort" | "steerWhen">,
   read: Effect.Effect<MemoryReading>,
 ) =>
   Effect.gen(function* () {
@@ -327,14 +327,15 @@ export const memoryGuard = (
       Effect.gen(function* () {
         kill(largest.pid)
         awaitRelief(yield* Clock.currentTimeMillis, reading.stalledPercent)
-        yield* runner
-          .steerWhen({ threadId, text, attachments: [], when: runner.isBusy(threadId), priority: "next" })
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("memory guard could not tell a thread about its process", cause),
-            ),
-            Effect.forkIn(scope),
-          )
+        const when = Effect.all([runner.isBusy(threadId), runner.isStopping(threadId)]).pipe(
+          Effect.map(([busy, stopping]) => busy && !stopping),
+        )
+        yield* runner.steerWhen({ threadId, text, attachments: [], when, priority: "next" }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("memory guard could not tell a thread about its process", cause),
+          ),
+          Effect.forkIn(scope),
+        )
         yield* Effect.logWarning(
           `memory guard killed process ${largest.pid} of thread ${threadId} holding ${size(largest.bytes)}: ${logged(reading)}`,
         )

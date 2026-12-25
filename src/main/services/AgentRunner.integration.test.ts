@@ -82,6 +82,7 @@ interface Probe {
   readonly failStart: () => void
   readonly calls: Array<{ readonly provider: ProviderId; readonly call: "closeSession" | "interrupt" | "warm" }>
   readonly stops: Array<string>
+  readonly holdSubagentStop: () => () => void
   readonly setBackgroundTasks: (tasks: ReadonlyArray<BackgroundTask>) => void
   readonly reportSubagent: (subagent: Subagent) => void
   readonly hitLimit: () => void
@@ -182,6 +183,7 @@ const withPreparingThread = async (
   let warmHold: Promise<void> | undefined
   const named: Probe["named"] = []
   let namingHold: Promise<void> | undefined
+  let subagentStopHold: Promise<void> | undefined
   const modelLists: Probe["modelLists"] = []
   const decisions: Probe["decisions"] = []
   const steers: Probe["steers"] = []
@@ -427,7 +429,11 @@ const withPreparingThread = async (
         stop: (_threadId: string, taskId: string) => Effect.sync(() => void stops.push(`task:${taskId}`)),
       },
     }),
-    stopSubagent: (_threadId, subagentId) => Effect.sync(() => void stops.push(`subagent:${subagentId}`)),
+    stopSubagent: (_threadId, subagentId) =>
+      Effect.promise(async () => {
+        stops.push(`subagent:${subagentId}`)
+        await subagentStopHold
+      }),
     closeSession: () =>
       closeFails
         ? Effect.fail(new AgentError({ provider: id, message: "The session did not leave" }))
@@ -683,6 +689,11 @@ const withPreparingThread = async (
         failStart: () => Queue.offerUnsafe(startFailures, undefined),
         calls,
         stops,
+        holdSubagentStop: () => {
+          const { promise, resolve } = Promise.withResolvers<void>()
+          subagentStopHold = promise
+          return resolve
+        },
         setBackgroundTasks: (tasks) => Queue.offerUnsafe(backgroundTaskChanges, { threadId: thread.id, tasks }),
         reportSubagent: (subagent) => Queue.offerUnsafe(subagentChanges, { threadId: thread.id, subagent }),
         hitLimit: () =>
@@ -1719,6 +1730,32 @@ it("keeps the user's Stop pressed while the worktree is prepared, also over an a
     await sending
     expect((await Effect.runPromise(threads.get(thread.id))).lastStop).toMatchObject({ askedBy: "user" })
     expect(turns).toEqual([])
+  })
+})
+
+it("cancels a start at once while background work is still stopping, and leaves the user's next turn alone", async () => {
+  await withPreparingThread(async (probe) => {
+    const { runner, threads, thread, release, waiting, turns, stops, reportSubagent, holdSubagentStop } = probe
+    reportSubagent(survey("running"))
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.subagents(thread.id))).toHaveLength(1))
+    const letSubagentStop = holdSubagentStop()
+    const sending = Effect.runPromiseExit(runner.send(thread.id, "accepted input", []))
+    await waiting
+    const stopping = Effect.runPromise(runner.interrupt(thread.id))
+    await vi.waitFor(() => expect(stops).toHaveLength(1))
+    release()
+    await sending
+    expect(turns).toEqual([])
+    expect((await Effect.runPromise(threads.get(thread.id))).lastStop).toMatchObject({ askedBy: "user" })
+
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    letSubagentStop()
+    await stopping
+    expect(await Effect.runPromise(runner.isStopping(thread.id))).toBe(false)
+    expect(await Effect.runPromise(threads.get(thread.id))).toMatchObject({
+      status: "running",
+      lastStop: { askedBy: null },
+    })
   })
 })
 

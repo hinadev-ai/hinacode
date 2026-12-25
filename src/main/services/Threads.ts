@@ -17,7 +17,7 @@ import { customAlphabet } from "nanoid"
 import { SqlClient, SqlSchema } from "effect/sql"
 import { ForkPoint, ProviderId } from "../../shared/agent.ts"
 import { UsageLimit } from "../../shared/limits.ts"
-import { clearStop, nextStop, resetStop, stateOf, transitions } from "../../shared/threadLifecycle.ts"
+import { RESET, clearStop, nextStop, resetStop, stateOf, transitions } from "../../shared/threadLifecycle.ts"
 import {
   type AccessMode,
   authorThreadIdOf,
@@ -884,7 +884,7 @@ const make = Effect.gen(function* () {
       SET last_stop = json_set(coalesce(last_stop, '{"seq":0,"reason":null,"askedBy":null}'),
         '$.askedBy', ${by}, '$.askedAt', CAST(${pressedAt ?? Date.parse(now)} AS INTEGER))
       WHERE id = ${id} AND status NOT IN ('running', 'awaiting_approval', 'archived')
-        AND (json_extract(last_stop, '$.askedBy') IS NOT 'user' OR ${by} = 'user')
+        AND (coalesce(json_extract(last_stop, '$.askedBy'), '') NOT IN ('user', ${RESET}) OR ${by} = 'user')
     `,
     ).pipe(Effect.asVoid, Effect.mapError(persistence("threads.stopBeforeStart")))
 
