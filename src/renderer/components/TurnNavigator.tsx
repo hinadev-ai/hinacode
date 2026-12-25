@@ -230,7 +230,7 @@ export function TurnNavigator({
             top: topOf(pointed),
             transform: `translateY(-${percentOf(pointed)}%)`,
           }}
-          className="pointer-events-none absolute left-9 w-72 origin-left rounded-lg border border-border bg-popover px-2.5 py-2 shadow-md transition-[opacity,scale] duration-150 ease-out starting:opacity-0 motion-safe:starting:scale-97 motion-reduce:transition-opacity"
+          className="pointer-events-none absolute left-9 w-72 origin-left rounded-lg border border-border bg-popover px-2.5 py-2 shadow-md transition-[opacity,scale] duration-150 ease-out motion-reduce:transition-opacity starting:opacity-0 motion-safe:starting:scale-97"
         >
           <span dir="auto" className="block truncate text-xs font-medium text-popover-foreground">
             {titleOf(previewed)}

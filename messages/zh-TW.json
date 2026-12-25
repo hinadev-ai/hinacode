@@ -335,7 +335,7 @@
   "secret_request_value": "密鑰內容",
   "secret_request_save": "儲存",
   "secret_request_decline": "拒絕",
-  "secret_request_hint": "會存成代理可以讀取的檔案，不會傳送到對話中。",
+  "secret_request_hint": "儲存在這個對話串所在的機器上。代理的指令可以使用它，但不會傳送到對話中。也可以輸入 1Password 參照，例如 op://vault/item/field。",
   "secret_paste_title": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
@@ -3154,7 +3154,7 @@
   "site_tools_title": "終端機以外",
   "site_tools_vm_title": "Tiny VM",
   "site_tools_vm_body": "每個對話串一台用完即丟的 Linux 桌面。代理操作它，登入時由你接手。用 API 金鑰在 boat.dev 上執行，或帶上你自己的 VM，在自己的 sbx 主機上執行。",
-  "site_tools_secret": "向你要 API 金鑰。值寫進檔案，不會出現在對話裡。",
+  "site_tools_secret": "向你要 API 金鑰。指令可以使用它，值不會出現在對話裡。",
   "site_tools_threads": "把旁支工作交給新的對話串，或請另一個代理提供意見。",
   "site_tools_watch": "合併請求需要處理時叫醒代理。",
   "site_tools_read": "讀取其他對話串的工作，不論在這台或其他機器上。",
@@ -4059,6 +4059,7 @@
   "sheet_tab_rename": "重新命名",
   "sheet_tab_duplicate": "建立副本",
   "sheet_tab_delete": "刪除",
+  "sheet_tab_name_taken": "已有同名工作表",
   "mobile_artifacts_sheet": "試算表",
   "mobile_artifact_untitled_sheet": "未命名試算表",
   "mobile_sheet_empty": "此試算表為空"

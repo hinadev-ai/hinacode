@@ -1,6 +1,7 @@
 import type { ExperimentalSettings } from "../../shared/domain.ts"
 import { type ModelInfo, RUN_SCRIPT_TIMEOUT_MINUTES, RUN_SCRIPT_TOOL } from "../../shared/agent.ts"
 import { providerInfo } from "../../shared/providers.ts"
+import { launcherName } from "../services/secretCommand/launcher.ts"
 import { artifactMention, secretMention, terminalMention, threadMention } from "../../shared/mentions.ts"
 import type { SubagentChoice } from "./runAgent.ts"
 
@@ -61,8 +62,10 @@ Scratch directory:
 
 Secrets:
 - When you need an API key, token or password, or the user asks how to give you one, call the hinacode \`request_secret\` tool right away. Do not ask them to paste it into the chat, and do not explain where to put it instead.
-- It returns the path of a file that holds the value. Read the file inside the command that needs it and never print it.
-- \`${secretMention("<NAME>")}\` in a user message names a secret the user saved for this thread. Its value is in \`secrets/<NAME>\` inside the scratch directory. Read it the same way. If that file is missing, call \`request_secret\` with that name.
+- You never get the value. Run the command that needs it as \`'<scratch directory>/.hinacode/${launcherName}' --env STRIPE_API_KEY -- ./deploy.sh\`. That sets the secret as an environment variable for this one command and replaces it with \`[redacted]\` in the output. Repeat \`--env\` for more secrets, and write \`--env VAR=NAME\` when the variable and the secret have different names.
+- To use the value in an argument or on stdin, wrap the command in single quotes so that your own shell does not expand it: \`... --env TOKEN -- sh -c 'curl -H "Authorization: Bearer $TOKEN" https://api.example.com'\`.
+- The secret command connects to HinaCode on 127.0.0.1. When your sandbox blocks that, run it outside the sandbox. It works only while your turn runs.
+- \`${secretMention("<NAME>")}\` in a user message names a secret the user saved for this thread. Use it the same way. If the command says there is no secret with that name, call \`request_secret\` with that name.
 </hinacode>`
 
 const tinyVmInstructions = (template: string, profile: boolean) => `<tiny-vm>

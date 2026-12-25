@@ -203,6 +203,7 @@ function VmState({ threadId, vm }: { threadId: string; vm: ThreadVm }) {
   const [pick, setPick] = useState<VmStartPick>({})
   const start = () => run(() => callPromise("vm.start", { threadId, ...pick }))
 
+  // oxlint-disable-next-line hinacode/prefer-start-transition -- a transition would hold this back until every pending async action in the app settles
   const pickers = <VmPickers threadId={threadId} pick={pick} onPick={(next) => setPick({ ...pick, ...next })} />
 
   switch (vm.status) {
@@ -409,6 +410,7 @@ function Running({ threadId, vm }: { threadId: string; vm: RunningVm }) {
               vm={vm}
               fullscreenControls={control}
               onHandBack={() => run(() => callPromise("vm.control", { threadId, control: "agent" }))}
+              // oxlint-disable-next-line hinacode/prefer-start-transition -- a transition would hold this back until every pending async action in the app settles
               onReconnect={() => setAttempt((count) => count + 1)}
               drop={drop}
             />

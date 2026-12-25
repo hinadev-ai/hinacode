@@ -694,7 +694,7 @@ const handlers: Handlers = {
     AgentRunner.use((runner) => runner.respondQuestion(requestId, answers)),
   "secrets.respond": ({ requestId, value }) => AgentRunner.use((runner) => runner.respondSecret(requestId, value)),
   "secrets.attach": ({ threadId, name, value }) =>
-    AgentRunner.use((runner) => Effect.asVoid(runner.saveSecret(threadId, name, value))),
+    AgentRunner.use((runner) => runner.saveSecret(threadId, name, value)),
 
   "secrets.has": ({ name }) => Secrets.use((secrets) => secrets.has(name)),
   "secrets.storage": () => Secrets.use((secrets) => Effect.succeed(secrets.backend)),

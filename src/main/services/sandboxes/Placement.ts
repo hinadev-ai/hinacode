@@ -13,6 +13,7 @@ import type { NotFoundError, PersistenceError } from "../errors.ts"
 import { Git } from "../Git.ts"
 import { Projects } from "../Projects.ts"
 import { Secrets, threadSecretPrefix } from "../Secrets.ts"
+import { isSecretReference } from "../ThreadSecrets.ts"
 import { Settings } from "../Settings.ts"
 import { Threads } from "../Threads.ts"
 import { Worktrees } from "../Worktrees.ts"
@@ -183,7 +184,13 @@ export const make = (memory: Effect.Effect<Memory>) =>
             Option.map((value) => ({ name, value })),
           ),
         )
-        return found.flatMap(Option.toArray)
+        const values = found.flatMap(Option.toArray)
+        const reference = values.find(({ value }) => isSecretReference(value))
+        if (reference !== undefined)
+          return yield* new SandboxMachineError({
+            message: `"${reference.name}" is a 1Password reference, which a cloud sandbox cannot read. Run this thread on this machine, or save the key itself as the secret.`,
+          })
+        return values
       })
 
     const place: (typeof Placement.Service)["place"] = (input) =>
@@ -214,12 +221,13 @@ export const make = (memory: Effect.Effect<Memory>) =>
         const forksBranch = races || chosen?.mode === "worktree"
         const there = chosen && inFreshClone(chosen, forksBranch)
         const { provider, model, effort, fastMode, accessMode } = thread
+        const threadSecrets = yield* secretsOf(threadId)
         const moved = yield* sandboxes.draftThread({
           projectId: thread.projectId,
           branch: !forksBranch && there?.target._tag === "branch" ? there.target.ref : null,
           ownerProjectId: thread.ownerProjectId,
           options: { provider, model, effort, fastMode, accessMode },
-          secrets: yield* secretsOf(threadId),
+          secrets: threadSecrets,
           files: yield* Effect.forEach(files, (attachment) =>
             Effect.map(attachments.read(attachment.path), ({ dataUrl }) => ({ attachment, dataUrl })),
           ),

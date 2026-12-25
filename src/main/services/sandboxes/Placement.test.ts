@@ -54,6 +54,7 @@ interface World {
   boatFails: boolean
   readonly pushed: Set<string>
   commitsAhead: number
+  secret: string | null
   readonly drafts: Array<CloudDraftStart>
   readonly cleared: Array<string>
 }
@@ -68,6 +69,7 @@ const withPlacement = <A, E>(
       boatFails: false,
       pushed: new Set(["feat/login"]),
       commitsAhead: 0,
+      secret: null,
       drafts: [],
       cleared: [],
     }
@@ -91,7 +93,7 @@ const withPlacement = <A, E>(
           Layer.mock(Secrets, {
             backend: "none",
             namesUnder: () => Effect.succeed(["API_KEY"]),
-            get: (name) => Effect.succeed(Option.some(`value of ${name}`)),
+            get: (name) => Effect.sync(() => Option.some(world.secret ?? `value of ${name}`)),
             clearUnder: (prefix) => Effect.sync(() => void world.cleared.push(prefix)),
           }),
           Layer.mock(Threads, { get: () => Effect.succeed(draft), whilePlacing: (_, effect) => effect }),
@@ -255,6 +257,17 @@ describe("a draft that is about to start", () => {
         const target = { _tag: "branch" as const, ref: "origin/feat/login" }
         yield* placement.place({ threadId: draft.id, attachments: [], workspace: { mode: "worktree", target } })
         expect(world.drafts).toHaveLength(1)
+      }),
+    ),
+  )
+
+  it.effect("is refused before a sandbox starts when it holds a 1Password reference, which stays here", () =>
+    withPlacement({ placement: "cloud" }, (placement, world) =>
+      Effect.gen(function* () {
+        world.secret = "op://vault/item/field"
+        expect((yield* Effect.flip(place(placement))).message).toContain('"API_KEY" is a 1Password reference')
+        expect(world.drafts).toEqual([])
+        expect(world.cleared).toEqual([])
       }),
     ),
   )
