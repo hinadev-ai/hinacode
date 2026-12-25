@@ -214,9 +214,10 @@ export function Composer({ thread }: { thread: Thread }) {
   }
 
   const reset = async () => {
+    const name = machine === undefined ? "" : serverName(machine)
     setError(null)
     try {
-      const done = await resetThread(thread, machine === undefined ? "" : serverName(machine))
+      const done = await resetThread(thread, name)
       if (done) useDrafts.getState().setText(thread.id, "")
     } catch (cause) {
       setError(errorText(cause))
