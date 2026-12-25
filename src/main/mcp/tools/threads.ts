@@ -52,7 +52,21 @@ import {
   ThreadListScope,
   ThreadListStatus,
 } from "./threadViews.ts"
+import { FAILURE_LIMIT, hasFailedOut } from "../../../shared/threadLifecycle.ts"
 import * as McpTool from "./tool.ts"
+
+const UserAsked = Schema.Boolean.annotate({
+  description:
+    "Set to true only when the user asked in this conversation to start this thread again. Needed for a thread the user stopped, and for one that failed or was interrupted several times in a row.",
+})
+
+const whyNotRestart = (thread: Thread) => {
+  if (thread.lastStop?.askedBy === "user")
+    return `The user stopped thread ${thread.id}. Do not start it again on your own. Pass \`userAsked: true\` only when the user asked for it.`
+  if (hasFailedOut(thread))
+    return `Thread ${thread.id} failed or was interrupted ${FAILURE_LIMIT} times in a row, so only the user can start it again. Tell them what went wrong. Pass \`userAsked: true\` once they ask for it.`
+  return null
+}
 
 export const WAIT_LIMIT = Duration.minutes(4)
 
@@ -211,6 +225,7 @@ export const ThreadTools = Toolkit.make(
       ),
       model: Schema.optionalKey(Schema.String.annotate({ description: "Model id for the thread's provider." })),
       effort: Schema.optionalKey(Effort),
+      userAsked: Schema.optionalKey(UserAsked),
     }),
   }),
   McpTool.make("stop_thread", {
@@ -263,6 +278,7 @@ export const ThreadTools = Toolkit.make(
           description: "For `cancel_scheduled`: id of the scheduled message from `read_thread`.",
         }),
       ),
+      userAsked: Schema.optionalKey(UserAsked),
     }),
   }),
   McpTool.make("respond_to_thread", {
@@ -472,6 +488,14 @@ export const threadToolsLayer = ThreadTools.toLayer(
           ? Effect.fail({ message: "That is this thread. Use your own turn instead." })
           : locate(targetId, "manageable"),
       )
+
+    const mayRestart = (target: Thread, here: boolean, userAsked: boolean) =>
+      Effect.gen(function* () {
+        const refusal = userAsked ? null : whyNotRestart(target)
+        if (refusal !== null) return yield* Effect.fail({ message: refusal })
+        if (userAsked && here) yield* threads.forgetFailures(target.id)
+        return userAsked ? {} : { by: `thread:${yield* McpTool.CallingThread}` }
+      })
 
     const readThread = (targetId: string, limit: number | undefined) =>
       Effect.gen(function* () {
@@ -813,7 +837,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
             read: readThread(targetId, limit),
           })
         }),
-      send_to_thread: ({ threadId: targetId, prompt, mode = "steer", sendAt, model, effort }) =>
+      send_to_thread: ({ threadId: targetId, prompt, mode = "steer", sendAt, model, effort, userAsked = false }) =>
         Effect.gen(function* () {
           const {
             thread: target,
@@ -824,6 +848,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
               message: `Thread ${targetId} has started, so its model stays ${target.model}. Pass only \`effort\`.`,
             })
           }
+          const sender = yield* mayRestart(target, here, userAsked)
           if (sendAt !== undefined) {
             if (!here) {
               return yield* Effect.fail({
@@ -851,7 +876,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
               : peers.ask("threads.queue", {
                   threadId: targetId,
                   text: prompt,
-                  by: `thread:${yield* McpTool.CallingThread}`,
+                  ...sender,
                 })
             return `Queued message on thread ${targetId}.`
           }
@@ -860,7 +885,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
             : peers.ask("threads.steer", {
                 threadId: targetId,
                 text: prompt,
-                by: `thread:${yield* McpTool.CallingThread}`,
+                ...sender,
               })
           return isThreadBusy(target.status)
             ? `Steered the running turn of thread ${targetId}.`
@@ -889,6 +914,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
         effort,
         accessMode,
         scheduledId,
+        userAsked = false,
       }) =>
         Effect.gen(function* () {
           const {
@@ -966,13 +992,22 @@ export const threadToolsLayer = ThreadTools.toLayer(
               return `Renamed thread ${updated.id} to "${updated.title}".`
             }
             case "continue": {
-              yield* requireLocal("continue")
               if (target.status !== "interrupted") {
                 return yield* Effect.fail({
                   message: `Thread ${targetId} is ${target.status}, not interrupted. Use send_to_thread to send a prompt instead.`,
                 })
               }
-              yield* runner.continueInterrupted(targetId)
+              const caller = yield* threads.get(yield* McpTool.CallingThread)
+              const callerProject = yield* projects.get(caller.projectId)
+              if (!userAsked && callerProject.kind === "bot" && target.ownerProjectId !== caller.projectId) {
+                return yield* Effect.fail({
+                  message: `Thread ${targetId} is not one of this project's threads. Only the user can continue it.`,
+                })
+              }
+              const sender = yield* mayRestart(target, here, userAsked)
+              yield* here
+                ? runner.continueInterrupted(targetId)
+                : peers.ask("threads.continue", { threadId: targetId, ...sender })
               return `Continued interrupted thread ${targetId}.`
             }
             case "resume_at_reset": {
@@ -991,6 +1026,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
                 })
               }
               const shouldResend = resend ?? target.status === "limited"
+              if (shouldResend) yield* mayRestart(target, here, userAsked)
               const updated = yield* runner.switchAccount(targetId, accountId, { resend: shouldResend })
               return `Switched thread ${updated.id} to account ${accountId ?? "default"}${shouldResend ? " and resent the last prompt" : ""}.`
             }

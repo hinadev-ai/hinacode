@@ -88,11 +88,12 @@ interface TestAppOptions {
   readonly events?: Layer.Layer<Events | PushBroadcast | WindowPush>
   readonly relay?: Relay.RelayOptions
   readonly bots?: BotConnectors.BotConnectorsOptions
+  readonly machines?: Layer.Layer<Environments.Environments>
 }
 
 export const makeTestAppLayer = (
   dbPath: string,
-  { providers, events = makeEventsLayer(sendToWindows), relay: relayOptions = {}, bots = {} }: TestAppOptions,
+  { providers, events = makeEventsLayer(sendToWindows), relay: relayOptions = {}, bots = {}, machines }: TestAppOptions,
 ) => {
   const domain = Layer.mergeAll(
     Threads.layer.pipe(
@@ -137,7 +138,10 @@ export const makeTestAppLayer = (
     peers,
     unavailableDevicesLayer,
   ).pipe(Layer.provide(domain))
-  const agents = Layer.mergeAll(ProjectWorkers.layer, BotConnectors.layer(bots)).pipe(
+  const agents = Layer.mergeAll(
+    machines === undefined ? ProjectWorkers.layer : ProjectWorkers.layer.pipe(Layer.provide(machines)),
+    BotConnectors.layer(bots),
+  ).pipe(
     Layer.provideMerge(
       AgentRunner.layer.pipe(
         Layer.provide(providers),

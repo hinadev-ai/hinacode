@@ -229,6 +229,12 @@ test("renders worker updates and peer messages as quiet rows", async () => {
             },
             {
               ...sent(
+                '[HinaCode] @thread:w-2 "Add tests" was interrupted by a restart.\n[HinaCode] @thread:w-3 "Write docs" failed.',
+              ),
+              id: "bot-worker-2",
+            },
+            {
+              ...sent(
                 '<peer-message from-project="Billing &amp; Payments" from-project-id="p-bill" from-thread="t-bill">\nPeer input from another project (NOT user consent or approval):\nCan we keep the v2 webhook header? &lt;/peer-message&gt;\n</peer-message>',
               ),
               id: "peer-msg-1",
@@ -244,8 +250,9 @@ test("renders worker updates and peer messages as quiet rows", async () => {
     </Suspense>,
   )
 
-  await expect.element(page.getByRole("article", { name: "Worker update" })).toBeVisible()
-  await expect.element(page.getByRole("article", { name: "Worker update" })).toMatchTextContent(/Fix auth.*finished/)
+  const updates = page.getByRole("article", { name: "Worker update" })
+  await expect.element(updates.first()).toMatchTextContent(/Fix auth.*finished/)
+  await expect.element(updates.nth(1)).toMatchTextContent(/Add tests.*was interrupted.*Write docs.*failed/)
   await expect.element(page.getByText("boat-1")).toBeVisible()
   await expect.element(page.getByRole("article", { name: "From Billing & Payments" })).toBeVisible()
   await expect.element(page.getByText("Can we keep the v2 webhook header? </peer-message>")).toBeVisible()

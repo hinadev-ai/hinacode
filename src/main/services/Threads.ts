@@ -183,6 +183,7 @@ export class Threads extends Context.Service<
     readonly get: (id: string) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly create: (input: CreateThread) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError>
     readonly askStop: (id: string, by: string) => Effect.Effect<void, PersistenceError>
+    readonly forgetFailures: (id: string) => Effect.Effect<void, PersistenceError>
     readonly update: (input: UpdateThread) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly writes: Effect.Effect<Stream.Stream<Thread>, never, Scope.Scope>
     readonly fork: (
@@ -825,6 +826,12 @@ const make = Effect.gen(function* () {
       WHERE id = ${id} AND status IN ('running', 'awaiting_approval') AND json_extract(last_stop, '$.askedBy') IS NULL
     `.pipe(Effect.asVoid, Effect.mapError(persistence("threads.askStop")))
 
+  const forgetFailures = (id: string) =>
+    sql`UPDATE thread SET last_stop = json_remove(last_stop, '$.failures') WHERE id = ${id}`.pipe(
+      Effect.asVoid,
+      Effect.mapError(persistence("threads.forgetFailures")),
+    )
+
   const resetInterrupted = Effect.gen(function* () {
     const now = Date.parse(yield* nowIso)
     yield* sql`
@@ -833,7 +840,8 @@ const make = Effect.gen(function* () {
           last_stop = json_object(
             'seq', max(coalesce(json_extract(last_stop, '$.seq'), 0) + 1, CAST(${now} AS INTEGER)),
             'reason', iif(json_extract(last_stop, '$.askedBy') IS NULL, 'interrupted', 'stopped'),
-            'askedBy', json_extract(last_stop, '$.askedBy')
+            'askedBy', json_extract(last_stop, '$.askedBy'),
+            'failures', coalesce(json_extract(last_stop, '$.failures'), 0) + (json_extract(last_stop, '$.askedBy') IS NULL)
           )
       WHERE status IN ('running', 'awaiting_approval')
     `
@@ -1258,7 +1266,7 @@ const make = Effect.gen(function* () {
         yield* terminals.closeThread(id)
         yield* sql`
           UPDATE thread SET status = 'archived', usage_limit = NULL, updated_at = ${yield* nowIso},
-            last_stop = json_set(last_stop, '$.reason', NULL, '$.askedBy', NULL)
+            last_stop = json_remove(json_set(last_stop, '$.reason', NULL, '$.askedBy', NULL), '$.failures')
           WHERE id = ${id}
         `.pipe(Effect.mapError(persistence("threads.archive")))
         yield* detachChildren(id)
@@ -1432,6 +1440,7 @@ const make = Effect.gen(function* () {
     create,
     update,
     askStop,
+    forgetFailures,
     writes: Effect.map(PubSub.subscribe(written), Stream.fromSubscription),
     fork,
     adopt,

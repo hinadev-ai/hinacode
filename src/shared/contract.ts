@@ -552,7 +552,7 @@ export const RpcMethods = {
     Schema.Void,
   ),
   "threads.resumeAtReset": rpc(Schema.Struct({ id: Schema.String, enabled: Schema.Boolean }), Thread),
-  "threads.continue": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Void),
+  "threads.continue": rpc(Schema.Struct({ threadId: Schema.String, by: Schema.optional(Schema.String) }), Schema.Void),
   "threads.switchAccount": rpc(
     Schema.Struct({
       id: Schema.String,

@@ -1407,6 +1407,40 @@ layer(testLayer)("thread controls", (it) => {
     }),
   )
 
+  it.effect("does not start a thread the user stopped, unless the user asks", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { a } = yield* Seeded
+      const child = yield* childOf(a, "Stopped by hand")
+      yield* threads.update({ id: child, status: "running" })
+      yield* threads.askStop(child, "user")
+      yield* threads.update({ id: child, status: "idle" })
+      const refused = yield* callFrom(a, "send_to_thread", { threadId: child, prompt: "Go on" })
+      expect(refused.isError).toBe(true)
+      expect(refused.text).toContain("The user stopped thread")
+      expect((yield* threads.get(child)).status).toBe("idle")
+      const asked = yield* callFrom(a, "send_to_thread", { threadId: child, prompt: "Go on", userAsked: true })
+      expect(asked.isError).toBe(false)
+    }),
+  )
+
+  it.effect("stops restarting a thread after three failed or interrupted turns in a row", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { a } = yield* Seeded
+      const child = yield* childOf(a, "Keeps failing")
+      for (let round = 0; round < 3; round++) {
+        yield* threads.update({ id: child, status: "running" })
+        yield* threads.update({ id: child, status: "interrupted" })
+      }
+      const refused = yield* callFrom(a, "manage_thread", { threadId: child, action: "continue" })
+      expect(refused.isError).toBe(true)
+      expect(refused.text).toContain("3 times in a row")
+      yield* threads.forgetFailures(child)
+      expect((yield* callFrom(a, "manage_thread", { threadId: child, action: "continue" })).isError).toBe(false)
+    }),
+  )
+
   it.effect("list_threads and read_thread say how the last turn went", () =>
     Effect.gen(function* () {
       const threads = yield* Threads
@@ -2005,7 +2039,7 @@ layer(testLayer)("bot workers", (it) => {
         project: (yield* threads.get(b)).projectId,
       })
       const worker = createdThreadId(created.text)!
-      yield* (yield* AgentRunner).interrupt(worker)
+      yield* (yield* AgentRunner).interrupt(worker, `thread:${first.threadId}`)
 
       const listed = JSON.parse((yield* callFrom(later, "list_threads")).text) as Array<{ id: string }>
       expect(listed.some((thread) => thread.id === worker)).toBe(true)

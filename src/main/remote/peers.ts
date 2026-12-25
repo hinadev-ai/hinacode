@@ -13,6 +13,7 @@ interface PeerError {
 type PairedMethod =
   | AskableMethod
   | "threads.queue"
+  | "threads.continue"
   | "threads.settle"
   | "threads.unsettle"
   | "threads.archive"

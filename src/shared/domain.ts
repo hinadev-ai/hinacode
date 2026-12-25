@@ -618,6 +618,7 @@ export const LastStop = Schema.Struct({
   seq: Schema.Int,
   reason: Schema.NullOr(StopReason),
   askedBy: Schema.NullOr(Schema.String),
+  failures: Schema.optional(Schema.Int),
 })
 export type LastStop = typeof LastStop.Type
 

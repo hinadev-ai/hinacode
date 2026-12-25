@@ -92,6 +92,7 @@ function ProjectBarContent({
   const prCount = prUrls.size
   const archived = isProjectArchived(bot)
   const paused = !archived && bot.paused === true
+  const holdsReports = !archived && !paused && thread.status === "idle" && thread.lastStop?.reason === "stopped"
   const { restore } = useArchiveProject()
 
   const togglePaused = async () => {
@@ -123,6 +124,12 @@ function ProjectBarContent({
           <span className="inline-flex h-6 items-center gap-1 rounded-md border border-attention/35 bg-attention/10 px-2 font-medium text-attention">
             <RiPauseLine aria-hidden className="size-3.5 shrink-0" />
             {m.bot_paused_badge()}
+          </span>
+        )}
+        {holdsReports && (
+          <span className="inline-flex h-6 items-center gap-1 rounded-md border border-attention/35 bg-attention/10 px-2 font-medium text-attention">
+            <RiPauseLine aria-hidden className="size-3.5 shrink-0" />
+            {m.bot_reports_held()}
           </span>
         )}
         {needsYouCount > 0 && (

@@ -5,8 +5,8 @@
    ProjectWorkers.ts looks at the rows, saves which stops it is about to report under one message id, sends the
    message, and marks it sent.
 
-   Variant = "design" is the proposal. Variant = "today" is ProjectWorkers.ts as of 21ec6de4e. Every other value breaks
-   one rule of the design, to prove that the property guarding it can fail. *)
+   Variant = "design" is the code. Every other value breaks one rule of it, to prove that the property guarding it can
+   fail. *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
@@ -26,7 +26,6 @@ VARIABLES
   restarts,
   poke,      \* in memory: something changed, look at the rows
   phase,     \* in memory: where the sweep is; a crash forgets it
-  jobs,      \* in memory, "today" only: stops waiting for the coordinator's turn to end
   coord,     \* the coordinator's conversation; "limited" also stands for one that waits for the user
   chats,
   paused,
@@ -48,11 +47,10 @@ chat == <<coord, chats>>
 hold == <<paused, holds>>
 msgs == <<sent, heard, cuts, broken>>
 net == <<link, drops, kept, older>>
-vars == <<row, turns, up, restarts, poke, phase, jobs, coord, chats, paused, holds, told, batch, sent, heard, cuts,
+vars == <<row, turns, up, restarts, poke, phase, coord, chats, paused, holds, told, batch, sent, heard, cuts,
           broken, link, drops, kept, older>>
 
 Local == Workers \ Remote
-Today == Variant = "today"
 NoBatch == {}
 
 \* byUser and cut are for the properties only: Stop was pressed on that turn, and which restart cut it.
@@ -65,7 +63,7 @@ Fresh == [status |-> "idle", stop |-> "none", asked |-> FALSE, settled |-> FALSE
 
 Init ==
   /\ row = [w \in Workers |-> Fresh] /\ turns = [w \in Workers |-> 0]
-  /\ up = TRUE /\ restarts = 0 /\ poke = FALSE /\ phase = "rest" /\ jobs = {}
+  /\ up = TRUE /\ restarts = 0 /\ poke = FALSE /\ phase = "rest"
   /\ coord = "idle" /\ chats = 0 /\ paused = FALSE /\ holds = 0
   /\ told = [w \in Workers |-> 0] /\ batch = NoBatch /\ sent = NoBatch
   /\ heard = [w \in Workers |-> 0] /\ cuts = {} /\ broken = {}
@@ -84,17 +82,9 @@ Runs(w) == w \in Remote \/ up
 
 Announce(w) == poke' = (poke \/ (up /\ (w \in Local \/ link)))
 
-\* ProjectWorkers.ts observeThread: only a stop that follows "running" counts, and "interrupted" is not a stop. It skips
-\* a thread stopped by hand only on this machine (AgentRunner.ts wasInterrupted).
-TodayHears(w, r) ==
-  /\ Today /\ up /\ (w \in Local \/ link)
-  /\ row[w].status = "running" /\ r.status \in {"idle", "awaiting_approval", "limited"}
-  /\ ~(w \in Local /\ row[w].asked)
-
 Put(w, r) ==
   /\ row' = [row EXCEPT ![w] = r]
   /\ Announce(w)
-  /\ jobs' = IF TodayHears(w, r) THEN jobs \cup {[w |-> w, n |-> r.seq]} ELSE jobs
 
 Stopped(r, status, why, cut) ==
   [r EXCEPT !.status = status, !.stop = IF r.asked THEN "stopped" ELSE why, !.seq = r.seq + 1, !.cut = cut]
@@ -139,7 +129,7 @@ Answer(w) ==
 PressStop(w) ==
   /\ Runs(w) /\ Busy(row[w]) /\ ~row[w].asked
   /\ row' = [row EXCEPT ![w].asked = TRUE, ![w].byUser = TRUE]
-  /\ UNCHANGED <<turns, poke, jobs>> /\ ThreadOnly
+  /\ UNCHANGED <<turns, poke>> /\ ThreadOnly
 
 \* Threads.ts settle.
 Settle(w) ==
@@ -160,13 +150,13 @@ CutLocal(id) ==
       THEN [row[w] EXCEPT !.status = "interrupted", !.stop = "interrupted", !.seq = @ + 1]
     ELSE Cut(row[w], id)]
 
-ForgetsMemory == poke' = FALSE /\ phase' = "rest" /\ jobs' = {}
+ForgetsMemory == poke' = FALSE /\ phase' = "rest"
 
 \* kill -9, power loss. The rows stay as they were.
 Crash ==
   /\ up /\ restarts < MaxRestarts
   /\ up' = FALSE /\ restarts' = restarts + 1
-  /\ row' = IF Variant = "stopInMemory" \/ Today THEN [w \in Workers |-> IF w \in Remote THEN row[w]
+  /\ row' = IF Variant = "stopInMemory" THEN [w \in Workers |-> IF w \in Remote THEN row[w]
                                                        ELSE [row[w] EXCEPT !.asked = FALSE]] ELSE row
   /\ batch' = IF Variant = "claimInMemory" THEN NoBatch ELSE batch
   /\ ForgetsMemory
@@ -188,7 +178,7 @@ Start ==
   /\ row' = CutLocal(restarts)
   /\ coord' = IF coord = "running" THEN "interrupted" ELSE coord
   /\ poke' = (Variant # "noSweepAtStart")
-  /\ UNCHANGED <<turns, restarts, phase, jobs, chats, hold, told, batch, msgs, net>>
+  /\ UNCHANGED <<turns, restarts, phase, chats, hold, told, batch, msgs, net>>
 
 \* The other machine restarts, which cuts all its turns and drops the link.
 RemoteRestart ==
@@ -196,12 +186,12 @@ RemoteRestart ==
   /\ restarts' = restarts + 1
   /\ row' = [w \in Workers |-> IF w \in Remote THEN Cut(row[w], restarts + 1) ELSE row[w]]
   /\ link' = FALSE
-  /\ UNCHANGED <<turns, up, poke, phase, jobs, chat, hold, told, batch, msgs, drops, kept, older>>
+  /\ UNCHANGED <<turns, up, poke, phase, chat, hold, told, batch, msgs, drops, kept, older>>
 
 -----------------------------------------------------------------------------
 (* The coordinator, the project and the link. *)
 
-Around == UNCHANGED <<thread, app, phase, jobs, told, batch, msgs>>
+Around == UNCHANGED <<thread, app, phase, told, batch, msgs>>
 
 UserWrites ==
   /\ up /\ chats < MaxChats /\ coord \in {"idle", "interrupted", "limited", "stopped"}
@@ -281,7 +271,7 @@ Keep(view) ==
 
 \* The sweep reads the rows and saves the claim. The claim and the numbers are one transaction.
 Look ==
-  /\ ~Today /\ up /\ poke /\ phase = "rest"
+  /\ up /\ poke /\ phase = "rest"
   /\ IF ~Ready
      THEN poke' = FALSE /\ UNCHANGED <<phase, told, batch, kept, older>>
      ELSE IF batch # NoBatch
@@ -300,7 +290,7 @@ Look ==
                 /\ phase' = IF chosen = {} THEN "rest" ELSE "claimed"
           /\ poke' = FALSE
           /\ Keep(view)
-  /\ UNCHANGED <<thread, app, jobs, chat, hold, msgs, link, drops>>
+  /\ UNCHANGED <<thread, app, chat, hold, msgs, link, drops>>
 
 \* A stop that no longer holds, because the thread works again or was put away, is left out of the message.
 \* When the machine went away after the look, the claim still holds what the look read.
@@ -317,7 +307,7 @@ Send ==
         ELSE /\ Deliver(batch, items)
              /\ coord' = "running" /\ phase' = "sent"
              /\ UNCHANGED <<poke, batch>>
-  /\ UNCHANGED <<thread, app, jobs, chats, hold, told, net>>
+  /\ UNCHANGED <<thread, app, chats, hold, told, net>>
 
 MarkSent ==
   /\ up /\ phase = "sent"
@@ -325,18 +315,7 @@ MarkSent ==
   /\ told' = IF Variant = "claimInMemory"
              THEN [w \in Workers |-> IF \E i \in batch : i.w = w THEN (CHOOSE i \in batch : i.w = w).n ELSE told[w]]
              ELSE told
-  /\ UNCHANGED <<thread, app, jobs, chat, hold, msgs, net>>
-
-\* ProjectWorkers.ts reportStop: one message for each stop, once the coordinator is idle, if the status still holds.
-TodaySends ==
-  /\ Today /\ up /\ coord = "idle" /\ ~paused
-  /\ \E job \in jobs :
-       /\ jobs' = jobs \ {job}
-       /\ IF row[job.w].seq = job.n /\ row[job.w].stop # "none"
-          THEN LET items == {Item(job.w, row[job.w])}
-               IN Deliver(items, items) /\ coord' = "running"
-          ELSE UNCHANGED <<msgs, coord>>
-  /\ UNCHANGED <<thread, app, poke, phase, chats, hold, told, batch, net>>
+  /\ UNCHANGED <<thread, app, chat, hold, msgs, net>>
 
 -----------------------------------------------------------------------------
 
@@ -345,7 +324,7 @@ Next ==
        StartTurn(w) \/ Finish(w) \/ Fail(w) \/ HitLimit(w) \/ Ask(w) \/ Answer(w) \/ PressStop(w) \/ Settle(w)
   \/ Crash \/ Quit \/ Start \/ RemoteRestart
   \/ UserWrites \/ UserStopsCoordinator \/ CoordinatorLimited \/ CoordinatorRests \/ Pause \/ Resume \/ Drop \/ Reconnect
-  \/ Look \/ Send \/ MarkSent \/ TodaySends
+  \/ Look \/ Send \/ MarkSent
 
 Spec == Init /\ [][Next]_vars
 
@@ -354,7 +333,7 @@ Spec == Init /\ [][Next]_vars
 LiveSpec ==
   /\ Spec
   /\ WF_vars(Start) /\ WF_vars(CoordinatorRests) /\ WF_vars(Resume) /\ WF_vars(Reconnect)
-  /\ WF_vars(Look) /\ WF_vars(Send) /\ WF_vars(MarkSent) /\ WF_vars(TodaySends)
+  /\ WF_vars(Look) /\ WF_vars(Send) /\ WF_vars(MarkSent)
 
 TypeOK ==
   /\ \A w \in Workers : row[w] \in Rows /\ turns[w] \in 0..MaxTurns

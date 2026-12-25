@@ -203,6 +203,11 @@ export const projectToolsLayer = ProjectTools.toLayer(
           recent.push(now)
           recentPeerSends.set(pairKey, recent)
           const chat = yield* botChat(target).pipe(Effect.provide(chatContext))
+          if (chat.lastStop?.reason === "stopped") {
+            return yield* Effect.fail({
+              message: `The user stopped the conversation of "${target.name}", so no message was delivered.`,
+            })
+          }
           yield* runner.steerWhen({
             threadId: chat.id,
             text: peerMessageFrame({

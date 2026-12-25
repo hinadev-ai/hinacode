@@ -213,8 +213,13 @@ const rememberWorkspaceMode = (threadId: string, mode: WorkspaceChoice["mode"]) 
       : Effect.void
   })
 
-const resetCiFor = (threadId: string, by: string | undefined) =>
-  by === undefined ? PullRequests.use((pullRequests) => pullRequests.resetCi(threadId)) : Effect.void
+const giveTriesBack = (threadId: string, by: string | undefined) =>
+  by === undefined
+    ? Effect.andThen(
+        PullRequests.use((pullRequests) => pullRequests.resetCi(threadId)),
+        Threads.use((threads) => threads.forgetFailures(threadId)),
+      )
+    : Effect.void
 
 const knownRoot = (root: string) =>
   Effect.gen(function* () {
@@ -398,7 +403,11 @@ const handlers: Handlers = {
     ),
 
   "threads.resumeAtReset": ({ id, enabled }) => AgentRunner.use((runner) => runner.resumeAtReset(id, enabled)),
-  "threads.continue": ({ threadId }) => AgentRunner.use((runner) => runner.continueInterrupted(threadId)),
+  "threads.continue": ({ threadId, by }) =>
+    Effect.andThen(
+      giveTriesBack(threadId, by),
+      AgentRunner.use((runner) => runner.continueInterrupted(threadId)),
+    ),
   "threads.switchAccount": ({ id, accountId, resend }) =>
     AgentRunner.use((runner) => runner.switchAccount(id, accountId, { resend: resend ?? false })).pipe(
       Effect.tap(rememberNewThreadOptions),
@@ -622,7 +631,7 @@ const handlers: Handlers = {
   "threads.toolOutput": (input) => AgentRunner.use((runner) => runner.toolOutput(input)),
   "threads.send": ({ threadId, prompt, attachments = [], workspace, by }) =>
     Effect.gen(function* () {
-      yield* resetCiFor(threadId, by)
+      yield* giveTriesBack(threadId, by)
       const remember = yield* rememberWorkspaceMode(threadId, workspace?.mode ?? "local")
       const current = yield* Threads.use((threads) => threads.get(threadId))
       yield* Placement.use((placement) => placement.admitDraft(current))
@@ -636,18 +645,18 @@ const handlers: Handlers = {
   "threads.place": (input) => Placement.use((placement) => placement.place(input)),
   "threads.steer": ({ threadId, text, attachments = [], by }) =>
     Effect.andThen(
-      resetCiFor(threadId, by),
+      giveTriesBack(threadId, by),
       AgentRunner.use((runner) => runner.steer(threadId, text, attachments)),
     ),
   "threads.queue": ({ threadId, text, attachments = [], by }) =>
     Effect.andThen(
-      resetCiFor(threadId, by),
+      giveTriesBack(threadId, by),
       AgentRunner.use((runner) => runner.queue(threadId, text, attachments)),
     ),
   "threads.unqueue": ({ threadId, id }) => AgentRunner.use((runner) => runner.unqueue(threadId, id)),
   "threads.schedule": ({ threadId, text, attachments = [], workspace, sendAt }) =>
     Effect.andThen(
-      resetCiFor(threadId, undefined),
+      giveTriesBack(threadId, undefined),
       AgentRunner.use((runner) => runner.schedule({ threadId, text, attachments, workspace, sendAt })),
     ),
   "threads.reschedule": ({ threadId, id, sendAt }) =>
