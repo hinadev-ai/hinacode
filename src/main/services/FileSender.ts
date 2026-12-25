@@ -287,16 +287,21 @@ const make = Effect.gen(function* () {
         )
       }
       yield* progress({ size, sent: 0 })
-      const { id } = yield* Effect.acquireRelease(
-        ask(target, "files.receive.begin", { name: nameOf(source), size, ...(folder !== undefined && { folder }) }),
-        ({ id: receiving }, exit) =>
+      const beginning = yield* Effect.acquireRelease(
+        Effect.forkIn(
+          ask(target, "files.receive.begin", { name: nameOf(source), size, ...(folder !== undefined && { folder }) }),
+          scope,
+        ),
+        (fiber, exit) =>
           exit._tag === "Success"
             ? Effect.void
-            : target
-                .call("files.receive.cancel", { id: receiving })
-                .pipe(Effect.timeoutOption(CLEAN_UP_TIMEOUT), Effect.asVoid),
-        { interruptible: true },
+            : Fiber.join(fiber).pipe(
+                Effect.flatMap(({ id: receiving }) => target.call("files.receive.cancel", { id: receiving })),
+                Effect.timeoutOption(CLEAN_UP_TIMEOUT),
+                Effect.ignore,
+              ),
       )
+      const { id } = yield* Fiber.join(beginning)
       const hash = createHash("sha256")
       const inFlight: Array<Fiber.Fiber<{ readonly tookMs: number; readonly upTo: number }, FileSendError>> = []
       let window = 1
