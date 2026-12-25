@@ -23,7 +23,7 @@ import {
 import type { PersistenceError } from "../errors.ts"
 import { Events } from "../Events.ts"
 import { Projects } from "../Projects.ts"
-import { snapshotFromDetail, watchEvents } from "../pullRequestWatch.ts"
+import { watchNews } from "../pullRequestWatch.ts"
 import { RelayAccount } from "../RelayAccount.ts"
 import { Settings } from "../Settings.ts"
 import { SourceControl } from "../SourceControl.ts"
@@ -111,6 +111,8 @@ const artifactCalls = (artifacts: ReadonlyArray<Artifact>): ReadonlyArray<KeptCa
 }
 
 const PASSIVE_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
+  "files.receive.cancel",
+  "files.receive.end",
   "fs.watch",
   "projects.fetch",
   "terminal.close",
@@ -118,6 +120,8 @@ const PASSIVE_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "threads.reveal",
   "threads.warm",
 ])
+
+const TRANSFER_READS: ReadonlySet<RpcMethod> = new Set<RpcMethod>(["files.receive.chunk", "fs.readChunk"])
 
 const ENDING_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>(["threads.settle", "threads.archive"])
 
@@ -643,8 +647,8 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       if (!(yield* sourceControl.installedFor(link.url))) return null
       if (link.watch !== null && thread.status === "idle") {
-        const snapshot = snapshotFromDetail(yield* sourceControl.pullRequestDetail(link.url))
-        if (watchEvents(link.watch.snapshot, snapshot, link.watch.events).length > 0) return JSON.stringify(snapshot)
+        const news = watchNews(link.watch, yield* sourceControl.pullRequestDetail(link.url))
+        if (news.events.length > 0 || news.forUser !== null) return JSON.stringify([news.snapshot, news.ci])
       }
       const { status } = yield* sourceControl.pullRequest(link.url)
       return thread.pinnedAt === null && (status === "merged" || status === "closed") ? status : null
@@ -780,7 +784,8 @@ const make = Effect.gen(function* () {
       event.type === "thread.updated" && isThreadPutAway(event.thread) ? tendQuietly(environmentId) : Effect.void,
     answered: (environmentId, method) => {
       if (ENDING_METHODS.has(method)) return tendQuietly(environmentId)
-      if (methodKind[method] === "read" || PASSIVE_METHODS.has(method)) return Effect.void
+      const isIdle = methodKind[method] === "read" ? !TRANSFER_READS.has(method) : PASSIVE_METHODS.has(method)
+      if (isIdle) return Effect.void
       return Effect.map(Clock.currentTimeMillis, (now) => void usedAt.set(environmentId, now))
     },
     offlineMutation: (environmentId, method) =>

@@ -19,7 +19,7 @@ import { terminalExited, writeTerminal } from "./lib/terminalScreens.ts"
 import { useClientSettings } from "./lib/settings.ts"
 import { windowRole } from "./lib/windowEntry.ts"
 import { inBrowser } from "./lib/runtime.ts"
-import { notifyThreadEvent, recordUnseenOutcome } from "./lib/threadNotifications.ts"
+import { notifyPullRequestAlert, notifyThreadEvent, recordUnseenOutcome } from "./lib/threadNotifications.ts"
 import { notifyDevicesChanged } from "./lib/deviceNotifications.ts"
 import { m } from "./paraglide/messages.js"
 import { router } from "./router.tsx"
@@ -141,8 +141,12 @@ onPushEvent((event) => {
       return useWorktrees.getState().appendSetupLog(event.id, event.chunk)
     case "worktree.setupNotice":
       return toast.warning(setupNoticeMessage[event.notice]({ branch: event.branch }))
-    case "thread.pullRequests":
-      return usePullRequests.getState().replace(event.threadId, event.links)
+    case "thread.pullRequests": {
+      usePullRequests.getState().replace(event.threadId, event.links)
+      if (event.alert === undefined || !ownsThread(event.threadId)) return
+      const settings = AsyncResult.getOrElse(registry.get(clientSettingsAtom), () => null)
+      return settings && notifyPullRequestAlert(event.threadId, event.alert, settings.notifications)
+    }
     case "thread.reveal":
       if (windowRole.kind !== "main") return
       if (!ownsThread(event.threadId)) return void callPromise("windows.openThread", { threadId: event.threadId })

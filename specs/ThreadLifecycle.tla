@@ -4,7 +4,7 @@
    agent and the sweep in src/main/services/Settle.ts. Each of the sweep's passes is one step here, and
    SettleRelease.tla models them step by step against sends, wakes and AgentRunner.release.
 
-   stop and asked are the proposal in docs/features/2026-12-25-thread-lifecycle.md, not code yet. ThreadReports.tla
+   stop and asked are thread.last_stop, written by Threads.ts and src/shared/threadLifecycle.ts. ThreadReports.tla
    checks that delivery to a project's coordinator takes only the steps of this module. *)
 EXTENDS Naturals
 
@@ -47,14 +47,14 @@ Edges ==
     <<"settled", "ready">>, <<"settled", "working">>, <<"settled", "archived">>, <<"settled", "deleted">>,
     <<"archived", "ready">>, <<"archived", "working">>, <<"archived", "deleted">> }
 
-\* The lifecycle state, derived from the two stored columns. Settled is beside it, not in it: a finished, failed,
+\* The lifecycle state, derived from the status and the stored reason. Settled is beside it, not in it: a finished, failed,
 \* limited or interrupted thread can each be settled or not.
 State ==
   CASE status \in {"idle", "limited"} /\ stop # "none" -> stop
     [] status = "awaiting_approval" -> "waiting"
     [] OTHER -> status
 
-\* The transition table. src/shared/threadLifecycle.ts will hold the same pairs, and its test reads them from here.
+\* The transition table. src/shared/threadLifecycle.ts holds the same pairs, and its test reads them from here.
 \* TransitionsAreLegal checks that no step leaves this set.
 Transitions ==
   { <<"draft", "idle">>, <<"draft", "running">>, <<"draft", "deleted">>,
@@ -107,6 +107,13 @@ PressStop ==
   /\ asked' = TRUE
   /\ UNCHANGED <<status, settled, snoozed, pinned, stop>>
 
+\* AgentRunner.ts startClaimed: Stop on a send whose turn never started. The next turn clears it. The turn before has
+\* ended by then, so it cannot fail late.
+StopBeforeStart ==
+  /\ status \in {"draft", "idle", "interrupted", "limited"} /\ ~asked
+  /\ asked' = TRUE
+  /\ UNCHANGED <<status, settled, snoozed, pinned, stop>>
+
 \* A turn that ends, however it ends, after Stop was pressed was stopped by hand.
 Rest(to, why) ==
   /\ status' = to /\ snoozed' = FALSE
@@ -120,7 +127,7 @@ TurnEnds == Busy /\ Rest("idle", "finished")
 TurnFails == Busy /\ Rest("idle", "failed")
 
 \* The agent reports a failure after it completed the turn.
-FailsLate == status = "idle" /\ stop = "finished" /\ Rest("idle", "failed")
+FailsLate == ~asked /\ status = "idle" /\ stop = "finished" /\ Rest("idle", "failed")
 
 TurnLimited == Busy /\ Rest("limited", "limited")
 
@@ -130,8 +137,8 @@ Interrupted == Busy /\ Rest(IF asked THEN "idle" ELSE "interrupted", "interrupte
 \* AgentRunner.ts rewind, and moveToAccount for a limited thread.
 BackToIdle ==
   /\ status \in {"idle", "limited", "interrupted"} /\ stop # "none"
-  /\ status' = "idle" /\ stop' = "none" /\ snoozed' = FALSE
-  /\ UNCHANGED <<settled, pinned, asked>>
+  /\ status' = "idle" /\ stop' = "none" /\ asked' = FALSE /\ snoozed' = FALSE
+  /\ UNCHANGED <<settled, pinned>>
 
 AskApproval ==
   /\ status = "running"
@@ -167,8 +174,8 @@ Reopen ==
 \* ThreadBusyError.
 Archive ==
   /\ status \in {"idle", "interrupted", "limited"}
-  /\ status' = "archived" /\ stop' = "none"
-  /\ UNCHANGED <<settled, snoozed, pinned, asked>>
+  /\ status' = "archived" /\ stop' = "none" /\ asked' = FALSE
+  /\ UNCHANGED <<settled, snoozed, pinned>>
 
 \* Threads.ts unarchive clears settled_at and snoozed_until.
 Unarchive ==
@@ -202,7 +209,7 @@ Unpin ==
 
 Next ==
   \/ PromoteDraft \/ Send \/ SendToArchived \/ Delete
-  \/ PressStop \/ TurnEnds \/ TurnFails \/ FailsLate \/ TurnLimited \/ Interrupted
+  \/ PressStop \/ StopBeforeStart \/ TurnEnds \/ TurnFails \/ FailsLate \/ TurnLimited \/ Interrupted
   \/ BackToIdle \/ AskApproval \/ ResolveApproval
   \/ SettleByHand \/ SweepSettles \/ Reopen \/ Archive \/ Unarchive
   \/ Snooze \/ Wake \/ Pin \/ Unpin

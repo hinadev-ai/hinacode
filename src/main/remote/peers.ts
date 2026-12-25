@@ -5,6 +5,7 @@ import { routes } from "../../shared/routes.ts"
 import { Environments } from "../services/Environments.ts"
 
 const ASK_TIMEOUT = "15 seconds"
+const DELIVERY_TIMEOUT = "5 minutes"
 
 interface PeerError {
   readonly message: string
@@ -24,6 +25,8 @@ type PairedMethod =
   | "artifacts.feedback"
   | "artifacts.readData"
 
+type DeliveryMethod = Extract<AskableMethod, `files.receive.${string}`>
+
 const isAskable = Schema.is(AskableMethod)
 
 type AskFrame = Extract<ServerFrame, { type: "ask" }>
@@ -33,6 +36,11 @@ export interface Hub {
   readonly leave: () => void
 }
 
+export interface Courier {
+  readonly machines: Effect.Effect<RpcResponse<"machines.list">>
+  readonly deliver: (machine: string, method: DeliveryMethod, payload: unknown) => Effect.Effect<RpcEnvelope<unknown>>
+}
+
 export class Peers extends Context.Service<
   Peers,
   {
@@ -40,11 +48,13 @@ export class Peers extends Context.Service<
       method: M,
       payload: RpcRequest<M>,
     ) => Effect.Effect<RpcResponse<M>, PeerError>
-    readonly join: (send: (frame: AskFrame) => void) => Hub
+    readonly courier: () => Courier | undefined
+    readonly join: (send: (frame: AskFrame) => void, deliversFiles: boolean) => Hub
   }
 >()("hinacode/Peers") {}
 
 interface Joined {
+  readonly deliversFiles: boolean
   readonly send: (frame: AskFrame) => void
   readonly pending: Map<number, (envelope: RpcEnvelope<unknown>) => void>
 }
@@ -59,7 +69,7 @@ const make = Effect.gen(function* () {
   const hubs: Array<Joined> = []
   let nextId = 1
 
-  const throughHub = (hub: Joined, method: PairedMethod, payload: unknown) =>
+  const throughHub = (hub: Joined, method: PairedMethod, payload: unknown, machine?: string) =>
     !isAskable(method)
       ? Effect.succeed(
           failure(
@@ -70,11 +80,17 @@ const make = Effect.gen(function* () {
       : Effect.callback<RpcEnvelope<unknown>>((resume) => {
           const id = nextId++
           hub.pending.set(id, (envelope) => resume(Effect.succeed(envelope)))
-          hub.send({ type: "ask", id, method, ...(payload !== undefined && { payload }) })
+          hub.send({
+            type: "ask",
+            id,
+            method,
+            ...(payload !== undefined && { payload }),
+            ...(machine !== undefined && { machine }),
+          })
           return Effect.sync(() => hub.pending.delete(id))
         }).pipe(
           Effect.timeoutOrElse({
-            duration: ASK_TIMEOUT,
+            duration: machine === undefined ? ASK_TIMEOUT : DELIVERY_TIMEOUT,
             orElse: () => Effect.succeed(failure("Timeout", "The desktop did not answer in time.")),
           }),
         )
@@ -149,8 +165,28 @@ const make = Effect.gen(function* () {
       ),
     )
 
-  const join = (send: (frame: AskFrame) => void): Hub => {
-    const joined: Joined = { send, pending: new Map() }
+  const courier = (): Courier | undefined => {
+    const hub = hubs.findLast(({ deliversFiles }) => deliversFiles)
+    if (hub === undefined) return undefined
+    return {
+      machines: Effect.flatMap(throughHub(hub, "machines.list", undefined), (envelope) =>
+        "error" in envelope
+          ? Effect.succeed([])
+          : Schema.decodeUnknownEffect(RpcMethods["machines.list"].response)(envelope.result).pipe(
+              Effect.orElseSucceed(() => []),
+            ),
+      ),
+      deliver: (machine, method, payload) =>
+        Effect.suspend(() =>
+          hubs.includes(hub)
+            ? throughHub(hub, method, payload, machine)
+            : Effect.succeed(failure("HubGone", "The desktop disconnected.")),
+        ),
+    }
+  }
+
+  const join = (send: (frame: AskFrame) => void, deliversFiles: boolean): Hub => {
+    const joined: Joined = { deliversFiles, send, pending: new Map() }
     hubs.push(joined)
     return {
       answer: (id, envelope) => {
@@ -165,7 +201,7 @@ const make = Effect.gen(function* () {
     }
   }
 
-  return Peers.of({ ask, join })
+  return Peers.of({ ask, join, courier })
 })
 
 export const layer = Layer.effect(Peers, make)

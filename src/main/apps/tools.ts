@@ -230,7 +230,7 @@ const appToolsLayer = AppTools.toLayer(
             message: `${name} runs an older HinaCode that ignores \`worktree\`, so thread ${thread.id} was created there without one and not started. Ask the developer to update HinaCode on ${name}.`,
           })
         }
-        yield* peers.ask("threads.steer", { threadId: thread.id, text: prompt }).pipe(
+        yield* peers.ask("threads.steer", { threadId: thread.id, text: prompt, by: `app:${yield* CallingApp}` }).pipe(
           Effect.mapError((error) => ({
             message: `Created thread ${thread.id} on ${name} but could not start its first turn: ${error.message}`,
           })),
@@ -401,7 +401,9 @@ const appToolsLayer = AppTools.toLayer(
               ? threads.update(patch).pipe(Effect.tap((thread) => events.publish({ type: "thread.updated", thread })))
               : peers.ask("threads.update", patch)
           }
-          yield* here ? runner.steer(threadId, prompt, []) : peers.ask("threads.steer", { threadId, text: prompt })
+          yield* here
+            ? runner.steer(threadId, prompt, [])
+            : peers.ask("threads.steer", { threadId, text: prompt, by: `app:${yield* CallingApp}` })
           return isThreadBusy(target.status)
             ? `Steered the running turn of thread ${threadId}.`
             : `Started a new turn on thread ${threadId}.`
@@ -409,7 +411,8 @@ const appToolsLayer = AppTools.toLayer(
       stop_thread: ({ threadId }) =>
         Effect.gen(function* () {
           const { here } = yield* locate(threadId)
-          yield* here ? runner.interrupt(threadId) : peers.ask("threads.interrupt", { threadId })
+          const by = `app:${yield* CallingApp}`
+          yield* here ? runner.interrupt(threadId, by) : peers.ask("threads.interrupt", { threadId, by })
           return `Interrupted thread ${threadId}.`
         }),
     })

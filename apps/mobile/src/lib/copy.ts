@@ -11,6 +11,7 @@ type Key = Extract<
   | `outbox_${string}`
   | `message_rewind_chat_${string}`
   | `message_rewind_description_${string}`
+  | `pull_request_alert_${string}`
   | "error_branch_taken"
   | "error_worktree_unreachable"
   | "thread_works_in_existing_worktree"

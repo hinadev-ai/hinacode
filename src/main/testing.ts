@@ -43,6 +43,8 @@ import * as Deliveries from "./services/Deliveries.ts"
 import * as Environments from "./services/Environments.ts"
 import { type Events, makeEventsLayer, type PushBroadcast, type WindowPush } from "./services/Events.ts"
 import * as Favicons from "./services/Favicons.ts"
+import * as FileReceiver from "./services/FileReceiver.ts"
+import * as FileSender from "./services/FileSender.ts"
 import * as Files from "./services/Files.ts"
 import * as Git from "./services/Git.ts"
 import * as GitHub from "./services/GitHub.ts"
@@ -125,7 +127,16 @@ export const makeTestAppLayer = (
     Layer.provideMerge(Environments.layer),
     Layer.provide(Layer.mergeAll(remoteAccess, Secrets.layer)),
   )
+  const transfers = FileSender.layer.pipe(
+    Layer.provideMerge(
+      FileReceiver.layer.pipe(
+        Layer.provide(Layer.succeed(FileReceiver.DownloadsFolder, () => join(dirname(dbPath), "Downloads"))),
+      ),
+    ),
+    Layer.provide(Layer.mergeAll(peers, remoteAccess)),
+  )
   const features = Layer.mergeAll(
+    transfers,
     Mcp.credentialsLayer,
     Ports.layer,
     Browser.layer,

@@ -70,8 +70,11 @@ describe("runMigrations", () => {
       yield* sql`ALTER TABLE project DROP COLUMN thread_model`
       yield* sql`ALTER TABLE project DROP COLUMN archived_at`
       yield* sql`ALTER TABLE project DROP COLUMN icon`
+      yield* sql`ALTER TABLE project DROP COLUMN peer_messages`
+      yield* sql`DROP TABLE project_peer_count`
       yield* sql`ALTER TABLE thread DROP COLUMN owner_project_id`
       yield* sql`ALTER TABLE thread DROP COLUMN project_brief`
+      yield* sql`ALTER TABLE thread DROP COLUMN last_stop`
       yield* sql`ALTER TABLE routine DROP COLUMN owner_project_id`
       yield* sql`DROP TABLE bot_event`
       yield* sql`DROP TABLE bot_request`
@@ -128,6 +131,8 @@ describe("runMigrations", () => {
         [72, "project_coordination"],
         [73, "worktree_external"],
         [74, "project_icon"],
+        [75, "thread_last_stop"],
+        [77, "project_peer_messages"],
         [78, "delivered_message"],
       ])
       expect(yield* columnsOf("bot_item")).toContain("target_thread_id")
@@ -197,8 +202,11 @@ describe("runMigrations", () => {
       yield* sql`ALTER TABLE project DROP COLUMN thread_model`
       yield* sql`ALTER TABLE project DROP COLUMN archived_at`
       yield* sql`ALTER TABLE project DROP COLUMN icon`
+      yield* sql`ALTER TABLE project DROP COLUMN peer_messages`
+      yield* sql`DROP TABLE project_peer_count`
       yield* sql`ALTER TABLE thread DROP COLUMN owner_project_id`
       yield* sql`ALTER TABLE thread DROP COLUMN project_brief`
+      yield* sql`ALTER TABLE thread DROP COLUMN last_stop`
       yield* sql`ALTER TABLE routine DROP COLUMN owner_project_id`
       yield* sql`DROP TABLE sandbox_machine`
       yield* sql`DROP TABLE environment_answer`

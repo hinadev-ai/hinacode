@@ -129,6 +129,15 @@ const watchedThread = (name: string, make: (url: string) => PullRequestDetail, s
 const sweep = PullRequestWatcher.use((watcher) => watcher.sweep)
 const linkOf = (threadId: string) =>
   PullRequests.use((pullRequests) => pullRequests.list(threadId)).pipe(Effect.map((links) => links[0]))
+const alertsFor = (threadId: string) =>
+  pushes.flatMap((push) =>
+    push.type === "thread.pullRequests" && push.threadId === threadId && push.alert !== undefined ? [push.alert] : [],
+  )
+const failsOn = (url: string, head: string, ...jobs: ReadonlyArray<readonly [name: string, job: number]>) =>
+  failing(url, {
+    head,
+    checkRuns: jobs.map(([name, job]) => ({ name, status: "failing", url: `https://ci.example/${name}/${job}` })),
+  })
 const wakesFor = (threadId: string) => wakes.filter((wake) => wake.threadId === threadId)
 
 describe("PullRequestWatcher", () => {
@@ -280,6 +289,224 @@ describe("PullRequestWatcher", () => {
         expect(sent).toHaveLength(1)
         expect(sent[0]?.text).toContain("could not be read")
         expect((yield* linkOf(threadId))?.watch).toBeNull()
+      }),
+    )
+  })
+})
+
+describe("PullRequestWatcher CI limit", () => {
+  layer(testLayer)((it) => {
+    const poll = (url: string, detail: PullRequestDetail) =>
+      Effect.andThen(
+        Effect.sync(() => details.set(url, detail)),
+        sweep,
+      )
+
+    it.effect("gives the thread two tries, then tells the user which check failed", () =>
+      Effect.gen(function* () {
+        const { threadId, url } = yield* watchedThread("limit", (u) => detailFor(u))
+        yield* poll(url, failsOn(url, "one", ["test", 1]))
+        yield* poll(url, failsOn(url, "two", ["test", 2]))
+        expect(wakesFor(threadId)).toHaveLength(2)
+        expect(alertsFor(threadId)).toStrictEqual([])
+
+        yield* poll(url, failsOn(url, "three", ["test", 3]))
+        yield* sweep
+        yield* poll(url, failsOn(url, "four", ["test", 4]))
+
+        expect(wakesFor(threadId)).toHaveLength(2)
+        expect(alertsFor(threadId)).toStrictEqual([{ url, reason: "ciLimit", check: "test" }])
+        expect((yield* linkOf(threadId))?.watch?.snapshot?.checks).toBe("failing")
+      }),
+    )
+
+    it.effect("counts a run once, however many of its checks fail and whenever they do", () =>
+      Effect.gen(function* () {
+        const { threadId, url } = yield* watchedThread("one-round", (u) => detailFor(u))
+        yield* poll(url, failsOn(url, "one", ["lint", 1]))
+        yield* poll(url, failsOn(url, "one", ["lint", 1], ["test", 2]))
+        yield* poll(url, failsOn(url, "one", ["lint", 1], ["test", 2], ["e2e", 3]))
+
+        expect(wakesFor(threadId)).toHaveLength(3)
+        expect(wakesFor(threadId)[2]?.text).toContain("e2e")
+        expect(wakesFor(threadId)[2]?.text).not.toContain("lint")
+        expect(alertsFor(threadId)).toStrictEqual([])
+        expect((yield* linkOf(threadId))?.watch?.ci?.failed).toBe(1)
+      }),
+    )
+
+    it.effect("starts again after a green run", () =>
+      Effect.gen(function* () {
+        const { threadId, url } = yield* watchedThread("green", (u) => detailFor(u))
+        yield* poll(url, failsOn(url, "one", ["test", 1]))
+        yield* poll(url, failsOn(url, "two", ["test", 2]))
+        yield* poll(url, detailFor(url, { head: "three", checks: "passing" }))
+        yield* poll(url, failsOn(url, "four", ["test", 4]))
+        yield* poll(url, failsOn(url, "five", ["test", 5]))
+
+        expect(wakesFor(threadId)).toHaveLength(5)
+        expect(alertsFor(threadId)).toStrictEqual([])
+      }),
+    )
+
+    it.effect("tells and counts a rerun that failed again between two polls, not one still running", () =>
+      Effect.gen(function* () {
+        const { threadId, url } = yield* watchedThread("rerun", (u) => detailFor(u))
+        yield* poll(url, failsOn(url, "one", ["test", 1]))
+        yield* poll(url, detailFor(url, { head: "one", checkRuns: [{ name: "test", status: "pending", url: null }] }))
+        expect(wakesFor(threadId)).toHaveLength(1)
+
+        yield* poll(url, failsOn(url, "one", ["test", 2]))
+        expect(wakesFor(threadId)).toHaveLength(2)
+        yield* poll(url, failsOn(url, "one", ["test", 3]))
+        expect(wakesFor(threadId)).toHaveLength(2)
+        expect(alertsFor(threadId)).toStrictEqual([{ url, reason: "ciLimit", check: "test" }])
+      }),
+    )
+
+    it.effect("asks once to rerun cancelled jobs and never counts them", () =>
+      Effect.gen(function* () {
+        const { threadId, url } = yield* watchedThread("cancelled", (u) => detailFor(u))
+        const cancelled = { name: "mac", status: "failing", cancelled: true, url: "https://ci.example/mac/1" } as const
+        yield* poll(url, failing(url, { checkRuns: [cancelled, { name: "test", status: "pending", url: null }] }))
+        expect(wakesFor(threadId)).toStrictEqual([])
+
+        yield* poll(url, failing(url, { checkRuns: [cancelled] }))
+        yield* poll(url, failing(url, { checkRuns: [{ ...cancelled, url: "https://ci.example/mac/2" }] }))
+
+        expect(wakesFor(threadId)).toHaveLength(1)
+        expect(wakesFor(threadId)[0]?.text).toContain("Rerun")
+        expect(wakesFor(threadId)[0]?.text).not.toContain("root cause")
+        expect((yield* linkOf(threadId))?.watch?.ci?.failed).toBe(0)
+      }),
+    )
+
+    it.effect("still wakes a thread at the limit for a review", () =>
+      Effect.gen(function* () {
+        const { threadId, url } = yield* watchedThread("limit-review", (u) => detailFor(u))
+        for (const head of ["one", "two"]) yield* poll(url, failsOn(url, head, ["test", 1]))
+        yield* poll(url, { ...failsOn(url, "three", ["test", 1]), review: "changesRequested" })
+
+        expect(wakesFor(threadId)).toHaveLength(3)
+        expect(wakesFor(threadId)[2]?.text).toContain("requested changes")
+        expect(wakesFor(threadId)[2]?.text).not.toContain("Checks failed")
+        expect(alertsFor(threadId)).toHaveLength(1)
+      }),
+    )
+
+    it.effect("tells a held-back failure as the first one after the user writes", () =>
+      Effect.gen(function* () {
+        const { threadId, url } = yield* watchedThread("user-writes", (u) => detailFor(u))
+        for (const head of ["one", "two", "three"]) yield* poll(url, failsOn(url, head, ["test", 1]))
+        expect(wakesFor(threadId)).toHaveLength(2)
+
+        yield* PullRequests.use((pullRequests) => pullRequests.resetCi(threadId))
+        yield* sweep
+        yield* sweep
+        expect(wakesFor(threadId)).toHaveLength(3)
+        expect((yield* linkOf(threadId))?.watch?.ci?.failed).toBe(1)
+      }),
+    )
+
+    it.effect("gives both tries back when the user writes below the limit, without repeating a failure", () =>
+      Effect.gen(function* () {
+        const { threadId, url } = yield* watchedThread("user-writes-early", (u) => detailFor(u))
+        for (const head of ["one", "two"]) yield* poll(url, failsOn(url, head, ["test", 1]))
+        yield* PullRequests.use((pullRequests) => pullRequests.resetCi(threadId))
+        yield* sweep
+        expect(wakesFor(threadId)).toHaveLength(2)
+
+        for (const head of ["three", "four"]) yield* poll(url, failsOn(url, head, ["test", 1]))
+        expect(wakesFor(threadId)).toHaveLength(4)
+        yield* poll(url, failsOn(url, "five", ["test", 1]))
+        expect(wakesFor(threadId)).toHaveLength(4)
+        expect(alertsFor(threadId)).toHaveLength(1)
+      }),
+    )
+
+    it.effect("keeps the count when the thread watches the same pull request again", () =>
+      Effect.gen(function* () {
+        const { threadId, url } = yield* watchedThread("rewatch", (u) => detailFor(u))
+        for (const head of ["one", "two"]) yield* poll(url, failsOn(url, head, ["test", 1]))
+        yield* PullRequests.use((pullRequests) => pullRequests.watch(threadId, url))
+        yield* sweep
+        yield* poll(url, failsOn(url, "three", ["test", 1]))
+        expect(alertsFor(threadId)).toHaveLength(1)
+      }),
+    )
+
+    it.effect("counts a rerun, and repeats nothing, when the thread keeps watching the same pull request", () =>
+      Effect.gen(function* () {
+        const { threadId, url } = yield* watchedThread("rewatch-rerun", (u) => detailFor(u))
+        const watchAgain = PullRequests.use((pullRequests) => pullRequests.watch(threadId, url))
+        yield* poll(url, failsOn(url, "one", ["test", 1]))
+        yield* watchAgain
+        yield* sweep
+        expect(wakesFor(threadId)).toHaveLength(1)
+
+        yield* poll(url, failsOn(url, "two", ["test", 2]))
+        yield* watchAgain
+        yield* poll(url, failsOn(url, "two", ["test", 3]))
+        expect(wakesFor(threadId)).toHaveLength(2)
+        expect(alertsFor(threadId)).toStrictEqual([{ url, reason: "ciLimit", check: "test" }])
+      }),
+    )
+
+    it.effect("does not tell the user about a thread that was settled while GitHub answered", () =>
+      Effect.gen(function* () {
+        const { threadId, url } = yield* watchedThread("settled-meanwhile", (u) => detailFor(u))
+        for (const head of ["one", "two"]) yield* poll(url, failsOn(url, head, ["test", 1]))
+        details.set(url, failsOn(url, "three", ["test", 1]))
+        const hold = { asked: yield* Deferred.make<void>(), release: yield* Deferred.make<void>() }
+        held.set(url, hold)
+        const running = yield* Effect.forkChild(sweep)
+        yield* Deferred.await(hold.asked)
+        yield* Threads.use((threads) => threads.settle(threadId))
+        yield* Deferred.succeed(hold.release, undefined)
+        yield* Fiber.join(running)
+        expect(alertsFor(threadId)).toStrictEqual([])
+        expect((yield* linkOf(threadId))?.watch).toBeNull()
+      }),
+    )
+
+    it.effect("does not repeat a failure that an older version already told", () =>
+      Effect.gen(function* () {
+        const { threadId } = yield* watchedThread("upgraded", (u) => failsOn(u, "one", ["test", 1]))
+        yield* sweep
+        const link = (yield* linkOf(threadId))!
+        const { ci: _, ...old } = link.watch!
+        yield* PullRequests.use((pullRequests) => pullRequests.updateWatch(link.id, old.generation, old))
+        yield* sweep
+        expect(wakesFor(threadId)).toHaveLength(1)
+      }),
+    )
+
+    it.effect("tells the user when watching ends at the update cap or on a pull request it cannot read", () =>
+      Effect.gen(function* () {
+        const capped = yield* watchedThread("alert-capped", (u) => detailFor(u))
+        yield* sweep
+        const link = (yield* linkOf(capped.threadId))!
+        yield* PullRequests.use((pullRequests) =>
+          pullRequests.updateWatch(link.id, link.watch!.generation, { ...link.watch!, wakes: 24 }),
+        )
+        yield* poll(capped.url, failing(capped.url))
+        expect(alertsFor(capped.threadId)).toStrictEqual([{ url: capped.url, reason: "capped", check: null }])
+
+        const lost = yield* watchedThread("alert-unreadable", (u) => detailFor(u), "awaiting_approval")
+        unreadable.add(lost.url)
+        for (let read = 0; read < 15; read++) yield* sweep
+        expect(alertsFor(lost.threadId)).toStrictEqual([{ url: lost.url, reason: "unreadable", check: null }])
+      }),
+    )
+
+    it.effect("does not tell the user about a merged, closed or unwatched pull request", () =>
+      Effect.gen(function* () {
+        const merged = yield* watchedThread("quiet-merged", (u) => detailFor(u, { status: "merged" }))
+        const closed = yield* watchedThread("quiet-closed", (u) => detailFor(u, { status: "closed" }))
+        const unwatched = yield* watchedThread("quiet-unwatched", (u) => detailFor(u))
+        yield* PullRequests.use((pullRequests) => pullRequests.unwatch(unwatched.threadId, unwatched.url))
+        yield* sweep
+        for (const { threadId } of [merged, closed, unwatched]) expect(alertsFor(threadId)).toStrictEqual([])
       }),
     )
   })

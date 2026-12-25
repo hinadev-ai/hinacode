@@ -22,6 +22,7 @@ export class AgentError extends Schema.TaggedError<AgentError>()("AgentError", {
   provider: Schema.String,
   message: Schema.String,
   loginCommand: Schema.optional(Schema.String),
+  threadBusy: Schema.optional(Schema.Boolean),
 }) {}
 
 export const interruptedTurn: Extract<AgentEvent, { type: "turn_failed" }> = {

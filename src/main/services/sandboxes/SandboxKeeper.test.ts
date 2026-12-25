@@ -421,6 +421,8 @@ describe("an idle cloud thread", () => {
 
   it.each([
     ["keeps running while the user works in its terminal", "terminal.write", []],
+    ["keeps running while a file arrives", "files.receive.chunk", []],
+    ["keeps running while a file is read from it", "fs.readChunk", []],
     ["stops although something still reads from it", "threads.list", [SANDBOX]],
   ] as const)("%s", (_, method, stopped) =>
     run(({ keeper, world, fake }) =>
@@ -522,15 +524,19 @@ describe("an idle cloud thread", () => {
       }),
     ))
 
-  it("does not wake because someone looks at it", () =>
+  it.each([
+    ["someone looks at it", "fs.watch"],
+    ["a transfer to it was cut off", "files.receive.cancel"],
+  ] as const)("does not wake because %s", (_, method) =>
     run(({ keeper, world, fake }) =>
       Effect.gen(function* () {
         yield* keeper.sweep
-        const error = yield* Effect.flip(world.hooks!.offlineMutation(ENV, "fs.watch"))
+        const error = yield* Effect.flip(world.hooks!.offlineMutation(ENV, method))
         expect(error.message).toContain("stopped")
         expect(fake.resumed).toEqual([])
       }),
-    ))
+    ),
+  )
 
   it("is woken once, not again and again, when its HinaCode never answers", () =>
     run(

@@ -1,6 +1,16 @@
 import { execFileSync } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
@@ -37,6 +47,8 @@ import { Environments } from "../services/Environments.ts"
 import { Events, PushBroadcast, WindowPush } from "../services/Events.ts"
 import { Messages } from "../services/Messages.ts"
 import { Settings } from "../services/Settings.ts"
+import { seedThread } from "../db/testing.ts"
+import { Projects } from "../services/Projects.ts"
 import { Threads } from "../services/Threads.ts"
 import { CHUNK_BYTES } from "../services/Files.ts"
 import { makeTestAppLayer } from "../testing.ts"
@@ -602,6 +614,151 @@ const callAsApp = async (runtime: Runtime, name: string, args: Record<string, un
   }
 }
 
+describe("sending files to another machine", () => {
+  const inbox = (machine: "cloud" | "desktop") => join(dir, machine, "Downloads", "HinaCode")
+  const sourceFile = (name: string, content: string | Buffer) => {
+    const folder = join(dir, "to-send")
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, name), content)
+    return join(folder, name)
+  }
+  const settled = (id: string) =>
+    vi.waitFor(
+      async () => {
+        const transfer = result(await invoke("fileTransfers.list", undefined)).find((each) => each.id === id)!
+        expect(transfer.state.status).not.toBe("sending")
+        return transfer
+      },
+      { timeout: 10_000 },
+    )
+
+  test("the window sends several files, byte for byte", async () => {
+    const big = randomBytes(3 * 1024 * 1024 + 11)
+    const sources = [
+      { path: sourceFile("big.bin", big) },
+      { path: sourceFile("empty.txt", "") },
+      { path: sourceFile("\u5199\u771f.txt", "photo") },
+    ]
+    const { id } = result(await invoke("fileTransfers.start", { sources, machine: cloudId }))
+    const transfer = await settled(id)
+    expect(transfer.state).toEqual({ status: "done" })
+    expect(transfer.files.map(({ path }) => path)).toEqual(
+      ["big.bin", "empty.txt", "\u5199\u771f.txt"].map((name) => join(inbox("cloud"), name)),
+    )
+    expect(readFileSync(join(inbox("cloud"), "big.bin")).equals(big)).toBe(true)
+  })
+
+  test("a file of a cloud project comes to this machine", async () => {
+    const content = randomBytes(CHUNK_BYTES + 5)
+    writeFileSync(join(cloudRepo, "build.bin"), content)
+    const { id } = result(
+      await invoke("fileTransfers.start", {
+        sources: [{ root: cloudRepo, path: "build.bin" }],
+        machine: desktopMachine.id,
+      }),
+    )
+    expect((await settled(id)).state).toEqual({ status: "done" })
+    expect(readFileSync(join(inbox("desktop"), "build.bin")).equals(content)).toBe(true)
+  })
+
+  test("a failed transfer says why, and a retry sends only what is left", async () => {
+    const first = sourceFile("first.txt", "1")
+    const second = join(dir, "to-send", "second.txt")
+    const { id } = result(
+      await invoke("fileTransfers.start", { sources: [{ path: first }, { path: second }], machine: cloudId }),
+    )
+    expect((await settled(id)).state).toEqual({
+      status: "failed",
+      message: `${second} does not exist or cannot be read.`,
+    })
+    sourceFile("second.txt", "2")
+    result(await invoke("fileTransfers.retry", { id }))
+    expect((await settled(id)).state).toEqual({ status: "done" })
+    expect(readFileSync(join(inbox("cloud"), "second.txt"), "utf8")).toBe("2")
+    expect(existsSync(join(inbox("cloud"), "first (1).txt"))).toBe(false)
+  })
+
+  test("cancelling leaves nothing on the other machine", async () => {
+    const path = sourceFile("cancelled.bin", randomBytes(60 * 1024 * 1024))
+    const { id } = result(await invoke("fileTransfers.start", { sources: [{ path }], machine: cloudId }))
+    await vi.waitFor(() => expect(readdirSync(inbox("cloud")).some((name) => name.endsWith(".part"))).toBe(true), {
+      interval: 5,
+    })
+    result(await invoke("fileTransfers.cancel", { id }))
+    expect((await settled(id)).state).toEqual({ status: "cancelled" })
+    expect(readdirSync(inbox("cloud")).filter((name) => /part$|cancelled/.test(name))).toEqual([])
+  })
+
+  test("send_files answers with the final path, also from a cloud through the desktop", async () => {
+    const path = sourceFile("agent.txt", "from an agent")
+    expect(await callAs(desktop, desktopThread, "send_files", { paths: [path], machine: cloudId })).toStrictEqual({
+      isError: false,
+      text: `Sent to cloud:\n${join(inbox("cloud"), "agent.txt")}`,
+    })
+    const back = await callAs(cloud, cloudThread, "send_files", {
+      paths: [path],
+      machine: desktopMachine.id,
+      folder: desktopRepo,
+    })
+    expect(back).toStrictEqual({
+      isError: false,
+      text: `Sent to ${desktopMachine.name}:\n${join(realpathSync(desktopRepo), "agent.txt")}`,
+    })
+    expect(readFileSync(join(desktopRepo, "agent.txt"), "utf8")).toBe("from an agent")
+  })
+
+  test("the target refuses a folder outside its workspaces, whoever asks", async () => {
+    const path = sourceFile("outside.txt", "x")
+    const refused = `${dir} is not inside a project or thread workspace on the receiving machine.`
+    expect(
+      await callAs(desktop, desktopThread, "send_files", { paths: [path], machine: cloudId, folder: dir }),
+    ).toStrictEqual({ isError: true, text: refused })
+    const forged = await desktop.runPromise(
+      Environments.use((environments) =>
+        environments.forward(cloudId, {
+          method: "files.receive.begin",
+          payload: { name: "../../x", size: 1, folder: dir },
+        }),
+      ),
+    )
+    expect(forged).toMatchObject({ error: { message: refused } })
+  })
+
+  test("send_files refuses symlinks, folders and another thread's private files", async () => {
+    const link = join(dir, "to-send", "link.txt")
+    symlinkSync(sourceFile("real.txt", "x"), link)
+    const secrets = join(dir, "desktop", "scratch", "20260101-000000-other-00000000-0000-4000-8000-000000000000")
+    mkdirSync(secrets, { recursive: true })
+    writeFileSync(join(secrets, "note.txt"), "private")
+    writeFileSync(join(secrets, ".env"), "private")
+    const detour = join(dir, "to-send", "detour")
+    symlinkSync(secrets, detour)
+    for (const [path, reason] of [
+      [link, "is a symbolic link"],
+      [join(dir, "to-send"), "is a folder"],
+      [join(secrets, "note.txt"), "is private to HinaCode"],
+      [join(secrets, ".env"), "is private to HinaCode"],
+      [join(detour, "note.txt"), "is private to HinaCode"],
+    ] as const) {
+      const refused = await callAs(desktop, desktopThread, "send_files", { paths: [path], machine: cloudId })
+      expect(refused.isError, path).toBe(true)
+      expect(refused.text).toContain(reason)
+    }
+  })
+
+  test("the connected phone or machine cannot start transfers here", async () => {
+    const answer = await desktop.runPromise(
+      Environments.use((environments) =>
+        environments.forward(cloudId, {
+          method: "fileTransfers.start",
+          payload: { sources: [{ path: "/etc/hostname" }], machine: cloudId },
+        }),
+      ),
+    )
+    expect(answer).toMatchObject({ error: { tag: "DesktopOnly" } })
+  })
+})
+
 const threadsWithProject = (text: string) => {
   const { projects, threads } = JSON.parse(text) as {
     projects: Record<string, { id: string; machine?: unknown }>
@@ -1065,6 +1222,20 @@ describe("thread tools across machines", () => {
       const transcript = result(await invoke("threads.transcript", { threadId: id! }))
       expect(JSON.stringify(transcript.messages)).toContain("run this on the cloud")
     })
+  })
+
+  test("creating a thread from another machine does not count as the user writing", async () => {
+    const other = await cloud.runPromise(seedThread({ rootPath: mkdtempSync(join(dir, "other-")) }))
+    const count = () =>
+      cloud.runPromise(Projects.use((projects) => projects.countPeerMessage(cloudProject, other.projectId)))
+    while (await count()) continue
+    const created = await callAs(desktop, desktopThread, "create_thread", {
+      title: "counted",
+      prompt: "x",
+      machine: cloudId,
+    })
+    expect(created.isError).toBe(false)
+    expect(await count()).toBe(false)
   })
 
   test("a cloud thread creates a thread on the desktop through the hub", async () => {

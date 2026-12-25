@@ -20,7 +20,7 @@ import {
 import { toast } from "sonner"
 import { useShallow } from "zustand/react/shallow"
 import { type FsEntry, isThreadBusy, type Thread } from "../../shared/domain.ts"
-import { useThreadEnvironment } from "../lib/environments.ts"
+import { useClouds, useThreadEnvironment } from "../lib/environments.ts"
 import { toastError } from "../lib/errorMessage.ts"
 import { FILE_TREE_HEIGHT_BOUNDS } from "../lib/panelSize.ts"
 import { downloadFile } from "../lib/downloadFile.ts"
@@ -49,6 +49,7 @@ import {
   type ThreadTabs,
   usePanelTabs,
 } from "../stores/panelTabs.ts"
+import { useFileTransfers } from "../stores/fileTransfers.ts"
 import { useUi } from "../stores/ui.ts"
 import { fileIcon } from "./fileIcon.ts"
 import { fileStatusMark } from "./FilePatch.tsx"
@@ -78,6 +79,7 @@ import {
   PencilIcon,
   RefreshIcon,
   TrashIcon,
+  UploadIcon,
 } from "@hinacode/icons"
 
 const ROW_HEIGHT = 24
@@ -147,6 +149,10 @@ export function FileExplorer({ thread, root, worktreeId }: FileExplorerProps) {
   const onCloud = environmentId !== null
   const canReveal = !onCloud && !inBrowser()
   const canDownload = onCloud && !inBrowser()
+  const hasOtherMachine = useClouds().length > 0
+  const canSend = hasOtherMachine && !inBrowser()
+  const sendFile = (path: string) =>
+    useFileTransfers.getState().compose({ sources: [{ root, path }], from: environmentId })
   const rootName = nameOf(root)
   const tree = useExplorer((state) => state.byRoot[root] ?? emptyTree)
   const load = useExplorer((state) => state.load)
@@ -564,6 +570,12 @@ export function FileExplorer({ thread, root, worktreeId }: FileExplorerProps) {
                     {m.explorer_download()}
                   </DropdownMenuItem>
                 )}
+                {canSend && selectedEntry.kind === "file" && (
+                  <DropdownMenuItem onClick={() => sendFile(selectedEntry.path)}>
+                    <UploadIcon aria-hidden />
+                    {m.send_files_action()}
+                  </DropdownMenuItem>
+                )}
                 <OpenWithSubmenu
                   target={{
                     path: `${root}/${selectedEntry.path}`,
@@ -595,6 +607,7 @@ export function FileExplorer({ thread, root, worktreeId }: FileExplorerProps) {
               surface={shownFile}
               onEscape={() => treeRef.current?.focus()}
               onShowChanges={openedEntry && hasDiff(openedEntry) ? () => showChanges(openedEntry) : undefined}
+              onSend={canSend ? sendFile : undefined}
               onDownload={canDownload ? downloadFile : undefined}
             />
           </HighlightWorkerPool>

@@ -51,6 +51,8 @@ import * as Deliveries from "./services/Deliveries.ts"
 import * as Environments from "./services/Environments.ts"
 import { type Events, makeEventsLayer } from "./services/Events.ts"
 import * as Favicons from "./services/Favicons.ts"
+import * as FileReceiver from "./services/FileReceiver.ts"
+import * as FileSender from "./services/FileSender.ts"
 import * as Files from "./services/Files.ts"
 import * as Git from "./services/Git.ts"
 import * as GitHub from "./services/GitHub.ts"
@@ -95,6 +97,7 @@ export interface AppOptions {
   readonly updates: Layer.Layer<Updates, never, Events | Threads.Threads | Worktrees.Worktrees | Terminals.Terminals>
   readonly toWindows: (event: typeof PushEvent.Encoded) => void
   readonly serve?: ServeConfig
+  readonly downloadsFolder?: string
   readonly artifactInspector?: Layer.Layer<ArtifactInspector.ArtifactInspector>
 }
 
@@ -217,6 +220,7 @@ export const makeAppLayer = ({
   updates,
   toWindows,
   serve,
+  downloadsFolder,
   artifactInspector = ArtifactInspector.unavailable,
 }: AppOptions) => {
   const providers = agentProviders(process.env)
@@ -278,7 +282,16 @@ export const makeAppLayer = ({
       })
     }),
   ).pipe(Layer.provide(Secrets.layer))
+  const transfers = FileSender.layer.pipe(
+    Layer.provideMerge(
+      downloadsFolder === undefined
+        ? FileReceiver.layer
+        : FileReceiver.layer.pipe(Layer.provide(Layer.succeed(FileReceiver.DownloadsFolder, () => downloadsFolder))),
+    ),
+    Layer.provide(Layer.mergeAll(peers, remoteAccess)),
+  )
   const features = Layer.mergeAll(
+    transfers,
     Mcp.credentialsLayer,
     Ports.layer,
     Browser.layer,
