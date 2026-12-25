@@ -5,6 +5,7 @@ import { McpProtocol, McpServer as AiMcpServer } from "effect/ai"
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { SqlClient } from "effect/sql"
 import { McpCredentials } from "./credentials.ts"
+import { secretRoute } from "./secretRoute.ts"
 import * as Tools from "./tools/index.ts"
 
 const MCP_PATH = "/mcp"
@@ -28,11 +29,10 @@ const requireCredential = HttpRouter.middleware(
         return yield* httpEffect
       })
   }),
-  { global: true },
-)
+).layer
 
 const httpServer = HttpRouter.serve(
-  Layer.mergeAll(Tools.layer, requireCredential).pipe(
+  Tools.layer.pipe(
     Layer.provideMerge(
       AiMcpServer.layerHttp({
         name: "hinacode",
@@ -40,8 +40,9 @@ const httpServer = HttpRouter.serve(
         path: MCP_PATH,
         protocols: [McpProtocol.v2025_11_25, McpProtocol.v2025_06_18, McpProtocol.v2025_03_26],
         allowSessionTermination: true,
-      }),
+      }).pipe(Layer.provide(requireCredential)),
     ),
+    Layer.merge(secretRoute),
   ),
   { disableListenLog: true, disableLogger: true },
 ).pipe(Layer.provideMerge(NodeHttpServer.layer(createServer, { port: 0, host: "127.0.0.1" })))

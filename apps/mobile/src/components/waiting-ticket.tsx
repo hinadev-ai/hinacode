@@ -1,43 +1,55 @@
-import { useAtomMount } from "@effect/atom-react"
+import type { ApprovalDecision } from "@shared/agent.ts"
 import type { Thread } from "@shared/domain.ts"
-import { useFocusEffect } from "expo-router"
-import { useState } from "react"
-import { Pressable, StyleSheet, Text, View } from "react-native"
+import { type ReactNode, useState } from "react"
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native"
 import { Icon } from "@/components/icon"
-import { Spinner } from "@/components/motion"
-import { ApprovalCard, InterruptedCallout, QuestionRequestCard, SecretCard } from "@/components/request-cards"
-import { mono, radius, subheading } from "@/constants/theme"
+import { Rotate, Spinner } from "@/components/motion"
+import { ApprovalCard, CardShell, QuestionRequestCard, useAction } from "@/components/request-cards"
+import { Button, IconButton } from "@/components/ui"
+import { BAR_TEXT_MAX_SCALE, HIT, mono, radius, subheading } from "@/constants/theme"
 import { useNow } from "@/hooks/use-now"
 import { useTheme } from "@/hooks/use-theme"
+import { useWatchedHistory } from "@/hooks/use-watched-history"
+import { answerPress } from "@/lib/answer-press"
+import { call } from "@/lib/connection"
 import { copy } from "@/lib/copy"
-import { openRequests } from "@/lib/home-summary"
+import { type OpenRequest, openRequests } from "@/lib/home-summary"
 import { openThread } from "@/lib/navigation"
 import { relativeTime } from "@/lib/relative-time"
-import { loadHistoryAtom, useMessages } from "@/stores/messages"
+import type { RowReason } from "@/lib/row-reason"
+import { answeredInThread, type CardText, cardText, quickQuestion } from "@/lib/waiting-card"
+import { forgetQuestionDraft, useQuestionDraft } from "@/stores/question-drafts"
 import { useThreadBranchName, useThreads } from "@/stores/threads"
 
 const MAX_TICKETS = 5
+const TEXT_LINES = 2
+const NOTE_LINES = 1
 const TEAR_DOT = 3
 const TEAR_GAP = 7
 
-export function WaitingSection({ threads }: { threads: readonly Thread[] }) {
+export interface WaitingThread {
+  readonly thread: Thread
+  readonly reason: RowReason
+}
+
+export function WaitingSection({ waiting }: { waiting: readonly WaitingThread[] }) {
   const theme = useTheme()
-  const [expanded, setExpanded] = useState(false)
+  const [allShown, setAllShown] = useState(false)
   return (
     <View style={styles.section}>
       <Text accessibilityRole="header" {...subheading} style={[styles.heading, { color: theme.text }]}>
         {copy("mobile_home_summary_waiting")}
       </Text>
-      {(expanded ? threads : threads.slice(0, MAX_TICKETS)).map((thread) => (
-        <WaitingTicket key={thread.id} thread={thread} />
+      {(allShown ? waiting : waiting.slice(0, MAX_TICKETS)).map(({ thread, reason }) => (
+        <WaitingTicket key={thread.id} thread={thread} reason={reason} />
       ))}
-      {!expanded && threads.length > MAX_TICKETS && (
+      {!allShown && waiting.length > MAX_TICKETS && (
         <Pressable
           testID="waiting-show-all"
           accessibilityRole="button"
           accessibilityLabel={copy("mobile_home_show_all")}
-          accessibilityHint={copy("mobile_home_show_all_hint", { count: String(threads.length) })}
-          onPress={() => setExpanded(true)}
+          accessibilityHint={copy("mobile_home_show_all_hint", { count: String(waiting.length) })}
+          onPress={() => setAllShown(true)}
           style={({ pressed }) => [styles.showAll, pressed && { backgroundColor: theme.surface }]}
         >
           <Text style={[styles.showAllLabel, { color: theme.primary }]}>{copy("mobile_home_show_all")}</Text>
@@ -48,55 +60,44 @@ export function WaitingSection({ threads }: { threads: readonly Thread[] }) {
   )
 }
 
-function WaitingTicket({ thread }: { thread: Thread }) {
+function WaitingTicket({ thread, reason }: WaitingThread) {
   const theme = useTheme()
-  const history = useMessages((state) => state.byThread[thread.id])
-  // FIXME: NativeTabs keeps a hidden tab mounted, so the transcript is watched only while the Threads tab shows.
-  useFocusEffect(() => useMessages.getState().watch(thread.id))
-  useAtomMount(loadHistoryAtom(thread.id))
-
+  const history = useWatchedHistory(thread.id)
+  const [expandedId, setExpandedId] = useState<string | null>(null)
   const requests = openRequests(history)
   const first = requests[0]
-  const header = <TicketHeader thread={thread} />
-  if (first === undefined && thread.status === "interrupted")
-    return (
-      <View testID="waiting-ticket" style={styles.ticket}>
-        <InterruptedCallout thread={thread} header={header} />
-      </View>
-    )
+
+  if (first === undefined && thread.status === "interrupted") return <InterruptedCard thread={thread} reason={reason} />
   if (first === undefined)
     return (
-      <View testID="waiting-ticket" style={[styles.bare, { borderColor: theme.border, backgroundColor: theme.card }]}>
-        {header}
-        {history === undefined || history.status === "loading" ? (
-          <View accessibilityLabel={copy("mobile_home_loading_request")} style={styles.status}>
-            <Spinner size={16} color={theme.textMuted} />
-          </View>
-        ) : (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={copy("mobile_home_open_ticket", { title: thread.title || copy("mobile_home_untitled") })}
-            hitSlop={{ top: 6, bottom: 6 }}
-            onPress={() => openThread(thread.id)}
-            style={({ pressed }) => [styles.status, pressed && styles.pressed]}
-          >
-            <Text style={[styles.open, { color: theme.primary }]}>{copy("mobile_home_open")}</Text>
-            <Icon name="ChevronRight" size={16} color={theme.primary} />
-          </Pressable>
-        )}
-      </View>
+      <CardShell testID="waiting-ticket">
+        <TicketHeader thread={thread} />
+        <CardFooter reason={reason}>
+          {history === undefined || history.status === "loading" ? (
+            <View accessibilityLabel={copy("mobile_home_loading_request")} style={styles.loading}>
+              <Spinner size={16} color={theme.textMuted} />
+            </View>
+          ) : (
+            <Button label={copy("mobile_home_open")} onPress={() => openThread(thread.id)} />
+          )}
+        </CardFooter>
+      </CardShell>
     )
 
+  const { id } = first.request
+  const toggle = () => setExpandedId(expandedId === id ? null : id)
   return (
     <View testID="waiting-ticket" style={styles.ticket}>
-      {first.kind === "approval" && (
-        <ApprovalCard key={first.request.id} request={first.request} header={header} since={thread.updatedAt} />
-      )}
-      {first.kind === "question" && (
-        <QuestionRequestCard key={first.request.id} request={first.request} header={header} since={thread.updatedAt} />
-      )}
-      {first.kind === "secret" && (
-        <SecretCard key={first.request.id} request={first.request} header={header} since={thread.updatedAt} />
+      {expandedId === id ? (
+        <ExpandedCard open={first} header={<TicketHeader thread={thread} expanded onToggle={toggle} />} />
+      ) : (
+        <CompactCard
+          key={id}
+          thread={thread}
+          reason={reason}
+          open={first}
+          onExpand={answeredInThread(first) ? undefined : toggle}
+        />
       )}
       {requests.length > 1 && (
         <Text style={[styles.more, { color: theme.textMuted }]}>
@@ -107,34 +108,246 @@ function WaitingTicket({ thread }: { thread: Thread }) {
   )
 }
 
-function TicketHeader({ thread }: { thread: Thread }) {
+function ExpandedCard({ open, header }: { open: OpenRequest; header: ReactNode }) {
+  switch (open.kind) {
+    case "approval":
+      return <ApprovalCard key={open.request.id} request={open.request} header={header} />
+    case "question":
+      return <QuestionRequestCard key={open.request.id} request={open.request} header={header} />
+    case "secret":
+      return null
+  }
+}
+
+function CompactCard({
+  thread,
+  reason,
+  open,
+  onExpand,
+}: WaitingThread & { open: OpenRequest; onExpand: (() => void) | undefined }) {
+  const secondary = [styles.action, styles.secondary, { borderColor: useTheme().border }]
+  const { step } = useQuestionDraft(open.request.id)
+  const [fits, setFits] = useState(false)
+  const text = cardText(open, step)
+  const { busy, error, answer } = useAnswer()
+  const question = quickQuestion(open)
+  const showMore = onExpand ?? (() => openThread(thread.id))
+  const decide = (decision: ApprovalDecision) => () =>
+    answer(() => call("approvals.respond", { requestId: open.request.id, decision }))
+  const pick = (questionId: string, label: string) => () =>
+    answer(async () => {
+      await call("questions.respond", { requestId: open.request.id, answers: { [questionId]: [label] } })
+      forgetQuestionDraft(open.request.id)
+    })
+  return (
+    <CardShell>
+      <TicketHeader thread={thread} onToggle={onExpand} />
+      <CardBody text={text} onFit={setFits} onPress={showMore} />
+      <CardFooter reason={reason} error={error}>
+        {fits && open.kind === "approval" ? (
+          <>
+            <IconButton
+              testID="card-deny"
+              icon="Close"
+              variant="secondary"
+              accessibilityLabel={copy("mobile_chat_deny")}
+              disabled={busy}
+              {...answerPress(decide("deny"))}
+              style={secondary}
+            />
+            <Button
+              testID="card-approve"
+              label={copy("mobile_chat_approve")}
+              icon="Check"
+              variant="primary"
+              busy={busy}
+              {...answerPress(decide("allow"))}
+              style={styles.action}
+            />
+          </>
+        ) : fits && question !== null ? (
+          question.options.map((option) => (
+            <Button
+              key={option.label}
+              testID="card-option"
+              label={option.label}
+              accessibilityHint={option.description}
+              disabled={busy}
+              {...answerPress(pick(question.id, option.label))}
+              style={secondary}
+            />
+          ))
+        ) : (
+          <Button testID="card-expand" label={moreLabel(open)} onPress={showMore} style={secondary} />
+        )}
+      </CardFooter>
+    </CardShell>
+  )
+}
+
+const moreLabel = (open: OpenRequest) => {
+  if (answeredInThread(open)) return copy("mobile_home_open")
+  return copy(open.kind === "approval" ? "mobile_home_show_all" : "mobile_home_card_answer")
+}
+
+function InterruptedCard({ thread, reason }: WaitingThread) {
+  const theme = useTheme()
+  const { busy, error, answer } = useAnswer()
+  return (
+    <CardShell testID="waiting-ticket">
+      <TicketHeader thread={thread} />
+      <Text style={[styles.body, styles.text, { color: theme.textMuted }]}>
+        {copy("mobile_chat_interrupted_title")}
+      </Text>
+      <CardFooter reason={reason} error={error}>
+        <Button
+          testID="interrupted-continue"
+          label={copy("mobile_chat_interrupted_continue")}
+          icon="Play"
+          variant="primary"
+          busy={busy}
+          {...answerPress(() => answer(() => call("threads.continue", { threadId: thread.id })))}
+          style={styles.action}
+        />
+      </CardFooter>
+    </CardShell>
+  )
+}
+
+function useAnswer() {
+  const { busy, error, run } = useAction()
+  const [answered, setAnswered] = useState(false)
+  const answer = (action: () => Promise<unknown>) =>
+    void run(action).then((succeeded) => {
+      if (succeeded) setAnswered(true)
+    })
+  return { busy: busy || answered, error, answer }
+}
+
+function CardBody({
+  text: { body, note, code },
+  onFit,
+  onPress,
+}: {
+  text: CardText
+  onFit: (fits: boolean) => void
+  onPress: () => void
+}) {
+  const theme = useTheme()
+  const lines = TEXT_LINES + (note === "" ? 0 : NOTE_LINES)
+  const content = (
+    <>
+      <Text style={[code && styles.code, { color: theme.text }]}>{body}</Text>
+      {note !== "" && <Text style={{ color: theme.textMuted }}>{`\n${note}`}</Text>}
+    </>
+  )
+  return (
+    <Pressable
+      testID="card-text"
+      accessibilityRole="text"
+      accessibilityLabel={[body, note].filter((part) => part !== "").join(", ")}
+      onPress={onPress}
+      style={({ pressed }) => [styles.body, pressed && styles.pressed]}
+    >
+      <Text numberOfLines={lines} style={styles.text}>
+        {content}
+      </Text>
+      <Text
+        onTextLayout={(event) => onFit(event.nativeEvent.lines.length <= lines)}
+        style={[styles.text, styles.measure]}
+      >
+        {content}
+      </Text>
+    </Pressable>
+  )
+}
+
+function CardFooter({
+  reason,
+  error = null,
+  children,
+}: {
+  reason: RowReason
+  error?: string | null
+  children: ReactNode
+}) {
+  const theme = useTheme()
+  return (
+    <View style={styles.footer}>
+      <View style={styles.footerRow}>
+        <View style={styles.reason}>
+          <Icon name={reason.icon} size={14} color={theme[reason.tone]} />
+          <Text style={[styles.reasonLabel, { color: theme[reason.tone] }]}>{reason.label}</Text>
+        </View>
+        <View style={styles.actions}>{children}</View>
+      </View>
+      {error !== null && (
+        <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ color: theme.danger }}>
+          {error}
+        </Text>
+      )}
+    </View>
+  )
+}
+
+function TicketHeader({
+  thread,
+  expanded = false,
+  onToggle,
+}: {
+  thread: Thread
+  expanded?: boolean
+  onToggle?: () => void
+}) {
   const theme = useTheme()
   const now = useNow()
+  const large = useWindowDimensions().fontScale > BAR_TEXT_MAX_SCALE
   const project = useThreads((state) => state.projects.find((candidate) => candidate.id === thread.projectId)?.name)
   const branch = useThreadBranchName(thread)
   const title = thread.title || copy("mobile_home_untitled")
   const age = relativeTime(thread.updatedAt, now)
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={copy("mobile_home_open_ticket", { title })}
-      accessibilityHint={[project, branch, age].filter((part) => part !== undefined).join(", ")}
-      onPress={() => openThread(thread.id)}
-      style={({ pressed }) => [styles.header, pressed && styles.pressed]}
-    >
-      <View style={styles.meta}>
-        <Text numberOfLines={1} style={[styles.where, { color: theme.textMuted }]}>
-          {project}
-          {branch !== undefined && <Text style={styles.mono}>{` · ${branch}`}</Text>}
-        </Text>
-        <Icon name="Clock" size={14} color={theme.attention} />
-        <Text style={[styles.age, { color: theme.attention }]}>{age}</Text>
+    <View>
+      <View style={styles.headerRow}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={copy("mobile_home_open_ticket", { title })}
+          accessibilityHint={[project, branch, age].filter((part) => part !== undefined).join(", ")}
+          onPress={() => openThread(thread.id)}
+          style={({ pressed }) => [styles.header, pressed && styles.pressed]}
+        >
+          <Text numberOfLines={expanded || large ? 2 : 1} style={[styles.title, { color: theme.text }]}>
+            {title}
+          </Text>
+          <Text style={[styles.age, { color: theme.textMuted }]}>{age}</Text>
+        </Pressable>
+        {onToggle === undefined ? (
+          <View style={styles.headerEnd} />
+        ) : (
+          <Pressable
+            testID="card-details"
+            accessibilityRole="button"
+            accessibilityLabel={copy("mobile_home_card_details", { title })}
+            aria-expanded={expanded}
+            onPress={onToggle}
+            style={({ pressed }) => [styles.toggle, pressed && styles.pressed]}
+          >
+            <Rotate turned={expanded}>
+              <Icon name="ChevronRight" size={16} color={theme.textMuted} />
+            </Rotate>
+          </Pressable>
+        )}
       </View>
-      <Text numberOfLines={2} style={[styles.title, { color: theme.text }]}>
-        {title}
-      </Text>
-      <TearLine />
-    </Pressable>
+      {expanded && (
+        <View style={styles.place}>
+          <Text numberOfLines={1} style={[styles.where, { color: theme.textMuted }]}>
+            {project}
+            {branch !== undefined && <Text style={styles.mono}>{` · ${branch}`}</Text>}
+          </Text>
+          <TearLine />
+        </View>
+      )}
+    </View>
   )
 }
 
@@ -155,25 +368,54 @@ function TearLine() {
   )
 }
 
+const CARD_INSET = 14
+
 const styles = StyleSheet.create({
-  section: { gap: 12, paddingHorizontal: 8, paddingTop: 20 },
+  section: { gap: 8, paddingHorizontal: 8, paddingTop: 16 },
   heading: { fontSize: 17, fontWeight: "600" },
   ticket: { gap: 6 },
-  bare: { borderWidth: 1, borderRadius: radius.lg, padding: 12, gap: 10 },
-  header: { gap: 6 },
   pressed: { opacity: 0.7 },
-  meta: { flexDirection: "row", alignItems: "center", gap: 6 },
-  where: { flex: 1, fontSize: 13 },
+  headerRow: { flexDirection: "row" },
+  header: {
+    flex: 1,
+    minHeight: HIT,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingLeft: CARD_INSET,
+    paddingVertical: 10,
+  },
+  headerEnd: { width: CARD_INSET },
+  toggle: { width: HIT, height: HIT, alignItems: "center", justifyContent: "center" },
+  title: { flex: 1, fontSize: 16, lineHeight: 22, fontWeight: "600" },
+  age: { fontSize: 12, lineHeight: 18, fontVariant: ["tabular-nums"] },
+  place: { gap: 6, paddingHorizontal: CARD_INSET },
+  where: { fontSize: 13 },
   mono: { fontFamily: mono },
-  age: { fontFamily: mono, fontSize: 13, fontVariant: ["tabular-nums"] },
-  title: { fontSize: 17, lineHeight: 23, fontWeight: "600" },
   tear: { height: TEAR_DOT, flexDirection: "row", justifyContent: "space-between", marginTop: 6, overflow: "hidden" },
   tearDot: { width: TEAR_DOT, height: TEAR_DOT, borderRadius: radius.full },
-  status: { minHeight: 32, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 4 },
-  open: { fontSize: 15, fontWeight: "600" },
+  body: { marginHorizontal: CARD_INSET },
+  text: { fontSize: 14, lineHeight: 19 },
+  code: { fontFamily: mono, fontSize: 13 },
+  measure: { position: "absolute", left: 0, right: 0, opacity: 0 },
+  footer: { gap: 6, paddingLeft: CARD_INSET, paddingRight: 8, paddingTop: 4, paddingBottom: 8 },
+  footerRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8 },
+  reason: { flexGrow: 1, flexShrink: 1, flexDirection: "row", alignItems: "center", gap: 4 },
+  reasonLabel: { flexShrink: 1, fontSize: 13, lineHeight: 18, fontWeight: "500" },
+  actions: {
+    flexShrink: 1,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "flex-end",
+    gap: 8,
+    marginLeft: "auto",
+  },
+  action: { borderRadius: radius.md },
+  secondary: { borderWidth: 1 },
+  loading: { width: HIT, height: HIT, alignItems: "center", justifyContent: "center" },
   more: { fontSize: 13, paddingHorizontal: 4 },
   showAll: {
-    minHeight: 44,
+    minHeight: HIT,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",

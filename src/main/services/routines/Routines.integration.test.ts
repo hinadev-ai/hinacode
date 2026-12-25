@@ -36,6 +36,7 @@ import { type Job, Scheduler } from "../Scheduler.ts"
 import * as SourceControl from "../SourceControl.ts"
 import * as Scratch from "../Scratch.ts"
 import * as Secrets from "../Secrets.ts"
+import * as ThreadSecrets from "../ThreadSecrets.ts"
 import * as Settings from "../Settings.ts"
 import * as Terminals from "../Terminals.ts"
 import * as ThreadNaming from "../ThreadNaming.ts"
@@ -100,7 +101,7 @@ let isShortOnMemory = false
 const makeLayer = ({ pushes, jobs }: Harness, port: number) => {
   const dataDir = mkdtempSync(join(tmpdir(), "kk-routines-"))
   writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ routines: { bindHost: "127.0.0.1", port } }))
-  const secrets = Secrets.layer.pipe(Layer.provide(Secrets.noKeyring))
+  const secrets = ThreadSecrets.layer.pipe(Layer.provideMerge(Secrets.layer), Layer.provide(Secrets.noKeyring))
   const domain = Layer.mergeAll(
     Threads.layer.pipe(
       Layer.provideMerge(Scratch.layer(mkdtempSync(join(tmpdir(), "kk-routines-scratch-")))),

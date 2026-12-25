@@ -114,7 +114,10 @@ onPushEvent((event) => {
     }
     case "message.created":
     case "message.updated":
+      return useMessages.getState().receive(event)
     case "transcript.truncated":
+      useActivity.getState().forget(event.threadId)
+      useUnseen.getState().clear(event.threadId)
       return useMessages.getState().receive(event)
     case "transcript.lost":
       return void useMessages.getState().reload(event.threadId)

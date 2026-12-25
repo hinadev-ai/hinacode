@@ -172,7 +172,7 @@ export const draftThread = (byId: Readonly<Record<string, Thread>>, id: string |
 
 export const sortThreads = (threads: readonly Thread[]) => [...threads].sort((a, b) => a.sortIndex - b.sortIndex)
 
-const newestFirst = (a: Thread, b: Thread) => b.updatedAt.localeCompare(a.updatedAt)
+export const newestFirst = (a: Thread, b: Thread) => b.updatedAt.localeCompare(a.updatedAt)
 
 export const pinnedThreads = (threads: readonly Thread[]) =>
   threads

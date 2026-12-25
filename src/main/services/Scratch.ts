@@ -6,10 +6,13 @@ import type { Thread } from "../../shared/domain.ts"
 import { isInside } from "../security.ts"
 import { type PersistenceError, persistence } from "./errors.ts"
 import { slugifyBranch } from "./branchName.ts"
+import { launcherFiles, launcherName, type SecretEndpoint } from "./secretCommand/launcher.ts"
 import { Secrets, threadSecretPrefix } from "./Secrets.ts"
 
 const MAX_SLUG_LENGTH = 40
 const SECRETS_FOLDER = "secrets"
+const SECRET_COMMAND_FOLDER = ".hinacode"
+const PRIVATE_FOLDERS: ReadonlyArray<string | undefined> = [SECRETS_FOLDER, SECRET_COMMAND_FOLDER]
 const THREAD_ID_SUFFIX = /-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/
 const REMOVING_SUFFIX = ".removing"
 const TMP_ROOT_HASH_LENGTH = 6
@@ -30,7 +33,7 @@ export const tmpRootOf = (scratchRoot: string) =>
   join(tmpdir(), `hc-${createHash("sha256").update(scratchRoot).digest("hex").slice(0, TMP_ROOT_HASH_LENGTH)}`)
 
 export const isShareableScratchFile = (root: string, path: string) =>
-  isInside(root, path) && relative(root, path).split(sep)[1] !== SECRETS_FOLDER
+  isInside(root, path) && !PRIVATE_FOLDERS.includes(relative(root, path).split(sep)[1])
 
 type FolderOwner = Pick<Thread, "id" | "title" | "createdAt">
 
@@ -45,8 +48,12 @@ export class Scratch extends Context.Service<
   {
     readonly ensure: (thread: FolderOwner) => Effect.Effect<string, PersistenceError>
     readonly ensureTmp: (threadId: string) => Effect.Effect<string | null>
-    readonly writeSecret: (thread: FolderOwner, name: string, value: string) => Effect.Effect<string, PersistenceError>
-    readonly removeSecrets: (threadId: string) => Effect.Effect<void>
+    readonly secretCommand: (thread: FolderOwner) => Effect.Effect<string, PersistenceError>
+    readonly writeSecretCommand: (
+      thread: FolderOwner,
+      endpoint: SecretEndpoint,
+    ) => Effect.Effect<void, PersistenceError>
+    readonly removeSecretCommand: (threadId: string) => Effect.Effect<void>
     readonly unreadableBy: (threadId: string) => Effect.Effect<ReadonlyArray<string>>
     readonly remove: (threadId: string) => Effect.Effect<void, PersistenceError>
     readonly removeTmp: (threadId: string) => Effect.Effect<void>
@@ -77,6 +84,15 @@ export const layer = (
 
       const find = (threadId: string) =>
         names.pipe(Effect.map((all) => all.find((name) => name.endsWith(`-${threadId}`))))
+
+      const findSync = (threadId: string) => {
+        if (!fsWithoutAsar.existsSync(root)) return undefined
+        const name = fsWithoutAsar.readdirSync(root).find((entry) => entry.endsWith(`-${threadId}`))
+        return name === undefined ? undefined : join(root, name)
+      }
+
+      const newFolder = (thread: FolderOwner) =>
+        join(root, `${timestamp(thread.createdAt)}-${slug(thread.title)}-${thread.id}`)
 
       const tmpFolder = (threadId: string) => join(tmpRoot, threadId.slice(0, TMP_ID_LENGTH))
 
@@ -145,7 +161,7 @@ export const layer = (
         Effect.gen(function* () {
           const existing = yield* find(thread.id)
           if (existing !== undefined) return join(root, existing)
-          const folder = join(root, `${timestamp(thread.createdAt)}-${slug(thread.title)}-${thread.id}`)
+          const folder = newFolder(thread)
           yield* fs.makeDirectory(folder, { recursive: true })
           return folder
         }).pipe(Effect.mapError(persistence("scratch.ensure")))
@@ -168,14 +184,20 @@ export const layer = (
           ),
         )
 
-      const writeSecret = (thread: FolderOwner, name: string, value: string) =>
-        Effect.gen(function* () {
-          const folder = join(yield* ensure(thread), SECRETS_FOLDER)
-          yield* fs.makeDirectory(folder, { recursive: true, mode: 0o700 })
-          const path = join(folder, name)
-          yield* fs.writeFileString(path, value, { mode: 0o600 })
-          return path
-        }).pipe(Effect.mapError(persistence("scratch.writeSecret")))
+      const secretCommand = (thread: FolderOwner) =>
+        Effect.map(ensure(thread), (folder) => join(folder, SECRET_COMMAND_FOLDER, launcherName))
+
+      const writeSecretCommand = (thread: FolderOwner, endpoint: SecretEndpoint) =>
+        Effect.try({
+          try: () => {
+            const folder = join(findSync(thread.id) ?? newFolder(thread), SECRET_COMMAND_FOLDER)
+            fsWithoutAsar.rmSync(folder, { recursive: true, force: true })
+            fsWithoutAsar.mkdirSync(folder, { recursive: true, mode: 0o700 })
+            for (const { name, content, mode } of launcherFiles(endpoint))
+              fsWithoutAsar.writeFileSync(join(folder, name), content, { mode })
+          },
+          catch: persistence("scratch.writeSecretCommand"),
+        })
 
       const removeTmp = (threadId: string) =>
         Effect.gen(function* () {
@@ -189,13 +211,12 @@ export const layer = (
           yield* removeTmp(threadId)
         }).pipe(Effect.mapError(persistence("scratch.remove")))
 
-      const removeSecrets = (threadId: string) =>
+      const removeSecretCommand = (threadId: string) =>
         Effect.try(() => {
-          if (!fsWithoutAsar.existsSync(root)) return
-          const name = fsWithoutAsar.readdirSync(root).find((entry) => entry.endsWith(`-${threadId}`))
-          if (name !== undefined)
-            fsWithoutAsar.rmSync(join(root, name, SECRETS_FOLDER), { recursive: true, force: true })
-        }).pipe(Effect.catchCause((cause) => Effect.logWarning("thread secrets removal failed", threadId, cause)))
+          const folder = findSync(threadId)
+          if (folder !== undefined)
+            fsWithoutAsar.rmSync(join(folder, SECRET_COMMAND_FOLDER), { recursive: true, force: true })
+        }).pipe(Effect.catchCause((cause) => Effect.logWarning("secret command removal failed", threadId, cause)))
 
       const unreadableBy = (threadId: string) =>
         threadFolders.pipe(
@@ -206,6 +227,15 @@ export const layer = (
           Effect.orElseSucceed(() => privatePaths),
         )
 
-      return Scratch.of({ ensure, ensureTmp, writeSecret, removeSecrets, unreadableBy, remove, removeTmp })
+      return Scratch.of({
+        ensure,
+        ensureTmp,
+        secretCommand,
+        writeSecretCommand,
+        removeSecretCommand,
+        unreadableBy,
+        remove,
+        removeTmp,
+      })
     }),
   )
