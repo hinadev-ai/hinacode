@@ -1,4 +1,4 @@
-import { Clock, Context, Effect, Layer, Option, Schema, Semaphore } from "effect"
+import { Context, Effect, Layer, Option } from "effect"
 import type {
   Attachment,
   CheckoutTarget,
@@ -17,24 +17,12 @@ import { isSecretReference } from "../ThreadSecrets.ts"
 import { Settings } from "../Settings.ts"
 import { Threads } from "../Threads.ts"
 import { Worktrees } from "../Worktrees.ts"
-import { type Memory, readMemory } from "./memory.ts"
+import { readAvailableMemory } from "./memory.ts"
 import { SandboxMachineError, Sandboxes, type SetupError } from "./Sandboxes.ts"
 
-const GIB = 1024 ** 3
-export const THREAD_NEEDS_BYTES = 2.5 * GIB
-const LEAST_RESERVE_BYTES = 2 * GIB
-const RESERVED_SHARE = 1 / 8
-const STILL_GROWING_MS = 2 * 60_000
+export const LOW_MEMORY_BYTES = 4 * 1024 ** 3
 
-export class ShortOnMemoryError extends Schema.TaggedError<ShortOnMemoryError>()("ShortOnMemoryError", {
-  available: Schema.Number,
-  needed: Schema.Number,
-}) {
-  override get message(): string {
-    const gigabytes = (bytes: number) => (bytes / GIB).toFixed(1)
-    return `This machine has ${gigabytes(this.available)} GB of memory free, and HinaCode starts another thread here only with ${gigabytes(this.needed)} GB free. Stop a thread, or run this one on a cloud sandbox.`
-  }
-}
+type Place = { readonly on: "cloud" } | { readonly on: "here"; readonly lowMemory: number | null }
 
 export class Placement extends Context.Service<
   Placement,
@@ -43,12 +31,11 @@ export class Placement extends Context.Service<
       projectId: string,
       wanted?: RunsOn,
       ownerProjectId?: string | null,
-    ) => Effect.Effect<RunsOn, PersistenceError>
-    readonly requireMemory: (
-      projectId: string,
-      ownerProjectId?: string | null,
-    ) => Effect.Effect<void, PersistenceError | ShortOnMemoryError>
-    readonly admitDraft: (thread: Thread, count?: number) => Effect.Effect<void, PersistenceError | ShortOnMemoryError>
+    ) => Effect.Effect<Place, PersistenceError>
+    readonly lowMemoryHere: (ownerProjectId?: string | null) => Effect.Effect<number | null, PersistenceError>
+    readonly lowMemoryAtSend: (
+      thread: Pick<Thread, "id" | "ownerProjectId">,
+    ) => Effect.Effect<number | null, PersistenceError>
     readonly place: (input: {
       readonly threadId: string
       readonly attachments: ReadonlyArray<Attachment>
@@ -59,7 +46,7 @@ export class Placement extends Context.Service<
   }
 >()("hinacode/Placement") {}
 
-export const make = (memory: Effect.Effect<Memory>) =>
+export const make = (availableMemory: Effect.Effect<number>) =>
   Effect.gen(function* () {
     const settings = yield* Settings
     const projects = yield* Projects
@@ -69,25 +56,9 @@ export const make = (memory: Effect.Effect<Memory>) =>
     const sandboxes = yield* Sandboxes
     const secrets = yield* Secrets
     const git = yield* Git
-    const deciding = Semaphore.makeUnsafe(1)
-    const admitted = new Set<string>()
-    let begun: ReadonlyArray<number> = []
+    const placedHere = new Map<string, number | null>()
 
-    const shortage = (count: number) =>
-      Effect.gen(function* () {
-        const { available, total } = yield* memory
-        const now = yield* Clock.currentTimeMillis
-        begun = begun.filter((at) => now - at < STILL_GROWING_MS)
-        const reserve = Math.max(LEAST_RESERVE_BYTES, total * RESERVED_SHARE)
-        const needed = reserve + THREAD_NEEDS_BYTES * (begun.length + count)
-        return available < needed ? new ShortOnMemoryError({ available, needed }) : null
-      })
-
-    const beginHere = (count: number) =>
-      Effect.map(Clock.currentTimeMillis, (now): RunsOn => {
-        begun = [...begun, ...Array.from({ length: count }, () => now)]
-        return "here"
-      })
+    const lowMemory = Effect.map(availableMemory, (available) => (available < LOW_MEMORY_BYTES ? available : null))
 
     const canRunInCloud = (projectId: string) =>
       Effect.map(projects.listWithRepositories, (all) =>
@@ -105,36 +76,28 @@ export const make = (memory: Effect.Effect<Memory>) =>
         return (yield* settings.get).sandboxes.placement
       })
 
-    const decide = (projectId: string, wanted?: RunsOn, ownerProjectId?: string | null, count = 1) =>
-      Semaphore.withPermit(
-        deciding,
-        Effect.gen(function* () {
-          if (wanted === "cloud") return wanted
-          const placement = yield* placementFor(ownerProjectId)
-          if (wanted === "here" || placement === "local" || !(yield* canRunInCloud(projectId)))
-            return yield* beginHere(count)
-          if (placement === "cloud" || (yield* shortage(count)) !== null) return "cloud"
-          return yield* beginHere(count)
-        }),
+    const decide = (projectId: string, wanted?: RunsOn, ownerProjectId?: string | null) =>
+      Effect.gen(function* (): Effect.fn.Return<Place, PersistenceError> {
+        if (wanted === "cloud") return { on: "cloud" }
+        const placement = yield* placementFor(ownerProjectId)
+        if (wanted === "here" || placement === "local") return { on: "here", lowMemory: null }
+        const movable = yield* canRunInCloud(projectId)
+        if (movable && placement === "cloud") return { on: "cloud" }
+        const low = yield* lowMemory
+        return movable && low !== null ? { on: "cloud" } : { on: "here", lowMemory: low }
+      })
+
+    const lowMemoryHere = (ownerProjectId?: string | null) =>
+      Effect.flatMap(placementFor(ownerProjectId), (placement) =>
+        placement === "local" ? Effect.succeed(null) : lowMemory,
       )
 
-    const requireMemory = (projectId: string, ownerProjectId?: string | null, count = 1) =>
-      Semaphore.withPermit(
-        deciding,
-        Effect.gen(function* () {
-          const placement = yield* placementFor(ownerProjectId)
-          if (placement !== "local" && (yield* canRunInCloud(projectId))) {
-            const short = yield* shortage(count)
-            if (short !== null) return yield* short
-          }
-          yield* beginHere(count)
-        }),
-      )
-
-    const admitDraft = (thread: Thread, count = 1) =>
-      thread.status !== "draft" || admitted.delete(thread.id)
-        ? Effect.void
-        : requireMemory(thread.projectId, thread.ownerProjectId, count)
+    const lowMemoryAtSend: (typeof Placement.Service)["lowMemoryAtSend"] = ({ id, ownerProjectId }) =>
+      Effect.suspend(() => {
+        const placed = placedHere.get(id)
+        placedHere.delete(id)
+        return placed === undefined ? lowMemoryHere(ownerProjectId) : Effect.succeed(placed)
+      })
 
     const requireOnGitHub = (projectId: string, target: CheckoutTarget) =>
       Effect.gen(function* () {
@@ -207,8 +170,9 @@ export const make = (memory: Effect.Effect<Memory>) =>
         const thread = yield* threads.get(threadId)
         const stays = { thread, attachments: files, workspace }
         if (thread.status !== "draft") return stays
-        if ((yield* decide(thread.projectId, runOn, thread.ownerProjectId, count)) === "here") {
-          admitted.add(threadId)
+        const decided = yield* decide(thread.projectId, runOn, thread.ownerProjectId)
+        if (decided.on === "here") {
+          placedHere.set(threadId, decided.lowMemory)
           return stays
         }
         const branch = yield* worktrees
@@ -238,7 +202,7 @@ export const make = (memory: Effect.Effect<Memory>) =>
         return { ...moved, workspace: there }
       })
 
-    return Placement.of({ decide, requireMemory, admitDraft, place })
+    return Placement.of({ decide, lowMemoryHere, lowMemoryAtSend, place })
   })
 
-export const layer = Layer.effect(Placement, make(readMemory))
+export const layer = Layer.effect(Placement, make(readAvailableMemory))

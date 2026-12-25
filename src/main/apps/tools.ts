@@ -259,7 +259,8 @@ const appToolsLayer = AppTools.toLayer(
           worktree,
           createdBy: `app:${yield* CallingApp}`,
         }
-        if ((yield* placement.decide(projectId)) === "cloud") {
+        const place = yield* placement.decide(projectId)
+        if (place.on === "cloud") {
           const { thread, machine } = yield* sandboxes
             .startThread({ projectId, options: { ...chosen, effort: chosen.effort ?? undefined }, prompt })
             .pipe(
@@ -273,6 +274,7 @@ const appToolsLayer = AppTools.toLayer(
           return `Created thread ${thread.id} "${thread.title}" on the cloud sandbox ${machine.name} and sent it the prompt.`
         }
         const thread = yield* threads.create({ projectId, ...chosen })
+        yield* runner.warnLowMemory(thread.id, place.lowMemory)
         yield* events.publish({ type: "thread.updated", thread })
         yield* runner.send(thread.id, prompt, []).pipe(
           Effect.mapError((error) => ({

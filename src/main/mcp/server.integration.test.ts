@@ -262,11 +262,17 @@ const fakeProvider = (id: ProviderId): AgentProvider => {
 
 const cloudStarts: Array<CloudThreadStart> = []
 let runsByDefault: RunsOn = "here"
+let lowMemory: number | null = null
 
 const stubs = Layer.mergeAll(
   Layer.mock(Placement, {
-    decide: (_, wanted) => Effect.sync(() => wanted ?? runsByDefault),
-    requireMemory: () => Effect.void,
+    decide: (_, wanted) =>
+      Effect.sync(() =>
+        (wanted ?? runsByDefault) === "cloud"
+          ? { on: "cloud" }
+          : { on: "here", lowMemory: wanted === undefined ? lowMemory : null },
+      ),
+    lowMemoryHere: () => Effect.sync(() => lowMemory),
   }),
   Layer.succeed(Sandboxes, {
     startThread: (input: CloudThreadStart) =>
@@ -1770,6 +1776,27 @@ layer(testLayer)("thread controls", (it) => {
       expect(sent.isError).toBe(false)
       expect(yield* threads.get(child)).toMatchObject({ model: "m", effort: "max" })
       yield* (yield* AgentRunner).interrupt(child)
+    }),
+  )
+
+  it.effect("create_thread starts here and leaves a warning in the thread while memory is short", () =>
+    Effect.gen(function* () {
+      const { a } = yield* Seeded
+      const runner = yield* AgentRunner
+      const partsOf = (args: object) =>
+        Effect.gen(function* () {
+          const created = yield* callFrom(a, "create_thread", { title: "Tight", prompt: "Go", ...args })
+          expect(created.isError).toBeFalsy()
+          const id = /thread (\S+)/.exec(created.text)![1]!
+          return (yield* runner.transcript(id)).messages.flatMap(({ parts }) => parts)
+        })
+      lowMemory = 3 * 1024 ** 3
+      const warning = expect.objectContaining({ lowMemory: { availableBytes: lowMemory } })
+      const [asked, chosen] = yield* Effect.all([partsOf({}), partsOf({ runOn: "here" })]).pipe(
+        Effect.ensuring(Effect.sync(() => (lowMemory = null))),
+      )
+      expect(asked).toContainEqual(warning)
+      expect(chosen).not.toContainEqual(warning)
     }),
   )
 

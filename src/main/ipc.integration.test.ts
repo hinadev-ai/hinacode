@@ -72,6 +72,13 @@ const electron = vi.hoisted(() => ({
   userData: "",
 }))
 
+const memory = vi.hoisted(() => ({ available: 64 * 1024 ** 3 }))
+
+vi.mock("./services/sandboxes/memory.ts", async () => {
+  const { Effect } = await import("effect")
+  return { readAvailableMemory: Effect.sync(() => memory.available) }
+})
+
 vi.mock("electron", () => ({
   Notification: class extends EventEmitter {
     constructor(options: { title: string; body: string; silent: boolean }) {
@@ -1618,6 +1625,60 @@ describe("turns the agent starts over rpc", () => {
       .poll(() => assistantTexts(thread.id))
       .toStrictEqual(["", "Spawned one sub-agent.", "The sub-agent finished."])
     await expect.poll(async () => (await threadOf(thread.id)).status).toBe("idle")
+  })
+})
+
+describe("low memory over rpc", () => {
+  const warnings = async (threadId: string) =>
+    result(await invoke("threads.transcript", { threadId })).messages.flatMap(({ parts }) =>
+      parts.flatMap((part) => (part.type === "text" && part.lowMemory !== undefined ? [part.lowMemory] : [])),
+    )
+  const start = {
+    "threads.send": (threadId: string) => invoke("threads.send", { threadId, prompt: "simulate a session" }),
+    "threads.steer": (threadId: string) => invoke("threads.steer", { threadId, text: "simulate a session" }),
+  }
+
+  beforeAll(async () => {
+    result(await invoke("settings.set", { sandboxes: { placement: "auto" } }))
+    memory.available = 3 * 1024 ** 3
+  })
+  afterAll(async () => {
+    memory.available = 64 * 1024 ** 3
+    result(await invoke("settings.set", { sandboxes: { placement: "local" } }))
+  })
+
+  test.each(["threads.send", "threads.steer"] as const)(
+    "%s starts a thread with one warning, and a later turn adds none",
+    async (method) => {
+      const project = result(await invoke("projects.list", undefined))[0]!
+      const thread = result(await invoke("threads.create", { projectId: project.id }))
+
+      result(await start[method](thread.id))
+      await expect.poll(async () => (await threadOf(thread.id)).status).toBe("idle")
+      result(await start[method](thread.id))
+      await expect.poll(async () => (await threadOf(thread.id)).status).toBe("idle")
+
+      expect(await userTexts(thread.id)).toHaveLength(2)
+      expect(await warnings(thread.id)).toStrictEqual([{ availableBytes: 3 * 1024 ** 3 }])
+    },
+  )
+
+  test("every contender of a race warns", async () => {
+    const project = result(await invoke("projects.list", undefined))[0]!
+    const thread = result(await invoke("threads.draft", { projectId: project.id }))
+
+    const racing = result(
+      await invoke("threads.race", {
+        threadId: thread.id,
+        prompt: "simulate a session",
+        attachments: [],
+        contenders: [{ provider: "codex", model: "codex-model" }],
+      }),
+    )
+
+    expect(racing).toHaveLength(2)
+    for (const { id } of racing)
+      await expect.poll(() => warnings(id)).toStrictEqual([{ availableBytes: 3 * 1024 ** 3 }])
   })
 })
 

@@ -213,6 +213,13 @@ const rememberWorkspaceMode = (threadId: string, mode: WorkspaceChoice["mode"]) 
       : Effect.void
   })
 
+const warnBeforeFirstTurn = (thread: Thread) =>
+  Effect.gen(function* () {
+    if (thread.sideOf !== null || (yield* Threads.use((threads) => threads.started(thread.id)))) return
+    const lowMemory = yield* Placement.use((placement) => placement.lowMemoryAtSend(thread))
+    yield* AgentRunner.use((runner) => runner.warnLowMemory(thread.id, lowMemory))
+  })
+
 const knownRoot = (root: string) =>
   Effect.gen(function* () {
     const projects = yield* Projects.use((service) => service.list)
@@ -313,7 +320,6 @@ const handlers: Handlers = {
     projectBrief,
   }) =>
     Effect.gen(function* () {
-      yield* Placement.use((placement) => placement.requireMemory(projectId))
       const provider = chosenProvider ?? (yield* newThreadProvider)
       const defaults =
         model === undefined ? yield* newThreadOptions(provider) : { model, effort: undefined, fastMode: undefined }
@@ -423,9 +429,7 @@ const handlers: Handlers = {
   "threads.reset": ({ threadId }) => AgentRunner.use((runner) => runner.reset(threadId)),
   "threads.race": (input) =>
     Threads.use((threads) => threads.get(input.threadId)).pipe(
-      Effect.flatMap((thread) =>
-        Placement.use((placement) => placement.admitDraft(thread, 1 + input.contenders.length)),
-      ),
+      Effect.flatMap(warnBeforeFirstTurn),
       Effect.andThen(AgentRunner.use((runner) => runner.race(input))),
     ),
   "threads.pickRaceWinner": ({ threadId }) => AgentRunner.use((runner) => runner.pickRaceWinner(threadId)),
@@ -631,7 +635,7 @@ const handlers: Handlers = {
       yield* userWrote(threadId, by)
       const remember = yield* rememberWorkspaceMode(threadId, workspace?.mode ?? "local")
       const current = yield* Threads.use((threads) => threads.get(threadId))
-      yield* Placement.use((placement) => placement.admitDraft(current))
+      yield* warnBeforeFirstTurn(current)
       if (current.status === "archived") {
         const thread = yield* Threads.use((threads) => threads.unarchive(threadId))
         yield* Events.use((events) => events.publish({ type: "thread.updated", thread }))
@@ -641,10 +645,11 @@ const handlers: Handlers = {
     }),
   "threads.place": (input) => Placement.use((placement) => placement.place(input)),
   "threads.steer": ({ threadId, text, attachments = [], by }) =>
-    Effect.andThen(
-      userWrote(threadId, by),
-      AgentRunner.use((runner) => runner.steer(threadId, text, attachments)),
-    ),
+    Effect.gen(function* () {
+      yield* userWrote(threadId, by)
+      yield* warnBeforeFirstTurn(yield* Threads.use((threads) => threads.get(threadId)))
+      yield* AgentRunner.use((runner) => runner.steer(threadId, text, attachments))
+    }),
   "threads.queue": ({ threadId, text, attachments = [], by }) =>
     Effect.andThen(
       userWrote(threadId, by),
