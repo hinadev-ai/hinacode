@@ -252,17 +252,22 @@ describe("makeAcpProvider", () => {
     Effect.gen(function* () {
       const { provider: make, received } = setup({ FAKE_ACP_DIALECT: "grok" }, undefined, grokDialect)
       const provider = yield* make
-      const instructions = "<project>\nFolders: web\n</project>"
-      const resumed = (prompt: string) => input({ prompt, instructions, resumeSessionId: "ses_old" })
+      const project = (folders: string) => `<project>\nFolders: ${folders}\n</project>`
+      const resumed = (prompt: string, folders = "web") =>
+        input({ prompt, instructions: project(folders), resumeSessionId: "ses_old" })
       yield* runToEnd(provider, resumed("malformed")).pipe(Effect.flip)
       yield* runToEnd(provider, resumed("refuse"))
       yield* runToEnd(provider, resumed("kept"))
       yield* runToEnd(provider, resumed("known"))
+      yield* runToEnd(provider, resumed("malformed", "web, api")).pipe(Effect.flip)
+      yield* runToEnd(provider, resumed("changed back"))
       const told = received()
         .filter((message) => message.method === "session/prompt")
         .map((message) => (message.params?.prompt ?? []).slice(0, -1).map(({ text }) => text))
-      const everything = [`${instructionsUpdate("", instructions)}\n\n${grokDialect.instructions}`]
-      expect(told).toStrictEqual([everything, everything, everything, []])
+      const everything = [instructionsUpdate("", `${project("web")}\n\n${grokDialect.instructions}`)]
+      const changed = [instructionsUpdate(project("web"), project("web, api"))]
+      expect(everything[0]).toContain("Background commands")
+      expect(told).toStrictEqual([everything, everything, everything, [], changed, everything])
     }).pipe(Effect.scoped),
   )
 

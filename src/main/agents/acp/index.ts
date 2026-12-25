@@ -552,13 +552,14 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
 
           const images = capabilities.promptCapabilities?.image === true
           const blocks = yield* promptBlocks(input.prompt, input.attachments, images)
-          const withDialect = (text: string) => (dialect === undefined ? text : `${text}\n\n${dialect.instructions}`)
-          const told = toldInstructions.get(sessionId)
-          const update = instructionsUpdate(told ?? "", input.instructions)
-          const existing = told === undefined && update !== null ? withDialect(update) : update
-          const news = isNew ? withDialect(input.instructions) : existing
+          const instructions = [input.instructions, ...(dialect === undefined ? [] : [dialect.instructions])].join(
+            "\n\n",
+          )
           const isCommand = !isNew && input.prompt.trimStart().startsWith("/")
-          const prompt = news === null || isCommand ? blocks : [instructionsBlock(news), ...blocks]
+          const news = isNew ? instructions : instructionsUpdate(toldInstructions.get(sessionId) ?? "", instructions)
+          const tells = news !== null && !isCommand
+          const prompt = tells ? [instructionsBlock(news), ...blocks] : blocks
+          if (tells) toldInstructions.delete(sessionId)
           run.prompting = true
           yield* call(client, "session/prompt", { sessionId, prompt }, PromptResponse, null).pipe(
             Effect.exit,
@@ -571,7 +572,7 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
             if (message.kind === "prompted") {
               run.prompting = false
               const isKept = Exit.isSuccess(message.exit) && message.exit.value.stopReason !== "refusal"
-              if (isKept && !isCommand) toldInstructions.set(sessionId, input.instructions)
+              if (tells && isKept) toldInstructions.set(sessionId, instructions)
               return yield* finishTurn(mapper, message.exit, details?.contextWindow ?? null, emit)
             }
             if (message.kind === "exit") {
