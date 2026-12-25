@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterAll, describe, expect, it as test, layer } from "@effect/vitest"
+import { afterAll, describe, expect, it as test, layer, vi } from "@effect/vitest"
 import { Deferred, Effect, Fiber, Layer, Queue, Stream } from "effect"
 import { SqlClient } from "effect/sql"
 import { type AgentEvent, unlistedModel } from "../../shared/agent.ts"
@@ -455,6 +455,36 @@ layer(appLayer, { excludeTestServices: true })("ProjectWorkers", (it) => {
       expect(other.threadId).toBe(secondId)
       expect(other.text).not.toContain(ofFirst)
       yield* quiet
+    }),
+  )
+
+  it.effect.each([0, 1])("tells the other conversation when conversation %s cannot take its report", (failing) =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const runner = yield* AgentRunner
+      const owner = yield* seedBot
+      const { id: second } = yield* threads.create({
+        projectId: owner.projectId,
+        title: "Second",
+        provider: "claude",
+        model: "claude-model",
+      })
+      const chats = [owner.threadId, second]
+      const workers = yield* Effect.forEach(chats, (threadId) => startWorker({ ...owner, threadId }))
+      const { steerWhen } = runner
+      const spy = vi
+        .spyOn(runner, "steerWhen")
+        .mockImplementation((input) =>
+          input.threadId === chats[failing] ? Effect.die("cannot take it") : steerWhen(input),
+        )
+      yield* Effect.forEach(workers, (worker) => runWorker(worker))
+      const told = yield* Queue.take(delivered)
+      expect(told.threadId).toBe(chats[1 - failing])
+      expect(told.text).toContain(`@thread:${workers[1 - failing]}`)
+      yield* quiet
+      expect(spy.mock.calls.filter(([input]) => input.threadId === chats[failing]).length).toBeGreaterThan(0)
+      spy.mockRestore()
+      yield* threads.archive(workers[failing]!)
     }),
   )
 
