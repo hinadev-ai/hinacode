@@ -65,6 +65,7 @@ export class MachineAnswerError extends Schema.TaggedError<MachineAnswerError>()
 export interface ForwardedCall {
   readonly method: RpcMethod
   readonly payload: unknown
+  readonly byUser?: boolean
 }
 
 export interface AskedCall extends ForwardedCall {
@@ -447,6 +448,7 @@ interface Pending {
   readonly method: RpcMethod
   readonly payload: unknown
   readonly key: string | undefined
+  readonly byUser: boolean
   readonly answer: (envelope: RpcEnvelope<unknown>) => void
   sent: boolean
   sentWithoutDedupe: boolean
@@ -519,7 +521,13 @@ const send = (live: Live, call: Pending) => {
   const key = live.dedupesCalls ? call.key : undefined
   call.sent = true
   call.sentWithoutDedupe = call.key !== undefined && key === undefined
-  const frame: ClientFrame = { type: "call", id: call.id, method: call.method, payload: call.payload }
+  const frame: ClientFrame = {
+    type: "call",
+    id: call.id,
+    method: call.method,
+    payload: call.payload,
+    ...(call.byUser && { byUser: true }),
+  }
   live.link.send(key === undefined ? frame : { ...frame, key })
 }
 
@@ -1255,7 +1263,7 @@ const make = Effect.gen(function* () {
       return false
     })
 
-  const forward = (environmentId: string, { method, payload }: ForwardedCall) =>
+  const forward = (environmentId: string, { method, payload, byUser = false }: ForwardedCall) =>
     Effect.suspend(() => {
       const cloud = clouds.get(environmentId)
       if (cloud === undefined) return Effect.succeed(unknownEnvironment(environmentId))
@@ -1268,6 +1276,7 @@ const make = Effect.gen(function* () {
           method,
           payload,
           key: methodKind[method] === "mutation" ? randomUUID() : undefined,
+          byUser,
           answer: (envelope) => resume(Effect.succeed(envelope)),
           sent: false,
           sentWithoutDedupe: false,

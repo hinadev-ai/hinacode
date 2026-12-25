@@ -199,6 +199,7 @@ type Handlers = {
   readonly [M in RpcMethod]: (
     payload: RpcRequest<M>,
     desktop: DesktopCalls | null,
+    byUser: boolean,
   ) => Effect.Effect<RpcResponse<M>, HandlerError, AppServices>
 }
 
@@ -789,8 +790,8 @@ const handlers: Handlers = {
     }),
   "threads.warm": ({ threadId }) => AgentRunner.use((runner) => runner.warm(threadId)),
   "threads.reveal": ({ threadId }) => Events.use((events) => events.publish({ type: "thread.reveal", threadId })),
-  "approvals.respond": ({ requestId, decision, note }) =>
-    AgentRunner.use((runner) => runner.respondApproval(requestId, decision, note)),
+  "approvals.respond": ({ requestId, decision, note }, _, byUser) =>
+    AgentRunner.use((runner) => runner.respondApproval(requestId, decision, note, byUser)),
   "questions.respond": ({ requestId, answers, by }) =>
     Effect.gen(function* () {
       const runner = yield* AgentRunner
@@ -1037,11 +1038,11 @@ export const RpcCall = Schema.Struct({
   payload: Schema.Unknown,
 })
 
-const call = <M extends RpcMethod>(method: M, payload: unknown, desktop: DesktopCalls | null) => {
+const call = <M extends RpcMethod>(method: M, payload: unknown, desktop: DesktopCalls | null, byUser: boolean) => {
   const spec = RpcMethods[method]
   const handler: Handlers[M] = handlers[method]
   return Schema.decodeUnknownEffect(spec.request)(payload).pipe(
-    Effect.flatMap((request) => handler(request, desktop)),
+    Effect.flatMap((request) => handler(request, desktop, byUser)),
     Effect.flatMap(Schema.encodeEffect(spec.response)),
     Effect.withSpan(`rpc ${method}`),
   )
@@ -1050,9 +1051,10 @@ const call = <M extends RpcMethod>(method: M, payload: unknown, desktop: Desktop
 export const dispatch = (
   raw: unknown,
   desktop: DesktopCalls | null,
+  byUser = desktop !== null,
 ): Effect.Effect<RpcEnvelope<unknown>, never, AppServices> =>
   Schema.decodeUnknownEffect(RpcCall)(raw).pipe(
-    Effect.flatMap(({ method, payload }) => call(method, payload, desktop)),
+    Effect.flatMap(({ method, payload }) => call(method, payload, desktop, byUser)),
     Effect.map((result) => ({ result })),
     Effect.catch((error: HandlerError) => Effect.succeed({ error: { tag: error._tag, message: error.message } })),
     Effect.catchCause((cause) =>

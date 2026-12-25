@@ -39,6 +39,7 @@ import { Projects } from "../../services/Projects.ts"
 import { Settings } from "../../services/Settings.ts"
 import { Threads } from "../../services/Threads.ts"
 import * as McpTool from "./tool.ts"
+import { inCloudSandbox } from "../../services/sandboxes/inCloudSandbox.ts"
 
 const PEER_RATE_WINDOW_MS = 60_000
 const PEER_RATE_LIMIT = 5
@@ -252,7 +253,7 @@ export const projectToolsLayer = ProjectTools.toLayer(
     }
 
     const refuseInSandbox = Effect.suspend(() =>
-      process.env["BOAT_ID"]
+      inCloudSandbox()
         ? Effect.fail({
             message:
               "This thread runs in a cloud sandbox, and projects here are deleted with it. Ask the user to do this from a thread on their own machine.",
@@ -262,6 +263,14 @@ export const projectToolsLayer = ProjectTools.toLayer(
 
     const outsideFolders = (caller: Thread, link: Parameters<typeof foldersToApprove>[1]) =>
       foldersToApprove(caller, link).pipe(Effect.provideService(Projects, projects))
+
+    const currentProjects = Effect.gen(function* () {
+      const repositories = new Map((yield* projects.listWithRepositories).map(({ id, repository }) => [id, repository]))
+      return (yield* projects.list).map((project) => {
+        const repository = repositories.get(project.id)
+        return repository === undefined ? project : { ...project, repository }
+      })
+    })
 
     const approveFolders = (caller: Thread, link: Parameters<typeof foldersToApprove>[1], title: string) =>
       Effect.gen(function* () {
@@ -417,7 +426,7 @@ export const projectToolsLayer = ProjectTools.toLayer(
           const folderIds = [...new Set(input.folders)]
 
           const checked = Effect.gen(function* () {
-            const all = yield* projects.listWithRepositories
+            const all = yield* currentProjects
             const byId = new Map(all.map((project) => [project.id, project]))
             const same = all.find((project) => project.kind === "bot" && nameKey(project.name) === nameKey(name))
             if (same !== undefined && !isVisibleTo(yield* visibleSender(caller), same)) {
@@ -478,7 +487,7 @@ export const projectToolsLayer = ProjectTools.toLayer(
           const targetId = projectId ?? caller.projectId
 
           const checked = Effect.gen(function* () {
-            const all = yield* projects.listWithRepositories
+            const all = yield* currentProjects
             const byId = new Map(all.map((project) => [project.id, project]))
             const target = byId.get(targetId)
             if (target?.kind !== "bot" || !isVisibleTo(yield* visibleSender(caller), target)) {

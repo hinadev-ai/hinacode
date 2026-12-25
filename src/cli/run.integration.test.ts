@@ -20,6 +20,7 @@ import type { AgentProvider } from "../main/agents/provider.ts"
 import * as CliSocket from "../main/remote/cliSocket.ts"
 import { cliSocketPath } from "../main/remote/cliSocketPath.ts"
 import { dispatch } from "../main/rpc.ts"
+import { AgentRunner } from "../main/services/AgentRunner.ts"
 import { makeEventsLayer } from "../main/services/Events.ts"
 import { makeTestAppLayer } from "../main/testing.ts"
 import { type Client, connect } from "./client.ts"
@@ -222,4 +223,28 @@ test("run --wait exits 2 on an approval, the inbox lists it, and answering it le
   await withCli((client) => client.call("approvals.respond", { requestId: `approval-${threadId}`, decision: "allow" }))
   await vi.waitFor(async () => expect(await statusOf(threadId)).toBe("idle"))
   expect((await withCli(loadInbox)).asks).toStrictEqual([])
+})
+
+test("the CLI, which an agent's shell can run, cannot allow what only the user may allow", async () => {
+  const { value } = await run(ASKING_PROMPT, true, "supervised")
+  const { threadId } = value as { threadId: string }
+  const answer = app.runPromise(
+    AgentRunner.use((runner) => runner.askUser(threadId, { title: "Link a folder", detail: "api" })),
+  )
+  const requestId = await vi.waitFor(async () => {
+    const { approvals } = await withCli((client) => client.call("threads.transcript", { threadId }))
+    const asked = approvals.find(({ userOnly }) => userOnly)
+    expect(asked).toBeDefined()
+    return asked!.id
+  })
+  const respond = (decision: "allow" | "deny") =>
+    withCli((client) => Effect.result(client.call("approvals.respond", { requestId, decision })))
+  expect(await respond("allow")).toMatchObject({
+    _tag: "Failure",
+    failure: { message: expect.stringContaining("Only the user can allow this") },
+  })
+  expect((await respond("deny"))._tag).toBe("Success")
+  expect(await answer).toMatchObject({ allowed: false })
+  await withCli((client) => client.call("approvals.respond", { requestId: `approval-${threadId}`, decision: "allow" }))
+  await vi.waitFor(async () => expect(await statusOf(threadId)).toBe("idle"))
 })
