@@ -1967,6 +1967,15 @@ const make = Effect.gen(function* () {
       const runRewind = Effect.gen(function* () {
         if (files === "restore") {
           const { cwd } = yield* activeWorkspace(threadId)
+          const sharesWorktree = (yield* threads.list).some(
+            (other) =>
+              other.id !== threadId &&
+              other.worktreeId !== null &&
+              other.worktreeId === thread.worktreeId &&
+              other.sideOf === null &&
+              other.status !== "archived",
+          )
+          if (sharesWorktree) return yield* new WorkspaceSharedError({ path: cwd })
           for (const otherId of busyThreads) {
             if (otherId === threadId) continue
             const other = yield* activeWorkspace(otherId).pipe(Effect.option)

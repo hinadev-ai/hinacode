@@ -505,11 +505,7 @@ function DeleteThreadPopover({
   const activeWorktree = useActiveWorktree(thread)
   const usedElsewhere = useThreads((state) =>
     Object.values(state.byId).some(
-      (other) =>
-        other.id !== thread.id &&
-        other.worktreeId === thread.worktreeId &&
-        other.status !== "archived" &&
-        (thread.status === "archived" || other.settledAt === null),
+      (other) => other.id !== thread.id && other.worktreeId === thread.worktreeId && other.status !== "archived",
     ),
   )
   const worktree = usedElsewhere ? undefined : activeWorktree

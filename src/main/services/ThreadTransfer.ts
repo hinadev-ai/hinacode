@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs"
-import { mkdir, rename, rm } from "node:fs/promises"
-import { basename, dirname, join } from "node:path"
+import { cp, mkdir, readdir, rename, rm } from "node:fs/promises"
+import { basename, dirname, join, sep } from "node:path"
 import { Context, Effect, Layer, Schema } from "effect"
 import { SqlClient } from "effect/sql"
 import { Message, Thread, type ThreadExport } from "../../shared/domain.ts"
@@ -69,17 +69,38 @@ const make = Effect.gen(function* () {
   const attachments = yield* Attachments
   const scratch = yield* Scratch
 
-  const exportThread = (thread: Thread) =>
+  const claimLeftBehind = (thread: Thread, told: ReadonlyArray<Message>, live: ReadonlyArray<Thread>) =>
+    Effect.gen(function* () {
+      const text = JSON.stringify(told)
+      const liveIds = new Set(live.map(({ id }) => id))
+      const own = attachments.folderOf(thread.id)
+      const root = dirname(own)
+      const liveFolders = new Set(live.map(({ id }) => attachments.folderOf(id)))
+      const names = existsSync(root) ? yield* Effect.promise(() => readdir(root)) : []
+      const folders = names
+        .map((name) => join(root, name))
+        .filter((path) => !liveFolders.has(path) && text.includes(JSON.stringify(path + sep).slice(1, -1)))
+      for (const path of folders) yield* Effect.promise(() => cp(path, own, { recursive: true }))
+      for (const { id, threadId } of yield* artifacts.list)
+        if (threadId !== undefined && !liveIds.has(threadId) && text.includes(id))
+          yield* Effect.promise(() => artifacts.store.giveTo(id, thread.id))
+      return folders
+    })
+
+  const exportThread = (thread: Thread, live: ReadonlyArray<Thread>) =>
     Effect.gen(function* () {
       const threadId = thread.id
+      const told = yield* messages.list(threadId)
+      const leftBehind = yield* claimLeftBehind(thread, told, live)
       const worktree = thread.worktreeId === null ? null : yield* worktrees.get(thread.worktreeId)
       const own = (yield* artifacts.list).filter((artifact) => artifact.threadId === threadId)
       return {
         thread,
-        messages: yield* messages.list(threadId),
+        messages: told,
         pullRequests: yield* pullRequests.list(threadId),
         worktree: worktree === null ? null : { worktree, head: yield* worktrees.headOf(worktree.id) },
         folders: [
+          ...leftBehind.map((path) => ({ kind: "attachments" as const, path })),
           { kind: "attachments" as const, path: attachments.folderOf(threadId) },
           { kind: "scratch" as const, path: yield* scratch.ensure(thread) },
           ...own.map(({ id }) => ({ kind: "artifact" as const, path: join(artifacts.store.root, id) })),
@@ -88,7 +109,8 @@ const make = Effect.gen(function* () {
     })
 
   const exportAll = Effect.gen(function* () {
-    return yield* Effect.forEach([...(yield* threads.list), ...(yield* threads.sidechats)], exportThread)
+    const all = [...(yield* threads.list), ...(yield* threads.sidechats)]
+    return yield* Effect.forEach(all, (thread) => exportThread(thread, all))
   })
 
   const localFolder = (thread: Thread, { kind, path }: MovedFolder["folder"]) => {

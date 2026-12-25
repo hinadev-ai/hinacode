@@ -1191,6 +1191,7 @@ const make = Effect.gen(function* () {
               providerSessionId: null,
               forkedFrom: null,
               status: thread.status === "draft" ? "draft" : "idle",
+              settledAt: null,
               usageLimit: null,
               turnEndedAt: null,
               queue: [],
@@ -1200,7 +1201,8 @@ const make = Effect.gen(function* () {
             yield* sql`
               UPDATE thread
               SET provider_session_id = NULL, forked_from = NULL, status = ${next.status}, usage_limit = NULL,
-                  turn_base_tree = NULL, turn_end_tree = NULL, turn_ended_at = NULL,
+                  turn_base_tree = NULL, turn_end_tree = NULL, turn_ended_at = NULL, settled_at = NULL,
+                  work_started_at = CASE WHEN work_started_at IS NULL THEN NULL ELSE ${now} END,
                   queue = '[]', scheduled = '[]', updated_at = ${now}
               WHERE id = ${id}
             `

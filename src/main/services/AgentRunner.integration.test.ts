@@ -2792,6 +2792,25 @@ it("reset drops a title still being made from the old prompt, and the next messa
   })
 })
 
+it("rewinding a reopened old conversation leaves the reset thread's files alone", async () => {
+  await withPreparingThread(async ({ runner, threads, worktrees, thread, release, storedMessages }) => {
+    release()
+    await Effect.runPromise(runner.send(thread.id, "old accepted input", []))
+    await Effect.runPromise(runner.turnEnded(thread.id))
+    const { archived } = await Effect.runPromise(runner.reset(thread.id))
+    const { path } = await Effect.runPromise(worktrees.get(thread.worktreeId!))
+    writeFileSync(join(path, "new-work.txt"), "uncommitted")
+    await Effect.runPromise(threads.unarchive(archived!.id))
+    const messageId = (await storedMessages(archived!.id))[0]!.id
+
+    const error = await Effect.runPromise(
+      Effect.flip(runner.rewind({ threadId: archived!.id, messageId, files: "restore" })),
+    )
+    expect(error._tag).toBe("WorkspaceSharedError")
+    expect(existsSync(join(path, "new-work.txt"))).toBe(true)
+  })
+})
+
 it("reset withdraws a pending question", async () => {
   await withPreparingThread(async ({ runner, threads, thread, release }) => {
     release()

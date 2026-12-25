@@ -179,7 +179,7 @@ export class WorkspaceSharedError extends Schema.TaggedError<WorkspaceSharedErro
   path: Schema.String,
 }) {
   override get message(): string {
-    return `Cannot restore files in ${this.path}: another thread is still running in this workspace. Rewind chat only, or wait for it to finish.`
+    return `Cannot restore files in ${this.path}: another open thread uses this folder. Rewind chat only, or finish and archive the other thread first.`
   }
 }
 
