@@ -155,8 +155,10 @@ function RoutineForm({ state, projects, onDone }: RoutineFormProps) {
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    setSubmitted(draft)
-    startTransition(() => submit(draft))
+    startTransition(() => {
+      setSubmitted(draft)
+      submit(draft)
+    })
   }
 
   const projectItems = projects.map((candidate) => ({ value: candidate.id, label: candidate.name }))
