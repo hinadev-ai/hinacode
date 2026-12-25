@@ -194,6 +194,9 @@ const SECTION = /^<([a-z-]+)>$[\s\S]*?^<\/\1>$/gm
 const sections = (instructions: string) =>
   new Map([...instructions.matchAll(SECTION)].map((match) => [match[1] ?? "", match[0]]))
 
+export const withoutEnvironment = (instructions: string) =>
+  instructions.replace(SECTION, (section, tag) => (tag === "environment" ? "" : section))
+
 export const instructionsUpdate = (seen: string, current: string): string | null => {
   if (seen === current) return null
   const before = sections(seen)

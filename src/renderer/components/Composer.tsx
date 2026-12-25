@@ -34,6 +34,7 @@ import {
 import { isLocalFile, OUTBOX_MAX_FILE_BYTES, OutboxFilesTooLargeError, seenOf } from "../../shared/outbox.ts"
 import { providerInfo } from "../../shared/providers.ts"
 import type { Artifact } from "../../shared/artifact.ts"
+import { isResetCommand, withResetCommand } from "../../shared/resetCommand.ts"
 import { mentionableArtifacts, mentionableThreads, secretMention } from "../../shared/mentions.ts"
 import { type DetectedSecret, detectSecrets } from "../../shared/secretDetection.ts"
 import { errorMessage, isFolderMissing } from "../lib/errorMessage.ts"
@@ -86,6 +87,7 @@ import { PendingQuote } from "./PendingQuote.tsx"
 import { ActivityIndicator } from "./ActivityIndicator.tsx"
 import { OutboxBar } from "./OutboxBar.tsx"
 import { QueueBar } from "./QueueBar.tsx"
+import { ResetDialog } from "./ResetDialog.tsx"
 import { ScheduleButton, ScheduledBar } from "./ScheduledMessages.tsx"
 import { FieldError } from "./ui/field.tsx"
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx"
@@ -217,7 +219,8 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const fileInputRef = useRef<HTMLInputElement>(null)
   const key = completionKey(thread)
   const commandsResult = useAtomValue(commandsAtom(key))
-  const agentCommands = AsyncResult.getOrElse(commandsResult, (): ReadonlyArray<AgentCommand> => [])
+  const listedCommands = AsyncResult.getOrElse(commandsResult, (): ReadonlyArray<AgentCommand> => [])
+  const agentCommands = isSidechat ? listedCommands : withResetCommand(listedCommands, m.reset_command_description())
   const commands = [...(offersSidechat ? [sidechatCommand()] : []), ...artifactSkillCommands(), ...agentCommands]
   const commandsFailure = AsyncResult.isFailure(commandsResult) ? Cause.squash(commandsResult.cause) : null
   const folderMissing = thread.worktreeId !== null && isFolderMissing(commandsFailure)
@@ -285,8 +288,16 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     })
   }
 
+  const isReset = useDrafts((state) => isResetCommand(state.byThreadId[thread.id]?.text ?? ""))
+  const [resettingThreadId, setResettingThreadId] = useState<string | null>(null)
+
   const send = (delivery: Delivery) => {
     if (!canSend || savingSecrets.current.has(thread.id) || savingMessage.current.has(thread.id)) return
+    if (isReset) {
+      if (isSidechat) setError(m.reset_sidechat())
+      else setResettingThreadId(thread.id)
+      return
+    }
     const draft = useDrafts.getState().byThreadId[thread.id] ?? emptyDraft
     const prompt = promptWithComments(promptWithQuotes(draft.text, draft.quotes), draft.comments)
     const question = offersSidechat ? sidechatQuestion(prompt) : null
@@ -504,6 +515,16 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
 
   return (
     <div className="flex min-h-0 flex-col px-3 pb-3">
+      <ResetDialog
+        key={`reset-${thread.id}`}
+        thread={thread}
+        open={resettingThreadId === thread.id}
+        onOpenChange={(open) => setResettingThreadId(open ? thread.id : null)}
+        onReset={() => {
+          setError(null)
+          useDrafts.getState().setText(thread.id, "")
+        }}
+      />
       <ComposerNotices>
         {children}
         {reviewing.length > 0 && (
@@ -644,7 +665,12 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
               </ComposerActions>
               <ContextRing threadId={thread.id} provider={thread.provider} />
               {!isSidechat && (
-                <ScheduleButton thread={thread} unstarted={unstarted} disabled={!canSend} onError={setError} />
+                <ScheduleButton
+                  thread={thread}
+                  unstarted={unstarted}
+                  disabled={!canSend || isReset}
+                  onError={setError}
+                />
               )}
               <SendButton mode={sendMode} canSend={canSend} onStop={stop} />
             </ComposerToolbar>

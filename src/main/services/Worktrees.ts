@@ -19,6 +19,7 @@ import {
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { SqlClient, SqlSchema } from "effect/sql"
 import {
+  type Thread,
   type Changes,
   type CheckoutState,
   isThreadBusy,
@@ -748,17 +749,23 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       return yield* publishCurrent(id)
     }).pipe(exclusive)
 
-  const ensureRemovable = (worktree: Worktree, owner: string | undefined) =>
+  const ensureRemovable = (
+    worktree: Worktree,
+    users: ReadonlyArray<Pick<Thread, "id" | "status" | "sideOf" | "settledAt">>,
+    owner: string | undefined,
+    keepChanges: boolean,
+  ) =>
     Effect.gen(function* () {
-      const users = yield* findUsers(worktree.id).pipe(Effect.mapError(persistence("worktrees.remove")))
       if (users.some((thread) => isThreadBusy(thread.status))) {
         return yield* new WorktreeBusyError({ path: worktree.path, reason: "turn" })
       }
-      const othersOpen = users.some(
-        (thread) =>
-          thread.id !== owner && thread.sideOf !== owner && thread.status !== "archived" && thread.settledAt === null,
-      )
-      if (owner !== undefined && othersOpen) {
+      const isArchivedOwner = users.some((thread) => thread.id === owner && thread.status === "archived")
+      const neededByOthers = users.some((thread) => {
+        if (thread.id === owner || thread.sideOf !== null) return false
+        if (keepChanges) return thread.status !== "archived" && thread.settledAt === null
+        return thread.status !== "archived" || isArchivedOwner
+      })
+      if (owner !== undefined && neededByOthers) {
         return yield* new WorktreeBusyError({ path: worktree.path, reason: "shared" })
       }
     })
@@ -837,13 +844,15 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       const worktree = yield* get(id)
       if (worktree.status === "removed") return worktree
       if (yield* isExternal(id)) return owner === undefined ? yield* setStatus(id, "removed") : worktree
-      yield* ensureRemovable(worktree, owner)
+      const users = yield* findUsers(id).pipe(Effect.mapError(persistence("worktrees.remove")))
+      yield* ensureRemovable(worktree, users, owner, keepChanges)
+      const leavesUsers = owner !== undefined && users.some((thread) => thread.id !== owner && thread.sideOf !== owner)
       yield* stopSetup(id)
       const stopped = yield* get(id)
       if (keepChanges && (yield* stateOf(stopped).pipe(Effect.orElseSucceed(() => "dirty" as const))) === "dirty")
         return stopped
       const { rootPath } = yield* projects.get(worktree.projectId)
-      if (restorable) {
+      if (restorable || leavesUsers) {
         const head = yield* git
           .run(rootPath, ["rev-parse", "--verify", "--quiet", `refs/heads/${worktree.branch}`], { okExitCodes: [1] })
           .pipe(Effect.map((output) => output.trim() || null))

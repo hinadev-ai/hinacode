@@ -238,6 +238,7 @@ export const routes: Record<RpcMethod, Route> = {
   "threads.changes": thread,
   "threads.undoTurn": thread,
   "threads.rewind": thread,
+  "threads.reset": thread,
   "threads.race": thread,
   "threads.pickRaceWinner": thread,
   "threads.fork": thread,
