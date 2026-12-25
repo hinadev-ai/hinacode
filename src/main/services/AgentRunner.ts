@@ -257,13 +257,12 @@ export class AgentRunner extends Context.Service<
       readonly when: Effect.Effect<boolean, PersistenceError>
       readonly priority?: SteerPriority | undefined
     }) => Effect.Effect<boolean, SendError>
-    readonly interrupt: (threadId: string) => Effect.Effect<void>
+    readonly interrupt: (threadId: string, by?: string) => Effect.Effect<void>
     readonly stop: (threadId: string) => Effect.Effect<void>
     readonly abort: (threadId: string, message: string) => Effect.Effect<void>
     readonly isBusy: (threadId: string) => Effect.Effect<boolean>
     readonly release: <A, E>(threadId: string, whileIdle: Effect.Effect<A, E>) => Effect.Effect<Option.Option<A>, E>
     readonly turnEnded: (threadId: string) => Effect.Effect<void>
-    readonly wasInterrupted: (threadId: string) => Effect.Effect<boolean>
     readonly warm: (threadId: string) => Effect.Effect<void>
     readonly resumeAtReset: (
       threadId: string,
@@ -596,8 +595,8 @@ const make = Effect.gen(function* () {
   const turns = yield* FiberMap.make<string>()
   const deliveries = yield* FiberMap.make<string>()
   const busyThreads = new Set<string>()
-  const interruptedThreads = new Set<string>()
   const pendingSends = new Map<string, Deferred.Deferred<void>>()
+  const pendingStops = new Map<string, string>()
   const pendingScheduledSends = new Map<string, Deferred.Deferred<void>>()
   const activeTurns = new Map<string, ReturnType<typeof makeTurn>>()
   const approvals = new Map<string, ApprovalRequest>()
@@ -857,7 +856,6 @@ const make = Effect.gen(function* () {
     let persistedAt = Date.now()
     let persistedBytes = 0
     let abortMessage: string | undefined
-    interruptedThreads.delete(thread.id)
     const dirty = new Map<string, Message>()
     const subagentCalls = new Set<string>()
     const pullRequestCalls = new Set<string>()
@@ -931,9 +929,12 @@ const make = Effect.gen(function* () {
             updateThread({
               id: thread.id,
               status: effect.status,
+              stop: effect.stop,
               ...(effect.usageLimit !== undefined && { usageLimit: effect.usageLimit }),
             }),
           )
+        case "fail_late":
+          return updateThread({ id: thread.id, stop: "failed" })
         case "steer_held":
           return steerHeld
       }
@@ -1112,7 +1113,10 @@ const make = Effect.gen(function* () {
         const interrupted = cutByShutdown && !(yield* Deferred.isDone(stop))
         yield* Effect.andThen(
           recordTurnEnd,
-          updateThread({ id: thread.id, status: interrupted ? "interrupted" : "idle" }),
+          updateThread({
+            id: thread.id,
+            ...(interrupted ? { status: "interrupted" } : { status: "idle", stop: "failed" }),
+          }),
         )
       }
       if (state.outcome !== "completed" || (yield* Deferred.isDone(stop))) return
@@ -1163,7 +1167,6 @@ const make = Effect.gen(function* () {
     const interrupt = (message?: string) =>
       Effect.gen(function* () {
         abortMessage ??= message
-        if (abortMessage === undefined) interruptedThreads.add(thread.id)
         yield* Deferred.succeed(stop, undefined)
         yield* provider.interrupt(thread.id)
       })
@@ -1395,6 +1398,11 @@ const make = Effect.gen(function* () {
       yield* naming.nameFromPrompt(thread, prompt, links.length === 0 ? "titleAndBranch" : "title")
     }).pipe(Effect.catch((error) => Effect.logWarning("thread naming failed", error)))
 
+  const saveStop = (threadId: string, by: string) =>
+    threads
+      .askStop(threadId, by)
+      .pipe(Effect.catch((error) => Effect.logWarning("could not save a pressed Stop", threadId, error)))
+
   const startTurn = (
     threadId: string,
     prompt: string,
@@ -1508,6 +1516,8 @@ const make = Effect.gen(function* () {
         const { thread: currentThread, environment, agentPrompt, turn } = admitted
         activeTurns.set(threadId, turn)
         pendingSends.delete(threadId)
+        const stoppedBy = pendingStops.get(threadId)
+        if (stoppedBy !== undefined) yield* saveStop(threadId, stoppedBy)
         if (options.scheduledId !== undefined) pendingScheduledSends.delete(options.scheduledId)
         yield* FiberMap.run(turns, threadId, turn.run(agentPrompt, attachments, environment))
         if (
@@ -1538,6 +1548,7 @@ const make = Effect.gen(function* () {
         Effect.ensuring(
           Effect.sync(() => {
             if (pendingSends.get(threadId) === stop) pendingSends.delete(threadId)
+            pendingStops.delete(threadId)
             if (options.scheduledId !== undefined) pendingScheduledSends.delete(options.scheduledId)
           }),
         ),
@@ -2196,17 +2207,17 @@ const make = Effect.gen(function* () {
       }).pipe(exclusive(threadId))
     })
 
-  const interrupt = (threadId: string) =>
-    stopBackgroundWork(threadId).pipe(
-      Effect.andThen(
-        Effect.suspend(() => {
-          const turn = activeTurns.get(threadId)
-          if (turn !== undefined) return turn.interrupt()
-          const pending = pendingSends.get(threadId)
-          return pending === undefined ? Effect.void : Deferred.succeed(pending, undefined).pipe(Effect.asVoid)
-        }),
-      ),
-    )
+  const interrupt = (threadId: string, by = "user") =>
+    Effect.gen(function* () {
+      if (activeTurns.has(threadId)) yield* saveStop(threadId, by)
+      yield* stopBackgroundWork(threadId)
+      const turn = activeTurns.get(threadId)
+      if (turn !== undefined) return yield* turn.interrupt()
+      const pending = pendingSends.get(threadId)
+      if (pending === undefined) return
+      pendingStops.set(threadId, by)
+      yield* Deferred.succeed(pending, undefined)
+    })
 
   const abort = (threadId: string, message: string) =>
     Effect.gen(function* () {
@@ -2299,7 +2310,6 @@ const make = Effect.gen(function* () {
     isBusy: (threadId) => Effect.sync(() => isBusy(threadId)),
     release,
     turnEnded,
-    wasInterrupted: (threadId) => Effect.sync(() => interruptedThreads.has(threadId)),
     warm,
     setAccessMode: (threadId, accessMode) =>
       Effect.gen(function* () {

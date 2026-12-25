@@ -50,12 +50,19 @@ const renderUsageLimit = (thread: Thread) => {
   ]
 }
 
+const stopOf = ({ lastStop }: Thread) => {
+  if (!lastStop?.reason || lastStop.reason === "waiting") return undefined
+  if (lastStop.reason !== "stopped") return lastStop.reason
+  return lastStop.askedBy === "user" ? "stopped by the user" : "stopped"
+}
+
 export const renderMetadata = (thread: Thread, pullRequestUrls: ReadonlyArray<string>) =>
   [
     "<metadata>",
     `thread_id: ${thread.id}`,
     `title: ${thread.title}`,
     `status: ${thread.status}`,
+    ...(stopOf(thread) === undefined ? [] : [`last_turn: ${stopOf(thread)}`]),
     `provider: ${thread.provider}`,
     `model: ${thread.model}`,
     `effort: ${thread.effort ?? "default"}`,
@@ -198,6 +205,7 @@ export const listedThread = (thread: Thread, branch: string | null | undefined, 
   id: thread.id,
   title: thread.title,
   status: thread.status,
+  ...(stopOf(thread) === undefined ? {} : { lastTurn: stopOf(thread) }),
   provider: thread.provider,
   model: thread.model,
   createdBy: thread.createdBy,

@@ -409,7 +409,8 @@ const appToolsLayer = AppTools.toLayer(
       stop_thread: ({ threadId }) =>
         Effect.gen(function* () {
           const { here } = yield* locate(threadId)
-          yield* here ? runner.interrupt(threadId) : peers.ask("threads.interrupt", { threadId })
+          const by = `app:${yield* CallingApp}`
+          yield* here ? runner.interrupt(threadId, by) : peers.ask("threads.interrupt", { threadId, by })
           return `Interrupted thread ${threadId}.`
         }),
     })

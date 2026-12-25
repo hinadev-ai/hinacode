@@ -611,6 +611,16 @@ export const ScheduledMessage = Schema.Struct({
 })
 export type ScheduledMessage = typeof ScheduledMessage.Type
 
+export const StopReason = Schema.Literals(["finished", "failed", "limited", "interrupted", "stopped", "waiting"])
+export type StopReason = typeof StopReason.Type
+
+export const LastStop = Schema.Struct({
+  seq: Schema.Int,
+  reason: Schema.NullOr(StopReason),
+  askedBy: Schema.NullOr(Schema.String),
+})
+export type LastStop = typeof LastStop.Type
+
 export const Thread = Schema.Struct({
   id: Schema.String,
   projectId: Schema.String,
@@ -634,6 +644,7 @@ export const Thread = Schema.Struct({
   snoozedUntil: Schema.NullOr(Timestamp).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   settledAt: Schema.NullOr(Timestamp).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   turnEndedAt: Schema.NullOr(Timestamp).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  lastStop: Schema.optional(Schema.NullOr(LastStop)),
   queue: Schema.Array(QueuedMessage),
   scheduled: Schema.Array(ScheduledMessage).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   ownerProjectId: Schema.optional(Schema.NullOr(Schema.String)),
