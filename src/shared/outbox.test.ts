@@ -99,6 +99,7 @@ const client = (server: ReturnType<typeof makeServer>, { store }: ReturnType<typ
     store,
     call: server.call as never,
     isReachable: () => server.state.online,
+    describeError: (cause) => (cause as Error).message,
     newId: () => `m-${++nextId}`,
     onChange: (next, active) => {
       messages = next
@@ -321,7 +322,9 @@ describe("storage", () => {
 
   it("refuses files that would not fit through the connection", async () => {
     const storage = disk()
-    const files = [{ name: "big.bin", dataUrl: `data:;base64,${"A".repeat(Math.ceil((OUTBOX_MAX_FILE_BYTES + 3) / 3) * 4)}` }]
+    const files = [
+      { name: "big.bin", dataUrl: `data:;base64,${"A".repeat(Math.ceil((OUTBOX_MAX_FILE_BYTES + 3) / 3) * 4)}` },
+    ]
     await expect(client(makeServer(), storage).outbox.enqueue(write("one", { files }))).rejects.toThrow()
     expect(storage.read()).toEqual([])
   })

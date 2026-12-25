@@ -55,6 +55,7 @@ export interface OutboxOptions {
   ) => Promise<RpcResponse<M>>
   readonly isReachable: (machine: string) => boolean
   readonly newId: () => string
+  readonly describeError: (cause: unknown) => string
   readonly onChange: (messages: ReadonlyArray<OutboxMessage>, sending: ReadonlySet<string>) => void
 }
 
@@ -65,6 +66,8 @@ type Outcome =
   | Extract<OutboxStatus, { type: "failed" }>
 
 export class OutboxFilesTooLargeError extends Error {}
+
+export const unreachableMachine = () => Object.assign(new Error("The machine is not connected"), { tag: "Offline" })
 
 export const isLocalFile = (attachment: Pick<Attachment, "path">) => attachment.path.startsWith(LOCAL_FILE)
 
@@ -87,6 +90,9 @@ export const localFile = (id: string, { name, dataUrl }: OutboxFile): Attachment
 
 export const seenOf = (thread: Pick<Thread, "status" | "turnEndedAt" | "updatedAt">) =>
   thread.turnEndedAt ?? (isThreadBusy(thread.status) ? thread.updatedAt : null)
+
+export const unsentText = (current: string, sent: string) =>
+  current.startsWith(sent) ? current.slice(sent.length).trimStart() : current
 
 export const needsChoice = ({ status }: OutboxMessage) =>
   status.type === "failed" || (status.type === "attempted" && !status.repeatable)
@@ -117,11 +123,6 @@ const describe = (cause: unknown) => ({
 
 const failed = (reason: OutboxFailure, message = ""): Outcome => ({ type: "failed", reason, message })
 
-const outcomeOf = (cause: unknown): Outcome => {
-  const { tag, message } = describe(cause)
-  return connectionTags.has(tag) ? { type: "later" } : failed(failureOf(tag, message), message)
-}
-
 const threadKey = ({ machine, threadId }: Pick<OutboxMessage, "machine" | "threadId">) => `${machine} ${threadId}`
 
 export class Outbox {
@@ -145,7 +146,7 @@ export class Outbox {
           ? { ...message, status: { type: "attempted" as const, repeatable: true } }
           : message,
       )
-      .toSorted((a, b) => a.seq - b.seq)
+      .sort((a, b) => a.seq - b.seq)
     this.publish()
   }
 
@@ -289,6 +290,13 @@ export class Outbox {
     this.retries.delete(key)
   }
 
+  private outcomeOf(cause: unknown): Outcome {
+    const { tag, message } = describe(cause)
+    return connectionTags.has(tag)
+      ? { type: "later" }
+      : failed(failureOf(tag, message), this.options.describeError(cause))
+  }
+
   private async deliver(message: OutboxMessage): Promise<Outcome> {
     const { id, machine, threadId, text, attachments, files, workspace, steer, seen, reopen } = message
     try {
@@ -300,7 +308,7 @@ export class Outbox {
       )
       return { type: "sent" }
     } catch (cause) {
-      return describe(cause).tag === "SchemaError" ? this.deliverToOlderVersion(message) : outcomeOf(cause)
+      return describe(cause).tag === "SchemaError" ? this.deliverToOlderVersion(message) : this.outcomeOf(cause)
     }
   }
 
@@ -310,7 +318,9 @@ export class Outbox {
     let thread: Thread | undefined
     const attachments = [...message.attachments]
     try {
-      thread = (await call(machine, "threads.list", undefined, threadId)).find((listed) => listed.id === threadId)
+      thread =
+        (await call(machine, "threads.list", undefined, threadId)).find((listed) => listed.id === threadId) ??
+        (await call(machine, "threads.sidechats", undefined, threadId)).find((listed) => listed.id === threadId)
       if (thread === undefined) return failed("gone")
       if (!message.reopen) {
         if (thread.status === "archived") return failed("archived")
@@ -319,7 +329,7 @@ export class Outbox {
       for (const source of message.files)
         attachments.push(await call(machine, "attachments.stage", { threadId, source }, threadId))
     } catch (cause) {
-      return outcomeOf(cause)
+      return this.outcomeOf(cause)
     }
     if ((await this.claim(id, false)) === null) return { type: "stop" }
     try {
@@ -339,7 +349,7 @@ export class Outbox {
         )
       return { type: "sent" }
     } catch (cause) {
-      const outcome = outcomeOf(cause)
+      const outcome = this.outcomeOf(cause)
       return outcome.type === "later" ? { type: "stop" } : outcome
     }
   }
