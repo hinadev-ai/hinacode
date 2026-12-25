@@ -45,6 +45,8 @@ type Key = Extract<
   | "composer_todos_progress"
   | `bots_reset${string}`
   | "common_undo"
+  | "sidebar_detail_failed"
+  | "thread_status_awaiting_approval"
   | "new_chat"
 >
 
