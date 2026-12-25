@@ -1,6 +1,6 @@
 import * as SourceControl from "../services/SourceControl.ts"
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { readFile, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -22,7 +22,7 @@ import {
   type RunTurnInput,
 } from "../../shared/agent.ts"
 import type { PushEvent } from "../../shared/contract.ts"
-import { defaultSettings } from "../../shared/domain.ts"
+import { type AccessMode, defaultSettings } from "../../shared/domain.ts"
 import { AgentBinaries } from "../agents/binary.ts"
 import { ClaudeProvider } from "../agents/claude/index.ts"
 import { CodexProvider } from "../agents/codex/index.ts"
@@ -178,6 +178,29 @@ const fakeProvider = (id: ProviderId): AgentProvider => {
             return Stream.make(approval).pipe(
               Stream.concat(Stream.fromEffect(Deferred.await(approvalAnswered)).pipe(Stream.drain)),
               Stream.concat(Stream.fromIterable(scriptedAgentTurn(asked))),
+            )
+          }
+          const linked = /^Ask to link (.+)$/.exec(input.prompt)?.[1]
+          if (linked !== undefined) {
+            turns.set(input.threadId, done)
+            const scope = { tool: "mcp__hinacode__create_project", kind: "tool", value: "create_project" } as const
+            const approval: AgentEvent = {
+              type: "approval_requested",
+              request: {
+                id: "link-approval",
+                threadId: input.threadId,
+                provider: id,
+                kind: "tool",
+                title: "create_project",
+                detail: "{}",
+                input: { name: "Linked", folders: [linked] },
+                sessionScope: scope,
+              },
+            }
+            return Stream.make(approval).pipe(
+              Stream.concat(
+                Stream.fromEffect(Deferred.await(done)).pipe(Stream.as({ type: "turn_completed" } as AgentEvent)),
+              ),
             )
           }
           const questioned = /^Question, then reply (.+)$/.exec(input.prompt)?.[1]
@@ -381,7 +404,7 @@ const withAuthorization = (connection: McpConnection, authorization: string) => 
   headers: { authorization },
 })
 
-const until = <A>(check: Effect.Effect<Option.Option<A>>): Effect.Effect<A> =>
+const until = <A, R>(check: Effect.Effect<Option.Option<A>, never, R>): Effect.Effect<A, never, R> =>
   Effect.flatMap(check, (found) =>
     Option.isSome(found)
       ? Effect.succeed(found.value)
@@ -2048,6 +2071,194 @@ layer(testLayer)("bot workers", (it) => {
         callAs(withAuthorization(connection, `Bearer ${a}.wrong`), "create_project", { name: "Never" }),
       )
       expect(yield* projectNames).toEqual(before)
+    }),
+  )
+
+  const workingThread = (
+    projectId: string,
+    { accessMode = "full", prompt = "Wait" }: { readonly accessMode?: AccessMode; readonly prompt?: string } = {},
+  ) =>
+    Effect.gen(function* () {
+      const thread = yield* Threads.use((threads) =>
+        threads.create({ projectId, title: "Working", provider: "claude", model: "m", accessMode }),
+      )
+      yield* AgentRunner.use((runner) => runner.send(thread.id, prompt, []))
+      yield* until(
+        Threads.use((threads) => threads.get(thread.id)).pipe(
+          Effect.map(Option.liftPredicate(({ status }) => status !== "idle")),
+          Effect.orDie,
+        ),
+      )
+      return thread.id
+    })
+
+  const approvalsOf = (threadId: string) =>
+    AgentRunner.use((runner) => runner.transcript(threadId)).pipe(
+      Effect.map(({ approvals }) => approvals),
+      Effect.orDie,
+    )
+
+  const askedOn = (threadId: string) =>
+    until(Effect.map(approvalsOf(threadId), (approvals) => Option.fromNullishOr(approvals[0])))
+
+  const answerAs = (requestId: string, decision: ApprovalDecision, note?: string) =>
+    AgentRunner.use((runner) => runner.respondApproval(requestId, decision, note))
+
+  const seededFolder = (name: string) =>
+    Effect.gen(function* () {
+      const { projectId } = yield* seedThread({ rootPath: mkdtempSync(join(repos, "folder-")) })
+      yield* Projects.Projects.use((projects) => projects.update({ id: projectId, name }))
+      return projectId
+    })
+
+  it.effect("create_project runs without asking when it links only the thread's own folder", () =>
+    Effect.gen(function* () {
+      const own = yield* seededFolder("own")
+      const caller = yield* workingThread(own)
+      const created = yield* callFrom(caller, "create_project", { name: "Own only", folders: [own] })
+      expect(created.isError).toBe(false)
+      yield* interruptTurn(caller)
+    }),
+  )
+
+  it.effect("create_project asks about folders outside the thread, names only those, and creates once allowed", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const own = yield* seededFolder("own-folder")
+      const other = yield* seededFolder("other-folder")
+      const caller = yield* workingThread(own)
+      const call = yield* Effect.forkChild(callFrom(caller, "create_project", { name: "Mixed", folders: [own, other] }))
+      const request = yield* askedOn(caller)
+      expect(request.title).toContain('"Mixed"')
+      expect(request.detail).toContain("other-folder")
+      expect(request.detail).not.toContain("own-folder")
+      expect(request).toMatchObject({ userOnly: true, allowForSession: false })
+      expect((yield* threads.get(caller)).status).toBe("awaiting_approval")
+      expect(yield* projectNames).not.toContain("Mixed")
+
+      yield* AgentRunner.use((runner) => runner.setAccessMode(caller, "full"))
+      expect(yield* approvalsOf(caller)).toHaveLength(1)
+
+      yield* answerAs(request.id, "allow")
+      const created = yield* Fiber.join(call)
+      expect(created.isError).toBe(false)
+      expect((JSON.parse(created.text) as { folders: ReadonlyArray<unknown> }).folders).toHaveLength(2)
+      expect(yield* approvalsOf(caller)).toEqual([])
+      expect((yield* threads.get(caller)).status).toBe("running")
+      yield* interruptTurn(caller)
+    }),
+  )
+
+  it.effect("create_project creates nothing when the user declines or the turn stops", () =>
+    Effect.gen(function* () {
+      const own = yield* seededFolder("own")
+      const other = yield* seededFolder("other")
+      const homes = Effect.sync(() => readdirSync(join(repos, "bots")).length)
+      const homesBefore = yield* homes
+      const args = { name: "Refused", folders: [other] }
+
+      const caller = yield* workingThread(own)
+      const declined = yield* Effect.forkChild(callFrom(caller, "create_project", args))
+      yield* answerAs((yield* askedOn(caller)).id, "deny", "not that repo")
+      const refusal = yield* Fiber.join(declined)
+      expect(refusal.isError).toBe(true)
+      expect(refusal.text).toContain("declined to link other and said: not that repo")
+
+      const stopped = yield* Effect.forkChild(callFrom(caller, "create_project", args))
+      yield* askedOn(caller)
+      yield* interruptTurn(caller)
+      const cut = yield* Fiber.join(stopped)
+      expect(cut.isError).toBe(true)
+      expect(cut.text).toContain("The turn ended before the user answered. Nothing was changed.")
+      expect(yield* approvalsOf(caller)).toEqual([])
+
+      const idle = yield* callFrom(caller, "create_project", args)
+      expect(idle.isError).toBe(true)
+      expect(yield* projectNames).not.toContain("Refused")
+      expect(yield* homes).toBe(homesBefore)
+    }),
+  )
+
+  it.effect("create_project never asks about a call that would fail, and checks the name again after the answer", () =>
+    Effect.gen(function* () {
+      const own = yield* seededFolder("own")
+      const other = yield* seededFolder("other")
+      const caller = yield* workingThread(own)
+      const invalid = yield* callFrom(caller, "create_project", {
+        name: "Late",
+        folders: [other],
+        threadModel: { provider: "codex", model: "gpt-gone" },
+      })
+      expect(invalid.text).toContain("does not list gpt-gone")
+      expect(yield* approvalsOf(caller)).toEqual([])
+
+      const call = yield* Effect.forkChild(callFrom(caller, "create_project", { name: "Late", folders: [other] }))
+      const request = yield* askedOn(caller)
+      yield* callFrom(caller, "create_project", { name: "Late" })
+      yield* answerAs(request.id, "allow")
+      const refused = yield* Fiber.join(call)
+      expect(refused.isError).toBe(true)
+      expect(refused.text).toContain("already exists")
+      expect((yield* projectNames).filter((name) => name === "Late")).toHaveLength(1)
+      yield* interruptTurn(caller)
+    }),
+  )
+
+  it.effect("a supervised thread asks once: about the folders when they are outside, else about the call", () =>
+    Effect.gen(function* () {
+      const own = yield* seededFolder("own")
+      const other = yield* seededFolder("other")
+      approvalDecisions.length = 0
+      const outside = yield* workingThread(own, { accessMode: "supervised", prompt: `Ask to link ${other}` })
+      yield* until(Effect.sync(() => Option.fromNullishOr(approvalDecisions[0])))
+      expect(approvalDecisions).toEqual([{ requestId: "link-approval", decision: "allow" }])
+      expect(yield* approvalsOf(outside)).toEqual([])
+      const call = yield* Effect.forkChild(callFrom(outside, "create_project", { name: "Linked", folders: [other] }))
+      const request = yield* askedOn(outside)
+      expect(yield* approvalsOf(outside)).toHaveLength(1)
+      yield* answerAs(request.id, "deny")
+      yield* Fiber.join(call)
+      yield* interruptTurn(outside)
+
+      const inside = yield* workingThread(own, { accessMode: "supervised", prompt: `Ask to link ${own}` })
+      expect((yield* askedOn(inside)).id).toBe("link-approval")
+      yield* interruptTurn(inside)
+    }),
+  )
+
+  it.effect("a coordinator links its project's folders freely, and no agent can answer for the user", () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects.Projects
+      const [first, second, outside] = yield* Effect.all([
+        seededFolder("first"),
+        seededFolder("second"),
+        seededFolder("outside"),
+      ])
+      const bot = yield* seedBot
+      yield* projects.update({ id: bot.projectId, folderIds: [first, second] })
+      const free = yield* callFrom(bot.threadId, "create_project", { name: "Both", folders: [first, second] })
+      expect(free.isError).toBe(false)
+
+      const worker = yield* workingThread(first)
+      const call = yield* Effect.forkChild(callFrom(worker, "create_project", { name: "Sneaky", folders: [outside] }))
+      const request = yield* askedOn(worker)
+      const read = yield* callFrom(bot.threadId, "read_thread", { threadId: worker })
+      expect(read.text).toContain("user_only: true")
+      for (const caller of [bot.threadId, worker]) {
+        const answered = yield* callFrom(caller, "respond_to_thread", {
+          threadId: worker,
+          kind: "approval",
+          requestId: request.id,
+          decision: "allow",
+        })
+        expect(answered.isError).toBe(true)
+        if (caller === bot.threadId) expect(answered.text).toContain("Only the user can answer")
+      }
+      yield* callFrom(bot.threadId, "manage_thread", { threadId: worker, action: "switch_model", accessMode: "full" })
+      expect(yield* approvalsOf(worker)).toHaveLength(1)
+      expect(yield* projectNames).not.toContain("Sneaky")
+      yield* interruptTurn(worker)
+      expect((yield* Fiber.join(call)).isError).toBe(true)
     }),
   )
 

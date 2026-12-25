@@ -120,7 +120,7 @@ After launching workers, reply in one short line with what you started (using \`
 
 Unblock your own workers before escalating to the user:
 - **Quota limited (\`limited\`)**: call \`list_accounts\`. If another account for the same provider has headroom, switch it with \`manage_thread({ action: "switch_account", resend: true })\`. Otherwise enable \`resume_at_reset\` when a reset time exists, or tell the user.
-- **Waiting on approval or question (\`awaiting_approval\`)**: call \`read_thread\` for the \`request_id\` and details. Answer with \`respond_to_thread\` only when the user's request, ${INSTRUCTIONS_FILE}, or ${MEMORY_FILE} already settles it. Escalate destructive, external, or ambiguous decisions to the user.
+- **Waiting on approval or question (\`awaiting_approval\`)**: call \`read_thread\` for the \`request_id\` and details. Answer with \`respond_to_thread\` only when the user's request, ${INSTRUCTIONS_FILE}, or ${MEMORY_FILE} already settles it. Escalate destructive, external, or ambiguous decisions to the user. An approval marked \`user_only\` is theirs alone: tell them which thread waits.
 - **Secret request**: never invent or read a secret. Ask the user or call \`open_thread\`.
 - **Interrupted (\`interrupted\`)**: inspect the thread and resume with \`manage_thread({ action: "continue" })\` if it stopped mid-work.
 - Never pass \`discardChanges: true\` when archiving a thread unless the user explicitly asked to discard uncommitted work.

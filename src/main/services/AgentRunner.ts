@@ -126,6 +126,7 @@ import { Scratch } from "./Scratch.ts"
 import { Secrets, threadSecretPrefix } from "./Secrets.ts"
 import { Settings } from "./Settings.ts"
 import { ThreadNaming } from "./ThreadNaming.ts"
+import { asksUserAboutFolders } from "./folderReach.ts"
 import { Projects } from "./Projects.ts"
 import { Threads, type UpdateThread } from "./Threads.ts"
 import { SourceControl } from "./SourceControl.ts"
@@ -209,6 +210,13 @@ interface ScheduleInput {
   readonly workspace?: WorkspaceChoice | undefined
   readonly sendAt: string
 }
+
+export interface UserAnswer {
+  readonly allowed: boolean
+  readonly note: string | undefined
+}
+
+const unanswered = () => new AgentError({ provider: "hinacode", message: "The turn ended before the user answered." })
 
 export class AgentRunner extends Context.Service<
   AgentRunner,
@@ -297,6 +305,10 @@ export class AgentRunner extends Context.Service<
       decision: ApprovalDecision,
       note?: string,
     ) => Effect.Effect<void, PersistenceError | NotFoundError>
+    readonly askUser: (
+      threadId: string,
+      ask: { readonly title: string; readonly detail: string },
+    ) => Effect.Effect<UserAnswer, AgentError | PersistenceError | NotFoundError>
     readonly respondQuestion: (requestId: string, answers: QuestionAnswers) => Effect.Effect<void>
     readonly requestSecret: (
       threadId: string,
@@ -597,6 +609,10 @@ const make = Effect.gen(function* () {
   const pendingScheduledSends = new Map<string, Deferred.Deferred<void>>()
   const activeTurns = new Map<string, ReturnType<typeof makeTurn>>()
   const approvals = new Map<string, ApprovalRequest>()
+  const userApprovals = new Map<
+    string,
+    { readonly threadId: string; readonly answer: Deferred.Deferred<UserAnswer, AgentError> }
+  >()
   const deniedCalls = new Set<string>()
   const questions = new Map<string, QuestionRequest>()
   const secretRequests = new Map<
@@ -678,6 +694,10 @@ const make = Effect.gen(function* () {
       const request = approvals.get(requestId)
       if (request === undefined) return Effect.void
       const text = note?.trim() || undefined
+      const asked = userApprovals.get(requestId)
+      if (asked !== undefined) {
+        return Effect.asVoid(Deferred.succeed(asked.answer, { allowed: decision !== "deny", note: text }))
+      }
       return Effect.gen(function* () {
         if (decision === "deny" && request.callId !== undefined) deniedCalls.add(request.callId)
         const delivered = yield* providers[request.provider].respondApproval(requestId, decision, text)
@@ -961,8 +981,14 @@ const make = Effect.gen(function* () {
                     }
                 : received
         if (event.type === "subagent_updated") return yield* updateSubagent(thread.id, event.subagent)
-        if (event.type === "approval_requested" && (yield* threads.get(thread.id)).accessMode === "full") {
-          return yield* Effect.asVoid(providers[event.request.provider].respondApproval(event.request.id, "allow"))
+        if (event.type === "approval_requested" && !event.request.userOnly) {
+          const current = yield* threads.get(thread.id)
+          const isAskedLater = asksUserAboutFolders(current, event.request).pipe(
+            Effect.provideService(Projects, projects),
+          )
+          if (current.accessMode === "full" || (yield* isAskedLater)) {
+            return yield* Effect.asVoid(providers[event.request.provider].respondApproval(event.request.id, "allow"))
+          }
         }
         yield* deltas.offer(event)
       }).pipe(exclusive(thread.id))
@@ -1083,6 +1109,11 @@ const make = Effect.gen(function* () {
         approvals.delete(id)
         yield* withdraw({ type: "approval_resolved", requestId: id })
       }
+      for (const [id, { threadId, answer }] of userApprovals) {
+        if (threadId !== thread.id) continue
+        userApprovals.delete(id)
+        yield* Deferred.fail(answer, unanswered())
+      }
       for (const [id, request] of questions) {
         if (request.threadId !== thread.id) continue
         questions.delete(id)
@@ -1092,10 +1123,7 @@ const make = Effect.gen(function* () {
         if (request.threadId !== thread.id) continue
         secretRequests.delete(id)
         yield* withdraw({ type: "secret_resolved", requestId: id })
-        yield* Deferred.fail(
-          answer,
-          new AgentError({ provider: "hinacode", message: "The turn ended before the user answered." }),
-        )
+        yield* Deferred.fail(answer, unanswered())
       }
       yield* stopAgentRuns(thread.id)
       if (provider.subagentChanges === undefined) yield* markSubagentsStopped(thread.id)
@@ -2213,6 +2241,37 @@ const make = Effect.gen(function* () {
       yield* release(threadId, Effect.void)
     })
 
+  const askUser = (threadId: string, ask: { readonly title: string; readonly detail: string }) =>
+    Effect.gen(function* () {
+      const turn = activeTurns.get(threadId)
+      if (turn === undefined || turn.isFinishing()) {
+        return yield* new AgentError({ provider: "hinacode", message: "No turn is running on this thread." })
+      }
+      const { provider } = yield* threads.get(threadId)
+      const id = randomUUID()
+      const answer = yield* Deferred.make<UserAnswer, AgentError>()
+      userApprovals.set(id, { threadId, answer })
+      const request: ApprovalRequest = {
+        id,
+        threadId,
+        provider,
+        kind: "tool",
+        ...ask,
+        allowForSession: false,
+        userOnly: true,
+      }
+      return yield* turn
+        .handle({ type: "approval_requested", request })
+        .pipe(
+          Effect.andThen(Deferred.await(answer)),
+          Effect.ensuring(
+            Effect.suspend(() =>
+              userApprovals.delete(id) ? turn.handle({ type: "approval_resolved", requestId: id }) : Effect.void,
+            ).pipe(Effect.ignore),
+          ),
+        )
+    })
+
   const requestSecret = (threadId: string, name: string, description: string) =>
     Effect.gen(function* () {
       const turn = activeTurns.get(threadId)
@@ -2304,10 +2363,12 @@ const make = Effect.gen(function* () {
         yield* turn.provider.setAccessMode(threadId, accessMode)
         if (accessMode !== "full") return
         for (const request of approvals.values()) {
-          if (request.threadId === threadId) yield* respondApproval(request.id, "allow").pipe(Effect.orDie)
+          if (request.threadId === threadId && !request.userOnly)
+            yield* respondApproval(request.id, "allow").pipe(Effect.orDie)
         }
       }),
     respondApproval,
+    askUser,
     respondQuestion: (requestId, answers) =>
       Effect.suspend(() => {
         const request = questions.get(requestId)
