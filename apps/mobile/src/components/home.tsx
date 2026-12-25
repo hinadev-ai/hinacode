@@ -333,6 +333,7 @@ function homeItems(
         title: copy("mobile_home_filter_empty"),
         resettable: true,
       })
+    const pinnedThreads = new Set(pinned)
     for (const project of projects) {
       const open = !collapsed.has(project.id)
       items.push({ kind: "project", key: `project:${project.id}`, project, open })
@@ -340,7 +341,7 @@ function homeItems(
       const active = threads.filter((thread) => thread.projectId === project.id && thread.status !== "archived")
       if (active.length === 0)
         items.push({ kind: "note", key: `note:${project.id}`, text: copy("mobile_home_project_empty") })
-      items.push(...threadItems("thread", sortThreads(active.filter((thread) => !pinned.includes(thread))), false))
+      items.push(...threadItems("thread", sortThreads(active.filter((thread) => !pinnedThreads.has(thread))), false))
     }
   }
   return items
