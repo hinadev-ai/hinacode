@@ -9,6 +9,7 @@ import {
 } from "@shared/agent.ts"
 import { completionAt, type Suggestion, suggestionsFor } from "@shared/composerSyntax.ts"
 import { isThreadBusy, type Settings, type Thread, toCheckoutTarget } from "@shared/domain.ts"
+import { type NewOutboxMessage, OUTBOX_MAX_FILE_BYTES, OutboxFilesTooLargeError, seenOf } from "@shared/outbox.ts"
 import { type AccountOption, accountOptions, formatResetIn } from "@shared/planLimits.ts"
 import { providerInfo } from "@shared/providers.ts"
 import { mentionableThreads, threadMention } from "@shared/mentions.ts"
@@ -43,16 +44,16 @@ import { useThreadsWhen } from "@/hooks/use-active"
 import { useNow } from "@/hooks/use-now"
 import { useThreadServer } from "@/hooks/use-server"
 import { useScheme, useTheme } from "@/hooks/use-theme"
-import { call, request, type RpcError, useConnection } from "@/lib/connection"
+import { call, request, type RpcError } from "@/lib/connection"
 import { artifactSkillCommands } from "@/lib/artifact-skills"
 import { composerDecorations, editedRange, keepMentionsWhole, keepSkillWhole } from "@/lib/composer-text"
 import { copy, locale } from "@/lib/copy"
 import { errorText } from "@/lib/error-text"
 import { impactLight } from "@/lib/haptics"
 import { familyOf, beforeFirstHandshake, reportFailure } from "@/lib/remote"
-import { pickImages, stageImage } from "@/lib/stage-images"
-import { type DraftImage, useDrafts, type Workspace } from "@/stores/drafts"
-import { useBanner } from "@/stores/banner"
+import { flushDocumentStorage } from "@/lib/storage"
+import { holdImage, pickImages, stageImage } from "@/lib/stage-images"
+import { type DraftImage, useDrafts } from "@/stores/drafts"
 import { useMessages } from "@/stores/messages"
 import { modelsLoadAtom, modelsOn, modelsSheetAtom, useModels } from "@/stores/models"
 import {
@@ -63,19 +64,10 @@ import {
   usePastedSecrets,
   useSavingSecrets,
 } from "@/stores/pasted-secrets"
+import { machineOf, outbox } from "@/stores/outbox"
 import { updateThread, useThreads } from "@/stores/threads"
 
 type OnError = (message: string) => void
-
-function announceExistingWorktree(threadId: string, workspace: Workspace | undefined) {
-  const thread = useThreads.getState().byId[threadId]
-  if (workspace?.mode !== "local" || !thread?.worktreeId) return
-  useBanner.getState().show({
-    kind: "worktree",
-    title: thread.title,
-    body: copy("thread_works_in_existing_worktree"),
-  })
-}
 
 const LINE_HEIGHT = 20
 const INPUT_PADDING = 6
@@ -179,6 +171,11 @@ function useCompletions(
   return { commands: withArtifactSkills(listedCommands), files: listedFiles, threads }
 }
 
+const notSavedText = (cause: unknown) =>
+  cause instanceof OutboxFilesTooLargeError
+    ? copy("outbox_files_too_large")
+    : copy("outbox_not_saved", { message: errorText(cause) })
+
 // oxlint-disable-next-line hinacode/no-comments
 // Stop takes the place of Send as soon as the turn starts, so the second tap of a double tap lands on it.
 const DOUBLE_TAP_MS = 500
@@ -186,14 +183,14 @@ const DOUBLE_TAP_MS = 500
 export function Composer({ thread }: { thread: Thread }) {
   const theme = useTheme()
   const hasText = useDrafts((state) => (state.byThreadId[thread.id] ?? "").trim() !== "")
-  const sending = useDrafts((state) => state.sending[thread.id])
   const images = useDrafts((state) => state.images[thread.id]) ?? noImages
   const [staging, setStaging] = useState(false)
-  const connected = useConnection((state) => state.status === "connected")
   const sentAt = useRef(0)
+  const saving = useRef(new Set<string>())
   const [error, setError] = useState<string | null>(null)
   const unstarted = useUnstarted(thread)
-  const server = useThreadServer(thread.id)?.id
+  const machine = useThreadServer(thread.id)
+  const server = machine?.id
   const busy = isThreadBusy(thread.status)
   const steers = providerInfo[thread.provider].steersRunningTurn
   const hasDraft = hasText || images.length > 0
@@ -212,42 +209,51 @@ export function Composer({ thread }: { thread: Thread }) {
   }
 
   const send = async () => {
-    if (isSavingSecrets(thread.id)) return
-    // oxlint-disable-next-line hinacode/no-comments
-    // A second tap can land before the re-render that empties the composer, so check the store, not `hasDraft`.
-    const sent = useDrafts.getState().take(thread.id)
-    const prompt = sent.text.trim()
-    if (prompt === "" && sent.images.length === 0) return useDrafts.getState().restore(thread.id, sent)
+    if (isSavingSecrets(thread.id) || saving.current.has(thread.id)) return
+    const drafts = useDrafts.getState()
+    const sent = { text: drafts.byThreadId[thread.id] ?? "", images: drafts.images[thread.id] ?? noImages }
+    const text = sent.text.trim()
+    if (text === "" && sent.images.length === 0) return
+    if (machine === undefined) return setError(copy("mobile_connection_no_server"))
     sentAt.current = Date.now()
-    const attachments = sent.images.map((image) => image.attachment)
-    const workspace = unstarted ? useDrafts.getState().workspaces[thread.id] : undefined
-    const sendingLabel = prompt || attachments.map(({ name }) => name).join(", ")
-    setError(null)
-    try {
-      await useDrafts.getState().trackSending(thread.id, { text: sendingLabel, prompt }, () =>
-        busy
-          ? call(steers ? "threads.steer" : "threads.queue", { threadId: thread.id, text: prompt, attachments })
-          : call("threads.send", {
-              threadId: thread.id,
-              prompt,
-              attachments,
-              workspace: workspace && { mode: workspace.mode, target: toCheckoutTarget(workspace.ref) },
-            }),
-      )
-      announceExistingWorktree(thread.id, workspace)
-    } catch (cause) {
-      useDrafts.getState().restore(thread.id, sent)
-      setError(errorText(cause))
+    const workspace = unstarted ? drafts.workspaces[thread.id] : undefined
+    const message: NewOutboxMessage = {
+      machine: machineOf(machine),
+      threadId: thread.id,
+      text,
+      attachments: sent.images.flatMap(({ attachment, file }) => (file === undefined ? [attachment] : [])),
+      files: sent.images.flatMap(({ file }) => file ?? []),
+      workspace: workspace ? { mode: workspace.mode, target: toCheckoutTarget(workspace.ref) } : null,
+      steer: steers,
+      seen: seenOf(thread),
+      reopen: thread.status === "archived",
     }
+    setError(null)
+    saving.current.add(thread.id)
+    try {
+      await outbox.enqueue(message)
+      drafts.clearSent(thread.id, sent)
+      flushDocumentStorage()
+    } catch (cause) {
+      setError(notSavedText(cause))
+    }
+    saving.current.delete(thread.id)
   }
 
   const stageImages = async (assets: readonly Parameters<typeof stageImage>[1][]) => {
     if (assets.length === 0) return
     setError(null)
     setStaging(true)
-    const results = await Promise.allSettled(assets.map((asset) => stageImage(thread.id, asset)))
+    const held = machine !== undefined && machine.status !== "connected"
+    const results = await Promise.allSettled(
+      assets.map((asset) => (held ? holdImage(asset) : stageImage(thread.id, asset))),
+    )
     setStaging(false)
     const staged = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []))
+    const heldBytes = [...(useDrafts.getState().images[thread.id] ?? noImages), ...staged]
+      .filter(({ file }) => file !== undefined)
+      .reduce((sum, { attachment }) => sum + attachment.bytes, 0)
+    if (heldBytes > OUTBOX_MAX_FILE_BYTES) return setError(copy("outbox_files_too_large"))
     useDrafts.getState().addImages(thread.id, staged)
     const failed = results.find((result) => result.status === "rejected")
     if (failed) setError(errorText(failed.reason))
@@ -277,16 +283,6 @@ export function Composer({ thread }: { thread: Thread }) {
 
   return (
     <View style={styles.composer}>
-      {sending?.map((prompt) => (
-        <View key={prompt.id} testID="composer-sending" style={styles.sending}>
-          <Text style={[styles.sendingLabel, { color: theme.textMuted }]}>
-            {copy(connected ? "mobile_composer_sending" : "mobile_composer_sends_when_back")}
-          </Text>
-          <Text numberOfLines={2} style={[styles.sendingText, { color: theme.text }]}>
-            {prompt.text}
-          </Text>
-        </View>
-      ))}
       {unstarted && (
         <View testID="composer-start-options" style={[styles.chips, styles.startOptions]}>
           <LocationChip thread={thread} onError={setError} />
@@ -1055,7 +1051,4 @@ const styles = StyleSheet.create({
   },
   haloGrain: { ...StyleSheet.absoluteFill, width: SEND_SIZE, height: SEND_SIZE, mixBlendMode: "overlay", opacity: 0.55 },
   error: { fontSize: 13, paddingHorizontal: 4 },
-  sending: { gap: 2, paddingHorizontal: 4 },
-  sendingLabel: { fontSize: 12, fontWeight: "500" },
-  sendingText: { fontSize: 15, lineHeight: LINE_HEIGHT },
 })

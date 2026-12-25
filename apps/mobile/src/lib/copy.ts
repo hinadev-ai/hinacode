@@ -8,6 +8,7 @@ import { type CatalogLocale, resolveCatalogLocale } from "./locale"
 type Key = Extract<
   keyof typeof en,
   | `mobile_${string}`
+  | `outbox_${string}`
   | `message_rewind_chat_${string}`
   | `message_rewind_description_${string}`
   | "error_branch_taken"
