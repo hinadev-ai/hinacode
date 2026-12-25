@@ -32,9 +32,13 @@ export function HomeOverview() {
 function DaySummary({ waiting, running, done }: { waiting: number; running: number; done: number }) {
   const theme = useTheme()
   const counts = [
-    { label: copy("mobile_home_summary_waiting"), count: waiting, color: theme.attention },
-    { label: copy("mobile_status_running"), count: running, color: theme.running },
-    { label: copy("mobile_home_summary_done"), count: done, color: theme.text },
+    {
+      label: copy("mobile_home_summary_waiting"),
+      count: waiting,
+      color: waiting > 0 ? theme.attention : theme.textMuted,
+    },
+    { label: copy("mobile_status_running"), count: running, color: theme.textMuted },
+    { label: copy("mobile_home_summary_done"), count: done, color: theme.running },
   ]
   return (
     <View

@@ -8,9 +8,10 @@ import { HomeActions, HomeContent } from "@/components/home"
 import { NewThreadSheet } from "@/components/new-thread-sheet"
 import { ConnectionBadge, IconButton } from "@/components/ui"
 import { cssEase, duration } from "@/constants/motion"
+import { HomeColors } from "@/constants/theme"
 import { ActiveContext, useActiveSource } from "@/hooks/use-active"
 import { SIDEBAR_WIDTH, useSidebar } from "@/hooks/use-split-layout"
-import { useTheme } from "@/hooks/use-theme"
+import { ThemeContext, useTheme } from "@/hooks/use-theme"
 import { useConnection } from "@/lib/connection"
 import { copy } from "@/lib/copy"
 
@@ -115,7 +116,9 @@ function ThreadList() {
         <HomeActions onNewThread={() => setNewThreadOpen(true)} />
       </View>
       <ActiveContext value={active}>
-        <HomeContent selectedId={id} searchable transparent={glass} />
+        <ThemeContext value={HomeColors}>
+          <HomeContent selectedId={id} searchable transparent={glass} />
+        </ThemeContext>
       </ActiveContext>
       <NewThreadSheet open={newThreadOpen} onClose={() => setNewThreadOpen(false)} />
     </SafeAreaView>
