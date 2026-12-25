@@ -1,7 +1,7 @@
 import * as SourceControl from "../services/SourceControl.ts"
-import { execFileSync } from "node:child_process"
-import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
-import { readFile, stat } from "node:fs/promises"
+import { execFile, execFileSync } from "node:child_process"
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { readFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, expect, layer, vi } from "@effect/vitest"
@@ -57,6 +57,7 @@ import * as Projects from "../services/Projects.ts"
 import * as PullRequests from "../services/PullRequests.ts"
 import { layer as linearLayer } from "../services/Linear.ts"
 import { layer as secretsLayer, safeStorageKeyring } from "../services/Secrets.ts"
+import { ThreadSecrets, layer as threadSecretsLayer } from "../services/ThreadSecrets.ts"
 import * as Settings from "../services/Settings.ts"
 import { Settle } from "../services/Settle.ts"
 import * as Terminals from "../services/Terminals.ts"
@@ -307,7 +308,7 @@ const stubs = Layer.mergeAll(
 const core = Layer.mergeAll(
   threadsLayer.pipe(
     Layer.provideMerge(Scratch.layer(mkdtempSync(join(tmpdir(), "kk-scratch-")))),
-    Layer.provideMerge(secretsLayer.pipe(Layer.provide(reversingKeyring))),
+    Layer.provideMerge(threadSecretsLayer.pipe(Layer.provideMerge(secretsLayer), Layer.provide(reversingKeyring))),
     Layer.provideMerge(Terminals.layer),
     Layer.provideMerge(Worktrees.layer),
     Layer.provideMerge(Bots.layer(join(repos, "bots"))),
@@ -429,10 +430,34 @@ const settled = (call: Fiber.Fiber<ToolResult, unknown>) =>
 
 const pendingCallId = (text: string) => /wait_call with callId "([^"]+)"/.exec(text)?.[1]
 
-const secretPath = (threadId: string, name: string) =>
+const secretCommand = (threadId: string) =>
   Effect.gen(function* () {
     const thread = yield* (yield* Threads).get(threadId)
-    return join(yield* (yield* Scratch.Scratch).ensure(thread), "secrets", name)
+    return yield* (yield* Scratch.Scratch).secretCommand(thread)
+  })
+
+const readySecretCommand = (threadId: string) =>
+  Effect.flatMap(secretCommand(threadId), (path) =>
+    until(Effect.sync(() => (existsSync(path) ? Option.some(path) : Option.none()))),
+  )
+
+const runCommand = (file: string, args: ReadonlyArray<string>) =>
+  Effect.promise(
+    () =>
+      new Promise<{ readonly code: unknown; readonly stdout: string; readonly stderr: string }>((resolve) =>
+        execFile(file, args, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr })),
+      ),
+  )
+
+const printsLength = (variable: string) => ["--", "sh", "-c", `echo "$${variable}"; echo "\${#${variable}}" >&2`]
+
+const threadFiles = (threadId: string) =>
+  Effect.gen(function* () {
+    const thread = yield* (yield* Threads).get(threadId)
+    const folder = yield* (yield* Scratch.Scratch).ensure(thread)
+    return readdirSync(folder, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => readFileSync(join(entry.parentPath, entry.name), "utf8"))
   })
 
 const pendingSecretRequest = (threadId: string) =>
@@ -869,7 +894,7 @@ layer(testLayer)("artifact tools", (it) => {
 layer(testLayer)("request_secret", (it) => {
   const VALUE = "sk-live-never-in-the-transcript"
 
-  it.effect("writes what the user enters to a private file in the scratch directory and returns its path", () =>
+  it.effect("returns a command that runs a program with what the user entered, never the value", () =>
     Effect.gen(function* () {
       const runner = yield* AgentRunner
       const mcp = yield* McpCredentials
@@ -885,12 +910,15 @@ layer(testLayer)("request_secret", (it) => {
 
       yield* runner.respondSecret(request.id, VALUE)
       const result = yield* Fiber.join(call)
-      const path = yield* secretPath(a, "demo.token")
+      const command = yield* secretCommand(a)
       expect(result.isError).toBe(false)
-      expect(result.text).toContain(path)
+      expect(result.text).toContain(`'${command}' --env DEMO_TOKEN=demo.token -- `)
       expect(result.text).not.toContain(VALUE)
-      expect(yield* Effect.promise(() => readFile(path, "utf8"))).toBe(VALUE)
-      expect((yield* Effect.promise(() => stat(path))).mode & 0o777).toBe(0o600)
+      expect(yield* runCommand(command, ["--env", "DEMO_TOKEN=demo.token", ...printsLength("DEMO_TOKEN")])).toEqual({
+        code: 0,
+        stdout: "[redacted]\n",
+        stderr: `${VALUE.length}\n`,
+      })
 
       expect(yield* runner.transcript(a).pipe(Effect.map((t) => t.secretRequests))).toHaveLength(0)
       const transcript = yield* runner.transcript(a)
@@ -902,7 +930,7 @@ layer(testLayer)("request_secret", (it) => {
     }),
   )
 
-  it.effect("keeps the value sealed, and on disk only while a turn of its thread runs", () =>
+  it.effect("keeps the value sealed and out of every file, and usable only while a turn of its thread runs", () =>
     Effect.gen(function* () {
       const runner = yield* AgentRunner
       const mcp = yield* McpCredentials
@@ -915,10 +943,13 @@ layer(testLayer)("request_secret", (it) => {
       )
       yield* runner.respondSecret((yield* pendingSecretRequest(a)).id, VALUE)
       const result = yield* Fiber.join(call)
-      const path = yield* secretPath(a, "kept.token")
-      const fileContent = Effect.promise(() => readFile(path, "utf8").catch(() => null))
+      const readKept = ["--env", "KEPT=kept.token", ...printsLength("KEPT")]
+      const used = { code: 0, stdout: "[redacted]\n", stderr: `${VALUE.length}\n` }
 
-      expect(yield* fileContent).toBe(VALUE)
+      const command = yield* readySecretCommand(a)
+      const token = /HINACODE_SECRET_TOKEN='([^']+)'/.exec(readFileSync(command, "utf8"))![1]!
+      expect(yield* runCommand(command, readKept)).toEqual(used)
+      expect((yield* threadFiles(a)).join("\n")).not.toContain(VALUE)
       const rows = yield* sql<{ readonly value: string }>`
         SELECT value FROM setting WHERE key = ${`secret.thread.${a}.kept.token`}
       `
@@ -927,12 +958,16 @@ layer(testLayer)("request_secret", (it) => {
       expect(rows[0]!.value).not.toContain(VALUE)
 
       yield* interruptTurn(a)
-      expect(existsSync(path)).toBe(false)
+      expect(existsSync(command)).toBe(false)
+      const { url } = yield* mcp.connectionFor(a)
+      const ended = yield* Effect.promise(() =>
+        fetch(new URL("/secret/kept.token", url), { headers: { authorization: `Bearer ${token}` } }),
+      )
+      expect(ended.status).toBe(401)
 
       yield* runner.send(a, "again", [])
-      expect(yield* until(fileContent.pipe(Effect.map(Option.fromNullishOr)))).toBe(VALUE)
+      expect(yield* runCommand(yield* readySecretCommand(a), readKept)).toEqual(used)
       yield* interruptTurn(a)
-      expect(existsSync(path)).toBe(false)
 
       const transcript = yield* runner.transcript(a)
       expect(JSON.stringify([result, pushes, transcript])).not.toContain(VALUE)
@@ -957,13 +992,13 @@ layer(testLayer)("request_secret", (it) => {
       const result = yield* callAs(connection, "wait_call", { callId })
       expect(result).toMatchObject({
         isError: false,
-        text: expect.stringContaining(yield* secretPath(a, "slow.token")),
+        text: expect.stringContaining(yield* secretCommand(a)),
       })
       yield* interruptTurn(a)
     }),
   )
 
-  it.effect("a declined request is an error result and writes nothing", () =>
+  it.effect("a declined request is an error result and stores nothing", () =>
     Effect.gen(function* () {
       const runner = yield* AgentRunner
       const mcp = yield* McpCredentials
@@ -977,7 +1012,8 @@ layer(testLayer)("request_secret", (it) => {
       const result = yield* Fiber.join(call)
       expect(result.isError).toBe(true)
       expect(result.text).toContain("declined")
-      expect(existsSync(yield* secretPath(a, "declined.token"))).toBe(false)
+      const missing = yield* runCommand(yield* readySecretCommand(a), ["--env", "X=declined.token", "--", "true"])
+      expect(missing).toMatchObject({ code: 125, stderr: expect.stringContaining('No secret named "declined.token"') })
       yield* interruptTurn(a)
     }),
   )
@@ -1003,7 +1039,7 @@ layer(testLayer)("request_secret", (it) => {
 layer(testLayer)("secrets saved from the composer", (it) => {
   const VALUE = "sk-live-pasted-into-the-composer"
 
-  it.effect("are sealed, stay off disk while the thread is idle, and reach the next turn", () =>
+  it.effect("are sealed and reach the commands of the next turn", () =>
     Effect.gen(function* () {
       const runner = yield* AgentRunner
       const sql = yield* SqlClient.SqlClient
@@ -1011,18 +1047,16 @@ layer(testLayer)("secrets saved from the composer", (it) => {
       pushes.length = 0
       turnInputs.length = 0
       yield* runner.saveSecret(a, "OPENAI_API_KEY", VALUE)
-      const path = yield* secretPath(a, "OPENAI_API_KEY")
-      const fileContent = Effect.promise(() => readFile(path, "utf8").catch(() => null))
-      expect(existsSync(path)).toBe(false)
       const rows = yield* sql<{ readonly value: string }>`
         SELECT value FROM setting WHERE key = ${`secret.thread.${a}.OPENAI_API_KEY`}
       `
       expect(JSON.parse(rows[0]!.value)).toMatchObject({ encrypted: true })
 
       yield* runner.send(a, "call the API with @secret:OPENAI_API_KEY", [])
-      expect(yield* until(fileContent.pipe(Effect.map(Option.fromNullishOr)))).toBe(VALUE)
+      const command = yield* readySecretCommand(a)
+      const { stderr } = yield* runCommand(command, ["--env", "OPENAI_API_KEY", ...printsLength("OPENAI_API_KEY")])
+      expect(stderr).toBe(`${VALUE.length}\n`)
       yield* interruptTurn(a)
-      expect(existsSync(path)).toBe(false)
 
       const prompts = turnInputs.map((input) => input.prompt)
       expect(prompts).toEqual(["call the API with @secret:OPENAI_API_KEY"])
@@ -1031,16 +1065,62 @@ layer(testLayer)("secrets saved from the composer", (it) => {
     }),
   )
 
-  it.effect("are on disk right away when saved during a turn, for a steered message", () =>
+  it.effect("are usable right away when saved during a turn, and only by their own thread", () =>
     Effect.gen(function* () {
       const runner = yield* AgentRunner
-      const { a } = yield* Seeded
+      const { a, b } = yield* Seeded
       yield* runner.send(a, "hi", [])
+      yield* runner.send(b, "hi", [])
       yield* runner.saveSecret(a, "STEERED_TOKEN", VALUE)
-      const path = yield* secretPath(a, "STEERED_TOKEN")
-      expect(yield* Effect.promise(() => readFile(path, "utf8"))).toBe(VALUE)
+      const read = ["--env", "STEERED_TOKEN", ...printsLength("STEERED_TOKEN")]
+      expect(yield* runCommand(yield* readySecretCommand(a), read)).toMatchObject({ stderr: `${VALUE.length}\n` })
+      expect(yield* runCommand(yield* readySecretCommand(b), read)).toMatchObject({ code: 125, stdout: "" })
       yield* interruptTurn(a)
-      expect(existsSync(path)).toBe(false)
+      yield* interruptTurn(b)
+    }),
+  )
+
+  it.effect("accept a 1Password reference, store only the reference, and read it for each command", () =>
+    Effect.gen(function* () {
+      const runner = yield* AgentRunner
+      const sql = yield* SqlClient.SqlClient
+      const { a } = yield* Seeded
+      const bin = mkdtempSync(join(repos, "op-bin-"))
+      const answerWith = (script: string) => writeFileSync(join(bin, "op"), `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+      const path = process.env["PATH"]
+      process.env["PATH"] = `${bin}:${path}`
+      yield* Effect.addFinalizer(() => Effect.sync(() => void (process.env["PATH"] = path)))
+
+      answerWith('echo "[ERROR] 2026/12/25 12:00:00 no item matches" >&2; exit 1')
+      const refused = yield* Effect.flip(runner.saveSecret(a, "FROM_OP", "op://vault/missing/field"))
+      expect(refused.message).toBe("Could not read the 1Password reference. no item matches")
+      expect(yield* ThreadSecrets.use((secrets) => Effect.flip(secrets.read(a, "FROM_OP")))).toMatchObject({
+        _tag: "NotFoundError",
+      })
+
+      answerWith(`[ "$*" = "read --no-newline op://vault/item/field" ] && printf %s ${VALUE}`)
+      yield* runner.saveSecret(a, "FROM_OP", "op://vault/item/field")
+      const [row] = yield* sql<{ readonly value: string }>`
+        SELECT value FROM setting WHERE key = ${`secret.thread.${a}.FROM_OP`}
+      `
+      const { value: sealed } = JSON.parse(row!.value) as { value: string }
+      expect(Buffer.from(Buffer.from(sealed, "base64").toReversed()).toString()).toBe("op://vault/item/field")
+
+      yield* runner.send(a, "hi", [])
+      const read = ["--env", "FROM_OP", ...printsLength("FROM_OP")]
+      const command = yield* readySecretCommand(a)
+      expect(yield* runCommand(command, read)).toEqual({
+        code: 0,
+        stdout: "[redacted]\n",
+        stderr: `${VALUE.length}\n`,
+      })
+      answerWith('echo "[ERROR] 2026/12/25 12:00:00 session expired" >&2; exit 1')
+      expect(yield* runCommand(command, read)).toMatchObject({
+        code: 125,
+        stdout: "",
+        stderr: expect.stringContaining("reference. session expired"),
+      })
+      yield* interruptTurn(a)
     }),
   )
 })

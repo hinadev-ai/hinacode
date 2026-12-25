@@ -109,6 +109,7 @@ import {
   persistence,
   type PullRequestElsewhereError,
   type RootBusyError,
+  type SecretReferenceError,
   ThreadBusyError,
   ThreadStartedError,
   type WorktreeBusyError,
@@ -125,7 +126,9 @@ import { Attachments, extensionForMime } from "./Attachments.ts"
 import { BOAT_API_KEY_SECRET } from "./boat/Boat.ts"
 import { Environments } from "./Environments.ts"
 import { Scratch } from "./Scratch.ts"
-import { Secrets, threadSecretPrefix } from "./Secrets.ts"
+import { Secrets } from "./Secrets.ts"
+import { SECRET_PATH } from "../mcp/secretRoute.ts"
+import { ThreadSecrets } from "./ThreadSecrets.ts"
 import { Settings } from "./Settings.ts"
 import { ThreadNaming } from "./ThreadNaming.ts"
 import { asksUserAboutFolders } from "./folderReach.ts"
@@ -322,12 +325,12 @@ export class AgentRunner extends Context.Service<
     readonly respondSecret: (
       requestId: string,
       value: string | null,
-    ) => Effect.Effect<void, PersistenceError | NotFoundError | ThreadStartedError>
+    ) => Effect.Effect<void, PersistenceError | NotFoundError | SecretReferenceError>
     readonly saveSecret: (
       threadId: string,
       name: string,
       value: string,
-    ) => Effect.Effect<string, PersistenceError | NotFoundError | ThreadStartedError>
+    ) => Effect.Effect<void, PersistenceError | NotFoundError | SecretReferenceError>
     readonly transcript: (threadId: string) => Effect.Effect<RpcResponse<"threads.transcript">, PersistenceError>
     readonly toolOutput: (call: ToolCallRef) => Effect.Effect<unknown, PersistenceError | NotFoundError>
     readonly listModels: (provider: ProviderId) => Effect.Effect<ReadonlyArray<ModelInfo>, AgentError>
@@ -445,6 +448,7 @@ const make = Effect.gen(function* () {
   const worktrees = yield* Worktrees
   const scratch = yield* Scratch
   const secrets = yield* Secrets
+  const threadSecrets = yield* ThreadSecrets
   const attachments = yield* Attachments
   const git = yield* Git
   const pullRequests = yield* PullRequests
@@ -785,14 +789,15 @@ const make = Effect.gen(function* () {
       Effect.option,
     )
 
-  const writeThreadSecrets = (thread: Thread) =>
+  const openSecrets = (thread: Thread) =>
     Effect.gen(function* () {
-      const prefix = threadSecretPrefix(thread.id)
-      for (const name of yield* secrets.namesUnder(prefix)) {
-        const value = yield* secrets.get(`${prefix}${name}`)
-        if (Option.isSome(value)) yield* scratch.writeSecret(thread, name, value.value)
-      }
-    }).pipe(Effect.catch((error) => Effect.logWarning("thread secrets could not be written", thread.id, error)))
+      const { url } = yield* mcp.connectionFor(thread.id)
+      const token = yield* threadSecrets.grant(thread.id)
+      yield* scratch.writeSecretCommand(thread, { url: new URL(SECRET_PATH, url).href, token })
+    }).pipe(Effect.catch((error) => Effect.logWarning("secret command could not be written", thread.id, error)))
+
+  const closeSecrets = (threadId: string) =>
+    Effect.andThen(threadSecrets.revoke(threadId), scratch.removeSecretCommand(threadId))
 
   const readEnvironment = (thread: Thread, { cwd, rootPath }: ActiveWorkspace) =>
     Effect.all(
@@ -1107,7 +1112,7 @@ const make = Effect.gen(function* () {
     const withdraw = (event: AgentEvent) => publishTranscript({ type: "thread.event", threadId: thread.id, event })
     const finish = Effect.gen(function* () {
       finishing = true
-      yield* scratch.removeSecrets(thread.id)
+      yield* closeSecrets(thread.id)
       yield* deltas.flush
       for (const [id, request] of approvals) {
         if (request.threadId !== thread.id) continue
@@ -1162,7 +1167,7 @@ const make = Effect.gen(function* () {
     )
 
     const follow = (events: Stream.Stream<AgentEvent, AgentError | PersistenceError>) =>
-      writeThreadSecrets(thread).pipe(
+      openSecrets(thread).pipe(
         Effect.andThen(Stream.runForEach(events, handle)),
         Effect.catchTag("AgentError", ({ message, loginCommand }) =>
           handle({
@@ -2300,24 +2305,18 @@ const make = Effect.gen(function* () {
     })
 
   const saveSecret = (threadId: string, name: string, value: string) =>
-    Effect.gen(function* () {
-      const turn = activeTurns.get(threadId)
-      yield* secrets.set(`${threadSecretPrefix(threadId)}${name}`, value)
-      const path = yield* scratch.writeSecret(yield* threads.get(threadId), name, value)
-      const current = activeTurns.get(threadId)
-      const turnEndedWhileWriting = current === undefined || (current === turn && current.isFinishing())
-      if (turnEndedWhileWriting) yield* scratch.removeSecrets(threadId)
-      return path
-    }).pipe(exclusive(threadId))
+    Effect.andThen(threads.get(threadId), threadSecrets.save(threadId, name, value))
 
   const respondSecret = (requestId: string, value: string | null) =>
     Effect.gen(function* () {
       const pending = secretRequests.get(requestId)
       if (pending === undefined) return
       const { threadId, name } = pending.request
-      const path = value === null ? Option.none() : Option.some(yield* saveSecret(threadId, name, value))
+      if (value !== null) yield* saveSecret(threadId, name, value)
+      const command =
+        value === null ? Option.none() : Option.some(yield* scratch.secretCommand(yield* threads.get(threadId)))
       yield* resolveSecret(requestId)
-      yield* Deferred.succeed(pending.answer, path)
+      yield* Deferred.succeed(pending.answer, command)
     })
 
   const warm = (threadId: string) =>

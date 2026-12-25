@@ -45,6 +45,7 @@ import * as Projects from "./Projects.ts"
 import * as PullRequests from "./PullRequests.ts"
 import { PullRequestWatcher, layer as watcherLayer } from "./PullRequestWatcher.ts"
 import { Secrets, layer as secretsLayer, noKeyring } from "./Secrets.ts"
+import * as ThreadSecrets from "./ThreadSecrets.ts"
 import * as Settings from "./Settings.ts"
 import * as Terminals from "./Terminals.ts"
 import * as Scratch from "./Scratch.ts"
@@ -478,7 +479,7 @@ const withPreparingThread = async (
             Layer.succeed(AntigravityProvider, provider("antigravity")),
             Layer.succeed(SakanaProvider, provider("sakana")),
             Layer.succeed(GrokProvider, provider("grok")),
-            Layer.succeed(Secrets, Context.get(context, Secrets)),
+            ThreadSecrets.layer.pipe(Layer.provideMerge(Layer.succeed(Secrets, Context.get(context, Secrets)))),
             Layer.succeed(McpCredentials, {
               connectionFor: () =>
                 Effect.succeed({ url: "http://127.0.0.1:1", headers: { authorization: "Bearer test" } }),

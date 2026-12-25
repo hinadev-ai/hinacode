@@ -30,6 +30,7 @@ import * as Projects from "./Projects.ts"
 import { PullRequests, layer as pullRequestsLayer } from "./PullRequests.ts"
 import { PullRequestWatcher, layer as watcherLayer } from "./PullRequestWatcher.ts"
 import * as Secrets from "./Secrets.ts"
+import * as ThreadSecrets from "./ThreadSecrets.ts"
 import { layer as settingsLayer } from "./Settings.ts"
 import * as Terminals from "./Terminals.ts"
 import { ThreadNaming } from "./ThreadNaming.ts"
@@ -164,7 +165,7 @@ const agents = runnerLayer.pipe(
       Layer.succeed(AntigravityProvider, provider("antigravity")),
       Layer.succeed(SakanaProvider, provider("sakana")),
       Layer.succeed(GrokProvider, provider("grok")),
-      Secrets.layer.pipe(Layer.provide(Secrets.noKeyring)),
+      ThreadSecrets.layer.pipe(Layer.provideMerge(Secrets.layer), Layer.provide(Secrets.noKeyring)),
       Layer.succeed(ThreadNaming, { nameFromPrompt: () => Effect.void, regenerateTitle: () => Effect.die("unused") }),
     ),
   ),
