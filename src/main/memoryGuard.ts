@@ -8,9 +8,12 @@ import { agentPidsBySession } from "./services/Ports.ts"
 const GIB = 1024 ** 3
 const MIB = 1024 ** 2
 export const STALL_LIMIT_PERCENT = 40
-export const STALL_HOLD_MS = 10_000
+export const STALL_HOLD_MS = 2_000
+export const STALL_FADE_MS = 10_000
 export const STOP_SETTLE_LIMIT_MS = 60_000
-export const KILL_RELIEF_MS = 6_000
+export const KILL_RELIEF_MS = 5_000
+const KILL_EXIT_MS = 1_500
+const RELIEF_SPAN_MS = 2_000
 const STALL_AVERAGE_MS = 10_000
 const CHECK_INTERVAL = "1 second"
 const REST_AFTER_NOTHING_TO_SHED_MS = 30_000
@@ -291,7 +294,14 @@ export const memoryGuard = (
     const shedding = new Set<string>()
     let stalledSince: number | null = null
     let restUntil = 0
+    let stallFadesAt = 0
     let lastKill: ProcessKill | null = null
+
+    const awaitRelief = (at: number, stalledPercent: number) => {
+      lastKill = { at, stalledPercent }
+      restUntil = at + KILL_RELIEF_MS
+      stallFadesAt = at + STALL_FADE_MS
+    }
 
     const runningAgents = Effect.gen(function* () {
       const byThread = new Map<string, Set<number>>()
@@ -316,9 +326,7 @@ export const memoryGuard = (
     const killProcess = (threadId: string, largest: ProcessUsage, text: string, reading: MemoryReading) =>
       Effect.gen(function* () {
         kill(largest.pid)
-        const at = yield* Clock.currentTimeMillis
-        lastKill = { at, stalledPercent: reading.stalledPercent }
-        restUntil = at + KILL_RELIEF_MS
+        awaitRelief(yield* Clock.currentTimeMillis, reading.stalledPercent)
         yield* runner
           .steerWhen({ threadId, text, attachments: [], when: runner.isBusy(threadId), priority: "next" })
           .pipe(
@@ -339,7 +347,8 @@ export const memoryGuard = (
         restUntil = (yield* Clock.currentTimeMillis) + STOP_SETTLE_LIMIT_MS
         const settled = Effect.gen(function* () {
           shedding.delete(threadId)
-          restUntil = (yield* Clock.currentTimeMillis) + STALL_HOLD_MS
+          restUntil = (yield* Clock.currentTimeMillis) + STALL_FADE_MS
+          stallFadesAt = restUntil
         })
         yield* runner.abort(threadId, message).pipe(Effect.ensuring(settled), Effect.forkIn(scope))
         yield* Effect.logWarning(`memory guard stopped thread ${threadId} holding ${size(bytes)}: ${logged(reading)}`)
@@ -356,16 +365,20 @@ export const memoryGuard = (
         const command = largest === undefined ? "" : yield* Effect.promise(() => commandOf(largest.pid))
         if (!(yield* runner.isBusy(victim.threadId))) return
         const largestRestoresReserve = largest !== undefined && largest.bytes >= reserveBytes(reading.capacityBytes)
-        yield* largestRestoresReserve && !killWasNotEnough
-          ? killProcess(victim.threadId, largest, killMessage(shortage, largest, command), reading)
-          : stopThread(victim, stopMessage(shortage, victim, command), reading)
+        if (killWasNotEnough || (!largestRestoresReserve && shortage === "free"))
+          yield* stopThread(victim, stopMessage(shortage, victim, command), reading)
+        else if (largestRestoresReserve)
+          yield* killProcess(victim.threadId, largest, killMessage(shortage, largest, command), reading)
+        else awaitRelief(yield* Clock.currentTimeMillis, reading.stalledPercent)
       })
 
     const check = Effect.gen(function* () {
       const reading = yield* read
       const now = yield* Clock.currentTimeMillis
-      const verdict = judge(stalledSince, reading, now)
+      const verdict = judge(stalledSince, now < stallFadesAt ? { ...reading, stalledPercent: 0 } : reading, now)
       stalledSince = verdict.stalledSince
+      if (lastKill !== null && now >= lastKill.at + KILL_EXIT_MS && now <= restUntil - RELIEF_SPAN_MS)
+        lastKill = { at: now, stalledPercent: reading.stalledPercent }
       if (now < restUntil) return
       const outlasting = lastKill === null ? null : shortageSince(lastKill, reading, now)
       lastKill = null

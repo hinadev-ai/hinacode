@@ -22,7 +22,7 @@ const attachmentImage = familyOf((path: string, server: string | null) =>
 const formatUnit = (value: number, unit: string, unitDisplay: "short" | "long" = "short") =>
   new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay, maximumFractionDigits: 1 }).format(value)
 
-function formatBytes(bytes: number) {
+export function formatBytes(bytes: number) {
   if (bytes >= 1024 ** 3) return formatUnit(bytes / 1024 ** 3, "gigabyte")
   if (bytes >= 1024 ** 2) return formatUnit(bytes / 1024 ** 2, "megabyte")
   if (bytes >= 1024) return formatUnit(bytes / 1024, "kilobyte")
