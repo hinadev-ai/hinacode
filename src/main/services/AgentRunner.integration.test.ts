@@ -71,6 +71,8 @@ interface Probe {
   readonly nextTurn: () => Promise<void>
   readonly warms: Array<SessionInput>
   readonly holdWarm: () => () => void
+  readonly named: Array<string>
+  readonly holdNaming: () => () => void
   readonly modelLists: Array<ProviderId>
   readonly setSettings: (patch: Partial<SettingsValue>) => Promise<void>
   readonly decisions: Array<{ readonly requestId: string; readonly decision: ApprovalDecision; readonly note?: string }>
@@ -173,6 +175,8 @@ const withPreparingThread = async (
   let turnStarted = Promise.withResolvers<void>()
   const warms: Probe["warms"] = []
   let warmHold: Promise<void> | undefined
+  const named: Probe["named"] = []
+  let namingHold: Promise<void> | undefined
   const modelLists: Probe["modelLists"] = []
   const decisions: Probe["decisions"] = []
   const steers: Probe["steers"] = []
@@ -501,7 +505,13 @@ const withPreparingThread = async (
               listening: () => Effect.void,
             }),
             Layer.succeed(ThreadNaming, {
-              nameFromPrompt: () => Effect.void,
+              nameFromPrompt: ({ id }, prompt) =>
+                Effect.gen(function* () {
+                  named.push(prompt)
+                  if (namingHold === undefined) return
+                  yield* Effect.promise(() => namingHold!)
+                  yield* Effect.orDie(threads.update({ id, title: `Named from ${prompt}` }))
+                }),
               regenerateTitle: () => Effect.die("unused"),
             }),
             Layer.succeed(Threads.Threads, {
@@ -641,6 +651,12 @@ const withPreparingThread = async (
         holdWarm: () => {
           const { promise, resolve } = Promise.withResolvers<void>()
           warmHold = promise
+          return resolve
+        },
+        named,
+        holdNaming: () => {
+          const { promise, resolve } = Promise.withResolvers<void>()
+          namingHold = promise
           return resolve
         },
         modelLists,
@@ -2757,6 +2773,24 @@ it("reset withdraws a pending approval and cuts off an agent that ignores Stop",
     expect(await Effect.runPromise(runner.transcript(thread.id))).toMatchObject({ messages: [], approvals: [] })
   })
 }, 20_000)
+
+it("reset drops a title still being made from the old prompt, and the next message names the thread", async () => {
+  await withPreparingThread(async ({ runner, threads, thread: { projectId }, release, named, holdNaming }) => {
+    const thread = await Effect.runPromise(
+      threads.create({ projectId, title: "New thread", provider: "claude", model: "initial-model" }),
+    )
+    const title = async () => (await Effect.runPromise(threads.get(thread.id))).title
+    const nameNow = holdNaming()
+    release()
+    await Effect.runPromise(runner.send(thread.id, "old accepted input", []))
+    await vi.waitFor(() => expect(named).toStrictEqual(["old accepted input"]))
+    await Effect.runPromise(runner.reset(thread.id))
+    nameNow()
+    await Effect.runPromise(runner.send(thread.id, "new accepted input", []))
+    await vi.waitFor(async () => expect(await title()).toBe("Named from new accepted input"))
+    expect(named).toStrictEqual(["old accepted input", "new accepted input"])
+  })
+})
 
 it("reset withdraws a pending question", async () => {
   await withPreparingThread(async ({ runner, threads, thread, release }) => {

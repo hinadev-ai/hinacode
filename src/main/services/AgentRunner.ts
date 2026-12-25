@@ -628,6 +628,8 @@ const make = Effect.gen(function* () {
   const lastResets = new Map<string, string>()
   const resetting = new Map<string, Deferred.Deferred<void>>()
   const warms = yield* FiberMap.make<string>()
+  const namings = yield* FiberMap.make<string>()
+  const titlesBeforeNaming = new Map<string, string>()
 
   const afterReset = (threadId: string): Effect.Effect<void> =>
     Effect.suspend(() => {
@@ -1438,7 +1440,9 @@ const make = Effect.gen(function* () {
           yield* push.publish({ type: "thread.updated", thread })
         }
         const first = !(yield* threads.started(threadId))
-        const unnamed = first && (yield* threads.workStartedAt(threadId)) === null
+        const unnamed =
+          first &&
+          ((yield* threads.workStartedAt(threadId)) === null || titlesBeforeNaming.get(threadId) === thread.title)
         if (first && thread.sideOf !== null) {
           const parent = yield* threads.get(thread.sideOf)
           const forkPoint = latestForkPoint(parent.provider, yield* liveMessages(parent.id))
@@ -1537,8 +1541,16 @@ const make = Effect.gen(function* () {
           currentThread.createdBy === "user" &&
           currentThread.sideOf === null &&
           prompt.trim() !== ""
-        )
-          yield* Effect.forkDetach(nameThreadWithPullRequestScope(currentThread, prompt))
+        ) {
+          titlesBeforeNaming.set(threadId, currentThread.title)
+          yield* FiberMap.run(
+            namings,
+            threadId,
+            nameThreadWithPullRequestScope(currentThread, prompt).pipe(
+              Effect.andThen(Effect.sync(() => titlesBeforeNaming.delete(threadId))),
+            ),
+          )
+        }
         return true
       }).pipe(exclusive(threadId))
     })
@@ -1985,8 +1997,8 @@ const make = Effect.gen(function* () {
   const resetIdle = (threadId: string) =>
     Effect.gen(function* () {
       if (isBusy(threadId)) return Option.none<ThreadReset>()
-      const before = yield* threads.get(threadId)
-      yield* closeProviderSession(before)
+      yield* FiberMap.remove(namings, threadId)
+      yield* closeProviderSession(yield* threads.get(threadId))
       const { thread, archived, sidechat, firstMessageId } = yield* threads.reset(threadId)
       lastResets.set(threadId, yield* nowIso)
       yield* discardBackgroundWork(threadId)

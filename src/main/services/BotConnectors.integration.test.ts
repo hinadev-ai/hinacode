@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, expect, layer } from "@effect/vitest"
-import { Effect, Layer, Option, Schedule, Stream } from "effect"
+import { Fiber, Deferred, Effect, Layer, Option, Schedule, Stream } from "effect"
 import { SqlClient } from "effect/sql"
 import { WebSocketServer } from "ws"
 import { type AgentEvent, unlistedModel } from "../../shared/agent.ts"
@@ -40,6 +40,8 @@ const replyTo = (prompt: string) => {
   return `On it: ${/```text\n(.*)\n```/.exec(latest)?.[1] ?? latest}`
 }
 
+let closing: { readonly reached: Deferred.Deferred<void>; readonly resume: Deferred.Deferred<void> } | undefined
+
 const provider = (id: AgentProvider["id"]): AgentProvider => ({
   id,
   listModels: Effect.succeed([unlistedModel(`${id}-model`, id)]),
@@ -60,6 +62,10 @@ const provider = (id: AgentProvider["id"]): AgentProvider => ({
     ),
   steer: () => Effect.succeed(false),
   interrupt: () => Effect.void,
+  closeSession: () =>
+    closing === undefined
+      ? Effect.void
+      : Effect.andThen(Deferred.succeed(closing.reached, undefined), Deferred.await(closing.resume)),
   respondApproval: () => Effect.succeed(false),
   respondQuestion: () => Effect.void,
   setAccessMode: () => Effect.void,
@@ -561,7 +567,15 @@ layer(
 
       telegramMessage(ada, "Please think it over")
       yield* eventually(() => prompts.some((entry) => entry.prompt.includes("think it over")))
-      yield* (yield* AgentRunner).reset(asked.threadId)
+      const held = { reached: yield* Deferred.make<void>(), resume: yield* Deferred.make<void>() }
+      closing = held
+      const reset = yield* Effect.forkChild((yield* AgentRunner).reset(asked.threadId))
+      yield* Deferred.await(held.reached)
+      yield* Effect.sleep("300 millis")
+      expect(telegram.sent).toHaveLength(sentBefore)
+      closing = undefined
+      yield* Deferred.succeed(held.resume, undefined)
+      yield* Fiber.join(reset)
       yield* Effect.sleep("300 millis")
       expect(telegram.sent).toHaveLength(sentBefore)
 
