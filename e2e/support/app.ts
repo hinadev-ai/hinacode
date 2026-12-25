@@ -34,6 +34,7 @@ export interface HinacodeApp {
   readonly firstVisible: AppearanceSnapshot
   readonly firstPaint: AppearanceSnapshot
   readonly restart: () => Promise<void>
+  readonly closeWindow: () => Promise<void>
   readonly reload: () => Promise<void>
   readonly minimize: () => Promise<void>
   readonly windowState: () => Promise<{ readonly minimized: boolean; readonly focused: boolean }>
@@ -144,6 +145,13 @@ export const spawnApp = async (options: SpawnAppOptions = {}): Promise<HinacodeA
       return current.firstPaint
     },
     restart: async () => {
+      await current.app.close()
+      current = await launch(userData, options)
+    },
+    closeWindow: async () => {
+      const closed = current.page.waitForEvent("close")
+      await current.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close())
+      await closed
       await current.app.close()
       current = await launch(userData, options)
     },

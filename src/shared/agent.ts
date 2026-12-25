@@ -175,6 +175,7 @@ export const ApprovalRequest = Schema.Struct({
   input: Schema.optional(Schema.Unknown),
   sessionScope: Schema.optional(SessionScope),
   allowForSession: Schema.optional(Schema.Boolean),
+  userOnly: Schema.optional(Schema.Boolean),
 })
 export type ApprovalRequest = typeof ApprovalRequest.Type
 
