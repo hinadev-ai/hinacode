@@ -3737,6 +3737,8 @@
   "tray_section_attention": "Needs attention",
   "tray_section_working": "Working",
   "notification_reply_placeholder": "Send a reply…",
+  "notification_reply_stale": "That question was already answered or has changed.",
+  "notification_reply_drafted": "Your reply is saved as a draft in the thread.",
   "notification_action_open": "Open thread",
   "notification_action_snooze": "Snooze 1h",
   "notification_approval_detail": "Approval needed: {detail}",

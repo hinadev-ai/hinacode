@@ -3637,6 +3637,8 @@
   "tray_section_attention": "需要關注",
   "tray_section_working": "執行中",
   "notification_reply_placeholder": "傳送回覆…",
+  "notification_reply_stale": "這個問題已有人回答或已變更。",
+  "notification_reply_drafted": "你的回覆已存成對話草稿。",
   "notification_action_open": "開啟對話",
   "notification_action_snooze": "延後提醒 1 小時",
   "notification_approval_detail": "需要核准：{detail}",

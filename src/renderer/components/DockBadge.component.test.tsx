@@ -3,11 +3,13 @@ import { beforeEach, expect, test, vi } from "vitest"
 import type { QuestionRequest } from "../../shared/agent.ts"
 import { useDrafts } from "../stores/drafts.ts"
 import { useMessages } from "../stores/messages.ts"
+import { notifyThreadEvent } from "../lib/threadNotifications.ts"
 import { handleNotificationReply } from "./DockBadge.tsx"
 
 const threadId = "thread"
 let pending: ReadonlyArray<QuestionRequest> = []
 let busy = false
+let closed: Array<unknown> = []
 let mutations: Array<{ readonly method: string; readonly request: unknown }> = []
 
 const transcript = () => ({
@@ -22,6 +24,7 @@ const transcript = () => ({
 vi.stubGlobal("hinacode", {
   rpc: async (method: string, request: unknown) => {
     if (method === "threads.transcript") return { result: transcript() }
+    if (method === "notifications.close") closed.push(request)
     if (method !== "questions.respond" && method !== "threads.send") return { result: null }
     mutations.push({ method, request })
     if (method === "threads.send" && busy)
@@ -39,7 +42,15 @@ const question = (id: string): QuestionRequest => ({
   threadId,
   provider: "claude",
   questions: [
-    { id: `${id}-text`, header: "", question: `${id}?`, options: [], multiSelect: false, allowsText: true, secret: false },
+    {
+      id: `${id}-text`,
+      header: "",
+      question: `${id}?`,
+      options: [],
+      multiSelect: false,
+      allowsText: true,
+      secret: false,
+    },
   ],
 })
 
@@ -49,6 +60,7 @@ beforeEach(() => {
   pending = []
   busy = false
   mutations = []
+  closed = []
   useDrafts.getState().discard(threadId)
   useMessages.getState().unload(threadId)
   vi.spyOn(document, "hasFocus").mockReturnValue(true)
@@ -85,4 +97,13 @@ test("a reply to a finished turn does not answer a question asked since", async 
   await handleNotificationReply(threadId, "now run the tests", null)
   expect(mutations).toEqual([{ method: "threads.send", request: { threadId, prompt: "now run the tests" } }])
   expect(useDrafts.getState().byThreadId[threadId]?.text).toBe("now run the tests")
+})
+
+test("resolving a question takes down only its notification", () => {
+  notifyThreadEvent(
+    threadId,
+    { type: "question_resolved", requestId: "a" },
+    { completed: true, needsInput: true, failed: true, sound: false, dockBounce: false, mutedUntil: null },
+  )
+  expect(closed).toEqual([{ threadId, questionId: "a" }])
 })
