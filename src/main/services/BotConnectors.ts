@@ -315,6 +315,7 @@ const make = (options: BotConnectorsOptions) =>
               attachments: [],
               messageId,
               when: stillThere(existing.threadId),
+              fromUser: true,
             })
             .pipe(Effect.tapError(() => forgetRequest(messageId)))
           if (steered) return existing.threadId

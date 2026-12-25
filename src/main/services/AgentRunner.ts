@@ -258,6 +258,7 @@ export class AgentRunner extends Context.Service<
       readonly messageId?: string | undefined
       readonly when: Effect.Effect<boolean, PersistenceError>
       readonly priority?: SteerPriority | undefined
+      readonly fromUser?: boolean | undefined
     }) => Effect.Effect<boolean, SendError>
     readonly interrupt: (threadId: string, by?: string) => Effect.Effect<void>
     readonly stop: (threadId: string) => Effect.Effect<void>
@@ -1649,6 +1650,8 @@ const make = Effect.gen(function* () {
   const steerWhen: typeof AgentRunner.Service.steerWhen = (input) =>
     Effect.suspend(() => {
       const { threadId, text, attachments, when, messageId = randomUUID(), priority = "now" } = input
+      if (input.fromUser)
+        return Effect.andThen(liftStop(threadId), steerWhen({ ...input, messageId, fromUser: undefined }))
       const turn = activeTurns.get(threadId)
       if (turn === undefined) return sendWhen(threadId, text, attachments, { messageId }, when)
       if (turn.provider.steer !== undefined) {
@@ -1816,6 +1819,7 @@ const make = Effect.gen(function* () {
           message: `An agent planned this message, but ${why}.`,
         })
       }
+      if (message.by === undefined) yield* liftStop(threadId)
       if (thread.status === "archived") {
         thread = yield* threads.unarchive(threadId)
         yield* push.publish({ type: "thread.updated", thread })
@@ -2346,10 +2350,7 @@ const make = Effect.gen(function* () {
     race,
     pickRaceWinner,
     steer: (threadId, text, attachments) =>
-      liftStop(threadId).pipe(
-        Effect.andThen(steerWhen({ threadId, text, attachments, when: Effect.succeed(true) })),
-        Effect.asVoid,
-      ),
+      steerWhen({ threadId, text, attachments, when: Effect.succeed(true), fromUser: true }).pipe(Effect.asVoid),
     steerWhen,
     interrupt,
     stop: (threadId) => Effect.andThen(interrupt(threadId), turnEnded(threadId)),

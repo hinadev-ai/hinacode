@@ -149,7 +149,7 @@ const make = Effect.gen(function* () {
       Effect.andThen(Effect.forEach(attachments, (attachment) => attachmentFiles.copyInto(threadId, attachment))),
       Effect.flatMap((owned) =>
         runner
-          .steerWhen({ threadId, text: prompt, attachments: owned, messageId, when })
+          .steerWhen({ threadId, text: prompt, attachments: owned, messageId, when, fromUser: true })
           .pipe(Effect.catchTag("AgentError", () => runner.queue(threadId, prompt, owned, { messageId, when }))),
       ),
       Effect.as(true),

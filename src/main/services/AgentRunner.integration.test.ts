@@ -1630,6 +1630,25 @@ it("holds the queue through a turn the agent opens after Stop, and lifts the Sto
   })
 })
 
+it("sends the user's scheduled message that comes due in a turn the agent opened after Stop", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, turns, wake }) => {
+    release()
+    const reads = (expected: object) =>
+      vi.waitFor(async () => expect(await Effect.runPromise(threads.get(thread.id))).toMatchObject(expected))
+    await Effect.runPromise(runner.send(thread.id, "accepted input", []))
+    await reads({ status: "idle", providerSessionId: "claude-session-1" })
+    await Effect.runPromise(threads.askStop(thread.id, "user", { starting: true }))
+    void wake("claude", "claude-session-1")
+    await reads({ status: "running", lastStop: { askedBy: "user" } })
+    await Effect.runPromise(
+      runner.schedule({ threadId: thread.id, text: "accepted input", attachments: [], sendAt: overdue }),
+    )
+    await Effect.runPromise(runner.sendDueSchedules)
+    await reads({ scheduled: [], queue: [{ text: "accepted input" }], lastStop: { askedBy: null } })
+    expect(turns).toHaveLength(1)
+  })
+})
+
 it("does not deliver an agent's scheduled message to a thread the user stopped, until the user sends it", async () => {
   await withPreparingThread(async ({ runner, threads, thread, release, turns }) => {
     release()
