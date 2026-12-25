@@ -230,7 +230,7 @@ const appToolsLayer = AppTools.toLayer(
             message: `${name} runs an older HinaCode that ignores \`worktree\`, so thread ${thread.id} was created there without one and not started. Ask the developer to update HinaCode on ${name}.`,
           })
         }
-        yield* peers.ask("threads.steer", { threadId: thread.id, text: prompt }).pipe(
+        yield* peers.ask("threads.steer", { threadId: thread.id, text: prompt, by: `app:${yield* CallingApp}` }).pipe(
           Effect.mapError((error) => ({
             message: `Created thread ${thread.id} on ${name} but could not start its first turn: ${error.message}`,
           })),

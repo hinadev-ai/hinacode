@@ -20,7 +20,7 @@ import {
   Stream,
 } from "effect"
 import { SqlClient } from "effect/sql"
-import { agentMayNotStart, isStopped } from "../../shared/threadLifecycle.ts"
+import { isStopped, senderMayNotStart } from "../../shared/threadLifecycle.ts"
 import { type RpcResponse, type TranscriptPush, transcriptThreadId } from "../../shared/contract.ts"
 import type {
   AccountHome,
@@ -223,6 +223,7 @@ interface ScheduleInput {
   readonly workspace?: WorkspaceChoice | undefined
   readonly sendAt: string
   readonly by?: string | undefined
+  readonly messageId?: string | undefined
 }
 
 export interface UserAnswer {
@@ -245,6 +246,7 @@ export class AgentRunner extends Context.Service<
       threadId: string,
       text: string,
       attachments: ReadonlyArray<Attachment>,
+      messageId?: string,
     ) => Effect.Effect<void, SendError>
     readonly queue: (
       threadId: string,
@@ -1792,11 +1794,11 @@ const make = Effect.gen(function* () {
       }
     })
 
-  const schedule = ({ threadId, text, attachments, workspace, sendAt, by }: ScheduleInput) =>
+  const schedule = ({ threadId, text, attachments, workspace, sendAt, by, messageId = randomUUID() }: ScheduleInput) =>
     Effect.gen(function* () {
       const thread = yield* threads.promoteDraft(threadId)
       const message: ScheduledMessage = {
-        id: randomUUID(),
+        id: messageId,
         text,
         attachments,
         sendAt,
@@ -1875,7 +1877,7 @@ const make = Effect.gen(function* () {
       if (!thread.scheduled.some((scheduled) => scheduled.id === message.id)) return true
       yield* updateThread({
         id: threadId,
-        queue: [...thread.queue, { id: randomUUID(), text: message.text, attachments: message.attachments }],
+        queue: [...thread.queue, { id: message.id, text: message.text, attachments: message.attachments }],
         scheduled: thread.scheduled.filter((scheduled) => scheduled.id !== message.id),
       })
       return true
@@ -1892,7 +1894,7 @@ const make = Effect.gen(function* () {
   const deliverScheduled = (threadId: string, message: ScheduledMessage) =>
     Effect.gen(function* () {
       let thread = yield* threads.get(threadId)
-      const held = message.by === undefined ? null : agentMayNotStart(thread)
+      const held = senderMayNotStart(thread, message.by)
       if (held !== null) {
         const why = held === "stopped" ? "the user stopped it" : "it keeps failing"
         return yield* new AgentError({
@@ -2543,8 +2545,10 @@ const make = Effect.gen(function* () {
     reset,
     race,
     pickRaceWinner,
-    steer: (threadId, text, attachments) =>
-      steerWhen({ threadId, text, attachments, when: Effect.succeed(true), fromUser: true }).pipe(Effect.asVoid),
+    steer: (threadId, text, attachments, messageId) =>
+      steerWhen({ threadId, text, attachments, messageId, when: Effect.succeed(true), fromUser: true }).pipe(
+        Effect.asVoid,
+      ),
     steerWhen,
     interrupt,
     stop: (threadId) => Effect.andThen(interrupt(threadId), turnEnded(threadId)),

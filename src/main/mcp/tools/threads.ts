@@ -20,6 +20,7 @@ import { Peers } from "../../remote/peers.ts"
 import { AgentAccounts } from "../../services/AgentAccounts.ts"
 import { AgentRunner } from "../../services/AgentRunner.ts"
 import { Events } from "../../services/Events.ts"
+import { Messages } from "../../services/Messages.ts"
 import { Projects } from "../../services/Projects.ts"
 import { PullRequests } from "../../services/PullRequests.ts"
 import { Placement } from "../../services/sandboxes/Placement.ts"
@@ -52,12 +53,12 @@ import {
   ThreadListScope,
   ThreadListStatus,
 } from "./threadViews.ts"
-import { agentMayNotStart, FAILURE_LIMIT } from "../../../shared/threadLifecycle.ts"
+import { agentMayNotStart, askedBy, FAILURE_LIMIT, userWroteAfterStop } from "../../../shared/threadLifecycle.ts"
 import * as McpTool from "./tool.ts"
 
 const UserAsked = Schema.Boolean.annotate({
   description:
-    "Set to true only when the user asked in this conversation to start this thread again. Needed for a thread the user stopped, and for one that failed or was interrupted several times in a row.",
+    "Set to true only when the user asked in this conversation to start this very thread again. Needed for a thread the user stopped, and for one that failed or was interrupted several times in a row. Refused unless the user wrote here after the thread stopped. A message about something else is not a request.",
 })
 
 const whyNotRestart = (thread: Thread) => {
@@ -332,6 +333,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
     const runner = yield* AgentRunner
     const accounts = yield* AgentAccounts
     const threads = yield* Threads
+    const messages = yield* Messages
     const events = yield* Events
     const worktrees = yield* Worktrees
     const pullRequests = yield* PullRequests
@@ -492,17 +494,23 @@ export const threadToolsLayer = ThreadTools.toLayer(
 
     const mayRestart = (target: Thread, here: boolean, userAsked: boolean) =>
       Effect.gen(function* () {
-        const refusal = userAsked ? null : whyNotRestart(target)
-        if (refusal !== null) return yield* Effect.fail({ message: refusal })
         const caller = yield* threads.get(yield* McpTool.CallingThread)
-        const isForeign = target.status === "interrupted" && target.ownerProjectId !== caller.projectId
-        if (!userAsked && isForeign && (yield* projects.get(caller.projectId)).kind === "bot") {
-          return yield* Effect.fail({
-            message: `Thread ${target.id} was interrupted and is not one of this project's threads. Pass \`userAsked: true\` only when the user asked you to continue it.`,
-          })
+        const by = `thread:${caller.id}`
+        const wroteAt = userAsked ? yield* messages.userWroteAt(caller.id) : null
+        if (wroteAt !== null && userWroteAfterStop(target, wroteAt)) {
+          if (here) yield* threads.forgetFailures(target.id)
+          return { by: askedBy(caller.id, wroteAt) }
         }
-        if (userAsked && here) yield* threads.forgetFailures(target.id)
-        return userAsked ? {} : { by: `thread:${yield* McpTool.CallingThread}` }
+        const refusal = whyNotRestart(target)
+        const isForeign = target.status === "interrupted" && target.ownerProjectId !== caller.projectId
+        const isHeld = refusal !== null || (isForeign && (yield* projects.get(caller.projectId)).kind === "bot")
+        if (!isHeld) return { by }
+        return yield* Effect.fail({
+          message: userAsked
+            ? `The user has not written in this conversation since thread ${target.id} stopped. Ask them whether to start it again.`
+            : (refusal ??
+              `Thread ${target.id} was interrupted and is not one of this project's threads. Pass \`userAsked: true\` only when the user asked you to continue it.`),
+        })
       })
 
     const readThread = (targetId: string, limit: number | undefined) =>
@@ -592,11 +600,17 @@ export const threadToolsLayer = ThreadTools.toLayer(
               options.projectBrief !== null && (thread.ownerProjectId ?? null) === null
                 ? `${fallbackBriefPrefix(options.projectBrief)}${prompt}`
                 : prompt
-            yield* peers.ask("threads.steer", { threadId: thread.id, text: deliveredPrompt }).pipe(
-              Effect.mapError((error) => ({
-                message: `Created thread ${thread.id} on ${target.name} but could not start its first turn: ${error.message}`,
-              })),
-            )
+            yield* peers
+              .ask("threads.steer", {
+                threadId: thread.id,
+                text: deliveredPrompt,
+                by: `thread:${yield* McpTool.CallingThread}`,
+              })
+              .pipe(
+                Effect.mapError((error) => ({
+                  message: `Created thread ${thread.id} on ${target.name} but could not start its first turn: ${error.message}`,
+                })),
+              )
             return `Created thread ${thread.id} "${thread.title}" on ${target.name} and sent it the prompt.`
           }
           if (

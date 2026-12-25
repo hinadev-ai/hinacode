@@ -33,6 +33,7 @@ import { Linear } from "./Linear.ts"
 import { Messages } from "./Messages.ts"
 import { coordinatorOptions } from "./botChat.ts"
 import { type NotFoundError, type PersistenceError, persistence } from "./errors.ts"
+import { userMessageId } from "./Messages.ts"
 import { Projects } from "./Projects.ts"
 import { Secrets } from "./Secrets.ts"
 import { Settings } from "./Settings.ts"
@@ -282,7 +283,7 @@ const make = (options: BotConnectorsOptions) =>
 
     const recordRequest = (row: ConnectorRow, threadId: string, inbound: Inbound) =>
       Effect.gen(function* () {
-        const messageId = randomUUID()
+        const messageId = yield* userMessageId
         yield* sql`INSERT INTO bot_request ${sql.insert({
           messageId,
           connectorId: row.id,

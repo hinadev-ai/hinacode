@@ -75,3 +75,24 @@ export const agentMayNotStart = ({ lastStop }: Pick<Thread, "lastStop">): "stopp
   if (lastStop?.askedBy === "user") return "stopped"
   return (lastStop?.failures ?? 0) >= FAILURE_LIMIT && lastStop?.reason !== "finished" ? "failing" : null
 }
+
+const ASKED = /^asked:.+:(\d+)$/
+
+export const askedBy = (threadId: string, wroteAt: number) => `asked:${threadId}:${wroteAt}`
+
+export const userWroteAfterStop = (
+  { status, lastStop, updatedAt }: Pick<Thread, "status" | "lastStop" | "updatedAt">,
+  wroteAt: number | null,
+) =>
+  wroteAt !== null &&
+  !(isThreadBusy(status) && isStopped({ lastStop })) &&
+  wroteAt > (lastStop ? lastStop.seq : Date.parse(updatedAt))
+
+export const senderMayNotStart = (
+  thread: Pick<Thread, "status" | "lastStop" | "updatedAt">,
+  by: string | undefined,
+): ReturnType<typeof agentMayNotStart> => {
+  if (by === undefined || by.startsWith("app:")) return null
+  const wroteAt = ASKED.exec(by)?.[1]
+  return wroteAt !== undefined && userWroteAfterStop(thread, Number(wroteAt)) ? null : agentMayNotStart(thread)
+}

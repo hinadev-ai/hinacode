@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import * as SourceControl from "../services/SourceControl.ts"
 import { execFile, execFileSync } from "node:child_process"
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -8,7 +9,7 @@ import { afterAll, expect, layer, vi } from "@effect/vitest"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { NodeServices } from "@effect/platform-node"
-import { Context, Deferred, type Duration, Effect, Fiber, Layer, Option, Stream } from "effect"
+import { Clock, Context, Deferred, type Duration, Effect, Fiber, Layer, Option, Stream } from "effect"
 import { SqlClient } from "effect/sql"
 import { TestClock } from "effect/testing"
 import {
@@ -1440,6 +1441,31 @@ const childOf = (callerId: string, title: string) =>
     return (yield* threads.create({ projectId: caller.projectId, title, provider: "claude", model: "m" })).id
   })
 
+const receives = (threadId: string, id: string) =>
+  Effect.gen(function* () {
+    yield* TestClock.adjust("1 second")
+    const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+    yield* Messages.Messages.use((messages) =>
+      messages.insert({
+        id,
+        threadId,
+        role: "user",
+        parts: [{ type: "text", text: "Some threads stopped, can you resume them?" }],
+        createdAt: now,
+        completedAt: now,
+        usage: null,
+        forkPoint: null,
+      }),
+    )
+    yield* TestClock.adjust("1 second")
+  })
+
+const userWrites = (threadId: string) =>
+  Effect.gen(function* () {
+    yield* TestClock.adjust("1 second")
+    yield* receives(threadId, yield* Messages.userMessageId)
+  })
+
 const assistantReply = (rendered: string) => rendered.split("## assistant").slice(1).at(-1) ?? ""
 
 const callFrom = (threadId: string, name: string, args: Record<string, unknown> = {}) =>
@@ -1565,6 +1591,7 @@ layer(testLayer)("thread controls", (it) => {
       expect(refused.isError).toBe(true)
       expect(refused.text).toContain("The user stopped thread")
       expect((yield* threads.get(child)).status).toBe("idle")
+      yield* userWrites(a)
       const asked = yield* callFrom(a, "send_to_thread", { threadId: child, prompt: "Go on", userAsked: true })
       expect(asked.isError).toBe(false)
     }),
@@ -1588,6 +1615,7 @@ layer(testLayer)("thread controls", (it) => {
       })
       const resume = { threadId: child, action: "resume_at_reset", enabled: true }
       expect((yield* callFrom(a, "manage_thread", resume)).text).toContain("The user stopped thread")
+      yield* userWrites(a)
       expect((yield* callFrom(a, "manage_thread", { ...resume, userAsked: true })).isError).toBe(false)
     }),
   )
@@ -2159,6 +2187,85 @@ layer(testLayer)("bot workers", (it) => {
       }),
   )
 
+  for (const [tool, args] of [
+    ["send_to_thread", { prompt: "Go on" }],
+    ["manage_thread", {}],
+  ] as const)
+    for (const why of ["stopped by the user", "failed three times", "interrupted in another project"] as const)
+      it.effect(`${tool} believes userAsked only after the user wrote, for a thread ${why}`, () =>
+        Effect.gen(function* () {
+          const threads = yield* Threads
+          const { b } = yield* Seeded
+          const bot = yield* seedBot
+          const { id: threadId } = yield* threads.create({
+            projectId: (yield* threads.get(b)).projectId,
+            title: "Held",
+            provider: "claude",
+            model: "test",
+            ownerProjectId: why === "interrupted in another project" ? null : bot.projectId,
+          })
+          const claim = {
+            threadId,
+            ...args,
+            ...(tool === "manage_thread" && {
+              action: why === "stopped by the user" ? "resume_at_reset" : "continue",
+            }),
+            userAsked: true,
+          }
+          const isRefused = Effect.gen(function* () {
+            const before = yield* threads.get(threadId)
+            const { isError, text } = yield* callFrom(bot.threadId, tool, claim)
+            expect(isError).toBe(true)
+            expect(text).toContain("The user has not written in this conversation since")
+            expect(yield* threads.get(threadId)).toStrictEqual(before)
+          })
+          const stops = Effect.gen(function* () {
+            yield* TestClock.adjust("1 second")
+            for (let round = 0; round < (why === "failed three times" ? 3 : 1); round++) {
+              yield* threads.update({ id: threadId, status: "running" })
+              if (why === "stopped by the user") {
+                yield* threads.askStop(threadId, "user")
+                yield* threads.update({
+                  id: threadId,
+                  status: "limited",
+                  usageLimit: {
+                    kind: "usage",
+                    message: "Quota reached",
+                    reset: { at: "2099-03-01T00:00:00.000Z", autoResume: false },
+                  },
+                })
+              } else yield* threads.update({ id: threadId, status: "interrupted" })
+            }
+          })
+          yield* stops
+          yield* isRefused
+          yield* userWrites(bot.threadId)
+          yield* stops
+          yield* isRefused
+          for (const id of ["bot-worker-", "peer-msg-", ""]) {
+            yield* receives(bot.threadId, `${id}${randomUUID()}`)
+            yield* isRefused
+          }
+          yield* userWrites(bot.threadId)
+          expect(yield* callFrom(bot.threadId, tool, claim)).toMatchObject({ isError: false })
+        }),
+      )
+
+  it.effect("userAsked does not count while the Stop is still taking effect", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { b } = yield* Seeded
+      const { threadId: caller } = yield* seedBot
+      const threadId = yield* childOf(b, "Stopping")
+      yield* threads.update({ id: threadId, status: "running" })
+      yield* userWrites(caller)
+      yield* threads.askStop(threadId, "user")
+      const { isError } = yield* callFrom(caller, "send_to_thread", { threadId, prompt: "Go on", userAsked: true })
+      expect(isError).toBe(true)
+      expect((yield* threads.get(threadId)).lastStop).toMatchObject({ askedBy: "user" })
+    }),
+  )
+
   it.effect("send_to_project leaves a conversation alone that waits for its user", () =>
     Effect.gen(function* () {
       const threads = yield* Threads
@@ -2633,6 +2740,7 @@ layer(testLayer)("bot workers", (it) => {
       ])
         expect(refused.text).toContain("not one of this project's threads")
       expect((yield* threads.get(foreign)).status).toBe("interrupted")
+      yield* userWrites(bot.threadId)
       expect((yield* callFrom(bot.threadId, "send_to_thread", { ...send, userAsked: true })).isError).toBe(false)
       const own = yield* cut(bot.projectId)
       expect((yield* callFrom(bot.threadId, "send_to_thread", { threadId: own, prompt: "Go on" })).isError).toBe(false)

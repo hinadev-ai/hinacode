@@ -1,4 +1,5 @@
-import { Context, Effect, Layer, Option, Schema } from "effect"
+import { randomUUID } from "node:crypto"
+import { Clock, Context, Effect, Layer, Option, Schema } from "effect"
 import { SqlClient, SqlSchema } from "effect/sql"
 import { ForkPoint, TokenUsage } from "../../shared/agent.ts"
 import { Message, MessagePart } from "../../shared/domain.ts"
@@ -24,6 +25,13 @@ const MessageReadRow = Schema.Struct({
 
 const toMessage = ({ hasCheckpoint, ...rest }: typeof MessageReadRow.Type): Message =>
   hasCheckpoint ? { ...rest, hasCheckpoint: true } : rest
+
+const USER_MESSAGE = `user-${"[0-9]".repeat(13)}-*`
+
+export const userMessageId = Effect.map(
+  Clock.currentTimeMillis,
+  (now) => `user-${String(now).padStart(13, "0")}-${randomUUID()}`,
+)
 
 const BYTES_PER_TURN = 1024 * 1024
 
@@ -56,6 +64,7 @@ export class Messages extends Context.Service<
   Messages,
   {
     readonly list: (threadId: string) => Effect.Effect<ReadonlyArray<Message>, PersistenceError>
+    readonly userWroteAt: (threadId: string) => Effect.Effect<number | null, PersistenceError>
     readonly has: (id: string) => Effect.Effect<boolean, PersistenceError>
     readonly toolOutput: (call: ToolCallRef) => Effect.Effect<Option.Option<unknown>, PersistenceError>
     readonly insert: (message: Message) => Effect.Effect<void, PersistenceError>
@@ -222,6 +231,13 @@ const make = Effect.gen(function* () {
         ),
         Effect.map((ranges) => ranges.flat().map(toMessage)),
         Effect.mapError(persistence("messages.list")),
+      ),
+    userWroteAt: (threadId) =>
+      sql<{ readonly id: string | null }>`
+        SELECT max(id) AS id FROM message WHERE thread_id = ${threadId} AND id GLOB ${USER_MESSAGE}
+      `.pipe(
+        Effect.map(([row]) => (row?.id ? Number(row.id.split("-")[1]) : null)),
+        Effect.mapError(persistence("messages.userWroteAt")),
       ),
     has: (id) =>
       sql`SELECT 1 FROM message WHERE id = ${id}`.pipe(

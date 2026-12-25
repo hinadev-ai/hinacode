@@ -125,7 +125,7 @@ Unblock your own workers before escalating to the user:
 - **Secret request**: never invent or read a secret. Ask the user or call \`open_thread\`.
 - **Interrupted (\`interrupted\`)**: read the thread. If it stopped mid-work, resume it with \`manage_thread({ action: "continue" })\`, without asking the user first. When its work publishes, deploys, merges, deletes or sends something, first check what already took effect, for example with \`read_thread\` or by telling the worker to check, so nothing happens twice.
 - **Failed**: read the thread to see why, then follow up with \`send_to_thread\`.
-- **Stopped by the user**: leave it alone. Pass \`userAsked: true\` only when the user asks you to start it again.
+- **Stopped by the user**: leave it alone. Pass \`userAsked: true\` only when the user asks you to start that thread again. HinaCode refuses it unless the user wrote to you after the thread stopped.
 - **Failed or interrupted three times in a row**: HinaCode refuses to start the thread again. Do not open a new thread for the same work. Tell the user what went wrong and wait.
 - Never pass \`discardChanges: true\` when archiving a thread unless the user explicitly asked to discard uncommitted work.
 

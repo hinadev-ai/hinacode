@@ -1646,6 +1646,10 @@ describe("queued messages over rpc", () => {
     expect(await invoke("threads.steer", again)).toMatchObject({
       error: { message: expect.stringContaining("Only the user can start it again") },
     })
+    const stoppedAt = (await threadOf(thread.id)).lastStop!.seq
+    expect(await invoke("threads.steer", { ...again, by: `asked:elsewhere:${stoppedAt - 1}` })).toMatchObject({
+      error: { message: expect.stringContaining("Only the user can start it again") },
+    })
 
     const [queued] = (await threadOf(thread.id)).queue
     expect(result(await invoke("threads.unqueue", { threadId: thread.id, id: queued!.id }))).toMatchObject({
@@ -1653,6 +1657,23 @@ describe("queued messages over rpc", () => {
     })
     expect(result(await invoke("threads.unqueue", { threadId: thread.id, id: queued!.id }))).toBeNull()
     expect((await threadOf(thread.id)).queue).toStrictEqual([])
+  })
+
+  test("marks only what the user wrote, from the moment they wrote it", async () => {
+    heldTurn = Promise.withResolvers()
+    const project = result(await invoke("projects.list", undefined))[0]!
+    const { id: threadId } = result(await invoke("threads.create", { projectId: project.id }))
+    result(await invoke("threads.send", { threadId, prompt: "simulate a held turn" }))
+    result(await invoke("threads.queue", { threadId, text: "from the user" }))
+    result(await invoke("threads.queue", { threadId, text: "from an agent", by: "thread:elsewhere" }))
+    result(await invoke("threads.queue", { threadId, text: "claimed", by: "asked:elsewhere:1" }))
+    const queued = (await threadOf(threadId)).queue.map(({ id }) => id)
+    heldTurn.resolve()
+    await expect.poll(async () => (await userTexts(threadId)).length).toBe(4)
+    const { messages } = result(await invoke("threads.transcript", { threadId }))
+    const ids = messages.filter(({ role }) => role === "user").map(({ id }) => id)
+    expect(ids.slice(1)).toStrictEqual(queued)
+    expect(ids.map((id) => /^user-\d{13}-/.test(id))).toStrictEqual([true, true, false, false])
   })
 
   test("sends right away when nothing is running", async () => {
