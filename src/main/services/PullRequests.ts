@@ -1,13 +1,20 @@
 import { randomUUID } from "node:crypto"
 import { Context, Effect, Layer, Schema } from "effect"
 import { SqlClient, SqlSchema } from "effect/sql"
-import { allWatchEventKinds, PullRequestLink, PullRequestWatch, type WatchEventKind } from "../../shared/domain.ts"
+import {
+  allWatchEventKinds,
+  type PullRequestAlert,
+  PullRequestLink,
+  PullRequestWatch,
+  type WatchEventKind,
+} from "../../shared/domain.ts"
 import { Events } from "./Events.ts"
 import { nowIso } from "./clock.ts"
 import { type NotFoundError, type PersistenceError, persistence } from "./errors.ts"
 import { type CommandError, Git, LONG_TIMEOUT } from "./Git.ts"
 import type { PullRequestUrlInvalidError } from "./GitHub.ts"
 import { parsePullRequestUrl } from "../../shared/codeHost.ts"
+import { CI_LIMIT, noFailedRounds } from "./pullRequestWatch.ts"
 import { requirePullRequestUrl, SourceControl, type SourceControlError } from "./SourceControl.ts"
 import { Threads } from "./Threads.ts"
 import { Worktrees } from "./Worktrees.ts"
@@ -46,7 +53,9 @@ export class PullRequests extends Context.Service<
       linkId: string,
       generation: PullRequestWatch["generation"],
       watch: PullRequestWatch | null,
+      alert?: PullRequestAlert,
     ) => Effect.Effect<boolean, PersistenceError>
+    readonly resetCi: (threadId: string) => Effect.Effect<void, PersistenceError>
     readonly create: (
       threadId: string,
     ) => Effect.Effect<string, PersistenceError | NotFoundError | NoBranchError | CommandError | SourceControlError>
@@ -91,8 +100,10 @@ const make = Effect.gen(function* () {
       Effect.map((link) => (link._tag === "Some" ? link.value : null)),
     )
 
-  const broadcast = (threadId: string) =>
-    Effect.flatMap(list(threadId), (links) => events.publish({ type: "thread.pullRequests", threadId, links }))
+  const broadcast = (threadId: string, alert?: PullRequestAlert) =>
+    Effect.flatMap(list(threadId), (links) =>
+      events.publish({ type: "thread.pullRequests", threadId, links, ...(alert !== undefined && { alert }) }),
+    )
 
   const link = (threadId: string, raw: string) =>
     Effect.gen(function* () {
@@ -154,6 +165,7 @@ const make = Effect.gen(function* () {
         failures: 0,
         lastPolledAt: null,
         lastWokeAt: null,
+        ...(current.watch?.ci !== undefined && { ci: current.watch.ci }),
       })
     })
 
@@ -165,7 +177,12 @@ const make = Effect.gen(function* () {
       yield* setWatch(current, null)
     })
 
-  const updateWatch = (linkId: string, generation: PullRequestWatch["generation"], next: PullRequestWatch | null) =>
+  const updateWatch = (
+    linkId: string,
+    generation: PullRequestWatch["generation"],
+    next: PullRequestWatch | null,
+    alert?: PullRequestAlert,
+  ) =>
     Effect.gen(function* () {
       const encoded = yield* encodeWatch(next).pipe(Effect.mapError(persistence("pullRequests.updateWatch")))
       const updated = yield* sql<{ readonly threadId: string }>`
@@ -175,8 +192,23 @@ const make = Effect.gen(function* () {
       `.pipe(Effect.mapError(persistence("pullRequests.updateWatch")))
       const row = updated[0]
       if (row === undefined) return false
-      yield* broadcast(row.threadId)
+      yield* broadcast(row.threadId, alert)
       return true
+    })
+
+  const resetCi = (threadId: string) =>
+    Effect.gen(function* () {
+      const generation = randomUUID()
+      const reset = yield* sql`
+        UPDATE pull_request_link SET watch = CASE
+          WHEN json_extract(watch, '$.ci.failed') >= ${CI_LIMIT} OR json_array_length(watch, '$.ci.told') = 0
+          THEN json_set(watch, '$.generation', ${generation}, '$.ci', json(${JSON.stringify(noFailedRounds)}))
+          ELSE json_set(watch, '$.generation', ${generation}, '$.ci.failed', 0)
+        END
+        WHERE thread_id = ${threadId} AND json_extract(watch, '$.ci.failed') > 0
+        RETURNING id
+      `.pipe(Effect.mapError(persistence("pullRequests.resetCi")))
+      if (reset.length > 0) yield* broadcast(threadId)
     })
 
   const create = (threadId: string) =>
@@ -204,6 +236,7 @@ const make = Effect.gen(function* () {
     watch,
     unwatch,
     updateWatch,
+    resetCi,
     create,
   })
 })

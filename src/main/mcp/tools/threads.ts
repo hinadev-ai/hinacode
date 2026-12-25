@@ -855,12 +855,20 @@ export const threadToolsLayer = ThreadTools.toLayer(
           if (mode === "queue") {
             yield* here
               ? runner.queue(targetId, prompt, [])
-              : peers.ask("threads.queue", { threadId: targetId, text: prompt })
+              : peers.ask("threads.queue", {
+                  threadId: targetId,
+                  text: prompt,
+                  by: `thread:${yield* McpTool.CallingThread}`,
+                })
             return `Queued message on thread ${targetId}.`
           }
           yield* here
             ? runner.steer(targetId, prompt, [])
-            : peers.ask("threads.steer", { threadId: targetId, text: prompt })
+            : peers.ask("threads.steer", {
+                threadId: targetId,
+                text: prompt,
+                by: `thread:${yield* McpTool.CallingThread}`,
+              })
           return isThreadBusy(target.status)
             ? `Steered the running turn of thread ${targetId}.`
             : `Started a new turn on thread ${targetId}.`
@@ -870,7 +878,8 @@ export const threadToolsLayer = ThreadTools.toLayer(
           const {
             place: { here },
           } = yield* peerThread(targetId)
-          yield* here ? runner.interrupt(targetId) : peers.ask("threads.interrupt", { threadId: targetId })
+          const by = `thread:${yield* McpTool.CallingThread}`
+          yield* here ? runner.interrupt(targetId, by) : peers.ask("threads.interrupt", { threadId: targetId, by })
           return `Interrupted thread ${targetId}.`
         }),
       manage_thread: ({

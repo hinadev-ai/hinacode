@@ -1548,6 +1548,83 @@ it("marks a turn that shutdown cut off as interrupted", async () => {
   })
 })
 
+it("saves why each turn stopped, with a number that grows", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, shutDown }) => {
+    release()
+    const lastStop = async () => (await Effect.runPromise(threads.get(thread.id))).lastStop
+    const rests = async (reason: string) => vi.waitFor(async () => expect(await lastStop()).toMatchObject({ reason }))
+
+    await Effect.runPromise(runner.send(thread.id, "accepted input", []))
+    await rests("finished")
+    const finished = (await lastStop())!.seq
+
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("running"))
+    expect(await lastStop()).toEqual({ seq: finished, reason: null, askedBy: null })
+    await Effect.runPromise(runner.interrupt(thread.id))
+    await rests("stopped")
+    expect(await lastStop()).toMatchObject({ askedBy: "user" })
+    const stopped = (await lastStop())!.seq
+    expect(stopped).toBeGreaterThan(finished)
+
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("running"))
+    await shutDown()
+    expect(await lastStop()).toMatchObject({ reason: "interrupted", askedBy: null })
+    expect((await lastStop())!.seq).toBeGreaterThan(stopped)
+  })
+})
+
+it("saves a Stop before the agent is told, so a quit in between still reads as stopped", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, shutDown }) => {
+    release()
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("running"))
+    await Effect.runPromise(threads.askStop(thread.id, "user"))
+    await shutDown()
+    expect(await Effect.runPromise(threads.get(thread.id))).toMatchObject({
+      status: "idle",
+      lastStop: { reason: "stopped", askedBy: "user" },
+    })
+  })
+})
+
+it("says who pressed Stop when another thread did", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release }) => {
+    release()
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("running"))
+    await Effect.runPromise(runner.interrupt(thread.id, "thread:boss"))
+    await vi.waitFor(async () =>
+      expect((await Effect.runPromise(threads.get(thread.id))).lastStop).toMatchObject({
+        reason: "stopped",
+        askedBy: "thread:boss",
+      }),
+    )
+  })
+})
+
+it("keeps a Stop pressed while the turn is starting", async () => {
+  await withPreparingThread(
+    async ({ runner, threads, thread, release, inserting, deliver }) => {
+      release()
+      const sending = Effect.runPromiseExit(runner.send(thread.id, "waits for Stop", []))
+      await inserting
+      const stopping = Effect.runPromise(runner.interrupt(thread.id))
+      deliver()
+      await stopping
+      await sending
+      await vi.waitFor(async () =>
+        expect(await Effect.runPromise(threads.get(thread.id))).toMatchObject({
+          status: "idle",
+          lastStop: { reason: "stopped", askedBy: "user" },
+        }),
+      )
+    },
+    { pauseInsertion: true },
+  )
+})
+
 it("continues an interrupted thread once, on its session", async () => {
   await withPreparingThread(async ({ runner, threads, thread, release, turns }) => {
     release()
@@ -2717,6 +2794,7 @@ it("reset empties an idle thread, keeps its setup and files, and archives the ol
       expect(after).toStrictEqual({
         ...before,
         providerSessionId: null,
+        lastStop: { ...before.lastStop, reason: null },
         turnEndedAt: null,
         scheduled: [],
         updatedAt: after.updatedAt,

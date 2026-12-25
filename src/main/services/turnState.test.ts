@@ -67,21 +67,29 @@ describe("step", () => {
   test("turn_failed keeps the session unless it was lost", () => {
     expect(step(awaiting, { type: "turn_failed", message: "boom" }, waiting)).toEqual([
       { ...running, status: "idle", outcome: "failed" },
-      [{ type: "set_status", status: "idle" }],
+      [{ type: "set_status", status: "idle", stop: "failed" }],
     ])
   })
 
   test("turn_failed with sessionLost drops the session before going idle", () => {
     expect(step(running, { type: "turn_failed", message: "gone", sessionLost: true }, idle)).toEqual([
       { ...running, status: "idle", outcome: "failed" },
-      [{ type: "drop_session" }, { type: "set_status", status: "idle" }],
+      [{ type: "drop_session" }, { type: "set_status", status: "idle", stop: "failed" }],
     ])
   })
 
-  test("turn_failed after turn_completed overwrites the outcome without another status write", () => {
+  test("turn_failed after turn_completed overwrites the outcome and the reason, not the status", () => {
     const completed: TurnState = { ...running, status: "idle", outcome: "completed" }
     expect(step(completed, { type: "turn_failed", message: "late" }, idle)).toEqual([
       { ...completed, outcome: "failed" },
+      [{ type: "fail_late" }],
+    ])
+  })
+
+  test("turn_failed after turn_limited keeps the limit", () => {
+    const limited: TurnState = { ...running, status: "limited" }
+    expect(step(limited, { type: "turn_failed", message: "late" }, idle)).toEqual([
+      { ...limited, outcome: "failed" },
       [],
     ])
   })

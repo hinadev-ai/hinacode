@@ -1,5 +1,5 @@
 import type { AgentEvent } from "../../shared/agent.ts"
-import type { ThreadStatus } from "../../shared/domain.ts"
+import type { StopReason, ThreadStatus } from "../../shared/domain.ts"
 import type { UsageLimit } from "../../shared/limits.ts"
 
 export interface TurnState {
@@ -11,7 +11,13 @@ export interface TurnState {
 export type TurnEffect =
   | { readonly type: "bind_session"; readonly providerSessionId: string }
   | { readonly type: "drop_session" }
-  | { readonly type: "set_status"; readonly status: ThreadStatus; readonly usageLimit?: UsageLimit }
+  | {
+      readonly type: "set_status"
+      readonly status: ThreadStatus
+      readonly stop?: StopReason
+      readonly usageLimit?: UsageLimit
+    }
+  | { readonly type: "fail_late" }
   | { readonly type: "steer_held" }
 
 export interface TurnInputs {
@@ -67,22 +73,29 @@ export const concernsWaiting = (event: AgentEvent) =>
 const releasesUser = (event: AgentEvent) =>
   event.type === "approval_resolved" || event.type === "question_resolved" || event.type === "secret_resolved"
 
+const statusEffect = (status: ThreadStatus, event: AgentEvent): TurnEffect => ({
+  type: "set_status",
+  status,
+  ...(event.type === "turn_limited" && { usageLimit: event.limit }),
+  ...(event.type === "turn_failed" && { stop: event.stopped ? "stopped" : "failed" }),
+})
+
 export const step = (
   state: TurnState,
   event: AgentEvent,
   inputs: TurnInputs,
 ): readonly [TurnState, ReadonlyArray<TurnEffect>] => {
-  const next = statusAfter(event, inputs)
+  const next = event.type === "turn_failed" && state.status === "limited" ? undefined : statusAfter(event, inputs)
   const status = next ?? state.status
   const statusEffects: ReadonlyArray<TurnEffect> =
-    next === undefined || next === state.status
-      ? []
-      : [{ type: "set_status", status, ...(event.type === "turn_limited" && { usageLimit: event.limit }) }]
+    next === undefined || next === state.status ? [] : [statusEffect(next, event)]
+  const failsLate = event.type === "turn_failed" && !event.stopped && state.outcome === "completed"
   return [
     { ...state, status, outcome: outcomeAfter(event, state.outcome) },
     [
       ...sessionEffects(state, event),
       ...statusEffects,
+      ...(failsLate ? [{ type: "fail_late" as const }] : []),
       ...(releasesUser(event) ? [{ type: "steer_held" as const }] : []),
     ],
   ]

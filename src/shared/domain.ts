@@ -278,6 +278,7 @@ export const CheckRun = Schema.Struct({
   name: Schema.String,
   status: CheckRunStatus,
   url: Schema.NullOr(Schema.String),
+  cancelled: Schema.optional(Schema.Boolean),
 })
 export type CheckRun = typeof CheckRun.Type
 
@@ -613,6 +614,16 @@ export const ScheduledMessage = Schema.Struct({
 })
 export type ScheduledMessage = typeof ScheduledMessage.Type
 
+export const StopReason = Schema.Literals(["finished", "failed", "limited", "interrupted", "stopped", "waiting"])
+export type StopReason = typeof StopReason.Type
+
+export const LastStop = Schema.Struct({
+  seq: Schema.Int,
+  reason: Schema.NullOr(StopReason),
+  askedBy: Schema.NullOr(Schema.String),
+})
+export type LastStop = typeof LastStop.Type
+
 export const Thread = Schema.Struct({
   id: Schema.String,
   projectId: Schema.String,
@@ -636,6 +647,7 @@ export const Thread = Schema.Struct({
   snoozedUntil: Schema.NullOr(Timestamp).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   settledAt: Schema.NullOr(Timestamp).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   turnEndedAt: Schema.NullOr(Timestamp).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  lastStop: Schema.optional(Schema.NullOr(LastStop)),
   queue: Schema.Array(QueuedMessage),
   scheduled: Schema.Array(ScheduledMessage).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   ownerProjectId: Schema.optional(Schema.NullOr(Schema.String)),
@@ -1427,6 +1439,27 @@ export const PullRequestWatchSnapshot = Schema.Struct({
 })
 export type PullRequestWatchSnapshot = typeof PullRequestWatchSnapshot.Type
 
+const ToldCheck = Schema.Struct({
+  name: Schema.String,
+  url: Schema.NullOr(Schema.String),
+  over: Schema.optional(Schema.Boolean),
+})
+
+export const CiRounds = Schema.Struct({
+  failed: Schema.Int,
+  head: Schema.NullOr(Schema.String),
+  told: Schema.Array(ToldCheck),
+  askedRerun: Schema.optional(Schema.String),
+})
+export type CiRounds = typeof CiRounds.Type
+
+export const PullRequestAlert = Schema.Struct({
+  url: Schema.String,
+  reason: Schema.Literals(["ciLimit", "capped", "unreadable"]),
+  check: Schema.NullOr(Schema.String),
+})
+export type PullRequestAlert = typeof PullRequestAlert.Type
+
 export const PullRequestWatch = Schema.Struct({
   generation: Schema.String,
   events: Schema.Array(WatchEventKind),
@@ -1435,6 +1468,7 @@ export const PullRequestWatch = Schema.Struct({
   failures: Schema.Int,
   lastPolledAt: Schema.NullOr(Timestamp),
   lastWokeAt: Schema.NullOr(Timestamp),
+  ci: Schema.optional(CiRounds),
 })
 export type PullRequestWatch = typeof PullRequestWatch.Type
 
