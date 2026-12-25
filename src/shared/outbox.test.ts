@@ -127,8 +127,11 @@ const write = (text: string, over: Partial<NewOutboxMessage> = {}): NewOutboxMes
   seen: "2026-12-01T00:00:00.000Z",
   reopen: false,
   access: "full",
+  stop: null,
   ...over,
 })
+
+const shownThread = { id: "a", accessMode: "full" as const, lastStop: null }
 
 const settle = () => vi.advanceTimersByTimeAsync(0)
 
@@ -277,7 +280,7 @@ describe("order", () => {
     expect(server.texts()).toEqual(["elsewhere"])
 
     server.state.before = async () => {}
-    await app.outbox.retry(app.first().id, "full")
+    await app.outbox.retry(app.first().id, shownThread)
     await settle()
     expect(server.texts()).toEqual(["elsewhere", "bad", "behind"])
   })
@@ -421,7 +424,7 @@ describe("a thread that changed meanwhile", () => {
     expect(app.first()).toMatchObject({ status: { type: "failed", reason: "access" } })
     expect(server.accepted).toEqual([])
 
-    await app.outbox.retry(app.first().id, "full")
+    await app.outbox.retry(app.first().id, shownThread)
     await settle()
     expect(server.texts()).toEqual(["one"])
   })
@@ -451,7 +454,7 @@ describe("a thread that changed meanwhile", () => {
       expect(sender.shown()).toEqual(["one", "two"].slice(arrived.length).map((text) => [text, "failed"]))
 
       server.state.before = async () => {}
-      await stopper.outbox.retry(sender.first().id, "full")
+      await stopper.outbox.retry(sender.first().id, shownThread)
       await settle()
       expect(server.texts()).toEqual(["one", "two"])
     },
@@ -478,7 +481,23 @@ describe("a thread that changed meanwhile", () => {
     ])
 
     server.state.before = async () => {}
-    await app.outbox.retry(app.first().id, "full")
+    expect(mayHaveArrived(app.first())).toBe(false)
+    await app.outbox.retry(app.first().id, shownThread)
+    await settle()
+    expect(server.texts()).toEqual(["one", "two"])
+  })
+
+  it("asks when the thread was stopped elsewhere, and accepts that Stop at Send anyway", async () => {
+    const server = makeServer({ old: true })
+    const app = client(server, disk())
+    const lastStop = { seq: 7, reason: "stopped" as const, askedBy: "user" }
+    Object.assign(server.state.thread, { lastStop })
+    await app.outbox.enqueue(write("one"))
+    await settle()
+    expect(server.texts()).toEqual([])
+    expect(app.first()).toMatchObject({ status: { type: "failed", reason: "stopped" } })
+
+    await app.outbox.retry(app.first().id, { ...shownThread, lastStop })
     await settle()
     expect(server.texts()).toEqual(["one"])
   })
@@ -490,7 +509,7 @@ describe("a thread that changed meanwhile", () => {
     await app.outbox.enqueue(write("one", { access: "supervised" }))
     await app.outbox.hold("a")
     server.state.online = true
-    await app.outbox.retry(app.first().id, "full")
+    await app.outbox.retry(app.first().id, shownThread)
     await settle()
     expect(server.texts()).toEqual([])
     expect(app.first()).toMatchObject({ status: { type: "failed", reason: "access" } })
@@ -518,7 +537,7 @@ describe("a thread that changed meanwhile", () => {
     expect(server.texts()).toEqual(["elsewhere"])
     expect(app.first()).toMatchObject({ text: "two", status: { type: "failed", reason: "stopped" } })
 
-    await app.outbox.retry(app.first().id, "full")
+    await app.outbox.retry(app.first().id, shownThread)
     await settle()
     expect(server.texts()).toEqual(["elsewhere", "two", "three"])
   })
@@ -610,7 +629,7 @@ describe("an older server", () => {
     await settle()
     expect(server.accepted).toEqual([])
     expect(app.first().status).toMatchObject({ type: "failed", reason: "archived" })
-    await app.outbox.retry(app.first().id, "full")
+    await app.outbox.retry(app.first().id, shownThread)
     await settle()
     expect(server.texts()).toEqual(["one"])
   })

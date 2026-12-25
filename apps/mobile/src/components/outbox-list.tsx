@@ -1,4 +1,3 @@
-import { accessToSend } from "@shared/accessChanges.ts"
 import { localFile, mayHaveArrived, needsChoice, type OutboxMessage } from "@shared/outbox.ts"
 import { checkoutRef, type Thread } from "@shared/domain.ts"
 import { ScrollView, StyleSheet, Text, View } from "react-native"
@@ -128,7 +127,7 @@ function OutboxRow({ message, thread, first, note }: { message: OutboxMessage; t
           {error ?? problem ?? note}
         </Text>
       </View>
-      {problem !== null && first && action("Refresh", retryLabel(message), () => outbox.retry(message.id, accessToSend(thread)))}
+      {problem !== null && first && action("Refresh", retryLabel(message), () => outbox.retry(message.id, thread))}
       {!sending && (
         <>
           {action("Pencil", copy("outbox_edit"), () => edit(message))}

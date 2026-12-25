@@ -8,6 +8,7 @@ import { type AgentEvent, unlistedModel } from "../../shared/agent.ts"
 import type { RpcRequest } from "../../shared/contract.ts"
 import type { PullRequestWatch } from "../../shared/domain.ts"
 import { seenOf } from "../../shared/outbox.ts"
+import { pressedStop } from "../../shared/threadLifecycle.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
 import { ClaudeProvider } from "../agents/claude/index.ts"
 import { CodexProvider } from "../agents/codex/index.ts"
@@ -89,7 +90,16 @@ const deliver = (
   dispatch(
     {
       method: "threads.deliver",
-      payload: { attachments: [], files: [], steer: false, seen: null, reopen: false, access: "full", ...message },
+      payload: {
+        attachments: [],
+        files: [],
+        steer: false,
+        seen: null,
+        reopen: false,
+        access: "full",
+        stop: null,
+        ...message,
+      },
     },
     null,
   ).pipe(Effect.map((envelope) => ("error" in envelope ? envelope.error.tag : "accepted")))
@@ -333,7 +343,7 @@ layer(appAt(join(base, "hinacode.sqlite")), { excludeTestServices: true })("thre
         id: `link-${threadId}`,
         threadId,
         url: `https://github.com/acme/shop/pull/${threadId}`,
-        createdAt: new Date().toISOString(),
+        createdAt: "2026-12-01T00:00:00.000Z",
         watch: JSON.stringify({
           generation: "one",
           events: [],
@@ -434,10 +444,31 @@ layer(appAt(join(base, "hinacode.sqlite")), { excludeTestServices: true })("thre
       expect(yield* prompts(threadId)).toEqual([])
       expect(yield* lastStop(threadId)).toMatchObject({ askedBy: "user" })
 
-      expect(yield* deliver(message)).toBe("accepted")
+      expect(yield* deliver(message)).toBe("ThreadStoppedError")
+      const stop = pressedStop(yield* threads.get(threadId))
+      expect(yield* deliver({ ...message, stop })).toBe("accepted")
       yield* untilIdle(threadId)
       expect(yield* prompts(threadId)).toEqual(["Start the work"])
       expect(yield* lastStop(threadId)).toMatchObject({ reason: "finished", askedBy: null })
+    }),
+  )
+
+  it.effect("asks before a message written before Stop starts the thread again", () =>
+    Effect.gen(function* () {
+      const threadId = yield* newThread
+      const read = Threads.use((threads) => threads.get(threadId))
+      yield* deliver({ id: "stop-other-1", threadId, text: KEEP_WORKING })
+      const written = { id: "stop-other-2", threadId, text: "Written on the phone" }
+      yield* pressStop(threadId)
+      yield* untilIdle(threadId)
+      expect(yield* deliver(written)).toBe("ThreadStoppedError")
+      expect(yield* deliver({ ...written, reopen: true })).toBe("ThreadStoppedError")
+      expect(yield* prompts(threadId)).toEqual([KEEP_WORKING])
+
+      expect(yield* deliver({ ...written, stop: pressedStop(yield* read) })).toBe("accepted")
+      yield* untilIdle(threadId)
+      expect(yield* prompts(threadId)).toEqual([KEEP_WORKING, "Written on the phone"])
+      expect(yield* deliver({ id: "stop-other-3", threadId, text: "Later" })).toBe("accepted")
     }),
   )
 

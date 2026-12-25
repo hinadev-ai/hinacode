@@ -303,6 +303,7 @@ const queue = (text: string) =>
     seen: null,
     reopen: false,
     access: "full",
+    stop: null,
   })
 
 test("a thread that is not listed offers Remove but not Edit", async () => {
@@ -368,7 +369,19 @@ test("Edit says that the files are kept only until the app closes", async () => 
     seen: null,
     reopen: false,
     access: "full",
+    stop: null,
   })
   await userEvent.click(waiting.getByRole("button", { name: "Edit in the composer" }))
   await expect.element(page.getByText("The files in this message are kept only until you close the app.")).toBeVisible()
+})
+
+test("Stop is offered while a message to another machine is being delivered", async () => {
+  await open()
+  let release = () => {}
+  answer = () => new Promise((resolve) => (release = () => resolve({ result: null })))
+  connect("connected")
+  await queue("slow start")
+  await expect.element(page.getByRole("button", { name: "Stop" })).toBeVisible()
+  release()
+  await expect.element(page.getByRole("button", { name: "Stop" })).not.toBeInTheDocument()
 })

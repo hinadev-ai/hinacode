@@ -34,6 +34,7 @@ const message = (id: string): Omit<OutboxMessage, "seq"> => ({
   seen: null,
   reopen: false,
   access: "full",
+  stop: null,
   status: { type: "waiting" },
 })
 

@@ -10,6 +10,7 @@ import { compactMessage, previewTranscriptMessage, transcriptPage } from "../sha
 import { compactSubagentWork, previewSubagentWork } from "../shared/subagents.ts"
 import { currentTodos } from "../shared/todos.ts"
 import { isSwitchedOff, isWiderAccess } from "../shared/domain.ts"
+import { stoppedSince } from "../shared/threadLifecycle.ts"
 import type {
   NativeNotification,
   NotificationPermission,
@@ -45,6 +46,7 @@ import {
   ThreadAccessError,
   ThreadArchivedError,
   ThreadResetError,
+  ThreadStoppedError,
   UnknownRootError,
 } from "./services/errors.ts"
 import { Messages } from "./services/Messages.ts"
@@ -301,10 +303,12 @@ const acceptMessage = (message: RpcRequest<"threads.deliver">) =>
     const messages = yield* Messages
     const threads = yield* Threads
     const refusal = Effect.gen(function* () {
-      const { status, accessMode } = yield* threads.get(threadId)
+      const thread = yield* threads.get(threadId)
+      const { status, accessMode } = thread
       if (!message.reopen && status === "archived") return new ThreadArchivedError({ id: threadId })
       if (!message.reopen && seen !== null && !(yield* messages.hasUpTo(threadId, seen)))
         return new ThreadResetError({ id: threadId })
+      if (stoppedSince(thread, message.stop)) return new ThreadStoppedError({ id: threadId })
       return isWiderAccess(accessMode, message.access) ? new ThreadAccessError({ id: threadId }) : null
     })
     const refused = yield* refusal

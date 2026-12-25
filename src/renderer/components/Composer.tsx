@@ -32,6 +32,7 @@ import {
   toCheckoutTarget,
 } from "../../shared/domain.ts"
 import { accessToSend } from "../../shared/accessChanges.ts"
+import { pressedStop } from "../../shared/threadLifecycle.ts"
 import { isLocalFile, OUTBOX_MAX_FILE_BYTES, OutboxFilesTooLargeError, seenOf } from "../../shared/outbox.ts"
 import { providerInfo } from "../../shared/providers.ts"
 import type { Artifact } from "../../shared/artifact.ts"
@@ -61,7 +62,7 @@ import { useIsChat } from "../lib/useIsChat.ts"
 import { m } from "../paraglide/messages.js"
 import { type Draft, emptyDraft, useDrafts } from "../stores/drafts.ts"
 import { placeDraft } from "../lib/startThread.ts"
-import { isMachineReachable, outbox } from "../stores/outbox.ts"
+import { isMachineReachable, outbox, useOutbox } from "../stores/outbox.ts"
 import { trackSend } from "../stores/sending.ts"
 import { useMessages } from "../stores/messages.ts"
 import { useTerminals } from "../stores/terminals.ts"
@@ -257,7 +258,10 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
             : m.thread_composer_placeholder()
   const modifierHeld = useModifierHeld()
   const clickDelivery: Delivery = modifierHeld && steers ? "steer" : "queue"
-  const canStop = (busy || isSending) && !isPlacing
+  const isDelivering = useOutbox(({ messages, sending }) =>
+    messages.some(({ id, threadId }) => threadId === thread.id && sending.has(id)),
+  )
+  const canStop = (busy || isSending || isDelivering) && !isPlacing
   const sendMode: SendGlyphMode = !canStop ? "send" : hasDraft ? clickDelivery : "stop"
 
   const sendToMachine = (machine: string, sent: Draft, text: string, delivery: Delivery) => {
@@ -275,6 +279,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
           seen: seenOf(thread),
           reopen: thread.status === "archived",
           access: accessToSend(thread),
+          stop: pressedStop(thread),
         })
         useDrafts.getState().clearSent(thread.id, sent)
         dropLocalFiles(sent.attachments)

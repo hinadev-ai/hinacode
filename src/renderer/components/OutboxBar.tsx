@@ -2,7 +2,6 @@ import { useState } from "react"
 import { toast } from "sonner"
 import { useShallow } from "zustand/react/shallow"
 import { ClockIcon, CloseIcon, PencilIcon, RefreshIcon } from "@hinacode/icons"
-import { accessToSend } from "../../shared/accessChanges.ts"
 import { checkoutRef } from "../../shared/domain.ts"
 import { mayHaveArrived, needsChoice, type OutboxMessage } from "../../shared/outbox.ts"
 import { environmentName, isStale, useClouds } from "../lib/environments.ts"
@@ -49,11 +48,6 @@ const hasDraft = (threadId: string) => {
     draft !== undefined &&
     (draft.text.trim() !== "" || draft.attachments.length + draft.comments.length + draft.quotes.length > 0)
   )
-}
-
-const shownAccess = (threadId: string) => {
-  const thread = selectThread(threadId)(useThreads.getState())
-  return thread && accessToSend(thread)
 }
 
 const take = async (id: string) => {
@@ -123,7 +117,7 @@ export function OutboxBar({
                     <QueueAction
                       icon={RefreshIcon}
                       label={retryLabel(message)}
-                      action={reporting(() => outbox.retry(message.id, shownAccess(threadId)))}
+                      action={reporting(() => outbox.retry(message.id, selectThread(threadId)(useThreads.getState())))}
                     />
                   )}
                   {!sending.has(message.id) && (

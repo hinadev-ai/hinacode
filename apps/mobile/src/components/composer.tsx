@@ -10,6 +10,7 @@ import {
 import { completionAt, type Suggestion, suggestionsFor } from "@shared/composerSyntax.ts"
 import { isThreadBusy, type Settings, type Thread, toCheckoutTarget } from "@shared/domain.ts"
 import { accessToSend } from "@shared/accessChanges.ts"
+import { pressedStop } from "@shared/threadLifecycle.ts"
 import { type NewOutboxMessage, OUTBOX_MAX_FILE_BYTES, OutboxFilesTooLargeError, seenOf } from "@shared/outbox.ts"
 import { type AccountOption, accountOptions, formatResetIn } from "@shared/planLimits.ts"
 import { providerInfo } from "@shared/providers.ts"
@@ -247,6 +248,7 @@ export function Composer({ thread }: { thread: Thread }) {
       seen: seenOf(thread),
       reopen: thread.status === "archived",
       access: accessToSend(thread),
+      stop: pressedStop(thread),
     }
     setError(null)
     saving.current.add(thread.id)

@@ -58,6 +58,14 @@ export class ThreadAccessError extends Schema.TaggedError<ThreadAccessError>()("
   }
 }
 
+export class ThreadStoppedError extends Schema.TaggedError<ThreadStoppedError>()("ThreadStoppedError", {
+  id: Schema.String,
+}) {
+  override get message(): string {
+    return "This thread was stopped after the message was written"
+  }
+}
+
 export class ThreadResetError extends Schema.TaggedError<ThreadResetError>()("ThreadResetError", {
   id: Schema.String,
 }) {

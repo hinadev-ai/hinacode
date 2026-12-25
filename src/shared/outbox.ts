@@ -7,6 +7,8 @@ import {
   type Thread,
   type WorkspaceChoice,
 } from "./domain.ts"
+import { accessToSend } from "./accessChanges.ts"
+import { pressedStop, stoppedSince } from "./threadLifecycle.ts"
 
 export const OUTBOX_MAX_FILE_BYTES = 10 * 1024 * 1024
 const MIN_RETRY_MS = 1_000
@@ -43,12 +45,23 @@ export interface OutboxMessage {
   readonly seen: string | null
   readonly reopen: boolean
   readonly access: AccessMode
+  readonly stop: number | null
   readonly status: OutboxStatus
 }
 
 export type NewOutboxMessage = Pick<
   OutboxMessage,
-  "machine" | "threadId" | "text" | "attachments" | "files" | "workspace" | "steer" | "seen" | "reopen" | "access"
+  | "machine"
+  | "threadId"
+  | "text"
+  | "attachments"
+  | "files"
+  | "workspace"
+  | "steer"
+  | "seen"
+  | "reopen"
+  | "access"
+  | "stop"
 >
 
 export interface OutboxStore {
@@ -133,6 +146,7 @@ const failureOf = (tag: string, message: string): OutboxFailure => {
   if (tag === "ThreadArchivedError") return "archived"
   if (tag === "ThreadResetError") return "reset"
   if (tag === "ThreadAccessError") return "access"
+  if (tag === "ThreadStoppedError") return "stopped"
   return tag === "NotFoundError" && message.startsWith("No thread ") ? "gone" : "refused"
 }
 
@@ -219,7 +233,7 @@ export class Outbox {
     await this.refresh()
   }
 
-  async retry(id: string, access: AccessMode | undefined) {
+  async retry(id: string, shown: Pick<Thread, "id" | "accessMode" | "lastStop"> | undefined) {
     let retried: OutboxMessage | null = null
     await this.options.store.change(id, (message) => {
       if (!needsChoice(message)) return message
@@ -229,7 +243,8 @@ export class Outbox {
       return {
         ...message,
         reopen: changed || message.reopen,
-        access: status.type === "failed" && status.reason === "access" ? (access ?? message.access) : message.access,
+        access: status.type === "failed" && status.reason === "access" && shown ? accessToSend(shown) : message.access,
+        stop: shown ? pressedStop(shown) : message.stop,
         status: beforeFailure(message),
       }
     })
@@ -295,7 +310,11 @@ export class Outbox {
         if (outcome.type === "stop") return
         this.forgetRetry(key)
         if (outcome.type === "sent") await this.forgetSent(claimed.id)
-        else await this.options.store.change(claimed.id, (message) => ({ ...message, status: outcome }))
+        else
+          await this.options.store.change(claimed.id, (message) => ({
+            ...message,
+            status: isStopped(message) ? { ...message.status, attempted: false } : outcome,
+          }))
       } finally {
         this.sending.delete(head.id)
         await this.refresh()
@@ -342,12 +361,24 @@ export class Outbox {
   }
 
   private async deliver(message: OutboxMessage, attempted: boolean): Promise<Outcome> {
-    const { id, machine, threadId, text, attachments, files, workspace, steer, seen, reopen, access } = message
+    const { id, machine, threadId, text, attachments, files, workspace, steer, seen, reopen, access, stop } = message
     try {
       await this.options.call(
         machine,
         "threads.deliver",
-        { id, threadId, text, attachments, files, workspace: workspace ?? undefined, steer, seen, reopen, access },
+        {
+          id,
+          threadId,
+          text,
+          attachments,
+          files,
+          workspace: workspace ?? undefined,
+          steer,
+          seen,
+          reopen,
+          access,
+          stop,
+        },
         threadId,
       )
       return { type: "sent" }
@@ -373,6 +404,7 @@ export class Outbox {
         if (thread.status === "archived") return failed("archived")
         if (message.seen !== null && seenOf(thread) === null) return failed("reset")
       }
+      if (stoppedSince(thread, message.stop)) return failed("stopped")
       if (isWiderAccess(thread.accessMode, message.access)) return failed("access")
       for (const source of message.files)
         attachments.push(await call(machine, "attachments.stage", { threadId, source }, threadId))

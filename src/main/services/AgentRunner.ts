@@ -1657,9 +1657,11 @@ const make = Effect.gen(function* () {
       const release = (started: boolean) =>
         Effect.gen(function* () {
           if (!started && pending.askedBy !== undefined) {
-            yield* threads
-              .stopBeforeStart(threadId, pending.askedBy)
-              .pipe(Effect.catch((error) => Effect.logWarning("could not save a pressed Stop", threadId, error)))
+            yield* threads.stopBeforeStart(threadId, pending.askedBy).pipe(
+              Effect.andThen(threads.get(threadId)),
+              Effect.flatMap((thread) => push.publish({ type: "thread.updated", thread })),
+              Effect.catch((error) => Effect.logWarning("could not save a pressed Stop", threadId, error)),
+            )
           }
           if (pendingSends.get(threadId) === pending) pendingSends.delete(threadId)
           if (options.scheduledId !== undefined) pendingScheduledSends.delete(options.scheduledId)
