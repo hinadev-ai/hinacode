@@ -2,7 +2,7 @@ import type { Thread, ThreadStatus } from "@shared/domain.ts"
 import type { Outcome, PullRequestAttention } from "@shared/threadStatus.ts"
 import { describe, expect, it } from "vitest"
 import type { RequestKind } from "./home-summary"
-import { byAttention, type RowSignals, rowStatus } from "./row-reason"
+import { type RowSignals, rowStatus } from "./row-reason"
 
 const thread = (id: string, status: ThreadStatus) => ({ id, status }) as Thread
 
@@ -55,29 +55,5 @@ describe("rowStatus", () => {
     expect(reason("idle", { unseen: { t: "completed" } })).toBeUndefined()
     expect(reason("running", { attentions: { t: "checksFailing" } })).toBeUndefined()
     expect(reason("archived", { attentions: { t: "checksFailing" } })).toBeUndefined()
-  })
-})
-
-describe("byAttention", () => {
-  it("lists threads that need the user, then running ones, and keeps the given order within each", () => {
-    const threads = [
-      thread("run a", "running"),
-      thread("finished", "idle"),
-      thread("limited", "limited"),
-      thread("run b", "running"),
-      thread("checks", "idle"),
-      thread("resting", "idle"),
-      thread("asks", "awaiting_approval"),
-    ]
-    const known = signals({ attentions: { checks: "checksFailing" }, unseen: { finished: "completed" } })
-    expect(byAttention(threads, known).map(({ id }) => id)).toEqual([
-      "limited",
-      "checks",
-      "asks",
-      "run a",
-      "run b",
-      "finished",
-      "resting",
-    ])
   })
 })

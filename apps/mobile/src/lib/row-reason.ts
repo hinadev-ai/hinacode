@@ -62,14 +62,3 @@ export function rowStatus(thread: Thread, { requests, unseen, attentions }: RowS
   const state = rowState(status, PHONE_RECEIVES_BACKGROUND_TASKS, unseen[thread.id], attention)
   return { state, reason: rowReason(state, request, attention) }
 }
-
-const attentionRank = ({ state, reason }: RowStatus) => {
-  if (reason !== null) return 0
-  return rowEmphasis[state] === "working" ? 1 : 2
-}
-
-export const byAttention = (threads: readonly Thread[], signals: RowSignals) =>
-  threads
-    .map((thread) => ({ thread, rank: attentionRank(rowStatus(thread, signals)) }))
-    .sort((a, b) => a.rank - b.rank)
-    .map(({ thread }) => thread)

@@ -11,7 +11,17 @@ import { resetHasPassed, type UsageLimit } from "@shared/limits.ts"
 import { answerText } from "@shared/questions.ts"
 import { router } from "expo-router"
 import { type ReactNode, useRef, useState } from "react"
-import { Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, TextInput, View } from "react-native"
+import {
+  Platform,
+  Pressable,
+  ScrollView,
+  type ScrollViewInstance,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type ViewProps,
+} from "react-native"
 import { Icon } from "@/components/icon"
 import { Disclosure, FadeIn, PressableScale, Rotate } from "@/components/motion"
 import { Button, CopyButton } from "@/components/ui"
@@ -55,10 +65,13 @@ export function useAction() {
   return { busy, error, run }
 }
 
-function ResolvableCard({ children }: { children: ReactNode }) {
+export function CardShell({ children, ...props }: Omit<ViewProps, "style">) {
+  const theme = useTheme()
   return (
     <motion.View {...rise} exit={{ opacity: 0, transition: { duration: duration.fast } }} layout>
-      {children}
+      <View {...props} style={[styles.card, { borderColor: theme.border, backgroundColor: theme.card }]}>
+        {children}
+      </View>
     </motion.View>
   )
 }
@@ -70,7 +83,6 @@ function Ticket({
   accessibilityLabel,
   accessibilityRole,
   since,
-  ageBar = true,
   header,
   children,
 }: {
@@ -78,31 +90,26 @@ function Ticket({
   accessibilityLabel?: string
   accessibilityRole?: "summary"
   since?: string
-  ageBar?: boolean
   header?: ReactNode
   children: ReactNode
 }) {
+  return (
+    <CardShell testID={testID} accessibilityLabel={accessibilityLabel} accessibilityRole={accessibilityRole}>
+      {since !== undefined && <AgeBar since={since} />}
+      {header}
+      <View style={styles.body}>{children}</View>
+    </CardShell>
+  )
+}
+
+function AgeBar({ since }: { since: string }) {
   const theme = useTheme()
-  const now = useNow()
-  const waited = since === undefined ? AGE_FULL_MS : now - Date.parse(since)
+  const waited = useNow() - Date.parse(since)
   const filled = Math.min(1, Math.max(0, waited / AGE_FULL_MS))
   return (
-    <ResolvableCard>
-      <View
-        testID={testID}
-        accessibilityLabel={accessibilityLabel}
-        accessibilityRole={accessibilityRole}
-        style={[styles.card, { borderColor: theme.border, backgroundColor: theme.card }]}
-      >
-        {ageBar && (
-          <View style={[styles.ageBar, { backgroundColor: theme.surface }]}>
-            <View style={[styles.ageFill, { width: `${filled * 100}%`, backgroundColor: theme.attention }]} />
-          </View>
-        )}
-        {header !== undefined && <View style={styles.header}>{header}</View>}
-        <View style={styles.body}>{children}</View>
-      </View>
-    </ResolvableCard>
+    <View style={[styles.ageBar, { backgroundColor: theme.surface }]}>
+      <View style={[styles.ageFill, { width: `${filled * 100}%`, backgroundColor: theme.attention }]} />
+    </View>
   )
 }
 
@@ -157,7 +164,7 @@ export function ApprovalCard({
     >
       <TicketHead
         label={command ? copy("mobile_chat_wants_to_run") : request.title}
-        since={header === undefined ? since : undefined}
+        since={since}
       />
       {shown.note !== "" && <Text style={[styles.cardNote, { color: theme.textMuted }]}>{shown.note}</Text>}
       {block !== "" && (
@@ -256,7 +263,7 @@ export function SecretCard({ request, header, since }: { request: SecretRequest;
   }
   return (
     <Ticket testID="secret-card" since={since} header={header}>
-      <TicketHead label={copy("mobile_chat_needs_secret")} since={header === undefined ? since : undefined} />
+      <TicketHead label={copy("mobile_chat_needs_secret")} since={since} />
       <Text selectable style={[styles.cardBody, { color: theme.text }]}>
         {request.description}
       </Text>
@@ -323,7 +330,7 @@ export function VmHandOverCard({ threadId, request }: { threadId: string; reques
   const theme = useTheme()
   const served = useVmScreenServed(threadId)
   return (
-    <Ticket testID="vm-hand-over" accessibilityRole="summary" ageBar={false}>
+    <Ticket testID="vm-hand-over" accessibilityRole="summary">
       <View style={styles.cardHeading}>
         <Icon name="Computer" size={16} color={theme.attention} />
         <Text
@@ -367,7 +374,7 @@ export function UsageLimitCallout({ thread, limit }: { thread: Thread; limit: Us
   const setAutoResume = (enabled: boolean) =>
     void run(async () => useThreads.getState().upsert(await call("threads.resumeAtReset", { id: thread.id, enabled })))
   return (
-    <Ticket testID="usage-limit" accessibilityRole="summary" ageBar={false}>
+    <Ticket testID="usage-limit" accessibilityRole="summary">
       <View style={styles.cardHeading}>
         <Icon name="Warning" size={16} color={theme.attention} />
         <Text
@@ -408,11 +415,11 @@ export function UsageLimitCallout({ thread, limit }: { thread: Thread; limit: Us
   )
 }
 
-export function InterruptedCallout({ thread, header }: { thread: Thread; header?: ReactNode }) {
+export function InterruptedCallout({ thread }: { thread: Thread }) {
   const theme = useTheme()
   const { busy, error, run } = useAction()
   return (
-    <Ticket testID="interrupted" accessibilityRole="summary" ageBar={false} header={header}>
+    <Ticket testID="interrupted" accessibilityRole="summary">
       <View style={styles.cardHeading}>
         <Icon name="StopCircle" size={16} color={theme.attention} />
         <Text
@@ -448,7 +455,7 @@ export function SetupFailedCallout({ worktree }: { worktree: Worktree }) {
   const tail = logTail(worktree.setupLog, SETUP_TAIL_LINES, SETUP_TAIL_CHARS)
   const retry = () => void run(() => call("worktrees.retrySetup", { id: worktree.id }))
   return (
-    <Ticket testID="setup-failed" accessibilityRole="summary" ageBar={false}>
+    <Ticket testID="setup-failed" accessibilityRole="summary">
       <View style={styles.cardHeading}>
         <Icon name="Warning" size={16} color={theme.danger} />
         <Text accessibilityRole="header" {...subheading} style={[styles.headLabel, styles.shrink, { color: theme.danger }]}>
@@ -603,7 +610,7 @@ function QuestionCard({
       <TicketHead
         label={copy("mobile_chat_has_question")}
         note={single ? undefined : copy("mobile_chat_question_step", { current: String(step + 1), total: String(total) })}
-        since={header === undefined ? since : undefined}
+        since={since}
       />
       {question !== undefined && (
         <FadeIn key={question.id} style={styles.question}>
@@ -775,7 +782,6 @@ const styles = StyleSheet.create({
   },
   ageBar: { height: 4 },
   ageFill: { height: "100%" },
-  header: { paddingHorizontal: CARD_PADDING, paddingTop: CARD_PADDING },
   body: { padding: CARD_PADDING, gap: 12 },
   head: { flexDirection: "row", alignItems: "center", gap: 8 },
   headLabel: { flexShrink: 1, minWidth: 0, fontSize: 16, fontWeight: "600" },
