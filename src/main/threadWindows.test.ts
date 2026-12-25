@@ -90,3 +90,12 @@ test("a missing or damaged save restores nothing", () => {
   expect(parseSavedThreadWindows("")).toStrictEqual([])
   expect(parseSavedThreadWindows('[{"threadId":1}]')).toStrictEqual([])
 })
+
+test("finds the open window of a thread, and none once it closes", () => {
+  const { registry, opened } = fakeWindows()
+  registry.open("a")
+  expect(registry.get("a")).toMatchObject({ threadId: "a" })
+  expect(registry.get("b")).toBeUndefined()
+  opened[0]?.close()
+  expect(registry.get("a")).toBeUndefined()
+})

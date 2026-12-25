@@ -115,6 +115,7 @@ import {
   ThreadBusyError,
   ThreadStartedError,
   type WorktreeBusyError,
+  type WorktreesChangingError,
   type WorktreeUnreachableError,
   type BranchTakenError,
   WorkspaceSharedError,
@@ -182,6 +183,7 @@ export type SendError =
   | PullRequestElsewhereError
   | PullRequestUrlInvalidError
   | RootBusyError
+  | WorktreesChangingError
   | WorktreeUnreachableError
   | BranchTakenError
 
@@ -254,6 +256,7 @@ export class AgentRunner extends Context.Service<
       attachments: ReadonlyArray<Attachment>,
       options?: QueueOptions,
     ) => Effect.Effect<void, SendError>
+    readonly warnLowMemory: (threadId: string, availableBytes: number | null) => Effect.Effect<void>
     readonly unqueue: (
       threadId: string,
       id: string,
@@ -326,7 +329,7 @@ export class AgentRunner extends Context.Service<
       threadId: string,
       ask: { readonly title: string; readonly detail: string },
     ) => Effect.Effect<UserAnswer, AgentError | PersistenceError | NotFoundError>
-    readonly respondQuestion: (requestId: string, answers: QuestionAnswers) => Effect.Effect<void>
+    readonly respondQuestion: (requestId: string, answers: QuestionAnswers) => Effect.Effect<boolean>
     readonly requestSecret: (
       threadId: string,
       name: string,
@@ -407,6 +410,18 @@ const userMessage = (
   usage: null,
   forkPoint: null,
   ...(hasCheckpoint ? { hasCheckpoint: true } : {}),
+})
+
+const lowMemoryMessage = (threadId: string, now: string, availableBytes: number): Message => ({
+  ...openAssistantMessage(threadId, now),
+  parts: [
+    {
+      type: "text",
+      text: `This machine is low on memory, with ${(availableBytes / 1024 ** 3).toFixed(1)} GB free. This thread may be slow or get stopped.`,
+      lowMemory: { availableBytes },
+    },
+  ],
+  completedAt: now,
 })
 
 const openAssistantMessage = (threadId: string, now: string): Message => ({
@@ -622,6 +637,7 @@ const make = Effect.gen(function* () {
   const turns = yield* FiberMap.make<string>()
   const deliveries = yield* FiberMap.make<string>()
   const busyThreads = new Set<string>()
+  const lowMemoryWarnings = new Map<string, number>()
   const pendingSends = new Map<string, { readonly stop: Deferred.Deferred<void>; askedBy?: string }>()
   const pendingScheduledSends = new Map<string, Deferred.Deferred<void>>()
   const activeTurns = new Map<string, ReturnType<typeof makeTurn>>()
@@ -1565,12 +1581,15 @@ const make = Effect.gen(function* () {
               options.messageId ?? options.scheduledId,
               tree !== null,
             )
+            const availableBytes = lowMemoryWarnings.get(threadId)
+            const warning = availableBytes === undefined ? null : lowMemoryMessage(threadId, now, availableBytes)
             const assistant = openAssistantMessage(threadId, now)
             const running = yield* inTransaction(
               Effect.gen(function* () {
                 yield* messages.insert(user)
                 if (tree !== null) yield* threads.recordTurnCheckpoint({ threadId, messageId: user.id, baseTree: tree })
                 if (options.scheduledId !== undefined) yield* removeScheduled(threadId, options.scheduledId)
+                if (warning !== null) yield* messages.insert(warning)
                 yield* messages.insert(assistant)
                 const { queue } = yield* threads.get(threadId)
                 return yield* threads.update({
@@ -1581,6 +1600,8 @@ const make = Effect.gen(function* () {
               }),
             )
             yield* publishTranscript({ type: "message.created", message: user })
+            if (warning !== null) yield* publishTranscript({ type: "message.created", message: warning })
+            lowMemoryWarnings.delete(threadId)
             yield* publishTranscript({ type: "message.created", message: assistant })
             yield* push.publish({ type: "thread.updated", thread: running })
             return {
@@ -2190,6 +2211,8 @@ const make = Effect.gen(function* () {
               })
               .pipe(Effect.tap((thread) => push.publish({ type: "thread.updated", thread }))),
           )
+          const availableBytes = lowMemoryWarnings.get(threadId)
+          if (availableBytes !== undefined) for (const { id } of created) lowMemoryWarnings.set(id, availableBytes)
           return { participants: [lead, ...created], workspace: raceWorkspace }
         }),
       )
@@ -2531,6 +2554,11 @@ const make = Effect.gen(function* () {
     send,
     queue: (threadId, text, attachments, options) =>
       Effect.andThen(options?.fromUser ? liftStop(threadId) : Effect.void, queue(threadId, text, attachments, options)),
+    warnLowMemory: (threadId, availableBytes) =>
+      Effect.sync(() => {
+        if (availableBytes === null) lowMemoryWarnings.delete(threadId)
+        else lowMemoryWarnings.set(threadId, availableBytes)
+      }),
     unqueue,
     schedule,
     reschedule,
@@ -2573,7 +2601,7 @@ const make = Effect.gen(function* () {
     respondQuestion: (requestId, answers) =>
       Effect.suspend(() => {
         const request = questions.get(requestId)
-        if (request === undefined) return Effect.void
+        if (request === undefined) return Effect.succeed(false)
         return providers[request.provider].respondQuestion(requestId, answers)
       }),
     requestSecret,

@@ -51,6 +51,7 @@ import {
   persistence,
   PullRequestElsewhereError,
   type RootBusyError,
+  type WorktreesChangingError,
   type WorktreeUnreachableError,
   BotChatPendingError,
   ThreadBusyError,
@@ -183,7 +184,9 @@ export class Threads extends Context.Service<
     readonly setRaceId: (id: string, raceId: string | null) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly onAccount: (accountId: string) => Effect.Effect<ReadonlyArray<Thread>, PersistenceError>
     readonly get: (id: string) => Effect.Effect<Thread, PersistenceError | NotFoundError>
-    readonly create: (input: CreateThread) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError>
+    readonly create: (
+      input: CreateThread,
+    ) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError | WorktreesChangingError>
     readonly askStop: (
       id: string,
       by: string,
@@ -196,7 +199,10 @@ export class Threads extends Context.Service<
     readonly fork: (
       threadId: string,
       messageId?: string,
-    ) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError | PlatformError.PlatformError>
+    ) => Effect.Effect<
+      Thread,
+      PersistenceError | NotFoundError | CommandError | WorktreesChangingError | PlatformError.PlatformError
+    >
     readonly sidechat: (threadId: string) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly sidechatOf: (threadId: string) => Effect.Effect<Option.Option<Thread>, PersistenceError>
     readonly rebaseSidechat: (
@@ -208,12 +214,14 @@ export class Threads extends Context.Service<
       id: string,
     ) => Effect.Effect<ReadonlyArray<string>, PersistenceError | NotFoundError | FolderMissingError | CommandError>
     readonly started: (id: string) => Effect.Effect<boolean, PersistenceError>
-    readonly draft: (input: DraftThread) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError>
+    readonly draft: (
+      input: DraftThread,
+    ) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError | WorktreesChangingError>
     readonly whilePlacing: <A, E, R>(id: string, effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
     readonly latestActive: (projectId: string) => Effect.Effect<Option.Option<Thread>, PersistenceError>
     readonly latestActiveOrDraft: (
       input: DraftThread,
-    ) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError>
+    ) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError | WorktreesChangingError>
     readonly promoteDraft: (id: string) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly prepareWorkspace: (
       id: string,
@@ -228,6 +236,7 @@ export class Threads extends Context.Service<
       | Schema.SchemaError
       | PullRequestElsewhereError
       | RootBusyError
+      | WorktreesChangingError
       | WorktreeUnreachableError
     >
     readonly archive: (id: string, options?: ArchiveOptions) => Effect.Effect<Thread, ArchiveError>

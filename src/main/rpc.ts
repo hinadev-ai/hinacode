@@ -39,6 +39,8 @@ import { ArtifactInspector } from "./services/ArtifactInspector.ts"
 import { Artifacts } from "./services/Artifacts.ts"
 import { Attachments } from "./services/Attachments.ts"
 import { Browser } from "./services/Browser.ts"
+import { FileReceiver } from "./services/FileReceiver.ts"
+import { FileSender } from "./services/FileSender.ts"
 import { NotFoundError, UnknownRootError } from "./services/errors.ts"
 import { ClientSettings } from "./services/ClientSettings.ts"
 import { Placement } from "./services/sandboxes/Placement.ts"
@@ -123,6 +125,8 @@ export type AppServices =
   | SourceControl
   | Linear
   | Files
+  | FileReceiver
+  | FileSender
   | Favicons
   | Updates
   | RemoteAccess
@@ -231,6 +235,13 @@ const admit = (threadId: string, by: string | undefined) =>
 
 const messageIdFrom = (by: string | undefined) => (by === undefined ? userMessageId : Effect.succeed(undefined))
 
+const warnBeforeFirstTurn = (thread: Thread) =>
+  Effect.gen(function* () {
+    if (thread.sideOf !== null || (yield* Threads.use((threads) => threads.started(thread.id)))) return
+    const lowMemory = yield* Placement.use((placement) => placement.lowMemoryAtSend(thread))
+    yield* AgentRunner.use((runner) => runner.warnLowMemory(thread.id, lowMemory))
+  })
+
 const knownRoot = (root: string) =>
   Effect.gen(function* () {
     const projects = yield* Projects.use((service) => service.list)
@@ -323,7 +334,6 @@ const handlers: Handlers = {
     projectBrief,
   }) =>
     Effect.gen(function* () {
-      yield* Placement.use((placement) => placement.requireMemory(projectId))
       const provider = chosenProvider ?? (yield* newThreadProvider)
       const defaults =
         model === undefined ? yield* newThreadOptions(provider) : { model, effort: undefined, fastMode: undefined }
@@ -437,9 +447,7 @@ const handlers: Handlers = {
   "threads.reset": ({ threadId }) => AgentRunner.use((runner) => runner.reset(threadId)),
   "threads.race": (input) =>
     Threads.use((threads) => threads.get(input.threadId)).pipe(
-      Effect.flatMap((thread) =>
-        Placement.use((placement) => placement.admitDraft(thread, 1 + input.contenders.length)),
-      ),
+      Effect.flatMap(warnBeforeFirstTurn),
       Effect.andThen(AgentRunner.use((runner) => runner.race(input))),
     ),
   "threads.pickRaceWinner": ({ threadId }) => AgentRunner.use((runner) => runner.pickRaceWinner(threadId)),
@@ -615,7 +623,7 @@ const handlers: Handlers = {
   "fs.list": ({ root, path }) => Files.use((files) => files.list(root, path)),
   "fs.read": ({ root, path }) => Files.use((files) => files.read(root, path)),
   "fs.preview": ({ root, path }) => Files.use((files) => files.preview(root, path)),
-  "fs.readChunk": ({ root, path, offset }) => Files.use((files) => files.readChunk(root, path, offset)),
+  "fs.readChunk": ({ root, path, offset, length }) => Files.use((files) => files.readChunk(root, path, offset, length)),
   "fs.write": ({ root, path, content, expected }) => Files.use((files) => files.write(root, path, content, expected)),
   "fs.create": ({ root, path, kind }) => Files.use((files) => files.create(root, path, kind)),
   "fs.rename": ({ root, from, to }) => Files.use((files) => files.rename(root, from, to)),
@@ -646,7 +654,7 @@ const handlers: Handlers = {
       const messageId = yield* messageIdFrom(by)
       const remember = yield* rememberWorkspaceMode(threadId, workspace?.mode ?? "local")
       const current = yield* Threads.use((threads) => threads.get(threadId))
-      yield* Placement.use((placement) => placement.admitDraft(current))
+      yield* warnBeforeFirstTurn(current)
       if (current.status === "archived") {
         const thread = yield* Threads.use((threads) => threads.unarchive(threadId))
         yield* Events.use((events) => events.publish({ type: "thread.updated", thread }))
@@ -659,6 +667,7 @@ const handlers: Handlers = {
     Effect.gen(function* () {
       yield* admit(threadId, by)
       const messageId = yield* messageIdFrom(by)
+      yield* warnBeforeFirstTurn(yield* Threads.use((threads) => threads.get(threadId)))
       yield* AgentRunner.use((runner) => runner.steer(threadId, text, attachments, messageId))
     }),
   "threads.queue": ({ threadId, text, attachments = [], by }) =>
@@ -683,7 +692,9 @@ const handlers: Handlers = {
   "approvals.respond": ({ requestId, decision, note }) =>
     AgentRunner.use((runner) => runner.respondApproval(requestId, decision, note)),
   "questions.respond": ({ requestId, answers }) =>
-    AgentRunner.use((runner) => runner.respondQuestion(requestId, answers)),
+    AgentRunner.use((runner) => runner.respondQuestion(requestId, answers)).pipe(
+      Effect.map((delivered) => (delivered ? undefined : ("stale" as const))),
+    ),
   "secrets.respond": ({ requestId, value }) => AgentRunner.use((runner) => runner.respondSecret(requestId, value)),
   "secrets.attach": ({ threadId, name, value }) =>
     AgentRunner.use((runner) => runner.saveSecret(threadId, name, value)),
@@ -835,6 +846,16 @@ const handlers: Handlers = {
   "attachments.stage": ({ threadId, source }) => Attachments.use((attachments) => attachments.stage(threadId, source)),
   "attachments.read": ({ path }) => Attachments.use((attachments) => attachments.read(path)),
   "dialog.pickFiles": (_, desktop) => desktop?.pickFiles ?? Effect.succeed([]),
+
+  "files.receive.begin": (input) => FileReceiver.use((receiver) => receiver.begin(input)),
+  "files.receive.chunk": (input) => FileReceiver.use((receiver) => receiver.chunk(input)),
+  "files.receive.end": (input) => FileReceiver.use((receiver) => receiver.end(input)),
+  "files.receive.cancel": ({ id }) => FileReceiver.use((receiver) => receiver.cancel(id)),
+  "fileTransfers.list": () => FileSender.use((sender) => sender.list),
+  "fileTransfers.start": (input) => FileSender.use((sender) => sender.start(input)),
+  "fileTransfers.retry": ({ id }) => FileSender.use((sender) => sender.retry(id)),
+  "fileTransfers.cancel": ({ id }) => FileSender.use((sender) => sender.cancel(id)),
+  "fileTransfers.dismiss": ({ id }) => FileSender.use((sender) => sender.dismiss(id)),
 
   "routines.list": () => Routines.use((routines) => routines.list),
   "bots.connectors": ({ projectId }) => BotConnectors.use((connectors) => connectors.list(projectId)),

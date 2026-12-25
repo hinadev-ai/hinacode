@@ -4,6 +4,7 @@ import { defaultClientSettings } from "../../src/shared/domain.ts"
 import type { HinacodeApp as App } from "../support/app.ts"
 import { Given, Then, When } from "../support/fixtures.ts"
 import { rpc } from "../support/rpc.ts"
+import { composerText } from "../support/ui.ts"
 
 interface Captured {
   readonly title: string
@@ -108,6 +109,26 @@ When("I click the notification for {string}", async ({ app, names }, title: stri
     notification?.dispatchEvent(new Event("click"))
   }, names.of(title))
   await app.clickNativeNotification(names.of(title))
+})
+
+Given("the app keeps running without a window", ({ $test }) => {
+  $test.skip(process.platform !== "darwin", "Only macOS keeps the app running and takes inline replies")
+})
+
+When("I close every window", async ({ app }) => {
+  await app.closeWindows()
+})
+
+When("I reply {string} to the notification for {string}", async ({ app, names }, reply: string, title: string) => {
+  await app.replyOpeningWindow(names.of(title), reply)
+})
+
+Then("the composer holds {string}", async ({ app }, text: string) => {
+  await expect.poll(() => composerText(app.page.getByLabel("Message", { exact: true }))).toBe(text)
+})
+
+Then("a desktop notification for {string} was shown", async ({ app, names }, title: string) => {
+  await expect.poll(() => app.nativeNotifications()).toContainEqual(expect.objectContaining({ title: names.of(title) }))
 })
 
 When("I turn off the setting {string}", async ({ app }, label: string) => {

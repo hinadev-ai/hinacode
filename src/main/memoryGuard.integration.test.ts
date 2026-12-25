@@ -15,6 +15,7 @@ import {
   readPhysicalMemory,
   readProcesses,
   STALL_HOLD_MS,
+  STALL_FADE_MS,
   STALL_LIMIT_PERCENT,
   STOP_SETTLE_LIMIT_MS,
 } from "./memoryGuard.ts"
@@ -210,6 +211,7 @@ const guarded = (reading: MemoryReading, abort: (threadId: string) => Effect.Eff
   const state = {
     reading,
     reads: 0,
+    readTakes: 0,
     told: [] as Array<{ readonly threadId: string; readonly text: string; readonly priority?: string | undefined }>,
     aborted: [] as Array<{ readonly threadId: string; readonly message: string }>,
   }
@@ -227,9 +229,9 @@ const guarded = (reading: MemoryReading, abort: (threadId: string) => Effect.Eff
           abort(threadId),
         ),
     },
-    Effect.sync(() => {
+    Effect.suspend(() => {
       state.reads++
-      return state.reading
+      return Effect.succeed(state.reading).pipe(Effect.delay(state.readTakes))
     }),
   )
   const untilRead = (count: number) =>
@@ -244,8 +246,34 @@ const guarded = (reading: MemoryReading, abort: (threadId: string) => Effect.Eff
   return { state, guard, untilRead, untilTold, untilAborted }
 }
 
+const OOMD_LIMIT_PERCENT = 60
+const OOMD_HOLD_SECONDS = 10
+
+const pressureOf = (stallEndsAt: () => number, firstUpdate: number) => {
+  const averages = [0]
+  return (second: number) => {
+    const updates = Math.max(0, Math.floor((second - firstUpdate) / 2) + 1)
+    while (averages.length <= updates) {
+      const until = firstUpdate + (averages.length - 1) * 2
+      const stalled = Math.max(0, Math.min(until, stallEndsAt()) - Math.max(0, until - 2)) / 2
+      averages.push(averages.at(-1)! * Math.exp(-0.2) + 100 * stalled * (1 - Math.exp(-0.2)))
+    }
+    return averages[updates]!
+  }
+}
+
+const oomdKills = (pressure: (second: number) => number) => {
+  let above = 0
+  for (let second = 0; second < 60; second++) {
+    above = pressure(second) > OOMD_LIMIT_PERCENT ? above + 1 : 0
+    if (above > OOMD_HOLD_SECONDS) return true
+  }
+  return false
+}
+
 const RELIEF_CHECKS = KILL_RELIEF_MS / 1000
 const HOLD_CHECKS = STALL_HOLD_MS / 1000
+const FADE_CHECKS = STALL_FADE_MS / 1000
 
 describe.runIf(process.platform === "linux")("memoryGuard", () => {
   it.effect("kills only the largest process of the heaviest thread, and tells its agent why", () =>
@@ -265,7 +293,7 @@ describe.runIf(process.platform === "linux")("memoryGuard", () => {
       yield* untilRead(1)
       yield* untilTold(1)
       state.reading = { stalledPercent: 0, freeBytes: 200 * MIB, capacityBytes: 512 * MIB }
-      yield* untilRead(1 + RELIEF_CHECKS + HOLD_CHECKS)
+      yield* untilRead(1 + RELIEF_CHECKS + FADE_CHECKS)
 
       expect(state.told).toStrictEqual([
         {
@@ -342,6 +370,137 @@ describe.runIf(process.platform === "linux")("memoryGuard", () => {
     }).pipe(Effect.scoped),
   )
 
+  it.effect.each([0.5, 1, 1.5, 2])(
+    "finishes both steps of a sudden full stall before systemd-oomd acts, with pressure first updated at %s s",
+    (firstUpdate) =>
+      Effect.gen(function* () {
+        const agents = yield* Effect.promise(() => Promise.all([startAgent(100 * MIB), startAgent(160 * MIB)]))
+        const unregister = agents.map((agent, index) => registerAgentPid(`t${index}`, () => agent.process.pid))
+        const { state, guard, untilRead, untilTold, untilAborted } = guarded({
+          stalledPercent: 0,
+          freeBytes: 100 * MIB,
+          capacityBytes: 400 * MIB,
+        })
+        const unrelieved = pressureOf(() => Infinity, firstUpdate)
+        const advance = Effect.suspend(() => {
+          state.reading = { ...state.reading, stalledPercent: unrelieved(state.reads) }
+          return untilRead(state.reads + 1)
+        })
+
+        yield* guard
+        yield* advance.pipe(Effect.repeat({ until: () => unrelieved(state.reads - 1) >= STALL_LIMIT_PERCENT }))
+        for (let check = 0; check < HOLD_CHECKS; check++) yield* advance
+        yield* untilTold(1)
+        for (let check = 0; check <= RELIEF_CHECKS; check++) yield* advance
+        yield* untilAborted(1)
+
+        expect(oomdKills(unrelieved)).toBe(true)
+        expect(oomdKills(pressureOf(() => state.reads, firstUpdate))).toBe(false)
+        for (const release of unregister) release()
+      }).pipe(Effect.scoped),
+  )
+
+  it.effect.each([0.5, 1, 1.5, 2])(
+    "leaves threads alone through a five second full stall, with pressure first updated at %s s",
+    (firstUpdate) =>
+      Effect.gen(function* () {
+        const agent = yield* Effect.promise(() => startAgent(160 * MIB))
+        const unregister = registerAgentPid("building", () => agent.process.pid)
+        const { state, guard, untilRead } = guarded({
+          stalledPercent: 0,
+          freeBytes: 100 * MIB,
+          capacityBytes: 400 * MIB,
+        })
+        const spike = pressureOf(() => 5, firstUpdate)
+
+        yield* guard
+        for (let second = 0; second < 20; second++) {
+          state.reading = { ...state.reading, stalledPercent: spike(second) }
+          yield* untilRead(state.reads + 1)
+        }
+
+        expect({ told: state.told, aborted: state.aborted }).toStrictEqual({ told: [], aborted: [] })
+        expect(isAlive(agent.toolPid)).toBe(true)
+        unregister()
+      }).pipe(Effect.scoped),
+  )
+
+  it.effect.each([
+    { stallSeconds: 8, stopped: 0 },
+    { stallSeconds: Infinity, stopped: 1 },
+  ])(
+    "stops a thread of small processes $stopped times when a full stall lasts $stallSeconds s",
+    ({ stallSeconds, stopped }) =>
+      Effect.gen(function* () {
+        const agent = yield* Effect.promise(() => startAgent(16 * MIB))
+        const unregister = registerAgentPid("workers", () => agent.process.pid)
+        const { state, guard, untilRead } = guarded({
+          stalledPercent: 0,
+          freeBytes: 800 * MIB,
+          capacityBytes: 900 * MIB,
+        })
+        const pressure = pressureOf(() => stallSeconds, 1)
+
+        yield* guard
+        for (let second = 0; second < 18; second++) {
+          state.reading = { ...state.reading, stalledPercent: pressure(second) }
+          yield* untilRead(state.reads + 1)
+        }
+
+        expect(state.told).toStrictEqual([])
+        expect(state.aborted).toHaveLength(stopped)
+        unregister()
+      }).pipe(Effect.scoped),
+  )
+
+  it.effect("stops the thread when the stall delays the first reading after a kill past the relief", () =>
+    Effect.gen(function* () {
+      const agents = yield* Effect.promise(() => Promise.all([startAgent(100 * MIB), startAgent(160 * MIB)]))
+      const unregister = agents.map((agent, index) => registerAgentPid(`t${index}`, () => agent.process.pid))
+      const { state, guard, untilRead, untilTold, untilAborted } = guarded({
+        stalledPercent: 75,
+        freeBytes: 100 * MIB,
+        capacityBytes: 400 * MIB,
+      })
+
+      yield* guard
+      yield* untilRead(HOLD_CHECKS + 1)
+      yield* untilTold(1)
+      state.readTakes = KILL_RELIEF_MS
+      yield* untilRead(HOLD_CHECKS + 2)
+      state.readTakes = 0
+      yield* untilRead(HOLD_CHECKS + 3)
+      yield* untilAborted(1)
+
+      expect(state.told).toHaveLength(1)
+      for (const release of unregister) release()
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect("does not blame a second process for a stall that ended with the first kill", () =>
+    Effect.gen(function* () {
+      const agents = yield* Effect.promise(() => Promise.all([startAgent(100 * MIB), startAgent(160 * MIB)]))
+      const unregister = agents.map((agent, index) => registerAgentPid(`t${index}`, () => agent.process.pid))
+      const { state, guard, untilRead, untilTold } = guarded({
+        stalledPercent: 75,
+        freeBytes: 100 * MIB,
+        capacityBytes: 400 * MIB,
+      })
+
+      yield* guard
+      yield* untilRead(HOLD_CHECKS + 1)
+      yield* untilTold(1)
+      for (let second = 1; second <= FADE_CHECKS + 5; second++) {
+        state.reading = { ...state.reading, stalledPercent: 75 * Math.exp(-second / 10) }
+        yield* untilRead(state.reads + 1)
+      }
+
+      expect(state.told).toHaveLength(1)
+      expect(state.aborted).toStrictEqual([])
+      for (const release of unregister) release()
+    }).pipe(Effect.scoped),
+  )
+
   it.effect("kills a tool that left its agent's process tree", () =>
     Effect.gen(function* () {
       const agent = yield* Effect.promise(() =>
@@ -382,15 +541,15 @@ describe.runIf(process.platform === "linux")("memoryGuard", () => {
       yield* untilRead(RELIEF_CHECKS + 2)
       yield* untilAborted(1)
       const stopped = state.reads
-      yield* untilRead(stopped + HOLD_CHECKS + 2)
+      yield* untilRead(stopped + FADE_CHECKS + 2)
       expect(state.told).toHaveLength(1)
 
       Deferred.doneUnsafe(stopSettles, Effect.void)
       const settled = state.reads
-      yield* untilRead(settled + HOLD_CHECKS - 2)
+      yield* untilRead(settled + FADE_CHECKS - 2)
       expect(state.told).toHaveLength(1)
 
-      yield* untilRead(settled + HOLD_CHECKS + 2)
+      yield* untilRead(settled + FADE_CHECKS + 2)
       yield* untilTold(2)
       expect(state.aborted).toHaveLength(1)
       for (const release of unregister) release()

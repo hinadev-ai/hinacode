@@ -53,7 +53,7 @@ const provider = (id: AgentProvider["id"]): AgentProvider => ({
   steer: (threadId, text) => receive(threadId, text).pipe(Effect.as(true)),
   interrupt: () => Effect.void,
   respondApproval: () => Effect.succeed(false),
-  respondQuestion: () => Effect.void,
+  respondQuestion: () => Effect.succeed(true),
   setAccessMode: () => Effect.void,
 })
 

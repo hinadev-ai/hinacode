@@ -40,6 +40,7 @@ import { MentionThread } from "./MentionThread.ts"
 import { MessageActions } from "./MessageActions.tsx"
 import {
   ActivityGroup,
+  LowMemoryNotice,
   MessagePartView,
   PartMessage,
   RunningDuration,
@@ -57,7 +58,7 @@ import type { RowState } from "../../shared/threadStatus.ts"
 import { useThreads } from "../stores/threads.ts"
 import { ActivityTime } from "./SidebarThreadList.tsx"
 import { ThreadGlyph, ThreadPeekLink } from "./ThreadPeek.tsx"
-import { turnsOf } from "../../shared/turns.ts"
+import { lowMemoryOf, turnsOf } from "../../shared/turns.ts"
 import { Button } from "./ui/button.tsx"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible.tsx"
 import { FaviconOrigins, PullRequestReference, WebLink } from "./WebLink.tsx"
@@ -466,6 +467,17 @@ function MessageBody({ message }: { message: Message }) {
           </div>
         )}
         <MessageActions message={message} className="-mt-1" />
+      </article>
+    )
+  }
+  const lowMemory = lowMemoryOf(message)
+  if (lowMemory !== null) {
+    return (
+      <article
+        data-message-id={message.id}
+        className="mx-auto w-full max-w-3xl clear-overview px-4 py-2 in-data-turn-rail:clear-turn-rail"
+      >
+        <LowMemoryNotice availableBytes={lowMemory.availableBytes} />
       </article>
     )
   }
