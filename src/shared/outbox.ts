@@ -229,7 +229,7 @@ export class Outbox {
       return {
         ...message,
         reopen: changed || message.reopen,
-        access: access ?? message.access,
+        access: status.type === "failed" && status.reason === "access" ? (access ?? message.access) : message.access,
         status: beforeFailure(message),
       }
     })

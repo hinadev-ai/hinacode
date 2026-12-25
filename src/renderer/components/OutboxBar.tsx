@@ -119,7 +119,7 @@ export function OutboxBar({
             <ActivityRow
               actions={
                 <>
-                  {problem !== null && (
+                  {problem !== null && message === messages[0] && (
                     <QueueAction
                       icon={RefreshIcon}
                       label={retryLabel(message)}

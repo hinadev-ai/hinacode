@@ -87,6 +87,7 @@ export function OutboxList({ thread }: { thread: Thread }) {
             key={message.id}
             message={message}
             thread={thread}
+            first={message === first}
             note={stuck ? copy("outbox_blocked") : waiting}
           />
         ))}
@@ -95,7 +96,7 @@ export function OutboxList({ thread }: { thread: Thread }) {
   )
 }
 
-function OutboxRow({ message, thread, note }: { message: OutboxMessage; thread: Thread; note: string }) {
+function OutboxRow({ message, thread, first, note }: { message: OutboxMessage; thread: Thread; first: boolean; note: string }) {
   const theme = useTheme()
   const { busy, error, run } = useAction()
   const sending = useOutbox((state) => state.sending.has(message.id))
@@ -127,7 +128,7 @@ function OutboxRow({ message, thread, note }: { message: OutboxMessage; thread: 
           {error ?? problem ?? note}
         </Text>
       </View>
-      {problem !== null && action("Refresh", retryLabel(message), () => outbox.retry(message.id, accessToSend(thread)))}
+      {problem !== null && first && action("Refresh", retryLabel(message), () => outbox.retry(message.id, accessToSend(thread)))}
       {!sending && (
         <>
           {action("Pencil", copy("outbox_edit"), () => edit(message))}
