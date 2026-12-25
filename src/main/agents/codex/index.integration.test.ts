@@ -271,7 +271,7 @@ describe("Codex auto-compact", () => {
     ),
   )
 
-  it.live("tells a loaded thread about changed instructions with a developer message", () =>
+  it.live("tells a resumed thread its folders, then only what changed, with a developer message", () =>
     withProvider(
       Effect.gen(function* () {
         const provider = yield* CodexProvider
@@ -280,25 +280,23 @@ describe("Codex auto-compact", () => {
           provider
             .runTurn({ ...input("instructions-change"), resumeSessionId: "codex-thread", instructions })
             .pipe(Stream.runDrain)
+        const told = (branch: string) => ({
+          threadId: "codex-thread",
+          items: [
+            {
+              type: "message",
+              role: "developer",
+              content: [{ type: "input_text", text: instructionsUpdate("", environment(branch)) }],
+            },
+          ],
+        })
         yield* turn(environment("main"))
         yield* turn(environment("main"))
-        expect(countOf("thread/inject_items")).toBe(0)
-
         yield* turn(environment("fix/restart"))
         yield* turn(environment("fix/restart"))
         expect(sent("thread/inject_items").map((message) => message.params)).toStrictEqual([
-          {
-            threadId: "codex-thread",
-            items: [
-              {
-                type: "message",
-                role: "developer",
-                content: [
-                  { type: "input_text", text: instructionsUpdate(environment("main"), environment("fix/restart")) },
-                ],
-              },
-            ],
-          },
+          told("main"),
+          told("fix/restart"),
         ])
         expect(countOf("thread/unsubscribe")).toBe(0)
       }),

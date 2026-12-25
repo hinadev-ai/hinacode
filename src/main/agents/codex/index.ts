@@ -34,7 +34,7 @@ import type { LimitWindow, PlanLimits } from "../../../shared/limits.ts"
 import { nowIso } from "../../services/clock.ts"
 import { installedBinary } from "../binary.ts"
 import { COMPACT_COMMAND, isCompactCommand } from "../compact.ts"
-import { instructionsUpdate } from "../instructions.ts"
+import { instructionsUpdate, withoutEnvironment } from "../instructions.ts"
 import {
   AgentError,
   type AgentProvider,
@@ -600,10 +600,9 @@ const make = Effect.gen(function* () {
                     lastTurnId: input.forkAt,
                     excludeTurns: true,
                   } satisfies ThreadForkParams)
-          const update =
-            loaded === undefined || reloads || thread.id !== resumed
-              ? null
-              : instructionsUpdate(loaded.instructions, input.instructions)
+          const seen =
+            loaded !== undefined && thread.id === resumed ? loaded.instructions : withoutEnvironment(input.instructions)
+          const update = resumed === null ? null : instructionsUpdate(seen, input.instructions)
           if (update !== null) {
             yield* client
               .request("thread/inject_items", {
