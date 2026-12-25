@@ -2754,7 +2754,7 @@ layer(testLayer)("bot workers", (it) => {
       yield* duringLookup(request.id, projects.update({ id: bot.projectId, archived: true }))
       const refused = yield* Fiber.join(call)
       expect(refused.isError).toBe(true)
-      expect(refused.text).toContain("is archived. Nothing was changed.")
+      expect(refused.text).toContain(`No project has id ${bot.projectId}`)
       expect(yield* linkedTo(bot.projectId)).toEqual([kept])
       yield* interruptTurn(caller)
     }),
@@ -2802,7 +2802,7 @@ layer(testLayer)("bot workers", (it) => {
           return { text: refused.text, project: bot.projectId, folder: other }
         })
       const archived = yield* answeredAfter(({ project }) => projects.update({ id: project, archived: true }))
-      expect(archived.text).toContain("is archived. Nothing was changed.")
+      expect(archived.text).toContain(`No project has id ${archived.project}`)
       expect(yield* linkedTo(archived.project)).not.toContain(archived.folder)
       const deleted = yield* answeredAfter(({ project }) => projects.remove(project))
       expect(deleted.text).toContain(`No project has id ${deleted.project}`)
