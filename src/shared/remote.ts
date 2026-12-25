@@ -72,6 +72,7 @@ export const ClientFrame = Schema.Union([
     method: Schema.String,
     payload: Schema.optionalKey(Schema.Unknown),
     key: Schema.optionalKey(Schema.String),
+    byUser: Schema.optionalKey(Schema.Boolean),
   }),
   Schema.Struct({ type: Schema.Literal("ping"), at: Schema.Number }),
   Schema.Struct({ type: Schema.Literal("hub") }),

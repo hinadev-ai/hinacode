@@ -115,6 +115,7 @@ import {
   type WorktreeUnreachableError,
   type BranchTakenError,
   WorkspaceSharedError,
+  UserOnlyApprovalError,
 } from "./errors.ts"
 import { Git, type CommandError } from "./Git.ts"
 import type { GitHubError, PullRequestUrlInvalidError } from "./GitHub.ts"
@@ -309,7 +310,8 @@ export class AgentRunner extends Context.Service<
       requestId: string,
       decision: ApprovalDecision,
       note?: string,
-    ) => Effect.Effect<void, PersistenceError | NotFoundError>
+      byUser?: boolean,
+    ) => Effect.Effect<void, PersistenceError | NotFoundError | UserOnlyApprovalError>
     readonly askUser: (
       threadId: string,
       ask: { readonly title: string; readonly detail: string },
@@ -694,13 +696,14 @@ const make = Effect.gen(function* () {
       return Semaphore.withPermit(lock, effect)
     }
 
-  const respondApproval = (requestId: string, decision: ApprovalDecision, note?: string) =>
-    Effect.suspend(() => {
+  const respondApproval = (requestId: string, decision: ApprovalDecision, note?: string, byUser = false) =>
+    Effect.suspend((): Effect.Effect<void, PersistenceError | NotFoundError | UserOnlyApprovalError> => {
       const request = approvals.get(requestId)
       if (request === undefined) return Effect.void
       const text = note?.trim() || undefined
       const asked = userApprovals.get(requestId)
       if (asked !== undefined) {
+        if (decision !== "deny" && !byUser) return Effect.fail(new UserOnlyApprovalError({ requestId }))
         return Effect.asVoid(Deferred.succeed(asked.answer, { allowed: decision !== "deny", note: text }))
       }
       return Effect.gen(function* () {

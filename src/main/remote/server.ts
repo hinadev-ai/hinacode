@@ -132,7 +132,7 @@ const make = Effect.fnUntraced(function* (features: ReadonlyArray<RemoteFeature>
   let current = (yield* settings.get).remote
 
   const sessions = yield* makeSessions({
-    call: (raw) => dispatchHere(raw, null),
+    call: (raw, byUser) => dispatchHere(raw, null, byUser),
     subscribe: broadcast.subscribe,
     environment: access.identity,
     features,

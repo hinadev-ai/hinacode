@@ -472,6 +472,7 @@ export class Transport {
       method: call.method,
       ...(call.payload === undefined ? {} : { payload: call.payload }),
       ...(keyed ? { key: call.key } : {}),
+      byUser: true,
     }
     this.sendFrame(frame)
   }

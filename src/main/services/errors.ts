@@ -49,6 +49,14 @@ export class BotNameInvalidError extends Schema.TaggedError<BotNameInvalidError>
   }
 }
 
+export class UserOnlyApprovalError extends Schema.TaggedError<UserOnlyApprovalError>()("UserOnlyApprovalError", {
+  requestId: Schema.String,
+}) {
+  override get message(): string {
+    return "Only the user can allow this. Answer it in HinaCode on the machine that runs the thread, or update HinaCode here and try again."
+  }
+}
+
 export class ProjectRootInvalidError extends Schema.TaggedError<ProjectRootInvalidError>()("ProjectRootInvalidError", {
   rootPath: Schema.String,
 }) {

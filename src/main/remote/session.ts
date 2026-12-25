@@ -94,6 +94,7 @@ interface KeyedCall {
 interface Peer {
   awaitingPong: boolean
   watching: ReadonlySet<string> | null
+  readonly isPhone: boolean
   readonly openingUntil: Map<string, number>
 }
 
@@ -107,7 +108,10 @@ const asksForHistory = Schema.is(
 type SessionFrame = Extract<ClientFrame, { type: "call" | "ping" | "watch" }>
 
 interface SessionOptions<R> {
-  readonly call: (raw: { method: string; payload: unknown }) => Effect.Effect<RpcEnvelope<unknown>, never, R>
+  readonly call: (
+    raw: { method: string; payload: unknown },
+    byUser: boolean,
+  ) => Effect.Effect<RpcEnvelope<unknown>, never, R>
   readonly subscribe: (sink: (event: typeof PushEvent.Encoded) => void) => Effect.Effect<void, never, Scope.Scope>
   readonly environment: EnvironmentIdentity
   readonly features: ReadonlyArray<RemoteFeature>
@@ -131,7 +135,7 @@ export const makeSessions = <R>({ call, subscribe, environment, features, remote
         hosts,
       }: { compactEvents: boolean; relay?: string; hosts?: NonEmptyReadonlyArray<string> },
     ) => {
-      const peer: Peer = { awaitingPong: false, watching: null, openingUntil: new Map() }
+      const peer: Peer = { awaitingPong: false, watching: null, isPhone: compactEvents, openingUntil: new Map() }
       const isWatched = (threadId: string) =>
         peer.watching === null || peer.watching.has(threadId) || now() < (peer.openingUntil.get(threadId) ?? 0)
       peers.set(channel, peer)
@@ -162,12 +166,12 @@ export const makeSessions = <R>({ call, subscribe, environment, features, remote
       })
     }
 
-    const run = (method: string, payload: unknown): Promise<RpcEnvelope<unknown>> =>
+    const run = (method: string, payload: unknown, byUser: boolean): Promise<RpcEnvelope<unknown>> =>
       desktopOnlyMethods.has(method as RpcMethod)
         ? Promise.resolve(desktopOnly(method))
         : remote && machineOnlyMethods.has(method as RpcMethod)
           ? Promise.resolve(machineOnly(method))
-          : runPromise(call({ method, payload })).catch((error: unknown) => ({
+          : runPromise(call({ method, payload }, byUser)).catch((error: unknown) => ({
               error: { tag: "Defect", message: describeError(error) },
             }))
 
@@ -183,7 +187,7 @@ export const makeSessions = <R>({ call, subscribe, environment, features, remote
       keyed.set(key, { result, settledAt: now() })
     }
 
-    const runOnce = (key: string, method: string, payload: unknown): Promise<RpcEnvelope<unknown>> => {
+    const runOnce = (key: string, method: string, payload: unknown, byUser: boolean): Promise<RpcEnvelope<unknown>> => {
       const at = now()
       for (const [stored, entry] of keyed) {
         if (entry.settledAt === null) continue
@@ -197,7 +201,7 @@ export const makeSessions = <R>({ call, subscribe, environment, features, remote
         if (evicted === undefined) return Promise.resolve(busy)
         keyed.delete(evicted)
       }
-      const result = run(method, payload)
+      const result = run(method, payload, byUser)
       keyed.set(key, { result, settledAt: null })
       void result.then(() => markSettled(key, result))
       return result
@@ -215,7 +219,12 @@ export const makeSessions = <R>({ call, subscribe, environment, features, remote
       if (asksForHistory(frame) && !peer?.watching?.has(frame.payload.threadId))
         peer?.openingUntil.set(frame.payload.threadId, now() + OPENING_MS)
       const { id, method, payload, key } = frame
-      const result = key !== undefined && mutations.has(method) ? runOnce(key, method, payload) : run(method, payload)
+      // FIXME: phones from before byUser never send it, but only the phone app asks for compact events and it runs no agents
+      const byUser = frame.byUser === true || peer?.isPhone === true
+      const result =
+        key !== undefined && mutations.has(method)
+          ? runOnce(key, method, payload, byUser)
+          : run(method, payload, byUser)
       void result.then((envelope) => channel.send({ type: "result", id, envelope }))
     }
 

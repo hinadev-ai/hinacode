@@ -259,7 +259,7 @@ describe("Transport", () => {
     const result = transport.call("threads.list", undefined)
     expect(latest().calls()).toEqual([])
     handshake()
-    expect(latest().calls()).toEqual([{ type: "call", id: 1, method: "threads.list" }])
+    expect(latest().calls()).toEqual([{ type: "call", id: 1, method: "threads.list", byUser: true }])
     latest().result(1, ["thread"])
     await expect(result).resolves.toEqual({ result: ["thread"] })
   })
@@ -282,9 +282,9 @@ describe("Transport", () => {
     handshake()
 
     expect(latest().calls()).toEqual([
-      { type: "call", id: 1, method: "threads.send", payload: { prompt: "hi" }, key: "key-1" },
-      { type: "call", id: 2, method: "threads.list" },
-      { type: "call", id: 3, method: "approvals.respond", payload: { decision: "allow" }, key: "key-2" },
+      { type: "call", id: 1, method: "threads.send", payload: { prompt: "hi" }, key: "key-1", byUser: true },
+      { type: "call", id: 2, method: "threads.list", byUser: true },
+      { type: "call", id: 3, method: "approvals.respond", payload: { decision: "allow" }, key: "key-2", byUser: true },
     ])
     latest().result(1)
     latest().result(2, [])
@@ -547,7 +547,7 @@ describe("Transport", () => {
       transport.setForeground(true)
       handshake(["heartbeat", "call-keys"])
       expect(backgroundSocket.calls()).toEqual([
-        { type: "call", id: 1, method: "threads.send", payload: { prompt: "hi" }, key: "key-1" },
+        { type: "call", id: 1, method: "threads.send", payload: { prompt: "hi" }, key: "key-1", byUser: true },
       ])
       expect(latest().calls()).toEqual(backgroundSocket.calls())
       latest().result(1, "finished")
@@ -617,7 +617,7 @@ describe("Transport", () => {
       expect(sockets).toHaveLength(2)
       handshake(["heartbeat", "call-keys"])
       expect(latest().calls()).toEqual([
-        { type: "call", id: 1, method: "threads.send", payload: { prompt: "hi" }, key: "key-1" },
+        { type: "call", id: 1, method: "threads.send", payload: { prompt: "hi" }, key: "key-1", byUser: true },
       ])
       latest().result(1)
       await vi.advanceTimersByTimeAsync(0)
@@ -713,7 +713,9 @@ describe("Transport", () => {
       transport.networkChanged()
       handshake()
       expect(sockets[0]!.calls()).toHaveLength(1)
-      expect(latest().calls()).toEqual([{ type: "call", id: 1, method: "threads.send", payload: {}, key: "key-1" }])
+      expect(latest().calls()).toEqual([
+        { type: "call", id: 1, method: "threads.send", payload: {}, key: "key-1", byUser: true },
+      ])
       latest().result(1)
       await vi.advanceTimersByTimeAsync(0)
       expect(send.value).toEqual({ result: null })
@@ -740,8 +742,8 @@ describe("Transport", () => {
       const send = track(transport.call("threads.send", { prompt: "hi" }))
       const read = track(transport.call("threads.list", undefined))
       expect(latest().calls()).toEqual([
-        { type: "call", id: 1, method: "threads.send", payload: { prompt: "hi" } },
-        { type: "call", id: 2, method: "threads.list" },
+        { type: "call", id: 1, method: "threads.send", payload: { prompt: "hi" }, byUser: true },
+        { type: "call", id: 2, method: "threads.list", byUser: true },
       ])
 
       latest().drop()
@@ -750,7 +752,7 @@ describe("Transport", () => {
 
       await vi.advanceTimersByTimeAsync(500)
       handshake([])
-      expect(latest().calls()).toEqual([{ type: "call", id: 2, method: "threads.list" }])
+      expect(latest().calls()).toEqual([{ type: "call", id: 2, method: "threads.list", byUser: true }])
       latest().result(2, [])
       await vi.advanceTimersByTimeAsync(0)
       expect(read.value).toEqual({ result: [] })
@@ -762,7 +764,7 @@ describe("Transport", () => {
       latest().drop()
       await vi.advanceTimersByTimeAsync(500)
       handshake([])
-      expect(latest().calls()).toEqual([{ type: "call", id: 1, method: "threads.send", payload: {} }])
+      expect(latest().calls()).toEqual([{ type: "call", id: 1, method: "threads.send", payload: {}, byUser: true }])
       latest().result(1)
       await vi.advanceTimersByTimeAsync(0)
       expect(send.value).toEqual({ result: null })
@@ -911,7 +913,7 @@ describe("Transport", () => {
       expect(latest().url).toBe(LAN)
 
       handshake(["call-keys"])
-      expect(latest().calls()).toEqual([{ type: "call", id: 1, method: "threads.list" }])
+      expect(latest().calls()).toEqual([{ type: "call", id: 1, method: "threads.list", byUser: true }])
       latest().result(1, [])
       await vi.advanceTimersByTimeAsync(0)
       expect(read.value).toEqual({ result: [] })
@@ -1139,7 +1141,7 @@ describe("Transport", () => {
       latest().ready()
       expect(statuses.at(-1)).toBe("connected")
       expect(approvals.at(-1)).toBeNull()
-      expect(latest().calls()).toEqual([{ type: "call", id: 1, method: "threads.list" }])
+      expect(latest().calls()).toEqual([{ type: "call", id: 1, method: "threads.list", byUser: true }])
       expect(read).toEqual({})
     })
 
@@ -1173,7 +1175,7 @@ describe("Transport", () => {
       expect(verified).toBe(1)
       expect(statuses.at(-1)).toBe("connected")
       expect(approvals.at(-1)).toBeNull()
-      expect(latest().calls()).toEqual([{ type: "call", id: 1, method: "threads.list" }])
+      expect(latest().calls()).toEqual([{ type: "call", id: 1, method: "threads.list", byUser: true }])
       latest().result(1, [])
       await vi.advanceTimersByTimeAsync(0)
       expect(read.value).toEqual({ result: [] })
