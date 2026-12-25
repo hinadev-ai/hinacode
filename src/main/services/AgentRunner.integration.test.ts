@@ -87,12 +87,18 @@ interface Probe {
   readonly reportSubagent: (subagent: Subagent) => void
   readonly hitLimit: () => void
   readonly transcript: Array<TranscriptPush>
-  readonly wake: (agent: ProviderId, sessionId: string, events?: ReadonlyArray<AgentEvent>) => Promise<void>
+  readonly wake: (
+    agent: ProviderId,
+    sessionId: string,
+    events?: ReadonlyArray<AgentEvent>,
+    after?: Promise<void>,
+  ) => Promise<void>
   readonly failClose: () => void
   readonly release: () => void
   readonly deliver: () => void
   readonly snapshot: () => void
   readonly pauseSnapshot: () => void
+  readonly pauseNextInsert: () => { readonly reached: Promise<void>; readonly resume: () => void }
   readonly pauseNextUpdate: () => { readonly reached: Promise<void>; readonly resume: () => void }
   readonly pauseNextHistoryOf: (threadId: string) => { readonly reached: Promise<void>; readonly resume: () => void }
   readonly pauseNextPick: () => { readonly reached: Promise<void>; readonly resume: () => void }
@@ -172,6 +178,9 @@ const withPreparingThread = async (
     { readonly reached: PromiseWithResolvers<void>; readonly resumed: PromiseWithResolvers<void> }
   >()
   let updateHold:
+    | { readonly reached: PromiseWithResolvers<void>; readonly resumed: PromiseWithResolvers<void> }
+    | undefined
+  let insertHold:
     | { readonly reached: PromiseWithResolvers<void>; readonly resumed: PromiseWithResolvers<void> }
     | undefined
   let pickHold:
@@ -603,6 +612,12 @@ const withPreparingThread = async (
                     inserting.resolve()
                     yield* Effect.promise(() => inserted.promise)
                   }
+                  const hold = insertHold
+                  insertHold = undefined
+                  if (hold !== undefined) {
+                    hold.reached.resolve()
+                    yield* Effect.promise(() => hold.resumed.promise)
+                  }
                   if (failingInsert?.(message)) {
                     failingInsert = undefined
                     return yield* persistence("messages.insert")(new Error("disk full"))
@@ -702,12 +717,20 @@ const withPreparingThread = async (
             limit: { kind: "org_spend", message: "Usage exhausted", reset: null },
           }),
         transcript,
-        wake: (agent, sessionId, events) => {
+        wake: (agent, sessionId, events, after = Promise.resolve()) => {
           const discarded = Promise.withResolvers<void>()
           Queue.offerUnsafe(wakes[agent], {
             threadId: thread.id,
             sessionId,
-            events: events === undefined ? Stream.never : Stream.fromIterable(events),
+            events:
+              events === undefined
+                ? Stream.never
+                : Stream.unwrap(
+                    Effect.as(
+                      Effect.promise(() => after),
+                      Stream.fromIterable(events),
+                    ),
+                  ),
             discard: Effect.sync(() => discarded.resolve()),
           })
           return discarded.promise
@@ -720,6 +743,11 @@ const withPreparingThread = async (
         snapshot,
         pauseSnapshot: () => {
           holdSnapshot = true
+        },
+        pauseNextInsert: () => {
+          const hold = { reached: Promise.withResolvers<void>(), resumed: Promise.withResolvers<void>() }
+          insertHold = hold
+          return { reached: hold.reached.promise, resume: () => hold.resumed.resolve() }
         },
         pauseNextUpdate: () => {
           const hold = { reached: Promise.withResolvers<void>(), resumed: Promise.withResolvers<void>() }
@@ -1855,6 +1883,38 @@ it("stops only the background work that ran when Stop was pressed", async () => 
     await stopping
     expect(stops).toEqual(["subagent:native-1"])
     expect(calls).not.toContainEqual({ provider: "claude", call: "interrupt" })
+  })
+})
+
+it.each([
+  { outcome: "runs it afterwards", stopsAgain: false, ran: 3 },
+  { outcome: "holds it when the user presses Stop again", stopsAgain: true, ran: 2 },
+])("a message the user writes while the agent opens a turn by itself: $outcome", async ({ stopsAgain, ran }) => {
+  await withPreparingThread(async ({ runner, threads, thread, release, turns, wake, pauseNextInsert }) => {
+    release()
+    const reads = (expected: object) =>
+      vi.waitFor(async () => expect(await Effect.runPromise(threads.get(thread.id))).toMatchObject(expected))
+    await Effect.runPromise(runner.send(thread.id, "accepted input", []))
+    await reads({ status: "idle", providerSessionId: "claude-session-1" })
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    await reads({ status: "running" })
+    await Effect.runPromise(runner.interrupt(thread.id))
+    await reads({ status: "idle", lastStop: { askedBy: "user" } })
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.isBusy(thread.id))).toBe(false))
+
+    const opening = pauseNextInsert()
+    const queued = Promise.withResolvers<void>()
+    void wake("claude", "claude-session-1", [{ type: "turn_completed" }], queued.promise)
+    await opening.reached
+    const writing = Effect.runPromise(runner.queue(thread.id, "accepted input", [], { fromUser: true }))
+    await Effect.runPromise(Effect.sleep("20 millis"))
+    if (stopsAgain) await Effect.runPromise(runner.interrupt(thread.id))
+    opening.resume()
+    await writing
+    await reads({ status: "running", queue: [{}] })
+    queued.resolve()
+    await reads({ status: "idle", queue: stopsAgain ? [{}] : [], lastStop: { askedBy: stopsAgain ? "user" : null } })
+    await vi.waitFor(() => expect(turns).toHaveLength(ran))
   })
 })
 
