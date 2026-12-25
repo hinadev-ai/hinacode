@@ -27,6 +27,8 @@ import { useThreadRepository } from "../lib/threadRepository.ts"
 import { skillLabelsOf } from "../lib/toolCall.ts"
 import { m } from "../paraglide/messages.js"
 import { useUi } from "../stores/ui.ts"
+import { useAtomValue } from "@effect/atom-react"
+import { botProjectsAtom } from "../lib/rpc.ts"
 import { ShimmerText } from "./ShimmerText.tsx"
 import { AttachmentView } from "./AttachmentView.tsx"
 import { CommandChip } from "./CommandChip.tsx"
@@ -45,11 +47,12 @@ import {
   useFindDisclosure,
   WorkingDots,
 } from "./MessagePart.tsx"
+import { ProjectMark } from "./ProjectMark.tsx"
 import { PostedQuestionsCard } from "./QuestionCard.tsx"
 import { ReplySelectionToolbar } from "./ReplySelectionToolbar.tsx"
 import { TurnChanges } from "./TurnChanges.tsx"
 import { TurnNavigator } from "./TurnNavigator.tsx"
-import { ArrowDownIcon, ChevronRightIcon, StackIcon } from "@hinacode/icons"
+import { ArrowDownIcon, ChevronRightIcon } from "@hinacode/icons"
 import type { RowState } from "../../shared/threadStatus.ts"
 import { useThreads } from "../stores/threads.ts"
 import { ActivityTime } from "./SidebarThreadList.tsx"
@@ -300,10 +303,16 @@ type CoordinatorEvent =
       readonly machine: string | null
       readonly stop: WorkerStop
     }
-  | { readonly kind: "peer"; readonly fromProject: string; readonly summary: string; readonly detail: string }
+  | {
+      readonly kind: "peer"
+      readonly fromProject: string
+      readonly projectId: string
+      readonly summary: string
+      readonly detail: string
+    }
 
 const PEER_MESSAGE_PATTERN =
-  /^<peer-message from-project="([^"]+)" from-project-id="[^"]*" from-thread="([^"]*)">\n(?:Peer input from another project[^\n]*:\n)?([\s\S]*?)\n<\/peer-message>$/
+  /^<peer-message from-project="([^"]+)" from-project-id="([^"]*)" from-thread="([^"]*)">\n(?:Peer input from another project[^\n]*:\n)?([\s\S]*?)\n<\/peer-message>$/
 
 const unescapeXml = (value: string) =>
   value
@@ -322,11 +331,11 @@ function parseCoordinatorEvent(messageId: string, text: string): CoordinatorEven
   if (messageId.startsWith("peer-msg-")) {
     const peer = trimmed.match(PEER_MESSAGE_PATTERN)
     if (peer) {
-      const [, rawProject = "", , rawBody = ""] = peer
+      const [, rawProject = "", projectId = "", , rawBody = ""] = peer
       const fromProject = unescapeXml(rawProject)
       const body = unescapeXml(rawBody)
       const firstLine = body.split("\n").find((line) => line.trim() !== "") ?? body
-      return { kind: "peer", fromProject, summary: firstLine.trim(), detail: body.trim() }
+      return { kind: "peer", fromProject, projectId, summary: firstLine.trim(), detail: body.trim() }
     }
   }
   return null
@@ -374,6 +383,8 @@ function WorkerEventRow({
   )
 }
 
+const noIcon = { icon: null }
+
 function PeerEventRow({
   message,
   event,
@@ -383,6 +394,7 @@ function PeerEventRow({
   event: Extract<CoordinatorEvent, { kind: "peer" }>
   commands: ReadonlyArray<AgentCommand>
 }) {
+  const project = useAtomValue(botProjectsAtom).find(({ id }) => id === event.projectId)
   const [open, setOpen] = useState(false)
   return (
     <article
@@ -396,7 +408,7 @@ function PeerEventRow({
           title={open ? m.bot_event_hide_detail() : m.bot_event_show_detail()}
           className="group/trigger flex min-h-7 w-full min-w-0 items-center gap-2.5 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <StackIcon aria-hidden className="size-3.5 shrink-0" />
+          <ProjectMark project={project ?? noIcon} className="size-3.5" />
           <span className="max-w-[40%] shrink-0 truncate text-foreground">{event.fromProject}</span>
           <span className="min-w-0 truncate text-xs">{event.summary}</span>
           <ChevronRightIcon

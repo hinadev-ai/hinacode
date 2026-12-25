@@ -18,7 +18,7 @@ import {
   WhiteboardSaveResult,
   WhiteboardScene,
 } from "./artifact.ts"
-import { ArtifactSnapshot, ShareLink } from "./artifactShare.ts"
+import { ArtifactSnapshot, ShareLink, SnapshotFile } from "./artifactShare.ts"
 import { ArtifactTheme } from "./artifactTheme.ts"
 import { GITHUB_ASSET_ID } from "./channels.ts"
 import {
@@ -162,6 +162,7 @@ import {
   type SettingsPatch,
 } from "./domain.ts"
 import { GitHubRepository, GitRefName, RepositoryPath, RepositoryVisibility } from "./github.ts"
+import { ProjectIconChoice } from "./projectIcons.ts"
 import { RelayHost } from "./relayMachines.ts"
 import { SECRET_NAME } from "./mentions.ts"
 import {
@@ -470,6 +471,7 @@ export const RpcMethods = {
       purpose: Schema.String,
       folderIds: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
       placement: Schema.optional(Schema.NullOr(ProjectPlacement)),
+      icon: Schema.optional(Schema.NullOr(ProjectIconChoice)),
     }),
     Project,
   ),
@@ -497,6 +499,7 @@ export const RpcMethods = {
       placement: Schema.optional(Schema.NullOr(ProjectPlacement)),
       threadModel: Schema.optional(Schema.NullOr(ProjectThreadModel)),
       archived: Schema.optional(Schema.Boolean),
+      icon: Schema.optional(Schema.NullOr(ProjectIconChoice)),
     }),
     Project,
   ),
@@ -688,7 +691,14 @@ export const RpcMethods = {
   "relayAccount.setShown": rpc(Schema.Struct({ id: Schema.String, enabled: Schema.Boolean }), Schema.Array(RelayHost)),
   "relayAccount.removeMachine": rpc(Schema.Struct({ id: Schema.String }), Schema.Array(RelayHost)),
   "artifactShares.get": rpc(Schema.Struct({ artifactId: Schema.String }), Schema.NullOr(ShareLink)),
-  "artifactShares.publish": rpc(Schema.Struct({ artifactId: Schema.String, snapshot: ArtifactSnapshot }), ShareLink),
+  "artifactShares.publish": rpc(
+    Schema.Struct({
+      artifactId: Schema.String,
+      snapshot: ArtifactSnapshot,
+      lightEntry: Schema.optionalKey(SnapshotFile),
+    }),
+    ShareLink,
+  ),
   "artifactShares.stop": rpc(Schema.Struct({ artifactId: Schema.String }), Schema.Void),
   "relay.useSelfHosted": rpc(Schema.Struct({ url: Schema.String, token: Schema.String }), Schema.Void),
   "relay.stopSelfHosted": rpc(Schema.Void, Schema.Void),
