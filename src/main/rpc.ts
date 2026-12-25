@@ -27,7 +27,7 @@ import type {
 } from "../shared/domain.ts"
 import { type RpcEnvelope, type RpcMethod, RpcMethods, type RpcRequest, type RpcResponse } from "../shared/contract.ts"
 import type { ArtifactExportRequest } from "../shared/artifact.ts"
-import type { ArtifactSnapshot } from "../shared/artifactShare.ts"
+import { type ArtifactSnapshot, withEntry } from "../shared/artifactShare.ts"
 import type { BrowserProfile, BrowserTouch } from "../shared/browser.ts"
 import { downloadProjectFile, localFileOf } from "./projectFileCopy.ts"
 import { AgentAccounts } from "./services/AgentAccounts.ts"
@@ -533,8 +533,13 @@ const handlers: Handlers = {
   "relayAccount.setShown": (input) => RelayAccount.use((account) => account.setShown(input)),
   "relayAccount.removeMachine": (input) => RelayAccount.use((account) => account.removeMachine(input)),
   "artifactShares.get": ({ artifactId }) => RelayAccount.use((account) => account.shareLink(artifactId)),
-  "artifactShares.publish": ({ artifactId, snapshot }) =>
-    RelayAccount.use((account) => account.publishShare(artifactId, snapshot)),
+  "artifactShares.publish": ({ artifactId, snapshot, lightEntry }) =>
+    Effect.gen(function* () {
+      const inspector = yield* ArtifactInspector
+      const account = yield* RelayAccount
+      const cover = yield* inspector.captureCover(withEntry(snapshot, lightEntry))
+      return yield* account.publishShare(artifactId, cover === null ? snapshot : { ...snapshot, cover })
+    }),
   "artifactShares.stop": ({ artifactId }) => RelayAccount.use((account) => account.stopSharing(artifactId)),
   "relay.useSelfHosted": (input) => Relay.use((relay) => relay.useSelfHosted(input)),
   "relay.stopSelfHosted": () => Relay.use((relay) => relay.stopSelfHosted),
