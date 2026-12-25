@@ -248,7 +248,7 @@ export class AgentRunner extends Context.Service<
       text: string,
       attachments: ReadonlyArray<Attachment>,
       options?: QueueOptions,
-    ) => Effect.Effect<void, SendError>
+    ) => Effect.Effect<boolean, SendError>
     readonly unqueue: (
       threadId: string,
       id: string,

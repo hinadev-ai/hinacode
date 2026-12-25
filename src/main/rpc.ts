@@ -271,15 +271,12 @@ const sendMessage = ({
 
 const acceptMessage = (message: RpcRequest<"threads.deliver">) =>
   Effect.gen(function* () {
-    const { id, threadId, text } = message
+    const { id, threadId, text, seen } = message
+    const messages = yield* Messages
+    const isSameConversation = message.reopen || seen === null ? Effect.succeed(true) : messages.hasUpTo(threadId, seen)
     const thread = yield* Threads.use((threads) => threads.get(threadId))
-    if (!message.reopen) {
-      if (thread.status === "archived") return yield* new ThreadArchivedError({ id: threadId })
-      const { seen } = message
-      if (seen !== null && !(yield* Messages.use((messages) => messages.hasUpTo(threadId, seen)))) {
-        return yield* new ThreadResetError({ id: threadId })
-      }
-    }
+    if (!message.reopen && thread.status === "archived") return yield* new ThreadArchivedError({ id: threadId })
+    if (!(yield* isSameConversation)) return yield* new ThreadResetError({ id: threadId })
     const staged = yield* Effect.forEach(message.files, (file) =>
       Attachments.use((service) => service.stage(threadId, file)),
     )
@@ -292,8 +289,10 @@ const acceptMessage = (message: RpcRequest<"threads.deliver">) =>
       return yield* sendMessage({ threadId, prompt: text, attachments, workspace, messageId: id })
     }
     yield* reopen(thread)
-    if (!busy || !started || !message.steer) return yield* runner.queue(threadId, text, attachments, { messageId: id })
-    yield* runner.steerWhen({ threadId, text, attachments, messageId: id, when: Effect.succeed(true) })
+    const accepted = yield* busy && started && message.steer
+      ? runner.steerWhen({ threadId, text, attachments, messageId: id, when: isSameConversation })
+      : runner.queue(threadId, text, attachments, { messageId: id, when: isSameConversation })
+    if (!accepted) return yield* new ThreadResetError({ id: threadId })
   })
 
 const handlers: Handlers = {

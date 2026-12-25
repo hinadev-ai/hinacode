@@ -21,7 +21,7 @@ The desktop and the browser do not list the threads of a machine they have not r
 - **Client.** `src/shared/outbox.ts` holds one queue for every client. It gives each message its id when you press Send, saves it, sends one message per thread at a time, and retries after 1 second, doubling to 60 seconds. A reconnect wakes it at once.
 - **Storage.** The desktop and the browser use IndexedDB, with a Web Lock per thread so two windows never send at the same time. The phone writes one JSON file per message in its documents folder. Files are stored inside the message, up to 10 MB in total, and are deleted with it.
 - **Server.** `threads.deliver` takes the message id. `Deliveries` records it in `delivered_message` after the thread accepts the message, and ignores the same id afterwards, so a client may send again whenever it is unsure. The table is separate from `message` because a queued message can be removed before it becomes one.
-- **Changed threads.** The message carries when the client last saw a finished turn. If the server no longer has a message from that time, the thread was reset, and the server refuses it. A message never carries an access mode, a model or an effort: it runs with what the thread has on arrival.
+- **Changed threads.** The message carries when the client last saw a finished turn. If the server no longer has a message from that time, the thread was reset with `/reset`, and the server refuses it. The check runs again after a reset in progress ends, so an old message cannot start the new conversation. A message never carries an access mode, a model or an effort: it runs with what the thread has on arrival.
 - **Other machines.** A message belongs to one machine. Removing the machine or signing out deletes its messages from the device.
 - **Older servers.** They answer `threads.deliver` with a schema error. The client then uses `threads.send`, `threads.queue` or `threads.steer` once. If the reply is lost it does not send again: it says the message may have arrived and asks you.
 
@@ -30,7 +30,7 @@ Threads on the machine the app runs on send directly, as before.
 ## Out of scope
 
 - Starting a thread offline.
-- Approvals, answers, secrets, Stop, `/sidechat`, scheduled sends and settings. A late one could act on something else, so they still fail after a minute.
+- Approvals, answers, secrets, Stop, `/reset`, `/sidechat`, scheduled sends and settings. A late one could act on something else, so they still fail after a minute.
 - Sending while the app is closed, and sharing the queue between devices.
 
 ## Verification

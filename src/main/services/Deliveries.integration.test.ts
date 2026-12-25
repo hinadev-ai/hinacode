@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, expect, it as vitest, layer } from "@effect/vitest"
-import { Effect, Layer, Schedule, Stream } from "effect"
+import { Effect, Fiber, Layer, Schedule, Stream } from "effect"
 import { SqlClient } from "effect/sql"
 import { type AgentEvent, unlistedModel } from "../../shared/agent.ts"
 import type { RpcRequest } from "../../shared/contract.ts"
@@ -187,6 +187,33 @@ layer(appAt(join(base, "hinacode.sqlite")), { excludeTestServices: true })("thre
       expect(yield* deliver({ id: "rewind-3", threadId, text: "First, edited", seen: seenOf(thread) })).toBe("accepted")
       yield* untilIdle(threadId)
       expect(yield* prompts(threadId)).toEqual(["First, edited"])
+    }),
+  )
+
+  it.effect("refuses messages for the old conversation that arrive while a reset runs", () =>
+    Effect.gen(function* () {
+      const threadId = yield* newThread
+      yield* deliver({ id: "resetting-1", threadId, text: KEEP_WORKING })
+      const seen = seenOf(yield* Threads.use((threads) => threads.get(threadId)))
+      expect(seen).not.toBeNull()
+      const reset = yield* Effect.forkChild(AgentRunner.use((runner) => runner.reset(threadId)))
+      yield* Effect.sleep("200 millis")
+      const late = [
+        { id: "resetting-2", threadId, text: "Steer the old one", steer: true, seen },
+        { id: "resetting-3", threadId, text: "Queue in the old one", seen },
+      ]
+      expect(yield* Effect.all(late.map(deliver), { concurrency: "unbounded" })).toEqual([
+        "ThreadResetError",
+        "ThreadResetError",
+      ])
+      yield* Fiber.join(reset)
+      const after = yield* Threads.use((threads) => threads.get(threadId))
+      expect(after.queue).toEqual([])
+      expect(yield* prompts(threadId)).toEqual([])
+      expect(yield* deliver({ ...late[0]!, reopen: true })).toBe("accepted")
+      expect(yield* deliver({ id: "resetting-4", threadId, text: "New start", seen: seenOf(after) })).toBe("accepted")
+      yield* untilIdle(threadId)
+      expect((yield* prompts(threadId))[0]).toBe("Steer the old one")
     }),
   )
 
