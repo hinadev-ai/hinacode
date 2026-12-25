@@ -23,6 +23,7 @@ import { answerText } from "../../../shared/questions.ts"
 import { registerAgentPid } from "../../services/Ports.ts"
 import { installedBinary } from "../binary.ts"
 import { attachmentContext } from "../elementContext.ts"
+import { instructionsUpdate } from "../instructions.ts"
 import { AgentError, type AgentProvider, interruptedTurn, tmpEnv } from "../provider.ts"
 import {
   autoAllows,
@@ -201,6 +202,7 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
     const approvals = new Map<string, PendingApproval>()
     const questions = new Map<string, Deferred.Deferred<QuestionAnswers>>()
     const sessionGrants = new Map<string, Set<string>>()
+    const toldInstructions = new Map<string, string>()
     const commands = new Map<string, ReadonlyArray<AgentCommand>>()
 
     const runOfSession = (sessionId: string) => [...runs.values()].find((run) => run.sessionId === sessionId)
@@ -553,7 +555,9 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
           const instructions = [input.instructions, ...(dialect === undefined ? [] : [dialect.instructions])].join(
             "\n\n",
           )
-          const prompt = isNew ? [instructionsBlock(instructions), ...blocks] : blocks
+          const isCommand = !isNew && input.prompt.trimStart().startsWith("/")
+          const news = isNew ? instructions : instructionsUpdate(toldInstructions.get(sessionId) ?? "", instructions)
+          const prompt = news === null || isCommand ? blocks : [instructionsBlock(news), ...blocks]
           run.prompting = true
           yield* call(client, "session/prompt", { sessionId, prompt }, PromptResponse, null).pipe(
             Effect.exit,
@@ -565,6 +569,7 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
             const message = yield* Queue.take(inbox)
             if (message.kind === "prompted") {
               run.prompting = false
+              if (!isCommand && Exit.isSuccess(message.exit)) toldInstructions.set(sessionId, instructions)
               return yield* finishTurn(mapper, message.exit, details?.contextWindow ?? null, emit)
             }
             if (message.kind === "exit") {

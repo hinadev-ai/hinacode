@@ -9,6 +9,7 @@ import type { AgentEvent, RunTurnInput } from "../../../shared/agent.ts"
 import { agentPidsOf } from "../../services/Ports.ts"
 import { grokDialect } from "../grok/dialect.ts"
 import type { AcpDialect } from "./dialect.ts"
+import { instructionsUpdate } from "../instructions.ts"
 import { makeAcpProvider } from "./index.ts"
 
 const FAKE_AGENT = join(import.meta.dirname, "fakeAgent.ts")
@@ -211,6 +212,42 @@ describe("makeAcpProvider", () => {
     }).pipe(Effect.scoped),
   )
 
+  it.live("tells an existing session what changed in its instructions", () =>
+    Effect.gen(function* () {
+      const { provider: make, received } = setup()
+      const instructions = (folders: string) =>
+        `<hinacode>\nBe brief.\n</hinacode>\n\n<project>\nFolders: ${folders}\n</project>`
+      const resumed = (prompt: string, folders: string) =>
+        input({ prompt, instructions: instructions(folders), resumeSessionId: "ses_1" })
+      const instructionsBlock = (text: string | null) =>
+        text === null ? [] : [{ type: "text", text, annotations: { audience: ["assistant"] } }]
+      const sent = () =>
+        received()
+          .filter((message) => message.method === "session/prompt")
+          .map((message) => message.params?.prompt)
+
+      const provider = yield* make
+      yield* runToEnd(provider, input({ instructions: instructions("web") }))
+      yield* runToEnd(provider, resumed("same", "web"))
+      yield* runToEnd(provider, resumed("/review", "web, api"))
+      yield* runToEnd(provider, resumed("changed", "web, api"))
+      yield* runToEnd(provider, resumed("same again", "web, api"))
+      const restarted = yield* make
+      yield* runToEnd(restarted, resumed("after a restart", "web, api"))
+
+      const update = (seen: string) => instructionsUpdate(seen, instructions("web, api"))
+      expect(update(instructions("web"))).not.toContain("Be brief.")
+      expect(sent()).toStrictEqual([
+        [...instructionsBlock(instructions("web")), { type: "text", text: "hello" }],
+        [{ type: "text", text: "same" }],
+        [{ type: "text", text: "/review" }],
+        [...instructionsBlock(update(instructions("web"))), { type: "text", text: "changed" }],
+        [{ type: "text", text: "same again" }],
+        [...instructionsBlock(update("")), { type: "text", text: "after a restart" }],
+      ])
+    }).pipe(Effect.scoped),
+  )
+
   it.live("asks before a supervised edit, then finishes the tool call it approved", () =>
     Effect.gen(function* () {
       const { provider: make, received } = setup()
@@ -336,7 +373,14 @@ describe("makeAcpProvider", () => {
         value: "fake/other",
       })
       const prompt = received().find((message) => message.method === "session/prompt")?.params?.prompt
-      expect(prompt).toStrictEqual([{ type: "text", text: "hello" }])
+      expect(prompt).toStrictEqual([
+        {
+          type: "text",
+          text: instructionsUpdate("", "You run inside HinaCode."),
+          annotations: { audience: ["assistant"] },
+        },
+        { type: "text", text: "hello" },
+      ])
     }).pipe(Effect.scoped),
   )
 
