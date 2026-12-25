@@ -52,7 +52,7 @@ import {
   ThreadListScope,
   ThreadListStatus,
 } from "./threadViews.ts"
-import { FAILURE_LIMIT, hasFailedOut } from "../../../shared/threadLifecycle.ts"
+import { agentMayNotStart, FAILURE_LIMIT } from "../../../shared/threadLifecycle.ts"
 import * as McpTool from "./tool.ts"
 
 const UserAsked = Schema.Boolean.annotate({
@@ -61,9 +61,10 @@ const UserAsked = Schema.Boolean.annotate({
 })
 
 const whyNotRestart = (thread: Thread) => {
-  if (thread.lastStop?.askedBy === "user")
+  const held = agentMayNotStart(thread)
+  if (held === "stopped")
     return `The user stopped thread ${thread.id}. Do not start it again on your own. Pass \`userAsked: true\` only when the user asked for it.`
-  if (hasFailedOut(thread))
+  if (held === "failing")
     return `Thread ${thread.id} failed or was interrupted ${FAILURE_LIMIT} times in a row, so only the user can start it again. Tell them what went wrong. Pass \`userAsked: true\` once they ask for it.`
   return null
 }
@@ -493,6 +494,13 @@ export const threadToolsLayer = ThreadTools.toLayer(
       Effect.gen(function* () {
         const refusal = userAsked ? null : whyNotRestart(target)
         if (refusal !== null) return yield* Effect.fail({ message: refusal })
+        const caller = yield* threads.get(yield* McpTool.CallingThread)
+        const isForeign = target.status === "interrupted" && target.ownerProjectId !== caller.projectId
+        if (!userAsked && isForeign && (yield* projects.get(caller.projectId)).kind === "bot") {
+          return yield* Effect.fail({
+            message: `Thread ${target.id} was interrupted and is not one of this project's threads. Pass \`userAsked: true\` only when the user asked you to continue it.`,
+          })
+        }
         if (userAsked && here) yield* threads.forgetFailures(target.id)
         return userAsked ? {} : { by: `thread:${yield* McpTool.CallingThread}` }
       })
@@ -861,7 +869,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
                 message: `"${sendAt}" is not a valid ISO-8601 timestamp for \`sendAt\`.`,
               })
             }
-            yield* runner.schedule({ threadId: targetId, text: prompt, attachments: [], sendAt })
+            yield* runner.schedule({ threadId: targetId, text: prompt, attachments: [], sendAt, ...sender })
             return `Scheduled message on thread ${targetId} for ${sendAt}.`
           }
           if (model !== undefined || effort !== undefined) {
@@ -997,13 +1005,6 @@ export const threadToolsLayer = ThreadTools.toLayer(
                   message: `Thread ${targetId} is ${target.status}, not interrupted. Use send_to_thread to send a prompt instead.`,
                 })
               }
-              const caller = yield* threads.get(yield* McpTool.CallingThread)
-              const callerProject = yield* projects.get(caller.projectId)
-              if (!userAsked && callerProject.kind === "bot" && target.ownerProjectId !== caller.projectId) {
-                return yield* Effect.fail({
-                  message: `Thread ${targetId} is not one of this project's threads. Only the user can continue it.`,
-                })
-              }
               const sender = yield* mayRestart(target, here, userAsked)
               yield* here
                 ? runner.continueInterrupted(targetId)
@@ -1012,6 +1013,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
             }
             case "resume_at_reset": {
               yield* requireLocal("resume_at_reset")
+              if (enabled) yield* mayRestart(target, here, userAsked)
               const updated = yield* runner.resumeAtReset(targetId, enabled)
               const at = updated.usageLimit?.reset?.at
               return enabled

@@ -1424,6 +1424,28 @@ layer(testLayer)("thread controls", (it) => {
     }),
   )
 
+  it.effect("does not turn on resume at reset for a thread the user stopped", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { a } = yield* Seeded
+      const child = yield* childOf(a, "Limited while stopping")
+      yield* threads.update({ id: child, status: "running" })
+      yield* threads.askStop(child, "user")
+      yield* threads.update({
+        id: child,
+        status: "limited",
+        usageLimit: {
+          kind: "usage",
+          message: "Quota reached",
+          reset: { at: "2099-03-01T00:00:00.000Z", autoResume: false },
+        },
+      })
+      const resume = { threadId: child, action: "resume_at_reset", enabled: true }
+      expect((yield* callFrom(a, "manage_thread", resume)).text).toContain("The user stopped thread")
+      expect((yield* callFrom(a, "manage_thread", { ...resume, userAsked: true })).isError).toBe(false)
+    }),
+  )
+
   it.effect("stops restarting a thread after three failed or interrupted turns in a row", () =>
     Effect.gen(function* () {
       const threads = yield* Threads
@@ -1967,6 +1989,40 @@ layer(testLayer)("bot workers", (it) => {
 
       const listed = JSON.parse((yield* callFrom(bot.threadId, "list_threads")).text) as Array<{ id: string }>
       expect(listed.map(({ id }) => id)).not.toContain(worker)
+    }),
+  )
+
+  it.effect("a project starts an interrupted thread again only when it is its own, or the user asks", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { b } = yield* Seeded
+      const [bot, other] = [yield* seedBot, yield* seedBot]
+      const { projectId } = yield* threads.get(b)
+      const cut = (ownerProjectId: string) =>
+        Effect.gen(function* () {
+          const { id } = yield* threads.create({
+            projectId,
+            title: "Cut by a restart",
+            provider: "claude",
+            model: "test",
+            createdBy: `thread:${bot.threadId}`,
+            ownerProjectId,
+          })
+          yield* threads.update({ id, status: "running" })
+          yield* threads.update({ id, status: "interrupted" })
+          return id
+        })
+      const foreign = yield* cut(other.projectId)
+      const send = { threadId: foreign, prompt: "Go on" }
+      for (const refused of [
+        yield* callFrom(bot.threadId, "send_to_thread", send),
+        yield* callFrom(bot.threadId, "manage_thread", { threadId: foreign, action: "continue" }),
+      ])
+        expect(refused.text).toContain("not one of this project's threads")
+      expect((yield* threads.get(foreign)).status).toBe("interrupted")
+      expect((yield* callFrom(bot.threadId, "send_to_thread", { ...send, userAsked: true })).isError).toBe(false)
+      const own = yield* cut(bot.projectId)
+      expect((yield* callFrom(bot.threadId, "send_to_thread", { threadId: own, prompt: "Go on" })).isError).toBe(false)
     }),
   )
 

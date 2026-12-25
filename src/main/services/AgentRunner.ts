@@ -20,6 +20,7 @@ import {
   Stream,
 } from "effect"
 import { SqlClient } from "effect/sql"
+import { agentMayNotStart } from "../../shared/threadLifecycle.ts"
 import { type RpcResponse, type TranscriptPush, transcriptThreadId } from "../../shared/contract.ts"
 import type {
   AccountHome,
@@ -212,6 +213,7 @@ interface ScheduleInput {
   readonly attachments: ReadonlyArray<Attachment>
   readonly workspace?: WorkspaceChoice | undefined
   readonly sendAt: string
+  readonly by?: string | undefined
 }
 
 export class AgentRunner extends Context.Service<
@@ -1397,9 +1399,9 @@ const make = Effect.gen(function* () {
       yield* naming.nameFromPrompt(thread, prompt, links.length === 0 ? "titleAndBranch" : "title")
     }).pipe(Effect.catch((error) => Effect.logWarning("thread naming failed", error)))
 
-  const saveStop = (threadId: string, by: string) =>
+  const saveStop = (threadId: string, by: string, options?: { readonly starting: boolean }) =>
     threads
-      .askStop(threadId, by)
+      .askStop(threadId, by, options)
       .pipe(Effect.catch((error) => Effect.logWarning("could not save a pressed Stop", threadId, error)))
 
   const startTurn = (
@@ -1544,6 +1546,12 @@ const make = Effect.gen(function* () {
       const accepted = yield* restoredWorkspace(threadId).pipe(
         Effect.flatMap(({ worktreeId }) => startTurn(threadId, prompt, attachments, options, stop, when, worktreeId)),
         Effect.onError(() => Effect.sync(() => busyThreads.delete(threadId))),
+        Effect.onError(() => {
+          const sending = pendingSends.get(threadId)
+          return sending?.stop === stop && sending.askedBy !== undefined
+            ? saveStop(threadId, sending.askedBy, { starting: true })
+            : Effect.void
+        }),
         Effect.ensuring(
           Effect.sync(() => {
             if (pendingSends.get(threadId)?.stop === stop) pendingSends.delete(threadId)
@@ -1693,10 +1701,17 @@ const make = Effect.gen(function* () {
       }
     })
 
-  const schedule = ({ threadId, text, attachments, workspace, sendAt }: ScheduleInput) =>
+  const schedule = ({ threadId, text, attachments, workspace, sendAt, by }: ScheduleInput) =>
     Effect.gen(function* () {
       const thread = yield* threads.promoteDraft(threadId)
-      const message: ScheduledMessage = { id: randomUUID(), text, attachments, sendAt, ...(workspace && { workspace }) }
+      const message: ScheduledMessage = {
+        id: randomUUID(),
+        text,
+        attachments,
+        sendAt,
+        ...(workspace && { workspace }),
+        ...(by !== undefined && { by }),
+      }
       yield* updateThread({ id: threadId, scheduled: bySendAt([...thread.scheduled, message]) })
     }).pipe(exclusive(threadId))
 
@@ -1723,8 +1738,8 @@ const make = Effect.gen(function* () {
           if (yield* wasSent(threadId, id)) return yield* removeScheduled(threadId, id)
           const moved = thread.scheduled.map((message) => {
             if (message.id !== id) return message
-            const { failure, ...retried } = message
-            return failure === undefined ? { ...message, sendAt } : { ...retried, sendAt }
+            const { failure: _failure, by: _by, ...asTheUsers } = message
+            return { ...asTheUsers, sendAt }
           })
           yield* updateThread({ id: threadId, scheduled: bySendAt(moved) })
         }).pipe(exclusive(threadId)),
@@ -1779,6 +1794,14 @@ const make = Effect.gen(function* () {
   const deliverScheduled = (threadId: string, message: ScheduledMessage) =>
     Effect.gen(function* () {
       let thread = yield* threads.get(threadId)
+      const held = message.by === undefined ? null : agentMayNotStart(thread)
+      if (held !== null) {
+        const why = held === "stopped" ? "the user stopped it" : "it keeps failing"
+        return yield* new AgentError({
+          provider: thread.provider,
+          message: `An agent planned this message, but ${why}.`,
+        })
+      }
       if (thread.status === "archived") {
         thread = yield* threads.unarchive(threadId)
         yield* push.publish({ type: "thread.updated", thread })

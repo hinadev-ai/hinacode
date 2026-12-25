@@ -1588,6 +1588,42 @@ it("keeps a Stop pressed while the turn is starting", async () => {
   )
 })
 
+it("keeps the user's Stop pressed while the worktree is prepared, also over an agent's earlier one", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, waiting, turns }) => {
+    await Effect.runPromise(threads.askStop(thread.id, "thread:boss", { starting: true }))
+    const sending = Effect.runPromiseExit(runner.send(thread.id, "accepted input", []))
+    await waiting
+    await Effect.runPromise(runner.interrupt(thread.id))
+    release()
+    await sending
+    expect((await Effect.runPromise(threads.get(thread.id))).lastStop).toMatchObject({ askedBy: "user" })
+    expect(turns).toEqual([])
+  })
+})
+
+it("does not deliver an agent's scheduled message to a thread the user stopped, until the user sends it", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, turns }) => {
+    release()
+    const schedule = (text: string, by?: string) =>
+      Effect.runPromise(runner.schedule({ threadId: thread.id, text, attachments: [], sendAt: later, by }))
+    await schedule("accepted input", "thread:boss")
+    await Effect.runPromise(threads.askStop(thread.id, "user", { starting: true }))
+    const [planned] = (await Effect.runPromise(threads.get(thread.id))).scheduled
+    await Effect.runPromise(threads.update({ id: thread.id, scheduled: [{ ...planned!, sendAt: overdue }] }))
+    await Effect.runPromise(runner.sendDueSchedules)
+    await vi.waitFor(async () =>
+      expect((await Effect.runPromise(threads.get(thread.id))).scheduled).toMatchObject([
+        { failure: expect.stringContaining("the user stopped it") },
+      ]),
+    )
+    expect(turns).toEqual([])
+
+    await Effect.runPromise(runner.reschedule(thread.id, planned!.id, overdue))
+    await Effect.runPromise(runner.sendDueSchedules)
+    await vi.waitFor(() => expect(turns.map((turn) => turn.input.prompt)).toEqual(["accepted input"]))
+  })
+})
+
 it("continues an interrupted thread once, on its session", async () => {
   await withPreparingThread(async ({ runner, threads, thread, release, turns }) => {
     release()

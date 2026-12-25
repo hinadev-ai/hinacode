@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, test } from "vitest"
 import type { LastStop, ThreadStatus } from "./domain.ts"
-import { hasFailedOut, nextStop, stateOf, type ThreadState, transitions } from "./threadLifecycle.ts"
+import { agentMayNotStart, clearStop, nextStop, stateOf, type ThreadState, transitions } from "./threadLifecycle.ts"
 
 const spec = readFileSync(join(import.meta.dirname, "../../specs/ThreadLifecycle.tla"), "utf8")
 const modelled = [...(/^Transitions ==\n([\s\S]*?)\}\n/m.exec(spec)?.[1] ?? "").matchAll(/<<"(\w+)", "(\w+)">>/g)]
@@ -96,13 +96,13 @@ describe("nextStop", () => {
     turn("idle", "failed")
     turn("interrupted")
     turn("limited")
-    expect(hasFailedOut(thread)).toBe(false)
+    expect(agentMayNotStart(thread)).toBeNull()
     turn("idle", "failed")
     expect(thread.lastStop?.failures).toBe(3)
-    expect(hasFailedOut(thread)).toBe(true)
+    expect(agentMayNotStart(thread)).toBe("failing")
 
     turn("idle")
-    expect(hasFailedOut(thread)).toBe(false)
+    expect(agentMayNotStart(thread)).toBeNull()
     turn("idle", "failed")
     expect(thread.lastStop?.failures).toBe(1)
   })
@@ -112,6 +112,21 @@ describe("nextStop", () => {
     for (let round = 0; round < 3; round++)
       for (const change of [{ status: "running" }, { status: "idle" }, { status: "idle", stop: "failed" }] as const)
         thread = { status: change.status, lastStop: nextStop(thread, change, NOW) }
-    expect(hasFailedOut(thread)).toBe(true)
+    expect(agentMayNotStart(thread)).toBe("failing")
+    expect(agentMayNotStart({ lastStop: clearStop(thread.lastStop) })).toBe("failing")
+  })
+
+  test("a rewind keeps who pressed Stop, and forgets failures before a finished turn", () => {
+    expect(clearStop({ seq: 4, reason: "stopped", askedBy: "user", failures: 1 })).toEqual({
+      seq: 4,
+      reason: null,
+      askedBy: "user",
+      failures: 1,
+    })
+    expect(clearStop({ seq: 4, reason: "finished", askedBy: null, failures: 3 })).toEqual({
+      seq: 4,
+      reason: null,
+      askedBy: null,
+    })
   })
 })

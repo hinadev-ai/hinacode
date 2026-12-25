@@ -26,8 +26,13 @@ export const stateOf = ({ status, lastStop }: Stoppable): ThreadState => {
   return status
 }
 
-export const clearStop = (last: LastStop | null | undefined): LastStop | null =>
-  last ? { seq: last.seq, reason: null, askedBy: null } : null
+export const clearStop = (last: LastStop | null | undefined): LastStop | null => {
+  if (!last) return null
+  const { failures, ...kept } = last
+  return { ...kept, reason: null, ...(failures !== undefined && last.reason !== "finished" && { failures }) }
+}
+
+export const isStopped = ({ status, lastStop }: Stoppable) => status === "idle" && (lastStop?.askedBy ?? null) !== null
 
 export interface StopChange {
   readonly status: ThreadStatus
@@ -65,5 +70,7 @@ export const nextStop = (before: Stoppable, change: StopChange, now: number): La
 
 export const FAILURE_LIMIT = 3
 
-export const hasFailedOut = ({ lastStop }: Pick<Thread, "lastStop">) =>
-  (lastStop?.reason === "failed" || lastStop?.reason === "interrupted") && (lastStop.failures ?? 0) >= FAILURE_LIMIT
+export const agentMayNotStart = ({ lastStop }: Pick<Thread, "lastStop">): "stopped" | "failing" | null => {
+  if (lastStop?.askedBy === "user") return "stopped"
+  return (lastStop?.failures ?? 0) >= FAILURE_LIMIT && lastStop?.reason !== "finished" ? "failing" : null
+}

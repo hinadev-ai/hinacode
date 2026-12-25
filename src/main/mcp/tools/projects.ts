@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { dirname, relative, resolve } from "node:path"
 import { Clock, Effect, FileSystem, Schema } from "effect"
 import { Toolkit } from "effect/ai"
+import { isStopped } from "../../../shared/threadLifecycle.ts"
 import { INSTRUCTIONS_FILE, isProjectArchived, MEMORY_FILE, projectOnHold } from "../../../shared/domain.ts"
 import { AgentRunner } from "../../services/AgentRunner.ts"
 import { botChat } from "../../services/botChat.ts"
@@ -203,7 +204,7 @@ export const projectToolsLayer = ProjectTools.toLayer(
           recent.push(now)
           recentPeerSends.set(pairKey, recent)
           const chat = yield* botChat(target).pipe(Effect.provide(chatContext))
-          if (chat.lastStop?.reason === "stopped") {
+          if (isStopped(chat)) {
             return yield* Effect.fail({
               message: `The user stopped the conversation of "${target.name}", so no message was delivered.`,
             })

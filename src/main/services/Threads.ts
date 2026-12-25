@@ -182,7 +182,11 @@ export class Threads extends Context.Service<
     readonly onAccount: (accountId: string) => Effect.Effect<ReadonlyArray<Thread>, PersistenceError>
     readonly get: (id: string) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly create: (input: CreateThread) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError>
-    readonly askStop: (id: string, by: string) => Effect.Effect<void, PersistenceError>
+    readonly askStop: (
+      id: string,
+      by: string,
+      options?: { readonly starting: boolean },
+    ) => Effect.Effect<void, PersistenceError>
     readonly forgetFailures: (id: string) => Effect.Effect<void, PersistenceError>
     readonly update: (input: UpdateThread) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly writes: Effect.Effect<Stream.Stream<Thread>, never, Scope.Scope>
@@ -819,11 +823,11 @@ const make = Effect.gen(function* () {
 
   const encodeLastStop = (lastStop: LastStop | null | undefined) => (lastStop ? JSON.stringify(lastStop) : null)
 
-  const askStop = (id: string, by: string) =>
+  const askStop = (id: string, by: string, { starting } = { starting: false }) =>
     sql`
       UPDATE thread
       SET last_stop = json_set(coalesce(last_stop, '{"seq":0,"reason":null,"askedBy":null}'), '$.askedBy', ${by})
-      WHERE id = ${id} AND status IN ('running', 'awaiting_approval') AND json_extract(last_stop, '$.askedBy') IS NULL
+      WHERE id = ${id} AND (${starting ? 1 : 0} OR (status IN ('running', 'awaiting_approval') AND json_extract(last_stop, '$.askedBy') IS NULL))
     `.pipe(Effect.asVoid, Effect.mapError(persistence("threads.askStop")))
 
   const forgetFailures = (id: string) =>
@@ -1266,14 +1270,16 @@ const make = Effect.gen(function* () {
         yield* terminals.closeThread(id)
         yield* sql`
           UPDATE thread SET status = 'archived', usage_limit = NULL, updated_at = ${yield* nowIso},
-            last_stop = json_remove(json_set(last_stop, '$.reason', NULL, '$.askedBy', NULL), '$.failures')
+            last_stop = json_set(iif(json_extract(last_stop, '$.reason') = 'finished', json_remove(last_stop, '$.failures'), last_stop), '$.reason', NULL)
           WHERE id = ${id}
         `.pipe(Effect.mapError(persistence("threads.archive")))
         yield* detachChildren(id)
         yield* syncChatFolder(thread, false)
         yield* scratch.remove(id)
         yield* secrets.clearUnder(threadSecretPrefix(id))
-        return Option.some(yield* get(id))
+        const archived = yield* get(id)
+        yield* PubSub.publish(written, archived)
+        return Option.some(archived)
       }),
     )
 

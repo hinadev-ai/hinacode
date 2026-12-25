@@ -15,6 +15,7 @@ import { AsyncResult } from "effect/reactivity"
 import { RiGitPullRequestLine, RiPauseLine } from "react-icons/ri"
 import { toast } from "sonner"
 import { useShallow } from "zustand/react/shallow"
+import { isStopped } from "../../../shared/threadLifecycle.ts"
 import { isProjectArchived, type Project, type ProjectPlacement, type Thread } from "../../../shared/domain.ts"
 import { environmentOf, useClouds, useThreadEnvironment } from "../../lib/environments.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
@@ -92,7 +93,7 @@ function ProjectBarContent({
   const prCount = prUrls.size
   const archived = isProjectArchived(bot)
   const paused = !archived && bot.paused === true
-  const holdsReports = !archived && !paused && thread.status === "idle" && thread.lastStop?.reason === "stopped"
+  const holdsReports = !archived && !paused && isStopped(thread)
   const { restore } = useArchiveProject()
 
   const togglePaused = async () => {

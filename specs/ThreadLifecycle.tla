@@ -14,7 +14,7 @@ VARIABLES
   snoozed, \* thread.snoozed_until is in the future
   pinned,  \* thread.pinned_at is set
   stop,    \* why the last turn stopped or paused, or "none" while it runs or when there is nothing to say
-  asked    \* Stop was pressed on this turn; saved before the agent is told
+  asked    \* Stop was pressed on the last turn; saved before the agent is told, and kept until the next turn starts
 
 vars == <<status, settled, snoozed, pinned, stop, asked>>
 
@@ -130,8 +130,8 @@ Interrupted == Busy /\ Rest(IF asked THEN "idle" ELSE "interrupted", "interrupte
 \* AgentRunner.ts rewind, and moveToAccount for a limited thread.
 BackToIdle ==
   /\ status \in {"idle", "limited", "interrupted"} /\ stop # "none"
-  /\ status' = "idle" /\ stop' = "none" /\ asked' = FALSE /\ snoozed' = FALSE
-  /\ UNCHANGED <<settled, pinned>>
+  /\ status' = "idle" /\ stop' = "none" /\ snoozed' = FALSE
+  /\ UNCHANGED <<settled, pinned, asked>>
 
 AskApproval ==
   /\ status = "running"
@@ -167,15 +167,15 @@ Reopen ==
 \* ThreadBusyError.
 Archive ==
   /\ status \in {"idle", "interrupted", "limited"}
-  /\ status' = "archived" /\ stop' = "none" /\ asked' = FALSE
-  /\ UNCHANGED <<settled, snoozed, pinned>>
+  /\ status' = "archived" /\ stop' = "none"
+  /\ UNCHANGED <<settled, snoozed, pinned, asked>>
 
 \* Threads.ts unarchive clears settled_at and snoozed_until.
 Unarchive ==
   /\ status = "archived"
   /\ status' = "idle" /\ settled' = FALSE /\ snoozed' = FALSE
-  /\ stop' = "none" /\ asked' = FALSE
-  /\ UNCHANGED pinned
+  /\ stop' = "none"
+  /\ UNCHANGED <<pinned, asked>>
 
 \* The row's Snooze stays enabled during a turn. Threads.ts write clears snoozed_until on the next status change.
 Snooze ==

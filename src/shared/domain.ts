@@ -608,6 +608,7 @@ export const ScheduledMessage = Schema.Struct({
   workspace: Schema.optionalKey(WorkspaceChoice),
   sendAt: Timestamp,
   failure: Schema.optionalKey(Schema.String),
+  by: Schema.optionalKey(Schema.String),
 })
 export type ScheduledMessage = typeof ScheduledMessage.Type
 

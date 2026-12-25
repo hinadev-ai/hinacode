@@ -131,15 +131,17 @@ CREATE TABLE worker_report (
 );
 ```
 
-`Thread` gains one optional field with the same shape, `lastStop: { seq, reason, askedBy }`. The three values always change together, so they are one column. `seq` is `max(previous + 1, current time in ms)`. It grows with every stop, also when the clock goes back, and it can be compared with the `updatedAt` that an older machine sends instead.
+`Thread` gains one optional field with the same shape, `lastStop: { seq, reason, askedBy, failures }`. The values change together, so they are one column. `seq` is `max(previous + 1, current time in ms)`. It grows with every stop, also when the clock goes back, and it can be compared with the `updatedAt` that an older machine sends instead.
 
-A press is saved before the agent is told to stop, which can take seconds. A press can also arrive while a turn is starting. The runner then stops the start at once, remembers the press, and saves it as soon as the row says `running`. The write of `running` clears the press left from the turn before.
+A press is saved before the agent is told to stop, which can take seconds. A press can also arrive while a turn is starting. The runner then stops the start at once, remembers the press, and saves it as soon as the row says `running`. The write of `running` clears the press left from the turn before. If the start is stopped before the row says `running`, for example while its worktree is prepared, the press is saved on the resting row.
+
+A rewind, a move off a limit and archiving clear only the reason. Who pressed Stop and the count of failures stay until the next turn, so none of them is a way around the user's Stop.
 
 `Threads.adopt`, which brings a thread home from a retired sandbox, keeps the number. It turns a limited or interrupted thread into an idle one, so it keeps the reason only of a thread that was already idle.
 
 A change outside the table is saved and logged as a warning. Refusing it would leave the thread stuck as Running, which is worse for the user than a wrong word.
 
-**Reset.** `/reset` moves the conversation into a new archived thread and keeps the live one. It has no event of its own, because nothing would react to it. For this record it is the user's Stop, if a turn was running, followed by a move to Idle. The reason is cleared, the number stays and keeps growing, and the coordinator is not told. The archived copy has no reason.
+**Reset.** `/reset` moves the conversation into a new archived thread and keeps the live one. It has no event of its own, because nothing would react to it. For this record it is the user's Stop, if a turn was running, followed by a move to Idle. The reason is cleared, the number stays and keeps growing, and the coordinator is not told. If the reset stopped a turn, reports stay on hold until the user writes, as after any Stop. The archived copy has no reason.
 
 ### Do we need an event bus?
 
@@ -165,11 +167,11 @@ An outbox table of events was the main alternative. It would also store stops th
 
 One sweep per project, one at a time, a quarter of a second after the change that asked for it. Threads that stop together, for example when another machine quits, then share a message. It runs when an owned thread changes, the coordinator comes to rest, the project is resumed, a machine connects, and HinaCode starts.
 
-1. If the project is on hold or the coordinator is not at rest, do nothing. At rest means idle, and not because the user pressed Stop on it. The change that ends this runs the sweep again.
+1. If the project is on hold or the coordinator is not at rest, do nothing. At rest means idle, with no pressed Stop left from its last turn. The change that ends this runs the sweep again.
 2. Read the owned threads. Take every one with a reportable stop newer than its `worker_report`.
 3. Save their numbers and lines under one new message id, in one transaction.
-4. Read the rows again and drop every claim whose thread works again, has a newer number, or was stopped or put away. If a thread's machine went away since step 2, use the line saved with the claim. Send one message with one line per thread left. As it stores the message, `steerWhen` checks once more that the project is not on hold and that the coordinator is idle or running, not stopped, limited or waiting. It may be running by then, because the user wrote to it, and the message joins that turn.
-5. Set `sent_at` for the whole claim when the message was stored, or when step 4 left nothing to send. If `steerWhen` declined, leave it empty, and a later sweep tries the same claim again.
+4. Read the rows again and drop every claim whose thread works again, has a newer number, or was stopped or put away. If its machine's list has not been read since HinaCode started, use the line saved with the claim. If the runner holds the thread for a queued message, keep the whole claim and look again a second later. Send one message with one line per thread left. As it stores the message, `steerWhen` checks once more that the project is not on hold and that the coordinator is idle or running, not stopped, limited or waiting. It may be running by then, because the user wrote to it, and the message joins that turn.
+5. Set `sent_at` for the whole claim when the message was stored, or when step 4 left nothing to send. If `steerWhen` declined, leave it empty, and a later sweep tries the same claim again. A sweep that fails runs again after 30 seconds.
 
 A thread on which Stop was pressed is not reported from the moment of the press, also while it still waits for an answer. Steps 2 and 4 both check `askedBy`.
 
@@ -191,7 +193,7 @@ If HinaCode dies after step 3, the next sweep finds the claim without `sent_at`.
 | Restart cuts many threads                    | They change in one statement before the first sweep, so there is one message. Another machine's restart gives one more                                                                                    |
 | Coordinator is busy                          | Stops collect and arrive together when its turn ends                                                                                                                                                      |
 | Coordinator was interrupted too              | The report waits until the user continues it or writes to it. Its row is under Needs you. This keeps the rule that an interrupted conversation does not start on its own                                  |
-| The user pressed Stop on the coordinator     | The report waits until the user writes to it. Stop would otherwise last only until the next thread finishes                                                                                               |
+| The user pressed Stop on the coordinator     | The report waits until the user writes to it. Archiving the stopped conversation also ends the wait, and a new one gets the report.                                                                       |
 | Coordinator is limited or waits for the user | The report waits                                                                                                                                                                                          |
 | Project is paused or archived                | The report waits, across restarts too, and comes as one message on resume                                                                                                                                 |
 | Conversation was reset                       | A new conversation gets the report, as today                                                                                                                                                              |
@@ -200,9 +202,9 @@ If HinaCode dies after step 3, the next sweep finds the claim without `sent_at`.
 
 A thread on another machine is known from its last `thread.updated` push, and its machine's list is read again on every connect.
 
-**Work the user stopped.** `list_threads` and `read_thread` show "stopped by the user". `send_to_thread` and `manage_thread` refuse to start such a thread unless the call says `userAsked: true`, and the refusal explains that. Threads the coordinator stopped itself have no such guard, because its instructions tell it to stop and redirect them.
+**Work the user stopped.** `list_threads` and `read_thread` show "stopped by the user". `send_to_thread` and `manage_thread` refuse to start such a thread unless the call says `userAsked: true`, and the refusal explains that. The same goes for turning on resume at reset. A message that an agent scheduled is held back too when it is due, and shows why; the user can still send it. Threads the coordinator stopped itself have no such guard, because its instructions tell it to stop and redirect them.
 
-**Continuing interrupted work.** The report names the interrupted threads, and the coordinator decides. `manage_thread` with `continue` works for threads of its own project only, on this machine and on others. Its instructions say to check what already took effect before it continues work that publishes, deploys, merges, deletes or sends.
+**Continuing interrupted work.** The report names the interrupted threads, and the coordinator decides. Both `manage_thread` with `continue` and `send_to_thread` start an interrupted thread only when it belongs to the project, on this machine and on others, unless the user asked. Its instructions say to check what already took effect before it continues work that publishes, deploys, merges, deletes or sends.
 
 **No endless restarts.** This is the CI rule again: two tries, and the third failure goes to the user. `failures` counts turns in a row that failed or were interrupted. At three, `send_to_thread` and `manage_thread` refuse to start the thread, and tell the agent to report to the user. A turn that finishes sets the count back to 0, and so does the user writing to the thread or pressing Continue. A usage limit or a Stop leaves it as it is. A thread that crashes HinaCode on every try is therefore started three times and then left alone.
 
