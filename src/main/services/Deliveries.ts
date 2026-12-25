@@ -5,6 +5,12 @@ import { type PersistenceError, persistence } from "./errors.ts"
 import { Messages } from "./Messages.ts"
 import { Threads } from "./Threads.ts"
 
+interface Accepting {
+  readonly threadId: string
+  readonly settled: unknown
+  stopped: boolean
+}
+
 export class Deliveries extends Context.Service<
   Deliveries,
   {
@@ -12,6 +18,8 @@ export class Deliveries extends Context.Service<
       message: { readonly id: string; readonly threadId: string },
       accept: Effect.Effect<void, E, R>,
     ) => Effect.Effect<void, E | PersistenceError, R>
+    readonly stop: (threadId: string) => Effect.Effect<void>
+    readonly isStopped: (id: string) => boolean
   }
 >()("hinacode/Deliveries") {}
 
@@ -19,7 +27,7 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
   const messages = yield* Messages
   const threads = yield* Threads
-  const accepting = new Map<string, unknown>()
+  const accepting = new Map<string, Accepting>()
 
   const hasReceipt = (id: string) =>
     sql`SELECT 1 FROM delivered_message WHERE id = ${id}`.pipe(
@@ -48,10 +56,10 @@ const make = Effect.gen(function* () {
     accept: Effect.Effect<void, E, R>,
   ) =>
     Effect.suspend((): Effect.Effect<void, E | PersistenceError, R> => {
-      const running = accepting.get(message.id) as Deferred.Deferred<void, E | PersistenceError> | undefined
+      const running = accepting.get(message.id)?.settled as Deferred.Deferred<void, E | PersistenceError> | undefined
       if (running !== undefined) return Deferred.await(running)
       const settled = Deferred.makeUnsafe<void, E | PersistenceError>()
-      accepting.set(message.id, settled)
+      accepting.set(message.id, { threadId: message.threadId, settled, stopped: false })
       return wasAccepted(message).pipe(
         Effect.flatMap((accepted) => (accepted ? Effect.void : accept)),
         Effect.tap(() => record(message.id)),
@@ -64,7 +72,12 @@ const make = Effect.gen(function* () {
       )
     })
 
-  return Deliveries.of({ once })
+  const stop = (threadId: string) =>
+    Effect.sync(() => {
+      for (const delivery of accepting.values()) if (delivery.threadId === threadId) delivery.stopped = true
+    })
+
+  return Deliveries.of({ once, stop, isStopped: (id) => accepting.get(id)?.stopped === true })
 })
 
 export const layer = Layer.effect(Deliveries, make)

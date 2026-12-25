@@ -302,13 +302,15 @@ const acceptMessage = (message: RpcRequest<"threads.deliver">) =>
     const { id, threadId, text, seen } = message
     const messages = yield* Messages
     const threads = yield* Threads
+    const deliveries = yield* Deliveries
     const refusal = Effect.gen(function* () {
       const thread = yield* threads.get(threadId)
       const { status, accessMode } = thread
       if (!message.reopen && status === "archived") return new ThreadArchivedError({ id: threadId })
       if (!message.reopen && seen !== null && !(yield* messages.hasUpTo(threadId, seen)))
         return new ThreadResetError({ id: threadId })
-      if (stoppedSince(thread, message.stop)) return new ThreadStoppedError({ id: threadId })
+      if (deliveries.isStopped(id) || stoppedSince(thread, message.stop))
+        return new ThreadStoppedError({ id: threadId })
       return isWiderAccess(accessMode, message.access) ? new ThreadAccessError({ id: threadId }) : null
     })
     const refused = yield* refusal
@@ -738,7 +740,11 @@ const handlers: Handlers = {
   "threads.reschedule": ({ threadId, id, sendAt }) =>
     AgentRunner.use((runner) => runner.reschedule(threadId, id, sendAt)),
   "threads.unschedule": ({ threadId, id }) => AgentRunner.use((runner) => runner.unschedule(threadId, id)),
-  "threads.interrupt": ({ threadId, by }) => AgentRunner.use((runner) => runner.interrupt(threadId, by)),
+  "threads.interrupt": ({ threadId, by }) =>
+    Effect.gen(function* () {
+      if (by === undefined) yield* Deliveries.use((deliveries) => deliveries.stop(threadId))
+      yield* AgentRunner.use((runner) => runner.interrupt(threadId, by))
+    }),
   "threads.warm": ({ threadId }) => AgentRunner.use((runner) => runner.warm(threadId)),
   "threads.reveal": ({ threadId }) => Events.use((events) => events.publish({ type: "thread.reveal", threadId })),
   "approvals.respond": ({ requestId, decision, note }) =>

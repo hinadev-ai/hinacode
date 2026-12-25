@@ -472,6 +472,40 @@ layer(appAt(join(base, "hinacode.sqlite")), { excludeTestServices: true })("thre
     }),
   )
 
+  it.effect("refuses only the message whose files were still being saved when Stop was pressed", () =>
+    Effect.gen(function* () {
+      const threadId = yield* newThread
+      const attachments = yield* Attachments
+      const { stage } = attachments
+      const stopDuringUpload = (by?: string) =>
+        vi
+          .spyOn(attachments, "stage")
+          .mockImplementationOnce((id, file) =>
+            dispatch({ method: "threads.interrupt", payload: { threadId, by } }, null).pipe(
+              Effect.andThen(stage(id, file)),
+            ),
+          )
+      const files = [{ name: "notes.txt", dataUrl: `data:text/plain;base64,${btoa("hello")}` }]
+      const message = { id: "stop-upload-1", threadId, text: "With a file", files }
+
+      const pressed = stopDuringUpload()
+      expect(yield* deliver(message)).toBe("ThreadStoppedError")
+      pressed.mockRestore()
+      expect(yield* prompts(threadId)).toEqual([])
+
+      expect(yield* deliver({ id: "stop-upload-2", threadId, text: "The correction" })).toBe("accepted")
+      yield* untilIdle(threadId)
+      expect(yield* deliver(message)).toBe("accepted")
+      yield* untilIdle(threadId)
+      expect(yield* prompts(threadId)).toEqual(["The correction", "With a file"])
+
+      const byAgent = stopDuringUpload("another-thread")
+      expect(yield* deliver({ ...message, id: "stop-upload-3", text: "After an agent" })).toBe("accepted")
+      byAgent.mockRestore()
+      yield* untilIdle(threadId)
+    }),
+  )
+
   it.effect("does not start a queued message after Stop", () =>
     Effect.gen(function* () {
       const threadId = yield* newThread

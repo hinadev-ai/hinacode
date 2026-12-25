@@ -309,7 +309,7 @@ export class Outbox {
         if (outcome.type === "later") return this.retryLater(key, claimed)
         if (outcome.type === "stop") return
         this.forgetRetry(key)
-        if (outcome.type === "sent") await this.forgetSent(claimed)
+        if (outcome.type === "sent") await this.forgetSent(claimed.id)
         else
           await this.options.store.change(claimed.id, (message) => ({
             ...message,
@@ -332,19 +332,11 @@ export class Outbox {
     return claimed as OutboxMessage | null
   }
 
-  private async forgetSent({ id, machine, threadId }: OutboxMessage) {
-    let stoppedMeanwhile = false
+  private async forgetSent(id: string) {
     this.delivered.add(id)
     await this.options.store
-      .change(id, (message) => {
-        stoppedMeanwhile = isStopped(message)
-        return null
-      })
+      .change(id, () => null)
       .catch((cause: unknown) => console.error("Could not clean up a sent message", cause))
-    if (stoppedMeanwhile)
-      await this.options
-        .call(machine, "threads.interrupt", { threadId }, threadId)
-        .catch((cause: unknown) => console.error("Could not stop a thread again", cause))
   }
 
   private retryLater(key: string, thread: Pick<OutboxMessage, "machine" | "threadId">) {
