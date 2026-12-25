@@ -28,6 +28,8 @@ import { m } from "../paraglide/messages.js"
 import { focusSidePanel, requestClose, selectSurface, surfaceHost } from "../components/sidePanel/surfaces.ts"
 import { selectBrowserTabs, useBrowserTabs } from "../stores/browserTabs.ts"
 import { DEVICE_LIST_TAB, deviceTabKey, selectAfterClosing, useDeviceTabs } from "../stores/deviceTabs.ts"
+import { toastError } from "../lib/errorMessage.ts"
+import { chooseFilesToSend, useFileTransfers } from "../stores/fileTransfers.ts"
 import { useLocale } from "../stores/locale.ts"
 import { adjacent, selectThreadTabs, shownSurface, usePanelTabs } from "../stores/panelTabs.ts"
 import { useTerminals } from "../stores/terminals.ts"
@@ -312,6 +314,17 @@ export const commands = [
     defaultKeys: "",
     title: m.command_session_import,
     run: () => usePalette.getState().show(IMPORT_SESSION_PREFIX),
+  },
+  {
+    id: "files.send",
+    section: "navigate",
+    desktopOnly: true,
+    defaultKeys: "",
+    title: m.command_files_send,
+    run: () =>
+      void chooseFilesToSend()
+        .then((sources) => sources.length > 0 && useFileTransfers.getState().compose({ sources, from: null }))
+        .catch(toastError),
   },
   {
     id: "project.add",

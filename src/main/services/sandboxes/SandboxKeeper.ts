@@ -111,6 +111,8 @@ const artifactCalls = (artifacts: ReadonlyArray<Artifact>): ReadonlyArray<KeptCa
 }
 
 const PASSIVE_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
+  "files.receive.cancel",
+  "files.receive.end",
   "fs.watch",
   "projects.fetch",
   "terminal.close",
@@ -118,6 +120,8 @@ const PASSIVE_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "threads.reveal",
   "threads.warm",
 ])
+
+const TRANSFER_READS: ReadonlySet<RpcMethod> = new Set<RpcMethod>(["files.receive.chunk", "fs.readChunk"])
 
 const ENDING_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>(["threads.settle", "threads.archive"])
 
@@ -780,7 +784,8 @@ const make = Effect.gen(function* () {
       event.type === "thread.updated" && isThreadPutAway(event.thread) ? tendQuietly(environmentId) : Effect.void,
     answered: (environmentId, method) => {
       if (ENDING_METHODS.has(method)) return tendQuietly(environmentId)
-      if (methodKind[method] === "read" || PASSIVE_METHODS.has(method)) return Effect.void
+      const isIdle = methodKind[method] === "read" ? !TRANSFER_READS.has(method) : PASSIVE_METHODS.has(method)
+      if (isIdle) return Effect.void
       return Effect.map(Clock.currentTimeMillis, (now) => void usedAt.set(environmentId, now))
     },
     offlineMutation: (environmentId, method) =>
