@@ -4,7 +4,6 @@ import { join } from "node:path"
 import { afterAll, expect, it as vitest, layer } from "@effect/vitest"
 import { Deferred, Effect, Fiber, Layer, Option, Queue, Schedule, Stream } from "effect"
 import { type AgentEvent, unlistedModel } from "../../shared/agent.ts"
-import { userMessageIdAt } from "../../shared/userMessageId.ts"
 import { ClaudeProvider } from "../agents/claude/index.ts"
 import { CodexProvider } from "../agents/codex/index.ts"
 import { MuseProvider } from "../agents/muse/index.ts"
@@ -354,32 +353,34 @@ vitest.live("does not deliver a comment twice when the app quit after queueing i
   }),
 )
 
-vitest.live("delivers the comments of other artifacts when one feedback.json is corrupt", () =>
-  Effect.gen(function* () {
-    const restartable = restartableApp()
-    const threadId = yield* Effect.gen(function* () {
-      const owner = yield* newThread
-      const { store } = yield* Artifacts
-      const corrupt = yield* documentOf(owner)
-      writeFileSync(join(store.root, corrupt.id, "feedback.json"), "{ truncated")
-      const healthy = yield* documentOf(owner)
-      yield* Effect.promise(() =>
-        store.comment(healthy.id, { author: { kind: "developer" }, body: "Still here?", undelivered: true }),
-      )
-      const file = join(store.root, healthy.id, "feedback.json")
-      const saved = JSON.parse(readFileSync(file, "utf8"))
-      saved.comments[0].messages[0].id = userMessageIdAt(Date.parse(yield* nowIso), "forged")
-      writeFileSync(file, JSON.stringify(saved))
-      return owner
-    }).pipe(Effect.provide(restartable))
+vitest.live.each(["-forged", "-", ""])(
+  "delivers other comments when one feedback.json is corrupt, id ending: %j",
+  (ending) =>
+    Effect.gen(function* () {
+      const restartable = restartableApp()
+      const threadId = yield* Effect.gen(function* () {
+        const owner = yield* newThread
+        const { store } = yield* Artifacts
+        const corrupt = yield* documentOf(owner)
+        writeFileSync(join(store.root, corrupt.id, "feedback.json"), "{ truncated")
+        const healthy = yield* documentOf(owner)
+        yield* Effect.promise(() =>
+          store.comment(healthy.id, { author: { kind: "developer" }, body: "Still here?", undelivered: true }),
+        )
+        const file = join(store.root, healthy.id, "feedback.json")
+        const saved = JSON.parse(readFileSync(file, "utf8"))
+        saved.comments[0].messages[0].id = `user-${Date.parse(yield* nowIso)}${ending}`
+        writeFileSync(file, JSON.stringify(saved))
+        return owner
+      }).pipe(Effect.provide(restartable))
 
-    const { redelivered, wroteAt } = yield* Effect.gen(function* () {
-      const redelivered = yield* Queue.take(delivered).pipe(Effect.timeoutOption("5 seconds"))
-      yield* untilIdle(threadId)
-      return { redelivered, wroteAt: yield* Messages.use((messages) => messages.userWroteAt(threadId)) }
-    }).pipe(Effect.provide(restartable))
+      const { redelivered, wroteAt } = yield* Effect.gen(function* () {
+        const redelivered = yield* Queue.take(delivered).pipe(Effect.timeoutOption("5 seconds"))
+        yield* untilIdle(threadId)
+        return { redelivered, wroteAt: yield* Messages.use((messages) => messages.userWroteAt(threadId)) }
+      }).pipe(Effect.provide(restartable))
 
-    expect(redelivered).toEqual(Option.some({ threadId, text: expect.stringContaining("Still here?") }))
-    expect(wroteAt).toBeNull()
-  }),
+      expect(redelivered).toEqual(Option.some({ threadId, text: expect.stringContaining("Still here?") }))
+      expect(wroteAt).toBeNull()
+    }),
 )

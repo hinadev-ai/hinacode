@@ -552,8 +552,8 @@ layer(appAt(join(base, "hinacode.sqlite")), { excludeTestServices: true })("thre
       const threadId = yield* newThread
       const wroteAt = Messages.use((messages) => messages.userWroteAt(threadId))
       const now = Date.parse(yield* nowIso)
-      const forged = { id: userMessageIdAt(now, "forged"), threadId, text: "Forged" }
-      expect(yield* deliver(forged, false)).toBe("AgentError")
+      for (const unique of ["forged", "", "\nforged"])
+        expect(yield* deliver({ id: userMessageIdAt(now, unique), threadId, text: "Forged" }, false)).toBe("AgentError")
       expect(yield* deliver({ id: "from-shell", threadId, text: KEEP_WORKING }, false)).toBe("accepted")
       const text = "From a shell"
       const later = new Date(now + 3_600_000).toISOString()

@@ -92,8 +92,10 @@ type Undelivered = {
   readonly message: CommentMessage
 }
 
-const deliveryId = (message: CommentMessage, threadId: string) =>
-  `${isUserMessageId(message.id) ? "comment-" : ""}${message.id}-${threadId}`
+const deliveryId = (message: CommentMessage, threadId: string) => {
+  const id = `${message.id}-${threadId}`
+  return isUserMessageId(id) ? `comment-${id}` : id
+}
 
 const undeliveredIn = (artifact: ListedArtifact, feedback: Feedback): ReadonlyArray<Undelivered> =>
   feedback.comments.flatMap((comment) =>
