@@ -567,9 +567,8 @@ export const threadToolsLayer = ThreadTools.toLayer(
             )
             return `Created thread ${thread.id} "${thread.title}" on ${target.name} and sent it the prompt.`
           }
-          if (
-            (yield* placement.decide(projectId, machine === undefined ? runOn : "here", ownerProjectId)) === "cloud"
-          ) {
+          const place = yield* placement.decide(projectId, machine === undefined ? runOn : "here", ownerProjectId)
+          if (place.on === "cloud") {
             const { thread, machine: sandbox } = yield* sandboxes.startThread({ projectId, options, prompt }).pipe(
               Effect.mapError((error) => ({
                 message:
@@ -586,6 +585,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
             projectBrief: null,
             parentId: nested ? threadId : undefined,
           })
+          yield* runner.warnLowMemory(thread.id, place.lowMemory)
           yield* events.publish({ type: "thread.updated", thread })
           yield* runner.send(thread.id, prompt, []).pipe(
             Effect.mapError((error) => ({

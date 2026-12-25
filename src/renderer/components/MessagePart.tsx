@@ -961,6 +961,20 @@ function SessionImportPart({
   )
 }
 
+export function LowMemoryNotice({ availableBytes }: { availableBytes: number }) {
+  const free = new Intl.NumberFormat(getLocale(), {
+    style: "unit",
+    unit: "gigabyte",
+    maximumFractionDigits: 1,
+  }).format(availableBytes / 1024 ** 3)
+  return (
+    <p className="flex items-center gap-2 rounded-lg border border-attention/30 bg-attention/10 px-3 py-2 text-sm text-attention">
+      <WarningIcon aria-hidden className="size-4 shrink-0" />
+      {m.thread_low_memory({ free })}
+    </p>
+  )
+}
+
 function AgentSwitchPart({ from, to }: { from: ProviderId; to: ProviderId }) {
   return (
     <div className="my-3 flex items-center gap-3 text-xs text-muted-foreground">
