@@ -17,7 +17,7 @@ Both come from the same gap. A thread's row says that it is idle, but not why. E
 1. HinaCode restarts while three of a project's threads work. The coordinator gets one message that lists the three.
 2. A thread's turn fails. The coordinator gets "failed", not "ended its turn".
 3. The developer presses Stop on a thread. The coordinator hears nothing, also when HinaCode crashes right after the press. If the coordinator later tries to send that thread work, the tool refuses and says that the user stopped it.
-4. CI fails on three runs in a row. The thread stops trying. The developer gets a notification, and the thread is under Needs you with "CI failed 3 times". Writing to the thread, or **Keep trying**, starts the count again.
+4. CI fails on three runs in a row. The thread stops trying. The developer gets a notification that names the pull request and the check, and the thread is under Needs you. Writing to the thread starts the count again.
 
 ## Today
 
@@ -114,10 +114,10 @@ Any state except Running and Waiting can also be deleted. Once Stop is pressed, 
 ### Data
 
 ```sql
--- thread
-stop_reason    TEXT              -- finished | failed | limited | interrupted | stopped | waiting | null
-stop_seq       INTEGER NOT NULL  -- starts at updated_at in ms
-stop_asked_by  TEXT              -- "user" or "thread:<id>", from the press until the next turn
+ALTER TABLE thread ADD COLUMN last_stop TEXT; -- JSON, null for a thread that has not stopped since the update
+--   seq      a number that grows with every stop
+--   reason   finished | failed | limited | interrupted | stopped | waiting | null
+--   askedBy  "user", "thread:<id>" or "app:<id>", from the press until the next turn
 
 CREATE TABLE worker_report (
   thread_id    TEXT PRIMARY KEY, -- no foreign key: the thread can be on another machine
@@ -129,11 +129,15 @@ CREATE TABLE worker_report (
 );
 ```
 
-`Thread` gains one optional field, `lastStop: { seq, reason, askedBy }`. `stop_seq` is `max(previous + 1, current time in ms)`. It grows with every stop, also when the clock goes back, and it can be compared with the `updatedAt` that an older machine sends instead.
+`Thread` gains one optional field with the same shape, `lastStop: { seq, reason, askedBy }`. The three values always change together, so they are one column. `seq` is `max(previous + 1, current time in ms)`. It grows with every stop, also when the clock goes back, and it can be compared with the `updatedAt` that an older machine sends instead.
 
-A press is saved before the agent is told to stop, which can take seconds. A press can also arrive while a turn is starting. The transaction that writes `running` therefore asks the runner's memory whether Stop was pressed on this turn. It saves that press, or clears the one left from the turn before.
+A press is saved before the agent is told to stop, which can take seconds. A press can also arrive while a turn is starting. The runner then stops the start at once, remembers the press, and saves it as soon as the row says `running`. The write of `running` clears the press left from the turn before.
 
 `Threads.adopt`, which brings a thread home from a retired sandbox, keeps the number. It turns a limited or interrupted thread into an idle one, so it keeps the reason only of a thread that was already idle.
+
+A change outside the table is saved and logged as a warning. Refusing it would leave the thread stuck as Running, which is worse for the user than a wrong word.
+
+**Reset.** `/reset` moves the conversation into a new archived thread and keeps the live one. It has no event of its own, because nothing would react to it. For this record it is the user's Stop, if a turn was running, followed by a move to Idle. The reason is cleared, the number stays and keeps growing, and the coordinator is not told. The archived copy has no reason.
 
 ### Do we need an event bus?
 
@@ -141,17 +145,17 @@ No. A general bus, with topics, a log and replay, is more than this needs. Every
 
 So the row is the record, and the event is a hint to look at it. We make the publisher we have, `Threads.writes`, the only one.
 
-| Question             | Answer                                                                                                                                                                                             |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Typed events         | `ThreadChange = { before: Thread, after: Thread }`. A pure `transition(before, cause)` in `src/shared/threadLifecycle.ts` returns the next status and reason, and refuses a pair outside the table |
-| Who may publish      | `Threads.ts` only. Every status write goes through one function there, which also pushes `thread.updated`. A lint rule rejects that push elsewhere                                                 |
-| Same transaction?    | Status, reason and number are one `UPDATE`. There is no event row. The hint goes out after the commit; today a turn's start is announced before it                                                 |
-| Survives a restart   | The reason, the number, a pressed Stop, and which stops were claimed and sent                                                                                                                      |
-| May be lost          | The hint. Each consumer that must not miss a stop also looks at the rows when it starts                                                                                                            |
-| Order                | One writer per row and a growing number. A consumer ignores a number it has passed, so an old list from a sleeping sandbox does no harm                                                            |
-| Slow consumer        | It has its own subscription and holds nobody up. It reads the current row, so it skips states that are over                                                                                        |
-| Consumer that throws | It logs, and the next hint or start tries again. The claim is saved, so the retry has the same message id                                                                                          |
-| Duplicates           | Dropped by thread and number, then by message id                                                                                                                                                   |
+| Question             | Answer                                                                                                                                                                                         |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Typed events         | `ThreadChange = { before: Thread, after: Thread }`. A pure `nextStop(before, change)` in `src/shared/threadLifecycle.ts` returns the next status and reason, and logs a pair outside the table |
+| Who may publish      | `Threads.ts` only. Every status write goes through one function there, which also pushes `thread.updated`. A lint rule rejects that push elsewhere                                             |
+| Same transaction?    | Status, reason and number are one `UPDATE`. There is no event row. The hint goes out after the commit; today a turn's start is announced before it                                             |
+| Survives a restart   | The reason, the number, a pressed Stop, and which stops were claimed and sent                                                                                                                  |
+| May be lost          | The hint. Each consumer that must not miss a stop also looks at the rows when it starts                                                                                                        |
+| Order                | One writer per row and a growing number. A consumer ignores a number it has passed, so an old list from a sleeping sandbox does no harm                                                        |
+| Slow consumer        | It has its own subscription and holds nobody up. It reads the current row, so it skips states that are over                                                                                    |
+| Consumer that throws | It logs, and the next hint or start tries again. The claim is saved, so the retry has the same message id                                                                                      |
+| Duplicates           | Dropped by thread and number, then by message id                                                                                                                                               |
 
 An outbox table of events was the main alternative. It would also store stops that no longer matter, such as a question answered before the coordinator was free, and each consumer would have to filter them. It becomes worth it when something needs the full history of a thread.
 
@@ -165,7 +169,7 @@ One sweep per project, one at a time. It runs when an owned thread changes, the 
 4. Read the rows again and drop every claim whose thread works again, has a newer number, or was stopped or put away. If a thread's machine went away since step 2, use the reason saved with the claim. Send one message with one line per thread left. As it stores the message, `steerWhen` checks once more that the project is not on hold and that the coordinator is idle or running, not stopped, limited or waiting. It may be running by then, because the user wrote to it, and the message joins that turn.
 5. Set `sent_at` for the whole claim when the message was stored, or when step 4 left nothing to send. If `steerWhen` declined, leave it empty, and a later sweep tries the same claim again.
 
-A thread on which Stop was pressed is not reported from the moment of the press, also while it still waits for an answer. Steps 2 and 4 both check `stop_asked_by`.
+A thread on which Stop was pressed is not reported from the moment of the press, also while it still waits for an answer. Steps 2 and 4 both check `askedBy`.
 
 If HinaCode dies after step 3, the next sweep finds the claim without `sent_at`. It checks whether that message id is in the transcript or the queue, and sends only if it is not.
 
@@ -196,7 +200,7 @@ If HinaCode dies after step 3, the next sweep finds the claim without `sent_at`.
 
 ### CI limit
 
-A **round** is one run of the checks on one commit. The watch stores `ci: { failed, head, told }` in its existing JSON, where `told` holds the name and URL of each job already reported.
+A **round** is one run of the checks on one commit. The watch stores `ci: { failed, head, told, askedRerun }` in its existing JSON, where `told` holds the name and URL of each job already reported. `readCi` in `pullRequestWatch.ts` is the only place that decides what a run means.
 
 - The first code failure in a round adds one to `failed` and wakes the thread at once. Waiting for the slowest job can cost up to 60 minutes here, the longest job timeout.
 - A check that fails later in the same round is told too and does not count again. Otherwise lint, unit and e2e failing on one commit would use up the limit.
@@ -204,14 +208,15 @@ A **round** is one run of the checks on one commit. The watch stores `ci: { fail
 - `failed` is stored before the thread is woken, so a crash between the two cannot hide a round. The same write empties `told` for a new round, so a crash cannot count it twice. The failing jobs are added to `told` only after the wake, so a crash cannot lose them. While the thread waits for the user or a limit, no round is opened, but a passing run still resets the count.
 - A reset gives the watch a new `generation`. `updateWatch` already drops writes from an older one, so a poll that is under way cannot bring the old count back.
 
-| Event                                                     | Effect on the count                                                                                                                                    |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| All checks pass                                           | Back to 0, and the thread is told                                                                                                                      |
-| The user writes to the thread, or presses **Keep trying** | Back to 0. A failure held back is then told as round one                                                                                               |
-| The coordinator writes to the thread                      | None, or a coordinator could keep a hopeless loop going                                                                                                |
-| New commit, by anyone                                     | None by itself. If it passes, 0. If it fails at the limit, the thread stays quiet. GitHub shows the thread's pushes and the user's as the same account |
-| Rerun that fails again                                    | One more round                                                                                                                                         |
-| Job cancelled, for a newer push or for lack of a runner   | None. It neither counts nor resets                                                                                                                     |
+| Event                                                   | Effect on the count                                                                                                                                    |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| All checks pass                                         | Back to 0, and the thread is told                                                                                                                      |
+| The user writes to the thread                           | Back to 0. A failure held back at the limit is then told as round one. Below the limit, a failure the thread already knows is not repeated             |
+| The thread watches the same pull request again          | None. A failure it already knows is not repeated, or a thread that watches again after every wake would never stop                                     |
+| The coordinator writes to the thread                    | None, or a coordinator could keep a hopeless loop going                                                                                                |
+| New commit, by anyone                                   | None by itself. If it passes, 0. If it fails at the limit, the thread stays quiet. GitHub shows the thread's pushes and the user's as the same account |
+| Rerun that fails again                                  | One more round                                                                                                                                         |
+| Job cancelled, for a newer push or for lack of a runner | None. It neither counts nor resets                                                                                                                     |
 
 A rerun is a check already told in this round that fails again under another URL. GitHub gives each rerun a new job, which I checked on three runs. Today only the name is compared, so a rerun that fails again between two polls is never reported.
 
@@ -219,7 +224,9 @@ A rerun is a check already told in this round that fails again under another URL
 
 At the limit only failing checks go quiet. A review, a comment or a conflict still wakes the thread, because it is new input. The cap of 25 wakes stays as a last resort.
 
-The user is told without a new push event. `thread.pullRequests` already carries the watch. Windows and phones notify when `ci.failed` reaches 3, and `threadStatus.ts` puts the thread under Needs you for as long as it is there. A missed notification therefore still leaves the row.
+Which message is the user's is decided in `rpc.ts`. A message from an agent on this machine does not pass through it, and one from another machine carries `by`.
+
+The user is told through an optional `alert` on `thread.pullRequests`, in the same write that stores the third failure. There is no second rule for Needs you. `pullRequestAttention` in `threadStatus.ts` already puts an idle thread with failing checks there, on desktop and phone, so a missed notification still leaves the row.
 
 ### When a watch ends
 
@@ -228,13 +235,13 @@ A watch also ends after 25 wakes, or after the pull request could not be read 15
 ## Compatibility
 
 - **No new push event type.** A phone or paired machine that cannot decode a frame ends the connection (`clientSession.ts`), so a new type would cut off every older client. New data travels as optional fields on events they know.
-- **Older phone or desktop.** Unknown fields are dropped when a thread or watch is decoded. At the CI limit it shows failing checks as today, but no count, notification or **Keep trying**. Writing to the thread works.
+- **Older phone or desktop.** Unknown fields are dropped when a thread or watch is decoded. At the CI limit it shows failing checks as today, but no notification. Writing to the thread works.
 - **Newer phone or desktop, older machine.** Without `lastStop`, notifications and unread marks keep using the transcript events.
 - **Older machine, newer coordinator.** It sends no `lastStop`. The sweep takes the reason from the status, and the number from `turnEndedAt` for an idle or limited thread and `updatedAt` for the rest. Creating a worker saves its creation time as already told, so its first stop counts even if the coordinator is busy. A worker from before the update is first compared with the conversation's `updatedAt`, as today. Without `turnEndedAt`, an idle thread has not stopped yet. An interrupted thread is reported, except when the restart cut it while it waited for an answer that was already reported, because that machine does not change `updatedAt` then. A failed turn and a hand-stopped one still read as "ended its turn", because that machine does not say.
 - **Newer machine, older coordinator.** As today.
 - **Calls from another machine.** `threads.interrupt`, `send`, `steer`, `queue` and `continue` gain an optional `by`. Without it the call counts as the user's. An older coordinator can therefore still restart a stopped thread on a newer machine, or reset its CI count, until it is updated.
 - **Message format.** One line per thread, in today's format, under a `bot-worker-` id. `MessageList.tsx:291` learns to read several lines and the new words. An older window shows the text as it is.
-- **Migration.** Two, both additive: the `thread` columns, then `worker_report`. Existing threads have no reason, so an update reports nothing from the past. The CI count needs none. Numbers are picked at merge, because other open pull requests add migrations too.
+- **Migration.** Two, both additive: the `last_stop` column, then `worker_report`. Existing threads have no reason, so an update reports nothing from the past. The CI count needs none. Numbers are picked at merge, because other open pull requests add migrations too.
 
 ## Model
 

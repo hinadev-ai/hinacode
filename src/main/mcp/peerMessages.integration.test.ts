@@ -51,7 +51,7 @@ const provider = (id: ProviderId, steers: boolean): AgentProvider => ({
   ...(steers && { steer: () => Effect.succeed(true) }),
   interrupt: (threadId) => Effect.sync(() => void Deferred.doneUnsafe(held.get(threadId)!, Effect.void)),
   respondApproval: () => Effect.succeed(false),
-  respondQuestion: () => Effect.void,
+  respondQuestion: () => Effect.succeed(true),
   setAccessMode: () => Effect.void,
 })
 

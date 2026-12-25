@@ -133,6 +133,92 @@ describe("Threads", () => {
     }).pipe(Effect.provide(threadsLayer)),
   )
 
+  it.effect("a restart says which turns it cut and which the user had stopped", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const running = Effect.gen(function* () {
+        const { threadId } = yield* seedThread({ rootPath: `/cut-${randomUUID()}` })
+        yield* threads.update({ id: threadId, status: "running" })
+        return threadId
+      })
+      const cut = yield* running
+      const pressed = yield* running
+      yield* threads.askStop(pressed, "user")
+      yield* threads.askStop(pressed, "thread:late")
+
+      yield* threads.resetInterrupted
+
+      expect(yield* threads.get(cut)).toMatchObject({
+        status: "interrupted",
+        lastStop: { reason: "interrupted", askedBy: null },
+      })
+      expect(yield* threads.get(pressed)).toMatchObject({
+        status: "idle",
+        lastStop: { reason: "stopped", askedBy: "user" },
+      })
+    }).pipe(Effect.provide(threadsLayer)),
+  )
+
+  it.effect("a thread from before the reason was stored has none, and a Stop on it at rest says nothing", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const sql = yield* SqlClient.SqlClient
+      const { threadId } = yield* seedThread({ rootPath: "/before-reasons" })
+      yield* sql`UPDATE thread SET last_stop = NULL WHERE id = ${threadId}`
+      yield* threads.askStop(threadId, "user")
+      expect((yield* threads.get(threadId)).lastStop ?? null).toBeNull()
+      expect((yield* threads.update({ id: threadId, title: "Renamed" })).lastStop ?? null).toBeNull()
+      yield* threads.archive(threadId)
+      expect((yield* threads.get(threadId)).lastStop ?? null).toBeNull()
+    }).pipe(Effect.provide(threadsLayer)),
+  )
+
+  it.effect("keeps a Stop that lands during another change to the thread", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { threadId } = yield* seedThread({ rootPath: "/stop-race" })
+      yield* threads.update({ id: threadId, status: "running" })
+      yield* Effect.all([threads.update({ id: threadId, title: "Renamed" }), threads.askStop(threadId, "user")], {
+        concurrency: "unbounded",
+      })
+      expect(yield* threads.get(threadId)).toMatchObject({ title: "Renamed", lastStop: { askedBy: "user" } })
+      expect(yield* threads.update({ id: threadId, status: "interrupted" })).toMatchObject({
+        status: "idle",
+        lastStop: { reason: "stopped" },
+      })
+    }).pipe(Effect.provide(threadsLayer)),
+  )
+
+  it.effect("archiving clears the reason and keeps the number", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { threadId } = yield* seedThread({ rootPath: "/archive-reason" })
+      yield* threads.update({ id: threadId, status: "running" })
+      const failed = yield* threads.update({ id: threadId, status: "idle", stop: "failed" })
+      expect(failed.lastStop).toMatchObject({ reason: "failed" })
+      yield* threads.archive(threadId)
+      expect((yield* threads.get(threadId)).lastStop).toEqual({
+        seq: failed.lastStop?.seq,
+        reason: null,
+        askedBy: null,
+      })
+    }).pipe(Effect.provide(threadsLayer)),
+  )
+
+  it.effect("a thread that moved here keeps the reason only when it was at rest", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { threadId } = yield* seedThread({ rootPath: "/adopt-reason" })
+      const thread = yield* threads.get(threadId)
+      const failed = { seq: 7, reason: "failed", askedBy: null } as const
+      const limited = { seq: 8, reason: "stopped", askedBy: "user" } as const
+      const idle = yield* threads.adopt({ ...thread, id: randomUUID(), lastStop: failed })
+      const reset = yield* threads.adopt({ ...thread, id: randomUUID(), status: "limited", lastStop: limited })
+      expect(idle.lastStop).toEqual(failed)
+      expect(reset).toMatchObject({ status: "idle", lastStop: { seq: 8, reason: null, askedBy: null } })
+    }).pipe(Effect.provide(threadsLayer)),
+  )
+
   it.effect("forks a thread with the transcript up to the chosen turn", () =>
     Effect.gen(function* () {
       const threads = yield* Threads
@@ -637,6 +723,27 @@ describe("Threads", () => {
       yield* threads.unarchive(archived!.id)
       expect((yield* threads.get(threadId)).status).toBe("archived")
       expect(yield* secrets.get(`${Secrets.threadSecretPrefix(archived!.id)}API_KEY`)).toEqual(Option.some("invented"))
+    }).pipe(Effect.provide(threadsLayer)),
+  )
+
+  it.effect("a reset clears why the thread stopped, keeps the number, and gives the archived copy no reason", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { threadId } = yield* seedThread({ rootPath: "/reset-reason" })
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`
+        INSERT INTO message (id, thread_id, role, parts, created_at)
+        VALUES ('reset-reason-1', ${threadId}, 'user', '[]', '2026-01-01T00:00:00.000Z')
+      `
+      yield* threads.update({ id: threadId, status: "running" })
+      const failed = yield* threads.update({ id: threadId, status: "idle", stop: "failed" })
+      const { thread, archived } = yield* threads.reset(threadId)
+      expect(thread.lastStop).toMatchObject({ seq: failed.lastStop!.seq, reason: null, askedBy: null })
+      expect((yield* threads.get(threadId)).lastStop).toEqual(thread.lastStop)
+      expect((yield* threads.get(archived!.id)).lastStop ?? null).toBeNull()
+      yield* threads.update({ id: threadId, status: "running" })
+      const next = yield* threads.update({ id: threadId, status: "idle" })
+      expect(next.lastStop!.seq).toBeGreaterThan(failed.lastStop!.seq)
     }).pipe(Effect.provide(threadsLayer)),
   )
 

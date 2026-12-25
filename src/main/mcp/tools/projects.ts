@@ -432,7 +432,7 @@ export const projectToolsLayer = ProjectTools.toLayer(
           }
           const answers = replyTo === undefined ? null : yield* answered(sender.id, target.id, replyTo)
           const chat = yield* botChat(target).pipe(Effect.provide(chatContext))
-          if (chat.status === "interrupted" || (yield* runner.wasInterrupted(chat.id))) {
+          if (chat.status === "interrupted" || (chat.lastStop?.askedBy ?? null) !== null) {
             return yield* Effect.fail({
               message: `Project "${target.name}" was stopped and waits for the user, so no message was delivered.`,
             })

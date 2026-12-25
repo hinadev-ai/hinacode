@@ -1555,6 +1555,27 @@ layer(testLayer)("thread controls", (it) => {
     }),
   )
 
+  it.effect("list_threads and read_thread say how the last turn went", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { a } = yield* Seeded
+      const child = yield* childOf(a, "Stopped child")
+      for (const [askedBy, stop, says] of [
+        [null, "failed", "failed"],
+        ["user", undefined, "stopped by the user"],
+        ["thread:other", undefined, "stopped"],
+      ] as const) {
+        yield* threads.update({ id: child, status: "running" })
+        if (askedBy !== null) yield* threads.askStop(child, askedBy)
+        yield* threads.update({ id: child, status: "idle", stop })
+        expect(JSON.parse((yield* callFrom(a, "list_threads")).text).threads).toContainEqual(
+          expect.objectContaining({ id: child, lastTurn: says }),
+        )
+        expect((yield* callFrom(a, "read_thread", { threadId: child })).text).toContain(`last_turn: ${says}\n`)
+      }
+    }),
+  )
+
   it.effect("read_thread returns the status, the metadata and the latest messages", () =>
     Effect.gen(function* () {
       const runner = yield* AgentRunner

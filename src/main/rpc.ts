@@ -241,8 +241,10 @@ const closeTerminals = (threadId: string) => Terminals.use((terminals) => termin
 const startGuideForHead = (detail: PullRequestDetail) =>
   codeHostOfUrl(detail.url) === "github" ? PullRequestGuides.use((guides) => guides.ensure(detail)) : Effect.void
 
-const userWrote = (threadId: string) =>
+const userWrote = (threadId: string, by?: string) =>
   Effect.gen(function* () {
+    if (by !== undefined) return
+    yield* PullRequests.use((pullRequests) => pullRequests.resetCi(threadId))
     const { projectId } = yield* Threads.use((threads) => threads.get(threadId))
     yield* Projects.use((projects) => projects.resetPeerCount(projectId))
   })
@@ -624,8 +626,9 @@ const handlers: Handlers = {
   "threads.todos": ({ threadId }) =>
     AgentRunner.use((runner) => runner.transcript(threadId)).pipe(Effect.map(({ messages }) => currentTodos(messages))),
   "threads.toolOutput": (input) => AgentRunner.use((runner) => runner.toolOutput(input)),
-  "threads.send": ({ threadId, prompt, attachments = [], workspace }) =>
+  "threads.send": ({ threadId, prompt, attachments = [], workspace, by }) =>
     Effect.gen(function* () {
+      yield* userWrote(threadId, by)
       const remember = yield* rememberWorkspaceMode(threadId, workspace?.mode ?? "local")
       const current = yield* Threads.use((threads) => threads.get(threadId))
       yield* Placement.use((placement) => placement.admitDraft(current))
@@ -633,24 +636,30 @@ const handlers: Handlers = {
         const thread = yield* Threads.use((threads) => threads.unarchive(threadId))
         yield* Events.use((events) => events.publish({ type: "thread.updated", thread }))
       }
-      yield* Projects.use((projects) => projects.resetPeerCount(current.projectId))
       yield* AgentRunner.use((runner) => runner.send(threadId, prompt, attachments, { workspace }))
       yield* remember
     }),
   "threads.place": (input) => Placement.use((placement) => placement.place(input)),
-  "threads.steer": ({ threadId, text, attachments = [] }) =>
-    userWrote(threadId).pipe(Effect.andThen(AgentRunner.use((runner) => runner.steer(threadId, text, attachments)))),
-  "threads.queue": ({ threadId, text, attachments = [] }) =>
-    userWrote(threadId).pipe(
-      Effect.andThen(AgentRunner.use((runner) => Effect.asVoid(runner.queue(threadId, text, attachments)))),
+  "threads.steer": ({ threadId, text, attachments = [], by }) =>
+    Effect.andThen(
+      userWrote(threadId, by),
+      AgentRunner.use((runner) => runner.steer(threadId, text, attachments)),
+    ),
+  "threads.queue": ({ threadId, text, attachments = [], by }) =>
+    Effect.andThen(
+      userWrote(threadId, by),
+      AgentRunner.use((runner) => Effect.asVoid(runner.queue(threadId, text, attachments))),
     ),
   "threads.unqueue": ({ threadId, id }) => AgentRunner.use((runner) => runner.unqueue(threadId, id)),
   "threads.schedule": ({ threadId, text, attachments = [], workspace, sendAt }) =>
-    AgentRunner.use((runner) => runner.schedule({ threadId, text, attachments, workspace, sendAt })),
+    Effect.andThen(
+      userWrote(threadId),
+      AgentRunner.use((runner) => runner.schedule({ threadId, text, attachments, workspace, sendAt })),
+    ),
   "threads.reschedule": ({ threadId, id, sendAt }) =>
     AgentRunner.use((runner) => runner.reschedule(threadId, id, sendAt)),
   "threads.unschedule": ({ threadId, id }) => AgentRunner.use((runner) => runner.unschedule(threadId, id)),
-  "threads.interrupt": ({ threadId }) => AgentRunner.use((runner) => runner.interrupt(threadId)),
+  "threads.interrupt": ({ threadId, by }) => AgentRunner.use((runner) => runner.interrupt(threadId, by)),
   "threads.warm": ({ threadId }) => AgentRunner.use((runner) => runner.warm(threadId)),
   "threads.reveal": ({ threadId }) => Events.use((events) => events.publish({ type: "thread.reveal", threadId })),
   "approvals.respond": ({ requestId, decision, note }) =>
