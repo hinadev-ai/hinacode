@@ -418,7 +418,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
         }
         if (!own.folderIds.includes(projectId)) {
           return yield* Effect.fail({
-            message: `This project has no folder ${projectId}. Use an id from the folders listed in your <project> instructions, or ask the user to add the folder in the Context tab.`,
+            message: `This project has no folder ${projectId}. Use an id from the folders listed in your <project> instructions, or add the folder with add_project_folders.`,
           })
         }
         return projectId

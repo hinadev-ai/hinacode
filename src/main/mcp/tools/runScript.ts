@@ -8,7 +8,7 @@ import {
   WAIT_AGENT_TOOL,
   WAIT_CALL_TOOL,
 } from "../../../shared/agent.ts"
-import { CREATE_PROJECT_TOOL } from "../../services/folderReach.ts"
+import { ADD_PROJECT_FOLDERS_TOOL, CREATE_PROJECT_TOOL } from "../../services/folderReach.ts"
 import { InScript } from "../callLimit.ts"
 import * as McpTool from "./tool.ts"
 
@@ -20,6 +20,7 @@ const WAITS_UNTIL_DEADLINE = new Set([
   WAIT_CALL_TOOL,
   "create_thread",
   CREATE_PROJECT_TOOL,
+  ADD_PROJECT_FOLDERS_TOOL,
   "wait_for_thread",
   "request_secret",
   "review_changes",

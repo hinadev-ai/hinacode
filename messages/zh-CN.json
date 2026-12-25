@@ -189,6 +189,7 @@
   "tool_own_list_threads": "列出对话",
   "tool_own_list_projects": "列出项目",
   "tool_own_create_project": "创建项目",
+  "tool_own_add_project_folders": "为项目添加文件夹",
   "tool_own_send_to_project": "发送消息给项目",
   "tool_own_read_project_note": "读取项目笔记",
   "tool_own_write_project_note": "写入项目笔记",
