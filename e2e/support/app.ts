@@ -1,7 +1,7 @@
 import { _electron as electron, type ElectronApplication, type Page } from "@playwright/test"
 import electronBinary, { type BrowserWindow as ElectronWindow } from "electron"
 import { Schema } from "effect"
-import { spawn } from "node:child_process"
+import { type ChildProcess, spawn } from "node:child_process"
 import { mkdtempSync, rmSync } from "node:fs"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
@@ -43,10 +43,26 @@ export interface HinacodeApp {
   readonly captureNativeNotifications: () => Promise<void>
   readonly nativeNotifications: () => Promise<ReadonlyArray<{ readonly title: string; readonly body: string }>>
   readonly clickNativeNotification: (title: string) => Promise<void>
+  readonly closeWindows: () => Promise<void>
+  readonly replyOpeningWindow: (title: string, reply: string) => Promise<void>
   readonly pushEvents: (events: ReadonlyArray<PushEvent>, intervalMs?: number) => Promise<void>
   readonly launchAgain: (timeoutMs: number) => Promise<number | null>
   readonly close: () => Promise<void>
 }
+
+const SHUTDOWN_TIMEOUT_MS = 5000
+
+// FIXME: on GitHub's macOS runners, Electron sometimes hangs in its native shutdown after the app has quit. An app that never quits is left to fail its scenario.
+const killIfShutdownHangs = (electronProcess: ChildProcess) =>
+  electronProcess.stdout?.on("data", (chunk: Buffer) => {
+    if (!chunk.includes("e2e: app quit")) return
+    // oxlint-disable-next-line hinacode/no-wall-clock-in-test -- a hung process has no event to wait on.
+    const timer = setTimeout(() => {
+      console.log("e2e: Electron hung after the app quit, killing it")
+      electronProcess.kill("SIGKILL")
+    }, SHUTDOWN_TIMEOUT_MS)
+    electronProcess.once("close", () => clearTimeout(timer))
+  })
 
 const freePort = () =>
   new Promise<number>((done, fail) => {
@@ -93,6 +109,7 @@ const launch = async (
   options: SpawnAppOptions,
 ): Promise<{ app: ElectronApplication; page: Page } & StartupAppearance> => {
   const app = await electron.launch({ executablePath, args: appArgs, cwd: projectRoot, env: appEnv(userData, options) })
+  killIfShutdownHangs(app.process())
   try {
     await app.evaluate(
       ({ app: electronApp, BrowserWindow }) =>
@@ -197,6 +214,32 @@ export const spawnApp = async (options: SpawnAppOptions = {}): Promise<HinacodeA
         }
         capturedNativeNotifications.find((notification) => notification.title === name)?.emit("click", {})
       }, title),
+    closeWindows: async () => {
+      const closed = current.page.waitForEvent("close")
+      await current.app.evaluate(({ BrowserWindow }) => {
+        for (const window of BrowserWindow.getAllWindows()) window.close()
+      })
+      await closed
+    },
+    replyOpeningWindow: async (title, reply) => {
+      const viewport = current.page.viewportSize()
+      const opened = current.app.waitForEvent("window")
+      await current.app.evaluate(
+        ({ Notification }, input) => {
+          const { capturedNativeNotifications = [] } = globalThis as {
+            capturedNativeNotifications?: Array<InstanceType<typeof Notification>>
+          }
+          const notification = capturedNativeNotifications.find(({ title }) => title === input.title)
+          if (!notification?.hasReply) throw new Error(`no notification titled ${input.title} takes a reply`)
+          notification.emit("reply", {}, input.reply)
+        },
+        { title, reply },
+      )
+      const page = await opened
+      current = { ...current, page }
+      await waitForRenderer(page)
+      if (viewport !== null) await page.setViewportSize(viewport)
+    },
     pushEvents: async (events, intervalMs = 0) => {
       await current.app.evaluate(
         async ({ BrowserWindow }, input) => {

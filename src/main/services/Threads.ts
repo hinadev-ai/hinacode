@@ -31,6 +31,7 @@ import {
   type RewoundTurn,
   ScheduledMessage,
   Thread,
+  type ThreadReset,
   type ThreadStatus,
   type UndoneTurn,
   type CheckoutTarget,
@@ -47,6 +48,7 @@ import {
   persistence,
   PullRequestElsewhereError,
   type RootBusyError,
+  type WorktreesChangingError,
   type WorktreeUnreachableError,
   BotChatPendingError,
   ThreadBusyError,
@@ -176,13 +178,18 @@ export class Threads extends Context.Service<
     readonly setRaceId: (id: string, raceId: string | null) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly onAccount: (accountId: string) => Effect.Effect<ReadonlyArray<Thread>, PersistenceError>
     readonly get: (id: string) => Effect.Effect<Thread, PersistenceError | NotFoundError>
-    readonly create: (input: CreateThread) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError>
+    readonly create: (
+      input: CreateThread,
+    ) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError | WorktreesChangingError>
     readonly update: (input: UpdateThread) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly writes: Effect.Effect<Stream.Stream<Thread>, never, Scope.Scope>
     readonly fork: (
       threadId: string,
       messageId?: string,
-    ) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError | PlatformError.PlatformError>
+    ) => Effect.Effect<
+      Thread,
+      PersistenceError | NotFoundError | CommandError | WorktreesChangingError | PlatformError.PlatformError
+    >
     readonly sidechat: (threadId: string) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly sidechatOf: (threadId: string) => Effect.Effect<Option.Option<Thread>, PersistenceError>
     readonly rebaseSidechat: (
@@ -194,12 +201,14 @@ export class Threads extends Context.Service<
       id: string,
     ) => Effect.Effect<ReadonlyArray<string>, PersistenceError | NotFoundError | FolderMissingError | CommandError>
     readonly started: (id: string) => Effect.Effect<boolean, PersistenceError>
-    readonly draft: (input: DraftThread) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError>
+    readonly draft: (
+      input: DraftThread,
+    ) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError | WorktreesChangingError>
     readonly whilePlacing: <A, E, R>(id: string, effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
     readonly latestActive: (projectId: string) => Effect.Effect<Option.Option<Thread>, PersistenceError>
     readonly latestActiveOrDraft: (
       input: DraftThread,
-    ) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError>
+    ) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError | WorktreesChangingError>
     readonly promoteDraft: (id: string) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly prepareWorkspace: (
       id: string,
@@ -214,6 +223,7 @@ export class Threads extends Context.Service<
       | Schema.SchemaError
       | PullRequestElsewhereError
       | RootBusyError
+      | WorktreesChangingError
       | WorktreeUnreachableError
     >
     readonly archive: (id: string, options?: ArchiveOptions) => Effect.Effect<Thread, ArchiveError>
@@ -273,6 +283,12 @@ export class Threads extends Context.Service<
       | PlatformError.PlatformError
       | ThreadBusyError
       | CheckpointExpiredError
+    >
+    readonly reset: (
+      id: string,
+    ) => Effect.Effect<
+      ThreadReset & { readonly sidechat: Thread | null; readonly firstMessageId: string | null },
+      PersistenceError | NotFoundError | ThreadBusyError
     >
     readonly captureWorkingTree: (cwd: string) => Effect.Effect<string | null>
     readonly recordTurnBase: (input: {
@@ -1139,6 +1155,80 @@ const make = Effect.gen(function* () {
       return result
     })
 
+  const archiveConversation = (thread: Thread, now: string) =>
+    Effect.gen(function* () {
+      const archived: Thread = {
+        ...thread,
+        id: newThreadId(),
+        createdBy: "user",
+        ownerProjectId: null,
+        parentId: null,
+        raceId: null,
+        status: "archived",
+        usageLimit: null,
+        pinnedAt: null,
+        snoozedUntil: null,
+        queue: [],
+        scheduled: [],
+        updatedAt: now,
+      }
+      yield* sql`INSERT INTO thread ${sql.insert(yield* encodeRow(archived))}`
+      yield* sql`UPDATE message SET thread_id = ${archived.id} WHERE thread_id = ${thread.id}`
+      yield* sql`DELETE FROM turn_checkpoint WHERE thread_id = ${thread.id}`
+      yield* sql`UPDATE thread SET side_of = ${archived.id} WHERE side_of = ${thread.id}`
+      const moved = sql`message_id IN (SELECT id FROM message WHERE thread_id = ${archived.id})`
+      yield* sql`DELETE FROM bot_request WHERE answered_by IS NULL AND ${moved}`
+      yield* sql`UPDATE bot_request SET thread_id = ${archived.id} WHERE ${moved}`
+      return archived
+    })
+
+  const reset: typeof Threads.Service.reset = (id) =>
+    Effect.gen(function* () {
+      const now = yield* nowIso
+      const result = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const thread = yield* get(id)
+            if (isThreadBusy(thread.status)) return yield* new ThreadBusyError({ id })
+            const [first] = yield* sql<{ readonly id: string }>`
+              SELECT id FROM message WHERE thread_id = ${id} ORDER BY created_at, rowid LIMIT 1
+            `
+            const isEmpty = first === undefined && (thread.status === "draft" || Option.isNone(yield* findSidechat(id)))
+            const archived = isEmpty ? null : yield* archiveConversation(thread, now)
+            const next: Thread = {
+              ...thread,
+              providerSessionId: null,
+              forkedFrom: null,
+              status: thread.status === "draft" ? "draft" : "idle",
+              settledAt: null,
+              usageLimit: null,
+              turnEndedAt: null,
+              queue: [],
+              scheduled: [],
+              updatedAt: now,
+            }
+            yield* sql`
+              UPDATE thread
+              SET provider_session_id = NULL, forked_from = NULL, status = ${next.status}, usage_limit = NULL,
+                  turn_base_tree = NULL, turn_end_tree = NULL, turn_ended_at = NULL, settled_at = NULL,
+                  work_started_at = CASE WHEN work_started_at IS NULL THEN NULL ELSE ${now} END,
+                  queue = '[]', scheduled = '[]', updated_at = ${now}
+              WHERE id = ${id}
+            `
+            const sidechat = archived === null ? null : Option.getOrNull(yield* findSidechat(archived.id))
+            return { thread: next, archived, sidechat, firstMessageId: first?.id ?? null }
+          }),
+        )
+        .pipe(
+          Effect.catchTags({
+            SqlError: (error) => Effect.fail(persistence("threads.reset")(error)),
+            SchemaError: (error) => Effect.fail(persistence("threads.reset")(error)),
+          }),
+        )
+      yield* PubSub.publish(written, result.thread)
+      return result
+    })
+
   const captureWorkingTree = (cwd: string) =>
     snapshotWorkingTree(cwd).pipe(
       Effect.provideContext(gitContext),
@@ -1246,6 +1336,18 @@ const make = Effect.gen(function* () {
       ),
     )
 
+  const carrySecretsFromOtherBotChats = (thread: Thread) =>
+    Effect.gen(function* () {
+      const target = threadSecretPrefix(thread.id)
+      for (const other of yield* findOtherBotChats(thread).pipe(Effect.mapError(persistence("threads.unarchive")))) {
+        const source = threadSecretPrefix(other.id)
+        for (const name of yield* secrets.namesUnder(source)) {
+          const value = yield* secrets.get(`${source}${name}`)
+          if (Option.isSome(value)) yield* secrets.set(`${target}${name}`, value.value)
+        }
+      }
+    })
+
   const discardBotDraft = (projectId: string) =>
     findDraft(projectId).pipe(
       Effect.mapError(persistence("threads.unarchive")),
@@ -1284,6 +1386,7 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const thread = yield* get(id)
       if (thread.status === "archived" && (yield* isBotChat(thread))) {
+        yield* carrySecretsFromOtherBotChats(thread)
         yield* archiveOtherBotChats(thread)
         yield* discardBotDraft(thread.projectId)
       }
@@ -1398,6 +1501,7 @@ const make = Effect.gen(function* () {
     changes,
     undoTurn,
     rewind,
+    reset,
     captureWorkingTree,
     recordTurnBase,
     recordTurnCheckpoint,

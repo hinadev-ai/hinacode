@@ -1,8 +1,8 @@
-import type { Project, Thread } from "@shared/domain.ts"
+import type { Thread } from "@shared/domain.ts"
 import { setStringAsync } from "expo-clipboard"
-import { Link, router, useNavigationContainerRef } from "expo-router"
+import { Link, useNavigationContainerRef } from "expo-router"
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react"
-import { AccessibilityInfo, Alert, Platform, Pressable, Text } from "react-native"
+import { AccessibilityInfo, Alert, Platform, Pressable, Text, View, type ViewProps } from "react-native"
 import { isIOS } from "@/components/glass"
 import { Icon } from "@/components/icon"
 import { IconSwap, Spinner } from "@/components/motion"
@@ -11,8 +11,9 @@ import { RenameForm } from "@/components/rename-form"
 import { ActionRow, Sheet, sheetStyles } from "@/components/sheet"
 import { Notice } from "@/components/ui"
 import { useActiveSignal, useThreadsActive } from "@/hooks/use-active"
-import { useThreadFeature } from "@/hooks/use-server"
+import { serverName, useThreadFeature, useThreadServer } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
+import { useThreadTitle } from "@/hooks/use-thread-title"
 import { call } from "@/lib/connection"
 import { copy } from "@/lib/copy"
 import { errorText } from "@/lib/error-text"
@@ -28,8 +29,7 @@ import {
   threadActions,
   threadActionSymbols,
 } from "@/lib/thread-actions"
-import { createThread } from "@/lib/start-thread"
-import { useBanner } from "@/stores/banner"
+import { resetThread } from "@/lib/reset-thread"
 import { useThreads } from "@/stores/threads"
 
 const promptTitle = (current: string) =>
@@ -47,9 +47,9 @@ const promptTitle = (current: string) =>
     )
   })
 
-const confirmDelete = (thread: Thread) =>
+const confirmDelete = (threadTitle: string) =>
   new Promise<boolean>((resolve) => {
-    const title = copy("mobile_thread_delete_title", { title: thread.title || copy("mobile_home_untitled") })
+    const title = copy("mobile_thread_delete_title", { title: threadTitle })
     const body = copy("mobile_thread_delete_body")
     if (Platform.OS === "web") return resolve(window.confirm(`${title}\n\n${body}`))
     Alert.alert(
@@ -78,22 +78,6 @@ type Navigation = ReturnType<typeof useNavigationContainerRef>
 const openedThreadId = (navigation: Navigation) =>
   (navigation.getCurrentRoute() as { params?: { id?: string } } | undefined)?.params?.id
 
-const switchThread = (navigation: Navigation, from: string, to: string) => {
-  if (openedThreadId(navigation) === from) router.replace({ pathname: "/thread/[id]", params: { id: to } })
-  else openThread(to)
-}
-
-const restoreBotChat = async (navigation: Navigation, bot: Project, chatId: string, draftId: string) => {
-  try {
-    switchThread(navigation, draftId, chatId)
-    useThreads.getState().upsert(await call("threads.unarchive", { threadId: chatId }))
-  } catch (cause) {
-    useBanner
-      .getState()
-      .show({ kind: "failed", title: bot.name, body: copy("bots_reset_failed", { message: errorText(cause) }) })
-  }
-}
-
 export function useThreadActions(thread: Thread) {
   const navigation = useNavigationContainerRef()
   const isOpen = () => openedThreadId(navigation) === thread.id
@@ -102,9 +86,11 @@ export function useThreadActions(thread: Thread) {
     useActiveSignal(),
   )
   const revealable = useThreadFeature(thread.id, "reveal")
+  const server = useThreadServer(thread.id)
   const [running, setRunning] = useState<ThreadActionName | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [renaming, setRenaming] = useState(false)
+  const title = useThreadTitle(thread, copy("mobile_home_untitled"))
 
   const attempt = async (name: ThreadActionName, action: () => Promise<void>) => {
     setRunning(name)
@@ -146,8 +132,8 @@ export function useThreadActions(thread: Thread) {
           setRenaming(true)
           return false
         }
-        const title = await promptTitle(thread.title)
-        return title === null ? false : rename(title)
+        const next = await promptTitle(thread.title)
+        return next === null ? false : rename(next)
       }
       case "fork":
         return attempt(name, async () => {
@@ -157,24 +143,15 @@ export function useThreadActions(thread: Thread) {
         })
       case "reveal":
         return attempt(name, () => call("threads.reveal", { threadId: thread.id }))
-      case "reset":
-        if (bot === undefined) return false
-        return attempt(name, async () => {
-          useThreads.getState().upsert(await call("threads.archive", { threadId: thread.id }))
-          const draft = await createThread(bot)
-          switchThread(navigation, thread.id, draft.id)
-          useBanner.getState().show({
-            kind: "reset",
-            title: bot.name,
-            body: copy("bots_reset_done", { bot: bot.name }),
-            action: {
-              label: copy("common_undo"),
-              run: () => void restoreBotChat(navigation, bot, thread.id, draft.id),
-            },
-          })
+      case "reset": {
+        let reset = false
+        const succeeded = await attempt(name, async () => {
+          reset = await resetThread(thread, server === undefined ? "" : serverName(server))
         })
+        return succeeded && reset
+      }
       case "delete":
-        if (!(await confirmDelete(thread))) return false
+        if (!(await confirmDelete(title))) return false
         return attempt(name, async () => {
           await call("threads.delete", { id: thread.id, removeWorktree: false })
           useThreads.getState().remove(thread.id)
@@ -240,14 +217,18 @@ export function ThreadActionsTarget({
     if (action !== undefined && !(await actions.run(action.name))) setOpen(true)
   }
 
+  const semantics: ViewProps = {
+    testID,
+    accessibilityRole: "button",
+    accessibilityLabel,
+    accessibilityHint: copy("mobile_thread_actions_hint"),
+    accessibilityActions: actions.actions.map((action) => ({ name: action.name, label: action.label })),
+    onAccessibilityAction: (event) => void runFromAccessibility(event.nativeEvent.actionName),
+  }
+
   const row = (
     <Pressable
-      testID={testID}
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      accessibilityHint={copy("mobile_thread_actions_hint")}
-      accessibilityActions={actions.actions.map((action) => ({ name: action.name, label: action.label }))}
-      onAccessibilityAction={(event) => void runFromAccessibility(event.nativeEvent.actionName)}
+      {...(isIOS ? undefined : semantics)}
       onPress={isIOS ? undefined : () => openThread(thread.id)}
       onLongPress={isIOS ? undefined : () => setOpen(true)}
     >
@@ -258,17 +239,20 @@ export function ThreadActionsTarget({
   return (
     <>
       {isIOS ? (
-        <Link
-          href={{ pathname: "/thread/[id]", params: { id: thread.id } }}
-          asChild
-          onPress={(event) => {
-            event.preventDefault()
-            openThread(thread.id)
-          }}
-        >
-          <Link.Trigger>{row}</Link.Trigger>
-          {threadContextMenu(thread, actions)}
-        </Link>
+        // FIXME: expo-router's native link view hides its child from VoiceOver, so the wrapper carries the row's semantics.
+        <View accessible {...semantics} onAccessibilityTap={() => openThread(thread.id)}>
+          <Link
+            href={{ pathname: "/thread/[id]", params: { id: thread.id } }}
+            asChild
+            onPress={(event) => {
+              event.preventDefault()
+              openThread(thread.id)
+            }}
+          >
+            <Link.Trigger>{row}</Link.Trigger>
+            {threadContextMenu(thread, actions)}
+          </Link>
+        </View>
       ) : (
         row
       )}
@@ -300,7 +284,7 @@ export function ThreadActionsSheet({
   onOpenRuns?: (() => void) | undefined
 }) {
   const theme = useTheme()
-  const title = thread.title || copy("mobile_home_untitled")
+  const title = useThreadTitle(thread, copy("mobile_home_untitled"))
   const close = () => {
     state.clearError()
     onClose()

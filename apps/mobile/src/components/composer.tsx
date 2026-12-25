@@ -41,10 +41,12 @@ import { cssEase, duration, PRESSED_SCALE } from "@/constants/motion"
 import { BAR_TEXT_MAX_SCALE, HIT, mono, ProviderColors, radius } from "@/constants/theme"
 import { useThreadsWhen } from "@/hooks/use-active"
 import { useNow } from "@/hooks/use-now"
-import { useThreadServer } from "@/hooks/use-server"
+import { serverName, useThreadServer } from "@/hooks/use-server"
 import { useScheme, useTheme } from "@/hooks/use-theme"
 import { call, request, type RpcError, useConnection } from "@/lib/connection"
 import { artifactSkillCommands } from "@/lib/artifact-skills"
+import { resetThread } from "@/lib/reset-thread"
+import { isResetCommand, resetCommand, withResetCommand } from "@shared/resetCommand.ts"
 import { composerDecorations, editedRange, keepMentionsWhole, keepSkillWhole } from "@/lib/composer-text"
 import { copy, locale } from "@/lib/copy"
 import { errorText } from "@/lib/error-text"
@@ -125,11 +127,14 @@ const combinedCommandsCache = new WeakMap<readonly AgentCommand[], readonly Agen
 const commandNamesCache = new WeakMap<readonly AgentCommand[], ReadonlySet<string>>()
 const fileNamesCache = new WeakMap<readonly string[], ReadonlySet<string>>()
 
-function withArtifactSkills(listed: readonly AgentCommand[]): readonly AgentCommand[] {
-  if (listed.length === 0) return artifactSkillCommands
+const resetDescription = copy("reset_command_description")
+const appCommands: readonly AgentCommand[] = [...artifactSkillCommands, resetCommand(resetDescription)]
+
+function withAppCommands(listed: readonly AgentCommand[]): readonly AgentCommand[] {
+  if (listed.length === 0) return appCommands
   const cached = combinedCommandsCache.get(listed)
   if (cached !== undefined) return cached
-  const combined = [...artifactSkillCommands, ...listed]
+  const combined = [...artifactSkillCommands, ...withResetCommand(listed, resetDescription)]
   combinedCommandsCache.set(listed, combined)
   return combined
 }
@@ -176,7 +181,7 @@ function useCompletions(
   useAtomSubscribe(files, reportFailure((message) => onError(copy("mobile_composer_files_failed", { message }))))
 
   const threads = hasMention ? mentionableThreads(thread, Object.values(byId), projects) : noThreads
-  return { commands: withArtifactSkills(listedCommands), files: listedFiles, threads }
+  return { commands: withAppCommands(listedCommands), files: listedFiles, threads }
 }
 
 // oxlint-disable-next-line hinacode/no-comments
@@ -193,7 +198,8 @@ export function Composer({ thread }: { thread: Thread }) {
   const sentAt = useRef(0)
   const [error, setError] = useState<string | null>(null)
   const unstarted = useUnstarted(thread)
-  const server = useThreadServer(thread.id)?.id
+  const threadServer = useThreadServer(thread.id)
+  const server = threadServer?.id
   const busy = isThreadBusy(thread.status)
   const steers = providerInfo[thread.provider].steersRunningTurn
   const hasDraft = hasText || images.length > 0
@@ -211,8 +217,20 @@ export function Composer({ thread }: { thread: Thread }) {
     }
   }
 
+  const reset = async () => {
+    const machine = threadServer === undefined ? "" : serverName(threadServer)
+    setError(null)
+    try {
+      const done = await resetThread(thread, machine)
+      if (done) useDrafts.getState().setText(thread.id, "")
+    } catch (cause) {
+      setError(errorText(cause))
+    }
+  }
+
   const send = async () => {
     if (isSavingSecrets(thread.id)) return
+    if (isResetCommand(useDrafts.getState().byThreadId[thread.id] ?? "")) return reset()
     // oxlint-disable-next-line hinacode/no-comments
     // A second tap can land before the re-render that empties the composer, so check the store, not `hasDraft`.
     const sent = useDrafts.getState().take(thread.id)

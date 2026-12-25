@@ -65,6 +65,9 @@ export const learnFromAnswer = (
     case "threads.regenerateTitle":
     case "threads.sidechat":
       return each(result, learnId(teach, "thread"))
+    case "threads.reset":
+      learnId(teach, "thread")(field(result, "thread"))
+      return learnId(teach, "thread")(field(result, "archived"))
     case "worktrees.list":
     case "worktrees.create":
       return each(result, learnWorktree(teach))

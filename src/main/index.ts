@@ -346,30 +346,20 @@ const ensureMainWindow = (runtime: AppRuntime) => {
   return created
 }
 
+const sendWhenLoaded = ({ webContents }: BrowserWindow, event: typeof PushEvent.Encoded) => {
+  if (!webContents.isLoadingMainFrame()) return webContents.send(EVENT_CHANNEL, event)
+  webContents.once("did-finish-load", () => {
+    if (!webContents.isDestroyed()) webContents.send(EVENT_CHANNEL, event)
+  })
+}
+
 const sendToMainWindow = (runtime: AppRuntime, event: typeof PushEvent.Encoded) => {
-  const target = ensureMainWindow(runtime)
-  if (target.webContents.isLoadingMainFrame()) {
-    target.webContents.once("did-finish-load", () => {
-      if (!target.isDestroyed()) target.webContents.send(EVENT_CHANNEL, event)
-    })
-    return
-  }
-  target.webContents.send(EVENT_CHANNEL, event)
+  sendWhenLoaded(ensureMainWindow(runtime), event)
 }
 
 const sendBackgroundCommand = (runtime: AppRuntime, event: typeof PushEvent.Encoded) => {
-  if (mainWindow !== null && !mainWindow.isDestroyed()) {
-    if (mainWindow.webContents.isLoadingMainFrame()) {
-      const target = mainWindow
-      target.webContents.once("did-finish-load", () => {
-        if (!target.isDestroyed()) target.webContents.send(EVENT_CHANNEL, event)
-      })
-      return
-    }
-    mainWindow.webContents.send(EVENT_CHANNEL, event)
-    return
-  }
-  sendToMainWindow(runtime, event)
+  if (mainWindow !== null && !mainWindow.isDestroyed()) sendWhenLoaded(mainWindow, event)
+  else sendToMainWindow(runtime, event)
 }
 
 const keepQuitGuard = (onChange: (enabled: boolean) => void) =>
@@ -435,13 +425,18 @@ app.whenReady().then(async () => {
       artifactInspector: electronArtifactInspector,
     }).pipe(Layer.provide(Layer.effectDiscard(Effect.promise(() => shellPath.ready)))),
   )
+  const threads = openThreadWindow(runtime)
   const notifications = createNativeNotificationManager({
     onRevealThread: (threadId) => {
       if (threadId !== "") sendToMainWindow(runtime, { type: "thread.reveal", threadId })
       else ensureMainWindow(runtime)
     },
-    onReply: (threadId, reply, questionId) =>
-      sendToWindows({ type: "notification.reply", threadId, reply, questionId }),
+    onReply: (threadId, reply, questionId) => {
+      const event = { type: "notification.reply", threadId, reply, questionId } as const
+      const threadWindow = threads.get(threadId)
+      if (threadWindow) sendWhenLoaded(threadWindow, event)
+      else sendBackgroundCommand(runtime, event)
+    },
     onAction: (threadId, actionIndex) => {
       sendToWindows({ type: "notification.action", threadId, actionIndex })
     },
@@ -493,7 +488,6 @@ app.whenReady().then(async () => {
         app.quit()
       })
   })
-  const threads = openThreadWindow(runtime)
   app.on("before-quit", threads.quit)
   autoUpdater.on("before-quit-for-update", threads.quit)
   registerIpc(

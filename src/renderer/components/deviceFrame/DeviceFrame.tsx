@@ -156,7 +156,7 @@ function Body({
         />
       ))}
       {/* FIXME: clip-path cuts off a box-shadow, so a drop-shadow on the wrapper follows the outline instead */}
-      <div className="absolute inset-0 drop-shadow-[0_12px_12px_rgb(0_0_0/0.22)] dark:drop-shadow-[0_12px_14px_rgb(0_0_0/0.5)]">
+      <div className="absolute inset-0 drop-shadow-device dark:drop-shadow-device-dark">
         <div
           className="size-full transition-[clip-path] duration-250 ease-out motion-reduce:transition-none"
           style={{
