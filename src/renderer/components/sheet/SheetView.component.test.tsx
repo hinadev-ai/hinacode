@@ -388,3 +388,62 @@ test("opening a sheet leaves the focus alone, and typing on a clicked cell edits
   await expect.poll(() => lastCell("A4")?.input, { timeout: 3000 }).toBe("Infra")
   await expect.element(message).toHaveValue("hello")
 })
+
+const grid = () => document.querySelector("[data-sheet-grid]")!
+const selectedRange = () => page.getByRole("textbox", { name: "Cell or range address" })
+
+const clickGrid = (position: { x: number; y: number }, range: RegExp) =>
+  expect
+    .poll(
+      async () => {
+        await userEvent.click(grid(), { position })
+        return (selectedRange().element() as HTMLInputElement).value
+      },
+      { interval: 700, timeout: 10_000 },
+    )
+    .toMatch(range)
+
+const insertFirstColumn = async () => {
+  await clickGrid({ x: 86, y: 9 }, /^A1:A\d+$/)
+  await userEvent.click(grid(), { position: { x: 86, y: 9 }, button: "right" })
+  await userEvent.click(page.getByText(/^Insert.*cols left$/s).first(), { position: { x: 12, y: 14 } })
+  await expect.poll(() => lastCell("B1")?.input, { timeout: 3000 }).toBe("Team")
+}
+
+test("saves an undone column while a whole row is selected", async () => {
+  await openSheet()
+  await insertFirstColumn()
+
+  await clickGrid({ x: 20, y: 80 }, /^A3:AA3$/)
+  await userEvent.keyboard("{Control>}z{/Control}")
+  await expect.poll(() => lastCell("A1")?.input, { timeout: 3000 }).toBe("Team")
+  await expect.element(selectedRange()).toHaveValue("A3:Z3")
+})
+
+test("the toolbar and typing follow the selection when an undo removes its column", async () => {
+  await openSheet()
+  await insertFirstColumn()
+
+  await clickGrid({ x: 90, y: 80 }, /^A3$/)
+  await expect
+    .poll(
+      async () => {
+        await userEvent.keyboard("{Control>}{ArrowRight}{/Control}")
+        return (selectedRange().element() as HTMLInputElement).value
+      },
+      { interval: 300, timeout: 5000 },
+    )
+    .toBe("AA3")
+  await userEvent.keyboard("{Control>}z{/Control}")
+  await expect.element(selectedRange()).toHaveValue("Z3")
+  await userEvent.keyboard("here{Enter}")
+  await expect.poll(() => lastCell("Z3")?.input, { timeout: 3000 }).toBe("here")
+
+  await userEvent.keyboard("{ArrowUp}")
+  await expect.element(selectedRange()).toHaveValue("Z3")
+  await userEvent.click(page.getByRole("button", { name: "More sheet actions" }))
+  await userEvent.click(page.getByRole("menuitem", { name: "Delete row" }))
+  await expect.poll(() => lastCell("Z3"), { timeout: 3000 }).toBeUndefined()
+  expect(lastCell("A1")?.input).toBe("Team")
+  expect(lastCell("A3")).toBeUndefined()
+})
