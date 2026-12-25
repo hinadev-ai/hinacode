@@ -53,7 +53,13 @@ import {
   ThreadListScope,
   ThreadListStatus,
 } from "./threadViews.ts"
-import { agentMayNotStart, askedBy, FAILURE_LIMIT, userWroteAfterStop } from "../../../shared/threadLifecycle.ts"
+import {
+  agentMayNotStart,
+  askedBy,
+  FAILURE_LIMIT,
+  isStopping,
+  userWroteAfterStop,
+} from "../../../shared/threadLifecycle.ts"
 import * as McpTool from "./tool.ts"
 
 const UserAsked = Schema.Boolean.annotate({
@@ -508,6 +514,11 @@ export const threadToolsLayer = ThreadTools.toLayer(
         const isForeign = target.status === "interrupted" && target.ownerProjectId !== caller.projectId
         const isHeld = refusal !== null || (isForeign && (yield* projects.get(caller.projectId)).kind === "bot")
         if (!isHeld) return { by }
+        if (userAsked && isStopping(target)) {
+          return yield* Effect.fail({
+            message: `Thread ${target.id} is still stopping. Try again when it has stopped.`,
+          })
+        }
         return yield* Effect.fail({
           message: userAsked
             ? `The user has not written in this conversation since thread ${target.id} stopped. Ask them whether to start it again.`

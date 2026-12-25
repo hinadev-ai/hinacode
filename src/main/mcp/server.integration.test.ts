@@ -2344,6 +2344,29 @@ layer(testLayer)("bot workers", (it) => {
     }),
   )
 
+  it.effect("userAsked counts again once the agent opened a turn by itself after the Stop, and lifts it", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const runner = yield* AgentRunner
+      const { b } = yield* Seeded
+      const { threadId: caller } = yield* seedBot
+      const threadId = yield* childOf(b, "Woken by a shell")
+      const claim = callFrom(caller, "send_to_thread", { threadId, prompt: "Go on", mode: "queue", userAsked: true })
+      yield* threads.update({ id: threadId, status: "running" })
+      yield* TestClock.adjust("1 second")
+      yield* threads.askStop(threadId, "user")
+      yield* userWrites(caller)
+      expect((yield* claim).text).toContain("is still stopping")
+      yield* TestClock.adjust("1 second")
+      yield* threads.update({ id: threadId, status: "idle" })
+      yield* threads.update({ id: threadId, status: "running", startsItself: true })
+      const queued = vi.spyOn(runner, "queue").mockImplementationOnce(() => Effect.succeed(true))
+      expect(yield* claim).toMatchObject({ isError: false })
+      expect(queued).toHaveBeenCalledWith(threadId, "Go on", [], { fromUser: true })
+      queued.mockRestore()
+    }),
+  )
+
   it.effect("send_to_project leaves a conversation alone that waits for its user", () =>
     Effect.gen(function* () {
       const threads = yield* Threads

@@ -103,7 +103,8 @@ StartTurn(w) ==
 StartsItself(w) ==
   /\ Runs(w) /\ ~Busy(row[w]) /\ turns[w] < MaxTurns
   /\ turns' = [turns EXCEPT ![w] = @ + 1]
-  /\ Put(w, [row[w] EXCEPT !.status = "running", !.stop = "none", !.settled = FALSE, !.cut = 0])
+  /\ Put(w, [row[w] EXCEPT !.status = "running", !.stop = "none", !.settled = FALSE, !.cut = 0,
+                           !.seq = IF row[w].asked THEN @ + 1 ELSE @])
   /\ ThreadOnly
 
 Finish(w) ==
@@ -124,7 +125,8 @@ HitLimit(w) ==
 Ask(w) ==
   /\ Runs(w) /\ row[w].status = "running" /\ turns[w] < MaxTurns
   /\ turns' = [turns EXCEPT ![w] = @ + 1]
-  /\ Put(w, [row[w] EXCEPT !.status = "awaiting_approval", !.stop = "waiting", !.seq = @ + 1])
+  /\ Put(w, [row[w] EXCEPT !.status = "awaiting_approval", !.stop = "waiting",
+                           !.seq = IF row[w].asked THEN @ ELSE @ + 1])
   /\ ThreadOnly
 
 Answer(w) ==

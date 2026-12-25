@@ -49,9 +49,13 @@ export const isStopped = ({ lastStop }: Pick<Thread, "lastStop">) => (lastStop?.
 export const pressedStop = ({ lastStop }: Pick<Thread, "lastStop">): number | null =>
   lastStop?.askedBy === "user" ? (lastStop.askedAt ?? lastStop.seq) : null
 
-export const stoppedSince = (thread: Pick<Thread, "lastStop">, seen: number | null) => {
+export const isStopping = ({ status, lastStop }: Stoppable) =>
+  isThreadBusy(status) && lastStop?.askedBy != null && (lastStop.askedAt ?? lastStop.seq) >= lastStop.seq
+
+export const stoppedSince = (thread: Stoppable, seen: number | null) => {
   const stop = pressedStop(thread)
-  return stop !== null && stop !== seen
+  if (stop === null || stop === seen) return false
+  return isStopping(thread) || thread.lastStop?.seq !== seen
 }
 
 export interface StopChange {
@@ -77,13 +81,15 @@ export const nextStop = (before: Stoppable, change: StopChange, now: number): La
 
   if (change.status === "running")
     return {
-      seq: last?.seq ?? 0,
+      seq: Math.max(last?.seq ?? 0, change.startsItself && !wasBusy ? (pressed.askedAt ?? -1) + 1 : 0),
       reason: null,
       ...pressed,
       ...withFailures(last?.reason === "finished" ? 0 : (last?.failures ?? 0)),
     }
   if (change.status === "awaiting_approval")
-    return before.status === "awaiting_approval" ? last : stopped("waiting", pressed)
+    return before.status === "awaiting_approval"
+      ? last
+      : { ...stopped("waiting", pressed), ...(last !== null && pressed.askedBy !== null && { seq: last.seq }) }
   if (wasBusy)
     return pressed.askedBy === null ? stopped(change.stop ?? reasonFor(change.status)) : stopped("stopped", pressed)
   if (change.stop === "failed" && stateOf(before) === "finished") return stopped("failed")
@@ -107,7 +113,7 @@ const stoppedAt = ({ lastStop, updatedAt }: Pick<Thread, "lastStop" | "updatedAt
 }
 
 export const userWroteAfterStop = (thread: Pick<Thread, "status" | "lastStop" | "updatedAt">, wroteAt: number | null) =>
-  wroteAt !== null && !(isThreadBusy(thread.status) && isStopped(thread)) && wroteAt > stoppedAt(thread)
+  wroteAt !== null && !isStopping(thread) && wroteAt > stoppedAt(thread)
 
 export const claimHolds = (thread: Pick<Thread, "status" | "lastStop" | "updatedAt">, by: string) => {
   const wroteAt = ASKED.exec(by)?.[1]

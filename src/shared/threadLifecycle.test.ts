@@ -8,7 +8,9 @@ import {
   nextStop,
   pressedStop,
   resetStop,
+  userWroteAfterStop,
   stateOf,
+  stoppedSince,
   type ThreadState,
   transitions,
 } from "./threadLifecycle.ts"
@@ -138,6 +140,32 @@ describe("nextStop", () => {
       askedBy: null,
     })
   })
+})
+
+test("the number of a Stop identifies it once the pressed turn has ended", () => {
+  const press = { seq: 5, reason: null, askedBy: "user", askedAt: 7 } as const
+  const ending = { status: "running" as const, lastStop: press, updatedAt: "" }
+  expect(stoppedSince(ending, 5)).toBe(true)
+  expect(stoppedSince(ending, 7)).toBe(false)
+  expect(userWroteAfterStop(ending, 8)).toBe(false)
+  const ended = { ...ending, status: "idle" as const, lastStop: nextStop(ending, { status: "idle" }, NOW) }
+  expect([5, null, NOW, 7].map((seen) => stoppedSince(ended, seen))).toEqual([true, true, false, false])
+  const own = {
+    ...ended,
+    status: "running" as const,
+    lastStop: nextStop(ended, { status: "running", startsItself: true }, NOW),
+  }
+  expect([5, NOW, 7].map((seen) => stoppedSince(own, seen))).toEqual([true, false, false])
+  expect([6, 8].map((wroteAt) => userWroteAfterStop(own, wroteAt))).toEqual([false, true])
+
+  const beforeStart = { ...ended, lastStop: press }
+  expect(stoppedSince(beforeStart, 5)).toBe(false)
+  const ownAfterwards = {
+    ...beforeStart,
+    status: "running" as const,
+    lastStop: nextStop(beforeStart, { status: "running", startsItself: true }, NOW),
+  }
+  expect(userWroteAfterStop(ownAfterwards, 8)).toBe(true)
 })
 
 test("a press of Stop keeps its own time until the user's next turn", () => {
