@@ -14,8 +14,8 @@ export const coordinatorOptions = (projectId: string) =>
       .filter((thread) => thread.projectId === projectId && usable.includes(thread.provider))
       .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
     if (last !== undefined) {
-      const { provider, model, effort, fastMode } = last
-      return { provider, model, effort, fastMode }
+      const { provider, model, effort, fastMode, accessMode, status } = last
+      return { provider, model, effort, fastMode, ...(status === "draft" ? { accessMode } : {}) }
     }
     const provider = yield* newThreadProvider
     return { provider, ...(yield* newThreadOptions(provider)) }

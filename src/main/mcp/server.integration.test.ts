@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:
 import { readFile, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterAll, expect, layer } from "@effect/vitest"
+import { afterAll, expect, layer, vi } from "@effect/vitest"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { NodeServices } from "@effect/platform-node"
@@ -23,6 +23,7 @@ import {
 } from "../../shared/agent.ts"
 import type { PushEvent } from "../../shared/contract.ts"
 import { defaultSettings } from "../../shared/domain.ts"
+import { AgentBinaries } from "../agents/binary.ts"
 import { ClaudeProvider } from "../agents/claude/index.ts"
 import { CodexProvider } from "../agents/codex/index.ts"
 import { MuseProvider } from "../agents/muse/index.ts"
@@ -41,6 +42,7 @@ import * as ArtifactInspector from "../services/ArtifactInspector.ts"
 import * as Artifacts from "../services/Artifacts.ts"
 import * as Attachments from "../services/Attachments.ts"
 import * as AgentAccounts from "../services/AgentAccounts.ts"
+import * as Bots from "../services/Bots.ts"
 import * as ProjectWorkers from "../services/ProjectWorkers.ts"
 import * as Routines from "../services/routines/Routines.ts"
 import { Scheduler } from "../services/Scheduler.ts"
@@ -136,7 +138,7 @@ const fakeProvider = (id: ProviderId): AgentProvider => {
                 id: "gpt-test",
                 label: "Test",
                 provider: id,
-                efforts: [],
+                efforts: ["low", "high"],
                 defaultEffort: null,
                 fastMode: false,
                 autoMode: false,
@@ -285,6 +287,7 @@ const core = Layer.mergeAll(
     Layer.provideMerge(secretsLayer.pipe(Layer.provide(reversingKeyring))),
     Layer.provideMerge(Terminals.layer),
     Layer.provideMerge(Worktrees.layer),
+    Layer.provideMerge(Bots.layer(join(repos, "bots"))),
     Layer.provideMerge(Projects.layer),
     Layer.provideMerge(AgentAccounts.layer),
     Layer.provideMerge(Settings.layer(mkdtempSync(join(tmpdir(), "kk-mcp-settings-")))),
@@ -334,6 +337,9 @@ const testLayer = Layer.mergeAll(
   Layer.provideMerge(Layer.mergeAll(stubs, Git.layer)),
   Layer.provideMerge(GitHub.layer.pipe(Layer.provide(stubs))),
   Layer.provideMerge(Db.layer(":memory:")),
+  Layer.provideMerge(
+    Layer.succeed(AgentBinaries, { configured: Effect.succeed({}), simulated: new Set<ProviderId>(["codex"]) }),
+  ),
   Layer.provide(NodeServices.layer),
 )
 
@@ -1852,11 +1858,14 @@ layer(testLayer)("bot workers", (it) => {
 
       const listed = yield* callFrom(first.threadId, "list_projects")
       expect(listed.isError).toBe(false)
-      const parsed = JSON.parse(listed.text) as ReadonlyArray<{
-        readonly id: string
-        readonly self?: boolean
-        readonly paused: boolean
-      }>
+      const { projects: parsed, folders } = JSON.parse(listed.text) as {
+        readonly projects: ReadonlyArray<{ readonly id: string; readonly self?: boolean; readonly paused: boolean }>
+        readonly folders: ReadonlyArray<{ readonly id: string }>
+      }
+      const { a, b } = yield* Seeded
+      const threads = yield* Threads
+      const folderIds = [(yield* threads.get(a)).projectId, (yield* threads.get(b)).projectId]
+      expect(folders.map(({ id }) => id).toSorted()).toEqual(folderIds.toSorted())
       expect(parsed.find((entry) => entry.id === first.projectId)?.self).toBe(true)
       expect(parsed.find((entry) => entry.id === second.projectId)?.paused).toBe(false)
 
@@ -1888,6 +1897,157 @@ layer(testLayer)("bot workers", (it) => {
       })
       expect(pausedSend.isError).toBe(true)
       expect(pausedSend.text).toContain("paused")
+    }),
+  )
+
+  const projectNames = Projects.Projects.use(({ list }) => list).pipe(
+    Effect.map((all) => all.filter(({ kind }) => kind === "bot").map(({ name }) => name)),
+  )
+
+  it.effect("any thread creates a project from a name alone, without starting a turn", () =>
+    Effect.gen(function* () {
+      const { a } = yield* Seeded
+      const threads = yield* Threads
+      pushes.length = 0
+
+      const created = yield* callFrom(a, "create_project", { name: "  Billing  " })
+      expect(created.isError).toBe(false)
+      const project = JSON.parse(created.text) as { readonly id: string }
+      expect(project).toEqual({ id: project.id, name: "Billing", paused: false, placement: null, folders: [] })
+      expect(pushes.map(({ type }) => type)).toEqual(["projects.changed", "thread.updated"])
+      const chats = (yield* threads.list).filter(({ projectId }) => projectId === project.id)
+      expect(chats.map(({ status }) => status)).toEqual(["draft"])
+
+      const { rootPath } = yield* Projects.Projects.use((projects) => projects.get(project.id))
+      expect(yield* Effect.promise(() => readFile(join(rootPath, "INSTRUCTIONS.md"), "utf8"))).toContain("No goal yet.")
+
+      const sent = yield* callFrom(a, "send_to_project", { projectId: project.id, message: "Reply hello" })
+      expect(sent.isError).toBe(false)
+    }),
+  )
+
+  it.effect("a coordinator creates a project with every option, and its conversation keeps the chosen model", () =>
+    Effect.gen(function* () {
+      const { b } = yield* Seeded
+      const threads = yield* Threads
+      const caller = yield* seedBot
+      const folder = (yield* threads.get(b)).projectId
+      const created = yield* callFrom(caller.threadId, "create_project", {
+        name: "Checkout",
+        instructions: "Ship the new checkout.",
+        folders: [folder, folder],
+        placement: "local",
+        coordinatorModel: { provider: "codex", model: "gpt-test", effort: "high" },
+        threadModel: { provider: "codex", model: "gpt-test" },
+      })
+      expect(created.isError).toBe(false)
+      const { id, folders } = JSON.parse(created.text) as {
+        readonly id: string
+        readonly folders: ReadonlyArray<{ readonly id: string }>
+      }
+      expect(folders.map((linked) => linked.id)).toEqual([folder])
+      const chatsOf = Effect.map(threads.list, (all) => all.filter(({ projectId }) => projectId === id))
+      expect((yield* chatsOf).map(({ status }) => status)).toEqual(["draft"])
+
+      const project = yield* Projects.Projects.use((projects) => projects.get(id))
+      expect(project).toMatchObject({
+        folderIds: [folder],
+        placement: "local",
+        threadModel: { provider: "codex", model: "gpt-test", effort: null },
+      })
+      expect(yield* Effect.promise(() => readFile(join(project.rootPath, "INSTRUCTIONS.md"), "utf8"))).toBe(
+        "# Checkout\n\nShip the new checkout.\n",
+      )
+
+      yield* callFrom(caller.threadId, "send_to_project", { projectId: id, message: "Reply hello" })
+      const chats = yield* chatsOf
+      expect(chats).toHaveLength(1)
+      expect(chats[0]).toMatchObject({ provider: "codex", model: "gpt-test", effort: "high" })
+    }),
+  )
+
+  it.effect("a project gets no more access than the thread that created it", () =>
+    Effect.gen(function* () {
+      const { a } = yield* Seeded
+      const threads = yield* Threads
+      const { accessMode } = yield* threads.get(a)
+      yield* threads.update({ id: a, accessMode: "supervised" })
+      const created = yield* callFrom(a, "create_project", { name: "Careful" })
+      yield* threads.update({ id: a, accessMode })
+      const { id } = JSON.parse(created.text) as { readonly id: string }
+      yield* callFrom(a, "send_to_project", { projectId: id, message: "Reply hello" })
+      const chats = (yield* threads.list).filter(({ projectId }) => projectId === id)
+      expect(chats.map((chat) => chat.accessMode)).toEqual(["supervised"])
+    }),
+  )
+
+  it.effect("create_project refuses in a cloud sandbox, which would take the project with it", () =>
+    Effect.gen(function* () {
+      const { a } = yield* Seeded
+      const before = yield* projectNames
+      vi.stubEnv("BOAT_ID", "bx_host")
+      const refused = yield* callFrom(a, "create_project", { name: "Never" }).pipe(
+        Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())),
+      )
+      expect(refused.isError).toBe(true)
+      expect(refused.text).toContain("cloud sandbox")
+      expect(yield* projectNames).toEqual(before)
+    }),
+  )
+
+  it.effect("create_project refuses a taken name and says which project has it, archived or not", () =>
+    Effect.gen(function* () {
+      const { a } = yield* Seeded
+      const [first, second] = yield* Effect.all(
+        [callFrom(a, "create_project", { name: "Search" }), callFrom(a, "create_project", { name: "search" })],
+        { concurrency: "unbounded" },
+      )
+      const [made, refused] = first.isError ? [second, first] : [first, second]
+      const { id } = JSON.parse(made.text) as { readonly id: string }
+      expect(refused.isError).toBe(true)
+      expect(refused.text).toContain(id)
+
+      yield* Projects.Projects.use((projects) => projects.update({ id, archived: true }))
+      const again = yield* callFrom(a, "create_project", { name: "Search" })
+      expect(again.isError).toBe(true)
+      expect(again.text).toContain(`archived, with id ${id}`)
+    }),
+  )
+
+  it.effect("create_project creates nothing when an option is wrong", () =>
+    Effect.gen(function* () {
+      const { a } = yield* Seeded
+      const bot = yield* seedBot
+      const before = yield* projectNames
+      const model = { provider: "codex", model: "gpt-test" }
+      const cases: ReadonlyArray<readonly [Record<string, unknown>, string]> = [
+        [{ folders: ["folder-gone"] }, "No folder has id folder-gone"],
+        [{ folders: [bot.projectId] }, `No folder has id ${bot.projectId}`],
+        [{ placement: "moon" }, "placement"],
+        [{ threadModel: { ...model, model: "gpt-gone" } }, "does not list gpt-gone"],
+        [{ coordinatorModel: { ...model, effort: "huge" } }, "has no effort huge"],
+        [{ coordinatorModel: { ...model, provider: "nobody" } }, "provider"],
+        [{ name: "two\nlines" }, "1 to 64 characters"],
+        [{ name: " " }, "1 to 64 characters"],
+      ]
+      for (const [args, expected] of cases) {
+        const refused = yield* callFrom(a, "create_project", { name: "Never", ...args })
+        expect(refused.isError, JSON.stringify(args)).toBe(true)
+        expect(refused.text).toContain(expected)
+      }
+      expect(yield* projectNames).toEqual(before)
+    }),
+  )
+
+  it.effect("create_project needs the credential of a thread", () =>
+    Effect.gen(function* () {
+      const { a } = yield* Seeded
+      const before = yield* projectNames
+      const connection = yield* (yield* McpCredentials).connectionFor(a)
+      yield* Effect.flip(
+        callAs(withAuthorization(connection, `Bearer ${a}.wrong`), "create_project", { name: "Never" }),
+      )
+      expect(yield* projectNames).toEqual(before)
     }),
   )
 
