@@ -249,7 +249,8 @@ const allowTriesAgain = (threadId: string, by: string | undefined) =>
     yield* Threads.use((threads) => threads.forgetFailures(threadId))
   })
 
-const messageIdFrom = (by: string | undefined) => (by === undefined ? userMessageId : Effect.succeed(undefined))
+const messageIdFrom = (by: string | undefined, byUser: boolean) =>
+  by === undefined && byUser ? userMessageId : Effect.succeed(undefined)
 
 const warnBeforeFirstTurn = (threadId: string) =>
   Effect.map(Effect.context<AgentRunner | Placement | Threads>(), (services) =>
@@ -313,11 +314,14 @@ const prepareSend = (threadId: string, workspace: WorkspaceChoice | undefined) =
     return { remember, beforeStart }
   })
 
-const sendMessage = ({ threadId, prompt, attachments = [], workspace, by }: RpcRequest<"threads.send">) =>
+const sendMessage = (
+  { threadId, prompt, attachments = [], workspace, by }: RpcRequest<"threads.send">,
+  byUser: boolean,
+) =>
   Effect.gen(function* () {
     yield* admit(threadId, by)
     yield* userWrote(threadId, by)
-    const messageId = yield* messageIdFrom(by)
+    const messageId = yield* messageIdFrom(by, byUser)
     const { remember, beforeStart } = yield* prepareSend(threadId, workspace)
     yield* AgentRunner.use((runner) =>
       runner.send(threadId, prompt, attachments, { workspace, messageId, beforeStart }),
@@ -325,14 +329,14 @@ const sendMessage = ({ threadId, prompt, attachments = [], workspace, by }: RpcR
     yield* remember
   })
 
-const acceptMessage = (message: RpcRequest<"threads.deliver">) =>
+const acceptMessage = (message: RpcRequest<"threads.deliver">, byUser: boolean) =>
   Effect.gen(function* () {
     const { id, threadId, text, seen } = message
     const messages = yield* Messages
     const threads = yield* Threads
     const deliveries = yield* Deliveries
     const runner = yield* AgentRunner
-    if (message.by !== undefined && isUserMessageId(id))
+    if ((message.by !== undefined || !byUser) && isUserMessageId(id))
       return yield* new AgentError({ provider: "hinacode", message: "Only the user's own messages can have this id." })
     yield* admit(threadId, message.by)
     const refusal = Effect.gen(function* () {
@@ -755,31 +759,32 @@ const handlers: Handlers = {
   "threads.todos": ({ threadId }) =>
     AgentRunner.use((runner) => runner.transcript(threadId)).pipe(Effect.map(({ messages }) => currentTodos(messages))),
   "threads.toolOutput": (input) => AgentRunner.use((runner) => runner.toolOutput(input)),
-  "threads.send": (input) => sendMessage(input),
+  "threads.send": (input, _, byUser) => sendMessage(input, byUser),
   "threads.place": (input) => Placement.use((placement) => placement.place(input)),
-  "threads.steer": ({ threadId, text, attachments = [], by }) =>
+  "threads.steer": ({ threadId, text, attachments = [], by }, _, byUser) =>
     Effect.gen(function* () {
       yield* admit(threadId, by)
       yield* userWrote(threadId, by)
-      const messageId = yield* messageIdFrom(by)
+      const messageId = yield* messageIdFrom(by, byUser)
       const beforeStart = yield* warnBeforeFirstTurn(threadId)
       yield* AgentRunner.use((runner) => runner.steer(threadId, text, attachments, { messageId, beforeStart }))
     }),
-  "threads.queue": ({ threadId, text, attachments = [], by }) =>
+  "threads.queue": ({ threadId, text, attachments = [], by }, _, byUser) =>
     Effect.gen(function* () {
       yield* admit(threadId, by)
       yield* userWrote(threadId, by)
-      const messageId = yield* messageIdFrom(by)
+      const messageId = yield* messageIdFrom(by, byUser)
       yield* AgentRunner.use((runner) => runner.queue(threadId, text, attachments, { messageId, fromUser: true }))
     }),
   "threads.unqueue": ({ threadId, id }) => AgentRunner.use((runner) => runner.unqueue(threadId, id)),
-  "threads.schedule": ({ threadId, text, attachments = [], workspace, sendAt }) =>
+  "threads.schedule": ({ threadId, text, attachments = [], workspace, sendAt }, _, byUser) =>
     Effect.gen(function* () {
       yield* userWrote(threadId, undefined)
-      const messageId = yield* userMessageId
+      const messageId = yield* messageIdFrom(undefined, byUser)
       yield* AgentRunner.use((runner) => runner.schedule({ threadId, text, attachments, workspace, sendAt, messageId }))
     }),
-  "threads.deliver": (input) => Deliveries.use((deliveries) => deliveries.once(input, acceptMessage(input))),
+  "threads.deliver": (input, _, byUser) =>
+    Deliveries.use((deliveries) => deliveries.once(input, acceptMessage(input, byUser))),
   "threads.reschedule": ({ threadId, id, sendAt }) =>
     AgentRunner.use((runner) => runner.reschedule(threadId, id, sendAt)),
   "threads.unschedule": ({ threadId, id }) => AgentRunner.use((runner) => runner.unschedule(threadId, id)),
@@ -792,14 +797,14 @@ const handlers: Handlers = {
   "threads.reveal": ({ threadId }) => Events.use((events) => events.publish({ type: "thread.reveal", threadId })),
   "approvals.respond": ({ requestId, decision, note }, _, byUser) =>
     AgentRunner.use((runner) => runner.respondApproval(requestId, decision, note, byUser)),
-  "questions.respond": ({ requestId, answers, by }) =>
+  "questions.respond": ({ requestId, answers, by }, _, byUser) =>
     Effect.gen(function* () {
       const runner = yield* AgentRunner
       const threadId = yield* runner.askedIn(requestId)
       const isAnswered = Object.values(answers).some((given) => given.length > 0)
       if (threadId !== null && isAnswered) yield* userWrote(threadId, by)
       const isDelivered = yield* runner.respondQuestion(requestId, answers)
-      if (isDelivered && threadId !== null && isAnswered && by === undefined)
+      if (isDelivered && threadId !== null && isAnswered && by === undefined && byUser)
         yield* Messages.use((messages) => messages.userAnswered(threadId))
       return isDelivered ? undefined : ("stale" as const)
     }),

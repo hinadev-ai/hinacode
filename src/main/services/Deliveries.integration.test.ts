@@ -22,7 +22,7 @@ import { SakanaProvider } from "../agents/sakana/index.ts"
 import { seedThread } from "../db/testing.ts"
 import { dispatch } from "../rpc.ts"
 import { makeTestAppLayer } from "../testing.ts"
-import { userMessageIdAt } from "../../shared/userMessageId.ts"
+import { isUserMessageId, userMessageIdAt } from "../../shared/userMessageId.ts"
 import { nowIso } from "./clock.ts"
 import { AgentRunner } from "./AgentRunner.ts"
 import { Attachments } from "./Attachments.ts"
@@ -94,6 +94,7 @@ const newThread = Effect.suspend(() => seedThread({ rootPath: mkdtempSync(join(b
 
 const deliver = (
   message: Pick<RpcRequest<"threads.deliver">, "id" | "threadId" | "text"> & Partial<RpcRequest<"threads.deliver">>,
+  byUser = true,
 ) =>
   dispatch(
     {
@@ -110,6 +111,7 @@ const deliver = (
       },
     },
     null,
+    byUser,
   ).pipe(Effect.map((envelope) => ("error" in envelope ? envelope.error.tag : "accepted")))
 
 const untilIdle = (threadId: string) =>
@@ -251,10 +253,12 @@ layer(appAt(join(base, "hinacode.sqlite")), { excludeTestServices: true })("thre
         { id: "resetting-2", threadId, text: "Steer the old one", steer: true, seen },
         { id: "resetting-3", threadId, text: "Queue in the old one", seen },
       ]
-      expect(yield* Effect.all(late.map(deliver), { concurrency: "unbounded" })).toEqual([
-        "ThreadResetError",
-        "ThreadResetError",
-      ])
+      expect(
+        yield* Effect.all(
+          late.map((message) => deliver(message)),
+          { concurrency: "unbounded" },
+        ),
+      ).toEqual(["ThreadResetError", "ThreadResetError"])
       yield* Fiber.join(reset)
       const after = yield* Threads.use((threads) => threads.get(threadId))
       expect(after.queue).toEqual([])
@@ -540,6 +544,33 @@ layer(appAt(join(base, "hinacode.sqlite")), { excludeTestServices: true })("thre
       expect(yield* deliver(ahead)).toBe("accepted")
       yield* untilIdle(threadId)
       expect(yield* wroteAt).toBeLessThan(now + 60_000)
+    }),
+  )
+
+  it.effect("does not take a call without the user's mark as the user writing", () =>
+    Effect.gen(function* () {
+      const threadId = yield* newThread
+      const wroteAt = Messages.use((messages) => messages.userWroteAt(threadId))
+      const now = Date.parse(yield* nowIso)
+      const forged = { id: userMessageIdAt(now, "forged"), threadId, text: "Forged" }
+      expect(yield* deliver(forged, false)).toBe("AgentError")
+      expect(yield* deliver({ id: "from-shell", threadId, text: KEEP_WORKING }, false)).toBe("accepted")
+      const text = "From a shell"
+      const later = new Date(now + 3_600_000).toISOString()
+      for (const byUser of [false, true]) {
+        for (const call of [
+          { method: "threads.queue", payload: { threadId, text } },
+          { method: "threads.steer", payload: { threadId, text } },
+          { method: "threads.schedule", payload: { threadId, text, sendAt: later } },
+        ])
+          expect(yield* dispatch(call, null, byUser)).toHaveProperty("result")
+        const { queue, scheduled } = yield* Threads.use((threads) => threads.get(threadId))
+        const ids = [...queue, ...(scheduled ?? [])].map(({ id }) => id)
+        expect(ids.filter(isUserMessageId)).toHaveLength(byUser ? 2 : 0)
+        expect((yield* wroteAt) !== null).toBe(byUser)
+      }
+      yield* AgentRunner.use((runner) => runner.interrupt(threadId))
+      yield* untilIdle(threadId)
     }),
   )
 
