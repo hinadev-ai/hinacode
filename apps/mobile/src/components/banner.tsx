@@ -23,7 +23,7 @@ import { motion } from "@/lib/motion"
 import type { AlertKind } from "@/lib/thread-alerts"
 import { useBanner } from "@/stores/banner"
 
-type BannerKind = AlertKind | "reset"
+type BannerKind = AlertKind | "reset" | "worktree"
 
 export interface BannerNotice {
   readonly id: number
@@ -34,13 +34,14 @@ export interface BannerNotice {
   readonly action?: { readonly label: string; readonly run: () => void }
 }
 
-const visibleMs: Record<BannerKind, number> = { completed: 4_000, needsInput: 10_000, failed: 10_000, reset: 8_000 }
+const visibleMs: Record<BannerKind, number> = { completed: 4_000, needsInput: 10_000, failed: 10_000, reset: 8_000, worktree: 4_000 }
 
 const icons: Record<BannerKind, { name: IconName; color: keyof Palette }> = {
   completed: { name: "CheckCircle", color: "running" },
   needsInput: { name: "Warning", color: "attention" },
   failed: { name: "Warning", color: "danger" },
   reset: { name: "Refresh", color: "textMuted" },
+  worktree: { name: "Branch", color: "textMuted" },
 }
 
 const RISE = 16
