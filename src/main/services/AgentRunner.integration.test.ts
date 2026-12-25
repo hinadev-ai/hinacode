@@ -2468,7 +2468,10 @@ it("fails the turn with the abort message and closes the agent process", async (
       await vi.waitFor(() => expect([...agentPidsOf(thread.id)]).toStrictEqual([]))
 
       await Effect.runPromise(runner.send(thread.id, "hello again", []))
-      await vi.waitFor(async () => expect(await lastReply()).toBe("echo: hello again"), { timeout: 15_000 })
+      await vi.waitFor(
+        async () => expect(await lastReply()).toMatch(/^echo: <hinacode-update>[\s\S]*\n\nhello again$/),
+        { timeout: 15_000 },
+      )
       expect((await Effect.runPromise(threads.get(thread.id))).providerSessionId).toBe(aborted.providerSessionId)
     },
     { claude: fakeClaudeCli },
