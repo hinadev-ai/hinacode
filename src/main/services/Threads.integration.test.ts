@@ -173,6 +173,22 @@ describe("Threads", () => {
     }).pipe(Effect.provide(threadsLayer)),
   )
 
+  it.effect("keeps a Stop that lands during another change to the thread", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { threadId } = yield* seedThread({ rootPath: "/stop-race" })
+      yield* threads.update({ id: threadId, status: "running" })
+      yield* Effect.all([threads.update({ id: threadId, title: "Renamed" }), threads.askStop(threadId, "user")], {
+        concurrency: "unbounded",
+      })
+      expect(yield* threads.get(threadId)).toMatchObject({ title: "Renamed", lastStop: { askedBy: "user" } })
+      expect(yield* threads.update({ id: threadId, status: "interrupted" })).toMatchObject({
+        status: "idle",
+        lastStop: { reason: "stopped" },
+      })
+    }).pipe(Effect.provide(threadsLayer)),
+  )
+
   it.effect("archiving clears the reason and keeps the number", () =>
     Effect.gen(function* () {
       const threads = yield* Threads
@@ -195,11 +211,11 @@ describe("Threads", () => {
       const { threadId } = yield* seedThread({ rootPath: "/adopt-reason" })
       const thread = yield* threads.get(threadId)
       const failed = { seq: 7, reason: "failed", askedBy: null } as const
-      const limited = { seq: 8, reason: "limited", askedBy: null } as const
+      const limited = { seq: 8, reason: "stopped", askedBy: "user" } as const
       const idle = yield* threads.adopt({ ...thread, id: randomUUID(), lastStop: failed })
       const reset = yield* threads.adopt({ ...thread, id: randomUUID(), status: "limited", lastStop: limited })
       expect(idle.lastStop).toEqual(failed)
-      expect(reset).toMatchObject({ status: "idle", lastStop: { seq: 8, reason: null } })
+      expect(reset).toMatchObject({ status: "idle", lastStop: { seq: 8, reason: null, askedBy: null } })
     }).pipe(Effect.provide(threadsLayer)),
   )
 

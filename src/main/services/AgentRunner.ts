@@ -595,8 +595,7 @@ const make = Effect.gen(function* () {
   const turns = yield* FiberMap.make<string>()
   const deliveries = yield* FiberMap.make<string>()
   const busyThreads = new Set<string>()
-  const pendingSends = new Map<string, Deferred.Deferred<void>>()
-  const pendingStops = new Map<string, string>()
+  const pendingSends = new Map<string, { readonly stop: Deferred.Deferred<void>; askedBy?: string }>()
   const pendingScheduledSends = new Map<string, Deferred.Deferred<void>>()
   const activeTurns = new Map<string, ReturnType<typeof makeTurn>>()
   const approvals = new Map<string, ApprovalRequest>()
@@ -1515,8 +1514,8 @@ const make = Effect.gen(function* () {
         if (admitted === null) return false
         const { thread: currentThread, environment, agentPrompt, turn } = admitted
         activeTurns.set(threadId, turn)
+        const stoppedBy = pendingSends.get(threadId)?.askedBy
         pendingSends.delete(threadId)
-        const stoppedBy = pendingStops.get(threadId)
         if (stoppedBy !== undefined) yield* saveStop(threadId, stoppedBy)
         if (options.scheduledId !== undefined) pendingScheduledSends.delete(options.scheduledId)
         yield* FiberMap.run(turns, threadId, turn.run(agentPrompt, attachments, environment))
@@ -1540,15 +1539,14 @@ const make = Effect.gen(function* () {
   ): Effect.Effect<boolean, SendError> =>
     Effect.gen(function* () {
       const stop = Deferred.makeUnsafe<void>()
-      pendingSends.set(threadId, stop)
+      pendingSends.set(threadId, { stop })
       if (options.scheduledId !== undefined) pendingScheduledSends.set(options.scheduledId, stop)
       const accepted = yield* restoredWorkspace(threadId).pipe(
         Effect.flatMap(({ worktreeId }) => startTurn(threadId, prompt, attachments, options, stop, when, worktreeId)),
         Effect.onError(() => Effect.sync(() => busyThreads.delete(threadId))),
         Effect.ensuring(
           Effect.sync(() => {
-            if (pendingSends.get(threadId) === stop) pendingSends.delete(threadId)
-            pendingStops.delete(threadId)
+            if (pendingSends.get(threadId)?.stop === stop) pendingSends.delete(threadId)
             if (options.scheduledId !== undefined) pendingScheduledSends.delete(options.scheduledId)
           }),
         ),
@@ -2209,13 +2207,14 @@ const make = Effect.gen(function* () {
 
   const interrupt = (threadId: string, by = "user") =>
     Effect.gen(function* () {
+      const starting = pendingSends.get(threadId)
       if (activeTurns.has(threadId)) yield* saveStop(threadId, by)
-      else if (pendingSends.has(threadId)) pendingStops.set(threadId, by)
+      else if (starting !== undefined) starting.askedBy ??= by
       yield* stopBackgroundWork(threadId)
       const turn = activeTurns.get(threadId)
       if (turn !== undefined) return yield* turn.interrupt()
       const pending = pendingSends.get(threadId)
-      if (pending !== undefined) yield* Deferred.succeed(pending, undefined)
+      if (pending !== undefined) yield* Deferred.succeed(pending.stop, undefined)
     })
 
   const abort = (threadId: string, message: string) =>

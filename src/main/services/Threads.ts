@@ -17,7 +17,7 @@ import { customAlphabet } from "nanoid"
 import { SqlClient, SqlSchema } from "effect/sql"
 import { ForkPoint, ProviderId } from "../../shared/agent.ts"
 import { UsageLimit } from "../../shared/limits.ts"
-import { nextStop, stateOf, transitions } from "../../shared/threadLifecycle.ts"
+import { clearStop, nextStop, stateOf, transitions } from "../../shared/threadLifecycle.ts"
 import {
   type AccessMode,
   authorThreadIdOf,
@@ -747,7 +747,7 @@ const make = Effect.gen(function* () {
         raceId: null,
         status: moved.status === "archived" ? "archived" : "idle",
         usageLimit: null,
-        lastStop: moved.status === "idle" || !moved.lastStop ? moved.lastStop : { ...moved.lastStop, reason: null },
+        lastStop: moved.status === "idle" ? moved.lastStop : clearStop(moved.lastStop),
         sortIndex: next,
         snoozedUntil: null,
         scheduled: moved.scheduled.filter(({ failure }) => failure !== undefined),
@@ -805,12 +805,16 @@ const make = Effect.gen(function* () {
       ) {
         return yield* new NotFoundError({ entity: "account", id: accountId })
       }
-      return yield* write(current, {
+      return yield* save(current, {
         ...input,
         accountId: accountId === current.accountId ? undefined : accountId,
         ...(switchesAgent && current.status === "limited" && { status: "idle" }),
       })
-    })
+    }).pipe(
+      sql.withTransaction,
+      Effect.catchTag("SqlError", (error) => Effect.fail(persistence("threads.update")(error))),
+      Effect.tap((thread) => PubSub.publish(written, thread)),
+    )
 
   const encodeLastStop = (lastStop: LastStop | null | undefined) => (lastStop ? JSON.stringify(lastStop) : null)
 
@@ -827,7 +831,7 @@ const make = Effect.gen(function* () {
       UPDATE thread
       SET status = iif(json_extract(last_stop, '$.askedBy') IS NULL, 'interrupted', 'idle'), snoozed_until = NULL,
           last_stop = json_object(
-            'seq', max(coalesce(json_extract(last_stop, '$.seq'), 0) + 1, ${now}),
+            'seq', max(coalesce(json_extract(last_stop, '$.seq'), 0) + 1, CAST(${now} AS INTEGER)),
             'reason', iif(json_extract(last_stop, '$.askedBy') IS NULL, 'interrupted', 'stopped'),
             'askedBy', json_extract(last_stop, '$.askedBy')
           )
@@ -836,11 +840,16 @@ const make = Effect.gen(function* () {
   }).pipe(Effect.mapError(persistence("threads.resetInterrupted")))
 
   const write = (current: Thread, input: UpdateThread) =>
+    save(current, input).pipe(Effect.tap((thread) => PubSub.publish(written, thread)))
+
+  const save = (current: Thread, input: UpdateThread) =>
     Effect.gen(function* () {
       const now = yield* nowIso
       const arranges = onlyArranges(input)
       const settling = input.settled === true
       const reopening = input.settled === false
+      const lastStop = nextStop(current, { status: input.status ?? current.status, stop: input.stop }, Date.parse(now))
+      const status = input.status ?? current.status
       const next: Thread = {
         ...current,
         title: input.title ?? current.title,
@@ -850,7 +859,7 @@ const make = Effect.gen(function* () {
         effort: input.effort === undefined ? current.effort : input.effort,
         fastMode: input.fastMode ?? current.fastMode,
         accessMode: input.accessMode ?? current.accessMode,
-        status: input.status ?? current.status,
+        status: status === "interrupted" && lastStop?.reason === "stopped" ? "idle" : status,
         usageLimit:
           input.status !== undefined && input.status !== "limited"
             ? null
@@ -898,7 +907,7 @@ const make = Effect.gen(function* () {
             : input.ownerProjectId !== undefined
               ? null
               : (current.projectBrief ?? null),
-        lastStop: nextStop(current, { status: input.status ?? current.status, stop: input.stop }, Date.parse(now)),
+        lastStop,
         updatedAt: arranges && !reopening ? current.updatedAt : now,
       }
       const from = stateOf(current)
@@ -924,7 +933,6 @@ const make = Effect.gen(function* () {
           Effect.mapError(persistence("threads.update")),
         )
       }
-      yield* PubSub.publish(written, next)
       return next
     })
 
@@ -1149,7 +1157,7 @@ const make = Effect.gen(function* () {
               accountId,
               status: "idle",
               usageLimit: null,
-              lastStop: nextStop({ ...thread, status: "limited" }, { status: "idle" }, Date.parse(now)),
+              lastStop: clearStop(thread.lastStop),
               updatedAt: now,
             }
             const encoded = yield* encodeRow(nextThread)

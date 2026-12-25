@@ -1538,13 +1538,13 @@ it("saves why each turn stopped, with a number that grows", async () => {
   })
 })
 
-it("saves a Stop before the agent is told, so a crash in between still reads as stopped", async () => {
-  await withPreparingThread(async ({ runner, threads, thread, release }) => {
+it("saves a Stop before the agent is told, so a quit in between still reads as stopped", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, shutDown }) => {
     release()
     await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
     await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("running"))
     await Effect.runPromise(threads.askStop(thread.id, "user"))
-    await Effect.runPromise(threads.resetInterrupted)
+    await shutDown()
     expect(await Effect.runPromise(threads.get(thread.id))).toMatchObject({
       status: "idle",
       lastStop: { reason: "stopped", askedBy: "user" },

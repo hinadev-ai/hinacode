@@ -26,6 +26,9 @@ export const stateOf = ({ status, lastStop }: Stoppable): ThreadState => {
   return status
 }
 
+export const clearStop = (last: LastStop | null | undefined): LastStop | null =>
+  last ? { ...last, reason: null, askedBy: null } : null
+
 export interface StopChange {
   readonly status: ThreadStatus
   readonly stop?: StopReason | undefined
@@ -49,6 +52,5 @@ export const nextStop = (before: Stoppable, change: StopChange, now: number): La
     return before.status === "awaiting_approval" ? last : stopped("waiting", pressed)
   if (wasBusy) return pressed === null ? stopped(change.stop ?? reasonFor(change.status)) : stopped("stopped", pressed)
   if (change.stop === "failed" && stateOf(before) === "finished") return stopped("failed")
-  if (change.status === before.status || last === null) return last
-  return { ...last, reason: null, askedBy: null }
+  return change.status === before.status ? last : clearStop(last)
 }
