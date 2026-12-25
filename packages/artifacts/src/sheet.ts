@@ -7,6 +7,7 @@ import {
   EMPTY_WORKBOOK,
   formatAddress,
   isFormula,
+  mapFormulas,
   parseAddress,
   parseRange,
   type SheetCell,
@@ -96,17 +97,6 @@ export const parseWorkbook = (text: string): SheetWorkbook | null => {
     return null
   }
 }
-
-const mapFormulas = (tab: SheetTab, rewrite: (formula: string) => string): SheetTab => ({
-  ...tab,
-  cells: Object.fromEntries(
-    Object.entries(tab.cells).map(([key, cell]) => {
-      if (!isFormula(cell.input)) return [key, cell]
-      const { value: _stale, ...rest } = cell
-      return [key, { ...rest, input: rewrite(cell.input) }]
-    }),
-  ),
-})
 
 const moveCells = (tab: SheetTab, shift: AxisShift): SheetTab => {
   const moved = (index: number) => {

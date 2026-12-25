@@ -1,5 +1,11 @@
 import type { SheetContent, SheetWorkbook } from "../../../shared/artifact.ts"
-import { type ChangedCell, diffCells, mergeWorkbooks, workbookSignature } from "@hinacode/artifacts/sheet-model"
+import {
+  type ChangedCell,
+  diffCells,
+  mapFormulas,
+  mergeWorkbooks,
+  workbookSignature,
+} from "@hinacode/artifacts/sheet-model"
 import { errorMessage } from "../../lib/errorMessage.ts"
 import { callPromise, type EnvironmentId } from "../../lib/rpc.ts"
 
@@ -125,6 +131,14 @@ export function createSheetSync(options: {
       return null
     })
 
+  const saveBeforeRecalculation = () => {
+    if (edits !== savedEdits) {
+      const tabs = currentWorkbook.tabs.map((tab) => mapFormulas(tab, (formula) => formula))
+      currentWorkbook = { ...currentWorkbook, tabs }
+    }
+    return save()
+  }
+
   const catchUp = ({ always = false, highlight = true } = {}) =>
     enqueue(async () => {
       if (closed || (!always && latest <= base)) return
@@ -158,6 +172,7 @@ export function createSheetSync(options: {
       void catchUp()
     },
     save,
+    saveBeforeRecalculation,
     open: () => {
       closed = false
       if (edits !== savedEdits) void save()
@@ -167,7 +182,8 @@ export function createSheetSync(options: {
       clearTimeout(timer)
       closed = true
       if (edits === savedEdits) return
-      handedOff = { workbook: currentWorkbook, baseWorkbook, revision: base, saved: save() }
+      const saved = saveBeforeRecalculation()
+      handedOff = { workbook: currentWorkbook, baseWorkbook, revision: base, saved }
       unsavedSheets.set(key, handedOff)
     },
   }

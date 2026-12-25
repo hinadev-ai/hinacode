@@ -92,6 +92,17 @@ export const isFormula = (value: SheetCellValue): value is string => typeof valu
 const PLAIN_NUMBER = /^-?(?:\d+\.?\d*|\.\d+)$/
 const LEADING_ZERO = /^-?0\d/
 
+export const mapFormulas = (tab: SheetTab, rewrite: (formula: string) => string): SheetTab => ({
+  ...tab,
+  cells: Object.fromEntries(
+    Object.entries(tab.cells).map(([key, cell]) => {
+      if (!isFormula(cell.input)) return [key, cell]
+      const { value: _stale, ...rest } = cell
+      return [key, { ...rest, input: rewrite(cell.input) }]
+    }),
+  ),
+})
+
 export const parseCellInput = (raw: string): SheetCellValue => {
   const trimmed = raw.trim()
   if (trimmed === "TRUE" || trimmed === "true") return true
