@@ -361,6 +361,8 @@ describe("link previews", () => {
     ],
     ["\ufeff<!doctype html>", "<p>v1</p>"],
     ['<?xml version="1.0"?>\n<!-- a --!><!--><!DOCTYPE html><html><head>', "</head><body>v1</body></html>"],
+    ["<!foo><![CDATA[ x ]]></ foo><!doctype html><html><head>", "</head><body>v1</body></html>"],
+    [`<html a=b="><head>`, `<script>let a="1"; if (2>1) x()</script></head>`],
     [`<!doctype html><html lang="en""><head data-x=it's>`, `<script>const t = "<b>it's</b>"</script></head>`],
     ["", "<header>v1</header>"],
     ["", "<!-- never closed <head>"],
@@ -383,6 +385,9 @@ describe("link previews", () => {
       `<head>${"<meta>".repeat(300_000)}</head>`,
       `<html ${'a="1" '.repeat(300_000)}`,
       `<html ${"a=' ".repeat(400_000)}`,
+      `<html ${"a=b=".repeat(400_000)}`,
+      `<html ${"a=b ".repeat(400_000)}`,
+      "<!foo>".repeat(300_000),
       "<!--".repeat(400_000),
       "<!---->".repeat(250_000),
       "<script".repeat(250_000),
@@ -390,6 +395,13 @@ describe("link previews", () => {
     for (const page of pages) {
       expect(await grownBy(page)).toBeLessThan(10_000)
     }
+  })
+
+  it("keeps a long description that has a raw ampersand near its start", async () => {
+    const written = `製品Q&A${"説明".repeat(400)}`
+    const page = `<head><meta name="description" content="${written}"></head>`
+    const link = await share("art-1", { ...snapshot("x"), files: [utf8File("index.html", page)] })
+    expect((await metaTags(link.url))["og:description"]).toBe(`${written.slice(0, 500)}…`)
   })
 
   it("shortens a long description without splitting an entity", async () => {

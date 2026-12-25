@@ -48,7 +48,7 @@ const escapeSourceValue = (source: string) =>
 const shortened = (source: string) =>
   source.length <= MAX_DESCRIPTION_LENGTH
     ? source
-    : `${source.slice(0, MAX_DESCRIPTION_LENGTH).replace(/&[^;\s]*$|[\ud800-\udbff]$/, "")}…`
+    : `${source.slice(0, MAX_DESCRIPTION_LENGTH).replace(/&#?[a-z0-9]*$|[\ud800-\udbff]$/i, "")}…`
 
 type Content = string | ReturnType<typeof raw>
 
@@ -83,8 +83,8 @@ const headLength = (start: string) => {
   return start.length
 }
 
-const GAP = /(?:\s|<\?[^>]*>|<!--(?:-?>|[\s\S]*?--!?>))*/.source
-const ATTRIBUTES = /(?:\s(?:=(?:\s*"[^"]*"|\s*'[^']*'|(?!\s*["']))|[^>=])*)?/.source
+const GAP = /(?:\s|<\?[^>]*>|<!(?!--|doctype)[^>]*>|<\/[^a-z>][^>]*>|<!--(?:-?>|[\s\S]*?--!?>))*/.source
+const ATTRIBUTES = /(?:\s(?:=(?:\s*"[^"]*"|\s*'[^']*'|\s*[^\s>"'][^\s>]*(?=[\s>])|(?=\s*>))|[^>=])*)?/.source
 const OPENING = new RegExp(
   `^(?:\\xef\\xbb\\xbf)?${GAP}(?:<!doctype[^>]*>)?${GAP}(?:<html${ATTRIBUTES}>)?${GAP}(?:<head${ATTRIBUTES}>)?`,
   "i",
