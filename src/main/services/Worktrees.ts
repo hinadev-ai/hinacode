@@ -158,9 +158,9 @@ const ENGLISH = { LC_ALL: "C" }
 
 const RECORD_GONE =
   /^fatal: (?:Invalid path|failed to read|could not create directory of) '?(?:.*\/)?worktrees(?:\/[^/]+){0,2}'?: No such file or directory\s*$/m
-// FIXME: git reports an empty `commondir` with whatever error came before it, often "Success"
+// FIXME: git reports an empty `commondir` with the error left from an earlier call, so these are ones that reading a file cannot cause
 const RECORD_HALF_WRITTEN =
-  /^fatal: failed to read (?:.*\/)?worktrees\/[^/]+\/commondir: (?!Permission denied|Operation not permitted|Input\/output error)/m
+  /^fatal: failed to read (?:.*\/)?worktrees\/[^/]+\/commondir: (?:Success|No error|Undefined error: 0|Numerical result out of range|Result too large|Inappropriate ioctl for device)\s*$/m
 
 const isRecordChanged = (error: unknown): error is CommandError =>
   error instanceof CommandError && (RECORD_GONE.test(error.stderr) || RECORD_HALF_WRITTEN.test(error.stderr))

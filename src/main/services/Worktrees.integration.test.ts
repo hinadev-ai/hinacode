@@ -2089,6 +2089,7 @@ describe("another worktree changing at the same moment", () => {
   for (const stderr of [
     "fatal: not a git repository (or any of the parent directories): .git\n",
     "fatal: failed to read .git/worktrees/other/commondir: Permission denied\n",
+    "fatal: failed to read .git/worktrees/other/commondir: Is a directory\n",
     "fatal: Invalid path '/gone/repo': No such file or directory\n",
   ]) {
     it.live(`reports at once ${stderr.trim()}`, () => {
