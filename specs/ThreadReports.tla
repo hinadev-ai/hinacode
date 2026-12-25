@@ -1,0 +1,376 @@
+------------------------------- MODULE ThreadReports -------------------------------
+(* How a project's coordinator hears that its threads stopped. The design is in
+   docs/features/2026-12-25-thread-lifecycle.md. The thread's row is the only record of a stop: its status, the reason
+   and a number that grows with every stop. An announcement only says "look again", so losing one loses nothing.
+   ProjectWorkers.ts looks at the rows, saves which stops it is about to report under one message id, sends the
+   message, and marks it sent.
+
+   Variant = "design" is the proposal. Variant = "today" is ProjectWorkers.ts as of 21ec6de4e. Every other value breaks
+   one rule of the design, to prove that the property guarding it can fail. *)
+EXTENDS Naturals, FiniteSets
+
+CONSTANTS
+  Workers,      \* threads the coordinator started
+  Remote,       \* the ones that run on another machine
+  Variant,
+  MaxTurns,     \* turns and questions per worker
+  MaxRestarts,  \* quits and crashes, on either machine
+  MaxHolds,     \* times the user pauses the project
+  MaxDrops,     \* times the link to the other machine drops
+  MaxChats      \* messages the user sends the coordinator, or limits it hits
+
+VARIABLES
+  row,       \* the thread's row on the machine that runs it
+  turns,
+  up,        \* this machine's app runs
+  restarts,
+  poke,      \* in memory: something changed, look at the rows
+  phase,     \* in memory: where the sweep is; a crash forgets it
+  jobs,      \* in memory, "today" only: stops waiting for the coordinator's turn to end
+  coord,     \* status of the coordinator's conversation
+  chats,
+  paused,
+  holds,
+  told,      \* stored: the number of the last stop claimed for a report, per thread
+  batch,     \* stored: the claimed report that is not marked sent
+  sent,      \* stored: the transcript holds the message of this claimed report
+  heard,     \* for the properties: the number of the last stop the transcript reports, per thread
+  cuts,      \* for the properties: the restarts whose threads the transcript lists
+  broken,    \* for the properties: the rules that a sent message broke
+  link,      \* connected to the other machine
+  drops,
+  kept,      \* the last list the other machine answered with
+  older      \* an earlier one
+
+thread == <<row, turns>>
+app == <<up, restarts>>
+chat == <<coord, chats>>
+hold == <<paused, holds>>
+msgs == <<sent, heard, cuts, broken>>
+net == <<link, drops, kept, older>>
+vars == <<row, turns, up, restarts, poke, phase, jobs, coord, chats, paused, holds, told, batch, sent, heard, cuts,
+          broken, link, drops, kept, older>>
+
+Local == Workers \ Remote
+Today == Variant = "today"
+NoBatch == {}
+
+\* byUser and cut are for the properties only: Stop was pressed on that turn, and which restart cut it.
+Rows == [status: {"idle", "running", "awaiting_approval", "limited", "interrupted"},
+         stop: {"none", "finished", "failed", "limited", "interrupted", "stopped", "waiting"},
+         asked: BOOLEAN, settled: BOOLEAN, seq: Nat, byUser: BOOLEAN, cut: Nat]
+
+Fresh == [status |-> "idle", stop |-> "none", asked |-> FALSE, settled |-> FALSE, seq |-> 0, byUser |-> FALSE,
+          cut |-> 0]
+
+Init ==
+  /\ row = [w \in Workers |-> Fresh] /\ turns = [w \in Workers |-> 0]
+  /\ up = TRUE /\ restarts = 0 /\ poke = FALSE /\ phase = "rest" /\ jobs = {}
+  /\ coord = "idle" /\ chats = 0 /\ paused = FALSE /\ holds = 0
+  /\ told = [w \in Workers |-> 0] /\ batch = NoBatch /\ sent = NoBatch
+  /\ heard = [w \in Workers |-> 0] /\ cuts = {} /\ broken = {}
+  /\ link = TRUE /\ drops = 0
+  /\ kept = [w \in Workers |-> Fresh] /\ older = [w \in Workers |-> Fresh]
+
+Lifecycle(w) == INSTANCE ThreadLifecycle
+  WITH status <- row[w].status, settled <- row[w].settled, snoozed <- FALSE, pinned <- FALSE,
+       stop <- row[w].stop, asked <- row[w].asked
+
+Busy(r) == r.status \in {"running", "awaiting_approval"}
+Runs(w) == w \in Remote \/ up
+
+-----------------------------------------------------------------------------
+(* The threads. Threads.ts write: one UPDATE stores the status, the reason and the next number, then announces. *)
+
+Announce(w) == poke' = (poke \/ (up /\ (w \in Local \/ link)))
+
+\* ProjectWorkers.ts observeThread: only a stop that follows "running" counts, and "interrupted" is not a stop. It skips
+\* a thread stopped by hand only on this machine (AgentRunner.ts wasInterrupted).
+TodayHears(w, r) ==
+  /\ Today /\ up /\ (w \in Local \/ link)
+  /\ row[w].status = "running" /\ r.status \in {"idle", "awaiting_approval", "limited"}
+  /\ ~(w \in Local /\ row[w].asked)
+
+Put(w, r) ==
+  /\ row' = [row EXCEPT ![w] = r]
+  /\ Announce(w)
+  /\ jobs' = IF TodayHears(w, r) THEN jobs \cup {[w |-> w, n |-> r.seq]} ELSE jobs
+
+Stopped(r, status, why, cut) ==
+  [r EXCEPT !.status = status, !.stop = IF r.asked THEN "stopped" ELSE why, !.seq = r.seq + 1, !.cut = cut]
+
+ThreadOnly == UNCHANGED <<app, phase, chat, hold, told, batch, msgs, net>>
+
+\* AgentRunner.ts startTurn.
+StartTurn(w) ==
+  /\ Runs(w) /\ ~Busy(row[w]) /\ turns[w] < MaxTurns
+  /\ turns' = [turns EXCEPT ![w] = @ + 1]
+  /\ Put(w, [row[w] EXCEPT !.status = "running", !.stop = "none", !.asked = FALSE, !.settled = FALSE,
+                           !.byUser = FALSE, !.cut = 0])
+  /\ ThreadOnly
+
+Finish(w) ==
+  /\ Runs(w) /\ row[w].status = "running"
+  /\ Put(w, Stopped(row[w], "idle", "finished", 0))
+  /\ UNCHANGED turns /\ ThreadOnly
+
+Fail(w) ==
+  /\ Runs(w) /\ Busy(row[w])
+  /\ Put(w, Stopped(row[w], "idle", "failed", 0))
+  /\ UNCHANGED turns /\ ThreadOnly
+
+HitLimit(w) ==
+  /\ Runs(w) /\ row[w].status = "running"
+  /\ Put(w, Stopped(row[w], "limited", "limited", 0))
+  /\ UNCHANGED turns /\ ThreadOnly
+
+Ask(w) ==
+  /\ Runs(w) /\ row[w].status = "running" /\ ~row[w].asked /\ turns[w] < MaxTurns
+  /\ turns' = [turns EXCEPT ![w] = @ + 1]
+  /\ Put(w, [row[w] EXCEPT !.status = "awaiting_approval", !.stop = "waiting", !.seq = @ + 1])
+  /\ ThreadOnly
+
+Answer(w) ==
+  /\ Runs(w) /\ row[w].status = "awaiting_approval" /\ ~row[w].asked
+  /\ Put(w, [row[w] EXCEPT !.status = "running", !.stop = "none"])
+  /\ UNCHANGED turns /\ ThreadOnly
+
+\* AgentRunner.ts interrupt. The turn ends later, through Finish or Fail, or is cut by a restart first.
+PressStop(w) ==
+  /\ Runs(w) /\ Busy(row[w]) /\ ~row[w].asked
+  /\ row' = [row EXCEPT ![w].asked = TRUE, ![w].byUser = TRUE]
+  /\ UNCHANGED <<turns, poke, jobs>> /\ ThreadOnly
+
+\* Threads.ts settle.
+Settle(w) ==
+  /\ Runs(w) /\ ~Busy(row[w]) /\ row[w].stop # "none" /\ ~row[w].settled
+  /\ Put(w, [row[w] EXCEPT !.settled = TRUE])
+  /\ UNCHANGED turns /\ ThreadOnly
+
+-----------------------------------------------------------------------------
+(* Restarts. *)
+
+\* Threads.ts resetInterrupted, and the turn's finish in AgentRunner.ts on a graceful quit.
+Cut(r, id) == IF Busy(r) THEN Stopped(r, IF r.asked THEN "idle" ELSE "interrupted", "interrupted", id) ELSE r
+
+CutLocal(id) ==
+  [w \in Workers |->
+    IF w \in Remote THEN row[w]
+    ELSE IF Variant = "marksIdle" /\ ~Busy(row[w])
+      THEN [row[w] EXCEPT !.status = "interrupted", !.stop = "interrupted", !.seq = @ + 1]
+    ELSE Cut(row[w], id)]
+
+ForgetsMemory == poke' = FALSE /\ phase' = "rest" /\ jobs' = {}
+
+\* kill -9, power loss. The rows stay as they were.
+Crash ==
+  /\ up /\ restarts < MaxRestarts
+  /\ up' = FALSE /\ restarts' = restarts + 1
+  /\ row' = IF Variant = "stopInMemory" \/ Today THEN [w \in Workers |-> IF w \in Remote THEN row[w]
+                                                       ELSE [row[w] EXCEPT !.asked = FALSE]] ELSE row
+  /\ batch' = IF Variant = "claimInMemory" THEN NoBatch ELSE batch
+  /\ ForgetsMemory
+  /\ UNCHANGED <<turns, chat, hold, told, msgs, net>>
+
+\* The consumers close before the turns are cut, so nothing is sent on the way out.
+Quit ==
+  /\ up /\ restarts < MaxRestarts
+  /\ up' = FALSE /\ restarts' = restarts + 1
+  /\ row' = CutLocal(restarts + 1)
+  /\ coord' = IF coord = "running" THEN "interrupted" ELSE coord
+  /\ batch' = IF Variant = "claimInMemory" THEN NoBatch ELSE batch
+  /\ ForgetsMemory
+  /\ UNCHANGED <<turns, chats, hold, told, msgs, net>>
+
+Start ==
+  /\ ~up
+  /\ up' = TRUE
+  /\ row' = CutLocal(restarts)
+  /\ coord' = IF coord = "running" THEN "interrupted" ELSE coord
+  /\ poke' = (Variant # "noSweepAtStart")
+  /\ UNCHANGED <<turns, restarts, phase, jobs, chats, hold, told, batch, msgs, net>>
+
+RemoteRestart(w) ==
+  /\ w \in Remote /\ Busy(row[w]) /\ restarts < MaxRestarts
+  /\ restarts' = restarts + 1
+  /\ Put(w, Cut(row[w], 0))
+  /\ UNCHANGED <<turns, up, phase, chat, hold, told, batch, msgs, net>>
+
+-----------------------------------------------------------------------------
+(* The coordinator, the project and the link. *)
+
+Around == UNCHANGED <<thread, app, phase, jobs, told, batch, msgs>>
+
+UserWrites ==
+  /\ up /\ chats < MaxChats /\ coord \in {"idle", "interrupted", "limited"}
+  /\ coord' = "running" /\ chats' = chats + 1
+  /\ UNCHANGED <<poke, hold, net>> /\ Around
+
+CoordinatorLimited ==
+  /\ up /\ chats < MaxChats /\ coord = "running"
+  /\ coord' = "limited" /\ chats' = chats + 1
+  /\ UNCHANGED <<poke, hold, net>> /\ Around
+
+\* A turn ends, a limit resets, or the user presses Continue and that turn ends.
+CoordinatorRests ==
+  /\ up /\ coord # "idle"
+  /\ coord' = "idle" /\ poke' = TRUE
+  /\ UNCHANGED <<chats, hold, net>> /\ Around
+
+Pause ==
+  /\ up /\ ~paused /\ holds < MaxHolds
+  /\ paused' = TRUE /\ holds' = holds + 1
+  /\ UNCHANGED <<poke, chat, net>> /\ Around
+
+Resume ==
+  /\ up /\ paused
+  /\ paused' = FALSE /\ poke' = TRUE
+  /\ UNCHANGED <<holds, chat, net>> /\ Around
+
+Drop ==
+  /\ link /\ drops < MaxDrops
+  /\ link' = FALSE /\ drops' = drops + 1
+  /\ UNCHANGED <<poke, chat, hold, kept, older>> /\ Around
+
+Reconnect ==
+  /\ ~link
+  /\ link' = TRUE /\ poke' = up
+  /\ UNCHANGED <<drops, kept, older, chat, hold>> /\ Around
+
+-----------------------------------------------------------------------------
+(* The sweep, one at a time for each project. *)
+
+\* A connected machine answers with its rows. For one that is away, Environments.ts answers from what it kept, which is
+\* assumed to be any earlier list.
+Views(w) == IF w \in Local \/ link THEN {row[w]} ELSE {kept[w], older[w]}
+
+\* A thread that waits for an answer when the user presses Stop is quiet from the press, not from the end of its turn.
+Wakes(r) ==
+  /\ ~r.asked
+  /\ r.stop \in {"finished", "failed", "limited", "interrupted", "waiting"}
+  /\ ~(r.settled /\ r.status \in {"limited", "interrupted"})
+
+IsNew(w, r) == IF Variant = "anyDifferent" THEN r.seq # told[w] /\ r.seq > 0 ELSE r.seq > told[w]
+
+Item(w, r) == [w |-> w, n |-> r.seq, why |-> r.stop, byUser |-> r.byUser, cut |-> r.cut]
+
+IgnoresHold == Variant = "ignoresHold"
+Ready == (coord = "idle" /\ ~paused) \/ (IgnoresHold /\ coord # "running")
+
+\* The message enters the transcript. A number seen before is a double, and a lower one is out of order.
+Deliver(id, items) ==
+  /\ sent' = id
+  /\ heard' = [w \in Workers |-> IF \E i \in items : i.w = w THEN (CHOOSE i \in items : i.w = w).n ELSE heard[w]]
+  /\ cuts' = cuts \cup {i.cut : i \in {x \in items : x.cut # 0}}
+  /\ broken' = broken \cup (IF \E i \in items : i.n = heard[i.w] THEN {"twice"} ELSE {})
+                       \cup (IF \E i \in items : i.n < heard[i.w] THEN {"order"} ELSE {})
+                       \cup (IF \E i \in items : i.byUser THEN {"user"} ELSE {})
+                       \cup (IF \E i \in items : i.cut \in cuts THEN {"split"} ELSE {})
+
+Keep(view) ==
+  /\ kept' = [w \in Workers |-> IF w \in Remote /\ link THEN view[w] ELSE kept[w]]
+  /\ older' = [w \in Workers |-> IF w \in Remote /\ link THEN kept[w] ELSE older[w]]
+
+\* The sweep reads the rows and saves the claim. The claim and the numbers are one transaction.
+Look ==
+  /\ ~Today /\ up /\ poke /\ phase = "rest"
+  /\ IF ~Ready
+     THEN poke' = FALSE /\ UNCHANGED <<phase, told, batch, kept, older>>
+     ELSE IF batch # NoBatch
+     THEN /\ IF sent = batch THEN batch' = NoBatch /\ poke' = TRUE /\ phase' = phase
+                            ELSE batch' = batch /\ poke' = FALSE /\ phase' = "claimed"
+          /\ UNCHANGED <<told, kept, older>>
+     ELSE \E view \in [Workers -> {row[w] : w \in Workers} \cup {kept[w] : w \in Workers}
+                                   \cup {older[w] : w \in Workers}] :
+          /\ \A w \in Workers : view[w] \in Views(w)
+          /\ LET due == {w \in Workers : Wakes(view[w]) /\ IsNew(w, view[w])}
+             IN \E chosen \in IF Variant = "oneMessageEach" /\ due # {} THEN {{w} : w \in due} ELSE {due} :
+                /\ batch' = {Item(w, view[w]) : w \in chosen}
+                /\ told' = IF Variant = "claimInMemory" THEN told
+                           ELSE [w \in Workers |-> IF w \in chosen THEN view[w].seq ELSE told[w]]
+                /\ phase' = IF chosen = {} THEN "rest" ELSE "claimed"
+          /\ poke' = FALSE
+          /\ Keep(view)
+  /\ UNCHANGED <<thread, app, jobs, chat, hold, msgs, link, drops>>
+
+\* A stop that no longer holds, because the thread works again or was put away, is left out of the message.
+Holds(item) == \E r \in Views(item.w) : r.seq = item.n /\ Wakes(r)
+
+\* AgentRunner.ts steerWhen. Its guard runs again at the last moment, and the message is stored as the turn starts.
+Send ==
+  /\ up /\ phase = "claimed"
+  /\ LET items == {item \in batch : Holds(item)}
+     IN IF ~IgnoresHold /\ (paused \/ coord \notin {"idle", "running"})
+        THEN phase' = "rest" /\ UNCHANGED <<poke, coord, batch, msgs>>
+        ELSE IF items = {}
+        THEN phase' = "rest" /\ batch' = NoBatch /\ poke' = TRUE /\ UNCHANGED <<coord, msgs>>
+        ELSE /\ Deliver(batch, items)
+             /\ coord' = "running" /\ phase' = "sent"
+             /\ UNCHANGED <<poke, batch>>
+  /\ UNCHANGED <<thread, app, jobs, chats, hold, told, net>>
+
+MarkSent ==
+  /\ up /\ phase = "sent"
+  /\ phase' = "rest" /\ batch' = NoBatch /\ poke' = TRUE
+  /\ told' = IF Variant = "claimInMemory"
+             THEN [w \in Workers |-> IF \E i \in batch : i.w = w THEN (CHOOSE i \in batch : i.w = w).n ELSE told[w]]
+             ELSE told
+  /\ UNCHANGED <<thread, app, jobs, chat, hold, msgs, net>>
+
+\* ProjectWorkers.ts reportStop: one message for each stop, once the coordinator is idle, if the status still holds.
+TodaySends ==
+  /\ Today /\ up /\ coord = "idle" /\ ~paused
+  /\ \E job \in jobs :
+       /\ jobs' = jobs \ {job}
+       /\ IF row[job.w].seq = job.n /\ row[job.w].stop # "none"
+          THEN LET items == {Item(job.w, row[job.w])}
+               IN Deliver(items, items) /\ coord' = "running"
+          ELSE UNCHANGED <<msgs, coord>>
+  /\ UNCHANGED <<thread, app, poke, phase, chats, hold, told, batch, net>>
+
+-----------------------------------------------------------------------------
+
+Next ==
+  \/ \E w \in Workers :
+       StartTurn(w) \/ Finish(w) \/ Fail(w) \/ HitLimit(w) \/ Ask(w) \/ Answer(w) \/ PressStop(w) \/ Settle(w)
+       \/ RemoteRestart(w)
+  \/ Crash \/ Quit \/ Start
+  \/ UserWrites \/ CoordinatorLimited \/ CoordinatorRests \/ Pause \/ Resume \/ Drop \/ Reconnect
+  \/ Look \/ Send \/ MarkSent \/ TodaySends
+
+Spec == Init /\ [][Next]_vars
+
+\* The app is started again, the coordinator's turn ends or the user continues it, a paused project is resumed and the
+\* other machine comes back. Nothing is assumed about the threads: they may stay stopped or busy for ever.
+LiveSpec ==
+  /\ Spec
+  /\ WF_vars(Start) /\ WF_vars(CoordinatorRests) /\ WF_vars(Resume) /\ WF_vars(Reconnect)
+  /\ WF_vars(Look) /\ WF_vars(Send) /\ WF_vars(MarkSent) /\ WF_vars(TodaySends)
+
+TypeOK ==
+  /\ \A w \in Workers : row[w] \in Rows /\ turns[w] \in 0..MaxTurns
+  /\ phase \in {"rest", "claimed", "sent"} /\ coord \in {"idle", "running", "interrupted", "limited"}
+  /\ {up, poke, paused, link} \subseteq BOOLEAN
+
+\* Every change of a row is a step of ThreadLifecycle.tla.
+OnlyLifecycleSteps == [][\A w \in Workers : Lifecycle(w)!Next \/ UNCHANGED Lifecycle(w)!vars]_vars
+
+NeverTwice == "twice" \notin broken
+InOrder == "order" \notin broken
+UserStopIsQuiet == "user" \notin broken
+
+\* Threads cut by one restart of this machine are listed in one message.
+OneMessagePerRestart == "split" \notin broken
+
+\* A paused project and an interrupted or limited coordinator are left alone.
+HoldIsQuiet == [][heard' # heard => ~paused /\ coord \in {"idle", "running"}]_vars
+
+IsReported(w) == heard[w] = row[w].seq
+Owed(w) == Wakes(row[w]) /\ ~row[w].byUser /\ ~IsReported(w)
+
+\* A stop reaches the coordinator, unless the thread works again or is put away first.
+EveryStopIsTold == \A w \in Workers : Owed(w) ~> ~Owed(w)
+InterruptedIsTold == \A w \in Workers : (Owed(w) /\ row[w].stop = "interrupted") ~> ~Owed(w)
+FinishedIsTold == \A w \in Workers : (Owed(w) /\ row[w].stop = "finished") ~> ~Owed(w)
+
+=============================================================================
