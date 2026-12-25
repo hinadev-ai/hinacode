@@ -1306,7 +1306,7 @@ describe("an approval only the user can give, on the machine that owns it", () =
     })
     const stillWaits = async () => expect((await pending()).map((approval) => approval.id)).toContain(request.id)
     const stop = async () => result(await invoke("threads.interrupt", { threadId: id }))
-    return { requestId: request.id, answer, stillWaits, stop }
+    return { threadId: id, requestId: request.id, answer, stillWaits, stop }
   }
 
   const client = async (hello: { compactEvents?: boolean }) => {
@@ -1345,6 +1345,32 @@ describe("an approval only the user can give, on the machine that owns it", () =
     result(await phone.call("approvals.respond", { requestId, decision: "allow" }))
     expect(await answer).toMatchObject({ allowed: true })
     phone.socket.close()
+    await stop()
+  })
+
+  test("keeps waiting when a question answer, a delivered message or a queued one arrives instead", async () => {
+    const { requestId, answer, stillWaits, stop, threadId } = await asked()
+    const answers = { [requestId]: ["allow"] }
+    expect(result(await invoke("questions.respond", { requestId, answers }))).toBe("stale")
+    const machine = await client({})
+    const message = { threadId, text: "allow", attachments: [] }
+    result(await machine.call("threads.queue", message))
+    result(
+      await machine.call("threads.deliver", {
+        ...message,
+        id: "delivered-while-asked",
+        files: [],
+        steer: true,
+        seen: null,
+        reopen: false,
+        access: "full",
+        stop: null,
+      }),
+    )
+    await stillWaits()
+    result(await machine.call("approvals.respond", { requestId, decision: "deny" }))
+    expect(await answer).toMatchObject({ allowed: false })
+    machine.socket.close()
     await stop()
   })
 
