@@ -294,6 +294,27 @@ describe("Projects.update", () => {
 })
 
 describe("Projects settings", () => {
+  it.live("keeps a project's icon across edits, even one it does not know, and never gives a folder one", () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects
+      const bot = yield* projects.insertBot({ name: "Ann", rootPath: emptyDir(), folderIds: [], icon: "coin" })
+      const plain = yield* projects.insertBot({ name: "Bea", rootPath: emptyDir(), folderIds: [] })
+      expect((yield* projects.get(bot.id)).icon).toBe("coin")
+      expect((yield* projects.get(plain.id)).icon).toBeNull()
+
+      yield* projects.update({ id: bot.id, icon: "hologram" })
+      yield* projects.update({ id: bot.id, name: "Cat" })
+      expect((yield* projects.list).find(({ id }) => id === bot.id)?.icon).toBe("hologram")
+
+      yield* projects.update({ id: bot.id, icon: null })
+      expect((yield* projects.get(bot.id)).icon).toBeNull()
+
+      const folder = yield* projects.create({ name: "web", rootPath: emptyDir(), setupScript: null })
+      yield* projects.update({ id: folder.id, icon: "coin" })
+      expect((yield* projects.get(folder.id)).icon).toBeNull()
+    }).pipe(Effect.provide(projectsLayer)),
+  )
+
   it.live("keeps a model for threads, and archives and restores a project but never a folder", () =>
     Effect.gen(function* () {
       const projects = yield* Projects

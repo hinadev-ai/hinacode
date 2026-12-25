@@ -438,7 +438,8 @@ app.whenReady().then(async () => {
       if (threadId !== "") sendToMainWindow(runtime, { type: "thread.reveal", threadId })
       else ensureMainWindow(runtime)
     },
-    onReply: (threadId, reply) => sendToWindows({ type: "notification.reply", threadId, reply }),
+    onReply: (threadId, reply, questionId) =>
+      sendToWindows({ type: "notification.reply", threadId, reply, questionId }),
     onAction: (threadId, actionIndex) => {
       sendToWindows({ type: "notification.action", threadId, actionIndex })
     },
@@ -505,7 +506,7 @@ app.whenReady().then(async () => {
         tray.sync(payload)
       },
       showNotification: (request) => notifications.show(request),
-      closeNotification: (threadId) => notifications.close(threadId),
+      closeNotification: (threadId, questionId) => notifications.close(threadId, questionId),
       testNotification: (title, body) => notifications.test(title, body),
     },
   )

@@ -32,7 +32,7 @@ import { errorText } from "@/lib/error-text"
 import { homeStatus } from "@/lib/home-status"
 import { openThread } from "@/lib/navigation"
 import type { HomeTab } from "@/lib/preferences"
-import { projectKindIcon } from "@/lib/projects"
+import { projectIcon } from "@/lib/projects"
 import { createThread } from "@/lib/start-thread"
 import { withinFilter } from "@/lib/thread-filter"
 import { usePreferences } from "@/stores/preferences"
@@ -521,7 +521,7 @@ function ProjectHeader({ project, open, onToggle }: { project: Project; open: bo
           <Rotate turned={open}>
             <Icon name="ChevronRight" size={16} color={theme.textMuted} />
           </Rotate>
-          <Icon name={projectKindIcon[project.kind]} size={16} color={theme.textMuted} />
+          <Icon name={projectIcon(project)} size={16} color={theme.textMuted} />
           <Text numberOfLines={1} style={[styles.projectName, { color: theme.text }]}>
             {project.name}
           </Text>

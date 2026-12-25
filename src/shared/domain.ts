@@ -78,6 +78,7 @@ export const Project = Schema.Struct({
   placement: Schema.optional(Schema.NullOr(ProjectPlacement)),
   threadModel: Schema.optional(Schema.NullOr(ProjectThreadModel)),
   archivedAt: Schema.optional(Schema.NullOr(Timestamp)),
+  icon: Schema.optional(Schema.NullOr(Schema.String)),
 })
 export type Project = typeof Project.Type
 
@@ -809,6 +810,7 @@ export const TrayThreadItem = Schema.Struct({
   project: Schema.String,
   status: TrayThreadStatus,
   detail: Schema.NullOr(Schema.String),
+  icon: Schema.optional(Schema.String),
 })
 export type TrayThreadItem = typeof TrayThreadItem.Type
 
@@ -822,6 +824,7 @@ export const NativeNotification = Schema.Struct({
   sound: Schema.Boolean,
   bounce: Schema.Boolean,
   replyPlaceholder: Schema.NullOr(Schema.String),
+  questionId: Schema.NullOr(Schema.String),
   actions: Schema.Array(Schema.String),
 })
 export type NativeNotification = typeof NativeNotification.Type

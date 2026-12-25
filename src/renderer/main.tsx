@@ -145,7 +145,7 @@ onPushEvent((event) => {
       return void revealArtifact(event.threadId, event.id)
     case "notification.reply":
       if (!ownsThread(event.threadId)) return
-      return handleNotificationReply(event.threadId, event.reply)
+      return void handleNotificationReply(event.threadId, event.reply, event.questionId)
     case "notification.action":
       if (!ownsThread(event.threadId)) return
       return handleNotificationAction(event.threadId, event.actionIndex)

@@ -116,8 +116,24 @@ const seed = Effect.gen(function* () {
     { id: webId, name: "web-app", rootPath: webRepo, kind: "folder", placement: null, paused: 0 },
     { id: apiId, name: "api-server", rootPath: apiRepo, kind: "folder", placement: null, paused: 0 },
     { id: mobileId, name: "mobile-client", rootPath: mobileRepo, kind: "folder", placement: null, paused: 0 },
-    { id: conductorId, name: "Billing v2", rootPath: conductorHome, kind: "bot", placement: "cloud", paused: 0 },
-    { id: releaseId, name: "Weekly release", rootPath: releaseHome, kind: "bot", placement: "auto", paused: 1 },
+    {
+      id: conductorId,
+      name: "Billing v2",
+      rootPath: conductorHome,
+      kind: "bot",
+      placement: "cloud",
+      paused: 0,
+      icon: "coin",
+    },
+    {
+      id: releaseId,
+      name: "Weekly release",
+      rootPath: releaseHome,
+      kind: "bot",
+      placement: "auto",
+      paused: 1,
+      icon: "rocket",
+    },
   ]) {
     yield* sql`INSERT INTO project ${sql.insert({
       id: project.id,
@@ -126,6 +142,7 @@ const seed = Effect.gen(function* () {
       kind: project.kind,
       placement: project.placement,
       paused: project.paused,
+      icon: "icon" in project ? project.icon : null,
       createdAt: ago(240),
       updatedAt: ago(10),
     })}`

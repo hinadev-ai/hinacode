@@ -15,6 +15,9 @@ import {
   trayTooltip,
 } from "./tray.ts"
 
+const image = { setTemplateImage: vi.fn() }
+vi.mock("electron", () => ({ nativeImage: { createFromBuffer: () => image } }))
+
 const makeActions = (): TrayActions => ({
   revealThread: vi.fn(),
   newThread: vi.fn(),
@@ -41,6 +44,16 @@ describe("tray menu builders", () => {
     expect(png.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a")
     expect(png.readUInt32BE(16)).toBe(18)
     expect(png.readUInt32BE(20)).toBe(18)
+  })
+
+  test("shows a project's icon beside its thread and leaves the others without one", () => {
+    const items = [{ ...makeItem(1, "attention"), icon: "data:image/png;base64,AAAA" }, makeItem(2, "attention")]
+    const template = buildTrayTemplate(
+      { attentionCount: 2, runningCount: 0, items, locale: "en", mutedUntil: null },
+      makeActions(),
+    )
+    expect(template.find(({ label }) => label?.startsWith("Thread 1"))?.icon).toBe(image)
+    expect(template.find(({ label }) => label?.startsWith("Thread 2"))).not.toHaveProperty("icon")
   })
 
   test("formats status summary and tooltip for all states", () => {

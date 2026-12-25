@@ -111,6 +111,14 @@ export const trayTooltip = (
   return base
 }
 
+const trayItemIcon = (dataUrl: string) => {
+  const image = nativeImage.createFromBuffer(Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64"), {
+    scaleFactor: 2,
+  })
+  image.setTemplateImage(true)
+  return image
+}
+
 const threadSectionItems = (
   items: ReadonlyArray<TrayThreadItem>,
   status: TrayThreadItem["status"],
@@ -126,6 +134,7 @@ const threadSectionItems = (
     ...matched.map((item): MenuItemConstructorOptions => ({
       label: threadLabel(item),
       ...(item.detail !== null && item.detail !== "" ? { sublabel: truncate(item.detail, 60) } : {}),
+      ...(item.icon === undefined ? {} : { icon: trayItemIcon(item.icon) }),
       click: () => revealThread(item.id),
     })),
   ]
