@@ -511,8 +511,9 @@ export const projectToolsLayer = ProjectTools.toLayer(
           )
 
           return yield* Effect.gen(function* () {
-            const { byId, target: current } = yield* checked
+            const { byId } = yield* checked
             yield* requireStillApproved
+            const current = yield* projects.get(targetId)
             const added = folderIds.filter((id) => !current.folderIds.includes(id))
             const project =
               added.length === 0

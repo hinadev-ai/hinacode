@@ -94,7 +94,7 @@ export class UserOnlyApprovalError extends Schema.TaggedError<UserOnlyApprovalEr
   requestId: Schema.String,
 }) {
   override get message(): string {
-    return "Only the user can allow this. Answer it in HinaCode on the machine that runs the thread, or update HinaCode here and try again."
+    return "Only the user can allow this. Answer it on the machine that runs the thread, or in an up-to-date HinaCode app paired with it."
   }
 }
 
