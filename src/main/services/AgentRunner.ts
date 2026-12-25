@@ -7,6 +7,7 @@ import {
   Deferred,
   Duration,
   Effect,
+  Exit,
   Fiber,
   FiberMap,
   FileSystem,
@@ -20,6 +21,7 @@ import {
   Stream,
 } from "effect"
 import { SqlClient } from "effect/sql"
+import { isPeerMessageId, parsePeerMessage, peerMessageSender } from "../../shared/peerMessage.ts"
 import { type RpcResponse, type TranscriptPush, transcriptThreadId } from "../../shared/contract.ts"
 import type {
   AccountHome,
@@ -163,6 +165,12 @@ interface QueueOptions {
   readonly when?: Effect.Effect<boolean, PersistenceError> | undefined
 }
 
+interface PendingSend {
+  readonly stop: Deferred.Deferred<void>
+  askedBy?: string
+  queuedBehind?: boolean
+}
+
 interface SendOptions {
   readonly workspace?: WorkspaceChoice | undefined
   readonly scheduledId?: string | undefined
@@ -250,7 +258,7 @@ export class AgentRunner extends Context.Service<
       text: string,
       attachments: ReadonlyArray<Attachment>,
       options?: QueueOptions,
-    ) => Effect.Effect<void, SendError>
+    ) => Effect.Effect<boolean, SendError>
     readonly warnLowMemory: (threadId: string, availableBytes: number | null) => Effect.Effect<void>
     readonly unqueue: (
       threadId: string,
@@ -323,6 +331,7 @@ export class AgentRunner extends Context.Service<
       threadId: string,
       ask: { readonly title: string; readonly detail: string },
     ) => Effect.Effect<UserAnswer, AgentError | PersistenceError | NotFoundError>
+    readonly askedIn: (requestId: string) => Effect.Effect<string | null>
     readonly respondQuestion: (requestId: string, answers: QuestionAnswers) => Effect.Effect<boolean>
     readonly requestSecret: (
       threadId: string,
@@ -632,7 +641,7 @@ const make = Effect.gen(function* () {
   const deliveries = yield* FiberMap.make<string>()
   const busyThreads = new Set<string>()
   const lowMemoryWarnings = new Map<string, number>()
-  const pendingSends = new Map<string, { readonly stop: Deferred.Deferred<void>; askedBy?: string }>()
+  const pendingSends = new Map<string, PendingSend>()
   const pendingScheduledSends = new Map<string, Deferred.Deferred<void>>()
   const activeTurns = new Map<string, ReturnType<typeof makeTurn>>()
   const approvals = new Map<string, ApprovalRequest>()
@@ -682,17 +691,28 @@ const make = Effect.gen(function* () {
   const updateThread = (input: Parameters<typeof threads.update>[0]) =>
     threads.update(input).pipe(Effect.tap((thread) => push.publish({ type: "thread.updated", thread })))
 
+  const mayDeliver = (threadId: string, { id, text }: QueuedMessage) =>
+    Effect.gen(function* () {
+      if (!isPeerMessageId(id)) return true
+      const senderId = peerMessageSender(id) ?? parsePeerMessage(text)?.fromProjectId ?? null
+      return senderId !== null && (yield* projects.exchangeMessages(senderId, (yield* threads.get(threadId)).projectId))
+    })
+
   const nextQueued = (threadId: string) =>
     Effect.gen(function* () {
       const { queue } = yield* threads.get(threadId)
       const unsent = yield* Effect.filter(queue, (queued) => Effect.map(messages.has(queued.id), (sent) => !sent))
       if (unsent.length < queue.length) yield* updateThread({ id: threadId, queue: unsent })
-      return unsent[0]
+      for (const queued of unsent) if (yield* mayDeliver(threadId, queued)) return queued
+      return undefined
     })
 
-  const isQueued = (threadId: string, id: string) =>
+  const isReady = (threadId: string, id: string) =>
     threads.get(threadId).pipe(
-      Effect.map(({ queue }) => queue.some((queued) => queued.id === id)),
+      Effect.flatMap(({ queue }) => {
+        const message = queue.find((queued) => queued.id === id)
+        return message === undefined ? Effect.succeed(false) : mayDeliver(threadId, message)
+      }),
       Effect.catchTag("NotFoundError", () => Effect.succeed(false)),
     )
 
@@ -1045,6 +1065,7 @@ const make = Effect.gen(function* () {
       if (provider.steer === undefined || waitsOnUser(thread.id)) return
       const held = (yield* threads.get(thread.id)).queue.filter((message) => message.steer)
       for (const message of held) {
+        if (!(yield* mayDeliver(thread.id, message))) continue
         const dequeue = Effect.gen(function* () {
           const { queue } = yield* threads.get(thread.id)
           yield* updateThread({ id: thread.id, queue: queue.filter((queued) => queued.id !== message.id) })
@@ -1628,20 +1649,26 @@ const make = Effect.gen(function* () {
   ): Effect.Effect<boolean, SendError> =>
     Effect.gen(function* () {
       const stop = Deferred.makeUnsafe<void>()
-      pendingSends.set(threadId, { stop })
+      const pending: PendingSend = { stop }
+      pendingSends.set(threadId, pending)
       if (options.scheduledId !== undefined) pendingScheduledSends.set(options.scheduledId, stop)
-      const accepted = yield* restoredWorkspace(threadId).pipe(
+      const release = (started: boolean) =>
+        Effect.gen(function* () {
+          if (!started && pending.askedBy !== undefined) {
+            yield* threads
+              .stopBeforeStart(threadId, pending.askedBy)
+              .pipe(Effect.catch((error) => Effect.logWarning("could not save a pressed Stop", threadId, error)))
+          }
+          if (pendingSends.get(threadId) === pending) pendingSends.delete(threadId)
+          if (options.scheduledId !== undefined) pendingScheduledSends.delete(options.scheduledId)
+          if (started) return
+          busyThreads.delete(threadId)
+          if (pending.queuedBehind === true && pending.askedBy === undefined) yield* startNextQueued(threadId)
+        })
+      return yield* restoredWorkspace(threadId).pipe(
         Effect.flatMap(({ worktreeId }) => startTurn(threadId, prompt, attachments, options, stop, when, worktreeId)),
-        Effect.onError(() => Effect.sync(() => busyThreads.delete(threadId))),
-        Effect.ensuring(
-          Effect.sync(() => {
-            if (pendingSends.get(threadId)?.stop === stop) pendingSends.delete(threadId)
-            if (options.scheduledId !== undefined) pendingScheduledSends.delete(options.scheduledId)
-          }),
-        ),
+        Effect.onExit((exit) => release(Exit.isSuccess(exit) && exit.value)),
       )
-      if (!accepted) busyThreads.delete(threadId)
-      return accepted
     })
 
   const sendWhen = (
@@ -1654,7 +1681,11 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       yield* afterReset(threadId)
       if (busyThreads.has(threadId)) {
-        return yield* new AgentError({ provider: "hinacode", message: "A turn is already running on this thread" })
+        return yield* new AgentError({
+          provider: "hinacode",
+          message: "A turn is already running on this thread",
+          threadBusy: true,
+        })
       }
       busyThreads.add(threadId)
       return yield* startClaimed(threadId, prompt, attachments, options, when)
@@ -1673,6 +1704,8 @@ const make = Effect.gen(function* () {
       yield* afterReset(threadId)
       const queued = yield* Effect.gen(function* () {
         if (!busyThreads.has(threadId)) return "send" as const
+        const starting = pendingSends.get(threadId)
+        if (starting !== undefined) starting.queuedBehind = true
         if (!(yield* when)) return "declined" as const
         const thread = yield* threads.get(threadId)
         yield* updateThread({ id: threadId, queue: [...thread.queue, { id: messageId, text, attachments }] })
@@ -1697,17 +1730,24 @@ const make = Effect.gen(function* () {
       message.text,
       message.attachments,
       { messageId: message.id },
-      isQueued(threadId, message.id),
+      isReady(threadId, message.id),
     ).pipe(
       Effect.catch((error) => Effect.logWarning("queued message did not start", error).pipe(Effect.as(false))),
       Effect.flatMap((started) => (started ? Effect.void : startNextQueued(threadId, message))),
     )
 
-  const startNextQueued = (threadId: string, skipped: QueuedMessage) =>
+  const startNextQueued = (threadId: string, skipped?: QueuedMessage): Effect.Effect<void> =>
     Effect.gen(function* () {
-      if (busyThreads.has(threadId) || (yield* isQueued(threadId, skipped.id))) return undefined
+      if (busyThreads.has(threadId)) return undefined
+      if (skipped !== undefined && (yield* isReady(threadId, skipped.id))) return undefined
       const next = yield* nextQueued(threadId)
-      if (next !== undefined) busyThreads.add(threadId)
+      if (next === undefined) return undefined
+      if (busyThreads.has(threadId)) {
+        const starting = pendingSends.get(threadId)
+        if (starting !== undefined) starting.queuedBehind = true
+        return undefined
+      }
+      busyThreads.add(threadId)
       return next
     }).pipe(
       exclusive(threadId),
@@ -2543,6 +2583,7 @@ const make = Effect.gen(function* () {
       }),
     respondApproval,
     askUser,
+    askedIn: (requestId) => Effect.sync(() => questions.get(requestId)?.threadId ?? null),
     respondQuestion: (requestId, answers) =>
       Effect.suspend(() => {
         const request = questions.get(requestId)

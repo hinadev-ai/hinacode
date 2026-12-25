@@ -19,6 +19,7 @@ import {
 import { PickedDeviceElement } from "./device.ts"
 import { parsePullRequestSelector, PullRequestSelector } from "./github.ts"
 import { UsageLimit } from "./limits.ts"
+import { sendsToProject } from "./peerMessage.ts"
 import { EntrySource } from "./relayMachines.ts"
 
 export const Timestamp = Schema.String
@@ -75,6 +76,7 @@ export const Project = Schema.Struct({
   actions: Schema.Array(ProjectAction).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   folderIds: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   paused: Schema.optional(Schema.Boolean),
+  peerMessages: Schema.optional(Schema.Boolean),
   placement: Schema.optional(Schema.NullOr(ProjectPlacement)),
   threadModel: Schema.optional(Schema.NullOr(ProjectThreadModel)),
   archivedAt: Schema.optional(Schema.NullOr(Timestamp)),
@@ -737,7 +739,8 @@ export const rendersAsCard = (call: {
   createsThread(call) ||
   rewritesInstructions(call) ||
   handsOverVm(call) ||
-  savesRoutine(call)
+  savesRoutine(call) ||
+  sendsToProject(call)
 
 const MessageRole = Schema.Literals(["user", "assistant"])
 type MessageRole = typeof MessageRole.Type
@@ -1581,6 +1584,7 @@ export type RoutineRun = typeof RoutineRun.Type
 export const Routine = Schema.Struct({
   id: Schema.String,
   projectId: Schema.String,
+  ownerProjectId: Schema.optional(Schema.NullOr(Schema.String)),
   name: Schema.String,
   enabled: Schema.Boolean,
   prompt: Schema.String,

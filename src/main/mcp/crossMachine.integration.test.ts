@@ -47,6 +47,8 @@ import { Environments } from "../services/Environments.ts"
 import { Events, PushBroadcast, WindowPush } from "../services/Events.ts"
 import { Messages } from "../services/Messages.ts"
 import { Settings } from "../services/Settings.ts"
+import { seedThread } from "../db/testing.ts"
+import { Projects } from "../services/Projects.ts"
 import { Threads } from "../services/Threads.ts"
 import { CHUNK_BYTES } from "../services/Files.ts"
 import { makeTestAppLayer } from "../testing.ts"
@@ -1220,6 +1222,20 @@ describe("thread tools across machines", () => {
       const transcript = result(await invoke("threads.transcript", { threadId: id! }))
       expect(JSON.stringify(transcript.messages)).toContain("run this on the cloud")
     })
+  })
+
+  test("creating a thread from another machine does not count as the user writing", async () => {
+    const other = await cloud.runPromise(seedThread({ rootPath: mkdtempSync(join(dir, "other-")) }))
+    const count = () =>
+      cloud.runPromise(Projects.use((projects) => projects.countPeerMessage(cloudProject, other.projectId)))
+    while (await count()) continue
+    const created = await callAs(desktop, desktopThread, "create_thread", {
+      title: "counted",
+      prompt: "x",
+      machine: cloudId,
+    })
+    expect(created.isError).toBe(false)
+    expect(await count()).toBe(false)
   })
 
   test("a cloud thread creates a thread on the desktop through the hub", async () => {

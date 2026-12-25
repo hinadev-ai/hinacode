@@ -69,6 +69,8 @@ describe("runMigrations", () => {
       yield* sql`ALTER TABLE project DROP COLUMN thread_model`
       yield* sql`ALTER TABLE project DROP COLUMN archived_at`
       yield* sql`ALTER TABLE project DROP COLUMN icon`
+      yield* sql`ALTER TABLE project DROP COLUMN peer_messages`
+      yield* sql`DROP TABLE project_peer_count`
       yield* sql`ALTER TABLE thread DROP COLUMN owner_project_id`
       yield* sql`ALTER TABLE thread DROP COLUMN project_brief`
       yield* sql`ALTER TABLE thread DROP COLUMN last_stop`
@@ -129,6 +131,7 @@ describe("runMigrations", () => {
         [73, "worktree_external"],
         [74, "project_icon"],
         [75, "thread_last_stop"],
+        [77, "project_peer_messages"],
       ])
       expect(yield* columnsOf("bot_item")).toContain("target_thread_id")
       expect(yield* columnsOf("bot_item")).toContain("steps")
@@ -160,7 +163,7 @@ describe("runMigrations", () => {
 
       expect(upgraded.thread).toStrictEqual({ title: "t", provider: "claude" })
       expect(upgraded.ids.slice(0, 4)).toStrictEqual([1, 2, 3, 4])
-      expect(upgraded.ids.at(-1)).toBe(75)
+      expect(upgraded.ids.at(-1)).toBe(77)
       expect(upgraded.projectColumns).toContain("trusted")
     }),
   )
@@ -196,6 +199,8 @@ describe("runMigrations", () => {
       yield* sql`ALTER TABLE project DROP COLUMN thread_model`
       yield* sql`ALTER TABLE project DROP COLUMN archived_at`
       yield* sql`ALTER TABLE project DROP COLUMN icon`
+      yield* sql`ALTER TABLE project DROP COLUMN peer_messages`
+      yield* sql`DROP TABLE project_peer_count`
       yield* sql`ALTER TABLE thread DROP COLUMN owner_project_id`
       yield* sql`ALTER TABLE thread DROP COLUMN project_brief`
       yield* sql`ALTER TABLE thread DROP COLUMN last_stop`
@@ -267,7 +272,7 @@ describe("runMigrations", () => {
           const sql = yield* SqlClient.SqlClient
           const seeded = yield* seedThread({ rootPath: "/repo" })
           yield* sql`ALTER TABLE thread ADD COLUMN from_the_future TEXT NOT NULL DEFAULT 'kept'`
-          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (76, 'from_the_future')`
+          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (78, 'from_the_future')`
           return seeded
         }),
       )
@@ -287,7 +292,7 @@ describe("runMigrations", () => {
         ran: [],
         thread: { title: "t", provider: "claude" },
         future: { fromTheFuture: "kept" },
-        ids: expect.arrayContaining([75, 76]),
+        ids: expect.arrayContaining([77, 78]),
       })
     }),
   )

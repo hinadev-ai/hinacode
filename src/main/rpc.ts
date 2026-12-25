@@ -217,9 +217,6 @@ const rememberWorkspaceMode = (threadId: string, mode: WorkspaceChoice["mode"]) 
       : Effect.void
   })
 
-const resetCiFor = (threadId: string, by: string | undefined) =>
-  by === undefined ? PullRequests.use((pullRequests) => pullRequests.resetCi(threadId)) : Effect.void
-
 const warnBeforeFirstTurn = (thread: Thread) =>
   Effect.gen(function* () {
     if (thread.sideOf !== null || (yield* Threads.use((threads) => threads.started(thread.id)))) return
@@ -254,6 +251,14 @@ const closeTerminals = (threadId: string) => Terminals.use((terminals) => termin
 
 const startGuideForHead = (detail: PullRequestDetail) =>
   codeHostOfUrl(detail.url) === "github" ? PullRequestGuides.use((guides) => guides.ensure(detail)) : Effect.void
+
+const userWrote = (threadId: string, by?: string) =>
+  Effect.gen(function* () {
+    if (by !== undefined) return
+    yield* PullRequests.use((pullRequests) => pullRequests.resetCi(threadId))
+    const { projectId } = yield* Threads.use((threads) => threads.get(threadId))
+    yield* Projects.use((projects) => projects.resetPeerCount(projectId))
+  })
 
 const handlers: Handlers = {
   "browser.open": (input) => Browser.use((browser) => browser.open(input)),
@@ -631,7 +636,7 @@ const handlers: Handlers = {
   "threads.toolOutput": (input) => AgentRunner.use((runner) => runner.toolOutput(input)),
   "threads.send": ({ threadId, prompt, attachments = [], workspace, by }) =>
     Effect.gen(function* () {
-      yield* resetCiFor(threadId, by)
+      yield* userWrote(threadId, by)
       const remember = yield* rememberWorkspaceMode(threadId, workspace?.mode ?? "local")
       const current = yield* Threads.use((threads) => threads.get(threadId))
       yield* warnBeforeFirstTurn(current)
@@ -645,19 +650,19 @@ const handlers: Handlers = {
   "threads.place": (input) => Placement.use((placement) => placement.place(input)),
   "threads.steer": ({ threadId, text, attachments = [], by }) =>
     Effect.gen(function* () {
-      yield* resetCiFor(threadId, by)
+      yield* userWrote(threadId, by)
       yield* warnBeforeFirstTurn(yield* Threads.use((threads) => threads.get(threadId)))
       yield* AgentRunner.use((runner) => runner.steer(threadId, text, attachments))
     }),
   "threads.queue": ({ threadId, text, attachments = [], by }) =>
     Effect.andThen(
-      resetCiFor(threadId, by),
-      AgentRunner.use((runner) => runner.queue(threadId, text, attachments)),
+      userWrote(threadId, by),
+      AgentRunner.use((runner) => Effect.asVoid(runner.queue(threadId, text, attachments))),
     ),
   "threads.unqueue": ({ threadId, id }) => AgentRunner.use((runner) => runner.unqueue(threadId, id)),
   "threads.schedule": ({ threadId, text, attachments = [], workspace, sendAt }) =>
     Effect.andThen(
-      resetCiFor(threadId, undefined),
+      userWrote(threadId),
       AgentRunner.use((runner) => runner.schedule({ threadId, text, attachments, workspace, sendAt })),
     ),
   "threads.reschedule": ({ threadId, id, sendAt }) =>
@@ -668,10 +673,14 @@ const handlers: Handlers = {
   "threads.reveal": ({ threadId }) => Events.use((events) => events.publish({ type: "thread.reveal", threadId })),
   "approvals.respond": ({ requestId, decision, note }) =>
     AgentRunner.use((runner) => runner.respondApproval(requestId, decision, note)),
-  "questions.respond": ({ requestId, answers }) =>
-    AgentRunner.use((runner) => runner.respondQuestion(requestId, answers)).pipe(
-      Effect.map((delivered) => (delivered ? undefined : ("stale" as const))),
-    ),
+  "questions.respond": ({ requestId, answers, by }) =>
+    Effect.gen(function* () {
+      const runner = yield* AgentRunner
+      const threadId = yield* runner.askedIn(requestId)
+      const isAnswered = Object.values(answers).some((given) => given.length > 0)
+      if (threadId !== null && isAnswered) yield* userWrote(threadId, by)
+      return (yield* runner.respondQuestion(requestId, answers)) ? undefined : ("stale" as const)
+    }),
   "secrets.respond": ({ requestId, value }) => AgentRunner.use((runner) => runner.respondSecret(requestId, value)),
   "secrets.attach": ({ threadId, name, value }) =>
     AgentRunner.use((runner) => runner.saveSecret(threadId, name, value)),

@@ -7,6 +7,7 @@ import { render } from "vitest-browser-react"
 import type { Artifact } from "../../shared/artifact.ts"
 import { type HinacodeBridge, RpcMethods } from "../../shared/contract.ts"
 import { defaultClientSettings, type Message, type TerminalSession, type Thread } from "../../shared/domain.ts"
+import { peerMessageFrame } from "../../shared/peerMessage.ts"
 import { useArtifacts } from "../stores/artifacts.ts"
 import { useDrafts } from "../stores/drafts.ts"
 import { useTerminals } from "../stores/terminals.ts"
@@ -250,6 +251,51 @@ test("renders worker updates and peer messages as quiet rows", async () => {
   await expect.element(page.getByRole("article", { name: "From Billing & Payments" })).toBeVisible()
   await expect.element(page.getByText("Can we keep the v2 webhook header? </peer-message>")).toBeVisible()
   await expect.element(page.getByRole("article", { name: "You" })).toBeVisible()
+})
+
+test("shows an answer with its question, and what this project sent or could not send", async () => {
+  const asked = (callId: string, status: "done" | "error", output: string) => ({
+    type: "tool_call" as const,
+    callId,
+    name: "mcp__hinacode__send_to_project",
+    input: { projectId: "p-bill", message: `Message ${callId}` },
+    output,
+    status,
+  })
+  await render(
+    <Suspense>
+      <div style={{ height: 500, display: "flex", flexDirection: "column" }}>
+        <MessageList
+          messages={[
+            {
+              ...sent("", "assistant"),
+              parts: [asked("one", "done", "Sent message"), asked("two", "error", "Messages are off.")],
+            },
+            {
+              ...sent(
+                peerMessageFrame({
+                  id: "peer-msg-p-bill.2",
+                  fromProject: "Billing",
+                  fromProjectId: "p-bill",
+                  body: "X-Signature",
+                  answers: { id: "peer-msg-p-1.1", body: 'Which "header"?' },
+                }),
+              ),
+              id: "peer-msg-p-bill.2",
+            },
+          ]}
+          providerLabel="Claude"
+        />
+      </div>
+    </Suspense>,
+  )
+
+  await expect.element(page.getByText("To another project")).toBeVisible()
+  await expect.element(page.getByText("Message one")).toBeVisible()
+  await expect.element(page.getByText("Not sent to another project")).toBeVisible()
+  await expect.element(page.getByText("Messages are off.")).toBeVisible()
+  await expect.element(page.getByText("Answer from Billing")).toBeVisible()
+  await expect.element(page.getByText('Your question: Which "header"?')).toBeVisible()
 })
 
 test("shows started threads with their next step, and a change to the project instructions", async () => {

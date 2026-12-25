@@ -47,6 +47,7 @@ export class RoutineError extends Schema.TaggedError<RoutineError>()("RoutineErr
 
 export interface UpdateRoutine extends Partial<Omit<RoutineInput, "projectId">> {
   readonly id: string
+  readonly ownerProjectId?: string | undefined
 }
 
 type Failure = PersistenceError | NotFoundError | RoutineError
@@ -559,7 +560,8 @@ const make = Effect.gen(function* () {
       yield* sql`
         UPDATE routine
         SET name = ${encoded.name}, prompt = ${encoded.prompt}, provider = ${encoded.provider}, model = ${encoded.model},
-            effort = ${encoded.effort}, workspace = ${encoded.workspace}, updated_at = ${encoded.updatedAt} ${timing}
+            effort = ${encoded.effort}, workspace = ${encoded.workspace}, owner_project_id = ${encoded.ownerProjectId},
+            updated_at = ${encoded.updatedAt} ${timing}
         WHERE id = ${id}
       `.pipe(Effect.mapError(persistence("routines.update")))
       if (timingChanged) yield* sync(next)

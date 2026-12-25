@@ -499,6 +499,7 @@ export const RpcMethods = {
       actions: Schema.optional(Schema.Array(ProjectAction)),
       folderIds: Schema.optional(Schema.Array(Schema.String)),
       paused: Schema.optional(Schema.Boolean),
+      peerMessages: Schema.optional(Schema.Boolean),
       placement: Schema.optional(Schema.NullOr(ProjectPlacement)),
       threadModel: Schema.optional(Schema.NullOr(ProjectThreadModel)),
       archived: Schema.optional(Schema.Boolean),
@@ -862,7 +863,7 @@ export const RpcMethods = {
     Schema.Void,
   ),
   "questions.respond": rpc(
-    Schema.Struct({ requestId: Schema.String, answers: QuestionAnswers }),
+    Schema.Struct({ requestId: Schema.String, answers: QuestionAnswers, by: Schema.optional(Schema.String) }),
     Schema.Union([Schema.Literal("stale"), Schema.Void]),
   ),
   "secrets.has": rpc(Schema.Struct({ name: Schema.String }), Schema.Boolean),
