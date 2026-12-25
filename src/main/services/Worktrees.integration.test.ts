@@ -41,6 +41,7 @@ const makeLayer = (
   pushes: PubSub.PubSub<PushEvent>,
   events: Events["Service"] = Events.of({ publish: (event) => Effect.asVoid(PubSub.publish(pushes, event)) }),
   setupTiming: WorktreesLayer.SetupTiming = WorktreesLayer.SETUP_TIMING,
+  wrapGit: (git: Git.Git["Service"]) => Git.Git["Service"] = (git) => git,
 ) =>
   ThreadsLayer.layer.pipe(
     Layer.provideMerge(Scratch.layer(mkdtempSync(join(tmpdir(), "kk-scratch-")))),
@@ -53,7 +54,14 @@ const makeLayer = (
     Layer.provideMerge(SettingsLayer.layer(dirname(dbPath))),
     Layer.provide(
       SourceControl.layer
-        .pipe(Layer.provideMerge(Layer.mergeAll(Git.layer, GitHub.layer)))
+        .pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              Layer.effect(Git.Git, Effect.map(Git.Git, wrapGit)).pipe(Layer.provide(Git.layer)),
+              GitHub.layer,
+            ),
+          ),
+        )
         .pipe(Layer.provideMerge(Layer.succeed(Events, events))),
     ),
     Layer.provideMerge(Db.layer(dbPath)),
@@ -146,6 +154,7 @@ const withRepo = <A, E>(
   options: {
     readonly events?: (pushes: PubSub.PubSub<PushEvent>) => Events["Service"]
     readonly setupTiming?: Partial<WorktreesLayer.SetupTiming>
+    readonly wrapGit?: (git: Git.Git["Service"]) => Git.Git["Service"]
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -173,7 +182,13 @@ const withRepo = <A, E>(
     }).pipe(
       Effect.ensuring(waitForAllSetups),
       Effect.provide(
-        makeLayer(dbPath, pushes, options.events?.(pushes), { ...WorktreesLayer.SETUP_TIMING, ...options.setupTiming }),
+        makeLayer(
+          dbPath,
+          pushes,
+          options.events?.(pushes),
+          { ...WorktreesLayer.SETUP_TIMING, ...options.setupTiming },
+          options.wrapGit,
+        ),
       ),
     )
   })
@@ -1932,4 +1947,161 @@ describe("new worktree from origin's default branch", () => {
       }),
     ),
   )
+})
+
+type GitRun = Git.Git["Service"]["run"]
+
+const makeInterference = (command: string, times: number, interfere: (run: GitRun) => GitRun) => {
+  const state = { armed: false, attempts: 0 }
+  const wrapGit = (inner: Git.Git["Service"]) =>
+    Git.Git.of({
+      ...inner,
+      run: (cwd, args, options) => {
+        if (!state.armed || !args.join(" ").startsWith(command)) return inner.run(cwd, args, options)
+        state.attempts += 1
+        return (state.attempts <= times ? interfere(inner.run) : inner.run)(cwd, args, options)
+      },
+    })
+  return { state, wrapGit }
+}
+
+const failWith = (stderr: string) => (): GitRun => (_, args) =>
+  Effect.fail(new Git.CommandError({ command: "git", args, exitCode: 128, stderr }))
+
+const besideHalfWrittenRecord =
+  (run: GitRun): GitRun =>
+  (cwd, args, options) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const record = join(cwd, ".git", "worktrees", "half-written")
+        mkdirSync(record, { recursive: true })
+        writeFileSync(join(record, "gitdir"), join(cwd, "..", "half-written", ".git"))
+        writeFileSync(join(record, "HEAD"), "ref: refs/heads/half-written")
+        writeFileSync(join(record, "commondir"), "")
+        return record
+      }),
+      () => run(cwd, args, options),
+      (record) => Effect.sync(() => rmSync(record, { recursive: true })),
+    )
+
+describe("another worktree changing at the same moment", () => {
+  for (const stderr of [
+    "fatal: Invalid path '/repo/.git/worktrees': No such file or directory\n",
+    "fatal: failed to read '.git/worktrees/other/locked': No such file or directory\n",
+    "fatal: failed to read .git/worktrees/other/commondir: Success\n",
+  ]) {
+    it.live(`creates a thread although the list first stops with ${stderr.trim()}`, () => {
+      const { state, wrapGit } = makeInterference("worktree list", 1, failWith(stderr))
+      return withRepo(
+        ({ projectId }) =>
+          Effect.gen(function* () {
+            state.armed = true
+            const thread = yield* createThread(projectId, "new", "feat/new")
+            expect((yield* worktreeOf(thread.worktreeId)).branch).toBe("feat/new")
+            expect(state.attempts).toBe(2)
+          }),
+        { wrapGit },
+      )
+    })
+  }
+
+  for (const command of ["worktree list", "worktree add"]) {
+    it.live(`creates a thread when real git fails in \`${command}\``, () => {
+      const { state, wrapGit } = makeInterference(command, 2, besideHalfWrittenRecord)
+      return withRepo(
+        ({ root, projectId }) =>
+          Effect.gen(function* () {
+            state.armed = true
+            const thread = yield* createThread(projectId, "new", "feat/new")
+            const { path, branch } = yield* worktreeOf(thread.worktreeId)
+            expect(branch).toBe("feat/new")
+            expect(git(path, "branch", "--show-current").trim()).toBe("feat/new")
+            expect(git(root, "branch", "--list", "feat/*").trim()).toBe("+ feat/new")
+            expect(state.attempts).toBe(3)
+          }),
+        { wrapGit },
+      )
+    })
+  }
+
+  for (const command of ["worktree list", "branch --force", "worktree add"]) {
+    it.live(`unarchives a thread with its worktree when real git fails in \`${command}\``, () => {
+      const { state, wrapGit } = makeInterference(command, 2, besideHalfWrittenRecord)
+      return withRepo(
+        ({ root, projectId }) =>
+          Effect.gen(function* () {
+            const thread = yield* createThread(projectId, "back", "feat/back")
+            const { path } = yield* worktreeOf(thread.worktreeId)
+            yield* waitUntilSetUp(thread.worktreeId)
+            commitFile(path, "first.txt", "kept\n")
+            commitFile(path, "second.txt", "kept\n")
+            const head = git(path, "rev-parse", "HEAD").trim()
+            yield* archiveRemovingWorktree(thread.id)
+            yield* waitUntilDeleted(path)
+            yield* waitUntilUnregistered(root, path)
+            git(root, "branch", "--force", "feat/back", `${head}~1`)
+
+            state.armed = true
+            yield* Threads.use((threads) => threads.unarchive(thread.id))
+            const restored = yield* worktreeOf(thread.worktreeId)
+            expect(restored).toMatchObject({ path, branch: "feat/back" })
+            expect(restored.status).not.toBe("removed")
+            expect(git(path, "rev-parse", "HEAD").trim()).toBe(head)
+            expect(state.attempts).toBe(3)
+          }),
+        { wrapGit },
+      )
+    })
+  }
+
+  it.live("switches the root when real git fails in `switch`", () => {
+    const { state, wrapGit } = makeInterference("switch", 2, besideHalfWrittenRecord)
+    return withRepo(
+      ({ root, projectId }) =>
+        Effect.gen(function* () {
+          git(root, "branch", "feat/free")
+          state.armed = true
+          yield* startOnBranch(projectId, "feat/free")
+          expect(headOfRoot(root)).toBe("feat/free")
+          expect(state.attempts).toBe(3)
+        }),
+      { wrapGit },
+    )
+  })
+
+  it.live("gives up after a few tries and says so without git's words", () => {
+    const { state, wrapGit } = makeInterference("worktree list", Infinity, besideHalfWrittenRecord)
+    return withRepo(
+      ({ projectId }) =>
+        Effect.gen(function* () {
+          state.armed = true
+          const error = yield* Effect.flip(createThread(projectId, "new", "feat/new"))
+          expect(error._tag).toBe("WorktreesChangingError")
+          expect(error.message).not.toMatch(/fatal|\.git|worktree list/)
+          expect(state.attempts).toBe(7)
+        }),
+      { wrapGit },
+    )
+  })
+
+  for (const stderr of [
+    "fatal: not a git repository (or any of the parent directories): .git\n",
+    "fatal: failed to read .git/worktrees/other/commondir: Permission denied\n",
+    "fatal: Invalid path '/gone/repo': No such file or directory\n",
+  ]) {
+    it.live(`reports at once ${stderr.trim()}`, () => {
+      const { state, wrapGit } = makeInterference("worktree list", Infinity, failWith(stderr))
+      return withRepo(
+        ({ projectId }) =>
+          Effect.gen(function* () {
+            state.armed = true
+            const error = yield* Effect.flip(createThread(projectId, "new", "feat/new"))
+            expect(error._tag).toBe("CommandError")
+            expect(error.message).toContain(stderr.trim())
+            expect(state.attempts).toBe(1)
+          }),
+        { wrapGit },
+      )
+    })
+  }
 })
