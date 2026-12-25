@@ -1,9 +1,12 @@
+import { detectPlatform } from "@tanstack/react-hotkeys"
 import { useAtomValue } from "@effect/atom-react"
 import { AsyncResult } from "effect/reactivity"
 import { useEffect, useSyncExternalStore } from "react"
 import { toast } from "sonner"
 import { useShallow } from "zustand/react/shallow"
 import { isProjectArchived, threadFolder, type TrayThreadItem } from "../../shared/domain.ts"
+import { type ProjectIconId, projectIconId } from "../../shared/projectIcons.ts"
+import { projectIconImage } from "../lib/projectIconImage.ts"
 import { needsAttention, rowEmphasis, rowState } from "../../shared/threadStatus.ts"
 import { environmentOf } from "../lib/environments.ts"
 import { rowDetail } from "../lib/rowDetail.ts"
@@ -46,6 +49,19 @@ const threadIdFromPathname = (pathname: string): string | null => {
   }
 }
 
+interface TrayRow extends Omit<TrayThreadItem, "icon"> {
+  readonly projectIcon: ProjectIconId | null
+}
+
+const withImage = async ({ projectIcon, ...item }: TrayRow): Promise<TrayThreadItem> => {
+  if (projectIcon === null || detectPlatform() !== "mac") return item
+  try {
+    return { ...item, icon: await projectIconImage(projectIcon) }
+  } catch {
+    return item
+  }
+}
+
 const useTraySummary = (scope: "app" | "inbox") => {
   const now = useNow()
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
@@ -75,9 +91,9 @@ const useTraySummary = (scope: "app" | "inbox") => {
     ),
   )
 
-  const projectNames = new Map(projects.map((project) => [project.id, project.name]))
-  const attentionRows: Array<{ readonly activity: string; readonly item: TrayThreadItem }> = []
-  const workingRows: Array<{ readonly activity: string; readonly item: TrayThreadItem }> = []
+  const projectById = new Map(projects.map((project) => [project.id, project]))
+  const attentionRows: Array<{ readonly activity: string; readonly item: TrayRow }> = []
+  const workingRows: Array<{ readonly activity: string; readonly item: TrayRow }> = []
 
   for (let index = 0; index < threads.length; index++) {
     const thread = threads[index]!
@@ -100,15 +116,17 @@ const useTraySummary = (scope: "app" | "inbox") => {
         now,
         locale,
       })?.text ?? null
+    const project = projectById.get(thread.projectId)
     const entry = {
       activity: lastActivity(thread),
       item: {
         id: thread.id,
         title: thread.title,
-        project: projectNames.get(thread.projectId) ?? "",
+        project: project?.name ?? "",
         status: emphasis,
         detail,
-      } satisfies TrayThreadItem,
+        projectIcon: project?.kind === "bot" ? projectIconId(project) : null,
+      } satisfies TrayRow,
     }
     if (needsAttention(state)) attentionRows.push(entry)
     else workingRows.push(entry)
@@ -117,7 +135,7 @@ const useTraySummary = (scope: "app" | "inbox") => {
   attentionRows.sort((a, b) => b.activity.localeCompare(a.activity))
   workingRows.sort((a, b) => b.activity.localeCompare(a.activity))
 
-  const items: ReadonlyArray<TrayThreadItem> = [
+  const items: ReadonlyArray<TrayRow> = [
     ...attentionRows.slice(0, MAX_TRAY_ATTENTION).map((row) => row.item),
     ...workingRows.slice(0, MAX_TRAY_WORKING).map((row) => row.item),
   ]
@@ -200,9 +218,15 @@ export function DockBadge() {
     const parsed = JSON.parse(trayPayload) as {
       readonly attentionCount: number
       readonly runningCount: number
-      readonly items: ReadonlyArray<TrayThreadItem>
+      readonly items: ReadonlyArray<TrayRow>
     }
-    void callPromise("app.syncTray", parsed).catch(() => undefined)
+    let stale = false
+    void Promise.all(parsed.items.map(withImage))
+      .then((items) => (stale ? undefined : callPromise("app.syncTray", { ...parsed, items })))
+      .catch(() => undefined)
+    return () => {
+      stale = true
+    }
   }, [trayPayload])
 
   useEffect(() => {

@@ -14,6 +14,7 @@ import { m } from "../paraglide/messages.js"
 import { selectOpenableThread, useThreads } from "../stores/threads.ts"
 import { useUnseen } from "../stores/unseen.ts"
 import { useWorkspaceTabs } from "../stores/workspaceTabs.ts"
+import { BotMark } from "./ProjectMark.tsx"
 import { useThreadRowState } from "./SidebarThreadList.tsx"
 import { ThreadView } from "./ThreadView.tsx"
 import { Button } from "./ui/button.tsx"
@@ -103,6 +104,7 @@ export function SplitThreadPane({ threadId, primaryThreadId, style, className }:
               {projectName}
             </span>
           )}
+          <BotMark project={project} className="size-3.5 text-muted-foreground" />
           <span className="min-w-0 truncate font-medium text-foreground" title={title}>
             {title}
           </span>
