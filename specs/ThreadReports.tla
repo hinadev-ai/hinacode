@@ -120,7 +120,7 @@ Fail(w) ==
   /\ UNCHANGED turns /\ ThreadOnly
 
 HitLimit(w) ==
-  /\ Runs(w) /\ row[w].status = "running"
+  /\ Runs(w) /\ Busy(row[w])
   /\ Put(w, Stopped(row[w], "limited", "limited", 0))
   /\ UNCHANGED turns /\ ThreadOnly
 
@@ -248,8 +248,8 @@ Reconnect ==
 -----------------------------------------------------------------------------
 (* The sweep, one at a time for each project. *)
 
-\* A connected machine answers with its rows. For one that is away, Environments.ts answers from what it kept, which is
-\* assumed to be any earlier list.
+\* A connected machine answers with its rows. Environments.ts answers for a sleeping sandbox from what it kept, which is
+\* assumed to be any earlier list, and gives no answer for a paired machine that is away.
 Views(w) == IF w \in Local \/ link THEN {row[w]} ELSE {kept[w], older[w]}
 
 \* A thread that waits for an answer when the user presses Stop is quiet from the press, not from the end of its turn.
@@ -291,7 +291,8 @@ Look ==
      ELSE \E view \in [Workers -> {row[w] : w \in Workers} \cup {kept[w] : w \in Workers}
                                    \cup {older[w] : w \in Workers}] :
           /\ \A w \in Workers : view[w] \in Views(w)
-          /\ LET due == {w \in Workers : Wakes(view[w]) /\ IsNew(w, view[w])}
+          /\ \E answers \in BOOLEAN :
+             LET due == {w \in Workers : (w \in Local \/ link \/ answers) /\ Wakes(view[w]) /\ IsNew(w, view[w])}
              IN \E chosen \in IF Variant = "oneMessageEach" /\ due # {} THEN {{w} : w \in due} ELSE {due} :
                 /\ batch' = {Item(w, view[w]) : w \in chosen}
                 /\ told' = IF Variant = "claimInMemory" THEN told
@@ -302,7 +303,8 @@ Look ==
   /\ UNCHANGED <<thread, app, jobs, chat, hold, msgs, link, drops>>
 
 \* A stop that no longer holds, because the thread works again or was put away, is left out of the message.
-Holds(item) == \E r \in Views(item.w) : r.seq = item.n /\ Wakes(r)
+\* When the machine went away after the look, the claim still holds what the look read.
+Holds(item) == (item.w \in Remote /\ ~link) \/ \E r \in Views(item.w) : r.seq = item.n /\ Wakes(r)
 
 \* AgentRunner.ts steerWhen. Its guard runs again at the last moment, and the message is stored as the turn starts.
 Send ==

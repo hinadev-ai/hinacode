@@ -123,6 +123,7 @@ CREATE TABLE worker_report (
   thread_id    TEXT PRIMARY KEY, -- no foreign key: the thread can be on another machine
   project_id   TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
   stop_seq     INTEGER NOT NULL, -- the last stop claimed for a report
+  reason       TEXT NOT NULL,    -- of that stop, for a machine that goes away before the message is sent
   message_id   TEXT NOT NULL,    -- shared by every stop in one message
   sent_at      TEXT              -- null until the message is in the transcript
 );
@@ -132,7 +133,7 @@ CREATE TABLE worker_report (
 
 A press is saved before the agent is told to stop, which can take seconds. A press can also arrive while a turn is starting. The transaction that writes `running` therefore asks the runner's memory whether Stop was pressed on this turn. It saves that press, or clears the one left from the turn before.
 
-`Threads.adopt`, which brings a thread home from a retired sandbox, keeps the reason and the number.
+`Threads.adopt`, which brings a thread home from a retired sandbox, keeps the number. It turns a limited or interrupted thread into an idle one, so it keeps the reason only of a thread that was already idle.
 
 ### Do we need an event bus?
 
@@ -160,8 +161,8 @@ One sweep per project, one at a time. It runs when an owned thread changes, the 
 
 1. If the project is on hold or the coordinator is not at rest, do nothing. At rest means idle, and not because the user pressed Stop on it. The change that ends this runs the sweep again.
 2. Read the owned threads. Take every one with a reportable stop newer than its `worker_report`.
-3. Save their numbers under one new message id, in one transaction.
-4. Read the rows again and drop every claim whose thread works again, has a newer number, or was stopped or put away. Send one message with one line per thread left. As it stores the message, `steerWhen` checks once more that the project is not on hold and that the coordinator is idle or running, not stopped, limited or waiting. It may be running by then, because the user wrote to it, and the message joins that turn.
+3. Save their numbers and reasons under one new message id, in one transaction.
+4. Read the rows again and drop every claim whose thread works again, has a newer number, or was stopped or put away. If a thread's machine went away since step 2, use the reason saved with the claim. Send one message with one line per thread left. As it stores the message, `steerWhen` checks once more that the project is not on hold and that the coordinator is idle or running, not stopped, limited or waiting. It may be running by then, because the user wrote to it, and the message joins that turn.
 5. Set `sent_at` for the whole claim when the message was stored, or when step 4 left nothing to send. If `steerWhen` declined, leave it empty, and a later sweep tries the same claim again.
 
 A thread on which Stop was pressed is not reported from the moment of the press, also while it still waits for an answer. Steps 2 and 4 both check `stop_asked_by`.
