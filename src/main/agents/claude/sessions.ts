@@ -161,9 +161,11 @@ const LOCAL_OUTPUT = /^<(local-command-stdout|local-command-stderr|local-command
 const INTERRUPTED = /^\[Request interrupted by user/
 const TASK_NOTIFICATION = /^<task-notification>/
 
+const UPDATE = /^<hinacode-update>[\s\S]*?<\/hinacode-update>\s*/
+
 const promptText = (text: string) => {
   const command = COMMAND.exec(text)
-  if (command === null) return text
+  if (command === null) return text.replace(UPDATE, "")
   const args = command[2]?.trim() ?? ""
   return args === "" ? (command[1] ?? "") : `${command[1]} ${args}`
 }

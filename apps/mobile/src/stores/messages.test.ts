@@ -527,3 +527,37 @@ describe("streaming isolation and todo tracking", () => {
     expect(version()).toBe(base + 2)
   })
 })
+
+describe("reset thread", () => {
+  watchThreadInEachTest()
+  const emptied = (beforeMessageId: string) => ({
+    type: "transcript.truncated" as const,
+    threadId: "t1",
+    seq: 2,
+    beforeMessageId,
+  })
+
+  it("empties a loaded thread in place", async () => {
+    await loadReady(1, ["a", "b"])
+    useMessages.getState().receive(emptied("a"))
+    expect(ids()).toEqual([])
+  })
+
+  it("reads the thread again when the first message is not on the loaded page", async () => {
+    await loadReadyPage(1, [message("y"), message("z")], true)
+    useMessages.getState().receive(emptied("a"))
+    calls.shift()!.resolve(snapshot(2, []))
+    await flush()
+    expect(ids()).toEqual([])
+  })
+
+  it("reads the thread again when the reset lands while the page is loading", async () => {
+    const loading = useMessages.getState().load("t1")
+    useMessages.getState().receive(emptied("a"))
+    calls.shift()!.resolve({ ...snapshot(1, ["y", "z"]), hasEarlier: true })
+    await loading
+    calls.shift()!.resolve(snapshot(2, []))
+    await flush()
+    expect(ids()).toEqual([])
+  })
+})

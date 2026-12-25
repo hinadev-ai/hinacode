@@ -308,12 +308,14 @@ const projectThreadKeys = (
 function useMatchingThreads(select: (state: ListedThreads) => ReadonlyArray<Thread>, query: Query) {
   const allProjects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
   const projects = useFilteredProjects(allProjects)
+  const coordinators = allProjects.filter(({ kind }) => kind === "bot")
   const archivedIds = new Set(allProjects.filter(isProjectArchived).map(({ id }) => id))
   return useThreads(
     useShallow((state) =>
       select(state).filter((thread) => {
         if (archivedIds.has(thread.projectId) || isStartedByBot(state, archivedIds, thread)) return false
-        const project = projects.find((candidate) => candidate.id === thread.projectId)
+        const listed = thread.status === "archived" ? [...projects, ...coordinators] : projects
+        const project = listed.find((candidate) => candidate.id === thread.projectId)
         return project !== undefined && (includes(projectName(project), query) || includes(thread.title, query))
       }),
     ),

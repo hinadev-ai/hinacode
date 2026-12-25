@@ -1128,6 +1128,38 @@ describe("Claude background tasks", () => {
     ),
   )
 
+  it.effect("tells a conversation it did not start where its folders are now, once and again after a compaction", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        const instructions = "Work in hinacode\n\n<environment>\n  scratch directory: `/scratch/copy`\n</environment>"
+        const copy = turnInput({ instructions, resumeSessionId: "session-1" })
+        const texts = () => latestCli().prompts.map((message) => JSON.stringify(message.message.content))
+        yield* runTurn(copy)
+        expect(latestCli().options.resume).toBe("session-1")
+        expect(texts()[0]).toContain("<hinacode-update>")
+        expect(texts()[0]).toContain("scratch directory: `/scratch/copy`")
+        expect(texts()[0]).not.toContain("Work in hinacode")
+
+        yield* runTurn(copy)
+        expect(texts()[1]).not.toContain("<hinacode-update>")
+
+        sdk.respond = (cli) =>
+          cli.push(
+            {
+              type: "system",
+              subtype: "compact_boundary",
+              compact_metadata: { trigger: "manual", pre_tokens: 1000, post_tokens: 100 },
+            },
+            succeeded,
+          )
+        yield* runTurn(copy)
+        sdk.respond = completeWith(succeeded)
+        yield* runTurn(copy)
+        expect(texts()[3]).toContain("scratch directory: `/scratch/copy`")
+      }),
+    ),
+  )
+
   it.effect("resumes a conversation with the system prompt it began with", () =>
     lifecycle(
       Effect.gen(function* () {

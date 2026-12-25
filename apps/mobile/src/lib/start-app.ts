@@ -36,6 +36,7 @@ import { usePullRequests } from "@/stores/pull-requests"
 import { useRelayAccount } from "@/stores/relay-account"
 import { useSubagents } from "@/stores/subagents"
 import { useThreads } from "@/stores/threads"
+import { useUnseen } from "@/stores/unseen"
 
 export function pair(target: PairingTarget) {
   const { servers, id } = addPairing(storedServers(), target, newServerId)
@@ -144,6 +145,7 @@ function followNetwork() {
 
 function routePushes() {
   onEvent((event) => {
+    if (event.type === "transcript.truncated") useUnseen.getState().clear(event.threadId)
     if (isTranscriptPush(event)) useMessages.getState().receive(event)
     else if (event.type === "thread.updated" && event.thread.sideOf === null) useThreads.getState().upsert(event.thread)
     else if (event.type === "thread.removed") useThreads.getState().remove(event.id)
