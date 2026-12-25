@@ -49,6 +49,9 @@ export const SheetTabSchema = z.object({
   frozenRows: z.number().int().nonnegative().optional(),
   frozenColumns: z.number().int().nonnegative().optional(),
   widths: z.record(z.string(), z.number().positive()).optional(),
+  heights: z.record(z.string(), z.number().positive()).optional(),
+  hiddenRows: z.array(z.number().int().nonnegative()).optional(),
+  hiddenColumns: z.array(z.number().int().nonnegative()).optional(),
   cells: z.record(z.string(), SheetCellSchema),
 })
 
@@ -122,12 +125,18 @@ const moveCells = (tab: SheetTab, shift: AxisShift): SheetTab => {
     const next = { ...coordinate, [shift.axis]: index }
     cells[formatAddress(next.row, next.column)] = cell
   }
-  if (shift.axis === "row" || tab.widths === undefined) return { ...tab, cells }
-  const widths = Object.entries(tab.widths).flatMap(([key, width]) => {
+  const [sizes, hidden] =
+    shift.axis === "row" ? (["heights", "hiddenRows"] as const) : (["widths", "hiddenColumns"] as const)
+  const movedSizes = Object.entries(tab[sizes] ?? {}).flatMap(([key, size]) => {
     const index = moved(Number(key))
-    return index === null ? [] : [[String(index), width] as const]
+    return index === null ? [] : [[String(index), size] as const]
   })
-  return { ...tab, cells, widths: Object.fromEntries(widths) }
+  return {
+    ...tab,
+    cells,
+    ...(tab[sizes] === undefined ? {} : { [sizes]: Object.fromEntries(movedSizes) }),
+    ...(tab[hidden] === undefined ? {} : { [hidden]: tab[hidden].flatMap((index) => moved(index) ?? []) }),
+  }
 }
 
 const applyAxisOp = (tabs: ReadonlyArray<SheetTab>, tabId: string, axis: AxisShift["axis"], op: SheetAxisOp) => {

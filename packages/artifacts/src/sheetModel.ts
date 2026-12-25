@@ -28,6 +28,9 @@ export type SheetTab = {
   readonly frozenRows?: number | undefined
   readonly frozenColumns?: number | undefined
   readonly widths?: Readonly<Record<string, number>> | undefined
+  readonly heights?: Readonly<Record<string, number>> | undefined
+  readonly hiddenRows?: ReadonlyArray<number> | undefined
+  readonly hiddenColumns?: ReadonlyArray<number> | undefined
   readonly cells: Readonly<Record<string, SheetCell>>
 }
 
@@ -136,6 +139,9 @@ export const workbookSignature = (workbook: SheetWorkbook) =>
       frozenRows: tab.frozenRows ?? 0,
       frozenColumns: tab.frozenColumns ?? 0,
       widths: tab.widths ?? {},
+      heights: tab.heights ?? {},
+      hiddenRows: tab.hiddenRows ?? [],
+      hiddenColumns: tab.hiddenColumns ?? [],
       cells: Object.keys(tab.cells)
         .sort()
         .map((key) => {
@@ -158,7 +164,26 @@ export const diffCells = (before: SheetWorkbook, after: SheetWorkbook): Readonly
   })
 }
 
+type SheetSizes = SheetTab["widths"]
+type SheetHidden = SheetTab["hiddenRows"]
+
 const pick = <A>(base: A, remote: A, local: A) => (remote === base ? local : remote)
+
+const mergeSizes = (base: SheetSizes, remote: SheetSizes, local: SheetSizes) => {
+  const sizes: Record<string, number> = {}
+  for (const key of keysOf(remote, local)) {
+    const size = pick(base?.[key], remote?.[key], local?.[key])
+    if (size !== undefined) sizes[key] = size
+  }
+  return sizes
+}
+
+const mergeHidden = (base: SheetHidden, remote: SheetHidden, local: SheetHidden) => {
+  const [before, theirs, ours] = [new Set(base), new Set(remote), new Set(local)]
+  return [...new Set([...theirs, ...ours])]
+    .filter((index) => pick(before.has(index), theirs.has(index), ours.has(index)))
+    .sort((left, right) => left - right)
+}
 
 const mergeTab = (base: SheetTab | undefined, remote: SheetTab, local: SheetTab): SheetTab => {
   const cells: Record<string, SheetCell> = {}
@@ -166,11 +191,10 @@ const mergeTab = (base: SheetTab | undefined, remote: SheetTab, local: SheetTab)
     const cell = sameCell(base?.cells[key], remote.cells[key]) ? local.cells[key] : remote.cells[key]
     if (cell !== undefined) cells[key] = cell
   }
-  const widths: Record<string, number> = {}
-  for (const key of keysOf(remote.widths, local.widths)) {
-    const width = pick(base?.widths?.[key], remote.widths?.[key], local.widths?.[key])
-    if (width !== undefined) widths[key] = width
-  }
+  const widths = mergeSizes(base?.widths, remote.widths, local.widths)
+  const heights = mergeSizes(base?.heights, remote.heights, local.heights)
+  const hiddenRows = mergeHidden(base?.hiddenRows, remote.hiddenRows, local.hiddenRows)
+  const hiddenColumns = mergeHidden(base?.hiddenColumns, remote.hiddenColumns, local.hiddenColumns)
   const frozenRows = pick(base?.frozenRows ?? 0, remote.frozenRows ?? 0, local.frozenRows ?? 0)
   const frozenColumns = pick(base?.frozenColumns ?? 0, remote.frozenColumns ?? 0, local.frozenColumns ?? 0)
   return {
@@ -179,6 +203,9 @@ const mergeTab = (base: SheetTab | undefined, remote: SheetTab, local: SheetTab)
     ...(frozenRows === 0 ? {} : { frozenRows }),
     ...(frozenColumns === 0 ? {} : { frozenColumns }),
     ...(Object.keys(widths).length === 0 ? {} : { widths }),
+    ...(Object.keys(heights).length === 0 ? {} : { heights }),
+    ...(hiddenRows.length === 0 ? {} : { hiddenRows }),
+    ...(hiddenColumns.length === 0 ? {} : { hiddenColumns }),
     cells,
   }
 }
