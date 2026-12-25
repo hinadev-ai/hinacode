@@ -35,13 +35,15 @@ export function SheetTabBar({
 }) {
   const [renaming, setRenaming] = useState<{ readonly id: string; readonly draft: string } | null>(null)
 
+  const draftName = renaming?.draft.trim() ?? ""
+  const nameTaken = tabs.some((tab) => tab.id !== renaming?.id && tab.name.toLowerCase() === draftName.toLowerCase())
+
   const commitRename = () => {
     if (renaming === null) return
-    const trimmed = renaming.draft.trim()
     const target = tabs.find((tab) => tab.id === renaming.id)
     setRenaming(null)
-    if (trimmed !== "" && target !== undefined && trimmed !== target.name) {
-      onRenameTab(renaming.id, trimmed)
+    if (draftName !== "" && !nameTaken && target !== undefined && draftName !== target.name) {
+      onRenameTab(renaming.id, draftName)
     }
   }
 
@@ -49,7 +51,7 @@ export function SheetTabBar({
     if (event.nativeEvent.isComposing) return
     if (event.key === "Enter") {
       event.preventDefault()
-      commitRename()
+      if (!nameTaken) commitRename()
     }
     if (event.key === "Escape") {
       event.preventDefault()
@@ -102,16 +104,23 @@ export function SheetTabBar({
           const active = tab.id === activeTabId
           if (renaming?.id === tab.id) {
             return (
-              <input
-                key={tab.id}
-                ref={selectOnMount}
-                value={renaming.draft}
-                onChange={(event) => setRenaming({ id: tab.id, draft: event.target.value })}
-                onBlur={commitRename}
-                onKeyDown={onRenameKeyDown}
-                aria-label={m.sheet_tab_rename()}
-                className="h-7 w-28 shrink-0 rounded-md border border-ring bg-background px-2 text-xs font-medium text-foreground outline-none"
-              />
+              <div key={tab.id} className="flex shrink-0 items-center gap-1.5">
+                <input
+                  ref={selectOnMount}
+                  value={renaming.draft}
+                  onChange={(event) => setRenaming({ id: tab.id, draft: event.target.value })}
+                  onBlur={commitRename}
+                  onKeyDown={onRenameKeyDown}
+                  aria-label={m.sheet_tab_rename()}
+                  aria-invalid={nameTaken}
+                  className="h-7 w-28 shrink-0 rounded-md border border-ring bg-background px-2 text-xs font-medium text-foreground outline-none aria-invalid:border-destructive"
+                />
+                {nameTaken && (
+                  <span role="alert" className="text-2xs text-destructive">
+                    {m.sheet_tab_name_taken()}
+                  </span>
+                )}
+              </div>
             )
           }
           return (

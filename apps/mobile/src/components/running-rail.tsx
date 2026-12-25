@@ -16,7 +16,7 @@ export function RunningRail({ threads }: { threads: readonly Thread[] }) {
   const theme = useTheme()
   return (
     <View style={styles.section}>
-      <Text accessibilityRole="header" {...subheading} style={[styles.heading, { color: theme.text }]}>
+      <Text accessibilityRole="header" {...subheading} style={[styles.heading, { color: theme.textMuted }]}>
         {copy("mobile_status_running")}
       </Text>
       <ScrollView
@@ -51,10 +51,10 @@ function RunningCard({ thread }: { thread: Thread }) {
       style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}
     >
       <View style={styles.timer}>
-        <Spinner size={16} color={theme.running} />
-        <Text style={[styles.elapsed, { color: theme.running }]}>{elapsed}</Text>
+        <Spinner size={16} color={theme.textMuted} />
+        <Text style={[styles.elapsed, { color: theme.textMuted }]}>{elapsed}</Text>
       </View>
-      <Text numberOfLines={2} style={[styles.title, { color: theme.text }]}>
+      <Text numberOfLines={2} style={[styles.title, { color: theme.textMuted }]}>
         {title}
       </Text>
       {branch !== undefined && (

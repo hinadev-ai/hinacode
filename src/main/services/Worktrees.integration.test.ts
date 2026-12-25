@@ -98,8 +98,11 @@ const waitUntilDeleted = (path: string) =>
     return Effect.sync(() => watcher.close())
   })
 
+// FIXME: `git worktree list` fails while another git deletes `.git/worktrees` along with its last worktree.
 const waitUntilUnregistered = (root: string, path: string) =>
-  Effect.sync(() => git(root, "worktree", "list", "--porcelain")).pipe(
+  Effect.try(() => git(root, "worktree", "list", "--porcelain")).pipe(
+    Effect.retry({ times: 3, schedule: Schedule.spaced("10 millis") }),
+    Effect.orDie,
     Effect.repeat({ until: (list) => !list.includes(basename(path)), schedule: Schedule.spaced("10 millis") }),
   )
 
@@ -585,6 +588,104 @@ describe("worktree ownership", () => {
         const error = yield* Effect.flip(Threads.use((threads) => threads.remove(first.id, { removeWorktree: true })))
         expect(error._tag).toBe("WorktreeBusyError")
         expect(existsSync(worktree.path)).toBe(true)
+      }),
+    ),
+  )
+
+  it.live("deleting the conversation a reset archived never removes the thread's worktree", () =>
+    withRepo(({ projectId }) =>
+      Effect.gen(function* () {
+        const live = yield* createThread(projectId, "live", "kk/reset")
+        const old = yield* createThread(projectId, "old")
+        yield* waitUntilSetUp(live.worktreeId)
+        yield* shareWorktree(old.id, live.worktreeId)
+        yield* Threads.use((threads) => threads.update({ id: old.id, status: "archived" }))
+        yield* Threads.use((threads) => threads.settle(live.id))
+        const worktree = yield* worktreeOf(live.worktreeId)
+        writeFileSync(join(worktree.path, "draft.txt"), "uncommitted")
+
+        const error = yield* Effect.flip(Threads.use((threads) => threads.remove(old.id, { removeWorktree: true })))
+        expect(error._tag).toBe("WorktreeBusyError")
+        expect(existsSync(join(worktree.path, "draft.txt"))).toBe(true)
+      }),
+    ),
+  )
+
+  for (const act of ["deleting", "force-archiving"] as const) {
+    it.live(`${act} a reopened old conversation keeps the settled thread's uncommitted work`, () =>
+      withRepo(({ projectId }) =>
+        Effect.gen(function* () {
+          const live = yield* createThread(projectId, "live", "kk/reset-settled")
+          const reopened = yield* createThread(projectId, "reopened")
+          yield* waitUntilSetUp(live.worktreeId)
+          yield* shareWorktree(reopened.id, live.worktreeId)
+          const worktree = yield* worktreeOf(live.worktreeId)
+          writeFileSync(join(worktree.path, "draft.txt"), "uncommitted")
+          yield* Threads.use((threads) => threads.settle(live.id))
+
+          if (act === "deleting") {
+            yield* Effect.flip(Threads.use((threads) => threads.remove(reopened.id, { removeWorktree: true })))
+          } else yield* archiveRemovingWorktree(reopened.id, { discardChanges: true })
+          expect((yield* worktreeOf(live.worktreeId)).status).toBe("ready")
+          expect(existsSync(join(worktree.path, "draft.txt"))).toBe(true)
+        }),
+      ),
+    )
+  }
+
+  it.live("deleting an archived conversation keeps the uncommitted work of the thread archived beside it", () =>
+    withRepo(({ projectId }) =>
+      Effect.gen(function* () {
+        const live = yield* createThread(projectId, "live", "kk/both-archived")
+        const old = yield* createThread(projectId, "old")
+        yield* waitUntilSetUp(live.worktreeId)
+        yield* shareWorktree(old.id, live.worktreeId)
+        yield* Threads.use((threads) => threads.update({ id: old.id, status: "archived" }))
+        const { path } = yield* worktreeOf(live.worktreeId)
+        writeFileSync(join(path, "draft.txt"), "uncommitted")
+        yield* archiveRemovingWorktree(live.id)
+
+        const error = yield* Effect.flip(Threads.use((threads) => threads.remove(old.id, { removeWorktree: true })))
+        expect(error._tag).toBe("WorktreeBusyError")
+        expect((yield* worktreeOf(live.worktreeId)).status).not.toBe("removed")
+        expect(existsSync(join(path, "draft.txt"))).toBe(true)
+      }),
+    ),
+  )
+
+  for (const act of ["deleting", "archiving"] as const) {
+    it.live(`${act} a reset thread removes its worktree although the old conversation had a side chat`, () =>
+      withRepo(({ projectId }) =>
+        Effect.gen(function* () {
+          const live = yield* createThread(projectId, "live", "kk/reset-side")
+          yield* waitUntilSetUp(live.worktreeId)
+          yield* Threads.use((threads) => threads.sidechat(live.id))
+          const { archived } = yield* Threads.use((threads) => threads.reset(live.id))
+          expect(archived).not.toBeNull()
+
+          if (act === "deleting") yield* Threads.use((threads) => threads.remove(live.id, { removeWorktree: true }))
+          else yield* archiveRemovingWorktree(live.id)
+          expect((yield* worktreeOf(live.worktreeId)).status).toBe("removed")
+        }),
+      ),
+    )
+  }
+
+  it.live("an archived conversation gets its checkout back after the reset thread was deleted with it", () =>
+    withRepo(({ projectId }) =>
+      Effect.gen(function* () {
+        const live = yield* createThread(projectId, "live", "kk/reset-deleted")
+        const old = yield* createThread(projectId, "old")
+        yield* waitUntilSetUp(live.worktreeId)
+        yield* shareWorktree(old.id, live.worktreeId)
+        yield* Threads.use((threads) => threads.update({ id: old.id, status: "archived" }))
+        const { path } = yield* worktreeOf(live.worktreeId)
+
+        yield* Threads.use((threads) => threads.remove(live.id, { removeWorktree: true }))
+        yield* Threads.use((threads) => threads.unarchive(old.id))
+        yield* waitUntilSetUp(live.worktreeId)
+        expect(existsSync(path)).toBe(true)
+        expect((yield* worktreeOf(live.worktreeId)).branch).toBe("kk/reset-deleted")
       }),
     ),
   )

@@ -569,6 +569,9 @@ export const isThreadPutAway = (thread: {
 export const AccessMode = Schema.Literals(["supervised", "auto", "full"])
 export type AccessMode = typeof AccessMode.Type
 
+export const narrowerAccess = (a: AccessMode, b: AccessMode) =>
+  AccessMode.literals.indexOf(a) < AccessMode.literals.indexOf(b) ? a : b
+
 export const ToolCallStatus = Schema.Literals(["running", "done", "error"])
 export type ToolCallStatus = typeof ToolCallStatus.Type
 
@@ -656,6 +659,9 @@ export const Thread = Schema.Struct({
   updatedAt: Timestamp,
 })
 export type Thread = typeof Thread.Type
+
+export const ThreadReset = Schema.Struct({ thread: Thread, archived: Schema.NullOr(Thread) })
+export type ThreadReset = typeof ThreadReset.Type
 
 export const MessagePart = Schema.Union([
   Schema.Struct({ type: Schema.Literal("text"), text: Schema.String }),

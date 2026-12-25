@@ -5,7 +5,13 @@ import { expect, test } from "vitest"
 import { page, userEvent } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import { type HinacodeBridge, type RpcEnvelope, RpcMethods, type RpcRequest } from "../../shared/contract.ts"
-import { defaultClientSettings, type Message, type PlacedDraft, type Thread } from "../../shared/domain.ts"
+import {
+  defaultClientSettings,
+  type Message,
+  type PlacedDraft,
+  type Thread,
+  type ThreadReset,
+} from "../../shared/domain.ts"
 import "../index.css"
 import { useDrafts } from "../stores/drafts.ts"
 import { useMessages } from "../stores/messages.ts"
@@ -20,6 +26,8 @@ const missingFolder = "/tmp/repo/.hinacode-worktrees/repo/kk-fix-login-form-b21a
 let place = async ({ threadId, ...draft }: RpcRequest<"threads.place">): Promise<RpcEnvelope<PlacedDraft>> => ({
   result: { thread: { ...threadWith(threadId, "draft"), worktreeId: null }, ...draft },
 })
+
+let resetAnswer: RpcEnvelope<ThreadReset> = { error: { tag: "NotStubbed", message: "threads.reset" } }
 
 const bridge: HinacodeBridge = {
   rpc: async (method, payload) => {
@@ -38,6 +46,7 @@ const bridge: HinacodeBridge = {
     if (method === "projects.takenBranches") return { result: ["feat/taken"] }
     if (method === "threads.place") return place(payload as RpcRequest<"threads.place">)
     if (method === "threads.send") return { result: undefined }
+    if (method === "threads.reset") return resetAnswer
     if (method === "secrets.attach") {
       await attachGate
       return { result: null }
@@ -455,4 +464,49 @@ test("the branch list marks the branches that live in another worktree", async (
   await page.getByRole("combobox", { name: "Branch or pull request" }).click()
   await expect.element(page.getByRole("option", { name: "feat/taken In a worktree" })).toBeVisible()
   await expect.element(page.getByRole("option", { name: "feat/free", exact: true })).toBeVisible()
+})
+
+const typeReset = async (thread: Thread) => {
+  useThreads.getState().upsert(thread)
+  useDrafts.getState().setText(thread.id, "/reset")
+  calls.length = 0
+  await render(<Composer thread={thread} />)
+  await page.getByRole("button", { name: /^(Send|Queue)/ }).click()
+}
+
+test("/reset asks once, then resets instead of sending", async () => {
+  const thread = threadWith("resets", "idle")
+  resetAnswer = { result: { thread, archived: { ...thread, id: "resets-old", status: "archived" } } }
+  await typeReset(thread)
+
+  const dialog = page.getByRole("alertdialog", { name: "Reset this conversation?" })
+  await expect.element(dialog).toBeVisible()
+  expect(calls.some(({ method }) => method === "threads.reset")).toBe(false)
+  await dialog.getByRole("button", { name: "Reset" }).click()
+
+  await expect.element(dialog).not.toBeInTheDocument()
+  expect(calls.filter(({ method }) => method === "threads.reset")).toHaveLength(1)
+  expect(calls.some(({ method }) => ["threads.send", "threads.queue", "threads.steer"].includes(method))).toBe(false)
+  expect(useDrafts.getState().byThreadId["resets"]?.text ?? "").toBe("")
+  expect(useThreads.getState().byId["resets-old"]?.status).toBe("archived")
+})
+
+test("cancelling /reset changes nothing and keeps the text", async () => {
+  await typeReset(threadWith("keeps", "running"))
+  await page.getByRole("button", { name: "Cancel" }).click()
+  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument()
+  expect(calls.some(({ method }) => method.startsWith("threads.") && method !== "threads.warm")).toBe(false)
+  expect(useDrafts.getState().byThreadId["keeps"]?.text).toBe("/reset")
+})
+
+test("/reset in a side chat explains itself and reaches no agent", async () => {
+  await typeReset({ ...threadWith("reset-side", "idle"), sideOf: "main-thread" })
+  await expect.element(page.getByText("Side chats can't be reset. Start a new side chat instead.")).toBeVisible()
+  expect(calls.some(({ method }) => ["threads.send", "threads.queue", "threads.steer"].includes(method))).toBe(false)
+})
+
+test("/reset cannot be scheduled", async () => {
+  await typeReset(threadWith("reset-later", "idle"))
+  await page.getByRole("button", { name: "Cancel" }).click()
+  await expect.element(page.getByRole("button", { name: /schedule/i })).toBeDisabled()
 })

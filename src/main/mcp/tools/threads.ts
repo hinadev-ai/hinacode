@@ -160,7 +160,7 @@ export const ThreadTools = Toolkit.make(
   }),
   McpTool.make("list_threads", {
     description:
-      "List threads and their status. Defaults to non-archived threads in this project plus threads this one started and same-repository remote threads. A project's conversation can pass `scope: 'all'` or `project` to see every thread in its folders, `status: 'attention'` to find threads waiting on approval/questions, quota-limited, or interrupted, `limit` to cap results, and `summary: true` to get compact counts by status and project plus the attention list for large workspaces (100+ threads).",
+      "List threads and their status. Defaults to non-archived threads in this project plus threads this one started and same-repository remote threads. A project's conversation can pass `scope: 'all'` or `project` to see every thread in its folders, `status: 'attention'` to find threads waiting on approval/questions, quota-limited, or interrupted, `limit` to cap results, and `summary: true` to get compact counts by status and project plus the attention list for large workspaces (100+ threads). Returns JSON `{ projects, threads }`. A thread's `project` is a key of `projects`; that entry has the `id` to pass to other tools and the folder `path`, or the `machine` it is on and, when known, its `power`. An absent `project` means this thread's own, `branch` no worktree (null: branch unknown), `createdBy` the user, and any other field no or none.",
     parameters: Schema.Struct({
       scope: Schema.optionalKey(ThreadListScope),
       project: Schema.optionalKey(
@@ -284,7 +284,7 @@ export const ThreadTools = Toolkit.make(
   }),
   McpTool.make("respond_to_thread", {
     description:
-      "Answer a pending approval or question on another thread. Call `read_thread` first to inspect the exact `request_id`, approval details, or question `question_id` and options. Cannot answer secret requests: escalate those to the user instead.",
+      "Answer a pending approval or question on another thread. Call `read_thread` first to inspect the exact `request_id`, approval details, or question `question_id` and options. Cannot answer secret requests, or approvals marked `user_only`: escalate those to the user instead.",
     parameters: Schema.Struct({
       threadId: TargetThreadId,
       kind: RespondKind,
@@ -675,7 +675,6 @@ export const threadToolsLayer = ThreadTools.toLayer(
                 })
               : all.filter((thread) => thread.projectId === caller.projectId || startedHere(thread))
 
-          const labels = new Map(allProjects.map((entry) => [entry.id, `${entry.name} (${entry.rootPath})`]))
           const reachable = yield* elsewhere(caller).pipe(Effect.catch(() => Effect.succeed([])))
           const scopedRepository = project === undefined ? undefined : yield* repositoryOf(project)
           const isListed = (entry: (typeof reachable)[number]) => {
@@ -685,12 +684,21 @@ export const threadToolsLayer = ThreadTools.toLayer(
           }
           const others = reachable.filter(isListed)
           const otherProjects = new Map(others.map((entry) => [entry.project.id, entry]))
-          const labelOf = (projectId: string) => {
+          const describeProject = (projectId: string) => {
+            const own = projectsById.get(projectId)
+            if (own !== undefined) return { id: projectId, name: own.name, path: own.rootPath }
             const other = otherProjects.get(projectId)
-            return (
-              labels.get(projectId) ??
-              (other === undefined ? projectId : `${other.project.name} on ${other.machine?.name ?? "another machine"}`)
-            )
+            return {
+              id: projectId,
+              name: other?.project.name,
+              machine: other?.machine ?? "another machine",
+              power: other?.power,
+            }
+          }
+          const projectTable = (projectIds: ReadonlyArray<string>) => {
+            const keys = new Map([...new Set(projectIds)].map((id, index) => [id, `p${index + 1}`]))
+            const table = Object.fromEntries([...keys].map(([id, key]) => [key, describeProject(id)]))
+            return { keys, table }
           }
           const otherBranches = new Map(
             others.length === 0
@@ -701,37 +709,28 @@ export const threadToolsLayer = ThreadTools.toLayer(
           )
           const localIds = new Set(all.map((thread) => thread.id))
 
-          const combined: Array<{ readonly thread: Thread; readonly place: Place }> = [
-            ...local.map((thread): { readonly thread: Thread; readonly place: Place } => ({
-              thread,
-              place:
-                thread.projectId === caller.projectId ? HERE : { here: true, project: labels.get(thread.projectId) },
-            })),
+          const combined = [
+            ...local.map((thread) => ({ thread, branches })),
             ...others
               .filter(({ thread }) => !localIds.has(thread.id))
-              .map(({ thread, machine, power }): { readonly thread: Thread; readonly place: Place } => ({
-                thread,
-                place: { here: false, machine, power },
-              })),
+              .map(({ thread }) => ({ thread, branches: otherBranches })),
           ].filter(({ thread }) => thread.status !== "draft")
 
-          const formatEntry = ({ thread, place }: { readonly thread: Thread; readonly place: Place }) => ({
-            ...listedThread(
+          const formatEntry = (entry: (typeof combined)[number], keys: ReadonlyMap<string, string>) => {
+            const { thread } = entry
+            const { branch, createdBy, ...listed } = listedThread(
               thread,
-              thread.worktreeId && (place.here ? branches : otherBranches).get(thread.worktreeId),
+              thread.worktreeId && entry.branches.get(thread.worktreeId),
               nowMs,
-            ),
-            ...(thread.id === threadId ? { self: true } : {}),
-            ...(place.here
-              ? place.project === undefined
-                ? {}
-                : { projectId: thread.projectId, project: place.project }
-              : {
-                  machine: place.machine ?? "another machine",
-                  ...(place.power === undefined ? {} : { power: place.power }),
-                  ...(isBot ? { project: labelOf(thread.projectId) } : {}),
-                }),
-          })
+            )
+            return {
+              ...listed,
+              ...(thread.projectId === caller.projectId ? {} : { project: keys.get(thread.projectId) }),
+              ...(thread.worktreeId === null ? {} : { branch }),
+              ...(createdBy === "user" ? {} : { createdBy }),
+              ...(thread.id === threadId ? { self: true } : {}),
+            }
+          }
 
           if (summary) {
             const counts = {
@@ -746,7 +745,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
             }
             const byProjectMap = new Map<
               string,
-              { projectId: string; project: string; active: number; running: number; attention: number }
+              { projectId: string; active: number; running: number; attention: number }
             >()
             for (const { thread } of combined) {
               if (thread.status === "archived") {
@@ -764,7 +763,6 @@ export const threadToolsLayer = ThreadTools.toLayer(
               if (thread.settledAt === null) {
                 const entry = byProjectMap.get(thread.projectId) ?? {
                   projectId: thread.projectId,
-                  project: labelOf(thread.projectId),
                   active: 0,
                   running: 0,
                   attention: 0,
@@ -779,14 +777,20 @@ export const threadToolsLayer = ThreadTools.toLayer(
               combined.filter(({ thread }) => isThreadAttention(thread) && thread.id !== threadId),
             )
             const cap = limit ?? DEFAULT_LIST_LIMIT
+            const attention = attentionEntries.slice(0, cap)
+            const { keys, table } = projectTable([
+              ...byProjectMap.keys(),
+              ...attention.map(({ thread }) => thread.projectId),
+            ])
             return JSON.stringify({
+              projects: table,
               total: combined.filter(({ thread }) => thread.status !== "archived").length,
               counts,
-              byProject: [...byProjectMap.values()].toSorted(
-                (a, b) => b.attention - a.attention || b.running - a.running || b.active - a.active,
-              ),
+              byProject: [...byProjectMap.values()]
+                .toSorted((a, b) => b.attention - a.attention || b.running - a.running || b.active - a.active)
+                .map(({ projectId, ...counted }) => ({ project: keys.get(projectId), ...counted })),
               attentionTotal: attentionEntries.length,
-              attention: attentionEntries.slice(0, cap).map(formatEntry),
+              attention: attention.map((entry) => formatEntry(entry, keys)),
             })
           }
 
@@ -810,7 +814,10 @@ export const threadToolsLayer = ThreadTools.toLayer(
                 ? ordered.slice(0, DEFAULT_LIST_LIMIT)
                 : ordered
 
-          return JSON.stringify(capped.map(formatEntry))
+          const { keys, table } = projectTable(
+            capped.flatMap(({ thread }) => (thread.projectId === caller.projectId ? [] : [thread.projectId])),
+          )
+          return JSON.stringify({ projects: table, threads: capped.map((entry) => formatEntry(entry, keys)) })
         }),
       search_threads: ({ query, limit }) =>
         Effect.gen(function* () {
@@ -1107,6 +1114,11 @@ export const threadToolsLayer = ThreadTools.toLayer(
             if (pending === undefined) {
               return yield* Effect.fail({
                 message: `No pending approval ${requestId} on thread ${targetId}. Call read_thread to inspect current pending requests.`,
+              })
+            }
+            if (pending.userOnly) {
+              return yield* Effect.fail({
+                message: `Only the user can answer "${pending.title}". Tell them it is waiting in ${threadMention(targetId)}.`,
               })
             }
             yield* here

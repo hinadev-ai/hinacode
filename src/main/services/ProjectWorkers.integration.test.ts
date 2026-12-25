@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, describe, expect, it as test, layer } from "@effect/vitest"
@@ -6,7 +6,7 @@ import { Deferred, Effect, Fiber, Layer, Queue, Stream } from "effect"
 import { SqlClient } from "effect/sql"
 import { type AgentEvent, unlistedModel } from "../../shared/agent.ts"
 import type { PushEvent } from "../../shared/contract.ts"
-import { type Thread, threadAuthor } from "../../shared/domain.ts"
+import { type Thread, MEMORY_FILE, threadAuthor } from "../../shared/domain.ts"
 import { AgentBinaries } from "../agents/binary.ts"
 import { ClaudeProvider } from "../agents/claude/index.ts"
 import { CodexProvider } from "../agents/codex/index.ts"
@@ -20,10 +20,10 @@ import { GrokProvider } from "../agents/grok/index.ts"
 import type { AgentProvider } from "../agents/provider.ts"
 import { seedThread } from "../db/testing.ts"
 import { makeTestAppLayer } from "../testing.ts"
+import { AgentRunner } from "./AgentRunner.ts"
 import { Events, PushBroadcast, WindowPush } from "./Events.ts"
 import { Projects } from "./Projects.ts"
 import { Threads } from "./Threads.ts"
-import { AgentRunner } from "./AgentRunner.ts"
 import { Environments } from "./Environments.ts"
 import { stopToReport } from "./ProjectWorkers.ts"
 
@@ -140,7 +140,7 @@ layer(appLayer, { excludeTestServices: true })("ProjectWorkers", (it) => {
     }),
   )
 
-  it.effect("tells the project's new conversation after a reset", () =>
+  it.effect("tells the project's new conversation once the old one is archived", () =>
     Effect.gen(function* () {
       const owner = yield* seedBot
       const worker = yield* startWorker(owner)
@@ -149,6 +149,36 @@ layer(appLayer, { excludeTestServices: true })("ProjectWorkers", (it) => {
       const wake = yield* Queue.take(delivered)
       expect(wake.threadId).not.toBe(owner.threadId)
       expect((yield* Threads.use((threads) => threads.get(wake.threadId))).projectId).toBe(owner.projectId)
+    }),
+  )
+
+  it.effect("a reset keeps a project's notes, settings and threads, and their reports still arrive", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const runner = yield* AgentRunner
+      const owner = yield* seedBot
+      const project = yield* Projects.use((projects) => projects.get(owner.projectId))
+      writeFileSync(join(project.rootPath, MEMORY_FILE), "- keep this\n")
+      const worker = yield* startWorker(owner)
+      yield* runner.send(owner.threadId, "old conversation", [])
+      yield* Queue.take(delivered)
+      yield* runner.turnEnded(owner.threadId)
+      const before = yield* threads.get(owner.threadId)
+
+      const { thread, archived } = yield* runner.reset(owner.threadId)
+
+      expect(thread).toMatchObject({ id: before.id, model: before.model, accessMode: before.accessMode })
+      expect(archived?.projectId).toBe(owner.projectId)
+      expect(yield* threads.latestActive(owner.projectId)).toMatchObject({ value: { id: owner.threadId } })
+      expect(yield* Projects.use((projects) => projects.get(owner.projectId))).toStrictEqual(project)
+      expect(readFileSync(join(project.rootPath, MEMORY_FILE), "utf8")).toBe("- keep this\n")
+      expect((yield* threads.get(worker)).ownerProjectId).toBe(owner.projectId)
+
+      yield* runWorker(worker)
+      const wake = yield* Queue.take(delivered)
+      expect(wake.threadId).toBe(owner.threadId)
+      expect(wake.text).toContain(`@thread:${worker}`)
+      expect(wake.text).not.toContain("old conversation")
     }),
   )
 

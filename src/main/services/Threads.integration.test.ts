@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { NodeFileSystem, NodeServices } from "@effect/platform-node"
 import { afterAll, describe, expect, it } from "@effect/vitest"
-import { Context, Deferred, Effect, FileSystem, Fiber, Layer } from "effect"
+import { Context, Deferred, Effect, FileSystem, Fiber, Layer, Option } from "effect"
 import { SqlClient } from "effect/sql"
 import { TestClock } from "effect/testing"
 import * as Db from "../db/client.ts"
@@ -718,6 +718,58 @@ describe("Threads", () => {
         ),
       ),
     ),
+  )
+
+  it.effect("reopening a project's old conversation takes along the secrets a reset kept", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const secrets = yield* Secrets.Secrets
+      const { threadId } = yield* seedThread({ rootPath: "/bot-secrets", kind: "bot" })
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`
+        INSERT INTO message (id, thread_id, role, parts, created_at)
+        VALUES ('bot-secrets-1', ${threadId}, 'user', '[]', '2026-01-01T00:00:00.000Z')
+      `
+      yield* secrets.set(`${Secrets.threadSecretPrefix(threadId)}API_KEY`, "invented")
+      const { archived } = yield* threads.reset(threadId)
+
+      yield* threads.unarchive(archived!.id)
+      expect((yield* threads.get(threadId)).status).toBe("archived")
+      expect(yield* secrets.get(`${Secrets.threadSecretPrefix(archived!.id)}API_KEY`)).toEqual(Option.some("invented"))
+    }).pipe(Effect.provide(threadsLayer)),
+  )
+
+  it.effect("a reset clears why the thread stopped, keeps the number, and gives the archived copy no reason", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { threadId } = yield* seedThread({ rootPath: "/reset-reason" })
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`
+        INSERT INTO message (id, thread_id, role, parts, created_at)
+        VALUES ('reset-reason-1', ${threadId}, 'user', '[]', '2026-01-01T00:00:00.000Z')
+      `
+      yield* threads.update({ id: threadId, status: "running" })
+      const failed = yield* threads.update({ id: threadId, status: "idle", stop: "failed" })
+      const { thread, archived } = yield* threads.reset(threadId)
+      expect(thread.lastStop).toStrictEqual({ seq: failed.lastStop!.seq, reason: null, askedBy: null })
+      expect((yield* threads.get(threadId)).lastStop).toEqual(thread.lastStop)
+      expect((yield* threads.get(archived!.id)).lastStop ?? null).toBeNull()
+      yield* threads.update({ id: threadId, status: "running" })
+      const next = yield* threads.update({ id: threadId, status: "idle" })
+      expect(next.lastStop!.seq).toBeGreaterThan(failed.lastStop!.seq)
+    }).pipe(Effect.provide(threadsLayer)),
+  )
+
+  it.effect("resetting a draft archives nothing and keeps its side chat", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { projectId } = yield* seedThread({ rootPath: "/draft-reset" })
+      const draft = yield* threads.draft({ projectId, title: "draft", provider: "claude", model: "m" })
+      const side = yield* threads.sidechat(draft.id)
+
+      expect(yield* threads.reset(draft.id)).toMatchObject({ archived: null, thread: { status: "draft" } })
+      expect((yield* threads.get(side.id)).sideOf).toBe(draft.id)
+    }).pipe(Effect.provide(threadsLayer)),
   )
 
   it.effect("a draft takes the next place in its project when it is sent", () =>

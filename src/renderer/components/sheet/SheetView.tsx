@@ -4,7 +4,6 @@ import {
   diffCells,
   formatRange,
   parseAddress,
-  parseCellInput,
   parseRange,
   sameCell,
 } from "@hinacode/artifacts/sheet-model"
@@ -49,8 +48,8 @@ import { univerLocale } from "./univerLocale.ts"
 import {
   fromUniverWorkbookData,
   replaceUniverCell,
+  typedUniverCell,
   toUniverWorkbookData,
-  univerContent,
   univerFreeze,
   univerSize,
 } from "./univerWorkbook.ts"
@@ -191,7 +190,12 @@ const syncTabIntoUniver = (sheet: FWorksheet, tab: SheetTab, current: SheetTab |
   if (xSplit !== freeze.xSplit || ySplit !== freeze.ySplit) sheet.setFreeze(freeze)
 }
 
-const readBook = (book: FWorkbook) => fromUniverWorkbookData(book.save(), book.getActiveSheet()?.getSheetId())
+const readBook = (book: FWorkbook) =>
+  fromUniverWorkbookData(
+    book.save(),
+    (sheetId, row, column) => book.getSheetBySheetId(sheetId)?.getRange(row, column).getFormula(),
+    book.getActiveSheet()?.getSheetId(),
+  )
 
 const syncBookIntoUniver = (
   book: FWorkbook,
@@ -410,7 +414,7 @@ function SheetWorkspace({
     const book = handleRef.current?.book
     const range = book?.getSheetBySheetId(tabId)?.getRange(address)
     if (book === undefined || range === undefined) return
-    range.setValue(univerContent(value === "" ? undefined : { input: parseCellInput(value) }))
+    range.setValue(typedUniverCell(value, range.getNumberFormat()))
     setUi(readBookUi(book))
   }
 

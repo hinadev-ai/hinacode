@@ -132,6 +132,7 @@ import {
   ExternalSession,
   NativeSessionId,
   Thread,
+  ThreadReset,
   PlacedDraft,
   Timestamp,
   ThreadSearchHit,
@@ -581,6 +582,7 @@ export const RpcMethods = {
     Schema.Struct({ threadId: Schema.String, messageId: Schema.String, files: RewindFilesMode }),
     RewoundTurn,
   ),
+  "threads.reset": rpc(Schema.Struct({ threadId: Schema.String }), ThreadReset),
   "threads.race": rpc(
     Schema.Struct({
       threadId: Schema.String,
@@ -1231,6 +1233,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "threads.changes": "read",
   "threads.undoTurn": "mutation",
   "threads.rewind": "mutation",
+  "threads.reset": "mutation",
   "threads.race": "mutation",
   "threads.pickRaceWinner": "mutation",
   "threads.fork": "mutation",

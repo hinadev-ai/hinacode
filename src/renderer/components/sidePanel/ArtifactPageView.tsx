@@ -151,7 +151,7 @@ function ArtifactIframeStage({
       {!loaded && (
         <output
           aria-label={m.artifacts_page_loading()}
-          className="pointer-events-none absolute inset-x-0 top-0 z-10 h-0.5 animate-reveal artifact-load-bar"
+          className="pointer-events-none artifact-load-bar absolute inset-x-0 top-0 z-10 h-0.5 animate-reveal"
         />
       )}
       <iframe

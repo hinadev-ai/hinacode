@@ -61,6 +61,7 @@ const ownToolLabels = new Map<string, () => string>([
   ["list_machines", m.tool_own_list_machines],
   ["list_threads", m.tool_own_list_threads],
   ["list_projects", m.tool_own_list_projects],
+  ["create_project", m.tool_own_create_project],
   ["send_to_project", m.tool_own_send_to_project],
   ["read_project_note", m.tool_own_read_project_note],
   ["write_project_note", m.tool_own_write_project_note],

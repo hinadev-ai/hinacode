@@ -602,6 +602,17 @@ const callAsApp = async (runtime: Runtime, name: string, args: Record<string, un
   }
 }
 
+const threadsWithProject = (text: string) => {
+  const { projects, threads } = JSON.parse(text) as {
+    projects: Record<string, { id: string; machine?: unknown }>
+    threads: Array<{ id: string; project?: string; self?: true }>
+  }
+  return threads.map((thread) => ({
+    ...thread,
+    project: thread.project === undefined ? undefined : projects[thread.project],
+  }))
+}
+
 describe("a bot with threads on another machine", () => {
   let bot = ""
   let secondBot = ""
@@ -618,13 +629,13 @@ describe("a bot with threads on another machine", () => {
   })
 
   const listedBy = async (args: Record<string, unknown>) =>
-    JSON.parse((await callAs(desktop, bot, "list_threads", args)).text) as Array<{ id: string; machine?: unknown }>
+    threadsWithProject((await callAs(desktop, bot, "list_threads", args)).text)
 
   test("lists them for every project and for the project of the same repository", async () => {
-    const machine = { id: cloudId, name: "cloud" }
-    expect(await listedBy({ scope: "all" })).toContainEqual(expect.objectContaining({ id: cloudThread, machine }))
+    const project = expect.objectContaining({ id: cloudProject, name: "web", machine: { id: cloudId, name: "cloud" } })
+    expect(await listedBy({ scope: "all" })).toContainEqual(expect.objectContaining({ id: cloudThread, project }))
     expect(await listedBy({ project: desktopProject })).toContainEqual(
-      expect.objectContaining({ id: cloudThread, machine }),
+      expect.objectContaining({ id: cloudThread, project }),
     )
     expect((await listedBy({})).map(({ id }) => id)).not.toContain(cloudThread)
   })
@@ -935,15 +946,15 @@ describe("thread tools across machines", () => {
   test("a cloud thread lists the desktop's threads of the same repository and itself once", async () => {
     const listed = await callAs(cloud, cloudThread, "list_threads")
     expect(listed.isError).toBe(false)
-    const threads = JSON.parse(listed.text) as Array<{ id: string; self?: true; machine?: unknown }>
+    const threads = threadsWithProject(listed.text)
     expect(threads.toSorted((a, b) => a.id.localeCompare(b.id))).toMatchObject(
       [
         { id: cloudThread, self: true },
-        { id: desktopThread, machine: desktopMachine },
+        { id: desktopThread, project: { id: desktopProject, name: "web", machine: desktopMachine } },
       ].toSorted((a, b) => a.id.localeCompare(b.id)),
     )
     expect(threads).toHaveLength(2)
-    expect(threads.find((thread) => thread.id === cloudThread)).not.toHaveProperty("machine")
+    expect(threads.find((thread) => thread.id === cloudThread)?.project).toBeUndefined()
   })
 
   test("a desktop thread waits for an idle cloud thread and reads it", async () => {

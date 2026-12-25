@@ -38,14 +38,14 @@ const forksSessions = {
 
 const changesBotChat: ReadonlySet<ThreadActionName> = new Set(["rename", "fork", "archive", "delete"])
 
-const reset: ThreadAction = { name: "reset", label: copy("bots_reset"), icon: "Refresh", group: 2 }
+const reset: ThreadAction = { name: "reset", label: copy("reset_action"), icon: "Refresh", group: 2 }
 
 export const botChatActions = (thread: Thread, revealable: boolean): readonly ThreadAction[] =>
   thread.status === "archived"
     ? threadActions(thread, revealable)
     : [
         ...threadActions(thread, revealable).filter(({ name }) => !changesBotChat.has(name)),
-        ...(thread.status === "draft" || isThreadBusy(thread.status) ? [] : [reset]),
+        ...(thread.status === "draft" ? [] : [reset]),
       ]
 
 export function threadActions(thread: Thread, revealable: boolean): readonly ThreadAction[] {

@@ -144,7 +144,7 @@ A rewind, a move off a limit and archiving clear only the reason. Who pressed St
 
 A change outside the table is saved and logged as a warning. Refusing it would leave the thread stuck as Running, which is worse for the user than a wrong word.
 
-**Reset.** `/reset` moves the conversation into a new archived thread and keeps the live one. It has no event of its own, because nothing would react to it. For this record it is the user's Stop, if a turn was running, followed by a move to Idle. The reason is cleared, the number stays and keeps growing, and the coordinator is not told. If the reset stopped a turn, reports stay on hold until the user writes, as after any Stop. The archived copy has no reason.
+**Reset.** `/reset` moves the conversation into a new archived thread and keeps the live one. It has no event of its own, because nothing would react to it. For this record it is the user's Stop, if a turn was running, followed by a move to Idle. The reason and the count of failures are cleared, the number stays and keeps growing, and the coordinator is not told. If the reset stopped a turn, reports stay on hold until the user writes, as after any Stop. The archived copy has no reason.
 
 ### Do we need an event bus?
 

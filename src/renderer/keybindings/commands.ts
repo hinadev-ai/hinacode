@@ -11,6 +11,7 @@ import {
   Locale,
   type Project,
 } from "../../shared/domain.ts"
+import { closeWindow } from "../lib/pendingSaves.ts"
 import { registry } from "../lib/registry.ts"
 import { openThreadWindow } from "../lib/threadWindow.ts"
 import { inBrowser } from "../lib/runtime.ts"
@@ -201,7 +202,7 @@ const closePanelTabOrWindow = (ctx: CommandContext) => {
     }
   }
   if (!ctx.fromPalette && closeActiveWorkspaceTab(ctx)) return
-  if (!ctx.fromPalette) window.close()
+  if (!ctx.fromPalette) void closeWindow()
 }
 
 const reopenTabOrPanel = (ctx: CommandContext) => {
