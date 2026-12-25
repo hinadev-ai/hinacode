@@ -2,7 +2,7 @@
 
 Date: 2026-12-25
 
-Status: design. Nothing here is built. Line numbers are from 21ec6de4e.
+Status: accepted. The first three steps of the plan are being built. Line numbers are from 09c36e845.
 
 ## Problem
 
@@ -27,18 +27,18 @@ Both come from the same gap. A thread's row says that it is idle, but not why. E
 
 | Change                                             | Where                                             | Announced                           | Pushed        |
 | -------------------------------------------------- | ------------------------------------------------- | ----------------------------------- | ------------- |
-| Turn starts from a message                         | `AgentRunner.ts:1487`                             | yes, before the transaction commits | by the caller |
-| Turn starts from the agent's own wake              | `AgentRunner.ts:2033`                             | yes                                 | yes           |
-| Turn completes, fails, hits a limit, asks, resumes | `turnState.ts:27-45` through `AgentRunner.ts:924` | yes                                 | yes           |
-| Turn ends without a final event, or on quit        | `AgentRunner.ts:1107-1112`                        | yes                                 | yes           |
-| Crash, seen at the next start                      | `Threads.ts:1404`, called at `AgentRunner.ts:621` | **no**                              | **no**        |
-| A limit is lifted by changing account              | `AgentRunner.ts:1825`                             | yes                                 | yes           |
-| A limit is lifted by changing agent                | `Threads.ts:798`                                  | yes                                 | by the caller |
-| Rewind                                             | `Threads.ts:1027-1128`                            | yes                                 | by the caller |
-| Draft becomes a thread                             | `Threads.ts:600`                                  | **no**                              | by the caller |
-| Archive                                            | `Threads.ts:1189`                                 | **no**                              | by the caller |
-| Unarchive                                          | `Threads.ts:1273`                                 | yes                                 | by the caller |
-| Settle and reopen (`settled_at`, not status)       | `Threads.ts:802`                                  | yes                                 | by the caller |
+| Turn starts from a message                         | `AgentRunner.ts:1491`                             | yes, before the transaction commits | by the caller |
+| Turn starts from the agent's own wake              | `AgentRunner.ts:2037`                             | yes                                 | yes           |
+| Turn completes, fails, hits a limit, asks, resumes | `turnState.ts:27-45` through `AgentRunner.ts:928` | yes                                 | yes           |
+| Turn ends without a final event, or on quit        | `AgentRunner.ts:1111-1116`                        | yes                                 | yes           |
+| Crash, seen at the next start                      | `Threads.ts:1414`, called at `AgentRunner.ts:625` | **no**                              | **no**        |
+| A limit is lifted by changing account              | `AgentRunner.ts:1829`                             | yes                                 | yes           |
+| A limit is lifted by changing agent                | `Threads.ts:801`                                  | yes                                 | by the caller |
+| Rewind                                             | `Threads.ts:1037-1138`                            | yes                                 | by the caller |
+| Draft becomes a thread                             | `Threads.ts:603`                                  | **no**                              | by the caller |
+| Archive                                            | `Threads.ts:1199`                                 | **no**                              | by the caller |
+| Unarchive                                          | `Threads.ts:1283`                                 | yes                                 | by the caller |
+| Settle and reopen (`settled_at`, not status)       | `Threads.ts:805`                                  | yes                                 | by the caller |
 
 About 30 places push `thread.updated` by hand after a write.
 
@@ -47,12 +47,12 @@ About 30 places push `thread.updated` by hand after a write.
 | Reaction                             | Where                                | Reads                                                         |
 | ------------------------------------ | ------------------------------------ | ------------------------------------------------------------- |
 | Tell the coordinator                 | `ProjectWorkers.ts:111-115`          | `Threads.writes`, pushes from other machines, a map in memory |
-| Desktop notification and unread mark | `threadNotifications.ts:137`, `:166` | `turn_completed`, `turn_failed` and similar transcript events |
+| Desktop notification and unread mark | `threadNotifications.ts:140`, `:171` | `turn_completed`, `turn_failed` and similar transcript events |
 | Phone notification and unread mark   | `notifier.tsx:49`, `:76`             | the same transcript events                                    |
 | `hinacode` CLI exit code             | `outcome.ts:15`                      | the same transcript events                                    |
 | Sidebar, Needs you, tray, dock badge | `threadStatus.ts:38`, `:51`, `:79`   | the row, plus the unread mark each device keeps for itself    |
 | Pull request watcher                 | `PullRequestWatcher.ts:17`, `:40`    | the row, once a minute                                        |
-| Resume at reset, scheduled messages  | `AgentRunner.ts:2014`                | `Threads.writes` as a timer hint, then the rows               |
+| Resume at reset, scheduled messages  | `AgentRunner.ts:2018`                | `Threads.writes` as a timer hint, then the rows               |
 | Auto-settle and archive              | `Settle.ts:37-54`                    | the rows, in a sweep                                          |
 | Routines                             | `Routines.ts:411`                    | the row, when the next run is due                             |
 
@@ -66,14 +66,14 @@ The readers of the row are correct after a restart. The readers of events are no
 | Quit or crash after a stop, before the report                                                | lost                 | The report waits in memory for the coordinator's turn to end (`:88`). Nothing looks again at start   |
 | Agent dies while it waits for an answer                                                      | lost                 | Only a change from `running` counts (`:114`)                                                         |
 | Failed turn                                                                                  | wrong text           | `turn_failed` and `turn_completed` both become `idle` (`turnState.ts:37-39`)                         |
-| User stops a thread on another machine                                                       | reported             | `wasInterrupted` is asked only for local threads (`:81`)                                             |
-| User stops a thread, HinaCode restarts, the project is resumed                               | reported             | `wasInterrupted` is a set in memory (`AgentRunner.ts:595`)                                           |
+| User stops a thread on another machine                                                       | reported             | `wasInterrupted` is asked only for local threads (`ProjectWorkers.ts:81`)                            |
+| User stops a thread, HinaCode restarts, the project is resumed                               | reported             | `wasInterrupted` is a set in memory (`AgentRunner.ts:599`)                                           |
 | Crash between Stop and the end of the turn                                                   | shown as Interrupted | The press is not saved, so the next start cannot tell                                                |
 | User stops the coordinator while threads work                                                | it starts again      | Its status is `idle`, so the next report opens a new turn                                            |
-| A stop already told, then a message is scheduled on that thread, then its machine reconnects | doubled              | The message id holds `updatedAt` (`:97`), which most writes move                                     |
+| A stop already told, then a message is scheduled on that thread, then its machine reconnects | doubled              | The message id holds `updatedAt` (`ProjectWorkers.ts:97`), which most writes move                    |
 | Phone or window was away when a turn failed                                                  | devices disagree     | The unread mark comes from an event that device never got                                            |
 
-A quit closes the reports before it cuts the turns, so nothing goes out on the way down. When another machine goes away its threads keep running. On reconnect its list is read again (`:151`). That finds a stop only if the thread was last seen running, or if the stop is newer than the coordinator's last change. It never finds an interrupted thread.
+A quit closes the reports before it cuts the turns, so nothing goes out on the way down. When another machine goes away its threads keep running. On reconnect its list is read again (`ProjectWorkers.ts:151`). That finds a stop only if the thread was last seen running, or if the stop is newer than the coordinator's last change. It never finds an interrupted thread.
 
 ## Design
 
@@ -215,6 +215,10 @@ At the limit only failing checks go quiet. A review, a comment or a conflict sti
 
 The user is told without a new push event. `thread.pullRequests` already carries the watch. Windows and phones notify when `ci.failed` reaches 3, and `threadStatus.ts` puts the thread under Needs you for as long as it is there. A missed notification therefore still leaves the row.
 
+### When a watch ends
+
+A watch also ends after 25 wakes, or after the pull request could not be read 15 times in a row. Today only the thread is told. The user now gets a notification with the reason too. A merged or closed pull request ends the watch without one, and so does **Stop watching**.
+
 ## Compatibility
 
 - **Older phone or desktop.** Unknown fields are dropped when a thread or watch is decoded. At the CI limit it shows failing checks as today, but no count, notification or **Keep trying**. Writing to the thread works.
@@ -223,7 +227,7 @@ The user is told without a new push event. `thread.pullRequests` already carries
 - **Newer machine, older coordinator.** As today.
 - **Calls from another machine.** `threads.interrupt`, `send`, `steer`, `queue` and `continue` gain an optional `by`. Without it the call counts as the user's. An older coordinator can therefore still restart a stopped thread on a newer machine, or reset its CI count, until it is updated.
 - **Message format.** One line per thread, in today's format, under a `bot-worker-` id. `MessageList.tsx:291` learns to read several lines and the new words. An older window shows the text as it is.
-- **Migration.** Two, both additive: the `thread` columns, then `worker_report`. Existing threads have no reason, so an update reports nothing from the past. The CI count needs none. #1394 has since taken 73 and #1391 adds one too, so numbers are picked at merge.
+- **Migration.** Two, both additive: the `thread` columns, then `worker_report`. Existing threads have no reason, so an update reports nothing from the past. The CI count needs none. Numbers are picked at merge, because other open pull requests add migrations too.
 
 ## Model
 
@@ -244,6 +248,13 @@ It leaves out archiving, reopening, queued messages, a Stop pressed while a turn
 
 To keep code and model together, `threadLifecycle.test.ts` reads the `Transitions` set from `ThreadLifecycle.tla` and compares it with the table in `threadLifecycle.ts`. The counterexamples become integration tests with the same steps. A change to either protocol changes its spec in the same pull request, as `specs/README.md` already asks.
 
+## Open questions
+
+The user has not decided these. Step 4 of the plan waits for both, and the first three steps depend on neither.
+
+1. **May a coordinator continue interrupted threads by itself after a restart?** Its instructions already allow it (`projectInstructions.ts:126`), so once it hears about them, work can resume without a click. This design assumes yes.
+2. **Does Stop on the coordinator hold reports until the user writes to it?** This design and `ThreadReports.tla` assume yes. The catch is that a forgotten Stop keeps the project quiet.
+
 ## Plan
 
 Sizes are lines with tests.
@@ -259,7 +270,7 @@ Sizes are lines with tests.
 
 Number 1 adds this line to `projectInstructions.ts:51-64`: "Say what you did not check and why, so the coordinator does not take it as verified."
 
-Number 4 also changes the coordinator's instructions, which today promise a message only for finished, waiting and limited threads (`:102`).
+Number 4 also changes the coordinator's instructions, which today promise a message only for finished, waiting and limited threads (`:103`).
 
 ## Out of scope
 
@@ -267,7 +278,6 @@ Number 4 also changes the coordinator's instructions, which today promise a mess
 - Resuming threads after a restart without the coordinator or the user.
 - Events for routines. They need the status when the next run is due, and read it then.
 - Rerunning cancelled jobs from HinaCode itself.
-- Telling the user when a watch ends for another reason, such as 25 wakes or a pull request that cannot be read.
 - A limit the user can set. It is a constant until someone needs another number.
 
 ## Verification
