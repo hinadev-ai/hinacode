@@ -282,7 +282,8 @@ const make = (options: BotConnectorsOptions) =>
 
     const recordRequest = (row: ConnectorRow, threadId: string, inbound: Inbound) =>
       Effect.gen(function* () {
-        const messageId = yield* userMessageId
+        const agentsShareAccount = row.config.kind === "github" || row.config.kind === "linear"
+        const messageId = agentsShareAccount ? randomUUID() : yield* userMessageId
         yield* sql`INSERT INTO bot_request ${sql.insert({
           messageId,
           connectorId: row.id,
