@@ -169,9 +169,14 @@ interface QueueOptions {
   readonly when?: Effect.Effect<boolean, PersistenceError> | undefined
 }
 
+interface StopPress {
+  readonly by: string
+  readonly at: number
+}
+
 interface PendingSend {
   readonly stop: Deferred.Deferred<void>
-  askedBy?: string
+  pressed?: StopPress
   queuedBehind?: boolean
 }
 
@@ -1100,11 +1105,13 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         if (finishing) return "finished" as const
         if (provider.steer === undefined || !(yield* when)) return false
-        if (!waitsOnUser(thread.id)) {
+        const stopping = Deferred.isDoneUnsafe(stop)
+        if (!stopping && !waitsOnUser(thread.id)) {
           return (yield* steerTurn(text, attachments, priority, messageId)) ? true : ("refused" as const)
         }
         const { queue } = yield* threads.get(thread.id)
-        yield* updateThread({ id: thread.id, queue: [...queue, { id: messageId, text, attachments, steer: true }] })
+        const held = { id: messageId, text, attachments, ...(!stopping && { steer: true as const }) }
+        yield* updateThread({ id: thread.id, queue: [...queue, held] })
         return true
       }).pipe(exclusive(thread.id))
 
@@ -1156,6 +1163,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         if (provider.steer === undefined) return false
         yield* deltas.flush
+        if (Deferred.isDoneUnsafe(stop)) return false
         const accepted = yield* provider.steer(
           thread.id,
           expandDocumentCommand(expandArtifactSkill(text)),
@@ -1509,8 +1517,8 @@ const make = Effect.gen(function* () {
       yield* naming.nameFromPrompt(thread, prompt, links.length === 0 ? "titleAndBranch" : "title")
     }).pipe(Effect.catch((error) => Effect.logWarning("thread naming failed", error)))
 
-  const saveStop = (threadId: string, by: string) =>
-    threads.askStop(threadId, by).pipe(
+  const saveStop = (threadId: string, press: StopPress) =>
+    threads.askStop(threadId, press.by, press.at).pipe(
       Effect.andThen(announce(threadId)),
       Effect.catch((error) => Effect.logWarning("could not save a pressed Stop", threadId, error)),
     )
@@ -1644,9 +1652,9 @@ const make = Effect.gen(function* () {
         if (admitted === null) return false
         const { thread: currentThread, environment, agentPrompt, turn } = admitted
         activeTurns.set(threadId, turn)
-        const stoppedBy = pendingSends.get(threadId)?.askedBy
+        const pressed = pendingSends.get(threadId)?.pressed
         pendingSends.delete(threadId)
-        if (stoppedBy !== undefined) yield* saveStop(threadId, stoppedBy)
+        if (pressed !== undefined) yield* saveStop(threadId, pressed)
         if (options.scheduledId !== undefined) pendingScheduledSends.delete(options.scheduledId)
         yield* FiberMap.run(turns, threadId, turn.run(agentPrompt, attachments, environment))
         if (
@@ -1670,9 +1678,9 @@ const make = Effect.gen(function* () {
 
   const releaseSend = (threadId: string, pending: PendingSend, started: boolean) =>
     Effect.gen(function* () {
-      if (!started && pending.askedBy !== undefined) {
+      if (!started && pending.pressed !== undefined) {
         yield* threads
-          .stopBeforeStart(threadId, pending.askedBy)
+          .stopBeforeStart(threadId, pending.pressed.by, pending.pressed.at)
           .pipe(Effect.catch((error) => Effect.logWarning("could not save a pressed Stop", threadId, error)))
         yield* announce(threadId)
       }
@@ -1702,7 +1710,7 @@ const make = Effect.gen(function* () {
           if (options.scheduledId !== undefined) pendingScheduledSends.delete(options.scheduledId)
           if (started) return
           busyThreads.delete(threadId)
-          if (pending.queuedBehind === true && pending.askedBy === undefined) yield* startNextQueued(threadId)
+          if (pending.queuedBehind === true && pending.pressed === undefined) yield* startNextQueued(threadId)
         })
       return yield* unlessStopped(stop, options.beforeStart ?? Effect.void).pipe(
         Effect.andThen(restoredWorkspace(threadId)),
@@ -2510,12 +2518,13 @@ const make = Effect.gen(function* () {
 
   const interrupt = (threadId: string, by = "user") =>
     Effect.gen(function* () {
+      const press = { by, at: Date.parse(yield* nowIso) }
       const starting = pendingSends.get(threadId)
       const running = activeTurns.get(threadId)
       if (running !== undefined) {
         yield* Deferred.succeed(running.stop, undefined)
-        yield* saveStop(threadId, by)
-      } else if (starting !== undefined) starting.askedBy = by === "user" ? by : (starting.askedBy ?? by)
+        yield* saveStop(threadId, press)
+      } else if (starting !== undefined && (by === "user" || starting.pressed === undefined)) starting.pressed = press
       yield* stopBackgroundWork(threadId)
       const turn = activeTurns.get(threadId)
       if (turn !== undefined) return yield* turn.interrupt()

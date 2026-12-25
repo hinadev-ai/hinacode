@@ -187,8 +187,8 @@ export class Threads extends Context.Service<
     readonly create: (
       input: CreateThread,
     ) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError | WorktreesChangingError>
-    readonly askStop: (id: string, by: string) => Effect.Effect<void, PersistenceError>
-    readonly stopBeforeStart: (id: string, by: string) => Effect.Effect<void, PersistenceError>
+    readonly askStop: (id: string, by: string, pressedAt?: number) => Effect.Effect<void, PersistenceError>
+    readonly stopBeforeStart: (id: string, by: string, pressedAt?: number) => Effect.Effect<void, PersistenceError>
     readonly liftStop: (id: string) => Effect.Effect<void, PersistenceError>
     readonly forgetFailures: (id: string) => Effect.Effect<void, PersistenceError>
     readonly update: (input: UpdateThread) => Effect.Effect<Thread, PersistenceError | NotFoundError>
@@ -838,13 +838,13 @@ const make = Effect.gen(function* () {
 
   const encodeLastStop = (lastStop: LastStop | null | undefined) => (lastStop ? JSON.stringify(lastStop) : null)
 
-  const askStop = (id: string, by: string) =>
+  const askStop = (id: string, by: string, pressedAt?: number) =>
     Effect.flatMap(
       nowIso,
       (now) => sql`
       UPDATE thread
       SET last_stop = json_set(coalesce(last_stop, '{"seq":0,"reason":null,"askedBy":null}'),
-        '$.askedBy', ${by}, '$.askedAt', CAST(${Date.parse(now)} AS INTEGER))
+        '$.askedBy', ${by}, '$.askedAt', CAST(${pressedAt ?? Date.parse(now)} AS INTEGER))
       WHERE id = ${id} AND status IN ('running', 'awaiting_approval')
         AND (json_extract(last_stop, '$.askedBy') IS NULL OR ${by} = 'user')
     `,
@@ -876,14 +876,15 @@ const make = Effect.gen(function* () {
       Effect.mapError(persistence("threads.forgetFailures")),
     )
 
-  const stopBeforeStart = (id: string, by: string) =>
+  const stopBeforeStart = (id: string, by: string, pressedAt?: number) =>
     Effect.flatMap(
       nowIso,
       (now) => sql`
       UPDATE thread
       SET last_stop = json_set(coalesce(last_stop, '{"seq":0,"reason":null,"askedBy":null}'),
-        '$.askedBy', ${by}, '$.askedAt', CAST(${Date.parse(now)} AS INTEGER))
+        '$.askedBy', ${by}, '$.askedAt', CAST(${pressedAt ?? Date.parse(now)} AS INTEGER))
       WHERE id = ${id} AND status NOT IN ('running', 'awaiting_approval', 'archived')
+        AND (json_extract(last_stop, '$.askedBy') IS NOT 'user' OR ${by} = 'user')
     `,
     ).pipe(Effect.asVoid, Effect.mapError(persistence("threads.stopBeforeStart")))
 

@@ -445,12 +445,15 @@ layer(appAt(join(base, "hinacode.sqlite")), { excludeTestServices: true })("thre
       const first = yield* Effect.forkChild(deliver(message))
       yield* Deferred.await(starting)
       yield* pressStop(threadId)
+      const pressedBy = Date.parse(yield* nowIso)
+      yield* Effect.sleep("20 millis")
       yield* Deferred.succeed(go, undefined)
       expect(yield* Fiber.join(first)).toBe("AgentError")
       spy.mockRestore()
       yield* untilIdle(threadId)
       expect(yield* prompts(threadId)).toEqual([])
       expect(yield* lastStop(threadId)).toMatchObject({ askedBy: "user" })
+      expect((yield* lastStop(threadId))?.askedAt).toBeLessThanOrEqual(pressedBy)
 
       expect(yield* deliver(message)).toBe("ThreadStoppedError")
       const stop = pressedStop(yield* threads.get(threadId))
@@ -558,24 +561,31 @@ layer(appAt(join(base, "hinacode.sqlite")), { excludeTestServices: true })("thre
     }),
   )
 
-  it.effect("keeps a message the user writes while the stopped turn is still ending", () =>
-    Effect.gen(function* () {
-      const threadId = yield* newThread
-      const threads = yield* Threads
-      yield* deliver({ id: "stop-ending-1", threadId, text: KEEP_WORKING })
-      const stopped = yield* Deferred.make<void>()
-      const go = yield* Deferred.make<void>()
-      slowStops.set(threadId, Effect.andThen(Deferred.succeed(stopped, undefined), Deferred.await(go)))
-      const pressing = yield* Effect.forkChild(pressStop(threadId))
-      yield* Deferred.await(stopped)
-      expect(yield* deliver({ id: "stop-ending-2", threadId, text: "Do this instead" })).toBe("accepted")
-      const seen = pressedStop(yield* threads.get(threadId))
-      yield* Deferred.succeed(go, undefined)
-      yield* Fiber.join(pressing)
-      yield* untilIdle(threadId)
-      expect((yield* threads.get(threadId)).queue.map(({ id }) => id)).toEqual(["stop-ending-2"])
-      expect(yield* deliver({ id: "stop-ending-3", threadId, text: "Saw the press", stop: seen })).toBe("accepted")
-    }),
+  it.effect.each([false, true])(
+    "queues a message the user writes while the stopped turn is ending, steer: %s",
+    (steer) =>
+      Effect.gen(function* () {
+        const threadId = yield* newThread
+        const threads = yield* Threads
+        yield* deliver({ id: `stop-ending-1-${steer}`, threadId, text: KEEP_WORKING })
+        const stopped = yield* Deferred.make<void>()
+        const go = yield* Deferred.make<void>()
+        slowStops.set(threadId, Effect.andThen(Deferred.succeed(stopped, undefined), Deferred.await(go)))
+        const pressing = yield* Effect.forkChild(pressStop(threadId))
+        yield* Deferred.await(stopped)
+        expect(yield* deliver({ id: `stop-ending-2-${steer}`, threadId, text: "Do this instead", steer })).toBe(
+          "accepted",
+        )
+        const seen = pressedStop(yield* threads.get(threadId))
+        yield* Deferred.succeed(go, undefined)
+        yield* Fiber.join(pressing)
+        yield* untilIdle(threadId)
+        expect((yield* threads.get(threadId)).queue.map(({ id }) => id)).toEqual([`stop-ending-2-${steer}`])
+        expect(yield* prompts(threadId)).toEqual([KEEP_WORKING])
+        expect(yield* deliver({ id: `stop-ending-3-${steer}`, threadId, text: "Saw the press", stop: seen })).toBe(
+          "accepted",
+        )
+      }),
   )
 
   it.effect("accepts a message that saw the Stop after the agent opened and ended a turn by itself", () =>

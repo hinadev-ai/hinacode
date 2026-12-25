@@ -174,6 +174,20 @@ describe("Threads", () => {
     }).pipe(Effect.provide(threadsLayer)),
   )
 
+  it.effect("an agent's Stop before a start does not replace the user's", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { threadId } = yield* seedThread({ rootPath: "/stop-before-start" })
+      yield* threads.stopBeforeStart(threadId, "thread:early")
+      expect((yield* threads.get(threadId)).lastStop).toMatchObject({ askedBy: "thread:early" })
+      yield* threads.stopBeforeStart(threadId, "user")
+      const pressed = (yield* threads.get(threadId)).lastStop
+      yield* threads.stopBeforeStart(threadId, "thread:late")
+      expect((yield* threads.get(threadId)).lastStop).toEqual(pressed)
+      expect(pressed).toMatchObject({ askedBy: "user" })
+    }).pipe(Effect.provide(threadsLayer)),
+  )
+
   it.effect("keeps a Stop that lands during another change to the thread", () =>
     Effect.gen(function* () {
       const threads = yield* Threads
