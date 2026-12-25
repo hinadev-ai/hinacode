@@ -58,6 +58,12 @@ const sessionEffects = (state: TurnState, event: AgentEvent): ReadonlyArray<Turn
   return []
 }
 
+export const concernsWaiting = (event: AgentEvent) =>
+  event.type === "approval_requested" ||
+  event.type === "question_requested" ||
+  event.type === "secret_requested" ||
+  releasesUser(event)
+
 const releasesUser = (event: AgentEvent) =>
   event.type === "approval_resolved" || event.type === "question_resolved" || event.type === "secret_resolved"
 

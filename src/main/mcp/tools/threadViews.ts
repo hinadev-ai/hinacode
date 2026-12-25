@@ -220,6 +220,7 @@ export const listedThread = (thread: Thread, branch: string | null | undefined, 
 const renderApproval = (request: ApprovalRequest): ReadonlyArray<string> => [
   `- approval: ${request.title} (request_id: ${request.id})`,
   ...(request.detail.trim() === "" ? [] : [`  detail: ${request.detail}`]),
+  ...(request.userOnly ? ["  user_only: true (only the user can answer this, in the thread)"] : []),
   ...(request.sessionScope === undefined
     ? []
     : [

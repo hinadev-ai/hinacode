@@ -568,6 +568,9 @@ export const isThreadPutAway = (thread: {
 export const AccessMode = Schema.Literals(["supervised", "auto", "full"])
 export type AccessMode = typeof AccessMode.Type
 
+export const narrowerAccess = (a: AccessMode, b: AccessMode) =>
+  AccessMode.literals.indexOf(a) < AccessMode.literals.indexOf(b) ? a : b
+
 export const ToolCallStatus = Schema.Literals(["running", "done", "error"])
 export type ToolCallStatus = typeof ToolCallStatus.Type
 

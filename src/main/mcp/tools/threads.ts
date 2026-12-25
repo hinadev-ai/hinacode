@@ -267,7 +267,7 @@ export const ThreadTools = Toolkit.make(
   }),
   McpTool.make("respond_to_thread", {
     description:
-      "Answer a pending approval or question on another thread. Call `read_thread` first to inspect the exact `request_id`, approval details, or question `question_id` and options. Cannot answer secret requests: escalate those to the user instead.",
+      "Answer a pending approval or question on another thread. Call `read_thread` first to inspect the exact `request_id`, approval details, or question `question_id` and options. Cannot answer secret requests, or approvals marked `user_only`: escalate those to the user instead.",
     parameters: Schema.Struct({
       threadId: TargetThreadId,
       kind: RespondKind,
@@ -1067,6 +1067,11 @@ export const threadToolsLayer = ThreadTools.toLayer(
             if (pending === undefined) {
               return yield* Effect.fail({
                 message: `No pending approval ${requestId} on thread ${targetId}. Call read_thread to inspect current pending requests.`,
+              })
+            }
+            if (pending.userOnly) {
+              return yield* Effect.fail({
+                message: `Only the user can answer "${pending.title}". Tell them it is waiting in ${threadMention(targetId)}.`,
               })
             }
             yield* here
