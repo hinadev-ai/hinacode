@@ -2210,13 +2210,12 @@ const make = Effect.gen(function* () {
   const interrupt = (threadId: string, by = "user") =>
     Effect.gen(function* () {
       if (activeTurns.has(threadId)) yield* saveStop(threadId, by)
+      else if (pendingSends.has(threadId)) pendingStops.set(threadId, by)
       yield* stopBackgroundWork(threadId)
       const turn = activeTurns.get(threadId)
       if (turn !== undefined) return yield* turn.interrupt()
       const pending = pendingSends.get(threadId)
-      if (pending === undefined) return
-      pendingStops.set(threadId, by)
-      yield* Deferred.succeed(pending, undefined)
+      if (pending !== undefined) yield* Deferred.succeed(pending, undefined)
     })
 
   const abort = (threadId: string, message: string) =>
