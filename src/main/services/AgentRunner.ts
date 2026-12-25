@@ -136,6 +136,7 @@ import { Worktrees } from "./Worktrees.ts"
 import { AgentAccounts } from "./AgentAccounts.ts"
 import { type ActiveWorkspace, makeActiveWorkspace } from "./workspace.ts"
 import { concernsWaiting, initialTurnState, step, type TurnEffect } from "./turnState.ts"
+import { inCloudSandbox } from "./sandboxes/inCloudSandbox.ts"
 
 const PERSIST_INTERVAL_MS = 500
 const RUN_AGENT_WAIT = Duration.minutes(4)
@@ -530,10 +531,10 @@ const make = Effect.gen(function* () {
       return project.kind === "bot" ? { role: "thread" as const, project } : null
     }).pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
 
-  const inCloudSandbox = Boolean(process.env["BOAT_ID"])
+  const isSandboxed = inCloudSandbox()
 
   const hasCloudSandboxes = Effect.gen(function* () {
-    if (Boolean(process.env["BOAT_API_KEY"]) || inCloudSandbox) return true
+    if (process.env["BOAT_API_KEY"] || process.env["BOAT_ID"]) return true
     const stored = yield* secrets.get(BOAT_API_KEY_SECRET).pipe(Effect.orElseSucceed(() => Option.none<string>()))
     return Option.isSome(stored) && stored.value.length > 0
   })
@@ -545,10 +546,10 @@ const make = Effect.gen(function* () {
       const owner = yield* owningProject(thread)
       if (owner === null) {
         const portable = thread.projectBrief ?? null
-        return portable === null ? null : { role: "thread", brief: portable, inCloudSandbox }
+        return portable === null ? null : { role: "thread", brief: portable, inCloudSandbox: isSandboxed }
       }
       const brief = yield* projectBrief(owner.project)
-      if (owner.role === "thread") return { role: "thread", brief, inCloudSandbox }
+      if (owner.role === "thread") return { role: "thread", brief, inCloudSandbox: isSandboxed }
       const [all, sandboxesEnabled] = yield* Effect.all([projects.listWithRepositories, hasCloudSandboxes])
       return {
         role: "coordinator",

@@ -53,7 +53,7 @@ This thread belongs to the user's project ${brief.name}. The project's coordinat
 
 - Execute the exact task you were given. When you finish, end with a concise handoff: what changed (files, commit hash, and branch if pushed), how you verified it (commands and observed output), any pull request URL, and anything still open.${inCloudSandbox ? " The coordinator reads your last message even after this cloud sandbox goes to sleep." : ""}${
   inCloudSandbox
-    ? "\n- Because you run on a cloud sandbox (boat.dev), commit and push your work to a branch before ending your turn so nothing is stranded when the sandbox stops on idle."
+    ? "\n- Because you run on a cloud sandbox, commit and push your work to a branch before ending your turn so nothing is stranded when the sandbox stops on idle."
     : ""
 }
 - When required context or access is missing, state exactly what is missing and stop. Do not guess.
