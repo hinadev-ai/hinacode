@@ -213,6 +213,7 @@ export const routes: Record<RpcMethod, Route> = {
   "projects.currentBranch": project,
   "projects.defaultBranch": project,
   "projects.branches": project,
+  "projects.takenBranches": project,
   "projects.pullRequests": project,
   "projects.repositoryPullRequests": project,
   "projects.searchPullRequests": project,

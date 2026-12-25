@@ -10,7 +10,7 @@ import { Context, Deferred, Effect, Fiber, Layer, ManagedRuntime, PubSub, Schedu
 import { SqlClient } from "effect/sql"
 import { TestClock } from "effect/testing"
 import type { PushEvent } from "../../shared/contract.ts"
-import type { Thread, Worktree } from "../../shared/domain.ts"
+import type { CheckoutTarget, Thread, Worktree } from "../../shared/domain.ts"
 import * as Db from "../db/client.ts"
 import * as AgentAccounts from "./AgentAccounts.ts"
 import { Events } from "./Events.ts"
@@ -1579,6 +1579,210 @@ describe("project root checkout", () => {
         )
         expect(switched._tag).toBe("Failure")
         expect(git(root, "rev-parse", "--abbrev-ref", "HEAD").trim()).toBe("main")
+      }),
+    ),
+  )
+})
+
+const commitFile = (cwd: string, name: string, content: string) => {
+  writeFileSync(join(cwd, name), content)
+  git(cwd, "add", name)
+  commit(cwd, `write ${name}`)
+}
+
+const startOn = (projectId: string, target: CheckoutTarget) =>
+  Effect.gen(function* () {
+    const { id } = yield* createThread(projectId, "root")
+    const { thread } = yield* Threads.use((threads) => threads.prepareWorkspace(id, { mode: "local", target }))
+    return { thread, worktree: thread.worktreeId === null ? null : yield* worktreeOf(thread.worktreeId) }
+  })
+
+const startOnBranch = (projectId: string, ref: string) => startOn(projectId, { _tag: "branch", ref })
+
+const addWorktree = (root: string, branch: string, folder = "elsewhere") => {
+  const parent = join(realpathSync(dirname(root)), folder)
+  mkdirSync(parent, { recursive: true })
+  writeFileSync(join(parent, "neighbour.txt"), "")
+  git(root, "worktree", "add", "-q", "-b", branch, join(parent, "checkout"))
+  return join(parent, "checkout")
+}
+
+const headOfRoot = (root: string) => git(root, "branch", "--show-current").trim()
+
+describe("picking a branch that another worktree has checked out", () => {
+  it.live("works in that worktree, with its uncommitted changes, and leaves the root alone", () =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const holder = yield* worktreeOf((yield* createThread(projectId, "first", "feat/taken")).worktreeId)
+        yield* waitUntilSetUp(holder.id)
+        writeFileSync(join(holder.path, "draft.txt"), "wip")
+        writeFileSync(join(root, "root-draft.txt"), "wip")
+
+        const { worktree } = yield* startOnBranch(projectId, "feat/taken")
+
+        expect(worktree?.id).toBe(holder.id)
+        expect(readFileSync(join(holder.path, "draft.txt"), "utf8")).toBe("wip")
+        expect(headOfRoot(root)).toBe("main")
+        expect(git(root, "status", "--porcelain").trim()).toBe("?? root-draft.txt")
+      }),
+    ),
+  )
+
+  it.live("goes there while threads run in the root and in the worktree", () =>
+    withRepo(({ projectId }) =>
+      Effect.gen(function* () {
+        const first = yield* createThread(projectId, "first", "feat/taken")
+        const busy = yield* createThread(projectId, "busy")
+        for (const { id } of [first, busy]) {
+          yield* Threads.use((threads) => threads.update({ id, status: "running" }))
+        }
+        expect((yield* startOnBranch(projectId, "feat/taken")).worktree?.id).toBe(first.worktreeId)
+      }),
+    ),
+  )
+
+  it.live("records the branch the worktree really has when it moved off the one HinaCode created", () =>
+    withRepo(({ projectId }) =>
+      Effect.gen(function* () {
+        const holder = yield* worktreeOf((yield* createThread(projectId, "first", "feat/before")).worktreeId)
+        git(holder.path, "switch", "-q", "-c", "feat/after")
+        const { worktree } = yield* startOnBranch(projectId, "feat/after")
+        expect(worktree).toMatchObject({ id: holder.id, branch: "feat/after" })
+      }),
+    ),
+  )
+
+  it.live("works in a worktree the user made, and never deletes it from disk", () =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const path = addWorktree(root, "feat/by-hand")
+        const { thread, worktree } = yield* startOnBranch(projectId, "feat/by-hand")
+        expect(worktree).toMatchObject({ path, branch: "feat/by-hand", status: "ready" })
+
+        yield* archiveRemovingWorktree(thread.id, { discardChanges: true })
+        expect((yield* worktreeOf(thread.worktreeId)).status).toBe("ready")
+        yield* Worktrees.use((worktrees) => worktrees.remove(worktree!.id, "force"))
+        expect((yield* worktreeOf(thread.worktreeId)).status).toBe("removed")
+        expect(git(path, "branch", "--show-current").trim()).toBe("feat/by-hand")
+
+        const again = yield* startOnBranch(projectId, "feat/by-hand")
+        expect(again.worktree).toMatchObject({ id: worktree!.id, status: "ready" })
+      }),
+    ),
+  )
+
+  it.live("works in the worktree that holds a picked origin branch or pull request", () =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        withOrigin(root)
+        const holder = yield* Worktrees.use((worktrees) =>
+          worktrees.createFromPullRequest(projectId, pullRequestHead({})),
+        )
+        const owner = yield* createThread(projectId, "root")
+        const fromOrigin = yield* startOnBranch(projectId, "origin/feature/login")
+        const fromPullRequest = yield* Worktrees.use((worktrees) =>
+          worktrees.checkoutPullRequest(projectId, pullRequestHead({}), owner.id),
+        )
+        expect([fromOrigin.worktree?.id, fromPullRequest?.id]).toStrictEqual([holder.id, holder.id])
+        expect(headOfRoot(root)).toBe("main")
+      }),
+    ),
+  )
+
+  it.live("goes to the worktree when git refuses a branch that the list did not show as taken", () =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const path = addWorktree(root, "feat/rebasing")
+        commitFile(path, "notes.txt", "theirs\n")
+        commitFile(root, "notes.txt", "ours\n")
+        expect(() => git(path, "-c", "user.email=t@t", "-c", "user.name=t", "rebase", "-q", "main")).toThrow()
+        expect(git(root, "worktree", "list", "--porcelain")).not.toContain("feat/rebasing")
+
+        const { worktree } = yield* startOnBranch(projectId, "feat/rebasing")
+        expect(worktree).toMatchObject({ path, branch: "feat/rebasing" })
+        expect(git(path, "status")).toContain("rebase in progress")
+        expect(headOfRoot(root)).toBe("main")
+
+        const forked = yield* createThread(projectId, "fork", "feat/rebasing")
+        expect((yield* worktreeOf(forked.worktreeId)).branch).toMatch(/^feat\/rebasing-[0-9a-f]{5}$/)
+      }),
+    ),
+  )
+
+  it.live("clears the record of a deleted worktree, and only that one, then switches the root", () =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const gone = addWorktree(root, "feat/gone")
+        const other = addWorktree(root, "feat/other", "other-place")
+        rmSync(gone, { recursive: true })
+        rmSync(other, { recursive: true })
+
+        const { thread } = yield* startOnBranch(projectId, "feat/gone")
+        expect(thread.worktreeId).toBeNull()
+        expect(headOfRoot(root)).toBe("feat/gone")
+        expect(git(root, "worktree", "list", "--porcelain")).toContain(other)
+      }),
+    ),
+  )
+
+  it.live("switches the root when the only worktree HinaCode made was deleted by hand", () =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        const first = yield* createThread(projectId, "first", "feat/deleted")
+        const { path } = yield* worktreeOf(first.worktreeId)
+        yield* waitUntilSetUp(first.worktreeId)
+        rmSync(path, { recursive: true })
+
+        expect((yield* startOnBranch(projectId, "feat/deleted")).thread.worktreeId).toBeNull()
+        expect(headOfRoot(root)).toBe("feat/deleted")
+
+        const refused = yield* Effect.flip(Worktrees.use((worktrees) => worktrees.restore(first.worktreeId!)))
+        expect(refused._tag).toBe("BranchTakenError")
+        expect((yield* worktreeOf(first.worktreeId)).branch).toBe("feat/deleted")
+        expect(git(root, "branch", "--list", "feat/deleted-*").trim()).toBe("")
+      }),
+    ),
+  )
+
+  for (const [name, lose] of [
+    [
+      "locked",
+      (root: string, path: string) => {
+        git(root, "worktree", "lock", path)
+        rmSync(path, { recursive: true })
+      },
+    ],
+    ["on a drive that is gone", (_: string, path: string) => rmSync(dirname(path), { recursive: true })],
+    [
+      "on an empty mount point",
+      (_: string, path: string) => {
+        rmSync(dirname(path), { recursive: true })
+        mkdirSync(dirname(path))
+      },
+    ],
+  ] as const) {
+    it.live(`keeps the record of a missing worktree that is ${name}, and says so without git's words`, () =>
+      withRepo(({ root, projectId }) =>
+        Effect.gen(function* () {
+          const path = addWorktree(root, "feat/away", "media/usb")
+          lose(root, path)
+          const error = yield* Effect.flip(startOnBranch(projectId, "feat/away"))
+          expect(error._tag).toBe("WorktreeUnreachableError")
+          expect(error.message).not.toContain("already used by worktree")
+          expect(git(root, "worktree", "list", "--porcelain")).toContain(path)
+          expect(headOfRoot(root)).toBe("main")
+        }),
+      ),
+    )
+  }
+
+  it.live("lists the branches other worktrees have checked out, without the root's own", () =>
+    withRepo(({ root, projectId }) =>
+      Effect.gen(function* () {
+        addWorktree(root, "feat/taken")
+        git(root, "branch", "free")
+        rmSync(addWorktree(root, "feat/deleted", "other-place"), { recursive: true })
+        expect(yield* Worktrees.use((worktrees) => worktrees.takenBranches(projectId))).toStrictEqual(["feat/taken"])
       }),
     ),
   )

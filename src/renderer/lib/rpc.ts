@@ -480,6 +480,17 @@ export const branchesAtom = Atom.family((projectId: string) =>
   }),
 )
 
+export const takenBranchesAtom = Atom.family((projectId: string) =>
+  Atom.make((get) => {
+    get.addFinalizer(
+      onPushEvent(
+        (event) => event.type === "worktree.updated" && event.worktree.projectId === projectId && get.refreshSelf(),
+      ),
+    )
+    return call("projects.takenBranches", { id: projectId })
+  }).pipe(Atom.makeRefreshOnSignal(windowReturnSignal)),
+)
+
 export const pullRequestsAtom = Atom.family((projectId: string) =>
   Atom.make(call("projects.pullRequests", { id: projectId })).pipe(Atom.makeRefreshOnSignal(windowReturnSignal)),
 )

@@ -9,6 +9,7 @@ import { defaultClientSettings, type Message, type PlacedDraft, type Thread } fr
 import "../index.css"
 import { useDrafts } from "../stores/drafts.ts"
 import { useMessages } from "../stores/messages.ts"
+import { useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
 import { Composer } from "./Composer.tsx"
 
@@ -33,6 +34,8 @@ const bridge: HinacodeBridge = {
         },
       }
     if (method === "projects.currentBranch") return { result: "main" }
+    if (method === "projects.branches") return { result: ["main", "feat/taken", "feat/free"] }
+    if (method === "projects.takenBranches") return { result: ["feat/taken"] }
     if (method === "threads.place") return place(payload as RpcRequest<"threads.place">)
     if (method === "threads.send") return { result: undefined }
     if (method === "secrets.attach") {
@@ -404,4 +407,52 @@ test("a cloud start does not pull the user off another page, and its failure is 
   await expect.element(page.getByText("boat went away")).toBeVisible()
   expect(router.state.location.pathname).toBe("/elsewhere")
   expect(useDrafts.getState().byThreadId["left-alone"]?.text).toBe("Fix login")
+})
+
+const sendToWorkspace = async (threadId: string, worktreeId: string | null) => {
+  place = async ({ threadId: _threadId, ...draft }) => ({
+    result: { thread: { ...threadWith(threadId, "draft"), worktreeId: null }, ...draft },
+  })
+  useMessages.setState((state) => ({
+    byThread: { ...state.byThread, [threadId]: { status: "ready", messages: [] } as never },
+  }))
+  useDrafts.getState().setWorkspace(threadId, { mode: "local", ref: "feat/taken" })
+  useThreads.getState().upsert({ ...threadWith(threadId, "running"), worktreeId })
+  calls.length = 0
+  await render(<Toaster />)
+  await renderDraft(threadId, "Fix login")
+  await expect.poll(() => calls.some(({ method }) => method === "threads.send")).toBe(true)
+}
+
+test("says so when the picked branch puts the thread in an existing worktree", async () => {
+  await sendToWorkspace("in-existing-worktree", "w-1")
+  await expect.element(page.getByText("This thread works in the branch's existing worktree.")).toBeVisible()
+})
+
+test("says nothing about worktrees when the root switched to the picked branch", async () => {
+  await sendToWorkspace("in-the-root", null)
+  await expect.poll(() => calls.some(({ method }) => method === "projects.currentBranch")).toBe(true)
+  await expect.element(page.getByText("existing worktree")).not.toBeInTheDocument()
+})
+
+test("the branch list marks the branches that live in another worktree", async () => {
+  useMessages.setState((state) => ({
+    byThread: { ...state.byThread, "picks-a-branch": { status: "ready", messages: [] } as never },
+  }))
+  useDrafts.getState().setWorkspace("picks-a-branch", { mode: "local", ref: "feat" })
+  await render(
+    <RouterProvider
+      router={
+        createRouter({
+          routeTree: createRootRoute({
+            component: () => <Composer thread={{ ...threadWith("picks-a-branch", "draft"), worktreeId: null }} />,
+          }),
+          history: createMemoryHistory(),
+        }) as never
+      }
+    />,
+  )
+  await page.getByRole("combobox", { name: "Branch or pull request" }).click()
+  await expect.element(page.getByRole("option", { name: "feat/taken In a worktree" })).toBeVisible()
+  await expect.element(page.getByRole("option", { name: "feat/free", exact: true })).toBeVisible()
 })
