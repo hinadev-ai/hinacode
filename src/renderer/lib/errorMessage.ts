@@ -30,6 +30,8 @@ const byTag: Readonly<Record<string, (detail: string) => string>> = {
   EnvironmentUnauthorized: () => m.error_environment_unauthorized(),
   NoWaitingDeviceError: () => m.error_no_waiting_device(),
   EnvironmentVersionMismatch: (name) => m.error_environment_version_mismatch({ name }),
+  NoSshRouteError: (name) => m.error_no_ssh_route({ name }),
+  SshUserUnsupportedError: (name) => m.error_ssh_user_unsupported({ name }),
   Defect: (detail) => m.error_unexpected({ detail }),
 }
 

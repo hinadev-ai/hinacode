@@ -599,6 +599,8 @@
   "error_linear_request": "Linear 請求失敗，請到「設定 > 整合」檢查 API 金鑰。",
   "error_schema": "HinaCode 收到格式不符的資料。請重新啟動應用程式，若再次發生請回報問題。",
   "error_environment_version_mismatch": "{name} 的 HinaCode 版本和這台不同，請把兩台都更新到最新版。",
+  "error_no_ssh_route": "無法透過 SSH 連到 {name}。請在那台機器上開啟 SSH，並讓兩台連到同一個網路或 Tailscale。",
+  "error_ssh_user_unsupported": "{name} 上執行 HinaCode 的使用者名稱含有 SSH 連結不支援的字元。",
   "error_agent": "代理執行失敗：{detail}",
   "error_command": "指令執行失敗：{detail}",
   "error_command_summary": "{command} 指令執行失敗。",

@@ -169,7 +169,7 @@ function ProjectMenuItems({ project, onPick }: { project: Project; onPick: (pick
           {m.sidebar_project_import_session()}
         </DropdownMenuItem>
       )}
-      {environmentOf(project) === null && <OpenWithSubmenu path={project.rootPath} target="folder" />}
+      <OpenWithSubmenu target={{ path: project.rootPath, kind: "folder", environmentId: environmentOf(project) }} />
       <DropdownMenuItem variant="destructive" disabled={busy} onClick={() => onPick({ action: "delete", project })}>
         <TrashIcon aria-hidden />
         {m.sidebar_project_delete()}

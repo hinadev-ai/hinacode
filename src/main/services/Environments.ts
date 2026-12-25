@@ -112,6 +112,7 @@ export class Environments extends Context.Service<
     readonly hasWaitingMutation: (id: string) => Effect.Effect<boolean>
     readonly forward: (environmentId: string, call: ForwardedCall) => Effect.Effect<RpcEnvelope<unknown>>
     readonly gather: (call: ForwardedCall) => Effect.Effect<ReadonlyArray<unknown>>
+    readonly directAddress: (id: string) => Effect.Effect<string | null>
     readonly owner: (entity: Entity, id: string) => string | undefined
     readonly answerAsks: (answer: (call: ForwardedCall) => Effect.Effect<RpcEnvelope<unknown>>) => Effect.Effect<void>
     readonly hook: (hooks: CloudHooks) => Effect.Effect<void>
@@ -204,6 +205,7 @@ interface DialHandlers {
 interface Link {
   readonly socket: WebSocket
   readonly localAddress: () => string | undefined
+  readonly remoteAddress: () => string | undefined
   readonly send: (frame: ClientFrame) => void
 }
 
@@ -213,6 +215,7 @@ const dial = (url: string, credentials: Credentials, handlers: DialHandlers): Li
   const socket = new WebSocket(url)
   let refused = false
   let localAddress: string | undefined
+  let remoteAddress: string | undefined
   const session = clientSession({
     ...credentials,
     send: (data) => {
@@ -221,6 +224,7 @@ const dial = (url: string, credentials: Credentials, handlers: DialHandlers): Li
   })
   socket.on("upgrade", (response) => {
     localAddress = response.socket.localAddress
+    remoteAddress = response.socket.remoteAddress
   })
   const refuse = () => {
     refused = true
@@ -253,6 +257,7 @@ const dial = (url: string, credentials: Credentials, handlers: DialHandlers): Li
   return {
     socket,
     localAddress: () => localAddress,
+    remoteAddress: () => remoteAddress,
     send: (frame) => {
       if (socket.readyState === WebSocket.OPEN && session.handshaken()) session.send(frame)
     },
@@ -428,6 +433,7 @@ const probeHosts = (pairing: PairingTarget, credentials: Credentials) =>
 
 interface Live {
   readonly link: Link
+  readonly viaRelay: boolean
   readonly dedupesCalls: boolean
 }
 
@@ -727,7 +733,7 @@ const make = Effect.gen(function* () {
         connectedAt = now()
         cloud.protocol = null
         learnRelay(cloud, frame.relay ?? (viaRelay ? cloud.environment.relay : null))
-        const live: Live = { link, dedupesCalls: frame.features?.includes("call-keys") ?? false }
+        const live: Live = { link, viaRelay, dedupesCalls: frame.features?.includes("call-keys") ?? false }
         cloud.live = live
         cloud.power = null
         if (cloud.hasKeptAnswers) runFork(dropKeptAnswers(cloud))
@@ -1348,6 +1354,11 @@ const make = Effect.gen(function* () {
     sleeping: Effect.sync(() => new Set([...clouds].flatMap(([id, cloud]) => (cloud.asleep ? [id] : [])))),
     forward,
     gather,
+    directAddress: (id) =>
+      Effect.sync(() => {
+        const live = clouds.get(id)?.live
+        return live == null || live.viaRelay ? null : (live.link.remoteAddress() ?? null)
+      }),
     owner: owners.owner,
     answerAsks: (answerWith) =>
       Effect.sync(() => {
