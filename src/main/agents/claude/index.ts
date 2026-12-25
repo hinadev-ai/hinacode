@@ -73,7 +73,7 @@ import {
 import { toPlanLimits } from "./limits.ts"
 import { hinacodeMcpServer } from "./mcp.ts"
 import { attachmentContext } from "../elementContext.ts"
-import { instructionsUpdate } from "../instructions.ts"
+import { instructionsUpdate, withoutEnvironment } from "../instructions.ts"
 import { makeQuestions, QUESTION_TOOL } from "./questions.ts"
 import { claudeHome, copyTranscripts, makeTranscriptUsage } from "./transcripts.ts"
 import { listClaudeSessions, readClaudeSession } from "./sessions.ts"
@@ -154,6 +154,7 @@ const withStderr = (message: string, stderr: StderrTail) => {
 // FIXME: the API ties thinking blocks to the system prompt, so a resumed conversation must start with the one it began with
 interface PinnedInstructions {
   readonly system: string
+  readonly known: string
   told: string
 }
 
@@ -690,7 +691,7 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
         })
       }
       if (message.type === "system" && message.subtype === "compact_boundary")
-        session.instructions.told = session.instructions.system
+        session.instructions.told = session.instructions.known
       for (const event of mapMessage(message, session, new Date().toISOString())) {
         if (event.type === "turn_failed" && event.sessionLost) {
           session.sessionId = null
@@ -755,10 +756,12 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
         const previous = resumable.get(input.threadId)
         const resume = input.resumeSessionId ?? previous?.sessionId
         const keepsGrants = previous !== undefined && previous.sessionId === resume && sameContext(previous, input)
+        // FIXME: the CLI resumes with the system prompt its session began with, which can name another thread's folders
+        const known = resume === undefined ? input.instructions : withoutEnvironment(input.instructions)
         const instructions: PinnedInstructions =
           previous !== undefined && previous.sessionId === resume
             ? previous.instructions
-            : { system: input.instructions, told: input.instructions }
+            : { system: input.instructions, known, told: known }
         const base = yield* baseOptions(input.home)
         const effort = effortLevelOf(input.effort)
         const { query } = yield* Effect.promise(() => import("@anthropic-ai/claude-agent-sdk"))
