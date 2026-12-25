@@ -8,7 +8,7 @@ import { openRemoteWith } from "./openers.ts"
 
 vi.mock("electron", () => ({ nativeImage: {} }))
 
-const host = { user: "dev", host: "100.64.0.2" }
+const host = { user: "dev", host: "100.64.0.2", port: 22 }
 
 describe.skipIf(process.platform !== "linux")("openRemoteWith", () => {
   let dir = ""
@@ -30,8 +30,8 @@ describe.skipIf(process.platform !== "linux")("openRemoteWith", () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  const argsFor = async (opener: OpenerId, path: string, kind: "folder" | "file") => {
-    await Effect.runPromise(openRemoteWith(host, { path, kind }, opener))
+  const argsFor = async (opener: OpenerId, path: string, kind: "folder" | "file", ssh = host) => {
+    await Effect.runPromise(openRemoteWith(ssh, { path, kind }, opener))
     return vi.waitFor(() => readFileSync(join(dir, "args"), "utf8").trimEnd().split("\n"))
   }
 
@@ -51,6 +51,18 @@ describe.skipIf(process.platform !== "linux")("openRemoteWith", () => {
 
   it("gives Zed an ssh URL", async () => {
     expect(await argsFor("zed", "/home/dev/my app", "folder")).toStrictEqual(["ssh://dev@100.64.0.2/home/dev/my%20app"])
+  })
+
+  it("names a port other than 22", async () => {
+    const forwarded = { ...host, port: 19067 }
+    expect(await argsFor("cursor", "/home/dev", "folder", forwarded)).toStrictEqual([
+      "--folder-uri",
+      "vscode-remote://ssh-remote+dev%40100.64.0.2%3A19067/home/dev",
+    ])
+    rmSync(join(dir, "args"))
+    expect(await argsFor("zed", "/home/dev", "folder", forwarded)).toStrictEqual([
+      "ssh://dev@100.64.0.2:19067/home/dev",
+    ])
   })
 
   it("refuses an editor that has no SSH remote", async () => {

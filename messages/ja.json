@@ -601,6 +601,8 @@
   "error_environment_version_mismatch": "{name} の HinaCode はこのマシンとバージョンが違います。両方を最新版に更新してください。",
   "error_no_ssh_route": "{name} に SSH で接続できません。{name} で SSH を有効にし、両方のマシンを同じネットワークか Tailscale に接続してください。",
   "error_ssh_user_unsupported": "{name} で HinaCode を実行しているユーザー名に、SSH リンクで使えない文字が含まれています。",
+  "error_no_ssh_key": "このマシンに SSH 鍵がありません。ssh-keygen で作成してから、もう一度お試しください。",
+  "error_machine_stopped": "{name} は停止しています。起動してから、もう一度お試しください。",
   "error_agent": "エージェントでエラーが発生しました：{detail}",
   "error_command": "コマンドの実行に失敗しました：{detail}",
   "error_command_summary": "{command} コマンドが失敗しました。",

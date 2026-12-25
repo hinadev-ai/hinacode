@@ -25,17 +25,19 @@ const uriPath = (path: string) => {
   return rooted.split("/").map(encodeURIComponent).join("/")
 }
 
+const destination = ({ host, port }: SshHost) => (port === 22 ? host : `${host}:${port}`)
+
 const vscodeRemote = (cli: string): RemoteLauncher => ({
   bundledCli: `Contents/Resources/app/bin/${cli}`,
-  args: ({ user, host }, { path, kind }) => [
+  args: (ssh, { path, kind }) => [
     kind === "folder" ? "--folder-uri" : "--file-uri",
-    `vscode-remote://ssh-remote+${encodeURIComponent(`${user}@${host}`)}${uriPath(path)}`,
+    `vscode-remote://ssh-remote+${encodeURIComponent(`${ssh.user}@${destination(ssh)}`)}${uriPath(path)}`,
   ],
 })
 
 const zedRemote: RemoteLauncher = {
   bundledCli: "Contents/MacOS/cli",
-  args: ({ user, host }, { path }) => [`ssh://${user}@${host}${uriPath(path)}`],
+  args: (ssh, { path }) => [`ssh://${ssh.user}@${destination(ssh)}${uriPath(path)}`],
 }
 
 const launchers: Record<OpenerId, Launcher> = {

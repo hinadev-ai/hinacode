@@ -592,6 +592,8 @@
   "error_environment_version_mismatch": "{name} 的 HinaCode 版本与这台不同，请把两台都更新到最新版。",
   "error_no_ssh_route": "无法通过 SSH 连接 {name}。请在那台机器上开启 SSH，并让两台连到同一网络或 Tailscale。",
   "error_ssh_user_unsupported": "{name} 上运行 HinaCode 的用户名包含 SSH 链接不支持的字符。",
+  "error_no_ssh_key": "这台机器没有 SSH 密钥。请用 ssh-keygen 创建一个，然后重试。",
+  "error_machine_stopped": "{name} 已停止。请先启动它，然后重试。",
   "error_agent": "智能体执行失败：{detail}",
   "error_command": "命令执行失败：{detail}",
   "error_command_summary": "{command} 命令执行失败。",

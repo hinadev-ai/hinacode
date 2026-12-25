@@ -43,6 +43,7 @@ import { Settings } from "../Settings.ts"
 import {
   type AnyHost,
   hostOf,
+  type SandboxSsh,
   type ListedSandbox,
   PROVIDER_NAMES,
   SandboxError,
@@ -155,6 +156,9 @@ export class Sandboxes extends Context.Service<
     ) => Effect.Effect<Omit<PlacedDraft, "workspace">, SetupError | NotFoundError>
     readonly startThread: (input: CloudThreadStart) => Effect.Effect<CloudThread, SetupError | NotFoundError>
     readonly saveSnapshot: (input: SandboxSnapshotSave) => Effect.Effect<void, SandboxError | SandboxNotConfiguredError>
+    readonly sshAuthorizer: (
+      environmentId: string,
+    ) => Effect.Effect<((publicKey: string) => Effect.Effect<SandboxSsh, SandboxError>) | null, KeeperError>
   }
 >()("hinacode/Sandboxes") {}
 
@@ -581,7 +585,27 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
           : host.saveSnapshot(sandbox.id, name),
       )
 
-    return Sandboxes.of({ list, options, act, reconnect, connect, forThread, draftThread, startThread, saveSnapshot })
+    const sshAuthorizer = (environmentId: string) =>
+      Effect.gen(function* () {
+        const record = yield* records.ofEnvironment(environmentId)
+        if (record === undefined || record.sandboxId === null) return null
+        const { sandboxId, provider } = record
+        const { authorizeSsh } = yield* hostOf(hosts, provider)
+        return authorizeSsh === null ? null : (publicKey: string) => authorizeSsh(sandboxId, publicKey)
+      })
+
+    return Sandboxes.of({
+      list,
+      options,
+      act,
+      reconnect,
+      connect,
+      forThread,
+      draftThread,
+      startThread,
+      saveSnapshot,
+      sshAuthorizer,
+    })
   })
 
 export const layer = (env: Readonly<Record<string, string | undefined>>) => Layer.effect(Sandboxes, make(env))

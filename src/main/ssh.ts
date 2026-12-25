@@ -1,10 +1,13 @@
 import { connect, isIPv4 } from "node:net"
 import { userInfo } from "node:os"
 import { Effect, Schema } from "effect"
-import { SshAccess } from "../shared/domain.ts"
+import { isSwitchedOff, SshAccess } from "../shared/domain.ts"
 import { isTailscaleHost } from "../shared/remote.ts"
 import { tailscaleAddress } from "./network.ts"
 import { Environments, LocalAddresses } from "./services/Environments.ts"
+import { Sandboxes } from "./services/sandboxes/Sandboxes.ts"
+import type { SandboxError, SandboxSsh } from "./services/sandboxes/hosts.ts"
+import { pinHostKey, publicKeyOf, readSshConfig } from "./sshConfig.ts"
 
 const SSH_PORT = 22
 const PROBE_TIMEOUT_MS = 2_000
@@ -12,6 +15,7 @@ const PROBE_TIMEOUT_MS = 2_000
 export interface SshHost {
   readonly user: string
   readonly host: string
+  readonly port: number
 }
 
 const fail = (tag: string, message: string) => Effect.fail({ _tag: tag, message })
@@ -51,11 +55,32 @@ export const sshCandidates = (
   )
 }
 
+const HOST_KEY = /^(?:ssh|ecdsa)-[\w@.-]+ [A-Za-z0-9+/=]+$/
+
+const sandboxSshHost = (authorize: (publicKey: string) => Effect.Effect<SandboxSsh, SandboxError>, name: string) =>
+  Effect.gen(function* () {
+    const config = yield* Effect.promise(() => readSshConfig(name))
+    const publicKey = yield* Effect.promise(() => publicKeyOf(config))
+    if (publicKey === null) return yield* fail("NoSshKeyError", name)
+    const ssh = yield* authorize(publicKey)
+    const isUsable =
+      isSafeUser(ssh.user) && isIPv4(ssh.host) && Number.isInteger(ssh.port) && HOST_KEY.test(ssh.hostKey)
+    if (!isUsable) return yield* fail("NoSshRouteError", name)
+    yield* Effect.tryPromise({
+      try: () => pinHostKey(config, ssh),
+      catch: (cause) => ({ _tag: "KnownHostsError", message: String(cause) }),
+    })
+    return { user: ssh.user, host: ssh.host, port: ssh.port }
+  })
+
 export const sshHostOf = (environmentId: string) =>
   Effect.gen(function* () {
     const environments = yield* Environments
     const cloud = (yield* environments.list).clouds.find(({ id }) => id === environmentId)
     if (cloud === undefined) return yield* fail("NotFoundError", `No environment with id ${environmentId}`)
+    if (isSwitchedOff(cloud.status)) return yield* fail("MachineStoppedError", cloud.name)
+    const authorize = yield* Sandboxes.use((sandboxes) => sandboxes.sshAuthorizer(environmentId))
+    if (authorize !== null) return yield* sandboxSshHost(authorize, cloud.name)
     const answer = yield* environments.forward(environmentId, { method: "network.ssh", payload: undefined })
     if ("error" in answer) {
       return answer.error.tag === "SchemaError"
@@ -67,5 +92,5 @@ export const sshHostOf = (environmentId: string) =>
     const direct = yield* environments.directAddress(environmentId)
     const candidates = sshCandidates({ direct, tailscale }, (yield* LocalAddresses)())
     const host = yield* Effect.promise(() => firstAnswering(candidates))
-    return host === undefined ? yield* fail("NoSshRouteError", cloud.name) : { user, host }
+    return host === undefined ? yield* fail("NoSshRouteError", cloud.name) : { user, host, port: SSH_PORT }
   })

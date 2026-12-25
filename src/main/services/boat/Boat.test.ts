@@ -327,6 +327,24 @@ describe("boatClient", () => {
     })
   })
 
+  it("answers the forwarded SSH endpoint, or port 22 on a sandbox with its own address", async () => {
+    await withFake(async (fake) => {
+      const client = makeClient(fake)
+      fake.seedSandbox("sb-1", "ready")
+      const shared = { user: "user", hostKey: "ssh-ed25519 AAAA" }
+      expect(await runEffect(client.authorizeSsh("sb-1", "ssh-ed25519 key"))).toStrictEqual({
+        ...shared,
+        host: "203.0.113.7",
+        port: 19067,
+      })
+      expect(await runEffect(client.authorizeSsh("sb-1", "ssh-ed25519 own-address"))).toStrictEqual({
+        ...shared,
+        host: "203.0.113.8",
+        port: 22,
+      })
+    })
+  })
+
   it("saves a sandbox under a name and answers once the saved snapshot is ready", async () => {
     await withFake(async (fake) => {
       const client = makeClient(fake)
