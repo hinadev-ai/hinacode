@@ -1,3 +1,5 @@
+import { posix, win32 } from "node:path"
+import { isOwnPart } from "../../../shared/compactTranscript.ts"
 import type { Message, MessagePart } from "../../../shared/domain.ts"
 
 const MAX_EDITED_FILES = 20
@@ -44,8 +46,10 @@ const renderTools = (calls: ReadonlyArray<ToolCall>, context: MessageContext) =>
 
 const pathInWorkspace = (path: string, workspace: string | undefined) => {
   if (workspace === undefined) return path
-  const root = workspace.replace(/[\\/]+$/, "")
-  return path.startsWith(`${root}/`) || path.startsWith(`${root}\\`) ? path.slice(root.length + 1) : path
+  const style = posix.isAbsolute(workspace) ? posix : win32
+  const relative = style.relative(workspace, style.resolve(workspace, path))
+  const isOutside = relative.split(style.sep)[0] === ".." || style.isAbsolute(relative)
+  return relative === "" || isOutside ? path : relative
 }
 
 const renderEdits = (changes: ReadonlyArray<FileChange>, { workspace }: MessageContext) => {
@@ -90,7 +94,7 @@ export const renderMessage = (message: Message, context: MessageContext) => {
     calls = []
     changes = []
   }
-  for (const part of message.parts) {
+  for (const part of message.parts.filter(isOwnPart)) {
     if (part.type === "tool_call") calls.push(part)
     else if (part.type === "file_change") changes.push(part)
     else {

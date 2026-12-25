@@ -157,6 +157,11 @@ describe("tool calls in a thread's text", () => {
     expect(result).toContain("[tools: Bash x2 (1 waiting for approval)]")
   })
 
+  test("a sub-agent's own calls are left out, as they are for a thread on another machine", () => {
+    const nested = { ...tool("Bash", "error"), parentCallId: "agent" }
+    expect(body([tool("Agent", "done", "agent"), nested, tool("Read")])).toBe("[tools: Agent, Read]")
+  })
+
   test("a server prefix stays only where two tools would share a name", () => {
     expect(body([tool("mcp__linear__search"), tool("mcp__docs__search"), tool("mcp__docs__open")])).toBe(
       "[tools: mcp__linear__search, mcp__docs__search, open]",
@@ -169,6 +174,19 @@ describe("edited files in a thread's text", () => {
     expect(body([edit(`${WORKTREE}/a.ts`), edit(`${WORKTREE}-2/b.ts`), edit("/etc/hosts"), edit("a.ts")])).toBe(
       `[edited a.ts x2, ${WORKTREE}-2/b.ts, /etc/hosts]`,
     )
+  })
+
+  test("a path is resolved before it is compared with the workspace", () => {
+    expect(body([edit(`${WORKTREE}/./a.ts`), edit(`${WORKTREE}/a.ts`), edit(`${WORKTREE}/../other/b.ts`)])).toBe(
+      `[edited a.ts x2, ${WORKTREE}/../other/b.ts]`,
+    )
+  })
+
+  test("a Windows workspace accepts either separator", () => {
+    const windows = { ...worktree, path: "C:\\work\\app" }
+    expect(
+      body([edit("C:\\work\\app\\src\\a.ts"), edit("C:/work/app/src/a.ts"), edit("D:\\b.ts")], { worktree: windows }),
+    ).toBe("[edited src\\a.ts x2, D:\\b.ts]")
   })
 
   test("without a worktree they are relative to the project folder", () => {
