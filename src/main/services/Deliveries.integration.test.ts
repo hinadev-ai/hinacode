@@ -1,8 +1,8 @@
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterAll, expect, it as vitest, layer } from "@effect/vitest"
-import { Effect, Fiber, Layer, Schedule, Stream } from "effect"
+import { afterAll, expect, it as vitest, layer, vi } from "@effect/vitest"
+import { Deferred, Effect, Fiber, Layer, Schedule, Stream } from "effect"
 import { SqlClient } from "effect/sql"
 import { type AgentEvent, unlistedModel } from "../../shared/agent.ts"
 import type { RpcRequest } from "../../shared/contract.ts"
@@ -21,6 +21,7 @@ import { seedThread } from "../db/testing.ts"
 import { dispatch } from "../rpc.ts"
 import { makeTestAppLayer } from "../testing.ts"
 import { AgentRunner } from "./AgentRunner.ts"
+import { Attachments } from "./Attachments.ts"
 import { Events, PushBroadcast, WindowPush } from "./Events.ts"
 import { Messages } from "./Messages.ts"
 import { Threads } from "./Threads.ts"
@@ -76,7 +77,7 @@ const deliver = (
   dispatch(
     {
       method: "threads.deliver",
-      payload: { attachments: [], files: [], steer: false, seen: null, reopen: false, ...message },
+      payload: { attachments: [], files: [], steer: false, seen: null, reopen: false, access: "full", ...message },
     },
     null,
   ).pipe(Effect.map((envelope) => ("error" in envelope ? envelope.error.tag : "accepted")))
@@ -214,6 +215,78 @@ layer(appAt(join(base, "hinacode.sqlite")), { excludeTestServices: true })("thre
       expect(yield* deliver({ id: "resetting-4", threadId, text: "New start", seen: seenOf(after) })).toBe("accepted")
       yield* untilIdle(threadId)
       expect((yield* prompts(threadId))[0]).toBe("Steer the old one")
+    }),
+  )
+
+  it.effect("refuses a message when a reset finishes while its files are saved", () =>
+    Effect.gen(function* () {
+      const threadId = yield* newThread
+      yield* deliver({ id: "window-1", threadId, text: "First" })
+      yield* untilIdle(threadId)
+      const seen = seenOf(yield* Threads.use((threads) => threads.get(threadId)))
+      const attachments = yield* Attachments
+      const runner = yield* AgentRunner
+      const { stage } = attachments
+      const spy = vi
+        .spyOn(attachments, "stage")
+        .mockImplementation((id, file) => runner.reset(id).pipe(Effect.orDie, Effect.andThen(stage(id, file))))
+      const files = [{ name: "notes.txt", dataUrl: `data:text/plain;base64,${btoa("hello")}` }]
+      const answer = yield* deliver({ id: "window-2", threadId, text: "About the old one", files, seen })
+      spy.mockRestore()
+      yield* untilIdle(threadId)
+      expect(answer).toBe("ThreadResetError")
+      expect(yield* prompts(threadId)).toEqual([])
+    }),
+  )
+
+  it.effect("queues a steer that arrives while the next turn is still starting", () =>
+    Effect.gen(function* () {
+      const threadId = yield* newThread
+      yield* deliver({ id: "between-1", threadId, text: "First" })
+      yield* untilIdle(threadId)
+      const threads = yield* Threads
+      const starting = yield* Deferred.make<void>()
+      const go = yield* Deferred.make<void>()
+      const { captureWorkingTree } = threads
+      const spy = vi
+        .spyOn(threads, "captureWorkingTree")
+        .mockImplementationOnce((cwd) =>
+          Deferred.succeed(starting, undefined).pipe(
+            Effect.andThen(Deferred.await(go)),
+            Effect.andThen(captureWorkingTree(cwd)),
+          ),
+        )
+      const second = yield* Effect.forkChild(deliver({ id: "between-2", threadId, text: "Second" }))
+      yield* Deferred.await(starting)
+      const third = yield* Effect.forkChild(deliver({ id: "between-3", threadId, text: "Third", steer: true }))
+      yield* Effect.sleep("50 millis")
+      yield* Deferred.succeed(go, undefined)
+      expect(yield* Fiber.join(second)).toBe("accepted")
+      expect(yield* Fiber.join(third)).toBe("accepted")
+      spy.mockRestore()
+      yield* untilIdle(threadId)
+      expect(yield* prompts(threadId)).toEqual(["First", "Second", "Third"])
+    }),
+  )
+
+  it.effect("refuses a message once the thread has wider access than its author saw", () =>
+    Effect.gen(function* () {
+      const threadId = yield* newThread
+      const setAccess = (accessMode: "supervised" | "auto" | "full") =>
+        Threads.use((threads) => threads.update({ id: threadId, accessMode }))
+      yield* setAccess("full")
+      const message = { id: "access-1", threadId, text: "Delete the old files", access: "supervised" as const }
+      expect(yield* deliver(message)).toBe("ThreadAccessError")
+      expect(yield* deliver({ ...message, reopen: true })).toBe("ThreadAccessError")
+      yield* setAccess("auto")
+      expect(yield* deliver(message)).toBe("ThreadAccessError")
+      expect(yield* prompts(threadId)).toEqual([])
+      expect(yield* deliver({ ...message, access: "auto" })).toBe("accepted")
+      yield* untilIdle(threadId)
+      yield* setAccess("supervised")
+      expect(yield* deliver({ id: "access-2", threadId, text: "Narrower is fine", access: "full" })).toBe("accepted")
+      yield* untilIdle(threadId)
+      expect(yield* prompts(threadId)).toEqual(["Delete the old files", "Narrower is fine"])
     }),
   )
 

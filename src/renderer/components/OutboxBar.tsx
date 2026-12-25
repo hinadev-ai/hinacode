@@ -2,6 +2,7 @@ import { useState } from "react"
 import { toast } from "sonner"
 import { useShallow } from "zustand/react/shallow"
 import { ClockIcon, CloseIcon, PencilIcon, RefreshIcon } from "@hinacode/icons"
+import { accessToSend } from "../../shared/accessChanges.ts"
 import { checkoutRef } from "../../shared/domain.ts"
 import { mayHaveArrived, needsChoice, type OutboxMessage } from "../../shared/outbox.ts"
 import { environmentName, isStale, useClouds } from "../lib/environments.ts"
@@ -11,6 +12,7 @@ import { useDebouncedValue } from "../lib/useDebouncedValue.ts"
 import { m } from "../paraglide/messages.js"
 import { useDrafts } from "../stores/drafts.ts"
 import { outbox, useOutbox } from "../stores/outbox.ts"
+import { useThreads } from "../stores/threads.ts"
 import { ActivityRow } from "./ActivityRow.tsx"
 import { QueueAction } from "./QueueBar.tsx"
 import { FieldError } from "./ui/field.tsx"
@@ -29,6 +31,10 @@ const problemOf = ({ status }: OutboxMessage) => {
       return m.outbox_reset()
     case "gone":
       return m.outbox_gone()
+    case "access":
+      return m.outbox_access()
+    case "stopped":
+      return m.outbox_stopped()
     case "refused":
       return m.outbox_refused({ message: status.message })
   }
@@ -45,6 +51,11 @@ const hasDraft = (threadId: string) => {
   )
 }
 
+const shownAccess = (threadId: string) => {
+  const thread = useThreads.getState().byId[threadId]
+  return thread && accessToSend(thread)
+}
+
 const take = async (id: string) => {
   const message = await outbox.take(id)
   if (message !== null && mayHaveArrived(message)) toast(m.outbox_may_have_arrived())
@@ -57,7 +68,7 @@ export function OutboxBar({
   onError,
 }: {
   threadId: string
-  onEdit: () => void
+  onEdit?: () => void
   onError: (message: string) => void
 }) {
   const messages = useOutbox(useShallow((state) => state.messages.filter((message) => message.threadId === threadId)))
@@ -77,7 +88,7 @@ export function OutboxBar({
     }
   }
 
-  const edit = async (id: string) => {
+  const edit = async (id: string, onEdit: () => void) => {
     if (hasDraft(threadId)) return onError(m.outbox_edit_blocked())
     const message = await take(id)
     if (message === null) return
@@ -89,6 +100,7 @@ export function OutboxBar({
       comments: [],
       quotes: [],
     })
+    if (files.length > 0) toast(m.outbox_files_unsaved())
     onEdit()
   }
 
@@ -102,7 +114,6 @@ export function OutboxBar({
     <ul aria-label={m.outbox_label()}>
       {messages.map((message) => {
         const problem = needsChoice(message) ? problemOf(message) : null
-        const changeable = unreachable || !sending.has(message.id)
         return (
           <li key={message.id}>
             <ActivityRow
@@ -112,16 +123,18 @@ export function OutboxBar({
                     <QueueAction
                       icon={RefreshIcon}
                       label={retryLabel(message)}
-                      action={reporting(() => outbox.retry(message.id))}
+                      action={reporting(() => outbox.retry(message.id, shownAccess(threadId)))}
                     />
                   )}
-                  {changeable && (
+                  {!sending.has(message.id) && (
                     <>
-                      <QueueAction
-                        icon={PencilIcon}
-                        label={m.outbox_edit()}
-                        action={reporting(() => edit(message.id))}
-                      />
+                      {onEdit !== undefined && (
+                        <QueueAction
+                          icon={PencilIcon}
+                          label={m.outbox_edit()}
+                          action={reporting(() => edit(message.id, onEdit))}
+                        />
+                      )}
                       <QueueAction
                         icon={CloseIcon}
                         label={m.outbox_remove()}
@@ -163,7 +176,7 @@ export function MissingThread({ threadId }: { threadId: string }) {
       <p className="text-sm text-balance text-muted-foreground">
         {m.outbox_unlisted({ name: environmentName(machine, clouds) })}
       </p>
-      <OutboxBar threadId={threadId} onEdit={() => {}} onError={setError} />
+      <OutboxBar threadId={threadId} onError={setError} />
       {error !== null && <FieldError>{error}</FieldError>}
     </div>
   )

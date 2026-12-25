@@ -1,8 +1,12 @@
+import { useState } from "react"
+import { StyleSheet, Text } from "react-native"
 import { type AccessBehavior, accessBehavior } from "@shared/access.ts"
+import { trackAccessChange } from "@shared/accessChanges.ts"
 import type { ModelInfo } from "@shared/agent.ts"
 import { AccessMode, type Thread } from "@shared/domain.ts"
 import type { IconName } from "@/components/icon"
 import { OptionRow, Section } from "@/components/sheet"
+import { serverName, useThreadServer } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
 import { updateThread } from "@/stores/threads"
@@ -36,7 +40,15 @@ export function AccessModeSection({
   onError: (message: string) => void
 }) {
   const theme = useTheme()
+  const server = useThreadServer(thread.id)
+  const [refusedBy, setRefusedBy] = useState<string | null>(null)
+  const change = (accessMode: AccessMode) => {
+    if (server !== undefined && server.status !== "connected") return setRefusedBy(serverName(server))
+    setRefusedBy(null)
+    void trackAccessChange(thread.id, accessMode, () => updateThread({ id: thread.id, accessMode }, onError))
+  }
   return (
+    <>
     <Section title={copy("mobile_composer_access")}>
       {AccessMode.literals.map((option) => {
         const { label, hint } = behaviorCopy[accessBehavior(thread.provider, option, model)]
@@ -49,11 +61,21 @@ export function AccessModeSection({
             color={option === "full" ? theme.danger : undefined}
             selected={option === thread.accessMode}
             onPress={() =>
-              option !== thread.accessMode && void updateThread({ id: thread.id, accessMode: option }, onError)
+              option !== thread.accessMode && change(option)
             }
           />
         )
       })}
     </Section>
+      {refusedBy !== null && (
+        <Text accessibilityRole="alert" style={[styles.refused, { color: theme.danger }]}>
+          {copy("access_not_changed_offline", { name: refusedBy })}
+        </Text>
+      )}
+    </>
   )
 }
+
+const styles = StyleSheet.create({
+  refused: { fontSize: 13, lineHeight: 18, paddingHorizontal: 16 },
+})

@@ -158,6 +158,7 @@ interface AgentRequest {
 }
 
 interface QueueOptions {
+  readonly workspace?: WorkspaceChoice | undefined
   readonly messageId?: string | undefined
   readonly when?: Effect.Effect<boolean, PersistenceError> | undefined
 }
@@ -1637,7 +1638,7 @@ const make = Effect.gen(function* () {
     threadId: string,
     text: string,
     attachments: ReadonlyArray<Attachment>,
-    { messageId = randomUUID(), when = Effect.succeed(true) }: QueueOptions = {},
+    { messageId = randomUUID(), when = Effect.succeed(true), workspace }: QueueOptions = {},
   ) =>
     Effect.gen(function* () {
       yield* afterReset(threadId)
@@ -1648,7 +1649,7 @@ const make = Effect.gen(function* () {
         yield* updateThread({ id: threadId, queue: [...thread.queue, { id: messageId, text, attachments }] })
         return "queued" as const
       }).pipe(exclusive(threadId))
-      if (queued === "send") return yield* sendWhen(threadId, text, attachments, { messageId }, when)
+      if (queued === "send") return yield* sendWhen(threadId, text, attachments, { messageId, workspace }, when)
       return queued === "queued"
     })
 
@@ -1690,8 +1691,7 @@ const make = Effect.gen(function* () {
       const { threadId, text, attachments, when, messageId = randomUUID(), priority = "now" } = input
       if (resetting.has(threadId)) return Effect.andThen(afterReset(threadId), steerWhen({ ...input, messageId }))
       const turn = activeTurns.get(threadId)
-      if (turn === undefined) return sendWhen(threadId, text, attachments, { messageId }, when)
-      if (turn.provider.steer !== undefined) {
+      if (turn?.provider.steer !== undefined) {
         return Effect.flatMap(turn.steer(text, attachments, when, messageId, priority), (steered) =>
           steered === "finished" ? steerWhen({ ...input, messageId }) : Effect.succeed(steered),
         )

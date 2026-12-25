@@ -837,6 +837,7 @@ export const RpcMethods = {
       steer: Schema.Boolean,
       seen: Schema.NullOr(Timestamp),
       reopen: Schema.Boolean,
+      access: AccessMode,
     }),
     Schema.Void,
   ),

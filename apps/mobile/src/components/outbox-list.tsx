@@ -1,3 +1,4 @@
+import { accessToSend } from "@shared/accessChanges.ts"
 import { localFile, mayHaveArrived, needsChoice, type OutboxMessage } from "@shared/outbox.ts"
 import { checkoutRef, type Thread } from "@shared/domain.ts"
 import { ScrollView, StyleSheet, Text, View } from "react-native"
@@ -31,10 +32,15 @@ const problemOf = ({ status }: OutboxMessage) => {
 const retryLabel = ({ status }: OutboxMessage) =>
   copy(status.type === "failed" && status.reason === "refused" ? "outbox_retry" : "outbox_send_anyway")
 
-async function take(id: string) {
+async function take(id: string, editing = false) {
   const message = await outbox.take(id)
-  if (message !== null && mayHaveArrived(message))
-    useBanner.getState().show({ kind: "failed", title: copy("outbox_may_have_arrived"), body: summaryOf(message) })
+  if (message === null) return null
+  const notices = [
+    ...(mayHaveArrived(message) ? [copy("outbox_may_have_arrived")] : []),
+    ...(editing && message.files.length > 0 ? [copy("outbox_files_unsaved")] : []),
+  ]
+  const [title, body = summaryOf(message)] = notices
+  if (title !== undefined) useBanner.getState().show({ kind: "failed", title, body })
   return message
 }
 
@@ -42,7 +48,7 @@ async function edit({ id, threadId }: OutboxMessage) {
   const drafts = useDrafts.getState()
   if ((drafts.byThreadId[threadId] ?? "").trim() !== "" || drafts.images[threadId] !== undefined)
     throw new Error(copy("outbox_edit_blocked"))
-  const message = await take(id)
+  const message = await take(id, true)
   if (message === null) return
   const { text, attachments, files, workspace } = message
   drafts.restore(threadId, {
@@ -80,7 +86,7 @@ export function OutboxList({ thread }: { thread: Thread }) {
           <OutboxRow
             key={message.id}
             message={message}
-            connected={connected}
+            thread={thread}
             note={stuck ? copy("outbox_blocked") : waiting}
           />
         ))}
@@ -89,7 +95,7 @@ export function OutboxList({ thread }: { thread: Thread }) {
   )
 }
 
-function OutboxRow({ message, connected, note }: { message: OutboxMessage; connected: boolean; note: string }) {
+function OutboxRow({ message, thread, note }: { message: OutboxMessage; thread: Thread; note: string }) {
   const theme = useTheme()
   const { busy, error, run } = useAction()
   const sending = useOutbox((state) => state.sending.has(message.id))
@@ -121,8 +127,8 @@ function OutboxRow({ message, connected, note }: { message: OutboxMessage; conne
           {error ?? problem ?? note}
         </Text>
       </View>
-      {problem !== null && action("Refresh", retryLabel(message), () => outbox.retry(message.id))}
-      {!(sending && connected) && (
+      {problem !== null && action("Refresh", retryLabel(message), () => outbox.retry(message.id, accessToSend(thread)))}
+      {!sending && (
         <>
           {action("Pencil", copy("outbox_edit"), () => edit(message))}
           {action("Close", copy("outbox_remove"), () => take(message.id))}

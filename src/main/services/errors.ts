@@ -50,6 +50,14 @@ export class ThreadArchivedError extends Schema.TaggedError<ThreadArchivedError>
   }
 }
 
+export class ThreadAccessError extends Schema.TaggedError<ThreadAccessError>()("ThreadAccessError", {
+  id: Schema.String,
+}) {
+  override get message(): string {
+    return "This thread has wider access than when the message was written"
+  }
+}
+
 export class ThreadResetError extends Schema.TaggedError<ThreadResetError>()("ThreadResetError", {
   id: Schema.String,
 }) {

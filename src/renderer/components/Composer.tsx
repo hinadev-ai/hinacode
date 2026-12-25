@@ -31,6 +31,7 @@ import {
   type Thread,
   toCheckoutTarget,
 } from "../../shared/domain.ts"
+import { accessToSend } from "../../shared/accessChanges.ts"
 import { isLocalFile, OUTBOX_MAX_FILE_BYTES, OutboxFilesTooLargeError, seenOf } from "../../shared/outbox.ts"
 import { providerInfo } from "../../shared/providers.ts"
 import type { Artifact } from "../../shared/artifact.ts"
@@ -273,6 +274,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
           steer: delivery === "steer",
           seen: seenOf(thread),
           reopen: thread.status === "archived",
+          access: accessToSend(thread),
         })
         useDrafts.getState().clearSent(thread.id, sent)
         dropLocalFiles(sent.attachments)
@@ -492,6 +494,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   }
 
   const stop = () => {
+    outbox.hold(thread.id).catch((cause: unknown) => setError(errorMessage(cause)))
     callPromise("threads.interrupt", { threadId: thread.id }).catch((cause: unknown) => setError(errorMessage(cause)))
   }
 

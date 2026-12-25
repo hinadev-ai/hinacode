@@ -9,7 +9,7 @@ import { AgentError } from "./agents/provider.ts"
 import { compactMessage, previewTranscriptMessage, transcriptPage } from "../shared/compactTranscript.ts"
 import { compactSubagentWork, previewSubagentWork } from "../shared/subagents.ts"
 import { currentTodos } from "../shared/todos.ts"
-import { isSwitchedOff } from "../shared/domain.ts"
+import { isSwitchedOff, isWiderAccess } from "../shared/domain.ts"
 import type {
   NativeNotification,
   NotificationPermission,
@@ -38,7 +38,13 @@ import { ArtifactInspector } from "./services/ArtifactInspector.ts"
 import { Artifacts } from "./services/Artifacts.ts"
 import { Attachments } from "./services/Attachments.ts"
 import { Browser } from "./services/Browser.ts"
-import { NotFoundError, ThreadArchivedError, ThreadResetError, UnknownRootError } from "./services/errors.ts"
+import {
+  NotFoundError,
+  ThreadAccessError,
+  ThreadArchivedError,
+  ThreadResetError,
+  UnknownRootError,
+} from "./services/errors.ts"
 import { Messages } from "./services/Messages.ts"
 import { ClientSettings } from "./services/ClientSettings.ts"
 import { Placement } from "./services/sandboxes/Placement.ts"
@@ -253,19 +259,19 @@ const reopen = (thread: Thread) =>
       )
     : Effect.void
 
-const sendMessage = ({
-  threadId,
-  prompt,
-  attachments = [],
-  workspace,
-  messageId,
-}: RpcRequest<"threads.send"> & { readonly messageId?: string }) =>
+const prepareSend = (threadId: string, workspace: WorkspaceChoice | undefined) =>
   Effect.gen(function* () {
     const remember = yield* rememberWorkspaceMode(threadId, workspace?.mode ?? "local")
     const current = yield* Threads.use((threads) => threads.get(threadId))
     yield* Placement.use((placement) => placement.admitDraft(current))
     yield* reopen(current)
-    yield* AgentRunner.use((runner) => runner.send(threadId, prompt, attachments, { workspace, messageId }))
+    return remember
+  })
+
+const sendMessage = ({ threadId, prompt, attachments = [], workspace }: RpcRequest<"threads.send">) =>
+  Effect.gen(function* () {
+    const remember = yield* prepareSend(threadId, workspace)
+    yield* AgentRunner.use((runner) => runner.send(threadId, prompt, attachments, { workspace }))
     yield* remember
   })
 
@@ -273,26 +279,39 @@ const acceptMessage = (message: RpcRequest<"threads.deliver">) =>
   Effect.gen(function* () {
     const { id, threadId, text, seen } = message
     const messages = yield* Messages
-    const isSameConversation = message.reopen || seen === null ? Effect.succeed(true) : messages.hasUpTo(threadId, seen)
-    const thread = yield* Threads.use((threads) => threads.get(threadId))
-    if (!message.reopen && thread.status === "archived") return yield* new ThreadArchivedError({ id: threadId })
-    if (!(yield* isSameConversation)) return yield* new ThreadResetError({ id: threadId })
+    const threads = yield* Threads
+    const refusal = Effect.gen(function* () {
+      const { status, accessMode } = yield* threads.get(threadId)
+      if (!message.reopen && status === "archived") return new ThreadArchivedError({ id: threadId })
+      if (!message.reopen && seen !== null && !(yield* messages.hasUpTo(threadId, seen)))
+        return new ThreadResetError({ id: threadId })
+      return isWiderAccess(accessMode, message.access) ? new ThreadAccessError({ id: threadId }) : null
+    })
+    const refused = yield* refusal
+    if (refused !== null) return yield* refused
+    const when = refusal.pipe(
+      Effect.map((reason) => reason === null),
+      Effect.catchTag("NotFoundError", () => Effect.succeed(false)),
+    )
     const staged = yield* Effect.forEach(message.files, (file) =>
       Attachments.use((service) => service.stage(threadId, file)),
     )
     const attachments = [...message.attachments, ...staged]
     const runner = yield* AgentRunner
+    const thread = yield* threads.get(threadId)
     const busy = yield* runner.isBusy(threadId)
-    const started = yield* Threads.use((threads) => threads.started(threadId))
-    if (!busy && !started) {
-      const workspace = thread.worktreeId === null ? message.workspace : undefined
-      return yield* sendMessage({ threadId, prompt: text, attachments, workspace, messageId: id })
-    }
-    yield* reopen(thread)
+    const started = yield* threads.started(threadId)
+    const starts = !busy && !started
+    const workspace = starts && thread.worktreeId === null ? message.workspace : undefined
+    const refusedSince = yield* refusal
+    if (refusedSince !== null) return yield* refusedSince
+    const remember = starts ? yield* prepareSend(threadId, workspace) : Effect.void
+    if (!starts) yield* reopen(thread)
     const accepted = yield* busy && started && message.steer
-      ? runner.steerWhen({ threadId, text, attachments, messageId: id, when: isSameConversation })
-      : runner.queue(threadId, text, attachments, { messageId: id, when: isSameConversation })
-    if (!accepted) return yield* new ThreadResetError({ id: threadId })
+      ? runner.steerWhen({ threadId, text, attachments, messageId: id, when })
+      : runner.queue(threadId, text, attachments, { messageId: id, when, workspace })
+    if (!accepted) return yield* (yield* refusal) ?? new ThreadResetError({ id: threadId })
+    yield* remember
   })
 
 const handlers: Handlers = {

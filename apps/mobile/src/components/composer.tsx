@@ -9,6 +9,7 @@ import {
 } from "@shared/agent.ts"
 import { completionAt, type Suggestion, suggestionsFor } from "@shared/composerSyntax.ts"
 import { isThreadBusy, type Settings, type Thread, toCheckoutTarget } from "@shared/domain.ts"
+import { accessToSend } from "@shared/accessChanges.ts"
 import { type NewOutboxMessage, OUTBOX_MAX_FILE_BYTES, OutboxFilesTooLargeError, seenOf } from "@shared/outbox.ts"
 import { type AccountOption, accountOptions, formatResetIn } from "@shared/planLimits.ts"
 import { providerInfo } from "@shared/providers.ts"
@@ -208,7 +209,7 @@ export function Composer({ thread }: { thread: Thread }) {
     if (Date.now() - sentAt.current < DOUBLE_TAP_MS) return
     setError(null)
     try {
-      await call("threads.interrupt", { threadId: thread.id })
+      await Promise.all([outbox.hold(thread.id), call("threads.interrupt", { threadId: thread.id })])
     } catch (cause) {
       setError(errorText(cause))
     }
@@ -245,6 +246,7 @@ export function Composer({ thread }: { thread: Thread }) {
       steer: steers,
       seen: seenOf(thread),
       reopen: thread.status === "archived",
+      access: accessToSend(thread),
     }
     setError(null)
     saving.current.add(thread.id)

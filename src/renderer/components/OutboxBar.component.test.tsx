@@ -12,6 +12,7 @@ import { loadMachines, machineChanged, outbox, startOutbox, useOutbox } from "..
 import { useMessages } from "../stores/messages.ts"
 import { useThreads } from "../stores/threads.ts"
 import { Composer } from "./Composer.tsx"
+import { MissingThread } from "./OutboxBar.tsx"
 
 const MACHINE = "env-build"
 const delivered: Array<{ id: string; text: string; files: ReadonlyArray<unknown> }> = []
@@ -288,4 +289,86 @@ test("a draft left behind by a crash after the save does not offer the same mess
 
   await expect.poll(() => useDrafts.getState().byThreadId[thread.id]?.text ?? "").toBe("")
   expect(useOutbox.getState().messages).toHaveLength(1)
+})
+
+const queue = (text: string) =>
+  outbox.enqueue({
+    machine: MACHINE,
+    threadId: thread.id,
+    text,
+    attachments: [],
+    files: [],
+    workspace: null,
+    steer: false,
+    seen: null,
+    reopen: false,
+    access: "full",
+  })
+
+test("a thread that is not listed offers Remove but not Edit", async () => {
+  await queue("kept")
+  await render(<MissingThread threadId={thread.id} />)
+  await expect.element(waiting.getByText("kept")).toBeVisible()
+  await expect.element(waiting.getByRole("button", { name: "Edit in the composer" })).not.toBeInTheDocument()
+  await userEvent.click(waiting.getByRole("button", { name: "Remove", exact: true }))
+  await expect.poll(() => useOutbox.getState().messages).toEqual([])
+})
+
+test("a message held for wider access goes out with the access shown at Send anyway", async () => {
+  const input = await open()
+  await userEvent.type(input, "careful{Enter}")
+  await expect.element(waiting.getByText("careful")).toBeVisible()
+  answer = async () => ({ error: { tag: "ThreadAccessError", message: "wider" } })
+  connect("connected")
+  await expect
+    .element(waiting.getByText("Not sent. The thread now has wider access than when you wrote this."))
+    .toBeVisible()
+  answer = async () => ({ result: null })
+  await userEvent.click(waiting.getByRole("button", { name: "Send anyway" }))
+  await expect.poll(() => delivered).toMatchObject([{ text: "careful", access: "full" }])
+})
+
+test("Edit and Remove are away while a message is being sent, also after the connection drops", async () => {
+  await open()
+  await queue("in flight")
+  let release = () => {}
+  answer = () => new Promise((resolve) => (release = () => resolve({ result: null })))
+  connect("connected")
+  await expect.poll(() => useOutbox.getState().sending.size).toBe(1)
+  connect("offline")
+  await expect.element(waiting.getByText("in flight")).toBeVisible()
+  await expect.element(waiting.getByRole("button")).not.toBeInTheDocument()
+  release()
+  await expect.element(waiting).not.toBeInTheDocument()
+})
+
+test("Stop holds the waiting messages until the user sends them", async () => {
+  const running = { ...thread, status: "running" as const }
+  useThreads.getState().upsert(running)
+  await render(<Composer thread={running} />)
+  await queue("after stop")
+  await expect.element(waiting.getByText("after stop")).toBeVisible()
+  await userEvent.click(page.getByRole("button", { name: "Stop" }))
+  await expect.element(waiting.getByText("Held because you pressed Stop.")).toBeVisible()
+  connect("connected")
+  await userEvent.click(waiting.getByRole("button", { name: "Send anyway" }))
+  await expect.poll(() => delivered.map(({ text }) => text)).toEqual(["after stop"])
+})
+
+test("Edit says that the files are kept only until the app closes", async () => {
+  await open()
+  await outbox.enqueue({
+    machine: MACHINE,
+    threadId: thread.id,
+    text: "with file",
+    attachments: [],
+    files: [{ name: "notes.txt", dataUrl: `data:text/plain;base64,${btoa("hello")}` }],
+    workspace: null,
+    steer: false,
+    seen: null,
+    reopen: false,
+    access: "full",
+  })
+  await userEvent.click(waiting.getByRole("button", { name: "Edit in the composer" }))
+  await expect.element(page.getByText("The files in this message are kept only until you close the app.")).toBeVisible()
 })

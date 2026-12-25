@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { RpcMethod } from "./contract.ts"
+import type { Thread } from "./domain.ts"
 import {
   mayHaveArrived,
   type NewOutboxMessage,
@@ -66,9 +67,10 @@ const makeServer = ({ old = false } = {}) => {
   const known = new Set<string>()
   const state = {
     online: true,
+    old,
     before: async (_method: RpcMethod, _text: string) => {},
     after: async (_method: RpcMethod, _text: string) => {},
-    thread: { status: "idle", turnEndedAt: "2026-12-01T00:00:00.000Z" },
+    thread: { status: "idle", turnEndedAt: "2026-12-01T00:00:00.000Z", forkedFrom: null, accessMode: "full" },
   }
   const call = async (machine: string, method: RpcMethod, payload: unknown): Promise<unknown> => {
     if (machine !== "laptop") throw new Refusal("NotFoundError", `No environment with id ${machine}`)
@@ -80,7 +82,7 @@ const makeServer = ({ old = false } = {}) => {
     if (method === "threads.list") return [{ id: "a", ...state.thread }]
     if (method === "attachments.stage") return { id: "staged", path: "/srv/staged" }
     if (method === "threads.deliver") {
-      if (old) throw new Refusal("SchemaError")
+      if (state.old) throw new Refusal("SchemaError")
       if (!known.has(input.id)) accepted.push({ id: input.id, threadId: input.threadId, text })
       known.add(input.id)
     } else accepted.push({ id: null, threadId: input.threadId, text })
@@ -124,6 +126,7 @@ const write = (text: string, over: Partial<NewOutboxMessage> = {}): NewOutboxMes
   steer: false,
   seen: "2026-12-01T00:00:00.000Z",
   reopen: false,
+  access: "full",
   ...over,
 })
 
@@ -274,7 +277,7 @@ describe("order", () => {
     expect(server.texts()).toEqual(["elsewhere"])
 
     server.state.before = async () => {}
-    await app.outbox.retry(app.first().id)
+    await app.outbox.retry(app.first().id, "full")
     await settle()
     expect(server.texts()).toEqual(["elsewhere", "bad", "behind"])
   })
@@ -402,10 +405,51 @@ describe("a thread that changed meanwhile", () => {
   })
 
   it("remembers only what the server said about the conversation, not the device clock", () => {
-    const at = { turnEndedAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-02T00:00:00.000Z" }
+    const at = { turnEndedAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-02T00:00:00.000Z", forkedFrom: null }
     expect(seenOf({ ...at, status: "idle" })).toBe(at.turnEndedAt)
     expect(seenOf({ ...at, turnEndedAt: null, status: "running" })).toBe(at.updatedAt)
     expect(seenOf({ ...at, turnEndedAt: null, status: "idle" })).toBeNull()
+    const forkedFrom = { sessionId: "s", messageId: "m" } as unknown as Thread["forkedFrom"]
+    expect(seenOf({ ...at, turnEndedAt: null, status: "idle", forkedFrom })).toBe(at.updatedAt)
+  })
+
+  it("sends with the access shown when the user presses Send anyway", async () => {
+    const server = makeServer({ old: true })
+    const app = client(server, disk())
+    await app.outbox.enqueue(write("one", { access: "supervised" }))
+    await settle()
+    expect(app.first()).toMatchObject({ status: { type: "failed", reason: "access" } })
+    expect(server.accepted).toEqual([])
+
+    await app.outbox.retry(app.first().id, "full")
+    await settle()
+    expect(server.texts()).toEqual(["one"])
+  })
+
+  it("holds waiting messages after Stop until the user sends them", async () => {
+    const server = makeServer()
+    const app = client(server, disk())
+    server.state.online = false
+    await app.outbox.enqueue(write("one"))
+    await app.outbox.enqueue(write("two"))
+    await app.outbox.enqueue(write("elsewhere", { threadId: "b" }))
+    await app.outbox.hold("a")
+
+    server.state.online = true
+    await app.outbox.wake("laptop")
+    await settle()
+    expect(server.texts()).toEqual(["elsewhere"])
+    expect(app.first()).toMatchObject({ text: "one", status: { type: "failed", reason: "stopped" } })
+    expect(mayHaveArrived(app.first())).toBe(false)
+
+    await app.outbox.take(app.first().id)
+    await settle()
+    expect(server.texts()).toEqual(["elsewhere"])
+    expect(app.first()).toMatchObject({ text: "two", status: { type: "failed", reason: "stopped" } })
+
+    await app.outbox.retry(app.first().id, "full")
+    await settle()
+    expect(server.texts()).toEqual(["elsewhere", "two"])
   })
 })
 
@@ -465,6 +509,28 @@ describe("an older server", () => {
     expect(server.texts()).toEqual(["one", "two"])
   })
 
+  it("asks instead of sending again when the reply was lost before the server became older", async () => {
+    const server = makeServer()
+    const { outbox, shown, first } = client(server, disk())
+    server.state.after = async () => {
+      server.state.online = false
+      throw new Refusal("Offline")
+    }
+    await outbox.enqueue(write("once"))
+    await settle()
+    expect(server.texts()).toEqual(["once"])
+
+    server.state.after = async () => {}
+    server.state.old = true
+    server.state.online = true
+    await outbox.wake("laptop")
+    await settle()
+
+    expect(server.texts()).toEqual(["once"])
+    expect(shown()).toEqual([["once", "attempted"]])
+    expect(mayHaveArrived(first())).toBe(true)
+  })
+
   it("does not reopen an archived thread there", async () => {
     const server = makeServer({ old: true })
     server.state.thread.status = "archived"
@@ -473,7 +539,7 @@ describe("an older server", () => {
     await settle()
     expect(server.accepted).toEqual([])
     expect(app.first().status).toMatchObject({ type: "failed", reason: "archived" })
-    await app.outbox.retry(app.first().id)
+    await app.outbox.retry(app.first().id, "full")
     await settle()
     expect(server.texts()).toEqual(["one"])
   })
