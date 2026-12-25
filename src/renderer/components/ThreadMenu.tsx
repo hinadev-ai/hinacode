@@ -503,14 +503,21 @@ function DeleteThreadPopover({
   focusAfterDelete,
 }: DeleteThreadPopoverProps) {
   const activeWorktree = useActiveWorktree(thread)
-  const usedElsewhere = useThreads((state) =>
+  const isShared = useThreads((state) =>
+    Object.values(state.byId).some((other) => other.id !== thread.id && other.worktreeId === thread.worktreeId),
+  )
+  const isNeededElsewhere = useThreads((state) =>
     Object.values(state.byId).some(
-      (other) => other.id !== thread.id && other.worktreeId === thread.worktreeId && other.status !== "archived",
+      (other) =>
+        other.id !== thread.id &&
+        other.worktreeId === thread.worktreeId &&
+        (other.status !== "archived" || thread.status === "archived"),
     ),
   )
-  const worktree = usedElsewhere ? undefined : activeWorktree
+  const worktree = isNeededElsewhere ? undefined : activeWorktree
   const router = useRouter()
-  const [removeWorktree, setRemoveWorktree] = useState(true)
+  const [removeChoice, setRemoveChoice] = useState<boolean | null>(null)
+  const removeWorktree = removeChoice ?? !isShared
   const removeWorktreeId = useId()
   const offline = isStale(cloud)
 
@@ -548,7 +555,7 @@ function DeleteThreadPopover({
         </PopoverHeader>
         {worktree && (
           <Field orientation="horizontal">
-            <Checkbox id={removeWorktreeId} checked={removeWorktree} onCheckedChange={setRemoveWorktree} />
+            <Checkbox id={removeWorktreeId} checked={removeWorktree} onCheckedChange={setRemoveChoice} />
             <FieldLabel htmlFor={removeWorktreeId}>{m.delete_dialog_remove_worktree()}</FieldLabel>
           </Field>
         )}

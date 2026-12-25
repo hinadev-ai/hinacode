@@ -52,6 +52,7 @@ import {
   BotChatPendingError,
   ThreadBusyError,
   ThreadStartedError,
+  WorkspaceSharedError,
   type WorktreeBusyError,
 } from "./errors.ts"
 import { AgentAccounts } from "./AgentAccounts.ts"
@@ -267,6 +268,7 @@ export class Threads extends Context.Service<
       readonly files: RewindFilesMode
     }) => Effect.Effect<
       RewoundTurn,
+      | WorkspaceSharedError
       | PersistenceError
       | NotFoundError
       | FolderMissingError
@@ -460,6 +462,20 @@ const make = Effect.gen(function* () {
         AND (m.created_at < ${createdAt} OR (m.created_at = ${createdAt} AND m.rowid < ${rowid}))
       ORDER BY m.created_at DESC, m.rowid DESC
       LIMIT 1
+    `,
+  })
+
+  const findThreadsThatChangedFilesSince = SqlSchema.findAll({
+    Request: Schema.Struct({ threadId: Schema.String, createdAt: Schema.String }),
+    Result: Schema.Struct({ id: Schema.String }),
+    execute: ({ threadId, createdAt }) => sql`
+      SELECT DISTINCT thread.id
+      FROM turn_checkpoint tc
+      JOIN thread ON thread.id = tc.thread_id
+      WHERE thread.id <> ${threadId}
+        AND thread.side_of IS NULL
+        AND tc.created_at > ${createdAt}
+        AND tc.end_tree IS NOT tc.base_tree
     `,
   })
 
@@ -1059,6 +1075,13 @@ const make = Effect.gen(function* () {
         const { cwd } = yield* activeWorkspace(threadId)
         const exists = yield* hasTreeObject(cwd, checkpoint.value.baseTree).pipe(Effect.provideContext(gitContext))
         if (!exists) return yield* new CheckpointExpiredError({ messageId })
+        const others = yield* findThreadsThatChangedFilesSince({ threadId, createdAt: target.createdAt }).pipe(
+          Effect.mapError(persistence("threads.rewind")),
+        )
+        for (const { id } of others) {
+          const other = yield* activeWorkspace(id).pipe(Effect.option)
+          if (Option.isSome(other) && other.value.cwd === cwd) return yield* new WorkspaceSharedError({ path: cwd })
+        }
         restoredFiles = yield* restoreWorkingTree(cwd, checkpoint.value.baseTree).pipe(
           Effect.provideContext(gitContext),
         )

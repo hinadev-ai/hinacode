@@ -630,6 +630,44 @@ describe("worktree ownership", () => {
     )
   }
 
+  it.live("deleting an archived conversation keeps the uncommitted work of the thread archived beside it", () =>
+    withRepo(({ projectId }) =>
+      Effect.gen(function* () {
+        const live = yield* createThread(projectId, "live", "kk/both-archived")
+        const old = yield* createThread(projectId, "old")
+        yield* waitUntilSetUp(live.worktreeId)
+        yield* shareWorktree(old.id, live.worktreeId)
+        yield* Threads.use((threads) => threads.update({ id: old.id, status: "archived" }))
+        const { path } = yield* worktreeOf(live.worktreeId)
+        writeFileSync(join(path, "draft.txt"), "uncommitted")
+        yield* archiveRemovingWorktree(live.id)
+
+        const error = yield* Effect.flip(Threads.use((threads) => threads.remove(old.id, { removeWorktree: true })))
+        expect(error._tag).toBe("WorktreeBusyError")
+        expect((yield* worktreeOf(live.worktreeId)).status).not.toBe("removed")
+        expect(existsSync(join(path, "draft.txt"))).toBe(true)
+      }),
+    ),
+  )
+
+  for (const act of ["deleting", "archiving"] as const) {
+    it.live(`${act} a reset thread removes its worktree although the old conversation had a side chat`, () =>
+      withRepo(({ projectId }) =>
+        Effect.gen(function* () {
+          const live = yield* createThread(projectId, "live", "kk/reset-side")
+          yield* waitUntilSetUp(live.worktreeId)
+          yield* Threads.use((threads) => threads.sidechat(live.id))
+          const { archived } = yield* Threads.use((threads) => threads.reset(live.id))
+          expect(archived).not.toBeNull()
+
+          if (act === "deleting") yield* Threads.use((threads) => threads.remove(live.id, { removeWorktree: true }))
+          else yield* archiveRemovingWorktree(live.id)
+          expect((yield* worktreeOf(live.worktreeId)).status).toBe("removed")
+        }),
+      ),
+    )
+  }
+
   it.live("an archived conversation gets its checkout back after the reset thread was deleted with it", () =>
     withRepo(({ projectId }) =>
       Effect.gen(function* () {

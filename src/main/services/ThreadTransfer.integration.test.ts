@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, ManagedRuntime, Schema, Stream } from "effect"
 import { vi } from "vitest"
@@ -112,6 +112,9 @@ describe("a thread that moves from a sandbox to this machine", () => {
   let moved: MovedThread
   let oldId = ""
   let oldArtifactId = ""
+  let unmentionedId = ""
+  let draftArtifactId = ""
+  let kept: ReadonlyArray<string> = []
   let old: MovedThread
   let sideId = ""
   let side: MovedThread
@@ -201,6 +204,19 @@ describe("a thread that moves from a sandbox to this machine", () => {
         oldArtifactId = (yield* Artifacts.use((artifacts) =>
           artifacts.createDocument({ threadId: reset.id, title: "Old plan" }),
         )).id
+        unmentionedId = (yield* Artifacts.use((artifacts) =>
+          artifacts.createDocument({ threadId: reset.id, title: "Made in the panel" }),
+        )).id
+        const draft = yield* threads.create({
+          projectId: project.id,
+          title: "Draft",
+          provider: "claude",
+          model: "claude-model",
+        })
+        yield* threads.update({ id: draft.id, status: "draft" })
+        draftArtifactId = (yield* Artifacts.use((artifacts) =>
+          artifacts.createDocument({ threadId: draft.id, title: "Drafted" }),
+        )).id
         yield* messages.insert(text(reset.id, "r1", "user", `See ${shown.path}`))
         yield* messages.insert(text(reset.id, "r2", "assistant", `Published @artifact:${oldArtifactId}`))
         oldId = (yield* threads.reset(reset.id)).archived!.id
@@ -209,6 +225,9 @@ describe("a thread that moves from a sandbox to this machine", () => {
     )
 
     const all = await sandbox.runPromise(ThreadTransfer.use((transfer) => transfer.exportAll))
+    kept = all
+      .filter(({ thread }) => thread.status !== "draft")
+      .flatMap(({ folders }) => folders.filter(({ kind }) => kind === "artifact").map(({ path }) => basename(path)))
     const movedOf = (id: string): MovedThread => {
       const exported = all.find(({ thread }) => thread.id === id)!
       return {
@@ -321,6 +340,10 @@ describe("a thread that moves from a sandbox to this machine", () => {
     expect(artifacts.map(({ id }) => id)).toEqual([oldArtifactId])
   })
 
+  it("gives artifacts no message mentions to a thread that moves", () => {
+    expect(kept.toSorted()).toEqual([artifactId, oldArtifactId, unmentionedId, draftArtifactId].toSorted())
+  })
+
   it("reads the same after the sandbox is gone, with its files, pull request and artifact", async () => {
     await here.runPromise(bring())
     const { thread, messages, links, artifacts } = await here.runPromise(
@@ -336,7 +359,7 @@ describe("a thread that moves from a sandbox to this machine", () => {
     expect(thread).toMatchObject({ title: "Fix login", projectId: localProject, status: "idle" })
     expect(thread.settledAt).toBe(moved.exported.thread.settledAt)
     expect(links).toMatchObject([{ url: PULL_REQUEST, watch: null }])
-    expect(artifacts.map(({ id, title }) => [id, title])).toEqual([[artifactId, "Plan"]])
+    expect(artifacts.map(({ id }) => id)).toContain(artifactId)
 
     const texts = messages.map(({ parts }) => (parts[0] as { text: string }).text)
     const attachment = texts[0]!.slice("See ".length)

@@ -71,7 +71,7 @@ const make = Effect.gen(function* () {
 
   const claimLeftBehind = (thread: Thread, told: ReadonlyArray<Message>, live: ReadonlyArray<Thread>) =>
     Effect.gen(function* () {
-      const text = JSON.stringify(told)
+      const text = JSON.stringify([told, thread.queue, thread.scheduled])
       const liveIds = new Set(live.map(({ id }) => id))
       const own = attachments.folderOf(thread.id)
       const root = dirname(own)
@@ -87,11 +87,18 @@ const make = Effect.gen(function* () {
       return folders
     })
 
-  const exportThread = (thread: Thread, live: ReadonlyArray<Thread>) =>
+  const giveUnclaimed = (heir: Thread, live: ReadonlyArray<Thread>) =>
+    Effect.gen(function* () {
+      const liveIds = new Set(live.map(({ id }) => id))
+      for (const { id, threadId } of yield* artifacts.list)
+        if (threadId !== undefined && !liveIds.has(threadId))
+          yield* Effect.promise(() => artifacts.store.giveTo(id, heir.id))
+    })
+
+  const exportThread = (thread: Thread, leftBehind: ReadonlyArray<string>) =>
     Effect.gen(function* () {
       const threadId = thread.id
       const told = yield* messages.list(threadId)
-      const leftBehind = yield* claimLeftBehind(thread, told, live)
       const worktree = thread.worktreeId === null ? null : yield* worktrees.get(thread.worktreeId)
       const own = (yield* artifacts.list).filter((artifact) => artifact.threadId === threadId)
       return {
@@ -110,7 +117,12 @@ const make = Effect.gen(function* () {
 
   const exportAll = Effect.gen(function* () {
     const all = [...(yield* threads.list), ...(yield* threads.sidechats)]
-    return yield* Effect.forEach(all, (thread) => exportThread(thread, all))
+    const started = all.filter(({ status }) => status !== "draft")
+    const leftBehind = new Map<string, ReadonlyArray<string>>()
+    for (const thread of started)
+      leftBehind.set(thread.id, yield* claimLeftBehind(thread, yield* messages.list(thread.id), started))
+    if (started[0] !== undefined) yield* giveUnclaimed(started[0], started)
+    return yield* Effect.forEach(all, (thread) => exportThread(thread, leftBehind.get(thread.id) ?? []))
   })
 
   const localFolder = (thread: Thread, { kind, path }: MovedFolder["folder"]) => {
