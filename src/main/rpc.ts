@@ -660,7 +660,9 @@ const handlers: Handlers = {
   "approvals.respond": ({ requestId, decision, note }) =>
     AgentRunner.use((runner) => runner.respondApproval(requestId, decision, note)),
   "questions.respond": ({ requestId, answers }) =>
-    AgentRunner.use((runner) => runner.respondQuestion(requestId, answers)),
+    AgentRunner.use((runner) => runner.respondQuestion(requestId, answers)).pipe(
+      Effect.map((delivered) => (delivered ? undefined : ("stale" as const))),
+    ),
   "secrets.respond": ({ requestId, value }) => AgentRunner.use((runner) => runner.respondSecret(requestId, value)),
   "secrets.attach": ({ threadId, name, value }) =>
     AgentRunner.use((runner) => runner.saveSecret(threadId, name, value)),

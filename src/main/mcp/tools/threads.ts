@@ -1095,15 +1095,14 @@ export const threadToolsLayer = ThreadTools.toLayer(
                 "Pass `answers` (mapping each `question_id` to an array of strings, or `{}` to skip) when `kind` is `question`.",
             })
           }
-          const pending = transcript.questions.find((request) => request.id === requestId)
-          if (pending === undefined) {
-            return yield* Effect.fail({
-              message: `No pending question request ${requestId} on thread ${targetId}. Call read_thread to inspect current pending requests.`,
-            })
-          }
-          yield* here
+          const stale = Effect.fail({
+            message: `No pending question request ${requestId} on thread ${targetId}. Call read_thread to inspect current pending requests.`,
+          })
+          if (!transcript.questions.some((request) => request.id === requestId)) return yield* stale
+          const delivered = yield* here
             ? runner.respondQuestion(requestId, answers)
-            : peers.ask("questions.respond", { requestId, answers })
+            : peers.ask("questions.respond", { requestId, answers }).pipe(Effect.map((answer) => answer !== "stale"))
+          if (!delivered) return yield* stale
           return `Answered question request ${requestId} on thread ${targetId}.`
         }).pipe(Effect.mapError(failMessage)),
       list_accounts: () =>

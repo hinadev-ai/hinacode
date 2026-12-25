@@ -322,7 +322,7 @@ const scriptedProvider = (id: AgentProvider["id"]): AgentProvider => ({
     Effect.sync(() => approvalAnswers.push({ requestId, decision, ...(note !== undefined && { note }) })).pipe(
       Effect.as(true),
     ),
-  respondQuestion: () => Effect.void,
+  respondQuestion: () => Effect.succeed(true),
   setAccessMode: () => Effect.void,
 })
 
@@ -433,6 +433,17 @@ describe("rpc trust boundary", () => {
     expect(electron.shown).toStrictEqual([])
     expect(await handler({ sender, senderFrame: mainFrame }, request)).toStrictEqual({ result: undefined })
     expect(electron.shown).toStrictEqual([sender])
+  })
+
+  test("an answer to a question that is not pending comes back as stale", async () => {
+    const handler = electron.handlers.get(RPC_CHANNEL)
+    if (!handler) throw new Error("RPC handler is missing")
+    expect(
+      await handler(
+        { sender: {}, senderFrame: mainFrame },
+        { method: "questions.respond", payload: { requestId: "gone", answers: { q: ["yes"] } } },
+      ),
+    ).toStrictEqual({ result: "stale" })
   })
 
   test("only a valid app.focus call from the app frame restores and focuses its own window", async () => {
