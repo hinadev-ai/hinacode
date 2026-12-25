@@ -18,7 +18,7 @@ import {
   WhiteboardSaveResult,
   WhiteboardScene,
 } from "./artifact.ts"
-import { ArtifactSnapshot, ShareLink } from "./artifactShare.ts"
+import { ArtifactSnapshot, ShareLink, SnapshotFile } from "./artifactShare.ts"
 import { ArtifactTheme } from "./artifactTheme.ts"
 import { GITHUB_ASSET_ID } from "./channels.ts"
 import {
@@ -688,7 +688,14 @@ export const RpcMethods = {
   "relayAccount.setShown": rpc(Schema.Struct({ id: Schema.String, enabled: Schema.Boolean }), Schema.Array(RelayHost)),
   "relayAccount.removeMachine": rpc(Schema.Struct({ id: Schema.String }), Schema.Array(RelayHost)),
   "artifactShares.get": rpc(Schema.Struct({ artifactId: Schema.String }), Schema.NullOr(ShareLink)),
-  "artifactShares.publish": rpc(Schema.Struct({ artifactId: Schema.String, snapshot: ArtifactSnapshot }), ShareLink),
+  "artifactShares.publish": rpc(
+    Schema.Struct({
+      artifactId: Schema.String,
+      snapshot: ArtifactSnapshot,
+      lightEntry: Schema.optionalKey(SnapshotFile),
+    }),
+    ShareLink,
+  ),
   "artifactShares.stop": rpc(Schema.Struct({ artifactId: Schema.String }), Schema.Void),
   "relay.useSelfHosted": rpc(Schema.Struct({ url: Schema.String, token: Schema.String }), Schema.Void),
   "relay.stopSelfHosted": rpc(Schema.Void, Schema.Void),
