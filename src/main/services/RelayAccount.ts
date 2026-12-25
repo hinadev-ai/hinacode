@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { Context, Duration, Effect, Exit, Fiber, FiberHandle, Layer, Option, Schedule, Semaphore } from "effect"
-import type { ArtifactSnapshot, ShareLink } from "../../shared/artifactShare.ts"
+import type { SharedSnapshot, ShareLink } from "../../shared/artifactShare.ts"
 import type { RelayAccountStatus } from "../../shared/domain.ts"
 import type { RelayHost, RelayMachine } from "../../shared/relayMachines.ts"
 import { RemoteAccess } from "../remote/access.ts"
@@ -39,7 +39,7 @@ export class RelayAccount extends Context.Service<
     readonly shareLink: (artifactId: string) => Effect.Effect<ShareLink | null, RelayError | PersistenceError>
     readonly publishShare: (
       artifactId: string,
-      snapshot: ArtifactSnapshot,
+      snapshot: SharedSnapshot,
     ) => Effect.Effect<ShareLink, RelayError | PersistenceError>
     readonly stopSharing: (artifactId: string) => Effect.Effect<void, RelayError | PersistenceError>
   }

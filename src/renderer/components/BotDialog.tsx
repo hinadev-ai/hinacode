@@ -12,11 +12,13 @@ import {
   useState,
 } from "react"
 import type { ProjectPlacement } from "../../shared/domain.ts"
+import type { ProjectIconId } from "../../shared/projectIcons.ts"
 import { environmentOf } from "../lib/environments.ts"
 import { createBotAtom, type EnvironmentId, projectsAtom } from "../lib/rpc.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { startThread } from "../lib/startThread.ts"
 import { m } from "../paraglide/messages.js"
+import { ProjectIconPicker } from "./bots/ProjectIconPicker.tsx"
 import { Button } from "./ui/button.tsx"
 import {
   Dialog,
@@ -65,6 +67,7 @@ function BotForm({ onCreated }: { onCreated: () => void }) {
   const defaultEnvironment = useDefaultEnvironment()
   const [environment, setEnvironment] = useState<EnvironmentId>(defaultEnvironment)
   const [name, setName] = useState("")
+  const [icon, setIcon] = useState<ProjectIconId | null>(null)
   const [placement, setPlacement] = useState<ProjectPlacement | null>(null)
   const folders = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => []).filter(
     (project) => project.kind === "folder" && environmentOf(project) === environment,
@@ -78,6 +81,7 @@ function BotForm({ onCreated }: { onCreated: () => void }) {
         purpose: String(form.get("purpose") ?? "").trim(),
         folderIds: form.getAll("folder").map(String),
         placement,
+        icon,
       })
       onCreated()
       void startThread(bot, navigate)
@@ -99,15 +103,18 @@ function BotForm({ onCreated }: { onCreated: () => void }) {
       <FieldGroup>
         <Field>
           <FieldLabel htmlFor="bot-name">{m.bot_name_label()}</FieldLabel>
-          <Input
-            id="bot-name"
-            required
-            maxLength={64}
-            autoComplete="off"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            placeholder={m.bot_name_placeholder()}
-          />
+          <div className="flex items-center gap-2">
+            <ProjectIconPicker icon={icon} onChange={setIcon} className="shrink-0" />
+            <Input
+              id="bot-name"
+              required
+              maxLength={64}
+              autoComplete="off"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder={m.bot_name_placeholder()}
+            />
+          </div>
         </Field>
         <Field>
           <FieldLabel htmlFor="bot-purpose">
