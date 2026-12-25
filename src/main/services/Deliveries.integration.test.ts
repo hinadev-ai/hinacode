@@ -1,0 +1,209 @@
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterAll, expect, it as vitest, layer } from "@effect/vitest"
+import { Effect, Layer, Schedule, Stream } from "effect"
+import { SqlClient } from "effect/sql"
+import { type AgentEvent, unlistedModel } from "../../shared/agent.ts"
+import type { RpcRequest } from "../../shared/contract.ts"
+import { AntigravityProvider } from "../agents/antigravity/index.ts"
+import { ClaudeProvider } from "../agents/claude/index.ts"
+import { CodexProvider } from "../agents/codex/index.ts"
+import { GrokProvider } from "../agents/grok/index.ts"
+import { MagpieProvider } from "../agents/magpie/index.ts"
+import { MuseProvider } from "../agents/muse/index.ts"
+import { OpencodeProvider } from "../agents/opencode/index.ts"
+import { PiProvider } from "../agents/pi/index.ts"
+import type { AgentProvider } from "../agents/provider.ts"
+import { SakanaProvider } from "../agents/sakana/index.ts"
+import { seedThread } from "../db/testing.ts"
+import { dispatch } from "../rpc.ts"
+import { makeTestAppLayer } from "../testing.ts"
+import { AgentRunner } from "./AgentRunner.ts"
+import { Events, PushBroadcast, WindowPush } from "./Events.ts"
+import { Messages } from "./Messages.ts"
+import { Threads } from "./Threads.ts"
+
+const base = mkdtempSync(join(tmpdir(), "kk-deliveries-"))
+afterAll(() => rmSync(base, { recursive: true, force: true }))
+
+const KEEP_WORKING = "Keep working until I stop you."
+
+const provider = (id: AgentProvider["id"]): AgentProvider => ({
+  id,
+  listModels: Effect.succeed([unlistedModel(`${id}-model`, id)]),
+  account: () => Effect.succeed({ type: "signedOut" }),
+  planLimits: () => Effect.succeed(null),
+  usage: () => Effect.succeed(null),
+  listCommands: () => Effect.succeed([]),
+  runTurn: (input) =>
+    input.prompt === KEEP_WORKING ? Stream.never : Stream.succeed<AgentEvent>({ type: "turn_completed" }),
+  steer: () => Effect.succeed(true),
+  interrupt: () => Effect.void,
+  respondApproval: () => Effect.succeed(false),
+  respondQuestion: () => Effect.void,
+  setAccessMode: () => Effect.void,
+})
+
+const providers = Layer.mergeAll(
+  Layer.succeed(ClaudeProvider, provider("claude")),
+  Layer.succeed(CodexProvider, provider("codex")),
+  Layer.succeed(MuseProvider, provider("muse")),
+  Layer.succeed(OpencodeProvider, provider("opencode")),
+  Layer.succeed(MagpieProvider, provider("magpie")),
+  Layer.succeed(PiProvider, provider("pi")),
+  Layer.succeed(AntigravityProvider, provider("antigravity")),
+  Layer.succeed(SakanaProvider, provider("sakana")),
+  Layer.succeed(GrokProvider, provider("grok")),
+)
+
+const quietEvents = Layer.mergeAll(
+  Layer.succeed(Events, Events.of({ publish: () => Effect.void })),
+  Layer.succeed(WindowPush, WindowPush.of({ send: () => Effect.void })),
+  Layer.succeed(PushBroadcast, PushBroadcast.of({ subscribe: () => Effect.void })),
+)
+
+const appAt = (database: string) => makeTestAppLayer(database, { providers, events: quietEvents })
+
+const newThread = Effect.suspend(() => seedThread({ rootPath: mkdtempSync(join(base, "project-")) })).pipe(
+  Effect.map(({ threadId }) => threadId),
+)
+
+const deliver = (
+  message: Pick<RpcRequest<"threads.deliver">, "id" | "threadId" | "text"> & Partial<RpcRequest<"threads.deliver">>,
+) =>
+  dispatch(
+    {
+      method: "threads.deliver",
+      payload: { attachments: [], files: [], steer: false, seen: null, reopen: false, ...message },
+    },
+    null,
+  ).pipe(Effect.map((envelope) => ("error" in envelope ? envelope.error.tag : "accepted")))
+
+const untilIdle = (threadId: string) =>
+  AgentRunner.use((runner) =>
+    runner.isBusy(threadId).pipe(Effect.repeat({ until: (busy) => !busy, schedule: Schedule.spaced("10 millis") })),
+  )
+
+const prompts = (threadId: string) =>
+  Messages.use((messages) => messages.list(threadId)).pipe(
+    Effect.map((list) =>
+      list
+        .filter(({ role }) => role === "user")
+        .map(({ parts }) => parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("")),
+    ),
+  )
+
+layer(appAt(join(base, "hinacode.sqlite")), { excludeTestServices: true })("threads.deliver", (it) => {
+  it.effect("accepts a message once, however often it arrives and however close together", () =>
+    Effect.gen(function* () {
+      const threadId = yield* newThread
+      const message = { id: "once-1", threadId, text: "Add a test" }
+      const answers = yield* Effect.all([deliver(message), deliver(message)], { concurrency: "unbounded" })
+      yield* untilIdle(threadId)
+      expect([...answers, yield* deliver(message)]).toEqual(["accepted", "accepted", "accepted"])
+      yield* untilIdle(threadId)
+      expect(yield* prompts(threadId)).toEqual(["Add a test"])
+    }),
+  )
+
+  it.effect("does not bring back a queued message that was removed after it arrived", () =>
+    Effect.gen(function* () {
+      const threadId = yield* newThread
+      yield* deliver({ id: "busy-1", threadId, text: KEEP_WORKING })
+      yield* deliver({ id: "busy-2", threadId, text: "Then this" })
+      expect((yield* Threads.use((threads) => threads.get(threadId))).queue.map(({ id }) => id)).toEqual(["busy-2"])
+      yield* AgentRunner.use((runner) => runner.unqueue(threadId, "busy-2"))
+      expect(yield* deliver({ id: "busy-2", threadId, text: "Then this" })).toBe("accepted")
+      expect((yield* Threads.use((threads) => threads.get(threadId))).queue).toEqual([])
+    }),
+  )
+
+  it.effect("steers or queues into a running turn as the message asks", () =>
+    Effect.gen(function* () {
+      const threadId = yield* newThread
+      yield* deliver({ id: "turn-1", threadId, text: KEEP_WORKING })
+      yield* deliver({ id: "turn-2", threadId, text: "Steer this", steer: true })
+      yield* deliver({ id: "turn-3", threadId, text: "Queue this" })
+      expect(yield* prompts(threadId)).toEqual([KEEP_WORKING, "Steer this"])
+      expect((yield* Threads.use((threads) => threads.get(threadId))).queue.map(({ text }) => text)).toEqual([
+        "Queue this",
+      ])
+    }),
+  )
+
+  it.effect("refuses an archived thread until the developer sends anyway", () =>
+    Effect.gen(function* () {
+      const threadId = yield* newThread
+      yield* Threads.use((threads) => threads.archive(threadId))
+      const message = { id: "archived-1", threadId, text: "Still there?" }
+      expect(yield* deliver(message)).toBe("ThreadArchivedError")
+      expect((yield* Threads.use((threads) => threads.get(threadId))).status).toBe("archived")
+      expect(yield* deliver({ ...message, reopen: true })).toBe("accepted")
+      yield* untilIdle(threadId)
+      expect(yield* prompts(threadId)).toEqual(["Still there?"])
+    }),
+  )
+
+  it.effect("refuses a thread whose conversation was cleared after the message was written", () =>
+    Effect.gen(function* () {
+      const threadId = yield* newThread
+      yield* deliver({ id: "reset-1", threadId, text: "First" })
+      yield* untilIdle(threadId)
+      const seen = (yield* Threads.use((threads) => threads.get(threadId))).turnEndedAt
+      expect(seen).not.toBeNull()
+      expect(yield* deliver({ id: "reset-2", threadId, text: "Second", seen })).toBe("accepted")
+      yield* untilIdle(threadId)
+
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`DELETE FROM message WHERE thread_id = ${threadId}`
+      const late = { id: "reset-3", threadId, text: "About the old conversation", seen }
+      expect(yield* deliver(late)).toBe("ThreadResetError")
+      yield* deliver({ id: "reset-4", threadId, text: "New conversation" })
+      yield* untilIdle(threadId)
+      expect(yield* deliver(late)).toBe("ThreadResetError")
+      expect(yield* prompts(threadId)).toEqual(["New conversation"])
+    }),
+  )
+
+  it.effect("stages the files that travel with a message", () =>
+    Effect.gen(function* () {
+      const threadId = yield* newThread
+      const files = [{ name: "notes.txt", dataUrl: `data:text/plain;base64,${btoa("hello")}` }]
+      yield* deliver({ id: "file-1", threadId, text: "Read this", files })
+      yield* untilIdle(threadId)
+      const [sent] = yield* Messages.use((messages) => messages.list(threadId))
+      expect(sent?.parts.find((part) => part.type === "attachment")).toMatchObject({
+        attachment: { name: "notes.txt", mime: "text/plain", bytes: 5 },
+      })
+    }),
+  )
+
+  it.effect("answers a deleted thread as not found", () =>
+    Effect.gen(function* () {
+      expect(yield* deliver({ id: "gone-1", threadId: "no-such-thread", text: "Hello" })).toBe("NotFoundError")
+    }),
+  )
+})
+
+vitest("still ignores a repeat after the machine restarts", async () => {
+  const database = join(mkdtempSync(join(base, "restart-")), "hinacode.sqlite")
+  const app = () => appAt(database)
+  const message = { id: "restart-1", text: "Only once" }
+  const threadId = await Effect.runPromise(
+    Effect.gen(function* () {
+      const threadId = yield* newThread
+      yield* deliver({ ...message, threadId })
+      yield* untilIdle(threadId)
+      return threadId
+    }).pipe(Effect.provide(app()), Effect.scoped),
+  )
+  const sent = await Effect.runPromise(
+    Effect.gen(function* () {
+      expect(yield* deliver({ ...message, threadId })).toBe("accepted")
+      yield* untilIdle(threadId)
+      return yield* prompts(threadId)
+    }).pipe(Effect.provide(app()), Effect.scoped),
+  )
+  expect(sent).toEqual(["Only once"])
+})

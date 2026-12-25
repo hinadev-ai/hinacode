@@ -38,7 +38,8 @@ import { ArtifactInspector } from "./services/ArtifactInspector.ts"
 import { Artifacts } from "./services/Artifacts.ts"
 import { Attachments } from "./services/Attachments.ts"
 import { Browser } from "./services/Browser.ts"
-import { NotFoundError, UnknownRootError } from "./services/errors.ts"
+import { NotFoundError, ThreadArchivedError, ThreadResetError, UnknownRootError } from "./services/errors.ts"
+import { Messages } from "./services/Messages.ts"
 import { ClientSettings } from "./services/ClientSettings.ts"
 import { Placement } from "./services/sandboxes/Placement.ts"
 import { Sandboxes } from "./services/sandboxes/Sandboxes.ts"
@@ -65,6 +66,7 @@ import { RemoteAccess } from "./remote/access.ts"
 import { Relay } from "./remote/relay.ts"
 import { BotConnectors } from "./services/BotConnectors.ts"
 import { Bots } from "./services/Bots.ts"
+import { Deliveries } from "./services/Deliveries.ts"
 import { Projects } from "./services/Projects.ts"
 import { PullRequestGuides } from "./services/PullRequestGuides.ts"
 import { PullRequests } from "./services/PullRequests.ts"
@@ -85,6 +87,8 @@ import { callHub } from "./services/devices/hub.ts"
 import { Worktrees } from "./services/Worktrees.ts"
 
 export type AppServices =
+  | Deliveries
+  | Messages
   | AgentAccounts
   | Bots
   | BotConnectors
@@ -240,6 +244,57 @@ const closeTerminals = (threadId: string) => Terminals.use((terminals) => termin
 
 const startGuideForHead = (detail: PullRequestDetail) =>
   codeHostOfUrl(detail.url) === "github" ? PullRequestGuides.use((guides) => guides.ensure(detail)) : Effect.void
+
+const reopen = (thread: Thread) =>
+  thread.status === "archived"
+    ? Effect.flatMap(
+        Threads.use((threads) => threads.unarchive(thread.id)),
+        announceThread,
+      )
+    : Effect.void
+
+const sendMessage = ({
+  threadId,
+  prompt,
+  attachments = [],
+  workspace,
+  messageId,
+}: RpcRequest<"threads.send"> & { readonly messageId?: string }) =>
+  Effect.gen(function* () {
+    const remember = yield* rememberWorkspaceMode(threadId, workspace?.mode ?? "local")
+    const current = yield* Threads.use((threads) => threads.get(threadId))
+    yield* Placement.use((placement) => placement.admitDraft(current))
+    yield* reopen(current)
+    yield* AgentRunner.use((runner) => runner.send(threadId, prompt, attachments, { workspace, messageId }))
+    yield* remember
+  })
+
+const acceptMessage = (message: RpcRequest<"threads.deliver">) =>
+  Effect.gen(function* () {
+    const { id, threadId, text } = message
+    const thread = yield* Threads.use((threads) => threads.get(threadId))
+    if (!message.reopen) {
+      if (thread.status === "archived") return yield* new ThreadArchivedError({ id: threadId })
+      const { seen } = message
+      if (seen !== null && !(yield* Messages.use((messages) => messages.hasUpTo(threadId, seen)))) {
+        return yield* new ThreadResetError({ id: threadId })
+      }
+    }
+    const staged = yield* Effect.forEach(message.files, (file) =>
+      Attachments.use((service) => service.stage(threadId, file)),
+    )
+    const attachments = [...message.attachments, ...staged]
+    const runner = yield* AgentRunner
+    const busy = yield* runner.isBusy(threadId)
+    const started = yield* Threads.use((threads) => threads.started(threadId))
+    if (!busy && !started) {
+      const workspace = thread.worktreeId === null ? message.workspace : undefined
+      return yield* sendMessage({ threadId, prompt: text, attachments, workspace, messageId: id })
+    }
+    yield* reopen(thread)
+    if (!busy || !started || !message.steer) return yield* runner.queue(threadId, text, attachments, { messageId: id })
+    yield* runner.steerWhen({ threadId, text, attachments, messageId: id, when: Effect.succeed(true) })
+  })
 
 const handlers: Handlers = {
   "browser.open": (input) => Browser.use((browser) => browser.open(input)),
@@ -617,18 +672,8 @@ const handlers: Handlers = {
   "threads.todos": ({ threadId }) =>
     AgentRunner.use((runner) => runner.transcript(threadId)).pipe(Effect.map(({ messages }) => currentTodos(messages))),
   "threads.toolOutput": (input) => AgentRunner.use((runner) => runner.toolOutput(input)),
-  "threads.send": ({ threadId, prompt, attachments = [], workspace }) =>
-    Effect.gen(function* () {
-      const remember = yield* rememberWorkspaceMode(threadId, workspace?.mode ?? "local")
-      const current = yield* Threads.use((threads) => threads.get(threadId))
-      yield* Placement.use((placement) => placement.admitDraft(current))
-      if (current.status === "archived") {
-        const thread = yield* Threads.use((threads) => threads.unarchive(threadId))
-        yield* Events.use((events) => events.publish({ type: "thread.updated", thread }))
-      }
-      yield* AgentRunner.use((runner) => runner.send(threadId, prompt, attachments, { workspace }))
-      yield* remember
-    }),
+  "threads.send": (input) => sendMessage(input),
+  "threads.deliver": (input) => Deliveries.use((deliveries) => deliveries.once(input, acceptMessage(input))),
   "threads.place": (input) => Placement.use((placement) => placement.place(input)),
   "threads.steer": ({ threadId, text, attachments = [] }) =>
     AgentRunner.use((runner) => runner.steer(threadId, text, attachments)),

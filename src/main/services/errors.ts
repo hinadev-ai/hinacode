@@ -33,6 +33,22 @@ export class NotFoundError extends Schema.TaggedError<NotFoundError>()("NotFound
   }
 }
 
+export class ThreadArchivedError extends Schema.TaggedError<ThreadArchivedError>()("ThreadArchivedError", {
+  id: Schema.String,
+}) {
+  override get message(): string {
+    return "This thread was archived after the message was written"
+  }
+}
+
+export class ThreadResetError extends Schema.TaggedError<ThreadResetError>()("ThreadResetError", {
+  id: Schema.String,
+}) {
+  override get message(): string {
+    return "This thread was reset after the message was written"
+  }
+}
+
 export class ProjectPathTakenError extends Schema.TaggedError<ProjectPathTakenError>()("ProjectPathTakenError", {
   rootPath: Schema.String,
 }) {
