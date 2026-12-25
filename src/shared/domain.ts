@@ -824,6 +824,7 @@ export const NativeNotification = Schema.Struct({
   sound: Schema.Boolean,
   bounce: Schema.Boolean,
   replyPlaceholder: Schema.NullOr(Schema.String),
+  questionId: Schema.NullOr(Schema.String),
   actions: Schema.Array(Schema.String),
 })
 export type NativeNotification = typeof NativeNotification.Type

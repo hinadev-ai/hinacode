@@ -661,7 +661,10 @@ export const RpcMethods = {
     PermissionRequestOutcome,
   ),
   "notifications.show": rpc(NativeNotification, Schema.Boolean),
-  "notifications.close": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Void),
+  "notifications.close": rpc(
+    Schema.Struct({ threadId: Schema.String, questionId: Schema.optional(Schema.String) }),
+    Schema.Void,
+  ),
   "notifications.test": rpc(Schema.Struct({ title: Schema.String, body: Schema.String }), Schema.Boolean),
   "settings.set": rpc(settingsPatch(Settings), Settings),
   "clientSettings.get": rpc(Schema.Void, ClientSettings),
@@ -1673,7 +1676,12 @@ export const PushEvent = Schema.Union([
   }),
   Schema.Struct({ type: Schema.Literal("menu.command"), command: MenuCommand }),
   Schema.Struct({ type: Schema.Literal("windows.threads"), threadIds: Schema.Array(Schema.String) }),
-  Schema.Struct({ type: Schema.Literal("notification.reply"), threadId: Schema.String, reply: Schema.String }),
+  Schema.Struct({
+    type: Schema.Literal("notification.reply"),
+    threadId: Schema.String,
+    reply: Schema.String,
+    questionId: Schema.NullOr(Schema.String),
+  }),
   Schema.Struct({
     type: Schema.Literal("notification.action"),
     threadId: Schema.String,

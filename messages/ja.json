@@ -3561,6 +3561,8 @@
   "tray_section_attention": "要対応",
   "tray_section_working": "実行中",
   "notification_reply_placeholder": "返信を送信…",
+  "notification_reply_stale": "その質問はすでに回答済みか、変更されています。",
+  "notification_reply_drafted": "返信はスレッドの下書きに保存しました。",
   "notification_action_open": "スレッドを開く",
   "notification_action_snooze": "1時間スヌーズ",
   "notification_approval_detail": "承認が必要: {detail}",
