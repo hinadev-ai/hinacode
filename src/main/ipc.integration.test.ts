@@ -72,11 +72,11 @@ const electron = vi.hoisted(() => ({
   userData: "",
 }))
 
-const memory = vi.hoisted(() => ({ available: 64 * 1024 ** 3 }))
+const memory = vi.hoisted(() => ({ available: 64 * 1024 ** 3, read: async () => {} }))
 
 vi.mock("./services/sandboxes/memory.ts", async () => {
   const { Effect } = await import("effect")
-  return { readAvailableMemory: Effect.sync(() => memory.available) }
+  return { readAvailableMemory: Effect.promise(() => memory.read().then(() => memory.available)) }
 })
 
 vi.mock("electron", () => ({
@@ -1660,6 +1660,42 @@ describe("low memory over rpc", () => {
 
       expect(await userTexts(thread.id)).toHaveLength(2)
       expect(await warnings(thread.id)).toStrictEqual([{ availableBytes: 3 * 1024 ** 3 }])
+    },
+  )
+
+  test.each(["threads.send", "threads.steer", "threads.race"] as const)(
+    "a Stop while %s reads the memory cancels the start and is remembered",
+    async (method) => {
+      const project = result(await invoke("projects.list", undefined))[0]!
+      const { id: threadId } = result(await invoke("threads.create", { projectId: project.id }))
+      const count = result(await invoke("threads.list", undefined)).length
+      const reading = Promise.withResolvers<void>()
+      const read = Promise.withResolvers<void>()
+      memory.read = () => {
+        reading.resolve()
+        return read.promise
+      }
+      const contenders = [{ provider: "codex" as const, model: "codex-model" }]
+      const starting =
+        method === "threads.race"
+          ? invoke(method, { threadId, prompt: "simulate a session", attachments: [], contenders })
+          : start[method](threadId)
+      await reading.promise
+      result(await invoke("threads.interrupt", { threadId }))
+      memory.read = async () => {}
+      read.resolve()
+
+      expect(await starting).toMatchObject({ error: { message: "Message send interrupted" } })
+      expect(await userTexts(threadId)).toStrictEqual([])
+      expect(await threadOf(threadId)).toMatchObject({ status: "idle", lastStop: { askedBy: "user" } })
+      expect(result(await invoke("threads.list", undefined))).toHaveLength(count)
+      expect(
+        await invoke("threads.steer", { threadId, text: "simulate a session", by: "thread:elsewhere" }),
+      ).toMatchObject({ error: { message: expect.stringContaining("Only the user can start it again") } })
+
+      result(await start["threads.send"](threadId))
+      await expect.poll(async () => (await threadOf(threadId)).lastStop?.reason).toBe("finished")
+      expect(await warnings(threadId)).toStrictEqual([{ availableBytes: 3 * 1024 ** 3 }])
     },
   )
 

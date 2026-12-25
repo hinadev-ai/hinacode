@@ -235,12 +235,15 @@ const admit = (threadId: string, by: string | undefined) =>
 
 const messageIdFrom = (by: string | undefined) => (by === undefined ? userMessageId : Effect.succeed(undefined))
 
-const warnBeforeFirstTurn = (thread: Thread) =>
-  Effect.gen(function* () {
-    if (thread.sideOf !== null || (yield* Threads.use((threads) => threads.started(thread.id)))) return
-    const lowMemory = yield* Placement.use((placement) => placement.lowMemoryAtSend(thread))
-    yield* AgentRunner.use((runner) => runner.warnLowMemory(thread.id, lowMemory))
-  })
+const warnBeforeFirstTurn = (threadId: string) =>
+  Effect.map(Effect.context<AgentRunner | Placement | Threads>(), (services) =>
+    Effect.gen(function* () {
+      const thread = yield* Threads.use((threads) => threads.get(threadId))
+      if (thread.sideOf !== null || (yield* Threads.use((threads) => threads.started(threadId)))) return
+      const lowMemory = yield* Placement.use((placement) => placement.lowMemoryAtSend(thread))
+      yield* AgentRunner.use((runner) => runner.warnLowMemory(threadId, lowMemory))
+    }).pipe(Effect.provideContext(services)),
+  )
 
 const knownRoot = (root: string) =>
   Effect.gen(function* () {
@@ -446,9 +449,8 @@ const handlers: Handlers = {
   "threads.rewind": (input) => AgentRunner.use((runner) => runner.rewind(input)),
   "threads.reset": ({ threadId }) => AgentRunner.use((runner) => runner.reset(threadId)),
   "threads.race": (input) =>
-    Threads.use((threads) => threads.get(input.threadId)).pipe(
-      Effect.flatMap(warnBeforeFirstTurn),
-      Effect.andThen(AgentRunner.use((runner) => runner.race(input))),
+    Effect.flatMap(warnBeforeFirstTurn(input.threadId), (beforeStart) =>
+      AgentRunner.use((runner) => runner.race({ ...input, beforeStart })),
     ),
   "threads.pickRaceWinner": ({ threadId }) => AgentRunner.use((runner) => runner.pickRaceWinner(threadId)),
   "threads.archive": ({ threadId, discardChanges }) =>
@@ -654,12 +656,14 @@ const handlers: Handlers = {
       const messageId = yield* messageIdFrom(by)
       const remember = yield* rememberWorkspaceMode(threadId, workspace?.mode ?? "local")
       const current = yield* Threads.use((threads) => threads.get(threadId))
-      yield* warnBeforeFirstTurn(current)
+      const beforeStart = yield* warnBeforeFirstTurn(threadId)
       if (current.status === "archived") {
         const thread = yield* Threads.use((threads) => threads.unarchive(threadId))
         yield* Events.use((events) => events.publish({ type: "thread.updated", thread }))
       }
-      yield* AgentRunner.use((runner) => runner.send(threadId, prompt, attachments, { workspace, messageId }))
+      yield* AgentRunner.use((runner) =>
+        runner.send(threadId, prompt, attachments, { workspace, messageId, beforeStart }),
+      )
       yield* remember
     }),
   "threads.place": (input) => Placement.use((placement) => placement.place(input)),
@@ -667,8 +671,8 @@ const handlers: Handlers = {
     Effect.gen(function* () {
       yield* admit(threadId, by)
       const messageId = yield* messageIdFrom(by)
-      yield* warnBeforeFirstTurn(yield* Threads.use((threads) => threads.get(threadId)))
-      yield* AgentRunner.use((runner) => runner.steer(threadId, text, attachments, messageId))
+      const beforeStart = yield* warnBeforeFirstTurn(threadId)
+      yield* AgentRunner.use((runner) => runner.steer(threadId, text, attachments, { messageId, beforeStart }))
     }),
   "threads.queue": ({ threadId, text, attachments = [], by }) =>
     Effect.gen(function* () {

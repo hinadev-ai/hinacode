@@ -165,10 +165,14 @@ interface QueueOptions {
   readonly when?: Effect.Effect<boolean, PersistenceError> | undefined
 }
 
-interface SendOptions {
+interface StartOptions {
+  readonly messageId?: string | undefined
+  readonly beforeStart?: Effect.Effect<void, PersistenceError | NotFoundError> | undefined
+}
+
+interface SendOptions extends StartOptions {
   readonly workspace?: WorkspaceChoice | undefined
   readonly scheduledId?: string | undefined
-  readonly messageId?: string | undefined
 }
 
 export type SendError =
@@ -248,7 +252,7 @@ export class AgentRunner extends Context.Service<
       threadId: string,
       text: string,
       attachments: ReadonlyArray<Attachment>,
-      messageId?: string,
+      options?: StartOptions,
     ) => Effect.Effect<void, SendError>
     readonly queue: (
       threadId: string,
@@ -277,6 +281,7 @@ export class AgentRunner extends Context.Service<
       readonly text: string
       readonly attachments: ReadonlyArray<Attachment>
       readonly messageId?: string | undefined
+      readonly beforeStart?: StartOptions["beforeStart"]
       readonly when: Effect.Effect<boolean, PersistenceError>
       readonly priority?: SteerPriority | undefined
       readonly fromUser?: boolean | undefined
@@ -312,6 +317,7 @@ export class AgentRunner extends Context.Service<
       readonly attachments: ReadonlyArray<Attachment>
       readonly workspace?: WorkspaceChoice | undefined
       readonly contenders: ReadonlyArray<RaceContender>
+      readonly beforeStart?: StartOptions["beforeStart"]
     }) => Effect.Effect<ReadonlyArray<Thread>, SendError | ThreadBusyError>
     readonly pickRaceWinner: (
       threadId: string,
@@ -1537,10 +1543,7 @@ const make = Effect.gen(function* () {
       if (pending === null) return false
 
       if (pending.worktreeId !== null) {
-        yield* Effect.raceFirst(
-          worktrees.whenPrepared(pending.worktreeId),
-          Deferred.await(stop).pipe(Effect.andThen(Effect.fail(interruptedSend()))),
-        )
+        yield* unlessStopped(stop, worktrees.whenPrepared(pending.worktreeId))
       }
 
       return yield* Effect.gen(function* () {
@@ -1639,20 +1642,10 @@ const make = Effect.gen(function* () {
       }).pipe(exclusive(threadId))
     })
 
-  const startClaimed = (
-    threadId: string,
-    prompt: string,
-    attachments: ReadonlyArray<Attachment>,
-    options: SendOptions,
-    when: Effect.Effect<boolean, PersistenceError>,
-  ): Effect.Effect<boolean, SendError> =>
-    Effect.gen(function* () {
-      const stop = Deferred.makeUnsafe<void>()
+  const stoppable = <A, E>(threadId: string, stop: Deferred.Deferred<void>, start: Effect.Effect<A, E>) =>
+    Effect.suspend(() => {
       pendingSends.set(threadId, { stop })
-      if (options.scheduledId !== undefined) pendingScheduledSends.set(options.scheduledId, stop)
-      const accepted = yield* restoredWorkspace(threadId).pipe(
-        Effect.flatMap(({ worktreeId }) => startTurn(threadId, prompt, attachments, options, stop, when, worktreeId)),
-        Effect.onError(() => Effect.sync(() => busyThreads.delete(threadId))),
+      return start.pipe(
         Effect.onError(() => {
           const sending = pendingSends.get(threadId)
           return sending?.stop === stop && sending.askedBy !== undefined
@@ -1662,6 +1655,35 @@ const make = Effect.gen(function* () {
         Effect.ensuring(
           Effect.sync(() => {
             if (pendingSends.get(threadId)?.stop === stop) pendingSends.delete(threadId)
+          }),
+        ),
+      )
+    })
+
+  const unlessStopped = <A, E>(stop: Deferred.Deferred<void>, work: Effect.Effect<A, E>) =>
+    Effect.raceFirst(work, Deferred.await(stop).pipe(Effect.andThen(Effect.fail(interruptedSend()))))
+
+  const startClaimed = (
+    threadId: string,
+    prompt: string,
+    attachments: ReadonlyArray<Attachment>,
+    options: SendOptions,
+    when: Effect.Effect<boolean, PersistenceError>,
+  ): Effect.Effect<boolean, SendError> =>
+    Effect.gen(function* () {
+      const stop = Deferred.makeUnsafe<void>()
+      if (options.scheduledId !== undefined) pendingScheduledSends.set(options.scheduledId, stop)
+      const accepted = yield* stoppable(
+        threadId,
+        stop,
+        unlessStopped(stop, options.beforeStart ?? Effect.void).pipe(
+          Effect.andThen(restoredWorkspace(threadId)),
+          Effect.flatMap(({ worktreeId }) => startTurn(threadId, prompt, attachments, options, stop, when, worktreeId)),
+          Effect.onError(() => Effect.sync(() => busyThreads.delete(threadId))),
+        ),
+      ).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
             if (options.scheduledId !== undefined) pendingScheduledSends.delete(options.scheduledId)
           }),
         ),
@@ -1743,12 +1765,12 @@ const make = Effect.gen(function* () {
 
   const steerWhen: typeof AgentRunner.Service.steerWhen = (input) =>
     Effect.suspend(() => {
-      const { threadId, text, attachments, when, messageId = randomUUID(), priority = "now" } = input
+      const { threadId, text, attachments, when, messageId = randomUUID(), beforeStart, priority = "now" } = input
       if (resetting.has(threadId)) return Effect.andThen(afterReset(threadId), steerWhen({ ...input, messageId }))
       if (input.fromUser)
         return Effect.andThen(liftStop(threadId), steerWhen({ ...input, messageId, fromUser: undefined }))
       const turn = activeTurns.get(threadId)
-      if (turn === undefined) return sendWhen(threadId, text, attachments, { messageId }, when)
+      if (turn === undefined) return sendWhen(threadId, text, attachments, { messageId, beforeStart }, when)
       if (turn.provider.steer !== undefined) {
         return Effect.flatMap(turn.steer(text, attachments, when, messageId, priority), (steered) =>
           steered === "finished" ? steerWhen({ ...input, messageId }) : Effect.succeed(steered),
@@ -2164,7 +2186,14 @@ const make = Effect.gen(function* () {
       )
     })
 
-  const race: typeof AgentRunner.Service.race = ({ threadId, prompt, attachments, workspace, contenders }) =>
+  const race: typeof AgentRunner.Service.race = ({
+    threadId,
+    prompt,
+    attachments,
+    workspace,
+    contenders,
+    beforeStart,
+  }) =>
     Effect.gen(function* () {
       const participants = yield* exclusive(threadId)(
         Effect.gen(function* () {
@@ -2173,6 +2202,10 @@ const make = Effect.gen(function* () {
               provider: "hinacode",
               message: "Pick between 1 and 3 extra models to race against this thread.",
             })
+          }
+          if (beforeStart !== undefined && !isBusy(threadId)) {
+            const stop = Deferred.makeUnsafe<void>()
+            yield* stoppable(threadId, stop, unlessStopped(stop, beforeStart))
           }
           if (busyThreads.has(threadId)) return yield* new ThreadBusyError({ id: threadId })
           const current = yield* threads.get(threadId)
@@ -2573,8 +2606,8 @@ const make = Effect.gen(function* () {
     reset,
     race,
     pickRaceWinner,
-    steer: (threadId, text, attachments, messageId) =>
-      steerWhen({ threadId, text, attachments, messageId, when: Effect.succeed(true), fromUser: true }).pipe(
+    steer: (threadId, text, attachments, options) =>
+      steerWhen({ ...options, threadId, text, attachments, when: Effect.succeed(true), fromUser: true }).pipe(
         Effect.asVoid,
       ),
     steerWhen,
