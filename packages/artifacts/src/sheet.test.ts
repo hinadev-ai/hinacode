@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import ExcelJS from "exceljs"
 import { expect, onTestFinished, test } from "vitest"
 import { describeCellRange, describeWorkbook, mergeWorkbook } from "./sheet.ts"
 import {
@@ -347,4 +348,41 @@ test("a new sheet holds only the tabs it was given, and an invalid workbook is r
 test("describing a huge range reads only its filled cells", () => {
   const book: SheetWorkbook = { tabs: [{ id: "a", name: "A", cells: { C3: { input: 7 } } }] }
   expect(describeCellRange(book, { tab: "A", range: "A1:ZZZ999999" })).toBe("  C3: 7")
+})
+
+test("says which formula results are missing or may be old, to agents and in exports", async () => {
+  const workbook: SheetWorkbook = {
+    tabs: [
+      {
+        id: "data",
+        name: "Data",
+        cells: {
+          A1: { input: 5 },
+          B1: { input: "=A1*10" },
+          C1: { input: "=MYUDF(A1)", value: 789, stale: true },
+          D1: { input: "=A1*2", value: 10 },
+        },
+      },
+    ],
+  }
+
+  const described = describeWorkbook(workbook)
+  expect(described).toContain("B1: =A1*10 (not calculated yet)")
+  expect(described).toContain("C1: =MYUDF(A1) => 789 (may be out of date)")
+  expect(described).toMatch(/D1: =A1\*2 => 10$/m)
+  expect(workbookToCsv(workbook)).toBe("5,=A1*10,=MYUDF(A1),10\n")
+
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.load((await workbookToXlsx(workbook)) as never)
+  const sheet = book.worksheets[0]!
+  expect(sheet.getCell("B1").value).toEqual({ formula: "A1*10" })
+  expect(sheet.getCell("C1").value).toEqual({ formula: "MYUDF(A1)", result: 789 })
+  expect(JSON.stringify(sheet.getCell("C1").note)).toContain("may be out of date")
+  expect(sheet.getCell("D1").note).toBeUndefined()
+
+  expect(mergeWorkbook(workbook, { tabs: [{ id: "data", cells: { A1: { input: 6 } } }] }).tabs[0]?.cells["C1"]).toEqual(
+    {
+      input: "=MYUDF(A1)",
+    },
+  )
 })

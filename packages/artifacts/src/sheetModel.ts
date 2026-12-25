@@ -19,6 +19,7 @@ export type SheetCellFormat = {
 export type SheetCell = {
   readonly input: SheetCellValue
   readonly value?: SheetCellValue | null | undefined
+  readonly stale?: boolean | undefined
   readonly format?: SheetCellFormat | undefined
 }
 
@@ -163,8 +164,10 @@ const pick = <A>(base: A, remote: A, local: A) => (remote === base ? local : rem
 const mergeTab = (base: SheetTab | undefined, remote: SheetTab, local: SheetTab): SheetTab => {
   const cells: Record<string, SheetCell> = {}
   for (const key of keysOf(remote.cells, local.cells)) {
-    const cell = sameCell(base?.cells[key], remote.cells[key]) ? local.cells[key] : remote.cells[key]
-    if (cell !== undefined) cells[key] = cell
+    const unchanged = sameCell(base?.cells[key], remote.cells[key])
+    const cell = unchanged ? local.cells[key] : remote.cells[key]
+    if (cell === undefined) continue
+    cells[key] = unchanged && remote.cells[key]?.stale && isFormula(cell.input) ? { ...cell, stale: true } : cell
   }
   const widths: Record<string, number> = {}
   for (const key of keysOf(remote.widths, local.widths)) {
@@ -235,6 +238,6 @@ export const dateText = (value: unknown, pattern: string | undefined): string | 
 
 export const cellDisplayText = (cell: SheetCell | undefined): string => {
   if (cell === undefined) return ""
-  const value = isFormula(cell.input) ? (cell.value ?? cell.input) : cell.input
+  const value = isFormula(cell.input) && !cell.stale ? (cell.value ?? cell.input) : cell.input
   return dateText(value, cell.format?.number) ?? String(value)
 }

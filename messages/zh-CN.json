@@ -4057,6 +4057,7 @@
   "sheet_name_box_label": "单元格或范围",
   "sheet_formula_bar_label": "公式栏",
   "sheet_formula_bar_placeholder": "值或公式（如 =SUM(A1:A10)）",
+  "sheet_result_may_be_old": "可能不是最新结果",
   "sheet_agent_edited": "代理已更新 {count} 处",
   "sheet_clear_agent_highlights": "清除更新高亮",
   "sheet_freeze_header": "冻结首行",

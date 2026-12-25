@@ -10,6 +10,7 @@ import "../../index.css"
 import { savePending } from "../../lib/pendingSaves.ts"
 import { useArtifacts } from "../../stores/artifacts.ts"
 import { ArtifactsView } from "../sidePanel/ArtifactsView.tsx"
+import { liveSheet, liveSheetKey } from "./liveSheets.ts"
 import { SheetView } from "./SheetView.tsx"
 
 const INITIAL_WORKBOOK: SheetWorkbook = {
@@ -68,6 +69,7 @@ const bridge: HinacodeBridge = {
     if (method === "artifacts.readSheet") return { result: stored }
     if (method === "artifacts.saveSheet") {
       const save = payload as Saved
+      if (save.baseRevision < stored.revision) return { result: { type: "conflict", ...stored } }
       saves.push(save)
       stored = { version: stored.version + 1, revision: stored.revision + 1, workbook: save.workbook }
       return { result: { type: "saved", version: stored.version, revision: stored.revision } }
@@ -272,6 +274,204 @@ test("saves an edit once and recalculates the formulas that use it, on every tab
   await type("B2", "50000")
   await expect.poll(() => lastCell("B3")?.value, { timeout: 5000 }).toBe(50000)
   await expect.poll(() => lastCell("B1", 1)?.value, { timeout: 5000 }).toBe(50000)
+})
+
+test("never saves an old result next to a new input when the window closes", async () => {
+  await openSheet()
+  await type("B2", "50000")
+
+  await savePending()
+
+  expect(lastCell("B2")?.input).toBe(50000)
+  expect(lastCell("B3")?.value).not.toBe(42000)
+  expect(lastCell("B1", 1)?.value).not.toBe(42000)
+})
+
+test("drops old results that come from an agent's edit made at the same time", async () => {
+  await openSheet()
+  await type("B2", "50000")
+  const agentCells = { ...INITIAL_WORKBOOK.tabs[0]!.cells, B3: { input: "=SUM(B2:B2)*2", value: 84000 } }
+  stored = {
+    version: 2,
+    revision: 2,
+    workbook: { ...INITIAL_WORKBOOK, tabs: [{ ...INITIAL_WORKBOOK.tabs[0]!, cells: agentCells }] },
+  }
+
+  await savePending()
+
+  expect(lastCell("B2")?.input).toBe(50000)
+  expect(lastCell("B3")?.input).toBe("=SUM(B2:B2)*2")
+  for (const { workbook } of saves) expect(workbook.tabs[0]!.cells["B3"]?.value).not.toBe(84000)
+  await expect.poll(() => lastCell("B3")?.value, { timeout: 5000 }).toBe(100000)
+})
+
+test("saves no old result while a long calculation runs, and the new ones when it ends", async () => {
+  const rows = 20_000
+  const cells = Object.fromEntries(
+    Array.from({ length: rows }, (_, row) => [`B${row + 1}`, { input: `=$A$1+${row}`, value: 1 + row }]),
+  )
+  stored = {
+    ...stored,
+    workbook: {
+      tabs: [{ id: "budget", name: "Budget", cells: { A1: { input: 1 }, ...cells } }],
+      activeTab: "budget",
+    },
+  }
+  await openSheet()
+  await type("A1", "2")
+  await savePending()
+
+  await expect.poll(() => lastCell(`B${rows}`)?.value, { timeout: 15_000 }).toBe(rows + 1)
+  for (const { workbook } of saves) {
+    const saved = workbook.tabs[0]!.cells
+    expect(saved["A1"]?.input).toBe(2)
+    expect([undefined, rows + 1]).toContain(saved[`B${rows}`]?.value)
+  }
+})
+
+const IMPORTED: SheetWorkbook = {
+  tabs: [
+    {
+      id: "budget",
+      name: "Budget",
+      cells: {
+        A1: { input: 5 },
+        B1: { input: "=A1*10" },
+        C1: { input: "=MYUDF(A9)", value: 789, stale: true },
+        D1: { input: "=MYUDF(A9)", value: 456 },
+      },
+    },
+  ],
+  activeTab: "budget",
+}
+
+test("opening a sheet calculates missing results and keeps the ones it cannot calculate", async () => {
+  stored = { ...stored, workbook: IMPORTED }
+  await openSheet()
+
+  await expect.poll(() => lastCell("B1")?.value, { timeout: 5000 }).toBe(50)
+  expect(lastCell("C1")).toEqual({ input: "=MYUDF(A9)", value: 789, stale: true })
+  expect(lastCell("D1")).toEqual({ input: "=MYUDF(A9)", value: 456, stale: true })
+
+  const nameBox = page.getByRole("textbox", { name: "Cell or range address" })
+  await nameBox.click()
+  await userEvent.keyboard("C1{Enter}")
+  await expect.element(page.getByText("May be out of date")).toBeInTheDocument()
+  await nameBox.click()
+  await userEvent.keyboard("B1{Enter}")
+  await expect.element(page.getByText("May be out of date")).not.toBeInTheDocument()
+
+  await type("C1", "3")
+  await expect.poll(() => lastCell("C1"), { timeout: 3000 }).toEqual({ input: 3 })
+})
+
+const LINKED: SheetWorkbook = {
+  tabs: [
+    {
+      id: "budget",
+      name: "Budget",
+      cells: {
+        A1: { input: 5 },
+        B1: { input: "=[1]Other!A1+A1", value: 7 },
+        C1: { input: "=B1+A1", value: 12 },
+        D1: { input: "=LET(x,A1,x+1)", value: 6 },
+        E1: { input: "=MYUDF(A1)", value: 789 },
+        F1: { input: "=E1+A1", value: 794 },
+        G1: { input: "=A1*TaxRate", value: 12 },
+        H1: { input: '=INDIRECT("E1")', value: 789 },
+        I1: { input: "=LET(x,A1,x*TaxRate)", value: 12 },
+      },
+    },
+  ],
+  activeTab: "budget",
+}
+
+test("marks a result the grid cannot calculate, and what uses it, once its input changed", async () => {
+  stored = { ...stored, workbook: LINKED }
+  await openSheet()
+  await type("A1", "6")
+
+  await expect.poll(() => lastCell("D1")?.value, { timeout: 5000 }).toBe(7)
+  expect(lastCell("B1")).toMatchObject({ value: 7, stale: true })
+  expect(lastCell("C1")).toMatchObject({ value: 13, stale: true })
+  expect(lastCell("D1")?.stale).toBeUndefined()
+  expect(lastCell("E1")).toMatchObject({ value: 789, stale: true })
+  expect(lastCell("F1")).toMatchObject({ value: 794, stale: true })
+  expect(lastCell("G1")).toMatchObject({ value: 12, stale: true })
+  expect(lastCell("H1")).toMatchObject({ value: 789, stale: true })
+  expect(lastCell("I1")).toMatchObject({ value: 12, stale: true })
+
+  await select("C1")
+  await expect.element(page.getByText("May be out of date")).toBeInTheDocument()
+})
+
+const exported = () => liveSheet(liveSheetKey(undefined, sheetId))?.workbook().tabs[0]?.cells
+
+test("exports an imported result with its mark after an agent changed its input", async () => {
+  const cells = {
+    A1: { input: 5 },
+    B1: { input: "=MYUDF(A1)", value: 789 },
+    C1: { input: "=[1]Other!A1", value: 7 },
+  }
+  stored = { ...stored, workbook: { tabs: [{ id: "budget", name: "Budget", cells }], activeTab: "budget" } }
+  await openSheet()
+  expect(exported()?.["B1"]).toEqual(cells.B1)
+
+  publish({
+    tabs: [
+      {
+        id: "budget",
+        name: "Budget",
+        cells: { A1: { input: 6 }, B1: { input: cells.B1.input }, C1: { input: cells.C1.input } },
+      },
+    ],
+  })
+  await expect.poll(() => exported()?.["A1"]?.input, { timeout: 3000 }).toBe(6)
+  await expect.poll(() => exported()?.["B1"], { timeout: 3000 }).toEqual({ ...cells.B1, stale: true })
+  await expect.poll(() => exported()?.["C1"], { timeout: 3000 }).toEqual({ ...cells.C1, stale: true })
+  await select("B1")
+  await expect.element(page.getByText("May be out of date")).toBeInTheDocument()
+})
+
+test("moving the selection with the arrow keys is not an edit", async () => {
+  await openSheet()
+  const grid = document.querySelector("[data-sheet-grid]")!
+  const selected = page.getByRole("textbox", { name: "Cell or range address" })
+  await expect
+    .poll(
+      async () => {
+        await userEvent.click(grid, { position: { x: 90, y: 105 } })
+        return (selected.element() as HTMLInputElement).value
+      },
+      { interval: 700, timeout: 10_000 },
+    )
+    .toBe("A4")
+  await expect.poll(() => exported()?.["B3"]?.value).toBe(42000)
+
+  await userEvent.keyboard("{ArrowDown}")
+  expect(exported()?.["B3"]?.value).toBe(42000)
+  await expect.element(selected).toHaveValue("A5")
+})
+
+test("keeps a mark that another window saved", async () => {
+  stored = { ...stored, workbook: LINKED }
+  await openSheet()
+  const cells = LINKED.tabs[0]!.cells
+  publish({ tabs: [{ ...LINKED.tabs[0]!, cells: { ...cells, B1: { ...cells["B1"]!, stale: true } } }] })
+  await select("B1")
+  await expect.element(page.getByText("May be out of date")).toBeInTheDocument()
+
+  await type("A9", "note")
+  await expect.poll(() => lastCell("A9")?.input, { timeout: 3000 }).toBe("note")
+  expect(lastCell("B1")).toMatchObject({ value: 7, stale: true })
+})
+
+test("an unrelated edit keeps the results an older version saved", async () => {
+  await openSheet()
+  await type("A2", "Research")
+  await expect.poll(() => lastCell("A2")?.input, { timeout: 3000 }).toBe("Research")
+  expect(saves).toHaveLength(1)
+  expect(lastCell("B3")).toEqual(INITIAL_WORKBOOK.tabs[0]!.cells["B3"])
 })
 
 test("keeps saved edits when the sheet is renamed", async () => {

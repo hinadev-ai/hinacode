@@ -4138,6 +4138,7 @@
   "sheet_name_box_label": "Cell or range address",
   "sheet_formula_bar_label": "Formula bar",
   "sheet_formula_bar_placeholder": "Value or formula (e.g. =SUM(A1:A10))",
+  "sheet_result_may_be_old": "May be out of date",
   "sheet_agent_edited": "Agent updated {count}",
   "sheet_clear_agent_highlights": "Clear agent edit highlights",
   "sheet_freeze_header": "Freeze header row",

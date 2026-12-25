@@ -101,6 +101,7 @@ export const workbookToXlsx = async (workbook: SheetWorkbook): Promise<Uint8Arra
       if (isFormula(cell.input)) {
         const formula = renameReferences(cell.input, renamed).slice(1)
         target.value = cell.value === undefined || cell.value === null ? { formula } : { formula, result: cell.value }
+        if (cell.stale) target.note = "This result may be out of date."
       } else {
         target.value = cell.input
       }

@@ -15,6 +15,7 @@ import type {
   SheetAlign,
   SheetCell,
   SheetCellFormat,
+  SheetCellValue,
   SheetTab,
   SheetWorkbook,
   SheetWrap,
@@ -100,6 +101,15 @@ const toUniverStyle = (format: SheetCellFormat | undefined): IStyleData | undefi
   return Object.keys(style).length === 0 ? undefined : style
 }
 
+const withoutAddresses = (formula: string) => formula.replace(/'|\$?\b[A-Z]{1,3}\$?\d+\b/g, "")
+
+const keptResult = (cell: ICellData, formula: string, computed: SheetCell["value"]): Partial<SheetCell> => {
+  const lost = computed === null || computed === "#NAME?" || (computed === "#REF!" && formula.includes("["))
+  if (!lost || cell.custom?.["formula"] !== withoutAddresses(formula))
+    return computed === null ? {} : { value: computed }
+  return { value: cell.custom["result"] as SheetCellValue, stale: true }
+}
+
 export const toUniverCell = (cell: SheetCell): ICellData => {
   const s = toUniverStyle(cell.format)
   if (typeof cell.input === "string" && cell.input.startsWith("=")) {
@@ -115,6 +125,7 @@ export const toUniverCell = (cell: SheetCell): ICellData => {
                 : typeof cell.value === "number"
                   ? CellValueType.NUMBER
                   : CellValueType.STRING,
+            custom: { result: cell.value, formula: withoutAddresses(cell.input) },
           }),
       ...(s === undefined ? {} : { s }),
     }
@@ -204,7 +215,7 @@ const NO_STYLE = {
   tb: null,
   bd: null,
 }
-const NO_CONTENT = { v: null, t: null, f: null, si: null, p: null }
+const NO_CONTENT = { v: null, t: null, f: null, si: null, p: null, custom: null }
 
 const univerContent = (cell: SheetCell | undefined): ICellData => {
   const { s: _style, ...content } = cell === undefined ? {} : toUniverCell(cell)
@@ -300,7 +311,7 @@ export const fromUniverWorkbookData = (
         const address = formatAddress(rowIndex, colIndex)
         cells[address] = {
           input: formula ?? computed ?? "",
-          ...(formula !== null && computed !== null ? { value: computed } : {}),
+          ...(formula === null ? {} : keptResult(cell, formula, computed)),
           ...(format === undefined ? {} : { format }),
         }
       }

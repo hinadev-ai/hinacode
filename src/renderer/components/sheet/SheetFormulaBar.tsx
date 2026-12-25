@@ -27,6 +27,7 @@ export function SheetFormulaBar({
   activeTabId,
   rangeLabel,
   formulaValue,
+  stale,
   frozenRows,
   openComments,
   commentsOpen,
@@ -42,6 +43,7 @@ export function SheetFormulaBar({
   activeTabId: string
   rangeLabel: string
   formulaValue: string
+  stale: boolean
   frozenRows: number
   openComments: number
   commentsOpen: boolean
@@ -133,6 +135,7 @@ export function SheetFormulaBar({
           className="h-7 min-w-0 flex-1 rounded-md bg-transparent px-1.5 text-xs text-foreground outline-none placeholder:text-muted-foreground/70 focus-visible:bg-muted/40"
         />
       </div>
+      {stale && <span className="shrink-0 text-2xs text-muted-foreground">{m.sheet_result_may_be_old()}</span>}
       {agentEditCount > 0 && (
         <button
           type="button"
