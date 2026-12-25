@@ -127,8 +127,11 @@ export function QueueBar({
               <span className="truncate text-foreground" title={summaryOf(message)}>
                 {summaryOf(message)}
               </span>
-              {message.steer && <span className="shrink-0 text-muted-foreground">{m.queue_after_approval()}</span>}
-              {isHeld(message) && <span className="shrink-0 text-muted-foreground">{m.queue_peer_held()}</span>}
+              {isHeld(message) ? (
+                <span className="shrink-0 text-muted-foreground">{m.queue_peer_held()}</span>
+              ) : (
+                message.steer && <span className="shrink-0 text-muted-foreground">{m.queue_after_approval()}</span>
+              )}
             </ActivityRow>
           </li>
         ))}

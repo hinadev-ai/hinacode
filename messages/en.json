@@ -114,7 +114,7 @@
   "queue_steer_now": "Steer now",
   "queue_send_now": "Send now",
   "queue_paused": "Paused because the last turn didn't finish. Queued messages send after your next one completes.",
-  "queue_peer_held": "held while messages between the projects are off",
+  "queue_peer_held": "held, project messages are off",
   "queue_after_approval": "Steers once you answer the approval",
   "queue_edit": "Edit in the composer",
   "queue_remove": "Remove from the queue",
