@@ -43,6 +43,7 @@ import {
   branchesAtom,
   callPromise,
   currentBranchAtom,
+  takenBranchesAtom,
   defaultBranchAtom,
   type EnvironmentId,
   modelsAtom,
@@ -781,12 +782,13 @@ function AccessSwitch({
 
 type RefSuggestion =
   | { readonly kind: "pullRequest"; readonly ref: string; readonly pullRequest: OpenPullRequest }
-  | { readonly kind: "branch"; readonly ref: string }
+  | { readonly kind: "branch"; readonly ref: string; readonly isTaken: boolean }
 
 const SUGGESTIONS_PER_GROUP = 20
 
 function useRefSuggestions(projectId: string, query: string) {
   const branches = AsyncResult.getOrElse(useAtomValue(branchesAtom(projectId)), (): ReadonlyArray<string> => [])
+  const taken = AsyncResult.getOrElse(useAtomValue(takenBranchesAtom(projectId)), (): ReadonlyArray<string> => [])
   const pullRequests = AsyncResult.getOrElse(
     useAtomValue(pullRequestsAtom(projectId)),
     (): ReadonlyArray<OpenPullRequest> => [],
@@ -803,7 +805,11 @@ function useRefSuggestions(projectId: string, query: string) {
     },
     {
       label: m.thread_worktree_ref_branches(),
-      items: branches.map((branch): RefSuggestion => ({ kind: "branch", ref: branch })),
+      items: branches.map((branch): RefSuggestion => ({
+        kind: "branch",
+        ref: branch,
+        isTaken: taken.includes(branch),
+      })),
     },
   ]
   const trimmed = query.trim()
@@ -840,6 +846,9 @@ function RefSuggestionItem({ suggestion }: { suggestion: RefSuggestion }) {
         <>
           <BranchIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="min-w-0 truncate font-mono">{suggestion.ref}</span>
+          {suggestion.isTaken && (
+            <span className="ml-auto shrink-0 text-muted-foreground">{m.thread_worktree_ref_taken()}</span>
+          )}
         </>
       )}
     </Autocomplete.Item>
