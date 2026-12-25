@@ -79,6 +79,7 @@ const makeServer = ({ old = false } = {}) => {
     const input = (payload ?? {}) as { id: string; threadId: string; text?: string; prompt?: string }
     const text = input.text ?? input.prompt ?? ""
     await state.before(method, text)
+    if (method === "threads.interrupt") return undefined
     if (method === "threads.list") return [{ id: "a", ...state.thread }]
     if (method === "attachments.stage") return { id: "staged", path: "/srv/staged" }
     if (method === "threads.deliver") {
@@ -459,6 +460,23 @@ describe("a thread that changed meanwhile", () => {
       expect(server.texts()).toEqual(["one", "two"])
     },
   )
+
+  it("stops the thread when a message arrives after Stop was pressed during its delivery", async () => {
+    const server = makeServer()
+    const app = client(server, disk())
+    const uploading = gate()
+    server.state.before = async (method) => {
+      if (method === "threads.deliver") await uploading.opened
+    }
+    await app.outbox.enqueue(write("one"))
+    await app.outbox.enqueue(write("two"))
+    await settle()
+    await app.outbox.hold("a")
+    uploading.open()
+    await settle()
+    expect(server.calls).toEqual(["threads.deliver", "threads.interrupt"])
+    expect(app.shown()).toEqual([["two", "failed"]])
+  })
 
   it("holds the messages behind one that Stop kept from starting", async () => {
     const server = makeServer()
