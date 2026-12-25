@@ -852,6 +852,7 @@ export const RpcMethods = {
       seen: Schema.NullOr(Timestamp),
       reopen: Schema.Boolean,
       access: AccessMode,
+      by: Schema.optional(Schema.String),
     }),
     Schema.Void,
   ),

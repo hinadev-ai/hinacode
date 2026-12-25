@@ -6,6 +6,7 @@ import { Deferred, Effect, Fiber, Layer, Schedule, Stream } from "effect"
 import { SqlClient } from "effect/sql"
 import { type AgentEvent, unlistedModel } from "../../shared/agent.ts"
 import type { RpcRequest } from "../../shared/contract.ts"
+import type { PullRequestWatch } from "../../shared/domain.ts"
 import { seenOf } from "../../shared/outbox.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
 import { ClaudeProvider } from "../agents/claude/index.ts"
@@ -24,6 +25,7 @@ import { AgentRunner } from "./AgentRunner.ts"
 import { Attachments } from "./Attachments.ts"
 import { Events, PushBroadcast, WindowPush } from "./Events.ts"
 import { Messages } from "./Messages.ts"
+import { Projects } from "./Projects.ts"
 import { Placement } from "./sandboxes/Placement.ts"
 import { Threads } from "./Threads.ts"
 
@@ -31,6 +33,13 @@ const base = mkdtempSync(join(tmpdir(), "kk-deliveries-"))
 afterAll(() => rmSync(base, { recursive: true, force: true }))
 
 const KEEP_WORKING = "Keep working until I stop you."
+
+const stops = new Map<string, Deferred.Deferred<void>>()
+const stopOf = (threadId: string) => {
+  const stop = stops.get(threadId) ?? Deferred.makeUnsafe<void>()
+  stops.set(threadId, stop)
+  return stop
+}
 
 const provider = (id: AgentProvider["id"]): AgentProvider => ({
   id,
@@ -40,9 +49,11 @@ const provider = (id: AgentProvider["id"]): AgentProvider => ({
   usage: () => Effect.succeed(null),
   listCommands: () => Effect.succeed([]),
   runTurn: (input) =>
-    input.prompt === KEEP_WORKING ? Stream.never : Stream.succeed<AgentEvent>({ type: "turn_completed" }),
+    input.prompt === KEEP_WORKING
+      ? Stream.drain(Stream.fromEffect(Deferred.await(stopOf(input.threadId))))
+      : Stream.succeed<AgentEvent>({ type: "turn_completed" }),
   steer: () => Effect.succeed(true),
-  interrupt: () => Effect.void,
+  interrupt: (threadId) => Effect.asVoid(Deferred.succeed(stopOf(threadId), undefined)),
   respondApproval: () => Effect.succeed(false),
   respondQuestion: () => Effect.succeed(true),
   setAccessMode: () => Effect.void,
@@ -306,6 +317,143 @@ layer(appAt(join(base, "hinacode.sqlite")), { excludeTestServices: true })("thre
       expect(yield* deliver({ id: "access-2", threadId, text: "Narrower is fine", access: "full" })).toBe("accepted")
       yield* untilIdle(threadId)
       expect(yield* prompts(threadId)).toEqual(["Delete the old files", "Narrower is fine"])
+    }),
+  )
+
+  const userCounts = Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const threadId = yield* newThread
+    const otherThreadId = yield* newThread
+    const { projectId } = yield* Threads.use((threads) => threads.get(threadId))
+    const { projectId: otherId } = yield* Threads.use((threads) => threads.get(otherThreadId))
+    const fill = Effect.gen(function* () {
+      yield* Projects.use((projects) => projects.countPeerMessage(otherId, projectId))
+      yield* sql`DELETE FROM pull_request_link WHERE thread_id = ${threadId}`
+      yield* sql`INSERT INTO pull_request_link ${sql.insert({
+        id: `link-${threadId}`,
+        threadId,
+        url: `https://github.com/acme/shop/pull/${threadId}`,
+        createdAt: new Date().toISOString(),
+        watch: JSON.stringify({
+          generation: "one",
+          events: [],
+          snapshot: null,
+          wakes: 0,
+          failures: 0,
+          lastPolledAt: null,
+          lastWokeAt: null,
+          ci: { failed: 1, head: null, told: [] },
+        } satisfies PullRequestWatch),
+      })}`
+    })
+    const read = Effect.gen(function* () {
+      const peers =
+        yield* sql`SELECT count FROM project_peer_count WHERE first_id = ${projectId} OR second_id = ${projectId}`
+      const [link] = yield* sql<{ readonly failed: number }>`
+        SELECT json_extract(watch, '$.ci.failed') AS failed FROM pull_request_link WHERE thread_id = ${threadId}
+      `
+      return { peers: peers.length, failedCi: link?.failed }
+    })
+    return { threadId, fill, read }
+  })
+  const untouched = { peers: 1, failedCi: 1 }
+  const cleared = { peers: 0, failedCi: 0 }
+
+  it.effect("counts an accepted message as the user writing, once", () =>
+    Effect.gen(function* () {
+      const { threadId, fill, read } = yield* userCounts
+      const message = { id: "wrote-1", threadId, text: "Go on" }
+      yield* fill
+      yield* Threads.use((threads) => threads.archive(threadId))
+      expect(yield* deliver(message)).toBe("ThreadArchivedError")
+      expect(yield* read).toEqual(untouched)
+
+      expect(yield* deliver({ ...message, reopen: true })).toBe("accepted")
+      yield* untilIdle(threadId)
+      expect(yield* read).toEqual(cleared)
+
+      yield* fill
+      expect(yield* deliver({ ...message, reopen: true })).toBe("accepted")
+      expect(yield* read).toEqual(untouched)
+    }),
+  )
+
+  it.effect.each([false, true])("counts a message into a running turn as the user writing, steer: %s", (steer) =>
+    Effect.gen(function* () {
+      const { threadId, fill, read } = yield* userCounts
+      yield* deliver({ id: `wrote-running-${steer}`, threadId, text: KEEP_WORKING })
+      yield* fill
+      expect(yield* deliver({ id: `wrote-into-${steer}`, threadId, text: "Also this", steer })).toBe("accepted")
+      expect(yield* read).toEqual(cleared)
+    }),
+  )
+
+  it.effect("does not count a message an agent sent as the user writing", () =>
+    Effect.gen(function* () {
+      const { threadId, fill, read } = yield* userCounts
+      yield* fill
+      expect(yield* deliver({ id: "agent-1", threadId, text: KEEP_WORKING, by: "thread:boss" })).toBe("accepted")
+      expect(yield* deliver({ id: "agent-2", threadId, text: "Steer", steer: true, by: "thread:boss" })).toBe(
+        "accepted",
+      )
+      expect(yield* deliver({ id: "agent-3", threadId, text: "Queue", by: "thread:boss" })).toBe("accepted")
+      expect(yield* read).toEqual(untouched)
+    }),
+  )
+
+  const pressStop = (threadId: string) => dispatch({ method: "threads.interrupt", payload: { threadId } }, null)
+  const lastStop = (threadId: string) =>
+    Effect.map(
+      Threads.use((threads) => threads.get(threadId)),
+      (thread) => thread.lastStop,
+    )
+
+  it.effect("keeps a Stop pressed while a delivered message starts, until the user sends it again", () =>
+    Effect.gen(function* () {
+      const threadId = yield* newThread
+      const threads = yield* Threads
+      const starting = yield* Deferred.make<void>()
+      const go = yield* Deferred.make<void>()
+      const { captureWorkingTree } = threads
+      const spy = vi
+        .spyOn(threads, "captureWorkingTree")
+        .mockImplementationOnce((cwd) =>
+          Deferred.succeed(starting, undefined).pipe(
+            Effect.andThen(Deferred.await(go)),
+            Effect.andThen(captureWorkingTree(cwd)),
+          ),
+        )
+      const message = { id: "stop-start-1", threadId, text: "Start the work" }
+      const first = yield* Effect.forkChild(deliver(message))
+      yield* Deferred.await(starting)
+      yield* pressStop(threadId)
+      yield* Deferred.succeed(go, undefined)
+      expect(yield* Fiber.join(first)).toBe("AgentError")
+      spy.mockRestore()
+      yield* untilIdle(threadId)
+      expect(yield* prompts(threadId)).toEqual([])
+      expect(yield* lastStop(threadId)).toMatchObject({ askedBy: "user" })
+
+      expect(yield* deliver(message)).toBe("accepted")
+      yield* untilIdle(threadId)
+      expect(yield* prompts(threadId)).toEqual(["Start the work"])
+      expect(yield* lastStop(threadId)).toMatchObject({ reason: "finished", askedBy: null })
+    }),
+  )
+
+  it.effect("does not start a queued message after Stop", () =>
+    Effect.gen(function* () {
+      const threadId = yield* newThread
+      yield* deliver({ id: "stop-queue-1", threadId, text: KEEP_WORKING })
+      yield* deliver({ id: "stop-queue-2", threadId, text: "Then this" })
+      yield* pressStop(threadId)
+      yield* untilIdle(threadId)
+      yield* Effect.sleep("100 millis")
+      expect(yield* prompts(threadId)).toEqual([KEEP_WORKING])
+      expect((yield* Threads.use((threads) => threads.get(threadId))).queue.map(({ id }) => id)).toEqual([
+        "stop-queue-2",
+      ])
+      expect(yield* lastStop(threadId)).toMatchObject({ reason: "stopped", askedBy: "user" })
     }),
   )
 

@@ -331,6 +331,9 @@ const acceptMessage = (message: RpcRequest<"threads.deliver">) =>
       ? runner.steerWhen({ threadId, text, attachments, messageId: id, when, orQueue: true })
       : runner.queue(threadId, text, attachments, { messageId: id, when, workspace })
     if (!accepted) return yield* (yield* refusal) ?? new ThreadResetError({ id: threadId })
+    yield* userWrote(threadId, message.by).pipe(
+      Effect.catch((error) => Effect.logWarning("could not reset the counts for a delivered message", error)),
+    )
     yield* remember
   })
 

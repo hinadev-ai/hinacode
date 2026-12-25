@@ -457,6 +457,32 @@ describe("a thread that changed meanwhile", () => {
     },
   )
 
+  it("holds the messages behind one that Stop kept from starting", async () => {
+    const server = makeServer()
+    const app = client(server, disk())
+    const starting = gate()
+    server.state.before = async () => {
+      await starting.opened
+      throw new Refusal("AgentError", "Stopped before the turn started")
+    }
+    await app.outbox.enqueue(write("one"))
+    await app.outbox.enqueue(write("two"))
+    await settle()
+    await app.outbox.hold("a")
+    starting.open()
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(server.calls).toHaveLength(1)
+    expect(app.shown()).toEqual([
+      ["one", "failed"],
+      ["two", "failed"],
+    ])
+
+    server.state.before = async () => {}
+    await app.outbox.retry(app.first().id, "full")
+    await settle()
+    expect(server.texts()).toEqual(["one"])
+  })
+
   it("keeps the access of a stopped message, so that a wider thread still asks", async () => {
     const server = makeServer({ old: true })
     const app = client(server, disk())
