@@ -198,6 +198,7 @@
   "tool_own_list_threads": "List threads",
   "tool_own_list_projects": "List projects",
   "tool_own_create_project": "Create project",
+  "tool_own_add_project_folders": "Add folders to project",
   "tool_own_send_to_project": "Message project",
   "tool_own_read_project_note": "Read project note",
   "tool_own_write_project_note": "Write project note",

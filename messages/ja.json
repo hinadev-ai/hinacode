@@ -198,6 +198,7 @@
   "tool_own_list_threads": "スレッドを一覧表示",
   "tool_own_list_projects": "プロジェクト一覧",
   "tool_own_create_project": "プロジェクトを作成",
+  "tool_own_add_project_folders": "プロジェクトにフォルダを追加",
   "tool_own_send_to_project": "プロジェクトへ送信",
   "tool_own_read_project_note": "プロジェクトノートを読む",
   "tool_own_write_project_note": "プロジェクトノートを書く",
