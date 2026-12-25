@@ -17,6 +17,8 @@ Someone who opens HinaCode on the phone wants to know which threads wait for the
 - `homeGroups` in `apps/mobile/src/lib/home-groups.ts` decides which threads need the user. The count, the cards and the Inbox all read its result, so they cannot disagree. A pinned thread moves from Pinned to that group while it needs the user, so the count leads to it too.
 - A thread needs the user when its row has a reason: an open request, an interrupted turn, a usage limit, an unseen failure, or a pull request with conflicts, failing checks or requested changes. A settled thread does not.
 - Approve appears on a compact card only when the whole command and its note fit there. The card measures the text it draws, so the answer follows the font size and the screen width. Until then the button expands the card.
+- A card never takes a secret. It says what the thread needs, and its button opens the thread. A question marked secret does the same.
+- Every button that sends an answer goes through one gate in `answer-press.ts`. It ignores a swipe that starts on the button. It also ignores any press within a second of the last answer, because the next request may have taken that place.
 - Home holds its lists and requests still from the first touch until the scroll settles. A request that the desktop answers cannot be replaced by another one under the finger.
 - `HomeStatusColors` holds one muted colour each for waiting, done, failed and merged. Other screens keep their colours.
 

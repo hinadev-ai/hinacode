@@ -2400,7 +2400,6 @@
   "mobile_home_open_ticket": "{title} を開く",
   "mobile_home_card_details": "{title} の詳細",
   "mobile_home_card_answer": "回答する",
-  "mobile_home_card_enter_secret": "シークレットを入力",
   "mobile_home_loading_request": "リクエストを読み込み中",
   "mobile_home_running_card": "{title}、{time} 実行中",
   "mobile_home_more": "その他",

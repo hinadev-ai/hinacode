@@ -4,19 +4,20 @@ import { type ReactNode, useState } from "react"
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native"
 import { Icon } from "@/components/icon"
 import { Rotate, Spinner } from "@/components/motion"
-import { ApprovalCard, CardShell, QuestionRequestCard, SecretCard, useAction } from "@/components/request-cards"
+import { ApprovalCard, CardShell, QuestionRequestCard, useAction } from "@/components/request-cards"
 import { Button, IconButton } from "@/components/ui"
 import { BAR_TEXT_MAX_SCALE, HIT, mono, radius, subheading } from "@/constants/theme"
 import { useNow } from "@/hooks/use-now"
 import { useTheme } from "@/hooks/use-theme"
 import { useWatchedHistory } from "@/hooks/use-watched-history"
+import { answerPress } from "@/lib/answer-press"
 import { call } from "@/lib/connection"
 import { copy } from "@/lib/copy"
 import { type OpenRequest, openRequests } from "@/lib/home-summary"
 import { openThread } from "@/lib/navigation"
 import { relativeTime } from "@/lib/relative-time"
 import type { RowReason } from "@/lib/row-reason"
-import { type CardText, cardText, quickQuestion } from "@/lib/waiting-card"
+import { answeredInThread, type CardText, cardText, quickQuestion } from "@/lib/waiting-card"
 import { forgetQuestionDraft, useQuestionDraft } from "@/stores/question-drafts"
 import { useThreadBranchName, useThreads } from "@/stores/threads"
 
@@ -84,14 +85,19 @@ function WaitingTicket({ thread, reason }: WaitingThread) {
     )
 
   const { id } = first.request
-  const expanded = expandedId === id
-  const toggle = () => setExpandedId(expanded ? null : id)
+  const toggle = () => setExpandedId(expandedId === id ? null : id)
   return (
     <View testID="waiting-ticket" style={styles.ticket}>
-      {expanded ? (
+      {expandedId === id ? (
         <ExpandedCard open={first} header={<TicketHeader thread={thread} expanded onToggle={toggle} />} />
       ) : (
-        <CompactCard key={id} thread={thread} reason={reason} open={first} onExpand={toggle} />
+        <CompactCard
+          key={id}
+          thread={thread}
+          reason={reason}
+          open={first}
+          onExpand={answeredInThread(first) ? undefined : toggle}
+        />
       )}
       {requests.length > 1 && (
         <Text style={[styles.more, { color: theme.textMuted }]}>
@@ -109,7 +115,7 @@ function ExpandedCard({ open, header }: { open: OpenRequest; header: ReactNode }
     case "question":
       return <QuestionRequestCard key={open.request.id} request={open.request} header={header} />
     case "secret":
-      return <SecretCard key={open.request.id} request={open.request} header={header} />
+      return null
   }
 }
 
@@ -118,13 +124,14 @@ function CompactCard({
   reason,
   open,
   onExpand,
-}: WaitingThread & { open: OpenRequest; onExpand: () => void }) {
+}: WaitingThread & { open: OpenRequest; onExpand: (() => void) | undefined }) {
   const secondary = [styles.action, styles.secondary, { borderColor: useTheme().border }]
   const { step } = useQuestionDraft(open.request.id)
   const [fits, setFits] = useState(false)
   const text = cardText(open, step)
   const { busy, error, answer } = useAnswer()
   const question = quickQuestion(open)
+  const showMore = onExpand ?? (() => openThread(thread.id))
   const decide = (decision: ApprovalDecision) => () =>
     answer(() => call("approvals.respond", { requestId: open.request.id, decision }))
   const pick = (questionId: string, label: string) => () =>
@@ -135,7 +142,7 @@ function CompactCard({
   return (
     <CardShell>
       <TicketHeader thread={thread} onToggle={onExpand} />
-      <CardBody text={text} onFit={setFits} onPress={onExpand} />
+      <CardBody text={text} onFit={setFits} onPress={showMore} />
       <CardFooter reason={reason} error={error}>
         {fits && open.kind === "approval" ? (
           <>
@@ -145,7 +152,7 @@ function CompactCard({
               variant="secondary"
               accessibilityLabel={copy("mobile_chat_deny")}
               disabled={busy}
-              onPress={decide("deny")}
+              {...answerPress(decide("deny"))}
               style={secondary}
             />
             <Button
@@ -154,7 +161,7 @@ function CompactCard({
               icon="Check"
               variant="primary"
               busy={busy}
-              onPress={decide("allow")}
+              {...answerPress(decide("allow"))}
               style={styles.action}
             />
           </>
@@ -166,27 +173,21 @@ function CompactCard({
               label={option.label}
               accessibilityHint={option.description}
               disabled={busy}
-              onPress={pick(question.id, option.label)}
+              {...answerPress(pick(question.id, option.label))}
               style={secondary}
             />
           ))
         ) : (
-          <Button testID="card-expand" label={expandLabel(open)} onPress={onExpand} style={secondary} />
+          <Button testID="card-expand" label={moreLabel(open)} onPress={showMore} style={secondary} />
         )}
       </CardFooter>
     </CardShell>
   )
 }
 
-const expandLabel = ({ kind }: OpenRequest) => {
-  switch (kind) {
-    case "approval":
-      return copy("mobile_home_show_all")
-    case "question":
-      return copy("mobile_home_card_answer")
-    case "secret":
-      return copy("mobile_home_card_enter_secret")
-  }
+const moreLabel = (open: OpenRequest) => {
+  if (answeredInThread(open)) return copy("mobile_home_open")
+  return copy(open.kind === "approval" ? "mobile_home_show_all" : "mobile_home_card_answer")
 }
 
 function InterruptedCard({ thread, reason }: WaitingThread) {
@@ -205,7 +206,7 @@ function InterruptedCard({ thread, reason }: WaitingThread) {
           icon="Play"
           variant="primary"
           busy={busy}
-          onPress={() => answer(() => call("threads.continue", { threadId: thread.id }))}
+          {...answerPress(() => answer(() => call("threads.continue", { threadId: thread.id })))}
           style={styles.action}
         />
       </CardFooter>

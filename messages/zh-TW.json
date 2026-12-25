@@ -2472,7 +2472,6 @@
   "mobile_home_open_ticket": "開啟 {title}",
   "mobile_home_card_details": "{title} 的詳細內容",
   "mobile_home_card_answer": "回答",
-  "mobile_home_card_enter_secret": "輸入密鑰",
   "mobile_home_loading_request": "正在載入請求",
   "mobile_home_running_card": "{title}，已執行 {time}",
   "mobile_home_more": "更多",

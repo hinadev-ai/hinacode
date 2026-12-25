@@ -2508,7 +2508,6 @@
   "mobile_home_open_ticket": "Open {title}",
   "mobile_home_card_details": "Details of {title}",
   "mobile_home_card_answer": "Answer",
-  "mobile_home_card_enter_secret": "Enter secret",
   "mobile_home_loading_request": "Loading the request",
   "mobile_home_running_card": "{title}, running for {time}",
   "mobile_home_more": "More",

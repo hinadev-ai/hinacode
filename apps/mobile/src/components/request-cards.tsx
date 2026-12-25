@@ -30,6 +30,7 @@ import { HIT, mono, radius, subheading } from "@/constants/theme"
 import { useNow } from "@/hooks/use-now"
 import { useVmScreenServed } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
+import { answerPress } from "@/lib/answer-press"
 import { approvalCommand } from "@/lib/approval-command"
 import type { WaitingSender } from "@/lib/bots"
 import { call } from "@/lib/connection"
@@ -189,7 +190,7 @@ export function ApprovalCard({
           accessibilityLabel={copy("mobile_chat_deny")}
           aria-disabled={busy}
           disabled={busy}
-          onPress={respond("deny")}
+          {...answerPress(respond("deny"))}
           style={[styles.deny, { borderColor: theme.border, backgroundColor: theme.card }]}
         >
           <Icon name="Close" size={20} color={busy ? theme.textMuted : theme.text} />
@@ -200,7 +201,7 @@ export function ApprovalCard({
           icon="Check"
           variant="primary"
           busy={busy}
-          onPress={respond("allow")}
+          {...answerPress(respond("allow"))}
           style={styles.approve}
         />
       </View>
@@ -236,7 +237,7 @@ export function ApprovalCard({
               testID="approval-allow-session"
               label={copy("mobile_chat_allow_session")}
               disabled={busy}
-              onPress={respond("allow_for_session")}
+              {...answerPress(respond("allow_for_session"))}
               style={styles.pillButton}
             />
           )}
@@ -251,7 +252,7 @@ export function ApprovalCard({
   )
 }
 
-export function SecretCard({ request, header, since }: { request: SecretRequest; header?: ReactNode; since?: string }) {
+export function SecretCard({ request, since }: { request: SecretRequest; since?: string }) {
   const theme = useTheme()
   const { busy, error, run } = useAction()
   const [value, setValue] = useState("")
@@ -262,7 +263,7 @@ export function SecretCard({ request, header, since }: { request: SecretRequest;
     if (trimmed !== "") respond(trimmed)
   }
   return (
-    <Ticket testID="secret-card" since={since} header={header}>
+    <Ticket testID="secret-card" since={since}>
       <TicketHead label={copy("mobile_chat_needs_secret")} since={since} />
       <Text selectable style={[styles.cardBody, { color: theme.text }]}>
         {request.description}
@@ -295,7 +296,7 @@ export function SecretCard({ request, header, since }: { request: SecretRequest;
           accessibilityLabel={copy("secret_request_decline")}
           aria-disabled={busy}
           disabled={busy}
-          onPress={() => respond(null)}
+          {...answerPress(() => respond(null))}
           style={[styles.deny, { borderColor: theme.border, backgroundColor: theme.card }]}
         >
           <Icon name="Close" size={20} color={busy ? theme.textMuted : theme.text} />
@@ -307,7 +308,7 @@ export function SecretCard({ request, header, since }: { request: SecretRequest;
           variant="primary"
           busy={busy}
           disabled={trimmed === ""}
-          onPress={save}
+          {...answerPress(save)}
           style={styles.approve}
         />
       </View>
@@ -681,7 +682,7 @@ function QuestionCard({
             variant="primary"
             busy={busy}
             disabled={Object.keys(answers).length === 0}
-            onPress={() => respond(answers)}
+            {...answerPress(() => respond(answers))}
             style={styles.approve}
           />
         ) : (
@@ -690,7 +691,7 @@ function QuestionCard({
             label={copy("mobile_chat_next")}
             variant="primary"
             disabled={busy}
-            onPress={() => update({ step: step + 1 })}
+            {...answerPress(() => update({ step: step + 1 }))}
             style={styles.approve}
           />
         )}
@@ -701,7 +702,7 @@ function QuestionCard({
         accessibilityLabel={skipLabel}
         aria-disabled={busy}
         disabled={busy}
-        onPress={() => respond({})}
+        {...answerPress(() => respond({}))}
         hitSlop={8}
         style={styles.more}
       >

@@ -26,6 +26,9 @@ export function cardText({ kind, request }: OpenRequest, step: number): CardText
   }
 }
 
+export const answeredInThread = ({ kind, request }: OpenRequest) =>
+  kind === "secret" || (kind === "question" && request.questions.some((question) => question.secret))
+
 const OPTIONS_WIDTH = 220
 const OPTION_PADDING = 36
 const LATIN_WIDTH = 8

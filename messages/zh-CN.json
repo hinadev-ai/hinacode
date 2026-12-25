@@ -2490,7 +2490,6 @@
   "mobile_home_open_ticket": "打开 {title}",
   "mobile_home_card_details": "{title} 的详细内容",
   "mobile_home_card_answer": "回答",
-  "mobile_home_card_enter_secret": "输入密钥",
   "mobile_home_loading_request": "正在加载请求",
   "mobile_home_running_card": "{title}，已运行 {time}",
   "mobile_home_more": "更多",
