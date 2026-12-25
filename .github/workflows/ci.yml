@@ -181,7 +181,7 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Wait for apt
         run: until [ -s "$RUNNER_TEMP/apt.exit" ]; do sleep 1; done; cat "$RUNNER_TEMP/apt.log"; exit "$(cat "$RUNNER_TEMP/apt.exit")"
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: relayd/go.mod
           cache-dependency-path: relayd/go.sum
@@ -197,7 +197,7 @@ jobs:
         working-directory: relayd
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: relayd/go.mod
           cache-dependency-path: relayd/go.sum
@@ -364,7 +364,7 @@ jobs:
         working-directory: tools/resource-monitor
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: tools/resource-monitor/go.mod
           cache-dependency-path: tools/resource-monitor/go.sum
@@ -383,7 +383,7 @@ jobs:
         working-directory: tools/resource-monitor
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: tools/resource-monitor/go.mod
           cache-dependency-path: tools/resource-monitor/go.sum
