@@ -754,9 +754,13 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       if (users.some((thread) => isThreadBusy(thread.status))) {
         return yield* new WorktreeBusyError({ path: worktree.path, reason: "turn" })
       }
+      const ownerArchived = users.some((thread) => thread.id === owner && thread.status === "archived")
       const othersOpen = users.some(
         (thread) =>
-          thread.id !== owner && thread.sideOf !== owner && thread.status !== "archived" && thread.settledAt === null,
+          thread.id !== owner &&
+          thread.sideOf !== owner &&
+          thread.status !== "archived" &&
+          (ownerArchived || thread.settledAt === null),
       )
       if (owner !== undefined && othersOpen) {
         return yield* new WorktreeBusyError({ path: worktree.path, reason: "shared" })

@@ -42,8 +42,7 @@ type Key = Extract<
   | "tool_kind_tool_search"
   | "tool_kind_mcp"
   | "composer_todos_progress"
-  | `bots_reset${string}`
-  | "common_undo"
+  | `reset_${string}`
   | "new_chat"
 >
 

@@ -642,6 +642,9 @@ export const Thread = Schema.Struct({
 })
 export type Thread = typeof Thread.Type
 
+export const ThreadReset = Schema.Struct({ thread: Thread, archived: Schema.NullOr(Thread) })
+export type ThreadReset = typeof ThreadReset.Type
+
 export const MessagePart = Schema.Union([
   Schema.Struct({ type: Schema.Literal("text"), text: Schema.String }),
   Schema.Struct({ type: Schema.Literal("reasoning"), text: Schema.String }),

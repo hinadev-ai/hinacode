@@ -36,6 +36,7 @@ const prompts: Array<{ readonly threadId: string; readonly prompt: string }> = [
 const replyTo = (prompt: string) => {
   const latest = prompt.split("</conversation_handoff>\n\n").at(-1) ?? prompt
   if (latest.includes("say nothing")) return "[silent]"
+  if (latest.includes("think it over")) return "Let me check"
   return `On it: ${/```text\n(.*)\n```/.exec(latest)?.[1] ?? latest}`
 }
 
@@ -52,9 +53,10 @@ const provider = (id: AgentProvider["id"]): AgentProvider => ({
       Stream.concat(
         Stream.fromIterable<AgentEvent>([
           { type: "text_delta", text: replyTo(input.prompt) },
-          { type: "turn_completed" },
+          ...(input.prompt.includes("think it over") ? [] : [{ type: "turn_completed" } as const]),
         ]),
       ),
+      Stream.concat(input.prompt.includes("think it over") ? Stream.never : Stream.empty),
     ),
   steer: () => Effect.succeed(false),
   interrupt: () => Effect.void,
@@ -554,6 +556,12 @@ layer(
       const sentBefore = telegram.sent.length
       telegramMessage(ada, "Thanks, say nothing")
       yield* eventually(() => prompts.some((entry) => entry.prompt.includes("say nothing")))
+      yield* Effect.sleep("300 millis")
+      expect(telegram.sent).toHaveLength(sentBefore)
+
+      telegramMessage(ada, "Please think it over")
+      yield* eventually(() => prompts.some((entry) => entry.prompt.includes("think it over")))
+      yield* (yield* AgentRunner).reset(asked.threadId)
       yield* Effect.sleep("300 millis")
       expect(telegram.sent).toHaveLength(sentBefore)
 

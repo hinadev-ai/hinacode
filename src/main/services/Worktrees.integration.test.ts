@@ -589,6 +589,25 @@ describe("worktree ownership", () => {
     ),
   )
 
+  it.live("deleting the conversation a reset archived never removes the thread's worktree", () =>
+    withRepo(({ projectId }) =>
+      Effect.gen(function* () {
+        const live = yield* createThread(projectId, "live", "kk/reset")
+        const old = yield* createThread(projectId, "old")
+        yield* waitUntilSetUp(live.worktreeId)
+        yield* shareWorktree(old.id, live.worktreeId)
+        yield* Threads.use((threads) => threads.update({ id: old.id, status: "archived" }))
+        yield* Threads.use((threads) => threads.settle(live.id))
+        const worktree = yield* worktreeOf(live.worktreeId)
+        writeFileSync(join(worktree.path, "draft.txt"), "uncommitted")
+
+        const error = yield* Effect.flip(Threads.use((threads) => threads.remove(old.id, { removeWorktree: true })))
+        expect(error._tag).toBe("WorktreeBusyError")
+        expect(existsSync(join(worktree.path, "draft.txt"))).toBe(true)
+      }),
+    ),
+  )
+
   it.live("a fork gets its own checkout with the source's uncommitted work, so either can be archived", () =>
     withRepo(({ projectId }) =>
       Effect.gen(function* () {
