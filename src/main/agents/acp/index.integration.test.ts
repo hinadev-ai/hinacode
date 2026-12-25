@@ -248,6 +248,24 @@ describe("makeAcpProvider", () => {
     }).pipe(Effect.scoped),
   )
 
+  it.live("repeats all instructions, the dialect's too, until a prompt an agent keeps", () =>
+    Effect.gen(function* () {
+      const { provider: make, received } = setup({ FAKE_ACP_DIALECT: "grok" }, undefined, grokDialect)
+      const provider = yield* make
+      const instructions = "<project>\nFolders: web\n</project>"
+      const resumed = (prompt: string) => input({ prompt, instructions, resumeSessionId: "ses_old" })
+      yield* runToEnd(provider, resumed("malformed")).pipe(Effect.flip)
+      yield* runToEnd(provider, resumed("refuse"))
+      yield* runToEnd(provider, resumed("kept"))
+      yield* runToEnd(provider, resumed("known"))
+      const told = received()
+        .filter((message) => message.method === "session/prompt")
+        .map((message) => (message.params?.prompt ?? []).slice(0, -1).map(({ text }) => text))
+      const everything = [`${instructionsUpdate("", instructions)}\n\n${grokDialect.instructions}`]
+      expect(told).toStrictEqual([everything, everything, everything, []])
+    }).pipe(Effect.scoped),
+  )
+
   it.live("asks before a supervised edit, then finishes the tool call it approved", () =>
     Effect.gen(function* () {
       const { provider: make, received } = setup()
