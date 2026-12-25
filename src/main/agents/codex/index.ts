@@ -603,17 +603,20 @@ const make = Effect.gen(function* () {
           const seen =
             loaded !== undefined && thread.id === resumed ? loaded.instructions : withoutEnvironment(input.instructions)
           const update = resumed === null ? null : instructionsUpdate(seen, input.instructions)
-          if (update !== null) {
-            yield* client
+          const isTold =
+            update === null ||
+            (yield* client
               .request("thread/inject_items", {
                 threadId: thread.id,
                 items: [{ type: "message", role: "developer", content: [{ type: "input_text", text: update }] }],
               } satisfies ThreadInjectItemsParams)
-              .pipe(Effect.ignore)
-          }
+              .pipe(
+                Effect.as(true),
+                Effect.orElseSucceed(() => false),
+              ))
           loadedThreads.set(thread.id, {
             autoCompactTokens: input.autoCompactTokens,
-            instructions: input.instructions,
+            instructions: isTold ? input.instructions : seen,
             sandboxed,
             coordinator,
           })
