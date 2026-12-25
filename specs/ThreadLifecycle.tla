@@ -120,10 +120,7 @@ TurnEnds == Busy /\ Rest("idle", "finished")
 TurnFails == Busy /\ Rest("idle", "failed")
 
 \* The agent reports a failure after it completed the turn.
-FailsLate ==
-  /\ status = "idle" /\ stop = "finished"
-  /\ stop' = "failed"
-  /\ UNCHANGED <<status, settled, snoozed, pinned, asked>>
+FailsLate == status = "idle" /\ stop = "finished" /\ Rest("idle", "failed")
 
 TurnLimited == Busy /\ Rest("limited", "limited")
 
@@ -214,9 +211,7 @@ Spec == Init /\ [][Next]_vars
 
 LiveSpec ==
   /\ Spec
-  \* An agent can keep asking for approvals, but it does not do so forever. Weak fairness would not say that,
-  \* because each question disables TurnEnds.
-  /\ SF_vars(TurnEnds)
+  /\ WF_vars(TurnEnds)
   /\ WF_vars(ResolveApproval)
 
 TypeOK ==
