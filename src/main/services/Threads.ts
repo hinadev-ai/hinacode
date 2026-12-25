@@ -109,7 +109,7 @@ interface CreateThread {
   readonly projectBrief?: ProjectBrief | null | undefined
 }
 
-type DraftThread = Omit<CreateThread, "accessMode" | "worktree" | "createdBy" | "parentId" | "raceId" | "accountId">
+type DraftThread = Omit<CreateThread, "worktree" | "createdBy" | "parentId" | "raceId" | "accountId">
 
 export interface ArchiveOptions {
   readonly discardChanges?: boolean
@@ -582,7 +582,7 @@ const make = Effect.gen(function* () {
         model: input.model,
         effort: input.effort ?? null,
         fastMode: input.fastMode ?? false,
-        accessMode: defaultAccessMode,
+        accessMode: input.accessMode ?? defaultAccessMode,
         accountId: defaultAccount[input.provider],
         ownerProjectId: input.ownerProjectId ?? null,
         projectBrief: input.projectBrief ?? null,

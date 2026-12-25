@@ -2842,6 +2842,23 @@ it("a conversation archived by a reset cannot restore files, and the thread's ow
   })
 }, 20_000)
 
+it("reset withdraws a question the app itself asked, and tells the agent it was not answered", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release }) => {
+    release()
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("running"))
+    const asked = Effect.runPromise(
+      Effect.flip(runner.askUser(thread.id, { title: "Link a folder?", detail: "/work" })),
+    )
+    await vi.waitFor(async () =>
+      expect((await Effect.runPromise(runner.transcript(thread.id))).approvals).toHaveLength(1),
+    )
+    await Effect.runPromise(runner.reset(thread.id))
+    expect((await asked).message).toBe("The turn ended before the user answered.")
+    expect(await Effect.runPromise(runner.transcript(thread.id))).toMatchObject({ messages: [], approvals: [] })
+  })
+}, 20_000)
+
 it("reset withdraws a pending question", async () => {
   await withPreparingThread(async ({ runner, threads, thread, release }) => {
     release()

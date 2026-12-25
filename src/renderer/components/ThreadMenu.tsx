@@ -29,6 +29,7 @@ import { useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
 import { threadTab, useWorkspaceTabs } from "../stores/workspaceTabs.ts"
 import { ArchiveDialog, useActiveWorktree } from "./ArchiveDialog.tsx"
+import { ProjectMark } from "./ProjectMark.tsx"
 import { snoozeThread } from "./SnoozeDialog.tsx"
 import { openThreadWindow, opensInWindow } from "../lib/threadWindow.ts"
 import { windowRole } from "../lib/windowEntry.ts"
@@ -306,7 +307,7 @@ export function ThreadMenu({ thread, menu, trigger, children, align, deleteSide 
                       disabled={currentOwner === project.id}
                       onClick={() => void moveToProject(project.id)}
                     >
-                      <StackIcon aria-hidden />
+                      <ProjectMark project={project} />
                       <span className="truncate">{project.name}</span>
                     </DropdownMenuItem>
                   ))}

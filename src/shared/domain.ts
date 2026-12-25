@@ -78,6 +78,7 @@ export const Project = Schema.Struct({
   placement: Schema.optional(Schema.NullOr(ProjectPlacement)),
   threadModel: Schema.optional(Schema.NullOr(ProjectThreadModel)),
   archivedAt: Schema.optional(Schema.NullOr(Timestamp)),
+  icon: Schema.optional(Schema.NullOr(Schema.String)),
 })
 export type Project = typeof Project.Type
 
@@ -567,6 +568,9 @@ export const isThreadPutAway = (thread: {
 export const AccessMode = Schema.Literals(["supervised", "auto", "full"])
 export type AccessMode = typeof AccessMode.Type
 
+export const narrowerAccess = (a: AccessMode, b: AccessMode) =>
+  AccessMode.literals.indexOf(a) < AccessMode.literals.indexOf(b) ? a : b
+
 export const ToolCallStatus = Schema.Literals(["running", "done", "error"])
 export type ToolCallStatus = typeof ToolCallStatus.Type
 
@@ -812,6 +816,7 @@ export const TrayThreadItem = Schema.Struct({
   project: Schema.String,
   status: TrayThreadStatus,
   detail: Schema.NullOr(Schema.String),
+  icon: Schema.optional(Schema.String),
 })
 export type TrayThreadItem = typeof TrayThreadItem.Type
 

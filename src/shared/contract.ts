@@ -163,6 +163,7 @@ import {
   type SettingsPatch,
 } from "./domain.ts"
 import { GitHubRepository, GitRefName, RepositoryPath, RepositoryVisibility } from "./github.ts"
+import { ProjectIconChoice } from "./projectIcons.ts"
 import { RelayHost } from "./relayMachines.ts"
 import { SECRET_NAME } from "./mentions.ts"
 import {
@@ -471,6 +472,7 @@ export const RpcMethods = {
       purpose: Schema.String,
       folderIds: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
       placement: Schema.optional(Schema.NullOr(ProjectPlacement)),
+      icon: Schema.optional(Schema.NullOr(ProjectIconChoice)),
     }),
     Project,
   ),
@@ -498,6 +500,7 @@ export const RpcMethods = {
       placement: Schema.optional(Schema.NullOr(ProjectPlacement)),
       threadModel: Schema.optional(Schema.NullOr(ProjectThreadModel)),
       archived: Schema.optional(Schema.Boolean),
+      icon: Schema.optional(Schema.NullOr(ProjectIconChoice)),
     }),
     Project,
   ),

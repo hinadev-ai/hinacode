@@ -45,7 +45,7 @@ export class BotNameInvalidError extends Schema.TaggedError<BotNameInvalidError>
   name: Schema.String,
 }) {
   override get message(): string {
-    return "A bot's name must be 1 to 64 characters on one line, with no spaces at either end"
+    return "A project's name must be 1 to 64 characters on one line, with no spaces at either end"
   }
 }
 

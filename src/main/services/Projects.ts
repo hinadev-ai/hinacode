@@ -60,6 +60,7 @@ interface UpdateProject {
   readonly placement?: ProjectPlacement | null | undefined
   readonly threadModel?: ProjectThreadModel | null | undefined
   readonly archived?: boolean | undefined
+  readonly icon?: string | null | undefined
 }
 
 type RootError = ProjectRootInvalidError | ProjectRootDeniedError
@@ -89,6 +90,7 @@ export class Projects extends Context.Service<
       readonly rootPath: string
       readonly folderIds: ReadonlyArray<string>
       readonly placement?: ProjectPlacement | null | undefined
+      readonly icon?: string | null | undefined
     }) => Effect.Effect<Project, WriteError>
     readonly icon: (id: string) => Effect.Effect<string | null, PersistenceError | NotFoundError>
     readonly repoConfig: (id: string) => Effect.Effect<RepoConfig | null, PersistenceError | NotFoundError>
@@ -138,6 +140,7 @@ const ProjectRow = Schema.Struct({
   placement: Schema.NullOr(ProjectPlacement),
   threadModel: Schema.NullOr(Schema.fromJsonString(ProjectThreadModel)),
   archivedAt: Schema.NullOr(Schema.String),
+  icon: Schema.NullOr(Schema.String),
   actions: Schema.fromJsonString(Schema.Array(ProjectAction)),
   folderIds: Schema.fromJsonString(Schema.Array(Schema.String)),
 })
@@ -220,6 +223,7 @@ const make = Effect.gen(function* () {
     kind: ProjectKind = "folder",
     folders: ReadonlyArray<string> = [],
     placement: ProjectPlacement | null = null,
+    icon: string | null = null,
   ) =>
     Effect.gen(function* () {
       const now = yield* nowIso
@@ -235,6 +239,7 @@ const make = Effect.gen(function* () {
         linearReview: false,
         paused: false,
         placement: kind === "bot" ? placement : null,
+        icon: kind === "bot" ? icon : null,
         kind,
         actions: [],
         folderIds: [],
@@ -384,6 +389,7 @@ const make = Effect.gen(function* () {
               ? (current.archivedAt ?? now)
               : null
             : (current.archivedAt ?? null),
+        icon: isBot && input.icon !== undefined ? input.icon : (current.icon ?? null),
         updatedAt: now,
       }
       yield* sql`
@@ -392,7 +398,7 @@ const make = Effect.gen(function* () {
             linear_review = ${next.linearReview ? 1 : 0}, actions = ${JSON.stringify(next.actions)},
             paused = ${next.paused ? 1 : 0}, placement = ${next.placement ?? null},
             thread_model = ${next.threadModel === null ? null : JSON.stringify(next.threadModel)},
-            archived_at = ${next.archivedAt ?? null}, updated_at = ${next.updatedAt}
+            archived_at = ${next.archivedAt ?? null}, icon = ${next.icon ?? null}, updated_at = ${next.updatedAt}
         WHERE id = ${next.id}
       `.pipe(
         Effect.andThen(linkFolders(next.id, next.folderIds)),
@@ -439,8 +445,8 @@ const make = Effect.gen(function* () {
         ),
       ),
     ensureChats,
-    insertBot: ({ name, rootPath, folderIds, placement = null }) =>
-      insert({ name, rootPath, setupScript: null }, "bot", folderIds, placement),
+    insertBot: ({ name, rootPath, folderIds, placement = null, icon: chosenIcon = null }) =>
+      insert({ name, rootPath, setupScript: null }, "bot", folderIds, placement, chosenIcon),
     remove: (id) =>
       sql`UPDATE thread SET owner_project_id = NULL, project_brief = NULL WHERE owner_project_id = ${id}`.pipe(
         Effect.andThen(sql`UPDATE routine SET owner_project_id = NULL WHERE owner_project_id = ${id}`),
