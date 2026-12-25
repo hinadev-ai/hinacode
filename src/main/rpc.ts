@@ -174,7 +174,7 @@ export interface DesktopCalls {
   readonly notificationPermission: Effect.Effect<NotificationPermission>
   readonly askNotificationPermission: (title: string, body: string) => Effect.Effect<PermissionRequestOutcome>
   readonly showNotification: (request: NativeNotification) => Effect.Effect<boolean>
-  readonly closeNotification: (threadId: string) => Effect.Effect<void>
+  readonly closeNotification: (threadId: string, questionId?: string) => Effect.Effect<void>
   readonly testNotification: (title: string, body: string) => Effect.Effect<boolean>
 }
 
@@ -436,6 +436,7 @@ const handlers: Handlers = {
   "projects.currentBranch": ({ id }) => Worktrees.use((worktrees) => worktrees.currentBranch(id)),
   "projects.defaultBranch": ({ id }) => Worktrees.use((worktrees) => worktrees.defaultBranch(id)),
   "projects.branches": ({ id }) => Worktrees.use((worktrees) => worktrees.branches(id)),
+  "projects.takenBranches": ({ id }) => Worktrees.use((worktrees) => worktrees.takenBranches(id)),
   "projects.fetch": ({ id }) => Worktrees.use((worktrees) => worktrees.fetch(id)),
   "projects.pullRequests": ({ id }) =>
     Projects.use((projects) => projects.get(id)).pipe(
@@ -542,7 +543,8 @@ const handlers: Handlers = {
   "notifications.askPermission": ({ title, body }, desktop) =>
     desktop?.askNotificationPermission(title, body) ?? Effect.succeed("noAnswer" as const),
   "notifications.show": (request, desktop) => desktop?.showNotification(request) ?? Effect.succeed(false),
-  "notifications.close": ({ threadId }, desktop) => desktop?.closeNotification(threadId) ?? Effect.void,
+  "notifications.close": ({ threadId, questionId }, desktop) =>
+    desktop?.closeNotification(threadId, questionId) ?? Effect.void,
   "notifications.test": ({ title, body }, desktop) => desktop?.testNotification(title, body) ?? Effect.succeed(false),
 
   "models.list": ({ provider }) => AgentRunner.use((runner) => runner.listModels(provider)),

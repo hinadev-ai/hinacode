@@ -619,6 +619,7 @@ export const RpcMethods = {
   "projects.currentBranch": rpc(Schema.Struct({ id: Schema.String }), Schema.String),
   "projects.defaultBranch": rpc(Schema.Struct({ id: Schema.String }), Schema.String),
   "projects.branches": rpc(Schema.Struct({ id: Schema.String }), Schema.Array(Schema.String)),
+  "projects.takenBranches": rpc(Schema.Struct({ id: Schema.String }), Schema.Array(Schema.String)),
   "projects.pullRequests": rpc(Schema.Struct({ id: Schema.String }), Schema.Array(OpenPullRequest)),
   "projects.repositoryPullRequests": rpc(
     Schema.Struct({ id: Schema.String, fresh: Schema.optionalKey(Schema.Boolean) }),
@@ -657,7 +658,10 @@ export const RpcMethods = {
     PermissionRequestOutcome,
   ),
   "notifications.show": rpc(NativeNotification, Schema.Boolean),
-  "notifications.close": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Void),
+  "notifications.close": rpc(
+    Schema.Struct({ threadId: Schema.String, questionId: Schema.optional(Schema.String) }),
+    Schema.Void,
+  ),
   "notifications.test": rpc(Schema.Struct({ title: Schema.String, body: Schema.String }), Schema.Boolean),
   "settings.set": rpc(settingsPatch(Settings), Settings),
   "clientSettings.get": rpc(Schema.Void, ClientSettings),
@@ -1227,6 +1231,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "projects.currentBranch": "read",
   "projects.defaultBranch": "read",
   "projects.branches": "read",
+  "projects.takenBranches": "read",
   "projects.pullRequests": "read",
   "projects.repositoryPullRequests": "read",
   "projects.searchPullRequests": "read",
@@ -1668,7 +1673,12 @@ export const PushEvent = Schema.Union([
   }),
   Schema.Struct({ type: Schema.Literal("menu.command"), command: MenuCommand }),
   Schema.Struct({ type: Schema.Literal("windows.threads"), threadIds: Schema.Array(Schema.String) }),
-  Schema.Struct({ type: Schema.Literal("notification.reply"), threadId: Schema.String, reply: Schema.String }),
+  Schema.Struct({
+    type: Schema.Literal("notification.reply"),
+    threadId: Schema.String,
+    reply: Schema.String,
+    questionId: Schema.NullOr(Schema.String),
+  }),
   Schema.Struct({
     type: Schema.Literal("notification.action"),
     threadId: Schema.String,

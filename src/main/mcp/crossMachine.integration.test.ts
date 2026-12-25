@@ -895,6 +895,35 @@ describe("thread tools across machines", () => {
     expect(read.text).toContain("hello from the cloud")
   })
 
+  test("a thread on another machine has its tool calls grouped and its edits relative to its folder", async () => {
+    const worker = result(await invoke("threads.create", { projectId: cloudProject }, cloudId)).id
+    const call = (name: string, status: "done" | "error") =>
+      ({ type: "tool_call", callId: `${name}-${status}`, name, input: {}, status }) as const
+    await cloud.runPromise(
+      Messages.use((messages) =>
+        messages.insert({
+          id: `${worker}-m1`,
+          threadId: worker,
+          role: "assistant",
+          parts: [
+            call("Bash", "done"),
+            call("Bash", "error"),
+            call("Edit", "done"),
+            { type: "file_change", path: join(cloudRepo, "src", "a.ts"), diff: "" },
+            { type: "text", text: "Fixed it." },
+          ],
+          createdAt: "2026-10-26T00:00:00.000Z",
+          completedAt: "2026-10-26T00:00:00.000Z",
+          usage: null,
+          forkPoint: null,
+        }),
+      ),
+    )
+    const read = await callAs(desktop, desktopThread, "read_thread", { threadId: worker })
+    expect(read.text).toContain("[tools: Bash x2 (1 error), Edit]\n[edited src/a.ts]\nFixed it.")
+    result(await invoke("threads.archive", { threadId: worker }, cloudId))
+  })
+
   test("a cloud thread reads a desktop thread of the same repository through the hub", async () => {
     const read = await callAs(cloud, cloudThread, "read_thread", { threadId: desktopThread })
     expect(read.isError).toBe(false)
