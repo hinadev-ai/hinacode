@@ -308,7 +308,7 @@ const acceptMessage = (message: RpcRequest<"threads.deliver">) =>
     const remember = starts ? yield* prepareSend(threadId, workspace) : Effect.void
     if (!starts) yield* reopen(thread)
     const accepted = yield* busy && started && message.steer
-      ? runner.steerWhen({ threadId, text, attachments, messageId: id, when })
+      ? runner.steerWhen({ threadId, text, attachments, messageId: id, when, orQueue: true })
       : runner.queue(threadId, text, attachments, { messageId: id, when, workspace })
     if (!accepted) return yield* (yield* refusal) ?? new ThreadResetError({ id: threadId })
     yield* remember

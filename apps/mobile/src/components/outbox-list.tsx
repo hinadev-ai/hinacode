@@ -99,7 +99,7 @@ function OutboxRow({ message, thread, note }: { message: OutboxMessage; thread: 
   const theme = useTheme()
   const { busy, error, run } = useAction()
   const sending = useOutbox((state) => state.sending.has(message.id))
-  const problem = needsChoice(message) ? problemOf(message) : null
+  const problem = needsChoice(message) && !sending ? problemOf(message) : null
   const summary = summaryOf(message)
   const action = (icon: IconName, label: string, work: () => Promise<unknown>) => (
     <PressableScale

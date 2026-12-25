@@ -12,7 +12,7 @@ import { useDebouncedValue } from "../lib/useDebouncedValue.ts"
 import { m } from "../paraglide/messages.js"
 import { useDrafts } from "../stores/drafts.ts"
 import { outbox, useOutbox } from "../stores/outbox.ts"
-import { useThreads } from "../stores/threads.ts"
+import { selectThread, useThreads } from "../stores/threads.ts"
 import { ActivityRow } from "./ActivityRow.tsx"
 import { QueueAction } from "./QueueBar.tsx"
 import { FieldError } from "./ui/field.tsx"
@@ -52,7 +52,7 @@ const hasDraft = (threadId: string) => {
 }
 
 const shownAccess = (threadId: string) => {
-  const thread = useThreads.getState().byId[threadId]
+  const thread = selectThread(threadId)(useThreads.getState())
   return thread && accessToSend(thread)
 }
 
@@ -77,7 +77,7 @@ export function OutboxBar({
   const machine = messages[0]?.machine
   const unreachable = isStale(clouds.find((cloud) => cloud.id === machine))
   const slow = useDebouncedValue(messages.length > 0, SHOWN_AFTER_MS)
-  const stuck = messages.some(needsChoice)
+  const stuck = messages.some((message) => needsChoice(message) && !sending.has(message.id))
   if (machine === undefined || !(unreachable || stuck || slow)) return null
 
   const reporting = (work: () => Promise<unknown>) => async () => {
@@ -113,7 +113,7 @@ export function OutboxBar({
   return (
     <ul aria-label={m.outbox_label()}>
       {messages.map((message) => {
-        const problem = needsChoice(message) ? problemOf(message) : null
+        const problem = needsChoice(message) && !sending.has(message.id) ? problemOf(message) : null
         return (
           <li key={message.id}>
             <ActivityRow

@@ -113,6 +113,11 @@ export const needsChoice = ({ status }: OutboxMessage) =>
 export const mayHaveArrived = ({ status }: OutboxMessage) =>
   status.type === "attempted" || (status.type === "failed" && status.attempted === true)
 
+const isStopped = ({ status }: OutboxMessage) => status.type === "failed" && status.reason === "stopped"
+
+const beforeFailure = ({ status }: OutboxMessage): OutboxStatus =>
+  status.type === "failed" && status.attempted ? { type: "attempted", repeatable: true } : { type: "waiting" }
+
 const connectionTags: ReadonlySet<string> = new Set([
   "Offline",
   "Timeout",
@@ -146,7 +151,6 @@ export class Outbox {
   private readonly sending = new Set<string>()
   private readonly delivered = new Set<string>()
   private readonly unsavedAttempts = new Set<string>()
-  private readonly stoppedWhileSending = new Set<string>()
   private readonly draining = new Map<string, { again: boolean }>()
   private readonly retries = new Map<string, { attempt: number; timer: ReturnType<typeof setTimeout> | undefined }>()
 
@@ -197,30 +201,22 @@ export class Outbox {
       taken = { ...(taken as OutboxMessage), status: { type: "attempted", repeatable: true } }
     await this.refresh()
     const message = taken as OutboxMessage | null
-    if (message?.status.type === "failed" && message.status.reason === "stopped") await this.hold(message.threadId)
-    else if (message !== null) this.drain(message)
+    if (message !== null) this.drain(message)
     return message
   }
 
   async hold(threadId: string) {
     await this.refresh()
-    const waiting = this.messages.filter((message) => message.threadId === threadId)
-    for (const { id } of waiting) if (this.sending.has(id)) this.stoppedWhileSending.add(id)
-    const next = waiting.find(({ id }) => !this.sending.has(id))
-    if (next === undefined) return
-    await this.markStopped(next.id)
+    for (const { id } of this.messages.filter((message) => message.threadId === threadId))
+      await this.options.store.change(id, (message) =>
+        needsChoice(message)
+          ? message
+          : {
+              ...message,
+              status: { type: "failed", reason: "stopped", message: "", attempted: mayHaveArrived(message) },
+            },
+      )
     await this.refresh()
-  }
-
-  private async markStopped(id: string) {
-    await this.options.store.change(id, (message) =>
-      needsChoice(message)
-        ? message
-        : {
-            ...message,
-            status: { type: "failed", reason: "stopped", message: "", attempted: mayHaveArrived(message) },
-          },
-    )
   }
 
   async retry(id: string, access: AccessMode | undefined) {
@@ -234,12 +230,16 @@ export class Outbox {
         ...message,
         reopen: changed || message.reopen,
         access: access ?? message.access,
-        status:
-          status.type === "failed" && status.attempted ? { type: "attempted", repeatable: true } : { type: "waiting" },
+        status: beforeFailure(message),
       }
     })
-    await this.refresh()
     const message = retried as OutboxMessage | null
+    if (message !== null && isStopped(message))
+      for (const { id: other } of this.messages.filter(({ threadId }) => threadId === message.threadId))
+        await this.options.store.change(other, (held) =>
+          isStopped(held) ? { ...held, status: beforeFailure(held) } : held,
+        )
+    await this.refresh()
     if (message !== null) this.drain(message)
   }
 
@@ -291,17 +291,13 @@ export class Outbox {
       this.publish()
       try {
         const outcome = await this.deliver(claimed, mayHaveArrived(head))
-        if (outcome.type === "later") {
-          if (this.stoppedWhileSending.has(head.id)) await this.markStopped(head.id)
-          return this.retryLater(key, claimed)
-        }
+        if (outcome.type === "later") return this.retryLater(key, claimed)
         if (outcome.type === "stop") return
         this.forgetRetry(key)
         if (outcome.type === "sent") await this.forgetSent(claimed.id)
         else await this.options.store.change(claimed.id, (message) => ({ ...message, status: outcome }))
       } finally {
         this.sending.delete(head.id)
-        this.stoppedWhileSending.delete(head.id)
         await this.refresh()
       }
     }

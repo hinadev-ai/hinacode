@@ -426,6 +426,37 @@ describe("a thread that changed meanwhile", () => {
     expect(server.texts()).toEqual(["one"])
   })
 
+  it.each(["arrives", "is lost"])(
+    "Stop in one window holds what another one would send next when the first %s",
+    async (end) => {
+      const server = makeServer()
+      const shared = disk()
+      const sender = client(server, shared)
+      const stopper = client(server, shared)
+      const sending = gate()
+      server.state.before = async () => {
+        await sending.opened
+        if (end === "is lost") throw new Refusal("Timeout")
+      }
+      await sender.outbox.enqueue(write("one"))
+      await sender.outbox.enqueue(write("two"))
+      await settle()
+      expect(sender.sending().size).toBe(1)
+
+      await stopper.outbox.hold("a")
+      sending.open()
+      await vi.advanceTimersByTimeAsync(120_000)
+      const arrived = end === "arrives" ? ["one"] : []
+      expect(server.texts()).toEqual(arrived)
+      expect(sender.shown()).toEqual(["one", "two"].slice(arrived.length).map((text) => [text, "failed"]))
+
+      server.state.before = async () => {}
+      await stopper.outbox.retry(sender.first().id, "full")
+      await settle()
+      expect(server.texts()).toEqual(["one", "two"])
+    },
+  )
+
   it("holds waiting messages after Stop until the user sends them", async () => {
     const server = makeServer()
     const app = client(server, disk())
@@ -442,6 +473,7 @@ describe("a thread that changed meanwhile", () => {
     expect(app.first()).toMatchObject({ text: "one", status: { type: "failed", reason: "stopped" } })
     expect(mayHaveArrived(app.first())).toBe(false)
 
+    await app.outbox.enqueue(write("three"))
     await app.outbox.take(app.first().id)
     await settle()
     expect(server.texts()).toEqual(["elsewhere"])
@@ -449,7 +481,7 @@ describe("a thread that changed meanwhile", () => {
 
     await app.outbox.retry(app.first().id, "full")
     await settle()
-    expect(server.texts()).toEqual(["elsewhere", "two"])
+    expect(server.texts()).toEqual(["elsewhere", "two", "three"])
   })
 })
 

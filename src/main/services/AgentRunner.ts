@@ -272,6 +272,7 @@ export class AgentRunner extends Context.Service<
       readonly messageId?: string | undefined
       readonly when: Effect.Effect<boolean, PersistenceError>
       readonly priority?: SteerPriority | undefined
+      readonly orQueue?: boolean
     }) => Effect.Effect<boolean, SendError>
     readonly interrupt: (threadId: string) => Effect.Effect<void>
     readonly stop: (threadId: string) => Effect.Effect<void>
@@ -1691,6 +1692,7 @@ const make = Effect.gen(function* () {
       const { threadId, text, attachments, when, messageId = randomUUID(), priority = "now" } = input
       if (resetting.has(threadId)) return Effect.andThen(afterReset(threadId), steerWhen({ ...input, messageId }))
       const turn = activeTurns.get(threadId)
+      if (turn === undefined && !input.orQueue) return sendWhen(threadId, text, attachments, { messageId }, when)
       if (turn?.provider.steer !== undefined) {
         return Effect.flatMap(turn.steer(text, attachments, when, messageId, priority), (steered) =>
           steered === "finished" ? steerWhen({ ...input, messageId }) : Effect.succeed(steered),
