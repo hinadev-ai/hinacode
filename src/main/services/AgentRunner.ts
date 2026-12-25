@@ -112,6 +112,8 @@ import {
   ThreadBusyError,
   ThreadStartedError,
   type WorktreeBusyError,
+  type WorktreeUnreachableError,
+  type BranchTakenError,
   WorkspaceSharedError,
 } from "./errors.ts"
 import { Git, type CommandError } from "./Git.ts"
@@ -173,6 +175,8 @@ export type SendError =
   | PullRequestElsewhereError
   | PullRequestUrlInvalidError
   | RootBusyError
+  | WorktreeUnreachableError
+  | BranchTakenError
 
 export type RewindError =
   | AgentError

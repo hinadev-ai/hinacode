@@ -10,6 +10,10 @@ type Key = Extract<
   | `mobile_${string}`
   | `message_rewind_chat_${string}`
   | `message_rewind_description_${string}`
+  | "error_branch_taken"
+  | "error_worktree_unreachable"
+  | "thread_works_in_existing_worktree"
+  | "thread_worktree_ref_taken"
   | "message_rewind_failed"
   | "message_rewind_title"
   | `rewind_${string}`
