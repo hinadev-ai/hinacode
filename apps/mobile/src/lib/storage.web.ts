@@ -77,10 +77,12 @@ export const flushDocumentStorage = () => {}
 const OUTBOX_PREFIX = "hinacode.outbox."
 
 export const outboxFiles: OutboxFiles = {
-  read: () =>
-    Object.keys(localStorage)
-      .filter((key) => key.startsWith(OUTBOX_PREFIX))
-      .flatMap((key) => localStorage.getItem(key) ?? []),
+  list: () => Object.keys(localStorage).filter((key) => key.startsWith(OUTBOX_PREFIX)),
+  read: (key) => localStorage.getItem(key) ?? "",
+  setAside: (key) => {
+    localStorage.setItem(`damaged.${key}`, localStorage.getItem(key) ?? "")
+    localStorage.removeItem(key)
+  },
   write: (id, text) => localStorage.setItem(OUTBOX_PREFIX + id, text),
   remove: (id) => localStorage.removeItem(OUTBOX_PREFIX + id),
 }

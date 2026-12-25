@@ -1,13 +1,18 @@
-import { expect, it } from "vitest"
+import { expect, it, vi } from "vitest"
 import type { OutboxMessage } from "@shared/outbox.ts"
-import { makeOutboxStore } from "./outbox-store"
+import { cameBack, makeOutboxStore } from "./outbox-store"
 
 const fakeDisk = () => {
   const files = new Map<string, string>()
   const disk = {
     full: false,
     files,
-    read: () => [...files.values()],
+    list: () => [...files.keys()].filter((name) => !name.endsWith(".damaged")),
+    read: (name: string) => files.get(name) ?? "",
+    setAside: (name: string) => {
+      files.set(`${name}.damaged`, files.get(name) ?? "")
+      files.delete(name)
+    },
     write: (id: string, text: string) => {
       if (disk.full) throw new Error("No space left")
       files.set(id, text)
@@ -28,6 +33,7 @@ const message = (id: string): Omit<OutboxMessage, "seq"> => ({
   steer: false,
   seen: null,
   reopen: false,
+  access: "full",
   status: { type: "waiting" },
 })
 
@@ -67,4 +73,43 @@ it("deletes the file of a message that left the queue", async () => {
 
   expect(disk.files.size).toBe(0)
   expect(await store.list()).toEqual([])
+})
+
+it("keeps loading and saving messages when one file is damaged", async () => {
+  const disk = fakeDisk()
+  await makeOutboxStore(disk).add(message("first"))
+  disk.files.set("empty", "")
+  disk.files.set("cut", '{"id":"cut","seq":')
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {})
+
+  const store = makeOutboxStore(disk)
+  await store.add(message("second"))
+
+  expect((await store.list()).map(({ id }) => id)).toEqual(["first", "second"])
+  expect([...disk.files.keys()].sort()).toEqual(["cut.damaged", "empty.damaged", "first", "second"])
+  expect(JSON.stringify(logged.mock.calls)).not.toContain("seq")
+  logged.mockRestore()
+})
+
+it("leaves a file it cannot read in place", async () => {
+  const disk = fakeDisk()
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {})
+  disk.files.set("locked", "{}")
+  const read = vi.spyOn(disk, "read").mockImplementation(() => {
+    throw new Error("The file is locked")
+  })
+  expect(await makeOutboxStore(disk).list()).toEqual([])
+  expect([...disk.files.keys()]).toEqual(["locked"])
+  read.mockRestore()
+  logged.mockRestore()
+})
+
+it("wakes a machine when it connects and when it says which machine it is", () => {
+  const away = { id: "s", environmentId: null, status: "connecting" as const }
+  const connected = { ...away, status: "connected" as const }
+  const known = { ...connected, environmentId: "laptop" }
+  expect(cameBack([connected], [away])).toEqual([connected])
+  expect(cameBack([known], [connected])).toEqual([known])
+  expect(cameBack([known], [known])).toEqual([])
+  expect(cameBack([away], [connected])).toEqual([])
 })

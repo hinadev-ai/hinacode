@@ -229,10 +229,15 @@ const outboxDirectory = () => {
 }
 
 export const outboxFiles: OutboxFiles = {
-  read: () =>
+  list: () =>
     outboxDirectory()
       .list()
-      .flatMap((entry) => (entry instanceof File && entry.name.endsWith(".json") ? [entry.textSync()] : [])),
+      .flatMap((entry) => (entry instanceof File && entry.name.endsWith(".json") ? [entry.name] : [])),
+  read: (name) => new File(outboxDirectory(), name).textSync(),
+  setAside: (name) => {
+    const directory = outboxDirectory()
+    new File(directory, name).moveSync(new File(directory, `${name}.damaged`), { overwrite: true })
+  },
   write: (id, text) => {
     const directory = outboxDirectory()
     const partial = new File(directory, `${id}.partial`)

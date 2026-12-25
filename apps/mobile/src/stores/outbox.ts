@@ -7,7 +7,7 @@ import { confirmAction } from "@/lib/confirm"
 import { call, type Server, useConnection } from "@/lib/connection"
 import { copy } from "@/lib/copy"
 import { errorText } from "@/lib/error-text"
-import { makeOutboxStore } from "@/lib/outbox-store"
+import { cameBack, machinesOf, makeOutboxStore } from "@/lib/outbox-store"
 import { outboxFiles } from "@/lib/storage"
 import { useBanner } from "@/stores/banner"
 import { useDrafts } from "@/stores/drafts"
@@ -19,8 +19,6 @@ interface OutboxState {
 }
 
 export const useOutbox = create<OutboxState>()(() => ({ messages: [], sending: new Set() }))
-
-export const machineOf = (server: Pick<Server, "id" | "environmentId">) => server.environmentId ?? server.id
 
 export const serverOf = (servers: readonly Server[], machine: string) =>
   servers.find((server) => server.environmentId === machine || server.id === machine)
@@ -70,9 +68,6 @@ export const outbox = new Outbox({
 
 const report = (cause: unknown) => console.error("Could not read waiting messages", cause)
 
-const machinesOf = (servers: readonly Server[]) =>
-  new Set(servers.flatMap(({ id, environmentId }) => (environmentId === null ? [id] : [id, environmentId])))
-
 function clearQueuedDrafts() {
   const { byThreadId, setText } = useDrafts.getState()
   for (const { threadId, text } of useOutbox.getState().messages)
@@ -88,10 +83,6 @@ export function startOutbox() {
     const machines = machinesOf(state.servers)
     if ([...machinesOf(previous.servers)].some((machine) => !machines.has(machine)))
       outbox.keepMachines(machines).catch(report)
-    for (const server of state.servers) {
-      const before = previous.servers.find(({ id }) => id === server.id)
-      if (server.status === "connected" && before?.status !== "connected")
-        outbox.wake(machineOf(server)).catch(report)
-    }
+    for (const machine of machinesOf(cameBack(state.servers, previous.servers))) outbox.wake(machine).catch(report)
   })
 }

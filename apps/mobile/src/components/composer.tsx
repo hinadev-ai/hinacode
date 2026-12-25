@@ -66,7 +66,8 @@ import {
   usePastedSecrets,
   useSavingSecrets,
 } from "@/stores/pasted-secrets"
-import { machineOf, outbox } from "@/stores/outbox"
+import { machineOf } from "@/lib/outbox-store"
+import { outbox } from "@/stores/outbox"
 import { updateThread, useThreads } from "@/stores/threads"
 
 type OnError = (message: string) => void
