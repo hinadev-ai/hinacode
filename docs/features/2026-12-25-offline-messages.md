@@ -14,7 +14,7 @@ You write to a thread on another machine from the phone, the desktop app or the 
 4. Edit takes a waiting message out and puts it in an empty composer. Remove deletes it. If it may already have arrived, the app says so.
 5. If the thread was archived, reset or deleted in the meantime, or the machine refuses the message, the queue of that thread stops. The message shows why, with Send anyway or Try again, and Remove. Other threads continue.
 
-The desktop and the browser do not list the threads of a machine they have not reached since they started. Until it is back, Home and the open thread say that messages wait for it.
+The desktop and the browser do not list the threads of a machine they have not reached since they started. Until it is back, Home and the open thread say that messages wait for it. A browser whose only machine is away shows nothing after a reload until that machine answers or a minute passes. The messages stay saved.
 
 ## Design
 

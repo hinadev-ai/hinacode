@@ -7,6 +7,7 @@ import {
   openFile,
   openMachineResources,
   openSignedIn,
+  sendMessage,
   sidebar,
   signIn,
   startThread,
@@ -157,6 +158,41 @@ test("the app shows when the machine drops and comes back", async ({ page, web }
   await web.machine.start()
   resources = await openMachineResources(page)
   await expect(resources.getByText(/^(Offline|Connecting)/)).toHaveCount(0, { timeout: 25_000 })
+})
+
+test("a message written while the machine is away survives a reload and arrives once from two tabs", async ({
+  page,
+  web,
+  repo,
+  uniqueName,
+}) => {
+  const project = uniqueName("shop")
+  await openSignedIn(page, web)
+  await addProject(page, repo, project)
+  await startThread(page, web, project)
+  await sendMessage(page, "First message")
+  const transcript = (tab: Page) => tab.getByRole("main")
+  await expect(transcript(page).getByText("First message", { exact: true })).toBeVisible()
+  const other = await page.context().newPage()
+  await other.goto(web.appUrl)
+  const openThread = (tab: Page) => sidebar(tab).locator('a[href^="/thread/"]').first().click()
+  await openThread(other)
+  await expect(transcript(other).getByText("First message", { exact: true })).toBeVisible()
+
+  await web.machine.stop()
+  const waiting = (tab: Page) => tab.getByRole("list", { name: "Messages waiting to be sent" })
+  await sendMessage(page, "Written while away")
+  await expect(waiting(page).getByText("Written while away")).toBeVisible({ timeout: 25_000 })
+  await expect(waiting(other).getByText("Written while away")).toBeVisible({ timeout: 25_000 })
+  await page.reload()
+
+  await web.machine.start()
+  await expect(sidebar(page)).toBeVisible({ timeout: 25_000 })
+  await openThread(page)
+  for (const tab of [page, other]) {
+    await expect(waiting(tab)).toHaveCount(0, { timeout: 25_000 })
+    await expect(transcript(tab).getByText("Written while away", { exact: true })).toHaveCount(1)
+  }
 })
 
 test("a browser the relay does not list joins once its code is entered on the machine, with no question after", async ({
