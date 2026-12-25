@@ -38,7 +38,7 @@ Phase ==
 
 \* The diagram. FlowIsLegal checks that no step leaves this set.
 Edges ==
-  { <<"draft", "working">>, <<"draft", "deleted">>,
+  { <<"draft", "working">>, <<"draft", "ready">>, <<"draft", "deleted">>,
     <<"working", "ready">>, <<"working", "snoozed">>,
     <<"ready", "working">>, <<"ready", "snoozed">>, <<"ready", "settled">>, <<"ready", "archived">>,
     <<"ready", "deleted">>,
@@ -57,13 +57,14 @@ State ==
 \* The transition table. src/shared/threadLifecycle.ts will hold the same pairs, and its test reads them from here.
 \* TransitionsAreLegal checks that no step leaves this set.
 Transitions ==
-  { <<"draft", "running">>, <<"draft", "deleted">>,
+  { <<"draft", "idle">>, <<"draft", "running">>, <<"draft", "deleted">>,
     <<"running", "waiting">>, <<"running", "finished">>, <<"running", "failed">>, <<"running", "limited">>,
     <<"running", "stopped">>, <<"running", "interrupted">>,
-    <<"waiting", "running">>, <<"waiting", "failed">>, <<"waiting", "limited">>, <<"waiting", "stopped">>,
-    <<"waiting", "interrupted">>,
+    <<"waiting", "running">>, <<"waiting", "finished">>, <<"waiting", "failed">>, <<"waiting", "limited">>,
+    <<"waiting", "stopped">>, <<"waiting", "interrupted">>,
     <<"idle", "running">>, <<"idle", "archived">>, <<"idle", "deleted">>,
-    <<"finished", "running">>, <<"finished", "idle">>, <<"finished", "archived">>, <<"finished", "deleted">>,
+    <<"finished", "running">>, <<"finished", "failed">>, <<"finished", "idle">>, <<"finished", "archived">>,
+    <<"finished", "deleted">>,
     <<"failed", "running">>, <<"failed", "idle">>, <<"failed", "archived">>, <<"failed", "deleted">>,
     <<"stopped", "running">>, <<"stopped", "idle">>, <<"stopped", "archived">>, <<"stopped", "deleted">>,
     <<"limited", "running">>, <<"limited", "idle">>, <<"limited", "archived">>, <<"limited", "deleted">>,
@@ -82,6 +83,12 @@ StartWork(from) ==
   /\ status' = "running" /\ settled' = FALSE /\ snoozed' = FALSE
   /\ stop' = "none" /\ asked' = FALSE
   /\ UNCHANGED pinned
+
+\* Threads.ts promoteDraft, for a scheduled message and before the first turn's worktree is ready.
+PromoteDraft ==
+  /\ status = "draft"
+  /\ status' = "idle"
+  /\ UNCHANGED <<settled, snoozed, pinned, stop, asked>>
 
 Send == StartWork({"draft", "idle", "interrupted", "limited"})
 
@@ -106,11 +113,17 @@ Rest(to, why) ==
   /\ stop' = (IF asked THEN "stopped" ELSE why)
   /\ UNCHANGED <<settled, pinned, asked>>
 
-\* turnState.ts step on turn_completed. The agent cannot complete a turn while it waits for an answer.
-TurnEnds == status = "running" /\ Rest("idle", "finished")
+\* turnState.ts step on turn_completed. A question from a background sub-agent can still be open.
+TurnEnds == Busy /\ Rest("idle", "finished")
 
 \* turnState.ts step on turn_failed. The agent can die while it waits for an answer.
 TurnFails == Busy /\ Rest("idle", "failed")
+
+\* The agent reports a failure after it completed the turn.
+FailsLate ==
+  /\ status = "idle" /\ stop = "finished"
+  /\ stop' = "failed"
+  /\ UNCHANGED <<status, settled, snoozed, pinned, asked>>
 
 TurnLimited == Busy /\ Rest("limited", "limited")
 
@@ -191,8 +204,9 @@ Unpin ==
   /\ UNCHANGED <<status, settled, snoozed, stop, asked>>
 
 Next ==
-  \/ Send \/ SendToArchived \/ Delete
-  \/ PressStop \/ TurnEnds \/ TurnFails \/ TurnLimited \/ Interrupted \/ BackToIdle \/ AskApproval \/ ResolveApproval
+  \/ PromoteDraft \/ Send \/ SendToArchived \/ Delete
+  \/ PressStop \/ TurnEnds \/ TurnFails \/ FailsLate \/ TurnLimited \/ Interrupted
+  \/ BackToIdle \/ AskApproval \/ ResolveApproval
   \/ SettleByHand \/ SweepSettles \/ Reopen \/ Archive \/ Unarchive
   \/ Snooze \/ Wake \/ Pin \/ Unpin
 

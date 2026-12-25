@@ -110,7 +110,7 @@ StartTurn(w) ==
   /\ ThreadOnly
 
 Finish(w) ==
-  /\ Runs(w) /\ row[w].status = "running"
+  /\ Runs(w) /\ Busy(row[w])
   /\ Put(w, Stopped(row[w], "idle", "finished", 0))
   /\ UNCHANGED turns /\ ThreadOnly
 

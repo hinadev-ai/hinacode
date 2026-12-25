@@ -2,7 +2,7 @@
 
 Date: 2026-12-25
 
-Status: accepted. The first three steps of the plan are being built. Line numbers are from 09c36e845.
+Status: accepted. The first three steps of the plan are being built. Line numbers are from 09c36e845 with step 1 applied.
 
 ## Problem
 
@@ -27,7 +27,7 @@ Both come from the same gap. A thread's row says that it is idle, but not why. E
 
 | Change                                             | Where                                             | Announced                           | Pushed        |
 | -------------------------------------------------- | ------------------------------------------------- | ----------------------------------- | ------------- |
-| Turn starts from a message                         | `AgentRunner.ts:1491`                             | yes, before the transaction commits | by the caller |
+| Turn starts from a message                         | `AgentRunner.ts:1491`                             | yes, before the transaction commits | yes           |
 | Turn starts from the agent's own wake              | `AgentRunner.ts:2037`                             | yes                                 | yes           |
 | Turn completes, fails, hits a limit, asks, resumes | `turnState.ts:27-45` through `AgentRunner.ts:928` | yes                                 | yes           |
 | Turn ends without a final event, or on quit        | `AgentRunner.ts:1111-1116`                        | yes                                 | yes           |
@@ -97,14 +97,17 @@ The state is derived from status and reason. Two decisions follow from what reac
 - **No new status value.** Phones and other machines check `status` against a fixed list, so a new value would stop an older app from loading any thread.
 - **Approval, answer and secret stay one state.** The coordinator treats them alike. Notifications tell them apart, and already get the request itself, with the question in it.
 
-| From                                            | To                                                       |
-| ----------------------------------------------- | -------------------------------------------------------- |
-| Draft                                           | Running                                                  |
-| Running                                         | Waiting, Finished, Failed, Limited, Stopped, Interrupted |
-| Waiting                                         | Running, Failed, Limited, Stopped, Interrupted           |
-| Finished, Failed, Stopped, Limited, Interrupted | Running, Idle, Archived                                  |
-| Idle                                            | Running, Archived                                        |
-| Archived                                        | Running, Idle                                            |
+| From                                  | To                                                       |
+| ------------------------------------- | -------------------------------------------------------- |
+| Draft                                 | Idle, Running                                            |
+| Running                               | Waiting, Finished, Failed, Limited, Stopped, Interrupted |
+| Waiting                               | Running, Finished, Failed, Limited, Stopped, Interrupted |
+| Finished                              | Running, Failed, Idle, Archived                          |
+| Failed, Stopped, Limited, Interrupted | Running, Idle, Archived                                  |
+| Idle                                  | Running, Archived                                        |
+| Archived                              | Running, Idle                                            |
+
+A draft becomes Idle when a message is scheduled on it, and also while its first turn waits for the worktree. A turn can finish while Waiting when the question came from a background sub-agent. An agent can also report a failure just after it finished; the failure wins and gets a new number. A failure after a usage limit changes nothing.
 
 Any state except Running and Waiting can also be deleted. Once Stop is pressed, the turn can only end as Stopped, whatever the agent reports and also across a crash. If a usage limit ends that turn, `status` is `limited` and the reason is `stopped`, which reads as Stopped.
 
@@ -127,7 +130,7 @@ CREATE TABLE worker_report (
 
 `Thread` gains one optional field, `lastStop: { seq, reason, askedBy }`. `stop_seq` is `max(previous + 1, current time in ms)`. It grows with every stop, also when the clock goes back, and it can be compared with the `updatedAt` that an older machine sends instead.
 
-A press is saved before the agent is told to stop, which can take seconds. A press can also arrive while a turn is starting. The transaction that writes `running` therefore checks for it and saves it too, instead of clearing it.
+A press is saved before the agent is told to stop, which can take seconds. A press can also arrive while a turn is starting. The transaction that writes `running` therefore asks the runner's memory whether Stop was pressed on this turn. It saves that press, or clears the one left from the turn before.
 
 `Threads.adopt`, which brings a thread home from a retired sandbox, keeps the reason and the number.
 
@@ -158,8 +161,10 @@ One sweep per project, one at a time. It runs when an owned thread changes, the 
 1. If the project is on hold or the coordinator is not at rest, do nothing. At rest means idle, and not because the user pressed Stop on it. The change that ends this runs the sweep again.
 2. Read the owned threads. Take every one with a reportable stop newer than its `worker_report`.
 3. Save their numbers under one new message id, in one transaction.
-4. Read the rows again and drop every claim whose thread works again, has a newer number, or was stopped or put away. Send one message with one line per thread left. `steerWhen` checks step 1 once more as it stores the message.
-5. Set `sent_at` for the whole claim, also when nothing was left to send.
+4. Read the rows again and drop every claim whose thread works again, has a newer number, or was stopped or put away. Send one message with one line per thread left. As it stores the message, `steerWhen` checks once more that the project is not on hold and that the coordinator is idle or running, not stopped, limited or waiting. It may be running by then, because the user wrote to it, and the message joins that turn.
+5. Set `sent_at` for the whole claim when the message was stored, or when step 4 left nothing to send. If `steerWhen` declined, leave it empty, and a later sweep tries the same claim again.
+
+A thread on which Stop was pressed is not reported from the moment of the press, also while it still waits for an answer. Steps 2 and 4 both check `stop_asked_by`.
 
 If HinaCode dies after step 3, the next sweep finds the claim without `sent_at`. It checks whether that message id is in the transcript or the queue, and sends only if it is not.
 
@@ -192,10 +197,10 @@ If HinaCode dies after step 3, the next sweep finds the claim without `sent_at`.
 
 A **round** is one run of the checks on one commit. The watch stores `ci: { failed, head, told }` in its existing JSON, where `told` holds the name and URL of each job already reported.
 
-- The first code failure in a round adds one to `failed` and wakes the thread at once. Waiting for the slowest job can cost up to 45 minutes here, the longest job timeout.
+- The first code failure in a round adds one to `failed` and wakes the thread at once. Waiting for the slowest job can cost up to 60 minutes here, the longest job timeout.
 - A check that fails later in the same round is told too and does not count again. Otherwise lint, unit and e2e failing on one commit would use up the limit.
 - The third failed round in a row goes to the user and not to the thread. The thread gets two tries to fix it, after the first and after the second failure.
-- `failed` is stored before the thread is woken, so a crash between the two cannot hide a round. While the thread waits for the user or a limit, no round is opened, but a passing run still resets the count.
+- `failed` is stored before the thread is woken, so a crash between the two cannot hide a round. The same write empties `told` for a new round, so a crash cannot count it twice. The failing jobs are added to `told` only after the wake, so a crash cannot lose them. While the thread waits for the user or a limit, no round is opened, but a passing run still resets the count.
 - A reset gives the watch a new `generation`. `updateWatch` already drops writes from an older one, so a poll that is under way cannot bring the old count back.
 
 | Event                                                     | Effect on the count                                                                                                                                    |
@@ -221,9 +226,10 @@ A watch also ends after 25 wakes, or after the pull request could not be read 15
 
 ## Compatibility
 
+- **No new push event type.** A phone or paired machine that cannot decode a frame ends the connection (`clientSession.ts`), so a new type would cut off every older client. New data travels as optional fields on events they know.
 - **Older phone or desktop.** Unknown fields are dropped when a thread or watch is decoded. At the CI limit it shows failing checks as today, but no count, notification or **Keep trying**. Writing to the thread works.
 - **Newer phone or desktop, older machine.** Without `lastStop`, notifications and unread marks keep using the transcript events.
-- **Older machine, newer coordinator.** It sends no `lastStop`. The sweep takes the reason from the status, and the number from `turnEndedAt` for an idle or limited thread and `updatedAt` for the rest. Creating a worker saves its creation time as already told, so its first stop counts even if the coordinator is busy. A worker from before the update is first compared with the conversation's `updatedAt`, as today. An interrupted thread is reported. A failed turn and a hand-stopped one still read as "ended its turn", because that machine does not say.
+- **Older machine, newer coordinator.** It sends no `lastStop`. The sweep takes the reason from the status, and the number from `turnEndedAt` for an idle or limited thread and `updatedAt` for the rest. Creating a worker saves its creation time as already told, so its first stop counts even if the coordinator is busy. A worker from before the update is first compared with the conversation's `updatedAt`, as today. Without `turnEndedAt`, an idle thread has not stopped yet. An interrupted thread is reported, except when the restart cut it while it waited for an answer that was already reported, because that machine does not change `updatedAt` then. A failed turn and a hand-stopped one still read as "ended its turn", because that machine does not say.
 - **Newer machine, older coordinator.** As today.
 - **Calls from another machine.** `threads.interrupt`, `send`, `steer`, `queue` and `continue` gain an optional `by`. Without it the call counts as the user's. An older coordinator can therefore still restart a stopped thread on a newer machine, or reset its CI count, until it is updated.
 - **Message format.** One line per thread, in today's format, under a `bot-worker-` id. `MessageList.tsx:291` learns to read several lines and the new words. An older window shows the text as it is.
@@ -244,7 +250,7 @@ TLC found two holes in earlier drafts of this design:
 
 It also confirms why the press has to be saved: with Stop only in memory, a crash before the turn ends turns Stopped into Interrupted, and the coordinator is told.
 
-It leaves out archiving, reopening, queued messages, a Stop pressed while a turn is starting, a reset conversation, how long a read of GitHub takes, reviews and comments, the note about cancelled jobs, and older machines. It assumes that a sweep's transaction is atomic and that the user in the end restarts the app, resumes the project and continues the coordinator. It has at most two threads.
+It leaves out a failure reported after the turn finished, archiving, reopening, queued messages, a Stop pressed while a turn is starting, a reset conversation, how long a read of GitHub takes, reviews and comments, the note about cancelled jobs, and older machines. It assumes that a sweep's transaction is atomic and that the user in the end restarts the app, resumes the project and continues the coordinator. It has at most two threads, and the runs with another machine leave questions to the config with one thread.
 
 To keep code and model together, `threadLifecycle.test.ts` reads the `Transitions` set from `ThreadLifecycle.tla` and compares it with the table in `threadLifecycle.ts`. The counterexamples become integration tests with the same steps. A change to either protocol changes its spec in the same pull request, as `specs/README.md` already asks.
 
@@ -268,7 +274,7 @@ Sizes are lines with tests.
 | 5   | `Threads.ts` as the only publisher of `thread.updated`, with the lint rule                        | 300, mostly deletions | No status change can go unannounced                                                                                 |
 | 6   | Notifications and unread marks from `lastStop`, on desktop and phone                              | 350                   | Devices agree, also after being away                                                                                |
 
-Number 1 adds this line to `projectInstructions.ts:51-64`: "Say what you did not check and why, so the coordinator does not take it as verified."
+Number 1 adds this line to `projectInstructions.ts:51-65`: "Say what you did not check and why, so the coordinator does not take it as verified."
 
 Number 4 also changes the coordinator's instructions, which today promise a message only for finished, waiting and limited threads (`:103`).
 
