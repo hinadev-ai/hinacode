@@ -2,6 +2,7 @@ import { Outlet, useRouter } from "@tanstack/react-router"
 import { useEffect, useRef } from "react"
 import { threadIdOfWindowEntry } from "../../shared/threadWindows.ts"
 import { useKeybindings } from "../keybindings/useKeybindings.ts"
+import { closeWindow } from "../lib/pendingSaves.ts"
 import { callPromise } from "../lib/rpc.ts"
 import { dismissThreadNotification } from "../lib/threadNotifications.ts"
 import { useThreads } from "../stores/threads.ts"
@@ -37,7 +38,7 @@ export function ThreadWindowShell({ threadId }: { threadId: string }) {
   }, [threadId])
   const shown = useRef(false)
   useEffect(() => {
-    if (thread === undefined ? shown.current : thread.status === "archived") window.close()
+    if (thread === undefined ? shown.current : thread.status === "archived") void closeWindow()
     if (thread !== undefined) shown.current = true
   }, [thread])
 
