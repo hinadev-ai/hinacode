@@ -150,8 +150,12 @@ function RoutineForm({ state, projects, onDone }: RoutineFormProps) {
     }
   }, null)
 
+  const [submitted, setSubmitted] = useState<Draft | null>(null)
+  const visibleError = submitted === draft ? error : null
+
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    setSubmitted(draft)
     startTransition(() => submit(draft))
   }
 
@@ -233,7 +237,7 @@ function RoutineForm({ state, projects, onDone }: RoutineFormProps) {
           </div>
         )}
       </div>
-      {error && <FieldError>{error}</FieldError>}
+      {visibleError && <FieldError>{visibleError}</FieldError>}
       {/* oxlint-disable-next-line hinacode/no-viewport-breakpoint */}
       <DialogFooter className="sm:items-center">
         <Label className="me-auto font-normal">

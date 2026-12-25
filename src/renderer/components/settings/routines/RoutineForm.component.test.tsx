@@ -82,3 +82,18 @@ test("creates a routine on the agent default model once name, schedule and promp
   await expect.poll(() => created).toHaveLength(1)
   expect(created[0]).toMatchObject({ provider: "claude", model: "" })
 })
+
+test("drops the missing-prompt error once the prompt is typed", async () => {
+  render(
+    <RegistryProvider>
+      <RoutineDialog state={{ mode: "create" }} projects={[project]} onClose={() => {}} />
+    </RegistryProvider>,
+  )
+  await page.getByRole("textbox", { name: "Name" }).fill("Nightly sweep")
+  await page.getByRole("button", { name: "Create routine" }).click()
+  await expect.element(page.getByText("Write a prompt first.")).toBeVisible()
+
+  await page.getByRole("combobox", { name: "Prompt" }).click()
+  await cdp().send("Input.insertText", { text: "Sweep the inbox" })
+  await expect.element(page.getByText("Write a prompt first.")).not.toBeInTheDocument()
+})
