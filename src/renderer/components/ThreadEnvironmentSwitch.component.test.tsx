@@ -15,6 +15,7 @@ const project = {
   kind: "folder",
   setupScript: null,
   linearReview: false,
+  folderIds: [],
   actions: [],
   repository: "acme/app",
   createdAt: "2026-12-01T00:00:00.000Z",

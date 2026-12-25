@@ -1,4 +1,4 @@
-import { Predicate, Schema, Struct } from "effect"
+import { Effect, Predicate, Schema, Struct } from "effect"
 import {
   Artifact,
   ArtifactExportRequest,
@@ -65,8 +65,7 @@ import {
   QueuedMessage,
   ScheduledMessage,
   Routine,
-  BotItem,
-  BotItemStep,
+  ThreadTodo,
   BotConnector,
   BotConnectRequest,
   Changes,
@@ -100,6 +99,9 @@ import {
   CloneProgress,
   Project,
   ProjectAction,
+  ProjectBrief,
+  ProjectPlacement,
+  ProjectThreadModel,
   RepoConfig,
   GitHubAuth,
   GitHubRateLimit,
@@ -460,7 +462,15 @@ export const RpcMethods = {
     }),
     Project,
   ),
-  "projects.createBot": rpc(Schema.Struct({ name: BotName, purpose: Schema.String }), Project),
+  "projects.createBot": rpc(
+    Schema.Struct({
+      name: BotName,
+      purpose: Schema.String,
+      folderIds: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+      placement: Schema.optional(Schema.NullOr(ProjectPlacement)),
+    }),
+    Project,
+  ),
   "projects.clone": rpc(
     Schema.Struct({
       cloneId: Schema.String,
@@ -480,6 +490,11 @@ export const RpcMethods = {
       setupScript: Schema.optional(Schema.NullOr(Schema.String)),
       linearReview: Schema.optional(Schema.Boolean),
       actions: Schema.optional(Schema.Array(ProjectAction)),
+      folderIds: Schema.optional(Schema.Array(Schema.String)),
+      paused: Schema.optional(Schema.Boolean),
+      placement: Schema.optional(Schema.NullOr(ProjectPlacement)),
+      threadModel: Schema.optional(Schema.NullOr(ProjectThreadModel)),
+      archived: Schema.optional(Schema.Boolean),
     }),
     Project,
   ),
@@ -496,10 +511,19 @@ export const RpcMethods = {
       accessMode: Schema.optional(AccessMode),
       worktree: Schema.optional(Schema.Struct({ branch: Schema.String, baseRef: Schema.String })),
       createdBy: Schema.optional(Schema.String),
+      ownerProjectId: Schema.optional(Schema.NullOr(Schema.String)),
+      projectBrief: Schema.optional(Schema.NullOr(ProjectBrief)),
     }),
     Thread,
   ),
-  "threads.draft": rpc(Schema.Struct({ projectId: Schema.String }), Thread),
+  "threads.draft": rpc(
+    Schema.Struct({
+      projectId: Schema.String,
+      ownerProjectId: Schema.optional(Schema.NullOr(Schema.String)),
+      projectBrief: Schema.optional(Schema.NullOr(ProjectBrief)),
+    }),
+    Thread,
+  ),
   "threads.update": rpc(
     Schema.Struct({
       id: Schema.String,
@@ -513,6 +537,7 @@ export const RpcMethods = {
       sortIndex: Schema.optional(Schema.Number),
       pinned: Schema.optional(Schema.Boolean),
       snoozedUntil: Schema.optional(Schema.NullOr(Timestamp)),
+      ownerProjectId: Schema.optional(Schema.NullOr(Schema.String)),
     }),
     Thread,
   ),
@@ -770,7 +795,7 @@ export const RpcMethods = {
       sequenceScope: Schema.optional(Schema.Literal("thread")),
     }),
   ),
-  "threads.todos": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Array(BotItemStep)),
+  "threads.todos": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Array(ThreadTodo)),
   "threads.toolOutput": rpc(
     Schema.Struct({ threadId: Schema.String, messageId: Schema.optional(Schema.String), callId: Schema.String }),
     Schema.Unknown,
@@ -976,16 +1001,6 @@ export const RpcMethods = {
   "attachments.read": rpc(Schema.Struct({ path: Schema.String }), Schema.Struct({ dataUrl: Schema.String })),
   "dialog.pickFiles": rpc(Schema.Void, Schema.Array(Schema.String)),
   "routines.list": rpc(Schema.Void, Schema.Array(Routine)),
-  "bots.items": rpc(Schema.Struct({ projectId: Schema.String }), Schema.Array(BotItem)),
-  "bots.answer": rpc(
-    Schema.Struct({
-      projectId: Schema.String,
-      number: Schema.Number,
-      question: Schema.String,
-      text: Schema.String.check(Schema.isNonEmpty()),
-    }),
-    BotItem,
-  ),
   "bots.connectors": rpc(Schema.Struct({ projectId: Schema.String }), Schema.Array(BotConnector)),
   "bots.connect": rpc(
     Schema.Struct({
@@ -1377,8 +1392,6 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "attachments.read": "read",
   "dialog.pickFiles": "mutation",
   "routines.list": "read",
-  "bots.items": "read",
-  "bots.answer": "mutation",
   "bots.connectors": "read",
   "bots.connect": "mutation",
   "bots.disconnect": "mutation",
@@ -1586,7 +1599,6 @@ export const PushEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("worktree.setupLog"), id: Schema.String, chunk: Schema.String }),
   Schema.Struct({ type: Schema.Literal("project.cloneProgress"), cloneId: Schema.String, progress: CloneProgress }),
   Schema.Struct({ type: Schema.Literal("projects.changed") }),
-  Schema.Struct({ type: Schema.Literal("bot.items.changed"), projectId: Schema.String }),
   Schema.Struct({ type: Schema.Literal("bot.connectors.changed"), projectId: Schema.String }),
   Schema.Struct({
     type: Schema.Literal("worktree.setupNotice"),

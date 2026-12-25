@@ -51,6 +51,7 @@ import {
   projectsAtom,
 } from "../lib/rpc.ts"
 import { artifactSkillCommands } from "../lib/artifactSkills.ts"
+import { useBotName } from "../lib/useIsChat.ts"
 import { askSidechat, sidechatCommand, sidechatQuestion } from "../lib/sidechat.ts"
 import { useIsChat } from "../lib/useIsChat.ts"
 import { m } from "../paraglide/messages.js"
@@ -183,6 +184,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     }),
   )
   const isSidechat = thread.sideOf !== null
+  const offersSidechat = useBotName(thread.projectId) === null && !isSidechat
   const unstarted = useMessages((state) => {
     const history = state.byThread[thread.id]
     return history?.status === "ready" && history.messages.length === 0 && thread.worktreeId === null && !isSidechat
@@ -211,7 +213,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const key = completionKey(thread)
   const commandsResult = useAtomValue(commandsAtom(key))
   const agentCommands = AsyncResult.getOrElse(commandsResult, (): ReadonlyArray<AgentCommand> => [])
-  const commands = [...(isSidechat ? [] : [sidechatCommand()]), ...artifactSkillCommands(), ...agentCommands]
+  const commands = [...(offersSidechat ? [sidechatCommand()] : []), ...artifactSkillCommands(), ...agentCommands]
   const commandsFailure = AsyncResult.isFailure(commandsResult) ? Cause.squash(commandsResult.cause) : null
   const folderMissing = thread.worktreeId !== null && isFolderMissing(commandsFailure)
   const commandsError =
@@ -253,7 +255,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     if (!canSend || savingSecrets.current.has(thread.id)) return
     const sent = useDrafts.getState().take(thread.id)
     const prompt = promptWithComments(promptWithQuotes(sent.text, sent.quotes), sent.comments)
-    const question = isSidechat ? null : sidechatQuestion(prompt)
+    const question = offersSidechat ? sidechatQuestion(prompt) : null
     setError(null)
     void trackSending(async () => {
       const chosen = choosesWorkspace ? sent.workspace : null

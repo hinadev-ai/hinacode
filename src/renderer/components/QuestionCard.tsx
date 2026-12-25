@@ -1,7 +1,17 @@
-import { type FormEvent, type MouseEvent, startTransition, useActionState, useId } from "react"
-import { m as Motion } from "motion/react"
+import {
+  type FormEvent,
+  type MouseEvent,
+  startTransition,
+  useActionState,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react"
+import { flushSync } from "react-dom"
 import type { Question, QuestionAnswers, QuestionRequest } from "../../shared/agent.ts"
 import { answerText } from "../../shared/questions.ts"
+import { animateHeight } from "../lib/animateHeight.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { callPromise } from "../lib/rpc.ts"
 import { m } from "../paraglide/messages.js"
@@ -103,7 +113,29 @@ function QuestionCard({
   const single = questions.length === 1
   const last = step >= questions.length - 1
   const question = questions[step]
-  const goTo = (next: number) => setQuestionStep(id, next)
+  const questionRef = useRef<HTMLDivElement>(null)
+  const cardRef = useRef<HTMLElement>(null)
+  const [width, setWidth] = useState(0)
+  const [reserved, setReserved] = useState({ width: 0, height: 0 })
+
+  useEffect(() => {
+    const card = cardRef.current
+    if (card === null) return undefined
+    const observer = new ResizeObserver(() => flushSync(() => setWidth(card.offsetWidth)))
+    observer.observe(card)
+    return () => observer.disconnect()
+  }, [])
+
+  const reserve = (tallest: HTMLDivElement | null) => {
+    if (tallest === null || cardRef.current === null || questionRef.current === null) return
+    const around = cardRef.current.offsetHeight - questionRef.current.offsetHeight
+    setReserved({ width, height: tallest.offsetHeight + around })
+  }
+  const goTo = (next: number) => {
+    const show = () => flushSync(() => setQuestionStep(id, next))
+    if (questionRef.current === null) show()
+    else animateHeight(questionRef.current, show)
+  }
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -113,58 +145,82 @@ function QuestionCard({
   }
 
   return (
-    <section
-      aria-labelledby={titleId}
-      className="mx-auto mb-2 flex w-full max-w-3xl flex-col gap-3 rounded-xl border border-attention/40 bg-attention/5 p-3 transition-[opacity,translate] duration-200 ease-out starting:opacity-0 motion-safe:starting:translate-y-1"
+    <div
+      className="mx-auto mb-2 flex w-full max-w-3xl flex-col justify-end"
+      style={{ minHeight: reserved.height === 0 ? undefined : `min(${reserved.height}px, 50dvh)` }}
     >
-      <h2 id={titleId} className="flex items-center gap-2 text-sm font-semibold">
-        <QuestionIcon aria-hidden className="size-4 text-attention" />
-        {single
-          ? m.question_title({ provider: providerLabel })
-          : m.question_title_many({ provider: providerLabel, count: questions.length })}
-      </h2>
-      {!single && (
-        <QuestionSteps
-          questions={questions}
-          step={step}
-          answered={(id) => Object.hasOwn(answers, id)}
-          disabled={isPending}
-          onStep={goTo}
-        />
-      )}
-      <form onSubmit={onSubmit} className="flex flex-col gap-4">
-        {question && (
-          <div
-            key={question.id}
-            className="transition-[opacity,translate] duration-200 ease-out starting:opacity-0 motion-safe:starting:translate-y-1"
-          >
-            <QuestionField
-              question={question}
-              headerShown={single}
-              draft={draftFor(drafts, question.id)}
-              disabled={isPending}
-              onChange={(draft) => setQuestionAnswer(id, question.id, draft)}
-              onPointerPick={last ? undefined : () => goTo(step + 1)}
-            />
-          </div>
+      <section
+        ref={cardRef}
+        aria-labelledby={titleId}
+        className="flex flex-col gap-3 rounded-xl border border-attention/40 bg-attention/5 p-3 transition-[opacity,translate] duration-200 ease-out starting:opacity-0 motion-safe:starting:translate-y-1"
+      >
+        <h2 id={titleId} className="flex items-center gap-2 text-sm font-semibold">
+          <QuestionIcon aria-hidden className="size-4 text-attention" />
+          {single
+            ? m.question_title({ provider: providerLabel })
+            : m.question_title_many({ provider: providerLabel, count: questions.length })}
+        </h2>
+        {!single && (
+          <QuestionSteps
+            questions={questions}
+            step={step}
+            answered={(id) => Object.hasOwn(answers, id)}
+            disabled={isPending}
+            onStep={goTo}
+          />
         )}
-        <div className="flex flex-wrap items-center gap-2">
-          {step > 0 && (
-            <Button type="button" size="sm" variant="ghost" disabled={isPending} onClick={() => goTo(step - 1)}>
-              {m.question_back()}
-            </Button>
+        <form onSubmit={onSubmit} className="flex flex-col gap-4">
+          {question && (
+            <div ref={questionRef} className="relative overflow-clip [overflow-clip-margin:4px]">
+              {!single && width !== reserved.width && (
+                <div ref={reserve} inert aria-hidden className="invisible absolute inset-x-0 top-0 grid">
+                  {questions.map((each, index) => (
+                    <div key={each.id} className="[grid-area:1/1]">
+                      <QuestionField
+                        question={each}
+                        headerShown={false}
+                        draft={EMPTY_DRAFT}
+                        disabled
+                        onChange={() => undefined}
+                        onPointerPick={undefined}
+                      />
+                      {index === questions.length - 1 && (
+                        <p className="mt-3 text-xs text-muted-foreground">{m.question_blank_skipped()}</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div key={question.id} className="transition-opacity duration-200 ease-out starting:opacity-0">
+                <QuestionField
+                  question={question}
+                  headerShown={single}
+                  draft={draftFor(drafts, question.id)}
+                  disabled={isPending}
+                  onChange={(draft) => setQuestionAnswer(id, question.id, draft)}
+                  onPointerPick={last ? undefined : () => goTo(step + 1)}
+                />
+                {!single && last && <p className="mt-3 text-xs text-muted-foreground">{m.question_blank_skipped()}</p>}
+              </div>
+            </div>
           )}
-          <Button type="submit" size="sm" disabled={isPending || (last && answeredCount === 0)}>
-            {last ? m.question_submit() : m.question_next()}
-          </Button>
-          <Button type="button" size="sm" variant="outline" disabled={isPending} action={() => respond({})}>
-            {single ? m.question_skip() : m.question_skip_all()}
-          </Button>
-          {!single && last && <p className="text-xs text-muted-foreground">{m.question_blank_skipped()}</p>}
-        </div>
-      </form>
-      {error && <FieldError>{error}</FieldError>}
-    </section>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="submit" size="sm" disabled={isPending || (last && answeredCount === 0)}>
+              {last ? m.question_submit() : m.question_next()}
+            </Button>
+            <Button type="button" size="sm" variant="outline" disabled={isPending} action={() => respond({})}>
+              {single ? m.question_skip() : m.question_skip_all()}
+            </Button>
+            {step > 0 && (
+              <Button type="button" size="sm" variant="ghost" disabled={isPending} onClick={() => goTo(step - 1)}>
+                {m.question_back()}
+              </Button>
+            )}
+          </div>
+        </form>
+        {error && <FieldError>{error}</FieldError>}
+      </section>
+    </div>
   )
 }
 
@@ -181,13 +237,32 @@ function QuestionSteps({
   disabled: boolean
   onStep: (step: number) => void
 }) {
-  const indicatorId = useId()
+  const listRef = useRef<HTMLOListElement>(null)
+  const [underline, setUnderline] = useState<{ readonly translate: string; readonly width: number } | null>(null)
+
+  useEffect(() => {
+    const list = listRef.current
+    const tab = list?.children[step]
+    if (!list || !(tab instanceof HTMLElement)) return undefined
+    const observer = new ResizeObserver(() =>
+      flushSync(() =>
+        setUnderline({
+          translate: `${tab.offsetLeft}px ${tab.offsetTop + tab.offsetHeight - 2}px`,
+          width: tab.offsetWidth,
+        }),
+      ),
+    )
+    observer.observe(list)
+    observer.observe(tab)
+    return () => observer.disconnect()
+  }, [step])
+
   return (
     <div className="flex flex-col gap-1">
       <p aria-live="polite" className="sr-only">
         {m.question_step({ current: step + 1, total: questions.length })}
       </p>
-      <ol className="flex flex-wrap items-center gap-x-4 gap-y-1">
+      <ol ref={listRef} className="relative flex flex-wrap items-center gap-x-5 gap-y-1">
         {questions.map((question, index) => (
           <li key={question.id}>
             <button
@@ -195,26 +270,25 @@ function QuestionSteps({
               aria-current={index === step ? "step" : undefined}
               disabled={disabled}
               onClick={() => onStep(index)}
-              className="relative flex items-center gap-1 rounded-sm py-1 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 aria-[current=step]:text-foreground"
+              className="relative flex items-center rounded-sm py-1 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 aria-[current=step]:text-foreground"
             >
               {question.header === "" ? index + 1 : question.header}
               {answered(question.id) && (
                 <>
-                  <CheckIcon aria-hidden className="size-3 text-success" />
+                  <CheckIcon aria-hidden className="absolute inset-s-full ms-0.5 size-3 text-success" />
                   <span className="sr-only">{m.question_step_answered()}</span>
                 </>
-              )}
-              {index === step && (
-                <Motion.span
-                  aria-hidden
-                  layoutId={indicatorId}
-                  transition={{ type: "spring", duration: 0.25, bounce: 0.12 }}
-                  className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-attention"
-                />
               )}
             </button>
           </li>
         ))}
+        {underline && (
+          <li
+            aria-hidden
+            style={underline}
+            className="pointer-events-none absolute top-0 left-0 h-0.5 rounded-full bg-attention transition-[translate,width] duration-300 ease-out motion-reduce:transition-none"
+          />
+        )}
       </ol>
     </div>
   )

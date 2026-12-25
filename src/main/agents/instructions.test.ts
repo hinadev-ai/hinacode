@@ -1,5 +1,6 @@
 import { expect, test } from "@effect/vitest"
 import { agentInstructions, instructionsUpdate } from "./instructions.ts"
+import { projectInstructions } from "./projectInstructions.ts"
 import { defaultSettings } from "../../shared/domain.ts"
 
 const { experimental } = defaultSettings
@@ -36,4 +37,36 @@ test("sends only the blocks that changed since the agent last read its instructi
   expect(update).toContain("<devices>\nNo longer applies.\n</devices>")
   expect(update).not.toContain("<hinacode>")
   expect(instructionsUpdate(current, current)).toBeNull()
+})
+
+test("omits cloud sandbox guidance when sandboxes are not enabled", () => {
+  const brief = { name: "Billing", instructions: "# Billing\n", memory: "# Memory\n" }
+  const localCoord = projectInstructions({
+    role: "coordinator",
+    brief,
+    sandboxesEnabled: false,
+    folders: [{ id: "f-1", name: "api-server", rootPath: "/secret/local/path", repository: "acme/api" }],
+  })
+  expect(localCoord).not.toContain("boat.dev")
+  expect(localCoord).not.toContain('runOn: "cloud"')
+  expect(localCoord).not.toContain("Placement policy")
+  expect(localCoord).not.toContain("/secret/local/path")
+  expect(localCoord).toContain("write_project_note")
+
+  const cloudCoord = projectInstructions({
+    role: "coordinator",
+    brief,
+    placement: "cloud",
+    sandboxesEnabled: true,
+    folders: [],
+  })
+  expect(cloudCoord).toContain("boat.dev")
+  expect(cloudCoord).toContain('runOn: "cloud"')
+  expect(cloudCoord).toContain("Placement policy for this project: cloud")
+
+  const localWorker = projectInstructions({ role: "thread", brief, inCloudSandbox: false })
+  expect(localWorker).not.toContain("boat.dev")
+
+  const cloudWorker = projectInstructions({ role: "thread", brief, inCloudSandbox: true })
+  expect(cloudWorker).toContain("boat.dev")
 })

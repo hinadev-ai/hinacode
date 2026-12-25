@@ -8,7 +8,7 @@ import { AsyncResult } from "effect/reactivity"
 import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react"
 import { RiGitPullRequestLine, RiInbox2Line, RiPulseLine } from "react-icons/ri"
 import { useShallow } from "zustand/react/shallow"
-import type { Project, SidebarGroup, Thread } from "../../shared/domain.ts"
+import { isProjectArchived, type Project, type SidebarGroup, type Thread } from "../../shared/domain.ts"
 import { pickedEnvironmentIds, pickEnvironment } from "../../shared/environmentFilter.ts"
 import { pickChats } from "../lib/chats.ts"
 import {
@@ -32,16 +32,13 @@ import {
   pickProjectGroup,
   type ProjectGroup as Group,
 } from "../../shared/projectGroups.ts"
-import { type EnvironmentId, projectsAtom } from "../lib/rpc.ts"
+import { activeBotProjectsAtom, botIdsAtom, type EnvironmentId, projectsAtom } from "../lib/rpc.ts"
 import { arrangeRows, deleteGroup, moveGroup, renameGroup, setGroupCollapsed } from "../lib/sidebarGroups.ts"
 import { useSidebarGroups } from "../lib/useSidebarGroups.ts"
-import { type InboxGroup, inboxGroup, rowState } from "../../shared/threadStatus.ts"
-import { pullRequestAttentionsAtom } from "../lib/rpc.ts"
-import { useBackgroundTasks } from "../stores/backgroundTasks.ts"
-import { useSending } from "../stores/sending.ts"
+import { useThreadRowStates } from "../lib/threadRowStates.ts"
+import { type InboxGroup, inboxGroup } from "../../shared/threadStatus.ts"
 import { type Draft, hasContent, useDrafts } from "../stores/drafts.ts"
-import { useUnseen } from "../stores/unseen.ts"
-import { loadAllPullRequestsAtom, usePullRequests } from "../stores/pullRequests.ts"
+import { loadAllPullRequestsAtom } from "../stores/pullRequests.ts"
 import { SIDEBAR_BOUNDS, SIDEBAR_DEFAULT_WIDTH } from "../lib/panelSize.ts"
 import { startThread } from "../lib/startThread.ts"
 import { useNow } from "../lib/useNow.ts"
@@ -52,7 +49,9 @@ import { useKeymap } from "../keybindings/useKeybindings.ts"
 import { NEW_THREAD_PREFIX, usePalette } from "../palette/usePalette.ts"
 import {
   lastActivity,
+  isStartedByBot,
   selectArchivedThreads,
+  selectBotListThreads,
   selectEarlierRunIds,
   selectInboxThreads,
   selectPinnedThreads,
@@ -63,7 +62,10 @@ import {
   useThreads,
 } from "../stores/threads.ts"
 import { returnFocus, type SidebarTab, useUi } from "../stores/ui.ts"
+import { BotDialog } from "./BotDialog.tsx"
+import { BotRow } from "./bots/BotRow.tsx"
 import { CloudMark } from "./CloudMark.tsx"
+import { DeleteProjectDialog } from "./DeleteProjectDialog.tsx"
 import { GroupNameDialog } from "./GroupNameDialog.tsx"
 import { WorkspaceSash } from "./WorkspaceSash.tsx"
 import { ProjectDialog } from "./ProjectDialog.tsx"
@@ -230,6 +232,7 @@ export function Sidebar({
               <InboxList query={query.trim().toLocaleLowerCase()} />
             </TabsContent>
             <TabsContent value="threads" className="flex flex-col">
+              <BotsSection query={query.trim().toLocaleLowerCase()} />
               <ProjectList query={query.trim().toLocaleLowerCase()} onAddProject={() => setAddProjectOpen(true)} />
             </TabsContent>
           </div>
@@ -276,22 +279,40 @@ type Query = string
 
 const includes = (text: string, query: Query) => text.toLocaleLowerCase().includes(query)
 
-const projectThreads = (state: Pick<ThreadsState, "byId">, projects: ReadonlyArray<Project>, query: Query) =>
+type ListedThreads = Pick<ThreadsState, "byId" | "sidechats">
+
+const projectThreads = (
+  state: ListedThreads,
+  projects: ReadonlyArray<Project>,
+  query: Query,
+  botIds: ReadonlySet<string>,
+) =>
   selectProjectListThreads(...projects.map((project) => project.id))(state).filter(
     (thread) =>
-      query === "" ||
-      includes(thread.title, query) ||
-      projects.some((project) => project.id === thread.projectId && includes(projectName(project), query)),
+      !isStartedByBot(state, botIds, thread) &&
+      (query === "" ||
+        includes(thread.title, query) ||
+        projects.some((project) => project.id === thread.projectId && includes(projectName(project), query))),
   )
 
-const projectThreadKeys = (state: Pick<ThreadsState, "byId">, projects: ReadonlyArray<Project>, query: Query) =>
-  nestChildren(projectThreads(state, projects, query)).map(({ thread, nested }) => encodeThreadKey(thread.id, nested))
+const projectThreadKeys = (
+  state: ListedThreads,
+  projects: ReadonlyArray<Project>,
+  query: Query,
+  botIds: ReadonlySet<string>,
+) =>
+  nestChildren(projectThreads(state, projects, query, botIds)).map(({ thread, nested }) =>
+    encodeThreadKey(thread.id, nested),
+  )
 
-function useMatchingThreads(select: (state: Pick<ThreadsState, "byId">) => ReadonlyArray<Thread>, query: Query) {
-  const projects = useFilteredProjects(AsyncResult.getOrElse(useAtomValue(projectsAtom), () => []))
+function useMatchingThreads(select: (state: ListedThreads) => ReadonlyArray<Thread>, query: Query) {
+  const allProjects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
+  const projects = useFilteredProjects(allProjects)
+  const archivedIds = new Set(allProjects.filter(isProjectArchived).map(({ id }) => id))
   return useThreads(
     useShallow((state) =>
       select(state).filter((thread) => {
+        if (archivedIds.has(thread.projectId) || isStartedByBot(state, archivedIds, thread)) return false
         const project = projects.find((candidate) => candidate.id === thread.projectId)
         return project !== undefined && (includes(projectName(project), query) || includes(thread.title, query))
       }),
@@ -467,25 +488,10 @@ function useWrittenDrafts(projects: ReadonlyArray<Project>, query: Query) {
 }
 
 function useInboxGroups(threads: ReadonlyArray<Thread>) {
-  const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
-  const unseen = useUnseen((state) => state.byThreadId)
-  const background = useBackgroundTasks((state) => state.byThreadId)
-  const sending = useSending((state) => state.threadIds)
-  const links = usePullRequests((state) => state.byThreadId)
-  const lookups = threads.map((thread) => {
-    const project = projects.find((candidate) => candidate.id === thread.projectId)
-    return [environmentOf(project), (links[thread.id] ?? []).map((link) => link.url)] as const
-  })
-  const attentions = useAtomValue(pullRequestAttentionsAtom(lookups))
-  const entries = threads.map((thread, index) => {
-    const state = rowState(
-      thread.status,
-      (background[thread.id]?.length ?? 0) > 0 || sending.has(thread.id),
-      unseen[thread.id],
-      attentions[index],
-    )
-    return { thread, group: inboxGroup(state, thread.settledAt) }
-  })
+  const entries = useThreadRowStates(threads).map(({ thread, state }) => ({
+    thread,
+    group: inboxGroup(state, thread.settledAt),
+  }))
   const threadsIn = (group: InboxGroup) => entries.filter((entry) => entry.group === group).map((entry) => entry.thread)
   return {
     ready: threadsIn("ready").toSorted(newestActivityFirst),
@@ -799,13 +805,14 @@ function ProjectList({ query, onAddProject }: { query: Query; onAddProject: () =
   const [listRef] = useAutoAnimate<HTMLUListElement>(projectListMotion)
   const groups = groupProjects(useFilteredProjects(AsyncResult.getOrElse(projects, () => [])))
   const draftTitles = useDraftTitles()
+  const botIds = useAtomValue(botIdsAtom)
   const shownKeys = useThreads(
     useShallow((state) =>
       groups
         .filter(
           (group) =>
             isFullList(query) ||
-            projectThreads(state, group.projects, query).length > 0 ||
+            projectThreads(state, group.projects, query, botIds).length > 0 ||
             writtenDrafts(state.drafts, draftTitles, group.projects, query).length > 0,
         )
         .map((group) => group.key),
@@ -889,6 +896,68 @@ function ProjectList({ query, onAddProject }: { query: Query; onAddProject: () =
         </Button>
       </div>
     ))
+}
+
+function BotsSection({ query }: { query: Query }) {
+  const bots = useAtomValue(activeBotProjectsAtom)
+  const { hidden } = useHiddenEnvironments(AsyncResult.getOrElse(useAtomValue(projectsAtom), () => []))
+  const shownIds = useThreads(
+    useShallow((state) =>
+      bots
+        .filter(
+          (bot) =>
+            !hidden.has(environmentOf(bot)) &&
+            (includes(bot.name, query) ||
+              selectBotListThreads(bot.id)(state).some((thread) => includes(thread.title, query))),
+        )
+        .map((bot) => bot.id),
+    ),
+  )
+  const newButtonRef = useRef<HTMLButtonElement>(null)
+  const [creating, setCreating] = useState(false)
+  const [deleting, setDeleting] = useState<Project | null>(null)
+  if (!isFullList(query) && shownIds.length === 0) return null
+
+  return (
+    <section aria-label={m.bots_title()} className="mb-3">
+      <SectionHeading
+        title={m.bots_title()}
+        action={
+          <Button
+            ref={newButtonRef}
+            variant="ghost"
+            size="icon-xs"
+            aria-label={m.bot_dialog_title()}
+            onClick={() => setCreating(true)}
+          >
+            <PlusIcon aria-hidden />
+          </Button>
+        }
+      />
+      {bots.length === 0 ? (
+        <p className="px-4.5 py-1 text-xs text-pretty text-sidebar-meta">{m.bots_empty()}</p>
+      ) : (
+        <ul className="flex flex-col gap-0.5 px-2">
+          {bots
+            .filter((bot) => shownIds.includes(bot.id))
+            .map((bot) => (
+              <BotRow key={bot.id} bot={bot} query={query} onDelete={() => setDeleting(bot)} />
+            ))}
+        </ul>
+      )}
+      <BotDialog open={creating} onOpenChange={setCreating} finalFocus={newButtonRef} />
+      {deleting && (
+        <DeleteProjectDialog
+          project={deleting}
+          open
+          onOpenChange={(open) => {
+            if (!open) setDeleting(null)
+          }}
+          focusAfterDelete={newButtonRef}
+        />
+      )}
+    </section>
+  )
 }
 
 interface GroupHeaderProps {
@@ -995,7 +1064,8 @@ function ChatsSection({ group, query }: { group: Group; query: Query }) {
   const navigate = useNavigate()
   const buttonRef = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(true)
-  const threadKeys = useThreads(useShallow((state) => projectThreadKeys(state, group.projects, query)))
+  const botIds = useAtomValue(botIdsAtom)
+  const threadKeys = useThreads(useShallow((state) => projectThreadKeys(state, group.projects, query, botIds)))
   const drafts = useWrittenDrafts(group.projects, query)
   const target = pickChats(group.projects, useClouds(), useOpenThreadEnvironment())
   const create = () => {
@@ -1066,7 +1136,8 @@ function ProjectGroup({ group, query, nested, focusAfterDelete }: ProjectGroupPr
   const newThreadButtonRef = useRef<HTMLButtonElement>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [open, setOpen] = useState(true)
-  const threadKeys = useThreads(useShallow((state) => projectThreadKeys(state, projects, query)))
+  const botIds = useAtomValue(botIdsAtom)
+  const threadKeys = useThreads(useShallow((state) => projectThreadKeys(state, projects, query, botIds)))
   const hasActiveThreads = useThreads(
     (state) => selectProjectThreads(...projects.map((project) => project.id))(state).length > 0,
   )

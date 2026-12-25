@@ -34,12 +34,6 @@ const threadRoute = createRoute({
     typeof search.agent === "string" ? { agent: search.agent } : {},
 })
 
-const botsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/bots",
-  component: lazyRouteComponent(() => import("./components/bots/BotList.tsx"), "BotList"),
-})
-
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/settings",
@@ -63,13 +57,17 @@ const pullRequestsRoute = createRoute({
 })
 
 const LOCATION_KEY = "hinacode.location"
+const REMOVED_BOTS_PAGE = "/bots"
+
+const lastLocation = () => {
+  const saved = localStorage.getItem(LOCATION_KEY)
+  return saved === null || saved === REMOVED_BOTS_PAGE ? "/" : saved
+}
 
 export const router = createRouter({
-  routeTree: rootRoute.addChildren([homeRoute, threadRoute, botsRoute, settingsRoute, pullRequestsRoute]),
+  routeTree: rootRoute.addChildren([homeRoute, threadRoute, settingsRoute, pullRequestsRoute]),
   history: createMemoryHistory({
-    initialEntries: [
-      threadWindowId === null ? (localStorage.getItem(LOCATION_KEY) ?? "/") : threadWindowEntry(threadWindowId),
-    ],
+    initialEntries: [threadWindowId === null ? lastLocation() : threadWindowEntry(threadWindowId)],
   }),
 })
 

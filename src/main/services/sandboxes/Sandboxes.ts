@@ -1,14 +1,18 @@
 import { randomUUID } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
+import { join } from "node:path"
 import { Clock, Context, Duration, Effect, Exit, Fiber, Layer, Option, Schema } from "effect"
 import type { RpcRequest } from "../../../shared/contract.ts"
 import {
   Attachment,
   BOAT_SHARE_CODE_PREFIX,
   type Environment,
+  INSTRUCTIONS_FILE,
+  MEMORY_FILE,
   type PlacedDraft,
   Project,
+  type ProjectBrief,
   RelayStatus,
   type SandboxAccount,
   type SandboxAction,
@@ -78,6 +82,7 @@ export interface CloudThreadStart {
 export interface CloudDraftStart {
   readonly projectId: string
   readonly branch: string | null
+  readonly ownerProjectId?: string | null | undefined
   readonly options: Pick<Thread, "provider" | "model" | "effort" | "fastMode" | "accessMode">
   readonly secrets: ReadonlyArray<{ readonly name: string; readonly value: string }>
   readonly files: ReadonlyArray<{ readonly attachment: Attachment; readonly dataUrl: string }>
@@ -492,16 +497,52 @@ const make = (env: Readonly<Record<string, string | undefined>>) =>
         }
       })
 
-    const draftThread = ({ projectId, branch, options: thread, files, secrets }: CloudDraftStart) =>
+    const BRIEF_MAX_CHARS = 16_000
+    const capBriefText = (value: string) =>
+      value.length <= BRIEF_MAX_CHARS ? value : `${value.slice(0, BRIEF_MAX_CHARS)}\n[truncated]`
+
+    const readBriefFor = (ownerProjectId: string | null | undefined): Effect.Effect<ProjectBrief | null> =>
+      ownerProjectId === undefined || ownerProjectId === null
+        ? Effect.succeed(null)
+        : projects.get(ownerProjectId).pipe(
+            Effect.flatMap((owner) =>
+              owner.kind !== "bot"
+                ? Effect.succeed(null)
+                : Effect.all({
+                    name: Effect.succeed(owner.name),
+                    instructions: Effect.tryPromise(() =>
+                      readFile(join(owner.rootPath, INSTRUCTIONS_FILE), "utf8"),
+                    ).pipe(
+                      Effect.map(capBriefText),
+                      Effect.orElseSucceed(() => null),
+                    ),
+                    memory: Effect.tryPromise(() => readFile(join(owner.rootPath, MEMORY_FILE), "utf8")).pipe(
+                      Effect.map(capBriefText),
+                      Effect.orElseSucceed(() => null),
+                    ),
+                  }),
+            ),
+            Effect.orElseSucceed(() => null),
+          )
+
+    const draftThread = ({ projectId, branch, ownerProjectId, options: thread, files, secrets }: CloudDraftStart) =>
       Effect.flatMap(fromTemplate(projectId), (input) =>
         onThreadMachine(
           input,
           projectId,
           (machine, remoteProject) =>
             Effect.gen(function* () {
+              const projectBrief = yield* readBriefFor(ownerProjectId)
               const draft = yield* forwarded(
                 machine.id,
-                { method: "threads.draft", payload: { projectId: remoteProject } },
+                {
+                  method: "threads.draft",
+                  payload: {
+                    projectId: remoteProject,
+                    ...(ownerProjectId !== undefined && ownerProjectId !== null ? { ownerProjectId } : {}),
+                    ...(projectBrief !== null ? { projectBrief } : {}),
+                  },
+                },
                 decodeThread,
               )
               const updated = yield* forwarded(

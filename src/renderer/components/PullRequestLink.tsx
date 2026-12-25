@@ -10,8 +10,10 @@ import { issueUrl, type PullRequestRef } from "../lib/pullRequestRefs.ts"
 import { useOpenThreadEnvironment } from "../lib/environments.ts"
 import { openPullRequest } from "../lib/openPullRequest.ts"
 import { type EnvironmentId, issueAtom, pullRequestStatusAtom } from "../lib/rpc.ts"
+import { useBotName } from "../lib/useIsChat.ts"
 import { cn } from "../lib/utils.ts"
 import { m } from "../paraglide/messages.js"
+import { useThreads } from "../stores/threads.ts"
 import {
   checksIndicator,
   pullRequestStatusLabel,
@@ -42,8 +44,9 @@ export function PullRequestLink({
 }) {
   const environment = useOpenThreadEnvironment()
   const { threadId } = useParams({ strict: false })
+  const isBot = useBotName(useThreads((state) => state.byId[threadId ?? ""]?.projectId)) !== null
   const openInApp = (event: MouseEvent) => {
-    if (threadId === undefined || issue || opensInBrowser(event)) return
+    if (threadId === undefined || isBot || issue || opensInBrowser(event)) return
     event.preventDefault()
     openPullRequest(threadId, pullRequestUrl(pullRequest))
   }

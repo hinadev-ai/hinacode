@@ -40,7 +40,7 @@ Given(
     })
     await app.reload()
     await app.page
-      .getByRole("navigation", { name: "Projects and threads" })
+      .getByRole("navigation", { name: "Projects, folders and threads" })
       .getByRole("link")
       .filter({ hasText: "Switch accounts" })
       .click()

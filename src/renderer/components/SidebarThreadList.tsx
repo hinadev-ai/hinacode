@@ -39,7 +39,6 @@ import { formatSnoozeTime } from "../lib/snooze.ts"
 import { nestChildren } from "../lib/threadTree.ts"
 import { pullRequestDetail, type RowDetail, rowDetail } from "../lib/rowDetail.ts"
 import {
-  askingBotsAtom,
   callPromise,
   currentBranchAtom,
   type EnvironmentId,
@@ -399,7 +398,7 @@ function ProjectLine({ project, projectId, trailing }: { project: string; projec
   )
 }
 
-function useThreadTabActions(thread: Thread, isBot: boolean) {
+function useThreadTabActions(thread: Thread) {
   const navigate = useNavigate()
   return {
     onClick(event: MouseEvent<HTMLAnchorElement>) {
@@ -408,19 +407,19 @@ function useThreadTabActions(thread: Thread, isBot: boolean) {
       if (!event.metaKey && !event.ctrlKey) return
       event.preventDefault()
       const tab = threadTab(thread.id)
-      if (!isBot) useWorkspaceTabs.getState().open(tab)
+      useWorkspaceTabs.getState().open(tab)
       navigateToTab(navigate, tab)
     },
     onAuxClick(event: MouseEvent<HTMLAnchorElement>) {
       if (event.button !== 1) return
       event.preventDefault()
-      if (!isBot) useWorkspaceTabs.getState().open(threadTab(thread.id), "background")
+      useWorkspaceTabs.getState().open(threadTab(thread.id), "background")
     },
   }
 }
 
 function DraftRow({ thread, title, project }: { thread: Thread; title: string; project: string | null }) {
-  const tabActions = useThreadTabActions(thread, false)
+  const tabActions = useThreadTabActions(thread)
   const discard = () => {
     const discarded = useDrafts.getState().take(thread.id)
     toast(m.sidebar_unsent_discarded(), {
@@ -527,7 +526,7 @@ const ThreadRow = memo(function ThreadRow({
     return draft !== undefined && hasContent(draft)
   })
   const when = drafted ? m.sidebar_thread_draft() : <ActivityTime {...meta} />
-  const tabActions = useThreadTabActions(thread, meta.isBot)
+  const tabActions = useThreadTabActions(thread)
 
   const draggable = reorderable && menu.mode !== "renaming" && !menu.reopenable
   const rowElRef = useRef<HTMLLIElement | null>(null)
@@ -695,7 +694,6 @@ const statusIcons: Partial<Record<RowState, { label: () => string; Icon: IconCom
     Icon: QuestionIcon,
     className: `${awaiting.className} after:absolute after:inset-0.5 after:animate-attention after:rounded-full after:border after:border-current after:[animation-fill-mode:forwards] motion-reduce:after:hidden`,
   },
-  needs_you: { label: m.thread_status_needs_you, ...toIcon(rowStatusIndicator.needs_you), Icon: QuestionIcon },
   interrupted: { label: m.thread_status_interrupted, ...toIcon(rowStatusIndicator.interrupted) },
   limited: { label: m.thread_status_limited, ...toIcon(rowStatusIndicator.limited), Icon: HourglassIcon },
   unseen_completed: {
@@ -742,7 +740,6 @@ export function useThreadRowState(thread: Thread): RowState {
     useBackgroundTasks((state) => (state.byThreadId[thread.id]?.length ?? 0) > 0),
     useUnseen((unseen) => unseen.byThreadId[thread.id]),
     usePullRequestAttention(thread),
-    useAtomValue(askingBotsAtom).has(thread.projectId) && thread.status !== "archived",
   )
 }
 

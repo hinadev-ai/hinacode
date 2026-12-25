@@ -10,6 +10,7 @@ const project = (id: string, environmentId?: string): Project => ({
   rootPath: `/code/${id}`,
   setupScript: null,
   linearReview: false,
+  folderIds: [],
   kind: "folder",
   actions: [],
   createdAt: "2026-10-15T00:00:00.000Z",

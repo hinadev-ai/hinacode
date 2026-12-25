@@ -9,4 +9,4 @@ Feature: Projects
   Scenario: A folder another project already uses is refused with a reason
     Given a project "demo" for my repository
     When I try to add another project named "dup" for my repository
-    Then the add project dialog shows the error "Another project already uses this folder."
+    Then the add project dialog shows the error "This folder was already added."

@@ -1,5 +1,8 @@
-import { useAtomSet } from "@effect/atom-react"
+import { useAtomSet, useAtomValue } from "@effect/atom-react"
+import { CloudIcon, LaptopIcon } from "@hinacode/icons"
+import { AsyncResult } from "effect/reactivity"
 import { useNavigate } from "@tanstack/react-router"
+import { cn } from "cn"
 import {
   type ComponentProps,
   type FormEvent,
@@ -8,7 +11,9 @@ import {
   useActionState,
   useState,
 } from "react"
-import { createBotAtom, type EnvironmentId } from "../lib/rpc.ts"
+import type { ProjectPlacement } from "../../shared/domain.ts"
+import { environmentOf } from "../lib/environments.ts"
+import { createBotAtom, type EnvironmentId, projectsAtom } from "../lib/rpc.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
 import { startThread } from "../lib/startThread.ts"
 import { m } from "../paraglide/messages.js"
@@ -22,7 +27,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "./ui/dialog.tsx"
-import { Field, FieldError, FieldGroup, FieldLabel } from "./ui/field.tsx"
+import { Checkbox } from "./ui/checkbox.tsx"
+import { Field, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "./ui/field.tsx"
 import { Input } from "./ui/input.tsx"
 import { Textarea } from "./ui/textarea.tsx"
 import { useDefaultEnvironment, WhereField } from "./WhereField.tsx"
@@ -59,6 +65,10 @@ function BotForm({ onCreated }: { onCreated: () => void }) {
   const defaultEnvironment = useDefaultEnvironment()
   const [environment, setEnvironment] = useState<EnvironmentId>(defaultEnvironment)
   const [name, setName] = useState("")
+  const [placement, setPlacement] = useState<ProjectPlacement | null>(null)
+  const folders = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => []).filter(
+    (project) => project.kind === "folder" && environmentOf(project) === environment,
+  )
 
   const [error, submit, isPending] = useActionState(async (_: string | null, form: FormData) => {
     try {
@@ -66,6 +76,8 @@ function BotForm({ onCreated }: { onCreated: () => void }) {
         environment,
         name: name.trim(),
         purpose: String(form.get("purpose") ?? "").trim(),
+        folderIds: form.getAll("folder").map(String),
+        placement,
       })
       onCreated()
       void startThread(bot, navigate)
@@ -111,6 +123,57 @@ function BotForm({ onCreated }: { onCreated: () => void }) {
           />
         </Field>
         <WhereField editable value={environment} onChange={setEnvironment} />
+        <Field>
+          <FieldLabel>{m.bot_placement_label()}</FieldLabel>
+          <fieldset aria-label={m.bot_placement_label()} className="grid grid-cols-4 gap-1 rounded-lg bg-muted p-1">
+            {(
+              [
+                { value: "cloud", label: m.bot_placement_cloud },
+                { value: "auto", label: m.bot_placement_auto },
+                { value: "local", label: m.bot_placement_local },
+                { value: null, label: m.bot_placement_default },
+              ] as const
+            ).map((choice) => {
+              const selected = placement === choice.value
+              return (
+                <button
+                  key={choice.value ?? "default"}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => setPlacement(choice.value)}
+                  className={cn(
+                    "inline-flex h-8 items-center justify-center gap-1.5 rounded-md px-2 text-xs transition-[background-color,color,box-shadow] duration-150 ease-out outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
+                    selected
+                      ? "bg-background font-medium text-foreground shadow-xs ring-1 ring-border"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {choice.value === "cloud" && <CloudIcon aria-hidden className="size-3.5 shrink-0" />}
+                  {choice.value === "local" && <LaptopIcon aria-hidden className="size-3.5 shrink-0" />}
+                  <span className="truncate">{choice.label()}</span>
+                </button>
+              )
+            })}
+          </fieldset>
+          <p className="text-xs text-muted-foreground">{m.bot_placement_hint()}</p>
+        </Field>
+        {folders.length > 0 && (
+          <FieldSet key={environment ?? ""}>
+            <FieldLegend variant="label">{m.bot_folders_label()}</FieldLegend>
+            <div className="-mx-1 flex max-h-40 flex-col gap-2 overflow-y-auto px-1 py-1.5">
+              {folders.map((folder) => (
+                <Field key={folder.id} orientation="horizontal">
+                  <Checkbox id={`bot-folder-${folder.id}`} name="folder" value={folder.id} />
+                  <FieldLabel htmlFor={`bot-folder-${folder.id}`} className="min-w-0 font-normal">
+                    <span className="truncate" title={folder.rootPath}>
+                      {folder.name}
+                    </span>
+                  </FieldLabel>
+                </Field>
+              ))}
+            </div>
+          </FieldSet>
+        )}
       </FieldGroup>
       {error && <FieldError>{error}</FieldError>}
       <DialogFooter>

@@ -1,5 +1,7 @@
 # 0029. Bots are projects
 
+Superseded by [0030](0030-projects-own-their-threads.md).
+
 ## Context
 
 A bot is a standing agent that keeps a memory across conversations and hands code work to worker threads in other projects. It needs threads, scheduled and webhook runs, search, a sidebar entry and a place on the phone. HinaCode already gives every project all of these. A separate bot model would rebuild each one beside the project it imitates, and every later project feature would need a bot twin.

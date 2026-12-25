@@ -1,5 +1,5 @@
 import { create } from "zustand"
-import type { Thread } from "../../shared/domain.ts"
+import { authorThreadIdOf, type Thread } from "../../shared/domain.ts"
 import { earlierRunIds, routineRuns } from "../../shared/routineRuns.ts"
 
 export interface ThreadsState {
@@ -77,16 +77,31 @@ export const selectProjectListThreads =
 export const selectBotChat = (botId: string) => (state: Pick<ThreadsState, "byId">) =>
   selectProjectThreads(botId)(state).toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
 
+export const isStartedByBot = (
+  state: Pick<ThreadsState, "byId" | "sidechats">,
+  botIds: ReadonlySet<string>,
+  thread: Thread,
+) => {
+  if (thread.ownerProjectId !== undefined) {
+    return (
+      thread.ownerProjectId !== null && thread.ownerProjectId !== thread.projectId && botIds.has(thread.ownerProjectId)
+    )
+  }
+  const creatorId = authorThreadIdOf(thread)
+  if (creatorId === null) return false
+  const creator = state.byId[creatorId] ?? Object.values(state.sidechats).find((side) => side.id === creatorId)
+  return creator !== undefined && creator.projectId !== thread.projectId && botIds.has(creator.projectId)
+}
+
 export const selectThreadsStartedByBot = (botId: string) => (state: Pick<ThreadsState, "byId" | "sidechats">) => {
-  const creators = new Set(
-    [...Object.values(state.byId), ...Object.values(state.sidechats)]
-      .filter((thread) => thread.projectId === botId)
-      .map((thread) => `thread:${thread.id}`),
-  )
+  const botIds = new Set([botId])
   return Object.values(state.byId)
-    .filter((thread) => isActive(thread) && thread.projectId !== botId && creators.has(thread.createdBy))
+    .filter((thread) => isActive(thread) && isStartedByBot(state, botIds, thread))
     .toSorted((a, b) => lastActivity(b).localeCompare(lastActivity(a)))
 }
+
+export const selectBotListThreads = (botId: string) => (state: Pick<ThreadsState, "byId" | "sidechats">) =>
+  selectThreadsStartedByBot(botId)(state).filter((thread) => !isPinned(thread) && thread.settledAt === null)
 
 export const selectInboxThreads = (now: number) => (state: Pick<ThreadsState, "byId">) =>
   Object.values(state.byId)

@@ -51,7 +51,7 @@ import * as Messages from "./services/Messages.ts"
 import * as Ports from "./services/Ports.ts"
 import * as SystemResources from "./services/SystemResources.ts"
 import * as BotConnectors from "./services/BotConnectors.ts"
-import * as BotItems from "./services/BotItems.ts"
+import * as ProjectWorkers from "./services/ProjectWorkers.ts"
 import * as Bots from "./services/Bots.ts"
 import * as Projects from "./services/Projects.ts"
 import * as PullRequestGuides from "./services/PullRequestGuides.ts"
@@ -137,7 +137,7 @@ export const makeTestAppLayer = (
     peers,
     unavailableDevicesLayer,
   ).pipe(Layer.provide(domain))
-  const agents = Layer.mergeAll(BotItems.layer, BotConnectors.layer(bots)).pipe(
+  const agents = Layer.mergeAll(ProjectWorkers.layer, BotConnectors.layer(bots)).pipe(
     Layer.provideMerge(
       AgentRunner.layer.pipe(
         Layer.provide(providers),

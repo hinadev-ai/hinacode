@@ -9,6 +9,7 @@ const project = (id: string, kind: Project["kind"], environmentId?: string): Pro
   rootPath: `/data/${id}`,
   setupScript: null,
   linearReview: false,
+  folderIds: [],
   kind,
   actions: [],
   createdAt: "2026-12-19T00:00:00.000Z",

@@ -19,11 +19,13 @@ import { ForkPoint, ProviderId } from "../../shared/agent.ts"
 import { UsageLimit } from "../../shared/limits.ts"
 import {
   type AccessMode,
+  authorThreadIdOf,
   type Changes,
   type ChangesScope,
   chatFolder,
   isThreadBusy,
   MessagePart,
+  ProjectBrief,
   QueuedMessage,
   type RewindFilesMode,
   type RewoundTurn,
@@ -84,6 +86,7 @@ const ThreadRow = Schema.Struct({
   forkedFrom: Schema.NullOr(Schema.fromJsonString(ForkPoint)),
   queue: Schema.fromJsonString(Schema.Array(QueuedMessage)),
   scheduled: Schema.fromJsonString(Schema.Array(ScheduledMessage)),
+  projectBrief: Schema.optional(Schema.NullOr(Schema.fromJsonString(ProjectBrief))),
 })
 
 interface CreateThread {
@@ -99,6 +102,8 @@ interface CreateThread {
   readonly parentId?: string | undefined
   readonly raceId?: string | null | undefined
   readonly accountId?: string | null | undefined
+  readonly ownerProjectId?: string | null | undefined
+  readonly projectBrief?: ProjectBrief | null | undefined
 }
 
 type DraftThread = Omit<CreateThread, "accessMode" | "worktree" | "createdBy" | "parentId" | "raceId" | "accountId">
@@ -125,6 +130,8 @@ export interface UpdateThread {
   readonly providerSessionId?: string | null | undefined
   readonly queue?: ReadonlyArray<QueuedMessage> | undefined
   readonly scheduled?: ReadonlyArray<ScheduledMessage> | undefined
+  readonly ownerProjectId?: string | null | undefined
+  readonly projectBrief?: ProjectBrief | null | undefined
 }
 
 const arranging = new Set([
@@ -140,6 +147,7 @@ const arranging = new Set([
   "effort",
   "fastMode",
   "accessMode",
+  "ownerProjectId",
 ])
 
 const startsWork = (from: ThreadStatus, to: ThreadStatus) =>
@@ -487,6 +495,8 @@ const make = Effect.gen(function* () {
       parentId,
       raceId = null,
       accountId,
+      ownerProjectId,
+      projectBrief = null,
       ...input
     }: CreateThread,
     status: "draft" | "idle",
@@ -494,6 +504,19 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       yield* projects.get(input.projectId)
       const parent = parentId === undefined ? undefined : yield* get(parentId)
+      const resolvedOwnerProjectId =
+        ownerProjectId !== undefined
+          ? ownerProjectId
+          : yield* Effect.gen(function* () {
+              const creatorId = authorThreadIdOf({ createdBy })
+              if (creatorId === null) return null
+              const creator = yield* findById(creatorId).pipe(Effect.mapError(persistence("threads.create")))
+              if (Option.isNone(creator) || creator.value.projectId === input.projectId) return null
+              const creatorProject = yield* projects
+                .get(creator.value.projectId)
+                .pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(null)))
+              return creatorProject?.kind === "bot" ? creatorProject.id : null
+            })
       const worktree = worktreeInput
         ? yield* worktrees.create({ projectId: input.projectId, ...worktreeInput })
         : undefined
@@ -522,6 +545,8 @@ const make = Effect.gen(function* () {
         turnEndedAt: null,
         queue: [],
         scheduled: [],
+        ownerProjectId: resolvedOwnerProjectId,
+        projectBrief,
         createdBy,
         createdAt: now,
         updatedAt: now,
@@ -549,6 +574,8 @@ const make = Effect.gen(function* () {
         fastMode: input.fastMode ?? false,
         accessMode: defaultAccessMode,
         accountId: defaultAccount[input.provider],
+        ownerProjectId: input.ownerProjectId ?? null,
+        projectBrief: input.projectBrief ?? null,
       })
     })
 
@@ -828,6 +855,13 @@ const make = Effect.gen(function* () {
             : current.forkedFrom,
         queue: input.queue ?? current.queue,
         scheduled: input.scheduled ?? current.scheduled,
+        ownerProjectId: input.ownerProjectId === undefined ? (current.ownerProjectId ?? null) : input.ownerProjectId,
+        projectBrief:
+          input.projectBrief !== undefined
+            ? input.projectBrief
+            : input.ownerProjectId !== undefined
+              ? null
+              : (current.projectBrief ?? null),
         updatedAt: arranges && !reopening ? current.updatedAt : now,
       }
       yield* sql`
@@ -839,7 +873,9 @@ const make = Effect.gen(function* () {
             provider_session_id = ${next.providerSessionId},
             forked_from = ${next.forkedFrom === null ? null : JSON.stringify(next.forkedFrom)},
             updated_at = ${next.updatedAt}, usage_limit = ${next.usageLimit === null ? null : JSON.stringify(next.usageLimit)},
-            queue = ${JSON.stringify(next.queue)}, scheduled = ${JSON.stringify(next.scheduled)}
+            queue = ${JSON.stringify(next.queue)}, scheduled = ${JSON.stringify(next.scheduled)},
+            owner_project_id = ${next.ownerProjectId ?? null},
+            project_brief = ${(next.projectBrief ?? null) === null ? null : JSON.stringify(next.projectBrief)}
         WHERE id = ${next.id}
       `.pipe(Effect.mapError(persistence("threads.update")))
       if (startsWork(current.status, next.status) || reopening) {
@@ -1308,11 +1344,7 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const thread = yield* get(id)
       if (options?.removeWorktree) yield* removeOwnWorktree(thread)
-      yield* sql`UPDATE bot_item SET target_thread_id = NULL WHERE target_thread_id = ${id}`.pipe(
-        Effect.andThen(sql`DELETE FROM thread WHERE id = ${id}`),
-        sql.withTransaction,
-        Effect.mapError(persistence("threads.delete")),
-      )
+      yield* sql`DELETE FROM thread WHERE id = ${id}`.pipe(Effect.mapError(persistence("threads.delete")))
       yield* syncChatFolder(thread, false)
       yield* scratch.remove(id)
       yield* secrets.clearUnder(threadSecretPrefix(id))

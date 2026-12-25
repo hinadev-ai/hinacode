@@ -43,18 +43,16 @@ export function ThreadSidePanel({ thread, compact = false }: { thread: Thread; c
 
   return (
     <aside
-      hidden={bot && !shown}
       aria-label={m.panel_label()}
       data-side-panel
       className={cn(
         "relative z-10 flex min-h-0 min-w-0 bg-background",
         compact ? "w-full flex-1" : "border-l border-border",
         expanded && "flex-1",
-        bot && "bg-sidebar-tint",
       )}
     >
       {shown && <ViewContent thread={thread} view={view} panelId={panelId} compact={compact} expanded={expanded} />}
-      {!bot && <ActivityBar threadId={thread.id} views={views} selected={shown ? view.id : null} panelId={panelId} />}
+      <ActivityBar threadId={thread.id} views={views} selected={shown ? view.id : null} panelId={panelId} />
     </aside>
   )
 }
@@ -93,7 +91,7 @@ function ViewContent({ thread, view, panelId, compact, expanded }: ViewContentPr
     <section
       ref={setRef}
       id={panelId}
-      role={viewId === "bot" ? "region" : "tabpanel"}
+      role="tabpanel"
       tabIndex={-1}
       aria-label={view.title()}
       data-workspace-pane={fills ? undefined : "side-panel"}

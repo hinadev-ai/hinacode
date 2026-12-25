@@ -97,3 +97,17 @@ test("a turn switches the sandbox when the access mode moved past it", () => {
     sandboxPolicy: { type: "workspaceWrite", networkAccess: false },
   })
 })
+
+test("a coordinator thread stays read-only even under full access", () => {
+  expect(threadAccess("full", unreadable, null, true)).toEqual({
+    approvalPolicy: "never",
+    sandbox: "read-only",
+  })
+  expect(turnAccess("full", { type: "dangerFullAccess" }, true)).toEqual({
+    approvalPolicy: "never",
+    sandboxPolicy: { type: "readOnly", networkAccess: false },
+  })
+  expect(turnAccess("full", { type: "readOnly", networkAccess: false }, true)).toEqual({
+    approvalPolicy: "never",
+  })
+})
