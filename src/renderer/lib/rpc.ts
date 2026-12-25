@@ -1,7 +1,7 @@
 import { Duration, Effect, Option, Schedule, Schema } from "effect"
 import { AsyncResult, Atom } from "effect/reactivity"
 import { type ModelInfo, ProviderId } from "../../shared/agent.ts"
-import type { ArtifactSnapshot } from "../../shared/artifactShare.ts"
+import type { ArtifactSnapshot, SnapshotFile } from "../../shared/artifactShare.ts"
 import {
   PushEvent,
   type RpcMethod,
@@ -335,8 +335,8 @@ export const signInRelayAtom = Atom.fn(() => relayAccountAction(call("relayAccou
 export const shareLinkAtom = Atom.family((artifactId: string) => Atom.make(call("artifactShares.get", { artifactId })))
 
 export const publishShareAtom = Atom.family((artifactId: string) =>
-  Atom.fn((snapshot: ArtifactSnapshot) =>
-    call("artifactShares.publish", { artifactId, snapshot }).pipe(
+  Atom.fn((share: { readonly snapshot: ArtifactSnapshot; readonly lightEntry?: SnapshotFile }) =>
+    call("artifactShares.publish", { artifactId, ...share }).pipe(
       Effect.tap(() => Atom.refresh(shareLinkAtom(artifactId))),
     ),
   ),
@@ -478,6 +478,17 @@ export const branchesAtom = Atom.family((projectId: string) =>
     get(remoteFetchedAtAtom(projectId))
     return call("projects.branches", { id: projectId })
   }),
+)
+
+export const takenBranchesAtom = Atom.family((projectId: string) =>
+  Atom.make((get) => {
+    get.addFinalizer(
+      onPushEvent(
+        (event) => event.type === "worktree.updated" && event.worktree.projectId === projectId && get.refreshSelf(),
+      ),
+    )
+    return call("projects.takenBranches", { id: projectId })
+  }).pipe(Atom.makeRefreshOnSignal(windowReturnSignal)),
 )
 
 export const pullRequestsAtom = Atom.family((projectId: string) =>

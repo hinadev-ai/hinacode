@@ -71,6 +71,8 @@ import sandboxPhase from "./migrations/0069_sandbox_phase.ts"
 import grokProvider from "./migrations/0070_grok_provider.ts"
 import projectFolder from "./migrations/0071_project_folder.ts"
 import projectCoordination from "./migrations/0072_project_coordination.ts"
+import worktreeExternal from "./migrations/0073_worktree_external.ts"
+import projectIcon from "./migrations/0074_project_icon.ts"
 
 const run = Migrator.make({})
 
@@ -147,6 +149,8 @@ export const runMigrations = run({
     "70_grok_provider": grokProvider,
     "71_project_folder": projectFolder,
     "72_project_coordination": projectCoordination,
+    "73_worktree_external": worktreeExternal,
+    "74_project_icon": projectIcon,
   }),
 }).pipe(
   Effect.tap((ran) =>

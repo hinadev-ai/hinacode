@@ -26,6 +26,7 @@ import { bringToFront, registerIpc, sendToWindows } from "./ipc.ts"
 import { stopLeftovers } from "./leftovers.ts"
 import { createNativeNotificationManager } from "./notifications.ts"
 import { pullRequestWindows } from "./pullRequestWindows.ts"
+import { saveBeforeClose, savePending } from "./pendingSaves.ts"
 import { createQuitGuard } from "./quitGuard.ts"
 import { parseSavedThreadWindows, threadWindows } from "./threadWindows.ts"
 import { createTrayController, keepTraySettings } from "./tray.ts"
@@ -277,6 +278,7 @@ const limitBrowserPermissions = () => {
 }
 
 let mainWindow: BrowserWindow | null = null
+let readyToQuit = false
 
 const workAreas = () => screen.getAllDisplays().map((display) => display.workArea)
 
@@ -312,6 +314,7 @@ const createWindow = (runtime: AppRuntime, entry?: string, bounds: WindowBounds 
       if (mainWindow === window) mainWindow = null
     })
   }
+  saveBeforeClose(window, () => readyToQuit)
   liquidGlass?.addView(window.getNativeWindowHandle())
   window.webContents.setWindowOpenHandler(({ url }) => {
     const external = externalUrl(url)
@@ -437,7 +440,8 @@ app.whenReady().then(async () => {
       if (threadId !== "") sendToMainWindow(runtime, { type: "thread.reveal", threadId })
       else ensureMainWindow(runtime)
     },
-    onReply: (threadId, reply) => sendToWindows({ type: "notification.reply", threadId, reply }),
+    onReply: (threadId, reply, questionId) =>
+      sendToWindows({ type: "notification.reply", threadId, reply, questionId }),
     onAction: (threadId, actionIndex) => {
       sendToWindows({ type: "notification.action", threadId, actionIndex })
     },
@@ -463,7 +467,6 @@ app.whenReady().then(async () => {
   let runningCount = 0
   let quitGuardEnabled = true
   let disposed = false
-  let readyToQuit = false
   const requestQuit = () => {
     const decision = quitGuard.attemptQuit({ enabled: quitGuardEnabled, runningCount })
     if (decision.allow) app.quit()
@@ -476,9 +479,13 @@ app.whenReady().then(async () => {
     disposed = true
     notifications.dispose()
     tray.dispose()
-    const disposal = runtime.dispose().catch((cause: unknown) => console.error("runtime dispose failed", cause))
-    const timeout = new Promise((resolve) => setTimeout(resolve, QUIT_TIMEOUT_MS))
-    void Promise.race([disposal, timeout])
+    const dispose = () => {
+      const disposal = runtime.dispose().catch((cause: unknown) => console.error("runtime dispose failed", cause))
+      const timeout = new Promise((resolve) => setTimeout(resolve, QUIT_TIMEOUT_MS))
+      return Promise.race([disposal, timeout])
+    }
+    void Promise.all(BrowserWindow.getAllWindows().map(savePending))
+      .then(dispose)
       .then(() => stopLeftovers(dataDir))
       .catch((cause: unknown) => console.error("could not stop what the agents left running", cause))
       .then(() => {
@@ -504,7 +511,7 @@ app.whenReady().then(async () => {
         tray.sync(payload)
       },
       showNotification: (request) => notifications.show(request),
-      closeNotification: (threadId) => notifications.close(threadId),
+      closeNotification: (threadId, questionId) => notifications.close(threadId, questionId),
       testNotification: (title, body) => notifications.test(title, body),
     },
   )

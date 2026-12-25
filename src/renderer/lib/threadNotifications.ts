@@ -1,5 +1,5 @@
 import { AsyncResult } from "effect/reactivity"
-import type { AgentEvent } from "../../shared/agent.ts"
+import type { AgentEvent, QuestionRequest } from "../../shared/agent.ts"
 import type { NotificationSettings, Thread, ThreadAlert } from "../../shared/domain.ts"
 import { outcomeOf } from "../../shared/threadStatus.ts"
 import { m } from "../paraglide/messages.js"
@@ -14,7 +14,7 @@ import { registry } from "./registry.ts"
 import { callPromise, projectsAtom } from "./rpc.ts"
 import { inBrowser } from "./runtime.ts"
 
-const MAX_DETAIL_CHARS = 120
+export const MAX_DETAIL_CHARS = 120
 const MAX_DURATION_MS = 24 * 60 * 60 * 1000
 const turnStartedAt = new Map<string, number>()
 
@@ -24,7 +24,7 @@ const firstLine = (text: string) =>
     .map((line) => line.trim())
     .find((line) => line !== "") ?? ""
 
-const truncate = (value: string, maxLength: number) =>
+export const truncate = (value: string, maxLength: number) =>
   value.length <= maxLength ? value : `${value.slice(0, maxLength - 1)}…`
 
 const formatUnit = (value: number, unit: "second" | "minute" | "hour", locale: string) =>
@@ -124,6 +124,9 @@ const alertFor = (threadId: string, event: AgentEvent): RaisedAlert | undefined 
   }
 }
 
+export const inlineQuestion = ({ questions: [question, ...rest] }: QuestionRequest) =>
+  question !== undefined && rest.length === 0 && question.allowsText && !question.secret ? question : undefined
+
 const isOpen = (threadId: string) => router.matchRoute({ to: "/thread/$threadId", params: { threadId } }) !== false
 
 const surfaceFor = (threadId: string): Surface | null => {
@@ -140,11 +143,13 @@ export const recordUnseenOutcome = (threadId: string, event: AgentEvent) => {
   useUnseen.getState().record(threadId, outcome)
 }
 
-const openThread = (threadId: string) => void router.navigate({ to: "/thread/$threadId", params: { threadId } })
+export const openThread = (threadId: string) => void router.navigate({ to: "/thread/$threadId", params: { threadId } })
 
-export const dismissThreadNotification = (threadId: string) => {
+export const dismissThreadNotification = (threadId: string, questionId?: string) => {
   if (inBrowser()) return
-  void callPromise("notifications.close", { threadId }).catch(() => undefined)
+  void callPromise("notifications.close", { threadId, ...(questionId !== undefined && { questionId }) }).catch(
+    () => undefined,
+  )
 }
 
 const trackTurnLifecycle = (threadId: string, event: AgentEvent) => {
@@ -164,6 +169,7 @@ export const isNotificationsMuted = (settings: Pick<NotificationSettings, "muted
 }
 
 export const notifyThreadEvent = (threadId: string, event: AgentEvent, settings: NotificationSettings) => {
+  if (event.type === "question_resolved") dismissThreadNotification(threadId, event.requestId)
   const finish = trackTurnLifecycle(threadId, event)
   const raised = alertFor(threadId, event)
   finish()
@@ -188,7 +194,9 @@ export const notifyThreadEvent = (threadId: string, event: AgentEvent, settings:
       onClick: () => openThread(threadId),
     })
   if (surface === "desktop" && !inBrowser()) {
-    const supportsReply = event.type === "question_requested" || event.type === "turn_completed"
+    const supportsReply =
+      event.type === "turn_completed" ||
+      (event.type === "question_requested" && inlineQuestion(event.request) !== undefined)
     const actions =
       raised.alert === "completed"
         ? [m.notification_action_open(), m.notification_action_snooze()]
@@ -203,6 +211,7 @@ export const notifyThreadEvent = (threadId: string, event: AgentEvent, settings:
       sound: settings.sound,
       bounce: settings.dockBounce,
       replyPlaceholder: supportsReply ? m.notification_reply_placeholder() : null,
+      questionId: event.type === "question_requested" ? event.request.id : null,
       actions,
     })
       .then((shown) => {

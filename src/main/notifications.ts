@@ -18,7 +18,7 @@ export interface NotificationConstructor {
 
 export interface NativeNotificationOptions {
   readonly onRevealThread: (threadId: string) => void
-  readonly onReply: (threadId: string, reply: string) => void
+  readonly onReply: (threadId: string, reply: string, questionId: string | null) => void
   readonly onAction: (threadId: string, actionIndex: number) => void
   readonly isFocused?: () => boolean
   readonly bounceDock?: () => void
@@ -28,7 +28,7 @@ export interface NativeNotificationOptions {
 
 export interface NativeNotificationManager {
   readonly show: (request: NativeNotification) => boolean
-  readonly close: (threadId: string) => void
+  readonly close: (threadId: string, questionId?: string) => void
   readonly test: (title: string, body: string) => boolean
   readonly probeRegistration: () => void
   readonly dispose: () => void
@@ -45,7 +45,7 @@ export const createNativeNotificationManager = (options: NativeNotificationOptio
   const NotificationClass = options.NotificationClass ?? (Notification as unknown as NotificationConstructor)
   const isFocused = options.isFocused ?? defaultIsFocused
   const bounceDock = options.bounceDock ?? defaultBounceDock
-  const active = new Map<string, Set<NotificationInstance>>()
+  const active = new Map<string, Map<NotificationInstance, string | null>>()
 
   const untrack = (threadId: string, notification: NotificationInstance) => {
     const group = active.get(threadId)
@@ -54,13 +54,13 @@ export const createNativeNotificationManager = (options: NativeNotificationOptio
     if (group.size === 0) active.delete(threadId)
   }
 
-  const track = (threadId: string, notification: NotificationInstance) => {
+  const track = ({ threadId, questionId }: NativeNotification, notification: NotificationInstance) => {
     let group = active.get(threadId)
     if (group === undefined) {
-      group = new Set()
+      group = new Map()
       active.set(threadId, group)
     }
-    group.add(notification)
+    group.set(notification, questionId)
   }
 
   const show = (request: NativeNotification): boolean => {
@@ -86,7 +86,7 @@ export const createNativeNotificationManager = (options: NativeNotificationOptio
       return false
     }
 
-    track(request.threadId, notification)
+    track(request, notification)
 
     const remove = () => untrack(request.threadId, notification)
 
@@ -99,7 +99,7 @@ export const createNativeNotificationManager = (options: NativeNotificationOptio
     notification.on("reply", (_event, reply) => {
       remove()
       const trimmed = reply.trim()
-      if (trimmed.length > 0 && request.threadId !== "") options.onReply(request.threadId, trimmed)
+      if (trimmed.length > 0 && request.threadId !== "") options.onReply(request.threadId, trimmed, request.questionId)
     })
     notification.on("action", (_event, actionIndex) => {
       remove()
@@ -125,11 +125,12 @@ export const createNativeNotificationManager = (options: NativeNotificationOptio
     return true
   }
 
-  const close = (threadId: string) => {
+  const close = (threadId: string, questionId?: string) => {
     const group = active.get(threadId)
     if (group === undefined) return
-    active.delete(threadId)
-    for (const notification of group) {
+    for (const [notification, asked] of group) {
+      if (questionId !== undefined && asked !== questionId) continue
+      untrack(threadId, notification)
       try {
         notification.close()
       } catch {
@@ -149,6 +150,7 @@ export const createNativeNotificationManager = (options: NativeNotificationOptio
       sound: true,
       bounce: false,
       replyPlaceholder: null,
+      questionId: null,
       actions: [],
     })
 

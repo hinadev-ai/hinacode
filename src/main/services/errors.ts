@@ -54,7 +54,7 @@ export class BotNameInvalidError extends Schema.TaggedError<BotNameInvalidError>
   name: Schema.String,
 }) {
   override get message(): string {
-    return "A bot's name must be 1 to 64 characters on one line, with no spaces at either end"
+    return "A project's name must be 1 to 64 characters on one line, with no spaces at either end"
   }
 }
 
@@ -146,6 +146,24 @@ export class RootBusyError extends Schema.TaggedError<RootBusyError>()("RootBusy
 }) {
   override get message(): string {
     return `Cannot switch branches in ${this.path}: another thread is still running in it`
+  }
+}
+
+export class BranchTakenError extends Schema.TaggedError<BranchTakenError>()("BranchTakenError", {
+  branch: Schema.String,
+  path: Schema.String,
+}) {
+  override get message(): string {
+    return `This thread's worktree is missing, and its branch ${this.branch} is now checked out in ${this.path}. Start a new thread on that branch, or switch that folder to another branch.`
+  }
+}
+
+export class WorktreeUnreachableError extends Schema.TaggedError<WorktreeUnreachableError>()(
+  "WorktreeUnreachableError",
+  { branch: Schema.String, path: Schema.String },
+) {
+  override get message(): string {
+    return `${this.branch} belongs to the worktree at ${this.path}, which is locked or on a drive that is not connected. Reconnect or unlock it, or pick another branch.`
   }
 }
 

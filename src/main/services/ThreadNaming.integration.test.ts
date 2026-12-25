@@ -314,6 +314,37 @@ describe("naming a thread from its first message", () => {
   )
 })
 
+describe("naming a thread that works in a branch's existing worktree", () => {
+  it.live("names the thread and leaves the branch the user picked alone", () =>
+    Effect.gen(function* () {
+      const named = yield* nameAfter((threadId) =>
+        Effect.gen(function* () {
+          const { projectId, provider, model } = yield* Threads.Threads.use((threads) => threads.get(threadId))
+          yield* Threads.Threads.use((threads) =>
+            threads.create({
+              projectId,
+              title: "holder",
+              provider,
+              model,
+              worktree: { branch: "hinacode/taken", baseRef: "main" },
+            }),
+          )
+          yield* AgentRunner.AgentRunner.use((runner) =>
+            runner.send(threadId, PROMPT, [], {
+              workspace: { mode: "local", target: { _tag: "branch", ref: "hinacode/taken" } },
+            }),
+          )
+        }),
+      )
+      expect({ title: named.title, branch: named.branch, recordedBranch: named.recordedBranch }).toStrictEqual({
+        title: "Review login",
+        branch: "hinacode/taken",
+        recordedBranch: "hinacode/taken",
+      })
+    }),
+  )
+})
+
 const branchRulesSent = (branchNamingInstructions: string) =>
   Effect.gen(function* () {
     systemPrompts.length = 0

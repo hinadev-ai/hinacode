@@ -1,5 +1,7 @@
 export const RPC_CHANNEL = "rpc"
 export const EVENT_CHANNEL = "event"
+export const SAVE_PENDING = "hinacodeSavePending"
+export const SAVE_TIMEOUT_MS = 2000
 
 export const LIQUID_GLASS_ARGUMENT = "--hinacode-liquid-glass"
 

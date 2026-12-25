@@ -1,13 +1,22 @@
 import { Duration, Effect, Option, Schema } from "effect"
 import type { ApprovalRequest, QuestionRequest, SecretRequest } from "../../../shared/agent.ts"
 import type { RpcResponse } from "../../../shared/contract.ts"
-import type { Machine, Message, Thread, ThreadStatus, Worktree } from "../../../shared/domain.ts"
+import {
+  type Machine,
+  type Message,
+  type Project,
+  type Thread,
+  threadFolder,
+  type ThreadStatus,
+  type Worktree,
+} from "../../../shared/domain.ts"
 import { visibleTodos } from "../../../shared/todos.ts"
 import type { Peers } from "../../remote/peers.ts"
 import type { AgentRunner } from "../../services/AgentRunner.ts"
 import type { Projects } from "../../services/Projects.ts"
 import type { Search } from "../../services/Search.ts"
 import type { Threads } from "../../services/Threads.ts"
+import { renderMessage } from "./messageText.ts"
 
 export const DEFAULT_READ_LIMIT = 20
 export const MAX_READ_LIMIT = 100
@@ -17,37 +26,6 @@ export const DEFAULT_LIST_LIMIT = 50
 export const MAX_LIST_LIMIT = 200
 const POLL_EVERY = Duration.seconds(1)
 const REMOTE_POLL_EVERY = Duration.seconds(3)
-
-const renderPart = (part: Message["parts"][number]): string | null => {
-  switch (part.type) {
-    case "text":
-    case "questions":
-      return part.text
-    case "reasoning":
-      return null
-    case "tool_call":
-      return `[tool ${part.name}: ${part.status}]`
-    case "file_change":
-      return `[edited ${part.path}]`
-    case "attachment":
-      return `[attachment ${part.attachment.name}]`
-    case "compaction":
-      return `[context compaction: ${part.compaction.status}]`
-    case "agent_switch":
-      return `[agent switched: ${part.from} → ${part.to}]`
-    case "signed_out":
-      return part.loginCommand === undefined
-        ? `**Error:** ${part.message}. Sign in as the model provider's documentation describes.`
-        : `**Error:** ${part.message}. Sign in with \`${part.loginCommand}\``
-    case "session_import":
-      return part.history === "replayed"
-        ? `[imported ${part.provider} session]`
-        : `[imported ${part.provider} session, earlier history not shown]`
-  }
-}
-
-const renderMessage = (message: Message) =>
-  [`## ${message.role} (${message.createdAt})`, ...message.parts.flatMap((part) => renderPart(part) ?? [])].join("\n")
 
 const renderScheduled = (thread: Thread) =>
   thread.scheduled.length === 0
@@ -242,6 +220,7 @@ export const listedThread = (thread: Thread, branch: string | null | undefined, 
 const renderApproval = (request: ApprovalRequest): ReadonlyArray<string> => [
   `- approval: ${request.title} (request_id: ${request.id})`,
   ...(request.detail.trim() === "" ? [] : [`  detail: ${request.detail}`]),
+  ...(request.userOnly ? ["  user_only: true (only the user can answer this, in the thread)"] : []),
   ...(request.sessionScope === undefined
     ? []
     : [
@@ -279,24 +258,32 @@ export const renderThread = (input: {
   readonly place: Place
   readonly transcript: RpcResponse<"threads.transcript">
   readonly worktree: Worktree | null
+  readonly project: Pick<Project, "kind" | "rootPath"> | undefined
   readonly pullRequestUrls: ReadonlyArray<string>
   readonly limit: number | undefined
 }) => {
-  const { transcript } = input
+  const { thread, transcript, project } = input
   const waiting = [
     ...transcript.approvals.flatMap(renderApproval),
     ...transcript.questions.flatMap(renderQuestionRequest),
     ...transcript.secretRequests.flatMap(renderSecretRequest),
   ]
-  const todos = renderTodos(transcript.messages, input.thread)
+  const todos = renderTodos(transcript.messages, thread)
   const messages = transcript.messages.slice(-(input.limit ?? DEFAULT_READ_LIMIT))
+  const context = {
+    workspace:
+      input.worktree?.path ?? (project === undefined ? undefined : threadFolder(project, thread.sideOf ?? thread.id)),
+    callsAwaitingApproval: new Set(transcript.approvals.flatMap(({ callId }) => callId ?? [])),
+  }
   return [
-    renderMetadata(input.thread, input.pullRequestUrls),
+    renderMetadata(thread, input.pullRequestUrls),
     renderEnvironment(input.worktree, input.place),
     ...(todos.length > 0 ? todos : []),
     ...(waiting.length > 0 ? ["Waiting on the user for:", ...waiting] : []),
     "",
-    messages.length === 0 ? "No messages yet." : messages.map(renderMessage).join("\n\n"),
+    messages.length === 0
+      ? "No messages yet."
+      : messages.map((message) => renderMessage(message, context)).join("\n\n"),
   ].join("\n")
 }
 
@@ -308,7 +295,7 @@ export const readRemoteThread = (
 ) =>
   Effect.gen(function* () {
     const { worktreeId } = thread
-    const [transcript, worktree, links] = yield* Effect.all(
+    const [transcript, worktree, project, links] = yield* Effect.all(
       [
         peers.ask("threads.transcript", { threadId: thread.id, compact: true }),
         worktreeId === null
@@ -317,6 +304,10 @@ export const readRemoteThread = (
               peers.ask("worktrees.list", undefined),
               (all) => all.find((candidate) => candidate.id === worktreeId) ?? null,
             ),
+        peers.ask("projects.list", undefined).pipe(
+          Effect.map((all) => all.find(({ id }) => id === thread.projectId)),
+          Effect.orElseSucceed(() => undefined),
+        ),
         peers.ask("pullRequests.list", { threadId: thread.id }),
       ],
       { concurrency: "unbounded" },
@@ -326,6 +317,7 @@ export const readRemoteThread = (
       place,
       transcript,
       worktree,
+      project,
       pullRequestUrls: links.map((link) => link.url),
       limit,
     })
