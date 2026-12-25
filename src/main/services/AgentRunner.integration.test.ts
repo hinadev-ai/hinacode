@@ -1806,6 +1806,31 @@ it("interrupts a turn the agent opens by itself while Stop still waits for backg
   })
 })
 
+it("stops background work the stopped turn starts while its sub-agents are still stopping", async () => {
+  await withPreparingThread(async (probe) => {
+    const { runner, threads, thread, release, stops, calls, reportSubagent, holdSubagentStop, setBackgroundTasks } =
+      probe
+    release()
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("running"))
+    reportSubagent(survey("running"))
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.subagents(thread.id))).toHaveLength(1))
+    const letSubagentStop = holdSubagentStop()
+    const stopping = Effect.runPromise(runner.interrupt(thread.id))
+    await vi.waitFor(() => expect(stops).toHaveLength(1))
+    const startedAt = "2026-11-03T00:00:00.000Z"
+    setBackgroundTasks([
+      { id: "monitor", kind: "other", label: "Watch the log", startedAt },
+      { id: "wakeup", kind: "wakeup", label: "Check CI", startedAt, firesAt: "2026-11-03T00:20:00.000Z" },
+    ])
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.backgroundTasks(thread.id))).toHaveLength(2))
+    letSubagentStop()
+    await stopping
+    expect(stops).toEqual(["subagent:native-1", "task:monitor"])
+    await vi.waitFor(() => expect(calls).toContainEqual({ provider: "claude", call: "closeSession" }))
+  })
+})
+
 it("stops only the background work that ran when Stop was pressed", async () => {
   await withPreparingThread(async (probe) => {
     const { runner, thread, release, waiting, stops, calls, reportSubagent, holdSubagentStop, setBackgroundTasks } =

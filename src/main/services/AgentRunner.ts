@@ -2488,10 +2488,15 @@ const make = Effect.gen(function* () {
   const stopSubagentsAndTasks = (threadId: string, stops: (task: BackgroundTask) => boolean) =>
     Effect.gen(function* () {
       const running = listSubagents(threadId).filter((subagent) => subagent.status === "running")
-      const tasks = (backgroundTasks.get(threadId) ?? []).filter((task) => task.kind !== "wakeup" && stops(task))
+      const stoppable = () =>
+        (backgroundTasks.get(threadId) ?? []).filter((task) => task.kind !== "wakeup" && stops(task))
+      const atPress = stoppable()
       yield* Effect.forEach(running, (subagent) => stopSubagent(threadId, subagent.id).pipe(Effect.ignore), {
         discard: true,
       })
+      const current = stoppable()
+      const hasNew = current.some(({ id }) => !atPress.some((task) => task.id === id))
+      const tasks = hasNew && (yield* staysStopped(threadId)) ? current : atPress
       yield* Effect.forEach(tasks, (task) => stopBackgroundTask(threadId, task.id).pipe(Effect.ignore), {
         discard: true,
       })
@@ -2501,7 +2506,8 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const pendingWakeup = hasPendingWakeup(threadId)
       yield* stopSubagentsAndTasks(threadId, (task) => task.kind !== "shell")
-      if (pendingWakeup) yield* Effect.forkIn(closeSessionAfterTurn(threadId), scope)
+      if (pendingWakeup || (hasPendingWakeup(threadId) && (yield* staysStopped(threadId))))
+        yield* Effect.forkIn(closeSessionAfterTurn(threadId), scope)
     })
 
   const release = <A, E>(threadId: string, whileIdle: Effect.Effect<A, E>) =>
