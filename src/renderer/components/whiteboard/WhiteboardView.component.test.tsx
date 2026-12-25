@@ -8,6 +8,7 @@ import type { Artifact, ArtifactFeedback, WhiteboardContent, WhiteboardElement }
 import { type HinacodeBridge, type PushEvent, RpcMethods } from "../../../shared/contract.ts"
 import { defaultClientSettings, type Thread } from "../../../shared/domain.ts"
 import "../../index.css"
+import { savePending } from "../../lib/pendingSaves.ts"
 import { useArtifacts } from "../../stores/artifacts.ts"
 import { ArtifactsView } from "../sidePanel/ArtifactsView.tsx"
 
@@ -230,6 +231,16 @@ test("closing the board saves the edit it was still waiting to save", async () =
   const elements = saves[0]?.scene.elements ?? []
   expect(elements.map((element) => element.id)).toEqual(expect.arrayContaining(["api", "db", "api-db"]))
   expect(elements.find((element) => element.id === "api")).toMatchObject({ x: 1 })
+})
+
+test("saves the last edit before the window closes, without waiting for a pause", async () => {
+  await openBoard()
+  await selectAll()
+  await userEvent.keyboard("{ArrowRight}")
+
+  await savePending()
+
+  expect(saves.at(-1)?.scene.elements.find((element) => element.id === "api")).toMatchObject({ x: 1 })
 })
 
 test("an edit made after reopening the board saves once the closing save lands", async () => {
