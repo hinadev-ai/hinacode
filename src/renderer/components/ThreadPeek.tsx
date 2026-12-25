@@ -8,6 +8,7 @@ import type { RowState } from "../../shared/threadStatus.ts"
 import { projectNameOf } from "../lib/projectName.ts"
 import { projectsAtom } from "../lib/rpc.ts"
 import { lastActivity } from "../stores/threads.ts"
+import { BotMark } from "./ProjectMark.tsx"
 import { ActivityTime, StatusIndicator, useRowDetail, useThreadRowState } from "./SidebarThreadList.tsx"
 import { currentStep, StepList, StepTicks, useThreadSteps } from "./ThreadSteps.tsx"
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "./ui/hover-card.tsx"
@@ -68,7 +69,10 @@ function Peek({ thread }: { thread: Thread }) {
         </p>
       )}
       <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-        <span className="min-w-0 flex-1 truncate">{projectNameOf(projects, thread.projectId)}</span>
+        <span className="flex min-w-0 flex-1 items-center gap-1.5">
+          <BotMark project={projects.find(({ id }) => id === thread.projectId)} className="size-3.5" />
+          <span className="truncate">{projectNameOf(projects, thread.projectId)}</span>
+        </span>
         <ActivityTime updatedAt={lastActivity(thread)} snoozedUntil={null} />
       </div>
     </div>

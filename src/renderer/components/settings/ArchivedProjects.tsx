@@ -1,10 +1,11 @@
 import { useAtomValue } from "@effect/atom-react"
-import { StackIcon, UnarchiveIcon } from "@hinacode/icons"
+import { UnarchiveIcon } from "@hinacode/icons"
 import { isProjectArchived } from "../../../shared/domain.ts"
 import { environmentOf, useSettingsEnvironment } from "../../lib/environments.ts"
 import { botProjectsAtom } from "../../lib/rpc.ts"
 import { useArchiveProject } from "../../lib/useArchiveProject.ts"
 import { m } from "../../paraglide/messages.js"
+import { ProjectMark } from "../ProjectMark.tsx"
 import { Button } from "../ui/button.tsx"
 import { SettingsGroup, SettingsSection } from "./SettingsSection.tsx"
 
@@ -21,7 +22,7 @@ export function ArchivedProjects() {
       <SettingsGroup>
         {archived.map((project) => (
           <div key={project.id} className="flex items-center gap-2">
-            <StackIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            <ProjectMark project={project} className="size-4 text-muted-foreground" />
             <span dir="auto" className="min-w-0 flex-1 truncate text-sm" title={project.name}>
               {project.name}
             </span>

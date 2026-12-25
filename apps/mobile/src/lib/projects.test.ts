@@ -1,6 +1,6 @@
 import type { Project, Thread } from "@shared/domain.ts"
 import { describe, expect, it } from "vitest"
-import { baseName, defaultCloneFolder, projectsByActivity } from "./projects"
+import { baseName, defaultCloneFolder, projectIcon, projectsByActivity } from "./projects"
 
 const project = (id: string, rootPath: string, createdAt: string, kind: Project["kind"] = "folder") =>
   ({ id, rootPath, createdAt, kind }) as unknown as Project
@@ -64,5 +64,15 @@ describe("projectsByActivity", () => {
       thread("quiet", "2026-01-02T00:00:00.000Z"),
     ]
     expect(projectsByActivity(projects, threads).map((each) => each.id)).toEqual(["busy", "fresh", "quiet"])
+  })
+})
+
+describe("projectIcon", () => {
+  it("shows a project's choice, and the usual icon without one or for an id it does not know", () => {
+    expect(projectIcon({ kind: "bot", icon: "coin" })).toBe("Coin")
+    expect(projectIcon({ kind: "bot", icon: null })).toBe("Stack")
+    expect(projectIcon({ kind: "bot" })).toBe("Stack")
+    expect(projectIcon({ kind: "bot", icon: "hologram" })).toBe("Stack")
+    expect(projectIcon({ kind: "folder", icon: "coin" })).toBe("Folder")
   })
 })

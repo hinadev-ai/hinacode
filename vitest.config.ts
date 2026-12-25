@@ -53,6 +53,7 @@ export default defineConfig({
         optimizeDeps: {
           include: [
             "pele/lazy",
+            "react-dom/server",
             "shiki/core",
             "shiki/engine/javascript",
             "@excalidraw/excalidraw",

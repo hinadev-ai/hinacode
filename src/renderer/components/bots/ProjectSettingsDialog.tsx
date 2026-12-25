@@ -10,7 +10,8 @@ import {
   type ProjectThreadModel,
   type Thread,
 } from "../../../shared/domain.ts"
-import { environmentOf } from "../../lib/environments.ts"
+import type { ProjectIconId } from "../../../shared/projectIcons.ts"
+import { environmentOf, useCloud } from "../../lib/environments.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
 import { callPromise, projectsAtom, updateProjectAtom } from "../../lib/rpc.ts"
 import { useArchiveProject } from "../../lib/useArchiveProject.ts"
@@ -22,6 +23,7 @@ import { DeleteProjectDialog } from "../DeleteProjectDialog.tsx"
 import { Button } from "../ui/button.tsx"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../ui/dialog.tsx"
 import { Field, FieldContent, FieldDescription, FieldTitle } from "../ui/field.tsx"
+import { ProjectIconPicker } from "./ProjectIconPicker.tsx"
 import { ProjectModelField } from "./ProjectModelField.tsx"
 
 export async function openProjectSettings(project: Project) {
@@ -48,12 +50,15 @@ export function ProjectSettingsDialog() {
         <DialogContent className="max-w-lg" finalFocus={returnFocus}>
           {project && (
             <>
-              <DialogHeader>
-                <DialogTitle>{m.bot_settings_title()}</DialogTitle>
-                <DialogDescription dir="auto" className="truncate">
-                  {project.name}
-                </DialogDescription>
-              </DialogHeader>
+              <div className="flex items-center gap-3 pe-8">
+                <SettingsIconPicker key={project.id} project={project} />
+                <DialogHeader className="min-w-0 flex-1">
+                  <DialogTitle>{m.bot_settings_title()}</DialogTitle>
+                  <DialogDescription dir="auto" className="truncate">
+                    {project.name}
+                  </DialogDescription>
+                </DialogHeader>
+              </div>
               <ProjectSettings
                 key={project.id}
                 project={project}
@@ -78,6 +83,20 @@ export function ProjectSettingsDialog() {
       )}
     </>
   )
+}
+
+function SettingsIconPicker({ project }: { project: Project }) {
+  const cloud = useCloud(environmentOf(project))
+  const updateProject = useAtomSet(updateProjectAtom, { mode: "promise" })
+  const save = async (icon: ProjectIconId | null) => {
+    try {
+      const saved = await updateProject({ id: project.id, icon })
+      if (cloud && (saved.icon ?? null) !== icon) toast.error(m.environment_update_cloud({ name: cloud.name }))
+    } catch (cause) {
+      toast.error(m.bot_settings_failed({ message: errorMessage(cause) }))
+    }
+  }
+  return <ProjectIconPicker icon={project.icon} onChange={(icon) => void save(icon)} className="size-10 shrink-0" />
 }
 
 function ProjectSettings({ project, onDelete }: { project: Project; onDelete: () => void }) {

@@ -27,7 +27,7 @@ import type {
 } from "../shared/domain.ts"
 import { type RpcEnvelope, type RpcMethod, RpcMethods, type RpcRequest, type RpcResponse } from "../shared/contract.ts"
 import type { ArtifactExportRequest } from "../shared/artifact.ts"
-import type { ArtifactSnapshot } from "../shared/artifactShare.ts"
+import { type ArtifactSnapshot, withEntry } from "../shared/artifactShare.ts"
 import type { BrowserProfile, BrowserTouch } from "../shared/browser.ts"
 import { downloadProjectFile, localFileOf } from "./projectFileCopy.ts"
 import { AgentAccounts } from "./services/AgentAccounts.ts"
@@ -174,7 +174,7 @@ export interface DesktopCalls {
   readonly notificationPermission: Effect.Effect<NotificationPermission>
   readonly askNotificationPermission: (title: string, body: string) => Effect.Effect<PermissionRequestOutcome>
   readonly showNotification: (request: NativeNotification) => Effect.Effect<boolean>
-  readonly closeNotification: (threadId: string) => Effect.Effect<void>
+  readonly closeNotification: (threadId: string, questionId?: string) => Effect.Effect<void>
   readonly testNotification: (title: string, body: string) => Effect.Effect<boolean>
 }
 
@@ -530,8 +530,13 @@ const handlers: Handlers = {
   "relayAccount.setShown": (input) => RelayAccount.use((account) => account.setShown(input)),
   "relayAccount.removeMachine": (input) => RelayAccount.use((account) => account.removeMachine(input)),
   "artifactShares.get": ({ artifactId }) => RelayAccount.use((account) => account.shareLink(artifactId)),
-  "artifactShares.publish": ({ artifactId, snapshot }) =>
-    RelayAccount.use((account) => account.publishShare(artifactId, snapshot)),
+  "artifactShares.publish": ({ artifactId, snapshot, lightEntry }) =>
+    Effect.gen(function* () {
+      const inspector = yield* ArtifactInspector
+      const account = yield* RelayAccount
+      const cover = yield* inspector.captureCover(withEntry(snapshot, lightEntry))
+      return yield* account.publishShare(artifactId, cover === null ? snapshot : { ...snapshot, cover })
+    }),
   "artifactShares.stop": ({ artifactId }) => RelayAccount.use((account) => account.stopSharing(artifactId)),
   "relay.useSelfHosted": (input) => Relay.use((relay) => relay.useSelfHosted(input)),
   "relay.stopSelfHosted": () => Relay.use((relay) => relay.stopSelfHosted),
@@ -543,7 +548,8 @@ const handlers: Handlers = {
   "notifications.askPermission": ({ title, body }, desktop) =>
     desktop?.askNotificationPermission(title, body) ?? Effect.succeed("noAnswer" as const),
   "notifications.show": (request, desktop) => desktop?.showNotification(request) ?? Effect.succeed(false),
-  "notifications.close": ({ threadId }, desktop) => desktop?.closeNotification(threadId) ?? Effect.void,
+  "notifications.close": ({ threadId, questionId }, desktop) =>
+    desktop?.closeNotification(threadId, questionId) ?? Effect.void,
   "notifications.test": ({ title, body }, desktop) => desktop?.testNotification(title, body) ?? Effect.succeed(false),
 
   "models.list": ({ provider }) => AgentRunner.use((runner) => runner.listModels(provider)),
