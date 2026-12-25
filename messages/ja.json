@@ -315,7 +315,7 @@
   "secret_request_value": "シークレットの値",
   "secret_request_save": "保存",
   "secret_request_decline": "拒否",
-  "secret_request_hint": "エージェントが読めるファイルに保存され、チャットには送信されません。",
+  "secret_request_hint": "このスレッドのマシンに保存されます。エージェントのコマンドで使えますが、チャットには送信されません。op://vault/item/field のような 1Password 参照も入力できます。",
   "secret_paste_title": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
@@ -3068,7 +3068,7 @@
   "site_tools_title": "ターミナルの先へ",
   "site_tools_vm_title": "Tiny VM",
   "site_tools_vm_body": "スレッドごとの使い捨て Linux デスクトップ。エージェントが操作し、サインインはあなたが引き継ぎます。API キーで boat.dev で動かすか、自分の VM を持ち込んで自前の sbx ホストで動かします。",
-  "site_tools_secret": "API キーをあなたに頼みます。値はファイルに入り、会話には残りません。",
+  "site_tools_secret": "API キーをあなたに頼みます。コマンドの中で使い、値は会話に残りません。",
   "site_tools_threads": "別の作業を新しいスレッドに任せたり、別のエージェントに意見を聞いたりします。",
   "site_tools_watch": "プルリクエストに対応が必要になったら、エージェントを起こします。",
   "site_tools_read": "このマシンや別のマシンにある、ほかのスレッドの作業を読みます。",

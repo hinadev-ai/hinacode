@@ -25,11 +25,20 @@ export class NotFoundError extends Schema.TaggedError<NotFoundError>()("NotFound
     "sheet",
     "message",
     "checkpoint",
+    "secret",
   ]),
   id: Schema.String,
 }) {
   override get message(): string {
     return `No ${this.entity} with id ${this.id}`
+  }
+}
+
+export class SecretReferenceError extends Schema.TaggedError<SecretReferenceError>()("SecretReferenceError", {
+  reason: Schema.String,
+}) {
+  override get message(): string {
+    return `Could not read the 1Password reference. ${this.reason}`
   }
 }
 

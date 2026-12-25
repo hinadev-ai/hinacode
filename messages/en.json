@@ -315,7 +315,7 @@
   "secret_request_value": "Secret value",
   "secret_request_save": "Save",
   "secret_request_decline": "Decline",
-  "secret_request_hint": "Saved to a file the agent can read, not sent in the chat.",
+  "secret_request_hint": "Stored on the thread's machine. The agent's commands can use it, and it is not sent in the chat. You can also enter a 1Password reference, such as op://vault/item/field.",
   "secret_paste_title": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
@@ -3204,7 +3204,7 @@
   "site_tools_title": "Beyond the terminal",
   "site_tools_vm_title": "Tiny VM",
   "site_tools_vm_body": "A throwaway Linux desktop per thread. The agent drives it, and you take over to sign in. Runs on boat.dev with an API key, or bring your own VM on your sbx host.",
-  "site_tools_secret": "Ask you for an API key. It lands in a file, not the transcript.",
+  "site_tools_secret": "Ask you for an API key. Its commands can use the key, and the value stays out of the transcript.",
   "site_tools_threads": "Give a side task to a new thread, or ask another agent to weigh in.",
   "site_tools_watch": "Wake the agent when its pull request needs it.",
   "site_tools_read": "Read another thread's work, here or on another machine.",
