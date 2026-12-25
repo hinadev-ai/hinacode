@@ -43,6 +43,10 @@ export const AskableMethod = Schema.Literals([
   "threads.update",
   "threads.steer",
   "threads.interrupt",
+  "files.receive.begin",
+  "files.receive.chunk",
+  "files.receive.end",
+  "files.receive.cancel",
 ] satisfies ReadonlyArray<RpcMethod>)
 export type AskableMethod = typeof AskableMethod.Type
 
@@ -74,7 +78,7 @@ export const ClientFrame = Schema.Union([
     key: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({ type: Schema.Literal("ping"), at: Schema.Number }),
-  Schema.Struct({ type: Schema.Literal("hub") }),
+  Schema.Struct({ type: Schema.Literal("hub"), deliversFiles: Schema.optionalKey(Schema.Boolean) }),
   Schema.Struct({ type: Schema.Literal("answer"), id: Schema.Int, envelope: Envelope }),
   Schema.Struct({ type: Schema.Literal("watch"), threadIds: Schema.Array(Schema.String) }),
 ])
@@ -99,6 +103,7 @@ export const ServerFrame = Schema.Union([
     id: Schema.Int,
     method: AskableMethod,
     payload: Schema.optionalKey(Schema.Unknown),
+    machine: Schema.optionalKey(Schema.String),
   }),
 ])
 export type ServerFrame = typeof ServerFrame.Type

@@ -417,6 +417,7 @@ app.whenReady().then(async () => {
   }
   const runtime = ManagedRuntime.make(
     makeAppLayer({
+      downloadsFolder: app.getPath("downloads"),
       userData: dataDir,
       sbxConfigPath,
       keyring: safeStorageKeyring(safeStorage, process.platform),

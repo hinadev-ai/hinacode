@@ -11,6 +11,8 @@ import { CommandPalette } from "./CommandPalette.tsx"
 import { ImportSessionDialog } from "./ImportSessionDialog.tsx"
 import { CloseTabsDialog } from "./sidePanel/CloseTabsDialog.tsx"
 import { ProjectSettingsDialog } from "./bots/ProjectSettingsDialog.tsx"
+import { useFileTransferNotices } from "./FileTransferNotices.tsx"
+import { SendFilesDialog } from "./SendFilesDialog.tsx"
 import { SnoozeDialog } from "./SnoozeDialog.tsx"
 import { SettingsNav } from "./settings/SettingsNav.tsx"
 import { Sidebar } from "./Sidebar.tsx"
@@ -40,6 +42,7 @@ export function AppShell() {
   useMouseHistoryButtons()
   useAgentUpdateNotices()
   useGitHubRateLimitNotices()
+  useFileTransferNotices({ all: true })
   useShareArtifactTheme()
   const compact = usePanelLayout() === "compact"
   const sidebarOpen = useUi((state) => state.sidebarOpen)
@@ -87,6 +90,7 @@ export function AppShell() {
       )}
       <ThreadSwitcher />
       <SnoozeDialog />
+      <SendFilesDialog />
       <ImportSessionDialog />
       <CloseTabsDialog />
       <ProjectSettingsDialog />

@@ -6,6 +6,7 @@ import * as PendingCalls from "../pendingCalls.ts"
 import { AgentTools, agentToolsLayer } from "./agents.ts"
 import { registerArtifactTools } from "./artifacts.ts"
 import { ProjectTools, projectToolsLayer } from "./projects.ts"
+import { FileTools, fileToolsLayer } from "./files.ts"
 import { DeviceTools, deviceToolsLayer } from "./devices.ts"
 import { LinearTools, linearToolsLayer } from "./linear.ts"
 import { PullRequestTools, pullRequestToolsLayer } from "./pullRequests.ts"
@@ -34,6 +35,7 @@ export const layer = Layer.effectDiscard(
         LinearTools,
         TerminalTools,
         RoutineTools,
+        FileTools,
         ScriptTools,
         WaitCallTools,
       ),
@@ -62,6 +64,7 @@ export const layer = Layer.effectDiscard(
       routineToolsLayer,
       vmToolsLayer,
       deviceToolsLayer,
+      fileToolsLayer,
       scriptToolsLayer,
       waitCallToolsLayer,
     ),
