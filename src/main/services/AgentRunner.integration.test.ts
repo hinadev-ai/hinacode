@@ -2811,48 +2811,36 @@ it("rewinding a reopened old conversation leaves the reset thread's files alone"
   })
 })
 
-for (const place of ["worktree", "project folder"] as const) {
-  it(`rewinding a reopened old conversation never undoes later work in the same ${place}`, async () => {
-    await withPreparingThread(async ({ runner, threads, worktrees, root, thread, release, storedMessages }) => {
-      release()
-      const live =
-        place === "worktree"
-          ? thread
-          : await Effect.runPromise(
-              threads.create({ projectId: thread.projectId, title: "local", provider: "claude", model: "m" }),
-            )
-      const path = live.worktreeId === null ? root : (await Effect.runPromise(worktrees.get(live.worktreeId))).path
-      const work = async (file: string) => {
-        await Effect.runPromise(runner.send(live.id, "waits for Stop", []))
-        await vi.waitFor(async () =>
-          expect((await storedMessages(live.id)).some(({ role }) => role === "assistant")).toBe(true),
-        )
-        writeFileSync(join(path, file), "uncommitted")
-        await Effect.runPromise(runner.interrupt(live.id))
-        await Effect.runPromise(runner.turnEnded(live.id))
-      }
-      await work("old-work.txt")
-      const { archived } = await Effect.runPromise(runner.reset(live.id))
-      await work("new-work.txt")
-      await Effect.runPromise(threads.update({ id: live.id, status: "archived" }))
-      await Effect.runPromise(threads.unarchive(archived!.id))
+it("a conversation archived by a reset cannot restore files, and the thread's own later turns still can", async () => {
+  await withPreparingThread(async ({ runner, threads, worktrees, thread, release, storedMessages }) => {
+    release()
+    const { path } = await Effect.runPromise(worktrees.get(thread.worktreeId!))
+    await Effect.runPromise(runner.send(thread.id, "old accepted input", []))
+    await Effect.runPromise(runner.turnEnded(thread.id))
+    expect((await storedMessages(thread.id))[0]).toMatchObject({ hasCheckpoint: true })
+    const { archived } = await Effect.runPromise(runner.reset(thread.id))
+    await Effect.runPromise(runner.send(thread.id, "new accepted input", []))
+    await Effect.runPromise(runner.turnEnded(thread.id))
+    writeFileSync(join(path, "new-work.txt"), "uncommitted")
 
-      const oldMessage = (await storedMessages(archived!.id))[0]!.id
-      const error = await Effect.runPromise(
-        Effect.flip(runner.rewind({ threadId: archived!.id, messageId: oldMessage, files: "restore" })),
-      )
-      expect(error._tag).toBe("WorkspaceSharedError")
-      expect(existsSync(join(path, "new-work.txt"))).toBe(true)
+    const newMessage = (await storedMessages(thread.id))[0]!
+    expect(newMessage).toMatchObject({ hasCheckpoint: true })
+    await Effect.runPromise(threads.update({ id: thread.id, status: "archived" }))
+    await Effect.runPromise(threads.unarchive(archived!.id))
+    const oldMessage = (await storedMessages(archived!.id))[0]!
+    expect(oldMessage).not.toHaveProperty("hasCheckpoint")
+    const error = await Effect.runPromise(
+      Effect.flip(runner.rewind({ threadId: archived!.id, messageId: oldMessage.id, files: "restore" })),
+    )
+    expect(error).toMatchObject({ _tag: "NotFoundError", entity: "checkpoint" })
+    expect(existsSync(join(path, "new-work.txt"))).toBe(true)
 
-      await Effect.runPromise(threads.update({ id: archived!.id, status: "archived" }))
-      await Effect.runPromise(threads.unarchive(live.id))
-      const newMessage = (await storedMessages(live.id))[0]!.id
-      await Effect.runPromise(runner.rewind({ threadId: live.id, messageId: newMessage, files: "restore" }))
-      expect(existsSync(join(path, "new-work.txt"))).toBe(false)
-      expect(existsSync(join(path, "old-work.txt"))).toBe(true)
-    })
-  }, 20_000)
-}
+    await Effect.runPromise(threads.update({ id: archived!.id, status: "archived" }))
+    await Effect.runPromise(threads.unarchive(thread.id))
+    await Effect.runPromise(runner.rewind({ threadId: thread.id, messageId: newMessage.id, files: "restore" }))
+    expect(existsSync(join(path, "new-work.txt"))).toBe(false)
+  })
+}, 20_000)
 
 it("reset withdraws a pending question", async () => {
   await withPreparingThread(async ({ runner, threads, thread, release }) => {

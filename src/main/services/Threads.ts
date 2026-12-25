@@ -52,7 +52,6 @@ import {
   BotChatPendingError,
   ThreadBusyError,
   ThreadStartedError,
-  WorkspaceSharedError,
   type WorktreeBusyError,
 } from "./errors.ts"
 import { AgentAccounts } from "./AgentAccounts.ts"
@@ -268,7 +267,6 @@ export class Threads extends Context.Service<
       readonly files: RewindFilesMode
     }) => Effect.Effect<
       RewoundTurn,
-      | WorkspaceSharedError
       | PersistenceError
       | NotFoundError
       | FolderMissingError
@@ -462,20 +460,6 @@ const make = Effect.gen(function* () {
         AND (m.created_at < ${createdAt} OR (m.created_at = ${createdAt} AND m.rowid < ${rowid}))
       ORDER BY m.created_at DESC, m.rowid DESC
       LIMIT 1
-    `,
-  })
-
-  const findThreadsThatChangedFilesSince = SqlSchema.findAll({
-    Request: Schema.Struct({ threadId: Schema.String, createdAt: Schema.String }),
-    Result: Schema.Struct({ id: Schema.String }),
-    execute: ({ threadId, createdAt }) => sql`
-      SELECT DISTINCT thread.id
-      FROM turn_checkpoint tc
-      JOIN thread ON thread.id = tc.thread_id
-      WHERE thread.id <> ${threadId}
-        AND thread.side_of IS NULL
-        AND tc.created_at > ${createdAt}
-        AND tc.end_tree IS NOT tc.base_tree
     `,
   })
 
@@ -1075,13 +1059,6 @@ const make = Effect.gen(function* () {
         const { cwd } = yield* activeWorkspace(threadId)
         const exists = yield* hasTreeObject(cwd, checkpoint.value.baseTree).pipe(Effect.provideContext(gitContext))
         if (!exists) return yield* new CheckpointExpiredError({ messageId })
-        const others = yield* findThreadsThatChangedFilesSince({ threadId, createdAt: target.createdAt }).pipe(
-          Effect.mapError(persistence("threads.rewind")),
-        )
-        for (const { id } of others) {
-          const other = yield* activeWorkspace(id).pipe(Effect.option)
-          if (Option.isSome(other) && other.value.cwd === cwd) return yield* new WorkspaceSharedError({ path: cwd })
-        }
         restoredFiles = yield* restoreWorkingTree(cwd, checkpoint.value.baseTree).pipe(
           Effect.provideContext(gitContext),
         )
@@ -1188,7 +1165,7 @@ const make = Effect.gen(function* () {
       }
       yield* sql`INSERT INTO thread ${sql.insert(yield* encodeRow(archived))}`
       yield* sql`UPDATE message SET thread_id = ${archived.id} WHERE thread_id = ${thread.id}`
-      yield* sql`UPDATE turn_checkpoint SET thread_id = ${archived.id} WHERE thread_id = ${thread.id}`
+      yield* sql`DELETE FROM turn_checkpoint WHERE thread_id = ${thread.id}`
       yield* sql`UPDATE thread SET side_of = ${archived.id} WHERE side_of = ${thread.id}`
       const moved = sql`message_id IN (SELECT id FROM message WHERE thread_id = ${archived.id})`
       yield* sql`DELETE FROM bot_request WHERE answered_by IS NULL AND ${moved}`
@@ -1207,7 +1184,7 @@ const make = Effect.gen(function* () {
             const [first] = yield* sql<{ readonly id: string }>`
               SELECT id FROM message WHERE thread_id = ${id} ORDER BY created_at, rowid LIMIT 1
             `
-            const isEmpty = first === undefined && Option.isNone(yield* findSidechat(id))
+            const isEmpty = first === undefined && (thread.status === "draft" || Option.isNone(yield* findSidechat(id)))
             const archived = isEmpty ? null : yield* archiveConversation(thread, now)
             const next: Thread = {
               ...thread,
@@ -1350,6 +1327,18 @@ const make = Effect.gen(function* () {
       ),
     )
 
+  const carrySecretsFromOtherBotChats = (thread: Thread) =>
+    Effect.gen(function* () {
+      const target = threadSecretPrefix(thread.id)
+      for (const other of yield* findOtherBotChats(thread).pipe(Effect.mapError(persistence("threads.unarchive")))) {
+        const source = threadSecretPrefix(other.id)
+        for (const name of yield* secrets.namesUnder(source)) {
+          const value = yield* secrets.get(`${source}${name}`)
+          if (Option.isSome(value)) yield* secrets.set(`${target}${name}`, value.value)
+        }
+      }
+    })
+
   const discardBotDraft = (projectId: string) =>
     findDraft(projectId).pipe(
       Effect.mapError(persistence("threads.unarchive")),
@@ -1388,6 +1377,7 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const thread = yield* get(id)
       if (thread.status === "archived" && (yield* isBotChat(thread))) {
+        yield* carrySecretsFromOtherBotChats(thread)
         yield* archiveOtherBotChats(thread)
         yield* discardBotDraft(thread.projectId)
       }
