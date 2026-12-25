@@ -485,8 +485,9 @@ export function UnderlineTabs<T extends string>({
   )
 }
 
-export function ProviderMark({ provider, size = 16 }: { provider: ProviderId; size?: number }) {
-  return <Icon name={providerMark[provider]} size={size} color={ProviderColors[useScheme()][provider]} />
+export function ProviderMark({ provider, size = 16, color }: { provider: ProviderId; size?: number; color?: string }) {
+  const brand = ProviderColors[useScheme()][provider]
+  return <Icon name={providerMark[provider]} size={size} color={color ?? brand} />
 }
 
 const styles = StyleSheet.create({

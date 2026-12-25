@@ -125,7 +125,7 @@ function AttachSecretForm({ threadId, onAttached }: { threadId: string; onAttach
   const problem = name === "" ? null : nameProblem(name, [])
   const [error, save, isPending] = useActionState(async () => {
     try {
-      await callPromise("secrets.attach", { threadId, name, value })
+      await callPromise("secrets.attach", { threadId, name, value: value.trim() })
       onAttached(name)
       return null
     } catch (cause) {
@@ -136,7 +136,7 @@ function AttachSecretForm({ threadId, onAttached }: { threadId: string; onAttach
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     event.stopPropagation()
-    if (name !== "" && problem === null && value !== "") startTransition(save)
+    if (name !== "" && problem === null && value.trim() !== "") startTransition(save)
   }
 
   return (
@@ -168,11 +168,12 @@ function AttachSecretForm({ threadId, onAttached }: { threadId: string; onAttach
           className="font-mono"
         />
       </label>
+      <p className="text-xs text-muted-foreground">{m.secret_request_hint()}</p>
       <Button
         type="submit"
         size="sm"
         className="self-end"
-        disabled={isPending || name === "" || problem !== null || value === ""}
+        disabled={isPending || name === "" || problem !== null || value.trim() === ""}
       >
         {m.secret_attach_save()}
       </Button>

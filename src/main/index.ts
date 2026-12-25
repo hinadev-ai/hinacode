@@ -26,6 +26,7 @@ import { bringToFront, registerIpc, sendToWindows } from "./ipc.ts"
 import { stopLeftovers } from "./leftovers.ts"
 import { createNativeNotificationManager } from "./notifications.ts"
 import { pullRequestWindows } from "./pullRequestWindows.ts"
+import { saveBeforeClose, savePending } from "./pendingSaves.ts"
 import { createQuitGuard } from "./quitGuard.ts"
 import { parseSavedThreadWindows, threadWindows } from "./threadWindows.ts"
 import { createTrayController, keepTraySettings } from "./tray.ts"
@@ -277,6 +278,7 @@ const limitBrowserPermissions = () => {
 }
 
 let mainWindow: BrowserWindow | null = null
+let readyToQuit = false
 
 const workAreas = () => screen.getAllDisplays().map((display) => display.workArea)
 
@@ -312,6 +314,7 @@ const createWindow = (runtime: AppRuntime, entry?: string, bounds: WindowBounds 
       if (mainWindow === window) mainWindow = null
     })
   }
+  saveBeforeClose(window, () => readyToQuit)
   liquidGlass?.addView(window.getNativeWindowHandle())
   window.webContents.setWindowOpenHandler(({ url }) => {
     const external = externalUrl(url)
@@ -343,30 +346,20 @@ const ensureMainWindow = (runtime: AppRuntime) => {
   return created
 }
 
+const sendWhenLoaded = ({ webContents }: BrowserWindow, event: typeof PushEvent.Encoded) => {
+  if (!webContents.isLoadingMainFrame()) return webContents.send(EVENT_CHANNEL, event)
+  webContents.once("did-finish-load", () => {
+    if (!webContents.isDestroyed()) webContents.send(EVENT_CHANNEL, event)
+  })
+}
+
 const sendToMainWindow = (runtime: AppRuntime, event: typeof PushEvent.Encoded) => {
-  const target = ensureMainWindow(runtime)
-  if (target.webContents.isLoadingMainFrame()) {
-    target.webContents.once("did-finish-load", () => {
-      if (!target.isDestroyed()) target.webContents.send(EVENT_CHANNEL, event)
-    })
-    return
-  }
-  target.webContents.send(EVENT_CHANNEL, event)
+  sendWhenLoaded(ensureMainWindow(runtime), event)
 }
 
 const sendBackgroundCommand = (runtime: AppRuntime, event: typeof PushEvent.Encoded) => {
-  if (mainWindow !== null && !mainWindow.isDestroyed()) {
-    if (mainWindow.webContents.isLoadingMainFrame()) {
-      const target = mainWindow
-      target.webContents.once("did-finish-load", () => {
-        if (!target.isDestroyed()) target.webContents.send(EVENT_CHANNEL, event)
-      })
-      return
-    }
-    mainWindow.webContents.send(EVENT_CHANNEL, event)
-    return
-  }
-  sendToMainWindow(runtime, event)
+  if (mainWindow !== null && !mainWindow.isDestroyed()) sendWhenLoaded(mainWindow, event)
+  else sendToMainWindow(runtime, event)
 }
 
 const keepQuitGuard = (onChange: (enabled: boolean) => void) =>
@@ -432,13 +425,18 @@ app.whenReady().then(async () => {
       artifactInspector: electronArtifactInspector,
     }).pipe(Layer.provide(Layer.effectDiscard(Effect.promise(() => shellPath.ready)))),
   )
+  const threads = openThreadWindow(runtime)
   const notifications = createNativeNotificationManager({
     onRevealThread: (threadId) => {
       if (threadId !== "") sendToMainWindow(runtime, { type: "thread.reveal", threadId })
       else ensureMainWindow(runtime)
     },
-    onReply: (threadId, reply, questionId) =>
-      sendToWindows({ type: "notification.reply", threadId, reply, questionId }),
+    onReply: (threadId, reply, questionId) => {
+      const event = { type: "notification.reply", threadId, reply, questionId } as const
+      const threadWindow = threads.get(threadId)
+      if (threadWindow) sendWhenLoaded(threadWindow, event)
+      else sendBackgroundCommand(runtime, event)
+    },
     onAction: (threadId, actionIndex) => {
       sendToWindows({ type: "notification.action", threadId, actionIndex })
     },
@@ -464,7 +462,6 @@ app.whenReady().then(async () => {
   let runningCount = 0
   let quitGuardEnabled = true
   let disposed = false
-  let readyToQuit = false
   const requestQuit = () => {
     const decision = quitGuard.attemptQuit({ enabled: quitGuardEnabled, runningCount })
     if (decision.allow) app.quit()
@@ -477,9 +474,13 @@ app.whenReady().then(async () => {
     disposed = true
     notifications.dispose()
     tray.dispose()
-    const disposal = runtime.dispose().catch((cause: unknown) => console.error("runtime dispose failed", cause))
-    const timeout = new Promise((resolve) => setTimeout(resolve, QUIT_TIMEOUT_MS))
-    void Promise.race([disposal, timeout])
+    const dispose = () => {
+      const disposal = runtime.dispose().catch((cause: unknown) => console.error("runtime dispose failed", cause))
+      const timeout = new Promise((resolve) => setTimeout(resolve, QUIT_TIMEOUT_MS))
+      return Promise.race([disposal, timeout])
+    }
+    void Promise.all(BrowserWindow.getAllWindows().map(savePending))
+      .then(dispose)
       .then(() => stopLeftovers(dataDir))
       .catch((cause: unknown) => console.error("could not stop what the agents left running", cause))
       .then(() => {
@@ -487,7 +488,6 @@ app.whenReady().then(async () => {
         app.quit()
       })
   })
-  const threads = openThreadWindow(runtime)
   app.on("before-quit", threads.quit)
   autoUpdater.on("before-quit-for-update", threads.quit)
   registerIpc(

@@ -29,7 +29,10 @@ export const useThreads = create<ThreadsState>()((set) => ({
     }),
   upsert: (thread) =>
     set((state) => {
-      if (thread.sideOf !== null) return { sidechats: { ...state.sidechats, [thread.sideOf]: thread } }
+      if (thread.sideOf !== null) {
+        const others = Object.entries(state.sidechats).filter(([, sidechat]) => sidechat.id !== thread.id)
+        return { sidechats: { ...Object.fromEntries(others), [thread.sideOf]: thread } }
+      }
       return thread.status === "draft"
         ? { byId: without(state.byId, thread.id), drafts: { ...state.drafts, [thread.id]: thread } }
         : { byId: { ...state.byId, [thread.id]: thread }, drafts: without(state.drafts, thread.id) }

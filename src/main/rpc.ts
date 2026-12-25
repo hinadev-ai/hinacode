@@ -415,6 +415,7 @@ const handlers: Handlers = {
   "threads.changes": ({ threadId, scope }) => Threads.use((threads) => threads.changes(threadId, scope)),
   "threads.undoTurn": ({ threadId }) => Threads.use((threads) => threads.undoTurn(threadId)),
   "threads.rewind": (input) => AgentRunner.use((runner) => runner.rewind(input)),
+  "threads.reset": ({ threadId }) => AgentRunner.use((runner) => runner.reset(threadId)),
   "threads.race": (input) =>
     Threads.use((threads) => threads.get(input.threadId)).pipe(
       Effect.flatMap((thread) =>
@@ -659,10 +660,12 @@ const handlers: Handlers = {
   "approvals.respond": ({ requestId, decision, note }) =>
     AgentRunner.use((runner) => runner.respondApproval(requestId, decision, note)),
   "questions.respond": ({ requestId, answers }) =>
-    AgentRunner.use((runner) => runner.respondQuestion(requestId, answers)),
+    AgentRunner.use((runner) => runner.respondQuestion(requestId, answers)).pipe(
+      Effect.map((delivered) => (delivered ? undefined : ("stale" as const))),
+    ),
   "secrets.respond": ({ requestId, value }) => AgentRunner.use((runner) => runner.respondSecret(requestId, value)),
   "secrets.attach": ({ threadId, name, value }) =>
-    AgentRunner.use((runner) => Effect.asVoid(runner.saveSecret(threadId, name, value))),
+    AgentRunner.use((runner) => runner.saveSecret(threadId, name, value)),
 
   "secrets.has": ({ name }) => Secrets.use((secrets) => secrets.has(name)),
   "secrets.storage": () => Secrets.use((secrets) => Effect.succeed(secrets.backend)),

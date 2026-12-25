@@ -55,7 +55,9 @@ export function QuestionRequestCard({ request, providerLabel }: { request: Quest
       id={request.id}
       questions={request.questions}
       providerLabel={providerLabel}
-      onAnswer={(answers) => callPromise("questions.respond", { requestId: request.id, answers })}
+      onAnswer={async (answers) => {
+        await callPromise("questions.respond", { requestId: request.id, answers })
+      }}
     />
   )
 }

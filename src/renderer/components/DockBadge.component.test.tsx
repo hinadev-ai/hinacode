@@ -9,6 +9,7 @@ import { handleNotificationReply } from "./DockBadge.tsx"
 const threadId = "thread"
 let pending: ReadonlyArray<QuestionRequest> = []
 let busy = false
+let answeredElsewhere = false
 let closed: Array<unknown> = []
 let mutations: Array<{ readonly method: string; readonly request: unknown }> = []
 
@@ -27,6 +28,7 @@ vi.stubGlobal("hinacode", {
     if (method === "notifications.close") closed.push(request)
     if (method !== "questions.respond" && method !== "threads.send") return { result: null }
     mutations.push({ method, request })
+    if (method === "questions.respond" && answeredElsewhere) return { result: "stale" }
     if (method === "threads.send" && busy)
       return { error: { tag: "AgentError", message: "A turn is already running on this thread" } }
     return { result: null }
@@ -59,6 +61,7 @@ const toasts = () => toast.getHistory().map((entry) => ("title" in entry ? entry
 beforeEach(() => {
   pending = []
   busy = false
+  answeredElsewhere = false
   mutations = []
   closed = []
   useDrafts.getState().discard(threadId)
@@ -79,6 +82,13 @@ test("a reply to an answered question does not answer the next one and becomes t
   await useMessages.getState().load(threadId)
   await handleNotificationReply(threadId, "yes", "a")
   expect(mutations).toEqual([])
+  expect(useDrafts.getState().byThreadId[threadId]?.text).toBe("yes")
+})
+
+test("a reply to a question answered between the check and the reply becomes the draft", async () => {
+  pending = [question("a")]
+  answeredElsewhere = true
+  await handleNotificationReply(threadId, "yes", "a")
   expect(useDrafts.getState().byThreadId[threadId]?.text).toBe("yes")
 })
 

@@ -181,7 +181,7 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Wait for apt
         run: until [ -s "$RUNNER_TEMP/apt.exit" ]; do sleep 1; done; cat "$RUNNER_TEMP/apt.log"; exit "$(cat "$RUNNER_TEMP/apt.exit")"
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: relayd/go.mod
           cache-dependency-path: relayd/go.sum
@@ -197,7 +197,7 @@ jobs:
         working-directory: relayd
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: relayd/go.mod
           cache-dependency-path: relayd/go.sum
@@ -298,21 +298,26 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
+      # No pnpm cache: on macOS, restoring it takes as long as the download it saves, and saving it takes two minutes.
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
       - run: pnpm install --frozen-lockfile
       # FIXME: GitHub's release downloads time out with a 504 now and then, and the Electron binary comes from there
       - run: for attempt in 1 2 3 4 5; do pnpm exec install-electron && exit 0; sleep $((attempt * 15)); done; exit 1
       # Search runs ripgrep.
       - run: brew install ripgrep
+      # The Linux e2e jobs save this cache.
+      - uses: actions/cache/restore@v6
+        with:
+          path: node_modules/.cache/react-compiler/src/renderer
+          key: react-compiler-electron-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: react-compiler-electron-${{ hashFiles('pnpm-lock.yaml') }}-
       # Node caps its heap at 2 GB on this 7 GB runner, and the renderer build needs more.
       - run: pnpm build
         env:
           NODE_OPTIONS: --max-old-space-size=4096
-      # With two workers on this runner, Electron sometimes hangs while it quits.
-      - run: pnpm test:e2e --workers 1
+      - run: pnpm test:e2e
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
@@ -364,7 +369,7 @@ jobs:
         working-directory: tools/resource-monitor
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: tools/resource-monitor/go.mod
           cache-dependency-path: tools/resource-monitor/go.sum
@@ -383,7 +388,7 @@ jobs:
         working-directory: tools/resource-monitor
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: tools/resource-monitor/go.mod
           cache-dependency-path: tools/resource-monitor/go.sum

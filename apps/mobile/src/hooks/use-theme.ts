@@ -1,3 +1,4 @@
+import { createContext, use } from "react"
 import { useColorScheme } from "react-native"
 import { Colors, type Palette } from "@/constants/theme"
 import { usePreferences } from "@/stores/preferences"
@@ -11,6 +12,8 @@ export function useScheme(): Scheme {
   return system === "dark" ? "dark" : "light"
 }
 
+export const ThemeContext = createContext<Record<Scheme, Palette>>(Colors)
+
 export function useTheme(): Palette {
-  return Colors[useScheme()]
+  return use(ThemeContext)[useScheme()]
 }

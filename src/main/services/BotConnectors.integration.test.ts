@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, expect, layer } from "@effect/vitest"
-import { Effect, Layer, Option, Schedule, Stream } from "effect"
+import { Fiber, Deferred, Effect, Layer, Option, Schedule, Stream } from "effect"
 import { SqlClient } from "effect/sql"
 import { WebSocketServer } from "ws"
 import { type AgentEvent, unlistedModel } from "../../shared/agent.ts"
@@ -36,8 +36,11 @@ const prompts: Array<{ readonly threadId: string; readonly prompt: string }> = [
 const replyTo = (prompt: string) => {
   const latest = prompt.split("</conversation_handoff>\n\n").at(-1) ?? prompt
   if (latest.includes("say nothing")) return "[silent]"
+  if (latest.includes("think it over")) return "Let me check"
   return `On it: ${/```text\n(.*)\n```/.exec(latest)?.[1] ?? latest}`
 }
+
+let closing: { readonly reached: Deferred.Deferred<void>; readonly resume: Deferred.Deferred<void> } | undefined
 
 const provider = (id: AgentProvider["id"]): AgentProvider => ({
   id,
@@ -52,14 +55,19 @@ const provider = (id: AgentProvider["id"]): AgentProvider => ({
       Stream.concat(
         Stream.fromIterable<AgentEvent>([
           { type: "text_delta", text: replyTo(input.prompt) },
-          { type: "turn_completed" },
+          ...(input.prompt.includes("think it over") ? [] : [{ type: "turn_completed" } as const]),
         ]),
       ),
+      Stream.concat(input.prompt.includes("think it over") ? Stream.never : Stream.empty),
     ),
   steer: () => Effect.succeed(false),
   interrupt: () => Effect.void,
+  closeSession: () =>
+    closing === undefined
+      ? Effect.void
+      : Effect.andThen(Deferred.succeed(closing.reached, undefined), Deferred.await(closing.resume)),
   respondApproval: () => Effect.succeed(false),
-  respondQuestion: () => Effect.void,
+  respondQuestion: () => Effect.succeed(true),
   setAccessMode: () => Effect.void,
 })
 
@@ -554,6 +562,20 @@ layer(
       const sentBefore = telegram.sent.length
       telegramMessage(ada, "Thanks, say nothing")
       yield* eventually(() => prompts.some((entry) => entry.prompt.includes("say nothing")))
+      yield* Effect.sleep("300 millis")
+      expect(telegram.sent).toHaveLength(sentBefore)
+
+      telegramMessage(ada, "Please think it over")
+      yield* eventually(() => prompts.some((entry) => entry.prompt.includes("think it over")))
+      const held = { reached: yield* Deferred.make<void>(), resume: yield* Deferred.make<void>() }
+      closing = held
+      const reset = yield* Effect.forkChild((yield* AgentRunner).reset(asked.threadId))
+      yield* Deferred.await(held.reached)
+      yield* Effect.sleep("300 millis")
+      expect(telegram.sent).toHaveLength(sentBefore)
+      closing = undefined
+      yield* Deferred.succeed(held.resume, undefined)
+      yield* Fiber.join(reset)
       yield* Effect.sleep("300 millis")
       expect(telegram.sent).toHaveLength(sentBefore)
 

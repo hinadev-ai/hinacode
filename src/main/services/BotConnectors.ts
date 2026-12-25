@@ -472,6 +472,7 @@ const make = (options: BotConnectorsOptions) =>
 
     const postReply = (threadId: string) =>
       Effect.gen(function* () {
+        yield* runner.turnEnded(threadId)
         const turn = finishedTurn(yield* messages.list(threadId))
         if (turn === undefined) return
         const request = Option.getOrUndefined(

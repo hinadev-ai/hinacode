@@ -11,7 +11,17 @@ import { resetHasPassed, type UsageLimit } from "@shared/limits.ts"
 import { answerText } from "@shared/questions.ts"
 import { router } from "expo-router"
 import { type ReactNode, useRef, useState } from "react"
-import { Platform, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, TextInput, View } from "react-native"
+import {
+  Platform,
+  Pressable,
+  ScrollView,
+  type ScrollViewInstance,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type ViewProps,
+} from "react-native"
 import { Icon } from "@/components/icon"
 import { Disclosure, FadeIn, PressableScale, Rotate } from "@/components/motion"
 import { Button, CopyButton } from "@/components/ui"
@@ -20,6 +30,7 @@ import { HIT, mono, radius, subheading } from "@/constants/theme"
 import { useNow } from "@/hooks/use-now"
 import { useVmScreenServed } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
+import { answerPress } from "@/lib/answer-press"
 import { approvalCommand } from "@/lib/approval-command"
 import type { WaitingSender } from "@/lib/bots"
 import { call } from "@/lib/connection"
@@ -55,10 +66,13 @@ export function useAction() {
   return { busy, error, run }
 }
 
-function ResolvableCard({ children }: { children: ReactNode }) {
+export function CardShell({ children, ...props }: Omit<ViewProps, "style">) {
+  const theme = useTheme()
   return (
     <motion.View {...rise} exit={{ opacity: 0, transition: { duration: duration.fast } }} layout>
-      {children}
+      <View {...props} style={[styles.card, { borderColor: theme.border, backgroundColor: theme.card }]}>
+        {children}
+      </View>
     </motion.View>
   )
 }
@@ -70,7 +84,6 @@ function Ticket({
   accessibilityLabel,
   accessibilityRole,
   since,
-  ageBar = true,
   header,
   children,
 }: {
@@ -78,31 +91,26 @@ function Ticket({
   accessibilityLabel?: string
   accessibilityRole?: "summary"
   since?: string
-  ageBar?: boolean
   header?: ReactNode
   children: ReactNode
 }) {
+  return (
+    <CardShell testID={testID} accessibilityLabel={accessibilityLabel} accessibilityRole={accessibilityRole}>
+      {since !== undefined && <AgeBar since={since} />}
+      {header}
+      <View style={styles.body}>{children}</View>
+    </CardShell>
+  )
+}
+
+function AgeBar({ since }: { since: string }) {
   const theme = useTheme()
-  const now = useNow()
-  const waited = since === undefined ? AGE_FULL_MS : now - Date.parse(since)
+  const waited = useNow() - Date.parse(since)
   const filled = Math.min(1, Math.max(0, waited / AGE_FULL_MS))
   return (
-    <ResolvableCard>
-      <View
-        testID={testID}
-        accessibilityLabel={accessibilityLabel}
-        accessibilityRole={accessibilityRole}
-        style={[styles.card, { borderColor: theme.border, backgroundColor: theme.card }]}
-      >
-        {ageBar && (
-          <View style={[styles.ageBar, { backgroundColor: theme.surface }]}>
-            <View style={[styles.ageFill, { width: `${filled * 100}%`, backgroundColor: theme.attention }]} />
-          </View>
-        )}
-        {header !== undefined && <View style={styles.header}>{header}</View>}
-        <View style={styles.body}>{children}</View>
-      </View>
-    </ResolvableCard>
+    <View style={[styles.ageBar, { backgroundColor: theme.surface }]}>
+      <View style={[styles.ageFill, { width: `${filled * 100}%`, backgroundColor: theme.attention }]} />
+    </View>
   )
 }
 
@@ -157,7 +165,7 @@ export function ApprovalCard({
     >
       <TicketHead
         label={command ? copy("mobile_chat_wants_to_run") : request.title}
-        since={header === undefined ? since : undefined}
+        since={since}
       />
       {shown.note !== "" && <Text style={[styles.cardNote, { color: theme.textMuted }]}>{shown.note}</Text>}
       {block !== "" && (
@@ -182,7 +190,7 @@ export function ApprovalCard({
           accessibilityLabel={copy("mobile_chat_deny")}
           aria-disabled={busy}
           disabled={busy}
-          onPress={respond("deny")}
+          {...answerPress(respond("deny"))}
           style={[styles.deny, { borderColor: theme.border, backgroundColor: theme.card }]}
         >
           <Icon name="Close" size={20} color={busy ? theme.textMuted : theme.text} />
@@ -193,7 +201,7 @@ export function ApprovalCard({
           icon="Check"
           variant="primary"
           busy={busy}
-          onPress={respond("allow")}
+          {...answerPress(respond("allow"))}
           style={styles.approve}
         />
       </View>
@@ -229,7 +237,7 @@ export function ApprovalCard({
               testID="approval-allow-session"
               label={copy("mobile_chat_allow_session")}
               disabled={busy}
-              onPress={respond("allow_for_session")}
+              {...answerPress(respond("allow_for_session"))}
               style={styles.pillButton}
             />
           )}
@@ -244,7 +252,7 @@ export function ApprovalCard({
   )
 }
 
-export function SecretCard({ request, header, since }: { request: SecretRequest; header?: ReactNode; since?: string }) {
+export function SecretCard({ request, since }: { request: SecretRequest; since?: string }) {
   const theme = useTheme()
   const { busy, error, run } = useAction()
   const [value, setValue] = useState("")
@@ -255,8 +263,8 @@ export function SecretCard({ request, header, since }: { request: SecretRequest;
     if (trimmed !== "") respond(trimmed)
   }
   return (
-    <Ticket testID="secret-card" since={since} header={header}>
-      <TicketHead label={copy("mobile_chat_needs_secret")} since={header === undefined ? since : undefined} />
+    <Ticket testID="secret-card" since={since}>
+      <TicketHead label={copy("mobile_chat_needs_secret")} since={since} />
       <Text selectable style={[styles.cardBody, { color: theme.text }]}>
         {request.description}
       </Text>
@@ -288,7 +296,7 @@ export function SecretCard({ request, header, since }: { request: SecretRequest;
           accessibilityLabel={copy("secret_request_decline")}
           aria-disabled={busy}
           disabled={busy}
-          onPress={() => respond(null)}
+          {...answerPress(() => respond(null))}
           style={[styles.deny, { borderColor: theme.border, backgroundColor: theme.card }]}
         >
           <Icon name="Close" size={20} color={busy ? theme.textMuted : theme.text} />
@@ -300,7 +308,7 @@ export function SecretCard({ request, header, since }: { request: SecretRequest;
           variant="primary"
           busy={busy}
           disabled={trimmed === ""}
-          onPress={save}
+          {...answerPress(save)}
           style={styles.approve}
         />
       </View>
@@ -323,7 +331,7 @@ export function VmHandOverCard({ threadId, request }: { threadId: string; reques
   const theme = useTheme()
   const served = useVmScreenServed(threadId)
   return (
-    <Ticket testID="vm-hand-over" accessibilityRole="summary" ageBar={false}>
+    <Ticket testID="vm-hand-over" accessibilityRole="summary">
       <View style={styles.cardHeading}>
         <Icon name="Computer" size={16} color={theme.attention} />
         <Text
@@ -367,7 +375,7 @@ export function UsageLimitCallout({ thread, limit }: { thread: Thread; limit: Us
   const setAutoResume = (enabled: boolean) =>
     void run(async () => useThreads.getState().upsert(await call("threads.resumeAtReset", { id: thread.id, enabled })))
   return (
-    <Ticket testID="usage-limit" accessibilityRole="summary" ageBar={false}>
+    <Ticket testID="usage-limit" accessibilityRole="summary">
       <View style={styles.cardHeading}>
         <Icon name="Warning" size={16} color={theme.attention} />
         <Text
@@ -408,11 +416,11 @@ export function UsageLimitCallout({ thread, limit }: { thread: Thread; limit: Us
   )
 }
 
-export function InterruptedCallout({ thread, header }: { thread: Thread; header?: ReactNode }) {
+export function InterruptedCallout({ thread }: { thread: Thread }) {
   const theme = useTheme()
   const { busy, error, run } = useAction()
   return (
-    <Ticket testID="interrupted" accessibilityRole="summary" ageBar={false} header={header}>
+    <Ticket testID="interrupted" accessibilityRole="summary">
       <View style={styles.cardHeading}>
         <Icon name="StopCircle" size={16} color={theme.attention} />
         <Text
@@ -448,7 +456,7 @@ export function SetupFailedCallout({ worktree }: { worktree: Worktree }) {
   const tail = logTail(worktree.setupLog, SETUP_TAIL_LINES, SETUP_TAIL_CHARS)
   const retry = () => void run(() => call("worktrees.retrySetup", { id: worktree.id }))
   return (
-    <Ticket testID="setup-failed" accessibilityRole="summary" ageBar={false}>
+    <Ticket testID="setup-failed" accessibilityRole="summary">
       <View style={styles.cardHeading}>
         <Icon name="Warning" size={16} color={theme.danger} />
         <Text accessibilityRole="header" {...subheading} style={[styles.headLabel, styles.shrink, { color: theme.danger }]}>
@@ -603,7 +611,7 @@ function QuestionCard({
       <TicketHead
         label={copy("mobile_chat_has_question")}
         note={single ? undefined : copy("mobile_chat_question_step", { current: String(step + 1), total: String(total) })}
-        since={header === undefined ? since : undefined}
+        since={since}
       />
       {question !== undefined && (
         <FadeIn key={question.id} style={styles.question}>
@@ -674,7 +682,7 @@ function QuestionCard({
             variant="primary"
             busy={busy}
             disabled={Object.keys(answers).length === 0}
-            onPress={() => respond(answers)}
+            {...answerPress(() => respond(answers))}
             style={styles.approve}
           />
         ) : (
@@ -683,7 +691,7 @@ function QuestionCard({
             label={copy("mobile_chat_next")}
             variant="primary"
             disabled={busy}
-            onPress={() => update({ step: step + 1 })}
+            {...answerPress(() => update({ step: step + 1 }))}
             style={styles.approve}
           />
         )}
@@ -694,7 +702,7 @@ function QuestionCard({
         accessibilityLabel={skipLabel}
         aria-disabled={busy}
         disabled={busy}
-        onPress={() => respond({})}
+        {...answerPress(() => respond({}))}
         hitSlop={8}
         style={styles.more}
       >
@@ -775,7 +783,6 @@ const styles = StyleSheet.create({
   },
   ageBar: { height: 4 },
   ageFill: { height: "100%" },
-  header: { paddingHorizontal: CARD_PADDING, paddingTop: CARD_PADDING },
   body: { padding: CARD_PADDING, gap: 12 },
   head: { flexDirection: "row", alignItems: "center", gap: 8 },
   headLabel: { flexShrink: 1, minWidth: 0, fontSize: 16, fontWeight: "600" },

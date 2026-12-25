@@ -716,7 +716,7 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
     const respondQuestion = (requestId: string, answers: QuestionAnswers) =>
       Effect.suspend(() => {
         const asked = questions.get(requestId)
-        return asked === undefined ? Effect.void : Effect.asVoid(Deferred.succeed(asked, answers))
+        return asked === undefined ? Effect.succeed(false) : Deferred.succeed(asked, answers)
       })
 
     const provider: AgentProvider = {
