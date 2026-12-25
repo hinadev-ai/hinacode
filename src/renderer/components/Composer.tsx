@@ -31,11 +31,13 @@ import {
   type Thread,
   toCheckoutTarget,
 } from "../../shared/domain.ts"
+import { isLocalFile, OUTBOX_MAX_FILE_BYTES, OutboxFilesTooLargeError, seenOf } from "../../shared/outbox.ts"
 import { providerInfo } from "../../shared/providers.ts"
 import type { Artifact } from "../../shared/artifact.ts"
 import { mentionableArtifacts, mentionableThreads, secretMention } from "../../shared/mentions.ts"
 import { type DetectedSecret, detectSecrets } from "../../shared/secretDetection.ts"
 import { errorMessage, isFolderMissing } from "../lib/errorMessage.ts"
+import { dropLocalFiles, holdLocalFile, splitLocalFiles, stageLocalFiles } from "../lib/localFiles.ts"
 import { promptWithComments } from "../lib/lineComments.ts"
 import { promptWithQuotes } from "../lib/replyQuote.ts"
 import { mentionableTerminals } from "../lib/terminalLabel.ts"
@@ -57,6 +59,7 @@ import { useIsChat } from "../lib/useIsChat.ts"
 import { m } from "../paraglide/messages.js"
 import { type Draft, emptyDraft, useDrafts } from "../stores/drafts.ts"
 import { placeDraft } from "../lib/startThread.ts"
+import { isMachineReachable, outbox } from "../stores/outbox.ts"
 import { trackSend } from "../stores/sending.ts"
 import { useMessages } from "../stores/messages.ts"
 import { useTerminals } from "../stores/terminals.ts"
@@ -81,6 +84,7 @@ import { ContextRing } from "./ContextRing.tsx"
 import { PendingLineComment } from "./LineComment.tsx"
 import { PendingQuote } from "./PendingQuote.tsx"
 import { ActivityIndicator } from "./ActivityIndicator.tsx"
+import { OutboxBar } from "./OutboxBar.tsx"
 import { QueueBar } from "./QueueBar.tsx"
 import { ScheduleButton, ScheduledBar } from "./ScheduledMessages.tsx"
 import { FieldError } from "./ui/field.tsx"
@@ -208,6 +212,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   }, [thread.id])
   const navigate = useNavigate()
   const savingSecrets = useRef(new Set<string>())
+  const savingMessage = useRef(new Set<string>())
   const inputRef = useRef<ComposerInputHandle>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const key = completionKey(thread)
@@ -251,12 +256,44 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   const canStop = (busy || isSending) && !isPlacing
   const sendMode: SendGlyphMode = !canStop ? "send" : hasDraft ? clickDelivery : "stop"
 
+  const sendToMachine = (machine: string, sent: Draft, text: string, delivery: Delivery) => {
+    const workspace = choosesWorkspace ? sent.workspace : null
+    savingMessage.current.add(thread.id)
+    void trackSending(async () => {
+      try {
+        await outbox.enqueue({
+          machine,
+          threadId: thread.id,
+          text,
+          ...splitLocalFiles(sent.attachments),
+          workspace: workspace && { mode: workspace.mode, target: toCheckoutTarget(workspace.ref) },
+          steer: delivery === "steer",
+          seen: seenOf(thread),
+          reopen: thread.status === "archived",
+        })
+        useDrafts.getState().clearSent(thread.id, sent)
+        dropLocalFiles(sent.attachments)
+      } catch (cause) {
+        const message =
+          cause instanceof OutboxFilesTooLargeError
+            ? m.outbox_files_too_large()
+            : m.outbox_not_saved({ message: errorMessage(cause) })
+        setErrorState({ threadId: thread.id, message })
+      } finally {
+        savingMessage.current.delete(thread.id)
+      }
+    })
+  }
+
   const send = (delivery: Delivery) => {
-    if (!canSend || savingSecrets.current.has(thread.id)) return
-    const sent = useDrafts.getState().take(thread.id)
-    const prompt = promptWithComments(promptWithQuotes(sent.text, sent.quotes), sent.comments)
+    if (!canSend || savingSecrets.current.has(thread.id) || savingMessage.current.has(thread.id)) return
+    const draft = useDrafts.getState().byThreadId[thread.id] ?? emptyDraft
+    const prompt = promptWithComments(promptWithQuotes(draft.text, draft.quotes), draft.comments)
     const question = offersSidechat ? sidechatQuestion(prompt) : null
+    const races = choosesWorkspace && draft.raceContenders.length > 0
     setError(null)
+    if (environment !== null && question === null && !races) return sendToMachine(environment, draft, prompt, delivery)
+    const sent = useDrafts.getState().take(thread.id)
     void trackSending(async () => {
       const chosen = choosesWorkspace ? sent.workspace : null
       let placed: PlacedDraft = {
@@ -266,7 +303,8 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
       }
       let { raceContenders } = sent
       try {
-        if (question !== null) await askSidechat(thread.id, question, sent.attachments)
+        placed = { ...placed, attachments: await stageLocalFiles(thread.id, sent.attachments) }
+        if (question !== null) await askSidechat(thread.id, question, placed.attachments)
         else {
           if (thread.status === "draft" && environment === null) {
             const { thread: _thread, ...draft } = placed
@@ -306,6 +344,26 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     })
   }
 
+  const attachFiles = (picked: ReadonlyArray<File>) => {
+    if (environment === null || isMachineReachable(environment)) return stage(picked.map(sourceOf))
+    if (picked.length === 0) return
+    setError(null)
+    void trackStaging(async () => {
+      try {
+        const held = useDrafts.getState().byThreadId[thread.id]?.attachments ?? []
+        const bytes = [...held.filter(isLocalFile).map((file) => file.bytes), ...picked.map((file) => file.size)]
+        if (bytes.reduce((sum, size) => sum + size, 0) > OUTBOX_MAX_FILE_BYTES)
+          return setErrorState({ threadId: thread.id, message: m.outbox_files_too_large() })
+        const files = await Promise.all(
+          picked.map(async (file) => ({ name: file.name || "pasted.png", dataUrl: await readAsDataUrl(file) })),
+        )
+        useDrafts.getState().addAttachments(thread.id, files.map(holdLocalFile))
+      } catch (cause) {
+        setErrorState({ threadId: thread.id, message: errorMessage(cause) })
+      }
+    })
+  }
+
   const stage = (sources: ReadonlyArray<Promise<StageSource> | StageSource>) => {
     if (sources.length === 0) return
     setError(null)
@@ -330,14 +388,14 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
   }
 
   const attach = () => {
-    if (inBrowser()) fileInputRef.current?.click()
+    if (inBrowser() || (environment !== null && !isMachineReachable(environment))) fileInputRef.current?.click()
     else void trackStaging(pickFiles)
   }
 
   const stagePicked = (event: ChangeEvent<HTMLInputElement>) => {
     const picked = [...(event.target.files ?? [])]
     event.target.value = ""
-    stage(picked.map(sourceOf))
+    attachFiles(picked)
   }
 
   const [pastedByThread, setPastedByThread] = useState<Readonly<Record<string, ReadonlyArray<DetectedSecret>>>>({})
@@ -391,7 +449,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     const images = [...(event.clipboardData?.files ?? [])].filter((file) => file.type.startsWith("image/"))
     if (images.length === 0) return
     event.preventDefault()
-    stage(images.map(sourceOf))
+    attachFiles(images)
   }
 
   const [draggingThreadId, setDraggingThreadId] = useState<string | null>(null)
@@ -410,7 +468,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
       const dropped = [...event.dataTransfer.files]
       if (dropped.length === 0) return
       event.preventDefault()
-      stage(dropped.map(sourceOf))
+      attachFiles(dropped)
     },
   }
 
@@ -463,6 +521,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
       <form data-composer-form onSubmit={onSubmit} className="flex max-h-[60cqh] min-h-0 shrink-0 flex-col">
         <ComposerRoot className="mx-auto flex min-h-0 max-w-3xl flex-col [--composer-edge:color-mix(in_oklab,var(--border)_60%,transparent)] has-[[data-slot=composer-bar]:focus-within]:[--composer-edge:var(--ring)]">
           <ActivityIndicator thread={thread}>
+            <OutboxBar thread={thread} onEdit={() => inputRef.current?.focus()} onError={setError} />
             <QueueBar thread={thread} onEdit={() => inputRef.current?.focus()} onError={setError} />
             <ScheduledBar thread={thread} onEdit={() => inputRef.current?.focus()} onError={setError} />
             {isPlacing && <PlacingNote />}
@@ -512,8 +571,15 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
                   <li key={attachment.id}>
                     <PendingAttachment
                       attachment={attachment}
-                      onRemove={() => useDrafts.getState().removeAttachment(thread.id, attachment.id)}
-                      onEdit={() => useImageEditor.getState().open(thread.id, attachment, environment)}
+                      onRemove={() => {
+                        useDrafts.getState().removeAttachment(thread.id, attachment.id)
+                        dropLocalFiles([attachment])
+                      }}
+                      onEdit={
+                        isLocalFile(attachment)
+                          ? undefined
+                          : () => useImageEditor.getState().open(thread.id, attachment, environment)
+                      }
                     />
                   </li>
                 ))}

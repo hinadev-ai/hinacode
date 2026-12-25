@@ -1,4 +1,5 @@
 import { Option, Schema } from "effect"
+import { clearOutbox } from "@/lib/outboxStore.ts"
 import { m } from "@/paraglide/messages.js"
 import { type Clerk, loadClerk } from "./clerk.ts"
 import { type RelayMachine, RelayMachineList } from "../../../src/shared/relayMachines.ts"
@@ -196,6 +197,7 @@ const endDevice = async (account: RelayAccount) => {
     method: "DELETE",
     headers: { Authorization: `Bearer ${account.credential}` },
   }).catch(() => undefined)
+  await clearOutbox().catch((cause: unknown) => console.error("Could not clear waiting messages", cause))
   forgetAccount()
 }
 

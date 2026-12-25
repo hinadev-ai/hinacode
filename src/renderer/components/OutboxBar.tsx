@@ -1,0 +1,152 @@
+import { toast } from "sonner"
+import { useShallow } from "zustand/react/shallow"
+import { ClockIcon, CloseIcon, PencilIcon, RefreshIcon } from "@hinacode/icons"
+import { checkoutRef, type Thread } from "../../shared/domain.ts"
+import { mayHaveArrived, needsChoice, type OutboxMessage } from "../../shared/outbox.ts"
+import { environmentName, isStale, useClouds } from "../lib/environments.ts"
+import { errorMessage } from "../lib/errorMessage.ts"
+import { holdLocalFile } from "../lib/localFiles.ts"
+import { useDebouncedValue } from "../lib/useDebouncedValue.ts"
+import { m } from "../paraglide/messages.js"
+import { useDrafts } from "../stores/drafts.ts"
+import { outbox, useOutbox } from "../stores/outbox.ts"
+import { ActivityRow } from "./ActivityRow.tsx"
+import { QueueAction } from "./QueueBar.tsx"
+
+const SHOWN_AFTER_MS = 1000
+
+const summaryOf = ({ text, attachments, files }: OutboxMessage) =>
+  text.trim() || m.queue_attachments({ count: attachments.length + files.length })
+
+const problemOf = ({ status }: OutboxMessage) => {
+  if (status.type !== "failed") return m.outbox_maybe_sent()
+  switch (status.reason) {
+    case "archived":
+      return m.outbox_archived()
+    case "reset":
+      return m.outbox_reset()
+    case "gone":
+      return m.outbox_gone()
+    case "refused":
+      return m.outbox_refused({ message: status.message })
+  }
+}
+
+const retryLabel = ({ status }: OutboxMessage) =>
+  status.type === "failed" && status.reason === "refused" ? m.outbox_retry() : m.outbox_send_anyway()
+
+const hasDraft = (threadId: string) => {
+  const draft = useDrafts.getState().byThreadId[threadId]
+  return (
+    draft !== undefined &&
+    (draft.text.trim() !== "" || draft.attachments.length + draft.comments.length + draft.quotes.length > 0)
+  )
+}
+
+const take = async (id: string) => {
+  const message = await outbox.take(id)
+  if (message !== null && mayHaveArrived(message)) toast(m.outbox_may_have_arrived())
+  return message
+}
+
+export function OutboxBar({
+  thread,
+  onEdit,
+  onError,
+}: {
+  thread: Thread
+  onEdit: () => void
+  onError: (message: string) => void
+}) {
+  const messages = useOutbox(useShallow((state) => state.messages.filter(({ threadId }) => threadId === thread.id)))
+  const sending = useOutbox((state) => state.sending)
+  const clouds = useClouds()
+  const machine = messages[0]?.machine
+  const unreachable = isStale(clouds.find((cloud) => cloud.id === machine))
+  const slow = useDebouncedValue(messages.length > 0, SHOWN_AFTER_MS)
+  const stuck = messages.some(needsChoice)
+  if (machine === undefined || !(unreachable || stuck || slow)) return null
+
+  const reporting = (work: () => Promise<unknown>) => async () => {
+    try {
+      await work()
+    } catch (cause) {
+      onError(errorMessage(cause))
+    }
+  }
+
+  const edit = async (id: string) => {
+    if (hasDraft(thread.id)) return onError(m.outbox_edit_blocked())
+    const message = await take(id)
+    if (message === null) return
+    const { text, attachments, files, workspace } = message
+    useDrafts.getState().restore(thread.id, {
+      text,
+      attachments: [...attachments, ...files.map(holdLocalFile)],
+      workspace: workspace && { mode: workspace.mode, ref: checkoutRef(workspace.target) },
+      comments: [],
+      quotes: [],
+    })
+    onEdit()
+  }
+
+  const stateOf = (message: OutboxMessage) => {
+    if (stuck) return m.outbox_blocked()
+    if (unreachable) return m.outbox_waiting({ name: environmentName(message.machine, clouds) })
+    return m.outbox_sending()
+  }
+
+  return (
+    <ul aria-label={m.outbox_label()}>
+      {messages.map((message) => {
+        const problem = needsChoice(message) ? problemOf(message) : null
+        const changeable = unreachable || !sending.has(message.id)
+        return (
+          <li key={message.id}>
+            <ActivityRow
+              actions={
+                <>
+                  {problem !== null && (
+                    <QueueAction
+                      icon={RefreshIcon}
+                      label={retryLabel(message)}
+                      action={reporting(() => outbox.retry(message.id))}
+                    />
+                  )}
+                  {changeable && (
+                    <>
+                      <QueueAction
+                        icon={PencilIcon}
+                        label={m.outbox_edit()}
+                        action={reporting(() => edit(message.id))}
+                      />
+                      <QueueAction
+                        icon={CloseIcon}
+                        label={m.outbox_remove()}
+                        action={reporting(() => take(message.id))}
+                      />
+                    </>
+                  )}
+                </>
+              }
+            >
+              <ClockIcon aria-hidden className="size-3.5 shrink-0" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-foreground" title={summaryOf(message)}>
+                  {summaryOf(message)}
+                </span>
+                {problem === null ? (
+                  <span className="block truncate">{stateOf(message)}</span>
+                ) : (
+                  <span role="alert" className="line-clamp-2 wrap-break-word text-destructive">
+                    {problem}
+                  </span>
+                )}
+              </span>
+            </ActivityRow>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
