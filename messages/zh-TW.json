@@ -4042,6 +4042,7 @@
   "sheet_tab_rename": "重新命名",
   "sheet_tab_duplicate": "建立副本",
   "sheet_tab_delete": "刪除",
+  "sheet_tab_name_taken": "已有同名工作表",
   "mobile_artifacts_sheet": "試算表",
   "mobile_artifact_untitled_sheet": "未命名試算表",
   "mobile_sheet_empty": "此試算表為空"

@@ -4106,6 +4106,7 @@
   "sheet_tab_rename": "重命名",
   "sheet_tab_duplicate": "复制",
   "sheet_tab_delete": "删除",
+  "sheet_tab_name_taken": "已有同名工作表",
   "mobile_artifacts_sheet": "表格",
   "mobile_artifact_untitled_sheet": "未命名电子表格",
   "mobile_sheet_empty": "此电子表格为空"
