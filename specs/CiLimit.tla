@@ -2,7 +2,8 @@
 (* PullRequestWatcher.ts and pullRequestWatch.ts: when failing checks wake a thread, and when they go to the user
    instead. The design is in docs/features/2026-12-25-thread-lifecycle.md.
 
-   A round is one run of the checks on one commit. A push opens a round, and so does a rerun. The first code failure in
+   A round is one run of the checks on one commit. A push opens a round, and so does a reported check that fails again
+   in a new job. The first code failure in
    a round adds one to the count, and a check that fails later in the same round is told without counting again. The
    round that brings the count to Limit goes to the user, and the thread is left alone until the count resets.
 
@@ -64,17 +65,18 @@ CheckEnds(c, r) ==
   /\ result[c] = "pending" /\ result' = [result EXCEPT ![c] = r]
   /\ UNCHANGED <<head, job, pushes, reruns, crashes, messages, heard>> /\ UNCHANGED Watch
 
-\* GitHub reruns the failed and cancelled jobs once the run is over.
-Rerun ==
-  /\ reruns < MaxReruns /\ \A c \in Checks : result[c] # "pending"
-  /\ \E c \in Checks : result[c] \in {"failed", "cancelled"}
+\* Some of the failed and cancelled jobs run again, also while a job of another workflow still runs.
+Rerun(again) ==
+  /\ reruns < MaxReruns /\ again # {}
+  /\ \A c \in again : result[c] \in {"failed", "cancelled"}
   /\ reruns' = reruns + 1
-  /\ result' = [c \in Checks |-> IF result[c] = "passed" THEN "passed" ELSE "pending"]
-  /\ job' = [c \in Checks |-> IF result[c] = "passed" THEN job[c] ELSE job[c] + 1]
-  /\ heard' = {}
+  /\ result' = [c \in Checks |-> IF c \in again THEN "pending" ELSE result[c]]
+  /\ job' = [c \in Checks |-> IF c \in again THEN job[c] + 1 ELSE job[c]]
+  /\ heard' = {h \in heard : h[1] \notin again}
   /\ UNCHANGED <<head, pushes, crashes, messages>> /\ UNCHANGED Watch
 
-\* The user writes to the thread, or presses Keep trying. A message from the coordinator does not reset.
+\* The user writes to the thread, or presses Keep trying. A reset starts a new watch generation, so a poll or wake that
+\* was under way is dropped, as PullRequests.ts updateWatch does today. A message from the coordinator does not reset.
 UserWrites ==
   /\ messages < MaxMessages /\ messages' = messages + 1
   /\ count' = 0 /\ round' = 0 /\ told' = {} /\ phase' = "rest" /\ woken' = 0 /\ fresh' = TRUE /\ heard' = {}
@@ -85,8 +87,8 @@ Crash ==
   /\ phase' = "rest"
   /\ UNCHANGED <<head, result, job, pushes, reruns, messages, count, round, told, woken, fresh, heard>>
 
-\* A new commit, or a reported check that no longer fails, means a new run began.
-Closed == round # head \/ ~(told \subseteq Failing)
+\* A new commit, or a reported check that failed again in another job, means a new round.
+Closed == round # head \/ \E f \in Failing \ told : \E t \in told : t[1] = f[1]
 Told == IF Closed THEN {} ELSE told
 News == Failing \ Told
 
@@ -110,14 +112,11 @@ Wake ==
   /\ phase' = "rest"
   /\ UNCHANGED world /\ UNCHANGED <<count, round>>
 
-\* A poll while no check fails, after a rerun began.
-PollRerun ==
-  /\ ~Today /\ phase = "rest" /\ News = {} /\ round = head /\ ~(told \subseteq Failing)
-  /\ round' = 0 /\ told' = {}
-  /\ UNCHANGED world /\ UNCHANGED <<count, phase, woken, fresh, heard>>
+Green == \A c \in Checks : result[c] = "passed"
 
 PollGreen ==
-  /\ phase = "rest" /\ \A c \in Checks : result[c] = "passed" /\ count + woken > 0
+  /\ Variant # "neverResets"
+  /\ phase = "rest" /\ Green /\ count + woken > 0
   /\ count' = 0 /\ round' = 0 /\ told' = {} /\ woken' = 0 /\ fresh' = TRUE /\ heard' = {}
   /\ UNCHANGED world /\ UNCHANGED phase
 
@@ -129,15 +128,16 @@ TodayPolls ==
   /\ UNCHANGED world /\ UNCHANGED <<count, phase, fresh>>
 
 Next ==
-  \/ Push \/ Rerun \/ UserWrites \/ Crash
+  \/ Push \/ UserWrites \/ Crash
   \/ \E c \in Checks, r \in {"failed", "cancelled", "passed"} : CheckEnds(c, r)
-  \/ PollFailure \/ Wake \/ PollRerun \/ PollGreen \/ TodayPolls
+  \/ \E again \in SUBSET Checks : Rerun(again)
+  \/ PollFailure \/ Wake \/ PollGreen \/ TodayPolls
 
 Spec == Init /\ [][Next]_vars
 
 \* The watcher keeps polling. Pushes, reruns and results may stop at any time.
 LiveSpec ==
-  /\ Spec /\ WF_vars(PollFailure) /\ WF_vars(PollRerun) /\ WF_vars(TodayPolls) /\ WF_vars(Wake)
+  /\ Spec /\ WF_vars(PollFailure) /\ WF_vars(PollGreen) /\ WF_vars(TodayPolls) /\ WF_vars(Wake)
 
 TypeOK ==
   /\ result \in [Checks -> Results] /\ count \in 0..Limit /\ round \in 0..head /\ told \subseteq Checks \X Nat
@@ -147,7 +147,10 @@ TypeOK ==
 FewWakesInARow == woken < Limit
 
 \* A job that was cancelled, for a newer push or for lack of a runner, says nothing about the code.
-OnlyFailuresCount == [][count' > count => CodeFailed]_vars
+OnlyFailuresCount == [][count' > count => CodeFailed /\ count' = count + 1]_vars
+
+\* A run that passes gives the thread its tries back.
+GreenResets == Green ~> (count = 0 \/ ~Green)
 
 \* Every failure that stays reaches the thread or the user.
 FailureIsHeard == CodeFailed ~> (NeedsUser \/ ~CodeFailed \/ Failing \subseteq heard)
