@@ -2280,11 +2280,11 @@ const make = Effect.gen(function* () {
   const requestSecret = (threadId: string, name: string, description: string) =>
     Effect.gen(function* () {
       const turn = activeTurns.get(threadId)
+      const answer = yield* Deferred.make<Option.Option<string>, AgentError>()
       if (turn === undefined || turn.isFinishing()) {
         return yield* new AgentError({ provider: "hinacode", message: "No turn is running on this thread." })
       }
       const request: SecretRequest = { id: randomUUID(), threadId, name, description }
-      const answer = yield* Deferred.make<Option.Option<string>, AgentError>()
       secretRequests.set(request.id, { request, answer })
       yield* turn.handle({ type: "secret_requested", request })
       return yield* Deferred.await(answer).pipe(Effect.onInterrupt(() => resolveSecret(request.id)))
