@@ -254,15 +254,26 @@ export const projectToolsLayer = ProjectTools.toLayer(
         : Effect.void,
     )
 
+    const outsideFolders = (caller: Thread, link: Parameters<typeof foldersToApprove>[1]) =>
+      foldersToApprove(caller, link).pipe(Effect.provideService(Projects, projects))
+
     const approveFolders = (caller: Thread, link: Parameters<typeof foldersToApprove>[1], title: string) =>
       Effect.gen(function* () {
-        const outside = yield* foldersToApprove(caller, link).pipe(Effect.provideService(Projects, projects))
-        if (outside.length === 0) return
+        const outside = yield* outsideFolders(caller, link)
+        const requireStillApproved = Effect.gen(function* () {
+          const now = yield* outsideFolders(caller, link)
+          const missed = now.filter(({ id }) => outside.every((folder) => folder.id !== id))
+          if (missed.length === 0) return
+          return yield* Effect.fail({
+            message: `${missed.map(({ name }) => name).join(", ")} was unlinked while the user was answering, so they did not approve it. Nothing was changed.`,
+          })
+        })
+        if (outside.length === 0) return requireStillApproved
         const detail = outside.map(({ name, rootPath }) => `${name} (${rootPath})`).join("\n")
         const { allowed, note } = yield* runner
           .askUser(caller.id, { title, detail })
           .pipe(Effect.mapError((error) => ({ message: `${error.message} Nothing was changed.` })))
-        if (allowed) return
+        if (allowed) return requireStillApproved
         return yield* Effect.fail({
           message: `The user declined to link ${outside.map(({ name }) => name).join(", ")}${note === undefined ? "." : ` and said: ${note}`} Nothing was changed. Do not try again unless they ask.`,
         })
@@ -343,7 +354,7 @@ export const projectToolsLayer = ProjectTools.toLayer(
           })
 
           yield* checked
-          yield* approveFolders(
+          const requireStillApproved = yield* approveFolders(
             caller,
             { folderIds },
             `Create the project "${name}" with folders this thread does not work in`,
@@ -351,6 +362,7 @@ export const projectToolsLayer = ProjectTools.toLayer(
 
           return yield* Effect.gen(function* () {
             const byId = yield* checked
+            yield* requireStillApproved
             const { accessMode: callerMode } = yield* threads.get(caller.id)
             const accessMode = narrowerAccess(callerMode, (yield* settings.get).defaultAccessMode)
             const project = yield* bots.create({
@@ -404,10 +416,16 @@ export const projectToolsLayer = ProjectTools.toLayer(
           })
 
           const { target } = yield* checked
-          yield* approveFolders(caller, { folderIds, targetId }, `Add folders to the project "${target.name}"`)
+          const requireStillApproved = yield* approveFolders(
+            caller,
+            { folderIds, targetId },
+            `Add folders to the project "${target.name}"`,
+          )
 
           return yield* Effect.gen(function* () {
-            const { byId, target: current } = yield* checked
+            const { byId } = yield* checked
+            yield* requireStillApproved
+            const current = yield* projects.get(targetId)
             const added = folderIds.filter((id) => !current.folderIds.includes(id))
             const project =
               added.length === 0

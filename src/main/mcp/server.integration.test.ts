@@ -2240,6 +2240,29 @@ layer(testLayer)("bot workers", (it) => {
     }),
   )
 
+  it.effect("a folder the user unlinks while answering is not linked by that answer", () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects.Projects
+      const removed = yield* seededFolder("removed")
+      const other = yield* seededFolder("other")
+      const bot = yield* seedBot
+      yield* projects.update({ id: bot.projectId, folderIds: [removed] })
+      yield* AgentRunner.use((runner) => runner.send(bot.threadId, "Wait", []))
+      const call = yield* Effect.forkChild(
+        callFrom(bot.threadId, "create_project", { name: "Unlinked", folders: [removed, other] }),
+      )
+      const request = yield* askedOn(bot.threadId)
+      expect(request.detail).not.toContain("removed")
+      yield* projects.update({ id: bot.projectId, folderIds: [] })
+      yield* answerAs(request.id, "allow")
+      const refused = yield* Fiber.join(call)
+      expect(refused.isError).toBe(true)
+      expect(refused.text).toContain("removed was unlinked while the user was answering")
+      expect(yield* projectNames).not.toContain("Unlinked")
+      yield* interruptTurn(bot.threadId)
+    }),
+  )
+
   it.effect("a supervised thread asks once: about the folders when they are outside, else about the call", () =>
     Effect.gen(function* () {
       const own = yield* seededFolder("own")
@@ -2401,7 +2424,17 @@ layer(testLayer)("bot workers", (it) => {
         expect((yield* Fiber.join(allowed)).isError).toBe(false)
         expect(yield* linkedTo(bot.projectId)).toEqual([kept, meanwhile, other].toSorted())
 
+        yield* projects.update({ id: bot.projectId, folderIds: [kept, meanwhile] })
+        const unlinked = yield* Effect.forkChild(
+          callFrom(caller, "add_project_folders", { projectId: bot.projectId, folders: [meanwhile, other] }),
+        )
+        const second = yield* askedOn(caller)
+        expect(second.detail).not.toContain("meanwhile")
         yield* projects.update({ id: bot.projectId, folderIds: [kept] })
+        yield* answerAs(second.id, "allow")
+        expect((yield* Fiber.join(unlinked)).text).toContain("meanwhile was unlinked while the user was answering")
+        expect(yield* linkedTo(bot.projectId)).toEqual([kept])
+
         const stopped = yield* Effect.forkChild(callFrom(caller, "add_project_folders", args))
         yield* askedOn(caller)
         yield* interruptTurn(caller)
