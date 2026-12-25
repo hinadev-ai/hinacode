@@ -1,4 +1,5 @@
 import type { Thread } from "@shared/domain.ts"
+import type { ReactNode } from "react"
 import { Pressable, StyleSheet, Text, View } from "react-native"
 import { Icon } from "@/components/icon"
 import { RunningRail } from "@/components/running-rail"
@@ -9,17 +10,22 @@ import { useNow } from "@/hooks/use-now"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
 import { answeredOnHome, doneToday, type HomeGroups } from "@/lib/home-groups"
+import type { ProjectPlaces } from "@/lib/project-threads"
 import { type RowSignals, rowStatus } from "@/lib/row-reason"
 
 export function HomeOverview({
   threads,
   groups,
   signals,
+  places,
+  projects,
   onShowWaiting,
 }: {
   threads: readonly Thread[]
   groups: HomeGroups
   signals: RowSignals
+  places: ProjectPlaces
+  projects: ReactNode
   onShowWaiting: () => void
 }) {
   const now = useNow(30_000, { signal: useActiveSignal() })
@@ -27,6 +33,7 @@ export function HomeOverview({
     const { reason } = rowStatus(thread, signals)
     return reason !== null && answeredOnHome(thread, signals) ? [{ thread, reason }] : []
   })
+  const loose = groups.running.filter(({ id }) => !places.has(id))
   return (
     <>
       <DaySummary
@@ -35,8 +42,9 @@ export function HomeOverview({
         done={doneToday(threads, groups.needsYou, now)}
         onShowWaiting={onShowWaiting}
       />
+      {projects}
       {cards.length > 0 && <WaitingSection waiting={cards} />}
-      {groups.running.length > 0 && <RunningRail threads={groups.running} />}
+      {loose.length > 0 && <RunningRail threads={loose} />}
     </>
   )
 }

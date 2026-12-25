@@ -16,14 +16,17 @@ const TAB_SLOP = { top: (HIT - TAB_HEIGHT) / 2, bottom: (HIT - TAB_HEIGHT) / 2 }
 
 export function ThreadControlBar({
   tab,
+  inProject,
   onSelect,
 }: {
   tab: ThreadTab
+  inProject: boolean
   onSelect: (tab: ThreadTab) => void
 }) {
   const theme = useTheme()
   const reduced = useReducedMotion()
-  const index = barTabs.findIndex((item) => item.value === tab)
+  const tabs = barTabs(inProject)
+  const index = tabs.findIndex((item) => item.value === tab)
   return (
     <View style={styles.wrap}>
       <View
@@ -49,7 +52,7 @@ export function ThreadControlBar({
               },
             ]}
           />
-          {barTabs.map((item) => {
+          {tabs.map((item) => {
             const selected = item.value === tab
             return (
               <Pressable

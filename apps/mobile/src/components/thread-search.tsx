@@ -14,6 +14,7 @@ import { cssEase, duration } from "@/constants/motion"
 import { HIT, type Palette, radius } from "@/constants/theme"
 import { threadStatusLabel } from "@/constants/thread-status"
 import { useNow } from "@/hooks/use-now"
+import { useProjectOfThread } from "@/hooks/use-project-of-thread"
 import { useThreadFilter } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
 import { request, type RpcError } from "@/lib/connection"
@@ -24,6 +25,7 @@ import { selectionTap } from "@/lib/haptics"
 import { matchParts } from "@/lib/match-parts"
 import { hitPreview } from "@/lib/message-preview"
 import { openThread } from "@/lib/navigation"
+import { placeLabel, projectPlaces } from "@/lib/project-threads"
 import { familyOf, beforeFirstHandshake } from "@/lib/remote"
 import { relativeTime } from "@/lib/relative-time"
 import { hitsWithinFilter, withinFilter } from "@/lib/thread-filter"
@@ -138,12 +140,14 @@ export function SearchResults({
   const projects = useThreads((state) => state.projects)
   const byId = useThreads((state) => state.byId)
   const filter = useThreadFilter()
-  const listed = withinFilter(filter, projects, listedThreads(byId))
+  const all = listedThreads(byId)
+  const places = projectPlaces(projects, all)
+  const listed = withinFilter(filter, projects, all, places)
   const threads =
-    scope === "messages" ? [] : matchThreads(listed.threads, listed.projects, query).slice(0, THREAD_LIMIT)
+    scope === "messages" ? [] : matchThreads(listed.threads, projects, query, places).slice(0, THREAD_LIMIT)
   const search = useMessageSearch(scope === "threads" ? "" : query)
   const messages =
-    search.state === "done" ? { ...search, hits: hitsWithinFilter(filter, projects, search.hits) } : search
+    search.state === "done" ? { ...search, hits: hitsWithinFilter(filter, projects, search.hits, places) } : search
   const hits = messages.state === "done" ? messages.hits : []
   const empty = threads.length === 0 && hits.length === 0 && messages.state !== "loading"
 
@@ -216,7 +220,9 @@ const dotColor = (theme: Palette, status: Thread["status"]) =>
 function ThreadHitRow({ thread, query }: { thread: Thread; query: string }) {
   const theme = useTheme()
   const now = useNow()
-  const project = useThreads((state) => state.projects.find((entry) => entry.id === thread.projectId)?.name)
+  const folder = useThreads((state) => state.projects.find((entry) => entry.id === thread.projectId)?.name)
+  const owner = useProjectOfThread(thread)
+  const project = placeLabel(thread, owner, folder)
   const title = thread.title || copy("mobile_home_untitled")
   const status =
     thread.status === "awaiting_approval" || thread.status === "running"
