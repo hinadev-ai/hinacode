@@ -437,7 +437,7 @@ describe("PullRequestWatcher CI limit", () => {
 
     it.effect("does not repeat a failure that an older version already told", () =>
       Effect.gen(function* () {
-        const { threadId, url } = yield* watchedThread("upgraded", (u) => failsOn(u, "one", ["test", 1]))
+        const { threadId } = yield* watchedThread("upgraded", (u) => failsOn(u, "one", ["test", 1]))
         yield* sweep
         const link = (yield* linkOf(threadId))!
         const { ci: _, ...old } = link.watch!
