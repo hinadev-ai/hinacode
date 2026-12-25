@@ -1759,6 +1759,80 @@ it("cancels a start at once while background work is still stopping, and leaves 
   })
 })
 
+it("keeps the next message queued when Stop lands while a finished turn picks it", async () => {
+  await withPreparingThread(async (probe) => {
+    const { runner, threads, thread, release, waiting, turns, stops, reportSubagent, holdSubagentStop } = probe
+    reportSubagent(survey("running"))
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.subagents(thread.id))).toHaveLength(1))
+    const letSubagentStop = holdSubagentStop()
+    const sending = Effect.runPromise(runner.send(thread.id, "accepted input", []))
+    await waiting
+    await Effect.runPromise(runner.queue(thread.id, "waits for Stop", []))
+    const pick = probe.pauseNextPick()
+    release()
+    await sending
+    await pick.reached
+    const stopping = Effect.runPromise(runner.stop(thread.id))
+    await vi.waitFor(() => expect(stops).toHaveLength(1))
+    pick.resume()
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.isBusy(thread.id))).toBe(false))
+    letSubagentStop()
+    await stopping
+    expect(turns).toHaveLength(1)
+    expect((await Effect.runPromise(threads.get(thread.id))).queue).toMatchObject([{ text: "waits for Stop" }])
+  })
+})
+
+it("interrupts a turn the agent opens by itself while Stop still waits for background work", async () => {
+  await withPreparingThread(async (probe) => {
+    const { runner, threads, thread, release, stops, calls, reportSubagent, holdSubagentStop, hitLimit, wake } = probe
+    release()
+    await Effect.runPromise(runner.send(thread.id, "accepted input", []))
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.isBusy(thread.id))).toBe(false))
+    const sessionId = (await Effect.runPromise(threads.get(thread.id))).providerSessionId!
+    await Effect.runPromise(runner.send(thread.id, "needs approval, then hits its limit", []))
+    reportSubagent(survey("running"))
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.subagents(thread.id))).toHaveLength(1))
+    const letSubagentStop = holdSubagentStop()
+    const stopping = Effect.runPromise(runner.interrupt(thread.id))
+    await vi.waitFor(() => expect(stops).toHaveLength(1))
+    hitLimit()
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.isBusy(thread.id))).toBe(false))
+    void wake("claude", sessionId)
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.isBusy(thread.id))).toBe(true))
+    letSubagentStop()
+    await stopping
+    expect(calls).toContainEqual({ provider: "claude", call: "interrupt" })
+  })
+})
+
+it("stops only the background work that ran when Stop was pressed", async () => {
+  await withPreparingThread(async (probe) => {
+    const { runner, thread, release, waiting, stops, calls, reportSubagent, holdSubagentStop, setBackgroundTasks } =
+      probe
+    reportSubagent(survey("running"))
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.subagents(thread.id))).toHaveLength(1))
+    const letSubagentStop = holdSubagentStop()
+    const sending = Effect.runPromiseExit(runner.send(thread.id, "accepted input", []))
+    await waiting
+    const stopping = Effect.runPromise(runner.interrupt(thread.id))
+    await vi.waitFor(() => expect(stops).toHaveLength(1))
+    release()
+    await sending
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    const startedAt = "2026-11-03T00:00:00.000Z"
+    setBackgroundTasks([
+      { id: "monitor", kind: "other", label: "Watch the log", startedAt },
+      { id: "wakeup", kind: "wakeup", label: "Check CI", startedAt, firesAt: "2026-11-03T00:20:00.000Z" },
+    ])
+    await vi.waitFor(async () => expect(await Effect.runPromise(runner.backgroundTasks(thread.id))).toHaveLength(2))
+    letSubagentStop()
+    await stopping
+    expect(stops).toEqual(["subagent:native-1"])
+    expect(calls).not.toContainEqual({ provider: "claude", call: "interrupt" })
+  })
+})
+
 it("holds the queue through a turn the agent opens after Stop, and lifts the Stop once the user writes", async () => {
   await withPreparingThread(async ({ runner, threads, thread, release, turns, wake }) => {
     release()

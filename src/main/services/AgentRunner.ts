@@ -1238,7 +1238,8 @@ const make = Effect.gen(function* () {
       }
       if (state.outcome !== "completed" || (yield* Deferred.isDone(stop))) return
       if (isStopped(yield* threads.get(thread.id))) return
-      next = yield* nextQueued(thread.id)
+      const picked = yield* nextQueued(thread.id)
+      if (!Deferred.isDoneUnsafe(stop)) next = picked
     }).pipe(
       Effect.catch((error) => Effect.logError("failed to finish turn", error)),
       Effect.ensuring(
@@ -2487,10 +2488,10 @@ const make = Effect.gen(function* () {
   const stopSubagentsAndTasks = (threadId: string, stops: (task: BackgroundTask) => boolean) =>
     Effect.gen(function* () {
       const running = listSubagents(threadId).filter((subagent) => subagent.status === "running")
+      const tasks = (backgroundTasks.get(threadId) ?? []).filter((task) => task.kind !== "wakeup" && stops(task))
       yield* Effect.forEach(running, (subagent) => stopSubagent(threadId, subagent.id).pipe(Effect.ignore), {
         discard: true,
       })
-      const tasks = (backgroundTasks.get(threadId) ?? []).filter((task) => task.kind !== "wakeup" && stops(task))
       yield* Effect.forEach(tasks, (task) => stopBackgroundTask(threadId, task.id).pipe(Effect.ignore), {
         discard: true,
       })
@@ -2498,8 +2499,9 @@ const make = Effect.gen(function* () {
 
   const stopBackgroundWork = (threadId: string) =>
     Effect.gen(function* () {
+      const pendingWakeup = hasPendingWakeup(threadId)
       yield* stopSubagentsAndTasks(threadId, (task) => task.kind !== "shell")
-      if (hasPendingWakeup(threadId)) yield* Effect.forkIn(closeSessionAfterTurn(threadId), scope)
+      if (pendingWakeup) yield* Effect.forkIn(closeSessionAfterTurn(threadId), scope)
     })
 
   const release = <A, E>(threadId: string, whileIdle: Effect.Effect<A, E>) =>
@@ -2516,6 +2518,12 @@ const make = Effect.gen(function* () {
       }).pipe(exclusive(threadId))
     })
 
+  const staysStopped = (threadId: string) =>
+    threads.get(threadId).pipe(
+      Effect.map(isStopped),
+      Effect.orElseSucceed(() => false),
+    )
+
   const interrupt = (threadId: string, by = "user") =>
     Effect.gen(function* () {
       const press = { by, at: Date.parse(yield* nowIso) }
@@ -2531,7 +2539,10 @@ const make = Effect.gen(function* () {
       yield* stopBackgroundWork(threadId)
       const pressedStop = running?.stop ?? starting?.stop
       const turn = activeTurns.get(threadId)
-      if (turn !== undefined && (pressedStop === undefined || turn.stop === pressedStop)) return yield* turn.interrupt()
+      if (turn !== undefined) {
+        const isPressed = pressedStop === undefined || turn.stop === pressedStop || (yield* staysStopped(threadId))
+        return isPressed ? yield* turn.interrupt() : undefined
+      }
       if (pressedStop !== undefined) return
       const pending = pendingSends.get(threadId)
       if (pending !== undefined) yield* Deferred.succeed(pending.stop, undefined)
