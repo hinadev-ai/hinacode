@@ -67,6 +67,10 @@ export interface ForwardedCall {
   readonly payload: unknown
 }
 
+export interface AskedCall extends ForwardedCall {
+  readonly machine?: string | undefined
+}
+
 export interface KeptCall extends ForwardedCall {
   readonly optional?: true
 }
@@ -114,7 +118,7 @@ export class Environments extends Context.Service<
     readonly gather: (call: ForwardedCall) => Effect.Effect<ReadonlyArray<unknown>>
     readonly directAddress: (id: string) => Effect.Effect<string | null>
     readonly owner: (entity: Entity, id: string) => string | undefined
-    readonly answerAsks: (answer: (call: ForwardedCall) => Effect.Effect<RpcEnvelope<unknown>>) => Effect.Effect<void>
+    readonly answerAsks: (answer: (call: AskedCall) => Effect.Effect<RpcEnvelope<unknown>>) => Effect.Effect<void>
     readonly hook: (hooks: CloudHooks) => Effect.Effect<void>
     readonly onPush: (listener: (environmentId: string, event: PushEvent) => Effect.Effect<void>) => Effect.Effect<void>
   }
@@ -543,7 +547,7 @@ const make = Effect.gen(function* () {
   const clouds = new Map<string, Cloud>()
   const relayMachines = new Map<string, RelayMachine>()
   let nextCallId = 1
-  let answer: (call: ForwardedCall) => Effect.Effect<RpcEnvelope<unknown>> = () => Effect.succeed(notAnswering)
+  let answer: (call: AskedCall) => Effect.Effect<RpcEnvelope<unknown>> = () => Effect.succeed(notAnswering)
   let hooks: CloudHooks = { pushed: () => Effect.void, answered: () => Effect.void, offlineMutation: () => Effect.void }
   const pushListeners: Array<(environmentId: string, event: PushEvent) => Effect.Effect<void>> = []
   const now = () => clock.currentTimeMillisUnsafe()
@@ -741,7 +745,7 @@ const make = Effect.gen(function* () {
         cloud.live = live
         cloud.power = null
         if (cloud.hasKeptAnswers) runFork(dropKeptAnswers(cloud))
-        if (frame.features?.includes("asks")) link.send({ type: "hub" })
+        if (frame.features?.includes("asks")) link.send({ type: "hub", deliversFiles: true })
         for (const call of cloud.outbox.values()) {
           pauseOfflineTimer(call)
           if (call.priorOfflineMs >= OFFLINE_LIMIT_MS) expire(cloud, call)
@@ -811,7 +815,7 @@ const make = Effect.gen(function* () {
                   return runFork(windows.send(stampPush(frame.event, id)))
                 case "ask":
                   return runFork(
-                    answer({ method: frame.method, payload: frame.payload }).pipe(
+                    answer({ method: frame.method, payload: frame.payload, machine: frame.machine }).pipe(
                       Effect.map((envelope) => link.send({ type: "answer", id: frame.id, envelope })),
                     ),
                   )

@@ -67,9 +67,11 @@ describe("publishedTitle", () => {
 })
 
 describe("sessionDecision", () => {
-  test("never grants run_script for the session under any provider's name, so each script is approved", () => {
-    for (const name of ["mcp__hinacode__run_script", "hinacode_run_script", "hinacode/run_script", "run_script"]) {
-      expect(sessionDecision(name, "allow_for_session")).toBe("allow")
+  test("never grants run_script or send_files for the session under any provider's name", () => {
+    for (const tool of ["run_script", "send_files"]) {
+      for (const name of [`mcp__hinacode__${tool}`, `hinacode_${tool}`, `hinacode/${tool}`, tool]) {
+        expect(sessionDecision(name, "allow_for_session")).toBe("allow")
+      }
     }
     expect(sessionDecision("mcp__hinacode__list_threads", "allow_for_session")).toBe("allow_for_session")
     expect(sessionDecision("mcp__hinacode__run_script", "deny")).toBe("deny")

@@ -7,6 +7,8 @@ import { callPromise } from "../lib/rpc.ts"
 import { dismissThreadNotification } from "../lib/threadNotifications.ts"
 import { useThreads } from "../stores/threads.ts"
 import { CloseTabsDialog } from "./sidePanel/CloseTabsDialog.tsx"
+import { useFileTransferNotices } from "./FileTransferNotices.tsx"
+import { SendFilesDialog } from "./SendFilesDialog.tsx"
 import { SnoozeDialog } from "./SnoozeDialog.tsx"
 
 function useStayOnThread(threadId: string) {
@@ -29,6 +31,7 @@ function useStayOnThread(threadId: string) {
 export function ThreadWindowShell({ threadId }: { threadId: string }) {
   useKeybindings()
   useStayOnThread(threadId)
+  useFileTransferNotices({ all: false })
   const thread = useThreads((state) => state.byId[threadId])
   useEffect(() => {
     dismissThreadNotification(threadId)
@@ -54,6 +57,7 @@ export function ThreadWindowShell({ threadId }: { threadId: string }) {
         <Outlet />
       </main>
       <SnoozeDialog />
+      <SendFilesDialog />
       <CloseTabsDialog />
     </div>
   )
