@@ -24,6 +24,7 @@ import { AgentRunner } from "./AgentRunner.ts"
 import { Attachments } from "./Attachments.ts"
 import { Events, PushBroadcast, WindowPush } from "./Events.ts"
 import { Messages } from "./Messages.ts"
+import { Placement } from "./sandboxes/Placement.ts"
 import { Threads } from "./Threads.ts"
 
 const base = mkdtempSync(join(tmpdir(), "kk-deliveries-"))
@@ -43,7 +44,7 @@ const provider = (id: AgentProvider["id"]): AgentProvider => ({
   steer: () => Effect.succeed(true),
   interrupt: () => Effect.void,
   respondApproval: () => Effect.succeed(false),
-  respondQuestion: () => Effect.void,
+  respondQuestion: () => Effect.succeed(true),
   setAccessMode: () => Effect.void,
 })
 
@@ -106,6 +107,24 @@ layer(appAt(join(base, "hinacode.sqlite")), { excludeTestServices: true })("thre
       expect([...answers, yield* deliver(message)]).toEqual(["accepted", "accepted", "accepted"])
       yield* untilIdle(threadId)
       expect(yield* prompts(threadId)).toEqual(["Add a test"])
+    }),
+  )
+
+  it.effect("warns about low memory before the first turn only", () =>
+    Effect.gen(function* () {
+      const threadId = yield* newThread
+      const availableBytes = 3 * 1024 ** 3
+      const spy = vi.spyOn(yield* Placement, "lowMemoryAtSend").mockReturnValue(Effect.succeed(availableBytes))
+      yield* Effect.gen(function* () {
+        yield* deliver({ id: "memory-1", threadId, text: "First" })
+        yield* untilIdle(threadId)
+        yield* deliver({ id: "memory-2", threadId, text: "Second" })
+        yield* untilIdle(threadId)
+      }).pipe(Effect.ensuring(Effect.sync(() => spy.mockRestore())))
+      const parts = (yield* Messages.use((messages) => messages.list(threadId))).flatMap((message) => message.parts)
+      expect(parts.flatMap((part) => (part.type === "text" && part.lowMemory ? [part.lowMemory] : []))).toEqual([
+        { availableBytes },
+      ])
     }),
   )
 

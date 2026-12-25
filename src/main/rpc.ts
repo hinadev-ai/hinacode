@@ -223,6 +223,13 @@ const rememberWorkspaceMode = (threadId: string, mode: WorkspaceChoice["mode"]) 
       : Effect.void
   })
 
+const warnBeforeFirstTurn = (thread: Thread) =>
+  Effect.gen(function* () {
+    if (thread.sideOf !== null || (yield* Threads.use((threads) => threads.started(thread.id)))) return
+    const lowMemory = yield* Placement.use((placement) => placement.lowMemoryAtSend(thread))
+    yield* AgentRunner.use((runner) => runner.warnLowMemory(thread.id, lowMemory))
+  })
+
 const knownRoot = (root: string) =>
   Effect.gen(function* () {
     const projects = yield* Projects.use((service) => service.list)
@@ -263,7 +270,7 @@ const prepareSend = (threadId: string, workspace: WorkspaceChoice | undefined) =
   Effect.gen(function* () {
     const remember = yield* rememberWorkspaceMode(threadId, workspace?.mode ?? "local")
     const current = yield* Threads.use((threads) => threads.get(threadId))
-    yield* Placement.use((placement) => placement.admitDraft(current))
+    yield* warnBeforeFirstTurn(current)
     yield* reopen(current)
     return remember
   })
@@ -378,7 +385,6 @@ const handlers: Handlers = {
     projectBrief,
   }) =>
     Effect.gen(function* () {
-      yield* Placement.use((placement) => placement.requireMemory(projectId))
       const provider = chosenProvider ?? (yield* newThreadProvider)
       const defaults =
         model === undefined ? yield* newThreadOptions(provider) : { model, effort: undefined, fastMode: undefined }
@@ -488,9 +494,7 @@ const handlers: Handlers = {
   "threads.reset": ({ threadId }) => AgentRunner.use((runner) => runner.reset(threadId)),
   "threads.race": (input) =>
     Threads.use((threads) => threads.get(input.threadId)).pipe(
-      Effect.flatMap((thread) =>
-        Placement.use((placement) => placement.admitDraft(thread, 1 + input.contenders.length)),
-      ),
+      Effect.flatMap(warnBeforeFirstTurn),
       Effect.andThen(AgentRunner.use((runner) => runner.race(input))),
     ),
   "threads.pickRaceWinner": ({ threadId }) => AgentRunner.use((runner) => runner.pickRaceWinner(threadId)),
@@ -695,7 +699,10 @@ const handlers: Handlers = {
   "threads.deliver": (input) => Deliveries.use((deliveries) => deliveries.once(input, acceptMessage(input))),
   "threads.place": (input) => Placement.use((placement) => placement.place(input)),
   "threads.steer": ({ threadId, text, attachments = [] }) =>
-    AgentRunner.use((runner) => runner.steer(threadId, text, attachments)),
+    Threads.use((threads) => threads.get(threadId)).pipe(
+      Effect.flatMap(warnBeforeFirstTurn),
+      Effect.andThen(AgentRunner.use((runner) => runner.steer(threadId, text, attachments))),
+    ),
   "threads.queue": ({ threadId, text, attachments = [] }) =>
     AgentRunner.use((runner) => runner.queue(threadId, text, attachments)),
   "threads.unqueue": ({ threadId, id }) => AgentRunner.use((runner) => runner.unqueue(threadId, id)),
@@ -710,7 +717,9 @@ const handlers: Handlers = {
   "approvals.respond": ({ requestId, decision, note }) =>
     AgentRunner.use((runner) => runner.respondApproval(requestId, decision, note)),
   "questions.respond": ({ requestId, answers }) =>
-    AgentRunner.use((runner) => runner.respondQuestion(requestId, answers)),
+    AgentRunner.use((runner) => runner.respondQuestion(requestId, answers)).pipe(
+      Effect.map((delivered) => (delivered ? undefined : ("stale" as const))),
+    ),
   "secrets.respond": ({ requestId, value }) => AgentRunner.use((runner) => runner.respondSecret(requestId, value)),
   "secrets.attach": ({ threadId, name, value }) =>
     AgentRunner.use((runner) => runner.saveSecret(threadId, name, value)),

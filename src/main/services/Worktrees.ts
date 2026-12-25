@@ -12,6 +12,7 @@ import {
   Layer,
   Option,
   type PlatformError,
+  Schedule,
   Schema,
   Semaphore,
   Stream,
@@ -40,10 +41,11 @@ import {
   persistence,
   RootBusyError,
   WorktreeBusyError,
+  WorktreesChangingError,
   WorktreeUnreachableError,
 } from "./errors.ts"
 import { Events } from "./Events.ts"
-import { type CommandError, Git, LONG_TIMEOUT } from "./Git.ts"
+import { CommandError, Git, LONG_TIMEOUT } from "./Git.ts"
 import type { PullRequestHead } from "./GitHub.ts"
 import { stopListenersIn } from "./Ports.ts"
 import { SourceControl, type SourceControlError } from "./SourceControl.ts"
@@ -83,6 +85,7 @@ const GIT_BASH_MISSING =
   "Setup scripts on Windows run in Git Bash, which comes with Git for Windows. Install it from https://git-scm.com, then try again."
 
 type Failure = PersistenceError | NotFoundError | CommandError
+type CheckoutFailure = Failure | WorktreesChangingError
 
 export class Worktrees extends Context.Service<
   Worktrees,
@@ -91,9 +94,12 @@ export class Worktrees extends Context.Service<
     readonly checkouts: Effect.Effect<ReadonlyArray<WorktreeCheckout>, PersistenceError>
     readonly checkoutState: (id: string) => Effect.Effect<CheckoutState, Failure | PlatformError.PlatformError>
     readonly get: (id: string) => Effect.Effect<Worktree, PersistenceError | NotFoundError>
-    readonly create: (input: CreateWorktree) => Effect.Effect<Worktree, Failure>
-    readonly createFromPullRequest: (projectId: string, head: PullRequestHead) => Effect.Effect<Worktree, Failure>
-    readonly restore: (id: string) => Effect.Effect<Worktree, Failure | BranchTakenError>
+    readonly create: (input: CreateWorktree) => Effect.Effect<Worktree, CheckoutFailure>
+    readonly createFromPullRequest: (
+      projectId: string,
+      head: PullRequestHead,
+    ) => Effect.Effect<Worktree, CheckoutFailure>
+    readonly restore: (id: string) => Effect.Effect<Worktree, CheckoutFailure | BranchTakenError>
     readonly headOf: (id: string) => Effect.Effect<string | null, PersistenceError | NotFoundError>
     readonly fetchCommit: (
       projectId: string,
@@ -104,12 +110,12 @@ export class Worktrees extends Context.Service<
       projectId: string,
       ref: string,
       owner: string,
-    ) => Effect.Effect<Worktree | null, Failure | RootBusyError | WorktreeUnreachableError>
+    ) => Effect.Effect<Worktree | null, CheckoutFailure | RootBusyError | WorktreeUnreachableError>
     readonly checkoutPullRequest: (
       projectId: string,
       head: PullRequestHead,
       owner: string,
-    ) => Effect.Effect<Worktree | null, Failure | RootBusyError | WorktreeUnreachableError>
+    ) => Effect.Effect<Worktree | null, CheckoutFailure | RootBusyError | WorktreeUnreachableError>
     readonly remove: (
       id: string,
       deleteBranch: DeleteBranch,
@@ -129,7 +135,7 @@ export class Worktrees extends Context.Service<
     ) => Effect.Effect<PullRequest | null, PersistenceError | NotFoundError | SourceControlError | Schema.SchemaError>
     readonly currentBranch: (projectId: string) => Effect.Effect<string, Failure>
     readonly branches: (projectId: string) => Effect.Effect<ReadonlyArray<string>, Failure>
-    readonly takenBranches: (projectId: string) => Effect.Effect<ReadonlyArray<string>, Failure>
+    readonly takenBranches: (projectId: string) => Effect.Effect<ReadonlyArray<string>, CheckoutFailure>
     readonly defaultBranch: (projectId: string) => Effect.Effect<string, PersistenceError | NotFoundError>
     readonly fetch: (projectId: string) => Effect.Effect<number, Failure>
     readonly whenPrepared: (id: string) => Effect.Effect<Worktree, PersistenceError | NotFoundError>
@@ -150,6 +156,26 @@ export const forkPullRequestBranch = (number: number) => `hinacode/pr-${number}`
 const HEADS = "refs/heads/"
 
 const ENGLISH = { LC_ALL: "C" }
+
+const RECORD_GONE =
+  /^fatal: (?:Invalid path|failed to read|could not create directory of) '?(?:.*\/)?worktrees(?:\/[^/]+){0,2}'?: No such file or directory\s*$/m
+// FIXME: git reports an empty `commondir` with the error left from an earlier call, so these are ones that reading a file cannot cause
+const RECORD_HALF_WRITTEN =
+  /^fatal: failed to read (?:.*\/)?worktrees\/[^/]+\/commondir: (?:Success|No error|Undefined error: 0|Numerical result out of range|Result too large|Inappropriate ioctl for device)\s*$/m
+
+const isRecordChanged = (error: unknown): error is CommandError =>
+  error instanceof CommandError && (RECORD_GONE.test(error.stderr) || RECORD_HALF_WRITTEN.test(error.stderr))
+
+// FIXME: git reads the records of all worktrees and stops when another git is adding or removing one of them
+const besideWorktreeChanges = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.retry({ while: isRecordChanged, schedule: Schedule.exponential("10 millis"), times: 6 }),
+    Effect.catchIf(isRecordChanged, (error) =>
+      Effect.logWarning("git worktree records kept changing", error).pipe(
+        Effect.andThen(Effect.fail(new WorktreesChangingError())),
+      ),
+    ),
+  )
 
 const refusedFor = (error: CommandError) => {
   const path = /(?:used by worktree|checked out) at '(.+)'/.exec(error.stderr)?.[1]
@@ -267,7 +293,9 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
     )
 
   const registeredCheckouts = (rootPath: string) =>
-    git.run(rootPath, ["worktree", "list", "--porcelain", "-z"]).pipe(Effect.map(parseCheckouts))
+    git
+      .run(rootPath, ["worktree", "list", "--porcelain", "-z"], { env: ENGLISH })
+      .pipe(besideWorktreeChanges, Effect.map(parseCheckouts))
 
   const branchExists = (rootPath: string, branch: string) =>
     git
@@ -434,6 +462,12 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       return ["worktree", "add", "--no-track", "-b", branch, path, baseRef]
     })
 
+  const addWorktree = (rootPath: string, path: string, source: CreateWorktree) =>
+    worktreeAddArgs(rootPath, path, source).pipe(
+      Effect.flatMap((args) => git.run(rootPath, args, { timeout: LONG_TIMEOUT, env: ENGLISH })),
+      besideWorktreeChanges,
+    )
+
   const checkoutsOf = (rootPath: string) =>
     Effect.gen(function* () {
       const { worktreeRoot } = yield* settings.get
@@ -454,10 +488,7 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       const path = checkout._tag === "orphan" ? checkout.path : checkoutPath(checkouts, branch, id)
       if (checkout._tag !== "orphan") {
         const startPoint = checkout._tag === "taken" ? (input.startPoint ?? input.branch) : input.startPoint
-        yield* git.run(rootPath, yield* worktreeAddArgs(rootPath, path, { ...input, branch, startPoint }), {
-          timeout: LONG_TIMEOUT,
-          env: ENGLISH,
-        })
+        yield* addWorktree(rootPath, path, { ...input, branch, startPoint })
         if (input.workingTree !== undefined) {
           yield* git.run(path, ["read-tree", "-m", "-u", "HEAD", input.workingTree], { timeout: LONG_TIMEOUT })
           yield* git.run(path, ["reset", "--quiet"])
@@ -515,7 +546,7 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       const isCheckedOut = (yield* holderOf(rootPath, worktree)) !== undefined
       if (!isCheckedOut && (yield* contains(ref, head))) return branch
       if (isCheckedOut || !(yield* contains(head, ref))) return forkedBranch(worktree)
-      yield* git.run(rootPath, ["branch", "--force", branch, head], { env: ENGLISH })
+      yield* git.run(rootPath, ["branch", "--force", branch, head], { env: ENGLISH }).pipe(besideWorktreeChanges)
       return branch
     })
 
@@ -529,10 +560,7 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       const rootPath = yield* resolve(project.rootPath)
       yield* git.run(rootPath, ["worktree", "prune"])
       const add = (source: CreateWorktree) =>
-        worktreeAddArgs(rootPath, worktree.path, source).pipe(
-          Effect.flatMap((args) => git.run(rootPath, args, { timeout: LONG_TIMEOUT, env: ENGLISH })),
-          Effect.as(source.branch),
-        )
+        addWorktree(rootPath, worktree.path, source).pipe(Effect.as(source.branch))
       const branch = yield* Effect.gen(function* () {
         if (head !== null) {
           return yield* add({ ...worktree, branch: yield* branchAt(rootPath, worktree, head), startPoint: head })
@@ -684,7 +712,10 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       if (registered === undefined) return null
       const unreachable = new WorktreeUnreachableError({ branch, path })
       if (registered.locked || !(yield* isDeleted(rootPath, path))) return yield* unreachable
-      yield* git.run(rootPath, ["worktree", "remove", path]).pipe(Effect.mapError(() => unreachable))
+      yield* git.run(rootPath, ["worktree", "remove", path], { env: ENGLISH }).pipe(
+        besideWorktreeChanges,
+        Effect.catchTag("CommandError", () => Effect.fail(unreachable)),
+      )
       return null
     })
 
@@ -706,10 +737,10 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       }
       const switchBranch = git
         .run(rootPath, ["switch", ...args], { timeout: LONG_TIMEOUT, env: ENGLISH })
-        .pipe(Effect.as(null))
+        .pipe(besideWorktreeChanges, Effect.as(null))
       return yield* switchBranch.pipe(
         Effect.catch((error) => {
-          const path = refusedFor(error)
+          const path = error._tag === "CommandError" ? refusedFor(error) : undefined
           if (path === undefined) return Effect.fail(error)
           return existingAt(projectId, rootPath, path, branch).pipe(
             Effect.flatMap((found) => (found === null ? switchBranch : Effect.succeed(found))),
@@ -809,7 +840,12 @@ const make = Effect.fnUntraced(function* (setupTiming: SetupTiming) {
       yield* stopListenersIn(worktree.path)
       if ((yield* registeredCheckouts(rootPath)).some((registered) => registered.path === worktree.path)) {
         // FIXME: only a second `--force` removes a locked checkout
-        yield* git.run(rootPath, ["worktree", "remove", "--force", "--force", worktree.path], { timeout: LONG_TIMEOUT })
+        yield* git
+          .run(rootPath, ["worktree", "remove", "--force", "--force", worktree.path], {
+            timeout: LONG_TIMEOUT,
+            env: ENGLISH,
+          })
+          .pipe(besideWorktreeChanges)
       }
       yield* git.run(rootPath, ["worktree", "prune"])
 

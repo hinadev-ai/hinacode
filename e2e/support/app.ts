@@ -43,6 +43,8 @@ export interface HinacodeApp {
   readonly captureNativeNotifications: () => Promise<void>
   readonly nativeNotifications: () => Promise<ReadonlyArray<{ readonly title: string; readonly body: string }>>
   readonly clickNativeNotification: (title: string) => Promise<void>
+  readonly closeWindows: () => Promise<void>
+  readonly replyOpeningWindow: (title: string, reply: string) => Promise<void>
   readonly pushEvents: (events: ReadonlyArray<PushEvent>, intervalMs?: number) => Promise<void>
   readonly launchAgain: (timeoutMs: number) => Promise<number | null>
   readonly close: () => Promise<void>
@@ -212,6 +214,32 @@ export const spawnApp = async (options: SpawnAppOptions = {}): Promise<HinacodeA
         }
         capturedNativeNotifications.find((notification) => notification.title === name)?.emit("click", {})
       }, title),
+    closeWindows: async () => {
+      const closed = current.page.waitForEvent("close")
+      await current.app.evaluate(({ BrowserWindow }) => {
+        for (const window of BrowserWindow.getAllWindows()) window.close()
+      })
+      await closed
+    },
+    replyOpeningWindow: async (title, reply) => {
+      const viewport = current.page.viewportSize()
+      const opened = current.app.waitForEvent("window")
+      await current.app.evaluate(
+        ({ Notification }, input) => {
+          const { capturedNativeNotifications = [] } = globalThis as {
+            capturedNativeNotifications?: Array<InstanceType<typeof Notification>>
+          }
+          const notification = capturedNativeNotifications.find(({ title }) => title === input.title)
+          if (!notification?.hasReply) throw new Error(`no notification titled ${input.title} takes a reply`)
+          notification.emit("reply", {}, input.reply)
+        },
+        { title, reply },
+      )
+      const page = await opened
+      current = { ...current, page }
+      await waitForRenderer(page)
+      if (viewport !== null) await page.setViewportSize(viewport)
+    },
     pushEvents: async (events, intervalMs = 0) => {
       await current.app.evaluate(
         async ({ BrowserWindow }, input) => {

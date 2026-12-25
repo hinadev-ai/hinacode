@@ -191,6 +191,12 @@ export class WorktreeUnreachableError extends Schema.TaggedError<WorktreeUnreach
   }
 }
 
+export class WorktreesChangingError extends Schema.TaggedError<WorktreesChangingError>()("WorktreesChangingError", {}) {
+  override get message(): string {
+    return "This project's worktrees are being changed by another program. Try again in a moment."
+  }
+}
+
 export class AccountInUseError extends Schema.TaggedError<AccountInUseError>()("AccountInUseError", {
   id: Schema.String,
   threads: Schema.Number,

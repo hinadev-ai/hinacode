@@ -29,6 +29,7 @@ const byTag: Readonly<Record<string, (detail: string) => string>> = {
   FolderMissingError: () => m.error_folder_missing(),
   BranchTakenError: () => m.error_branch_taken(),
   WorktreeUnreachableError: () => m.error_worktree_unreachable(),
+  WorktreesChangingError: () => m.error_worktrees_changing(),
   EnvironmentUnauthorized: () => m.error_environment_unauthorized(),
   NoWaitingDeviceError: () => m.error_no_waiting_device(),
   EnvironmentVersionMismatch: (name) => m.error_environment_version_mismatch({ name }),

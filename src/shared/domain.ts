@@ -653,7 +653,11 @@ export const ThreadReset = Schema.Struct({ thread: Thread, archived: Schema.Null
 export type ThreadReset = typeof ThreadReset.Type
 
 export const MessagePart = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("text"), text: Schema.String }),
+  Schema.Struct({
+    type: Schema.Literal("text"),
+    text: Schema.String,
+    lowMemory: Schema.optionalKey(Schema.Struct({ availableBytes: Schema.Number })),
+  }),
   Schema.Struct({ type: Schema.Literal("reasoning"), text: Schema.String }),
   Schema.Struct({
     type: Schema.Literal("tool_call"),
