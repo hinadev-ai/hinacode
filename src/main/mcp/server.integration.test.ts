@@ -1424,17 +1424,54 @@ layer(testLayer)("terminal tools", (it) => {
   )
 })
 
+const threadList = (text: string) =>
+  JSON.parse(text) as {
+    projects: Record<string, unknown>
+    threads: Array<{ id: string; project?: string; branch?: string | null; self?: true }>
+  }
+
 layer(testLayer)("thread controls", (it) => {
   it.effect("list_threads shows this project's threads and marks the caller", () =>
     Effect.gen(function* () {
       const { a, b } = yield* Seeded
       const child = yield* childOf(a, "Listed child")
       const result = yield* callFrom(a, "list_threads")
-      const listed = JSON.parse(result.text) as Array<{ id: string; self?: boolean }>
+      const { projects, threads: listed } = threadList(result.text)
+      expect(projects).toEqual({})
       expect(listed.map((thread) => thread.id).toSorted()).toEqual([a, child].toSorted())
       expect(listed.find((thread) => thread.id === a)?.self).toBe(true)
-      expect(listed.find((thread) => thread.id === child)).toMatchObject({ title: "Listed child", status: "idle" })
+      expect(listed.find((thread) => thread.id === child)).toEqual({
+        id: child,
+        title: "Listed child",
+        status: "idle",
+        provider: "claude",
+        model: "m",
+      })
       expect(listed.some((thread) => thread.id === b)).toBe(false)
+    }),
+  )
+
+  it.effect("list_threads tells a worktree without a known branch from no worktree", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const sql = yield* SqlClient.SqlClient
+      const { a } = yield* Seeded
+      const { projectId } = yield* threads.get(a)
+      const inWorktree = (branch: string, status: string) =>
+        Effect.gen(function* () {
+          const id = `worktree-${branch}`
+          yield* sql`INSERT INTO worktree ${sql.insert({ id, projectId, path: `/work/${branch}`, branch, baseRef: "main", status, setupLog: "", createdAt: "2026-12-01T00:00:00.000Z" })}`
+          const child = yield* childOf(a, branch)
+          yield* sql`UPDATE thread SET worktree_id = ${id} WHERE id = ${child}`
+          return child
+        })
+      const kept = yield* inWorktree("kept", "ready")
+      const removed = yield* inWorktree("gone", "removed")
+      const { threads: listed } = threadList((yield* callFrom(a, "list_threads")).text)
+      expect(listed.find(({ id }) => id === kept)?.branch).toBe("kept")
+      expect(listed.find(({ id }) => id === removed)?.branch).toBeNull()
+      expect(listed.find(({ id }) => id === a)).not.toHaveProperty("branch")
+      yield* sql`DELETE FROM thread WHERE id IN (${kept}, ${removed})`
     }),
   )
 
@@ -1749,11 +1786,13 @@ layer(testLayer)("bot workers", (it) => {
         status: "running",
       })
 
-      const listed = JSON.parse((yield* callFrom(bot, "list_threads")).text) as Array<{ id: string; project?: string }>
+      const { projects, threads: listed } = threadList((yield* callFrom(bot, "list_threads")).text)
       expect(listed.find((thread) => thread.id === worker)).toMatchObject({
         title: "Fix login",
-        project: `demo (${repoB})`,
+        project: "p1",
+        createdBy: `thread:${bot}`,
       })
+      expect(projects).toEqual({ p1: { id: target, name: "demo", path: repoB } })
       expect(listed.some((thread) => thread.id === b)).toBe(false)
 
       yield* threads.archive(bot)
@@ -2562,7 +2601,7 @@ layer(testLayer)("bot workers", (it) => {
       yield* threads.update({ id: worker, ownerProjectId: null })
       expect((yield* threads.get(worker)).ownerProjectId).toBeNull()
 
-      const listed = JSON.parse((yield* callFrom(bot.threadId, "list_threads")).text) as Array<{ id: string }>
+      const { threads: listed } = threadList((yield* callFrom(bot.threadId, "list_threads")).text)
       expect(listed.map(({ id }) => id)).not.toContain(worker)
     }),
   )
@@ -2638,7 +2677,7 @@ layer(testLayer)("bot workers", (it) => {
       const worker = createdThreadId(created.text)!
       yield* (yield* AgentRunner).interrupt(worker)
 
-      const listed = JSON.parse((yield* callFrom(later, "list_threads")).text) as Array<{ id: string }>
+      const { threads: listed } = threadList((yield* callFrom(later, "list_threads")).text)
       expect(listed.some((thread) => thread.id === worker)).toBe(true)
       expect((yield* callFrom(later, "send_to_thread", { threadId: worker, prompt: "Go on" })).isError).toBe(false)
       expect((yield* callFrom(later, "stop_thread", { threadId: worker })).isError).toBe(false)
@@ -2702,10 +2741,12 @@ layer(testLayer)("bot conductor", (it) => {
       })
 
       const summary = JSON.parse((yield* callFrom(bot, "list_threads", { scope: "all", summary: true })).text) as {
+        projects: Record<string, { id: string }>
         total: number
         counts: { limited: number }
+        byProject: Array<{ project: string; attention: number }>
         attentionTotal: number
-        attention: Array<{ id: string; usageLimit?: { kind: string; resetAt: string | null } }>
+        attention: Array<{ id: string; project: string; usageLimit?: { kind: string; resetAt: string | null } }>
       }
       expect(summary.total).toBeGreaterThanOrEqual(2)
       expect(summary.counts.limited).toBeGreaterThanOrEqual(1)
@@ -2715,9 +2756,13 @@ layer(testLayer)("bot conductor", (it) => {
         usageLimit: { kind: "usage", resetAt: "2026-12-22T00:00:00.000Z" },
       })
 
-      const attentionOnly = JSON.parse(
+      const limitedIn = summary.attention.find((entry) => entry.id === limited.id)!.project
+      expect(summary.projects[limitedIn]!.id).toBe(targetProject)
+      expect(summary.byProject.find(({ project }) => project === limitedIn)!.attention).toBeGreaterThanOrEqual(1)
+
+      const { threads: attentionOnly } = threadList(
         (yield* callFrom(bot, "list_threads", { scope: "all", status: "attention", project: targetProject })).text,
-      ) as Array<{ id: string }>
+      )
       expect(attentionOnly.some((entry) => entry.id === limited.id)).toBe(true)
       expect(attentionOnly.some((entry) => entry.id === a)).toBe(false)
     }),

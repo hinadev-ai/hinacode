@@ -9,6 +9,7 @@ import { defaultClientSettings, type Thread } from "../../../shared/domain.ts"
 import { artifactUrl } from "../../../shared/channels.ts"
 import { documentPrintHtml } from "../../../shared/documentPrint.ts"
 import "../../index.css"
+import { savePending } from "../../lib/pendingSaves.ts"
 import { useArtifacts } from "../../stores/artifacts.ts"
 import { useDrafts } from "../../stores/drafts.ts"
 import { ArtifactsHeader, ArtifactsView } from "../sidePanel/ArtifactsView.tsx"
@@ -401,6 +402,14 @@ test("saves what was typed after an earlier save when the editor closes right af
   await cleanup()
 
   await savedWith("Ship the **editor** first. First. Second.")
+})
+
+test("saves the last keys before the window closes, without waiting for a pause", async () => {
+  await openDocument()
+  await typeAtEnd(" Last words.")
+  await savePending()
+
+  expect(saves.at(-1)?.markdown).toContain("first. Last words.")
 })
 
 test("comments on the selected text with its quote and context, then highlights it", async () => {

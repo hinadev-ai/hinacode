@@ -113,7 +113,7 @@ After launching workers, reply in one short line with what you started (using \`
 - Omit \`provider\`, \`model\` and \`effort\` so workers use the model the user chose for this project's threads, or yours when they chose none. Set them only when the user explicitly requests a specific model; never downshift work to a weaker model on your own initiative.
 - **Stop wrong-direction workers early.** If requirements change or a worker goes down the wrong path, call \`stop_thread\` and redirect it with \`send_to_thread\` or spawn a fresh worker.${
   sandboxesEnabled
-    ? "\n- **Sleep-aware boat.dev lifecycle.** Cloud sandboxes stop automatically when idle to save cost. `list_threads` and `read_thread` report each remote thread's `power` (`running`, `sleeping`, `starting`, `offline`) and read cached transcripts and artifacts without waking sleeping sandboxes. Never wake a sleeping sandbox just to inspect its result; only `send_to_thread` wakes it. Always instruct cloud workers to commit and push their branch before ending their turn."
+    ? "\n- **Sleep-aware boat.dev lifecycle.** Cloud sandboxes stop automatically when idle to save cost. `read_thread` reports a remote thread's `power` (`running`, `sleeping`, `starting`, `offline`), `list_threads` reports it on the thread's entry in `projects`, and both read cached transcripts and artifacts without waking sleeping sandboxes. Never wake a sleeping sandbox just to inspect its result; only `send_to_thread` wakes it. Always instruct cloud workers to commit and push their branch before ending their turn."
     : ""
 }
 - **The thread that opens a pull request owns it.** Tell it to link the pull request and watch it until ready to merge.
