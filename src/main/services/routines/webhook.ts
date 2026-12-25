@@ -2,10 +2,22 @@ import { createHmac, timingSafeEqual } from "node:crypto"
 import { createServer } from "node:http"
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer"
 import { ByteSize, Effect, Layer } from "effect"
-import { HttpIncomingMessage, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
-import type { RoutineRun } from "../../../shared/domain.ts"
+import { HttpIncomingMessage, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
+import type { RoutineRun, RoutineWebhookFilter } from "../../../shared/domain.ts"
+import { evaluateWebhook, isGitHubPing } from "./webhookFilter.ts"
 
-export const hookPath = (routineId: string) => `/hooks/routines/${routineId}`
+export const HOOK_PATH_PREFIX = "/hooks/routines/"
+export const hookPath = (routineId: string) => `${HOOK_PATH_PREFIX}${routineId}`
+
+export const isRoutineHookPath = (url: string | undefined) => {
+  if (url === undefined) return false
+  const path = url.split("?", 1)[0]!
+  return (
+    path.startsWith(HOOK_PATH_PREFIX) &&
+    path.length > HOOK_PATH_PREFIX.length &&
+    !path.slice(HOOK_PATH_PREFIX.length).includes("/")
+  )
+}
 
 const SIGNATURE_HEADERS = ["x-hinacode-signature", "x-hub-signature-256"]
 const EVENT_KEY_HEADERS = ["idempotency-key", "x-github-delivery"]
@@ -23,10 +35,16 @@ export const bearerMatches = (secret: string, header: string | undefined) => {
   return token !== undefined && token.length === expected.length && timingSafeEqual(token, expected)
 }
 
+export interface WebhookRoutineInfo {
+  readonly enabled: boolean
+  readonly webhookFilter: RoutineWebhookFilter | null
+}
+
 export interface WebhookHandlers {
   readonly secret: Effect.Effect<string | undefined>
-  readonly enabled: (routineId: string) => Effect.Effect<boolean | undefined>
+  readonly lookup: (routineId: string) => Effect.Effect<WebhookRoutineInfo | undefined>
   readonly deliver: (routineId: string, body: string | null, eventKey: string | null) => Effect.Effect<RoutineRun>
+  readonly onListening: (port: number | null) => void
 }
 
 const MAX_BODY_BYTES = 1024 * 1024
@@ -49,16 +67,29 @@ const handleHook = (handlers: WebhookHandlers) =>
       signatureMatches(secret, raw, firstHeader(request.headers, SIGNATURE_HEADERS))
     if (!authorized) return json({ error: "unauthorized" }, 401)
 
-    const enabled = id === undefined ? undefined : yield* handlers.enabled(id)
-    if (id === undefined || enabled === undefined) return json({ error: "unknown_routine" }, 404)
-    if (!enabled) return json({ error: "routine_disabled" }, 409)
+    const routine = id === undefined ? undefined : yield* handlers.lookup(id)
+    if (id === undefined || routine === undefined) return json({ error: "unknown_routine" }, 404)
+    if (isGitHubPing(request.headers)) {
+      return json({ ok: true, ignored: true, reason: "github_ping", pong: true }, 200)
+    }
+    if (!routine.enabled) return json({ error: "routine_disabled" }, 409)
 
     const body = new TextDecoder().decode(raw)
-    const run = yield* handlers.deliver(
-      id,
-      body.trim() === "" ? null : body,
-      firstHeader(request.headers, EVENT_KEY_HEADERS) ?? null,
-    )
+    const evaluated = evaluateWebhook(routine.webhookFilter, request.headers, body)
+    if (evaluated.kind === "invalid") return json({ error: evaluated.error }, 400)
+    if (evaluated.kind === "ignore") {
+      return json(
+        {
+          ok: true,
+          ignored: true,
+          reason: evaluated.reason,
+          ...(evaluated.pong ? { pong: true } : {}),
+        },
+        200,
+      )
+    }
+
+    const run = yield* handlers.deliver(id, evaluated.payload, firstHeader(request.headers, EVENT_KEY_HEADERS) ?? null)
     switch (run.status) {
       case "started":
         return json({ runId: run.id, threadId: run.threadId }, 202)
@@ -72,8 +103,22 @@ const handleHook = (handlers: WebhookHandlers) =>
     Effect.catchTag("HttpServerError", () => Effect.succeed(json({ error: "unreadable_body" }, 400))),
   )
 
-export const webhookServer = (address: { readonly host: string; readonly port: number }, handlers: WebhookHandlers) =>
-  HttpRouter.serve(HttpRouter.add("POST", "/hooks/routines/:id", handleHook(handlers)), {
+const reportListening = (onListening: (port: number | null) => void) =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const { address } = yield* HttpServer.HttpServer
+      if (address._tag === "UnixPathAddress") return yield* Effect.die("webhook server must listen on TCP")
+      yield* Effect.acquireRelease(
+        Effect.sync(() => onListening(address.port)),
+        () => Effect.sync(() => onListening(null)),
+      )
+    }),
+  )
+
+export const webhookServer = (address: { readonly host: string; readonly port: number }, handlers: WebhookHandlers) => {
+  const http = HttpRouter.serve(HttpRouter.add("POST", "/hooks/routines/:id", handleHook(handlers)), {
     disableListenLog: true,
     disableLogger: true,
-  }).pipe(Layer.provide(NodeHttpServer.layer(createServer, address)))
+  }).pipe(Layer.provideMerge(NodeHttpServer.layer(createServer, address)))
+  return reportListening(handlers.onListening).pipe(Layer.provide(http))
+}

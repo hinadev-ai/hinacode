@@ -1514,6 +1514,24 @@ export type RoutineSchedule = typeof RoutineSchedule.Type
 export const RoutineWorkspace = Schema.Literals(["local", "worktree"])
 export type RoutineWorkspace = typeof RoutineWorkspace.Type
 
+const WebhookFilterValues = (maxLength: number) =>
+  Schema.NonEmptyArray(Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(maxLength))).check(
+    Schema.isMaxLength(32),
+  )
+
+export const GitHubWebhookFilter = Schema.Struct({
+  kind: Schema.Literal("github"),
+  events: WebhookFilterValues(64),
+  actions: Schema.optionalKey(WebhookFilterValues(64)),
+  conclusions: Schema.optionalKey(WebhookFilterValues(64)),
+  branches: Schema.optionalKey(WebhookFilterValues(255)),
+  workflows: Schema.optionalKey(WebhookFilterValues(200)),
+})
+export type GitHubWebhookFilter = typeof GitHubWebhookFilter.Type
+
+export const RoutineWebhookFilter = Schema.Union([GitHubWebhookFilter])
+export type RoutineWebhookFilter = typeof RoutineWebhookFilter.Type
+
 export const RoutineRunSource = Schema.Literals(["schedule", "webhook", "manual"])
 export type RoutineRunSource = typeof RoutineRunSource.Type
 
@@ -1542,6 +1560,7 @@ export const Routine = Schema.Struct({
   effort: Schema.NullOr(Schema.String),
   workspace: RoutineWorkspace,
   schedule: Schema.NullOr(RoutineSchedule),
+  webhookFilter: Schema.NullOr(RoutineWebhookFilter).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   nextRunAt: Schema.NullOr(Timestamp),
   lastRun: Schema.NullOr(RoutineRun),
   createdAt: Timestamp,

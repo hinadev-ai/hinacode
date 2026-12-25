@@ -127,7 +127,7 @@ interface ScenarioFixtures {
 const saveInThread = async (
   { app, names, seed, threadIds }: ScenarioFixtures,
   title: string,
-  { projectId }: Routine,
+  { projectId }: Pick<Routine, "projectId">,
   call: { readonly name: string; readonly input: unknown; readonly output: string },
 ) => {
   const threadId = seed.thread({ projectId, title: names.of(title) })

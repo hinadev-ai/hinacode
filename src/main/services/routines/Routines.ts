@@ -11,6 +11,7 @@ import {
   type RoutineRunSource,
   type RoutineRunStatus,
   RoutineSchedule,
+  RoutineWebhookFilter,
   RoutineWorkspace,
   type Settings as SettingsValue,
   type Thread,
@@ -18,6 +19,8 @@ import {
   type WorkspaceChoice,
   projectOnHold,
 } from "../../../shared/domain.ts"
+import { appsRelayHostname, RemoteAccess } from "../../remote/access.ts"
+import { Relay } from "../../remote/relay.ts"
 import { AgentRunner } from "../AgentRunner.ts"
 import { botChat } from "../botChat.ts"
 import { nowIso } from "../clock.ts"
@@ -70,10 +73,17 @@ export class Routines extends Context.Service<
       eventKey?: string | null,
     ) => Effect.Effect<RoutineRun, PersistenceError | NotFoundError>
     readonly runs: (id: string, limit: number) => Effect.Effect<ReadonlyArray<RoutineRun>, PersistenceError>
-    readonly webhook: (
-      id: string,
-    ) => Effect.Effect<{ url: string; hasSecret: boolean; listenError: string | null }, Failure>
+    readonly webhook: (id: string) => Effect.Effect<
+      {
+        readonly url: string
+        readonly relayUrl: string | null
+        readonly hasSecret: boolean
+        readonly listenError: string | null
+      },
+      Failure
+    >
     readonly rotateWebhookSecret: Effect.Effect<{ secret: string }, PersistenceError>
+    readonly webhookTarget: () => { readonly host: string; readonly port: number } | null
   }
 >()("hinacode/Routines") {}
 
@@ -89,6 +99,7 @@ const RoutineRow = Schema.Struct({
   effort: Schema.NullOr(Schema.String),
   workspace: RoutineWorkspace,
   schedule: Schema.NullOr(Schema.fromJsonString(RoutineSchedule)),
+  webhookFilter: Schema.NullOr(Schema.fromJsonString(RoutineWebhookFilter)),
   nextRunAt: Schema.NullOr(Timestamp),
   createdAt: Timestamp,
   updatedAt: Timestamp,
@@ -130,6 +141,8 @@ export const promptWithPayload = (prompt: string, payload: string | null) =>
 const isUnrepliedRun = (thread: Thread) =>
   thread.status === "idle" && thread.settledAt === null && thread.pinnedAt === null
 
+const forwardHost = (bindHost: string) => (bindHost === "0.0.0.0" ? "127.0.0.1" : bindHost === "::" ? "::1" : bindHost)
+
 const cronOf = (schedule: RoutineSchedule) => Cron.parseUnsafe(schedule.cron, schedule.timezone)
 
 const nextRunAfter = (row: Pick<RoutineRow, "enabled" | "schedule">, now: number) =>
@@ -154,6 +167,7 @@ const make = Effect.gen(function* () {
   const secrets = yield* Secrets
   const runner = yield* AgentRunner
   const events = yield* Events
+  const remoteAccess = yield* RemoteAccess
   const chatContext = yield* Effect.context<AgentRunner | Events | Settings | Threads>()
   const scheduler = yield* Scheduler
   const scope = yield* Effect.scope
@@ -451,6 +465,8 @@ const make = Effect.gen(function* () {
 
   const listener = yield* FiberHandle.make()
   let listenError: string | null = null
+  let webhookPort: number | null = null
+  let currentListener: symbol | null = null
 
   const webhookSecret = secrets.get(WEBHOOK_SECRET).pipe(
     Effect.map(Option.getOrUndefined),
@@ -459,14 +475,22 @@ const make = Effect.gen(function* () {
 
   const listen = (address: SettingsValue["routines"]) =>
     Effect.gen(function* () {
+      const instance = Symbol("webhook-listener")
+      currentListener = instance
       listenError = null
+      webhookPort = null
       const server = webhookServer(
         { host: address.bindHost, port: address.port },
         {
           secret: webhookSecret,
-          enabled: (id) =>
+          lookup: (id) =>
             findRow(id).pipe(
-              Effect.map(Option.match({ onNone: () => undefined, onSome: (routine) => routine.enabled })),
+              Effect.map(
+                Option.match({
+                  onNone: () => undefined,
+                  onSome: (routine) => ({ enabled: routine.enabled, webhookFilter: routine.webhookFilter }),
+                }),
+              ),
               Effect.orDie,
             ),
           deliver: (id, body, eventKey) =>
@@ -474,6 +498,9 @@ const make = Effect.gen(function* () {
               Effect.flatMap((routine) => startRun(routine, "webhook", body, eventKey)),
               Effect.orDie,
             ),
+          onListening: (port) => {
+            if (currentListener === instance) webhookPort = port
+          },
         },
       )
       yield* Effect.logInfo("routine webhooks listening", `${address.bindHost}:${address.port}`)
@@ -482,7 +509,9 @@ const make = Effect.gen(function* () {
         listener,
         Layer.launch(server).pipe(
           Effect.catchCause((cause) => {
+            if (currentListener !== instance) return Effect.void
             listenError = describeCause(cause)
+            webhookPort = null
             return Effect.logWarning("routine webhook listener failed", listenError).pipe(
               Effect.andThen(events.publish({ type: "routines.changed" })),
             )
@@ -539,6 +568,7 @@ const make = Effect.gen(function* () {
         ...input,
         id: randomUUID(),
         ownerProjectId: input.ownerProjectId ?? null,
+        webhookFilter: input.webhookFilter ?? null,
         name: input.name.trim(),
         model: input.model.trim(),
         nextRunAt: nextRunAfter(input, now),
@@ -568,7 +598,8 @@ const make = Effect.gen(function* () {
       yield* sql`
         UPDATE routine
         SET name = ${encoded.name}, prompt = ${encoded.prompt}, provider = ${encoded.provider}, model = ${encoded.model},
-            effort = ${encoded.effort}, workspace = ${encoded.workspace}, updated_at = ${encoded.updatedAt} ${timing}
+            effort = ${encoded.effort}, workspace = ${encoded.workspace}, webhook_filter = ${encoded.webhookFilter},
+            updated_at = ${encoded.updatedAt} ${timing}
         WHERE id = ${id}
       `.pipe(Effect.mapError(persistence("routines.update")))
       if (timingChanged) yield* sync(next)
@@ -592,7 +623,9 @@ const make = Effect.gen(function* () {
       const secret = yield* secrets.get(WEBHOOK_SECRET)
       const host = address.bindHost
       const url = new URL(hookPath(id), `http://${host.includes(":") ? `[${host}]` : host}:${address.port}`)
-      return { url: url.toString(), hasSecret: Option.isSome(secret), listenError }
+      const relayHost = appsRelayHostname((yield* remoteAccess.status).relay)
+      const relayUrl = relayHost === null ? null : new URL(hookPath(id), `https://${relayHost}`).toString()
+      return { url: url.toString(), relayUrl, hasSecret: Option.isSome(secret), listenError }
     })
 
   const rotateWebhookSecret = Effect.gen(function* () {
@@ -612,7 +645,22 @@ const make = Effect.gen(function* () {
     runs: (id, limit) => findRuns({ id, limit }).pipe(Effect.mapError(persistence("routines.runs"))),
     webhook,
     rotateWebhookSecret,
+    webhookTarget: () => (webhookPort === null ? null : { host: forwardHost(address.bindHost), port: webhookPort }),
   })
 })
 
 export const layer = Layer.effect(Routines, make)
+
+export const followRelayLayer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const relay = yield* Relay
+    const events = yield* Events
+    yield* relay.changes.pipe(
+      Stream.map(appsRelayHostname),
+      Stream.changes,
+      Stream.drop(1),
+      Stream.runForEach(() => events.publish({ type: "routines.changed" })),
+      Effect.forkScoped,
+    )
+  }),
+)

@@ -78,6 +78,7 @@ import {
   RoutineRun,
   FileSearchHit,
   RoutineSchedule,
+  RoutineWebhookFilter,
   RoutineWorkspace,
   FsEntry,
   DirectorySuggestion,
@@ -210,6 +211,7 @@ const RoutineInput = Schema.Struct({
   effort: Schema.NullOr(Schema.String),
   workspace: RoutineWorkspace,
   schedule: Schema.NullOr(RoutineSchedule),
+  webhookFilter: Schema.optional(Schema.NullOr(RoutineWebhookFilter)),
 })
 export type RoutineInput = typeof RoutineInput.Type
 
@@ -1100,6 +1102,7 @@ export const RpcMethods = {
       effort: Schema.optional(Schema.NullOr(Schema.String)),
       workspace: Schema.optional(RoutineWorkspace),
       schedule: Schema.optional(Schema.NullOr(RoutineSchedule)),
+      webhookFilter: Schema.optional(Schema.NullOr(RoutineWebhookFilter)),
     }),
     Routine,
   ),
@@ -1111,7 +1114,12 @@ export const RpcMethods = {
   ),
   "routines.webhook": rpc(
     Schema.Struct({ id: Schema.String }),
-    Schema.Struct({ url: Schema.String, hasSecret: Schema.Boolean, listenError: Schema.NullOr(Schema.String) }),
+    Schema.Struct({
+      url: Schema.String,
+      relayUrl: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+      hasSecret: Schema.Boolean,
+      listenError: Schema.NullOr(Schema.String),
+    }),
   ),
   "routines.rotateWebhookSecret": rpc(Schema.Struct({ id: Schema.String }), Schema.Struct({ secret: Schema.String })),
   "commands.forProject": rpc(

@@ -6,6 +6,7 @@ import {
   type Project,
   type Routine,
   type RoutineSchedule,
+  RoutineWebhookFilter,
   RoutineWorkspace,
   worksIn,
 } from "../../../shared/domain.ts"
@@ -59,6 +60,12 @@ const SaveRoutineParameters = Schema.Struct({
     RoutineWorkspace.annotate({
       description:
         "local runs in the project folder. worktree gives each run its own git worktree, so runs that change files do not collide. A new routine runs local.",
+    }),
+  ),
+  webhookFilter: Schema.optionalKey(
+    Schema.NullOr(RoutineWebhookFilter).annotate({
+      description:
+        "Optional inbound webhook filter. Pass `{ kind: 'github', events: ['workflow_run'], actions: ['completed'], conclusions: ['failure'], branches: ['main'] }` to trigger only on matching GitHub events, or null to accept every authenticated webhook.",
     }),
   ),
 })
@@ -233,6 +240,7 @@ export const routineToolsLayer = RoutineTools.toLayer(
               enabled: input.enabled ?? true,
               workspace: input.workspace ?? "local",
               schedule: (yield* scheduleFrom(input, null)) ?? null,
+              webhookFilter: input.webhookFilter ?? null,
               ...modelFor(input, base),
             })
             return `Created routine "${created.name}" with id ${created.id}. ${whenItRuns(created)}`
@@ -245,6 +253,7 @@ export const routineToolsLayer = RoutineTools.toLayer(
             enabled: input.enabled,
             workspace: input.workspace,
             schedule: yield* scheduleFrom(input, current.schedule),
+            webhookFilter: input.webhookFilter,
             ...modelFor(input, current),
           })
           return `Updated routine "${updated.name}". ${whenItRuns(updated)}`
