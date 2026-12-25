@@ -24,6 +24,7 @@ import { UsageSheet } from "@/components/usage-sheet"
 import { duration, ease, listLayout } from "@/constants/motion"
 import { HIT, radius } from "@/constants/theme"
 import { useActiveSignal, useThreadsActive } from "@/hooks/use-active"
+import { useRowSignals } from "@/hooks/use-row-signals"
 import { serverName, useProjectServer, useThreadFilter } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
 import { copy } from "@/lib/copy"
@@ -33,6 +34,7 @@ import { homeStatus } from "@/lib/home-status"
 import { openThread } from "@/lib/navigation"
 import type { HomeTab } from "@/lib/preferences"
 import { projectKindIcon } from "@/lib/projects"
+import { byAttention, type RowSignals, type RowStatus, rowStatus } from "@/lib/row-reason"
 import { createThread } from "@/lib/start-thread"
 import { withinFilter } from "@/lib/thread-filter"
 import { usePreferences } from "@/stores/preferences"
@@ -256,7 +258,13 @@ export function HomeContent({
 type HomeItem =
   | { readonly kind: "label"; readonly key: string; readonly label: string }
   | { readonly kind: "tabs"; readonly key: string }
-  | { readonly kind: "thread"; readonly key: string; readonly thread: Thread; readonly showProject: boolean }
+  | {
+      readonly kind: "thread"
+      readonly key: string
+      readonly thread: Thread
+      readonly status: RowStatus
+      readonly showProject: boolean
+    }
   | { readonly kind: "project"; readonly key: string; readonly project: Project; readonly open: boolean }
   | { readonly kind: "note"; readonly key: string; readonly text: string }
   | {
@@ -268,15 +276,21 @@ type HomeItem =
       readonly resettable?: boolean
     }
 
-const threadItems = (prefix: string, threads: readonly Thread[], showProject: boolean): HomeItem[] =>
-  threads.map((thread) => ({ kind: "thread", key: `${prefix}:${thread.id}`, thread, showProject }))
-
 function homeItems(
   tab: HomeTab,
   projects: readonly Project[],
   threads: readonly Thread[],
   collapsed: ReadonlySet<string>,
+  signals: RowSignals,
 ): HomeItem[] {
+  const threadItems = (prefix: string, listed: readonly Thread[], showProject: boolean): HomeItem[] =>
+    listed.map((thread) => ({
+      kind: "thread",
+      key: `${prefix}:${thread.id}`,
+      thread,
+      status: rowStatus(thread, signals),
+      showProject,
+    }))
   const pinned = pinnedThreads(threads)
   const items: HomeItem[] = []
   if (pinned.length > 0) {
@@ -295,7 +309,7 @@ function homeItems(
         title: copy("mobile_home_inbox_empty"),
         hint: copy("mobile_home_inbox_empty_hint"),
       })
-    items.push(...threadItems("thread", inbox, true))
+    items.push(...threadItems("thread", byAttention(inbox, signals), true))
   } else if (tab === "settled") {
     const settled = settledThreads(threads)
     if (settled.length === 0)
@@ -359,8 +373,9 @@ function HomeList({
   const projects = useThreadsActive((state) => state.projects, signal)
   const byId = useThreadsActive((state) => state.byId, signal)
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
+  const signals = useRowSignals()
   const listed = withinFilter(useThreadFilter(), projects, listedThreads(byId))
-  const items = homeItems(tab, listed.projects, listed.threads, collapsed)
+  const items = homeItems(tab, listed.projects, listed.threads, collapsed, signals)
   const list = useRef<FlatList<HomeItem>>(null)
   const scrollY = useSharedValue(0)
   const searchVisible = useSharedValue(1)
@@ -453,7 +468,7 @@ function HomeRow({
         />
       )
     case "thread": {
-      const row = <ThreadRow thread={item.thread} showProject={item.showProject} />
+      const row = <ThreadRow thread={item.thread} status={item.status} showProject={item.showProject} />
       return item.thread.id === selectedId ? (
         <View style={[styles.selected, { backgroundColor: theme.surface }]}>{row}</View>
       ) : (

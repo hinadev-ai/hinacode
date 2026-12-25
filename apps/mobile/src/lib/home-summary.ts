@@ -1,5 +1,6 @@
 import type { ApprovalRequest, QuestionRequest, SecretRequest } from "@shared/agent.ts"
 import type { Thread } from "@shared/domain.ts"
+import { packThreadTags } from "@/lib/thread-tags"
 import type { ThreadHistory } from "@/stores/messages"
 
 export type OpenRequest =
@@ -16,28 +17,28 @@ export function openRequests(history: ThreadHistory | undefined): readonly OpenR
   ]
 }
 
-export const threadsWithRequests = (histories: Readonly<Record<string, ThreadHistory>>) =>
-  Object.keys(histories)
-    .filter((threadId) => openRequests(histories[threadId]).length > 0)
-    .sort()
-    .join(" ")
+export type RequestKind = OpenRequest["kind"]
+
+export const firstRequestKinds = (histories: Readonly<Record<string, ThreadHistory>>) =>
+  packThreadTags(
+    Object.keys(histories).map((threadId) => [threadId, openRequests(histories[threadId])[0]?.kind] as const),
+  )
 
 const newestFirst = (a: Thread, b: Thread) => b.updatedAt.localeCompare(a.updatedAt)
 
 const needsHuman = (thread: Thread) => thread.status === "awaiting_approval" || thread.status === "interrupted"
 
-export function waitingThreads(threads: readonly Thread[], requesting: string) {
-  const ids = new Set(requesting.split(" "))
+export function waitingThreads(threads: readonly Thread[], requests: ReadonlyMap<string, RequestKind>) {
   return threads
-    .filter((thread) => thread.status !== "archived" && (needsHuman(thread) || ids.has(thread.id)))
+    .filter((thread) => thread.status !== "archived" && (needsHuman(thread) || requests.has(thread.id)))
     .sort(newestFirst)
 }
 
 const sameLocalDay = (a: Date, b: Date) =>
   a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
 
-export function homeSummary(threads: readonly Thread[], requesting: string, now: number) {
-  const waiting = waitingThreads(threads, requesting)
+export function homeSummary(threads: readonly Thread[], requests: ReadonlyMap<string, RequestKind>, now: number) {
+  const waiting = waitingThreads(threads, requests)
   const waitingIds = new Set(waiting.map((thread) => thread.id))
   const today = new Date(now)
   return {

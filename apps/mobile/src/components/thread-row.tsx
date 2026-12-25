@@ -1,30 +1,32 @@
 import { pullRequestNumberLabelOfUrl } from "@shared/codeHost.ts"
 import type { PullRequestLink, Thread } from "@shared/domain.ts"
-import { openChecks, type RowState, rowEmphasis, rowState, rowStatusIndicator } from "@shared/threadStatus.ts"
-import { StyleSheet, Text, View } from "react-native"
+import { openChecks, type RowState, rowEmphasis, rowStatusIndicator } from "@shared/threadStatus.ts"
+import { StyleSheet, Text, useWindowDimensions, View } from "react-native"
 import { Icon } from "@/components/icon"
 import { AttentionRing } from "@/components/motion"
 import { ServerMark, serverLabel } from "@/components/server-mark"
 import { ProjectIcon } from "@/components/project-icon"
-import { PullRequestMark, usePullRequestAttention, usePullRequestSummary } from "@/components/pull-request-badge"
+import { PullRequestMark, usePullRequestSummary, useReadPullRequests } from "@/components/pull-request-badge"
 import { ThreadActionsTarget } from "@/components/thread-actions"
 import { ProviderMark } from "@/components/ui"
-import { indicatorGlyph, mono, radius, subheading, type Palette } from "@/constants/theme"
-import { useActiveSignal, usePullRequestsActive, useThreadsActive, useUnseenActive } from "@/hooks/use-active"
+import { BAR_TEXT_MAX_SCALE, indicatorGlyph, mono, radius, subheading, type Palette } from "@/constants/theme"
+import { useActiveSignal, usePullRequestsActive, useThreadsActive } from "@/hooks/use-active"
 import { useNow } from "@/hooks/use-now"
 import { useProjectServer, useSeveralServers } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
+import { useWatchedHistory } from "@/hooks/use-watched-history"
 import { copy } from "@/lib/copy"
 import { checksLabel, statusLabel as pullRequestStatusLabel } from "@/lib/pull-request-labels"
 import { relativeTime } from "@/lib/relative-time"
+import type { RowStatus } from "@/lib/row-reason"
 import { type IndicatedState, isIndicated, statusLabel } from "@/lib/row-status"
 import { threadBranch } from "@/stores/threads"
 
 const MARK_SIZE = 16
 const MARK_GAP = 10
 const STATUS_SIZE = 16
+const REASON_ICON_SIZE = 14
 const noLinks: readonly PullRequestLink[] = []
-const PHONE_RECEIVES_BACKGROUND_TASKS = false
 
 const titleColor = (theme: Palette, state: RowState, away: boolean) => {
   if (away) return theme.textMuted
@@ -40,9 +42,11 @@ const titleColor = (theme: Palette, state: RowState, away: boolean) => {
 
 export function ThreadRow({
   thread,
+  status: { state, reason },
   showProject,
 }: {
   thread: Thread
+  status: RowStatus
   showProject: boolean
 }) {
   const theme = useTheme()
@@ -59,12 +63,8 @@ export function ThreadRow({
   const rootBranch = useThreadsActive((threads) => threads.branches[thread.projectId], signal)
   const branch = threadBranch(worktree, rootBranch)
   const links = usePullRequestsActive((pullRequests) => pullRequests.linksByThread[thread.id], signal) ?? noLinks
-  const state = rowState(
-    thread.status,
-    PHONE_RECEIVES_BACKGROUND_TASKS,
-    useUnseenActive((unseen) => unseen.byThreadId[thread.id], signal),
-    usePullRequestAttention(links),
-  )
+  useReadPullRequests(links)
+  const wraps = useWindowDimensions().fontScale > BAR_TEXT_MAX_SCALE
   const latest = links.at(-1)
   const number = latest === undefined ? null : pullRequestNumberLabelOfUrl(latest.url)
   const summary = usePullRequestSummary(latest?.url ?? null)
@@ -84,10 +84,10 @@ export function ThreadRow({
         : copy("mobile_row_pull_request", { number })
   const label = [
     title,
+    reason === null ? isIndicated(state) && statusLabel[state] : reason.label,
     several && server !== undefined && serverLabel(server),
     project?.name,
     branch && copy("mobile_row_branch", { branch: branch.name }),
-    isIndicated(state) && statusLabel[state],
     pullRequest,
     pullRequest !== undefined && summary !== null && pullRequestStatusLabel(summary.status),
     pullRequest !== undefined && checks !== null && checksLabel(checks),
@@ -101,6 +101,7 @@ export function ThreadRow({
     <ThreadActionsTarget thread={thread} testID={`thread-row-${thread.id}`} accessibilityLabel={label}>
       {(pressed) => (
         <View style={[styles.row, pressed && { backgroundColor: theme.surface }]}>
+          {state === "awaiting_approval" && <RequestReader threadId={thread.id} />}
           {project !== undefined && (
             <View style={styles.projectLine}>
               <ProjectIcon projectId={project.id} kind={project.kind} size={12} />
@@ -113,17 +114,33 @@ export function ThreadRow({
             <Text numberOfLines={1} style={[styles.title, { color: titleColor(theme, state, away) }]}>
               {title}
             </Text>
-            <ProviderMark provider={thread.provider} size={MARK_SIZE} />
-            {isIndicated(state) && <StatusIndicator state={state} />}
+            <ProviderMark
+              provider={thread.provider}
+              size={MARK_SIZE}
+              color={rowEmphasis[state] === "working" ? theme.textMuted : undefined}
+            />
+            {reason === null && isIndicated(state) && <StatusIndicator state={state} />}
           </View>
-          <View style={styles.metaLine}>
+          <View style={[styles.metaLine, wraps && styles.wraps]}>
+            {reason !== null && (
+              <View style={styles.reason}>
+                <Icon name={reason.icon} size={REASON_ICON_SIZE} color={theme[reason.tone]} />
+                <Text style={[styles.reasonLabel, { color: theme[reason.tone] }]}>{reason.label}</Text>
+              </View>
+            )}
             <ServerMark server={showProject ? server : undefined} />
             {branch !== null && (
               <View style={styles.branch}>
                 <Icon name="Branch" size={12} color={theme.textMuted} />
                 <Text
                   numberOfLines={1}
-                  style={[styles.meta, styles.mono, { color: theme.textMuted }, branch.removed && styles.removed]}
+                  style={[
+                    styles.meta,
+                    styles.mono,
+                    styles.branchName,
+                    { color: theme.textMuted },
+                    branch.removed && styles.removed,
+                  ]}
                 >
                   {branch.name}
                 </Text>
@@ -135,6 +152,7 @@ export function ThreadRow({
                   number={number}
                   summary={summary}
                   stacked={links.length > 1}
+                  showChecks={state !== "pr_checksFailing"}
                   size={12}
                   textStyle={[styles.meta, styles.mono]}
                 />
@@ -147,6 +165,11 @@ export function ThreadRow({
       )}
     </ThreadActionsTarget>
   )
+}
+
+function RequestReader({ threadId }: { threadId: string }) {
+  useWatchedHistory(threadId)
+  return null
 }
 
 export function StatusIndicator({ state }: { state: IndicatedState }) {
@@ -175,11 +198,15 @@ const styles = StyleSheet.create({
   titleLine: { flexDirection: "row", alignItems: "center", gap: MARK_GAP, minHeight: 22 },
   title: { flex: 1, fontSize: 16, lineHeight: 22 },
   metaLine: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 18 },
+  wraps: { flexWrap: "wrap" },
+  reason: { flexDirection: "row", alignItems: "center", gap: 4, maxWidth: "100%" },
+  reasonLabel: { flexShrink: 1, fontSize: 13, lineHeight: 18, fontWeight: "500" },
   meta: { fontSize: 12, lineHeight: 18 },
   mono: { fontFamily: mono },
   projectLine: { flexDirection: "row", alignItems: "center", gap: 4 },
   project: { flexShrink: 1 },
   branch: { flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1, minWidth: 0 },
+  branchName: { flexShrink: 1 },
   removed: { textDecorationLine: "line-through" },
   pullRequest: { flexShrink: 0 },
   time: { marginLeft: "auto", paddingLeft: 4, flexShrink: 0, fontVariant: ["tabular-nums"] },

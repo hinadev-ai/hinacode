@@ -2,7 +2,15 @@ import type { ApprovalRequest, QuestionRequest } from "@shared/agent.ts"
 import type { Thread, ThreadStatus } from "@shared/domain.ts"
 import { describe, expect, it } from "vitest"
 import type { ThreadHistory } from "@/stores/messages"
-import { homeSummary, openRequests, stopwatch, threadsWithRequests, waitingThreads } from "./home-summary"
+import {
+  firstRequestKinds,
+  homeSummary,
+  openRequests,
+  type RequestKind,
+  stopwatch,
+  waitingThreads,
+} from "./home-summary"
+import { unpackThreadTags } from "./thread-tags"
 
 const at = (hour: number, day = 8) => new Date(2026, 10, day, hour, 0).toISOString()
 const NOW = Date.parse(at(15))
@@ -23,6 +31,7 @@ const history = (approvals: readonly ApprovalRequest[], questions: readonly Ques
   questions,
   secretRequests: [],
 })
+const asking = (...threadIds: string[]) => new Map<string, RequestKind>(threadIds.map((id) => [id, "question"]))
 const ids = (threads: readonly Thread[]) => threads.map((existing) => existing.id)
 
 describe("waitingThreads", () => {
@@ -33,27 +42,33 @@ describe("waitingThreads", () => {
       thread("new", "awaiting_approval", at(13)),
       thread("busy", "running", at(14)),
     ]
-    expect(ids(waitingThreads(threads, threadsWithRequests({ asks: history([], [question("q")]) })))).toEqual(["new", "asks", "old"])
+    expect(ids(waitingThreads(threads, asking("asks")))).toEqual(["new", "asks", "old"])
   })
 
   it("takes threads a restart interrupted, because they wait for someone to continue them", () => {
-    expect(ids(waitingThreads([thread("cut", "interrupted"), thread("idle", "idle")], ""))).toEqual(["cut"])
+    expect(ids(waitingThreads([thread("cut", "interrupted"), thread("idle", "idle")], asking()))).toEqual(["cut"])
   })
 
   it("leaves out archived threads, even with a stale request", () => {
-    expect(waitingThreads([thread("a", "archived")], "a")).toEqual([])
+    expect(waitingThreads([thread("a", "archived")], asking("a"))).toEqual([])
   })
 })
 
-describe("threadsWithRequests", () => {
-  it("names the loaded histories that still hold a request, in a stable order", () => {
-    const histories = {
-      b: history([approval("a")]),
+describe("firstRequestKinds", () => {
+  it("names what each loaded history asks for first, and survives a round trip", () => {
+    const packed = firstRequestKinds({
+      both: history([approval("a")], [question("q")]),
       none: history([]),
-      a: history([], [question("q")]),
-      loading: { status: "loading", pending: [] } as const,
-    }
-    expect(threadsWithRequests(histories)).toBe("a b")
+      asks: history([], [question("q")]),
+      loading: { status: "loading", pending: [] },
+    })
+    expect(unpackThreadTags(packed)).toEqual(
+      new Map([
+        ["both", "approval"],
+        ["asks", "question"],
+      ]),
+    )
+    expect(unpackThreadTags(firstRequestKinds({}))).toEqual(new Map())
   })
 })
 
@@ -82,7 +97,7 @@ describe("homeSummary", () => {
         thread("draft", "draft"),
         thread("limited", "limited"),
       ],
-      "ask",
+      asking("ask"),
       NOW,
     )
     expect(ids(summary.waiting)).toEqual(["wait", "ask"])
@@ -93,7 +108,7 @@ describe("homeSummary", () => {
   it("starts today at the phone's local midnight", () => {
     const summary = homeSummary(
       [thread("midnight", "idle", at(0)), thread("before", "idle", new Date(2026, 10, 7, 23, 59).toISOString())],
-      "",
+      asking(),
       NOW,
     )
     expect(summary.doneToday).toBe(1)
