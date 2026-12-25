@@ -1104,6 +1104,10 @@ const make = Effect.gen(function* () {
             `
             const nextBaseTree = Option.isSome(priorCheckpoint) ? priorCheckpoint.value.baseTree : null
             const nextEndTree = Option.isSome(priorCheckpoint) ? priorCheckpoint.value.endTree : null
+            const [lastReply] = yield* sql<{ readonly completedAt: string | null }>`
+              SELECT MAX(completed_at) AS completed_at FROM message
+              WHERE thread_id = ${threadId} AND role = 'assistant'
+            `
             const nextThread: Thread = {
               ...thread,
               providerSessionId: null,
@@ -1111,6 +1115,7 @@ const make = Effect.gen(function* () {
               accountId,
               status: "idle",
               usageLimit: null,
+              turnEndedAt: lastReply?.completedAt ?? null,
               updatedAt: now,
             }
             const encoded = yield* encodeRow(nextThread)
@@ -1123,6 +1128,7 @@ const make = Effect.gen(function* () {
                   usage_limit = ${encoded.usageLimit},
                   turn_base_tree = ${nextBaseTree},
                   turn_end_tree = ${nextEndTree},
+                  turn_ended_at = ${encoded.turnEndedAt},
                   updated_at = ${encoded.updatedAt}
               WHERE id = ${threadId}
             `

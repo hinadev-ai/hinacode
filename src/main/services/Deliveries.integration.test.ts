@@ -6,6 +6,7 @@ import { Effect, Layer, Schedule, Stream } from "effect"
 import { SqlClient } from "effect/sql"
 import { type AgentEvent, unlistedModel } from "../../shared/agent.ts"
 import type { RpcRequest } from "../../shared/contract.ts"
+import { seenOf } from "../../shared/outbox.ts"
 import { AntigravityProvider } from "../agents/antigravity/index.ts"
 import { ClaudeProvider } from "../agents/claude/index.ts"
 import { CodexProvider } from "../agents/codex/index.ts"
@@ -163,6 +164,29 @@ layer(appAt(join(base, "hinacode.sqlite")), { excludeTestServices: true })("thre
       yield* untilIdle(threadId)
       expect(yield* deliver(late)).toBe("ThreadResetError")
       expect(yield* prompts(threadId)).toEqual(["New conversation"])
+    }),
+  )
+
+  it.effect("accepts the edited first prompt after the thread was rewound to it", () =>
+    Effect.gen(function* () {
+      const threadId = yield* newThread
+      yield* deliver({ id: "rewind-1", threadId, text: "First" })
+      yield* untilIdle(threadId)
+      const before = yield* Threads.use((threads) => threads.get(threadId))
+      const firstReply = (yield* Messages.use((messages) => messages.list(threadId))).at(-1)
+      expect(firstReply?.completedAt).toEqual(expect.any(String))
+      yield* deliver({ id: "rewind-2", threadId, text: "Second", seen: seenOf(before) })
+      yield* untilIdle(threadId)
+
+      const rewind = (messageId: string) =>
+        AgentRunner.use((runner) => runner.rewind({ threadId, messageId, files: "keep" }))
+      expect((yield* rewind("rewind-2")).thread.turnEndedAt).toBe(firstReply?.completedAt)
+      const { thread } = yield* rewind("rewind-1")
+      expect(thread.turnEndedAt).toBeNull()
+      expect((yield* Threads.use((threads) => threads.get(threadId))).turnEndedAt).toBeNull()
+      expect(yield* deliver({ id: "rewind-3", threadId, text: "First, edited", seen: seenOf(thread) })).toBe("accepted")
+      yield* untilIdle(threadId)
+      expect(yield* prompts(threadId)).toEqual(["First, edited"])
     }),
   )
 
