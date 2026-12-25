@@ -33,6 +33,7 @@ import { startTransition, use, useEffect, useRef, useState } from "react"
 import type { Artifact, ArtifactComment, SheetContent, SheetTab, SheetWorkbook } from "../../../shared/artifact.ts"
 import { useTheme } from "../../lib/appearance.ts"
 import { errorMessage } from "../../lib/errorMessage.ts"
+import { saveBeforeLeaving } from "../../lib/pendingSaves.ts"
 import { call, callPromise, type EnvironmentId, familyOf, onPushEvent } from "../../lib/rpc.ts"
 import { useClientSettings } from "../../lib/settings.ts"
 import { cn } from "../../lib/utils.ts"
@@ -381,9 +382,11 @@ function SheetWorkspace({
     })
 
     sync.open()
+    const stopSaving = saveBeforeLeaving(sync.save)
 
     return () => {
       stopEvents()
+      stopSaving()
       selectionSub.dispose()
       activeSheetSub.dispose()
       commandSub.dispose()
