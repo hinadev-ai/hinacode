@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { Deferred, Effect, Layer, ManagedRuntime, Stream } from "effect"
-import { afterEach, beforeEach, expect, test } from "vitest"
+import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { type AgentEvent, unlistedModel } from "../../shared/agent.ts"
 import type { ProviderId } from "../../shared/agent.ts"
 import type { RpcMethod, RpcRequestEncoded } from "../../shared/contract.ts"
@@ -17,7 +17,7 @@ import { MagpieProvider } from "../agents/magpie/index.ts"
 import { MuseProvider } from "../agents/muse/index.ts"
 import { OpencodeProvider } from "../agents/opencode/index.ts"
 import { PiProvider } from "../agents/pi/index.ts"
-import type { AgentProvider } from "../agents/provider.ts"
+import { AgentError, type AgentProvider } from "../agents/provider.ts"
 import { SakanaProvider } from "../agents/sakana/index.ts"
 import { seedThread } from "../db/testing.ts"
 import { dispatch } from "../rpc.ts"
@@ -320,6 +320,36 @@ test("messages sent at the same moment to an idle project all arrive once", asyn
   await expect
     .poll(async () => (await received(receiver.chat)).map(({ body }) => body).toSorted())
     .toEqual(["From Docs", "From Search", "From Shop"])
+})
+
+test("a message declined while the receiver's turn starts is not reported as sent", async () => {
+  const { project, run, rpc, send, thread, received, hold, release } = app()
+  const shop = await project("Shop", true)
+  const billing = await project("Billing", true)
+  await hold(billing.chat)
+  const runner = await run(AgentRunner)
+  const sendToBusy = runner.send(billing.chat, "x", [])
+  const turnedOff = Effect.promise(() => rpc("projects.update", { id: billing.id, peerMessages: false }))
+  vi.spyOn(runner, "steerWhen").mockReturnValueOnce(turnedOff.pipe(Effect.andThen(sendToBusy), Effect.as(true)))
+
+  expect((await send(shop.chat, billing, "Hi")).isError).toBe(true)
+  expect((await thread(billing.chat)).queue).toEqual([])
+  await release(billing.chat)
+  expect(await received(billing.chat)).toEqual([])
+})
+
+test("a message stopped while its turn starts is not sent again", async () => {
+  const { project, run, send, received, idle } = app()
+  const shop = await project("Shop", true)
+  const billing = await project("Billing", true)
+  const runner = await run(AgentRunner)
+  vi.spyOn(runner, "steerWhen").mockReturnValueOnce(
+    Effect.fail(new AgentError({ provider: "hinacode", message: "Message send interrupted" })),
+  )
+
+  expect(await send(shop.chat, billing, "Hi")).toMatchObject({ isError: true, text: "Message send interrupted" })
+  await idle(billing.chat)
+  expect(await received(billing.chat)).toEqual([])
 })
 
 test("a message held since before the update is sent once both projects take messages", async () => {

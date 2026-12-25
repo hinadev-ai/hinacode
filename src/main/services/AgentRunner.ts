@@ -242,7 +242,7 @@ export class AgentRunner extends Context.Service<
       text: string,
       attachments: ReadonlyArray<Attachment>,
       options?: QueueOptions,
-    ) => Effect.Effect<void, SendError>
+    ) => Effect.Effect<boolean, SendError>
     readonly unqueue: (
       threadId: string,
       id: string,
@@ -1597,7 +1597,11 @@ const make = Effect.gen(function* () {
   ): Effect.Effect<boolean, SendError> =>
     Effect.gen(function* () {
       if (busyThreads.has(threadId)) {
-        return yield* new AgentError({ provider: "hinacode", message: "A turn is already running on this thread" })
+        return yield* new AgentError({
+          provider: "hinacode",
+          message: "A turn is already running on this thread",
+          threadBusy: true,
+        })
       }
       busyThreads.add(threadId)
       return yield* startClaimed(threadId, prompt, attachments, options, when)

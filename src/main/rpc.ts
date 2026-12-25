@@ -640,7 +640,9 @@ const handlers: Handlers = {
   "threads.steer": ({ threadId, text, attachments = [] }) =>
     userWrote(threadId).pipe(Effect.andThen(AgentRunner.use((runner) => runner.steer(threadId, text, attachments)))),
   "threads.queue": ({ threadId, text, attachments = [] }) =>
-    userWrote(threadId).pipe(Effect.andThen(AgentRunner.use((runner) => runner.queue(threadId, text, attachments)))),
+    userWrote(threadId).pipe(
+      Effect.andThen(AgentRunner.use((runner) => Effect.asVoid(runner.queue(threadId, text, attachments)))),
+    ),
   "threads.unqueue": ({ threadId, id }) => AgentRunner.use((runner) => runner.unqueue(threadId, id)),
   "threads.schedule": ({ threadId, text, attachments = [], workspace, sendAt }) =>
     AgentRunner.use((runner) => runner.schedule({ threadId, text, attachments, workspace, sendAt })),

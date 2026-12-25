@@ -463,8 +463,10 @@ export const projectToolsLayer = ProjectTools.toLayer(
           const accepted = yield* runner
             .steerWhen({ threadId: chat.id, text: frame, attachments: [], messageId: id, when })
             .pipe(
-              Effect.catchTag("AgentError", () =>
-                runner.queue(chat.id, frame, [], { messageId: id, when }).pipe(Effect.as(true)),
+              Effect.catchTag("AgentError", (error) =>
+                error.threadBusy === true
+                  ? runner.queue(chat.id, frame, [], { messageId: id, when })
+                  : Effect.fail(error),
               ),
             )
           if (!accepted) return yield* Effect.fail({ message: otherSideOff(projectId) })
