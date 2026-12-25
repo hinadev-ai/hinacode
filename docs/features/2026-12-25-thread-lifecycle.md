@@ -17,7 +17,7 @@ Both come from the same gap. A thread's row says that it is idle, but not why. E
 1. HinaCode restarts while three of a project's threads work. The coordinator gets one message that lists the three.
 2. A thread's turn fails. The coordinator gets "failed", not "ended its turn".
 3. The developer presses Stop on a thread. The coordinator hears nothing, also when HinaCode crashes right after the press. If the coordinator later tries to send that thread work, the tool refuses and says that the user stopped it.
-4. CI fails on three runs in a row. The thread stops trying. The developer gets a notification, and the thread is under Needs you with "CI failed 3 times". Writing to the thread, or **Keep trying**, starts the count again.
+4. CI fails on three runs in a row. The thread stops trying. The developer gets a notification that names the pull request and the check, and the thread is under Needs you. Writing to the thread starts the count again.
 
 ## Today
 
@@ -196,7 +196,7 @@ If HinaCode dies after step 3, the next sweep finds the claim without `sent_at`.
 
 ### CI limit
 
-A **round** is one run of the checks on one commit. The watch stores `ci: { failed, head, told }` in its existing JSON, where `told` holds the name and URL of each job already reported.
+A **round** is one run of the checks on one commit. The watch stores `ci: { failed, head, told, askedRerun }` in its existing JSON, where `told` holds the name and URL of each job already reported. `readCi` in `pullRequestWatch.ts` is the only place that decides what a run means.
 
 - The first code failure in a round adds one to `failed` and wakes the thread at once. Waiting for the slowest job can cost up to 60 minutes here, the longest job timeout.
 - A check that fails later in the same round is told too and does not count again. Otherwise lint, unit and e2e failing on one commit would use up the limit.
@@ -204,14 +204,15 @@ A **round** is one run of the checks on one commit. The watch stores `ci: { fail
 - `failed` is stored before the thread is woken, so a crash between the two cannot hide a round. The same write empties `told` for a new round, so a crash cannot count it twice. The failing jobs are added to `told` only after the wake, so a crash cannot lose them. While the thread waits for the user or a limit, no round is opened, but a passing run still resets the count.
 - A reset gives the watch a new `generation`. `updateWatch` already drops writes from an older one, so a poll that is under way cannot bring the old count back.
 
-| Event                                                     | Effect on the count                                                                                                                                    |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| All checks pass                                           | Back to 0, and the thread is told                                                                                                                      |
-| The user writes to the thread, or presses **Keep trying** | Back to 0. A failure held back is then told as round one                                                                                               |
-| The coordinator writes to the thread                      | None, or a coordinator could keep a hopeless loop going                                                                                                |
-| New commit, by anyone                                     | None by itself. If it passes, 0. If it fails at the limit, the thread stays quiet. GitHub shows the thread's pushes and the user's as the same account |
-| Rerun that fails again                                    | One more round                                                                                                                                         |
-| Job cancelled, for a newer push or for lack of a runner   | None. It neither counts nor resets                                                                                                                     |
+| Event                                                   | Effect on the count                                                                                                                                    |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| All checks pass                                         | Back to 0, and the thread is told                                                                                                                      |
+| The user writes to the thread                           | Back to 0. A failure held back at the limit is then told as round one. Below the limit, a failure the thread already knows is not repeated             |
+| The thread watches the same pull request again          | None. It is told once more what fails now                                                                                                              |
+| The coordinator writes to the thread                    | None, or a coordinator could keep a hopeless loop going                                                                                                |
+| New commit, by anyone                                   | None by itself. If it passes, 0. If it fails at the limit, the thread stays quiet. GitHub shows the thread's pushes and the user's as the same account |
+| Rerun that fails again                                  | One more round                                                                                                                                         |
+| Job cancelled, for a newer push or for lack of a runner | None. It neither counts nor resets                                                                                                                     |
 
 A rerun is a check already told in this round that fails again under another URL. GitHub gives each rerun a new job, which I checked on three runs. Today only the name is compared, so a rerun that fails again between two polls is never reported.
 
@@ -219,7 +220,9 @@ A rerun is a check already told in this round that fails again under another URL
 
 At the limit only failing checks go quiet. A review, a comment or a conflict still wakes the thread, because it is new input. The cap of 25 wakes stays as a last resort.
 
-The user is told without a new push event. `thread.pullRequests` already carries the watch. Windows and phones notify when `ci.failed` reaches 3, and `threadStatus.ts` puts the thread under Needs you for as long as it is there. A missed notification therefore still leaves the row.
+Which message is the user's is decided in `rpc.ts`. A message from an agent on this machine does not pass through it, and one from another machine carries `by`.
+
+The user is told through an optional `alert` on `thread.pullRequests`, in the same write that stores the third failure. There is no second rule for Needs you. `pullRequestAttention` in `threadStatus.ts` already puts an idle thread with failing checks there, on desktop and phone, so a missed notification still leaves the row.
 
 ### When a watch ends
 
@@ -228,7 +231,7 @@ A watch also ends after 25 wakes, or after the pull request could not be read 15
 ## Compatibility
 
 - **No new push event type.** A phone or paired machine that cannot decode a frame ends the connection (`clientSession.ts`), so a new type would cut off every older client. New data travels as optional fields on events they know.
-- **Older phone or desktop.** Unknown fields are dropped when a thread or watch is decoded. At the CI limit it shows failing checks as today, but no count, notification or **Keep trying**. Writing to the thread works.
+- **Older phone or desktop.** Unknown fields are dropped when a thread or watch is decoded. At the CI limit it shows failing checks as today, but no notification. Writing to the thread works.
 - **Newer phone or desktop, older machine.** Without `lastStop`, notifications and unread marks keep using the transcript events.
 - **Older machine, newer coordinator.** It sends no `lastStop`. The sweep takes the reason from the status, and the number from `turnEndedAt` for an idle or limited thread and `updatedAt` for the rest. Creating a worker saves its creation time as already told, so its first stop counts even if the coordinator is busy. A worker from before the update is first compared with the conversation's `updatedAt`, as today. Without `turnEndedAt`, an idle thread has not stopped yet. An interrupted thread is reported, except when the restart cut it while it waited for an answer that was already reported, because that machine does not change `updatedAt` then. A failed turn and a hand-stopped one still read as "ended its turn", because that machine does not say.
 - **Newer machine, older coordinator.** As today.
