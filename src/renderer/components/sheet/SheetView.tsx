@@ -382,7 +382,7 @@ function SheetWorkspace({
     })
 
     sync.open()
-    const stopSaving = saveBeforeLeaving(sync.saveBeforeRecalculation)
+    const stopSaving = saveBeforeLeaving(sync.save)
 
     return () => {
       stopEvents()

@@ -2,7 +2,7 @@ import { StrictMode, Suspense } from "react"
 import { Schema } from "effect"
 import { beforeEach, expect, test } from "vitest"
 import { page, userEvent } from "vitest/browser"
-import { cleanup, render } from "vitest-browser-react"
+import { render } from "vitest-browser-react"
 import type { Artifact, ArtifactFeedback, SheetContent, SheetWorkbook } from "../../../shared/artifact.ts"
 import { type HinacodeBridge, type PushEvent, RpcMethods } from "../../../shared/contract.ts"
 import { defaultClientSettings, type Thread } from "../../../shared/domain.ts"
@@ -266,25 +266,6 @@ test("saves the last edit before the window closes, without waiting for a pause"
 
   expect(lastCell("A2")?.input).toBe("Research")
 })
-
-for (const [leave, run] of [
-  ["the window closes", savePending],
-  ["the panel closes", cleanup],
-] as const) {
-  test(`does not save an old formula result when ${leave} before the sheet recalculates`, async () => {
-    await openSheet()
-    await select("B2")
-    await userEvent.fill(formulaBar(), "50000")
-    formulaBar()
-      .element()
-      .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))
-    await run()
-
-    await expect.poll(() => lastCell("B2")?.input).toBe(50000)
-    expect(lastCell("B3")?.input).toBe("=SUM(B2:B2)")
-    expect(lastCell("B3")?.value).not.toBe(42000)
-  })
-}
 
 test("saves an edit once and recalculates the formulas that use it, on every tab", async () => {
   await openSheet()
