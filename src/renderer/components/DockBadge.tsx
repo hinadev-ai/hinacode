@@ -11,7 +11,13 @@ import { notify, showSystemNotification } from "../lib/notify.ts"
 import { rowDetail } from "../lib/rowDetail.ts"
 import { callPromise, onPushEvent, projectsAtom, pullRequestAttentionsAtom } from "../lib/rpc.ts"
 import { inBrowser } from "../lib/runtime.ts"
-import { dismissThreadNotification, inlineQuestion, openThread } from "../lib/threadNotifications.ts"
+import {
+  dismissThreadNotification,
+  inlineQuestion,
+  MAX_DETAIL_CHARS,
+  openThread,
+  truncate,
+} from "../lib/threadNotifications.ts"
 import { threadTitle } from "../lib/threadTitle.ts"
 import { useNow } from "../lib/useNow.ts"
 import { m } from "../paraglide/messages.js"
@@ -167,13 +173,13 @@ export const handleNotificationReply = async (threadId: string, reply: string, q
       await callPromise("threads.send", { threadId, prompt: reply })
       return
     }
-    const { questions } = await callPromise("threads.transcript", { threadId, compact: true })
+    const { questions } = await callPromise("threads.transcript", { threadId, compact: true, page: {} })
     const request = questions.find(({ id }) => id === questionId)
     const question = request && inlineQuestion(request)
     if (question === undefined) return keepReply(threadId, reply, m.notification_reply_stale())
     await callPromise("questions.respond", { requestId: questionId, answers: { [question.id]: [reply] } })
   } catch (cause) {
-    keepReply(threadId, reply, errorMessage(cause))
+    keepReply(threadId, reply, truncate(errorMessage(cause), MAX_DETAIL_CHARS))
   }
 }
 

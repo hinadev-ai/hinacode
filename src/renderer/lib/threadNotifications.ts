@@ -14,7 +14,7 @@ import { registry } from "./registry.ts"
 import { callPromise, projectsAtom } from "./rpc.ts"
 import { inBrowser } from "./runtime.ts"
 
-const MAX_DETAIL_CHARS = 120
+export const MAX_DETAIL_CHARS = 120
 const MAX_DURATION_MS = 24 * 60 * 60 * 1000
 const turnStartedAt = new Map<string, number>()
 
@@ -24,7 +24,7 @@ const firstLine = (text: string) =>
     .map((line) => line.trim())
     .find((line) => line !== "") ?? ""
 
-const truncate = (value: string, maxLength: number) =>
+export const truncate = (value: string, maxLength: number) =>
   value.length <= maxLength ? value : `${value.slice(0, maxLength - 1)}…`
 
 const formatUnit = (value: number, unit: "second" | "minute" | "hour", locale: string) =>
