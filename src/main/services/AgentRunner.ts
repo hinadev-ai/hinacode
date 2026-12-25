@@ -1741,7 +1741,12 @@ const make = Effect.gen(function* () {
       if (busyThreads.has(threadId)) return undefined
       if (skipped !== undefined && (yield* isReady(threadId, skipped.id))) return undefined
       const next = yield* nextQueued(threadId)
-      if (next === undefined || busyThreads.has(threadId)) return undefined
+      if (next === undefined) return undefined
+      if (busyThreads.has(threadId)) {
+        const starting = pendingSends.get(threadId)
+        if (starting !== undefined) starting.queuedBehind = true
+        return undefined
+      }
       busyThreads.add(threadId)
       return next
     }).pipe(

@@ -85,8 +85,9 @@ const make = Effect.gen(function* () {
 
   const reportStop = (stopped: Thread, environmentId?: string) =>
     Effect.gen(function* () {
-      const isStopping = isThreadBusy(stopped.status) && (stopped.lastStop?.askedBy ?? null) !== null
-      if (isStopping || stopped.lastStop?.reason === "stopped") return
+      const { askedBy = null, reason = null } = stopped.lastStop ?? {}
+      const wasPressed = askedBy !== null && (reason === null || isThreadBusy(stopped.status))
+      if (wasPressed || reason === "stopped") return
       const coordinator = yield* coordinatorOf(stopped)
       if (coordinator === null) return
       if (projectOnHold(coordinator.project) !== null) {
