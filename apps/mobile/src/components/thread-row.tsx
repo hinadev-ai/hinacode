@@ -68,7 +68,8 @@ export function ThreadRow({
   const latest = links.at(-1)
   const number = latest === undefined ? null : pullRequestNumberLabelOfUrl(latest.url)
   const summary = usePullRequestSummary(latest?.url ?? null)
-  const checks = openChecks(summary ?? undefined)
+  const showChecks = state !== "pr_checksFailing"
+  const checks = showChecks ? openChecks(summary ?? undefined) : null
   const watching = links.some((link) => link.watch !== null)
   const server = useProjectServer(thread.projectId)
   const away = server !== undefined && server.status !== "connected"
@@ -152,7 +153,7 @@ export function ThreadRow({
                   number={number}
                   summary={summary}
                   stacked={links.length > 1}
-                  showChecks={state !== "pr_checksFailing"}
+                  showChecks={showChecks}
                   size={12}
                   textStyle={[styles.meta, styles.mono]}
                 />
