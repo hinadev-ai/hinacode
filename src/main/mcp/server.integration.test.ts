@@ -2049,12 +2049,14 @@ layer(testLayer)("bot workers", (it) => {
     Effect.gen(function* () {
       const { a } = yield* Seeded
       const before = yield* projectNames
-      vi.stubEnv("BOAT_ID", "bx_host")
-      const refused = yield* callFrom(a, "create_project", { name: "Never" }).pipe(
-        Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())),
-      )
-      expect(refused.isError).toBe(true)
-      expect(refused.text).toContain("cloud sandbox")
+      for (const marker of ["HINACODE_SANDBOX", "BOAT_ID"]) {
+        vi.stubEnv(marker, "1")
+        const refused = yield* callFrom(a, "create_project", { name: "Never" }).pipe(
+          Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())),
+        )
+        expect(refused.isError, marker).toBe(true)
+        expect(refused.text).toContain("cloud sandbox")
+      }
       expect(yield* projectNames).toEqual(before)
     }),
   )
@@ -2143,7 +2145,7 @@ layer(testLayer)("bot workers", (it) => {
     until(Effect.map(approvalsOf(threadId), (approvals) => Option.fromNullishOr(approvals[0])))
 
   const answerAs = (requestId: string, decision: ApprovalDecision, note?: string) =>
-    AgentRunner.use((runner) => runner.respondApproval(requestId, decision, note))
+    AgentRunner.use((runner) => runner.respondApproval(requestId, decision, note, true))
 
   const seededFolder = (name: string) =>
     Effect.gen(function* () {
@@ -2482,21 +2484,12 @@ layer(testLayer)("bot workers", (it) => {
       }),
   )
 
-  it.effect("add_project_folders keeps a folder the user links while repositories are looked up", () =>
+  const duringLookup = <A, E, R>(requestId: string, change: Effect.Effect<A, E, R>) =>
     Effect.gen(function* () {
-      const projects = yield* Projects.Projects
       const git = yield* Git.Git
-      const own = yield* seededFolder("own")
-      const kept = yield* seededFolder("kept")
-      const other = yield* seededFolder("other")
-      const bot = yield* coordinatorOf([kept])
-      const caller = yield* workingThread(own)
-      const call = yield* Effect.forkChild(
-        callFrom(caller, "add_project_folders", { projectId: bot.projectId, folders: [other] }),
+      const { rootPath } = yield* Projects.Projects.use((projects) =>
+        Effect.flatMap(seededFolder("looked-up"), (id) => projects.get(id)),
       )
-      const request = yield* askedOn(caller)
-      const meanwhile = yield* seededFolder("meanwhile")
-      const { rootPath } = yield* projects.get(meanwhile)
       const lookupStarted = yield* Deferred.make<void>()
       const lookupResume = yield* Deferred.make<void>()
       const { run } = git
@@ -2510,17 +2503,123 @@ layer(testLayer)("bot workers", (it) => {
               )
             : run(cwd, args, options),
         )
-      yield* Effect.gen(function* () {
-        yield* answerAs(request.id, "allow")
-        yield* Deferred.await(lookupStarted)
-        yield* projects.update({ id: bot.projectId, folderIds: [kept, meanwhile] })
-      }).pipe(
+      yield* answerAs(requestId, "allow").pipe(
+        Effect.andThen(Deferred.await(lookupStarted)),
+        Effect.andThen(change),
         Effect.ensuring(Deferred.succeed(lookupResume, undefined)),
         Effect.ensuring(Effect.sync(() => held.mockRestore())),
       )
+    })
+
+  const addingFolder = Effect.gen(function* () {
+    const own = yield* seededFolder("own")
+    const kept = yield* seededFolder("kept")
+    const other = yield* seededFolder("other")
+    const bot = yield* coordinatorOf([kept])
+    const caller = yield* workingThread(own)
+    const call = yield* Effect.forkChild(
+      callFrom(caller, "add_project_folders", { projectId: bot.projectId, folders: [other] }),
+    )
+    return { bot, kept, other, caller, call, request: yield* askedOn(caller) }
+  })
+
+  it.effect("add_project_folders keeps a folder the user links while repositories are looked up", () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects.Projects
+      const { bot, kept, other, caller, call, request } = yield* addingFolder
+      const meanwhile = yield* seededFolder("meanwhile")
+      yield* duringLookup(request.id, projects.update({ id: bot.projectId, folderIds: [kept, meanwhile] }))
       expect((yield* Fiber.join(call)).isError).toBe(false)
       expect(yield* linkedTo(bot.projectId)).toEqual([kept, meanwhile, other].toSorted())
       yield* interruptTurn(caller)
+    }),
+  )
+
+  it.effect("add_project_folders leaves a project alone that the user archives while repositories are looked up", () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects.Projects
+      const { bot, kept, caller, call, request } = yield* addingFolder
+      yield* duringLookup(request.id, projects.update({ id: bot.projectId, archived: true }))
+      const refused = yield* Fiber.join(call)
+      expect(refused.isError).toBe(true)
+      expect(refused.text).toContain("is archived. Nothing was changed.")
+      expect(yield* linkedTo(bot.projectId)).toEqual([kept])
+      yield* interruptTurn(caller)
+    }),
+  )
+
+  it.effect("add_project_folders reports a folder removed while repositories are looked up", () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects.Projects
+      const { bot, kept, other, caller, call, request } = yield* addingFolder
+      yield* duringLookup(request.id, projects.remove(other))
+      const refused = yield* Fiber.join(call)
+      expect(refused.isError).toBe(true)
+      expect(refused.text).toContain(`No folder has id ${other}`)
+      expect(yield* linkedTo(bot.projectId)).toEqual([kept])
+      yield* interruptTurn(caller)
+    }),
+  )
+
+  it.effect("create_project creates nothing when a folder is removed while repositories are looked up", () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects.Projects
+      const caller = yield* workingThread(yield* seededFolder("own"))
+      const other = yield* seededFolder("other")
+      const call = yield* Effect.forkChild(callFrom(caller, "create_project", { name: "Gone", folders: [other] }))
+      yield* duringLookup((yield* askedOn(caller)).id, projects.remove(other))
+      const refused = yield* Fiber.join(call)
+      expect(refused.isError).toBe(true)
+      expect(refused.text).toContain(`No folder has id ${other}`)
+      expect(yield* projectNames).not.toContain("Gone")
+      yield* interruptTurn(caller)
+    }),
+  )
+
+  it.effect("add_project_folders refuses what the user archives, deletes or removes while the question is open", () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects.Projects
+      const answeredAfter = (change: (ids: { project: string; folder: string }) => Effect.Effect<unknown, unknown>) =>
+        Effect.gen(function* () {
+          const { bot, other, caller, call, request } = yield* addingFolder
+          yield* change({ project: bot.projectId, folder: other })
+          yield* answerAs(request.id, "allow")
+          const refused = yield* Fiber.join(call)
+          yield* interruptTurn(caller)
+          expect(refused.isError).toBe(true)
+          return { text: refused.text, project: bot.projectId, folder: other }
+        })
+      const archived = yield* answeredAfter(({ project }) => projects.update({ id: project, archived: true }))
+      expect(archived.text).toContain("is archived. Nothing was changed.")
+      expect(yield* linkedTo(archived.project)).not.toContain(archived.folder)
+      const deleted = yield* answeredAfter(({ project }) => projects.remove(project))
+      expect(deleted.text).toContain(`No project has id ${deleted.project}`)
+      const removed = yield* answeredAfter(({ folder }) => projects.remove(folder))
+      expect(removed.text).toContain(`No folder has id ${removed.folder}`)
+    }),
+  )
+
+  it.effect("two add_project_folders calls at once keep both folders and every other setting", () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects.Projects
+      const [one, two, kept] = [yield* seededFolder("one"), yield* seededFolder("two"), yield* seededFolder("kept")]
+      const bot = yield* coordinatorOf([kept])
+      const threadModel = { provider: "claude", model: "m", effort: null } as const
+      yield* projects.update({ id: bot.projectId, paused: true, placement: "local", threadModel })
+      const before = yield* projects.get(bot.projectId)
+      const callers = [yield* workingThread(yield* seededFolder("a")), yield* workingThread(yield* seededFolder("b"))]
+      const calls = yield* Effect.forEach([one, two], (folder, index) =>
+        Effect.forkChild(
+          callFrom(callers[index]!, "add_project_folders", { projectId: bot.projectId, folders: [folder] }),
+        ),
+      )
+      const requests = yield* Effect.forEach(callers, askedOn)
+      yield* Effect.forEach(requests, ({ id }) => answerAs(id, "allow"), { concurrency: "unbounded" })
+      expect((yield* Effect.forEach(calls, Fiber.join)).map(({ isError }) => isError)).toEqual([false, false])
+      const { folderIds, updatedAt: _, ...after } = yield* projects.get(bot.projectId)
+      expect(folderIds.toSorted()).toEqual([one, two, kept].toSorted())
+      expect(before).toMatchObject(after)
+      yield* Effect.forEach(callers, interruptTurn)
     }),
   )
 
