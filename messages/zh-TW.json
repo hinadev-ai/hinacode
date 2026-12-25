@@ -624,6 +624,7 @@
   "error_folder_missing": "資料夾已被移動或刪除。",
   "error_branch_taken": "這個討論串的工作樹已不存在，它的分支目前在另一個資料夾中簽出。請在該分支開始新的討論串，或將那個資料夾切換到其他分支。",
   "error_worktree_unreachable": "這個分支的工作樹已鎖定，或位於未連接的磁碟上。請重新連接磁碟或解除鎖定，或選擇其他分支。",
+  "error_worktrees_changing": "另一個程式正在變更這個專案的工作樹，請稍後再試一次。",
   "error_details": "詳細資訊",
   "error_unexpected": "發生非預期的錯誤：{detail}",
   "panel_pr_badge": "PR {state}",

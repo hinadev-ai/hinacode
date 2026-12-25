@@ -114,6 +114,7 @@ import {
   ThreadBusyError,
   ThreadStartedError,
   type WorktreeBusyError,
+  type WorktreesChangingError,
   type WorktreeUnreachableError,
   type BranchTakenError,
   WorkspaceSharedError,
@@ -180,6 +181,7 @@ export type SendError =
   | PullRequestElsewhereError
   | PullRequestUrlInvalidError
   | RootBusyError
+  | WorktreesChangingError
   | WorktreeUnreachableError
   | BranchTakenError
 
