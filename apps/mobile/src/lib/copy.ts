@@ -47,6 +47,7 @@ type Key = Extract<
   | "sidebar_detail_failed"
   | "thread_status_awaiting_approval"
   | "new_chat"
+  | "thread_draft_title"
 >
 
 type PluralKey =
