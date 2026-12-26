@@ -91,3 +91,26 @@ test("a held project message keeps its text in view beside why it waits", async 
   expect(note.getBoundingClientRect().right).toBeLessThanOrEqual(remove.getBoundingClientRect().left)
   await expect.element(page.getByRole("button", { name: /Edit|Steer/ })).not.toBeInTheDocument()
 })
+
+test("Send now keeps the id of the queued message, so an agent's words stay its own", async () => {
+  const calls: Array<{ readonly method: string; readonly payload: unknown }> = []
+  const queued = { id: "from-an-agent", text: "Update the changelog", attachments: [] }
+  Object.assign(window, {
+    hinacode: {
+      ...bridge,
+      rpc: async (method: string, payload: unknown) => {
+        if (method.startsWith("threads.")) calls.push({ method, payload })
+        return { result: method === "threads.unqueue" ? queued : method === "projects.list" ? [] : undefined }
+      },
+    },
+  })
+  await render(
+    <QueueBar thread={{ ...thread, status: "idle", queue: [queued] }} onEdit={() => {}} onError={() => {}} />,
+  )
+  await page.getByRole("button", { name: "Send now" }).click()
+  await expect.poll(() => calls).toHaveLength(2)
+  expect(calls[1]).toEqual({
+    method: "threads.steer",
+    payload: { threadId: "t-1", text: "Update the changelog", attachments: [], queuedId: "from-an-agent" },
+  })
+})

@@ -1548,7 +1548,7 @@ const make = Effect.gen(function* () {
       }
       if (thread.forkedFrom !== null) return prompt
       const history = yield* messages.list(thread.id)
-      if (history.length === 0) return prompt
+      if (!history.some(({ role }) => role === "user")) return prompt
       const lastSwitch = history.flatMap((message) => message.parts).findLast((part) => part.type === "agent_switch")
       const from = lastSwitch?.type === "agent_switch" ? lastSwitch.from : thread.provider
       return handoffPrompt({ messages: history, from, to: thread.provider, prompt })
@@ -1746,9 +1746,9 @@ const make = Effect.gen(function* () {
     attachments: ReadonlyArray<Attachment>,
     options: SendOptions,
     when: Effect.Effect<boolean, PersistenceError>,
+    stop = Deferred.makeUnsafe<void>(),
   ): Effect.Effect<boolean, SendError> =>
     Effect.gen(function* () {
-      const stop = Deferred.makeUnsafe<void>()
       const pending: PendingSend = { stop }
       pendingSends.set(threadId, pending)
       if (options.scheduledId !== undefined) pendingScheduledSends.set(options.scheduledId, stop)
@@ -1824,16 +1824,22 @@ const make = Effect.gen(function* () {
     }).pipe(exclusive(threadId))
 
   const startQueued = (threadId: string, message: QueuedMessage): Effect.Effect<void> =>
-    startClaimed(
-      threadId,
-      message.text,
-      message.attachments,
-      { messageId: message.id, lowMemory: queuedLowMemory.get(message.id) },
-      isReady(threadId, message.id),
-    ).pipe(
-      Effect.catch((error) => Effect.logWarning("queued message did not start", error).pipe(Effect.as(false))),
-      Effect.flatMap((started) => (started ? Effect.void : startNextQueued(threadId, message))),
-    )
+    Effect.suspend(() => {
+      const stop = Deferred.makeUnsafe<void>()
+      return startClaimed(
+        threadId,
+        message.text,
+        message.attachments,
+        { messageId: message.id, lowMemory: queuedLowMemory.get(message.id) },
+        isReady(threadId, message.id),
+        stop,
+      ).pipe(
+        Effect.catch((error) => Effect.logWarning("queued message did not start", error).pipe(Effect.as(false))),
+        Effect.flatMap((started) =>
+          started || Deferred.isDoneUnsafe(stop) ? Effect.void : startNextQueued(threadId, message),
+        ),
+      )
+    })
 
   const startNextQueued = (threadId: string, skipped?: QueuedMessage): Effect.Effect<void> =>
     Effect.gen(function* () {
@@ -2018,6 +2024,8 @@ const make = Effect.gen(function* () {
       if (!busyThreads.has(threadId)) return false
       const thread = yield* threads.get(threadId)
       if (!thread.scheduled.some((scheduled) => scheduled.id === message.id)) return true
+      const starting = pendingSends.get(threadId)
+      if (starting !== undefined) starting.queuedBehind = true
       yield* updateThread({
         id: threadId,
         queue: [...thread.queue, { id: message.id, text: message.text, attachments: message.attachments }],

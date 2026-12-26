@@ -650,8 +650,8 @@ layer(appAt(join(base, "hinacode.sqlite")), { excludeTestServices: true })("thre
       yield* threads.update({ id: threadId, status: "running", startsItself: true })
       expect(yield* deliver({ id: "older-own-before", threadId, text: "Before" })).toBe("ThreadStoppedError")
       yield* threads.update({ id: threadId, status: "idle" })
-      expect(yield* deliver({ id: "older-own-late", threadId, text: "Late", stop: seen })).toBe("ThreadStoppedError")
-      const first = { id: "older-first", threadId, text: "First send", stop: yield* seqSeenByOlderClient(threadId) }
+      expect(yield* seqSeenByOlderClient(threadId)).toBe(seen)
+      const first = { id: "older-first", threadId, text: "First send", stop: seen }
       expect(yield* deliver(first)).toBe("accepted")
       yield* untilIdle(threadId)
       expect(yield* prompts(threadId)).toEqual([KEEP_WORKING, "Before the Stop", KEEP_WORKING, "First send"])

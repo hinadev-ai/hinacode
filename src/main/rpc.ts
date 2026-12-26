@@ -748,11 +748,12 @@ const handlers: Handlers = {
   "threads.toolOutput": (input) => AgentRunner.use((runner) => runner.toolOutput(input)),
   "threads.send": (input, _, byUser) => sendMessage(input, byUser),
   "threads.place": (input) => Placement.use((placement) => placement.place(input)),
-  "threads.steer": ({ threadId, text, attachments = [], by }, _, byUser) =>
+  "threads.steer": ({ threadId, text, attachments = [], by, queuedId }, _, byUser) =>
     Effect.gen(function* () {
       yield* admit(threadId, by)
       yield* userWrote(threadId, by)
-      const messageId = yield* messageIdFrom(by, byUser)
+      const keepsId = queuedId !== undefined && by === undefined && byUser
+      const messageId = keepsId ? queuedId : yield* messageIdFrom(by, byUser)
       const lowMemory = yield* lowMemoryAtFirstTurn(threadId)
       yield* AgentRunner.use((runner) => runner.steer(threadId, text, attachments, { messageId, lowMemory }))
     }),

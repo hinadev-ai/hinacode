@@ -115,12 +115,14 @@ const make = Effect.gen(function* () {
       project !== null && project.kind === "bot" && projectOnHold(project) === null ? project : null,
     )
 
-  const authorIn = (project: Project, worker: Thread) =>
+  const authorIn = (project: Project, worker: Thread, told: ReadonlyMap<string, number>) =>
     Effect.gen(function* () {
       const authorId = authorThreadIdOf(worker)
       if (authorId === null || worker.ownerProjectId !== project.id || worker.projectId === project.id) return null
       const author = yield* orNull(threads.get(authorId))
-      return author === null || author.projectId === project.id ? authorId : null
+      if (author !== null) return author.projectId === project.id ? authorId : null
+      const wasWorker = told.has(authorId) || [...elsewhere.values()].some((known) => known.has(authorId))
+      return wasWorker ? null : authorId
     })
 
   const conversationFor = (project: Project, authorId: string) =>
@@ -153,7 +155,7 @@ const make = Effect.gen(function* () {
         for (const worker of workers) {
           const stop = worker.ownerProjectId === project.id ? stopToReport(worker) : null
           if (stop === null || stop.seq <= Math.max(reportsSince, told.get(worker.id) ?? 0)) continue
-          const authorId = yield* authorIn(project, worker)
+          const authorId = yield* authorIn(project, worker, told)
           if (authorId === null) continue
           if (environmentId === null && stop.reason !== "waiting" && (yield* runner.isBusy(worker.id))) {
             isHeld = true

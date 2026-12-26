@@ -86,8 +86,11 @@ Put(w, r) ==
   /\ row' = [row EXCEPT ![w] = r]
   /\ Announce(w)
 
-Stopped(r, status, why, cut) ==
-  [r EXCEPT !.status = status, !.stop = IF r.asked THEN "stopped" ELSE why, !.seq = r.seq + 1, !.cut = cut]
+Stopped(r, status, why, cut, step) ==
+  [r EXCEPT !.status = status, !.stop = IF r.asked THEN "stopped" ELSE why, !.seq = r.seq + step, !.cut = cut]
+
+\* threadLifecycle.ts nextStop: a turn the agent opened under an old Stop keeps that Stop's number.
+Steps(r) == IF r.asked THEN {0, 1} ELSE {1}
 
 ThreadOnly == UNCHANGED <<app, phase, chat, hold, told, batch, msgs, net>>
 
@@ -109,17 +112,17 @@ StartsItself(w) ==
 
 Finish(w) ==
   /\ Runs(w) /\ Busy(row[w])
-  /\ Put(w, Stopped(row[w], "idle", "finished", 0))
+  /\ \E step \in Steps(row[w]) : Put(w, Stopped(row[w], "idle", "finished", 0, step))
   /\ UNCHANGED turns /\ ThreadOnly
 
 Fail(w) ==
   /\ Runs(w) /\ Busy(row[w])
-  /\ Put(w, Stopped(row[w], "idle", "failed", 0))
+  /\ \E step \in Steps(row[w]) : Put(w, Stopped(row[w], "idle", "failed", 0, step))
   /\ UNCHANGED turns /\ ThreadOnly
 
 HitLimit(w) ==
   /\ Runs(w) /\ Busy(row[w])
-  /\ Put(w, Stopped(row[w], "limited", "limited", 0))
+  /\ \E step \in Steps(row[w]) : Put(w, Stopped(row[w], "limited", "limited", 0, step))
   /\ UNCHANGED turns /\ ThreadOnly
 
 Ask(w) ==
@@ -141,9 +144,9 @@ PressStop(w) ==
   /\ UNCHANGED <<turns, poke>> /\ ThreadOnly
 
 \* AgentRunner.ts liftStop. The user writes into the turn, so it counts as wanted again. A thread that waits gets a new
-\* number, because Stop can have dropped the claim that held the old one.
+\* number, because Stop can have dropped the claim that held the old one. The turn can be closing, with the row at rest.
 LiftStop(w) ==
-  /\ Runs(w) /\ Busy(row[w]) /\ row[w].asked /\ turns[w] < MaxTurns
+  /\ Runs(w) /\ (Busy(row[w]) \/ (row[w].status \in {"idle", "limited"} /\ row[w].stop = "stopped")) /\ row[w].asked /\ turns[w] < MaxTurns
   /\ turns' = [turns EXCEPT ![w] = @ + 1]
   /\ Put(w, [row[w] EXCEPT !.asked = FALSE, !.byUser = FALSE,
                            !.seq = IF row[w].stop = "waiting" THEN @ + 1 ELSE @])
@@ -165,15 +168,19 @@ Settle(w) ==
 -----------------------------------------------------------------------------
 (* Restarts. *)
 
-\* Threads.ts resetInterrupted, and the turn's finish in AgentRunner.ts on a graceful quit.
-Cut(r, id) == IF Busy(r) THEN Stopped(r, IF r.asked THEN "idle" ELSE "interrupted", "interrupted", id) ELSE r
+\* Threads.ts resetInterrupted, and the turn's finish in AgentRunner.ts on a graceful quit, which can keep the number of
+\* an old Stop.
+Cut(r, id, step) ==
+  IF Busy(r)
+  THEN Stopped(r, IF r.asked THEN "idle" ELSE "interrupted", "interrupted", id, IF r.asked THEN step ELSE 1)
+  ELSE r
 
-CutLocal(id) ==
+CutLocal(id, step) ==
   [w \in Workers |->
     IF w \in Remote THEN row[w]
     ELSE IF Variant = "marksIdle" /\ ~Busy(row[w])
       THEN [row[w] EXCEPT !.status = "interrupted", !.stop = "interrupted", !.seq = @ + 1]
-    ELSE Cut(row[w], id)]
+    ELSE Cut(row[w], id, step)]
 
 ForgetsMemory == poke' = FALSE /\ phase' = "rest"
 
@@ -191,7 +198,7 @@ Crash ==
 Quit ==
   /\ up /\ restarts < MaxRestarts
   /\ up' = FALSE /\ restarts' = restarts + 1
-  /\ row' = CutLocal(restarts + 1)
+  /\ \E step \in {0, 1} : row' = CutLocal(restarts + 1, step)
   /\ coord' = IF coord = "running" THEN "interrupted" ELSE coord
   /\ batch' = IF Variant = "claimInMemory" THEN NoBatch ELSE batch
   /\ ForgetsMemory
@@ -200,7 +207,7 @@ Quit ==
 Start ==
   /\ ~up
   /\ up' = TRUE
-  /\ row' = CutLocal(restarts)
+  /\ row' = CutLocal(restarts, 1)
   /\ coord' = IF coord = "running" THEN "interrupted" ELSE coord
   /\ poke' = (Variant # "noSweepAtStart")
   /\ UNCHANGED <<turns, restarts, phase, chats, hold, told, batch, msgs, net>>
@@ -209,7 +216,8 @@ Start ==
 RemoteRestart ==
   /\ restarts < MaxRestarts /\ \E w \in Remote : Busy(row[w])
   /\ restarts' = restarts + 1
-  /\ row' = [w \in Workers |-> IF w \in Remote THEN Cut(row[w], restarts + 1) ELSE row[w]]
+  /\ \E step \in {0, 1} :
+       row' = [w \in Workers |-> IF w \in Remote THEN Cut(row[w], restarts + 1, step) ELSE row[w]]
   /\ link' = FALSE
   /\ UNCHANGED <<turns, up, poke, phase, chat, hold, told, batch, msgs, drops, kept, older>>
 

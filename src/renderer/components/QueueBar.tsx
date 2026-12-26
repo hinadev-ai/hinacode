@@ -65,7 +65,8 @@ export function QueueBar({
     try {
       message = await take(id)
       if (message === null) return
-      await callPromise("threads.steer", { threadId: thread.id, text: message.text, attachments: message.attachments })
+      const { text, attachments } = message
+      await callPromise("threads.steer", { threadId: thread.id, text, attachments, queuedId: id })
     } catch (cause) {
       if (message !== null) restore(message)
       onError(errorMessage(cause))

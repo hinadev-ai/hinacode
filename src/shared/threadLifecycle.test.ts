@@ -177,6 +177,30 @@ test("the number of a Stop identifies it once the pressed turn has ended", () =>
   expect(userWroteAfterStop(ownWithout, 8)).toBe(true)
 })
 
+test("an old client's message written after the only Stop passes once a turn the agent opened has ended", () => {
+  const oldClientRefuses = (thread: { readonly lastStop: LastStop | null }, seen: number) =>
+    thread.lastStop?.askedBy === "user" && thread.lastStop.seq !== seen
+  const at = (status: "running" | "idle", lastStop: LastStop | null) => ({ status, lastStop, updatedAt: "" })
+  const stopped = at("idle", { seq: NOW, reason: "stopped", askedBy: "user", askedAt: 7 })
+  const own = at("running", nextStop(stopped, { status: "running", startsItself: true }, NOW + 10))
+  const ended = at("idle", nextStop(own, { status: "idle" }, NOW + 20))
+  expect(ended.lastStop).toEqual(stopped.lastStop)
+  expect([oldClientRefuses(ended, NOW), stoppedSince(ended, NOW)]).toEqual([false, false])
+
+  const pressedAgain = at("running", { ...own.lastStop!, askedAt: NOW + 15 })
+  const endedAgain = at("idle", nextStop(pressedAgain, { status: "idle" }, NOW + 20))
+  expect([oldClientRefuses(endedAgain, NOW), stoppedSince(endedAgain, NOW)]).toEqual([true, true])
+})
+
+test("a message between two presses of Stop stays held when the clock was set back", () => {
+  const pressedTwice = {
+    status: "running" as const,
+    lastStop: { ...stop(null, "user", NOW * 5), askedAt: NOW * 5 + 2 },
+  }
+  const ended = { status: "idle" as const, lastStop: nextStop(pressedTwice, { status: "idle" }, NOW) }
+  expect([NOW * 5, NOW * 5 + 1, NOW * 5 + 2].map((seen) => stoppedSince(ended, seen))).toEqual([true, true, false])
+})
+
 test("a press of Stop keeps its own time until the user's next turn", () => {
   const pressed = { status: "running" as const, lastStop: { ...stop(null, "user"), askedAt: 7 } }
   const ended = { status: "idle" as const, lastStop: nextStop(pressed, { status: "idle" }, NOW) }

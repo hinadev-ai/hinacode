@@ -115,10 +115,10 @@ PressStop ==
   /\ asked' = TRUE
   /\ UNCHANGED <<status, settled, snoozed, pinned, stop>>
 
-\* AgentRunner.ts liftStop: the user writes into a turn that the agent opened after Stop. The code refuses this once Stop
-\* is pressed on that turn itself; the model allows it in any turn.
+\* AgentRunner.ts liftStop: the user writes into a turn that the agent opened after Stop, also while that turn closes and
+\* the row already rests. The code refuses this once Stop is pressed on that turn itself; the model allows it in any turn.
 LiftStop ==
-  /\ Busy /\ asked
+  /\ (Busy \/ (status \in {"idle", "limited"} /\ stop = "stopped")) /\ asked
   /\ asked' = FALSE
   /\ UNCHANGED <<status, settled, snoozed, pinned, stop>>
 
