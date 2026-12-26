@@ -26,20 +26,42 @@ export const stateOf = ({ status, lastStop }: Stoppable): ThreadState => {
   return status
 }
 
-export const clearStop = (last: LastStop | null | undefined): LastStop | null =>
-  last ? { ...last, reason: null, askedBy: null } : null
+export const clearStop = (last: LastStop | null | undefined): LastStop | null => {
+  if (!last) return null
+  const { failures, ...kept } = last
+  return { ...kept, reason: null, ...(failures !== undefined && last.reason !== "finished" && { failures }) }
+}
+
+type Press = Pick<LastStop, "askedBy" | "askedAt">
+
+const pressOf = (last: LastStop | null): Press => ({
+  askedBy: last?.askedBy ?? null,
+  ...(last?.askedBy != null && last.askedAt !== undefined && { askedAt: last.askedAt }),
+})
+
+export const RESET = "reset"
+
+export const resetStop = (last: LastStop | null | undefined): LastStop | null =>
+  last ? { seq: last.seq, reason: null, ...pressOf(last), ...(last.askedBy === "user" && { askedBy: RESET }) } : null
+
+export const isStopped = ({ lastStop }: Pick<Thread, "lastStop">) => (lastStop?.askedBy ?? null) !== null
 
 export const pressedStop = ({ lastStop }: Pick<Thread, "lastStop">): number | null =>
-  lastStop?.askedBy === "user" ? lastStop.seq : null
+  lastStop?.askedBy === "user" ? (lastStop.askedAt ?? lastStop.seq) : null
+
+export const isStopping = ({ status, lastStop }: Stoppable) =>
+  isThreadBusy(status) && lastStop?.askedBy != null && (lastStop.askedAt ?? lastStop.seq) >= lastStop.seq
 
 export const stoppedSince = (thread: Stoppable, seen: number | null) => {
   const stop = pressedStop(thread)
-  return stop !== null && stop !== seen && !isThreadBusy(thread.status)
+  if (stop === null || stop === seen) return false
+  return isStopping(thread) || thread.lastStop?.seq !== seen
 }
 
 export interface StopChange {
   readonly status: ThreadStatus
   readonly stop?: StopReason | undefined
+  readonly startsItself?: boolean | undefined
 }
 
 const reasonFor = (status: ThreadStatus): StopReason =>
@@ -47,18 +69,65 @@ const reasonFor = (status: ThreadStatus): StopReason =>
 
 export const nextStop = (before: Stoppable, change: StopChange, now: number): LastStop | null => {
   const last = before.lastStop ?? null
-  const stopped = (reason: StopReason, askedBy: string | null = null): LastStop => ({
+  const withFailures = (failures: number) => (failures === 0 ? {} : { failures })
+  const stopped = (reason: StopReason, press: Press = pressOf(null)): LastStop => ({
     seq: Math.max((last?.seq ?? 0) + 1, now),
     reason,
-    askedBy,
+    ...press,
+    ...withFailures((last?.failures ?? 0) + (reason === "failed" || reason === "interrupted" ? 1 : 0)),
   })
   const wasBusy = isThreadBusy(before.status)
-  const pressed = wasBusy ? (last?.askedBy ?? null) : null
+  const pressed = pressOf(wasBusy || change.startsItself ? last : null)
 
-  if (change.status === "running") return { seq: last?.seq ?? 0, reason: null, askedBy: pressed }
+  if (change.status === "running") {
+    const askedAt = pressed.askedAt ?? last?.seq ?? 0
+    const opensStopped = !wasBusy && pressed.askedBy !== null
+    return {
+      seq: opensStopped ? Math.max(last?.seq ?? 0, askedAt + 1) : (last?.seq ?? 0),
+      reason: null,
+      ...pressed,
+      ...(opensStopped && { askedAt }),
+      ...withFailures(last?.reason === "finished" ? 0 : (last?.failures ?? 0)),
+    }
+  }
   if (change.status === "awaiting_approval")
-    return before.status === "awaiting_approval" ? last : stopped("waiting", pressed)
-  if (wasBusy) return pressed === null ? stopped(change.stop ?? reasonFor(change.status)) : stopped("stopped", pressed)
+    return before.status === "awaiting_approval"
+      ? last
+      : { ...stopped("waiting", pressed), ...(last !== null && pressed.askedBy !== null && { seq: last.seq }) }
+  if (wasBusy)
+    return pressed.askedBy === null ? stopped(change.stop ?? reasonFor(change.status)) : stopped("stopped", pressed)
   if (change.stop === "failed" && stateOf(before) === "finished") return stopped("failed")
   return change.status === before.status ? last : clearStop(last)
+}
+
+export const FAILURE_LIMIT = 3
+
+export const agentMayNotStart = ({ lastStop }: Pick<Thread, "lastStop">): "stopped" | "failing" | null => {
+  if (lastStop?.askedBy === "user" || lastStop?.askedBy === RESET) return "stopped"
+  return (lastStop?.failures ?? 0) >= FAILURE_LIMIT && lastStop?.reason !== "finished" ? "failing" : null
+}
+
+const ASKED = /^asked:.+:(\d+)$/
+
+export const askedBy = (threadId: string, wroteAt: number) => `asked:${threadId}:${wroteAt}`
+
+const stoppedAt = ({ lastStop, updatedAt }: Pick<Thread, "lastStop" | "updatedAt">) => {
+  if (!lastStop) return Date.parse(updatedAt)
+  return lastStop.askedBy === "user" || lastStop.askedBy === RESET ? (lastStop.askedAt ?? lastStop.seq) : lastStop.seq
+}
+
+export const userWroteAfterStop = (thread: Pick<Thread, "status" | "lastStop" | "updatedAt">, wroteAt: number | null) =>
+  wroteAt !== null && !isStopping(thread) && wroteAt > stoppedAt(thread)
+
+export const claimHolds = (thread: Pick<Thread, "status" | "lastStop" | "updatedAt">, by: string) => {
+  const wroteAt = ASKED.exec(by)?.[1]
+  return wroteAt !== undefined && userWroteAfterStop(thread, Number(wroteAt))
+}
+
+export const senderMayNotStart = (
+  thread: Pick<Thread, "status" | "lastStop" | "updatedAt">,
+  by: string | undefined,
+): ReturnType<typeof agentMayNotStart> => {
+  if (by === undefined || by.startsWith("app:")) return null
+  return claimHolds(thread, by) ? null : agentMayNotStart(thread)
 }

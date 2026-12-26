@@ -1,11 +1,13 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterAll, expect, layer } from "@effect/vitest"
-import { Effect, Layer, Queue, Stream } from "effect"
+import { afterAll, describe, expect, it as test, layer, vi } from "@effect/vitest"
+import { Deferred, Effect, Fiber, Layer, Queue, Stream } from "effect"
+import { SqlClient } from "effect/sql"
 import { type AgentEvent, unlistedModel } from "../../shared/agent.ts"
 import type { PushEvent } from "../../shared/contract.ts"
-import { MEMORY_FILE, threadAuthor } from "../../shared/domain.ts"
+import { parseCoordinatorEvent } from "../../shared/coordinatorEvents.ts"
+import { type Thread, MEMORY_FILE, threadAuthor } from "../../shared/domain.ts"
 import { AgentBinaries } from "../agents/binary.ts"
 import { ClaudeProvider } from "../agents/claude/index.ts"
 import { CodexProvider } from "../agents/codex/index.ts"
@@ -23,6 +25,8 @@ import { AgentRunner } from "./AgentRunner.ts"
 import { Events, PushBroadcast, WindowPush } from "./Events.ts"
 import { Projects } from "./Projects.ts"
 import { Threads } from "./Threads.ts"
+import { Environments } from "./Environments.ts"
+import { reportLine, stopToReport } from "./ProjectWorkers.ts"
 
 const base = mkdtempSync(join(tmpdir(), "kk-project-workers-"))
 afterAll(() => rmSync(base, { recursive: true, force: true }))
@@ -33,6 +37,8 @@ const receive = (threadId: string, text: string) => Queue.offer(delivered, { thr
 const listeners = new Set<(event: typeof PushEvent.Type) => void>()
 const publish = (event: typeof PushEvent.Type) => Effect.sync(() => listeners.forEach((listener) => listener(event)))
 
+const held = Effect.runSync(Queue.unbounded<void>())
+
 const provider = (id: AgentProvider["id"]): AgentProvider => ({
   id,
   listModels: Effect.succeed([unlistedModel(`${id}-model`, id)]),
@@ -41,7 +47,7 @@ const provider = (id: AgentProvider["id"]): AgentProvider => ({
   usage: () => Effect.succeed(null),
   listCommands: () => Effect.succeed([]),
   runTurn: (input) =>
-    Stream.fromEffect(receive(input.threadId, input.prompt)).pipe(
+    Stream.fromEffect(input.prompt === "hold" ? Queue.take(held) : receive(input.threadId, input.prompt)).pipe(
       Stream.drain,
       Stream.concat(Stream.succeed<AgentEvent>({ type: "turn_completed" })),
     ),
@@ -84,40 +90,40 @@ const appLayer = makeTestAppLayer(join(base, "hinacode.sqlite"), { providers, ev
   Layer.provideMerge(installedAgents),
 )
 
-layer(appLayer, { excludeTestServices: true })("ProjectWorkers", (it) => {
-  const quiet = Effect.gen(function* () {
-    yield* Effect.sleep("150 millis")
-    expect(yield* Queue.size(delivered)).toBe(0)
+const quiet = Effect.gen(function* () {
+  yield* Effect.sleep("700 millis")
+  expect(yield* Queue.size(delivered)).toBe(0)
+})
+
+const startWorker = (
+  owner: { readonly projectId: string; readonly threadId: string },
+  fields: { readonly createdBy?: string } = {},
+) =>
+  Effect.gen(function* () {
+    const { projectId } = yield* seedThread({ rootPath: mkdtempSync(join(base, "repo-")) })
+    const worker = yield* Threads.use((threads) =>
+      threads.create({
+        projectId,
+        title: "Add changelog",
+        provider: "claude",
+        model: "claude-model",
+        createdBy: threadAuthor(owner.threadId),
+        ownerProjectId: owner.projectId,
+        ...fields,
+      }),
+    )
+    return worker.id
   })
 
-  const startWorker = (
-    owner: { readonly projectId: string; readonly threadId: string },
-    fields: { readonly createdBy?: string } = {},
-  ) =>
-    Effect.gen(function* () {
-      const { projectId } = yield* seedThread({ rootPath: mkdtempSync(join(base, "repo-")) })
-      const worker = yield* Threads.use((threads) =>
-        threads.create({
-          projectId,
-          title: "Add changelog",
-          provider: "claude",
-          model: "claude-model",
-          createdBy: threadAuthor(owner.threadId),
-          ownerProjectId: owner.projectId,
-          ...fields,
-        }),
-      )
-      return worker.id
-    })
+const runWorker = (worker: string, stop: "idle" | "awaiting_approval" | "limited" = "idle") =>
+  Effect.gen(function* () {
+    const threads = yield* Threads
+    yield* threads.update({ id: worker, status: "running" })
+    yield* Effect.sleep("5 millis")
+    yield* threads.update({ id: worker, status: stop })
+  })
 
-  const runWorker = (worker: string, stop: "idle" | "awaiting_approval" | "limited" = "idle") =>
-    Effect.gen(function* () {
-      const threads = yield* Threads
-      yield* threads.update({ id: worker, status: "running" })
-      yield* Effect.sleep("5 millis")
-      yield* threads.update({ id: worker, status: stop })
-    })
-
+layer(appLayer, { excludeTestServices: true })("ProjectWorkers", (it) => {
   it.effect("tells the conversation when a thread it started stops", () =>
     Effect.gen(function* () {
       const owner = yield* seedBot
@@ -283,4 +289,605 @@ layer(appLayer, { excludeTestServices: true })("ProjectWorkers", (it) => {
       yield* quiet
     }),
   )
+
+  it.effect("tells one message for the threads that stop while the conversation is busy", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const owner = yield* seedBot
+      const [first, second] = [yield* startWorker(owner), yield* startWorker(owner)]
+      yield* threads.update({ id: owner.threadId, status: "running" })
+      yield* runWorker(first)
+      yield* threads.update({ id: second, status: "running" })
+      yield* threads.update({ id: second, status: "idle", stop: "failed" })
+      yield* quiet
+
+      yield* threads.update({ id: owner.threadId, status: "idle" })
+      const { text } = yield* Queue.take(delivered)
+      expect(text.split("\n").slice(-2).toSorted()).toEqual(
+        [
+          `[HinaCode] @thread:${first} "Add changelog" ended its turn.`,
+          `[HinaCode] @thread:${second} "Add changelog" failed.`,
+        ].toSorted(),
+      )
+      yield* quiet
+    }),
+  )
+
+  it.effect("holds reports after Stop on the conversation, then tells the latest state once", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const owner = yield* seedBot
+      const worker = yield* startWorker(owner)
+      yield* threads.update({ id: owner.threadId, status: "running" })
+      yield* threads.askStop(owner.threadId, "user")
+      yield* threads.update({ id: owner.threadId, status: "idle" })
+      yield* runWorker(worker)
+      yield* runWorker(worker, "limited")
+      yield* quiet
+
+      yield* threads.update({ id: owner.threadId, status: "running" })
+      yield* threads.update({ id: owner.threadId, status: "idle" })
+      const { text } = yield* Queue.take(delivered)
+      expect(text).toContain("hit its usage limit")
+      expect(text).not.toContain("ended its turn")
+      yield* quiet
+    }),
+  )
+
+  const stopConversation = (threadId: string) =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      yield* threads.update({ id: threadId, status: "running" })
+      yield* threads.askStop(threadId, "user")
+      yield* threads.update({ id: threadId, status: "idle" })
+    })
+
+  it.effect("tells held reports to the new conversation when the stopped one is archived", () =>
+    Effect.gen(function* () {
+      const owner = yield* seedBot
+      const worker = yield* startWorker(owner)
+      yield* stopConversation(owner.threadId)
+      yield* runWorker(worker)
+      yield* quiet
+      yield* Threads.use((threads) => threads.archive(owner.threadId))
+      const wake = yield* Queue.take(delivered)
+      expect(wake.threadId).not.toBe(owner.threadId)
+      expect(wake.text).toContain(`@thread:${worker}`)
+      yield* quiet
+    }),
+  )
+
+  it.effect("tells that a thread waits once a message lifts the user's Stop", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const owner = yield* seedBot
+      const worker = yield* startWorker(owner)
+      yield* stopConversation(worker)
+      yield* threads.update({ id: worker, status: "running", startsItself: true })
+      yield* threads.update({ id: worker, status: "awaiting_approval" })
+      yield* quiet
+      const before = (yield* threads.get(worker)).lastStop!.seq
+      yield* threads.liftStop(worker)
+      expect((yield* threads.get(worker)).lastStop!.seq).toBeGreaterThan(before)
+      expect((yield* Queue.take(delivered)).text).toContain("waits for an approval")
+      yield* quiet
+    }),
+  )
+
+  it.effect("tells held reports to the newest conversation when the stopped one is deleted", () =>
+    Effect.gen(function* () {
+      const owner = yield* seedBot
+      const worker = yield* startWorker(owner)
+      yield* stopConversation(owner.threadId)
+      yield* runWorker(worker)
+      yield* quiet
+      yield* Threads.use((threads) => threads.remove(owner.threadId))
+      yield* publish({ type: "thread.removed", id: owner.threadId })
+      expect((yield* Queue.take(delivered)).text).toContain(`@thread:${worker}`)
+      yield* quiet
+    }),
+  )
+
+  it.effect("a stopped conversation that was archived and reopened still waits for the user", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const owner = yield* seedBot
+      const worker = yield* startWorker(owner)
+      yield* stopConversation(owner.threadId)
+      yield* threads.archive(owner.threadId)
+      yield* threads.unarchive(owner.threadId)
+      yield* runWorker(worker)
+      yield* quiet
+      yield* threads.update({ id: owner.threadId, status: "running" })
+      yield* threads.update({ id: owner.threadId, status: "idle" })
+      expect((yield* Queue.take(delivered)).text).toContain(`@thread:${worker}`)
+    }),
+  )
+
+  it.effect("keeps a claimed report while the runner still holds the thread, then tells it", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const runner = yield* AgentRunner
+      const sql = yield* SqlClient.SqlClient
+      const owner = yield* seedBot
+      const worker = yield* startWorker(owner)
+      yield* threads.update({ id: owner.threadId, status: "running" })
+      yield* runner.send(worker, "hold", [])
+      const { lastStop } = yield* threads.update({ id: worker, status: "idle" })
+      yield* sql`INSERT INTO worker_report ${sql.insert({
+        threadId: worker,
+        projectId: owner.projectId,
+        authorId: owner.threadId,
+        environmentId: null,
+        stopSeq: lastStop!.seq,
+        line: "claimed line",
+        messageId: "bot-worker-held",
+        sentAt: null,
+      })}`
+      yield* threads.update({ id: owner.threadId, status: "idle" })
+      yield* quiet
+      yield* Queue.offer(held, undefined)
+      expect((yield* Queue.take(delivered)).text).toContain("claimed line")
+      yield* quiet
+    }),
+  )
+
+  it.effect("tells each conversation of a project about its own threads, and Stop on one holds only that one", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const first = yield* seedBot
+      const { id: secondId } = yield* threads.create({
+        projectId: first.projectId,
+        title: "From Slack",
+        provider: "claude",
+        model: "claude-model",
+      })
+      const second = { projectId: first.projectId, threadId: secondId }
+      const [ofFirst, ofSecond] = [yield* startWorker(first), yield* startWorker(second)]
+      yield* runWorker(ofFirst)
+      const wake = yield* Queue.take(delivered)
+      expect(wake.threadId).toBe(first.threadId)
+      yield* quiet
+
+      yield* stopConversation(first.threadId)
+      yield* runWorker(ofFirst)
+      yield* runWorker(ofSecond)
+      const other = yield* Queue.take(delivered)
+      expect(other.threadId).toBe(secondId)
+      expect(other.text).not.toContain(ofFirst)
+      yield* quiet
+    }),
+  )
+
+  it.effect.each([0, 1])("tells the other conversation when conversation %s cannot take its report", (failing) =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const runner = yield* AgentRunner
+      const owner = yield* seedBot
+      const { id: second } = yield* threads.create({
+        projectId: owner.projectId,
+        title: "Second",
+        provider: "claude",
+        model: "claude-model",
+      })
+      const chats = [owner.threadId, second]
+      const workers = yield* Effect.forEach(chats, (threadId) => startWorker({ ...owner, threadId }))
+      const { steerWhen } = runner
+      const spy = vi
+        .spyOn(runner, "steerWhen")
+        .mockImplementation((input) =>
+          input.threadId === chats[failing] ? Effect.die("cannot take it") : steerWhen(input),
+        )
+      yield* Effect.forEach(workers, (worker) => runWorker(worker))
+      const told = yield* Queue.take(delivered)
+      expect(told.threadId).toBe(chats[1 - failing])
+      expect(told.text).toContain(`@thread:${workers[1 - failing]}`)
+      yield* quiet
+      yield* runWorker(workers[1 - failing]!)
+      expect((yield* Queue.take(delivered)).threadId).toBe(chats[1 - failing])
+      yield* quiet
+      expect(spy.mock.calls.filter(([input]) => input.threadId === chats[failing])).toHaveLength(1)
+      yield* threads.archive(workers[failing]!)
+    }).pipe(Effect.ensuring(Effect.sync(() => vi.restoreAllMocks()))),
+  )
+
+  it.effect("a turn the agent opens by itself does not lift the user's Stop", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const owner = yield* seedBot
+      const [ended, stopped] = [yield* startWorker(owner), yield* startWorker(owner)]
+      yield* stopConversation(owner.threadId)
+      yield* runWorker(ended)
+      yield* threads.update({ id: owner.threadId, status: "running", startsItself: true })
+      yield* threads.update({ id: owner.threadId, status: "idle" })
+      yield* quiet
+      yield* stopConversation(stopped)
+      yield* threads.update({ id: stopped, status: "running", startsItself: true })
+      yield* threads.update({ id: stopped, status: "idle" })
+      yield* threads.update({ id: owner.threadId, status: "running" })
+      yield* threads.update({ id: owner.threadId, status: "idle" })
+      const { text } = yield* Queue.take(delivered)
+      expect(text).toContain(ended)
+      expect(text).not.toContain(stopped)
+      yield* quiet
+    }),
+  )
+
+  it.effect("says nothing about an archived thread, or one that works again before the conversation is free", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const owner = yield* seedBot
+      const [archived, again] = [yield* startWorker(owner), yield* startWorker(owner)]
+      yield* threads.update({ id: owner.threadId, status: "running" })
+      yield* runWorker(archived)
+      yield* threads.archive(archived)
+      yield* runWorker(again)
+      yield* threads.update({ id: again, status: "running" })
+      yield* threads.update({ id: owner.threadId, status: "idle" })
+      yield* quiet
+    }),
+  )
+
+  it.effect("tells once about a thread that goes on with a queued message", () =>
+    Effect.gen(function* () {
+      const runner = yield* AgentRunner
+      const owner = yield* seedBot
+      const worker = yield* startWorker(owner)
+      yield* runner.send(worker, "First", [])
+      yield* runner.queue(worker, "Second", [])
+      const texts: Array<string> = []
+      while (!texts.some((text) => text.includes("ended its turn"))) {
+        const { threadId, text } = yield* Queue.take(delivered)
+        texts.push(threadId === worker ? "worker" : text)
+      }
+      expect(texts.filter((text) => text === "worker")).toHaveLength(2)
+      yield* quiet
+    }),
+  )
+})
+
+describe("ProjectWorkers across restarts", () => {
+  const appOn = (database: string) =>
+    makeTestAppLayer(database, { providers, events: recordedEvents }).pipe(Layer.provideMerge(installedAgents))
+  type App = Layer.Success<ReturnType<typeof appOn>>
+  const starts = () => {
+    const database = join(mkdtempSync(join(base, "restart-")), "hinacode.sqlite")
+    return <A, E>(run: Effect.Effect<A, E, App>) =>
+      Effect.runPromise(run.pipe(Effect.provide(appOn(database))) as Effect.Effect<A, unknown>)
+  }
+  const setUp = (count: number) =>
+    Effect.gen(function* () {
+      const owner = yield* seedBot
+      const workers = yield* Effect.forEach(Array.from({ length: count }), () => startWorker(owner))
+      return { owner, workers }
+    })
+  const work = (ids: ReadonlyArray<string>) =>
+    Effect.forEach(ids, (id) => Threads.use((threads) => threads.update({ id, status: "running" })))
+
+  test("one restart that cuts three threads gives one message, once", async () => {
+    const app = starts()
+    const { owner, workers } = await app(setUp(3).pipe(Effect.tap(({ workers: ids }) => work(ids))))
+    await app(
+      Effect.gen(function* () {
+        const { threadId, text } = yield* Queue.take(delivered)
+        expect(threadId).toBe(owner.threadId)
+        for (const id of workers) expect(text).toContain(`@thread:${id} "Add changelog" was interrupted by a restart.`)
+        yield* quiet
+      }),
+    )
+    await app(quiet)
+  })
+
+  test("a thread on which Stop was pressed before the crash is not reported", async () => {
+    const app = starts()
+    await app(
+      Effect.gen(function* () {
+        const { workers } = yield* setUp(1)
+        yield* work(workers)
+        yield* Threads.use((threads) => threads.askStop(workers[0]!, "user"))
+      }),
+    )
+    await app(quiet)
+  })
+
+  test("an interrupted conversation waits for the user", async () => {
+    const app = starts()
+    const { owner } = await app(
+      setUp(1).pipe(Effect.tap(({ owner: bot, workers }) => work([...workers, bot.threadId]))),
+    )
+    await app(
+      Effect.gen(function* () {
+        yield* quiet
+        yield* Threads.use((threads) => threads.update({ id: owner.threadId, status: "running" }))
+        yield* Threads.use((threads) => threads.update({ id: owner.threadId, status: "idle" }))
+        expect((yield* Queue.take(delivered)).text).toContain("was interrupted by a restart")
+      }),
+    )
+  })
+
+  test("a paused project hears once when it resumes, also after a restart", async () => {
+    const app = starts()
+    const { owner, workers } = await app(
+      Effect.gen(function* () {
+        const seeded = yield* setUp(2)
+        yield* Projects.use((projects) => projects.update({ id: seeded.owner.projectId, paused: true }))
+        yield* runWorker(seeded.workers[0]!)
+        yield* work([seeded.workers[1]!])
+        yield* quiet
+        return seeded
+      }),
+    )
+    await app(
+      Effect.gen(function* () {
+        yield* quiet
+        yield* Projects.use((projects) => projects.update({ id: owner.projectId, paused: false }))
+        const { text } = yield* Queue.take(delivered)
+        for (const id of workers) expect(text).toContain(`@thread:${id}`)
+        yield* quiet
+      }),
+    )
+  })
+
+  test("a crash after the claim sends it, and one after the message does not repeat it", async () => {
+    const app = starts()
+    const forgetSent = Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`UPDATE worker_report SET sent_at = NULL`
+    })
+    const { owner, workers } = await app(
+      Effect.gen(function* () {
+        const seeded = yield* setUp(1)
+        yield* runWorker(seeded.workers[0]!)
+        yield* Queue.take(delivered)
+        yield* Effect.sleep("300 millis")
+        yield* forgetSent
+        return seeded
+      }),
+    )
+    await app(quiet)
+    await app(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`UPDATE worker_report SET sent_at = NULL, message_id = 'bot-worker-claimed' WHERE thread_id = ${workers[0]!}`
+      }),
+    )
+    await app(
+      Effect.gen(function* () {
+        expect(yield* Queue.take(delivered)).toMatchObject({ threadId: owner.threadId })
+        yield* quiet
+      }),
+    )
+  })
+
+  test("the first start after the update says nothing about the past", async () => {
+    const app = starts()
+    await app(
+      Effect.gen(function* () {
+        const { workers } = yield* setUp(2)
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`UPDATE thread SET last_stop = NULL WHERE id = ${workers[0]!}`
+        yield* sql`UPDATE thread SET last_stop = '{"seq":5,"reason":"failed","askedBy":null}' WHERE id = ${workers[1]!}`
+      }),
+    )
+    await app(quiet)
+  })
+})
+
+describe("ProjectWorkers with another machine", () => {
+  const machine = () => {
+    const rows = new Map<string, Thread>()
+    let status: "connected" | "offline" = "connected"
+    let answer: Effect.Effect<unknown> = Effect.sync(() => ({
+      result: status === "connected" ? [...rows.values()] : [],
+    }))
+    let push: Parameters<typeof Environments.Service.onPush>[0] = () => Effect.void
+    const stub = {
+      list: Effect.sync(() => ({ clouds: [{ id: "m1", name: "boat", status }] })),
+      forward: () => Effect.suspend(() => answer),
+      onPush: (listener: typeof push) => Effect.sync(() => void (push = listener)),
+    } as unknown as typeof Environments.Service
+    return {
+      layer: Layer.succeed(Environments, stub),
+      change: (thread: Thread) =>
+        Effect.suspend(() => {
+          rows.set(thread.id, thread)
+          return status === "connected" ? push("m1", { type: "thread.updated", thread }) : Effect.void
+        }),
+      answersWith: (next: typeof answer) => Effect.sync(() => void (answer = next)),
+      link: (next: typeof status) =>
+        Effect.suspend(() => {
+          status = next
+          return push("m1", { type: "environment.status", id: "m1", status: next })
+        }),
+    }
+  }
+  const remoteWorker = (owner: { readonly projectId: string; readonly threadId: string }, id: string) =>
+    Effect.gen(function* () {
+      const base = yield* Threads.use((threads) => threads.get(owner.threadId))
+      return {
+        ...base,
+        id,
+        title: "Remote work",
+        projectId: "folder-on-boat",
+        ownerProjectId: owner.projectId,
+        createdBy: threadAuthor(owner.threadId),
+        status: "running",
+      } satisfies Thread
+    })
+  const ended = (thread: Thread, reason: "finished" | "interrupted"): Thread => ({
+    ...thread,
+    status: reason === "interrupted" ? "interrupted" : "idle",
+    lastStop: { seq: Date.parse("2099-01-01T00:00:00.000Z"), reason, askedBy: null },
+  })
+  const onBoat = <A, E>(
+    run: (
+      boat: ReturnType<typeof machine>,
+    ) => Effect.Effect<A, E, Threads | Projects | AgentRunner | SqlClient.SqlClient>,
+  ) => {
+    const boat = machine()
+    const app = makeTestAppLayer(join(mkdtempSync(join(base, "boat-")), "hinacode.sqlite"), {
+      providers,
+      events: recordedEvents,
+      machines: boat.layer,
+    }).pipe(Layer.provideMerge(installedAgents))
+    return Effect.runPromise(run(boat).pipe(Effect.provide(app)) as Effect.Effect<A, unknown>)
+  }
+
+  test("a machine that goes away is not a stop, and its restart gives one message when it returns", () =>
+    onBoat((boat) =>
+      Effect.gen(function* () {
+        const owner = yield* seedBot
+        const workers = [yield* remoteWorker(owner, "r1"), yield* remoteWorker(owner, "r2")]
+        yield* Effect.forEach(workers, boat.change)
+        yield* boat.link("offline")
+        yield* quiet
+
+        yield* Effect.forEach(workers, (worker) => boat.change(ended(worker, "interrupted")))
+        yield* quiet
+        yield* boat.link("connected")
+        const { text } = yield* Queue.take(delivered)
+        for (const id of ["r1", "r2"])
+          expect(text).toContain(`@thread:${id} "Remote work" (on boat) was interrupted by a restart.`)
+        yield* quiet
+
+        yield* boat.link("offline")
+        yield* boat.link("connected")
+        yield* quiet
+      }),
+    ))
+
+  test("a stop claimed before its machine went away is still told", () =>
+    onBoat((boat) =>
+      Effect.gen(function* () {
+        const owner = yield* seedBot
+        const sql = yield* SqlClient.SqlClient
+        yield* boat.link("offline")
+        yield* sql`INSERT INTO worker_report ${sql.insert({
+          threadId: "r1",
+          projectId: owner.projectId,
+          authorId: owner.threadId,
+          environmentId: "m1",
+          stopSeq: 5,
+          line: '[HinaCode] @thread:r1 "Remote work" (on boat) failed.',
+          messageId: "bot-worker-claimed",
+          sentAt: null,
+        })}`
+        yield* Threads.use((threads) => threads.update({ id: owner.threadId, status: "running" }))
+        yield* Threads.use((threads) => threads.update({ id: owner.threadId, status: "idle" }))
+        expect((yield* Queue.take(delivered)).text).toContain('"Remote work" (on boat) failed.')
+      }),
+    ))
+
+  test.each([
+    { name: "is told when its machine does not answer", answer: { error: "timed out" }, isTold: true },
+    { name: "is dropped when its machine answers without the thread", answer: { result: [] }, isTold: false },
+  ])("a claimed stop $name", ({ answer, isTold }) =>
+    onBoat((boat) =>
+      Effect.gen(function* () {
+        const owner = yield* seedBot
+        const sql = yield* SqlClient.SqlClient
+        yield* Threads.use((threads) => threads.update({ id: owner.threadId, status: "running" }))
+        yield* boat.answersWith(Effect.succeed(answer))
+        yield* boat.link("connected")
+        yield* sql`INSERT INTO worker_report ${sql.insert({
+          threadId: "r1",
+          projectId: owner.projectId,
+          authorId: owner.threadId,
+          environmentId: "m1",
+          stopSeq: 5,
+          line: "claimed line",
+          messageId: "bot-worker-claimed",
+          sentAt: null,
+        })}`
+        yield* Threads.use((threads) => threads.update({ id: owner.threadId, status: "idle" }))
+        if (isTold) expect((yield* Queue.take(delivered)).text).toContain("claimed line")
+        yield* quiet
+      }),
+    ),
+  )
+
+  test("an older machine's thread that keeps waiting is told once, until it works again", () =>
+    onBoat((boat) =>
+      Effect.gen(function* () {
+        const owner = yield* seedBot
+        const { lastStop: _none, ...older } = yield* remoteWorker(owner, "r1")
+        const waits = (updatedAt: string): Thread => ({ ...older, status: "awaiting_approval", updatedAt })
+        yield* boat.change(waits("2099-01-01T00:00:00.000Z"))
+        expect((yield* Queue.take(delivered)).text).toContain("waits for an approval")
+        yield* boat.change(waits("2099-01-01T00:00:01.000Z"))
+        yield* boat.link("connected")
+        yield* quiet
+        yield* boat.change({ ...older, status: "running" })
+        yield* boat.change(waits("2099-01-01T00:00:02.000Z"))
+        expect((yield* Queue.take(delivered)).text).toContain("waits for an approval")
+      }),
+    ))
+
+  test("a list read before a stop does not hide the stop that was pushed meanwhile", () =>
+    onBoat((boat) =>
+      Effect.gen(function* () {
+        const owner = yield* seedBot
+        const worker = yield* remoteWorker(owner, "r1")
+        yield* boat.change(worker)
+        yield* Threads.use((threads) => threads.update({ id: owner.threadId, status: "running" }))
+        const reading = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        yield* boat.answersWith(
+          Effect.andThen(
+            Deferred.succeed(reading, undefined),
+            Effect.as(Deferred.await(release), { result: [worker] }),
+          ),
+        )
+        const linking = yield* Effect.forkChild(boat.link("connected"))
+        yield* Deferred.await(reading)
+        yield* boat.change(ended(worker, "finished"))
+        yield* Deferred.succeed(release, undefined)
+        yield* Fiber.join(linking)
+        yield* Threads.use((threads) => threads.update({ id: owner.threadId, status: "idle" }))
+        expect((yield* Queue.take(delivered)).text).toContain("ended its turn")
+      }),
+    ))
+})
+
+test("every line of a report is one that the windows and phones read", () => {
+  const stops = ["finished", "failed", "interrupted", "waiting", "limited"] as const
+  const title = 'Say "hi" (on time).\nTwice'
+  const report = stops.flatMap((stop) => [
+    reportLine({ id: `t-${stop}`, title }, stop, undefined),
+    reportLine({ id: `t-${stop}`, title }, stop, "box (old)"),
+  ])
+  expect(parseCoordinatorEvent("bot-worker-1", report.join("\n"))).toMatchObject({
+    kind: "workers",
+    workers: stops.flatMap((stop) => [
+      { threadId: `t-${stop}`, title, machine: null, stop },
+      { threadId: `t-${stop}`, title, machine: "box (old)", stop },
+    ]),
+  })
+})
+
+describe("stopToReport", () => {
+  const at = "2026-12-25T10:00:00.000Z"
+  const older = { status: "idle", settledAt: null, turnEndedAt: at, updatedAt: at } as Thread
+  const seq = Date.parse(at)
+  test.each<readonly [string, Partial<Thread>, ReturnType<typeof stopToReport>]>([
+    ["an older machine's idle thread", {}, { seq, reason: "finished" }],
+    ["one that never ran", { turnEndedAt: null }, null],
+    ["one that waits", { status: "awaiting_approval" }, { seq, reason: "waiting" }],
+    ["one that was cut", { status: "interrupted" }, { seq, reason: "interrupted" }],
+    ["one still running", { status: "running" }, null],
+    ["a row from before the update", { lastStop: null }, null],
+    [
+      "one that failed and was settled",
+      { settledAt: at, lastStop: { seq: 9, reason: "failed", askedBy: null } },
+      { seq: 9, reason: "failed" },
+    ],
+    [
+      "an interrupted one that was put away",
+      { status: "interrupted", settledAt: at, lastStop: { seq: 9, reason: "interrupted", askedBy: null } },
+      null,
+    ],
+    ["one the user stopped", { lastStop: { seq: 9, reason: "stopped", askedBy: "user" } }, null],
+  ])("%s", (_, fields, expected) => {
+    expect(stopToReport({ ...older, ...fields } as Thread)).toEqual(expected)
+  })
 })

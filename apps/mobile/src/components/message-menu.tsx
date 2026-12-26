@@ -7,10 +7,12 @@ import { useAction } from "@/components/request-cards"
 import { ActionRow, Sheet } from "@/components/sheet"
 import { Notice } from "@/components/ui"
 import { useThreadConnection } from "@/hooks/use-server"
+import { useMentionNames } from "@/hooks/use-mention-names"
 import { useTheme } from "@/hooks/use-theme"
 import { call } from "@/lib/connection"
 import { copy, copyPlural } from "@/lib/copy"
 import { notifySuccess } from "@/lib/haptics"
+import { plainMentions } from "@/lib/mentions"
 import { refreshChanges } from "@/lib/thread-changes"
 import { useDrafts } from "@/stores/drafts"
 import { useThreads } from "@/stores/threads"
@@ -27,6 +29,7 @@ export function MessageMenu({ message, open, onClose }: { message: Message; open
   const modes = status === undefined ? [] : rewindModes(message, status, isBot)
   const restores = modes.includes("restore")
   const text = messageText(message)
+  const names = useMentionNames(text)
   const { busy, error, run } = useAction()
   const connected = useThreadConnection(message.threadId) === "connected"
   const blocked = busy || !connected || isThreadBusy(status ?? "idle")
@@ -53,7 +56,7 @@ export function MessageMenu({ message, open, onClose }: { message: Message; open
     })
 
   return (
-    <Sheet title={titleOf(message) ?? copy("mobile_chat_you")} open={open} onClose={onClose} fit>
+    <Sheet title={plainMentions(titleOf(message) ?? copy("mobile_chat_you"), names)} open={open} onClose={onClose} fit>
       <GroupedCard inset={16}>
         {text !== "" && (
           <ActionRow

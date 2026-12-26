@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { dirname, relative, resolve } from "node:path"
 import { Clock, Effect, Exit, FileSystem, Option, Schema, Semaphore } from "effect"
 import { Toolkit } from "effect/ai"
+import { agentMayNotStart, isStopped } from "../../../shared/threadLifecycle.ts"
 import { ProviderId } from "../../../shared/agent.ts"
 import {
   BotName,
@@ -71,7 +72,8 @@ const ProjectModel = Schema.Struct({
   ),
 })
 
-const isStopped = ({ lastStop }: Pick<Thread, "lastStop">) => (lastStop?.askedBy ?? null) !== null
+const waitsForUser = (chat: Thread) =>
+  chat.status === "interrupted" || isStopped(chat) || agentMayNotStart(chat) !== null
 
 const listedProject = (project: Project, byId: ReadonlyMap<string, Project>) => ({
   id: project.id,
@@ -330,9 +332,9 @@ export const projectToolsLayer = ProjectTools.toLayer(
     const openChat = (target: Project) =>
       Effect.gen(function* () {
         const chat = yield* botChat(target).pipe(Effect.provide(chatContext))
-        if (chat.status === "interrupted" || isStopped(chat)) {
+        if (waitsForUser(chat)) {
           return yield* Effect.fail({
-            message: `Project "${target.name}" was stopped and waits for the user, so no message was delivered.`,
+            message: `Project "${target.name}" was stopped, interrupted or keeps failing, and waits for the user, so no message was delivered.`,
           })
         }
         return chat
@@ -562,7 +564,7 @@ export const projectToolsLayer = ProjectTools.toLayer(
           })
           const when = Effect.gen(function* () {
             if (!(yield* projects.exchangeMessages(sender.id, target.id))) return false
-            return !isStopped(yield* threads.get(chat.id))
+            return !waitsForUser(yield* threads.get(chat.id))
           }).pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(false)))
           const accepted = yield* runner
             .steerWhen({ threadId: chat.id, text: frame, attachments: [], messageId: id, when })

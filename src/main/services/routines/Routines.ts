@@ -319,7 +319,10 @@ const make = Effect.gen(function* () {
       if (project.kind === "bot") {
         const thread = yield* botChat(project).pipe(Effect.provide(chatContext))
         yield* sql`UPDATE routine_run SET thread_id = ${thread.id} WHERE id = ${runId}`
-        return { thread, start: (prompt: string) => runner.queue(thread.id, prompt, [], { messageId: runId }) }
+        return {
+          thread,
+          start: (prompt: string) => runner.queue(thread.id, prompt, [], { messageId: runId, fromUser: true }),
+        }
       }
       const workspace = yield* workspaceFor(routine)
       const thread = yield* threads.create({

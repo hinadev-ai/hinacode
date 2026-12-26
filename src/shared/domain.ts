@@ -616,6 +616,7 @@ export const ScheduledMessage = Schema.Struct({
   workspace: Schema.optionalKey(WorkspaceChoice),
   sendAt: Timestamp,
   failure: Schema.optionalKey(Schema.String),
+  by: Schema.optionalKey(Schema.String),
 })
 export type ScheduledMessage = typeof ScheduledMessage.Type
 
@@ -626,6 +627,8 @@ export const LastStop = Schema.Struct({
   seq: Schema.Int,
   reason: Schema.NullOr(StopReason),
   askedBy: Schema.NullOr(Schema.String),
+  askedAt: Schema.optional(Schema.Int),
+  failures: Schema.optional(Schema.Int),
 })
 export type LastStop = typeof LastStop.Type
 

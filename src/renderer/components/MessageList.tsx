@@ -3,7 +3,13 @@ import { cn } from "cn"
 import { createContext, Fragment, type ReactElement, type ReactNode, type RefObject, use, useRef } from "react"
 import type { AgentCommand } from "../../shared/agent.ts"
 import type { Message, MessagePart } from "../../shared/domain.ts"
-import { isPeerMessageId, parsePeerMessage, type PeerMessage } from "../../shared/peerMessage.ts"
+import {
+  parseCoordinatorEvent,
+  type WorkerEvent,
+  type WorkerStop,
+  workerStopState,
+} from "../../shared/coordinatorEvents.ts"
+import type { PeerMessage } from "../../shared/peerMessage.ts"
 import { fenceCode, highlight, isUnorderedBullet, type KnownTokens, type Segment } from "../../shared/composerSyntax.ts"
 import { formatWorkDuration } from "../../shared/workDuration.ts"
 import {
@@ -44,7 +50,6 @@ import { ReplySelectionToolbar } from "./ReplySelectionToolbar.tsx"
 import { TurnChanges } from "./TurnChanges.tsx"
 import { TurnNavigator } from "./TurnNavigator.tsx"
 import { ArrowDownIcon, ChevronRightIcon } from "@hinacode/icons"
-import type { RowState } from "../../shared/threadStatus.ts"
 import { useThreads } from "../stores/threads.ts"
 import { ActivityTime } from "./SidebarThreadList.tsx"
 import { ThreadGlyph, ThreadPeekLink } from "./ThreadPeek.tsx"
@@ -274,55 +279,18 @@ function SentText({ text, commands }: { text: string; commands: ReadonlyArray<Ag
   })
 }
 
-const workerStops = {
-  "ended its turn": { state: "idle", label: m.bot_event_worker_finished },
-  "waits for an approval or an answer": { state: "awaiting_approval", label: m.bot_event_worker_waiting },
-  "hit its usage limit": { state: "limited", label: m.bot_event_worker_limited },
-} as const satisfies Record<string, { readonly state: RowState; readonly label: () => string }>
-
-type WorkerStop = keyof typeof workerStops
-
-const isWorkerStop = (text: string): text is WorkerStop => Object.hasOwn(workerStops, text)
-
-const WORKER_MESSAGE_PATTERN = /^\[HinaCode\] @thread:(\S+) ("(?:[^"\\]|\\.)*")(?: \(on (.+)\))? ([a-z ]+)\.$/
-
-type CoordinatorEvent =
-  | {
-      readonly kind: "worker"
-      readonly threadId: string
-      readonly title: string
-      readonly machine: string | null
-      readonly stop: WorkerStop
-    }
-  | { readonly kind: "peer"; readonly peer: PeerMessage }
-
-function parseCoordinatorEvent(messageId: string, text: string): CoordinatorEvent | null {
-  const trimmed = text.trim()
-  if (messageId.startsWith("bot-worker-")) {
-    const [, threadId, title, machine, stop] = trimmed.match(WORKER_MESSAGE_PATTERN) ?? []
-    if (threadId !== undefined && title !== undefined && stop !== undefined && isWorkerStop(stop))
-      return { kind: "worker", threadId, title: String(JSON.parse(title)), machine: machine ?? null, stop }
-  }
-  if (isPeerMessageId(messageId)) {
-    const peer = parsePeerMessage(trimmed)
-    if (peer !== null) return { kind: "peer", peer }
-  }
-  return null
+const workerStopLabels: Record<WorkerStop, () => string> = {
+  finished: m.bot_event_worker_finished,
+  waiting: m.bot_event_worker_waiting,
+  limited: m.bot_event_worker_limited,
+  failed: m.bot_event_worker_failed,
+  interrupted: m.bot_event_worker_interrupted,
 }
 
 const eventRow =
   "mx-auto w-full max-w-3xl clear-overview px-4 py-1 text-sm text-muted-foreground in-data-turn-rail:clear-turn-rail"
 
-function WorkerEventRow({
-  message,
-  event,
-}: {
-  message: Message
-  event: Extract<CoordinatorEvent, { kind: "worker" }>
-}) {
-  const thread = useThreads((state) => state.byId[event.threadId])
-  const { state, label } = workerStops[event.stop]
-  const title = thread?.title ?? event.title
+function WorkerEventRows({ message, workers }: { message: Message; workers: ReadonlyArray<WorkerEvent> }) {
   return (
     <article
       aria-label={m.bot_event_worker_update()}
@@ -330,25 +298,35 @@ function WorkerEventRow({
       data-coordinator-event="worker"
       className={eventRow}
     >
-      <div className="flex min-h-7 min-w-0 items-center gap-2.5">
-        <ThreadGlyph state={state} settled={false} />
-        {thread === undefined ? (
-          <span className="min-w-0 truncate text-foreground">{title}</span>
-        ) : (
-          <ThreadPeekLink
-            thread={thread}
-            className="min-w-0 truncate rounded-sm text-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {title}
-          </ThreadPeekLink>
-        )}
-        <span className="shrink-0 text-xs">{label()}</span>
-        {event.machine !== null && <span className="max-w-32 min-w-0 truncate text-xs">{event.machine}</span>}
-        <span className="ms-auto shrink-0 text-xs">
-          <ActivityTime updatedAt={message.createdAt} snoozedUntil={null} />
-        </span>
-      </div>
+      {workers.map((event) => (
+        <WorkerEventRow key={event.threadId} message={message} event={event} />
+      ))}
     </article>
+  )
+}
+
+function WorkerEventRow({ message, event }: { message: Message; event: WorkerEvent }) {
+  const thread = useThreads((state) => state.byId[event.threadId])
+  const title = thread?.title ?? event.title
+  return (
+    <div className="flex min-h-7 min-w-0 items-center gap-2.5">
+      <ThreadGlyph state={workerStopState(event.stop)} settled={false} />
+      {thread === undefined ? (
+        <span className="min-w-0 truncate text-foreground">{title}</span>
+      ) : (
+        <ThreadPeekLink
+          thread={thread}
+          className="min-w-0 truncate rounded-sm text-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {title}
+        </ThreadPeekLink>
+      )}
+      <span className="shrink-0 text-xs">{event.stop === null ? event.words : workerStopLabels[event.stop]()}</span>
+      {event.machine !== null && <span className="max-w-32 min-w-0 truncate text-xs">{event.machine}</span>}
+      <span className="ms-auto shrink-0 text-xs">
+        <ActivityTime updatedAt={message.createdAt} snoozedUntil={null} />
+      </span>
+    </div>
   )
 }
 
@@ -390,7 +368,7 @@ function MessageBody({ message }: { message: Message }) {
     const text = message.parts.map((part) => (part.type === "text" ? part.text : "")).join("")
     const attachments = message.parts.flatMap((part) => (part.type === "attachment" ? [part.attachment] : []))
     const event = attachments.length === 0 ? parseCoordinatorEvent(message.id, text) : null
-    if (event?.kind === "worker") return <WorkerEventRow message={message} event={event} />
+    if (event?.kind === "workers") return <WorkerEventRows message={message} workers={event.workers} />
     if (event?.kind === "peer") return <PeerEventRow message={message} peer={event.peer} commands={commands} />
     return (
       <article

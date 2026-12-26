@@ -34,6 +34,9 @@ import { answerPress } from "@/lib/answer-press"
 import { approvalCommand } from "@/lib/approval-command"
 import type { WaitingSender } from "@/lib/bots"
 import { call } from "@/lib/connection"
+import { useMentionNames } from "@/hooks/use-mention-names"
+import { plainMentions } from "@/lib/mentions"
+import { questionText } from "@/lib/waiting-card"
 import { copy, locale } from "@/lib/copy"
 import { errorText } from "@/lib/error-text"
 import { logTail } from "@/lib/log-tail"
@@ -567,6 +570,8 @@ function QuestionCard({
   const { busy, error, run } = useAction()
   const { picked, typed, step } = useQuestionDraft(id)
   const update = (change: Partial<QuestionDraft>) => updateQuestionDraft(id, change)
+  const names = useMentionNames(questionText(questions))
+  const shown = (text: string) => plainMentions(text, names)
 
   const answers: QuestionAnswers = Object.fromEntries(
     questions
@@ -616,11 +621,11 @@ function QuestionCard({
       {question !== undefined && (
         <FadeIn key={question.id} style={styles.question}>
           {!single && question.header !== "" && (
-            <Text style={[styles.cardNote, { color: theme.textMuted }]}>{question.header}</Text>
+            <Text style={[styles.cardNote, { color: theme.textMuted }]}>{shown(question.header)}</Text>
           )}
           <Text style={[styles.cardTitle, { color: theme.text }]}>
-            {single && question.header !== "" ? `${question.header}: ` : ""}
-            {question.question}
+            {single && question.header !== "" ? `${shown(question.header)}: ` : ""}
+            {shown(question.question)}
           </Text>
           <View style={styles.options}>
             {question.options.map((option) => {
@@ -630,8 +635,8 @@ function QuestionCard({
                   key={option.label}
                   accessibilityRole={question.multiSelect ? "checkbox" : "radio"}
                   aria-checked={selected}
-                  accessibilityLabel={option.label}
-                  accessibilityHint={option.description}
+                  accessibilityLabel={shown(option.label)}
+                  accessibilityHint={shown(option.description)}
                   onPress={() => pick(question, option.label)}
                   style={({ pressed }) => [
                     styles.option,
@@ -643,9 +648,9 @@ function QuestionCard({
                 >
                   {selected && <Icon name="Check" size={16} color={theme.primary} />}
                   <View style={styles.shrink}>
-                    <Text style={[styles.optionLabel, { color: theme.text }]}>{option.label}</Text>
+                    <Text style={[styles.optionLabel, { color: theme.text }]}>{shown(option.label)}</Text>
                     {option.description !== "" && (
-                      <Text style={[styles.optionDescription, { color: theme.textMuted }]}>{option.description}</Text>
+                      <Text style={[styles.optionDescription, { color: theme.textMuted }]}>{shown(option.description)}</Text>
                     )}
                   </View>
                 </Pressable>
@@ -654,7 +659,7 @@ function QuestionCard({
           </View>
           {question.allowsText && (
             <TextInput
-              accessibilityLabel={copy("mobile_chat_answer_label", { question: question.question })}
+              accessibilityLabel={copy("mobile_chat_answer_label", { question: shown(question.question) })}
               value={own(typed, question.id) ?? ""}
               onChangeText={(text) => type(question, text)}
               secureTextEntry={question.secret}

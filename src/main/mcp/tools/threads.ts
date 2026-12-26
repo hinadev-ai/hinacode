@@ -20,6 +20,7 @@ import { Peers } from "../../remote/peers.ts"
 import { AgentAccounts } from "../../services/AgentAccounts.ts"
 import { AgentRunner } from "../../services/AgentRunner.ts"
 import { Events } from "../../services/Events.ts"
+import { Messages } from "../../services/Messages.ts"
 import { Projects } from "../../services/Projects.ts"
 import { PullRequests } from "../../services/PullRequests.ts"
 import { Placement } from "../../services/sandboxes/Placement.ts"
@@ -52,7 +53,28 @@ import {
   ThreadListScope,
   ThreadListStatus,
 } from "./threadViews.ts"
+import {
+  agentMayNotStart,
+  askedBy,
+  FAILURE_LIMIT,
+  isStopping,
+  userWroteAfterStop,
+} from "../../../shared/threadLifecycle.ts"
 import * as McpTool from "./tool.ts"
+
+const UserAsked = Schema.Boolean.annotate({
+  description:
+    "Set to true only when the user asked in this conversation to start this very thread again. Needed for a thread the user stopped, and for one that failed or was interrupted several times in a row. Refused unless the user wrote here after the thread stopped. A message about something else is not a request.",
+})
+
+const whyNotRestart = (thread: Thread) => {
+  const held = agentMayNotStart(thread)
+  if (held === "stopped")
+    return `The user stopped thread ${thread.id}. Do not start it again on your own. Pass \`userAsked: true\` only when the user asked for it.`
+  if (held === "failing")
+    return `Thread ${thread.id} failed or was interrupted ${FAILURE_LIMIT} times in a row, so only the user can start it again. Tell them what went wrong. Pass \`userAsked: true\` once they ask for it.`
+  return null
+}
 
 export const WAIT_LIMIT = Duration.minutes(4)
 
@@ -211,6 +233,7 @@ export const ThreadTools = Toolkit.make(
       ),
       model: Schema.optionalKey(Schema.String.annotate({ description: "Model id for the thread's provider." })),
       effort: Schema.optionalKey(Effort),
+      userAsked: Schema.optionalKey(UserAsked),
     }),
   }),
   McpTool.make("stop_thread", {
@@ -263,6 +286,7 @@ export const ThreadTools = Toolkit.make(
           description: "For `cancel_scheduled`: id of the scheduled message from `read_thread`.",
         }),
       ),
+      userAsked: Schema.optionalKey(UserAsked),
     }),
   }),
   McpTool.make("respond_to_thread", {
@@ -315,6 +339,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
     const runner = yield* AgentRunner
     const accounts = yield* AgentAccounts
     const threads = yield* Threads
+    const messages = yield* Messages
     const events = yield* Events
     const worktrees = yield* Worktrees
     const pullRequests = yield* PullRequests
@@ -473,6 +498,35 @@ export const threadToolsLayer = ThreadTools.toLayer(
           : locate(targetId, "manageable"),
       )
 
+    const mayRestart = (target: Thread, here: boolean, userAsked: boolean) =>
+      Effect.gen(function* () {
+        const caller = yield* threads.get(yield* McpTool.CallingThread)
+        const by = `thread:${caller.id}`
+        const wroteAt = userAsked ? yield* messages.userWroteAt(caller.id) : null
+        if (wroteAt !== null && userWroteAfterStop(target, wroteAt)) {
+          if (here) {
+            yield* pullRequests.resetCi(target.id)
+            yield* threads.forgetFailures(target.id)
+          }
+          return { by: askedBy(caller.id, wroteAt) }
+        }
+        const refusal = whyNotRestart(target)
+        const isForeign = target.status === "interrupted" && target.ownerProjectId !== caller.projectId
+        const isHeld = refusal !== null || (isForeign && (yield* projects.get(caller.projectId)).kind === "bot")
+        if (!isHeld) return { by }
+        if (userAsked && isStopping(target)) {
+          return yield* Effect.fail({
+            message: `Thread ${target.id} is still stopping. Try again when it has stopped.`,
+          })
+        }
+        return yield* Effect.fail({
+          message: userAsked
+            ? `The user has not written in this conversation since thread ${target.id} stopped. Ask them whether to start it again.`
+            : (refusal ??
+              `Thread ${target.id} was interrupted and is not one of this project's threads. Pass \`userAsked: true\` only when the user asked you to continue it.`),
+        })
+      })
+
     const readThread = (targetId: string, limit: number | undefined) =>
       Effect.gen(function* () {
         const { thread: target, place } = yield* locate(targetId, "anyProject")
@@ -561,7 +615,11 @@ export const threadToolsLayer = ThreadTools.toLayer(
                 ? `${fallbackBriefPrefix(options.projectBrief)}${prompt}`
                 : prompt
             yield* peers
-              .ask("threads.steer", { threadId: thread.id, text: deliveredPrompt, by: `thread:${threadId}` })
+              .ask("threads.steer", {
+                threadId: thread.id,
+                text: deliveredPrompt,
+                by: `thread:${threadId}`,
+              })
               .pipe(
                 Effect.mapError((error) => ({
                   message: `Created thread ${thread.id} on ${target.name} but could not start its first turn: ${error.message}`,
@@ -839,7 +897,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
             read: readThread(targetId, limit),
           })
         }),
-      send_to_thread: ({ threadId: targetId, prompt, mode = "steer", sendAt, model, effort }) =>
+      send_to_thread: ({ threadId: targetId, prompt, mode = "steer", sendAt, model, effort, userAsked = false }) =>
         Effect.gen(function* () {
           const {
             thread: target,
@@ -850,6 +908,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
               message: `Thread ${targetId} has started, so its model stays ${target.model}. Pass only \`effort\`.`,
             })
           }
+          const sender = yield* mayRestart(target, here, userAsked)
           if (sendAt !== undefined) {
             if (!here) {
               return yield* Effect.fail({
@@ -862,7 +921,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
                 message: `"${sendAt}" is not a valid ISO-8601 timestamp for \`sendAt\`.`,
               })
             }
-            yield* runner.schedule({ threadId: targetId, text: prompt, attachments: [], sendAt })
+            yield* runner.schedule({ threadId: targetId, text: prompt, attachments: [], sendAt, ...sender })
             return `Scheduled message on thread ${targetId} for ${sendAt}.`
           }
           if (model !== undefined || effort !== undefined) {
@@ -873,11 +932,11 @@ export const threadToolsLayer = ThreadTools.toLayer(
           }
           if (mode === "queue") {
             yield* here
-              ? runner.queue(targetId, prompt, [])
+              ? runner.queue(targetId, prompt, [], { fromUser: true })
               : peers.ask("threads.queue", {
                   threadId: targetId,
                   text: prompt,
-                  by: `thread:${yield* McpTool.CallingThread}`,
+                  ...sender,
                 })
             return `Queued message on thread ${targetId}.`
           }
@@ -886,7 +945,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
             : peers.ask("threads.steer", {
                 threadId: targetId,
                 text: prompt,
-                by: `thread:${yield* McpTool.CallingThread}`,
+                ...sender,
               })
           return isThreadBusy(target.status)
             ? `Steered the running turn of thread ${targetId}.`
@@ -915,6 +974,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
         effort,
         accessMode,
         scheduledId,
+        userAsked = false,
       }) =>
         Effect.gen(function* () {
           const {
@@ -992,17 +1052,20 @@ export const threadToolsLayer = ThreadTools.toLayer(
               return `Renamed thread ${updated.id} to "${updated.title}".`
             }
             case "continue": {
-              yield* requireLocal("continue")
               if (target.status !== "interrupted") {
                 return yield* Effect.fail({
                   message: `Thread ${targetId} is ${target.status}, not interrupted. Use send_to_thread to send a prompt instead.`,
                 })
               }
-              yield* runner.continueInterrupted(targetId)
+              const sender = yield* mayRestart(target, here, userAsked)
+              yield* here
+                ? runner.continueInterrupted(targetId)
+                : peers.ask("threads.continue", { threadId: targetId, ...sender })
               return `Continued interrupted thread ${targetId}.`
             }
             case "resume_at_reset": {
               yield* requireLocal("resume_at_reset")
+              if (enabled) yield* mayRestart(target, here, userAsked)
               const updated = yield* runner.resumeAtReset(targetId, enabled)
               const at = updated.usageLimit?.reset?.at
               return enabled
@@ -1017,6 +1080,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
                 })
               }
               const shouldResend = resend ?? target.status === "limited"
+              if (shouldResend) yield* mayRestart(target, here, userAsked)
               const updated = yield* runner.switchAccount(targetId, accountId, { resend: shouldResend })
               return `Switched thread ${updated.id} to account ${accountId ?? "default"}${shouldResend ? " and resent the last prompt" : ""}.`
             }

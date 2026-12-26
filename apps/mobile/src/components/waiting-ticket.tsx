@@ -7,6 +7,7 @@ import { Rotate, Spinner } from "@/components/motion"
 import { ApprovalCard, CardShell, QuestionRequestCard, useAction } from "@/components/request-cards"
 import { Button, IconButton } from "@/components/ui"
 import { BAR_TEXT_MAX_SCALE, HIT, mono, radius, subheading } from "@/constants/theme"
+import { useMentionNames } from "@/hooks/use-mention-names"
 import { useNow } from "@/hooks/use-now"
 import { useTheme } from "@/hooks/use-theme"
 import { useWatchedHistory } from "@/hooks/use-watched-history"
@@ -14,10 +15,11 @@ import { answerPress } from "@/lib/answer-press"
 import { call } from "@/lib/connection"
 import { copy } from "@/lib/copy"
 import { type OpenRequest, openRequests } from "@/lib/home-summary"
+import { plainMentions } from "@/lib/mentions"
 import { openThread } from "@/lib/navigation"
 import { relativeTime } from "@/lib/relative-time"
 import type { RowReason } from "@/lib/row-reason"
-import { answeredInThread, type CardText, cardText, quickQuestion } from "@/lib/waiting-card"
+import { answeredInThread, type CardText, cardText, questionText, quickQuestion } from "@/lib/waiting-card"
 import { forgetQuestionDraft, useQuestionDraft } from "@/stores/question-drafts"
 import { useThreadBranchName, useThreads } from "@/stores/threads"
 
@@ -128,9 +130,11 @@ function CompactCard({
   const secondary = [styles.action, styles.secondary, { borderColor: useTheme().border }]
   const { step } = useQuestionDraft(open.request.id)
   const [fits, setFits] = useState(false)
-  const text = cardText(open, step)
+  const written = cardText(open, step)
+  const names = useMentionNames(open.kind === "question" ? questionText(open.request.questions) : "")
+  const text = open.kind === "question" ? { ...written, body: plainMentions(written.body, names) } : written
   const { busy, error, answer } = useAnswer()
-  const question = quickQuestion(open)
+  const question = quickQuestion(open, (label) => plainMentions(label, names))
   const showMore = onExpand ?? (() => openThread(thread.id))
   const decide = (decision: ApprovalDecision) => () =>
     answer(() => call("approvals.respond", { requestId: open.request.id, decision }))
@@ -170,8 +174,8 @@ function CompactCard({
             <Button
               key={option.label}
               testID="card-option"
-              label={option.label}
-              accessibilityHint={option.description}
+              label={plainMentions(option.label, names)}
+              accessibilityHint={plainMentions(option.description, names)}
               disabled={busy}
               {...answerPress(pick(question.id, option.label))}
               style={secondary}
