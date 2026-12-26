@@ -645,9 +645,8 @@ export const threadToolsLayer = ThreadTools.toLayer(
             projectBrief: null,
             parentId: nested ? threadId : undefined,
           })
-          yield* runner.warnLowMemory(thread.id, place.lowMemory)
           yield* events.publish({ type: "thread.updated", thread })
-          yield* runner.send(thread.id, prompt, []).pipe(
+          yield* runner.send(thread.id, prompt, [], { lowMemory: Effect.succeed(place.lowMemory) }).pipe(
             Effect.mapError((error) => ({
               message: `Created thread ${thread.id} but could not start its first turn: ${error.message}`,
             })),

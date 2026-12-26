@@ -1695,10 +1695,10 @@ describe("low memory over rpc", () => {
           : start[method](threadId)
       await reading.promise
       result(await invoke("threads.interrupt", { threadId }))
+      expect(await starting).toMatchObject({ error: { message: "Message send interrupted" } })
       memory.read = async () => {}
       read.resolve()
 
-      expect(await starting).toMatchObject({ error: { message: "Message send interrupted" } })
       expect(await userTexts(threadId)).toStrictEqual([])
       expect(await threadOf(threadId)).toMatchObject({ status: "idle", lastStop: { askedBy: "user" } })
       expect(result(await invoke("threads.list", undefined))).toHaveLength(count)
@@ -1711,6 +1711,103 @@ describe("low memory over rpc", () => {
       expect(await warnings(threadId)).toStrictEqual([{ availableBytes: 3 * 1024 ** 3 }])
     },
   )
+
+  const idle = (threadId: string) => expect.poll(async () => (await threadOf(threadId)).status).toBe("idle")
+  const queueFirst = (threadId: string) => invoke("threads.queue", { threadId, text: "simulate a session" })
+
+  test.each(["threads.send", "threads.steer", "threads.deliver", "threads.queue"] as const)(
+    "%s warns when it waits for a reset",
+    async (method) => {
+      const project = result(await invoke("projects.list", undefined))[0]!
+      const { id: threadId } = result(await invoke("threads.create", { projectId: project.id }))
+      memory.available = 64 * 1024 ** 3
+      heldTurn = Promise.withResolvers()
+      result(await invoke("threads.send", { threadId, prompt: "simulate a held turn" }))
+      memory.available = 3 * 1024 ** 3
+      const stops = interruptedThreads.length
+      const resetting = invoke("threads.reset", { threadId })
+      await expect.poll(() => interruptedThreads.length).toBeGreaterThan(stops)
+      const sending = method === "threads.queue" ? queueFirst(threadId) : start[method](threadId)
+      heldTurn.resolve()
+      result(await resetting)
+      result(await sending)
+      await idle(threadId)
+
+      expect(await userTexts(threadId)).toStrictEqual(["simulate a session"])
+      expect(await warnings(threadId)).toStrictEqual([{ availableBytes: 3 * 1024 ** 3 }])
+    },
+  )
+
+  test("does not warn after a stopped start when the user chose this machine", async () => {
+    const root = join(dir, "slow-setup")
+    const ready = join(dir, "setup-ready")
+    execFileSync("git", ["clone", "-q", repo, root])
+    const setupScript = `while [ ! -f "${ready}" ]; do sleep 0.05; done`
+    const project = result(await invoke("projects.create", { name: "Slow setup", rootPath: root, setupScript }))
+    const { id: threadId } = result(await invoke("threads.draft", { projectId: project.id }))
+    const workspace = { mode: "worktree" as const, target: { _tag: "branch" as const, ref: "main" } }
+    result(await invoke("threads.place", { threadId, attachments: [], workspace, runOn: "here" }))
+    const stopped = invoke("threads.send", { threadId, prompt: "simulate a session", workspace })
+    await expect.poll(async () => (await threadOf(threadId))?.worktreeId ?? null).not.toBeNull()
+    result(await invoke("threads.interrupt", { threadId }))
+    expect(await stopped).toMatchObject({ error: { message: "Message send interrupted" } })
+    writeFileSync(ready, "")
+
+    result(await start["threads.send"](threadId))
+    await idle(threadId)
+    expect(await userTexts(threadId)).toHaveLength(1)
+    expect(await warnings(threadId)).toStrictEqual([])
+  })
+
+  test.each(["threads.send", "threads.deliver"] as const)(
+    "two devices that call %s at the same moment get one warning",
+    async (method) => {
+      const project = result(await invoke("projects.list", undefined))[0]!
+      const { id: threadId } = result(await invoke("threads.draft", { projectId: project.id }))
+      const place = () => invoke("threads.place", { threadId, attachments: [] })
+      await Promise.all([place(), place()])
+      const second = method === "threads.send" ? start[method] : queueFirst
+      await Promise.all([start[method](threadId), second(threadId)])
+      const sent = method === "threads.send" ? 1 : 2
+      await expect.poll(() => userTexts(threadId)).toHaveLength(sent)
+      await idle(threadId)
+      expect(await warnings(threadId)).toStrictEqual([{ availableBytes: 3 * 1024 ** 3 }])
+    },
+  )
+
+  test("a message queued behind a start that fails brings its own warning", async () => {
+    const project = result(await invoke("projects.list", undefined))[0]!
+    const { id: threadId } = result(await invoke("threads.create", { projectId: project.id }))
+    const reading = Promise.withResolvers<void>()
+    const read = Promise.withResolvers<void>()
+    memory.read = () => {
+      reading.resolve()
+      return read.promise
+    }
+    const failing = invoke("threads.send", {
+      threadId,
+      prompt: "never starts",
+      workspace: { mode: "worktree", target: { _tag: "branch", ref: "no-such-branch" } },
+    })
+    await reading.promise
+    result(await start["threads.deliver"](threadId))
+    memory.read = async () => {}
+    read.resolve()
+    expect(await failing).toHaveProperty("error")
+    await expect.poll(() => userTexts(threadId)).toStrictEqual(["simulate a session"])
+    expect(await warnings(threadId)).toStrictEqual([{ availableBytes: 3 * 1024 ** 3 }])
+  })
+
+  test("a placed draft that was not sent leaves no outdated memory figure", async () => {
+    const project = result(await invoke("projects.list", undefined))[0]!
+    const { id: threadId } = result(await invoke("threads.draft", { projectId: project.id }))
+    result(await invoke("threads.place", { threadId, attachments: [] }))
+    memory.available = 64 * 1024 ** 3
+    result(await start["threads.send"](threadId))
+    memory.available = 3 * 1024 ** 3
+    await idle(threadId)
+    expect(await warnings(threadId)).toStrictEqual([])
+  })
 
   test("every contender of a race warns", async () => {
     const project = result(await invoke("projects.list", undefined))[0]!

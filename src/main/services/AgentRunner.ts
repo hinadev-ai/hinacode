@@ -146,6 +146,7 @@ import { AgentAccounts } from "./AgentAccounts.ts"
 import { type ActiveWorkspace, makeActiveWorkspace } from "./workspace.ts"
 import { concernsWaiting, initialTurnState, step, type TurnEffect } from "./turnState.ts"
 import { inCloudSandbox } from "./sandboxes/inCloudSandbox.ts"
+import type { LowMemory } from "./sandboxes/Placement.ts"
 
 const PERSIST_INTERVAL_MS = 500
 const RUN_AGENT_WAIT = Duration.minutes(4)
@@ -167,7 +168,7 @@ interface QueueOptions {
   readonly fromUser?: boolean | undefined
   readonly workspace?: WorkspaceChoice | undefined
   readonly messageId?: string | undefined
-  readonly beforeStart?: StartOptions["beforeStart"]
+  readonly lowMemory?: StartOptions["lowMemory"]
   readonly when?: Effect.Effect<boolean, PersistenceError> | undefined
 }
 
@@ -184,7 +185,7 @@ interface PendingSend {
 
 interface StartOptions {
   readonly messageId?: string | undefined
-  readonly beforeStart?: Effect.Effect<void, PersistenceError | NotFoundError> | undefined
+  readonly lowMemory?: Effect.Effect<LowMemory | null, PersistenceError | NotFoundError> | undefined
 }
 
 interface SendOptions extends StartOptions {
@@ -277,7 +278,6 @@ export class AgentRunner extends Context.Service<
       attachments: ReadonlyArray<Attachment>,
       options?: QueueOptions,
     ) => Effect.Effect<boolean, SendError>
-    readonly warnLowMemory: (threadId: string, availableBytes: number | null) => Effect.Effect<void>
     readonly unqueue: (
       threadId: string,
       id: string,
@@ -298,7 +298,7 @@ export class AgentRunner extends Context.Service<
       readonly text: string
       readonly attachments: ReadonlyArray<Attachment>
       readonly messageId?: string | undefined
-      readonly beforeStart?: StartOptions["beforeStart"]
+      readonly lowMemory?: StartOptions["lowMemory"]
       readonly when: Effect.Effect<boolean, PersistenceError>
       readonly priority?: SteerPriority | undefined
       readonly fromUser?: boolean | undefined
@@ -336,7 +336,7 @@ export class AgentRunner extends Context.Service<
       readonly attachments: ReadonlyArray<Attachment>
       readonly workspace?: WorkspaceChoice | undefined
       readonly contenders: ReadonlyArray<RaceContender>
-      readonly beforeStart?: StartOptions["beforeStart"]
+      readonly lowMemory?: StartOptions["lowMemory"]
     }) => Effect.Effect<ReadonlyArray<Thread>, SendError | ThreadBusyError>
     readonly pickRaceWinner: (
       threadId: string,
@@ -665,7 +665,8 @@ const make = Effect.gen(function* () {
   const deliveries = yield* FiberMap.make<string>()
   const busyThreads = new Set<string>()
   const wakingThreads = new Map<string, { isLifted: boolean }>()
-  const lowMemoryWarnings = new Map<string, number>()
+  const warnedShortages = new Map<string, number>()
+  const queuedLowMemory = new Map<string, StartOptions["lowMemory"]>()
   const pendingSends = new Map<string, PendingSend>()
   const pendingScheduledSends = new Map<string, Deferred.Deferred<void>>()
   const activeTurns = new Map<string, ReturnType<typeof makeTurn>>()
@@ -1551,6 +1552,7 @@ const make = Effect.gen(function* () {
     stop: Deferred.Deferred<void>,
     when: Effect.Effect<boolean, PersistenceError>,
     sentToWorktreeId: string | null,
+    lowMemory: LowMemory | null,
   ) =>
     Effect.gen(function* () {
       const checkStopped = Deferred.isDone(stop).pipe(
@@ -1580,7 +1582,7 @@ const make = Effect.gen(function* () {
           yield* push.publish({ type: "thread.updated", thread })
           if (prepared.pullRequestUrl !== null) yield* pullRequests.link(threadId, prepared.pullRequestUrl)
         }
-        return { unnamed, worktreeId: thread.worktreeId }
+        return { first, unnamed, worktreeId: thread.worktreeId }
       }).pipe(exclusive(threadId))
       if (pending === null) return false
 
@@ -1626,8 +1628,8 @@ const make = Effect.gen(function* () {
               options.messageId ?? options.scheduledId,
               tree !== null,
             )
-            const availableBytes = lowMemoryWarnings.get(threadId)
-            const warning = availableBytes === undefined ? null : lowMemoryMessage(threadId, now, availableBytes)
+            const warns = lowMemory !== null && (pending.first || warnedShortages.get(threadId) !== lowMemory.shortage)
+            const warning = warns ? lowMemoryMessage(threadId, now, lowMemory.availableBytes) : null
             const assistant = openAssistantMessage(threadId, now)
             const running = yield* inTransaction(
               Effect.gen(function* () {
@@ -1646,7 +1648,8 @@ const make = Effect.gen(function* () {
             )
             yield* publishTranscript({ type: "message.created", message: user })
             if (warning !== null) yield* publishTranscript({ type: "message.created", message: warning })
-            lowMemoryWarnings.delete(threadId)
+            if (warns) warnedShortages.set(threadId, lowMemory.shortage)
+            queuedLowMemory.delete(user.id)
             yield* publishTranscript({ type: "message.created", message: assistant })
             yield* push.publish({ type: "thread.updated", thread: running })
             return {
@@ -1696,8 +1699,8 @@ const make = Effect.gen(function* () {
     })
 
   const unlessStopped = <A, E>(stop: Deferred.Deferred<void>, work: Effect.Effect<A, E>) =>
-    Effect.raceFirst(work, Deferred.await(stop)).pipe(
-      Effect.flatMap(() => (Deferred.isDoneUnsafe(stop) ? Effect.fail(interruptedSend()) : Effect.void)),
+    Effect.raceFirst(work, Effect.andThen(Deferred.await(stop), Effect.fail(interruptedSend()))).pipe(
+      Effect.tap(() => (Deferred.isDoneUnsafe(stop) ? Effect.fail(interruptedSend()) : Effect.void)),
     )
 
   const startClaimed = (
@@ -1720,11 +1723,11 @@ const make = Effect.gen(function* () {
           busyThreads.delete(threadId)
           if (pending.queuedBehind === true && pending.pressed === undefined) yield* startNextQueued(threadId)
         })
-      return yield* unlessStopped(stop, options.beforeStart ?? Effect.void).pipe(
-        Effect.andThen(restoredWorkspace(threadId)),
-        Effect.flatMap(({ worktreeId }) => startTurn(threadId, prompt, attachments, options, stop, when, worktreeId)),
-        Effect.onExit((exit) => release(Exit.isSuccess(exit) && exit.value)),
-      )
+      return yield* Effect.gen(function* () {
+        const lowMemory = yield* unlessStopped(stop, options.lowMemory ?? Effect.succeed(null))
+        const { worktreeId } = yield* restoredWorkspace(threadId)
+        return yield* startTurn(threadId, prompt, attachments, options, stop, when, worktreeId, lowMemory)
+      }).pipe(Effect.onExit((exit) => release(Exit.isSuccess(exit) && exit.value)))
     })
 
   const sendWhen = (
@@ -1754,7 +1757,7 @@ const make = Effect.gen(function* () {
     threadId: string,
     text: string,
     attachments: ReadonlyArray<Attachment>,
-    { messageId = randomUUID(), when = Effect.succeed(true), workspace, beforeStart }: QueueOptions = {},
+    { messageId = randomUUID(), when = Effect.succeed(true), workspace, lowMemory }: QueueOptions = {},
   ) =>
     Effect.gen(function* () {
       yield* afterReset(threadId)
@@ -1765,10 +1768,11 @@ const make = Effect.gen(function* () {
         if (!(yield* when)) return "declined" as const
         const thread = yield* threads.get(threadId)
         yield* updateThread({ id: threadId, queue: [...thread.queue, { id: messageId, text, attachments }] })
+        if (lowMemory !== undefined) queuedLowMemory.set(messageId, lowMemory)
         return "queued" as const
       }).pipe(exclusive(threadId))
       if (queued === "send")
-        return yield* sendWhen(threadId, text, attachments, { messageId, workspace, beforeStart }, when)
+        return yield* sendWhen(threadId, text, attachments, { messageId, workspace, lowMemory }, when)
       return queued === "queued"
     })
 
@@ -1778,6 +1782,7 @@ const make = Effect.gen(function* () {
       const message = thread.queue.find((queued) => queued.id === id)
       if (message === undefined) return null
       yield* updateThread({ id: threadId, queue: thread.queue.filter((queued) => queued.id !== id) })
+      queuedLowMemory.delete(id)
       return message
     }).pipe(exclusive(threadId))
 
@@ -1786,7 +1791,7 @@ const make = Effect.gen(function* () {
       threadId,
       message.text,
       message.attachments,
-      { messageId: message.id },
+      { messageId: message.id, lowMemory: queuedLowMemory.get(message.id) },
       isReady(threadId, message.id),
     ).pipe(
       Effect.catch((error) => Effect.logWarning("queued message did not start", error).pipe(Effect.as(false))),
@@ -1814,7 +1819,7 @@ const make = Effect.gen(function* () {
 
   const steerWhen: typeof AgentRunner.Service.steerWhen = (input) =>
     Effect.suspend(() => {
-      const { threadId, text, attachments, when, messageId = randomUUID(), beforeStart, priority = "now" } = input
+      const { threadId, text, attachments, when, messageId = randomUUID(), lowMemory, priority = "now" } = input
       if (resetting.has(threadId)) return Effect.andThen(afterReset(threadId), steerWhen({ ...input, messageId }))
       if (input.fromUser)
         return Effect.andThen(
@@ -1828,13 +1833,13 @@ const make = Effect.gen(function* () {
         )
       const turn = activeTurns.get(threadId)
       if (turn === undefined && !input.orQueue)
-        return sendWhen(threadId, text, attachments, { messageId, beforeStart }, when)
+        return sendWhen(threadId, text, attachments, { messageId, lowMemory }, when)
       if (turn?.provider.steer !== undefined) {
         return Effect.flatMap(turn.steer(text, attachments, when, messageId, priority), (steered) =>
           steered === "finished" ? steerWhen({ ...input, messageId }) : Effect.succeed(steered),
         )
       }
-      return queue(threadId, text, attachments, { messageId, when, beforeStart })
+      return queue(threadId, text, attachments, { messageId, when, lowMemory })
     })
 
   const resumeAtReset = (threadId: string, enabled: boolean) =>
@@ -2244,14 +2249,7 @@ const make = Effect.gen(function* () {
       )
     })
 
-  const race: typeof AgentRunner.Service.race = ({
-    threadId,
-    prompt,
-    attachments,
-    workspace,
-    contenders,
-    beforeStart,
-  }) =>
+  const race: typeof AgentRunner.Service.race = ({ threadId, prompt, attachments, workspace, contenders, lowMemory }) =>
     Effect.gen(function* () {
       const participants = yield* exclusive(threadId)(
         Effect.gen(function* () {
@@ -2261,10 +2259,11 @@ const make = Effect.gen(function* () {
               message: "Pick between 1 and 3 extra models to race against this thread.",
             })
           }
-          if (beforeStart !== undefined && !isBusy(threadId)) {
+          let reading: LowMemory | null = null
+          if (lowMemory !== undefined && !isBusy(threadId)) {
             const pending: PendingSend = { stop: Deferred.makeUnsafe<void>() }
             pendingSends.set(threadId, pending)
-            yield* unlessStopped(pending.stop, beforeStart).pipe(
+            reading = yield* unlessStopped(pending.stop, lowMemory).pipe(
               Effect.onExit((exit) => releaseSend(threadId, pending, Exit.isSuccess(exit))),
             )
           }
@@ -2305,14 +2304,15 @@ const make = Effect.gen(function* () {
               })
               .pipe(Effect.tap((thread) => push.publish({ type: "thread.updated", thread }))),
           )
-          const availableBytes = lowMemoryWarnings.get(threadId)
-          if (availableBytes !== undefined) for (const { id } of created) lowMemoryWarnings.set(id, availableBytes)
-          return { participants: [lead, ...created], workspace: raceWorkspace }
+          return {
+            participants: [lead, ...created],
+            options: { workspace: raceWorkspace, lowMemory: Effect.succeed(reading) },
+          }
         }),
       )
       yield* Effect.forEach(
         participants.participants,
-        (participant) => send(participant.id, prompt, attachments, { workspace: participants.workspace }),
+        (participant) => send(participant.id, prompt, attachments, participants.options),
         { concurrency: "unbounded", discard: true },
       )
       return participants.participants
@@ -2682,11 +2682,6 @@ const make = Effect.gen(function* () {
     send,
     queue: (threadId, text, attachments, options) =>
       Effect.andThen(options?.fromUser ? liftStop(threadId) : Effect.void, queue(threadId, text, attachments, options)),
-    warnLowMemory: (threadId, availableBytes) =>
-      Effect.sync(() => {
-        if (availableBytes === null) lowMemoryWarnings.delete(threadId)
-        else lowMemoryWarnings.set(threadId, availableBytes)
-      }),
     unqueue,
     schedule,
     reschedule,

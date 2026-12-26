@@ -22,7 +22,12 @@ import { SandboxMachineError, Sandboxes, type SetupError } from "./Sandboxes.ts"
 
 export const LOW_MEMORY_BYTES = 4 * 1024 ** 3
 
-type Place = { readonly on: "cloud" } | { readonly on: "here"; readonly lowMemory: number | null }
+export interface LowMemory {
+  readonly availableBytes: number
+  readonly shortage: number
+}
+
+type Place = { readonly on: "cloud" } | { readonly on: "here"; readonly lowMemory: LowMemory | null }
 
 export class Placement extends Context.Service<
   Placement,
@@ -32,10 +37,10 @@ export class Placement extends Context.Service<
       wanted?: RunsOn,
       ownerProjectId?: string | null,
     ) => Effect.Effect<Place, PersistenceError>
-    readonly lowMemoryHere: (ownerProjectId?: string | null) => Effect.Effect<number | null, PersistenceError>
+    readonly lowMemoryHere: (ownerProjectId?: string | null) => Effect.Effect<LowMemory | null, PersistenceError>
     readonly lowMemoryAtSend: (
       thread: Pick<Thread, "id" | "ownerProjectId">,
-    ) => Effect.Effect<number | null, PersistenceError>
+    ) => Effect.Effect<LowMemory | null, PersistenceError>
     readonly place: (input: {
       readonly threadId: string
       readonly attachments: ReadonlyArray<Attachment>
@@ -56,9 +61,17 @@ export const make = (availableMemory: Effect.Effect<number>) =>
     const sandboxes = yield* Sandboxes
     const secrets = yield* Secrets
     const git = yield* Git
-    const placedHere = new Map<string, number | null>()
+    const chosenHere = new Set<string>()
+    let shortage = 0
+    let isShort = false
 
-    const lowMemory = Effect.map(availableMemory, (available) => (available < LOW_MEMORY_BYTES ? available : null))
+    const lowMemory = Effect.map(availableMemory, (availableBytes): LowMemory | null => {
+      const wasShort = isShort
+      isShort = availableBytes < LOW_MEMORY_BYTES
+      if (!isShort) return null
+      if (!wasShort) shortage += 1
+      return { availableBytes, shortage }
+    })
 
     const canRunInCloud = (projectId: string) =>
       Effect.map(projects.listWithRepositories, (all) =>
@@ -93,11 +106,7 @@ export const make = (availableMemory: Effect.Effect<number>) =>
       )
 
     const lowMemoryAtSend: (typeof Placement.Service)["lowMemoryAtSend"] = ({ id, ownerProjectId }) =>
-      Effect.suspend(() => {
-        const placed = placedHere.get(id)
-        placedHere.delete(id)
-        return placed === undefined ? lowMemoryHere(ownerProjectId) : Effect.succeed(placed)
-      })
+      Effect.suspend(() => (chosenHere.has(id) ? Effect.succeed(null) : lowMemoryHere(ownerProjectId)))
 
     const requireOnGitHub = (projectId: string, target: CheckoutTarget) =>
       Effect.gen(function* () {
@@ -172,7 +181,8 @@ export const make = (availableMemory: Effect.Effect<number>) =>
         if (thread.status !== "draft") return stays
         const decided = yield* decide(thread.projectId, runOn, thread.ownerProjectId)
         if (decided.on === "here") {
-          placedHere.set(threadId, decided.lowMemory)
+          if (runOn === "here") chosenHere.add(threadId)
+          else chosenHere.delete(threadId)
           return stays
         }
         const branch = yield* worktrees

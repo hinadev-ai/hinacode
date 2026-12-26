@@ -77,7 +77,7 @@ import { readWhenIdle } from "./tools/threadViews.ts"
 import { SETTLE_MS } from "./tools/tinyVm.ts"
 import * as Scratch from "../services/Scratch.ts"
 import * as Search from "../services/Search.ts"
-import { Placement } from "../services/sandboxes/Placement.ts"
+import { type LowMemory, Placement } from "../services/sandboxes/Placement.ts"
 import type { RunsOn } from "../../shared/domain.ts"
 import { type CloudThreadStart, SandboxMachineError, Sandboxes } from "../services/sandboxes/Sandboxes.ts"
 
@@ -267,7 +267,7 @@ const fakeProvider = (id: ProviderId): AgentProvider => {
 
 const cloudStarts: Array<CloudThreadStart> = []
 let runsByDefault: RunsOn = "here"
-let lowMemory: number | null = null
+let lowMemory: LowMemory | null = null
 
 const stubs = Layer.mergeAll(
   Layer.mock(Placement, {
@@ -1880,8 +1880,8 @@ layer(testLayer)("thread controls", (it) => {
           const id = /thread (\S+)/.exec(created.text)![1]!
           return (yield* runner.transcript(id)).messages.flatMap(({ parts }) => parts)
         })
-      lowMemory = 3 * 1024 ** 3
-      const warning = expect.objectContaining({ lowMemory: { availableBytes: lowMemory } })
+      lowMemory = { availableBytes: 3 * 1024 ** 3, shortage: 1 }
+      const warning = expect.objectContaining({ lowMemory: { availableBytes: lowMemory.availableBytes } })
       const [asked, chosen] = yield* Effect.all([partsOf({}), partsOf({ runOn: "here" })]).pipe(
         Effect.ensuring(Effect.sync(() => (lowMemory = null))),
       )
