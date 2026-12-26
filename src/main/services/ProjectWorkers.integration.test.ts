@@ -388,6 +388,21 @@ layer(appLayer, { excludeTestServices: true })("ProjectWorkers", (it) => {
     }),
   )
 
+  it.effect("stays quiet about a thread whose author was a thread of the project, also once that is deleted", () =>
+    Effect.gen(function* () {
+      const owner = yield* seedBot
+      const author = yield* startWorker(owner)
+      yield* runWorker(author)
+      expect((yield* Queue.take(delivered)).text).toContain(`@thread:${author}`)
+      const helper = yield* startWorker(owner, { createdBy: threadAuthor(author) })
+      yield* runWorker(helper)
+      yield* quiet
+      yield* Threads.use((threads) => threads.remove(author))
+      yield* publish({ type: "thread.removed", id: author })
+      yield* quiet
+    }),
+  )
+
   it.effect("a stopped conversation that was archived and reopened still waits for the user", () =>
     Effect.gen(function* () {
       const threads = yield* Threads
@@ -752,6 +767,18 @@ describe("ProjectWorkers with another machine", () => {
 
         yield* boat.link("offline")
         yield* boat.link("connected")
+        yield* quiet
+      }),
+    ))
+
+  test("stays quiet about a thread that another thread on that machine started", () =>
+    onBoat((boat) =>
+      Effect.gen(function* () {
+        const owner = yield* seedBot
+        const author = yield* remoteWorker(owner, "r1")
+        const helper = { ...(yield* remoteWorker(owner, "r2")), createdBy: threadAuthor("r1") }
+        yield* boat.change(author)
+        yield* boat.change(ended(helper, "finished"))
         yield* quiet
       }),
     ))
