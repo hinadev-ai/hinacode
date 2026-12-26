@@ -844,7 +844,9 @@ const make = Effect.gen(function* () {
       (now) => sql`
       UPDATE thread
       SET last_stop = json_set(coalesce(last_stop, '{"seq":0,"reason":null,"askedBy":null}'),
-        '$.askedBy', ${by}, '$.askedAt', CAST(${pressedAt ?? Date.parse(now)} AS INTEGER))
+        '$.askedBy', ${by},
+        '$.askedAt', max(coalesce(json_extract(last_stop, '$.seq'), 0) + 1,
+          coalesce(json_extract(last_stop, '$.askedAt'), 0) + 1, CAST(${pressedAt ?? Date.parse(now)} AS INTEGER)))
       WHERE id = ${id} AND status IN ('running', 'awaiting_approval')
         AND (json_extract(last_stop, '$.askedBy') IS NULL OR ${by} = 'user')
     `,
@@ -858,7 +860,7 @@ const make = Effect.gen(function* () {
           WHEN json_extract(last_stop, '$.reason') = 'waiting'
           THEN max(json_extract(last_stop, '$.seq') + 1, CAST(${now} AS INTEGER))
           ELSE json_extract(last_stop, '$.seq') END)
-        WHERE id = ${id} AND status IN ('running', 'awaiting_approval') AND json_extract(last_stop, '$.askedBy') IS NOT NULL
+        WHERE id = ${id} AND status != 'archived' AND json_extract(last_stop, '$.askedBy') IS NOT NULL
         RETURNING id
       `
       if (lifted.length === 0) return
@@ -882,7 +884,9 @@ const make = Effect.gen(function* () {
       (now) => sql`
       UPDATE thread
       SET last_stop = json_set(coalesce(last_stop, '{"seq":0,"reason":null,"askedBy":null}'),
-        '$.askedBy', ${by}, '$.askedAt', CAST(${pressedAt ?? Date.parse(now)} AS INTEGER))
+        '$.askedBy', ${by}, '$.askedAt', CAST(${pressedAt ?? Date.parse(now)} AS INTEGER)),
+        usage_limit = iif(json_extract(usage_limit, '$.reset.autoResume'),
+          json_set(usage_limit, '$.reset.autoResume', json('false')), usage_limit)
       WHERE id = ${id} AND status NOT IN ('running', 'awaiting_approval', 'archived')
         AND (coalesce(json_extract(last_stop, '$.askedBy'), '') NOT IN ('user', ${RESET}) OR ${by} = 'user')
     `,
@@ -894,7 +898,8 @@ const make = Effect.gen(function* () {
       UPDATE thread
       SET status = iif(json_extract(last_stop, '$.askedBy') IS NULL, 'interrupted', 'idle'), snoozed_until = NULL,
           last_stop = json_patch(json_object(
-            'seq', max(coalesce(json_extract(last_stop, '$.seq'), 0) + 1, CAST(${now} AS INTEGER)),
+            'seq', max(coalesce(json_extract(last_stop, '$.seq'), 0) + 1,
+              coalesce(json_extract(last_stop, '$.askedAt'), 0), CAST(${now} AS INTEGER)),
             'reason', iif(json_extract(last_stop, '$.askedBy') IS NULL, 'interrupted', 'stopped'),
             'askedBy', json_extract(last_stop, '$.askedBy'),
             'failures', coalesce(json_extract(last_stop, '$.failures'), 0) + (json_extract(last_stop, '$.askedBy') IS NULL)

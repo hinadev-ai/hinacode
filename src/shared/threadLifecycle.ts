@@ -71,7 +71,7 @@ export const nextStop = (before: Stoppable, change: StopChange, now: number): La
   const last = before.lastStop ?? null
   const withFailures = (failures: number) => (failures === 0 ? {} : { failures })
   const stopped = (reason: StopReason, press: Press = pressOf(null)): LastStop => ({
-    seq: Math.max((last?.seq ?? 0) + 1, now),
+    seq: Math.max((last?.seq ?? 0) + 1, press.askedAt ?? 0, now),
     reason,
     ...press,
     ...withFailures((last?.failures ?? 0) + (reason === "failed" || reason === "interrupted" ? 1 : 0)),
@@ -94,8 +94,10 @@ export const nextStop = (before: Stoppable, change: StopChange, now: number): La
     return before.status === "awaiting_approval"
       ? last
       : { ...stopped("waiting", pressed), ...(last !== null && pressed.askedBy !== null && { seq: last.seq }) }
-  if (wasBusy)
-    return pressed.askedBy === null ? stopped(change.stop ?? reasonFor(change.status)) : stopped("stopped", pressed)
+  if (wasBusy) {
+    if (pressed.askedBy === null) return stopped(change.stop ?? reasonFor(change.status))
+    return { ...stopped("stopped", pressed), ...(last !== null && !isStopping(before) && { seq: last.seq }) }
+  }
   if (change.stop === "failed" && stateOf(before) === "finished") return stopped("failed")
   return change.status === before.status ? last : clearStop(last)
 }

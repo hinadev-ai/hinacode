@@ -168,7 +168,7 @@ An outbox table of events was the main alternative. It would also store stops th
 
 ### Delivery to coordinators
 
-A report goes to the conversation that started the thread. A project can have several, because each Slack or Telegram conversation is one. If that conversation is archived or deleted, the newest one gets the report. "Coordinator" below means that conversation, and each one is held on its own.
+A report goes to the conversation that started the thread. A project can have several, because each Slack or Telegram conversation is one. If that conversation is archived or deleted, the newest one gets the report. A deleted author counts as a conversation unless HinaCode knows it as a thread of the project, from an earlier report or from another machine's list. "Coordinator" below means that conversation, and each one is held on its own.
 
 One sweep per project, one at a time, a quarter of a second after the change that asked for it. Threads that stop together, for example when another machine quits, then share a message. It runs when an owned thread changes, the coordinator comes to rest, the project is resumed, a machine connects, and HinaCode starts.
 
@@ -209,7 +209,7 @@ A thread on another machine is known from its last `thread.updated` push, and it
 
 **Stop before the turn runs.** The start registers itself before it reads the free memory and prepares the worktree. A Stop during either step cancels the start, and the row records who pressed it. The same goes for a race while it reads the memory. If the turn before had finished and the coordinator was not told yet, it still is.
 
-**Which Stop.** `askedAt` is the time of the press. `seq` cannot identify it, because it changes when the turn ends and again when the agent opens a turn by itself. `askedAt` stays through both and through `/reset`, until the user's next turn. While a pressed Stop takes effect, `askedAt` is not below `seq`. A turn the agent opens by itself afterwards starts with a higher `seq`, so the two can be told apart. The press is sent to every client at once. A message carries the `askedAt` its author saw, and `userAsked` compares with it for a thread the user stopped. A message that arrives while the stopped turn is still ending is accepted and waits in the queue. One that arrives while the agent opens a turn by itself lifts the Stop as soon as that turn is open.
+**Which Stop.** `askedAt` is the time of the press. `seq` cannot identify it, because it changes when the turn ends. A turn that the agent then opens by itself keeps it, so an older client's message from after the only Stop still passes. `askedAt` stays through that turn and through `/reset`, until the user's next turn. While a pressed Stop takes effect, `askedAt` is not below `seq`. A turn the agent opens by itself afterwards starts with a higher `seq`, so the two can be told apart. The press is sent to every client at once. A message carries the `askedAt` its author saw, and `userAsked` compares with it for a thread the user stopped. A message that arrives while the stopped turn is still ending is accepted and waits in the queue. One that arrives while the agent opens a turn by itself lifts the Stop as soon as that turn is open.
 
 **Answers count too.** Answering a question of the agent is the user writing. The app keeps the time of the last answer per conversation in memory only. After a restart the user has to answer or write again.
 
@@ -335,10 +335,14 @@ What a Stop does not record:
 - A note from the memory guard can start a turn just as a stopped one ends, and that clears the Stop.
 - A message written while a settle or a reset holds the thread, just before the agent opens a turn by itself, does not lift the Stop. It waits in the queue.
 - A second Stop on a resting thread can interrupt the next message.
-- When a Stop cancels a start, `seq` stays as it was. An older client's message that carries that number passes.
+- When a Stop cancels a start, `seq` stays as it was. An older client's message that carries that number passes. If the agent then opens a turn by itself, that number is outdated and the message fails as stopped, also after a crash during such a turn. The user can send it again.
+- After the clock was set back, `askedAt` can be ahead of it. Until the clock catches up, an agent cannot use `userAsked` for that thread. The user can still write to it.
 
 Elsewhere:
 
+- A thread that was deleted before HinaCode reported any stop of it still counts as a conversation. Stops of the threads it started are then told to the newest conversation. To know better, HinaCode would have to store who the author was.
+- The same can happen just after another machine connects, when a push arrives before its list of threads.
+- Send now from a window older than the server sends a queued message under a new id, as the user's own words.
 - Deleting a thread can wait for a turn that has just started.
 - Messages stored before the update do not count as the user writing.
 - An older machine can repeat one "waits for an approval or an answer" after a restart.
