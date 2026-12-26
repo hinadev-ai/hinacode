@@ -2,7 +2,7 @@ import type { SheetWorkbook } from "../../../shared/artifact.ts"
 import type { EnvironmentId } from "../../lib/rpc.ts"
 
 export type LiveSheet = {
-  readonly workbook: () => SheetWorkbook
+  readonly workbook: () => Promise<SheetWorkbook>
   readonly activeTabId: () => string | undefined
 }
 

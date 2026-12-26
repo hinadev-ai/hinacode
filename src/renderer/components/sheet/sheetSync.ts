@@ -5,6 +5,9 @@ import { callPromise, type EnvironmentId } from "../../lib/rpc.ts"
 
 const SAVE_DELAY_MS = 500
 const MERGE_ATTEMPTS = 5
+const SETTLE_POLL_MS = 20
+const SETTLE_LIMIT_MS = 10_000
+const SETTLE_LIMIT_ON_LEAVING_MS = 1500
 
 export type SheetSaveStatus =
   | { readonly type: "saved" }
@@ -15,10 +18,15 @@ export type SheetSaveStatus =
 
 export type SheetSync = ReturnType<typeof createSheetSync>
 
+type SheetGrid = {
+  readonly onRemote: (workbook: SheetWorkbook, agentChanges: ReadonlyArray<ChangedCell>) => void
+  readonly isSettled: () => boolean
+}
+
 type Draft = {
-  readonly workbook: SheetWorkbook
-  readonly baseWorkbook: SheetWorkbook
-  readonly revision: number
+  workbook: SheetWorkbook
+  baseWorkbook: SheetWorkbook
+  revision: number
   readonly saved: Promise<number | null>
 }
 
@@ -43,9 +51,12 @@ export function createSheetSync(options: {
   let applying = false
   let edits = restored === undefined ? 0 : 1
   let savedEdits = 0
+  let lastUserEdit = edits
+  let leaving = 0
+  let draining = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let queue: Promise<unknown> = Promise.resolve()
-  let onRemoteWorkbook: ((workbook: SheetWorkbook, agentChanges: ReadonlyArray<ChangedCell>) => void) | null = null
+  let grid: SheetGrid | null = null
 
   const enqueue = <A>(operation: () => Promise<A>) => {
     const next = queue.then(operation)
@@ -54,6 +65,10 @@ export function createSheetSync(options: {
   }
 
   let handedOff: Draft | undefined
+
+  const updateHandedOff = () => {
+    if (handedOff !== undefined) Object.assign(handedOff, { workbook: currentWorkbook, baseWorkbook, revision: base })
+  }
 
   const settle = () => {
     savedEdits = edits
@@ -66,6 +81,7 @@ export function createSheetSync(options: {
     void enqueue(async () => {
       const revision = await restored.saved
       if (revision === null) return
+      baseWorkbook = initial
       savedEdits = Math.max(savedEdits, coveredEdits)
       latest = Math.max(latest, revision)
       if (edits === savedEdits) settle()
@@ -80,50 +96,100 @@ export function createSheetSync(options: {
     base = content.revision
     latest = Math.max(latest, content.revision)
     seen = workbookSignature(merged)
-    if (!closed && onRemoteWorkbook !== null) {
+    updateHandedOff()
+    if ((!closed || draining) && grid !== null) {
       applying = true
       try {
-        onRemoteWorkbook(merged, agentChanges)
+        grid.onRemote(merged, agentChanges)
       } finally {
         applying = false
       }
     }
   }
 
-  const save = () =>
-    enqueue(async (): Promise<number | null> => {
-      clearTimeout(timer)
-      timer = undefined
-      for (let attempt = 0; attempt < MERGE_ATTEMPTS; attempt += 1) {
-        if (edits === savedEdits) return base
-        const edit = edits
-        const payload = currentWorkbook
-        onStatus({ type: "saving" })
-        const outcome = await callPromise(
-          "artifacts.saveSheet",
-          { id, baseRevision: base, workbook: payload },
-          { environment },
-        ).catch((cause: unknown) => ({ type: "failed" as const, message: errorMessage(cause) }))
-        switch (outcome.type) {
-          case "failed":
-            onStatus(outcome)
-            return null
-          case "conflict":
-            onStatus({ type: "conflict" })
-            applyRemote(outcome)
-            continue
-          case "saved":
-            base = outcome.revision
-            latest = Math.max(latest, base)
-            baseWorkbook = payload
-            savedEdits = edit
-            if (edits === savedEdits) settle()
-            onStatus({ type: edits === savedEdits ? "saved" : "dirty" })
-            return base
-        }
+  const isSettled = () => grid === null || grid.isSettled()
+
+  const untilSettled = async (limit: number, isInterrupted = () => false) => {
+    const deadline = performance.now() + limit
+    while (!isSettled() && performance.now() < deadline && !isInterrupted()) {
+      await new Promise((resolve) => setTimeout(resolve, SETTLE_POLL_MS))
+    }
+  }
+
+  const schedule = () => {
+    clearTimeout(timer)
+    if (!closed) timer = setTimeout(() => void save(), SAVE_DELAY_MS)
+  }
+
+  const push = async (waitToSettle: () => Promise<void>): Promise<number | null> => {
+    clearTimeout(timer)
+    timer = undefined
+    for (let attempt = 0; attempt < MERGE_ATTEMPTS; attempt += 1) {
+      await waitToSettle()
+      if (edits === savedEdits) return base
+      if (!isSettled() && lastUserEdit <= savedEdits) {
+        schedule()
+        return base
       }
-      return null
-    })
+      if (workbookSignature(currentWorkbook) === workbookSignature(baseWorkbook)) {
+        settle()
+        onStatus({ type: "saved" })
+        return base
+      }
+      const edit = edits
+      const payload = currentWorkbook
+      onStatus({ type: "saving" })
+      const outcome = await callPromise(
+        "artifacts.saveSheet",
+        { id, baseRevision: base, workbook: payload },
+        { environment },
+      ).catch((cause: unknown) => ({ type: "failed" as const, message: errorMessage(cause) }))
+      switch (outcome.type) {
+        case "failed":
+          onStatus(outcome)
+          return null
+        case "conflict":
+          onStatus({ type: "conflict" })
+          applyRemote(outcome)
+          continue
+        case "saved":
+          base = outcome.revision
+          latest = Math.max(latest, base)
+          baseWorkbook = payload
+          savedEdits = edit
+          updateHandedOff()
+          if (edits === savedEdits) settle()
+          onStatus({ type: edits === savedEdits ? "saved" : "dirty" })
+          return base
+      }
+    }
+    return null
+  }
+
+  const save = () => enqueue(() => push(() => untilSettled(SETTLE_LIMIT_MS, () => leaving > 0)))
+
+  const saveOnLeaving = async () => {
+    leaving += 1
+    try {
+      return await enqueue(async () => {
+        if (!isSettled()) await push(async () => {})
+        return push(() => untilSettled(SETTLE_LIMIT_ON_LEAVING_MS))
+      })
+    } finally {
+      leaving -= 1
+    }
+  }
+
+  const take = (workbook: SheetWorkbook, byUser: boolean) => {
+    const signature = workbookSignature(workbook)
+    if (applying || signature === seen) return
+    seen = signature
+    currentWorkbook = workbook
+    edits += 1
+    if (byUser) lastUserEdit = edits
+    onStatus({ type: "dirty" })
+    schedule()
+  }
 
   const catchUp = ({ always = false, highlight = true } = {}) =>
     enqueue(async () => {
@@ -135,40 +201,49 @@ export function createSheetSync(options: {
   return {
     current: () => currentWorkbook,
     isApplying: () => applying,
-    attach: (handler: (workbook: SheetWorkbook, agentChanges: ReadonlyArray<ChangedCell>) => void) => {
-      onRemoteWorkbook = handler
+    attach: (next: SheetGrid) => {
+      grid = next
     },
-    detach: () => {
-      onRemoteWorkbook = null
+    detach: (left: SheetGrid) => {
+      if (grid === left) grid = null
     },
-    changed: (workbook: SheetWorkbook) => {
-      if (closed || applying) return
-      const signature = workbookSignature(workbook)
-      if (signature === seen) return
-      seen = signature
-      currentWorkbook = workbook
-      edits += 1
-      onStatus({ type: "dirty" })
-      clearTimeout(timer)
-      timer = setTimeout(() => void save(), SAVE_DELAY_MS)
+    changed: (workbook: SheetWorkbook, byUser: boolean) => {
+      if (!closed) take(workbook, byUser)
     },
+    drained: (workbook: SheetWorkbook) => {
+      if (!draining) return
+      take(workbook, false)
+      updateHandedOff()
+    },
+    settled: () => untilSettled(SETTLE_LIMIT_MS),
     published: (revision?: number) => {
       if (revision === undefined) return void catchUp({ always: true })
       latest = Math.max(latest, revision)
       void catchUp()
     },
     save,
+    saveOnLeaving,
     open: () => {
       closed = false
+      draining = false
       if (edits !== savedEdits) void save()
       void catchUp({ always: true, highlight: false })
     },
     close: () => {
       clearTimeout(timer)
       closed = true
-      if (edits === savedEdits) return
-      handedOff = { workbook: currentWorkbook, baseWorkbook, revision: base, saved: save() }
-      unsavedSheets.set(key, handedOff)
+      if (edits === savedEdits && isSettled()) return Promise.resolve()
+      draining = true
+      const saved = saveOnLeaving()
+      if (edits !== savedEdits) {
+        handedOff = { workbook: currentWorkbook, baseWorkbook, revision: base, saved }
+        unsavedSheets.set(key, handedOff)
+      }
+      return saved.then((revision) => {
+        if (!closed) return
+        draining = false
+        if (revision !== null && lastUserEdit <= savedEdits) settle()
+      })
     },
   }
 }

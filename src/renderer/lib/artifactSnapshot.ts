@@ -110,7 +110,7 @@ const sheetSource = async (artifact: Artifact): Promise<ShareSource> => {
   const open = liveSheet(liveSheetKey(artifact.environmentId, artifact.id))
   const workbook =
     open !== undefined
-      ? open.workbook()
+      ? await open.workbook()
       : (await callPromise("artifacts.readSheet", { id: artifact.id }, { environment: artifact.environmentId }))
           .workbook
   const render = (theme: string) => {

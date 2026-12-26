@@ -258,7 +258,7 @@ function ExportMenu({ artifact }: { artifact: Artifact }) {
             (cause: unknown) => void toast.error(m.artifacts_export_failed({ message: errorMessage(cause) })),
           )
         : undefined
-    const workbook = open?.workbook() ?? loaded?.workbook
+    const workbook = (await open?.workbook()) ?? loaded?.workbook
     if (workbook === undefined) return
     const tabId = open?.activeTabId() ?? workbook.activeTab
     return exportArtifact(

@@ -2,7 +2,7 @@ import { StrictMode, Suspense } from "react"
 import { Schema } from "effect"
 import { beforeEach, expect, test } from "vitest"
 import { page, userEvent } from "vitest/browser"
-import { render } from "vitest-browser-react"
+import { cleanup, render } from "vitest-browser-react"
 import type { Artifact, ArtifactFeedback, SheetContent, SheetWorkbook } from "../../../shared/artifact.ts"
 import { type HinacodeBridge, type PushEvent, RpcMethods } from "../../../shared/contract.ts"
 import { defaultClientSettings, type Thread } from "../../../shared/domain.ts"
@@ -10,6 +10,8 @@ import "../../index.css"
 import { savePending } from "../../lib/pendingSaves.ts"
 import { useArtifacts } from "../../stores/artifacts.ts"
 import { ArtifactsView } from "../sidePanel/ArtifactsView.tsx"
+import { workbookFromXlsx, workbookToCsv, workbookToXlsx } from "../../../../packages/artifacts/src/sheetXlsx.ts"
+import { liveSheet, liveSheetKey } from "./liveSheets.ts"
 import { SheetView } from "./SheetView.tsx"
 
 const INITIAL_WORKBOOK: SheetWorkbook = {
@@ -98,7 +100,9 @@ const push = (event: typeof PushEvent.Encoded) => {
   for (const listener of listeners) listener(event)
 }
 
-beforeEach(({ task }) => {
+beforeEach(async ({ task }) => {
+  await cleanup()
+  await savePending()
   sheetId = `sheet-${task.id}`
   stored = { version: 1, revision: 1, workbook: INITIAL_WORKBOOK }
   saves = []
@@ -447,3 +451,273 @@ test("the toolbar and typing follow the selection when an undo removes its colum
   expect(lastCell("A1")?.input).toBe("Team")
   expect(lastCell("A3")).toBeUndefined()
 })
+
+const exported = () => liveSheet(liveSheetKey(undefined, sheetId))?.workbook()
+
+test("saves an error for circular formulas and what uses them, until the circle is gone", async () => {
+  const cells: SheetWorkbook["tabs"][number]["cells"] = {
+    A1: { input: 1 },
+    B1: { input: "=A1*4", value: 4 },
+    B2: { input: "=B1+1", value: 5 },
+    B3: { input: "=B2*2", value: 10 },
+    B4: { input: "=A1*3", value: 3 },
+  }
+  stored = { ...stored, workbook: { tabs: [{ id: "budget", name: "Budget", cells }], activeTab: "budget" } }
+  const results = (workbook = saves.at(-1)?.workbook) =>
+    ["B1", "B2", "B3", "B4"].map((address) => workbook?.tabs[0]?.cells[address]?.value)
+  const view = await openSheet()
+
+  await type("B1", "=B2+A1")
+  await expect.poll(() => results(), { timeout: 5000 }).toEqual(["#CYCLE!", "#CYCLE!", "#CYCLE!", 3])
+  expect(results(await exported())).toEqual(["#CYCLE!", "#CYCLE!", "#CYCLE!", 3])
+  expect(lastCell("B1")?.input).toBe("=B2+A1")
+  expect(lastCell("B2")?.input).toBe("=B1+1")
+
+  await view.unmount()
+  await openSheet()
+  await type("A1", "2")
+  await expect.poll(() => results(), { timeout: 5000 }).toEqual(["#CYCLE!", "#CYCLE!", "#CYCLE!", 6])
+
+  await type("B1", "=A1*4")
+  await expect.poll(() => results(), { timeout: 5000 }).toEqual([8, 9, 18, 6])
+})
+
+test("a circle through the first cell of a filled column keeps the formulas below it", async () => {
+  const numbers = Object.fromEntries([1, 2, 3, 4, 5].map((n) => [`A${n}`, { input: n }]))
+  const cells = { ...numbers, B1: { input: "=C1+A1", value: 1 } }
+  stored = { ...stored, workbook: { tabs: [{ id: "budget", name: "Budget", cells }], activeTab: "budget" } }
+  await openSheet()
+  const grid = document.querySelector("[data-sheet-grid]")!
+  const selected = page.getByRole("textbox", { name: "Cell or range address" })
+  await expect
+    .poll(
+      async () => {
+        await userEvent.click(grid, { position: { x: 178, y: 32 } })
+        return (selected.element() as HTMLInputElement).value
+      },
+      { interval: 700, timeout: 10_000 },
+    )
+    .toBe("B1")
+  await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{/Shift}{Control>}d{/Control}")
+  await expect.poll(() => lastCell("B5"), { timeout: 5000 }).toEqual({ input: "=C5+A5", value: 5 })
+
+  await type("C2", "=B2")
+  await expect.poll(() => lastCell("B2")?.value, { timeout: 5000 }).toBe("#CYCLE!")
+  await type("A5", "50")
+  await expect.poll(() => lastCell("A5")?.input, { timeout: 5000 }).toBe(50)
+  await expect.poll(() => lastCell("B5"), { timeout: 5000 }).toEqual({ input: "=C5+A5", value: 50 })
+  expect(lastCell("B3")).toEqual({ input: "=C3+A3", value: 3 })
+})
+
+const slowCircle = (): SheetWorkbook => {
+  const slow = Object.fromEntries(
+    Array.from({ length: 6000 }, (_, row) => [`D${row + 1}`, { input: `=SUM($A$1:$A$9)+${row}` }]),
+  )
+  const cells = {
+    ...slow,
+    A1: { input: 1 },
+    A2: { input: "=A3+A1" },
+    A3: { input: "=A2+1" },
+    A4: { input: "=B1*10" },
+    B1: { input: 4 },
+    C2: { input: "=C3+A1" },
+    C3: { input: "=C2+1" },
+    C4: { input: 42 },
+  }
+  return { tabs: [{ id: "budget", name: "Budget", cells }], activeTab: "budget" }
+}
+
+const clickCell = async (y: number, address: string) => {
+  const grid = document.querySelector("[data-sheet-grid]")!
+  const selected = page.getByRole("textbox", { name: "Cell or range address" })
+  await expect
+    .poll(
+      async () => {
+        await userEvent.click(grid, { position: { x: 90, y } })
+        return (selected.element() as HTMLInputElement).value
+      },
+      { interval: 700, timeout: 10_000 },
+    )
+    .toBe(address)
+}
+
+test("a circle is marked when an unrelated cell changes during its calculation", async () => {
+  const { tabs } = slowCircle()
+  const cells = { ...tabs[0]!.cells, A3: { input: 5 }, C3: { input: 5 } }
+  stored = { ...stored, workbook: { tabs: [{ ...tabs[0]!, cells }], activeTab: "budget" } }
+  await openSheet()
+  await expect.poll(() => lastCell("A2")?.value, { timeout: 15_000 }).toBe(6)
+  await clickCell(80, "A3")
+  await userEvent.keyboard("=A2+1{Enter}{ArrowDown}note{Enter}")
+  await expect.poll(() => lastCell("A5")?.input, { timeout: 15_000 }).toBe("note")
+  await expect.poll(() => lastCell("A2")?.value, { timeout: 15_000 }).toBe("#CYCLE!")
+  expect(lastCell("A3")).toMatchObject({ input: "=A2+1", value: "#CYCLE!" })
+}, 40_000)
+
+test("cells that move into a circle's old place during a calculation are kept", async () => {
+  stored = { ...stored, workbook: slowCircle() }
+  await openSheet()
+  await expect.poll(() => lastCell("A2")?.value, { timeout: 15_000 }).toBe("#CYCLE!")
+  await clickCell(32, "A1")
+  await userEvent.click(page.getByRole("button", { name: "More sheet actions" }))
+  await userEvent.click(page.getByRole("menuitem", { name: "Insert row above" }))
+  await expect.poll(() => lastCell("A4")?.value, { timeout: 15_000 }).toBe("#CYCLE!")
+  await clickCell(56, "A2")
+  await userEvent.keyboard("2{Enter}{Control>}zz{/Control}")
+  await expect.poll(() => lastCell("A1")?.input, { timeout: 15_000 }).toBe(1)
+  await expect.poll(() => lastCell("A4"), { timeout: 5000 }).toEqual({ input: "=B1*10", value: 40 })
+  expect(lastCell("C4")).toEqual({ input: 42 })
+  expect(lastCell("A2")).toEqual({ input: "=A3+A1", value: "#CYCLE!" })
+}, 40_000)
+
+const BROKEN_SOON: SheetWorkbook["tabs"][number]["cells"] = {
+  A1: { input: 1 },
+  B1: { input: "=B2+A1", value: "#CYCLE!" },
+  B2: { input: "=B1+1", value: "#CYCLE!" },
+  B3: { input: "=B2*2", value: "#CYCLE!" },
+}
+
+test("closing right after a circle is broken saves the calculated results", async () => {
+  stored = {
+    ...stored,
+    workbook: { tabs: [{ id: "budget", name: "Budget", cells: BROKEN_SOON }], activeTab: "budget" },
+  }
+  const view = await openSheet()
+  await type("B1", "5")
+  await view.unmount()
+  await expect.poll(() => lastCell("B3")?.value, { timeout: 5000 }).toBe(12)
+  expect(lastCell("B1")?.input).toBe(5)
+  expect(lastCell("B2")?.value).toBe(6)
+})
+
+test("opening and closing a sheet with a circle changes nothing in the file", async () => {
+  stored = {
+    ...stored,
+    workbook: { tabs: [{ id: "budget", name: "Budget", cells: BROKEN_SOON }], activeTab: "budget" },
+  }
+  const view = await openSheet()
+  await view.unmount()
+  const again = await openSheet()
+  await savePending()
+  await again.unmount()
+  await savePending()
+  expect(saves).toEqual([])
+})
+
+const slowTotals = (rows: number, first = 1): SheetWorkbook => {
+  const slow = Object.fromEntries(
+    Array.from({ length: rows }, (_, row) => [`D${row + 1}`, { input: `=SUM($A$1:$A$9)+${row}`, value: first + row }]),
+  )
+  const cells = {
+    ...slow,
+    A1: { input: first },
+    C1: { input: "=MYUDF(B9)", value: 789 },
+    C2: { input: "=IFERROR(C1,0)", value: 789 },
+  }
+  return { tabs: [{ id: "budget", name: "Budget", cells }], activeTab: "budget" }
+}
+const isConsistent = (workbook: SheetWorkbook, rows: number) => {
+  const cells = workbook.tabs[0]!.cells
+  return cells[`D${rows}`]?.value === Number(cells["A1"]?.input) + rows - 1
+}
+
+test("an autosave during a calculation waits for it, with every edit made meanwhile", async () => {
+  stored = { ...stored, workbook: slowTotals(6000) }
+  await openSheet()
+  await type("A1", "2")
+  await type("B5", "during")
+  await type("A1", "3")
+  await expect.poll(() => lastCell("D6000")?.value, { timeout: 15_000 }).toBe(6002)
+  expect(lastCell("B5")?.input).toBe("during")
+  expect(saves.filter(({ workbook }) => !isConsistent(workbook, 6000))).toEqual([])
+  expect(lastCell("C1")).toEqual({ input: "=MYUDF(B9)", value: 789 })
+  expect(lastCell("C2")?.value).toBe(789)
+}, 30_000)
+
+test("an undo during a calculation is saved with its results", async () => {
+  stored = { ...stored, workbook: slowTotals(6000) }
+  await openSheet()
+  await clickCell(32, "A1")
+  await userEvent.keyboard("7{Enter}note{Enter}{Control>}zz{/Control}")
+  await type("B5", "after")
+  await expect.poll(() => lastCell("B5")?.input, { timeout: 15_000 }).toBe("after")
+  expect(lastCell("A1")?.input).toBe(1)
+  expect(saves.filter(({ workbook }) => !isConsistent(workbook, 6000))).toEqual([])
+}, 30_000)
+
+test("closing the window or the panel during a calculation saves its results", async () => {
+  stored = { ...stored, workbook: slowTotals(3000) }
+  const view = await openSheet()
+  await type("A1", "2")
+  await savePending()
+  expect(lastCell("D3000")?.value).toBe(3001)
+
+  await type("A1", "3")
+  await view.unmount()
+  await expect.poll(() => lastCell("D3000")?.value, { timeout: 5000 }).toBe(3002)
+  expect(lastCell("C2")?.value).toBe(789)
+
+  await openSheet()
+  await type("B5", "note")
+  await expect.poll(() => lastCell("B5")?.input, { timeout: 5000 }).toBe("note")
+  expect(isConsistent(saves.at(-1)!.workbook, 3000)).toBe(true)
+}, 40_000)
+
+test("closing during a calculation that takes too long still saves the edit", async () => {
+  stored = { ...stored, workbook: slowTotals(25_000) }
+  await openSheet()
+  await type("A1", "2")
+  await savePending()
+  expect(lastCell("A1")?.input).toBe(2)
+  await expect.poll(() => lastCell("D25000")?.value, { timeout: 25_000 }).toBe(25_001)
+}, 60_000)
+
+test("an export during a calculation has the finished results", async () => {
+  stored = { ...stored, workbook: slowTotals(3000) }
+  await openSheet()
+  await type("A1", "2")
+  const workbook = (await exported())!
+  expect(isConsistent(workbook, 3000)).toBe(true)
+  expect(workbookToCsv(workbook).split("\n")[0]).toBe("2,,789,2")
+  const { tabs } = await workbookFromXlsx(await workbookToXlsx(workbook))
+  expect(tabs[0]?.cells["D3000"]?.value).toBe(3001)
+}, 30_000)
+
+test("an export finishes when its panel closes meanwhile", async () => {
+  stored = { ...stored, workbook: slowTotals(25_000) }
+  const view = await openSheet()
+  await type("A1", "2")
+  const workbook = exported()
+  await view.unmount()
+  expect((await workbook)?.tabs[0]?.cells["A1"]?.input).toBe(2)
+}, 30_000)
+
+test("two views of one sheet agree and stop saving", async () => {
+  stored = { ...stored, workbook: slowTotals(300) }
+  await openSheet()
+  await render(
+    <div style={{ width: 760, height: 300, display: "flex" }}>
+      <Suspense>
+        <SheetView threadId="t-1" artifact={sheetAt(1)} />
+      </Suspense>
+    </div>,
+  )
+  await expect
+    .poll(
+      () => [...document.querySelectorAll("[data-sheet-grid]")].filter((grid) => grid.querySelector("canvas")).length,
+      {
+        timeout: 15_000,
+      },
+    )
+    .toBe(2)
+  const bar = page.getByRole("textbox", { name: "Formula bar" }).first()
+  await bar.click()
+  await userEvent.clear(bar)
+  await userEvent.keyboard("2{Enter}")
+  await expect.poll(() => lastCell("D300")?.value, { timeout: 5000 }).toBe(301)
+  const count = saves.length
+  push({ type: "artifact.updated", artifact: sheetAt(stored.revision) })
+  await exported()
+  await savePending()
+  expect(saves.length).toBe(count)
+}, 30_000)
