@@ -145,7 +145,9 @@ layer(appAt(join(base, "hinacode.sqlite")), { excludeTestServices: true })("thre
     Effect.gen(function* () {
       const threadId = yield* newThread
       const availableBytes = 3 * 1024 ** 3
-      const spy = vi.spyOn(yield* Placement, "lowMemoryAtSend").mockReturnValue(Effect.succeed(availableBytes))
+      const spy = vi
+        .spyOn(yield* Placement, "lowMemoryAtSend")
+        .mockReturnValue(Effect.succeed({ availableBytes, shortage: 1 }))
       yield* Effect.gen(function* () {
         yield* deliver({ id: "memory-1", threadId, text: "First" })
         yield* untilIdle(threadId)

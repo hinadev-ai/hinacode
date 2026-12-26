@@ -252,13 +252,12 @@ const allowTriesAgain = (threadId: string, by: string | undefined) =>
 const messageIdFrom = (by: string | undefined, byUser: boolean) =>
   by === undefined && byUser ? userMessageId : Effect.succeed(undefined)
 
-const warnBeforeFirstTurn = (threadId: string) =>
-  Effect.map(Effect.context<AgentRunner | Placement | Threads>(), (services) =>
+const lowMemoryAtFirstTurn = (threadId: string) =>
+  Effect.map(Effect.context<Placement | Threads>(), (services) =>
     Effect.gen(function* () {
       const thread = yield* Threads.use((threads) => threads.get(threadId))
-      if (thread.sideOf !== null || (yield* Threads.use((threads) => threads.started(threadId)))) return
-      const lowMemory = yield* Placement.use((placement) => placement.lowMemoryAtSend(thread))
-      yield* AgentRunner.use((runner) => runner.warnLowMemory(threadId, lowMemory))
+      if (thread.sideOf !== null || (yield* Threads.use((threads) => threads.started(threadId)))) return null
+      return yield* Placement.use((placement) => placement.lowMemoryAtSend(thread))
     }).pipe(Effect.provideContext(services)),
   )
 
@@ -309,9 +308,8 @@ const reopen = (thread: Thread) =>
 const prepareSend = (threadId: string, workspace: WorkspaceChoice | undefined) =>
   Effect.gen(function* () {
     const remember = yield* rememberWorkspaceMode(threadId, workspace?.mode ?? "local")
-    const beforeStart = yield* warnBeforeFirstTurn(threadId)
     yield* reopen(yield* Threads.use((threads) => threads.get(threadId)))
-    return { remember, beforeStart }
+    return remember
   })
 
 const sendMessage = (
@@ -322,10 +320,9 @@ const sendMessage = (
     yield* admit(threadId, by)
     yield* userWrote(threadId, by)
     const messageId = yield* messageIdFrom(by, byUser)
-    const { remember, beforeStart } = yield* prepareSend(threadId, workspace)
-    yield* AgentRunner.use((runner) =>
-      runner.send(threadId, prompt, attachments, { workspace, messageId, beforeStart }),
-    )
+    const remember = yield* prepareSend(threadId, workspace)
+    const lowMemory = yield* lowMemoryAtFirstTurn(threadId)
+    yield* AgentRunner.use((runner) => runner.send(threadId, prompt, attachments, { workspace, messageId, lowMemory }))
     yield* remember
   })
 
@@ -366,14 +363,13 @@ const acceptMessage = (message: RpcRequest<"threads.deliver">, byUser: boolean) 
     const workspace = starts && thread.worktreeId === null ? message.workspace : undefined
     const refusedSince = yield* refusal
     if (refusedSince !== null) return yield* refusedSince
-    const { remember, beforeStart } = starts
-      ? yield* prepareSend(threadId, workspace)
-      : { remember: Effect.void, beforeStart: undefined }
+    const remember = starts ? yield* prepareSend(threadId, workspace) : Effect.void
+    const lowMemory = yield* lowMemoryAtFirstTurn(threadId)
     if (!starts) yield* reopen(thread)
     const fromUser = message.by === undefined
     const accepted = yield* busy && started && message.steer
-      ? runner.steerWhen({ threadId, text, attachments, messageId: id, when, orQueue: true, fromUser, beforeStart })
-      : runner.queue(threadId, text, attachments, { messageId: id, when, workspace, fromUser, beforeStart })
+      ? runner.steerWhen({ threadId, text, attachments, messageId: id, when, orQueue: true, fromUser, lowMemory })
+      : runner.queue(threadId, text, attachments, { messageId: id, when, workspace, fromUser, lowMemory })
     if (!accepted) return yield* (yield* refusal) ?? new ThreadResetError({ id: threadId })
     yield* userWrote(threadId, message.by).pipe(
       Effect.catch((error) => Effect.logWarning("could not reset the counts for a delivered message", error)),
@@ -558,8 +554,8 @@ const handlers: Handlers = {
   "threads.rewind": (input) => AgentRunner.use((runner) => runner.rewind(input)),
   "threads.reset": ({ threadId }) => AgentRunner.use((runner) => runner.reset(threadId)),
   "threads.race": (input) =>
-    Effect.flatMap(warnBeforeFirstTurn(input.threadId), (beforeStart) =>
-      AgentRunner.use((runner) => runner.race({ ...input, beforeStart })),
+    Effect.flatMap(lowMemoryAtFirstTurn(input.threadId), (lowMemory) =>
+      AgentRunner.use((runner) => runner.race({ ...input, lowMemory })),
     ),
   "threads.pickRaceWinner": ({ threadId }) => AgentRunner.use((runner) => runner.pickRaceWinner(threadId)),
   "threads.archive": ({ threadId, discardChanges }) =>
@@ -766,15 +762,18 @@ const handlers: Handlers = {
       yield* admit(threadId, by)
       yield* userWrote(threadId, by)
       const messageId = yield* messageIdFrom(by, byUser)
-      const beforeStart = yield* warnBeforeFirstTurn(threadId)
-      yield* AgentRunner.use((runner) => runner.steer(threadId, text, attachments, { messageId, beforeStart }))
+      const lowMemory = yield* lowMemoryAtFirstTurn(threadId)
+      yield* AgentRunner.use((runner) => runner.steer(threadId, text, attachments, { messageId, lowMemory }))
     }),
   "threads.queue": ({ threadId, text, attachments = [], by }, _, byUser) =>
     Effect.gen(function* () {
       yield* admit(threadId, by)
       yield* userWrote(threadId, by)
       const messageId = yield* messageIdFrom(by, byUser)
-      yield* AgentRunner.use((runner) => runner.queue(threadId, text, attachments, { messageId, fromUser: true }))
+      const lowMemory = yield* lowMemoryAtFirstTurn(threadId)
+      yield* AgentRunner.use((runner) =>
+        runner.queue(threadId, text, attachments, { messageId, fromUser: true, lowMemory }),
+      )
     }),
   "threads.unqueue": ({ threadId, id }) => AgentRunner.use((runner) => runner.unqueue(threadId, id)),
   "threads.schedule": ({ threadId, text, attachments = [], workspace, sendAt }, _, byUser) =>

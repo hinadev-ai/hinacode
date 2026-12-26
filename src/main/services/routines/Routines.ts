@@ -315,13 +315,15 @@ const make = Effect.gen(function* () {
 
   const createThread = (routine: RoutineRow, runId: string) =>
     Effect.gen(function* () {
+      const lowMemory = placement.lowMemoryHere(routine.ownerProjectId)
       const project = yield* projects.get(routine.projectId)
       if (project.kind === "bot") {
         const thread = yield* botChat(project).pipe(Effect.provide(chatContext))
         yield* sql`UPDATE routine_run SET thread_id = ${thread.id} WHERE id = ${runId}`
         return {
           thread,
-          start: (prompt: string) => runner.queue(thread.id, prompt, [], { messageId: runId, fromUser: true }),
+          start: (prompt: string) =>
+            runner.queue(thread.id, prompt, [], { messageId: runId, fromUser: true, lowMemory }),
         }
       }
       const workspace = yield* workspaceFor(routine)
@@ -337,7 +339,7 @@ const make = Effect.gen(function* () {
       yield* events.publish({ type: "thread.updated", thread })
       yield* sql`UPDATE routine_run SET thread_id = ${thread.id} WHERE id = ${runId}`
       yield* settleEarlierRuns(routine, thread.id)
-      return { thread, start: (prompt: string) => runner.send(thread.id, prompt, [], { workspace }) }
+      return { thread, start: (prompt: string) => runner.send(thread.id, prompt, [], { workspace, lowMemory }) }
     })
 
   const recordSkip = (routine: RoutineRow, source: RoutineRunSource, eventKey: string | null, error: string) =>
@@ -388,13 +390,11 @@ const make = Effect.gen(function* () {
       )
       if (Option.isNone(claimed)) return yield* recordSkip(routine, source, null, `Already ran for ${eventKey}`)
       const runId = claimed.value
-      const lowMemory = yield* placement.lowMemoryHere(routine.ownerProjectId)
       const created = yield* createThread(routine, runId).pipe(
         Effect.map(Option.some),
         Effect.catchCause((cause) => Effect.as(markFailed(routine, source, runId, cause), Option.none())),
       )
       if (Option.isNone(created)) return yield* findRun(runId)
-      yield* runner.warnLowMemory(created.value.thread.id, lowMemory)
       yield* created.value.start(promptWithPayload(routine.prompt, payload)).pipe(
         Effect.catchCause((cause) => markFailed(routine, source, runId, cause)),
         Effect.catchCause((cause) => Effect.logError("could not record a failed routine run", routine.id, cause)),
