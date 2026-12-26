@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { type Cause, type Duration, Effect, FiberSet, Layer, Option, Schema, Semaphore, Stream } from "effect"
+import { type Cause, Effect, FiberSet, Layer, Option, Schema, Semaphore, Stream } from "effect"
 import { SqlClient } from "effect/sql"
 import {
   authorThreadIdOf,
@@ -326,12 +326,13 @@ const make = Effect.gen(function* () {
       ).pipe(Effect.asVoid)
     })
 
-  const lookAgain = (projectId: string, after: Duration.Input): Effect.Effect<void> =>
+  const lookAgain = (projectId: string, after: typeof HELD_TIME | typeof RETRY_TIME): Effect.Effect<void> =>
     Effect.suspend(() => {
-      if (retrying.has(projectId)) return Effect.void
-      retrying.add(projectId)
+      const key = `${projectId} ${after}`
+      if (retrying.has(key)) return Effect.void
+      retrying.add(key)
       const again = Effect.suspend(() => {
-        retrying.delete(projectId)
+        retrying.delete(key)
         return look(projectId)
       })
       return FiberSet.run(sweeps, Effect.andThen(Effect.sleep(after), again)).pipe(Effect.asVoid)

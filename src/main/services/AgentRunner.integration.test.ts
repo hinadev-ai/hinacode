@@ -1957,18 +1957,19 @@ it("holds the queue through a turn the agent opens after Stop, and lifts the Sto
 })
 
 it.each([
-  { whose: "the user's", by: undefined },
-  { whose: "an agent's userAsked", by: askedBy("boss", Date.parse("2999-01-01")) },
-])("sends $whose scheduled message that comes due in a turn the agent opened after Stop", async ({ by }) => {
+  { whose: "the user's", by: undefined, stoppedBy: "user" },
+  { whose: "an agent's", by: "thread:boss", stoppedBy: "thread:boss" },
+  { whose: "an agent's userAsked", by: askedBy("boss", Date.parse("2999-01-01")), stoppedBy: "user" },
+])("sends $whose scheduled message that comes due in a turn the agent opened after Stop", async ({ by, stoppedBy }) => {
   await withPreparingThread(async ({ runner, threads, thread, release, turns, wake }) => {
     release()
     const reads = (expected: object) =>
       vi.waitFor(async () => expect(await Effect.runPromise(threads.get(thread.id))).toMatchObject(expected))
     await Effect.runPromise(runner.send(thread.id, "accepted input", []))
     await reads({ status: "idle", providerSessionId: "claude-session-1" })
-    await Effect.runPromise(threads.stopBeforeStart(thread.id, "user"))
+    await Effect.runPromise(threads.stopBeforeStart(thread.id, stoppedBy))
     void wake("claude", "claude-session-1")
-    await reads({ status: "running", lastStop: { askedBy: "user" } })
+    await reads({ status: "running", lastStop: { askedBy: stoppedBy } })
     await Effect.runPromise(
       runner.schedule({ threadId: thread.id, text: "accepted input", attachments: [], sendAt: overdue, by }),
     )

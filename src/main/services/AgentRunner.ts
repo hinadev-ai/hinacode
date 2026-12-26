@@ -21,7 +21,7 @@ import {
   Stream,
 } from "effect"
 import { SqlClient } from "effect/sql"
-import { claimHolds, isStopped, senderMayNotStart } from "../../shared/threadLifecycle.ts"
+import { isStopped, senderMayNotStart } from "../../shared/threadLifecycle.ts"
 import { isPeerMessageId, parsePeerMessage, peerMessageSender } from "../../shared/peerMessage.ts"
 import { type RpcResponse, type TranscriptPush, transcriptThreadId } from "../../shared/contract.ts"
 import type {
@@ -2003,7 +2003,7 @@ const make = Effect.gen(function* () {
           message: `An agent planned this message, but ${why}.`,
         })
       }
-      if (message.by === undefined || claimHolds(thread, message.by)) yield* liftStop(threadId)
+      yield* liftStop(threadId)
       if (thread.status === "archived") {
         thread = yield* threads.unarchive(threadId)
         yield* push.publish({ type: "thread.updated", thread })
