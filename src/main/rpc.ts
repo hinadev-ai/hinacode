@@ -52,7 +52,7 @@ import {
 } from "./services/errors.ts"
 import { Messages, userMessageId } from "./services/Messages.ts"
 import { ClientSettings } from "./services/ClientSettings.ts"
-import { Placement } from "./services/sandboxes/Placement.ts"
+import { lowMemoryAtFirstTurn, Placement } from "./services/sandboxes/Placement.ts"
 import { Sandboxes } from "./services/sandboxes/Sandboxes.ts"
 import { Environments } from "./services/Environments.ts"
 import { Events } from "./services/Events.ts"
@@ -251,15 +251,6 @@ const allowTriesAgain = (threadId: string, by: string | undefined) =>
 
 const messageIdFrom = (by: string | undefined, byUser: boolean) =>
   by === undefined && byUser ? userMessageId : Effect.succeed(undefined)
-
-const lowMemoryAtFirstTurn = (threadId: string) =>
-  Effect.map(Effect.context<Placement | Threads>(), (services) =>
-    Effect.gen(function* () {
-      const thread = yield* Threads.use((threads) => threads.get(threadId))
-      if (thread.sideOf !== null || (yield* Threads.use((threads) => threads.started(threadId)))) return null
-      return yield* Placement.use((placement) => placement.lowMemoryAtSend(thread))
-    }).pipe(Effect.provideContext(services)),
-  )
 
 const knownRoot = (root: string) =>
   Effect.gen(function* () {

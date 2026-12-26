@@ -24,6 +24,7 @@ import {
 } from "../../shared/agent.ts"
 import type { PushEvent } from "../../shared/contract.ts"
 import { type AccessMode, defaultSettings } from "../../shared/domain.ts"
+import { lowMemoryOf } from "../../shared/turns.ts"
 import { AgentBinaries } from "../agents/binary.ts"
 import { ClaudeProvider } from "../agents/claude/index.ts"
 import { CodexProvider } from "../agents/codex/index.ts"
@@ -278,6 +279,7 @@ const stubs = Layer.mergeAll(
           : { on: "here", lowMemory: wanted === undefined ? lowMemory : null },
       ),
     lowMemoryHere: () => Effect.sync(() => lowMemory),
+    lowMemoryAtSend: () => Effect.sync(() => lowMemory),
   }),
   Layer.succeed(Sandboxes, {
     startThread: (input: CloudThreadStart) =>
@@ -1890,6 +1892,32 @@ layer(testLayer)("thread controls", (it) => {
     }),
   )
 
+  it.effect.each(["steer", "queue"])("send_to_thread (%s) warns when it is the first start that works", (mode) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { a } = yield* Seeded
+      const runner = yield* AgentRunner
+      const { projectId } = yield* Threads.use((threads) => threads.get(a))
+      const warnings = (id: string) =>
+        Effect.map(runner.transcript(id), ({ messages }) => messages.flatMap((message) => lowMemoryOf(message) ?? []))
+      lowMemory = { availableBytes: 3 * 1024 ** 3, shortage: 1 }
+      yield* sql`UPDATE project SET root_path = '/nowhere' WHERE id = ${projectId}`
+      const failed = yield* callFrom(a, "create_thread", { title: "Failing", prompt: "Go" }).pipe(
+        Effect.ensuring(Effect.orDie(sql`UPDATE project SET root_path = ${repoA} WHERE id = ${projectId}`)),
+      )
+      expect(failed.text).toContain("could not start its first turn")
+      const id = /thread (\S+)/.exec(failed.text)![1]!
+      expect(yield* warnings(id)).toEqual([])
+
+      expect((yield* callFrom(a, "send_to_thread", { threadId: id, prompt: "Go", mode })).isError).toBe(false)
+      expect(yield* warnings(id)).toEqual([{ availableBytes: 3 * 1024 ** 3 }])
+      expect((yield* callFrom(a, "read_thread", { threadId: id })).text).toContain(
+        "[HinaCode: This machine is low on memory",
+      )
+      yield* runner.interrupt(id)
+    }).pipe(Effect.ensuring(Effect.sync(() => (lowMemory = null)))),
+  )
+
   it.effect("create_thread sets the effort", () =>
     Effect.gen(function* () {
       const threads = yield* Threads
@@ -2362,7 +2390,7 @@ layer(testLayer)("bot workers", (it) => {
       yield* threads.update({ id: threadId, status: "running", startsItself: true })
       const queued = vi.spyOn(runner, "queue").mockImplementationOnce(() => Effect.succeed(true))
       expect(yield* claim).toMatchObject({ isError: false })
-      expect(queued).toHaveBeenCalledWith(threadId, "Go on", [], { fromUser: true })
+      expect(queued).toHaveBeenCalledWith(threadId, "Go on", [], expect.objectContaining({ fromUser: true }))
       queued.mockRestore()
     }),
   )
