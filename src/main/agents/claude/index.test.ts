@@ -25,7 +25,7 @@ const sdk = vi.hoisted(() => {
     readonly setModel = vi.fn((_model: string) => sdk.setModel())
     readonly applyFlagSettings = vi.fn(() => Promise.resolve())
     readonly setPermissionMode = vi.fn((_mode: string) => sdk.setPermissionMode())
-    readonly interrupt = vi.fn(() => Promise.resolve())
+    readonly interrupt = vi.fn((_options?: object): Promise<object | undefined> => Promise.resolve(undefined))
     readonly stopTask = vi.fn((_taskId: string) => Promise.resolve())
     readonly backgroundTasks = vi.fn((_toolUseId?: string) => Promise.resolve(true))
     readonly supportedCommands = vi.fn(() => sdk.supportedCommands())
@@ -492,6 +492,237 @@ describe("Claude idle sessions", () => {
         latestCli().push({ ...succeeded, user_message_uuids: [steer] })
         yield* Fiber.join(turn.fiber)
         expect(turn.events.at(-1)?.type).toBe("turn_completed")
+      }),
+    ),
+  )
+
+  it.effect("Stop hands back a steered message Claude had not read, and ends the turn", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        const provider = yield* ClaudeProvider
+        sdk.respond = (cli) => {
+          if (cli.prompts.length === 1) cli.push(init("session-1"))
+        }
+        const turn = yield* startTurn()
+        yield* until(() => sdk.clis.at(-1)?.prompts.length === 1)
+        const handedBack: Array<string> = []
+        const steer = (text: string) =>
+          provider.steer!(
+            "thread-1",
+            text,
+            [],
+            "now",
+            Effect.sync(() => handedBack.push(text)),
+          )
+        yield* steer("Read already")
+        yield* steer("Still waiting")
+        yield* until(() => latestCli().prompts.length === 3)
+        const [prompt, read, waiting] = latestCli().prompts.map((message) => message.uuid)
+        const receipt = Promise.withResolvers<object>()
+        latestCli().interrupt.mockReturnValueOnce(receipt.promise)
+        const stopping = yield* Effect.forkChild(provider.interrupt("thread-1"))
+        yield* until(() => latestCli().interrupt.mock.calls.length === 1)
+        expect(latestCli().interrupt).toHaveBeenCalledWith({ cancelQueued: true })
+        latestCli().push({ ...succeeded, terminal_reason: "aborted_tools", user_message_uuids: [prompt, read] })
+        yield* settle
+        expect(yield* steer("After Stop")).toBe(false)
+        receipt.resolve({ still_queued: [], cancelled: [waiting] })
+        yield* Fiber.join(stopping)
+        yield* Fiber.join(turn.fiber)
+        expect(handedBack).toEqual(["Still waiting"])
+        expect(turn.events.at(-1)?.type).toMatch(/^turn_/)
+        expect(latestCli().prompts).toHaveLength(3)
+      }),
+    ),
+  )
+
+  it.effect.each([{ idleFirst: false }, { idleFirst: true }])(
+    "Stop ends a turn whose prompt was answered before its steers were read (idle first: $idleFirst)",
+    ({ idleFirst }) =>
+      lifecycle(
+        Effect.gen(function* () {
+          const provider = yield* ClaudeProvider
+          sdk.respond = (cli) => {
+            if (cli.prompts.length === 1) cli.push(init("session-1"))
+          }
+          const turn = yield* startTurn()
+          yield* until(() => sdk.clis.at(-1)?.prompts.length === 1)
+          const handedBack: Array<string> = []
+          const steer = (text: string) =>
+            provider.steer!(
+              "thread-1",
+              text,
+              [],
+              "now",
+              Effect.sync(() => handedBack.push(text)).pipe(Effect.andThen(Effect.yieldNow)),
+            )
+          yield* steer("First")
+          yield* steer("Second")
+          yield* until(() => latestCli().prompts.length === 3)
+          const [prompt, first, second] = latestCli().prompts.map((message) => message.uuid)
+          latestCli().push({ ...succeeded, user_message_uuids: [prompt] })
+          if (idleFirst) latestCli().push(sessionState("idle"))
+          yield* settle
+          expect(turn.events.filter(({ type }) => type.startsWith("turn_"))).toEqual([])
+          const receipt = Promise.withResolvers<object>()
+          latestCli().interrupt.mockReturnValueOnce(receipt.promise)
+          const presses = yield* Effect.forEach([1, 2], () => Effect.forkChild(provider.interrupt("thread-1")))
+          yield* until(() => latestCli().interrupt.mock.calls.length === 1)
+          if (!idleFirst) latestCli().push(sessionState("idle"))
+          receipt.resolve({ still_queued: [], cancelled: [second, first] })
+          yield* Effect.forEach(presses, (press) => Fiber.join(press))
+          yield* Fiber.join(turn.fiber)
+          expect(handedBack).toEqual(["Second", "First"])
+          expect(turn.events.at(-1)).toMatchObject({ type: "turn_failed", message: "Turn interrupted" })
+        }),
+      ),
+  )
+
+  it.effect("a Stop without a waiting steer leaves the CLI's own queue alone", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        const provider = yield* ClaudeProvider
+        sdk.respond = (cli) => cli.push(init("session-1"))
+        yield* startTurn()
+        yield* until(() => sdk.clis.at(-1)?.prompts.length === 1)
+        yield* provider.interrupt("thread-1")
+        expect(latestCli().interrupt).toHaveBeenCalledWith({ cancelQueued: false })
+      }),
+    ),
+  )
+
+  it.effect("sends the interrupt only after the messages from before it are written", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        const provider = yield* ClaudeProvider
+        const booted = Promise.withResolvers<void>()
+        sdk.respond = () => booted.promise
+        yield* startTurn()
+        yield* until(() => sdk.clis.at(-1)?.prompts.length === 1)
+        yield* provider.steer!("thread-1", "Steer", [], "now")
+        const stopping = yield* Effect.forkChild(provider.interrupt("thread-1"))
+        yield* settle
+        expect(latestCli().interrupt).not.toHaveBeenCalled()
+        booted.resolve()
+        yield* Fiber.join(stopping)
+        expect(latestCli().prompts).toHaveLength(2)
+        expect(latestCli().interrupt).toHaveBeenCalledOnce()
+      }),
+    ),
+  )
+
+  it.effect("Stop hands back the prompt and the steer when the CLI had not started yet", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        const provider = yield* ClaudeProvider
+        sdk.respond = () => undefined
+        const handedBack: Array<string> = []
+        const handBack = (text: string) => Effect.sync(() => handedBack.push(text))
+        const turn = yield* startTurn({ ...turnInput(), onWithdrawn: handBack("Prompt") })
+        yield* until(() => sdk.clis.at(-1)?.prompts.length === 1)
+        yield* provider.steer!("thread-1", "Steer", [], "now", handBack("Steer"))
+        yield* until(() => latestCli().prompts.length === 2)
+        const uuids = latestCli().prompts.map((message) => message.uuid)
+        latestCli().interrupt.mockResolvedValueOnce({ still_queued: [], cancelled: uuids })
+        yield* provider.interrupt("thread-1")
+        latestCli().push(sessionState("idle"))
+        yield* Fiber.join(turn.fiber)
+        expect(handedBack).toEqual(["Steer", "Prompt"])
+        expect(turn.events.at(-1)).toMatchObject({ type: "turn_failed", message: "Turn interrupted" })
+      }),
+    ),
+  )
+
+  it.effect("repeats the instruction update of a prompt that Stop handed back", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        const provider = yield* ClaudeProvider
+        const instructions = "Work in hinacode\n\n<environment>\n  scratch directory: `/scratch/copy`\n</environment>"
+        const copy = turnInput({ instructions, resumeSessionId: "session-1" })
+        const texts = () => latestCli().prompts.map((message) => JSON.stringify(message.message.content))
+        sdk.respond = () => undefined
+        const turn = yield* startTurn(copy)
+        yield* until(() => sdk.clis.at(-1)?.prompts.length === 1)
+        yield* provider.steer!("thread-1", "Steer", [], "now")
+        yield* until(() => latestCli().prompts.length === 2)
+        const uuids = latestCli().prompts.map((message) => message.uuid)
+        latestCli().interrupt.mockResolvedValueOnce({ still_queued: [], cancelled: uuids })
+        yield* provider.interrupt("thread-1")
+        latestCli().push(sessionState("idle"))
+        yield* Fiber.join(turn.fiber)
+
+        sdk.respond = (cli) => cli.push(init("session-1"), succeeded, sessionState("idle"))
+        yield* runTurn(copy)
+        expect(sdk.clis).toHaveLength(1)
+        expect(texts()[0]).toContain("<hinacode-update>")
+        expect(texts()[2]).toContain("<hinacode-update>")
+      }),
+    ),
+  )
+
+  it.effect("keeps the instruction update a compaction asked for when Stop hands the prompt back", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        const provider = yield* ClaudeProvider
+        const instructions = "Work in hinacode\n\n<environment>\n  scratch directory: `/scratch/copy`\n</environment>"
+        const copy = turnInput({ instructions, resumeSessionId: "session-1" })
+        yield* runTurn(copy)
+        sdk.respond = () => undefined
+        const turn = yield* startTurn(copy)
+        yield* until(() => latestCli().prompts.length === 2)
+        latestCli().push({
+          type: "system",
+          subtype: "compact_boundary",
+          compact_metadata: { trigger: "auto", pre_tokens: 1000, post_tokens: 100 },
+        })
+        yield* provider.steer!("thread-1", "Steer", [], "now")
+        yield* until(() => latestCli().prompts.length === 3)
+        yield* settle
+        const uuids = latestCli().prompts.map((message) => message.uuid)
+        latestCli().interrupt.mockResolvedValueOnce({ still_queued: [], cancelled: uuids.slice(1) })
+        yield* provider.interrupt("thread-1")
+        yield* Fiber.join(turn.fiber)
+
+        sdk.respond = completeWith(succeeded)
+        yield* runTurn(copy)
+        expect(sdk.clis).toHaveLength(1)
+        expect(JSON.stringify(latestCli().prompts[3]?.message.content)).toContain("<hinacode-update>")
+      }),
+    ),
+  )
+
+  it.effect("Stop hands back a steer that waited through a result naming no prompt, once the CLI has ended", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        const provider = yield* ClaudeProvider
+        sdk.respond = (cli) => {
+          if (cli.prompts.length === 1) cli.push(init("session-1"))
+        }
+        const turn = yield* startTurn()
+        yield* until(() => sdk.clis.at(-1)?.prompts.length === 1)
+        const handedBack: Array<string> = []
+        const steer = (text: string, priority: "now" | "next") =>
+          provider.steer!(
+            "thread-1",
+            text,
+            [],
+            priority,
+            Effect.sync(() => handedBack.push(text)),
+          )
+        yield* steer("Later", "next")
+        yield* steer("Sooner", "now")
+        yield* until(() => latestCli().prompts.length === 3)
+        const [prompt, later, sooner] = latestCli().prompts.map((message) => message.uuid)
+        latestCli().push(sessionState("running"), { ...succeeded, user_message_uuids: [prompt] }, succeeded)
+        latestCli().push(textDelta("On it", sooner))
+        yield* settle
+        latestCli().interrupt.mockResolvedValueOnce({ still_queued: [], cancelled: [later] })
+        yield* provider.interrupt("thread-1")
+        yield* settle
+        expect(handedBack).toEqual(["Later"])
+        expect(turn.events.some(({ type }) => type === "turn_failed")).toBe(false)
+        latestCli().push({ ...succeeded, user_message_uuids: [sooner] }, sessionState("idle"))
+        yield* Fiber.join(turn.fiber)
       }),
     ),
   )

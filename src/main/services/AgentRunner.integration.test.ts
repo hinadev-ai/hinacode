@@ -79,6 +79,7 @@ interface Probe {
   readonly setSettings: (patch: Partial<SettingsValue>) => Promise<void>
   readonly decisions: Array<{ readonly requestId: string; readonly decision: ApprovalDecision; readonly note?: string }>
   readonly steers: Array<{ readonly text: string; readonly priority: SteerPriority }>
+  readonly withdrawOnStop: (also?: "prompt") => void
   readonly refusals: Array<string>
   readonly failStart: () => void
   readonly calls: Array<{ readonly provider: ProviderId; readonly call: "closeSession" | "interrupt" | "warm" }>
@@ -197,6 +198,8 @@ const withPreparingThread = async (
   const modelLists: Probe["modelLists"] = []
   const decisions: Probe["decisions"] = []
   const steers: Probe["steers"] = []
+  const withdrawals: Array<Effect.Effect<void>> = []
+  let withdraws: "steers" | "prompt" | undefined
   const refusals: Probe["refusals"] = []
   const opening = new Set<string>()
   const startFailures = Effect.runSync(Queue.unbounded<void>())
@@ -449,18 +452,38 @@ const withPreparingThread = async (
         ? Effect.fail(new AgentError({ provider: id, message: "The session did not leave" }))
         : Effect.sync(() => calls.push({ provider: id, call: "closeSession" })),
     ...(id !== "opencode" && {
-      steer: (threadId: string, text: string, _attachments: unknown, priority: SteerPriority) =>
+      steer: (
+        threadId: string,
+        text: string,
+        _attachments: unknown,
+        priority: SteerPriority,
+        onWithdrawn: Effect.Effect<void> = Effect.void,
+      ) =>
         Effect.sync(() => {
           if (opening.has(threadId)) {
             refusals.push(text)
             return false
           }
           steers.push({ text, priority })
+          withdrawals.push(onWithdrawn)
           return true
         }),
     }),
     interrupt: () =>
       Effect.sync(() => calls.push({ provider: id, call: "interrupt" })).pipe(
+        Effect.andThen(
+          Effect.suspend(() =>
+            Effect.forEach(
+              withdraws === undefined
+                ? []
+                : [
+                    ...withdrawals.splice(0).toReversed(),
+                    ...(withdraws === "prompt" ? [turns.at(-1)?.input.onWithdrawn ?? Effect.void] : []),
+                  ],
+              (withdraw) => withdraw,
+            ),
+          ),
+        ),
         Effect.andThen(Queue.offer(interruptions, { type: "turn_failed", message: "Interrupted" })),
       ),
     setAccessMode: () => Effect.void,
@@ -701,6 +724,9 @@ const withPreparingThread = async (
           domainRuntime.runPromise(Settings.Settings.use((settings) => settings.set(patch)).pipe(Effect.asVoid)),
         decisions,
         steers,
+        withdrawOnStop: (also) => {
+          withdraws = also ?? "steers"
+        },
         refusals,
         failStart: () => Queue.offerUnsafe(startFailures, undefined),
         calls,
@@ -1183,7 +1209,13 @@ it("warms the session with the same input the next send runs its turn with", asy
     await vi.waitFor(() => Effect.runPromise(runner.send(thread.id, "accepted input", [])))
     await vi.waitFor(() => expect(turns).toHaveLength(2))
 
-    const { prompt: _prompt, attachments: _attachments, onOpen: _onOpen, ...sent } = turns[1]!.input
+    const {
+      prompt: _prompt,
+      attachments: _attachments,
+      onOpen: _onOpen,
+      onWithdrawn: _onWithdrawn,
+      ...sent
+    } = turns[1]!.input
     expect(warms).toStrictEqual([sent])
   })
 })
@@ -1922,6 +1954,85 @@ it.each([
     queued.resolve()
     await reads({ status: "idle", queue: stopsAgain ? [{}] : [], lastStop: { askedBy: stopsAgain ? "user" : null } })
     await vi.waitFor(() => expect(turns).toHaveLength(ran))
+  })
+})
+
+it("holds messages steered just before Stop, and runs each once when the user writes again", async () => {
+  await withPreparingThread(async (probe) => {
+    const { runner, threads, thread, release, turns, transcript, storedMessages, withdrawOnStop } = probe
+    release()
+    withdrawOnStop()
+    const reads = (expected: object) =>
+      vi.waitFor(async () => expect(await Effect.runPromise(threads.get(thread.id))).toMatchObject(expected))
+    const written = async () =>
+      (await storedMessages(thread.id))
+        .filter(({ role }) => role === "user")
+        .map(({ parts }) => parts.map((part) => (part.type === "text" ? part.text : "")).join(""))
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    await reads({ status: "running" })
+    await Effect.runPromise(runner.steer(thread.id, "accepted input", [], { messageId: "steered-1" }))
+    await Effect.runPromise(runner.steer(thread.id, "accepted input", [], { messageId: "steered-2" }))
+    expect(await written()).toEqual(["waits for Stop", "accepted input", "accepted input"])
+    await Effect.runPromise(runner.queue(thread.id, "accepted input", [], { messageId: "queued" }))
+    transcript.length = 0
+    await Effect.runPromise(runner.interrupt(thread.id))
+    await reads({
+      status: "idle",
+      lastStop: { reason: "stopped", askedBy: "user" },
+      queue: [{ id: "steered-1", text: "accepted input" }, { id: "steered-2" }, { id: "queued" }],
+    })
+    expect(await written()).toEqual(["waits for Stop"])
+    expect(
+      transcript.flatMap((push) =>
+        push.type === "transcript.truncated"
+          ? [push.beforeMessageId]
+          : push.type === "message.created"
+            ? [push.message.role === "user" ? push.message.id : push.message.role]
+            : [],
+      ),
+    ).toEqual(["steered-2", "assistant", "steered-1", "assistant", "assistant"])
+    expect(turns).toHaveLength(1)
+
+    await Effect.runPromise(runner.send(thread.id, "accepted input", []))
+    await reads({ status: "idle", queue: [], lastStop: { askedBy: null } })
+    await vi.waitFor(() => expect(turns).toHaveLength(5))
+    await reads({ status: "idle", queue: [] })
+    expect((await storedMessages(thread.id)).filter(({ id }) => id.startsWith("steered-"))).toHaveLength(2)
+  })
+})
+
+it("holds the turn's own prompt too when the agent had not started on it", async () => {
+  await withPreparingThread(async (probe) => {
+    const { runner, threads, thread, release, turns, storedMessages, withdrawOnStop } = probe
+    release()
+    withdrawOnStop("prompt")
+    const reads = (expected: object) =>
+      vi.waitFor(async () => expect(await Effect.runPromise(threads.get(thread.id))).toMatchObject(expected))
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    await reads({ status: "running" })
+    await Effect.runPromise(runner.steer(thread.id, "accepted input", [], { messageId: "steered-1" }))
+    await Effect.runPromise(runner.interrupt(thread.id))
+    await reads({
+      status: "idle",
+      lastStop: { reason: "stopped", askedBy: "user" },
+      queue: [{ text: "waits for Stop" }, { id: "steered-1" }],
+    })
+    expect((await storedMessages(thread.id)).filter(({ role }) => role === "user")).toEqual([])
+    expect(turns).toHaveLength(1)
+  })
+})
+
+it("keeps a message steered just before a reset in the archived conversation", async () => {
+  await withPreparingThread(async ({ runner, threads, thread, release, storedMessages, withdrawOnStop }) => {
+    release()
+    withdrawOnStop()
+    await Effect.runPromise(runner.send(thread.id, "waits for Stop", []))
+    await vi.waitFor(async () => expect((await Effect.runPromise(threads.get(thread.id))).status).toBe("running"))
+    await Effect.runPromise(runner.steer(thread.id, "accepted input", [], { messageId: "steered-1" }))
+    const { thread: current, archived } = await Effect.runPromise(runner.reset(thread.id))
+    expect(current.queue).toEqual([])
+    const kept = await storedMessages(archived!.id)
+    expect(kept.filter(({ role }) => role === "user")).toHaveLength(2)
   })
 })
 
