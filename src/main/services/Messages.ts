@@ -73,6 +73,7 @@ export class Messages extends Context.Service<
       message: Message,
       previous: Message,
     ) => Effect.Effect<{ readonly bytes: number }, PersistenceError>
+    readonly remove: (id: string) => Effect.Effect<void, PersistenceError>
     readonly closeInterrupted: Effect.Effect<void, PersistenceError>
   }
 >()("hinacode/Messages") {}
@@ -286,6 +287,8 @@ const make = Effect.gen(function* () {
         Effect.mapError(persistence("messages.insert")),
       ),
     update,
+    remove: (id) =>
+      sql`DELETE FROM message WHERE id = ${id}`.pipe(Effect.asVoid, Effect.mapError(persistence("messages.remove"))),
     closeInterrupted,
   })
 })

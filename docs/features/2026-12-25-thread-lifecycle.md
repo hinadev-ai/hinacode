@@ -327,7 +327,7 @@ What Stop can miss:
 - A sub-agent or background task that starts while the others are being stopped. The same goes for late work when the turn ends by itself and the user writes before its sub-agents have stopped.
 - Work of a turn the agent opens just after a Stop on a resting thread. Settling the thread can stop that turn's monitor.
 - A wakeup that was pending when Stop came late in a start. An old one can also cancel the wakeup of a newer turn.
-- A message steered into Claude just before Stop still runs.
+- A message steered into Claude just before Stop still runs when the installed Claude Code cannot cancel queued messages. Otherwise it goes back to the front of the queue, or stays in the archived conversation when `/reset` stopped the turn. The message that opened the turn goes back too when Claude was still starting. One that Claude had already read stays in the transcript, and its turn is stopped. One that Claude reads in the same moment can be in its session and in the queue.
 
 What a Stop does not record:
 

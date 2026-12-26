@@ -22,6 +22,7 @@ import {
 } from "effect"
 import { SqlClient } from "effect/sql"
 import { isStopped, senderMayNotStart } from "../../shared/threadLifecycle.ts"
+import { messageText } from "../../shared/turns.ts"
 import { isPeerMessageId, parsePeerMessage, peerMessageSender } from "../../shared/peerMessage.ts"
 import { type RpcResponse, type TranscriptPush, transcriptThreadId } from "../../shared/contract.ts"
 import type {
@@ -1175,6 +1176,7 @@ const make = Effect.gen(function* () {
           expandDocumentCommand(expandArtifactSkill(text)),
           attachments,
           priority,
+          holdWithdrawn(messageId),
         )
         if (!accepted) return false
         const now = yield* nowIso
@@ -1192,6 +1194,35 @@ const make = Effect.gen(function* () {
         turnMessages = [...turnMessages, next]
         return true
       })
+
+    const holdWithdrawn = (messageId: string): Effect.Effect<void> =>
+      Effect.gen(function* () {
+        if (wasReset() || resetting.has(thread.id)) return
+        yield* deltas.flush
+        const transcript = yield* liveMessages(thread.id)
+        const index = transcript.findIndex(({ id }) => id === messageId)
+        const sent = transcript[index]
+        if (sent === undefined) return
+        const message: QueuedMessage = {
+          id: messageId,
+          text: messageText(sent),
+          attachments: sent.parts.flatMap((part) => (part.type === "attachment" ? [part.attachment] : [])),
+        }
+        const later = transcript.slice(index + 1)
+        const { queue } = yield* threads.get(thread.id)
+        yield* inTransaction(
+          messages.remove(message.id).pipe(Effect.andThen(updateThread({ id: thread.id, queue: [message, ...queue] }))),
+        )
+        yield* publishTranscript({
+          type: "transcript.truncated",
+          threadId: thread.id,
+          beforeMessageId: message.id,
+        })
+        yield* Effect.forEach(later, (kept) => publishTranscript({ type: "message.created", message: kept }))
+      }).pipe(
+        exclusive(thread.id),
+        Effect.catch((error) => Effect.logWarning("could not hold a withdrawn message", error)),
+      )
 
     let next: QueuedMessage | undefined
     let finishing = false
@@ -1284,7 +1315,13 @@ const make = Effect.gen(function* () {
             if (yield* Deferred.isDone(stop)) {
               return Stream.succeed(interruptedTurn)
             }
-            return provider.runTurn({ ...input, prompt, attachments, onOpen: Deferred.succeed(opened, undefined) })
+            return provider.runTurn({
+              ...input,
+              prompt,
+              attachments,
+              onOpen: Deferred.succeed(opened, undefined),
+              ...(checkpointMessageId !== undefined && { onWithdrawn: holdWithdrawn(checkpointMessageId) }),
+            })
           }),
         ),
       )

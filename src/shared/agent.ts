@@ -381,6 +381,7 @@ export interface RunTurnInput {
   readonly coordinator?: boolean | undefined
   readonly unreadablePaths: ReadonlyArray<string>
   readonly onOpen?: Effect.Effect<void>
+  readonly onWithdrawn?: Effect.Effect<void>
 }
 
 export interface McpConnection {
