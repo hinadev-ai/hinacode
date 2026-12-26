@@ -63,6 +63,7 @@ const renderEdits = (changes: ReadonlyArray<FileChange>, { workspace }: MessageC
 const renderPart = (part: Exclude<MessagePart, ToolCall | FileChange>): string | null => {
   switch (part.type) {
     case "text":
+      if (part.lowMemory !== undefined) return `[HinaCode: ${part.text}]`
       return part.text.trim() === "" ? null : part.text
     case "questions":
       return part.text
