@@ -482,10 +482,12 @@ layer(appLayer, { excludeTestServices: true })("ProjectWorkers", (it) => {
       expect(told.threadId).toBe(chats[1 - failing])
       expect(told.text).toContain(`@thread:${workers[1 - failing]}`)
       yield* quiet
-      expect(spy.mock.calls.filter(([input]) => input.threadId === chats[failing]).length).toBeGreaterThan(0)
-      spy.mockRestore()
+      yield* runWorker(workers[1 - failing]!)
+      expect((yield* Queue.take(delivered)).threadId).toBe(chats[1 - failing])
+      yield* quiet
+      expect(spy.mock.calls.filter(([input]) => input.threadId === chats[failing])).toHaveLength(1)
       yield* threads.archive(workers[failing]!)
-    }),
+    }).pipe(Effect.ensuring(Effect.sync(() => vi.restoreAllMocks()))),
   )
 
   it.effect("a turn the agent opens by itself does not lift the user's Stop", () =>

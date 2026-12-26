@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { type Cause, Effect, FiberSet, Layer, Option, Schema, Semaphore, Stream } from "effect"
+import { type Cause, type Duration, Effect, FiberSet, Layer, Option, Schema, Semaphore, Stream } from "effect"
 import { SqlClient } from "effect/sql"
 import {
   authorThreadIdOf,
@@ -98,6 +98,7 @@ const make = Effect.gen(function* () {
   const locks = new Map<string, Semaphore.Semaphore>()
   const waiting = new Set<string>()
   const retrying = new Set<string>()
+  const resting = new Set<string>()
   const listed = new Set<string>()
   const sweeps = yield* FiberSet.make()
 
@@ -256,12 +257,17 @@ const make = Effect.gen(function* () {
       return groups
     })
 
-  const orLookAgain = (projectId: string) =>
+  const orRest = (projectId: string, conversation: string) =>
     Effect.catchCause((cause: Cause.Cause<unknown>) =>
-      Effect.andThen(
-        Effect.logWarning("could not tell a project that its threads stopped", projectId, cause),
-        lookAgain(projectId, RETRY_TIME),
-      ),
+      Effect.gen(function* () {
+        yield* Effect.logWarning("could not tell a conversation that its threads stopped", conversation, cause)
+        resting.add(conversation)
+        const again = Effect.suspend(() => {
+          resting.delete(conversation)
+          return look(projectId)
+        })
+        yield* FiberSet.run(sweeps, Effect.andThen(Effect.sleep(RETRY_TIME), again))
+      }),
     )
 
   const sweep = (projectId: string): Effect.Effect<void> =>
@@ -273,12 +279,14 @@ const make = Effect.gen(function* () {
       for (const claims of unsent.values()) {
         const chat = yield* conversationFor(project, claims[0]!.authorId)
         awaited.add(chat?.id ?? null)
-        yield* deliver(project, chat, claims).pipe(orLookAgain(projectId))
+        const conversation = chat?.id ?? projectId
+        if (!resting.has(conversation)) yield* deliver(project, chat, claims).pipe(orRest(projectId, conversation))
       }
       const { reports, isHeld } = yield* newReports(project)
       if (isHeld) yield* lookAgain(projectId, HELD_TIME)
       for (const [chatId, group] of yield* byConversation(project, reports)) {
-        if (awaited.has(chatId)) continue
+        const conversation = chatId ?? projectId
+        if (awaited.has(chatId) || resting.has(conversation)) continue
         yield* Effect.gen(function* () {
           if (!(yield* isFree(projectId, group.chat))) return
           const messageId = yield* claim(projectId, group.reports)
@@ -287,9 +295,16 @@ const make = Effect.gen(function* () {
             group.chat,
             group.reports.map((report) => ({ ...report, messageId })),
           )
-        }).pipe(orLookAgain(projectId))
+        }).pipe(orRest(projectId, conversation))
       }
-    }).pipe(orLookAgain(projectId))
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.andThen(
+          Effect.logWarning("could not tell a project that its threads stopped", projectId, cause),
+          lookAgain(projectId, RETRY_TIME),
+        ),
+      ),
+    )
 
   const lockOf = (projectId: string) => {
     const lock = locks.get(projectId) ?? Semaphore.makeUnsafe(1)
@@ -311,13 +326,12 @@ const make = Effect.gen(function* () {
       ).pipe(Effect.asVoid)
     })
 
-  const lookAgain = (projectId: string, after: typeof HELD_TIME | typeof RETRY_TIME): Effect.Effect<void> =>
+  const lookAgain = (projectId: string, after: Duration.Input): Effect.Effect<void> =>
     Effect.suspend(() => {
-      const key = `${projectId} ${after}`
-      if (retrying.has(key)) return Effect.void
-      retrying.add(key)
+      if (retrying.has(projectId)) return Effect.void
+      retrying.add(projectId)
       const again = Effect.suspend(() => {
-        retrying.delete(key)
+        retrying.delete(projectId)
         return look(projectId)
       })
       return FiberSet.run(sweeps, Effect.andThen(Effect.sleep(after), again)).pipe(Effect.asVoid)
