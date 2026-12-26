@@ -157,6 +157,7 @@ interface PinnedInstructions {
   readonly system: string
   readonly known: string
   told: string
+  compactions: number
 }
 
 interface Session extends MapState, ApprovalSession {
@@ -718,8 +719,10 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
           instructions: session.instructions,
         })
       }
-      if (message.type === "system" && message.subtype === "compact_boundary")
+      if (message.type === "system" && message.subtype === "compact_boundary") {
         session.instructions.told = session.instructions.known
+        session.instructions.compactions++
+      }
       for (const event of mapMessage(message, session, new Date().toISOString())) {
         if (event.type === "turn_failed" && event.sessionLost) {
           session.sessionId = null
@@ -793,7 +796,7 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
         const instructions: PinnedInstructions =
           previous !== undefined && previous.sessionId === resume
             ? previous.instructions
-            : { system: input.instructions, known, told: known }
+            : { system: input.instructions, known, told: known, compactions: 0 }
         const base = yield* baseOptions(input.home)
         const effort = effortLevelOf(input.effort)
         const { query } = yield* Effect.promise(() => import("@anthropic-ai/claude-agent-sdk"))
@@ -1095,11 +1098,11 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
         openTurn(session, turn)
         session.turnPrompts.add(message.uuid)
         session.unanswered.add(message.uuid)
-        const { told } = session.instructions
+        const { told, compactions } = session.instructions
         session.withdrawals.set(message.uuid, {
           steered: false,
           onWithdrawn: Effect.suspend(() => {
-            if (session.instructions.told === input.instructions) session.instructions.told = told
+            if (session.instructions.compactions === compactions) session.instructions.told = told
             return input.onWithdrawn ?? Effect.void
           }),
         })

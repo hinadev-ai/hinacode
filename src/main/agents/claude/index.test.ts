@@ -691,6 +691,38 @@ describe("Claude idle sessions", () => {
     ),
   )
 
+  it.effect("tells reverted instructions again when a compaction came before Stop handed the prompt back", () =>
+    lifecycle(
+      Effect.gen(function* () {
+        const provider = yield* ClaudeProvider
+        const first = turnInput({ instructions: "Work in hinacode" })
+        const changed = turnInput({ instructions: "Work in hinacode on fix/renamed" })
+        yield* runTurn(first)
+        yield* runTurn(changed)
+        sdk.respond = () => undefined
+        const turn = yield* startTurn(first)
+        yield* until(() => latestCli().prompts.length === 3)
+        latestCli().push({
+          type: "system",
+          subtype: "compact_boundary",
+          compact_metadata: { trigger: "auto", pre_tokens: 1000, post_tokens: 100 },
+        })
+        yield* provider.steer!("thread-1", "Steer", [], "now")
+        yield* until(() => latestCli().prompts.length === 4)
+        yield* settle
+        const uuids = latestCli().prompts.map((message) => message.uuid)
+        latestCli().interrupt.mockResolvedValueOnce({ still_queued: [], cancelled: uuids.slice(2) })
+        yield* provider.interrupt("thread-1")
+        yield* Fiber.join(turn.fiber)
+
+        sdk.respond = completeWith(succeeded)
+        yield* runTurn(changed)
+        expect(sdk.clis).toHaveLength(1)
+        expect(JSON.stringify(latestCli().prompts[4]?.message.content)).toContain("<hinacode-update>")
+      }),
+    ),
+  )
+
   it.effect("Stop hands back a steer that waited through a result naming no prompt, once the CLI has ended", () =>
     lifecycle(
       Effect.gen(function* () {
