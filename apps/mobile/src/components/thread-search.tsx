@@ -17,10 +17,12 @@ import { useNow } from "@/hooks/use-now"
 import { useThreadFilter } from "@/hooks/use-server"
 import { useTheme } from "@/hooks/use-theme"
 import { request, type RpcError } from "@/lib/connection"
+import { useMentionNames } from "@/hooks/use-mention-names"
 import { copy } from "@/lib/copy"
 import { errorText } from "@/lib/error-text"
 import { selectionTap } from "@/lib/haptics"
 import { matchParts } from "@/lib/match-parts"
+import { hitPreview } from "@/lib/message-preview"
 import { openThread } from "@/lib/navigation"
 import { familyOf, beforeFirstHandshake } from "@/lib/remote"
 import { relativeTime } from "@/lib/relative-time"
@@ -258,11 +260,12 @@ function MessageHitRow({ hit, query }: { hit: ThreadSearchHit; query: string }) 
   const now = useNow()
   const title = hit.threadTitle || copy("mobile_home_untitled")
   const time = relativeTime(hit.at, now)
+  const snippet = hitPreview(hit, useMentionNames(hit.snippet))
   return (
     <Pressable
       testID={`message-hit-${hit.messageId}`}
       accessibilityRole="button"
-      accessibilityLabel={[title, hit.snippet, time].join(", ")}
+      accessibilityLabel={[title, snippet, time].join(", ")}
       onPress={() => openThread(hit.threadId, hit.messageId, query.trim())}
       style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.surface }]}
     >
@@ -274,7 +277,7 @@ function MessageHitRow({ hit, query }: { hit: ThreadSearchHit; query: string }) 
         <Text style={[styles.hitTime, { color: theme.textMuted }]}>{time}</Text>
       </View>
       <Text numberOfLines={3} style={[styles.snippet, { color: theme.text }]}>
-        <Highlighted text={hit.snippet} query={query} />
+        <Highlighted text={snippet} query={query} />
       </Text>
     </Pressable>
   )
