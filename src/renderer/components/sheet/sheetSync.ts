@@ -53,6 +53,7 @@ export function createSheetSync(options: {
   let savedEdits = 0
   let lastUserEdit = edits
   let leaving = 0
+  let left = Promise.withResolvers<void>()
   let draining = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let queue: Promise<unknown> = Promise.resolve()
@@ -166,13 +167,16 @@ export function createSheetSync(options: {
     return null
   }
 
-  const save = () => enqueue(() => push(() => untilSettled(SETTLE_LIMIT_MS, () => leaving > 0)))
+  const save = () =>
+    enqueue(() => push(() => Promise.race([untilSettled(SETTLE_LIMIT_MS, () => leaving > 0), left.promise])))
 
   const saveOnLeaving = async () => {
     leaving += 1
+    left.resolve()
+    left = Promise.withResolvers()
     try {
       return await enqueue(async () => {
-        if (!isSettled()) await push(async () => {})
+        await push(async () => {})
         return push(() => untilSettled(SETTLE_LIMIT_ON_LEAVING_MS))
       })
     } finally {

@@ -87,13 +87,46 @@ test("leaving sends the edit at once, waits less than two seconds, and saves the
   expect(saves.at(-1)).toEqual(START)
 })
 
-test("leaving also hurries a save that already waits", async () => {
+test("a page that unloads sends the edit of a save that already waits, without a timer", async () => {
   const sync = open(() => false)
   sync.changed(EDITED, true)
   await vi.advanceTimersByTimeAsync(1000)
+  expect(saves).toEqual([])
   void sync.saveOnLeaving()
-  await vi.advanceTimersByTimeAsync(50)
+  for (let turn = 0; turn < 50; turn += 1) await Promise.resolve()
   expect(saves).toEqual([EDITED])
+})
+
+test("leaving a settled sheet sends an edit merged with an agent's change before its calculation ends", async () => {
+  let settled = true
+  const sync = open(
+    () => settled,
+    () => {
+      settled = false
+    },
+  )
+  const agent = book({ ...START.tabs[0]!.cells, C1: { input: "agent" } })
+  answers = [{ type: "conflict", version: 5, revision: 5, workbook: agent }]
+  sync.changed(EDITED, true)
+  const left = sync.saveOnLeaving()
+  await vi.advanceTimersByTimeAsync(100)
+  expect(saves).toHaveLength(2)
+  expect(saves[1]?.tabs[0]?.cells).toMatchObject({ A1: { input: 2 }, C1: { input: "agent" } })
+  await vi.advanceTimersByTimeAsync(2000)
+  await left
+  expect(saves).toHaveLength(2)
+})
+
+test("leaving tries a failed save once more, and keeps an agent's change that came between", async () => {
+  const sync = open(() => true)
+  const agent = book({ ...START.tabs[0]!.cells, C1: { input: "agent" } })
+  answers = [new Error("offline"), { type: "conflict", version: 5, revision: 5, workbook: agent }]
+  sync.changed(EDITED, true)
+  await sync.saveOnLeaving()
+  expect(saves.at(-1)?.tabs[0]?.cells).toMatchObject({ A1: { input: 2 }, C1: { input: "agent" } })
+  const count = saves.length
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(saves).toHaveLength(count)
 })
 
 test("a half finished calculation without an edit is not saved when the sheet closes", async () => {

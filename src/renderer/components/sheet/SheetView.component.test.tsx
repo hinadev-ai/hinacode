@@ -9,9 +9,9 @@ import { defaultClientSettings, type Thread } from "../../../shared/domain.ts"
 import "../../index.css"
 import { savePending } from "../../lib/pendingSaves.ts"
 import { useArtifacts } from "../../stores/artifacts.ts"
-import { ArtifactsView } from "../sidePanel/ArtifactsView.tsx"
+import { ArtifactsHeader, ArtifactsView } from "../sidePanel/ArtifactsView.tsx"
 import { workbookFromXlsx, workbookToCsv, workbookToXlsx } from "../../../../packages/artifacts/src/sheetXlsx.ts"
-import { liveSheet, liveSheetKey } from "./liveSheets.ts"
+import { liveSheet, liveSheetKey, registerLiveSheet } from "./liveSheets.ts"
 import { SheetView } from "./SheetView.tsx"
 
 const INITIAL_WORKBOOK: SheetWorkbook = {
@@ -49,6 +49,7 @@ let stored: SheetContent = { version: 1, revision: 1, workbook: INITIAL_WORKBOOK
 let saves: Array<Saved> = []
 let comments: Array<CommentPayload> = []
 let feedback: ArtifactFeedback = { comments: [] }
+let exports: Array<{ format: string; tabId?: string }> = []
 const listeners = new Set<(event: typeof PushEvent.Encoded) => void>()
 
 const sheetAt = (revision: number): Artifact => ({
@@ -77,6 +78,10 @@ const bridge: HinacodeBridge = {
     if (method === "artifacts.comment") {
       comments.push(payload as CommentPayload)
       return { result: { comments: [] } }
+    }
+    if (method === "artifacts.export") {
+      exports.push(payload as (typeof exports)[number])
+      return { result: null }
     }
     if (method === "artifacts.feedback") return { result: feedback }
     if (method === "environments.list") return { result: { clouds: [] } }
@@ -108,6 +113,7 @@ beforeEach(async ({ task }) => {
   saves = []
   comments = []
   feedback = { comments: [] }
+  exports = []
   useArtifacts.getState().select(thread.id, sheetId)
   push({ type: "artifact.updated", artifact: sheetAt(1) })
 })
@@ -691,6 +697,23 @@ test("an export finishes when its panel closes meanwhile", async () => {
   await view.unmount()
   expect((await workbook)?.tabs[0]?.cells["A1"]?.input).toBe(2)
 }, 30_000)
+
+test("a CSV export holds the tab that was open at the click", async () => {
+  await openSheet()
+  await render(<ArtifactsHeader thread={thread} />)
+  const key = liveSheetKey(undefined, sheetId)
+  const open = liveSheet(key)!
+  const calculated = Promise.withResolvers<void>()
+  const unregister = registerLiveSheet(key, { ...open, workbook: () => calculated.promise.then(open.workbook) })
+  await page.getByRole("button", { name: "Export" }).click()
+  await page.getByRole("menuitem", { name: /csv/i }).click()
+  await page.getByRole("tab", { name: "Summary" }).click()
+  await expect.poll(() => open.activeTabId()).toBe("summary")
+  expect(exports).toEqual([])
+  calculated.resolve()
+  await expect.poll(() => exports).toMatchObject([{ format: "sheet-csv", tabId: "budget" }])
+  unregister()
+})
 
 test("two views of one sheet agree and stop saving", async () => {
   stored = { ...stored, workbook: slowTotals(300) }
