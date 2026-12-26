@@ -1,8 +1,10 @@
-import { Context, Effect, Layer, Option, Schema } from "effect"
+import { randomUUID } from "node:crypto"
+import { Clock, Context, Effect, Layer, Option, Schema } from "effect"
 import { SqlClient, SqlSchema } from "effect/sql"
 import { ForkPoint, TokenUsage } from "../../shared/agent.ts"
 import { Message, MessagePart } from "../../shared/domain.ts"
 import { failRunningParts } from "../../shared/foldEvent.ts"
+import { userMessageIdAt } from "../../shared/userMessageId.ts"
 import { nowIso } from "./clock.ts"
 import { type PersistenceError, persistence } from "./errors.ts"
 
@@ -24,6 +26,10 @@ const MessageReadRow = Schema.Struct({
 
 const toMessage = ({ hasCheckpoint, ...rest }: typeof MessageReadRow.Type): Message =>
   hasCheckpoint ? { ...rest, hasCheckpoint: true } : rest
+
+const USER_MESSAGE = `user-${"[0-9]".repeat(13)}-*`
+
+export const userMessageId = Effect.map(Clock.currentTimeMillis, (now) => userMessageIdAt(now, randomUUID()))
 
 const BYTES_PER_TURN = 1024 * 1024
 
@@ -56,6 +62,8 @@ export class Messages extends Context.Service<
   Messages,
   {
     readonly list: (threadId: string) => Effect.Effect<ReadonlyArray<Message>, PersistenceError>
+    readonly userWroteAt: (threadId: string) => Effect.Effect<number | null, PersistenceError>
+    readonly userAnswered: (threadId: string) => Effect.Effect<void>
     readonly has: (id: string) => Effect.Effect<boolean, PersistenceError>
     readonly hasUpTo: (threadId: string, at: string) => Effect.Effect<boolean, PersistenceError>
     readonly findInProject: (projectId: string, id: string) => Effect.Effect<Option.Option<Message>, PersistenceError>
@@ -71,6 +79,7 @@ export class Messages extends Context.Service<
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
+  const answeredAt = new Map<string, string>()
   const encodeRow = Schema.encodeEffect(MessageWriteRow)
   const encodePart = Schema.encodeEffect(Schema.fromJsonString(MessagePart))
 
@@ -225,6 +234,12 @@ const make = Effect.gen(function* () {
     )
   })
 
+  const hasUpTo = (threadId: string, at: string) =>
+    sql`SELECT 1 FROM message WHERE thread_id = ${threadId} AND created_at <= ${at} LIMIT 1`.pipe(
+      Effect.map((rows) => rows.length > 0),
+      Effect.mapError(persistence("messages.hasUpTo")),
+    )
+
   return Messages.of({
     list: (threadId) =>
       messageSizes(threadId).pipe(
@@ -234,16 +249,28 @@ const make = Effect.gen(function* () {
         Effect.map((ranges) => ranges.flat().map(toMessage)),
         Effect.mapError(persistence("messages.list")),
       ),
+    userWroteAt: (threadId) =>
+      sql<{ readonly at: number | null }>`
+        SELECT max(min(CAST(substr(id, 6, 13) AS INTEGER), CAST(unixepoch(created_at, 'subsec') * 1000 AS INTEGER))) AS at
+        FROM message WHERE thread_id = ${threadId} AND id GLOB ${USER_MESSAGE}
+      `.pipe(
+        Effect.mapError(persistence("messages.userWroteAt")),
+        Effect.flatMap(([row]) => {
+          const wrote = row?.at ?? null
+          const answered = answeredAt.get(threadId)
+          if (answered === undefined) return Effect.succeed(wrote)
+          return Effect.map(hasUpTo(threadId, answered), (isHere) =>
+            isHere ? Math.max(wrote ?? 0, Date.parse(answered)) : wrote,
+          )
+        }),
+      ),
+    userAnswered: (threadId) => Effect.map(nowIso, (now) => void answeredAt.set(threadId, now)),
     has: (id) =>
       sql`SELECT 1 FROM message WHERE id = ${id}`.pipe(
         Effect.map((rows) => rows.length > 0),
         Effect.mapError(persistence("messages.has")),
       ),
-    hasUpTo: (threadId, at) =>
-      sql`SELECT 1 FROM message WHERE thread_id = ${threadId} AND created_at <= ${at} LIMIT 1`.pipe(
-        Effect.map((rows) => rows.length > 0),
-        Effect.mapError(persistence("messages.hasUpTo")),
-      ),
+    hasUpTo,
     findInProject: (projectId, id) =>
       findInProject({ projectId, id }).pipe(
         Effect.map(Option.map(toMessage)),

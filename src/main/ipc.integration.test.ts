@@ -72,11 +72,11 @@ const electron = vi.hoisted(() => ({
   userData: "",
 }))
 
-const memory = vi.hoisted(() => ({ available: 64 * 1024 ** 3 }))
+const memory = vi.hoisted(() => ({ available: 64 * 1024 ** 3, read: async () => {} }))
 
 vi.mock("./services/sandboxes/memory.ts", async () => {
   const { Effect } = await import("effect")
-  return { readAvailableMemory: Effect.sync(() => memory.available) }
+  return { readAvailableMemory: Effect.promise(() => memory.read().then(() => memory.available)) }
 })
 
 vi.mock("electron", () => ({
@@ -1636,6 +1636,19 @@ describe("low memory over rpc", () => {
   const start = {
     "threads.send": (threadId: string) => invoke("threads.send", { threadId, prompt: "simulate a session" }),
     "threads.steer": (threadId: string) => invoke("threads.steer", { threadId, text: "simulate a session" }),
+    "threads.deliver": (threadId: string) =>
+      invoke("threads.deliver", {
+        id: `low-memory-${threadId}`,
+        threadId,
+        text: "simulate a session",
+        attachments: [],
+        files: [],
+        steer: false,
+        seen: null,
+        reopen: false,
+        access: "full",
+        stop: null,
+      }),
   }
 
   beforeAll(async () => {
@@ -1660,6 +1673,42 @@ describe("low memory over rpc", () => {
 
       expect(await userTexts(thread.id)).toHaveLength(2)
       expect(await warnings(thread.id)).toStrictEqual([{ availableBytes: 3 * 1024 ** 3 }])
+    },
+  )
+
+  test.each(["threads.send", "threads.steer", "threads.deliver", "threads.race"] as const)(
+    "a Stop while %s reads the memory cancels the start and is remembered",
+    async (method) => {
+      const project = result(await invoke("projects.list", undefined))[0]!
+      const { id: threadId } = result(await invoke("threads.create", { projectId: project.id }))
+      const count = result(await invoke("threads.list", undefined)).length
+      const reading = Promise.withResolvers<void>()
+      const read = Promise.withResolvers<void>()
+      memory.read = () => {
+        reading.resolve()
+        return read.promise
+      }
+      const contenders = [{ provider: "codex" as const, model: "codex-model" }]
+      const starting =
+        method === "threads.race"
+          ? invoke(method, { threadId, prompt: "simulate a session", attachments: [], contenders })
+          : start[method](threadId)
+      await reading.promise
+      result(await invoke("threads.interrupt", { threadId }))
+      memory.read = async () => {}
+      read.resolve()
+
+      expect(await starting).toMatchObject({ error: { message: "Message send interrupted" } })
+      expect(await userTexts(threadId)).toStrictEqual([])
+      expect(await threadOf(threadId)).toMatchObject({ status: "idle", lastStop: { askedBy: "user" } })
+      expect(result(await invoke("threads.list", undefined))).toHaveLength(count)
+      expect(
+        await invoke("threads.steer", { threadId, text: "simulate a session", by: "thread:elsewhere" }),
+      ).toMatchObject({ error: { message: expect.stringContaining("Only the user can start it again") } })
+
+      result(await start["threads.send"](threadId))
+      await expect.poll(async () => (await threadOf(threadId)).lastStop?.reason).toBe("finished")
+      expect(await warnings(threadId)).toStrictEqual([{ availableBytes: 3 * 1024 ** 3 }])
     },
   )
 
@@ -1714,6 +1763,14 @@ describe("queued messages over rpc", () => {
     heldTurn.resolve()
     await expect.poll(async () => (await threadOf(thread.id)).status).toBe("idle")
     expect(await userTexts(thread.id)).toStrictEqual(["simulate a held turn"])
+    const again = { threadId: thread.id, text: "go on", by: "thread:elsewhere" }
+    expect(await invoke("threads.steer", again)).toMatchObject({
+      error: { message: expect.stringContaining("Only the user can start it again") },
+    })
+    const stoppedAt = (await threadOf(thread.id)).lastStop!.askedAt!
+    expect(await invoke("threads.steer", { ...again, by: `asked:elsewhere:${stoppedAt}` })).toMatchObject({
+      error: { message: expect.stringContaining("Only the user can start it again") },
+    })
 
     const [queued] = (await threadOf(thread.id)).queue
     expect(result(await invoke("threads.unqueue", { threadId: thread.id, id: queued!.id }))).toMatchObject({
@@ -1721,6 +1778,23 @@ describe("queued messages over rpc", () => {
     })
     expect(result(await invoke("threads.unqueue", { threadId: thread.id, id: queued!.id }))).toBeNull()
     expect((await threadOf(thread.id)).queue).toStrictEqual([])
+  })
+
+  test("marks only what the user wrote, from the moment they wrote it", async () => {
+    heldTurn = Promise.withResolvers()
+    const project = result(await invoke("projects.list", undefined))[0]!
+    const { id: threadId } = result(await invoke("threads.create", { projectId: project.id }))
+    result(await invoke("threads.send", { threadId, prompt: "simulate a held turn" }))
+    result(await invoke("threads.queue", { threadId, text: "from the user" }))
+    result(await invoke("threads.queue", { threadId, text: "from an agent", by: "thread:elsewhere" }))
+    result(await invoke("threads.queue", { threadId, text: "claimed", by: "asked:elsewhere:1" }))
+    const queued = (await threadOf(threadId)).queue.map(({ id }) => id)
+    heldTurn.resolve()
+    await expect.poll(async () => (await userTexts(threadId)).length).toBe(4)
+    const { messages } = result(await invoke("threads.transcript", { threadId }))
+    const ids = messages.filter(({ role }) => role === "user").map(({ id }) => id)
+    expect(ids.slice(1)).toStrictEqual(queued)
+    expect(ids.map((id) => /^user-\d{13}-/.test(id))).toStrictEqual([true, true, false, false])
   })
 
   test("sends right away when nothing is running", async () => {

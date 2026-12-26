@@ -2,7 +2,7 @@
 
 Date: 2026-12-25
 
-Status: accepted. The first four steps of the plan are being built. Line numbers are from 09c36e845 with step 1 applied.
+Status: accepted. Steps 1 to 4 of the plan are built. Line numbers are from 09c36e845 with step 1 applied.
 
 ## Problem
 
@@ -118,26 +118,33 @@ ALTER TABLE thread ADD COLUMN last_stop TEXT; -- JSON, null for a thread that ha
 --   seq      a number that grows with every stop
 --   reason   finished | failed | limited | interrupted | stopped | waiting | null
 --   askedBy  "user", "thread:<id>" or "app:<id>", from the press until the next turn
+--   failures turns in a row that failed or were interrupted, left out when 0
 
 CREATE TABLE worker_report (
-  thread_id    TEXT PRIMARY KEY, -- no foreign key: the thread can be on another machine
-  project_id   TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
-  stop_seq     INTEGER NOT NULL, -- the last stop claimed for a report
-  reason       TEXT NOT NULL,    -- of that stop, for a machine that goes away before the message is sent
-  message_id   TEXT NOT NULL,    -- shared by every stop in one message
-  sent_at      TEXT              -- null until the message is in the transcript
+  thread_id      TEXT PRIMARY KEY, -- no foreign key: the thread can be on another machine
+  project_id     TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+  author_id      TEXT NOT NULL,    -- the conversation that started the thread
+  environment_id TEXT,             -- the machine that runs the thread, null for this one
+  stop_seq       INTEGER NOT NULL, -- the last stop claimed for a report
+  line           TEXT NOT NULL,    -- what the message says about it, for a machine that goes away before it is sent
+  message_id     TEXT NOT NULL,    -- shared by every stop in one message
+  sent_at        TEXT              -- null until the message is in the transcript
 );
 ```
 
-`Thread` gains one optional field with the same shape, `lastStop: { seq, reason, askedBy }`. The three values always change together, so they are one column. `seq` is `max(previous + 1, current time in ms)`. It grows with every stop, also when the clock goes back, and it can be compared with the `updatedAt` that an older machine sends instead.
+`Thread` gains one optional field with the same shape, `lastStop: { seq, reason, askedBy, askedAt, failures }`. The values change together, so they are one column. `seq` is `max(previous + 1, current time in ms)`. It grows with every stop, also when the clock goes back, and it can be compared with the `updatedAt` that an older machine sends instead.
 
-A press is saved before the agent is told to stop, which can take seconds. A press can also arrive while a turn is starting. The runner then stops the start at once, remembers the press, and saves it as soon as the row says `running`. The write of `running` clears the press left from the turn before.
+A press is saved before the agent is told to stop, which can take seconds. A press can also arrive while a turn is starting. The runner then stops the start at once, remembers the press, and saves it as soon as the row says `running`. The write of `running` clears the press left from the turn before. If the start is stopped before the row says `running`, for example while its worktree is prepared, the press is saved on the resting row.
+
+An agent can open a turn by itself, for example when a background shell ends. The user did not write, so a pressed Stop stays through that turn, and it ends as Stopped too. Queued messages stay in the queue as well. A message the user sends into such a turn lifts the Stop. A press by the user replaces an earlier one by an agent.
+
+A rewind, a move off a limit and archiving clear only the reason. Who pressed Stop and the count of failures stay until the next turn, so none of them is a way around the user's Stop.
 
 `Threads.adopt`, which brings a thread home from a retired sandbox, keeps the number. It turns a limited or interrupted thread into an idle one, so it keeps the reason only of a thread that was already idle.
 
 A change outside the table is saved and logged as a warning. Refusing it would leave the thread stuck as Running, which is worse for the user than a wrong word.
 
-**Reset.** `/reset` moves the conversation into a new archived thread and keeps the live one. It has no event of its own, because nothing would react to it. For this record it is the user's Stop, if a turn was running, followed by a move to Idle. The reason is cleared, the number stays and keeps growing, and the coordinator is not told. The archived copy has no reason.
+**Reset.** `/reset` moves the conversation into a new archived thread and keeps the live one. It has no event of its own, because nothing would react to it. For this record it is the user's Stop, if a turn was running, followed by a move to Idle. The reason and the count of failures are cleared, the number stays and keeps growing, and the coordinator is not told. If the reset stopped a turn, reports stay on hold until the user writes, as after any Stop. `askedBy` then says `reset`, because messages for the new conversation were not written before a Stop of it. The archived copy has no reason.
 
 ### Do we need an event bus?
 
@@ -161,13 +168,15 @@ An outbox table of events was the main alternative. It would also store stops th
 
 ### Delivery to coordinators
 
-One sweep per project, one at a time. It runs when an owned thread changes, the coordinator comes to rest, the project is resumed, a machine connects, and HinaCode starts.
+A report goes to the conversation that started the thread. A project can have several, because each Slack or Telegram conversation is one. If that conversation is archived or deleted, the newest one gets the report. "Coordinator" below means that conversation, and each one is held on its own.
 
-1. If the project is on hold or the coordinator is not at rest, do nothing. At rest means idle, and not because the user pressed Stop on it. The change that ends this runs the sweep again.
+One sweep per project, one at a time, a quarter of a second after the change that asked for it. Threads that stop together, for example when another machine quits, then share a message. It runs when an owned thread changes, the coordinator comes to rest, the project is resumed, a machine connects, and HinaCode starts.
+
+1. If the project is on hold or the coordinator is not at rest, do nothing. At rest means idle, with no pressed Stop left from its last turn. The change that ends this runs the sweep again.
 2. Read the owned threads. Take every one with a reportable stop newer than its `worker_report`.
-3. Save their numbers and reasons under one new message id, in one transaction.
-4. Read the rows again and drop every claim whose thread works again, has a newer number, or was stopped or put away. If a thread's machine went away since step 2, use the reason saved with the claim. Send one message with one line per thread left. As it stores the message, `steerWhen` checks once more that the project is not on hold and that the coordinator is idle or running, not stopped, limited or waiting. It may be running by then, because the user wrote to it, and the message joins that turn.
-5. Set `sent_at` for the whole claim when the message was stored, or when step 4 left nothing to send. If `steerWhen` declined, leave it empty, and a later sweep tries the same claim again.
+3. Save their numbers and lines under one new message id, in one transaction.
+4. Read the rows again and drop every claim whose thread works again, has a newer number, or was stopped or put away. If its machine's list has not been read since HinaCode started, use the line saved with the claim. If the runner holds the thread for a queued message, keep the whole claim and look again a second later. Send one message with one line per thread left. As it stores the message, `steerWhen` checks once more that the project is not on hold and that the coordinator is idle or running, not stopped, limited or waiting. It may be running by then, because the user wrote to it, and the message joins that turn.
+5. Set `sent_at` for the whole claim when the message was stored, or when step 4 left nothing to send. If `steerWhen` declined, leave it empty, and a later sweep tries the same claim again. If one conversation cannot take its report, the others still get theirs, and that one is tried again after 30 seconds. A sweep that fails as a whole also runs again after 30 seconds.
 
 A thread on which Stop was pressed is not reported from the moment of the press, also while it still waits for an answer. Steps 2 and 4 both check `askedBy`.
 
@@ -189,14 +198,30 @@ If HinaCode dies after step 3, the next sweep finds the claim without `sent_at`.
 | Restart cuts many threads                    | They change in one statement before the first sweep, so there is one message. Another machine's restart gives one more                                                                                    |
 | Coordinator is busy                          | Stops collect and arrive together when its turn ends                                                                                                                                                      |
 | Coordinator was interrupted too              | The report waits until the user continues it or writes to it. Its row is under Needs you. This keeps the rule that an interrupted conversation does not start on its own                                  |
-| The user pressed Stop on the coordinator     | The report waits until the user writes to it. Stop would otherwise last only until the next thread finishes                                                                                               |
+| The user pressed Stop on the coordinator     | The report waits until the user writes to it. Archiving the stopped conversation also ends the wait, and a new one gets the report.                                                                       |
 | Coordinator is limited or waits for the user | The report waits                                                                                                                                                                                          |
 | Project is paused or archived                | The report waits, across restarts too, and comes as one message on resume                                                                                                                                 |
 | Conversation was reset                       | A new conversation gets the report, as today                                                                                                                                                              |
 | Paired machine goes away                     | Nothing is sent, because its threads may still work. The sweep asks connected machines and sleeping sandboxes only, never the list remembered for one that is offline. On reconnect it reads the new list |
 | Sandbox goes to sleep                        | The sweep reads the list kept from before it slept                                                                                                                                                        |
 
-**Work the user stopped.** `list_threads` and `read_thread` show "stopped by the user". `send_to_thread` and `manage_thread` refuse to start such a thread unless the call says `user_asked: true`, and the refusal explains that. Threads the coordinator stopped itself have no such guard, because its instructions tell it to stop and redirect them.
+A thread on another machine is known from its last `thread.updated` push, and its machine's list is read again on every connect, and after 30 seconds if the read failed. An older machine sends no number, so its `updatedAt` counts from when the thread entered its state. Otherwise every message queued on a waiting thread would report it again.
+
+**Stop before the turn runs.** The start registers itself before it reads the free memory and prepares the worktree. A Stop during either step cancels the start, and the row records who pressed it. The same goes for a race while it reads the memory. If the turn before had finished and the coordinator was not told yet, it still is.
+
+**Which Stop.** `askedAt` is the time of the press. `seq` cannot identify it, because it changes when the turn ends and again when the agent opens a turn by itself. `askedAt` stays through both and through `/reset`, until the user's next turn. While a pressed Stop takes effect, `askedAt` is not below `seq`. A turn the agent opens by itself afterwards starts with a higher `seq`, so the two can be told apart. The press is sent to every client at once. A message carries the `askedAt` its author saw, and `userAsked` compares with it for a thread the user stopped. A message that arrives while the stopped turn is still ending is accepted and waits in the queue. One that arrives while the agent opens a turn by itself lifts the Stop as soon as that turn is open.
+
+**Answers count too.** Answering a question of the agent is the user writing. The app keeps the time of the last answer per conversation in memory only. After a restart the user has to answer or write again.
+
+**Messages that waited offline.** The outbox puts the time you pressed Send into the message id. A message written before a Stop asks before it runs, also when the agent has opened a turn by itself since. One written after it lifts the Stop, like a direct message. For `userAsked` the server takes the time in the id, or the time of arrival if that is earlier, so a client whose clock is fast cannot write in the future. A client whose clock is slow may have to write again. A repeated delivery changes nothing.
+
+**Work the user stopped.** `list_threads` and `read_thread` show "stopped by the user". `send_to_thread` and `manage_thread` refuse to start such a thread unless the call says `userAsked: true` and the user wrote in the calling conversation after the thread stopped. While the Stop still takes effect, the call is refused with that reason. Once it is over, an accepted call lifts it, also when the agent has opened a turn by itself. The app compares the time of the stop with the time in the message id. The user's own messages get an id `user-<time written>-<uuid>` where they enter the app, also from the phone and from an allowed sender on Slack or Telegram. GitHub and Linear requests do not count, because an agent can post there with the user's own account. Such a request still starts its own conversation and lifts a Stop there, like any allowed sender's. The prompt of a race and a comment on an artifact do not count yet either. A message or answer from a window, phone or browser counts only when the call carries `byUser` or comes from an older phone, which the server recognizes. `byUser` is the mark that also guards [user-only approvals](2026-12-24-projects.md). The server refuses such an id on any other call. A missing `by` is not enough, because an agent's shell can leave it out. Every other message has no such id, so reports, pull request news, routine runs, peer messages and messages from agents do not count. This does not prove that the user meant that thread. A message about something else also passes, so the tool description tells the agent to use the claim only when the user asked for that thread. For a thread on another machine the times come from two clocks, so a clock that is wrong shifts the comparison. A message from the `hinacode` command line, from a desktop or web app older than `byUser`, or from an app that still sends waiting messages with a plain id, does not support `userAsked`. The command line can still start or stop a thread directly, as it can change other settings, because `by` only records who the caller says it is. It can also turn on resume at reset. An agent that pairs a client of its own, or edits the database here or in a sandbox whose thread moves back, can pass as the user. A message that an agent scheduled is held back too when it is due, and shows why; the user can still send it. The machine that runs the thread checks this again, because the caller's list can be old. A connected app has no guard, because the user directs it. Threads the coordinator stopped itself have no such guard, because its instructions tell it to stop and redirect them.
+
+**Continuing interrupted work.** The report names the interrupted threads, and the coordinator decides. Both `manage_thread` with `continue` and `send_to_thread` start an interrupted thread only when it belongs to the project, on this machine and on others, unless the user asked. Its instructions say to check what already took effect before it continues work that publishes, deploys, merges, deletes or sends.
+
+**No endless restarts.** This is the CI rule again: two tries, and the third failure goes to the user. `failures` counts turns in a row that failed or were interrupted. At three, `send_to_thread` and `manage_thread` refuse to start the thread, and tell the agent to report to the user. A turn that finishes sets the count back to 0, and so does the user writing to the thread or pressing Continue. A usage limit or a Stop leaves it as it is. A thread that crashes HinaCode on every try is therefore started three times and then left alone.
+
+**Reports on hold.** While the conversation is stopped, the project bar says "Reports on hold until you write", next to where it says Paused. The phone shows neither, because it has no place for a project's state yet. A message from another project is refused during the hold, as it is while the project is paused. It is also refused when the conversation was interrupted or keeps failing. News of a watched pull request waits too. A routine still runs on its schedule or when the user presses Run, and its turn ends the hold. An agent's `run_routine` is refused until the user presses Run or writes there. The agent cannot claim that the user asked.
 
 ### CI limit
 
@@ -236,12 +261,13 @@ A watch also ends after 25 wakes, or after the pull request could not be read 15
 
 - **No new push event type.** A phone or paired machine that cannot decode a frame ends the connection (`clientSession.ts`), so a new type would cut off every older client. New data travels as optional fields on events they know.
 - **Older phone or desktop.** Unknown fields are dropped when a thread or watch is decoded. At the CI limit it shows failing checks as today, but no notification. Writing to the thread works.
+- **Phone or desktop from before `askedAt` was used.** It names a Stop by its `seq`. The server accepts that number once the stopped turn has ended. Until then `seq` still belongs to the stop before, so such a message is accepted only while the turn is ending, and waits in the queue.
 - **Newer phone or desktop, older machine.** Without `lastStop`, notifications and unread marks keep using the transcript events.
-- **Older machine, newer coordinator.** It sends no `lastStop`. The sweep takes the reason from the status, and the number from `turnEndedAt` for an idle or limited thread and `updatedAt` for the rest. Creating a worker saves its creation time as already told, so its first stop counts even if the coordinator is busy. A worker from before the update is first compared with the conversation's `updatedAt`, as today. Without `turnEndedAt`, an idle thread has not stopped yet. An interrupted thread is reported, except when the restart cut it while it waited for an answer that was already reported, because that machine does not change `updatedAt` then. A failed turn and a hand-stopped one still read as "ended its turn", because that machine does not say.
+- **Older machine, newer coordinator.** It sends no `lastStop`. The sweep takes the reason from the status, and the number from `turnEndedAt` for an idle or limited thread and `updatedAt` for the rest. Without `turnEndedAt`, an idle thread has not stopped yet. An interrupted thread is reported, except when the restart cut it while it waited for an answer that was already reported, because that machine does not change `updatedAt` then. A failed turn and a hand-stopped one still read as "ended its turn", because that machine does not say.
 - **Newer machine, older coordinator.** As today.
-- **Calls from another machine.** `threads.interrupt`, `send`, `steer`, `queue` and `continue` gain an optional `by`. Without it the call counts as the user's. An older coordinator can therefore still restart a stopped thread on a newer machine, or reset its CI count, until it is updated.
-- **Message format.** One line per thread, in today's format, under a `bot-worker-` id. `MessageList.tsx:291` learns to read several lines and the new words. An older window shows the text as it is.
-- **Migration.** Two, both additive: the `last_stop` column, then `worker_report`. Existing threads have no reason, so an update reports nothing from the past. The CI count needs none. Numbers are picked at merge, because other open pull requests add migrations too.
+- **Calls from another machine.** `threads.interrupt`, `send`, `steer`, `queue` and `continue` gain an optional `by`. An older machine sends no `failures`, so the limit on restarts starts to work there when it is updated. Without it the call counts as the user's. An older coordinator can therefore still restart a stopped thread on a newer machine, or reset its CI count, until it is updated.
+- **Message format.** One line per thread, in today's format, under a `bot-worker-` id. `coordinatorEvents.ts` reads several lines and the new words for the desktop and the phone. An older window shows the text as it is.
+- **Migration.** Two, both additive: the `last_stop` column, then `worker_report`. Existing threads have no reason, and a stop from before `worker_report` was created counts as told, so an update reports nothing from the past. The CI count needs none. Numbers are picked at merge, because other open pull requests add migrations too.
 
 ## Model
 
@@ -258,7 +284,7 @@ TLC found two holes in earlier drafts of this design:
 
 It also confirms why the press has to be saved: with Stop only in memory, a crash before the turn ends turns Stopped into Interrupted, and the coordinator is told.
 
-It leaves out a failure reported after the turn finished, archiving, reopening, queued messages, a Stop pressed while a turn is starting, a reset conversation, how long a read of GitHub takes, reviews and comments, the note about cancelled jobs, and older machines. It assumes that a sweep's transaction is atomic and that the user in the end restarts the app, resumes the project and continues the coordinator. It has at most two threads, and the runs with another machine leave questions to the config with one thread.
+It has one conversation per project. It leaves out the limit on restarts, which `threadLifecycle.test.ts` covers, a failure reported after the turn finished, archiving, reopening, queued messages, a Stop pressed while a turn is starting, a reset conversation, how long a read of GitHub takes, reviews and comments, the note about cancelled jobs, and older machines. It assumes that a sweep's transaction is atomic and that the user in the end restarts the app, resumes the project and continues the coordinator. It has at most two threads, and the runs with another machine leave questions to the config with one thread.
 
 To keep code and model together, `threadLifecycle.test.ts` reads the `Transitions` set from `ThreadLifecycle.tla` and compares it with the table in `threadLifecycle.ts`. The counterexamples become integration tests with the same steps. A change to either protocol changes its spec in the same pull request, as `specs/README.md` already asks.
 
@@ -293,6 +319,29 @@ Number 4 also changes the coordinator's instructions, which today promise a mess
 - Events for routines. They need the status when the next run is due, and read it then.
 - Rerunning cancelled jobs from HinaCode itself.
 - A limit the user can set. It is a constant until someone needs another number.
+
+## Known limits
+
+What Stop can miss:
+
+- A sub-agent or background task that starts while the others are being stopped. The same goes for late work when the turn ends by itself and the user writes before its sub-agents have stopped.
+- Work of a turn the agent opens just after a Stop on a resting thread. Settling the thread can stop that turn's monitor.
+- A wakeup that was pending when Stop came late in a start. An old one can also cancel the wakeup of a newer turn.
+- A message steered into Claude just before Stop still runs.
+
+What a Stop does not record:
+
+- A Stop while the next queued message is picked, or during a file upload, holds the message but is not saved on the thread.
+- A note from the memory guard can start a turn just as a stopped one ends, and that clears the Stop.
+- A message written while a settle or a reset holds the thread, just before the agent opens a turn by itself, does not lift the Stop. It waits in the queue.
+- A second Stop on a resting thread can interrupt the next message.
+- When a Stop cancels a start, `seq` stays as it was. An older client's message that carries that number passes.
+
+Elsewhere:
+
+- Deleting a thread can wait for a turn that has just started.
+- Messages stored before the update do not count as the user writing.
+- An older machine can repeat one "waits for an approval or an answer" after a restart.
 
 ## Verification
 

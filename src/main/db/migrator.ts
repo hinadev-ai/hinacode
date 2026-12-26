@@ -76,6 +76,7 @@ import projectIcon from "./migrations/0074_project_icon.ts"
 import projectPeerMessages from "./migrations/0077_project_peer_messages.ts"
 import threadLastStop from "./migrations/0075_thread_last_stop.ts"
 import deliveredMessage from "./migrations/0078_delivered_message.ts"
+import workerReport from "./migrations/0079_worker_report.ts"
 
 const run = Migrator.make({})
 
@@ -157,6 +158,7 @@ export const runMigrations = run({
     "75_thread_last_stop": threadLastStop,
     "77_project_peer_messages": projectPeerMessages,
     "78_delivered_message": deliveredMessage,
+    "79_worker_report": workerReport,
   }),
 }).pipe(
   Effect.tap((ran) =>

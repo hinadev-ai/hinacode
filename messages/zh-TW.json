@@ -3943,6 +3943,7 @@
   "bot_pause": "暫停專案",
   "bot_resume": "恢復專案",
   "bot_paused_badge": "已暫停",
+  "bot_reports_held": "你傳送訊息前暫停回報",
   "bot_paused_hint": "恢復前將暫停自動喚醒、排程與跨專案訊息。",
   "bot_pause_failed": "無法更新專案狀態：{message}",
   "bot_settings_title": "專案設定",

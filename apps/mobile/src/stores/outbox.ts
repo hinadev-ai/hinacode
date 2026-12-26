@@ -58,6 +58,7 @@ export const outbox = new Outbox({
   },
   isReachable,
   newId: randomUUID,
+  now: Date.now,
   describeError: errorText,
   onChange: (messages, sending) => {
     const before = new Set(useOutbox.getState().messages.filter(needsChoice).map(({ id }) => id))

@@ -14,7 +14,7 @@ VARIABLES
   snoozed, \* thread.snoozed_until is in the future
   pinned,  \* thread.pinned_at is set
   stop,    \* why the last turn stopped or paused, or "none" while it runs or when there is nothing to say
-  asked    \* Stop was pressed on this turn; saved before the agent is told
+  asked    \* Stop was pressed on the last turn; saved before the agent is told, and kept until the next turn starts
 
 vars == <<status, settled, snoozed, pinned, stop, asked>>
 
@@ -92,6 +92,14 @@ PromoteDraft ==
 
 Send == StartWork({"draft", "idle", "interrupted", "limited"})
 
+\* AgentRunner.ts startWake: the agent opens a turn by itself, for example when a background shell ends. The user did
+\* not write, so a pressed Stop stays.
+StartsItself ==
+  /\ status \in {"idle", "interrupted", "limited"}
+  /\ status' = "running" /\ settled' = FALSE /\ snoozed' = FALSE
+  /\ stop' = "none"
+  /\ UNCHANGED <<pinned, asked>>
+
 \* rpc.ts threads.send unarchives an archived thread first.
 SendToArchived == StartWork({"archived"})
 
@@ -105,6 +113,13 @@ Delete ==
 PressStop ==
   /\ Busy /\ ~asked
   /\ asked' = TRUE
+  /\ UNCHANGED <<status, settled, snoozed, pinned, stop>>
+
+\* AgentRunner.ts liftStop: the user writes into a turn that the agent opened after Stop. The code refuses this once Stop
+\* is pressed on that turn itself; the model allows it in any turn.
+LiftStop ==
+  /\ Busy /\ asked
+  /\ asked' = FALSE
   /\ UNCHANGED <<status, settled, snoozed, pinned, stop>>
 
 \* AgentRunner.ts startClaimed: Stop on a send whose turn never started. The next turn clears it. The turn before has
@@ -137,8 +152,8 @@ Interrupted == Busy /\ Rest(IF asked THEN "idle" ELSE "interrupted", "interrupte
 \* AgentRunner.ts rewind, and moveToAccount for a limited thread.
 BackToIdle ==
   /\ status \in {"idle", "limited", "interrupted"} /\ stop # "none"
-  /\ status' = "idle" /\ stop' = "none" /\ asked' = FALSE /\ snoozed' = FALSE
-  /\ UNCHANGED <<settled, pinned>>
+  /\ status' = "idle" /\ stop' = "none" /\ snoozed' = FALSE
+  /\ UNCHANGED <<settled, pinned, asked>>
 
 AskApproval ==
   /\ status = "running"
@@ -174,15 +189,15 @@ Reopen ==
 \* ThreadBusyError.
 Archive ==
   /\ status \in {"idle", "interrupted", "limited"}
-  /\ status' = "archived" /\ stop' = "none" /\ asked' = FALSE
-  /\ UNCHANGED <<settled, snoozed, pinned>>
+  /\ status' = "archived" /\ stop' = "none"
+  /\ UNCHANGED <<settled, snoozed, pinned, asked>>
 
 \* Threads.ts unarchive clears settled_at and snoozed_until.
 Unarchive ==
   /\ status = "archived"
   /\ status' = "idle" /\ settled' = FALSE /\ snoozed' = FALSE
-  /\ stop' = "none" /\ asked' = FALSE
-  /\ UNCHANGED pinned
+  /\ stop' = "none"
+  /\ UNCHANGED <<pinned, asked>>
 
 \* The row's Snooze stays enabled during a turn. Threads.ts write clears snoozed_until on the next status change.
 Snooze ==
@@ -208,8 +223,8 @@ Unpin ==
   /\ UNCHANGED <<status, settled, snoozed, stop, asked>>
 
 Next ==
-  \/ PromoteDraft \/ Send \/ SendToArchived \/ Delete
-  \/ PressStop \/ StopBeforeStart \/ TurnEnds \/ TurnFails \/ FailsLate \/ TurnLimited \/ Interrupted
+  \/ PromoteDraft \/ Send \/ StartsItself \/ SendToArchived \/ Delete
+  \/ PressStop \/ LiftStop \/ StopBeforeStart \/ TurnEnds \/ TurnFails \/ FailsLate \/ TurnLimited \/ Interrupted
   \/ BackToIdle \/ AskApproval \/ ResolveApproval
   \/ SettleByHand \/ SweepSettles \/ Reopen \/ Archive \/ Unarchive
   \/ Snooze \/ Wake \/ Pin \/ Unpin

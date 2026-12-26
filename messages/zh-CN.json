@@ -3989,6 +3989,7 @@
   "bot_pause": "暂停项目",
   "bot_resume": "恢复项目",
   "bot_paused_badge": "已暂停",
+  "bot_reports_held": "你发送消息前暂停汇报",
   "bot_paused_hint": "恢复前将暂停自动唤醒、例程和跨项目消息。",
   "bot_pause_failed": "无法更新项目状态：{message}",
   "bot_settings_title": "项目设置",
