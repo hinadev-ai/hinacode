@@ -271,6 +271,31 @@ describe("makeAcpProvider", () => {
     }).pipe(Effect.scoped),
   )
 
+  it.live("repeats changed and removed instructions after a turn the user stopped", () =>
+    Effect.gen(function* () {
+      const { provider: make, received } = setup()
+      const provider = yield* make
+      const project = (folders: string) => `<project>\nFolders: ${folders}\n</project>`
+      const before = `<hinacode>\nBe brief.\n</hinacode>\n\n<devices>\nTap.\n</devices>\n\n${project("web")}`
+      const after = `<hinacode>\nBe brief.\n</hinacode>\n\n${project("web, api")}`
+      const resumed = (prompt: string) => input({ prompt, instructions: after, resumeSessionId: "ses_1" })
+      yield* runToEnd(provider, input({ instructions: before }))
+      const held = yield* startTurn(provider, resumed("hold"))
+      yield* held.until((event) => event.type === "tool_call_started")
+      yield* provider.interrupt("t1")
+      yield* Fiber.join(held.fiber)
+      yield* runToEnd(provider, resumed("malformed")).pipe(Effect.flip)
+      yield* runToEnd(provider, resumed("[HinaCode] @thread:w1 ended its turn."))
+      yield* runToEnd(provider, resumed("known"))
+      const told = received()
+        .filter((message) => message.method === "session/prompt")
+        .map((message) => (message.params?.prompt ?? []).slice(0, -1).map(({ text }) => text))
+      const everything = [instructionsUpdate("<devices>\n</devices>", after)]
+      expect(everything[0]).toContain("<devices>\nNo longer applies.\n</devices>")
+      expect(told).toStrictEqual([[before], [instructionsUpdate(before, after)], everything, everything, []])
+    }).pipe(Effect.scoped),
+  )
+
   it.live("asks before a supervised edit, then finishes the tool call it approved", () =>
     Effect.gen(function* () {
       const { provider: make, received } = setup()

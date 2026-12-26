@@ -23,7 +23,7 @@ import { answerText } from "../../../shared/questions.ts"
 import { registerAgentPid } from "../../services/Ports.ts"
 import { installedBinary } from "../binary.ts"
 import { attachmentContext } from "../elementContext.ts"
-import { instructionsUpdate } from "../instructions.ts"
+import { emptySections, instructionsUpdate } from "../instructions.ts"
 import { AgentError, type AgentProvider, interruptedTurn, tmpEnv } from "../provider.ts"
 import {
   autoAllows,
@@ -556,10 +556,11 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
             "\n\n",
           )
           const isCommand = !isNew && input.prompt.trimStart().startsWith("/")
-          const news = isNew ? instructions : instructionsUpdate(toldInstructions.get(sessionId) ?? "", instructions)
+          const told = toldInstructions.get(sessionId) ?? ""
+          const news = isNew ? instructions : instructionsUpdate(told, instructions)
           const tells = news !== null && !isCommand
           const prompt = tells ? [instructionsBlock(news), ...blocks] : blocks
-          if (tells) toldInstructions.delete(sessionId)
+          if (tells) toldInstructions.set(sessionId, emptySections(`${told}\n\n${instructions}`))
           run.prompting = true
           yield* call(client, "session/prompt", { sessionId, prompt }, PromptResponse, null).pipe(
             Effect.exit,
@@ -571,7 +572,8 @@ export const makeAcpProvider = (config: AcpAgentConfig) =>
             const message = yield* Queue.take(inbox)
             if (message.kind === "prompted") {
               run.prompting = false
-              const isKept = Exit.isSuccess(message.exit) && message.exit.value.stopReason !== "refusal"
+              const reason = Exit.isSuccess(message.exit) ? message.exit.value.stopReason : null
+              const isKept = reason !== null && reason !== "refusal" && reason !== "cancelled"
               if (tells && isKept) toldInstructions.set(sessionId, instructions)
               return yield* finishTurn(mapper, message.exit, details?.contextWindow ?? null, emit)
             }
