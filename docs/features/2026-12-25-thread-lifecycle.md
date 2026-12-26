@@ -176,7 +176,7 @@ One sweep per project, one at a time, a quarter of a second after the change tha
 2. Read the owned threads. Take every one with a reportable stop newer than its `worker_report`.
 3. Save their numbers and lines under one new message id, in one transaction.
 4. Read the rows again and drop every claim whose thread works again, has a newer number, or was stopped or put away. If its machine's list has not been read since HinaCode started, use the line saved with the claim. If the runner holds the thread for a queued message, keep the whole claim and look again a second later. Send one message with one line per thread left. As it stores the message, `steerWhen` checks once more that the project is not on hold and that the coordinator is idle or running, not stopped, limited or waiting. It may be running by then, because the user wrote to it, and the message joins that turn.
-5. Set `sent_at` for the whole claim when the message was stored, or when step 4 left nothing to send. If `steerWhen` declined, leave it empty, and a later sweep tries the same claim again. If one conversation cannot take its report, the others still get theirs, and the sweep runs again after 30 seconds.
+5. Set `sent_at` for the whole claim when the message was stored, or when step 4 left nothing to send. If `steerWhen` declined, leave it empty, and a later sweep tries the same claim again. If one conversation cannot take its report, the others still get theirs, and that one is tried again after 30 seconds. A sweep that fails as a whole also runs again after 30 seconds.
 
 A thread on which Stop was pressed is not reported from the moment of the press, also while it still waits for an answer. Steps 2 and 4 both check `askedBy`.
 
@@ -333,6 +333,7 @@ What a Stop does not record:
 
 - A Stop while the next queued message is picked, or during a file upload, holds the message but is not saved on the thread.
 - A note from the memory guard can start a turn just as a stopped one ends, and that clears the Stop.
+- A message written while a settle or a reset holds the thread, just before the agent opens a turn by itself, does not lift the Stop. It waits in the queue.
 - A second Stop on a resting thread can interrupt the next message.
 - When a Stop cancels a start, `seq` stays as it was. An older client's message that carries that number passes.
 
