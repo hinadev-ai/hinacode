@@ -6,6 +6,7 @@ import { Deferred, Effect, Fiber, Layer, Queue, Stream } from "effect"
 import { SqlClient } from "effect/sql"
 import { type AgentEvent, unlistedModel } from "../../shared/agent.ts"
 import type { PushEvent } from "../../shared/contract.ts"
+import { parseCoordinatorEvent } from "../../shared/coordinatorEvents.ts"
 import { type Thread, MEMORY_FILE, threadAuthor } from "../../shared/domain.ts"
 import { AgentBinaries } from "../agents/binary.ts"
 import { ClaudeProvider } from "../agents/claude/index.ts"
@@ -25,7 +26,7 @@ import { Events, PushBroadcast, WindowPush } from "./Events.ts"
 import { Projects } from "./Projects.ts"
 import { Threads } from "./Threads.ts"
 import { Environments } from "./Environments.ts"
-import { stopToReport } from "./ProjectWorkers.ts"
+import { reportLine, stopToReport } from "./ProjectWorkers.ts"
 
 const base = mkdtempSync(join(tmpdir(), "kk-project-workers-"))
 afterAll(() => rmSync(base, { recursive: true, force: true }))
@@ -846,6 +847,22 @@ describe("ProjectWorkers with another machine", () => {
         expect((yield* Queue.take(delivered)).text).toContain("ended its turn")
       }),
     ))
+})
+
+test("every line of a report is one that the windows and phones read", () => {
+  const stops = ["finished", "failed", "interrupted", "waiting", "limited"] as const
+  const title = 'Say "hi" (on time).\nTwice'
+  const report = stops.flatMap((stop) => [
+    reportLine({ id: `t-${stop}`, title }, stop, undefined),
+    reportLine({ id: `t-${stop}`, title }, stop, "box (old)"),
+  ])
+  expect(parseCoordinatorEvent("bot-worker-1", report.join("\n"))).toMatchObject({
+    kind: "workers",
+    workers: stops.flatMap((stop) => [
+      { threadId: `t-${stop}`, title, machine: null, stop },
+      { threadId: `t-${stop}`, title, machine: "box (old)", stop },
+    ]),
+  })
 })
 
 describe("stopToReport", () => {
