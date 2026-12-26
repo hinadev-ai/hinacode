@@ -36,7 +36,15 @@ const forksSessions = {
   grok: false,
 } satisfies Record<ProviderId, boolean>
 
-const changesBotChat: ReadonlySet<ThreadActionName> = new Set(["rename", "fork", "archive", "delete"])
+const changesBotChat: ReadonlySet<ThreadActionName> = new Set([
+  "pin",
+  "unpin",
+  "rename",
+  "fork",
+  "settle",
+  "archive",
+  "delete",
+])
 
 const reset: ThreadAction = { name: "reset", label: copy("reset_action"), icon: "Refresh", group: 2 }
 

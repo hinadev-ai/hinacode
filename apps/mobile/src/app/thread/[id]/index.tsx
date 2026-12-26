@@ -8,6 +8,7 @@ import { Chat, type ChatHandle } from "@/components/chat"
 import { ConversationOutline } from "@/components/conversation-outline"
 import { FilesPanel } from "@/components/files"
 import { isIOS } from "@/components/glass"
+import { ProjectThreads } from "@/components/project-threads"
 import { PullRequests } from "@/components/pull-requests"
 import { RaceBar } from "@/components/race-bar"
 import { TerminalPanel } from "@/components/terminal"
@@ -22,6 +23,7 @@ import { useThreadConnection, useVmScreenServed } from "@/hooks/use-server"
 import { BAR_TEXT_MAX_SCALE, type Palette, radius, READABLE_WIDTH } from "@/constants/theme"
 import { threadStatusColor, threadStatusLabel } from "@/constants/thread-status"
 import { headerStatus } from "@/lib/header-status"
+import { ActiveContext, useActiveSource } from "@/hooks/use-active"
 import { useNow } from "@/hooks/use-now"
 import { useSplitLayout } from "@/hooks/use-split-layout"
 import { useTheme } from "@/hooks/use-theme"
@@ -83,6 +85,12 @@ export default function ThreadScreen() {
     select("chat")
     chat.current?.jumpTo(messageId)
   }
+
+  const project = useThreads((state) =>
+    state.projects.find(({ id: projectId, kind }) => projectId === thread?.projectId && kind === "bot"),
+  )
+
+  const threadsActive = useActiveSource(useIsFocused() && tab === "threads")
 
   const title = useThreadTitle(thread, copy("mobile_notify_untitled"))
 
@@ -165,6 +173,13 @@ export default function ThreadScreen() {
             <TabPanel shown={tab === "chat"} readable>
               <Chat ref={chat} thread={thread} active={tab === "chat"} focusMessageId={message} focusQuery={query} />
             </TabPanel>
+            {thread !== undefined && project !== undefined && opened.has("threads") && (
+              <TabPanel shown={tab === "threads"} readable>
+                <ActiveContext value={threadsActive}>
+                  <ProjectThreads project={project} conversation={thread} />
+                </ActiveContext>
+              </TabPanel>
+            )}
             {opened.has("files") && (
               <TabPanel shown={tab === "files"} readable>
                 <FilesPanel thread={thread} />
@@ -184,7 +199,7 @@ export default function ThreadScreen() {
           </View>
         </KeyboardAvoidingView>
       )}
-      {thread !== undefined && <ThreadControlBar tab={tab} onSelect={select} />}
+      {thread !== undefined && <ThreadControlBar tab={tab} inProject={project !== undefined} onSelect={select} />}
       {thread !== undefined && (
         <ConversationOutline
           thread={thread}

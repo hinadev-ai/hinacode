@@ -194,13 +194,18 @@ export const settledThreads = (threads: readonly Thread[]) => {
 export const archivedThreads = (threads: readonly Thread[]) =>
   threads.filter((thread) => thread.status === "archived").sort(newestFirst)
 
-export function matchThreads(threads: readonly Thread[], projects: readonly Project[], query: string) {
+export function matchThreads(
+  threads: readonly Thread[],
+  projects: readonly Project[],
+  query: string,
+  places: ReadonlyMap<string, Project> = new Map(),
+) {
   const words = query.toLowerCase().split(/\s+/).filter((word) => word !== "")
   if (words.length === 0) return []
   const projectNames = new Map(projects.map((project) => [project.id, project.name.toLowerCase()]))
   return threads
     .filter((thread) => {
-      const haystack = `${thread.title.toLowerCase()} ${projectNames.get(thread.projectId) ?? ""}`
+      const haystack = `${thread.title.toLowerCase()} ${projectNames.get(thread.projectId) ?? ""} ${places.get(thread.id)?.name.toLowerCase() ?? ""}`
       return words.every((word) => haystack.includes(word))
     })
     .sort((a, b) => Number(a.status === "archived") - Number(b.status === "archived") || newestFirst(a, b))

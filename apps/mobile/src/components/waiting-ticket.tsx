@@ -4,11 +4,13 @@ import { type ReactNode, useState } from "react"
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native"
 import { Icon } from "@/components/icon"
 import { Rotate, Spinner } from "@/components/motion"
+import { ProjectIcon } from "@/components/project-icon"
 import { ApprovalCard, CardShell, QuestionRequestCard, useAction } from "@/components/request-cards"
 import { Button, IconButton } from "@/components/ui"
 import { BAR_TEXT_MAX_SCALE, HIT, mono, radius, subheading } from "@/constants/theme"
 import { useMentionNames } from "@/hooks/use-mention-names"
 import { useNow } from "@/hooks/use-now"
+import { useProjectOfThread } from "@/hooks/use-project-of-thread"
 import { useTheme } from "@/hooks/use-theme"
 import { useWatchedHistory } from "@/hooks/use-watched-history"
 import { answerPress } from "@/lib/answer-press"
@@ -17,6 +19,7 @@ import { copy } from "@/lib/copy"
 import { type OpenRequest, openRequests } from "@/lib/home-summary"
 import { plainMentions } from "@/lib/mentions"
 import { openThread } from "@/lib/navigation"
+import { placeLabel } from "@/lib/project-threads"
 import { relativeTime } from "@/lib/relative-time"
 import type { RowReason } from "@/lib/row-reason"
 import { answeredInThread, type CardText, cardText, questionText, quickQuestion } from "@/lib/waiting-card"
@@ -307,16 +310,25 @@ function TicketHeader({
   const now = useNow()
   const large = useWindowDimensions().fontScale > BAR_TEXT_MAX_SCALE
   const project = useThreads((state) => state.projects.find((candidate) => candidate.id === thread.projectId)?.name)
+  const owner = useProjectOfThread(thread)
   const branch = useThreadBranchName(thread)
   const title = thread.title || copy("mobile_home_untitled")
   const age = relativeTime(thread.updatedAt, now)
   return (
     <View>
+      {owner !== undefined && (
+        <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={styles.owner}>
+          <ProjectIcon projectId={owner.id} kind={owner.kind} size={12} />
+          <Text numberOfLines={1} style={[styles.ownerName, { color: theme.textMuted }]}>
+            {placeLabel(thread, owner, undefined)}
+          </Text>
+        </View>
+      )}
       <View style={styles.headerRow}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={copy("mobile_home_open_ticket", { title })}
-          accessibilityHint={[project, branch, age].filter((part) => part !== undefined).join(", ")}
+          accessibilityHint={[placeLabel(thread, owner, project), branch, age].filter((part) => part !== undefined).join(", ")}
           onPress={() => openThread(thread.id)}
           style={({ pressed }) => [styles.header, pressed && styles.pressed]}
         >
@@ -399,6 +411,8 @@ const styles = StyleSheet.create({
   tear: { height: TEAR_DOT, flexDirection: "row", justifyContent: "space-between", marginTop: 6, overflow: "hidden" },
   tearDot: { width: TEAR_DOT, height: TEAR_DOT, borderRadius: radius.full },
   body: { marginHorizontal: CARD_INSET },
+  owner: { flexDirection: "row", alignItems: "center", gap: 4, marginHorizontal: CARD_INSET, marginTop: 10, marginBottom: -6 },
+  ownerName: { flexShrink: 1, fontSize: 12, lineHeight: 18 },
   text: { fontSize: 14, lineHeight: 19 },
   code: { fontFamily: mono, fontSize: 13 },
   measure: { position: "absolute", left: 0, right: 0, opacity: 0 },
