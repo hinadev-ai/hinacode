@@ -83,7 +83,13 @@ export function ProjectDialog({
             {project ? m.project_edit_description({ project: project.name }) : m.project_dialog_description()}
           </DialogDescription>
         </DialogHeader>
-        <ProjectForm project={project} initialEnvironment={environment} source={source} onSaved={onSaved} />
+        <ProjectForm
+          key={project?.id}
+          project={project}
+          initialEnvironment={environment}
+          source={source}
+          onSaved={onSaved}
+        />
       </DialogContent>
     </Dialog>
   )
@@ -106,10 +112,13 @@ interface ProjectFormProps {
   readonly onSaved: (project: Project) => void
 }
 
+const scriptOf = (text: string | null) => text?.trim() || null
+
 function ProjectForm({ project, initialEnvironment, source: initial, onSaved }: ProjectFormProps) {
   const createProject = useAtomSet(createProjectAtom, { mode: "promise" })
   const cloneProject = useAtomSet(cloneProjectAtom, { mode: "promise" })
   const updateProject = useAtomSet(updateProjectAtom, { mode: "promise" })
+  const [opened] = useState(project)
   const [rootPath, setRootPath] = useState(project?.rootPath ?? initial?.rootPath ?? "")
   const [typedName, setTypedName] = useState<string | null>(project?.name ?? initial?.name ?? null)
   const name = typedName ?? suggestProjectName(rootPath)
@@ -166,15 +175,15 @@ function ProjectForm({ project, initialEnvironment, source: initial, onSaved }: 
   }
 
   const [error, submit, isPending] = useActionState(async (_: string | null, form: FormData) => {
-    const setupScript = String(form.get("setupScript") ?? "").trim() || null
+    const setupScript = scriptOf(String(form.get("setupScript") ?? ""))
     const save = () => {
-      if (project)
+      if (opened)
         return updateProject({
-          id: project.id,
-          name: name.trim(),
-          rootPath: rootPath.trim(),
-          setupScript,
-          linearReview,
+          id: opened.id,
+          ...(name.trim() !== opened.name && { name: name.trim() }),
+          ...(rootPath.trim() !== opened.rootPath && { rootPath: rootPath.trim() }),
+          ...(setupScript !== scriptOf(opened.setupScript) && { setupScript }),
+          ...(linearReview !== opened.linearReview && { linearReview }),
         })
       if (repository) return clone(repository, setupScript)
       return createProject({
@@ -264,7 +273,7 @@ function ProjectForm({ project, initialEnvironment, source: initial, onSaved }: 
             id="project-setup"
             name="setupScript"
             rows={4}
-            defaultValue={project?.setupScript ?? ""}
+            defaultValue={opened?.setupScript ?? ""}
             className="font-mono text-xs"
             placeholder={m.project_setup_placeholder()}
             spellCheck={false}
