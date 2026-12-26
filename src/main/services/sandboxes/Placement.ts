@@ -215,4 +215,13 @@ export const make = (availableMemory: Effect.Effect<number>) =>
     return Placement.of({ decide, lowMemoryHere, lowMemoryAtSend, place })
   })
 
+export const lowMemoryAtFirstTurn = (threadId: string) =>
+  Effect.map(Effect.context<Placement | Threads>(), (services) =>
+    Effect.gen(function* () {
+      const thread = yield* Threads.use((threads) => threads.get(threadId))
+      if (thread.sideOf !== null || (yield* Threads.use((threads) => threads.started(threadId)))) return null
+      return yield* Placement.use((placement) => placement.lowMemoryAtSend(thread))
+    }).pipe(Effect.provideContext(services)),
+  )
+
 export const layer = Layer.effect(Placement, make(readAvailableMemory))

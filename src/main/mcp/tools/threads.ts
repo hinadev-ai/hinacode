@@ -23,7 +23,7 @@ import { Events } from "../../services/Events.ts"
 import { Messages } from "../../services/Messages.ts"
 import { Projects } from "../../services/Projects.ts"
 import { PullRequests } from "../../services/PullRequests.ts"
-import { Placement } from "../../services/sandboxes/Placement.ts"
+import { lowMemoryAtFirstTurn, Placement } from "../../services/sandboxes/Placement.ts"
 import { NO_GITHUB_ORIGIN, Sandboxes } from "../../services/sandboxes/Sandboxes.ts"
 import { Search } from "../../services/Search.ts"
 import { Settle } from "../../services/Settle.ts"
@@ -349,6 +349,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
     const peers = yield* Peers
     const sandboxes = yield* Sandboxes
     const placement = yield* Placement
+    const startServices = yield* Effect.context<Placement | Threads>()
     const fs = yield* FileSystem.FileSystem
     const { identity } = yield* RemoteAccess
 
@@ -929,9 +930,10 @@ export const threadToolsLayer = ThreadTools.toLayer(
               ? threads.update(patch).pipe(Effect.tap((thread) => events.publish({ type: "thread.updated", thread })))
               : peers.ask("threads.update", patch)
           }
+          const lowMemory = yield* Effect.provide(lowMemoryAtFirstTurn(targetId), startServices)
           if (mode === "queue") {
             yield* here
-              ? runner.queue(targetId, prompt, [], { fromUser: true })
+              ? runner.queue(targetId, prompt, [], { fromUser: true, lowMemory })
               : peers.ask("threads.queue", {
                   threadId: targetId,
                   text: prompt,
@@ -940,7 +942,7 @@ export const threadToolsLayer = ThreadTools.toLayer(
             return `Queued message on thread ${targetId}.`
           }
           yield* here
-            ? runner.steer(targetId, prompt, [])
+            ? runner.steer(targetId, prompt, [], { lowMemory })
             : peers.ask("threads.steer", {
                 threadId: targetId,
                 text: prompt,
