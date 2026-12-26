@@ -79,13 +79,17 @@ export const nextStop = (before: Stoppable, change: StopChange, now: number): La
   const wasBusy = isThreadBusy(before.status)
   const pressed = pressOf(wasBusy || change.startsItself ? last : null)
 
-  if (change.status === "running")
+  if (change.status === "running") {
+    const askedAt = pressed.askedAt ?? last?.seq ?? 0
+    const opensStopped = !wasBusy && pressed.askedBy !== null
     return {
-      seq: Math.max(last?.seq ?? 0, change.startsItself && !wasBusy ? (pressed.askedAt ?? -1) + 1 : 0),
+      seq: opensStopped ? Math.max(last?.seq ?? 0, askedAt + 1) : (last?.seq ?? 0),
       reason: null,
       ...pressed,
+      ...(opensStopped && { askedAt }),
       ...withFailures(last?.reason === "finished" ? 0 : (last?.failures ?? 0)),
     }
+  }
   if (change.status === "awaiting_approval")
     return before.status === "awaiting_approval"
       ? last

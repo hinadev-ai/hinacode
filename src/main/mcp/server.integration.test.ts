@@ -2344,7 +2344,7 @@ layer(testLayer)("bot workers", (it) => {
     }),
   )
 
-  it.effect("userAsked counts again once the agent opened a turn by itself after the Stop, and lifts it", () =>
+  it.effect("userAsked counts again once the agent opened a turn by itself after the Stop", () =>
     Effect.gen(function* () {
       const threads = yield* Threads
       const runner = yield* AgentRunner

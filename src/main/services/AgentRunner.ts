@@ -21,7 +21,7 @@ import {
   Stream,
 } from "effect"
 import { SqlClient } from "effect/sql"
-import { isStopped, senderMayNotStart } from "../../shared/threadLifecycle.ts"
+import { claimHolds, isStopped, senderMayNotStart } from "../../shared/threadLifecycle.ts"
 import { isPeerMessageId, parsePeerMessage, peerMessageSender } from "../../shared/peerMessage.ts"
 import { type RpcResponse, type TranscriptPush, transcriptThreadId } from "../../shared/contract.ts"
 import type {
@@ -1817,7 +1817,15 @@ const make = Effect.gen(function* () {
       const { threadId, text, attachments, when, messageId = randomUUID(), beforeStart, priority = "now" } = input
       if (resetting.has(threadId)) return Effect.andThen(afterReset(threadId), steerWhen({ ...input, messageId }))
       if (input.fromUser)
-        return Effect.andThen(liftStop(threadId), steerWhen({ ...input, messageId, fromUser: undefined }))
+        return Effect.andThen(
+          liftStop(threadId),
+          steerWhen({
+            ...input,
+            messageId,
+            fromUser: undefined,
+            orQueue: input.orQueue || wakingThreads.has(threadId),
+          }),
+        )
       const turn = activeTurns.get(threadId)
       if (turn === undefined && !input.orQueue)
         return sendWhen(threadId, text, attachments, { messageId, beforeStart }, when)
@@ -1995,7 +2003,7 @@ const make = Effect.gen(function* () {
           message: `An agent planned this message, but ${why}.`,
         })
       }
-      if (message.by === undefined) yield* liftStop(threadId)
+      if (message.by === undefined || claimHolds(thread, message.by)) yield* liftStop(threadId)
       if (thread.status === "archived") {
         thread = yield* threads.unarchive(threadId)
         yield* push.publish({ type: "thread.updated", thread })

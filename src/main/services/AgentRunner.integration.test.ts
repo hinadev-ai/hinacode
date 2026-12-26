@@ -20,6 +20,7 @@ import type {
 import { RpcMethods, type TranscriptPush } from "../../shared/contract.ts"
 import { persistence } from "./errors.ts"
 import { defaultSettings, type Message, type Settings as SettingsValue, type Thread } from "../../shared/domain.ts"
+import { askedBy } from "../../shared/threadLifecycle.ts"
 import { ClaudeProvider, makeClaudeHarness } from "../agents/claude/index.ts"
 import { CodexProvider } from "../agents/codex/index.ts"
 import { DOCUMENT_COMMAND, expandDocumentCommand } from "../agents/document.ts"
@@ -1887,9 +1888,11 @@ it("stops only the background work that ran when Stop was pressed", async () => 
 })
 
 it.each([
-  { outcome: "runs it afterwards", stopsAgain: false, ran: 3 },
-  { outcome: "holds it when the user presses Stop again", stopsAgain: true, ran: 2 },
-])("a message the user writes while the agent opens a turn by itself: $outcome", async ({ stopsAgain, ran }) => {
+  { outcome: "runs it afterwards", stopsAgain: false, steers: false, ran: 3 },
+  { outcome: "runs it afterwards when it was steered", stopsAgain: false, steers: true, ran: 3 },
+  { outcome: "holds it when the user presses Stop again", stopsAgain: true, steers: false, ran: 2 },
+])("a message the user writes while the agent opens a turn by itself: $outcome", async (variant) => {
+  const { stopsAgain, steers, ran } = variant
   await withPreparingThread(async ({ runner, threads, thread, release, turns, wake, pauseNextInsert }) => {
     release()
     const reads = (expected: object) =>
@@ -1906,7 +1909,11 @@ it.each([
     const queued = Promise.withResolvers<void>()
     void wake("claude", "claude-session-1", [{ type: "turn_completed" }], queued.promise)
     await opening.reached
-    const writing = Effect.runPromise(runner.queue(thread.id, "accepted input", [], { fromUser: true }))
+    const writing = Effect.runPromise(
+      steers
+        ? runner.steer(thread.id, "accepted input", [])
+        : Effect.asVoid(runner.queue(thread.id, "accepted input", [], { fromUser: true })),
+    )
     await Effect.runPromise(Effect.sleep("20 millis"))
     if (stopsAgain) await Effect.runPromise(runner.interrupt(thread.id))
     opening.resume()
@@ -1949,7 +1956,10 @@ it("holds the queue through a turn the agent opens after Stop, and lifts the Sto
   })
 })
 
-it("sends the user's scheduled message that comes due in a turn the agent opened after Stop", async () => {
+it.each([
+  { whose: "the user's", by: undefined },
+  { whose: "an agent's userAsked", by: askedBy("boss", Date.parse("2999-01-01")) },
+])("sends $whose scheduled message that comes due in a turn the agent opened after Stop", async ({ by }) => {
   await withPreparingThread(async ({ runner, threads, thread, release, turns, wake }) => {
     release()
     const reads = (expected: object) =>
@@ -1960,7 +1970,7 @@ it("sends the user's scheduled message that comes due in a turn the agent opened
     void wake("claude", "claude-session-1")
     await reads({ status: "running", lastStop: { askedBy: "user" } })
     await Effect.runPromise(
-      runner.schedule({ threadId: thread.id, text: "accepted input", attachments: [], sendAt: overdue }),
+      runner.schedule({ threadId: thread.id, text: "accepted input", attachments: [], sendAt: overdue, by }),
     )
     await Effect.runPromise(runner.sendDueSchedules)
     await reads({ scheduled: [], queue: [{ text: "accepted input" }], lastStop: { askedBy: null } })

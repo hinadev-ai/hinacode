@@ -166,6 +166,15 @@ test("the number of a Stop identifies it once the pressed turn has ended", () =>
     lastStop: nextStop(beforeStart, { status: "running", startsItself: true }, NOW),
   }
   expect(userWroteAfterStop(ownAfterwards, 8)).toBe(true)
+
+  const withoutPressTime = { ...ended, lastStop: { seq: 5, reason: "stopped", askedBy: "user" } as const }
+  const ownWithout = {
+    ...withoutPressTime,
+    status: "running" as const,
+    lastStop: nextStop(withoutPressTime, { status: "running", startsItself: true }, NOW),
+  }
+  expect([5, ownWithout.lastStop!.seq, 4].map((seen) => stoppedSince(ownWithout, seen))).toEqual([false, false, true])
+  expect(userWroteAfterStop(ownWithout, 8)).toBe(true)
 })
 
 test("a press of Stop keeps its own time until the user's next turn", () => {

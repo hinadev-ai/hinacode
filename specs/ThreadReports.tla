@@ -103,8 +103,8 @@ StartTurn(w) ==
 StartsItself(w) ==
   /\ Runs(w) /\ ~Busy(row[w]) /\ turns[w] < MaxTurns
   /\ turns' = [turns EXCEPT ![w] = @ + 1]
-  /\ Put(w, [row[w] EXCEPT !.status = "running", !.stop = "none", !.settled = FALSE, !.cut = 0,
-                           !.seq = IF row[w].asked THEN @ + 1 ELSE @])
+  /\ \E step \in IF row[w].asked THEN {0, 1} ELSE {0} :
+       Put(w, [row[w] EXCEPT !.status = "running", !.stop = "none", !.settled = FALSE, !.cut = 0, !.seq = @ + step])
   /\ ThreadOnly
 
 Finish(w) ==
