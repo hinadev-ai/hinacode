@@ -520,7 +520,11 @@ export const projectToolsLayer = ProjectTools.toLayer(
             const project =
               added.length === 0
                 ? current
-                : yield* projects.update({ id: current.id, folderIds: [...current.folderIds, ...added] })
+                : yield* projects.update({
+                    id: current.id,
+                    folderIds: [...current.folderIds, ...added],
+                    seenFolderIds: current.folderIds,
+                  })
             return JSON.stringify(listedProject(project, byId))
           }).pipe(Effect.uninterruptible, writing.withPermits(1))
         }).pipe(Effect.mapError((error) => ({ message: error.message }))),

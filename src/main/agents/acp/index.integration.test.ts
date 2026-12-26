@@ -9,6 +9,7 @@ import type { AgentEvent, RunTurnInput } from "../../../shared/agent.ts"
 import { agentPidsOf } from "../../services/Ports.ts"
 import { grokDialect } from "../grok/dialect.ts"
 import type { AcpDialect } from "./dialect.ts"
+import { instructionsUpdate } from "../instructions.ts"
 import { makeAcpProvider } from "./index.ts"
 
 const FAKE_AGENT = join(import.meta.dirname, "fakeAgent.ts")
@@ -211,6 +212,90 @@ describe("makeAcpProvider", () => {
     }).pipe(Effect.scoped),
   )
 
+  it.live("tells an existing session what changed in its instructions", () =>
+    Effect.gen(function* () {
+      const { provider: make, received } = setup()
+      const instructions = (folders: string) =>
+        `<hinacode>\nBe brief.\n</hinacode>\n\n<project>\nFolders: ${folders}\n</project>`
+      const resumed = (prompt: string, folders: string) =>
+        input({ prompt, instructions: instructions(folders), resumeSessionId: "ses_1" })
+      const instructionsBlock = (text: string | null) =>
+        text === null ? [] : [{ type: "text", text, annotations: { audience: ["assistant"] } }]
+      const sent = () =>
+        received()
+          .filter((message) => message.method === "session/prompt")
+          .map((message) => message.params?.prompt)
+
+      const provider = yield* make
+      yield* runToEnd(provider, input({ instructions: instructions("web") }))
+      yield* runToEnd(provider, resumed("same", "web"))
+      yield* runToEnd(provider, resumed("/review", "web, api"))
+      yield* runToEnd(provider, resumed("changed", "web, api"))
+      yield* runToEnd(provider, resumed("same again", "web, api"))
+      const restarted = yield* make
+      yield* runToEnd(restarted, resumed("after a restart", "web, api"))
+
+      const update = (seen: string) => instructionsUpdate(seen, instructions("web, api"))
+      expect(update(instructions("web"))).not.toContain("Be brief.")
+      expect(sent()).toStrictEqual([
+        [...instructionsBlock(instructions("web")), { type: "text", text: "hello" }],
+        [{ type: "text", text: "same" }],
+        [{ type: "text", text: "/review" }],
+        [...instructionsBlock(update(instructions("web"))), { type: "text", text: "changed" }],
+        [{ type: "text", text: "same again" }],
+        [...instructionsBlock(update("")), { type: "text", text: "after a restart" }],
+      ])
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("repeats all instructions, the dialect's too, until a prompt an agent keeps", () =>
+    Effect.gen(function* () {
+      const { provider: make, received } = setup({ FAKE_ACP_DIALECT: "grok" }, undefined, grokDialect)
+      const provider = yield* make
+      const project = (folders: string) => `<project>\nFolders: ${folders}\n</project>`
+      const resumed = (prompt: string, folders = "web") =>
+        input({ prompt, instructions: project(folders), resumeSessionId: "ses_old" })
+      yield* runToEnd(provider, resumed("malformed")).pipe(Effect.flip)
+      yield* runToEnd(provider, resumed("refuse"))
+      yield* runToEnd(provider, resumed("kept"))
+      yield* runToEnd(provider, resumed("known"))
+      yield* runToEnd(provider, resumed("malformed", "web, api")).pipe(Effect.flip)
+      yield* runToEnd(provider, resumed("changed back"))
+      const told = received()
+        .filter((message) => message.method === "session/prompt")
+        .map((message) => (message.params?.prompt ?? []).slice(0, -1).map(({ text }) => text))
+      const everything = [instructionsUpdate("", `${project("web")}\n\n${grokDialect.instructions}`)]
+      const changed = [instructionsUpdate(project("web"), project("web, api"))]
+      expect(everything[0]).toContain("Background commands")
+      expect(told).toStrictEqual([everything, everything, everything, [], changed, everything])
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("repeats changed and removed instructions after a turn the user stopped", () =>
+    Effect.gen(function* () {
+      const { provider: make, received } = setup()
+      const provider = yield* make
+      const project = (folders: string) => `<project>\nFolders: ${folders}\n</project>`
+      const before = `<hinacode>\nBe brief.\n</hinacode>\n\n<devices>\nTap.\n</devices>\n\n${project("web")}`
+      const after = `<hinacode>\nBe brief.\n</hinacode>\n\n${project("web, api")}`
+      const resumed = (prompt: string) => input({ prompt, instructions: after, resumeSessionId: "ses_1" })
+      yield* runToEnd(provider, input({ instructions: before }))
+      const held = yield* startTurn(provider, resumed("hold"))
+      yield* held.until((event) => event.type === "tool_call_started")
+      yield* provider.interrupt("t1")
+      yield* Fiber.join(held.fiber)
+      yield* runToEnd(provider, resumed("malformed")).pipe(Effect.flip)
+      yield* runToEnd(provider, resumed("[HinaCode] @thread:w1 ended its turn."))
+      yield* runToEnd(provider, resumed("known"))
+      const told = received()
+        .filter((message) => message.method === "session/prompt")
+        .map((message) => (message.params?.prompt ?? []).slice(0, -1).map(({ text }) => text))
+      const everything = [instructionsUpdate("<devices>\n</devices>", after)]
+      expect(everything[0]).toContain("<devices>\nNo longer applies.\n</devices>")
+      expect(told).toStrictEqual([[before], [instructionsUpdate(before, after)], everything, everything, []])
+    }).pipe(Effect.scoped),
+  )
+
   it.live("asks before a supervised edit, then finishes the tool call it approved", () =>
     Effect.gen(function* () {
       const { provider: make, received } = setup()
@@ -336,7 +421,14 @@ describe("makeAcpProvider", () => {
         value: "fake/other",
       })
       const prompt = received().find((message) => message.method === "session/prompt")?.params?.prompt
-      expect(prompt).toStrictEqual([{ type: "text", text: "hello" }])
+      expect(prompt).toStrictEqual([
+        {
+          type: "text",
+          text: instructionsUpdate("", "You run inside HinaCode."),
+          annotations: { audience: ["assistant"] },
+        },
+        { type: "text", text: "hello" },
+      ])
     }).pipe(Effect.scoped),
   )
 

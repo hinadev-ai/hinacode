@@ -146,7 +146,7 @@ function BotFolders({ bot, folders }: { bot: Project; folders: ReadonlyArray<Pro
 
   const link = async (folderIds: ReadonlyArray<string>) => {
     try {
-      await updateProject({ id: bot.id, folderIds })
+      await updateProject({ id: bot.id, folderIds, seenFolderIds: bot.folderIds })
     } catch (cause) {
       toast.error(m.bot_folders_failed({ message: errorMessage(cause) }))
     }

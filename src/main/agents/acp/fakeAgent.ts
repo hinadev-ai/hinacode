@@ -294,6 +294,7 @@ const prompt = async (message: Message) => {
     await runTool(sessionId)
     return send({ id: message.id, result: { stopReason: "cancelled" } })
   }
+  if (text === "refuse") return send({ id: message.id, result: { stopReason: "refusal" } })
   if (text === "malformed") return send({ id: message.id, result: { stopReason: 42 } })
   if (text === "tmp") {
     const { TMPDIR, TMP, TEMP } = process.env

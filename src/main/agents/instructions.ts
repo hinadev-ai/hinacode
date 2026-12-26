@@ -197,6 +197,9 @@ const sections = (instructions: string) =>
 export const withoutEnvironment = (instructions: string) =>
   instructions.replace(SECTION, (section, tag) => (tag === "environment" ? "" : section))
 
+export const emptySections = (instructions: string) =>
+  [...sections(instructions).keys()].map((tag) => `<${tag}>\n</${tag}>`).join("\n\n")
+
 export const instructionsUpdate = (seen: string, current: string): string | null => {
   if (seen === current) return null
   const before = sections(seen)

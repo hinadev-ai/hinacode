@@ -2931,7 +2931,9 @@ layer(testLayer)("bot workers", (it) => {
       yield* answerAs(request.id, "allow")
       const result = yield* Fiber.join(call)
       expect(result.isError).toBe(false)
-      expect(JSON.parse(result.text)).toMatchObject({ id: bot.projectId, folders: [{ id: first }, { id: added }] })
+      const { id, folders } = JSON.parse(result.text)
+      expect(id).toBe(bot.projectId)
+      expect(folders.map((folder: { id: string }) => folder.id).toSorted()).toEqual([first, added].toSorted())
       expect(yield* linkedTo(bot.projectId)).toEqual([first, added].toSorted())
       expect(pushes).toContainEqual({ type: "projects.changed" })
 

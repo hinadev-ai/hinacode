@@ -57,6 +57,7 @@ interface UpdateProject {
   readonly linearReview?: boolean | undefined
   readonly actions?: ReadonlyArray<ProjectAction> | undefined
   readonly folderIds?: ReadonlyArray<string> | undefined
+  readonly seenFolderIds?: ReadonlyArray<string> | undefined
   readonly paused?: boolean | undefined
   readonly peerMessages?: boolean | undefined
   readonly placement?: ProjectPlacement | null | undefined
@@ -218,12 +219,16 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.catchTag("PlatformError", (error) => Effect.fail(rootError(rootPath)(error))))
 
   const linkFolders = (projectId: string, folders: ReadonlyArray<string>) =>
-    sql`DELETE FROM project_folder WHERE project_id = ${projectId}`.pipe(
-      Effect.andThen(
-        sql`INSERT INTO project_folder (project_id, folder_id)
-          SELECT ${projectId}, id FROM project WHERE kind = 'folder' AND ${sql.in("id", folders)}`,
-      ),
+    sql`INSERT OR IGNORE INTO project_folder (project_id, folder_id)
+      SELECT ${projectId}, id FROM project WHERE kind = 'folder' AND ${sql.in("id", folders)}`
+
+  const changeFolders = (projectId: string, seen: ReadonlyArray<string>, wanted: ReadonlyArray<string>) => {
+    const removed = seen.filter((id) => !wanted.includes(id))
+    const added = wanted.filter((id) => !seen.includes(id))
+    return sql`DELETE FROM project_folder WHERE project_id = ${projectId} AND ${sql.in("folder_id", removed)}`.pipe(
+      Effect.andThen(linkFolders(projectId, added)),
     )
+  }
 
   const insert = (
     input: CreateProject,
@@ -367,23 +372,18 @@ const make = Effect.gen(function* () {
       return yield* findChats(undefined).pipe(Effect.mapError(persistence("projects.ensureChats")))
     })
 
-  const update = (input: UpdateProject) =>
+  const write = (input: UpdateProject, newRoot: string | undefined) =>
     Effect.gen(function* () {
       const current = yield* get(input.id)
-      if (current.kind === "bot" && input.name !== undefined && !Schema.is(BotName)(input.name))
-        return yield* new BotNameInvalidError({ name: input.name })
-      const rootPath = input.rootPath === undefined ? current.rootPath : yield* resolveRoot(input.rootPath)
-      if (rootPath !== current.rootPath) yield* ensureDirectory(rootPath)
       const now = yield* nowIso
       const isBot = current.kind === "bot"
       const next: Project = {
         ...current,
         name: input.name ?? current.name,
-        rootPath,
+        rootPath: newRoot ?? current.rootPath,
         setupScript: input.setupScript === undefined ? current.setupScript : input.setupScript,
         linearReview: input.linearReview ?? current.linearReview,
         actions: input.actions ?? current.actions,
-        folderIds: current.kind === "bot" ? (input.folderIds ?? current.folderIds) : [],
         paused: current.kind === "bot" ? (input.paused ?? current.paused ?? false) : false,
         peerMessages: isBot && (input.peerMessages ?? current.peerMessages ?? false),
         placement:
@@ -410,15 +410,30 @@ const make = Effect.gen(function* () {
             thread_model = ${next.threadModel === null ? null : JSON.stringify(next.threadModel)},
             archived_at = ${next.archivedAt ?? null}, icon = ${next.icon ?? null}, updated_at = ${next.updatedAt}
         WHERE id = ${next.id}
-      `.pipe(
-        Effect.andThen(linkFolders(next.id, next.folderIds)),
+      `
+      if (isBot && input.folderIds !== undefined) {
+        yield* changeFolders(current.id, input.seenFolderIds ?? current.folderIds, input.folderIds)
+      }
+      return yield* get(current.id)
+    })
+
+  const update = (input: UpdateProject) =>
+    Effect.gen(function* () {
+      const before = yield* get(input.id)
+      if (before.kind === "bot" && input.name !== undefined && !Schema.is(BotName)(input.name))
+        return yield* new BotNameInvalidError({ name: input.name })
+      const newRoot = input.rootPath === undefined ? undefined : yield* resolveRoot(input.rootPath)
+      if (newRoot !== undefined && newRoot !== before.rootPath) yield* ensureDirectory(newRoot)
+      const saved = yield* write(input, newRoot).pipe(
         sql.withTransaction,
-        Effect.mapError(mapWriteError("projects.update", next.rootPath)),
+        Effect.catchTag("SqlError", (error) =>
+          Effect.fail(mapWriteError("projects.update", newRoot ?? before.rootPath)(error)),
+        ),
       )
-      yield* Cache.invalidate(repositories, current.rootPath)
-      yield* Cache.invalidate(repositories, next.rootPath)
+      yield* Cache.invalidate(repositories, before.rootPath)
+      yield* Cache.invalidate(repositories, saved.rootPath)
       yield* events.publish({ type: "projects.changed" })
-      return next
+      return saved
     })
 
   const exchangeMessages = (senderId: string, receiverId: string) =>
