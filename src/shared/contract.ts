@@ -1014,6 +1014,7 @@ export const RpcMethods = {
       text: Schema.String,
       attachments: Schema.optional(Schema.Array(Attachment)),
       by: Schema.optional(Schema.String),
+      queuedId: Schema.optional(Schema.String),
     }),
     Schema.Void,
   ),
