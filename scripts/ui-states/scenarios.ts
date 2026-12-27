@@ -408,6 +408,15 @@ const pullRequestScenarios: ReadonlyArray<Scenario> = [
   },
 ]
 
+const sidebarScenarios: ReadonlyArray<Scenario> = [
+  {
+    name: "sidebar-running-pull-requests",
+    overrides: {
+      "pullRequests.all": { result: pullRequestLinks.slice(0, 2).map((link) => ({ ...link, threadId: "decoy-0" })) },
+    },
+  },
+]
+
 export const baseOverrides = world
 export const cloudBaseOverrides = connectedClouds
 
@@ -417,6 +426,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...browserScenarios,
   ...vmScenarios,
   ...pullRequestScenarios,
+  ...sidebarScenarios,
 ]
 
 export const decoyThreads: ReadonlyArray<{ readonly title: string; readonly status: "idle" | "running" }> = [
