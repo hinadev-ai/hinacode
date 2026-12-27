@@ -8,15 +8,14 @@ Feature: Focus after a shortcut overlay closes
     When I open the thread "Add palette" from the sidebar
     And I open and close the machine resources popover
 
-  Scenario: Escape returns focus to the message box it came from
+  Scenario: Escape focuses the message box when nothing had focus and returns focus to it when it did
+    When nothing has focus
+    And I press "ControlOrMeta+p"
+    And I press "Escape"
+    Then the palette is closed
+    And the message box is focused
     When I click the message box
     And I press "ControlOrMeta+p"
     And I press "Escape"
     Then the palette is closed
     And the message box is focused
-
-  Scenario: Escape focuses the message box when nothing had focus
-    When nothing has focus
-    And I press "ControlOrMeta+p"
-    And I press "Escape"
-    Then the message box is focused
