@@ -11,9 +11,15 @@ const AUTO_OPEN_LINES = 300
 
 export type ChangedFile = Changes["files"][number]
 
+interface EditTarget {
+  readonly kind: "edit"
+  readonly commentId: string
+  readonly savedBody: string
+}
+
 export interface CommentForm {
   readonly id: string
-  readonly target: ({ readonly kind: "new" } & LineSelection) | { readonly kind: "edit"; readonly commentId: string }
+  readonly target: ({ readonly kind: "new" } & LineSelection) | EditTarget
   readonly held: { readonly file: ChangedFile; readonly patch: string }
 }
 
@@ -80,7 +86,8 @@ export const useChanges = create<ChangesState>()((set, get) => ({
       const { [closed.id]: _typed, ...typed } = typedComments
       return { commentForms: { ...commentForms, [key]: forms }, typedComments: typed }
     }),
-  typeComment: (formId, body) => set(({ typedComments }) => ({ typedComments: { ...typedComments, [formId]: body } })),
+  typeComment: (formId, body) =>
+    set(({ typedComments: { [formId]: _previous, ...others } }) => ({ typedComments: { ...others, [formId]: body } })),
   setDiffStyle: (diffStyle) => {
     localStorage.setItem(DIFF_STYLE_KEY, diffStyle)
     set({ diffStyle })
@@ -103,12 +110,21 @@ const SCOPES: ReadonlyArray<ChangesScope> = ["worktree", "turn"]
 
 export const saveOpenEdits = (threadId: string) => {
   const { typedComments, closeCommentForm } = useChanges.getState()
+  const { byThreadId, updateComment } = useDrafts.getState()
+  const comments = byThreadId[threadId]?.comments ?? []
+  const edits = new Map<string, EditTarget>()
   for (const scope of SCOPES) {
     for (const { id, target, held } of Object.values(selectCommentForms(threadId, scope)(useChanges.getState()))) {
       if (target.kind !== "edit") continue
-      const body = typedComments[id]?.trim()
-      if (body) useDrafts.getState().updateComment(threadId, target.commentId, body)
+      edits.set(id, target)
       closeCommentForm(threadId, scope, held.file.path)
     }
+  }
+  for (const [formId, typed] of Object.entries(typedComments)) {
+    const edit = edits.get(formId)
+    const body = typed.trim()
+    if (!edit || body === "") continue
+    const current = comments.find((comment) => comment.id === edit.commentId)
+    if (current?.body === edit.savedBody) updateComment(threadId, edit.commentId, body)
   }
 }

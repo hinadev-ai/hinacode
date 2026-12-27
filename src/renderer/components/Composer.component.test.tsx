@@ -523,12 +523,12 @@ test("Send takes the text of open comment edits and leaves an unfinished new com
   const held = (path: string) => ({ file: { path, status: "modified" as const }, patch: "" })
   openCommentForm(thread.id, "worktree", {
     id: "f-1",
-    target: { kind: "edit", commentId: "edited" },
+    target: { kind: "edit", commentId: "edited", savedBody: "old text" },
     held: held("cart.ts"),
   })
   openCommentForm(thread.id, "worktree", {
     id: "f-2",
-    target: { kind: "edit", commentId: "emptied" },
+    target: { kind: "edit", commentId: "emptied", savedBody: "saved text" },
     held: held("shop.ts"),
   })
   openCommentForm(thread.id, "worktree", {

@@ -396,7 +396,7 @@ function ChangedFileRow({
     ) : (
       <LineCommentCard
         comment={comment}
-        onEdit={() => openForm({ kind: "edit", commentId: comment.id })}
+        onEdit={() => openForm({ kind: "edit", commentId: comment.id, savedBody: comment.body })}
         onDelete={() => {
           toggleRef.current?.focus({ preventScroll: true })
           useDrafts.getState().removeComment(threadId, comment.id)
