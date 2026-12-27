@@ -33,16 +33,17 @@ export const makeServiceEndpoint = (
   guardedFetch: FetchLike,
   tokens: ServiceTokens | null,
 ): ServiceEndpoint => {
-  let sent = ""
+  const sent = new Set<string>()
   const send = (input: string | URL, init: RequestInit | undefined, token: string | null) => {
     if (new URL(input).origin !== url.origin) return failWith("blockedAddress")
     const headers = new Headers(init?.headers)
-    if (token !== null) headers.set("authorization", `Bearer ${(sent = token)}`)
+    if (token !== null) headers.set("authorization", `Bearer ${token}`)
+    if (token !== null && token.length >= MIN_TOKEN_CHARS) sent.add(token)
     return guardedFetch(input, { ...init, headers })
   }
   return {
     url,
-    redact: (text) => (sent.length < MIN_TOKEN_CHARS ? text : text.replaceAll(sent, "[redacted]")),
+    redact: (text) => [...sent].reduce((shown, token) => shown.replaceAll(token, "[redacted]"), text),
     fetch: async (input, init) => {
       const token = tokens === null ? null : await tokens.current()
       const response = await send(input, init, token)

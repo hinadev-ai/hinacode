@@ -19,7 +19,6 @@ const CLIENT_CAPABILITIES: ClientCapabilities = {}
 const CONNECT_TIMEOUT_MS = 15_000
 const STREAM_END_GRACE_MS = 1000
 const RESUME_DELAY_MS = 1000
-const MAX_RESUME_DELAY_MS = 60_000
 const MAX_EMPTY_RESUMES = 20
 const CLOSE_TIMEOUT_MS = 2000
 const MAX_TOOL_PAGES = 20
@@ -115,7 +114,7 @@ const withSession = async <A>(
     const lose = () => {
       if (latest === request) lost.reject(unreachable())
     }
-    const resumeDelay = () => Math.min(transport["_serverRetryMs"] ?? RESUME_DELAY_MS, MAX_RESUME_DELAY_MS)
+    const resumeDelay = () => Math.min(transport["_serverRetryMs"] ?? RESUME_DELAY_MS, CALL_TIMEOUT_MS)
     const onEnd = () => {
       if (latest !== request) return
       clearTimeout(resumeTimer)
@@ -176,7 +175,7 @@ const withSession = async <A>(
     },
   })
   transport.onmessage = (message) => {
-    if (isJSONRPCErrorResponse(message) && message.id === callId) onRefusal(message.error.message)
+    if (isJSONRPCErrorResponse(message) && String(message.id) === String(callId)) onRefusal(message.error.message)
   }
   const client = new Client({ name: "HinaCode", version: "0.1.0" }, { capabilities: CLIENT_CAPABILITIES })
   client.onerror = (error) => {

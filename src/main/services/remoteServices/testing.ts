@@ -85,6 +85,7 @@ export const startMockService = async ({ port = 0, tokenLifeSeconds = 3600 }: Mo
     floodsCalls: "none" as "none" | "direct" | "resumed",
     nextCursor: undefined as string | undefined,
     lists: 0,
+    listDelayMs: 0,
     tokenAnswer: {} as Record<string, unknown>,
     challengeMethods: ["S256"] as ReadonlyArray<string> | undefined,
     resource: undefined as string | undefined,
@@ -170,6 +171,7 @@ export const startMockService = async ({ port = 0, tokenLifeSeconds = 3600 }: Mo
     }
     if (body.method === "tools/list") {
       state.lists++
+      await setTimeout(state.listDelayMs)
       if (state.floodsList) {
         const list = JSON.stringify({
           jsonrpc: "2.0",
