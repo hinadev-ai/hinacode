@@ -1,6 +1,7 @@
 import { create } from "zustand"
 import type { Changes, ChangesScope } from "../../shared/domain.ts"
 import type { LineSelection } from "../lib/patchLines.ts"
+import { useDrafts } from "./drafts.ts"
 
 export type DiffStyle = "unified" | "split"
 
@@ -97,3 +98,17 @@ export const selectOpenPaths = (threadId: string, scope: ChangesScope) => (state
 export const selectCommentForms =
   (threadId: string, scope: ChangesScope) => (state: Pick<ChangesState, "commentForms">) =>
     state.commentForms[diffKey(threadId, scope)] ?? NO_FORMS
+
+const SCOPES: ReadonlyArray<ChangesScope> = ["worktree", "turn"]
+
+export const saveOpenEdits = (threadId: string) => {
+  const { typedComments, closeCommentForm } = useChanges.getState()
+  for (const scope of SCOPES) {
+    for (const { id, target, held } of Object.values(selectCommentForms(threadId, scope)(useChanges.getState()))) {
+      if (target.kind !== "edit") continue
+      const body = typedComments[id]?.trim()
+      if (body) useDrafts.getState().updateComment(threadId, target.commentId, body)
+      closeCommentForm(threadId, scope, held.file.path)
+    }
+  }
+}

@@ -13,6 +13,7 @@ import {
   type ThreadReset,
 } from "../../shared/domain.ts"
 import "../index.css"
+import { selectCommentForms, useChanges } from "../stores/changes.ts"
 import { useDrafts } from "../stores/drafts.ts"
 import { useMessages } from "../stores/messages.ts"
 import { useThreads } from "../stores/threads.ts"
@@ -509,4 +510,49 @@ test("/reset cannot be scheduled", async () => {
   await typeReset(threadWith("reset-later", "idle"))
   await page.getByRole("button", { name: "Cancel" }).click()
   await expect.element(page.getByRole("button", { name: /schedule/i })).toBeDisabled()
+})
+
+test("Send takes the text of open comment edits and leaves an unfinished new comment open", async () => {
+  const thread = threadWith("editing-comments", "idle")
+  const { addComment, setText } = useDrafts.getState()
+  const lines = { path: "cart.ts", startLine: 1, endLine: 1, code: "let sum = 0" }
+  addComment(thread.id, { ...lines, id: "edited", body: "old text" })
+  addComment(thread.id, { ...lines, path: "shop.ts", id: "emptied", body: "saved text" })
+  setText(thread.id, "please fix")
+  const { openCommentForm, typeComment } = useChanges.getState()
+  const held = (path: string) => ({ file: { path, status: "modified" as const }, patch: "" })
+  openCommentForm(thread.id, "worktree", {
+    id: "f-1",
+    target: { kind: "edit", commentId: "edited" },
+    held: held("cart.ts"),
+  })
+  openCommentForm(thread.id, "worktree", {
+    id: "f-2",
+    target: { kind: "edit", commentId: "emptied" },
+    held: held("shop.ts"),
+  })
+  openCommentForm(thread.id, "worktree", {
+    id: "f-3",
+    target: { kind: "new", side: "RIGHT", startLine: 4, endLine: 4 },
+    held: held("new.ts"),
+  })
+  typeComment("f-1", "new text")
+  typeComment("f-2", " ")
+  typeComment("f-3", "unfinished")
+
+  await render(<Composer thread={thread} />)
+  await page.getByRole("button", { name: "Send", exact: true }).click()
+  const prompt = () =>
+    (
+      calls.find(
+        ({ method, payload }) =>
+          method === "threads.send" && (payload as RpcRequest<"threads.send">).threadId === thread.id,
+      )?.payload as RpcRequest<"threads.send"> | undefined
+    )?.prompt
+  await expect.poll(prompt).toContain("new text")
+  expect(prompt()).toContain("saved text")
+  expect(prompt()).not.toContain("old text")
+  expect(prompt()).not.toContain("unfinished")
+  expect(Object.keys(selectCommentForms(thread.id, "worktree")(useChanges.getState()))).toEqual(["new.ts"])
+  expect(useChanges.getState().typedComments["f-3"]).toBe("unfinished")
 })
