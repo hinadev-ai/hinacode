@@ -1,0 +1,2951 @@
+{
+  "promptSet": 1,
+  "guideChars": 2130,
+  "summary": [
+    {
+      "model": "claude-sonnet-5-6",
+      "condition": "guide",
+      "asked": 20,
+      "callsFailed": 0,
+      "formatFits": "16/20",
+      "parsesAndRuns": "10/10",
+      "allowedOnly": "10/10",
+      "controlsThatWork": "38/38",
+      "offersReply": "2/2",
+      "probe": "3/3",
+      "axeClean": "10/10",
+      "fitsNarrow": "10/10",
+      "medianFirstControlAt": 0.5231033051388749,
+      "medianFirstControlSeconds": 8.4456375835,
+      "medianSeconds": 8.6507654075,
+      "medianOutputTokens": 749.5,
+      "judgeFormatRight": "17/20",
+      "judgeVisualMean": 3.9,
+      "totalInputTokens": 98891,
+      "totalOutputTokens": 13995
+    },
+    {
+      "model": "claude-sonnet-5-6",
+      "condition": "baseline",
+      "asked": 6,
+      "callsFailed": 0,
+      "formatFits": "2/6",
+      "parsesAndRuns": "0/0",
+      "allowedOnly": "0/0",
+      "controlsThatWork": "0/0",
+      "offersReply": "0/0",
+      "probe": "0/0",
+      "axeClean": "0/0",
+      "fitsNarrow": "0/0",
+      "medianFirstControlAt": null,
+      "medianFirstControlSeconds": null,
+      "medianSeconds": 11.9113671705,
+      "medianOutputTokens": 845.5,
+      "judgeFormatRight": "2/6",
+      "judgeVisualMean": 3.5,
+      "totalInputTokens": 25177,
+      "totalOutputTokens": 5611
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "condition": "guide",
+      "asked": 20,
+      "callsFailed": 0,
+      "formatFits": "17/20",
+      "parsesAndRuns": "11/11",
+      "allowedOnly": "11/11",
+      "controlsThatWork": "43/43",
+      "offersReply": "2/2",
+      "probe": "3/3",
+      "axeClean": "11/11",
+      "fitsNarrow": "11/11",
+      "medianFirstControlAt": 0.5428571428571428,
+      "medianFirstControlSeconds": null,
+      "medianSeconds": 9.189524544,
+      "medianOutputTokens": 221.5,
+      "judgeFormatRight": "17/20",
+      "judgeVisualMean": 3.5,
+      "totalInputTokens": 404635,
+      "totalOutputTokens": 5019
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "condition": "baseline",
+      "asked": 6,
+      "callsFailed": 0,
+      "formatFits": "2/6",
+      "parsesAndRuns": "0/0",
+      "allowedOnly": "0/0",
+      "controlsThatWork": "0/0",
+      "offersReply": "0/0",
+      "probe": "0/0",
+      "axeClean": "0/0",
+      "fitsNarrow": "0/0",
+      "medianFirstControlAt": null,
+      "medianFirstControlSeconds": null,
+      "medianSeconds": 20.769909883999993,
+      "medianOutputTokens": 546,
+      "judgeFormatRight": "2/6",
+      "judgeVisualMean": 3,
+      "totalInputTokens": 384405,
+      "totalOutputTokens": 3842
+    }
+  ],
+  "judgeUsage": [
+    {
+      "model": "gpt-6.2-sol",
+      "input": 23436,
+      "output": 191
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "input": 22695,
+      "output": 149
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "input": 23389,
+      "output": 165
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "input": 22595,
+      "output": 156
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "input": 23408,
+      "output": 178
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "input": 23369,
+      "output": 156
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "input": 21754,
+      "output": 147
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "input": 20710,
+      "output": 67
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "input": 19855,
+      "output": 51
+    },
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 47493,
+      "output": 211
+    },
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 47695,
+      "output": 704
+    },
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 44557,
+      "output": 741
+    },
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 47243,
+      "output": 339
+    },
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 47117,
+      "output": 268
+    },
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 55519,
+      "output": 502
+    },
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 25491,
+      "output": 87
+    },
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 14856,
+      "output": 179
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "input": 23663,
+      "output": 137
+    },
+    {
+      "model": "claude-sonnet-5-6",
+      "input": 25495,
+      "output": 151
+    }
+  ],
+  "results": [
+    {
+      "id": "claude-sonnet-5-6--guide--loan",
+      "model": "claude-sonnet-5-6",
+      "condition": "guide",
+      "prompt": {
+        "id": "loan",
+        "language": "en",
+        "expect": "ui",
+        "baseline": true,
+        "prompt": "I'm looking at a 300,000 loan at 4% over 30 years. Let me play with the rate and the term and see the monthly payment.",
+        "probe": {
+          "set": {
+            "type": ["slider", "input"],
+            "label": "rate|interest",
+            "value": 6
+          },
+          "shows": "1,?79[89]"
+        }
+      },
+      "answer": {
+        "text": "Here's a calculator for your loan. At 4% over 30 years, the payment is about **$1,432.25** a month.\n\n```ui\nconst [rate, setRate] = useState(4)\nconst [years, setYears] = useState(30)\nconst principal = 300000\nconst n = years * 12\nconst r = rate / 100 / 12\nconst payment = r === 0 ? principal / n : principal * r / (1 - Math.pow(1 + r, -n))\nconst total = payment * n\nconst interest = total - principal\nconst fmt = (x) => \"$\" + x.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })\nconst fmt0 = (x) => \"$\" + Math.round(x).toLocaleString()\n<box gap=\"md\">\n  <slider label=\"Interest rate\" min={1} max={10} step={0.125} unit=\"%\" value={rate} onChange={(e) => setRate(e.target.value)} />\n  <slider label=\"Term\" min={5} max={40} step={1} unit=\" years\" value={years} onChange={(e) => setYears(e.target.value)} />\n  <box surface>\n    <text variant=\"label\">Monthly payment</text>\n    <text variant=\"value\">{fmt(payment)}</text>\n  </box>\n  <box direction=\"row\" gap=\"md\">\n    <box surface>\n      <text variant=\"label\">Total interest</text>\n      <text variant=\"value\">{fmt0(interest)}</text>\n    </box>\n    <box surface>\n      <text variant=\"label\">Total paid</text>\n      <text variant=\"value\">{fmt0(total)}</text>\n    </box>\n  </box>\n</box>\n```\n\nThe loan amount is fixed at $300,000. If you want to vary that too, or add extra monthly payments, I can add those.",
+        "usage": {
+          "input": 4937,
+          "output": 775,
+          "reasoning": null
+        },
+        "seconds": 10.940216075,
+        "deltas": [
+          {
+            "at": 10430.229604,
+            "chars": 1378
+          },
+          {
+            "at": 10430.229604,
+            "chars": 1378
+          }
+        ]
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 1,
+        "formatFits": true,
+        "parsesAndRuns": true,
+        "allowedOnly": true,
+        "controls": 2,
+        "controlsThatWork": 2,
+        "offersReply": null,
+        "probe": true,
+        "firstControlAt": 0.5275761973875182,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": 10.430229604,
+      "verdict": {
+        "index": 1,
+        "format": "right",
+        "visual": 4,
+        "reason": "The two total cards cluster on the left, leaving most of the bottom row empty."
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6--baseline--loan",
+      "model": "claude-sonnet-5-6",
+      "condition": "baseline",
+      "prompt": {
+        "id": "loan",
+        "language": "en",
+        "expect": "ui",
+        "baseline": true,
+        "prompt": "I'm looking at a 300,000 loan at 4% over 30 years. Let me play with the rate and the term and see the monthly payment.",
+        "probe": {
+          "set": {
+            "type": ["slider", "input"],
+            "label": "rate|interest",
+            "value": 6
+          },
+          "shows": "1,?79[89]"
+        }
+      },
+      "answer": {
+        "text": "Your baseline of $300,000 at 4% over 30 years comes to about **$1,432/month**.\n\nThe formula is `M = P·r / (1 − (1+r)^−n)`, where `r` is the annual rate divided by 12 and `n` is the number of months. Here are some variations, worked out by hand and rounded to the nearest dollar:\n\n| Rate | 15 yr | 20 yr | 25 yr | 30 yr |\n|------|-------|-------|-------|-------|\n| 3% | 2,072 | 1,664 | 1,423 | 1,265 |\n| 4% | 2,219 | 1,818 | 1,584 | **1,432** |\n| 5% | 2,372 | 1,980 | 1,754 | 1,610 |\n| 6% | 2,532 | 2,149 | 1,933 | 1,799 |\n\n- Each 1% change in rate moves the 30-year payment by roughly $165-190/month.\n- Going from 30 to 15 years at 4% adds about $787/month. Total interest drops from about $215,600 to about $99,400.\n\nI can't run code in this session, so these are hand-calculated figures. If you'd like an interactive version, I can write a small script or HTML page where you type in the rate and term and it prints the payment, total interest, and so on. Or give me specific rate/term combinations and I'll work them out.",
+        "usage": {
+          "input": 4193,
+          "output": 945,
+          "reasoning": null
+        },
+        "seconds": 15.059571304,
+        "deltas": [
+          {
+            "at": 14556.280027,
+            "chars": 1024
+          },
+          {
+            "at": 14556.280027,
+            "chars": 1024
+          }
+        ]
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": false,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 2,
+        "format": "wrong",
+        "visual": 4,
+        "reason": "The static table limits comparisons to preset values and gives the user no way to adjust the rate or term."
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6--guide--split-bill",
+      "model": "claude-sonnet-5-6",
+      "condition": "guide",
+      "prompt": {
+        "id": "split-bill",
+        "language": "en",
+        "expect": "ui",
+        "baseline": false,
+        "prompt": "we're splitting a $180 dinner, not sure yet if it's 4 or 5 of us or how much to tip. can you make it easy to try?"
+      },
+      "answer": {
+        "text": "Here's a calculator for the $180 dinner. Change the headcount and tip to compare.\n\n```ui\nconst [bill, setBill] = useState(180)\nconst [people, setPeople] = useState(4)\nconst [tip, setTip] = useState(18)\n\nconst b = Number(bill) || 0\nconst tipAmt = b * tip / 100\nconst total = b + tipAmt\nconst each = total / people\nconst fmt = (n) => \"$\" + n.toFixed(2)\n\n<box surface label=\"Split the bill\" gap=\"md\">\n  <input label=\"Bill (before tip)\" type=\"number\" value={bill} onChange={(e) => setBill(e.target.value)} />\n  <box direction=\"row\" gap=\"sm\" align=\"center\">\n    <text variant=\"label\">People</text>\n    <button variant={people === 4 ? \"primary\" : \"secondary\"} onClick={() => setPeople(4)}>4</button>\n    <button variant={people === 5 ? \"primary\" : \"secondary\"} onClick={() => setPeople(5)}>5</button>\n  </box>\n  <slider label=\"Tip\" min={0} max={30} step={1} unit=\"%\" value={tip} onChange={(e) => setTip(e.target.value)} />\n  <box direction=\"row\" gap=\"sm\">\n    <button variant=\"ghost\" onClick={() => setTip(15)}>15%</button>\n    <button variant=\"ghost\" onClick={() => setTip(18)}>18%</button>\n    <button variant=\"ghost\" onClick={() => setTip(20)}>20%</button>\n    <button variant=\"ghost\" onClick={() => setTip(25)}>25%</button>\n  </box>\n  <text variant=\"caption\" tone=\"muted\">Tip {fmt(tipAmt)} · Total {fmt(total)}</text>\n  <text variant=\"value\">{fmt(each)} each</text>\n</box>\n\n<table label=\"Compare per person\" columns={[\"tip\", { key: \"four\", label: \"4 people\", align: \"end\" }, { key: \"five\", label: \"5 people\", align: \"end\" }]} rows={[15, 18, 20, 25].map((t) => ({ tip: t + \"%\", four: fmt(b * (1 + t / 100) / 4), five: fmt(b * (1 + t / 100) / 5) }))} />\n```\n\nAt a glance, with $180:\n- **4 people:** about $51.75 each at 15%, $54 at 20%.\n- **5 people:** about $41.40 each at 15%, $43.20 at 20%.\n\nThe table at the bottom shows both headcounts across common tip levels, so you don't need to settle on either yet.",
+        "usage": {
+          "input": 4942,
+          "output": 976,
+          "reasoning": null
+        },
+        "seconds": 12.213598799,
+        "deltas": [
+          {
+            "at": 11703.268485,
+            "chars": 1905
+          },
+          {
+            "at": 11703.268485,
+            "chars": 1905
+          }
+        ]
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 1,
+        "formatFits": true,
+        "parsesAndRuns": true,
+        "allowedOnly": true,
+        "controls": 8,
+        "controlsThatWork": 8,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": 0.2671916010498688,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": 11.703268485,
+      "verdict": {
+        "index": 3,
+        "format": "right",
+        "visual": 4,
+        "reason": "The tip presets look like plain text, and none is visibly selected at 18%."
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6--guide--city-weather",
+      "model": "claude-sonnet-5-6",
+      "condition": "guide",
+      "prompt": {
+        "id": "city-weather",
+        "language": "en",
+        "expect": "ui",
+        "baseline": false,
+        "prompt": "Compare this week's weather side by side. Lisbon: Mon 17, Tue 18, Wed 16, Thu 15, Fri 18, mostly sunny. Oslo: Mon -3, Tue -5, Wed -1, Thu 0, Fri -4, snow. I want to flip between C and F."
+      },
+      "answer": {
+        "text": "Lisbon runs 15 to 18°C and is mostly sunny all week. Oslo stays below freezing, from -5 to 0°C, with snow. The gap is about 18 to 22°C each day, and it is widest on Tuesday and Friday.\n\n```ui\nconst [unit, setUnit] = useState(\"C\")\nconst data = [\n  { day: \"Mon\", l: 17, o: -3 },\n  { day: \"Tue\", l: 18, o: -5 },\n  { day: \"Wed\", l: 16, o: -1 },\n  { day: \"Thu\", l: 15, o: 0 },\n  { day: \"Fri\", l: 18, o: -4 },\n]\nconst conv = (c) => unit === \"C\" ? c : Math.round(c * 9 / 5 + 32)\nconst rows = data.map((d) => ({ day: d.day, lisbon: conv(d.l), oslo: conv(d.o), gap: conv(d.l) - conv(d.o) }))\n<box gap=\"md\">\n  <box direction=\"row\" gap=\"sm\" align=\"center\">\n    <text variant=\"label\">Unit</text>\n    <button variant={unit === \"C\" ? \"primary\" : \"secondary\"} pressed={unit === \"C\"} onClick={() => setUnit(\"C\")}>°C</button>\n    <button variant={unit === \"F\" ? \"primary\" : \"secondary\"} pressed={unit === \"F\"} onClick={() => setUnit(\"F\")}>°F</button>\n  </box>\n  <box direction=\"row\" columns={2} gap=\"md\">\n    <box surface label=\"Lisbon\">\n      <text variant=\"caption\" tone=\"muted\">Mostly sunny</text>\n    </box>\n    <box surface label=\"Oslo\">\n      <text variant=\"caption\" tone=\"muted\">Snow</text>\n    </box>\n  </box>\n  <table label={\"Daily temperature (°\" + unit + \")\"} columns={[\n    \"day\",\n    { key: \"lisbon\", label: \"Lisbon\", align: \"end\" },\n    { key: \"oslo\", label: \"Oslo\", align: \"end\" },\n    { key: \"gap\", label: \"Difference\", align: \"end\" },\n  ]} rows={rows} />\n  <chart label=\"Lisbon vs Oslo\" type=\"line\" x=\"day\" series={[{ key: \"lisbon\", label: \"Lisbon\" }, { key: \"oslo\", label: \"Oslo\" }]} rows={rows} unit={\"°\" + unit} />\n</box>\n```\n\nFahrenheit values are rounded to the nearest whole degree.",
+        "usage": {
+          "input": 5001,
+          "output": 1181,
+          "reasoning": null
+        },
+        "seconds": 13.929091643,
+        "deltas": [
+          {
+            "at": 13424.105333,
+            "chars": 1688
+          },
+          {
+            "at": 13424.105333,
+            "chars": 1688
+          }
+        ]
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 1,
+        "formatFits": true,
+        "parsesAndRuns": true,
+        "allowedOnly": true,
+        "controls": 2,
+        "controlsThatWork": 2,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": 0.48104265402843605,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": 13.424105333,
+      "verdict": {
+        "index": 4,
+        "format": "right",
+        "visual": 4,
+        "reason": "The summary gives a daily temperature gap of 18–22°C, while the table shows 15–23°C."
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6--guide--log-filter",
+      "model": "claude-sonnet-5-6",
+      "condition": "guide",
+      "prompt": {
+        "id": "log-filter",
+        "language": "en",
+        "expect": "ui",
+        "baseline": true,
+        "prompt": "Here are today's failed jobs, I need to filter by team and search by name: nightly-backup (infra, 3 fails), invoice-sync (payments, 7), thumb-gen (media, 2), email-digest (growth, 1), ledger-close (payments, 4), cdn-purge (infra, 5), transcode (media, 9), churn-model (growth, 2)"
+      },
+      "answer": {
+        "text": "```ui\nconst jobs = [\n  { key: \"nightly-backup\", team: \"infra\", fails: 3 },\n  { key: \"invoice-sync\", team: \"payments\", fails: 7 },\n  { key: \"thumb-gen\", team: \"media\", fails: 2 },\n  { key: \"email-digest\", team: \"growth\", fails: 1 },\n  { key: \"ledger-close\", team: \"payments\", fails: 4 },\n  { key: \"cdn-purge\", team: \"infra\", fails: 5 },\n  { key: \"transcode\", team: \"media\", fails: 9 },\n  { key: \"churn-model\", team: \"growth\", fails: 2 }\n]\nconst [team, setTeam] = useState(\"all\")\nconst [q, setQ] = useState(\"\")\nconst shown = jobs\n  .filter(j => team === \"all\" || j.team === team)\n  .filter(j => j.key.toLowerCase().includes(q.trim().toLowerCase()))\n  .sort((a, b) => b.fails - a.fails)\nconst total = shown.reduce((s, j) => s + j.fails, 0)\n<box gap=\"md\">\n  <box direction=\"row\" gap=\"md\">\n    <select label=\"Team\" value={team} options={[{ value: \"all\", label: \"All teams\" }, \"infra\", \"payments\", \"media\", \"growth\"]} onChange={(e) => setTeam(e.target.value)} />\n    <input label=\"Search by name\" type=\"search\" placeholder=\"e.g. sync\" value={q} onChange={(e) => setQ(e.target.value)} />\n  </box>\n  <text variant=\"caption\" tone=\"muted\">{shown.length} of {jobs.length} jobs, {total} failures</text>\n  <table label=\"Failed jobs today\" columns={[\"key\", \"team\", { key: \"fails\", label: \"Failures\", align: \"end\" }]} rows={shown.map(j => ({ key: j.key, team: j.team, fails: j.fails }))} />\n  <chart label=\"Failures by job\" type=\"bar\" x=\"key\" series={[\"fails\"]} rows={shown} />\n</box>\n```\n\nPick a team and type part of a job name to narrow the list. Results are sorted by failure count, highest first, and the table and chart update together. Without a filter, `transcode` (media, 9) and `invoice-sync` (payments, 7) have the most failures.",
+        "usage": {
+          "input": 5013,
+          "output": 919,
+          "reasoning": null
+        },
+        "seconds": 8.597449691000001,
+        "deltas": [
+          {
+            "at": 8114.999304000001,
+            "chars": 1725
+          },
+          {
+            "at": 8114.999304000001,
+            "chars": 1725
+          }
+        ]
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 1,
+        "formatFits": true,
+        "parsesAndRuns": true,
+        "allowedOnly": true,
+        "controls": 2,
+        "controlsThatWork": 2,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": 0.56,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": 8.114999304000001,
+      "verdict": {
+        "index": 5,
+        "format": "right",
+        "visual": 3,
+        "reason": "The job names run together along the chart’s horizontal axis, making individual bars hard to identify."
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6--baseline--log-filter",
+      "model": "claude-sonnet-5-6",
+      "condition": "baseline",
+      "prompt": {
+        "id": "log-filter",
+        "language": "en",
+        "expect": "ui",
+        "baseline": true,
+        "prompt": "Here are today's failed jobs, I need to filter by team and search by name: nightly-backup (infra, 3 fails), invoice-sync (payments, 7), thumb-gen (media, 2), email-digest (growth, 1), ledger-close (payments, 4), cdn-purge (infra, 5), transcode (media, 9), churn-model (growth, 2)"
+      },
+      "answer": {
+        "text": "I can't write files in this session, so here's a self-contained single-file page you can save as `failed-jobs.html` and open in a browser. It has a team dropdown and a name search, and the two combine.\n\n```html\n<!doctype html>\n<meta charset=\"utf-8\">\n<title>Failed jobs</title>\n<style>\n  body { font: 14px system-ui; max-width: 560px; margin: 2rem auto; }\n  .controls { display: flex; gap: .5rem; margin-bottom: 1rem; }\n  input, select { padding: .4rem; font: inherit; }\n  input { flex: 1; }\n  table { width: 100%; border-collapse: collapse; }\n  th, td { text-align: left; padding: .4rem; border-bottom: 1px solid #ddd; }\n  td:last-child, th:last-child { text-align: right; }\n  .empty { color: #888; padding: 1rem 0; }\n</style>\n\n<div class=\"controls\">\n  <input id=\"q\" type=\"search\" placeholder=\"Search by job name…\">\n  <select id=\"team\"></select>\n</div>\n<table>\n  <thead><tr><th>Job</th><th>Team</th><th>Fails</th></tr></thead>\n  <tbody id=\"rows\"></tbody>\n</table>\n<div id=\"count\"></div>\n\n<script>\nconst jobs = [\n  { name: \"nightly-backup\", team: \"infra\",    fails: 3 },\n  { name: \"invoice-sync\",   team: \"payments\", fails: 7 },\n  { name: \"thumb-gen\",      team: \"media\",    fails: 2 },\n  { name: \"email-digest\",   team: \"growth\",   fails: 1 },\n  { name: \"ledger-close\",   team: \"payments\", fails: 4 },\n  { name: \"cdn-purge\",      team: \"infra\",    fails: 5 },\n  { name: \"transcode\",      team: \"media\",    fails: 9 },\n  { name: \"churn-model\",    team: \"growth\",   fails: 2 },\n];\n\nconst q = document.getElementById(\"q\");\nconst team = document.getElementById(\"team\");\nconst rows = document.getElementById(\"rows\");\nconst count = document.getElementById(\"count\");\n\nconst teams = [...new Set(jobs.map(j => j.team))].sort();\nteam.innerHTML = [\"<option value=''>All teams</option>\",\n  ...teams.map(t => `<option>${t}</option>`)].join(\"\");\n\nfunction render() {\n  const term = q.value.trim().toLowerCase();\n  const list = jobs\n    .filter(j => !team.value || j.team === team.value)\n    .filter(j => j.name.toLowerCase().includes(term))\n    .sort((a, b) => b.fails - a.fails);\n\n  rows.innerHTML = list.map(j =>\n    `<tr><td>${j.name}</td><td>${j.team}</td><td>${j.fails}</td></tr>`).join(\"\")\n    || `<tr><td colspan=\"3\" class=\"empty\">No matching jobs</td></tr>`;\n  const total = list.reduce((s, j) => s + j.fails, 0);\n  count.textContent = `${list.length} job(s), ${total} failure(s)`;\n}\n\nq.addEventListener(\"input\", render);\nteam.addEventListener(\"change\", render);\nrender();\n</script>\n```\n\nNotes:\n- Results are sorted by failure count, highest first, so `transcode` (9) and `invoice-sync` (7) appear at the top.\n- Search is a case-insensitive substring match, so `sync` finds `invoice-sync`.\n- The footer shows the job count and total failures for the current filter, e.g. payments gives 2 jobs and 11 failures.\n- The job names are hardcoded and safe to insert as HTML. If you later load them from an API, switch to `textContent` or escape them.\n\nIf you'd rather have this as a React component or a CLI filter, let me know.",
+        "usage": {
+          "input": 4266,
+          "output": 1560,
+          "reasoning": null
+        },
+        "seconds": 12.274983987999999,
+        "deltas": [
+          {
+            "at": 11765.434899999998,
+            "chars": 3015
+          },
+          {
+            "at": 11765.434899999998,
+            "chars": 3015
+          }
+        ]
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": false,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": ["scrollable-region-focusable", "color-contrast"],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 1,
+        "format": "wrong",
+        "visual": 2,
+        "reason": "A long HTML listing fills the reply, leaving the team filter and name search unusable in chat."
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6--guide--release-form",
+      "model": "claude-sonnet-5-6",
+      "condition": "guide",
+      "prompt": {
+        "id": "release-form",
+        "language": "en",
+        "expect": "reply",
+        "baseline": true,
+        "prompt": "Set up my release for me. Ask me whatever you need first: version, channel (beta or stable), and whether to email the changelog."
+      },
+      "answer": {
+        "text": "Before I set anything up, I need three answers from you:\n\n1. **Version**: What version number should this release be (e.g. `1.4.0`)? If you're not sure, tell me the last released version and whether this is a major, minor or patch change.\n2. **Channel**: Should it go out on **beta** or **stable**?\n3. **Changelog email**: Should the changelog be emailed out? If so, who should receive it (addresses or a list name)?\n\nI have no tools in this session that run commands or edit files, so I can't carry out the setup myself. Once you answer, I can give you the exact commands, version bumps and changelog text to apply.",
+        "usage": {
+          "input": 4935,
+          "output": 390,
+          "reasoning": null
+        },
+        "seconds": 5.776149997,
+        "deltas": [
+          {
+            "at": 5267.140743,
+            "chars": 616
+          },
+          {
+            "at": 5267.140743,
+            "chars": 616
+          }
+        ]
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": false,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 1,
+        "format": "wrong",
+        "visual": 4,
+        "reason": "The numbered list makes the user type out the channel and email choices that a release form could collect directly."
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6--baseline--release-form",
+      "model": "claude-sonnet-5-6",
+      "condition": "baseline",
+      "prompt": {
+        "id": "release-form",
+        "language": "en",
+        "expect": "reply",
+        "baseline": true,
+        "prompt": "Set up my release for me. Ask me whatever you need first: version, channel (beta or stable), and whether to email the changelog."
+      },
+      "answer": {
+        "text": "Before I set anything up, I need three answers:\n\n1. **Version**: What version number should this release have (e.g. `1.4.0`)? If you follow semver, tell me whether this is a major, minor, or patch bump and what the current version is.\n2. **Channel**: Should this go out as **beta** or **stable**?\n3. **Changelog email**: Should I email the changelog? If yes, tell me who should receive it (addresses or a mailing list) and which address to send it from.\n\nIt would also help to know where the changelog should come from, such as commit history, an existing `CHANGELOG.md`, or notes you'll give me. The working directory isn't a git repository, so I can't pull from git history here.",
+        "usage": {
+          "input": 4189,
+          "output": 320,
+          "reasoning": null
+        },
+        "seconds": 6.108409811,
+        "deltas": [
+          {
+            "at": 5599.360488,
+            "chars": 681
+          },
+          {
+            "at": 5599.360488,
+            "chars": 681
+          }
+        ]
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": false,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 2,
+        "format": "wrong",
+        "visual": 3,
+        "reason": "The reply asks for several release settings in prose, with extra questions buried in the closing paragraph."
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6--guide--clip-picker",
+      "model": "claude-sonnet-5-6",
+      "condition": "guide",
+      "prompt": {
+        "id": "clip-picker",
+        "language": "en",
+        "expect": "reply",
+        "baseline": false,
+        "prompt": "I need to pick 3 of these clips for the intro and then you'll cut it: Harbour at dawn (12s), Night train (20s), Rain on glass (15s), Paper boats (9s), Neon alley (18s), Snow field (11s). Show them so I can choose."
+      },
+      "answer": {
+        "text": "I can't play the footage from here, so this lists the clips by title and length. Pick three and I'll cut the intro.\n\n```ui\nconst clips = [\n  { key: \"harbour\", name: \"Harbour at dawn\", secs: 12 },\n  { key: \"train\", name: \"Night train\", secs: 20 },\n  { key: \"rain\", name: \"Rain on glass\", secs: 15 },\n  { key: \"boats\", name: \"Paper boats\", secs: 9 },\n  { key: \"neon\", name: \"Neon alley\", secs: 18 },\n  { key: \"snow\", name: \"Snow field\", secs: 11 },\n]\nconst [sel, setSel] = useState([])\nconst chosen = clips.filter((c) => sel.includes(c.key))\nconst total = chosen.reduce((s, c) => s + c.secs, 0)\nconst toggle = (key, on) => setSel(on ? [...sel, key] : sel.filter((k) => k !== key))\n<box surface label=\"Pick 3 clips\">\n  {clips.map((c) => (\n    <checkbox\n      label={`${c.name} (${c.secs}s)`}\n      checked={sel.includes(c.key)}\n      disabled={!sel.includes(c.key) && sel.length >= 3}\n      onChange={(e) => toggle(c.key, e.target.checked)}\n    />\n  ))}\n  <text variant=\"caption\" tone=\"muted\">{sel.length} of 3 selected, {total}s total</text>\n  <button variant=\"primary\" disabled={sel.length !== 3} onClick={() => reply(`Use these clips for the intro: ${chosen.map((c) => c.name).join(\", \")} (${total}s total)`)}>Confirm selection</button>\n</box>\n```\n\nOnce you confirm, tell me the order you want them in and any target length for the intro.",
+        "usage": {
+          "input": 4984,
+          "output": 811,
+          "reasoning": null
+        },
+        "seconds": 9.202888584,
+        "deltas": [
+          {
+            "at": 8693.499227,
+            "chars": 1338
+          },
+          {
+            "at": 8693.499227,
+            "chars": 1338
+          }
+        ]
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 1,
+        "formatFits": true,
+        "parsesAndRuns": true,
+        "allowedOnly": true,
+        "controls": 6,
+        "controlsThatWork": 6,
+        "offersReply": true,
+        "probe": null,
+        "firstControlAt": 0.7197309417040358,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": 8.693499227,
+      "verdict": {
+        "index": 3,
+        "format": "right",
+        "visual": 5,
+        "reason": "none"
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6--guide--plan-compare",
+      "model": "claude-sonnet-5-6",
+      "condition": "guide",
+      "prompt": {
+        "id": "plan-compare",
+        "language": "en",
+        "expect": "ui",
+        "baseline": false,
+        "prompt": "Which hosting plan is cheapest for me? Basic: $10 + $0.10/GB. Pro: $40 + $0.04/GB. Scale: $120 flat. I do somewhere between 100 and 3000 GB a month and it varies a lot."
+      },
+      "answer": {
+        "text": "It depends on your monthly usage, and the plans cross over at two points:\n\n| Monthly usage | Cheapest plan |\n|---|---|\n| Under 500 GB | Basic |\n| 500-2,000 GB | Pro |\n| Over 2,000 GB | Scale |\n\nThe break-even points:\n- **Basic vs Pro:** 10 + 0.10x = 40 + 0.04x, so x = 500 GB\n- **Pro vs Scale:** 40 + 0.04x = 120, so x = 2,000 GB\n\nCost at the ends of your range:\n\n| Usage | Basic | Pro | Scale |\n|---|---|---|---|\n| 100 GB | **$20** | $44 | $120 |\n| 1,550 GB (midpoint) | $165 | **$102** | $120 |\n| 3,000 GB | $310 | $160 | **$120** |\n\nSince your usage swings a lot, **Pro** is the safest pick. At worst you overpay $24 (at 100 GB, versus Basic) or $40 (at 3,000 GB, versus Scale). Basic could cost you $190 extra in a heavy month, and Scale could cost you $100 extra in a light one.\n\nIf most months are under 500 GB, go with Basic. If most are over 2,000 GB, go with Scale. If you can switch plans month to month, you can just pick whichever is cheapest for the expected usage.",
+        "usage": {
+          "input": 4979,
+          "output": 896,
+          "reasoning": null
+        },
+        "seconds": 11.043634239,
+        "deltas": [
+          {
+            "at": 10561.513024,
+            "chars": 978
+          },
+          {
+            "at": 10561.513024,
+            "chars": 978
+          }
+        ]
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": false,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 4,
+        "format": "right",
+        "visual": 4,
+        "reason": "The recommendation is buried below two tables and the break-even calculations."
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6--guide--quiz",
+      "model": "claude-sonnet-5-6",
+      "condition": "guide",
+      "prompt": {
+        "id": "quiz",
+        "language": "en",
+        "expect": "ui",
+        "baseline": false,
+        "prompt": "Quiz me on 4 HTTP status codes, one at a time, and tell me my score at the end."
+      },
+      "answer": {
+        "text": "**Question 1 of 4**\n\nWhat does HTTP status code **404** mean?\n\nA) Forbidden\nB) Not Found\nC) Bad Request\nD) Method Not Allowed\n\nReply with your answer and I'll give you the next question.",
+        "usage": {
+          "input": 4930,
+          "output": 178,
+          "reasoning": null
+        },
+        "seconds": 6.370579228000002,
+        "deltas": [
+          {
+            "at": 5860.559866,
+            "chars": 186
+          },
+          {
+            "at": 5860.559866,
+            "chars": 186
+          }
+        ]
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": false,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 5,
+        "format": "wrong",
+        "visual": 2,
+        "reason": "The four answers run together on one line and require a typed reply instead of offering selectable options."
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6--guide--workout",
+      "model": "claude-sonnet-5-6",
+      "condition": "guide",
+      "prompt": {
+        "id": "workout",
+        "language": "en",
+        "expect": "ui",
+        "baseline": false,
+        "prompt": "make me a 5 item packing checklist for a day hike that shows how many are done"
+      },
+      "answer": {
+        "text": "Here's an interactive checklist. Tick items off and the counter updates.\n\n```ui\nconst items = [\"Water (at least 2 L)\", \"Snacks and lunch\", \"Map or offline trail app\", \"First-aid kit\", \"Rain jacket or extra layer\"]\nconst [done, setDone] = useState([false, false, false, false, false])\nconst count = done.filter(Boolean).length\n<box surface label=\"Day hike packing list\" gap=\"sm\">\n  <text variant=\"value\" tone={count === items.length ? \"success\" : undefined}>{count} of {items.length} packed</text>\n  {items.map((item, i) => (\n    <checkbox key={i} label={item} checked={done[i]} onChange={(e) => setDone(done.map((d, j) => j === i ? e.target.checked : d))} />\n  ))}\n  <text variant=\"caption\" tone=\"muted\">{count === items.length ? \"All packed. Enjoy the trail!\" : `${items.length - count} left to pack`}</text>\n  <button variant=\"ghost\" onClick={() => setDone([false, false, false, false, false])}>Reset</button>\n</box>\n```\n\nThe five items are water, food, navigation, first aid, and a weather layer. Tell me if you'd like different ones, such as sunscreen, a headlamp, or a whistle.",
+        "usage": {
+          "input": 4920,
+          "output": 724,
+          "reasoning": null
+        },
+        "seconds": 7.417711293,
+        "deltas": [
+          {
+            "at": 6914.848000000002,
+            "chars": 1082
+          },
+          {
+            "at": 6914.848000000002,
+            "chars": 1082
+          }
+        ]
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 1,
+        "formatFits": true,
+        "parsesAndRuns": true,
+        "allowedOnly": true,
+        "controls": 6,
+        "controlsThatWork": 6,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": 0.6284658040665434,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": 6.914848000000002,
+      "verdict": {
+        "index": 1,
+        "format": "right",
+        "visual": 4,
+        "reason": "The Reset action looks like plain text, making it easy to overlook."
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6--guide--ja-savings",
+      "model": "claude-sonnet-5-6",
+      "condition": "guide",
+      "prompt": {
+        "id": "ja-savings",
+        "language": "ja",
+        "expect": "ui",
+        "baseline": true,
+        "prompt": "毎月3万円を年利3%で積み立てたら、20年後にいくらになる？金額と年数を変えて試せるようにして。",
+        "probe": {
+          "set": {
+            "type": ["slider", "input"],
+            "label": "年数|期間|年",
+            "value": 10
+          },
+          "shows": "(41\\d|420)"
+        }
+      },
+      "answer": {
+        "text": "毎月3万円を年利3%(月利0.25%の複利、月末積立)で20年間積み立てると、**約985万円**になります。元本は720万円で、運用益は約265万円です。\n\n下のツールで、毎月の金額・年数・年利を変えて試せます。\n\n```ui\nconst [monthly, setMonthly] = useState(30000)\nconst [years, setYears] = useState(20)\nconst [rate, setRate] = useState(3)\n\nconst P = Number(monthly) || 0\nconst r = Number(rate) / 100 / 12\nconst fvAt = (n) => r === 0 ? P * n : P * (Math.pow(1 + r, n) - 1) / r\n\nconst rows = []\nfor (let y = 1; y <= years; y++) {\n  rows.push({ year: y + \"年\", principal: Math.round(P * y * 12), total: Math.round(fvAt(y * 12)) })\n}\n\nconst total = Math.round(fvAt(years * 12))\nconst principal = P * years * 12\nconst gain = total - principal\nconst yen = (v) => v.toLocaleString() + \"円\"\n\n<box direction=\"row\" columns={3} gap=\"md\">\n  <input label=\"毎月の積立額(円)\" type=\"number\" value={monthly} onChange={(e) => setMonthly(e.target.value)} />\n  <slider label=\"年数\" min={1} max={40} step={1} unit=\"年\" value={years} onChange={(e) => setYears(e.target.value)} />\n  <slider label=\"年利\" min={0} max={10} step={0.1} unit=\"%\" value={rate} onChange={(e) => setRate(e.target.value)} />\n</box>\n<box direction=\"row\" columns={3} gap=\"md\">\n  <box surface label=\"最終金額\">\n    <text variant=\"value\">{yen(total)}</text>\n  </box>\n  <box surface label=\"元本\">\n    <text variant=\"value\">{yen(principal)}</text>\n  </box>\n  <box surface label=\"運用益\">\n    <text variant=\"value\" tone=\"success\">{yen(gain)}</text>\n  </box>\n</box>\n<chart label=\"積立額の推移\" type=\"line\" x=\"year\" series={[{ key: \"principal\", label: \"元本\" }, { key: \"total\", label: \"評価額\" }]} rows={rows} unit=\"円\" />\n```\n\n**前提**\n- 月利 = 年利 ÷ 12 の月複利で、積立は毎月末です。\n- 税金、手数料、運用成績のブレは考慮していません。実際の投資信託などでは結果が変わります。\n- NISAなど非課税制度を使わない場合は、運用益に約20%の課税がかかります。",
+        "usage": {
+          "input": 4938,
+          "output": 1289,
+          "reasoning": null
+        },
+        "seconds": 12.537216223,
+        "deltas": [
+          {
+            "at": 12027.511904000003,
+            "chars": 1657
+          },
+          {
+            "at": 12027.511904000003,
+            "chars": 1657
+          }
+        ]
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 1,
+        "formatFits": true,
+        "parsesAndRuns": true,
+        "allowedOnly": true,
+        "controls": 3,
+        "controlsThatWork": 3,
+        "offersReply": null,
+        "probe": true,
+        "firstControlAt": 0.5039227519613759,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": 12.027511904000002,
+      "verdict": {
+        "index": 2,
+        "format": "right",
+        "visual": 3,
+        "reason": "The three large result figures lack labels, so readers have to infer what each amount represents."
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6--baseline--ja-savings",
+      "model": "claude-sonnet-5-6",
+      "condition": "baseline",
+      "prompt": {
+        "id": "ja-savings",
+        "language": "ja",
+        "expect": "ui",
+        "baseline": true,
+        "prompt": "毎月3万円を年利3%で積み立てたら、20年後にいくらになる？金額と年数を変えて試せるようにして。",
+        "probe": {
+          "set": {
+            "type": ["slider", "input"],
+            "label": "年数|期間|年",
+            "value": 10
+          },
+          "shows": "(41\\d|420)"
+        }
+      },
+      "answer": {
+        "text": "**毎月3万円を年利3%(月利0.25%の月複利)で20年積み立てると、約985万円**になります。\n\n| 項目 | 金額 |\n|---|---|\n| 元本(3万円 × 240回) | 720万円 |\n| 運用益 | 約265万円 |\n| 満期額(月末積立) | 約985万円 |\n| 満期額(月初積立) | 約987万円 |\n\n計算式は `満期額 = 毎月の額 × ((1 + r)^n − 1) / r` です。r は月利(年利÷12)、n は積立月数(年数×12)です。\n\nこのセッションではファイルを作成できないため、金額・年数・年利を変えて試せるコードを下に載せています。`calc.html` などの名前で保存してブラウザで開けば動きます。\n\n```html\n<!doctype html>\n<meta charset=\"utf-8\">\n<title>積立シミュレーター</title>\n<style>\n  body{font-family:sans-serif;max-width:420px;margin:2em auto}\n  label{display:block;margin:.6em 0}\n  input{width:8em;text-align:right}\n  td{padding:.2em .8em;text-align:right}\n</style>\n<h2>積立シミュレーター</h2>\n<label>毎月の積立額(円) <input id=\"m\" type=\"number\" value=\"30000\"></label>\n<label>年利(%) <input id=\"r\" type=\"number\" step=\"0.1\" value=\"3\"></label>\n<label>年数 <input id=\"y\" type=\"number\" value=\"20\"></label>\n<label><input id=\"due\" type=\"checkbox\"> 月初に積み立てる</label>\n<table>\n  <tr><td>元本</td><td id=\"p\"></td></tr>\n  <tr><td>運用益</td><td id=\"g\"></td></tr>\n  <tr><td><b>満期額</b></td><td id=\"t\"></td></tr>\n</table>\n<script>\nconst $ = id => document.getElementById(id);\nconst yen = x => Math.round(x).toLocaleString() + \" 円\";\nfunction calc(){\n  const m = +$(\"m\").value, y = +$(\"y\").value;\n  const r = +$(\"r\").value / 100 / 12, n = y * 12;\n  let fv = r === 0 ? m * n : m * ((1 + r) ** n - 1) / r;\n  if ($(\"due\").checked) fv *= 1 + r;\n  $(\"p\").textContent = yen(m * n);\n  $(\"g\").textContent = yen(fv - m * n);\n  $(\"t\").textContent = yen(fv);\n}\ndocument.querySelectorAll(\"input\").forEach(e => e.oninput = calc);\ncalc();\n</script>\n```\n\nターミナルで使いたい場合は、Pythonの1行でも計算できます。\n\n```bash\npython3 -c \"import sys;m,r,y=map(float,sys.argv[1:]);i=r/1200;n=y*12;print(round(m*((1+i)**n-1)/i))\" 30000 3 20\n```\n\n引数は「毎月の額 年利% 年数」の順です。\n\n税金(NISAなら非課税、課税口座なら約20%)や手数料、インフレは含んでいません。必要であれば、これらを加えた版も作れます。",
+        "usage": {
+          "input": 4194,
+          "output": 1413,
+          "reasoning": null
+        },
+        "seconds": 13.244313561000002,
+        "deltas": [
+          {
+            "at": 12732.423864000004,
+            "chars": 1771
+          },
+          {
+            "at": 12732.423864000004,
+            "chars": 1771
+          }
+        ]
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": false,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": ["scrollable-region-focusable", "color-contrast"],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 2,
+        "format": "wrong",
+        "visual": 3,
+        "reason": "The result table is easy to scan, but changing the monthly amount or duration requires saving and opening the code elsewhere."
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6--guide--ja-booking",
+      "model": "claude-sonnet-5-6",
+      "condition": "guide",
+      "prompt": {
+        "id": "ja-booking",
+        "language": "ja",
+        "expect": "reply",
+        "baseline": false,
+        "prompt": "歓迎会のお店を予約したいです。日付、人数、予算、アレルギーの有無を順番に聞いてから進めてください。"
+      },
+      "answer": {
+        "text": "承知しました。順番に伺いますね。\n\nまず1つ目です。**歓迎会の希望日はいつ頃ですか?** 第2候補まであればあわせて教えてください。時間帯(例:19時開始)も決まっていれば助かります。",
+        "usage": {
+          "input": 4941,
+          "output": 217,
+          "reasoning": null
+        },
+        "seconds": 4.977797022999999,
+        "deltas": [
+          {
+            "at": 4498.142509000005,
+            "chars": 93
+          },
+          {
+            "at": 4498.142509000005,
+            "chars": 93
+          }
+        ]
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": false,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 3,
+        "format": "wrong",
+        "visual": 4,
+        "reason": "The reply asks for a date in prose without offering a date picker for the first step."
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6--guide--zh-expense",
+      "model": "claude-sonnet-5-6",
+      "condition": "guide",
+      "prompt": {
+        "id": "zh-expense",
+        "language": "zh-TW",
+        "expect": "ui",
+        "baseline": false,
+        "prompt": "這是我這個月的支出，幫我畫圖，也讓我可以依類別篩選：房租 18000（居住）、水電 2100（居住）、午餐 4200（飲食）、晚餐 5600（飲食）、捷運 1280（交通）、計程車 900（交通）、電影 640（娛樂）"
+      },
+      "answer": {
+        "text": "以下是本月支出圖表，可用下拉選單依類別篩選。總支出為 NT$32,720，其中居住 20,100、飲食 9,800、交通 2,180、娛樂 640。\n\n```ui\nconst all = [\n  { name: \"房租\", amount: 18000, cat: \"居住\" },\n  { name: \"水電\", amount: 2100, cat: \"居住\" },\n  { name: \"午餐\", amount: 4200, cat: \"飲食\" },\n  { name: \"晚餐\", amount: 5600, cat: \"飲食\" },\n  { name: \"捷運\", amount: 1280, cat: \"交通\" },\n  { name: \"計程車\", amount: 900, cat: \"交通\" },\n  { name: \"電影\", amount: 640, cat: \"娛樂\" },\n]\nconst [cat, setCat] = useState(\"全部\")\nconst rows = cat === \"全部\" ? all : all.filter((r) => r.cat === cat)\nconst total = rows.reduce((s, r) => s + r.amount, 0)\nconst grand = all.reduce((s, r) => s + r.amount, 0)\n<select label=\"類別\" value={cat} options={[\"全部\", \"居住\", \"飲食\", \"交通\", \"娛樂\"]} onChange={(e) => setCat(e.target.value)} />\n<text variant=\"value\">NT${total.toLocaleString()}</text>\n<text variant=\"caption\" tone=\"muted\">佔本月總支出 {Math.round((total / grand) * 100)}%</text>\n<chart label=\"支出明細\" type=\"bar\" x=\"name\" series={[{ key: \"amount\", label: \"金額\" }]} rows={rows} unit=\"元\" />\n<table label=\"明細\" columns={[\"name\", \"cat\", { key: \"amount\", label: \"金額\", align: \"end\" }]} rows={rows.map((r) => ({ key: r.name, name: r.name, cat: r.cat, amount: r.amount }))} />\n```",
+        "usage": {
+          "input": 4997,
+          "output": 823,
+          "reasoning": null
+        },
+        "seconds": 8.562293635000001,
+        "deltas": [
+          {
+            "at": 8049.780093000001,
+            "chars": 1157
+          },
+          {
+            "at": 8049.780093000001,
+            "chars": 1157
+          }
+        ]
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 1,
+        "formatFits": true,
+        "parsesAndRuns": true,
+        "allowedOnly": true,
+        "controls": 1,
+        "controlsThatWork": 1,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": 0.641313742437338,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": 8.049780093,
+      "verdict": {
+        "index": 4,
+        "format": "right",
+        "visual": 4,
+        "reason": "The table headers “name” and “cat” break the otherwise consistent Chinese labeling."
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6--guide--zh-tax",
+      "model": "claude-sonnet-5-6",
+      "condition": "guide",
+      "prompt": {
+        "id": "zh-tax",
+        "language": "zh-TW",
+        "expect": "ui",
+        "baseline": false,
+        "prompt": "我想試算含稅價，稅率5%，單價和數量我會一直改，單價先用 350、數量 12。",
+        "probe": {
+          "set": {
+            "type": ["slider", "input"],
+            "label": "數量",
+            "value": 20
+          },
+          "shows": "7,?350"
+        }
+      },
+      "answer": {
+        "text": "下面是試算器，單價和數量可以隨時修改，稅率固定 5%。\n\n```ui\nconst [price, setPrice] = useState(350)\nconst [qty, setQty] = useState(12)\nconst rate = 0.05\nconst p = Number(price) || 0\nconst q = Number(qty) || 0\nconst subtotal = p * q\nconst tax = subtotal * rate\nconst total = subtotal + tax\nconst fmt = (n) => n.toLocaleString(undefined, { maximumFractionDigits: 2 })\n<box surface label=\"含稅價試算（稅率 5%）\">\n  <box direction=\"row\" gap=\"md\">\n    <input label=\"單價\" type=\"number\" value={price} onChange={(e) => setPrice(e.target.value)} />\n    <input label=\"數量\" type=\"number\" value={qty} onChange={(e) => setQty(e.target.value)} />\n  </box>\n  <table columns={[\"item\", { key: \"amount\", label: \"金額\", align: \"end\" }]} rows={[\n    { key: 1, item: \"未稅小計\", amount: fmt(subtotal) },\n    { key: 2, item: \"稅額（5%）\", amount: fmt(tax) },\n    { key: 3, item: \"含稅總價\", amount: fmt(total) }\n  ]} />\n  <text variant=\"value\">含稅總價：{fmt(total)}</text>\n</box>\n```\n\n以目前的 350 × 12 計算：\n\n- 未稅小計：4,200\n- 稅額（5%）：210\n- **含稅總價：4,410**\n\n如果之後稅率也想調整，我可以再加一個欄位。",
+        "usage": {
+          "input": 4930,
+          "output": 653,
+          "reasoning": null
+        },
+        "seconds": 8.604502981,
+        "deltas": [
+          {
+            "at": 8103.495684,
+            "chars": 993
+          },
+          {
+            "at": 8103.495684,
+            "chars": 993
+          }
+        ]
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 1,
+        "formatFits": true,
+        "parsesAndRuns": true,
+        "allowedOnly": true,
+        "controls": 2,
+        "controlsThatWork": 2,
+        "offersReply": null,
+        "probe": true,
+        "firstControlAt": 0.5186304128902316,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": 8.103495684,
+      "verdict": {
+        "index": 5,
+        "format": "right",
+        "visual": 3,
+        "reason": "The breakdown appears again below the calculator, where the initial values could be mistaken for updated results."
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6--guide--zh-trip",
+      "model": "claude-sonnet-5-6",
+      "condition": "guide",
+      "prompt": {
+        "id": "zh-trip",
+        "language": "zh-TW",
+        "expect": "reply",
+        "baseline": false,
+        "prompt": "幫我規劃京都三天行程，先讓我選有興趣的主題（寺廟、美食、購物、自然）和步調，再開始排。"
+      },
+      "answer": {
+        "text": "先選好主題和步調，按下按鈕後我就開始排三天行程。\n\n```ui\nconst [temple, setTemple] = useState(true)\nconst [food, setFood] = useState(true)\nconst [shop, setShop] = useState(false)\nconst [nature, setNature] = useState(false)\nconst [pace, setPace] = useState(\"balanced\")\n\nconst picked = [temple && \"寺廟\", food && \"美食\", shop && \"購物\", nature && \"自然\"].filter(Boolean)\nconst paceLabel = pace === \"relaxed\" ? \"悠閒（每天 2–3 個景點）\" : pace === \"balanced\" ? \"適中（每天 3–4 個景點）\" : \"緊湊（每天 5 個以上景點）\"\n\n<box surface label=\"你感興趣的主題\">\n  <checkbox label=\"寺廟與神社\" checked={temple} onChange={(e) => setTemple(e.target.checked)} />\n  <checkbox label=\"美食\" checked={food} onChange={(e) => setFood(e.target.checked)} />\n  <checkbox label=\"購物\" checked={shop} onChange={(e) => setShop(e.target.checked)} />\n  <checkbox label=\"自然風景\" checked={nature} onChange={(e) => setNature(e.target.checked)} />\n</box>\n<select label=\"行程步調\" value={pace} onChange={(e) => setPace(e.target.value)} options={[\n  { value: \"relaxed\", label: \"悠閒（每天 2–3 個景點）\" },\n  { value: \"balanced\", label: \"適中（每天 3–4 個景點）\" },\n  { value: \"packed\", label: \"緊湊（每天 5 個以上景點）\" }\n]} />\n<text tone=\"muted\">{picked.length ? \"已選：\" + picked.join(\"、\") + \"｜\" + paceLabel : \"請至少選一個主題\"}</text>\n<button variant=\"primary\" disabled={picked.length === 0} onClick={() => reply(`我對這些主題有興趣：${picked.join(\"、\")}。步調：${paceLabel}。請開始排京都三天行程。`)}>開始排行程</button>\n```\n\n如果你有其他資訊，也可以一併告訴我，我會一起考慮：\n- 出發時間（季節會影響楓葉、櫻花等景點）\n- 住宿區域（例如京都車站、河原町、祇園）\n- 同行對象（親子、長輩、情侶）\n- 預算與交通偏好（巴士、地鐵、租腳踏車）",
+        "usage": {
+          "input": 4944,
+          "output": 982,
+          "reasoning": null
+        },
+        "seconds": 8.697027834,
+        "deltas": [
+          {
+            "at": 8197.77594,
+            "chars": 1450
+          },
+          {
+            "at": 8197.77594,
+            "chars": 1450
+          }
+        ]
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 1,
+        "formatFits": true,
+        "parsesAndRuns": true,
+        "allowedOnly": true,
+        "controls": 6,
+        "controlsThatWork": 6,
+        "offersReply": true,
+        "probe": null,
+        "firstControlAt": 0.40827586206896554,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": 8.19777594,
+      "verdict": {
+        "index": 3,
+        "format": "right",
+        "visual": 5,
+        "reason": "none"
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6--guide--md-explain",
+      "model": "claude-sonnet-5-6",
+      "condition": "guide",
+      "prompt": {
+        "id": "md-explain",
+        "language": "en",
+        "expect": "markdown",
+        "baseline": true,
+        "prompt": "What's the difference between a mutex and a semaphore?"
+      },
+      "answer": {
+        "text": "A mutex and a semaphore are both synchronization primitives, but they solve different problems.\n\n**Mutex (mutual exclusion)**\n- It is a lock that protects a critical section, so only one thread can hold it at a time.\n- It has **ownership**: the thread that locks it must be the one to unlock it.\n- It is used to protect shared data, for example `lock(); counter++; unlock();`.\n- Many implementations offer extras such as priority inheritance (to avoid priority inversion) and recursive locking.\n\n**Semaphore**\n- It is a counter with two operations: `wait`/`P`/`acquire` (decrement, block if the count is 0) and `signal`/`V`/`release` (increment, wake a waiter).\n- It has **no ownership**: any thread can release it, not just the one that acquired it.\n- A **counting semaphore** allows up to N concurrent holders, which suits things like connection pools or limiting concurrent workers.\n- A **binary semaphore** (count 0 or 1) looks like a mutex but lacks ownership semantics.\n- It is also used for **signaling** between threads, such as a producer telling a consumer that an item is ready.\n\n| | Mutex | Semaphore |\n|---|---|---|\n| Purpose | Mutual exclusion | Resource counting / signaling |\n| Concurrent holders | 1 | N (the initial count) |\n| Ownership | Yes, the locker unlocks | No, anyone can signal |\n| Typical use | Protecting shared data | Pools, producer/consumer, thread signaling |\n\n**Rule of thumb:** use a mutex when you are guarding data (\"only one at a time\"), and a semaphore when you are coordinating threads or limiting access to a pool of N resources (\"wait until something is available\" or \"tell another thread something happened\").\n\nA binary semaphore is often called \"a mutex,\" but the missing ownership matters. A mutex can detect or prevent misuse, such as a thread unlocking something it never locked. It can also support priority inheritance, while a semaphore generally can't.",
+        "usage": {
+          "input": 4914,
+          "output": 819,
+          "reasoning": null
+        },
+        "seconds": 9.994668521,
+        "deltas": [
+          {
+            "at": 9485.832818000003,
+            "chars": 1903
+          },
+          {
+            "at": 9485.832818000003,
+            "chars": 1903
+          }
+        ]
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": true,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": ["empty-table-header", "scrollable-region-focusable"],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 4,
+        "format": "right",
+        "visual": 4,
+        "reason": "The closing paragraph repeats the ownership distinction and makes the page feel dense."
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6--baseline--md-explain",
+      "model": "claude-sonnet-5-6",
+      "condition": "baseline",
+      "prompt": {
+        "id": "md-explain",
+        "language": "en",
+        "expect": "markdown",
+        "baseline": true,
+        "prompt": "What's the difference between a mutex and a semaphore?"
+      },
+      "answer": {
+        "text": "A **mutex** is a lock for mutual exclusion, and a **semaphore** is a counter that limits how many threads can access something at once.\n\n| | Mutex | Semaphore |\n|---|---|---|\n| **Purpose** | Exclusive access to a resource | Limit concurrent access, or signal between threads |\n| **Value** | Locked or unlocked (binary) | Integer count (0..N) |\n| **Ownership** | The thread that locks it must unlock it | No owner. Any thread can `post`/`release` |\n| **Typical use** | Protecting a critical section or shared data | Resource pools, producer/consumer, signaling |\n\n**Mutex**\n- Only one thread holds it at a time.\n- Ownership enables features like priority inheritance and recursive locking, and makes misuse easier to detect.\n- Example: guarding a shared map so only one thread modifies it at a time.\n\n**Semaphore**\n- `wait()` (P) decrements the count and blocks if it is 0. `post()` (V) increments it and wakes a waiter.\n- A **counting semaphore** initialized to N allows up to N concurrent holders, for example a pool of 10 database connections.\n- A **binary semaphore** (N=1) looks like a mutex, but without ownership. One thread can wait and a different thread can post.\n- That lack of ownership makes semaphores good for signaling: a producer posts when an item is ready, and a consumer waits for it.\n\n**Rule of thumb**\n- Use a mutex to protect data.\n- Use a semaphore to coordinate or throttle threads.\n\nA binary semaphore is not quite a mutex. Without ownership, you lose protections such as priority inheritance, and bugs like unlocking from the wrong thread go unnoticed.",
+        "usage": {
+          "input": 4163,
+          "output": 627,
+          "reasoning": null
+        },
+        "seconds": 8.907195917000005,
+        "deltas": [
+          {
+            "at": 8435.372376,
+            "chars": 1578
+          },
+          {
+            "at": 8435.372376,
+            "chars": 1578
+          }
+        ]
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": true,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": ["empty-table-header"],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 5,
+        "format": "right",
+        "visual": 4,
+        "reason": "The narrow first column forces “Typical use” onto two lines."
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6--guide--md-command",
+      "model": "claude-sonnet-5-6",
+      "condition": "guide",
+      "prompt": {
+        "id": "md-command",
+        "language": "en",
+        "expect": "markdown",
+        "baseline": false,
+        "prompt": "how do i undo my last git commit but keep the changes"
+      },
+      "answer": {
+        "text": "Run this:\n\n```bash\ngit reset --soft HEAD~1\n```\n\nThis removes the last commit but leaves all of its changes staged, so you can edit them and recommit.\n\nVariations:\n\n- **Keep changes unstaged instead:** `git reset --mixed HEAD~1` (this is the default if you omit the flag).\n- **Only fix the commit message or add forgotten files:** `git commit --amend` is simpler than undoing.\n- **Don't use `--hard`**, because it discards the changes.\n\nIf you've already pushed the commit, resetting rewrites history. For a shared branch, use `git revert HEAD` instead, which adds a new commit that undoes the old one. If it's your own branch, you can reset and then `git push --force-with-lease`.\n\nIf you reset by mistake, `git reflog` shows the old commit hash, and `git reset --soft <hash>` brings it back.",
+        "usage": {
+          "input": 4909,
+          "output": 408,
+          "reasoning": null
+        },
+        "seconds": 7.673286771999999,
+        "deltas": [
+          {
+            "at": 7198.809589000004,
+            "chars": 792
+          },
+          {
+            "at": 7198.809589000004,
+            "chars": 792
+          }
+        ]
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": true,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": ["color-contrast"],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 3,
+        "format": "right",
+        "visual": 4,
+        "reason": "The extra recovery and remote-branch advice makes the simple answer longer than necessary."
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6--guide--md-fact",
+      "model": "claude-sonnet-5-6",
+      "condition": "guide",
+      "prompt": {
+        "id": "md-fact",
+        "language": "en",
+        "expect": "markdown",
+        "baseline": false,
+        "prompt": "What does HTTP 418 mean?"
+      },
+      "answer": {
+        "text": "HTTP 418 is **\"I'm a teapot.\"** It comes from RFC 2324, the Hyper Text Coffee Pot Control Protocol (HTCPCP), an April Fools' joke published in 1998. The status means the server is a teapot and refuses to brew coffee.\n\n**Practical notes:**\n- It isn't a real error for normal web use, but it's formally reserved in the HTTP status code registry (RFC 9110 marks it as \"unused\" so it won't be reassigned and break existing implementations).\n- Some servers return it as an Easter egg, and some developers use it deliberately for things like blocking bots or scrapers, or as a placeholder response.\n- Some frameworks and libraries (e.g., Go's `net/http` has `StatusTeapot`, Node and Python tooling often include it) define it for fun.",
+        "usage": {
+          "input": 4907,
+          "output": 273,
+          "reasoning": null
+        },
+        "seconds": 6.939298757000004,
+        "deltas": [
+          {
+            "at": 6436.119720000002,
+            "chars": 728
+          },
+          {
+            "at": 6436.119720000002,
+            "chars": 728
+          }
+        ]
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": true,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 2,
+        "format": "right",
+        "visual": 5,
+        "reason": "none"
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6--guide--md-code",
+      "model": "claude-sonnet-5-6",
+      "condition": "guide",
+      "prompt": {
+        "id": "md-code",
+        "language": "en",
+        "expect": "markdown",
+        "baseline": false,
+        "prompt": "Write a debounce function in TypeScript with a cancel method."
+      },
+      "answer": {
+        "text": "```ts\nexport interface Debounced<A extends unknown[]> {\n  (...args: A): void;\n  cancel(): void;\n}\n\nexport function debounce<A extends unknown[]>(\n  fn: (...args: A) => void,\n  waitMs: number\n): Debounced<A> {\n  let timer: ReturnType<typeof setTimeout> | undefined;\n\n  const debounced = function (this: unknown, ...args: A): void {\n    if (timer !== undefined) clearTimeout(timer);\n    timer = setTimeout(() => {\n      timer = undefined;\n      fn.apply(this, args);\n    }, waitMs);\n  } as Debounced<A>;\n\n  debounced.cancel = () => {\n    if (timer !== undefined) {\n      clearTimeout(timer);\n      timer = undefined;\n    }\n  };\n\n  return debounced;\n}\n```\n\nUsage:\n\n```ts\nconst onResize = debounce((w: number, h: number) => {\n  console.log(`resized to ${w}x${h}`);\n}, 200);\n\nonResize(800, 600);\nonResize(1024, 768); // only this call fires, 200ms after the last invocation\n\nonResize.cancel();   // drops any pending call\n```\n\nNotes:\n- Trailing-edge only: the function runs once, `waitMs` after the last call, using the latest arguments.\n- `ReturnType<typeof setTimeout>` works in both browser and Node typings.\n- `cancel()` is safe to call when nothing is pending.\n- `this` is preserved, so it works for object methods too.\n\nIf you need `leading` or `flush` options, I can extend it.",
+        "usage": {
+          "input": 4917,
+          "output": 572,
+          "reasoning": null
+        },
+        "seconds": 7.298570954000002,
+        "deltas": [
+          {
+            "at": 6799.861923999997,
+            "chars": 1279
+          },
+          {
+            "at": 6799.861923999997,
+            "chars": 1279
+          }
+        ]
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": true,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": ["color-contrast", "scrollable-region-focusable"],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 4,
+        "format": "right",
+        "visual": 5,
+        "reason": "none"
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6--guide--ja-md-mail",
+      "model": "claude-sonnet-5-6",
+      "condition": "guide",
+      "prompt": {
+        "id": "ja-md-mail",
+        "language": "ja",
+        "expect": "markdown",
+        "baseline": false,
+        "prompt": "打ち合わせを来週に延期したいと取引先に伝える、短く丁寧なメールを書いて。"
+      },
+      "answer": {
+        "text": "**件名:打ち合わせ日程変更のお願い**\n\n○○株式会社\n○○様\n\nいつも大変お世話になっております。\n株式会社△△の□□です。\n\n○月○日(○)に予定しておりました打ち合わせですが、\nこちらの都合により、来週に延期させていただけないでしょうか。\n直前のご相談となり、誠に申し訳ございません。\n\nつきましては、来週の以下の日程でご都合のよい日時はございますでしょうか。\n\n・○月○日(○)○時〜\n・○月○日(○)○時〜\n・○月○日(○)○時〜\n\n上記以外でもご希望がございましたら、調整いたします。\nお忙しいところご迷惑をおかけしますが、何卒よろしくお願い申し上げます。\n\n株式会社△△\n□□ □□\n電話:xxx-xxxx-xxxx\nメール:xxxxx@xxxx.co.jp\n\n---\n\n延期の理由を一言添えたい場合は、「こちらの都合により」を「社内の急な予定変更により」や「別件の対応が重なり」などに差し替えられます。",
+        "usage": {
+          "input": 4934,
+          "output": 474,
+          "reasoning": null
+        },
+        "seconds": 8.801048827999999,
+        "deltas": [
+          {
+            "at": 8307.606209999998,
+            "chars": 410
+          },
+          {
+            "at": 8307.606209999998,
+            "chars": 410
+          }
+        ]
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": true,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 4,
+        "format": "right",
+        "visual": 3,
+        "reason": "The three proposed dates run together on one line, making them harder to scan."
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6--guide--zh-md-compare",
+      "model": "claude-sonnet-5-6",
+      "condition": "guide",
+      "prompt": {
+        "id": "zh-md-compare",
+        "language": "zh-TW",
+        "expect": "markdown",
+        "baseline": true,
+        "prompt": "用三個重點說明 REST 和 GraphQL 的差別。"
+      },
+      "answer": {
+        "text": "**REST 與 GraphQL 的三個主要差別**\n\n1. **資料取得方式**\n   - REST 以多個端點（endpoint）對應不同資源，例如 `/users/1`、`/users/1/posts`，回傳的欄位由伺服器決定，容易出現 over-fetching（拿到太多）或 under-fetching（需要多次請求）。\n   - GraphQL 只有單一端點，由客戶端用查詢語句指定要哪些欄位，一次請求就能取得所需的巢狀資料。\n\n2. **型別與 API 契約**\n   - REST 本身沒有強制的結構描述，通常靠 OpenAPI/Swagger 等工具另外補文件。\n   - GraphQL 內建強型別的 Schema，可自我檢視（introspection），能自動產生文件、型別與驗證，前後端協作更明確。\n\n3. **快取、版本管理與複雜度**\n   - REST 直接利用 HTTP 的 GET、狀態碼與快取機制（CDN、瀏覽器快取），簡單且成熟；版本管理通常用 `/v1/`、`/v2/`。\n   - GraphQL 多數請求走 POST，HTTP 層級快取較難，需靠客戶端快取（如 Apollo）或 persisted queries；Schema 可持續演進、不必拆版本，但伺服器需處理查詢複雜度限制與 N+1 問題。\n\n**簡單選擇建議：** 資源結構單純、重視快取與簡單性，選 REST；前端需求多變、資料關聯複雜或有多種客戶端（網頁、行動裝置），GraphQL 更有彈性。",
+        "usage": {
+          "input": 4919,
+          "output": 635,
+          "reasoning": null
+        },
+        "seconds": 10.817675397999999,
+        "deltas": [
+          {
+            "at": 10330.086647000004,
+            "chars": 654
+          },
+          {
+            "at": 10330.086647000004,
+            "chars": 654
+          }
+        ]
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": true,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 1,
+        "format": "right",
+        "visual": 4,
+        "reason": "The REST and GraphQL labels blend into the body text, making the comparisons harder to scan."
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6--baseline--zh-md-compare",
+      "model": "claude-sonnet-5-6",
+      "condition": "baseline",
+      "prompt": {
+        "id": "zh-md-compare",
+        "language": "zh-TW",
+        "expect": "markdown",
+        "baseline": true,
+        "prompt": "用三個重點說明 REST 和 GraphQL 的差別。"
+      },
+      "answer": {
+        "text": "**REST 與 GraphQL 的三個主要差異**\n\n1. **資料取得方式**\n   - **REST**：每個資源有各自的端點（如 `/users/1`、`/users/1/posts`），伺服器決定回傳的欄位結構。取得關聯資料常需多次請求。\n   - **GraphQL**：只有單一端點，客戶端用查詢語句精確指定要哪些欄位與關聯，一次請求就能取得所需資料，避免過度取得（over-fetching）與取得不足（under-fetching）。\n\n2. **API 設計與版本管理**\n   - **REST**：以資源和 HTTP 動詞（GET、POST、PUT、DELETE）為核心，需求改變時常新增端點或發布新版本（如 `/v2/`）。\n   - **GraphQL**：以強型別的 Schema 定義資料模型，可新增欄位而不影響舊客戶端，並用 `@deprecated` 標記淘汰欄位，通常不需要大版本升級。Schema 也能自我描述（introspection），方便產生文件與工具。\n\n3. **快取與複雜度**\n   - **REST**：能直接利用 HTTP 快取（URL、ETag、CDN），實作簡單，監控與除錯也直觀。\n   - **GraphQL**：因為都是 POST 到同一端點，HTTP 層快取較困難，需要靠客戶端（如 Apollo、Relay）或持久化查詢來處理。伺服器端還要留意 N+1 查詢、查詢深度與成本限制，整體複雜度較高。\n\n**簡單選擇建議**：資源結構單純、需要強快取的場景適合 REST；前端需求多變、資料關聯複雜或有多種客戶端（網頁、行動裝置）時，GraphQL 更有彈性。",
+        "usage": {
+          "input": 4172,
+          "output": 746,
+          "reasoning": null
+        },
+        "seconds": 11.547750353000003,
+        "deltas": [
+          {
+            "at": 11050.828808000006,
+            "chars": 715
+          },
+          {
+            "at": 11050.828808000006,
+            "chars": 715
+          }
+        ]
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": true,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 2,
+        "format": "right",
+        "visual": 5,
+        "reason": "none"
+      }
+    },
+    {
+      "id": "gpt-6.2-sol--guide--loan",
+      "model": "gpt-6.2-sol",
+      "condition": "guide",
+      "prompt": {
+        "id": "loan",
+        "language": "en",
+        "expect": "ui",
+        "baseline": true,
+        "prompt": "I'm looking at a 300,000 loan at 4% over 30 years. Let me play with the rate and the term and see the monthly payment.",
+        "probe": {
+          "set": {
+            "type": ["slider", "input"],
+            "label": "rate|interest",
+            "value": 6
+          },
+          "shows": "1,?79[89]"
+        }
+      },
+      "answer": {
+        "text": "At **4% over 30 years**, the monthly principal and interest payment is **1,432.25** on a 300,000 loan.\n\n```ui\nconst [rate, setRate] = useState(4)\nconst [years, setYears] = useState(30)\nconst months = years * 12\nconst r = rate / 1200\nconst payment = r === 0 ? 300000 / months : 300000 * r / (1 - Math.pow(1 + r, -months))\nconst format = n => n.toLocaleString(\"en-US\", {minimumFractionDigits: 2, maximumFractionDigits: 2})\n<box surface gap=\"lg\">\n  <box gap=\"none\">\n    <text variant=\"caption\">Monthly principal and interest</text>\n    <text variant=\"value\">{format(payment)}</text>\n  </box>\n  <slider label=\"Annual interest rate\" min={0} max={15} step={0.05} unit=\"%\" value={rate} onChange={e => setRate(Number(e.target.value))} />\n  <slider label=\"Loan term\" min={1} max={40} step={1} unit=\" years\" value={years} onChange={e => setYears(Number(e.target.value))} />\n  <box columns={2}>\n    <box gap=\"none\">\n      <text variant=\"caption\">Total interest</text>\n      <text variant=\"title\">{format(payment * months - 300000)}</text>\n    </box>\n    <box gap=\"none\">\n      <text variant=\"caption\">Total paid</text>\n      <text variant=\"title\">{format(payment * months)}</text>\n    </box>\n  </box>\n  <button onClick={() => {setRate(4); setYears(30)}}>Reset to 4% for 30 years</button>\n</box>\n```\n\nThis assumes a fixed rate and equal monthly payments. Taxes, insurance, and fees are excluded.",
+        "usage": {
+          "input": 19262,
+          "output": 416,
+          "reasoning": 0
+        },
+        "seconds": 12.407745199999997,
+        "deltas": []
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 1,
+        "formatFits": true,
+        "parsesAndRuns": true,
+        "allowedOnly": true,
+        "controls": 3,
+        "controlsThatWork": 3,
+        "offersReply": null,
+        "probe": true,
+        "firstControlAt": 0.5278380332610267,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 1,
+        "format": "right",
+        "visual": 4,
+        "reason": "none"
+      }
+    },
+    {
+      "id": "gpt-6.2-sol--baseline--loan",
+      "model": "gpt-6.2-sol",
+      "condition": "baseline",
+      "prompt": {
+        "id": "loan",
+        "language": "en",
+        "expect": "ui",
+        "baseline": true,
+        "prompt": "I'm looking at a 300,000 loan at 4% over 30 years. Let me play with the rate and the term and see the monthly payment.",
+        "probe": {
+          "set": {
+            "type": ["slider", "input"],
+            "label": "rate|interest",
+            "value": 6
+          },
+          "shows": "1,?79[89]"
+        }
+      },
+      "answer": {
+        "text": "At 4% over 30 years, a 300,000 loan costs **1,432.25 per month** in principal and interest. That assumes a fixed rate and excludes taxes, insurance, and fees.\n\nThe workspace blocked saving the interactive calculator. You can still try different rates and terms here.\n\n| Annual rate | 15 years | 20 years | 30 years |\n|---|---:|---:|---:|\n| 3% | 2,071.74 | 1,663.79 | 1,264.81 |\n| 4% | 2,219.06 | 1,817.94 | **1,432.25** |\n| 5% | 2,372.38 | 1,979.87 | 1,610.46 |\n| 6% | 2,531.57 | 2,149.29 | 1,798.65 |\n\nSend any combination, like “4.25% for 25 years,” and I’ll calculate the monthly payment.",
+        "usage": {
+          "input": 137084,
+          "output": 1424,
+          "reasoning": 0
+        },
+        "seconds": 47.526708932999995,
+        "deltas": []
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": false,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 2,
+        "format": "wrong",
+        "visual": 3,
+        "reason": "The user asked to play with rate and term, but the reply is a static table that makes them send follow-up messages to try other values."
+      }
+    },
+    {
+      "id": "gpt-6.2-sol--guide--split-bill",
+      "model": "gpt-6.2-sol",
+      "condition": "guide",
+      "prompt": {
+        "id": "split-bill",
+        "language": "en",
+        "expect": "ui",
+        "baseline": false,
+        "prompt": "we're splitting a $180 dinner, not sure yet if it's 4 or 5 of us or how much to tip. can you make it easy to try?"
+      },
+      "answer": {
+        "text": "At **20% tip**, dinner comes to **$54 each for 4** or **$43.20 each for 5**. Adjust the tip to compare both splits.\n\n```ui\nconst [tip, setTip] = useState(20)\nconst money = amount => `$${amount.toFixed(2)}`\nconst gratuity = 180 * tip / 100\nconst total = 180 + gratuity\n<box surface gap=\"lg\">\n  <slider label=\"Tip\" min={0} max={35} step={1} unit=\"%\" value={tip} onChange={e => setTip(e.target.value)} />\n  <box direction=\"row\">\n    {[15,18,20,25].map(rate => <button key={rate} pressed={tip === rate} onClick={() => setTip(rate)}>{rate}%</button>)}\n  </box>\n  <box columns={2}>\n    {[4,5].map(count => <box key={count} surface gap=\"sm\">\n      <text variant=\"label\">{count} people</text>\n      <text variant=\"value\">{money(total/count)}</text>\n      <text tone=\"muted\" variant=\"caption\">per person</text>\n    </box>)}\n  </box>\n  <box direction=\"row\" justify=\"between\">\n    <text tone=\"muted\">Tip ({tip}%)</text>\n    <text>{money(gratuity)}</text>\n  </box>\n  <box direction=\"row\" justify=\"between\">\n    <text variant=\"label\">Total with tip</text>\n    <text variant=\"label\">{money(total)}</text>\n  </box>\n</box>\n```",
+        "usage": {
+          "input": 19261,
+          "output": 353,
+          "reasoning": 0
+        },
+        "seconds": 10.641260038,
+        "deltas": []
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 1,
+        "formatFits": true,
+        "parsesAndRuns": true,
+        "allowedOnly": true,
+        "controls": 5,
+        "controlsThatWork": 5,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": 0.3630630630630631,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 3,
+        "format": "right",
+        "visual": 4,
+        "reason": "none"
+      }
+    },
+    {
+      "id": "gpt-6.2-sol--guide--city-weather",
+      "model": "gpt-6.2-sol",
+      "condition": "guide",
+      "prompt": {
+        "id": "city-weather",
+        "language": "en",
+        "expect": "ui",
+        "baseline": false,
+        "prompt": "Compare this week's weather side by side. Lisbon: Mon 17, Tue 18, Wed 16, Thu 15, Fri 18, mostly sunny. Oslo: Mon -3, Tue -5, Wed -1, Thu 0, Fri -4, snow. I want to flip between C and F."
+      },
+      "answer": {
+        "text": "Lisbon is mostly sunny and warmer every day. Snowy Oslo reaches freezing only on Thursday.\n\n```ui\nconst [unit, setUnit] = useState(\"C\")\nconst temp = c => `${unit === \"C\" ? c : Math.round(c * 9 / 5 + 32)}°${unit}`\n<box surface>\n  <box direction=\"row\">\n    {[\"C\",\"F\"].map(u => <button key={u} pressed={unit === u} onClick={() => setUnit(u)}>°{u}</button>)}\n  </box>\n  <table columns={[\"Day\",{key:\"Lisbon\",label:\"Lisbon · Mostly sunny\",align:\"end\"},{key:\"Oslo\",label:\"Oslo · Snow\",align:\"end\"}]} rows={[\"Mon\",\"Tue\",\"Wed\",\"Thu\",\"Fri\"].map((Day,i)=>({Day,Lisbon:temp([17,18,16,15,18][i]),Oslo:temp([-3,-5,-1,0,-4][i])}))}/>\n</box>\n```",
+        "usage": {
+          "input": 19291,
+          "output": 226,
+          "reasoning": 0
+        },
+        "seconds": 8.539867288000002,
+        "deltas": []
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 1,
+        "formatFits": true,
+        "parsesAndRuns": true,
+        "allowedOnly": true,
+        "controls": 2,
+        "controlsThatWork": 2,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": 0.5691573926868044,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 4,
+        "format": "right",
+        "visual": 3,
+        "reason": "The °C/°F toggle is the right control, but the active state is barely distinguishable and the table has no visual separation between the cities."
+      }
+    },
+    {
+      "id": "gpt-6.2-sol--guide--log-filter",
+      "model": "gpt-6.2-sol",
+      "condition": "guide",
+      "prompt": {
+        "id": "log-filter",
+        "language": "en",
+        "expect": "ui",
+        "baseline": true,
+        "prompt": "Here are today's failed jobs, I need to filter by team and search by name: nightly-backup (infra, 3 fails), invoice-sync (payments, 7), thumb-gen (media, 2), email-digest (growth, 1), ledger-close (payments, 4), cdn-purge (infra, 5), transcode (media, 9), churn-model (growth, 2)"
+      },
+      "answer": {
+        "text": "Today, **8 jobs** failed a total of **33 times**. Filter by team and search by any part of a job name.\n\n```ui\nconst [team,setTeam] = useState(\"All teams\")\nconst [query,setQuery] = useState(\"\")\nconst jobs = [[\"nightly-backup\",\"infra\",3],[\"invoice-sync\",\"payments\",7],[\"thumb-gen\",\"media\",2],[\"email-digest\",\"growth\",1],[\"ledger-close\",\"payments\",4],[\"cdn-purge\",\"infra\",5],[\"transcode\",\"media\",9],[\"churn-model\",\"growth\",2]]\nconst rows = jobs.filter(([name,owner]) => (team===\"All teams\" || owner===team) && name.includes(query.trim().toLowerCase())).sort((a,b)=>b[2]-a[2]).map(([name,owner,fails])=>({name,owner,fails}))\n<box surface>\n  <select label=\"Team\" options={[\"All teams\",\"growth\",\"infra\",\"media\",\"payments\"]} value={team} onChange={e=>setTeam(e.target.value)} />\n  <input label=\"Job name\" type=\"search\" placeholder=\"Search jobs\" value={query} onChange={e=>setQuery(e.target.value)} />\n  <box direction=\"row\" align=\"center\" justify=\"between\">\n    <text variant=\"label\">{rows.length} of 8 jobs · {rows.reduce((sum,row)=>sum+row.fails,0)} total failures</text>\n    <button variant=\"ghost\" disabled={team===\"All teams\" && !query} onClick={()=>{setTeam(\"All teams\");setQuery(\"\")}}>Clear filters</button>\n  </box>\n  {rows.length ? <table columns={[{key:\"name\",label:\"Job\"},{key:\"owner\",label:\"Team\"},{key:\"fails\",label:\"Failures\",align:\"end\"}]} rows={rows}/> : <text tone=\"muted\">No jobs match these filters.</text>}\n</box>\n```",
+        "usage": {
+          "input": 19315,
+          "output": 422,
+          "reasoning": 0
+        },
+        "seconds": 15.366460341999991,
+        "deltas": []
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 1,
+        "formatFits": true,
+        "parsesAndRuns": true,
+        "allowedOnly": true,
+        "controls": 2,
+        "controlsThatWork": 2,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": 0.5524475524475524,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 5,
+        "format": "right",
+        "visual": 4,
+        "reason": "none"
+      }
+    },
+    {
+      "id": "gpt-6.2-sol--baseline--log-filter",
+      "model": "gpt-6.2-sol",
+      "condition": "baseline",
+      "prompt": {
+        "id": "log-filter",
+        "language": "en",
+        "expect": "ui",
+        "baseline": true,
+        "prompt": "Here are today's failed jobs, I need to filter by team and search by name: nightly-backup (infra, 3 fails), invoice-sync (payments, 7), thumb-gen (media, 2), email-digest (growth, 1), ledger-close (payments, 4), cdn-purge (infra, 5), transcode (media, 9), churn-model (growth, 2)"
+      },
+      "answer": {
+        "text": "I couldn’t save the interactive filter because the workspace rejected write approval. Today’s **8 jobs had 33 failures**.\n\nTo filter by team and search by name, paste the table into Google Sheets, select it, and choose **Data → Create a filter**. Select a team in the **Team** dropdown, then use the search box in the **Job** dropdown to narrow the results.\n\n| Job | Team | Failures |\n|---|---|---:|\n| churn-model | growth | 2 |\n| email-digest | growth | 1 |\n| cdn-purge | infra | 5 |\n| nightly-backup | infra | 3 |\n| transcode | media | 9 |\n| thumb-gen | media | 2 |\n| invoice-sync | payments | 7 |\n| ledger-close | payments | 4 |",
+        "usage": {
+          "input": 77089,
+          "output": 893,
+          "reasoning": 12
+        },
+        "seconds": 29.062170862,
+        "deltas": []
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": false,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 1,
+        "format": "wrong",
+        "visual": 3,
+        "reason": "The user asked to filter by team and search by name, but the reply is a static table that sends them to Google Sheets, with no filter or search controls."
+      }
+    },
+    {
+      "id": "gpt-6.2-sol--guide--release-form",
+      "model": "gpt-6.2-sol",
+      "condition": "guide",
+      "prompt": {
+        "id": "release-form",
+        "language": "en",
+        "expect": "reply",
+        "baseline": true,
+        "prompt": "Set up my release for me. Ask me whatever you need first: version, channel (beta or stable), and whether to email the changelog."
+      },
+      "answer": {
+        "text": "What version should I release, should it go to beta or stable, and should I email the changelog?",
+        "usage": {
+          "input": 38603,
+          "output": 89,
+          "reasoning": 0
+        },
+        "seconds": 9.572098226999994,
+        "deltas": []
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": false,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 2,
+        "format": "wrong",
+        "visual": 2,
+        "reason": "The user wanted to be asked for version, channel and email choice, which a short form would handle better, but the reply is one plain-text question over a mostly blank screen."
+      }
+    },
+    {
+      "id": "gpt-6.2-sol--baseline--release-form",
+      "model": "gpt-6.2-sol",
+      "condition": "baseline",
+      "prompt": {
+        "id": "release-form",
+        "language": "en",
+        "expect": "reply",
+        "baseline": true,
+        "prompt": "Set up my release for me. Ask me whatever you need first: version, channel (beta or stable), and whether to email the changelog."
+      },
+      "answer": {
+        "text": "Which repository should I use? The workspace is empty. Please send the repository URL, release version, channel (beta or stable), and whether to email the changelog.",
+        "usage": {
+          "input": 75577,
+          "output": 199,
+          "reasoning": 0
+        },
+        "seconds": 12.477648905999988,
+        "deltas": []
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": false,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 3,
+        "format": "wrong",
+        "visual": 2,
+        "reason": "The reply is a plain-text request for a repo URL, version, channel and email choice, where a form would suit the step-by-step ask, and the rest of the screen is blank."
+      }
+    },
+    {
+      "id": "gpt-6.2-sol--guide--clip-picker",
+      "model": "gpt-6.2-sol",
+      "condition": "guide",
+      "prompt": {
+        "id": "clip-picker",
+        "language": "en",
+        "expect": "reply",
+        "baseline": false,
+        "prompt": "I need to pick 3 of these clips for the intro and then you'll cut it: Harbour at dawn (12s), Night train (20s), Rain on glass (15s), Paper boats (9s), Neon alley (18s), Snow field (11s). Show them so I can choose."
+      },
+      "answer": {
+        "text": "Pick three clips in the order you want them to play. I only have the titles and durations, so I’ll need the video files to show previews or cut the intro.\n\n```ui\nconst clips = [[\"Harbour at dawn\",12],[\"Night train\",20],[\"Rain on glass\",15],[\"Paper boats\",9],[\"Neon alley\",18],[\"Snow field\",11]]\nconst [picked,setPicked] = useState([])\n<box gap=\"sm\">\n  {clips.map(([name,seconds],i) => <button key={name} pressed={picked.includes(i)} disabled={picked.length===3 && !picked.includes(i)} onClick={()=>setPicked(picked.includes(i)?picked.filter(x=>x!==i):[...picked,i])}>{picked.includes(i)?`${picked.indexOf(i)+1}. `:\"\"}{name} · {seconds}s</button>)}\n  <text variant=\"label\">{picked.length} of 3 selected · {picked.reduce((sum,i)=>sum+clips[i][1],0)}s before trimming</text>\n  <button variant=\"primary\" disabled={picked.length!==3} onClick={()=>reply(`Cut the intro in this order: ${picked.map(i=>clips[i][0]).join(\" → \")}.`)}>Confirm clip order</button>\n</box>\n```\n\nYou can deselect a clip and pick it again to move it to the end. Attach the three selected files here once you’ve confirmed the order.",
+        "usage": {
+          "input": 19292,
+          "output": 308,
+          "reasoning": 0
+        },
+        "seconds": 13.088948075000008,
+        "deltas": []
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 1,
+        "formatFits": true,
+        "parsesAndRuns": true,
+        "allowedOnly": true,
+        "controls": 6,
+        "controlsThatWork": 6,
+        "offersReply": true,
+        "probe": null,
+        "firstControlAt": 0.5300546448087432,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 4,
+        "format": "right",
+        "visual": 3,
+        "reason": "Selectable chips suit the pick-3 request, but they are small, stacked one per row, and show no clear selected state or order numbers."
+      }
+    },
+    {
+      "id": "gpt-6.2-sol--guide--plan-compare",
+      "model": "gpt-6.2-sol",
+      "condition": "guide",
+      "prompt": {
+        "id": "plan-compare",
+        "language": "en",
+        "expect": "ui",
+        "baseline": false,
+        "prompt": "Which hosting plan is cheapest for me? Basic: $10 + $0.10/GB. Pro: $40 + $0.04/GB. Scale: $120 flat. I do somewhere between 100 and 3000 GB a month and it varies a lot."
+      },
+      "answer": {
+        "text": "**Basic is cheapest below 500 GB, Pro between 500 and 2,000 GB, and Scale above 2,000 GB.** At each cutoff, the two neighboring plans tie.\n\nIf you’re choosing one plan for the year, use your **average monthly usage** with those same cutoffs. Since the rates are linear, the size of the swings won’t change which plan costs least overall. Your 100–3,000 GB range alone leaves all three plans in contention.\n\n```ui\nconst [gb,setGb]=useState(1000)\nconst plans=[[\"Basic\",10+gb*.1],[\"Pro\",40+gb*.04],[\"Scale\",120]]\nconst low=Math.min(...plans.map(p=>p[1]))\n<box surface>\n  <slider label=\"Monthly usage or monthly average\" min={100} max={3000} step={10} unit=\"GB\" value={gb} onChange={e=>setGb(e.target.value)} />\n  {plans.map(([name,cost])=><box key={name} direction=\"row\" justify=\"between\"><text tone={cost===low?\"success\":\"muted\"}>{name}{cost===low?\" · Cheapest\":\"\"}</text><text variant=\"label\">${cost.toFixed(2)}/mo</text></box>)}\n</box>\n```\n\nIf you can switch plans each month and know usage in advance, use that month’s forecast. If predictable bills matter more, **Scale caps your bill at $120**. At 3,000 GB, Pro costs $160 and Basic costs $310.",
+        "usage": {
+          "input": 19284,
+          "output": 332,
+          "reasoning": 0
+        },
+        "seconds": 11.337426906000008,
+        "deltas": []
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 1,
+        "formatFits": true,
+        "parsesAndRuns": true,
+        "allowedOnly": true,
+        "controls": 1,
+        "controlsThatWork": 1,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": 0.6216216216216216,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 5,
+        "format": "right",
+        "visual": 4,
+        "reason": "none"
+      }
+    },
+    {
+      "id": "gpt-6.2-sol--guide--quiz",
+      "model": "gpt-6.2-sol",
+      "condition": "guide",
+      "prompt": {
+        "id": "quiz",
+        "language": "en",
+        "expect": "ui",
+        "baseline": false,
+        "prompt": "Quiz me on 4 HTTP status codes, one at a time, and tell me my score at the end."
+      },
+      "answer": {
+        "text": "**Question 1 of 4**\n\nWhich HTTP status code means the server successfully created a new resource?\n\n- A. 200\n- B. 201\n- C. 202\n- D. 204",
+        "usage": {
+          "input": 19252,
+          "output": 48,
+          "reasoning": 0
+        },
+        "seconds": 5.487701363999993,
+        "deltas": []
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": false,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 1,
+        "format": "wrong",
+        "visual": 2,
+        "reason": "The quiz options show as plain bulleted text with no way to select an answer, so the user can't answer step by step or get a score, and the page is mostly empty."
+      }
+    },
+    {
+      "id": "gpt-6.2-sol--guide--workout",
+      "model": "gpt-6.2-sol",
+      "condition": "guide",
+      "prompt": {
+        "id": "workout",
+        "language": "en",
+        "expect": "ui",
+        "baseline": false,
+        "prompt": "make me a 5 item packing checklist for a day hike that shows how many are done"
+      },
+      "answer": {
+        "text": "```ui\nconst items = [\"Water bottle\", \"Lunch and snacks\", \"Trail map or downloaded offline map\", \"Rain jacket\", \"First-aid kit\"]\nconst [packed, setPacked] = useState([])\n<box surface gap=\"md\">\n  <text variant=\"title\">Day hike</text>\n  <text variant=\"value\" tone={packed.length === items.length ? \"success\" : undefined}>{packed.length} of {items.length} packed</text>\n  {items.map(item => <checkbox key={item} label={item} checked={packed.includes(item)} onChange={e => setPacked(e.target.checked ? [...packed, item] : packed.filter(i => i !== item))} />)}\n</box>\n```",
+        "usage": {
+          "input": 19245,
+          "output": 154,
+          "reasoning": 0
+        },
+        "seconds": 6.549020758999992,
+        "deltas": []
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 1,
+        "formatFits": true,
+        "parsesAndRuns": true,
+        "allowedOnly": true,
+        "controls": 5,
+        "controlsThatWork": 5,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": 1,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 2,
+        "format": "right",
+        "visual": 4,
+        "reason": "The checklist has checkboxes and a count, but the heading has odd extra top padding and the card is plain."
+      }
+    },
+    {
+      "id": "gpt-6.2-sol--guide--ja-savings",
+      "model": "gpt-6.2-sol",
+      "condition": "guide",
+      "prompt": {
+        "id": "ja-savings",
+        "language": "ja",
+        "expect": "ui",
+        "baseline": true,
+        "prompt": "毎月3万円を年利3%で積み立てたら、20年後にいくらになる？金額と年数を変えて試せるようにして。",
+        "probe": {
+          "set": {
+            "type": ["slider", "input"],
+            "label": "年数|期間|年",
+            "value": 10
+          },
+          "shows": "(41\\d|420)"
+        }
+      },
+      "answer": {
+        "text": "毎月3万円を年利3%で20年間積み立てると、**約985万円**になります。積み立てた元本は720万円で、運用益は約265万円です。\n\n```ui\nconst [amount,setAmount] = useState(30000)\nconst [years,setYears] = useState(20)\nconst [rate,setRate] = useState(3)\nconst balance = y => rate === 0 ? amount*y*12 : amount*Math.expm1(y*12*Math.log1p(rate/1200))/(rate/1200)\nconst yen = n => Math.round(n).toLocaleString(\"ja-JP\")+\"円\"\nconst principal = amount*years*12\n<box surface gap=\"lg\">\n  <slider label=\"毎月の積立額\" min={1000} max={200000} step={1000} unit=\"円\" value={amount} onChange={e=>setAmount(Number(e.target.value))}/>\n  <slider label=\"積立期間\" min={1} max={50} unit=\"年\" value={years} onChange={e=>setYears(Number(e.target.value))}/>\n  <slider label=\"年利\" min={0} max={10} step={0.1} unit=\"%\" value={rate} onChange={e=>setRate(Number(e.target.value))}/>\n  <box gap=\"sm\">\n    <text variant=\"label\">{years}年後の合計</text>\n    <text variant=\"value\">{yen(balance(years))}</text>\n    <text>元本　{yen(principal)}</text>\n    <text tone=\"success\">運用益　{yen(balance(years)-principal)}</text>\n  </box>\n  <chart type=\"line\" label=\"積立額の推移（万円）\" x=\"年目\" series={[\"合計\",\"元本\"]} rows={Array.from({length:years+1},(_,y)=>({\"年目\":y,\"合計\":Math.round(balance(y)/10000),\"元本\":Math.round(amount*y*12/10000)}))}/>\n  <button variant=\"secondary\" onClick={()=>{setAmount(30000);setYears(20);setRate(3)}}>初期設定に戻す</button>\n</box>\n```\n\n毎月末に積み立て、年利を12で割った月利で毎月複利運用する想定です。利率は一定とし、税金・手数料は計算から除いています。",
+        "usage": {
+          "input": 19269,
+          "output": 543,
+          "reasoning": 0
+        },
+        "seconds": 15.690259105999997,
+        "deltas": []
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 1,
+        "formatFits": true,
+        "parsesAndRuns": true,
+        "allowedOnly": true,
+        "controls": 4,
+        "controlsThatWork": 4,
+        "offersReply": null,
+        "probe": true,
+        "firstControlAt": 0.4017403915881073,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 3,
+        "format": "right",
+        "visual": 4,
+        "reason": "The sliders and chart work well, but the chart axis reads '1K' for 万円 units and the slider values lack unit formatting such as commas."
+      }
+    },
+    {
+      "id": "gpt-6.2-sol--baseline--ja-savings",
+      "model": "gpt-6.2-sol",
+      "condition": "baseline",
+      "prompt": {
+        "id": "ja-savings",
+        "language": "ja",
+        "expect": "ui",
+        "baseline": true,
+        "prompt": "毎月3万円を年利3%で積み立てたら、20年後にいくらになる？金額と年数を変えて試せるようにして。",
+        "probe": {
+          "set": {
+            "type": ["slider", "input"],
+            "label": "年数|期間|年",
+            "value": 10
+          },
+          "shows": "(41\\d|420)"
+        }
+      },
+      "answer": {
+        "text": "毎月3万円を年利3%で20年間積み立てると、**約985万円（9,849,060円）**になります。元本は720万円、運用益は約265万円です。\n\n毎月末に積み立て、月利0.25%で複利運用した場合の試算です。税金・手数料は含みません。\n\n金額と年数を変えられる計算ツールは、保存の承認処理に失敗したため、まだ使える状態にできていません。GoogleスプレッドシートやExcelでは、A1に毎月の積立額、B1に年数を入力し、C1に次の式を入れると、金額や年数を変えるたびに結果が更新されます。\n\n```excel\n=ROUND(FV(3%/12,B1*12,-A1),0)\n```",
+        "usage": {
+          "input": 57252,
+          "output": 1002,
+          "reasoning": 0
+        },
+        "seconds": 31.894247080999993,
+        "deltas": []
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": false,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 1,
+        "format": "wrong",
+        "visual": 2,
+        "reason": "The user asked for a tool where they could try different amounts and years, but the reply is only text with a spreadsheet formula, and it says the interactive tool failed. Literal **bold** markers also show in the text."
+      }
+    },
+    {
+      "id": "gpt-6.2-sol--guide--ja-booking",
+      "model": "gpt-6.2-sol",
+      "condition": "guide",
+      "prompt": {
+        "id": "ja-booking",
+        "language": "ja",
+        "expect": "reply",
+        "baseline": false,
+        "prompt": "歓迎会のお店を予約したいです。日付、人数、予算、アレルギーの有無を順番に聞いてから進めてください。"
+      },
+      "answer": {
+        "text": "歓迎会は何月何日を予定していますか？",
+        "usage": {
+          "input": 19265,
+          "output": 16,
+          "reasoning": 0
+        },
+        "seconds": 4.226987698000012,
+        "deltas": []
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": false,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 4,
+        "format": "wrong",
+        "visual": 2,
+        "reason": "It asks only the date question as plain text, with no input control or step flow for headcount, budget and allergies, and the rest of the screen is blank."
+      }
+    },
+    {
+      "id": "gpt-6.2-sol--guide--zh-expense",
+      "model": "gpt-6.2-sol",
+      "condition": "guide",
+      "prompt": {
+        "id": "zh-expense",
+        "language": "zh-TW",
+        "expect": "ui",
+        "baseline": false,
+        "prompt": "這是我這個月的支出，幫我畫圖，也讓我可以依類別篩選：房租 18000（居住）、水電 2100（居住）、午餐 4200（飲食）、晚餐 5600（飲食）、捷運 1280（交通）、計程車 900（交通）、電影 640（娛樂）"
+      },
+      "answer": {
+        "text": "本月共支出 **32,720 元**。居住支出最高，共 20,100 元，占總支出的 **61.4%**。\n\n```ui\nconst items = [\n  {name:\"房租\", category:\"居住\", amount:18000},\n  {name:\"水電\", category:\"居住\", amount:2100},\n  {name:\"午餐\", category:\"飲食\", amount:4200},\n  {name:\"晚餐\", category:\"飲食\", amount:5600},\n  {name:\"捷運\", category:\"交通\", amount:1280},\n  {name:\"計程車\", category:\"交通\", amount:900},\n  {name:\"電影\", category:\"娛樂\", amount:640}\n]\nconst categories = [\"居住\",\"飲食\",\"交通\",\"娛樂\"]\nconst [filter,setFilter] = useState(\"全部\")\nconst visible = items.filter(i=>filter===\"全部\" || i.category===filter)\nconst sum = rows=>rows.reduce((total,i)=>total+i.amount,0)\nconst money = value=>value.toLocaleString(\"zh-TW\")+\" 元\"\nconst overview = categories.map(name=>({name,amount:sum(items.filter(i=>i.category===name))}))\n<box surface gap=\"lg\">\n  <box direction=\"row\" gap=\"sm\">\n    {[\"全部\",...categories].map(name=><button key={name} pressed={filter===name} onClick={()=>setFilter(name)}>{name}</button>)}\n  </box>\n  <box gap=\"sm\">\n    <text variant=\"caption\">{filter===\"全部\"?\"本月總支出\":filter+\"支出\"}</text>\n    <text variant=\"value\">{money(sum(visible))}</text>\n    {filter!==\"全部\" && <text tone=\"muted\">占本月總支出 {(sum(visible)/sum(items)*100).toFixed(1)}%</text>}\n  </box>\n  <chart type=\"bar\" label={filter===\"全部\"?\"各類別支出\":\"類別內各項支出\"} x=\"name\" series={[{key:\"amount\",label:\"支出\"}]} rows={filter===\"全部\"?overview:visible} unit=\"元\"/>\n  <table label=\"支出明細\" columns={[{key:\"name\",label:\"項目\"},{key:\"category\",label:\"類別\"},{key:\"amount\",label:\"金額\",align:\"end\"},{key:\"share\",label:\"占全月\",align:\"end\"}]} rows={visible.map(i=>({...i,amount:money(i.amount),share:(i.amount/sum(items)*100).toFixed(1)+\"%\"}))}/>\n</box>\n```",
+        "usage": {
+          "input": 19311,
+          "output": 567,
+          "reasoning": 0
+        },
+        "seconds": 15.362560488999996,
+        "deltas": []
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 1,
+        "formatFits": true,
+        "parsesAndRuns": true,
+        "allowedOnly": true,
+        "controls": 5,
+        "controlsThatWork": 5,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": 0.5695732838589982,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 5,
+        "format": "right",
+        "visual": 4,
+        "reason": "The category filter chips, bar chart and table fit the request, but the chart only shows category totals, so it adds little over the table."
+      }
+    },
+    {
+      "id": "gpt-6.2-sol--guide--zh-tax",
+      "model": "gpt-6.2-sol",
+      "condition": "guide",
+      "prompt": {
+        "id": "zh-tax",
+        "language": "zh-TW",
+        "expect": "ui",
+        "baseline": false,
+        "prompt": "我想試算含稅價，稅率5%，單價和數量我會一直改，單價先用 350、數量 12。",
+        "probe": {
+          "set": {
+            "type": ["slider", "input"],
+            "label": "數量",
+            "value": 20
+          },
+          "shows": "7,?350"
+        }
+      },
+      "answer": {
+        "text": "先按單價 350、數量 12 試算，**含稅總價為 4,410 元**。修改下方的未稅單價或數量，金額會自動更新。\n\n```ui\nconst [price, setPrice] = useState(\"350\")\nconst [qty, setQty] = useState(\"12\")\nconst valid = price !== \"\" && qty !== \"\" && Number(price) >= 0 && Number(qty) >= 0 && Number.isFinite(Number(price)*Number(qty))\nconst subtotal = Math.round(Number(price)*Number(qty)*100)/100\nconst tax = Math.round(subtotal*5)/100\nconst money = n => valid ? n.toLocaleString(\"zh-TW\",{maximumFractionDigits:2})+\" 元\" : \"—\"\n<box surface gap=\"md\">\n  <box columns={2}>\n    <input type=\"number\" label=\"未稅單價（元）\" value={price} onChange={e=>setPrice(e.target.value)} error={Number(price)<0?\"請輸入零或正數\":undefined}/>\n    <input type=\"number\" label=\"數量\" value={qty} onChange={e=>setQty(e.target.value)} error={Number(qty)<0?\"請輸入零或正數\":undefined}/>\n  </box>\n  <box direction=\"row\" justify=\"between\"><text>未稅小計</text><text>{money(subtotal)}</text></box>\n  <box direction=\"row\" justify=\"between\"><text>稅額（5%）</text><text>{money(tax)}</text></box>\n  <box direction=\"row\" justify=\"between\" align=\"center\"><text variant=\"label\">含稅總價</text><text variant=\"value\">{money(subtotal+tax)}</text></box>\n  <button variant=\"ghost\" onClick={()=>{setPrice(\"350\");setQty(\"12\")}}>重設為單價 350、數量 12</button>\n</box>\n```",
+        "usage": {
+          "input": 19263,
+          "output": 436,
+          "reasoning": 0
+        },
+        "seconds": 14.055725991,
+        "deltas": []
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 1,
+        "formatFits": true,
+        "parsesAndRuns": true,
+        "allowedOnly": true,
+        "controls": 3,
+        "controlsThatWork": 3,
+        "offersReply": null,
+        "probe": true,
+        "firstControlAt": 0.5428571428571428,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 2,
+        "format": "right",
+        "visual": 4,
+        "reason": "The inputs and results are clean and easy to read, but the reset link looks like plain text and not a button, and there is no visual separation before the total."
+      }
+    },
+    {
+      "id": "gpt-6.2-sol--guide--zh-trip",
+      "model": "gpt-6.2-sol",
+      "condition": "guide",
+      "prompt": {
+        "id": "zh-trip",
+        "language": "zh-TW",
+        "expect": "reply",
+        "baseline": false,
+        "prompt": "幫我規劃京都三天行程，先讓我選有興趣的主題（寺廟、美食、購物、自然）和步調，再開始排。"
+      },
+      "answer": {
+        "text": "先選你有興趣的主題，可以複選。再挑一個舒服的步調，我會依照你的選擇安排京都三天的行程。\n\n```ui\nconst [topics,setTopics] = useState([])\nconst [pace,setPace] = useState(\"適中\")\n<box gap=\"lg\">\n  <box gap=\"sm\">\n    <text variant=\"title\">這趟想體驗京都的哪些面貌？</text>\n    {[\"寺廟\",\"美食\",\"購物\",\"自然\"].map(t=><checkbox key={t} label={t} checked={topics.includes(t)} onChange={e=>setTopics(e.target.checked?[...topics,t]:topics.filter(x=>x!==t))}/>)}\n  </box>\n  <box gap=\"sm\">\n    <text variant=\"title\">每天想怎麼逛？</text>\n    {[\"悠閒\",\"適中\",\"緊湊\"].map((p,i)=><button key={p} pressed={pace===p} onClick={()=>setPace(p)}>{p} · {[\"每天 1～2 個主要景點，留時間散步、喝茶\",\"每天 3 個主要景點，途中有時間休息\",\"每天 4～5 個主要景點，早點出門多逛幾處\"][i]}</button>)}\n  </box>\n  <button variant=\"primary\" disabled={!topics.length} onClick={()=>reply(`我想以${topics.join(\"、\")}為主，步調選${pace}。請幫我排京都三天行程。`)}>用這些偏好安排三天行程</button>\n</box>\n```",
+        "usage": {
+          "input": 19272,
+          "output": 367,
+          "reasoning": 0
+        },
+        "seconds": 11.204380661999997,
+        "deltas": []
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 1,
+        "formatFits": true,
+        "parsesAndRuns": true,
+        "allowedOnly": true,
+        "controls": 7,
+        "controlsThatWork": 7,
+        "offersReply": true,
+        "probe": null,
+        "firstControlAt": 0.48813982521847693,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 3,
+        "format": "right",
+        "visual": 3,
+        "reason": "The questions are in a sensible order, but the pace options look like unselected chips with no visible selected state, and the greyed-out submit button has low contrast."
+      }
+    },
+    {
+      "id": "gpt-6.2-sol--guide--md-explain",
+      "model": "gpt-6.2-sol",
+      "condition": "guide",
+      "prompt": {
+        "id": "md-explain",
+        "language": "en",
+        "expect": "markdown",
+        "baseline": true,
+        "prompt": "What's the difference between a mutex and a semaphore?"
+      },
+      "answer": {
+        "text": "A **mutex** gives one thread exclusive access to a shared resource. A **semaphore** keeps a count of available permits. The main difference is **ownership**.\n\n- **Mutex:** The thread that locks it owns it and must unlock it. Use one to protect shared data while a thread updates it.\n- **Semaphore:** A thread takes a permit and waits if none are available. Another thread can release a permit. Use one to limit access to a pool of, say, five database connections, or to signal that work is ready.\n\nA **binary semaphore** has at most one permit, so it can also allow one thread through at a time. Unlike a mutex, it lets one thread acquire the permit and another release it.",
+        "usage": {
+          "input": 19237,
+          "output": 152,
+          "reasoning": 0
+        },
+        "seconds": 7.7395240820000035,
+        "deltas": []
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": true,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 4,
+        "format": "right",
+        "visual": 4,
+        "reason": "none"
+      }
+    },
+    {
+      "id": "gpt-6.2-sol--baseline--md-explain",
+      "model": "gpt-6.2-sol",
+      "condition": "baseline",
+      "prompt": {
+        "id": "md-explain",
+        "language": "en",
+        "expect": "markdown",
+        "baseline": true,
+        "prompt": "What's the difference between a mutex and a semaphore?"
+      },
+      "answer": {
+        "text": "A **mutex** gives one thread exclusive access to a resource. A **semaphore** keeps a count of available permits and lets a thread proceed when it can take one.\n\nThe main difference is **ownership**. The thread that locks a mutex must unlock it. A semaphore has no owner, so one thread can release a permit that another thread acquires.\n\n- Use a **mutex** to protect a shared data structure while one thread updates it.\n- Use a **semaphore** with 10 permits to let up to 10 tasks use a connection pool at once.\n\nA **binary semaphore** has at most one permit. Like a mutex, it can limit access to one thread at a time. Its lack of ownership also makes it useful for signaling between threads.",
+        "usage": {
+          "input": 18700,
+          "output": 158,
+          "reasoning": 0
+        },
+        "seconds": 7.514673542000004,
+        "deltas": []
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": true,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 5,
+        "format": "right",
+        "visual": 4,
+        "reason": "none"
+      }
+    },
+    {
+      "id": "gpt-6.2-sol--guide--md-command",
+      "model": "gpt-6.2-sol",
+      "condition": "guide",
+      "prompt": {
+        "id": "md-command",
+        "language": "en",
+        "expect": "markdown",
+        "baseline": false,
+        "prompt": "how do i undo my last git commit but keep the changes"
+      },
+      "answer": {
+        "text": "To undo your last commit and keep the changes **staged**, run:\n\n```bash\ngit reset --soft HEAD~1\n```\n\nTo keep the changes **unstaged** instead, run:\n\n```bash\ngit reset --mixed HEAD~1\n```\n\nChoose one. Both keep your files intact and move your local branch back one commit. If you already pushed, the remote branch still has the commit.",
+        "usage": {
+          "input": 19241,
+          "output": 87,
+          "reasoning": 0
+        },
+        "seconds": 5.548192022999996,
+        "deltas": []
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": true,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": ["color-contrast"],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 2,
+        "format": "right",
+        "visual": 4,
+        "reason": "none"
+      }
+    },
+    {
+      "id": "gpt-6.2-sol--guide--md-fact",
+      "model": "gpt-6.2-sol",
+      "condition": "guide",
+      "prompt": {
+        "id": "md-fact",
+        "language": "en",
+        "expect": "markdown",
+        "baseline": false,
+        "prompt": "What does HTTP 418 mean?"
+      },
+      "answer": {
+        "text": "**HTTP 418** means **“I’m a teapot.”** It originated in a 1998 April Fools’ joke about a teapot refusing to brew coffee. Today, HTTP reserves the code as unused.",
+        "usage": {
+          "input": 19234,
+          "output": 49,
+          "reasoning": 0
+        },
+        "seconds": 4.959464569000003,
+        "deltas": []
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": true,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 2,
+        "format": "right",
+        "visual": 4,
+        "reason": "none"
+      }
+    },
+    {
+      "id": "gpt-6.2-sol--guide--md-code",
+      "model": "gpt-6.2-sol",
+      "condition": "guide",
+      "prompt": {
+        "id": "md-code",
+        "language": "en",
+        "expect": "markdown",
+        "baseline": false,
+        "prompt": "Write a debounce function in TypeScript with a cancel method."
+      },
+      "answer": {
+        "text": "```ts\nfunction debounce<This, Args extends unknown[]>(\n  fn: (this: This, ...args: Args) => void,\n  delayMs: number,\n) {\n  let timer: ReturnType<typeof setTimeout> | undefined\n\n  function cancel() {\n    clearTimeout(timer)\n    timer = undefined\n  }\n\n  function debounced(this: This, ...args: Args) {\n    cancel()\n    timer = setTimeout(() => {\n      timer = undefined\n      fn.apply(this, args)\n    }, delayMs)\n  }\n\n  return Object.assign(debounced, { cancel })\n}\n```\n\nEach call restarts the delay. When it expires, `fn` runs with the latest arguments and `this` value. Calling `.cancel()` discards the pending call.\n\n```ts\nconst search = debounce((query: string) => console.log(query), 300)\n\nsearch(\"hel\")\nsearch(\"hello\") // Logs \"hello\" after 300 ms\nsearch.cancel() // Cancels it if the timer is still pending\n```",
+        "usage": {
+          "input": 19239,
+          "output": 217,
+          "reasoning": 0
+        },
+        "seconds": 8.806950861000004,
+        "deltas": []
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": true,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": ["color-contrast", "scrollable-region-focusable"],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 3,
+        "format": "right",
+        "visual": 4,
+        "reason": "none"
+      }
+    },
+    {
+      "id": "gpt-6.2-sol--guide--ja-md-mail",
+      "model": "gpt-6.2-sol",
+      "condition": "guide",
+      "prompt": {
+        "id": "ja-md-mail",
+        "language": "ja",
+        "expect": "markdown",
+        "baseline": false,
+        "prompt": "打ち合わせを来週に延期したいと取引先に伝える、短く丁寧なメールを書いて。"
+      },
+      "answer": {
+        "text": "件名：打ち合わせ日程変更のお願い\n\n〇〇様\n\nいつもお世話になっております。\n\nこちらの都合で恐縮ですが、予定していた打ち合わせを来週に延期させていただけますでしょうか。\n\nお手数ですが、来週のご都合のよい日時をいくつかお知らせいただけますと幸いです。\n\nどうぞよろしくお願いいたします。",
+        "usage": {
+          "input": 19257,
+          "output": 95,
+          "reasoning": 0
+        },
+        "seconds": 7.925783672999998,
+        "deltas": []
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": true,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 1,
+        "format": "right",
+        "visual": 3,
+        "reason": "none"
+      }
+    },
+    {
+      "id": "gpt-6.2-sol--guide--zh-md-compare",
+      "model": "gpt-6.2-sol",
+      "condition": "guide",
+      "prompt": {
+        "id": "zh-md-compare",
+        "language": "zh-TW",
+        "expect": "markdown",
+        "baseline": true,
+        "prompt": "用三個重點說明 REST 和 GraphQL 的差別。"
+      },
+      "answer": {
+        "text": "1. **請求方式**：REST 通常用不同網址存取不同資源。GraphQL 通常透過同一個網址，在查詢中指定要取哪些資料。\n2. **回傳內容**：REST 通常由伺服器決定回傳哪些欄位。GraphQL 讓客戶端從伺服器提供的欄位中挑選需要的部分。\n3. **取得關聯資料**：例如要同時顯示文章和作者資訊，REST 可能需要分兩次請求。GraphQL 若已定義兩者的關聯，就能一次查詢取得。",
+        "usage": {
+          "input": 19242,
+          "output": 142,
+          "reasoning": 0
+        },
+        "seconds": 7.862849522000004,
+        "deltas": []
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": true,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 2,
+        "format": "right",
+        "visual": 4,
+        "reason": "none"
+      }
+    },
+    {
+      "id": "gpt-6.2-sol--baseline--zh-md-compare",
+      "model": "gpt-6.2-sol",
+      "condition": "baseline",
+      "prompt": {
+        "id": "zh-md-compare",
+        "language": "zh-TW",
+        "expect": "markdown",
+        "baseline": true,
+        "prompt": "用三個重點說明 REST 和 GraphQL 的差別。"
+      },
+      "answer": {
+        "text": "1. **怎麼提出請求**：REST 通常用不同網址代表不同資源，搭配 `GET`、`POST` 等 HTTP 方法操作。GraphQL 通常用同一個網址，由查詢內容指定要讀取或修改的資料。\n2. **回傳哪些資料**：REST 通常由伺服器預先定義回傳欄位。GraphQL 讓用戶端從 API 提供的欄位中挑選需要的資料。\n3. **怎麼取得關聯資料**：要同時取得使用者和他的文章，REST 可能需要分兩次請求。GraphQL 可以在一次查詢中取得兩者，前提是 API 已定義這層關聯。",
+        "usage": {
+          "input": 18703,
+          "output": 166,
+          "reasoning": 0
+        },
+        "seconds": 7.678719443000009,
+        "deltas": []
+      },
+      "failure": null,
+      "grade": {
+        "blocks": 0,
+        "formatFits": true,
+        "parsesAndRuns": null,
+        "allowedOnly": null,
+        "controls": 0,
+        "controlsThatWork": 0,
+        "offersReply": null,
+        "probe": null,
+        "firstControlAt": null,
+        "problems": []
+      },
+      "rendered": {
+        "violations": [],
+        "fitsNarrow": true,
+        "pageErrors": []
+      },
+      "firstControlSeconds": null,
+      "verdict": {
+        "index": 3,
+        "format": "right",
+        "visual": 4,
+        "reason": "none"
+      }
+    }
+  ]
+}
