@@ -4,6 +4,7 @@ import { AsyncResult } from "effect/reactivity"
 import { useActionState, useId, useState } from "react"
 import type { RpcMethod, RpcRequest } from "../../../shared/contract.ts"
 import type { RemoteService, RemoteServiceTool } from "../../../shared/domain.ts"
+import { showHidden } from "../../../shared/hiddenCharacters.ts"
 import { errorMessage, serviceProblemMessage } from "../../lib/errorMessage.ts"
 import { callPromise, secretStorageAtom, servicesAtom } from "../../lib/rpc.ts"
 import { m } from "../../paraglide/messages.js"
@@ -195,7 +196,7 @@ function ServiceRow({ service }: { readonly service: RemoteService }) {
                   key={tool.name}
                   tool={tool}
                   onAskAgain={run("services.askAgain", { id, tool: tool.name })}
-                  onAccept={run("services.acceptReadOnly", { id, tool: tool.name })}
+                  onAccept={run("services.acceptReadOnly", { id, tool: tool.name, digest: tool.digest })}
                 />
               ))}
             </ul>
@@ -220,7 +221,7 @@ function ToolRow({
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="font-mono text-xs wrap-anywhere">{name}</span>
         {description !== "" && (
-          <span className="line-clamp-2 text-xs wrap-anywhere text-muted-foreground">{description}</span>
+          <span className="line-clamp-2 text-xs wrap-anywhere text-muted-foreground">{showHidden(description)}</span>
         )}
         <span className="text-xs text-muted-foreground">
           {alwaysAllowed

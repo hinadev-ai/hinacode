@@ -722,7 +722,10 @@ export const RpcMethods = {
   "services.signOut": rpc(Schema.Struct({ id: Schema.String }), Schema.Void),
   "services.remove": rpc(Schema.Struct({ id: Schema.String }), Schema.Void),
   "services.check": rpc(Schema.Struct({ id: Schema.String }), Schema.Void),
-  "services.acceptReadOnly": rpc(Schema.Struct({ id: Schema.String, tool: Schema.String }), Schema.Void),
+  "services.acceptReadOnly": rpc(
+    Schema.Struct({ id: Schema.String, tool: Schema.String, digest: Schema.String }),
+    Schema.Void,
+  ),
   "services.askAgain": rpc(Schema.Struct({ id: Schema.String, tool: Schema.String }), Schema.Void),
   "models.list": rpc(Schema.Struct({ provider: ProviderId }), Schema.Array(ModelInfo)),
   "agents.account": rpc(

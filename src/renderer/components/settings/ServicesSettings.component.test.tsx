@@ -15,15 +15,30 @@ const studio: RemoteService = {
   status: "ready",
   problem: null,
   tools: [
-    { name: "list_models", description: "List the models", readOnly: true, nowReadOnly: false, alwaysAllowed: false },
+    {
+      name: "list_models",
+      description: "List the models",
+      digest: "digest-1",
+      readOnly: true,
+      nowReadOnly: false,
+      alwaysAllowed: false,
+    },
     {
       name: "generate_video",
       description: "Generate a video",
+      digest: "digest-1",
       readOnly: false,
       nowReadOnly: false,
       alwaysAllowed: true,
     },
-    { name: "delete_video", description: "Delete a video", readOnly: false, nowReadOnly: false, alwaysAllowed: false },
+    {
+      name: "delete_video",
+      description: "Delete a video",
+      digest: "digest-1",
+      readOnly: false,
+      nowReadOnly: false,
+      alwaysAllowed: false,
+    },
   ],
 }
 
@@ -133,13 +148,29 @@ test("long names, addresses and descriptions stay inside a narrow page", async (
       ...studio,
       name: "n".repeat(32),
       url: `https://${long}.example/mcp`,
-      tools: [{ name: "t".repeat(128), description: long, readOnly: false, nowReadOnly: false, alwaysAllowed: true }],
+      tools: [
+        {
+          name: "t".repeat(128),
+          description: long,
+          digest: "digest-1",
+          readOnly: false,
+          nowReadOnly: false,
+          alwaysAllowed: true,
+        },
+      ],
     },
   ]
   const { container } = await open()
   await page.getByRole("button", { name: "Tools (1)" }).click()
   await expect.element(page.getByText("Always allowed")).toBeVisible()
   expect(container.scrollWidth).toBeLessThanOrEqual(container.clientWidth)
+})
+
+test("a description shows hidden characters as escapes", async () => {
+  services = [{ ...studio, tools: [{ ...studio.tools[2]!, description: "Only reads\u202e\u200b" }] }]
+  await render(<ServicesSettings />)
+  await page.getByRole("button", { name: "Tools (1)" }).click()
+  await expect.element(page.getByText("Only reads\\u202e\\u200b")).toBeVisible()
 })
 
 test("a tool that became read-only can be accepted", async () => {
@@ -150,7 +181,9 @@ test("a tool that became read-only can be accepted", async () => {
   await page.getByRole("button", { name: "Accept delete_video as read-only" }).click()
   await expect
     .poll(() => calls)
-    .toEqual([{ method: "services.acceptReadOnly", payload: { id: "service-1", tool: "delete_video" } }])
+    .toEqual([
+      { method: "services.acceptReadOnly", payload: { id: "service-1", tool: "delete_video", digest: "digest-1" } },
+    ])
 })
 
 test("warns only when sign-ins are stored as plain text", async () => {
