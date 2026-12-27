@@ -29,6 +29,7 @@ SandboxSettings = {
   placement: "local" | "cloud" | "auto",
   maxRunning: number,
   stopAfterIdleMinutes: number,
+  sendGitHubLogin: boolean,
 }
 ```
 
@@ -45,7 +46,8 @@ CREATE TABLE sandbox_machine (
   phase TEXT NOT NULL,             -- starting, ready, deleting
   baseline TEXT,                   -- JSON: what the template's repositories already held
   kept TEXT,                       -- JSON: why a finished thread's sandbox was not deleted
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  github_login_sent INTEGER NOT NULL DEFAULT 0  -- 1 once this machine's gh login was sent
 )
 ```
 
@@ -129,6 +131,18 @@ boat has two limits of its own. One is how many sandboxes run at once. The other
 
 A snapshot saved from a machine that ran HinaCode brings that machine's identity and an old version. A thread's sandbox therefore begins with the stored state removed and the current HinaCode installed. A snapshot saved from a sandbox without the account's logins gives sandboxes without them. boat reports that, and the start fails instead of leaving an agent signed out.
 
+### GitHub access
+
+boat puts its own GitHub login into a sandbox when the boat account has GitHub connected and the environment passes it. An account that signs in with Google or email has none, and then the clone of a private repository used to fail inside the sandbox with git's own error.
+
+HinaCode therefore asks boat before it creates a sandbox (`GET /me?include=githubAccess` and the environment's `passGithub`). "No env" and an environment marked safe for third parties count as no access, and a `GH_TOKEN` in the environment counts as access. Without access, a private repository fails right away with the one thing to change. A public repository still starts, and so does a sandbox from a snapshot, because the snapshot can hold a `gh` login of its own. A sandbox with a setup script starts too, because the script can sign in to GitHub. boat runs that script in the background once the sandbox is ready, so HinaCode waits up to ten minutes for it before it clones. When boat does not answer the question, the start goes on, and a clone that is refused names the fix instead of git's output.
+
+**Send this machine's GitHub login** is the way around connecting GitHub to boat. It is off by default, because a `gh` login reaches every repository of the user and cannot be narrowed. It applies only when the boat account has no GitHub connected. HinaCode checks that when it creates the sandbox, and a sandbox from an environment that withholds GitHub access does not get it. HinaCode reads the setting again right before it sends the login, for a start and for a resume. A login that is already on its way stays in that sandbox. A `gh` login that the setup script made is kept, and this one is not sent. In a sandbox from a snapshot, it takes the place of the `gh` login the snapshot holds.
+
+boat records commands and snapshots the disk, so the login goes in neither. The sandbox makes a one-time key pair in `/dev/shm`, HinaCode encrypts the login to it, and the sandbox opens it into a file in `/dev/shm` that `~/.config/gh/hosts.yml` links to. Snapshots do not hold `/dev/shm`, so a fork or a saved snapshot has only the link. The login goes in only after the HinaCode that a snapshot may bring along is stopped and forgotten.
+
+A sandbox that lost the file with its memory gets the login again when HinaCode resumes it, if the setting is still on. `sandbox_machine.github_login_sent` decides which sandboxes those are, because anything on the sandbox itself could be made up there.
+
 ### Pull requests while a sandbox is stopped
 
 The sandbox's own HinaCode watches its pull requests, and it does not run while stopped. This machine checks the linked pull requests of stopped sandboxes every three minutes instead, and resumes the sandbox when one merges, closes, or changes in a way the thread watches. The same news resumes a sandbox once, and changes on a pull request that a waiting or interrupted thread watches resume nothing, because its own HinaCode would not deliver them.
@@ -154,14 +168,15 @@ Orca's ephemeral VMs record a VM before it exists, retry a failed cleanup from t
 
 ## Defaults
 
-| Setting            | Default      | Why                                                                                                                     |
-| ------------------ | ------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| Run new threads    | This machine | boat bills per second, so the developer turns the cloud on                                                              |
-| Snapshot           | boat's image | Only the developer knows the name of their snapshot                                                                     |
-| Size               | `small`      | What the dialog used                                                                                                    |
-| Always stop after  | 8 hours      | The backstop for a desktop that is closed, as before                                                                    |
-| Stop when idle for | 10 minutes   | Long enough to read an answer and reply without waiting for a resume                                                    |
-| Sandbox limit      | 10           | Bounds the bill, about $0.18 an hour on `small`. At the cap HinaCode first stops the sandbox that has been idle longest |
+| Setting                          | Default      | Why                                                                                                                     |
+| -------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| Run new threads                  | This machine | boat bills per second, so the developer turns the cloud on                                                              |
+| Snapshot                         | boat's image | Only the developer knows the name of their snapshot                                                                     |
+| Size                             | `small`      | What the dialog used                                                                                                    |
+| Always stop after                | 8 hours      | The backstop for a desktop that is closed, as before                                                                    |
+| Stop when idle for               | 10 minutes   | Long enough to read an answer and reply without waiting for a resume                                                    |
+| Send this machine's GitHub login | Off          | A `gh` login is broader than what the developer connected to boat                                                       |
+| Sandbox limit                    | 10           | Bounds the bill, about $0.18 an hour on `small`. At the cap HinaCode first stops the sandbox that has been idle longest |
 
 A missing snapshot fails the start and names the snapshot. HinaCode does not start from another image instead.
 

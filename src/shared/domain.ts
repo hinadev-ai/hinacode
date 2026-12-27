@@ -924,6 +924,7 @@ export const SandboxSettings = Schema.Struct({
   maxRunning: Schema.Int.check(Schema.isBetween(MAX_RUNNING_RANGE)).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(10)),
   ),
+  sendGitHubLogin: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
 })
 export type SandboxSettings = typeof SandboxSettings.Type
 
@@ -935,6 +936,7 @@ const defaultSandboxSettings: SandboxSettings = {
   stopAfterIdleMinutes: 10,
   placement: "local",
   maxRunning: 10,
+  sendGitHubLogin: false,
 }
 
 export const SandboxProvider = Schema.Literals(["boat", "instabox"])

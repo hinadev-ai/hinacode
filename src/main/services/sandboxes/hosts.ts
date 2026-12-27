@@ -46,10 +46,14 @@ export interface SandboxSsh {
   readonly hostKey: string
 }
 
+export type GitHubAccess = "passed" | "notConnected" | "withheld"
+
 export interface SandboxHost<Create> {
   readonly provider: SandboxProvider
   readonly list: Effect.Effect<ReadonlyArray<ListedSandbox>, SandboxError>
   readonly options: Effect.Effect<SandboxCreateOptions, SandboxError>
+  readonly githubAccess: ((create: Create) => Effect.Effect<GitHubAccess, SandboxError>) | null
+  readonly waitForSetupScript: ((id: string) => Effect.Effect<void, SandboxError>) | null
   readonly create: (create: Create, use: SandboxUse, link: string | null) => Effect.Effect<string, SandboxError>
   readonly wake: (id: string) => Effect.Effect<void, SandboxError>
   readonly stop: (id: string) => Effect.Effect<void, SandboxError>
@@ -131,6 +135,27 @@ export const boatHost = (client: BoatClient): BoatHost => ({
       snapshots,
     })),
   ),
+  githubAccess: ({ noEnv, environment }) =>
+    noEnv
+      ? Effect.succeed("withheld")
+      : asSandboxError(
+          Effect.all([client.environments(), client.hasGitHubAccess()], { concurrency: "unbounded" }),
+        ).pipe(
+          Effect.map(([environments, isConnected]) => {
+            const chosen = environments.find(({ name, isDefault }) =>
+              environment === "" ? isDefault === true : name === environment,
+            )
+            if (chosen?.bringsGitHubToken === true) return "passed"
+            if (chosen?.safeForThirdParties === true || chosen?.passGithub === false) return "withheld"
+            return isConnected ? "passed" : "notConnected"
+          }),
+        ),
+  waitForSetupScript: (id) =>
+    asSandboxError(client.waitForSetupScript(id)).pipe(
+      Effect.flatMap((status) =>
+        status === "done" ? Effect.void : Effect.logWarning("a sandbox's setup script did not finish", { id, status }),
+      ),
+    ),
   create: (create, use, link) =>
     asSandboxError(
       client.createSandbox({
@@ -262,6 +287,8 @@ export const instaboxHost = (client: InstaboxClient): InstaboxHost => {
         snapshots,
       })),
     ),
+    githubAccess: null,
+    waitForSetupScript: null,
     create: (create, use, link) =>
       Effect.gen(function* () {
         const name = instaboxName(create.name)
