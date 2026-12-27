@@ -93,3 +93,54 @@ test("a comment being typed survives refreshes that change its file and drop it 
     { path: "cart.ts", side: "LEFT", startLine: 1, endLine: 1, code: "let sum = 0", body: "keep this" },
   ])
 })
+
+const gutterButton = async (text: string) => {
+  await page.getByText(text).hover()
+  const button = () =>
+    document.querySelector("diffs-container")?.shadowRoot?.querySelector<HTMLElement>("[data-utility-button]")
+  await expect.poll(button).toBeTruthy()
+  return button()!
+}
+
+test("opening another comment in a file keeps and focuses the box with unsaved text", async () => {
+  const editor = { ...thread, id: "t-2" }
+  changes = { files: [file], patch: patchTo("const sum = 1") }
+  const { addComment } = useDrafts.getState()
+  addComment(editor.id, { id: "c-1", path: "cart.ts", startLine: 2, endLine: 2, code: "return sum", body: "why" })
+  await render(<ThreadDiff thread={editor} fitsSplit={false} />)
+
+  await userEvent.click(await gutterButton("const sum = 1"))
+  const added = page.getByRole("textbox", { name: "Comment on cart.ts:1" })
+  await expect.element(added).toHaveFocus()
+  await added.fill("a new thought")
+  await page.getByRole("button", { name: "Edit comment" }).click()
+  await expect.element(added).toHaveValue("a new thought")
+  await expect.element(added).toHaveFocus()
+
+  await page.getByRole("button", { name: "Cancel" }).click()
+  await page.getByRole("button", { name: "Edit comment" }).click()
+  const edited = page.getByRole("textbox", { name: "Comment on cart.ts:2" })
+  await expect.element(edited).toHaveFocus()
+  await edited.fill("why here")
+  await userEvent.click(await gutterButton("const sum = 1"))
+  await expect.element(edited).toHaveValue("why here")
+  await expect.element(edited).toHaveFocus()
+})
+
+test("a box moved to other lines after coming back to the thread takes focus", async () => {
+  const moved = { ...thread, id: "t-3" }
+  changes = { files: [file], patch: patchTo("const sum = 1") }
+  useChanges.getState().openCommentForm(moved.id, "turn", {
+    id: "form-3",
+    target: { kind: "new", side: "RIGHT", startLine: 1, endLine: 1 },
+    held: { file, patch: changes.patch },
+  })
+  useChanges.getState().typeComment("form-3", "keep this")
+  await render(<ThreadDiff thread={moved} fitsSplit={false} />)
+  await expect.element(page.getByRole("textbox", { name: "Comment on cart.ts:1" })).not.toHaveFocus()
+
+  await userEvent.dragAndDrop(await gutterButton("const sum = 1"), page.getByText("return sum"))
+  const box = page.getByRole("textbox", { name: "Comment on cart.ts:1-2" })
+  await expect.element(box).toHaveValue("keep this")
+  await expect.element(box).toHaveFocus()
+})

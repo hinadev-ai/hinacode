@@ -36,6 +36,11 @@ interface LineComment {
   readonly body: string
   /** Set when the lines were removed. They are numbered as before the change. */
   readonly side?: "LEFT"
+  /** Set with `side` when the range also covers unchanged lines. */
+  readonly partlyRemoved?: true
+  /** Up to three lines on each side of `code`, so a diff can tell the same code in another place apart. */
+  readonly before?: ReadonlyArray<string>
+  readonly after?: ReadonlyArray<string>
 }
 interface Draft { text; attachments; worktree; comments: ReadonlyArray<LineComment> }
 

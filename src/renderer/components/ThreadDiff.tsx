@@ -3,6 +3,7 @@ import { cn } from "cn"
 import { Cause } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import type { DiffLineAnnotation } from "@pierre/diffs"
+import { useVirtualizer } from "@pierre/diffs/react"
 import { type ComponentProps, Suspense, useDeferredValue, useEffect, useRef, useState } from "react"
 import type { ChangesScope, Thread } from "../../shared/domain.ts"
 import { useThreadChanges } from "../lib/threadChanges.ts"
@@ -14,6 +15,7 @@ import {
   type LineSelection,
   lineSelection,
   preferCurrentSide,
+  rowShare,
 } from "../lib/patchLines.ts"
 import { threadChangesAtom } from "../lib/rpc.ts"
 import { useThreadRoot } from "../lib/threadRoot.ts"
@@ -312,7 +314,9 @@ function ChangedFileRow({
   const diff = form ? fileDiff(form.held.patch) : latestDiff
   const changedMeanwhile = form !== undefined && form.held.patch !== latestDiff?.patch
   const toggleRef = useRef<HTMLButtonElement>(null)
-  const [restoredFormId] = useState(form?.id)
+  const [restoredForm] = useState(form)
+  const focusRequest = form === undefined || form === restoredForm ? null : form
+  const virtualizer = useVirtualizer()
 
   useEffect(() => {
     const toggle = toggleRef.current
@@ -329,9 +333,31 @@ function ChangedFileRow({
     }
   }, [revealed])
 
+  const editedComment = ({ target }: CommentForm) =>
+    target.kind === "edit" ? comments.find((comment) => comment.id === target.commentId) : undefined
+
+  const isUnsaved = (openForm: CommentForm) => {
+    const typed = useChanges.getState().typedComments[openForm.id]?.trim() ?? ""
+    return typed !== "" && typed !== editedComment(openForm)?.body
+  }
+
+  const scrollNear = (openForm: CommentForm) => {
+    const row = toggleRef.current?.closest("li")
+    const code = row?.querySelector<HTMLElement>("diffs-container")
+    const lines = openForm.target.kind === "new" ? openForm.target : editedComment(openForm)
+    if (!virtualizer || !code || !lines || row?.querySelector("textarea")?.checkVisibility()) return
+    const share = rowShare(openForm.held.patch, lines.side ?? "RIGHT", lines.endLine)
+    virtualizer.scrollTo({ top: virtualizer.getOffsetInScrollContainer(code) + share * code.clientHeight })
+  }
+
   const openForm = (target: CommentForm["target"]) => {
     if (diff === undefined) return
     const moved = form?.target.kind === "new" && target.kind === "new"
+    if (form && !moved && isUnsaved(form)) {
+      scrollNear(form)
+      useChanges.getState().openCommentForm(threadId, scope, { ...form })
+      return
+    }
     if (form && !moved) useChanges.getState().closeCommentForm(threadId, scope, path)
     useChanges.getState().openCommentForm(threadId, scope, {
       id: moved ? form.id : crypto.randomUUID(),
@@ -357,13 +383,10 @@ function ChangedFileRow({
     form?.target.kind === "edit" && form.target.commentId === comment.id ? (
       <DiffCommentForm
         formId={form.id}
-        path={path}
-        startLine={comment.startLine}
-        endLine={comment.endLine}
-        side={comment.side}
+        place={comment}
         initialBody={comment.body}
         submitLabel={m.comment_update()}
-        takeFocus={form.id !== restoredFormId}
+        focusRequest={focusRequest}
         onSubmit={(body) => {
           useDrafts.getState().updateComment(threadId, comment.id, body)
           closeForm()
@@ -433,12 +456,9 @@ function ChangedFileRow({
               <DiffCommentForm
                 key={`${metadata.side}:${metadata.endLine}`}
                 formId={form.id}
-                path={path}
-                startLine={metadata.startLine}
-                endLine={metadata.endLine}
-                side={metadata.side === "LEFT" ? "LEFT" : undefined}
+                place={{ path, ...commentLines(form.held.patch, metadata) }}
                 submitLabel={m.comment_add()}
-                takeFocus={form.id !== restoredFormId}
+                focusRequest={focusRequest}
                 onSubmit={(body) => addComment(metadata, body)}
                 onCancel={closeForm}
               />

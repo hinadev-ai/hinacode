@@ -50,3 +50,29 @@ test("a comment leaves its line once other code is there", () => {
   expect(isOnPatch(PATCH.replace("+2", "+TWO"), comment)).toBe(false)
   expect(isOnPatch(PATCH, { ...comment, startLine: 40, endLine: 41 })).toBe(false)
 })
+
+test("a range on the old side says when it also covers lines that are still there", () => {
+  expect(commentLines(PATCH, { side: "LEFT", startLine: 2, endLine: 2 })).not.toHaveProperty("partlyRemoved")
+  expect(commentLines(PATCH, { side: "LEFT", startLine: 2, endLine: 3 })).toMatchObject({
+    side: "LEFT",
+    partlyRemoved: true,
+    code: "two\nthree",
+  })
+})
+
+const addedFile = (lines: ReadonlyArray<string>) =>
+  `diff --git a/store.ts b/store.ts\n--- /dev/null\n+++ b/store.ts\n@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}\n`).join("")}`
+
+test("a comment leaves its line when the same code there belongs to something else", () => {
+  const save = ["function save() {", "  write()", "}"]
+  const comment = {
+    id: "c1",
+    path: "store.ts",
+    body: "return the result",
+    ...commentLines(addedFile(save), { side: "RIGHT", startLine: 3, endLine: 3 }),
+  }
+  expect(isOnPatch(addedFile(save), comment)).toBe(true)
+  expect(isOnPatch(addedFile(["function load() {", "  read()", "}", ...save]), comment)).toBe(false)
+  const { before: _before, after: _after, ...older } = comment
+  expect(isOnPatch(addedFile(save), older)).toBe(true)
+})

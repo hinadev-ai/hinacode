@@ -27,6 +27,7 @@ import { type FilePreview, hasSource, previewOf } from "../lib/filePreview.ts"
 import { callPromise, fileContentAtom, onPushEvent, RpcError } from "../lib/rpc.ts"
 import { useClientSettings } from "../lib/settings.ts"
 import { m } from "../paraglide/messages.js"
+import { linesAround } from "../lib/patchLines.ts"
 import { emptyDraft, type LineComment, useDrafts } from "../stores/drafts.ts"
 import { emptyTree, isMissing, parentOf, useExplorer } from "../stores/explorer.ts"
 import { type FileSurface, selectThreadTabs, usePanelTabs } from "../stores/panelTabs.ts"
@@ -504,9 +505,7 @@ function FileContent({
     if (metadata.kind === "new") {
       return (
         <LineCommentForm
-          path={path}
-          startLine={metadata.startLine}
-          endLine={metadata.endLine}
+          place={{ path, startLine: metadata.startLine, endLine: metadata.endLine }}
           onSubmit={(body) => {
             useDrafts.getState().addComment(threadId, {
               id: crypto.randomUUID(),
@@ -514,6 +513,7 @@ function FileContent({
               startLine: metadata.startLine,
               endLine: metadata.endLine,
               code: linesOf(currentText(), metadata.startLine, metadata.endLine),
+              ...linesAround((line) => currentText().split("\n")[line - 1], metadata),
               body,
             })
             closeForm()
@@ -526,9 +526,7 @@ function FileContent({
     if (form?.kind === "edit" && form.commentId === comment.id) {
       return (
         <LineCommentForm
-          path={path}
-          startLine={comment.startLine}
-          endLine={comment.endLine}
+          place={comment}
           initialBody={comment.body}
           onSubmit={(body) => {
             useDrafts.getState().updateComment(threadId, comment.id, body)

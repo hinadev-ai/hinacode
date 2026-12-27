@@ -57,6 +57,9 @@ describe("promptWithComments", () => {
     expect(promptWithComments("", [comment({ side: "LEFT" })])).toContain(
       "src/api.ts:12 (removed lines, numbered as before the change)\n```\nawait fetch(url)\n```",
     )
+    expect(promptWithComments("", [comment({ side: "LEFT", partlyRemoved: true })])).toContain(
+      "src/api.ts:12 (lines from before the change, some removed)\n",
+    )
   })
 })
 

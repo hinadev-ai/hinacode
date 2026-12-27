@@ -57,6 +57,7 @@ export function ReviewCommentForm({
 }) {
   const { environment, url, threadId } = review
   const { side, startLine, endLine } = selection
+  const lines = commentLines(file.patch, preferCurrentSide(file.patch, selection))
 
   const toReview = async (body: string) => {
     await callPromise(
@@ -74,7 +75,7 @@ export function ReviewCommentForm({
           await addToThread(threadId, {
             id: crypto.randomUUID(),
             path: file.path,
-            ...commentLines(file.patch, preferCurrentSide(file.patch, selection)),
+            ...lines,
             body,
           })
           onDone()
@@ -82,9 +83,7 @@ export function ReviewCommentForm({
 
   return (
     <LineCommentForm
-      path={file.path}
-      startLine={startLine}
-      endLine={endLine}
+      place={{ path: file.path, ...lines }}
       placeholder={m.pr_review_comment_placeholder()}
       submitLabel={toThread ? m.pr_review_comment_thread() : m.pr_review_add_to_review()}
       onSubmit={toThread ?? toReview}
@@ -182,9 +181,8 @@ function ReviewThreadCard({ review, thread }: { review: PullRequestReview; threa
           </ul>
           {replying ? (
             <LineCommentForm
-              path={thread.path}
-              startLine={thread.line ?? 0}
-              endLine={thread.line ?? 0}
+              place={{ path: thread.path, startLine: thread.line ?? 0, endLine: thread.line ?? 0 }}
+              showsPlace={false}
               placeholder={m.pr_thread_reply_placeholder()}
               submitLabel={m.pr_thread_reply()}
               onSubmit={reply}
