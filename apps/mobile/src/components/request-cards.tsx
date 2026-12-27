@@ -23,7 +23,7 @@ import {
   type ViewProps,
 } from "react-native"
 import { Icon } from "@/components/icon"
-import { Disclosure, FadeIn, PressableScale, Rotate } from "@/components/motion"
+import { dimOnPress, Disclosure, FadeIn, PressableScale, Rotate } from "@/components/motion"
 import { Button, CopyButton } from "@/components/ui"
 import { duration, rise } from "@/constants/motion"
 import { HIT, mono, radius, subheading } from "@/constants/theme"
@@ -214,7 +214,7 @@ export function ApprovalCard({
         aria-expanded={moreShown}
         onPress={() => setMoreShown(!moreShown)}
         hitSlop={8}
-        style={styles.more}
+        style={dimOnPress(styles.more)}
       >
         <Text style={[styles.moreLabel, { color: theme.textMuted }]}>
           {copy(moreShown ? "mobile_chat_fewer_options" : "mobile_chat_more_options")}
@@ -709,7 +709,7 @@ function QuestionCard({
         disabled={busy}
         {...answerPress(() => respond({}))}
         hitSlop={8}
-        style={styles.more}
+        style={dimOnPress(styles.more)}
       >
         <Text style={[styles.moreLabel, { color: theme.textMuted }]}>{skipLabel}</Text>
       </Pressable>

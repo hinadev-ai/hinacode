@@ -7,7 +7,7 @@ import { useEffect, useState } from "react"
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import { ActivityMeter, LINE_HEIGHT } from "@/components/activity-meter"
 import { Icon, type IconName } from "@/components/icon"
-import { Disclosure, Rotate } from "@/components/motion"
+import { dimOnPress, Disclosure, Rotate } from "@/components/motion"
 import { HIT, mono, type Palette, radius } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
 import { copy, locale } from "@/lib/copy"
@@ -194,7 +194,7 @@ export function SubagentActivity({
         accessibilityLabel={[copy("mobile_subagent_list_label"), progress, failedText].filter(Boolean).join(", ")}
         aria-expanded={expanded}
         onPress={onToggle}
-        style={styles.header}
+        style={dimOnPress(styles.header)}
       >
         <ActivityMeter
           segments={subagents.map((subagent) => ({ key: subagent.id, color: segmentColor(theme, subagent.status) }))}

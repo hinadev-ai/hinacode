@@ -41,7 +41,7 @@ import { Markdown } from "@/components/markdown"
 import { MentionText, openMention } from "@/components/mention-text"
 import { OutboxList } from "@/components/outbox-list"
 import { MessageMenu } from "@/components/message-menu"
-import { FadeIn, LiveDot, PressableScale, Pulse, Rotate } from "@/components/motion"
+import { dimOnPress, FadeIn, LiveDot, PressableScale, Pulse, Rotate } from "@/components/motion"
 import { ActivityTray } from "@/components/activity-tray"
 import { formatTokens, SubagentCall } from "@/components/subagents"
 import { ActivityGroup, FileChangeRow, ReasoningRow, ToolCallRow } from "@/components/tool-call"
@@ -832,7 +832,7 @@ function WorkedFor({
         aria-expanded={open}
         hitSlop={WORKED_FOR_SLOP}
         onPress={() => startTransition(() => onOpenChange(!open))}
-        style={styles.workedFor}
+        style={dimOnPress(styles.workedFor)}
       >
         <Text numberOfLines={1} style={[styles.workedForText, { color: theme.textMuted }]}>
           {label}

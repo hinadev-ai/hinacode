@@ -2,6 +2,7 @@ import type { Thread } from "@shared/domain.ts"
 import { raceContenders } from "@shared/race.ts"
 import { router } from "expo-router"
 import { AccessibilityInfo, Pressable, StyleSheet, Text, View } from "react-native"
+import { dimOnPress } from "@/components/motion"
 import { useAction } from "@/components/request-cards"
 import { Button, Notice, ProviderMark } from "@/components/ui"
 import { threadStatusLabel, threadStatusColor } from "@/constants/thread-status"
@@ -58,11 +59,11 @@ export function RaceBar({ thread }: { thread: Thread }) {
                 disabled={active}
                 hitSlop={PILL_SLOP}
                 onPress={() => router.replace({ pathname: "/thread/[id]", params: { id: candidate.id } })}
-                style={[
+                style={dimOnPress([
                   styles.pill,
                   { borderColor: active ? theme.border : "transparent" },
                   { backgroundColor: active ? theme.background : theme.surface },
-                ]}
+                ])}
               >
                 <ProviderMark provider={candidate.provider} size={14} />
                 <Text

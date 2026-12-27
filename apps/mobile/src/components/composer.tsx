@@ -35,12 +35,12 @@ import type { ComposerInputHandle } from "@/components/composer-input.types"
 import { GlassFill, liquidGlass } from "@/components/glass"
 import { LocationChip } from "@/components/draft-location"
 import { Icon, type IconName } from "@/components/icon"
-import { IconSwap, PressableScale, Spinner } from "@/components/motion"
+import { dimOnPress, IconSwap, PressableScale, Spinner } from "@/components/motion"
 import { PastedSecretsReview } from "@/components/pasted-secrets"
 import { OptionRow, Section, Sheet, sheetStyles } from "@/components/sheet"
 import { ProviderMark, Toggle } from "@/components/ui"
 import { WorkspaceChip } from "@/components/workspace-picker"
-import { cssEase, duration, PRESSED_SCALE } from "@/constants/motion"
+import { cssEase, duration, PRESSED_OPACITY, PRESSED_SCALE } from "@/constants/motion"
 import { BAR_TEXT_MAX_SCALE, HIT, mono, ProviderColors, radius } from "@/constants/theme"
 import { useThreadsWhen } from "@/hooks/use-active"
 import { useNow } from "@/hooks/use-now"
@@ -506,7 +506,7 @@ function DraftImages({ images, onRemove }: { images: readonly DraftImage[]; onRe
             accessibilityLabel={copy("mobile_composer_remove_image", { name: attachment.name })}
             onPress={() => onRemove(attachment.id)}
             hitSlop={12}
-            style={styles.removeImage}
+            style={dimOnPress(styles.removeImage)}
           >
             <Icon name="XCircleFill" size={20} color={theme.text} />
           </Pressable>
@@ -664,8 +664,9 @@ function SendButton({
           backgroundColor: background,
           borderColor: disabled ? theme.border : "transparent",
           transform: [{ scale: pressed && !reduced ? PRESSED_SCALE : 1 }],
-          transitionProperty: ["transform", "backgroundColor"],
-          transitionDuration: [reduced ? 0 : duration.press, duration.base],
+          opacity: pressed && reduced ? PRESSED_OPACITY : 1,
+          transitionProperty: [reduced ? "opacity" : "transform", "backgroundColor"],
+          transitionDuration: [duration.press, duration.base],
           transitionTimingFunction: [cssEase.out, cssEase.swap],
         },
       ]}

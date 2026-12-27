@@ -16,7 +16,7 @@ import {
 } from "react-native"
 import Animated, { useReducedMotion } from "react-native-reanimated"
 import { Icon, type IconName } from "@/components/icon"
-import { IconSwap, PressableScale, Spinner } from "@/components/motion"
+import { dimOnPress, IconSwap, PressableScale, Spinner } from "@/components/motion"
 import { cssEase, duration } from "@/constants/motion"
 import { HIT, type Palette, PILL_HEIGHT, ProviderColors, radius } from "@/constants/theme"
 import { useScheme, useTheme } from "@/hooks/use-theme"
@@ -392,7 +392,7 @@ export function SegmentedControl<T extends string>({
               if (!selected) selectionTap()
               onChange(segment.value)
             }}
-            style={styles.segment}
+            style={dimOnPress(styles.segment)}
           >
             {segment.icon !== undefined && <Icon name={segment.icon} size={16} color={color} />}
             <Text numberOfLines={1} style={[styles.segmentLabel, { color }]}>
@@ -452,7 +452,7 @@ export function UnderlineTabs<T extends string>({
               if (!selected) selectionTap()
               onChange(tab.value)
             }}
-            style={styles.lineTab}
+            style={dimOnPress(styles.lineTab)}
           >
             <Animated.Text
               numberOfLines={1}

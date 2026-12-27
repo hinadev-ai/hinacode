@@ -1,7 +1,7 @@
 import type { Todo, TodoStatus } from "@shared/todos.ts"
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import { Icon, type IconName } from "@/components/icon"
-import { Disclosure, Rotate, Spinner } from "@/components/motion"
+import { dimOnPress, Disclosure, Rotate, Spinner } from "@/components/motion"
 import { ActivityMeter, LINE_HEIGHT } from "@/components/activity-meter"
 import type { Palette } from "@/constants/theme"
 import { useTheme } from "@/hooks/use-theme"
@@ -78,7 +78,7 @@ export function TodoActivity({
         accessibilityLabel={`${copy("mobile_chat_todos_label")}, ${progress}`}
         aria-expanded={expanded}
         onPress={onToggle}
-        style={styles.header}
+        style={dimOnPress(styles.header)}
       >
         <ActivityMeter
           segments={todoKeys(todos).map(([key, todo]) => ({ key, color: todoColor(theme, todo.status) }))}

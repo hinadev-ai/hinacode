@@ -11,7 +11,7 @@ import {
 import { Fragment, startTransition, useState } from "react"
 import { Pressable, StyleSheet, Text, View } from "react-native"
 import { Icon } from "@/components/icon"
-import { Disclosure, Pulse, Rotate, Spinner } from "@/components/motion"
+import { dimOnPress, Disclosure, Pulse, Rotate, Spinner } from "@/components/motion"
 import { Button, CopyButton } from "@/components/ui"
 import { HIT, mono, radius } from "@/constants/theme"
 import { useNow } from "@/hooks/use-now"
@@ -148,7 +148,7 @@ export function ActivityGroup({
         aria-expanded={open}
         hitSlop={ROW_SLOP}
         onPress={() => startTransition(() => setOpen(!open))}
-        style={styles.groupRow}
+        style={dimOnPress(styles.groupRow)}
       >
         {labelRow}
         <Rotate turned={open}>
@@ -205,7 +205,7 @@ export function ToolCallRow({ call, threadId }: { call: ToolCall; threadId: stri
         aria-expanded={open}
         hitSlop={ROW_SLOP}
         onPress={() => startTransition(() => setOpen(!open))}
-        style={styles.row}
+        style={dimOnPress(styles.row)}
       >
         {rowContent}
         <Rotate turned={open}>
@@ -264,7 +264,7 @@ export function ReasoningRow({ text }: { text: string }) {
         accessibilityLabel={copy("mobile_chat_reasoning")}
         hitSlop={ROW_SLOP}
         onPress={() => startTransition(() => setOpen(!open))}
-        style={styles.row}
+        style={dimOnPress(styles.row)}
       >
         <Icon name="Brain" size={ICON_SIZE} color={theme.textMuted} />
         <Text numberOfLines={1} style={[styles.label, { color: theme.textMuted }]}>

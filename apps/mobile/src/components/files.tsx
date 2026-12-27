@@ -17,7 +17,7 @@ import {
   View,
 } from "react-native"
 import { Icon } from "@/components/icon"
-import { FadeIn, Reveal, Rotate, Spinner } from "@/components/motion"
+import { dimOnPress, FadeIn, Reveal, Rotate, Spinner } from "@/components/motion"
 import { FileBadge, LineCounts, Patch } from "@/components/pull-request-code"
 import { SearchField } from "@/components/search-field"
 import { Button, EmptyState, Notice } from "@/components/ui"
@@ -375,7 +375,7 @@ function Breadcrumbs({
               accessibilityState={{ disabled: current, selected: current }}
               disabled={current}
               onPress={() => onSelect(depth)}
-              style={styles.crumb}
+              style={dimOnPress(styles.crumb)}
             >
               <Text
                 numberOfLines={1}

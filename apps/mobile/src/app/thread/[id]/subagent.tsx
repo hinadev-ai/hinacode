@@ -7,6 +7,7 @@ import { useRef, useState } from "react"
 import { ActivityIndicator, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, View } from "react-native"
 import { SafeAreaView } from "react-native-safe-area-context"
 import { AssistantMessage } from "@/components/chat"
+import { dimOnPress } from "@/components/motion"
 import { Button, EmptyState, Notice, Pill, ProviderLabel, type Tone } from "@/components/ui"
 import { subagentStats, subagentStatusLabel, useSecondClock } from "@/components/subagents"
 import { HIT, READABLE_WIDTH, radius } from "@/constants/theme"
@@ -228,7 +229,7 @@ function Prompt({ text }: { text: string }) {
           accessibilityRole="button"
           aria-expanded={expanded}
           onPress={() => setExpanded(!expanded)}
-          style={styles.more}
+          style={dimOnPress(styles.more)}
         >
           <Text style={[styles.moreText, { color: theme.link }]}>
             {copy(expanded ? "mobile_subagent_show_less" : "mobile_subagent_show_more")}
