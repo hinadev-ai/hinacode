@@ -289,10 +289,17 @@ describe("boatClient", () => {
       fake.seedSandbox("sb-1", "archived")
       const client = makeClient(fake)
       expect(await runEffect(client.environments())).toEqual([
-        { name: "base", isDefault: true },
-        { name: "demo", isDefault: false, safeForThirdParties: false, passGithub: true },
-        { name: "no-github", isDefault: false, safeForThirdParties: false, passGithub: false },
-        { name: "customers", isDefault: false, safeForThirdParties: true, passGithub: true },
+        { name: "base", isDefault: true, bringsGitHubToken: false },
+        { name: "demo", isDefault: false, safeForThirdParties: false, passGithub: true, bringsGitHubToken: false },
+        {
+          name: "no-github",
+          isDefault: false,
+          safeForThirdParties: false,
+          passGithub: false,
+          bringsGitHubToken: false,
+        },
+        { name: "customers", isDefault: false, safeForThirdParties: true, passGithub: true, bringsGitHubToken: false },
+        { name: "own-token", isDefault: false, passGithub: false, bringsGitHubToken: true },
       ])
       expect(await runEffect(client.savedSnapshots())).toEqual([
         { name: "tpl", status: "ready" },

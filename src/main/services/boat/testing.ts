@@ -280,6 +280,13 @@ export const startFakeBoat = (): Promise<FakeBoat> =>
             { id: "env-2", name: "demo", isDefault: false, safeForThirdParties: false, passGithub: true },
             { id: "env-3", name: "no-github", isDefault: false, safeForThirdParties: false, passGithub: false },
             { id: "env-4", name: "customers", isDefault: false, safeForThirdParties: true, passGithub: true },
+            {
+              id: "env-5",
+              name: "own-token",
+              isDefault: false,
+              passGithub: false,
+              envContents: "GH_TOKEN=placeholder",
+            },
           ],
         })
       }

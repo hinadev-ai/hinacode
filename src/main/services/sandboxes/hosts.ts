@@ -140,6 +140,7 @@ export const boatHost = (client: BoatClient): BoatHost => ({
         const chosen = environments.find(({ name, isDefault }) =>
           environment === "" ? isDefault === true : name === environment,
         )
+        if (!noEnv && chosen?.bringsGitHubToken === true) return "passed"
         if (noEnv || chosen?.safeForThirdParties === true || chosen?.passGithub === false) return "withheld"
         return isConnected ? "passed" : "notConnected"
       }),

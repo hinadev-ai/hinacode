@@ -38,6 +38,7 @@ const byTag: Readonly<Record<string, (detail: string) => string>> = {
   NoSshKeyError: () => m.error_no_ssh_key(),
   BoatGitHubNotConnectedError: () => m.error_boat_github_not_connected(),
   BoatGitHubWithheldError: () => m.error_boat_github_withheld(),
+  BoatNoEnvError: () => m.error_boat_no_env(),
   GitHubLoginMissingError: () => m.error_github_login_missing(),
   BoatRepositoryUnreadableError: () => m.error_boat_repository_unreadable(),
   GitHubLoginUnreadableError: () => m.error_github_login_unreadable(),

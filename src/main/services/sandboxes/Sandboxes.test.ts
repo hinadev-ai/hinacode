@@ -332,6 +332,7 @@ describe("Sandboxes on boat", () => {
           { name: "demo", isDefault: false },
           { name: "no-github", isDefault: false },
           { name: "customers", isDefault: false },
+          { name: "own-token", isDefault: false },
         ],
         snapshots: ["tpl"],
       })
@@ -794,6 +795,89 @@ describe("a boat thread's access to GitHub", () => {
     },
   )
 
+  it("names the No env switch when that is what keeps GitHub from a private repository", async () => {
+    await withFake(async (fake) => {
+      const { result } = await runSandboxes(
+        boatEnv(fake),
+        (sandboxes) => Effect.flip(sandboxes.forThread(threadInput({ create: { ...create, noEnv: true } }))),
+        { github: signedIn },
+      )
+      expect(result._tag).toBe("BoatNoEnvError")
+      expect(result.message).toContain("Turn off No env")
+      expect(fake.createBodies).toEqual([])
+    })
+  })
+
+  it("starts from a snapshot, which can hold a GitHub login of its own", async () => {
+    await withFake(async (fake) => {
+      fake.disconnectGitHub()
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      const { result } = await runSandboxes(
+        boatEnv(fake),
+        (sandboxes) => Effect.andThen(configured({ snapshot: "tpl" }), start(sandboxes)),
+        { github: signedIn },
+      )
+      expect(result.thread.id).toBe("worker-1")
+    })
+  })
+
+  it("still says how to connect GitHub when the snapshot held no login", async () => {
+    await withFake(async (fake) => {
+      fake.disconnectGitHub()
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      const { result } = await runSandboxes(
+        boatEnv(fake),
+        (sandboxes, stub) => {
+          stub.failing = "projects.clone"
+          stub.failureMessage = "fatal: could not read Username for 'https://github.com'"
+          return Effect.andThen(configured({ snapshot: "tpl" }), Effect.flip(start(sandboxes)))
+        },
+        { github: signedIn },
+      )
+      expect(result._tag).toBe("BoatGitHubNotConnectedError")
+      expect(fake.sandboxIds()).toEqual([])
+    })
+  })
+
+  it("starts in an environment that brings its own GitHub token", async () => {
+    await withFake(async (fake) => {
+      fake.disconnectGitHub()
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      const { result } = await runSandboxes(
+        boatEnv(fake),
+        (sandboxes) =>
+          Effect.andThen(configured({ environment: "own-token", sendGitHubLogin: true }), start(sandboxes)),
+        { github: signedIn },
+      )
+      expect(result.thread.id).toBe("worker-1")
+      expect(unsealed(fake.commands)).toEqual([])
+    })
+  })
+
+  it("does not send the login when the user takes the permission back during the start", async () => {
+    await withFake(async (fake) => {
+      fake.disconnectGitHub()
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      fake.answerScript("openssl genrsa", publicKey)
+      let takeBack: Effect.Effect<unknown> = Effect.void
+      const { result } = await runSandboxes(
+        boatEnv(fake),
+        (sandboxes, stub) =>
+          Effect.gen(function* () {
+            const settings = yield* Settings.Settings
+            yield* settings.set({ sandboxes: { sendGitHubLogin: true } })
+            takeBack = Effect.orDie(settings.set({ sandboxes: { sendGitHubLogin: false } }))
+            stub.failing = "projects.clone"
+            stub.failureMessage = "fatal: could not read Username for 'https://github.com'"
+            return yield* Effect.flip(start(sandboxes))
+          }),
+        { github: { ...signedIn, token: Effect.suspend(() => Effect.as(takeBack, machineLogin)) } },
+      )
+      expect(unsealed(fake.commands)).toEqual([])
+      expect(result._tag).toBe("BoatGitHubNotConnectedError")
+    })
+  })
+
   it("sends this machine's login once the user allows it, readable by the sandbox alone", async () => {
     await withFake(async (fake) => {
       fake.disconnectGitHub()
@@ -868,6 +952,7 @@ describe("a boat thread's access to GitHub", () => {
   it.each([
     "git clone failed: fatal: could not read Username for 'https://github.com': terminal prompts disabled",
     "gh repo clone failed: GraphQL: Could not resolve to a Repository with the name 'acme/app'. (repository)",
+    "gh repo clone failed: HTTP 401: Bad credentials (https://api.github.com/graphql)",
   ])("names what to change instead of the raw output when the sandbox may not read the repository", async (output) => {
     await withFake(async (fake) => {
       fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })

@@ -98,9 +98,13 @@ const EnvironmentsResponse = Schema.Struct({
       isDefault: Schema.optional(Schema.Boolean),
       safeForThirdParties: Schema.optional(Schema.Boolean),
       passGithub: Schema.optional(Schema.Boolean),
+      passSecrets: Schema.optional(Schema.Boolean),
+      envContents: Schema.optional(Schema.NullOr(Schema.String)),
     }),
   ),
 })
+
+const GITHUB_TOKEN_LINE = /^\s*(?:export\s+)?(?:GH_TOKEN|GITHUB_TOKEN)=\S/m
 
 const GitHubAccessResponse = Schema.Struct({ user: Schema.Struct({ githubAccess: Schema.Boolean }) })
 
@@ -795,7 +799,12 @@ export const boatClient = (input: {
   const environments = () =>
     jsonRequest(EnvironmentsResponse, "GET /environments", "GET", "/environments").pipe(
       within(REQUEST_TIMEOUT_SECONDS),
-      Effect.map((response) => response.environments),
+      Effect.map(({ environments: listed }) =>
+        listed.map(({ envContents, passSecrets, ...environment }) => ({
+          ...environment,
+          bringsGitHubToken: passSecrets !== false && GITHUB_TOKEN_LINE.test(envContents ?? ""),
+        })),
+      ),
     )
 
   const hasGitHubAccess = () =>
