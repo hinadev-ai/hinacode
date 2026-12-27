@@ -147,6 +147,7 @@ export const routes: Record<RpcMethod, Route> = {
   "services.signOut": client,
   "services.remove": client,
   "services.check": client,
+  "services.acceptReadOnly": client,
   "services.askAgain": client,
   "updates.status": named,
   "updates.check": named,

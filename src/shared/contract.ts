@@ -722,6 +722,7 @@ export const RpcMethods = {
   "services.signOut": rpc(Schema.Struct({ id: Schema.String }), Schema.Void),
   "services.remove": rpc(Schema.Struct({ id: Schema.String }), Schema.Void),
   "services.check": rpc(Schema.Struct({ id: Schema.String }), Schema.Void),
+  "services.acceptReadOnly": rpc(Schema.Struct({ id: Schema.String, tool: Schema.String }), Schema.Void),
   "services.askAgain": rpc(Schema.Struct({ id: Schema.String, tool: Schema.String }), Schema.Void),
   "models.list": rpc(Schema.Struct({ provider: ProviderId }), Schema.Array(ModelInfo)),
   "agents.account": rpc(
@@ -1369,6 +1370,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "services.signOut": "mutation",
   "services.remove": "mutation",
   "services.check": "mutation",
+  "services.acceptReadOnly": "mutation",
   "services.askAgain": "mutation",
   "models.list": "read",
   "agents.account": "read",
@@ -1635,6 +1637,7 @@ export const desktopOnlyMethods: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   "services.signOut",
   "services.remove",
   "services.check",
+  "services.acceptReadOnly",
   "services.askAgain",
   "agents.update",
 ])

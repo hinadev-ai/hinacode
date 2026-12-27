@@ -3,7 +3,7 @@ import { beforeEach, expect, test } from "vitest"
 import { page } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import type { HinacodeBridge } from "../../../shared/contract.ts"
-import type { RemoteService } from "../../../shared/domain.ts"
+import type { KeyringBackend, RemoteService } from "../../../shared/domain.ts"
 import "../../index.css"
 import { ServicesSettings } from "./ServicesSettings.tsx"
 
@@ -15,20 +15,28 @@ const studio: RemoteService = {
   status: "ready",
   problem: null,
   tools: [
-    { name: "list_models", description: "List the models", readOnly: true, alwaysAllowed: false },
-    { name: "generate_video", description: "Generate a video", readOnly: false, alwaysAllowed: true },
-    { name: "delete_video", description: "Delete a video", readOnly: false, alwaysAllowed: false },
+    { name: "list_models", description: "List the models", readOnly: true, nowReadOnly: false, alwaysAllowed: false },
+    {
+      name: "generate_video",
+      description: "Generate a video",
+      readOnly: false,
+      nowReadOnly: false,
+      alwaysAllowed: true,
+    },
+    { name: "delete_video", description: "Delete a video", readOnly: false, nowReadOnly: false, alwaysAllowed: false },
   ],
 }
 
 let services: ReadonlyArray<RemoteService> = []
 let calls: Array<{ readonly method: string; readonly payload: unknown }> = []
+let storage: KeyringBackend = "libsecret"
 let refusal: string | null = null
 let listeners: Array<Parameters<HinacodeBridge["onEvent"]>[0]> = []
 
 const bridge: HinacodeBridge = {
   rpc: async (method, payload) => {
     if (method === "services.list") return { result: services }
+    if (method === "secrets.storage") return { result: storage }
     calls.push({ method, payload })
     if (refusal !== null) return { error: { tag: "RemoteServiceError", message: refusal } }
     if (method === "services.add") {
@@ -54,6 +62,7 @@ beforeEach(() => {
   services = []
   calls = []
   refusal = null
+  storage = "libsecret"
 })
 
 const open = () =>
@@ -124,11 +133,32 @@ test("long names, addresses and descriptions stay inside a narrow page", async (
       ...studio,
       name: "n".repeat(32),
       url: `https://${long}.example/mcp`,
-      tools: [{ name: "t".repeat(128), description: long, readOnly: false, alwaysAllowed: true }],
+      tools: [{ name: "t".repeat(128), description: long, readOnly: false, nowReadOnly: false, alwaysAllowed: true }],
     },
   ]
   const { container } = await open()
   await page.getByRole("button", { name: "Tools (1)" }).click()
   await expect.element(page.getByText("Always allowed")).toBeVisible()
   expect(container.scrollWidth).toBeLessThanOrEqual(container.clientWidth)
+})
+
+test("a tool that became read-only can be accepted", async () => {
+  services = [{ ...studio, tools: [{ ...studio.tools[2]!, nowReadOnly: true }] }]
+  await open()
+  await page.getByRole("button", { name: "Tools (1)" }).click()
+  await expect.element(page.getByText("Now marked read-only by the service.", { exact: false })).toBeVisible()
+  await page.getByRole("button", { name: "Accept delete_video as read-only" }).click()
+  await expect
+    .poll(() => calls)
+    .toEqual([{ method: "services.acceptReadOnly", payload: { id: "service-1", tool: "delete_video" } }])
+})
+
+test("warns only when sign-ins are stored as plain text", async () => {
+  const { unmount } = await open()
+  await expect.element(page.getByText("No services yet. Add one by its URL.")).toBeVisible()
+  await expect.element(page.getByRole("alert")).not.toBeInTheDocument()
+  await unmount()
+  storage = "none"
+  await open()
+  await expect.element(page.getByText("stored as plaintext", { exact: false })).toBeVisible()
 })

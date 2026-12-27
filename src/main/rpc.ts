@@ -691,6 +691,7 @@ const handlers: Handlers = {
   "services.signOut": ({ id }) => RemoteServices.use((services) => services.signOut(id)),
   "services.remove": ({ id }) => RemoteServices.use((services) => services.remove(id)),
   "services.check": ({ id }) => RemoteServices.use((services) => services.check(id)),
+  "services.acceptReadOnly": ({ id, tool }) => RemoteServices.use((services) => services.acceptReadOnly(id, tool)),
   "services.askAgain": ({ id, tool }) => RemoteServices.use((services) => services.askAgain(id, tool)),
   "notifications.permission": (_, desktop) => desktop?.notificationPermission ?? Effect.succeed("unknown" as const),
   "notifications.askPermission": ({ title, body }, desktop) =>

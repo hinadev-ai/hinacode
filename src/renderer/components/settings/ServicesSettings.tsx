@@ -5,12 +5,13 @@ import { useActionState, useId, useState } from "react"
 import type { RpcMethod, RpcRequest } from "../../../shared/contract.ts"
 import type { RemoteService, RemoteServiceTool } from "../../../shared/domain.ts"
 import { errorMessage, serviceProblemMessage } from "../../lib/errorMessage.ts"
-import { callPromise, servicesAtom } from "../../lib/rpc.ts"
+import { callPromise, secretStorageAtom, servicesAtom } from "../../lib/rpc.ts"
 import { m } from "../../paraglide/messages.js"
 import { Button } from "../ui/button.tsx"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx"
 import { Field, FieldDescription, FieldError, FieldLabel } from "../ui/field.tsx"
 import { Input } from "../ui/input.tsx"
+import { PlaintextWarning } from "./PlaintextWarning.tsx"
 import { SettingsGroup, SettingsSection, settingsGroupClass } from "./SettingsSection.tsx"
 
 function useServiceAction() {
@@ -30,9 +31,11 @@ function useServiceAction() {
 
 export function ServicesSettings() {
   const services = useAtomValue(servicesAtom)
+  const storage = useAtomValue(secretStorageAtom(null))
 
   return (
     <div className="flex flex-col gap-8">
+      {AsyncResult.isSuccess(storage) && storage.value === "none" && <PlaintextWarning />}
       <AddService />
       {AsyncResult.builder(services)
         .onSuccess((list) => (
@@ -188,7 +191,12 @@ function ServiceRow({ service }: { readonly service: RemoteService }) {
           <CollapsibleContent>
             <ul className="flex flex-col gap-3 pt-3 ps-5">
               {tools.map((tool) => (
-                <ToolRow key={tool.name} tool={tool} onAskAgain={run("services.askAgain", { id, tool: tool.name })} />
+                <ToolRow
+                  key={tool.name}
+                  tool={tool}
+                  onAskAgain={run("services.askAgain", { id, tool: tool.name })}
+                  onAccept={run("services.acceptReadOnly", { id, tool: tool.name })}
+                />
               ))}
             </ul>
           </CollapsibleContent>
@@ -199,11 +207,13 @@ function ServiceRow({ service }: { readonly service: RemoteService }) {
 }
 
 function ToolRow({
-  tool: { name, description, readOnly, alwaysAllowed },
+  tool: { name, description, readOnly, nowReadOnly, alwaysAllowed },
   onAskAgain,
+  onAccept,
 }: {
   readonly tool: RemoteServiceTool
   readonly onAskAgain: () => Promise<void>
+  readonly onAccept: () => Promise<void>
 }) {
   return (
     <li className="flex items-start gap-3">
@@ -215,11 +225,18 @@ function ToolRow({
         <span className="text-xs text-muted-foreground">
           {alwaysAllowed
             ? m.services_tool_always()
-            : readOnly
-              ? m.services_tool_read_only({ mode: m.access_supervised() })
-              : m.services_tool_asks()}
+            : nowReadOnly
+              ? m.services_tool_now_read_only()
+              : readOnly
+                ? m.services_tool_read_only({ mode: m.access_supervised() })
+                : m.services_tool_asks()}
         </span>
       </div>
+      {nowReadOnly && !alwaysAllowed && (
+        <Button variant="outline" size="sm" aria-label={m.services_accept_read_only_label({ name })} action={onAccept}>
+          {m.services_accept_read_only()}
+        </Button>
+      )}
       {alwaysAllowed && (
         <Button variant="outline" size="sm" aria-label={m.services_ask_again_label({ name })} action={onAskAgain}>
           {m.services_ask_again()}

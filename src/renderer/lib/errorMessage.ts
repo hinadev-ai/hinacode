@@ -17,6 +17,8 @@ const problemMessages: Readonly<Record<RemoteServiceProblem, () => string>> = {
   untrusted: m.services_problem_untrusted,
   unsupported: m.services_problem_unsupported,
   signInFailed: m.services_problem_sign_in_failed,
+  tooLarge: m.services_problem_too_large,
+  secretInUrl: m.services_problem_secret_in_url,
 }
 
 export const serviceProblemMessage = (problem: RemoteServiceProblem) => problemMessages[problem]()
