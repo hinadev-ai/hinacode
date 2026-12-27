@@ -7,6 +7,8 @@ import { failWith, RemoteServiceError } from "./problem.ts"
 
 const MAX_BYTES = 16 * 1024 * 1024
 const CONNECT_TIMEOUT_MS = 10_000
+const MAX_CONNECTIONS = 8
+const MAX_IDLE_MS = 5000
 export const CALL_TIMEOUT_MS = 60 * 60 * 1000
 const BODILESS = new Set([204, 205, 304])
 
@@ -106,6 +108,8 @@ export const makeGuardedFetch = (service: URL, maxBytes = MAX_BYTES): FetchLike 
   const dispatcher = new Agent({
     headersTimeout: CALL_TIMEOUT_MS,
     bodyTimeout: CALL_TIMEOUT_MS,
+    connections: MAX_CONNECTIONS,
+    keepAliveMaxTimeout: MAX_IDLE_MS,
     connect: { lookup: guardedLookup, timeout: CONNECT_TIMEOUT_MS },
   })
   return async (input, init) => {

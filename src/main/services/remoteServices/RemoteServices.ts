@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto"
 import { StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js"
-import { type CallToolResult, McpError } from "@modelcontextprotocol/sdk/types.js"
-import { Context, Effect, FiberMap, Layer, Option, Schema, Semaphore } from "effect"
+import { McpError } from "@modelcontextprotocol/sdk/types.js"
+import { Clock, Context, Effect, Fiber, FiberMap, Layer, Option, Schema, Semaphore } from "effect"
 import { SqlClient, SqlSchema } from "effect/sql"
 import type { RemoteService, RemoteServiceProblem } from "../../../shared/domain.ts"
 import { nowIso } from "../clock.ts"
@@ -24,7 +24,7 @@ import {
   ToolDefinition,
 } from "./upstream.ts"
 
-const OWN_NAME = "hinacode"
+const RESERVED_NAMES = ["hinacode", "ide"]
 const MAX_NAME_LENGTH = 32
 const EXPIRY_MARGIN_MS = 30_000
 const LIST_TIMEOUT_MS = 30_000
@@ -87,6 +87,20 @@ const problemOf = (error: unknown): RemoteServiceProblem => {
   return "notMcp"
 }
 
+const failureOf = (error: unknown) =>
+  new RemoteServiceError({
+    problem: problemOf(error),
+    ...(error instanceof StreamableHTTPError && (error.code ?? 0) >= 400 && { status: error.code }),
+  })
+
+const isOver = ({ refused, refreshToken, expiresAt }: Authorization) =>
+  refused || (refreshToken === null && expiresAt !== null && expiresAt <= Date.now())
+
+const keepMatching = (allowed: Row["allowed"], tools: ReadonlyArray<ToolDefinition>) => {
+  const digests = new Map(tools.map((tool) => [tool.name, digestOf(tool)]))
+  return Object.fromEntries(Object.entries(allowed).filter(([name, digest]) => digests.get(name) === digest))
+}
+
 export interface ServiceToolAccess {
   readonly definition: ToolDefinition
   readonly digest: string
@@ -119,19 +133,19 @@ export class RemoteServices extends Context.Service<
     readonly remove: (id: string) => Effect.Effect<void, ServiceError>
     readonly check: (id: string) => Effect.Effect<void, ServiceError>
     readonly askAgain: (id: string, tool: string) => Effect.Effect<void, PersistenceError>
-    readonly acceptReadOnly: (id: string, tool: string) => Effect.Effect<void, PersistenceError>
+    readonly acceptReadOnly: (id: string, tool: string, digest: string) => Effect.Effect<void, PersistenceError>
     readonly alwaysAllow: (id: string, tool: string, digest: string) => Effect.Effect<void, PersistenceError>
     readonly forAgents: Effect.Effect<
       ReadonlyArray<{ readonly name: string; readonly version: string }>,
       PersistenceError
     >
     readonly forAgent: (name: string) => Effect.Effect<Option.Option<AgentService>, PersistenceError>
-    readonly refreshTools: (id: string) => Effect.Effect<void>
+    readonly refreshTools: (id: string, maxAgeMs?: number) => Effect.Effect<boolean>
     readonly call: (
       id: string,
       tool: string,
       args: Record<string, unknown>,
-    ) => Effect.Effect<CallToolResult, ServiceError | CallLostError | ServiceAnswerError>
+    ) => Effect.Effect<Record<string, unknown>, ServiceError | CallLostError | ServiceAnswerError>
   }
 >()("hinacode/RemoteServices") {}
 
@@ -141,7 +155,11 @@ const make = Effect.gen(function* () {
   const events = yield* Events
   const scope = yield* Effect.scope
   const signingIn = yield* FiberMap.make<string>()
+  const refreshing = yield* FiberMap.make<string, string, RemoteServiceError | PersistenceError>()
   const adding = yield* Semaphore.make(1)
+  const listedAt = new Map<string, number>()
+  const listed = new Map<string, number>()
+  let lists = 0
   const problems = new Map<string, RemoteServiceProblem>()
   const locks = new Map<string, Semaphore.Semaphore>()
 
@@ -181,15 +199,39 @@ const make = Effect.gen(function* () {
       return changed
     })
 
-  const works = (id: string, wasRefused: boolean) =>
+  const works = (id: string, wasOver: boolean) =>
     Effect.gen(function* () {
       const authorization = Option.getOrNull(yield* authorizationOf(id))
-      if (authorization?.refused) {
-        if (!wasRefused) return
-        yield* saveAuthorization(id, { ...authorization, refused: false })
+      if (authorization !== null && isOver(authorization)) {
+        if (!wasOver) return
+        const expiresAt = authorization.refreshToken === null ? null : authorization.expiresAt
+        yield* saveAuthorization(id, { ...authorization, refused: false, expiresAt })
       }
       yield* report(id, null)
     }).pipe(locked(id))
+
+  const renew = (id: string, authorization: Authorization, refreshToken: string, guardedFetch: FetchLike) => {
+    const whenStillUsed = <A, E, R>(save: Effect.Effect<A, E, R>, otherwise: Effect.Effect<unknown>) =>
+      Effect.gen(function* () {
+        const stored = Option.getOrNull(yield* authorizationOf(id))
+        if (stored?.refreshToken === refreshToken) return yield* save
+        yield* Effect.forkIn(otherwise, scope)
+        return yield* new RemoteServiceError({ problem: "needsSignIn" })
+      }).pipe(locked(id))
+    return refresh(authorization, refreshToken, guardedFetch).pipe(
+      Effect.tapError(({ problem }) =>
+        problem === "needsSignIn"
+          ? whenStillUsed(
+              saveAuthorization(id, { ...authorization, accessToken: null, refreshToken: null, expiresAt: null }),
+              Effect.void,
+            )
+          : Effect.void,
+      ),
+      Effect.flatMap((next) =>
+        whenStillUsed(Effect.as(saveAuthorization(id, next), next.accessToken ?? ""), revoke(next, guardedFetch)),
+      ),
+    )
+  }
 
   const accessToken = (id: string, guardedFetch: FetchLike, refused?: string) =>
     Effect.gen(function* () {
@@ -204,17 +246,13 @@ const make = Effect.gen(function* () {
       }
       const isFresh = authorization.expiresAt === null || authorization.expiresAt - EXPIRY_MARGIN_MS > Date.now()
       if (current !== refused && isFresh) return current
-      return yield* refresh(authorization, authorization.refreshToken, guardedFetch).pipe(
-        Effect.tap((next) => saveAuthorization(id, next)),
-        Effect.map((next) => next.accessToken ?? ""),
-        Effect.tapError((error) =>
-          error._tag === "RemoteServiceError" && error.problem === "needsSignIn"
-            ? saveAuthorization(id, { ...authorization, accessToken: null, refreshToken: null, expiresAt: null })
-            : Effect.void,
-        ),
-        Effect.uninterruptible,
-      )
-    }).pipe(locked(id))
+      const running = yield* FiberMap.get(refreshing, id)
+      if (Option.isSome(running)) return running.value
+      return yield* FiberMap.run(refreshing, id, renew(id, authorization, authorization.refreshToken, guardedFetch))
+    }).pipe(
+      locked(id),
+      Effect.flatMap((token) => (typeof token === "string" ? Effect.succeed(token) : Fiber.join(token))),
+    )
 
   const refuseToken = (id: string, token: string, renewed: boolean) =>
     Effect.gen(function* () {
@@ -252,20 +290,23 @@ const make = Effect.gen(function* () {
       return authorization === null || authorization.refused ? ("needsSignIn" as const) : null
     })
 
+  const recorded = <E extends { readonly message: string }>(id: string, effect: Effect.Effect<unknown, E>) =>
+    Effect.catch(effect, (error) => Effect.logWarning("could not record a remote service's state", id, error.message))
+
   const tracked = <A, E>(service: Row, effect: Effect.Effect<A, E>) =>
     Effect.gen(function* () {
-      const wasRefused = Option.exists(yield* authorizationOf(service.id), ({ refused }) => refused)
+      const wasOver = Option.exists(yield* authorizationOf(service.id), isOver)
       return yield* effect.pipe(
-        Effect.tap(() => works(service.id, wasRefused)),
+        Effect.tap(() => recorded(service.id, works(service.id, wasOver))),
         Effect.tapError((error) =>
           Effect.gen(function* () {
             const problem = yield* problemAfter(service, error)
-            if (problem === null) return yield* works(service.id, wasRefused && !(error instanceof CallLostError))
+            if (problem === null) return yield* works(service.id, wasOver && !(error instanceof CallLostError))
             if (problem === "needsSignIn" && service.auth === "none") {
               yield* sql`UPDATE remote_service SET auth = 'oauth' WHERE id = ${service.id}`.pipe(Effect.ignore)
             }
             yield* report(service.id, problem)
-          }),
+          }).pipe((recording) => recorded(service.id, recording)),
         ),
       )
     })
@@ -274,18 +315,24 @@ const make = Effect.gen(function* () {
     Effect.tryPromise({
       try: (signal) =>
         listTools(endpointOf(service, MAX_LIST_BYTES), AbortSignal.any([signal, AbortSignal.timeout(LIST_TIMEOUT_MS)])),
-      catch: (error) => new RemoteServiceError({ problem: problemOf(error) }),
+      catch: failureOf,
     })
 
   const updateTools = (service: Row) =>
     Effect.gen(function* () {
+      const startedAt = yield* Clock.currentTimeMillis
+      const list = ++lists
       const tools = yield* tracked(service, readTools(service))
       const didChange = yield* Effect.gen(function* () {
-        const { tools: known, asks: asking } = yield* row(service.id)
+        const { tools: known, asks: asking, allowed: allowing } = yield* row(service.id)
+        if ((listed.get(service.id) ?? 0) > list) return false
+        listed.set(service.id, list)
+        listedAt.set(service.id, startedAt)
         const next = JSON.stringify(tools)
         if (next === JSON.stringify(known)) return false
         const asks = JSON.stringify(asksAfter(asking, tools))
-        yield* sql`UPDATE remote_service SET tools = ${next}, asks = ${asks} WHERE id = ${service.id}`.pipe(
+        const allowed = JSON.stringify(keepMatching(allowing, tools))
+        yield* sql`UPDATE remote_service SET tools = ${next}, asks = ${asks}, allowed = ${allowed} WHERE id = ${service.id}`.pipe(
           Effect.mapError(persistence("remoteServices.tools")),
         )
         return true
@@ -315,7 +362,7 @@ const make = Effect.gen(function* () {
       if (service.auth === "none") return "ready" as const
       const authorization = Option.getOrNull(yield* authorizationOf(service.id))
       if (authorization === null) return "signedOut" as const
-      return authorization.accessToken === null || authorization.refused ? ("expired" as const) : ("ready" as const)
+      return authorization.accessToken === null || isOver(authorization) ? ("expired" as const) : ("ready" as const)
     })
 
   const view = (service: Row) =>
@@ -326,9 +373,10 @@ const make = Effect.gen(function* () {
       auth: service.auth,
       status,
       problem: status === "signingIn" ? null : (problems.get(service.id) ?? null),
-      tools: access(service).tools.map(({ definition, readOnly, nowReadOnly, alwaysAllowed }) => ({
+      tools: access(service).tools.map(({ definition, digest, readOnly, nowReadOnly, alwaysAllowed }) => ({
         name: definition.name,
         description: definition.description ?? "",
+        digest,
         readOnly,
         nowReadOnly,
         alwaysAllowed,
@@ -344,13 +392,14 @@ const make = Effect.gen(function* () {
       if (hasSecret(url)) return yield* new RemoteServiceError({ problem: "secretInUrl" })
       url.hash = ""
       const draft: Row = { id: randomUUID(), name: "", url: url.href, auth: "none", tools: [], allowed: {}, asks: [] }
+      const startedAt = yield* Clock.currentTimeMillis
       const tools = yield* readTools(draft).pipe(
         Effect.catchIf(
           ({ problem }) => problem === "needsSignIn",
           () => Effect.succeed(null),
         ),
       )
-      const taken = new Set([OWN_NAME, ...(yield* rows).map((service) => service.name)])
+      const taken = new Set([...RESERVED_NAMES, ...(yield* rows).map((service) => service.name)])
       const service: Row = {
         ...draft,
         name: uniqueName(slug(name) || slug(nameFromHost(url)) || "service", taken),
@@ -367,6 +416,7 @@ const make = Effect.gen(function* () {
         asks: JSON.stringify(service.asks),
         createdAt: yield* nowIso,
       })}`.pipe(Effect.mapError(persistence("remoteServices.add")))
+      if (tools !== null) listedAt.set(service.id, startedAt)
       yield* changed
       return yield* view(service)
     }).pipe(Semaphore.withPermit(adding))
@@ -488,12 +538,13 @@ const make = Effect.gen(function* () {
       changeAllowed(id, ({ allowed }) =>
         Effect.succeed(Object.fromEntries(Object.entries(allowed).filter(([name]) => name !== tool))),
       ),
-    acceptReadOnly: (id, tool) =>
+    acceptReadOnly: (id, tool, digest) =>
       Effect.gen(function* () {
         const service = yield* Effect.option(row(id))
         if (Option.isNone(service)) return
         const { tools, asks } = service.value
-        if (!tools.some((definition) => definition.name === tool && claimsReadOnly(definition))) return
+        const shown = tools.find((definition) => definition.name === tool)
+        if (shown === undefined || !claimsReadOnly(shown) || digestOf(shown) !== digest) return
         const next = JSON.stringify(asks.filter((name) => name !== tool))
         yield* sql`UPDATE remote_service SET asks = ${next} WHERE id = ${id}`.pipe(
           Effect.mapError(persistence("remoteServices.asks")),
@@ -503,7 +554,9 @@ const make = Effect.gen(function* () {
     alwaysAllow: (id, tool, digest) =>
       changeAllowed(id, (service) =>
         Effect.map(isOffered(service), (offers) =>
-          offers ? Object.fromEntries([...Object.entries(service.allowed), [tool, digest]]) : service.allowed,
+          offers
+            ? keepMatching(Object.fromEntries([...Object.entries(service.allowed), [tool, digest]]), service.tools)
+            : service.allowed,
         ),
       ),
     forAgents: Effect.map(offered, (services) =>
@@ -518,11 +571,15 @@ const make = Effect.gen(function* () {
       Effect.map(offered, (services) =>
         Option.map(Option.fromUndefinedOr(services.find((service) => service.name === name)), access),
       ),
-    refreshTools: (id) =>
-      Effect.flatMap(row(id), updateTools).pipe(
-        Effect.timeoutOption(AGENT_LIST_WAIT),
-        Effect.catch((error) => Effect.logWarning("could not read a remote service's tools", id, error.message)),
-        Effect.asVoid,
+    refreshTools: (id, maxAgeMs = 0) =>
+      Effect.gen(function* () {
+        const age = (yield* Clock.currentTimeMillis) - (listedAt.get(id) ?? -Infinity)
+        if (age < maxAgeMs) return true
+        return Option.isSome(yield* Effect.flatMap(row(id), updateTools).pipe(Effect.timeoutOption(AGENT_LIST_WAIT)))
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.as(Effect.logWarning("could not read a remote service's tools", id, error.message), false),
+        ),
       ),
     call: (id, tool, args) =>
       Effect.flatMap(row(id), (service) =>
@@ -531,9 +588,7 @@ const make = Effect.gen(function* () {
           Effect.tryPromise({
             try: (signal) => callTool(endpointOf(service), { name: tool, arguments: args }, signal),
             catch: (error) =>
-              error instanceof CallLostError || error instanceof ServiceAnswerError
-                ? error
-                : new RemoteServiceError({ problem: problemOf(error) }),
+              error instanceof CallLostError || error instanceof ServiceAnswerError ? error : failureOf(error),
           }),
         ),
       ),

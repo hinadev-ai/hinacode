@@ -42,6 +42,13 @@ const readBody = async (request: IncomingMessage) => {
   return body
 }
 
+export interface MockRequest {
+  readonly method: string
+  readonly id: number | undefined
+  readonly headers: IncomingMessage["headers"]
+  readonly response: ServerResponse
+}
+
 export const startMockService = async ({ port = 0, tokenLifeSeconds = 3600 }: MockServiceOptions = {}) => {
   const state = {
     tools: TOOLS as ReadonlyArray<Record<string, unknown>>,
@@ -70,6 +77,10 @@ export const startMockService = async ({ port = 0, tokenLifeSeconds = 3600 }: Mo
     pingsDuringCalls: "none" as "none" | "drops" | "ends",
     callAnswer: undefined as Record<string, unknown> | undefined,
     refreshDelayMs: 0,
+    refreshRequests: 0,
+    refreshOutage: false,
+    sessionId: undefined as string | undefined,
+    intercept: undefined as ((request: MockRequest) => boolean) | undefined,
     floodsList: false,
     floodsCalls: "none" as "none" | "direct" | "resumed",
     nextCursor: undefined as string | undefined,
@@ -109,6 +120,9 @@ export const startMockService = async ({ port = 0, tokenLifeSeconds = 3600 }: Mo
       void response
         .writeHead(200, { "content-type": "text/event-stream", "content-encoding": "gzip" })
         .end(gzipSync(`data: ${"x".repeat(2 ** 25)}\n\n`))
+    const intercepts = (method: string, id?: number) =>
+      state.intercept?.({ method, id, headers: request.headers, response }) === true
+    if (request.method !== "POST" && intercepts(request.method ?? "")) return
     if (request.method === "GET" && state.floodsCalls === "resumed") return flood()
     if (request.method !== "POST") return void response.writeHead(405).end()
     const body = JSON.parse(await readBody(request)) as {
@@ -131,6 +145,11 @@ export const startMockService = async ({ port = 0, tokenLifeSeconds = 3600 }: Mo
         { "www-authenticate": `Bearer resource_metadata="${metadata}", scope="video offline_access"` },
       )
     }
+    if (body.method === "tools/call" && body.params !== undefined && state.intercept !== undefined) {
+      state.calls.push({ name: body.params.name, arguments: body.params.arguments })
+      if (intercepts(body.method, body.id)) return
+      state.calls.pop()
+    } else if (intercepts(body.method ?? "", body.id)) return
     if (body.id === undefined || body.method === undefined) return void response.writeHead(202).end()
     const answer = (result: unknown) => {
       const message = { jsonrpc: "2.0", id: body.id, result }
@@ -142,6 +161,7 @@ export const startMockService = async ({ port = 0, tokenLifeSeconds = 3600 }: Mo
     }
     if (body.method === "initialize") {
       state.clientCapabilities = body.params?.capabilities
+      if (state.sessionId !== undefined) response.setHeader("mcp-session-id", state.sessionId)
       return answer({
         protocolVersion: body.params?.protocolVersion,
         capabilities: { tools: {} },
@@ -214,7 +234,9 @@ export const startMockService = async ({ port = 0, tokenLifeSeconds = 3600 }: Mo
       return json(response, 401, { error: "invalid_client" })
     }
     if (params.get("grant_type") === "refresh_token") {
+      state.refreshRequests++
       await setTimeout(state.refreshDelayMs)
+      if (state.refreshOutage) return json(response, 503, {})
       if (!refreshTokens.delete(params.get("refresh_token") ?? "")) {
         state.refusedRefreshes++
         return refused()
@@ -305,6 +327,7 @@ export const startMockService = async ({ port = 0, tokenLifeSeconds = 3600 }: Mo
   return {
     state,
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`,
+    connections: () => new Promise<number>((resolve) => server.getConnections((_, open) => resolve(open))),
     expireAccess: () => access.clear(),
     revokeSignIn: () => {
       access.clear()

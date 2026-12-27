@@ -1,11 +1,11 @@
 // oxlint-disable unicorn/prefer-add-event-listener -- MCP clients take callbacks, not event listeners
+import { setTimeout as delay } from "node:timers/promises"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import {
-  type CallToolResult,
-  CallToolResultSchema,
   type ClientCapabilities,
   ErrorCode,
+  isJSONRPCErrorResponse,
   McpError,
   ResultSchema,
   ToolSchema,
@@ -18,6 +18,10 @@ import type { ServiceEndpoint } from "./serviceFetch.ts"
 const CLIENT_CAPABILITIES: ClientCapabilities = {}
 const CONNECT_TIMEOUT_MS = 15_000
 const STREAM_END_GRACE_MS = 1000
+const RESUME_DELAY_MS = 1000
+const MAX_RESUME_DELAY_MS = 60_000
+const MAX_EMPTY_RESUMES = 20
+const CLOSE_TIMEOUT_MS = 2000
 const MAX_TOOL_PAGES = 20
 const MAX_TOOLS = 500
 const MAX_ERROR_CHARS = 2000
@@ -65,25 +69,61 @@ export class ServiceAnswerError extends Error {}
 export const isTransportFailure = ({ code }: McpError) =>
   code === ErrorCode.ConnectionClosed || code === ErrorCode.RequestTimeout
 
-const methodOf = (init: RequestInit | undefined): unknown =>
-  typeof init?.body === "string" ? Reflect.get(JSON.parse(init.body) as object, "method") : undefined
+interface Sent {
+  readonly method?: string
+  readonly id?: string | number
+}
+
+const messageIn = (init: RequestInit | undefined): Sent =>
+  typeof init?.body === "string" ? (JSON.parse(init.body) as Sent) : {}
+
+const isEventStream = (response: Response) =>
+  (response.headers.get("content-type") ?? "").toLowerCase().startsWith("text/event-stream")
+
+const unreachable = () => new RemoteServiceError({ problem: "unreachable" })
+
+const connect = (client: Client, transport: StreamableHTTPClientTransport, signal: AbortSignal) => {
+  const stopped = Promise.withResolvers<never>()
+  const onAbort = () => stopped.reject(signal.reason)
+  signal.addEventListener("abort", onAbort)
+  const timer = setTimeout(() => stopped.reject(unreachable()), CONNECT_TIMEOUT_MS)
+  return Promise.race([client.connect(transport, { timeout: CONNECT_TIMEOUT_MS, signal }), stopped.promise]).finally(
+    () => {
+      clearTimeout(timer)
+      signal.removeEventListener("abort", onAbort)
+    },
+  )
+}
 
 const withSession = async <A>(
   { url, fetch, sendOnce }: ServiceEndpoint,
-  use: (client: Client, onEventId: () => void) => Promise<A>,
+  use: (client: Client, onEventId: (id: string) => void) => Promise<A>,
   signal: AbortSignal,
   onCall: () => void = () => undefined,
+  onRefusal: (message: string) => void = () => undefined,
 ) => {
   const lost = Promise.withResolvers<never>()
   lost.promise.catch(() => undefined)
-  let resumable = false
+  let lastEventId: string | undefined
+  let resumedFrom: string | undefined
+  let emptyResumes = 0
+  let resumeTimer: NodeJS.Timeout | undefined
+  let callId: string | number | undefined
   let latest = {}
   let address: string | URL = url
   const watchEnd = (response: Response, request: object) => {
-    const onEnd = () =>
-      void setTimeout(() => {
-        if (!resumable && latest === request) lost.reject(new RemoteServiceError({ problem: "unreachable" }))
+    const lose = () => {
+      if (latest === request) lost.reject(unreachable())
+    }
+    const resumeDelay = () => Math.min(transport["_serverRetryMs"] ?? RESUME_DELAY_MS, MAX_RESUME_DELAY_MS)
+    const onEnd = () => {
+      if (latest !== request) return
+      clearTimeout(resumeTimer)
+      resumeTimer = setTimeout(() => {
+        if (lastEventId === undefined) return lose()
+        resumeTimer = setTimeout(lose, resumeDelay()).unref()
       }, STREAM_END_GRACE_MS).unref()
+    }
     if (response.body === null) {
       onEnd()
       return response
@@ -109,15 +149,24 @@ const withSession = async <A>(
   const transport = new StreamableHTTPClientTransport(url, {
     fetch: async (input, init) => {
       if (init?.method === "GET") {
-        if (!new Headers(init.headers).has("last-event-id")) return new Response(null, { status: 405 })
-        const resumed = await fetch(input, init)
-        if (resumed.status === 405) lost.reject(new RemoteServiceError({ problem: "unreachable" }))
+        const headers = new Headers(init.headers)
+        const from = headers.get("last-event-id") ?? lastEventId
+        if (from === undefined) return new Response(null, { status: 405 })
+        clearTimeout(resumeTimer)
+        emptyResumes = from === resumedFrom ? emptyResumes + 1 : 0
+        resumedFrom = from
+        if (emptyResumes > MAX_EMPTY_RESUMES) lost.reject(unreachable())
+        headers.set("last-event-id", from)
+        const resumed = await fetch(input, { ...init, headers })
+        if (resumed.status === 405 || (resumed.ok && !isEventStream(resumed))) lost.reject(unreachable())
         return watchEnd(resumed, latest)
       }
-      const method = methodOf(init)
+      const { method, id } = messageIn(init)
       const request = method === undefined ? {} : (latest = {})
       if (method === "tools/call") {
-        const answer = await sendOnce(address, init, onCall)
+        callId = id
+        const signals = init?.signal ? [init.signal, signal] : [signal]
+        const answer = await sendOnce(address, { ...init, signal: AbortSignal.any(signals) }, onCall)
         if (answer.status < 300 || answer.status >= 400) return watchEnd(answer, request)
         await answer.body?.cancel()
         throw new StreamableHTTPError(answer.status, "The service redirected the call")
@@ -126,16 +175,19 @@ const withSession = async <A>(
       return watchEnd(await fetch(input, init), request)
     },
   })
+  transport.onmessage = (message) => {
+    if (isJSONRPCErrorResponse(message) && message.id === callId) onRefusal(message.error.message)
+  }
   const client = new Client({ name: "HinaCode", version: "0.1.0" }, { capabilities: CLIENT_CAPABILITIES })
   client.onerror = (error) => {
     if (error.message.startsWith("Maximum reconnection attempts")) lost.reject(error)
   }
   try {
-    await client.connect(transport, { timeout: CONNECT_TIMEOUT_MS, signal })
-    return await Promise.race([use(client, () => (resumable = true)), lost.promise])
+    await connect(client, transport, signal)
+    return await Promise.race([use(client, (id) => (lastEventId = id)), lost.promise])
   } finally {
-    void transport
-      .terminateSession()
+    clearTimeout(resumeTimer)
+    void Promise.race([transport.terminateSession(), delay(CLOSE_TIMEOUT_MS, undefined, { ref: false })])
       .catch(() => undefined)
       .finally(() => client.close())
   }
@@ -169,28 +221,31 @@ export const callTool = async (
   endpoint: ServiceEndpoint,
   call: { readonly name: string; readonly arguments: Record<string, unknown> },
   signal: AbortSignal,
-): Promise<CallToolResult> => {
+): Promise<Record<string, unknown>> => {
   let sent = false
+  let refusal: string | undefined
+  const shown = (message: string) => endpoint.redact(message).slice(0, MAX_ERROR_CHARS)
   try {
-    return await withSession(
+    const result = await withSession(
       endpoint,
       (client, onresumptiontoken) =>
-        client.request({ method: "tools/call", params: call }, CallToolResultSchema, {
+        client.request({ method: "tools/call", params: call }, ResultSchema, {
           signal,
           timeout: CALL_TIMEOUT_MS,
           onresumptiontoken,
         }),
       signal,
-      () => (sent = true),
+      () => {
+        signal.throwIfAborted()
+        sent = true
+      },
+      (message) => (refusal = message),
     )
+    return JSON.parse(endpoint.redact(JSON.stringify({ content: [], ...result }))) as Record<string, unknown>
   } catch (error) {
     if (!sent) throw error
-    if (error instanceof McpError && !isTransportFailure(error)) {
-      throw new ServiceAnswerError(error.message.slice(0, MAX_ERROR_CHARS))
-    }
-    if (error instanceof StreamableHTTPError) {
-      throw new CallLostError(error.message.slice(0, MAX_ERROR_CHARS), error.code)
-    }
+    if (refusal !== undefined) throw new ServiceAnswerError(shown(refusal))
+    if (error instanceof StreamableHTTPError) throw new CallLostError(shown(error.message), error.code)
     if (error instanceof RemoteServiceError && error.problem === "tooLarge") {
       throw new CallLostError("The answer was too large", 200)
     }

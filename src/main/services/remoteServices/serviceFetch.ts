@@ -13,7 +13,10 @@ export interface ServiceEndpoint {
   readonly url: URL
   readonly fetch: FetchLike
   readonly sendOnce: SendOnce
+  readonly redact: (text: string) => string
 }
+
+const MIN_TOKEN_CHARS = 8
 
 const unrepeatable = (init: RequestInit | undefined): RequestInit | undefined => {
   if (typeof init?.body !== "string") return init
@@ -30,14 +33,16 @@ export const makeServiceEndpoint = (
   guardedFetch: FetchLike,
   tokens: ServiceTokens | null,
 ): ServiceEndpoint => {
+  let sent = ""
   const send = (input: string | URL, init: RequestInit | undefined, token: string | null) => {
     if (new URL(input).origin !== url.origin) return failWith("blockedAddress")
     const headers = new Headers(init?.headers)
-    if (token !== null) headers.set("authorization", `Bearer ${token}`)
+    if (token !== null) headers.set("authorization", `Bearer ${(sent = token)}`)
     return guardedFetch(input, { ...init, headers })
   }
   return {
     url,
+    redact: (text) => (sent.length < MIN_TOKEN_CHARS ? text : text.replaceAll(sent, "[redacted]")),
     fetch: async (input, init) => {
       const token = tokens === null ? null : await tokens.current()
       const response = await send(input, init, token)
