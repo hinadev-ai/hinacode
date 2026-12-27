@@ -15,7 +15,8 @@ import { useHostedImages } from "@/hooks/use-hosted-images"
 import { useInteractiveReplies } from "@/hooks/use-interactive-replies"
 import { useMentionNames } from "@/hooks/use-mention-names"
 import { copy } from "@/lib/copy"
-import { replaceInteractiveBlocks, rewriteMarkdownExtras } from "@/lib/markdown-extras"
+import { rewriteMarkdownExtras } from "@/lib/markdown-extras"
+import { replaceInteractiveBlocks } from "@shared/interactiveBlocks.ts"
 import { resolveFileLink } from "@/lib/markdown-paths"
 import { linkMentions, mentionOfHref } from "@/lib/mentions"
 import { openWebUrl } from "@/lib/open-url"
@@ -158,7 +159,7 @@ function MarkdownBlock({
   onImagePress: (event: { url: string }) => void
 }) {
   const interactive = useInteractiveReplies(mentionedIn, text)
-  const readable = interactive ? replaceInteractiveBlocks(text, copy("mobile_chat_interactive")) : text
+  const readable = interactive ? replaceInteractiveBlocks(text, ["", `> ${copy("mobile_chat_interactive")}`, ""]) : text
   const markdown = useHostedImages(readable, root, folder)
   const names = useMentionNames(mentionedIn === undefined ? "" : text, mentionedIn)
   const shown = rewriteMarkdownExtras(markdown)
