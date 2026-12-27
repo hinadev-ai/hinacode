@@ -769,7 +769,7 @@ export const RpcMethods = {
   ),
   "media.check": rpc(
     Schema.Struct({ threadId: Schema.String, source: Schema.String, kind: MediaKind }),
-    Schema.Struct({ status: MediaStatus }),
+    Schema.Struct({ status: MediaStatus, readable: Schema.Boolean }),
   ),
   "media.read": rpc(
     Schema.Struct({ threadId: Schema.String, source: Schema.String, kind: MediaKind }),

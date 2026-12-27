@@ -6,11 +6,13 @@ import { NodeServices } from "@effect/platform-node"
 import { Effect, Layer } from "effect"
 import * as Db from "../db/client.ts"
 import { seedThread } from "../db/testing.ts"
+import { defaultSettings } from "../../shared/domain.ts"
 import * as Artifacts from "./Artifacts.ts"
 import { makeEventsLayer } from "./Events.ts"
 import * as MediaSources from "./MediaSources.ts"
 import * as Scratch from "./Scratch.ts"
 import * as Secrets from "./Secrets.ts"
+import * as Settings from "./Settings.ts"
 
 let dir = ""
 let workspace = ""
@@ -43,13 +45,20 @@ const provided = <A, E>(
   effect: Effect.Effect<
     A,
     E,
-    MediaSources.MediaSources | Artifacts.Artifacts | Layer.Success<ReturnType<typeof Db.layer>>
+    MediaSources.MediaSources | Artifacts.Artifacts | Settings.Settings | Layer.Success<ReturnType<typeof Db.layer>>
   >,
+  messageUi = true,
 ) =>
   effect.pipe(
     Effect.provide(
       MediaSources.layer.pipe(
         Layer.provideMerge(Artifacts.layer(join(dir, "artifacts"))),
+        Layer.provideMerge(
+          Settings.layer(mkdtempSync(join(dir, "settings-")), {
+            ...defaultSettings,
+            experimental: { ...defaultSettings.experimental, messageUi },
+          }),
+        ),
         Layer.provide(Scratch.layer(scratchRoot, { tmpRoot: join(dir, "tmp") })),
         Layer.provide(Secrets.layer),
         Layer.provide(Secrets.noKeyring),
@@ -69,7 +78,10 @@ const statusOf = (source: string, kind: "image" | "video" | "audio" | "captions"
       write(join(own, "secrets/key.mp4"))
       write(join(own, ".hinacode/key.mp4"))
       symlinkSync(join(own, "secrets/key.mp4"), join(own, "shortcut.mp4"))
-      write(join(scratchRoot, "20270101-000000-other-11111111-1111-1111-1111-111111111111/theirs.mp4"))
+      const other = join(scratchRoot, "20270101-000000-other-11111111-1111-1111-1111-111111111111")
+      write(join(other, "theirs.mp4"))
+      symlinkSync(join(other, "theirs.mp4"), join(own, "theirs.mp4"))
+      symlinkSync(other, join(own, "their-folder"))
       const media = yield* MediaSources.MediaSources
       return (yield* media.check(threadId, source.replace("$SCRATCH", own), kind)).status
     }),
@@ -108,6 +120,9 @@ describe("MediaSources", () => {
     "$SCRATCH/secrets/key.mp4",
     "$SCRATCH/.hinacode/key.mp4",
     "$SCRATCH/shortcut.mp4",
+    "$SCRATCH/theirs.mp4",
+    "theirs.mp4",
+    "$SCRATCH/their-folder/theirs.mp4",
     "$SCRATCH/../20270101-000000-other-11111111-1111-1111-1111-111111111111/theirs.mp4",
     "artifact:../../etc/passwd",
     "",
@@ -147,7 +162,63 @@ describe("MediaSources", () => {
     provided(
       Effect.gen(function* () {
         const media = yield* MediaSources.MediaSources
-        expect(yield* media.check("nobody", join(workspace, "out/take 1.mp4"), "video")).toEqual({ status: "blocked" })
+        expect(yield* media.check("nobody", join(workspace, "out/take 1.mp4"), "video")).toEqual({
+          status: "blocked",
+          readable: true,
+        })
+      }),
+    ),
+  )
+
+  it.live("serves nothing when the thread's scratch folder leads to another thread's", () =>
+    provided(
+      Effect.gen(function* () {
+        const { threadId } = yield* seedThread({ rootPath: workspace })
+        const other = join(scratchRoot, "20270101-000000-other-22222222-2222-2222-2222-222222222222")
+        write(join(other, "swapped.mp4"))
+        symlinkSync(other, join(scratchRoot, `20270101-000000-demo-${threadId}`))
+        const media = yield* MediaSources.MediaSources
+        expect((yield* media.check(threadId, "swapped.mp4", "video")).status).toBe("blocked")
+      }),
+    ),
+  )
+
+  it.live("serves nothing while interactive replies are off, and starts when they are turned on", () =>
+    provided(
+      Effect.gen(function* () {
+        const { threadId } = yield* seedThread({ rootPath: workspace })
+        const media = yield* MediaSources.MediaSources
+        const settings = yield* Settings.Settings
+        expect((yield* media.check(threadId, "out/take 1.mp4", "video")).status).toBe("blocked")
+        expect((yield* Effect.flip(media.read(threadId, "out/take.vtt", "captions"))).status).toBe("blocked")
+        expect((yield* Effect.flip(media.locate(threadId, "out/take 1.mp4", "video"))).status).toBe("blocked")
+        yield* settings.set({ experimental: { messageUi: true } })
+        expect((yield* media.check(threadId, "out/take 1.mp4", "video")).status).toBe("ready")
+      }),
+      false,
+    ),
+  )
+
+  it.live("says which files are small enough to read whole", () =>
+    provided(
+      Effect.gen(function* () {
+        const { threadId } = yield* seedThread({ rootPath: workspace })
+        const media = yield* MediaSources.MediaSources
+        expect(yield* media.check(threadId, "out/take 1.mp4", "video")).toEqual({ status: "ready", readable: true })
+        expect(yield* media.check(threadId, "huge.mp4", "video")).toEqual({ status: "ready", readable: false })
+      }),
+    ),
+  )
+
+  it.live("does not fall back to the main checkout after the thread's worktree is removed", () =>
+    provided(
+      Effect.gen(function* () {
+        const { threadId } = yield* seedThread({
+          rootPath: workspace,
+          worktree: { path: join(dir, "removed"), baseRef: "main", status: "removed" },
+        })
+        const media = yield* MediaSources.MediaSources
+        expect((yield* media.check(threadId, "out/take 1.mp4", "video")).status).toBe("missing")
       }),
     ),
   )

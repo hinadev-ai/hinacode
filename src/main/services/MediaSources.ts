@@ -1,12 +1,14 @@
-import { readFile, realpath, stat } from "node:fs/promises"
+import { realpath, stat } from "node:fs/promises"
 import { isAbsolute, resolve as resolvePath } from "node:path"
 import { Context, Effect, Layer, Schema } from "effect"
 import { isArtifactId, normalizeArtifactPath } from "@hinacode/artifacts"
 import type { MediaKind, MediaStatus } from "../../shared/domain.ts"
 import { extensionOf, previewMimeOf } from "../../shared/media.ts"
+import { openChecked } from "../diskResponse.ts"
 import { isInside } from "../security.ts"
 import { Artifacts } from "./Artifacts.ts"
 import { isShareableScratchFile, Scratch } from "./Scratch.ts"
+import { Settings } from "./Settings.ts"
 import { makeActiveWorkspace } from "./workspace.ts"
 
 const MAX_READ_BYTES = 6 * 1024 * 1024
@@ -52,6 +54,18 @@ const findIn = async (root: string, source: string, isAllowed: (root: string, pa
   return (await stat(path)).isFile() ? { path } : "missing"
 }
 
+const readSmall = async (path: string) => {
+  const file = await openChecked(path)
+  if (file === null) return null
+  try {
+    return (await file.stat()).size > MAX_READ_BYTES ? "tooLarge" : await file.readFile()
+  } catch {
+    return null
+  } finally {
+    await file.close()
+  }
+}
+
 export class MediaSources extends Context.Service<
   MediaSources,
   {
@@ -60,7 +74,11 @@ export class MediaSources extends Context.Service<
       source: string,
       kind: MediaKind,
     ) => Effect.Effect<LocatedMedia, MediaUnavailableError>
-    readonly check: (threadId: string, source: string, kind: MediaKind) => Effect.Effect<{ status: MediaStatus }>
+    readonly check: (
+      threadId: string,
+      source: string,
+      kind: MediaKind,
+    ) => Effect.Effect<{ readonly status: MediaStatus; readonly readable: boolean }>
     readonly read: (
       threadId: string,
       source: string,
@@ -74,6 +92,11 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const artifacts = yield* Artifacts
     const scratch = yield* Scratch
+    const settings = yield* Settings
+    const isOn = settings.get.pipe(
+      Effect.map(({ experimental }) => experimental.messageUi),
+      Effect.orElseSucceed(() => false),
+    )
     const activeWorkspace = yield* makeActiveWorkspace
 
     const fromArtifact = (id: string, path: string) =>
@@ -86,7 +109,7 @@ export const layer = Layer.effect(
     const fromFolders = (threadId: string, source: string) =>
       Effect.gen(function* () {
         const workspace = yield* activeWorkspace(threadId).pipe(
-          Effect.map(({ cwd }) => cwd),
+          Effect.map(({ cwd, worktreeRemoved }) => (worktreeRemoved ? null : cwd)),
           Effect.orElseSucceed(() => null),
         )
         const own = yield* scratch.folder(threadId)
@@ -94,7 +117,13 @@ export const layer = Layer.effect(
           ...(workspace === null ? [] : [{ root: workspace, isAllowed: isInside }]),
           ...(own === null
             ? []
-            : [{ root: own.path, isAllowed: (_: string, path: string) => isShareableScratchFile(own.root, path) }]),
+            : [
+                {
+                  root: own.path,
+                  isAllowed: (_: string, path: string) =>
+                    isInside(own.path, path) && isShareableScratchFile(own.root, path),
+                },
+              ]),
         ]
         const found = yield* Effect.promise(() =>
           Promise.all(
@@ -115,6 +144,7 @@ export const layer = Layer.effect(
     const locate = (threadId: string, source: string, kind: MediaKind) =>
       Effect.gen(function* () {
         const unavailable = (status: MediaUnavailableError["status"]) => new MediaUnavailableError({ source, status })
+        if (!(yield* isOn)) return yield* unavailable("blocked")
         const [, id, path = ""] = ARTIFACT_SOURCE.exec(source) ?? []
         if (id !== undefined) {
           const file = yield* fromArtifact(id, path)
@@ -132,22 +162,32 @@ export const layer = Layer.effect(
         return { from: "file" as const, path: found.path, type }
       })
 
+    const sizeOf = (file: LocatedMedia) =>
+      file.from === "artifact"
+        ? Effect.succeed(file.bytes.byteLength)
+        : Effect.promise(() =>
+            stat(file.path)
+              .then(({ size }) => size)
+              .catch(() => 0),
+          )
+
     const check = (threadId: string, source: string, kind: MediaKind) =>
       locate(threadId, source, kind).pipe(
-        Effect.as({ status: "ready" as const }),
-        Effect.catch(({ status }) => Effect.succeed({ status: status === "tooLarge" ? ("ready" as const) : status })),
+        Effect.flatMap(sizeOf),
+        Effect.map((size) => ({ status: "ready" as const, readable: size <= MAX_READ_BYTES })),
+        Effect.catch(({ status }) =>
+          Effect.succeed({ status: status === "tooLarge" ? ("ready" as const) : status, readable: true }),
+        ),
       )
 
     const read = (threadId: string, source: string, kind: MediaKind) =>
       Effect.gen(function* () {
         const file = yield* locate(threadId, source, kind)
         const unavailable = (status: MediaUnavailableError["status"]) => new MediaUnavailableError({ source, status })
-        const attempt = <A>(run: () => Promise<A>) =>
-          Effect.tryPromise({ try: run, catch: () => unavailable("missing") })
-        const size = file.from === "artifact" ? file.bytes.byteLength : (yield* attempt(() => stat(file.path))).size
-        if (size > MAX_READ_BYTES) return yield* unavailable("tooLarge")
-        const bytes = file.from === "artifact" ? file.bytes : yield* attempt(() => readFile(file.path))
-        return { dataUrl: `data:${file.type};base64,${Buffer.from(bytes).toString("base64")}` }
+        const contents = file.from === "artifact" ? file.bytes : yield* Effect.promise(() => readSmall(file.path))
+        if (contents === null) return yield* unavailable("missing")
+        if (contents === "tooLarge" || contents.byteLength > MAX_READ_BYTES) return yield* unavailable("tooLarge")
+        return { dataUrl: `data:${file.type};base64,${Buffer.from(contents).toString("base64")}` }
       })
 
     return MediaSources.of({ locate, check, read })

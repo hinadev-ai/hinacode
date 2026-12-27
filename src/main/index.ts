@@ -63,6 +63,7 @@ import { type PushEvent, RpcMethods } from "../shared/contract.ts"
 import * as Artifacts from "./services/Artifacts.ts"
 import * as Attachments from "./services/Attachments.ts"
 import * as ClientSettings from "./services/ClientSettings.ts"
+import * as Settings from "./services/Settings.ts"
 import * as Environments from "./services/Environments.ts"
 import * as Files from "./services/Files.ts"
 import * as MediaSources from "./services/MediaSources.ts"
@@ -129,6 +130,7 @@ type AppRuntime = ManagedRuntime.ManagedRuntime<
   | Files.Files
   | Environments.Environments
   | ClientSettings.ClientSettings
+  | Settings.Settings
   | Artifacts.Artifacts
   | MediaSources.MediaSources
   | Attachments.Attachments,
@@ -269,10 +271,11 @@ const serveMedia = (runtime: AppRuntime) =>
     return sandboxed(await diskResponse(request, file.path, file.type))
   })
 
-const serveRemoteMedia = () =>
+const serveRemoteMedia = (runtime: AppRuntime) =>
   protocol.handle(REMOTE_MEDIA_PROTOCOL, async (request) => {
     const target = remoteMediaRequest(request.url)
-    return target === null
+    const { experimental } = await runtime.runPromise(Settings.Settings.use((settings) => settings.get))
+    return target === null || !experimental.messageUi
       ? new Response(null, { status: 404 })
       : fetchRemoteMedia(target, request.headers.get("range"))
   })
@@ -558,7 +561,7 @@ app.whenReady().then(async () => {
   serveProjectFiles(runtime)
   serveArtifacts(runtime)
   serveMedia(runtime)
-  serveRemoteMedia()
+  serveRemoteMedia(runtime)
   serveExternalImages()
   limitBrowserPermissions()
   app.on("activate", () => {
