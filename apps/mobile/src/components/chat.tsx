@@ -83,6 +83,7 @@ const JUMP_RETRY_MS = 50
 const JUMP_ATTEMPTS = 60
 const FLASH_MS = 2100
 const SCROLL_TO_LATEST_THRESHOLD = 160
+const TRANSCRIPT_GAP = 12
 
 const flippedCellEnter = {
   from: { opacity: 0, transform: [{ translateY: -4 }] },
@@ -387,7 +388,16 @@ export function Chat({
           accessibilityLabel={copy("mobile_chat_transcript")}
           style={styles.flex}
           inverted
-          maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+          // FIXME: The list adds 1 for its header, and only an anchor on the header keeps a list at the latest message there when a message arrives or the dock grows.
+          maintainVisibleContentPosition={{ minIndexForVisible: -1 }}
+          ListHeaderComponent={
+            <View
+              style={[
+                styles.latestAnchor,
+                liquidGlass && { marginBottom: dockHeight + styles.latestAnchor.marginBottom },
+              ]}
+            />
+          }
           data={cellIds}
           keyExtractor={idKey}
           renderItem={renderMessage}
@@ -395,7 +405,7 @@ export function Chat({
           maxToRenderPerBatch={4}
           updateCellsBatchingPeriod={16}
           windowSize={9}
-          contentContainerStyle={[styles.transcript, liquidGlass && { paddingTop: dockHeight + 16 }]}
+          contentContainerStyle={styles.transcript}
           scrollEventThrottle={16}
           onScroll={(event) => {
             const y = event.nativeEvent.contentOffset.y
@@ -1109,7 +1119,11 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   focusFlash: { margin: -6, borderRadius: radius.lg },
   centered: { flex: 1, justifyContent: "center", alignItems: "center", padding: 20, gap: 12 },
-  transcript: { padding: TRANSCRIPT_PADDING, gap: 12 },
+  transcript: { padding: TRANSCRIPT_PADDING, paddingTop: 0, gap: TRANSCRIPT_GAP },
+  latestAnchor: {
+    height: SCROLL_TO_LATEST_THRESHOLD,
+    marginBottom: TRANSCRIPT_PADDING - TRANSCRIPT_GAP - SCROLL_TO_LATEST_THRESHOLD,
+  },
   dock: { flexShrink: 1 },
   dockStack: { position: "absolute", left: 0, right: 0, bottom: 0, maxHeight: "100%" },
   requests: { flexGrow: 0, flexShrink: 1 },
