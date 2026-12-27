@@ -61,6 +61,7 @@ import { useInstalledProviders, useSettings } from "../lib/settings.ts"
 import { useAltHeld } from "../lib/useModifierHeld.ts"
 import { m } from "../paraglide/messages.js"
 import { type Draft, useDrafts } from "../stores/drafts.ts"
+import { takesPaneRequests, useProjectPanels } from "../stores/projectPanels.ts"
 import { useThreads } from "../stores/threads.ts"
 import { type ComposerPicker, returnFocus, useUi } from "../stores/ui.ts"
 import { SandboxThreadDialog } from "./SandboxThreadDialog.tsx"
@@ -332,9 +333,10 @@ export function ThreadPicker({
       useUi.subscribe((state, previous) => {
         const request = state.pickerRequest
         if (request === previous.pickerRequest || request === null || request.inSidechat !== isSidechat) return
+        if (!isSidechat && !takesPaneRequests(thread.id, useProjectPanels.getState())) return
         showFromShortcut(request.picker)
       }),
-    [isSidechat],
+    [isSidechat, thread.id],
   )
 
   const pick = async (next: ModelInfo, target: AgentTab = tab) => {

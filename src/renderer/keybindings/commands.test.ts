@@ -122,6 +122,7 @@ describe("next and previous thread", () => {
     for (let step = 0; step < steps; step += 1) {
       command?.run({
         threadId: visited.at(-1) ?? from,
+        routeThreadId: visited.at(-1) ?? from,
         projects,
         clouds,
         navigate: async ({ params }: { params: { threadId: string } }) => void visited.push(params.threadId),

@@ -2593,6 +2593,11 @@
     }
   ],
   "project_threads_search": "スレッドを検索",
+  "project_panel_tabs": "プロジェクトのパネル",
+  "project_panel_open_tab": "タブを開く",
+  "project_panel_thread_tab": "{title} の{view}",
+  "project_panel_back": "スレッド一覧に戻る",
+  "project_panel_full_page": "ページ全体で開く",
   "project_threads_no_match": "一致するスレッドはありません",
   "bot_event_worker_finished": "完了",
   "bot_event_worker_waiting": "回答待ち",

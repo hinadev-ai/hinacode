@@ -7,18 +7,22 @@ import { MissingThread } from "../components/OutboxBar.tsx"
 import { ThreadOpenWith } from "../components/OpenWith.tsx"
 import { SplitThreadPane } from "../components/SplitThreadPane.tsx"
 import { TerminalDrawer, TerminalToggle } from "../components/TerminalDrawer.tsx"
-import { PanelToggle, ThreadSidePanel } from "../components/ThreadSidePanel.tsx"
+import { PanelToggle } from "../components/sidePanel/PanelControls.tsx"
+import { ThreadSidePanel } from "../components/ThreadSidePanel.tsx"
 import { ActionsMenu, RunsMenu, ThreadOverview } from "../components/ThreadOverview.tsx"
 import { ThreadView } from "../components/ThreadView.tsx"
 import { ThreadInOtherWindow, ThreadWindowButton } from "../components/ThreadWindowControls.tsx"
 import { Dialog, DialogPortal, DialogTitle } from "../components/ui/dialog.tsx"
 import { CONTENT_MIN_WIDTH, usePanelLayout } from "../lib/panelLayout.ts"
+import { useThreadBeside } from "../lib/openBeside.ts"
+import { THREAD_PANEL_BOUNDS } from "../lib/panelSize.ts"
+import { useMarkSeen } from "../lib/useMarkSeen.ts"
 import { cn } from "../lib/utils.ts"
 import { m } from "../paraglide/messages.js"
 import { selectOpenableThread, useThreads } from "../stores/threads.ts"
 import { useSidePanelExpanded, useUi } from "../stores/ui.ts"
 import { useThreadWindows } from "../stores/threadWindows.ts"
-import { useUnseen } from "../stores/unseen.ts"
+import { useProjectPanels } from "../stores/projectPanels.ts"
 import { inBrowser } from "../lib/runtime.ts"
 import { windowRole } from "../lib/windowEntry.ts"
 import { detectPlatform } from "@tanstack/react-hotkeys"
@@ -28,24 +32,19 @@ const route = getRouteApi("/thread/$threadId")
 
 const besideTrafficLights = windowRole.kind === "thread" && detectPlatform() === "mac" && !inBrowser()
 
-function useMarkSeen(threadId: string) {
-  useEffect(() => {
-    const markSeen = () => useUnseen.getState().clear(threadId)
-    markSeen()
-    window.addEventListener("focus", markSeen)
-    return () => window.removeEventListener("focus", markSeen)
-  }, [threadId])
+function useVisit(threadId: string, isProject: boolean) {
+  useEffect(() => useUi.getState().visitThread(threadId), [threadId])
+  useEffect(() => (isProject ? useProjectPanels.getState().visit(threadId) : undefined), [threadId, isProject])
 }
 
-function useVisit(threadId: string) {
-  useEffect(() => useUi.getState().visitThread(threadId), [threadId])
-}
+const focusConversation = () => useProjectPanels.getState().focusPane(null)
 
 export function ThreadRoute() {
   const { threadId } = route.useParams()
   const { agent } = route.useSearch()
   const thread = useThreads(selectOpenableThread(threadId))
-  const bot = useBotName(thread?.projectId) !== null
+  const projectName = useBotName(thread?.projectId)
+  const bot = projectName !== null
   const splitThreadId = useWorkspaceTabs((state) => state.splitThreadId)
   const splitThread = useThreads(splitThreadId !== null ? selectOpenableThread(splitThreadId) : () => undefined)
   const splitRatio = useUi((state) => state.splitRatio)
@@ -62,12 +61,16 @@ export function ThreadRoute() {
   const splitContainerRef = useRef<HTMLDivElement>(null)
   const [draggingSplit, setDraggingSplit] = useState(false)
   useMarkSeen(threadId)
-  useVisit(threadId)
+  useVisit(threadId, bot)
+  const threadBeside = useThreadBeside(threadId)
+  const beside = bot && docked && dockedOpen && threadBeside !== null
 
   if (inOtherWindow) return <ThreadInOtherWindow threadId={threadId} />
   if (!thread) return <MissingThread threadId={threadId} />
 
-  const splitActive = !expanded && splitThread !== undefined && splitThread.id !== thread.id && !splitInOtherWindow
+  const contentMinWidth = beside ? THREAD_PANEL_BOUNDS.min : CONTENT_MIN_WIDTH
+  const splitActive =
+    !bot && !expanded && splitThread !== undefined && splitThread.id !== thread.id && !splitInOtherWindow
 
   const ratioForClientX = (clientX: number): number | null => {
     const rect = splitContainerRef.current?.getBoundingClientRect()
@@ -119,12 +122,18 @@ export function ThreadRoute() {
         ref={splitContainerRef}
         hidden={expanded}
         data-workspace-pane="content"
-        style={{ minWidth: splitActive ? `calc(2 * ${CONTENT_MIN_WIDTH} + 0.375rem)` : CONTENT_MIN_WIDTH }}
+        style={{ minWidth: splitActive ? `calc(2 * ${CONTENT_MIN_WIDTH} + 0.375rem)` : contentMinWidth }}
         className="flex min-h-0 flex-1"
       >
         <div
+          {...(bot && {
+            role: "region",
+            "aria-label": projectName,
+            onFocusCapture: focusConversation,
+            onPointerDownCapture: focusConversation,
+          })}
           style={
-            splitActive ? { flexBasis: `${splitRatio}%`, minWidth: CONTENT_MIN_WIDTH } : { minWidth: CONTENT_MIN_WIDTH }
+            splitActive ? { flexBasis: `${splitRatio}%`, minWidth: CONTENT_MIN_WIDTH } : { minWidth: contentMinWidth }
           }
           className={cn("flex min-h-0 min-w-0 flex-col", splitActive ? "shrink grow-0" : "flex-1")}
         >

@@ -25,6 +25,7 @@ import { startThread } from "../../lib/startThread.ts"
 import { windowRole } from "../../lib/windowEntry.ts"
 import { useArchiveProject } from "../../lib/useArchiveProject.ts"
 import { m } from "../../paraglide/messages.js"
+import { useProjectPanels } from "../../stores/projectPanels.ts"
 import { usePullRequests } from "../../stores/pullRequests.ts"
 import { selectThreadsStartedByBot, useThreads } from "../../stores/threads.ts"
 import { useUi } from "../../stores/ui.ts"
@@ -104,7 +105,10 @@ function ProjectBarContent({
     }
   }
 
-  const openPanel = (view: "bot" | "context") => showView(thread.id, view, { focus: true })
+  const openPanel = (view: "bot" | "context") => {
+    if (view === "bot") useProjectPanels.getState().closeThread(thread.id)
+    showView(thread.id, view, { focus: true })
+  }
 
   return (
     <section

@@ -2,6 +2,7 @@ import type { useNavigate } from "@tanstack/react-router"
 import type { RpcRequest } from "../../shared/contract.ts"
 import type { Project, Thread } from "../../shared/domain.ts"
 import { type Draft, emptyDraft, useDrafts } from "../stores/drafts.ts"
+import { hostOf, useProjectPanels } from "../stores/projectPanels.ts"
 import { useThreads } from "../stores/threads.ts"
 import { threadTab, useWorkspaceTabs } from "../stores/workspaceTabs.ts"
 import { useUi } from "../stores/ui.ts"
@@ -43,6 +44,13 @@ export async function moveDraft(thread: Thread, projectId: string, navigate: Ret
   await moveDraftTo(thread, await callPromise("threads.draft", { projectId }), navigate)
 }
 
+const followThread = async (from: string, to: string, navigate: ReturnType<typeof useNavigate>) => {
+  const panels = useProjectPanels.getState()
+  const hostId = hostOf(from, panels)
+  if (hostId === null) await navigate({ to: "/thread/$threadId", params: { threadId: to }, replace: true })
+  else panels.openThread(hostId, to)
+}
+
 export async function placeDraft(
   thread: Thread,
   draft: Omit<RpcRequest<"threads.place">, "threadId">,
@@ -54,8 +62,7 @@ export async function placeDraft(
     const { byThreadId, setText } = useDrafts.getState()
     setText(placed.thread.id, byThreadId[thread.id]?.text ?? "")
     setText(thread.id, "")
-    if (follow.isShown())
-      await follow.navigate({ to: "/thread/$threadId", params: { threadId: placed.thread.id }, replace: true })
+    if (follow.isShown()) await followThread(thread.id, placed.thread.id, follow.navigate)
   }
   return placed
 }
@@ -64,7 +71,7 @@ export async function moveDraftTo(thread: Thread, target: Thread, navigate: Retu
   useThreads.getState().upsert(target)
   const { text, comments } = useDrafts.getState().take(thread.id)
   useDrafts.getState().restore(target.id, { ...emptyDraft, text, comments })
-  await navigate({ to: "/thread/$threadId", params: { threadId: target.id }, replace: true })
+  await followThread(thread.id, target.id, navigate)
   useUi.getState().requestComposerFocus()
   if (thread.status !== "draft" && thread.scheduled.length === 0)
     await callPromise("threads.delete", { id: thread.id, removeWorktree: false })

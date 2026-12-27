@@ -2,8 +2,8 @@ import { RegistryProvider } from "@effect/atom-react"
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router"
 import { Schema } from "effect"
 import { type ReactNode, Suspense } from "react"
-import { beforeEach, expect, test } from "vitest"
-import { page } from "vitest/browser"
+import { beforeEach, expect, onTestFinished, test } from "vitest"
+import { page, userEvent } from "vitest/browser"
 import { render } from "vitest-browser-react"
 import { type HinacodeBridge, RpcMethods } from "../../../shared/contract.ts"
 import {
@@ -23,6 +23,7 @@ import { BotContextView } from "./BotContextView.tsx"
 import { BotView } from "./BotView.tsx"
 import { ThreadSidePanel } from "../ThreadSidePanel.tsx"
 import { useUi } from "../../stores/ui.ts"
+import { useProjectPanels } from "../../stores/projectPanels.ts"
 
 const at = "2026-12-01T00:00:00.000Z"
 
@@ -198,6 +199,7 @@ Object.defineProperty(window, "hinacode", { value: bridge })
 beforeEach(() => {
   calls = []
   useUi.setState({ projectSettingsId: null })
+  useProjectPanels.setState({ panels: {}, hostId: null, focusedThreadId: null, visibleThreadId: null })
   useUnseen.setState({ byThreadId: {} })
   usePullRequests.setState({ byThreadId: {} })
   projects = [project("web", "folder"), project("Conductor", "bot")]
@@ -366,6 +368,32 @@ test("a project has no Files, Source control or Side chat tab, and falls back to
   await expect.element(page.getByRole("tab", { name: "Context" })).toBeVisible()
   for (const name of ["Files", "Source control", "Side chat"])
     await expect.element(page.getByRole("tab", { name })).not.toBeInTheDocument()
+})
+
+test("the Threads tab counts the threads that need the user", async () => {
+  useUi.setState({ sidePanelOpen: true, sidePanelViews: {} })
+  await open(<ThreadSidePanel thread={botChat} />)
+  await expect.element(page.getByRole("tab", { name: "Threads" })).toHaveAccessibleDescription("1 needs you")
+})
+
+test("+ opens a closed view as a tab, and closing it returns to Threads", async () => {
+  useUi.setState({ sidePanelOpen: true, sidePanelViews: {} })
+  await open(<ThreadSidePanel thread={botChat} />)
+  onTestFinished(useProjectPanels.getState().visit(botChat.id))
+
+  await expect.element(page.getByRole("tab", { name: "Agents" })).not.toBeInTheDocument()
+  await page.getByRole("button", { name: "Open a tab" }).click()
+  await page.getByRole("menuitem", { name: "Agents" }).click()
+  await expect.element(page.getByRole("tab", { name: "Agents" })).toHaveAttribute("aria-selected", "true")
+
+  await page.getByRole("tab", { name: "Context" }).click()
+  await expect.element(page.getByRole("tab", { name: "Agents" })).toHaveAttribute("aria-selected", "false")
+
+  await page.getByRole("tab", { name: "Agents" }).click()
+  page.getByRole("tab", { name: "Agents" }).element().focus()
+  await userEvent.keyboard("{Delete}")
+  await expect.element(page.getByRole("tab", { name: "Agents" })).not.toBeInTheDocument()
+  await expect.element(page.getByRole("tab", { name: "Threads" })).toHaveAttribute("aria-selected", "true")
 })
 
 const openSettings = async () => {

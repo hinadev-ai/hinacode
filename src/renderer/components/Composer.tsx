@@ -65,6 +65,7 @@ import { placeDraft } from "../lib/startThread.ts"
 import { isMachineReachable, outbox, useOutbox } from "../stores/outbox.ts"
 import { trackSend } from "../stores/sending.ts"
 import { useMessages } from "../stores/messages.ts"
+import { takesPaneRequests, useProjectPanels } from "../stores/projectPanels.ts"
 import { useTerminals } from "../stores/terminals.ts"
 import { useThreads } from "../stores/threads.ts"
 import { useUi } from "../stores/ui.ts"
@@ -503,7 +504,7 @@ export function Composer({ thread, children }: { thread: Thread; children?: Reac
     callPromise("threads.interrupt", { threadId: thread.id }).catch((cause: unknown) => setError(errorMessage(cause)))
   }
 
-  const focusWhenReady = useComposerRequests(inputRef, isSidechat, () => {
+  const focusWhenReady = useComposerRequests(thread.id, inputRef, isSidechat, () => {
     if (canStop) stop()
   })
 
@@ -704,6 +705,7 @@ export function ComposerNotices({ children }: { children?: ReactNode }) {
 }
 
 function useComposerRequests(
+  threadId: string,
   inputRef: RefObject<ComposerInputHandle | null>,
   isSidechat: boolean,
   onInterrupt: () => void,
@@ -718,10 +720,11 @@ function useComposerRequests(
   useEffect(() => {
     if (isSidechat) return
     return useUi.subscribe((state, previous) => {
+      if (!takesPaneRequests(threadId, useProjectPanels.getState())) return
       if (state.composerFocusRequest !== previous.composerFocusRequest) focus()
       if (state.interruptRequest !== previous.interruptRequest) interrupt()
     })
-  }, [isSidechat])
+  }, [isSidechat, threadId])
 
   const sidechatFocusRequested = useUi((state) => isSidechat && state.viewFocusRequest === "sidechat")
   useEffect(() => {

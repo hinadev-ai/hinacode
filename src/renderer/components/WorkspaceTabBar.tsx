@@ -33,12 +33,15 @@ import { useModJumpActive } from "../lib/useModJump.ts"
 import { useNow } from "../lib/useNow.ts"
 import { cn } from "../lib/utils.ts"
 import { NEW_THREAD_PREFIX, usePalette } from "../palette/usePalette.ts"
+import { useThreadFitsBeside } from "../lib/panelLayout.ts"
+import { openToSide, splitWith, toggleBeside } from "../lib/openBeside.ts"
 import { m } from "../paraglide/messages.js"
 import { getLocale } from "../paraglide/runtime.js"
 import { useActivity } from "../stores/activity.ts"
 import { usePullRequests } from "../stores/pullRequests.ts"
+import { selectProjectPanel, useProjectPanels } from "../stores/projectPanels.ts"
 import { selectOpenableThread, useThreads } from "../stores/threads.ts"
-import { useUi } from "../stores/ui.ts"
+import { selectSidePanelShown, useUi } from "../stores/ui.ts"
 import { useWorktrees } from "../stores/worktrees.ts"
 import {
   navigateToTab,
@@ -193,7 +196,12 @@ export function WorkspaceTabBar() {
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   const tabs = useWorkspaceTabs((state) => state.tabs)
   const closed = useWorkspaceTabs((state) => state.closed)
-  const splitThreadId = useWorkspaceTabs((state) => state.splitThreadId)
+  const workspaceSplitId = useWorkspaceTabs((state) => state.splitThreadId)
+  const hostId = useProjectPanels((state) => state.hostId)
+  const besideId = useProjectPanels((state) => (hostId === null ? null : selectProjectPanel(hostId)(state).threadId))
+  const fitsBeside = useThreadFitsBeside()
+  const panelShown = useUi(selectSidePanelShown)
+  const splitThreadId = hostId === null ? workspaceSplitId : fitsBeside && panelShown ? besideId : null
   const recentThreadIds = useUi((state) => state.recentThreadIds)
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => noProjects)
   const modJumpActive = useModJumpActive()
@@ -237,7 +245,10 @@ export function WorkspaceTabBar() {
   const hasAnyClosable = tabs.some((tab) => !tab.pinned)
   const splitCandidate = pickSplitCandidate(tabs, activeThreadId, recentThreadIds)
   const canOpenSplit =
-    activeThreadId !== null ? splitCandidate !== null : tabs.filter((tab) => tab.kind === "thread").length >= 2
+    (hostId === null || fitsBeside) &&
+    (activeThreadId !== null
+      ? splitCandidate !== null || besideId !== null
+      : tabs.filter((tab) => tab.kind === "thread").length >= 2)
 
   const activateAndNavigate = (tab: WorkspaceTab) => {
     useWorkspaceTabs.getState().activate(tab.id)
@@ -253,29 +264,27 @@ export function WorkspaceTabBar() {
     if (activeThreadId === null) {
       const other = pickSplitCandidate(tabs, threadId, recentThreadIds)
       if (other !== null) {
-        useWorkspaceTabs.getState().openSplit(threadId)
+        splitWith(other, threadId)
         void navigate({ to: "/thread/$threadId", params: { threadId: other } })
         return
       }
       void navigate({ to: "/thread/$threadId", params: { threadId } })
       return
     }
-    if (activeThreadId === threadId) return
-    useWorkspaceTabs.getState().openSplit(threadId)
+    if (activeThreadId === threadId || openToSide(threadId)) return
+    void navigate({ to: "/thread/$threadId", params: { threadId } })
   }
 
   const toggleSplit = () => {
-    if (splitThreadId !== null) {
-      useWorkspaceTabs.getState().closeSplit()
-      return
-    }
+    if (hostId !== null && toggleBeside(hostId)) return
+    if (hostId === null && splitThreadId !== null) return useWorkspaceTabs.getState().closeSplit()
     if (activeThreadId !== null) {
-      if (splitCandidate !== null) useWorkspaceTabs.getState().openSplit(splitCandidate)
+      if (splitCandidate !== null) openToSide(splitCandidate)
       return
     }
     const threadTabs = tabs.filter((tab): tab is Extract<WorkspaceTab, { kind: "thread" }> => tab.kind === "thread")
     if (threadTabs.length >= 2) {
-      useWorkspaceTabs.getState().openSplit(threadTabs[1]!.threadId)
+      splitWith(threadTabs[0]!.threadId, threadTabs[1]!.threadId)
       void navigate({ to: "/thread/$threadId", params: { threadId: threadTabs[0]!.threadId } })
     }
   }

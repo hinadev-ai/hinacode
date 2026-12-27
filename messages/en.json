@@ -2701,6 +2701,11 @@
     }
   ],
   "project_threads_search": "Search threads",
+  "project_panel_tabs": "Project panel",
+  "project_panel_open_tab": "Open a tab",
+  "project_panel_thread_tab": "{view} of {title}",
+  "project_panel_back": "Back to threads",
+  "project_panel_full_page": "Open as full page",
   "project_threads_no_match": "No matching threads",
   "bot_event_worker_finished": "finished",
   "bot_event_worker_waiting": "needs your answer",

@@ -2683,6 +2683,11 @@
     }
   ],
   "project_threads_search": "搜索对话",
+  "project_panel_tabs": "项目面板",
+  "project_panel_open_tab": "打开标签页",
+  "project_panel_thread_tab": "{title}的{view}",
+  "project_panel_back": "返回对话列表",
+  "project_panel_full_page": "以整页打开",
   "project_threads_no_match": "没有匹配的对话",
   "bot_event_worker_finished": "已完成",
   "bot_event_worker_waiting": "等待你回复",

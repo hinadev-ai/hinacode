@@ -1,0 +1,44 @@
+# Project split view
+
+Date: 2026-12-27
+
+## Problem
+
+A [project](2026-12-24-projects.md) starts threads and reports on them in its conversation. To read one of those threads, answer it or stop it, the developer had to leave the conversation and find the way back afterwards.
+
+## User flow
+
+1. Open a project. Its conversation is on the left. The side panel has the tabs **Threads** and **Context**, and **+** opens the others.
+2. Click a thread in the Threads tab, or a thread in the project's messages. It opens inside the Threads tab, and the panel grows to half the page. It is the whole thread: transcript, approvals, questions, composer, Stop, terminal and menu.
+3. The arrow in the thread's header goes back to the list, at the scroll position it had. **Open as full page** opens the thread as a page. A modifier click on a link still opens a workspace tab.
+4. With a thread open, **+** also lists its own views, such as Changes and Files, under its title. They open as tabs that carry the thread's title, for example "Changes Migrate invoices".
+5. Drag the divider to resize. This width is remembered apart from the width of the list. Double-click makes the two sides equal again.
+6. The project remembers its open thread and tabs when the developer leaves the page or restarts HinaCode.
+
+Keyboard: opening a thread moves the focus to its composer, and going back moves it to the thread's row. Stop, find, close tab, the terminal and the view shortcuts act on the side that has the focus. The close tab shortcut closes the thread's view first, then the thread. `Ctrl+\` shows or closes the thread beside the project. Back and forward move between pages, not between threads in the panel.
+
+The count on the Threads tab is the number of threads that need the developer. A thread that starts to need them changes the count and its row. It never replaces the open thread or takes the focus.
+
+## Design
+
+- `stores/projectPanels.ts` keeps the open thread and the open tabs of each project, by the id of its conversation, in local storage. It also holds what only matters now: the project on the page, the side that has the focus, and the thread whose transcript is on screen.
+- The open thread is the same `ThreadView` as the full page. `PaneThread` gives the components inside it the thread's id where they would otherwise read it from the route.
+- `showView(threadId, view)` opens a tab in the project's panel when that thread is open there. Every link that shows a file, a diff or a pull request therefore works in both places without knowing where it is.
+- A stored thread is not always on screen: the panel can be hidden and the window can be too narrow. `shownBeside` in `lib/openBeside.ts` answers that, and everything that closes the thread asks it first.
+- The split needs the wide layout and 360px for each side. Below that, a link opens the thread as a page, and the panel over the page shows the list. The stored thread comes back when the window is wide enough.
+- The workspace split and the project's panel would be two ways to show a second thread, so a project uses only its panel. **Open to the side**, the split button and **Swap split panes** open the thread in the panel when the main side is a project. Other threads keep the workspace split.
+- An archived or settled thread stays open and shows its state. A deleted one closes, and the list comes back. A thread that is open in another window says so.
+- A transcript on screen in the panel counts as seen under the same rules as a page, and its notifications are dismissed.
+- Only the main window has the split. In a thread window, links behave as before.
+
+## Out of scope
+
+- More than one thread beside the project.
+- The phone app.
+- A note in the thread that says which messages the project forwarded.
+
+## Verification
+
+- `e2e/features/project-split.feature` covers opening from the list and from a message, an approval and Stop while the project runs, drafts, tabs, a restart, a narrow window, a hidden panel and swapping.
+- `stores/projectPanels.test.ts`, `lib/startThread.test.ts` and `sidePanel/BotView.component.test.tsx` cover the stored state, a draft that changes id in the panel, and the links.
+- In the real app, start an instance with `HINACODE_MOCK_CLAUDE=long-turn`, send a message to the project and to a thread beside it, and type and scroll on each side while both stream.

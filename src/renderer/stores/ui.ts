@@ -18,27 +18,13 @@ import {
   SIDEBAR_BOUNDS,
   SIDEBAR_DEFAULT_WIDTH,
   type SizeBounds,
+  THREAD_PANEL_BOUNDS,
 } from "../lib/panelSize.ts"
+import { hostOf, keepView, selectProjectPanel, showThreadView, useProjectPanels } from "./projectPanels.ts"
+import { isSidePanelViewId, type SidePanelViewId } from "./sidePanelViewIds.ts"
 import { ownsThread } from "./threadWindows.ts"
 
-const sidePanelViewIds = [
-  "details",
-  "files",
-  "changes",
-  "git",
-  "pullRequests",
-  "agents",
-  "browser",
-  "tinyVm",
-  "devices",
-  "sidechat",
-  "artifacts",
-  "bot",
-  "context",
-] as const
-export type SidePanelViewId = (typeof sidePanelViewIds)[number]
-
-const isSidePanelViewId = (value: unknown): value is SidePanelViewId => sidePanelViewIds.some((id) => id === value)
+export type { SidePanelViewId }
 
 const sidebarTabs = ["inbox", "threads"] as const
 export type SidebarTab = (typeof sidebarTabs)[number]
@@ -93,6 +79,7 @@ const isPullRequestSection = (value: string): value is PullRequestSection =>
   pullRequestSections.some((section) => section === value)
 
 const SIDE_PANEL_WIDTH_KEY = "hinacode.sidePanelWidth"
+const THREAD_PANEL_WIDTH_KEY = "hinacode.threadPanelWidth"
 const SIDE_PANEL_VIEWS_KEY = "hinacode.sidePanelViews"
 
 const storedSidePanelViews = (value: unknown): Record<string, SidePanelViewId> =>
@@ -122,6 +109,7 @@ export interface UiState {
   readonly sidePanelViews: Readonly<Record<string, SidePanelViewId>>
   readonly lastSidePanelView: SidePanelViewId
   readonly sidePanelWidth: number | null
+  readonly threadPanelWidth: number | null
   readonly sidePanelExpanded: boolean
   readonly viewFocusRequest: SidePanelViewId | null
   readonly changesPath: string | null
@@ -195,6 +183,7 @@ export interface UiState {
   readonly revealFindMatch: (match: FindMatch | null) => void
   readonly setSidebarWidth: (width: number) => void
   readonly setSidePanelWidth: (width: number | null) => void
+  readonly setThreadPanelWidth: (width: number | null) => void
   readonly recentThreadIds: ReadonlyArray<string>
   readonly visitThread: (threadId: string) => void
   readonly threadSwitcher: ThreadSwitcher | null
@@ -254,6 +243,7 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
   sidePanelViews: {},
   lastSidePanelView: "details",
   sidePanelWidth: loadSize(SIDE_PANEL_WIDTH_KEY, SIDE_PANEL_BOUNDS),
+  threadPanelWidth: loadSize(THREAD_PANEL_WIDTH_KEY, THREAD_PANEL_BOUNDS),
   sidePanelExpanded: false,
   viewFocusRequest: null,
   changesPath: null,
@@ -357,17 +347,26 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
     localStorage.setItem(COLLAPSED_PULL_REQUEST_SECTIONS_KEY, JSON.stringify(collapsedPullRequestSections))
     set({ collapsedPullRequestSections })
   },
-  showView: (threadId, view, options) =>
+  showView: (threadId, view, options) => {
+    const panels = useProjectPanels.getState()
+    const hostId = hostOf(threadId, panels)
+    if (hostId !== null) panels.change(hostId, (panel) => showThreadView(panel, view))
+    else if (panels.hostId === threadId) panels.change(threadId, (panel) => keepView(panel, view))
     set((state) => ({
-      sidePanelViews: { ...state.sidePanelViews, [threadId]: view },
-      lastSidePanelView: view === "browser" || view === "bot" || view === "context" ? state.lastSidePanelView : view,
+      sidePanelViews: { ...state.sidePanelViews, [hostId ?? threadId]: hostId === null ? view : "bot" },
+      lastSidePanelView:
+        hostId !== null || view === "browser" || view === "bot" || view === "context" ? state.lastSidePanelView : view,
       viewFocusRequest: options?.focus ? view : null,
       ...showPanel(),
-    })),
+    }))
+  },
   toggleView: (threadId, view, options) => {
     const state = get()
-    if (selectSidePanelShown(state) && selectSidePanelView(threadId)(state) === view) set(hidePanel())
-    else state.showView(threadId, view, options)
+    const panels = useProjectPanels.getState()
+    const hostId = hostOf(threadId, panels)
+    if (!selectSidePanelShown(state) || shownPanelView(threadId) !== view) state.showView(threadId, view, options)
+    else if (hostId !== null) panels.change(hostId, (panel) => showThreadView(panel, null))
+    else set(hidePanel())
   },
   clearViewFocusRequest: () => set({ viewFocusRequest: null }),
   requestViewFocus: (view) => set({ viewFocusRequest: view }),
@@ -422,6 +421,11 @@ const uiState: StateCreator<UiState, [["zustand/persist", unknown]]> = (set, get
     saveSize(SIDE_PANEL_WIDTH_KEY, clamped)
     set({ sidePanelWidth: clamped })
   },
+  setThreadPanelWidth: (width) => {
+    const clamped = width === null ? null : clampSize(THREAD_PANEL_BOUNDS, width)
+    saveSize(THREAD_PANEL_WIDTH_KEY, clamped)
+    set({ threadPanelWidth: clamped })
+  },
   recentThreadIds: loadStrings(RECENT_THREADS_KEY),
   visitThread: (threadId) => {
     const recentThreadIds = visitRecent(get().recentThreadIds, threadId)
@@ -458,4 +462,12 @@ export const reloadThreadSidePanelView = (threadId: string) => {
     const { [threadId]: _previous, ...others } = state.sidePanelViews
     return { sidePanelViews: isSidePanelViewId(stored) ? { ...others, [threadId]: stored } : others }
   })
+}
+
+export const shownPanelView = (threadId: string): SidePanelViewId | null => {
+  const ui = useUi.getState()
+  const panels = useProjectPanels.getState()
+  const hostId = hostOf(threadId, panels)
+  if (hostId === null) return selectSidePanelView(threadId)(ui)
+  return (ui.sidePanelViews[hostId] ?? "bot") === "bot" ? selectProjectPanel(hostId)(panels).threadView : null
 }

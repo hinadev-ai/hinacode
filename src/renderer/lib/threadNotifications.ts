@@ -7,6 +7,7 @@ import { m } from "../paraglide/messages.js"
 import { router } from "../router.tsx"
 import { useLocale } from "../stores/locale.ts"
 import { useMessages } from "../stores/messages.ts"
+import { useProjectPanels } from "../stores/projectPanels.ts"
 import { useThreads } from "../stores/threads.ts"
 import { useUnseen } from "../stores/unseen.ts"
 import { useWorktrees } from "../stores/worktrees.ts"
@@ -128,7 +129,9 @@ const alertFor = (threadId: string, event: AgentEvent): RaisedAlert | undefined 
 export const inlineQuestion = ({ questions: [question, ...rest] }: QuestionRequest) =>
   question !== undefined && rest.length === 0 && question.allowsText && !question.secret ? question : undefined
 
-const isOpen = (threadId: string) => router.matchRoute({ to: "/thread/$threadId", params: { threadId } }) !== false
+const isOpen = (threadId: string) =>
+  router.matchRoute({ to: "/thread/$threadId", params: { threadId } }) !== false ||
+  useProjectPanels.getState().visibleThreadId === threadId
 
 const surfaceFor = (threadId: string): Surface | null => {
   if (!document.hasFocus()) return "desktop"
