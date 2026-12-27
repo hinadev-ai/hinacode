@@ -3,6 +3,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { ARTIFACT_HEADERS, fileResponse } from "@hinacode/artifacts"
+import { diskResponse } from "./diskResponse.ts"
 import {
   app,
   autoUpdater,
@@ -41,6 +42,7 @@ import {
   githubAssetId,
   isAllowedNavigation,
   lockDownWebview,
+  mediaRequest,
   projectFileRequest,
 } from "./security.ts"
 import {
@@ -50,7 +52,9 @@ import {
   EXTERNAL_IMAGE_PROTOCOL,
   GITHUB_ASSET_PROTOCOL,
   LIQUID_GLASS_ARGUMENT,
+  MEDIA_PROTOCOL,
   PROJECT_FILE_PROTOCOL,
+  REMOTE_MEDIA_PROTOCOL,
 } from "../shared/channels.ts"
 import { prepareArtifactHtml } from "../shared/artifactHtml.ts"
 import { parseArtifactTheme } from "../shared/artifactTheme.ts"
@@ -61,8 +65,10 @@ import * as Attachments from "./services/Attachments.ts"
 import * as ClientSettings from "./services/ClientSettings.ts"
 import * as Environments from "./services/Environments.ts"
 import * as Files from "./services/Files.ts"
+import * as MediaSources from "./services/MediaSources.ts"
 import * as GitHub from "./services/GitHub.ts"
 import { safeStorageKeyring } from "./services/Secrets.ts"
+import { fetchRemoteMedia, remoteMediaRequest } from "./remoteMedia.ts"
 import { startResourceMonitor } from "./resourceMonitor.ts"
 import { dropAppImageArgv0, hydratePath } from "./shellPath.ts"
 import { liquidGlass } from "./liquidGlass.ts"
@@ -113,6 +119,8 @@ protocol.registerSchemesAsPrivileged([
   },
   { scheme: GITHUB_ASSET_PROTOCOL, privileges: { standard: true, secure: true, stream: true } },
   { scheme: PROJECT_FILE_PROTOCOL, privileges: { standard: true, secure: true, stream: true } },
+  { scheme: MEDIA_PROTOCOL, privileges: { standard: true, secure: true, stream: true } },
+  { scheme: REMOTE_MEDIA_PROTOCOL, privileges: { standard: true, secure: true, stream: true } },
   { scheme: EXTERNAL_IMAGE_PROTOCOL, privileges: { standard: true, secure: true } },
 ])
 
@@ -122,6 +130,7 @@ type AppRuntime = ManagedRuntime.ManagedRuntime<
   | Environments.Environments
   | ClientSettings.ClientSettings
   | Artifacts.Artifacts
+  | MediaSources.MediaSources
   | Attachments.Attachments,
   unknown
 >
@@ -237,6 +246,35 @@ const serveProjectFiles = (runtime: AppRuntime) =>
       .catch(() => null)
     if (file === null) return new Response(null, { status: 403 })
     return sandboxed(await net.fetch(pathToFileURL(file).toString(), rangeOf(request)))
+  })
+
+const serveMedia = (runtime: AppRuntime) =>
+  protocol.handle(MEDIA_PROTOCOL, async (request) => {
+    const target = mediaRequest(request.url)
+    if (target === null) return new Response(null, { status: 404 })
+    const cloud = await runtime.runPromise(
+      Effect.map(Environments.Environments, (environments) => environments.owner("thread", target.threadId)),
+    )
+    if (cloud !== undefined) {
+      const answer = await fetchFromCloud(runtime, cloud, { method: "media.read", payload: target })
+      if (!answer.ok) return answer
+      const type = answer.headers.get("content-type") ?? ""
+      return sandboxed(fileResponse(request, new Uint8Array(await answer.arrayBuffer()), type))
+    }
+    const file = await runtime
+      .runPromise(MediaSources.MediaSources.use((media) => media.locate(target.threadId, target.source, target.kind)))
+      .catch(() => null)
+    if (file === null) return new Response(null, { status: 404 })
+    if (file.from === "artifact") return sandboxed(fileResponse(request, file.bytes, file.type))
+    return sandboxed(await diskResponse(request, file.path, file.type))
+  })
+
+const serveRemoteMedia = () =>
+  protocol.handle(REMOTE_MEDIA_PROTOCOL, async (request) => {
+    const target = remoteMediaRequest(request.url)
+    return target === null
+      ? new Response(null, { status: 404 })
+      : fetchRemoteMedia(target, request.headers.get("range"))
   })
 
 const serveArtifacts = (runtime: AppRuntime) =>
@@ -519,6 +557,8 @@ app.whenReady().then(async () => {
   serveGitHubAssets(runtime)
   serveProjectFiles(runtime)
   serveArtifacts(runtime)
+  serveMedia(runtime)
+  serveRemoteMedia()
   serveExternalImages()
   limitBrowserPermissions()
   app.on("activate", () => {

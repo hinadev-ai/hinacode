@@ -1797,3 +1797,9 @@ export const AppConnectionsStatus = Schema.Struct({
   connections: Schema.Array(AppConnection),
 })
 export type AppConnectionsStatus = typeof AppConnectionsStatus.Type
+
+export const MediaKind = Schema.Literals(["image", "video", "audio", "captions"])
+export type MediaKind = typeof MediaKind.Type
+
+export const MediaStatus = Schema.Literals(["ready", "missing", "blocked", "unsupported"])
+export type MediaStatus = typeof MediaStatus.Type

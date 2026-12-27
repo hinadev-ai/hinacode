@@ -271,6 +271,8 @@ export const routes: Record<RpcMethod, Route> = {
   "commands.list": thread,
   "files.list": thread,
   "search.files": thread,
+  "media.check": thread,
+  "media.read": thread,
   "subagents.list": thread,
   "subagents.stop": thread,
   "subagents.transcript": thread,

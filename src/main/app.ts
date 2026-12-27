@@ -68,6 +68,7 @@ import * as PullRequestGuides from "./services/PullRequestGuides.ts"
 import * as PullRequestWatcher from "./services/PullRequestWatcher.ts"
 import * as RelayAccount from "./services/RelayAccount.ts"
 import * as Scratch from "./services/Scratch.ts"
+import * as MediaSources from "./services/MediaSources.ts"
 import * as Search from "./services/Search.ts"
 import * as Secrets from "./services/Secrets.ts"
 import * as Settings from "./services/Settings.ts"
@@ -239,8 +240,10 @@ export const makeAppLayer = ({
     }),
   ).pipe(Layer.provide(settings))
   const spans = new SpanLedger(STALL_MS)
+  const store = threadStore(userData, settings)
   const domain = Layer.mergeAll(
-    threadStore(userData, settings),
+    store,
+    MediaSources.layer.pipe(Layer.provide(store)),
     ClientSettings.layer(userData),
     artifactInspector,
     Search.layer,

@@ -1,10 +1,13 @@
 import { isAbsolute, relative, sep } from "node:path"
 import { isArtifactId, normalizeArtifactPath } from "@hinacode/artifacts"
+import { Option, Schema } from "effect"
+import { MediaKind } from "../shared/domain.ts"
 import {
   ARTIFACT_PROTOCOL,
   ATTACHMENT_PROTOCOL,
   EXTERNAL_IMAGE_PROTOCOL,
   GITHUB_ASSET_PROTOCOL,
+  MEDIA_PROTOCOL,
   PROJECT_FILE_PROTOCOL,
 } from "../shared/channels.ts"
 
@@ -79,6 +82,21 @@ export const artifactRequest = (url: string): { id: string; path: string } | nul
     const decoded = parsed.pathname.slice(1).split("/").map(decodeURIComponent).join("/")
     const path = decoded === "" ? "" : normalizeArtifactPath(decoded)
     return path === null ? null : { id: parsed.host, path }
+  } catch {
+    return null
+  }
+}
+
+const decodeMediaKind = Schema.decodeUnknownOption(MediaKind)
+
+export const mediaRequest = (url: string): { threadId: string; kind: MediaKind; source: string } | null => {
+  const parsed = URL.parse(url)
+  if (parsed?.protocol !== `${MEDIA_PROTOCOL}:` || parsed.host !== "thread") return null
+  const [threadId = "", rawKind, source, ...rest] = parsed.pathname.slice(1).split("/")
+  const kind = Option.getOrNull(decodeMediaKind(rawKind))
+  if (threadId === "" || kind === null || !source || rest.length > 0) return null
+  try {
+    return { threadId: decodeURIComponent(threadId), kind, source: decodeURIComponent(source) }
   } catch {
     return null
   }

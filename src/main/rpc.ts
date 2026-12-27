@@ -82,6 +82,7 @@ import { Projects } from "./services/Projects.ts"
 import { PullRequestGuides } from "./services/PullRequestGuides.ts"
 import { PullRequests } from "./services/PullRequests.ts"
 import { RelayAccount } from "./services/RelayAccount.ts"
+import { MediaSources } from "./services/MediaSources.ts"
 import { Search } from "./services/Search.ts"
 import { Secrets } from "./services/Secrets.ts"
 import { Settings } from "./services/Settings.ts"
@@ -136,6 +137,7 @@ export type AppServices =
   | SourceControl
   | Linear
   | Files
+  | MediaSources
   | FileReceiver
   | FileSender
   | Favicons
@@ -718,6 +720,8 @@ const handlers: Handlers = {
   "files.list": ({ threadId }) => Threads.use((threads) => threads.listFiles(threadId)),
   "search.threads": ({ query, limit }) => Search.use((search) => search.threads(query, limit)),
   "search.files": ({ threadId, query, limit }) => Search.use((search) => search.files(threadId, query, limit)),
+  "media.check": ({ threadId, source, kind }) => MediaSources.use((media) => media.check(threadId, source, kind)),
+  "media.read": ({ threadId, source, kind }) => MediaSources.use((media) => media.read(threadId, source, kind)),
   "fs.list": ({ root, path }) => Files.use((files) => files.list(root, path)),
   "fs.read": ({ root, path }) => Files.use((files) => files.read(root, path)),
   "fs.preview": ({ root, path }) => Files.use((files) => files.preview(root, path)),

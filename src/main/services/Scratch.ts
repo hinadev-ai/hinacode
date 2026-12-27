@@ -55,6 +55,7 @@ export class Scratch extends Context.Service<
     ) => Effect.Effect<void, PersistenceError>
     readonly removeSecretCommand: (threadId: string) => Effect.Effect<void>
     readonly unreadableBy: (threadId: string) => Effect.Effect<ReadonlyArray<string>>
+    readonly folder: (threadId: string) => Effect.Effect<{ readonly root: string; readonly path: string } | null>
     readonly remove: (threadId: string) => Effect.Effect<void, PersistenceError>
     readonly removeTmp: (threadId: string) => Effect.Effect<void>
   }
@@ -84,6 +85,16 @@ export const layer = (
 
       const find = (threadId: string) =>
         names.pipe(Effect.map((all) => all.find((name) => name.endsWith(`-${threadId}`))))
+
+      const folder = (threadId: string) =>
+        find(threadId).pipe(
+          Effect.flatMap((name) =>
+            name === undefined
+              ? Effect.succeed(null)
+              : Effect.map(fs.realPath(root), (realRoot) => ({ root: realRoot, path: join(realRoot, name) })),
+          ),
+          Effect.orElseSucceed(() => null),
+        )
 
       const findSync = (threadId: string) => {
         if (!fsWithoutAsar.existsSync(root)) return undefined
@@ -234,6 +245,7 @@ export const layer = (
         writeSecretCommand,
         removeSecretCommand,
         unreadableBy,
+        folder,
         remove,
         removeTmp,
       })
