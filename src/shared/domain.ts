@@ -1395,6 +1395,24 @@ export const VmScreenChunk = Schema.Union([
 ])
 export type VmScreenChunk = typeof VmScreenChunk.Type
 
+export const VmAudioEncoding = Schema.Literals(["opus", "pcm-s16le"])
+export type VmAudioEncoding = typeof VmAudioEncoding.Type
+
+export const VmAudioChunk = Schema.Struct({
+  sequence: Schema.Int,
+  data: Schema.String.check(Schema.isMaxLength(1024 * 1024)),
+})
+export type VmAudioChunk = typeof VmAudioChunk.Type
+
+export const VmAudio = Schema.Struct({
+  encoding: VmAudioEncoding,
+  rate: Schema.Int,
+  channels: Schema.Int,
+  frameMs: Schema.Int,
+  chunks: Schema.Array(VmAudioChunk),
+})
+export type VmAudio = typeof VmAudio.Type
+
 export const VmTemplate = Schema.Struct({
   name: Schema.String,
   cpus: Schema.Number,

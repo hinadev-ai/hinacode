@@ -140,6 +140,8 @@ import {
   UpdateStatus,
   ThreadStatus,
   ThreadVm,
+  VmAudio,
+  VmAudioEncoding,
   VmScreenChunk,
   VmScreenOffset,
   VmControl,
@@ -1002,6 +1004,14 @@ export const RpcMethods = {
   "vm.screen.read": rpc(Schema.Struct({ streamId: Schema.String, offset: VmScreenOffset }), VmScreenChunk),
   "vm.screen.send": rpc(Schema.Struct({ streamId: Schema.String, data: Schema.Uint8ArrayFromBase64 }), Schema.Void),
   "vm.screen.close": rpc(Schema.Struct({ streamId: Schema.String }), Schema.Void),
+  "vm.audio": rpc(
+    Schema.Struct({
+      threadId: Schema.String,
+      after: Schema.Int.check(Schema.isGreaterThanOrEqualTo(-1)),
+      encoding: Schema.optional(VmAudioEncoding),
+    }),
+    VmAudio,
+  ),
   "vm.files.drop": rpc(
     Schema.Struct({ threadId: Schema.String, paths: Schema.Array(Schema.String) }),
     Schema.Array(Schema.String),
@@ -1452,6 +1462,7 @@ export const methodKind: Record<RpcMethod, "read" | "mutation"> = {
   "vm.screen.read": "read",
   "vm.screen.send": "mutation",
   "vm.screen.close": "mutation",
+  "vm.audio": "read",
   "vm.files.drop": "mutation",
   "vm.profile.save": "mutation",
   "vm.screenshot.save": "mutation",

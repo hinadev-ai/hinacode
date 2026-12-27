@@ -5,13 +5,15 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it } from "@effect/vitest"
 import { NodeServices } from "@effect/platform-node"
-import { Effect, Layer, ManagedRuntime, Scope } from "effect"
+import { type Duration, Effect, Layer, ManagedRuntime, Scope } from "effect"
+import { WebSocketServer, type WebSocket } from "ws"
 import { defaultSettings } from "../../../shared/domain.ts"
 import * as Db from "../../db/client.ts"
 import * as Boat from "../boat/Boat.ts"
 import { makeEventsLayer } from "../Events.ts"
 import * as Secrets from "../Secrets.ts"
 import * as Settings from "../Settings.ts"
+import { decodeTar } from "./tar.ts"
 import { TinyVm, layer } from "./TinyVm.ts"
 
 const FAKE_PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff])
@@ -24,6 +26,18 @@ interface FakeBoat {
   readonly commands: ReadonlyArray<string>
   readonly requests: Array<string>
   readonly createBodies: ReadonlyArray<Record<string, unknown>>
+  readonly hostRequests: ReadonlyArray<{
+    readonly sandboxId: string
+    readonly port: number
+    readonly public: boolean
+    readonly localhost: boolean
+  }>
+  readonly pushAudio: (sandboxId: string, payload: Uint8Array) => void
+  readonly audioConnections: (sandboxId: string) => number
+  readonly whenAudioConnected: (sandboxId: string, count: number) => Promise<void>
+  readonly whenAudioClosed: (sandboxId: string) => Promise<void>
+  readonly audioTokenFor: (sandboxId: string) => string | undefined
+  readonly rejectAudioAuth: () => void
   readonly refuseSnapshots: () => void
   readonly setFailStop: (fail: boolean) => void
   readonly expireNextResume: () => void
@@ -41,6 +55,19 @@ const startFakeBoat: Effect.Effect<FakeBoat, never, Scope.Scope> = Effect.gen(fu
   const commands: Array<string> = []
   const requests: Array<string> = []
   const createBodies: Array<Record<string, unknown>> = []
+  const hostRequests: Array<{
+    readonly sandboxId: string
+    readonly port: number
+    readonly public: boolean
+    readonly localhost: boolean
+  }> = []
+  const audioTokens = new Map<string, string>()
+  const audioClients = new Map<string, Set<WebSocket>>()
+  const queuedAudio = new Map<string, Array<Uint8Array>>()
+  const audioConnectWaiters = new Map<string, Array<{ readonly count: number; readonly resolve: () => void }>>()
+  const audioCloseWaiters = new Map<string, Array<() => void>>()
+  const wsServer = new WebSocketServer({ noServer: true })
+  let audioAuthRejected = false
   let snapshotsRefused = false
   const states = new Map<string, string>()
   let created = 0
@@ -56,7 +83,7 @@ const startFakeBoat: Effect.Effect<FakeBoat, never, Scope.Scope> = Effect.gen(fu
     response.end(JSON.stringify(body))
   }
 
-  const handleCommand = (response: ServerResponse, command: string) => {
+  const handleCommand = (_sandboxId: string, response: ServerResponse, command: string) => {
     commands.push(command)
     if (command.includes("bash -lc") && command.includes(".hinacode-")) {
       const out = /'(\/tmp\/\.hinacode-[^']+\.out)'/.exec(command)?.[1] ?? ""
@@ -238,7 +265,17 @@ const startFakeBoat: Effect.Effect<FakeBoat, never, Scope.Scope> = Effect.gen(fu
         return sendJson(response, 202, { ok: true, type: "sandbox.resuming", id: sandboxId, status: "resuming" })
       }
       if (request.method === "POST" && suffix === "/commands")
-        return handleCommand(response, String(body["command"] ?? ""))
+        return handleCommand(sandboxId, response, String(body["command"] ?? ""))
+      if (request.method === "POST" && suffix === "/host") {
+        const port = Number(body["port"] ?? 0)
+        hostRequests.push({
+          sandboxId,
+          port,
+          public: Boolean(body["public"]),
+          localhost: Boolean(body["localhost"]),
+        })
+        return sendJson(response, 200, { ok: true, url: `${base}/hosted/${sandboxId}` })
+      }
       if (request.method === "GET" && suffix === "/files") {
         const path = url.searchParams.get("path") ?? ""
         const bytes = files.get(path)
@@ -276,6 +313,15 @@ const startFakeBoat: Effect.Effect<FakeBoat, never, Scope.Scope> = Effect.gen(fu
         const path = String(body["path"] ?? "")
         const bytes = Buffer.from(String(body["content"] ?? ""), body["encoding"] === "base64" ? "base64" : "utf8")
         files.set(path, bytes)
+        if (path.endsWith(".tar")) {
+          try {
+            const entries = decodeTar(bytes)
+            const tokenEntry = entries.find((entry) => entry.type === "file" && entry.path === ".hinacode-audio.token")
+            if (tokenEntry?.type === "file") {
+              audioTokens.set(sandboxId, Buffer.from(tokenEntry.data).toString("utf8").trim())
+            }
+          } catch {}
+        }
         return sendJson(response, 200, {
           ok: true,
           type: "file.written",
@@ -321,6 +367,51 @@ const startFakeBoat: Effect.Effect<FakeBoat, never, Scope.Scope> = Effect.gen(fu
     })()
   })
 
+  server.on("upgrade", (request, socket, head) => {
+    const parsed = new URL(request.url ?? "/", base || "http://127.0.0.1")
+    const auth = request.headers.authorization ?? ""
+    const matched = audioAuthRejected
+      ? undefined
+      : [...audioTokens.entries()].find(([, token]) => auth === `Bearer ${token}`)
+    if (!parsed.pathname.endsWith("/audio") || matched === undefined) {
+      socket.end("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+      return
+    }
+    const [sandboxId] = matched
+    const encoding = parsed.searchParams.get("encoding") === "pcm" ? "pcm-s16le" : "opus"
+    wsServer.handleUpgrade(request, socket, head, (ws) => {
+      ws.send(JSON.stringify({ type: "format", encoding, sampleRate: 48_000, channels: 2, frameMs: 20 }))
+      let clients = audioClients.get(sandboxId)
+      if (clients === undefined) audioClients.set(sandboxId, (clients = new Set()))
+      clients.add(ws)
+      ws.once("close", () => {
+        clients.delete(ws)
+        if (clients.size === 0) {
+          const closeWaiters = audioCloseWaiters.get(sandboxId)
+          audioCloseWaiters.delete(sandboxId)
+          closeWaiters?.forEach((resolve) => resolve())
+        }
+      })
+      const pending = queuedAudio.get(sandboxId)
+      if (pending !== undefined) {
+        queuedAudio.delete(sandboxId)
+        pending.forEach((payload) => ws.send(payload))
+      }
+      const connectWaiters = audioConnectWaiters.get(sandboxId)
+      if (connectWaiters !== undefined) {
+        const remaining = connectWaiters.filter((w) => {
+          if (clients.size >= w.count) {
+            w.resolve()
+            return false
+          }
+          return true
+        })
+        if (remaining.length === 0) audioConnectWaiters.delete(sandboxId)
+        else audioConnectWaiters.set(sandboxId, remaining)
+      }
+    })
+  })
+
   yield* Effect.acquireRelease(
     Effect.promise(
       () =>
@@ -332,7 +423,14 @@ const startFakeBoat: Effect.Effect<FakeBoat, never, Scope.Scope> = Effect.gen(fu
           })
         }),
     ),
-    () => Effect.promise(() => new Promise<void>((resolve) => server.close(() => resolve()))),
+    () =>
+      Effect.promise(
+        () =>
+          new Promise<void>((resolve) => {
+            wsServer.close()
+            server.close(() => resolve())
+          }),
+      ),
   )
 
   files.set("__seeded_tar__", Buffer.from("seeded-tar"))
@@ -344,6 +442,38 @@ const startFakeBoat: Effect.Effect<FakeBoat, never, Scope.Scope> = Effect.gen(fu
     commands,
     requests,
     createBodies,
+    hostRequests,
+    pushAudio: (sandboxId, payload) => {
+      const clients = audioClients.get(sandboxId)
+      if (clients && clients.size > 0) {
+        clients.forEach((ws) => ws.send(payload))
+      } else {
+        const pending = queuedAudio.get(sandboxId) ?? []
+        pending.push(payload)
+        queuedAudio.set(sandboxId, pending)
+      }
+    },
+    audioConnections: (sandboxId) => audioClients.get(sandboxId)?.size ?? 0,
+    whenAudioConnected: (sandboxId, count) => {
+      if ((audioClients.get(sandboxId)?.size ?? 0) >= count) return Promise.resolve()
+      return new Promise<void>((resolve) => {
+        const list = audioConnectWaiters.get(sandboxId) ?? []
+        list.push({ count, resolve })
+        audioConnectWaiters.set(sandboxId, list)
+      })
+    },
+    whenAudioClosed: (sandboxId) => {
+      if ((audioClients.get(sandboxId)?.size ?? 0) === 0) return Promise.resolve()
+      return new Promise<void>((resolve) => {
+        const list = audioCloseWaiters.get(sandboxId) ?? []
+        list.push(resolve)
+        audioCloseWaiters.set(sandboxId, list)
+      })
+    },
+    audioTokenFor: (sandboxId) => audioTokens.get(sandboxId),
+    rejectAudioAuth: () => {
+      audioAuthRejected = true
+    },
     refuseSnapshots: () => {
       snapshotsRefused = true
     },
@@ -361,6 +491,7 @@ const makeRuntime = (
   dir: string,
   env: Readonly<Record<string, string>> = {},
   tinyVmBoatSnapshot: string | null = null,
+  audioLease?: Duration.Input,
 ) =>
   ManagedRuntime.make(
     Layer.unwrap(
@@ -372,7 +503,11 @@ const makeRuntime = (
         const boat = Boat.layer({ BOAT_API_KEY: "test-key", BOAT_API_BASE: fake.url, ...env }).pipe(
           Layer.provide(Secrets.layer),
         )
-        return layer({ configPath: join(dir, "no-sbx-login.json"), env: {} }, dir).pipe(Layer.provide(boat))
+        return layer(
+          { configPath: join(dir, "no-sbx-login.json"), env: {} },
+          dir,
+          audioLease ? { audioLease } : undefined,
+        ).pipe(Layer.provide(boat))
       }),
     ).pipe(
       Layer.provide(
@@ -645,6 +780,86 @@ it.effect("inside a boat sandbox the host offers no snapshots, because the VM is
   withVm(null, { BOAT_ID: "bx_host" }, (_fake, run) =>
     Effect.gen(function* () {
       expect(yield* run(TinyVm.use((vm) => vm.host))).toMatchObject({ status: "connected", snapshots: null })
+    }),
+  ),
+)
+
+it.effect("streams Opus and PCM audio from a boat VM over a published host port and honors auth and lease", () =>
+  withVm(null, {}, (fake, run) =>
+    Effect.gen(function* () {
+      const started = yield* run(TinyVm.use((vm) => vm.start("thread-1")))
+      if (started.status !== "running") throw new Error("VM did not start")
+
+      const opus = Buffer.from([0xfc, 10, 20, 30])
+      fake.pushAudio(started.sandboxId, opus)
+
+      const first = yield* run(TinyVm.use((vm) => vm.audio("thread-1", -1)))
+      expect(first.encoding).toBe("opus")
+      expect(first.rate).toBe(48_000)
+      expect(first.channels).toBe(2)
+      expect(first.frameMs).toBe(20)
+      expect(first.chunks).toHaveLength(1)
+      expect(Buffer.from(first.chunks[0]!.data, "base64")).toEqual(opus)
+      expect(fake.hostRequests).toEqual([{ sandboxId: started.sandboxId, port: 5901, public: true, localhost: true }])
+      expect(fake.audioConnections(started.sandboxId)).toBe(1)
+      const token = fake.audioTokenFor(started.sandboxId)
+      expect(token).toMatch(/^[0-9a-f]{64}$/)
+      expect(fake.commands.some((command) => token !== undefined && command.includes(token))).toBe(false)
+
+      const nextOpus = Buffer.from([0xfc, 50, 60])
+      const pending = Effect.runPromise(run(TinyVm.use((vm) => vm.audio("thread-1", first.chunks[0]!.sequence))))
+      fake.pushAudio(started.sandboxId, nextOpus)
+      const second = yield* Effect.promise(() => pending)
+      expect(second.chunks).toHaveLength(1)
+      expect(Buffer.from(second.chunks[0]!.data, "base64")).toEqual(nextOpus)
+
+      const pcm = Buffer.from([1, 0, 2, 0, 3, 0, 4, 0])
+      const pcmPending = Effect.runPromise(run(TinyVm.use((vm) => vm.audio("thread-1", -1, "pcm-s16le"))))
+      yield* Effect.promise(() => fake.whenAudioConnected(started.sandboxId, 2))
+      fake.pushAudio(started.sandboxId, pcm)
+      const third = yield* Effect.promise(() => pcmPending)
+      expect(third.encoding).toBe("pcm-s16le")
+      expect(Buffer.from(third.chunks[0]!.data, "base64")).toEqual(pcm)
+      expect(fake.hostRequests).toHaveLength(1)
+
+      yield* run(TinyVm.use((vm) => vm.stop("thread-1")))
+      const afterStop = yield* run(Effect.flip(TinyVm.use((vm) => vm.audio("thread-1", -1))))
+      expect(afterStop._tag).toBe("VmError")
+    }),
+  ),
+)
+
+it.effect("rejects boat audio immediately when the guest server answers 401", () =>
+  withVm(null, {}, (fake, run) =>
+    Effect.gen(function* () {
+      yield* run(TinyVm.use((vm) => vm.start("thread-1")))
+      fake.rejectAudioAuth()
+      const error = yield* run(Effect.flip(TinyVm.use((vm) => vm.audio("thread-1", -1))))
+      expect(error._tag).toBe("VmError")
+      expect(error.message).toContain("rejected the session token")
+    }),
+  ),
+)
+
+it.effect("tears down a boat audio WebSocket after the viewer lease expires", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fake = yield* startFakeBoat
+      const dir = mkdtempSync(join(tmpdir(), "hinacode-boat-vm-"))
+      const runtime = yield* Effect.acquireRelease(
+        Effect.sync(() => makeRuntime(fake, dir, {}, null, "120 millis")),
+        (value) => Effect.promise(() => value.dispose()),
+      )
+      const run = <A, E>(effect: Effect.Effect<A, E, TinyVm>) => Effect.promise(() => runtime.runPromise(effect))
+      const started = yield* run(TinyVm.use((vm) => vm.start("thread-1")))
+      if (started.status !== "running") throw new Error("VM did not start")
+
+      fake.pushAudio(started.sandboxId, Buffer.from([0xfc, 1, 2]))
+      yield* run(TinyVm.use((vm) => vm.audio("thread-1", -1)))
+      expect(fake.audioConnections(started.sandboxId)).toBe(1)
+
+      yield* Effect.promise(() => fake.whenAudioClosed(started.sandboxId))
+      expect(fake.audioConnections(started.sandboxId)).toBe(0)
     }),
   ),
 )

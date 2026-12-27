@@ -1,0 +1,847 @@
+import { randomBytes } from "node:crypto"
+import { Effect, Schema } from "effect"
+import { type RawData, WebSocket } from "ws"
+import { VmAudioEncoding } from "../../../shared/domain.ts"
+import type { BoatClient } from "../boat/Boat.ts"
+import type { SandboxGoneError, SbxClient, SbxError } from "./sbx.ts"
+import { encodeTar } from "./tar.ts"
+
+export const VM_AUDIO_PORT = 5901
+export const VM_AUDIO_RATE = 48_000
+export const VM_AUDIO_CHANNELS = 2
+export const VM_AUDIO_FRAME_MS = 20
+export const VM_AUDIO_FRAME_BYTES = (VM_AUDIO_RATE / (1000 / VM_AUDIO_FRAME_MS)) * VM_AUDIO_CHANNELS * 2
+const AUDIO_SETUP_TIMEOUT_SECONDS = 180
+const AUDIO_HANDSHAKE_TIMEOUT_MS = 10_000
+const AUDIO_WS_MAX_PAYLOAD_BYTES = 256 * 1024
+const BOAT_CONNECT_BACKOFF_MS = [300, 700, 1500] as const
+const SETUP_OUTPUT_TAIL = 1000
+
+const TOKEN_FILE = ".hinacode-audio.token"
+const TOKEN_PATH = `/tmp/${TOKEN_FILE}`
+const SERVER_PATH = "/tmp/.hinacode-audio-server.py"
+const PID_PATH = "/tmp/.hinacode-audio.pid"
+const LOG_PATH = "/tmp/.hinacode-audio.log"
+const PULSE_SOCKET_PATH = "/tmp/hinacode-pulse.sock"
+const PULSE_RUNTIME_DIR = "/tmp/hinacode-pulse-runtime"
+const SINK_NAME = "hinacode_out"
+
+const AudioFormatFrame = Schema.fromJsonString(
+  Schema.Struct({
+    type: Schema.Literal("format"),
+    encoding: VmAudioEncoding,
+    sampleRate: Schema.Int.check(Schema.isBetween({ minimum: 8_000, maximum: 192_000 })),
+    channels: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 8 })),
+    frameMs: Schema.Int.check(Schema.isBetween({ minimum: 5, maximum: 1000 })),
+  }),
+)
+
+const decodeFormatFrame = Schema.decodeUnknownOption(AudioFormatFrame)
+
+export interface VmAudioLink {
+  readonly encoding: VmAudioEncoding
+  readonly rate: number
+  readonly channels: number
+  readonly frameMs: number
+  readonly ended: Promise<string>
+  readonly close: () => void
+}
+
+export interface BoatAudioEndpoint {
+  readonly token: string
+  readonly hostUrl: string
+}
+
+const encodingQuery = (encoding: VmAudioEncoding): "opus" | "pcm" => (encoding === "opus" ? "opus" : "pcm")
+
+const GUEST_AUDIO_SERVER_PY = String.raw`import base64
+import hashlib
+import hmac
+import json
+import os
+import select
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import threading
+import time
+import urllib.parse
+
+HOST = "127.0.0.1"
+PORT = ${VM_AUDIO_PORT}
+RATE = ${VM_AUDIO_RATE}
+CHANNELS = ${VM_AUDIO_CHANNELS}
+FRAME_MS = ${VM_AUDIO_FRAME_MS}
+FRAME_BYTES = ${VM_AUDIO_FRAME_BYTES}
+SILENCE_TAIL_FRAMES = 10
+TOKEN_PATH = "${TOKEN_PATH}"
+SINK_NAME = "${SINK_NAME}"
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+KEEPALIVE_SECONDS = 10.0
+MAX_HEADER_BYTES = 16384
+MAX_CONNECTIONS = 8
+
+shutdown_event = threading.Event()
+connection_slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+
+
+def read_token():
+    with open(TOKEN_PATH, "r", encoding="utf-8") as f:
+        return f.read().strip()
+
+
+def resolve_monitor():
+    try:
+        out = subprocess.check_output(["pactl", "get-default-sink"], stderr=subprocess.DEVNULL, text=True).strip()
+        if out and out != "n/a":
+            return out + ".monitor"
+    except Exception:
+        pass
+    try:
+        info = subprocess.check_output(["pactl", "info"], stderr=subprocess.DEVNULL, text=True)
+        for line in info.splitlines():
+            if line.startswith("Default Sink:"):
+                sink = line.split(":", 1)[1].strip()
+                if sink and sink != "n/a":
+                    return sink + ".monitor"
+    except Exception:
+        pass
+    return SINK_NAME + ".monitor"
+
+
+def ws_frame(opcode, payload=b""):
+    length = len(payload)
+    if length < 126:
+        header = struct.pack("!BB", 0x80 | opcode, length)
+    elif length < 65536:
+        header = struct.pack("!BBH", 0x80 | opcode, 126, length)
+    else:
+        header = struct.pack("!BBQ", 0x80 | opcode, 127, length)
+    return header + payload
+
+
+def read_http_request(conn):
+    buf = b""
+    conn.settimeout(5.0)
+    try:
+        while b"\r\n\r\n" not in buf:
+            chunk = conn.recv(4096)
+            if not chunk:
+                return None, None
+            buf += chunk
+            if len(buf) > MAX_HEADER_BYTES:
+                return None, None
+    except OSError:
+        return None, None
+    head = buf.split(b"\r\n\r\n", 1)[0].decode("latin1", errors="replace")
+    lines = head.split("\r\n")
+    if not lines:
+        return None, None
+    parts = lines[0].split(" ")
+    target = parts[1] if len(parts) >= 2 else "/"
+    headers = {}
+    for line in lines[1:]:
+        if ":" in line:
+            k, v = line.split(":", 1)
+            headers[k.strip().lower()] = v.strip()
+    return target, headers
+
+
+def stop_process(proc):
+    if proc is None:
+        return
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=2.0)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            try:
+                proc.wait(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                pass
+    for pipe in (proc.stdout, proc.stdin, proc.stderr):
+        if pipe is not None:
+            try:
+                pipe.close()
+            except OSError:
+                pass
+
+
+class OggOpusDemuxer:
+    def __init__(self):
+        self.buf = bytearray()
+        self.pending = bytearray()
+
+    def feed(self, data):
+        self.buf.extend(data)
+        packets = []
+        while True:
+            idx = self.buf.find(b"OggS")
+            if idx < 0:
+                if len(self.buf) > 3:
+                    del self.buf[:-3]
+                break
+            if idx > 0:
+                del self.buf[:idx]
+            if len(self.buf) < 27:
+                break
+            seg_count = self.buf[26]
+            header_end = 27 + seg_count
+            if len(self.buf) < header_end:
+                break
+            lacing = self.buf[27:header_end]
+            body_len = sum(lacing)
+            page_end = header_end + body_len
+            if len(self.buf) < page_end:
+                break
+            pos = header_end
+            for seg_len in lacing:
+                if seg_len > 0:
+                    self.pending.extend(self.buf[pos : pos + seg_len])
+                    pos += seg_len
+                if seg_len < 255:
+                    if self.pending:
+                        pkt = bytes(self.pending)
+                        self.pending.clear()
+                        if not pkt.startswith(b"OpusHead") and not pkt.startswith(b"OpusTags"):
+                            packets.append(pkt)
+            del self.buf[:page_end]
+        return packets
+
+
+def recv_exact(conn, size, stop_event):
+    buf = bytearray()
+    while len(buf) < size and not stop_event.is_set() and not shutdown_event.is_set():
+        try:
+            r, _, _ = select.select([conn], [], [], 0.25)
+        except (OSError, ValueError):
+            return b""
+        if not r:
+            continue
+        try:
+            piece = conn.recv(size - len(buf))
+        except OSError:
+            return b""
+        if not piece:
+            return b""
+        buf.extend(piece)
+    return bytes(buf) if len(buf) == size else b""
+
+
+def drain_client(conn, stop_event, send_lock):
+    try:
+        while not stop_event.is_set() and not shutdown_event.is_set():
+            head = recv_exact(conn, 2, stop_event)
+            if len(head) < 2:
+                break
+            opcode = head[0] & 0x0F
+            masked = (head[1] & 0x80) != 0
+            length = head[1] & 0x7F
+            if length == 126:
+                ext = recv_exact(conn, 2, stop_event)
+                if len(ext) < 2:
+                    break
+                length = struct.unpack("!H", ext)[0]
+            elif length == 127:
+                ext = recv_exact(conn, 8, stop_event)
+                if len(ext) < 8:
+                    break
+                length = struct.unpack("!Q", ext)[0]
+            if length > 65536:
+                break
+            mask = recv_exact(conn, 4, stop_event) if masked else b""
+            if masked and len(mask) < 4:
+                break
+            payload = recv_exact(conn, length, stop_event) if length > 0 else b""
+            if len(payload) < length:
+                break
+            if masked and mask:
+                payload = bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
+            if opcode == 0x8:
+                break
+            if opcode == 0x9:
+                with send_lock:
+                    conn.sendall(ws_frame(0xA, payload))
+    except OSError:
+        pass
+    finally:
+        stop_event.set()
+
+
+def start_capture(encoding, monitor):
+    parec = None
+    ffmpeg = None
+    try:
+        parec = subprocess.Popen(
+            [
+                "parec",
+                "--raw",
+                "-d",
+                monitor,
+                "--format=s16le",
+                f"--rate={RATE}",
+                f"--channels={CHANNELS}",
+                f"--latency-msec={FRAME_MS}",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            bufsize=0,
+        )
+        if encoding == "opus":
+            ffmpeg = subprocess.Popen(
+                [
+                    "ffmpeg",
+                    "-loglevel",
+                    "error",
+                    "-fflags",
+                    "nobuffer",
+                    "-flags",
+                    "low_delay",
+                    "-probesize",
+                    "32",
+                    "-analyzeduration",
+                    "0",
+                    "-f",
+                    "s16le",
+                    "-ar",
+                    str(RATE),
+                    "-ac",
+                    str(CHANNELS),
+                    "-i",
+                    "pipe:0",
+                    "-c:a",
+                    "libopus",
+                    "-b:a",
+                    "96k",
+                    "-application",
+                    "lowdelay",
+                    "-frame_duration",
+                    str(FRAME_MS),
+                    "-f",
+                    "ogg",
+                    "-page_duration",
+                    str(FRAME_MS * 1000),
+                    "-flush_packets",
+                    "1",
+                    "pipe:1",
+                ],
+                stdin=parec.stdout,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                bufsize=0,
+            )
+            if parec.stdout is not None:
+                parec.stdout.close()
+        time.sleep(0.05)
+        if parec.poll() is not None or (ffmpeg is not None and ffmpeg.poll() is not None):
+            stop_process(ffmpeg)
+            stop_process(parec)
+            return None, None
+        return parec, ffmpeg
+    except OSError:
+        stop_process(ffmpeg)
+        stop_process(parec)
+        return None, None
+
+
+def stream_pcm(conn, parec, stop_event, send_lock):
+    last_sent = time.monotonic()
+    pcm_buf = b""
+    had_audio = False
+    silent_run = 0
+    assert parec.stdout is not None
+    fd = parec.stdout.fileno()
+    while not stop_event.is_set() and not shutdown_event.is_set():
+        ready, _, _ = select.select([fd], [], [], 0.25)
+        now = time.monotonic()
+        if not ready:
+            if now - last_sent >= KEEPALIVE_SECONDS:
+                with send_lock:
+                    conn.sendall(ws_frame(0x9))
+                last_sent = now
+            continue
+        piece = os.read(fd, FRAME_BYTES)
+        if not piece or stop_event.is_set() or shutdown_event.is_set():
+            break
+        pcm_buf += piece
+        while len(pcm_buf) >= FRAME_BYTES and not stop_event.is_set() and not shutdown_event.is_set():
+            chunk = pcm_buf[:FRAME_BYTES]
+            pcm_buf = pcm_buf[FRAME_BYTES:]
+            if any(chunk):
+                had_audio = True
+                silent_run = 0
+                with send_lock:
+                    conn.sendall(ws_frame(0x2, chunk))
+                last_sent = now
+            elif had_audio and silent_run < SILENCE_TAIL_FRAMES:
+                silent_run += 1
+                with send_lock:
+                    conn.sendall(ws_frame(0x2, chunk))
+                last_sent = now
+            elif now - last_sent >= KEEPALIVE_SECONDS:
+                with send_lock:
+                    conn.sendall(ws_frame(0x9))
+                last_sent = now
+
+
+def stream_opus(conn, ffmpeg, stop_event, send_lock):
+    demuxer = OggOpusDemuxer()
+    last_sent = time.monotonic()
+    assert ffmpeg.stdout is not None
+    fd = ffmpeg.stdout.fileno()
+    while not stop_event.is_set() and not shutdown_event.is_set():
+        ready, _, _ = select.select([fd], [], [], 0.25)
+        now = time.monotonic()
+        if not ready:
+            if now - last_sent >= KEEPALIVE_SECONDS:
+                with send_lock:
+                    conn.sendall(ws_frame(0x9))
+                last_sent = now
+            continue
+        piece = os.read(fd, 8192)
+        if not piece or stop_event.is_set() or shutdown_event.is_set():
+            break
+        for pkt in demuxer.feed(piece):
+            if stop_event.is_set() or shutdown_event.is_set():
+                break
+            with send_lock:
+                conn.sendall(ws_frame(0x2, pkt))
+            last_sent = now
+
+
+def send_http_error(conn, status_line):
+    try:
+        conn.sendall(f"HTTP/1.1 {status_line}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".encode("ascii"))
+    except OSError:
+        pass
+
+
+def handle_client(conn, expected_token):
+    stop_event = threading.Event()
+    parec = None
+    ffmpeg = None
+    reader = None
+    try:
+        target, headers = read_http_request(conn)
+        if target is None or headers is None:
+            return
+        try:
+            parsed = urllib.parse.urlsplit(target)
+        except ValueError:
+            send_http_error(conn, "400 Bad Request")
+            return
+        if parsed.path != "/audio":
+            send_http_error(conn, "404 Not Found")
+            return
+        auth = headers.get("authorization", "")
+        prefix = "Bearer "
+        provided = auth[len(prefix):] if auth.startswith(prefix) else ""
+        if not provided or not hmac.compare_digest(provided, expected_token):
+            send_http_error(conn, "401 Unauthorized")
+            return
+        ws_key = headers.get("sec-websocket-key", "")
+        if not ws_key:
+            send_http_error(conn, "400 Bad Request")
+            return
+        try:
+            accept = base64.b64encode(hashlib.sha1((ws_key + WS_GUID).encode("ascii")).digest()).decode("ascii")
+        except UnicodeEncodeError:
+            send_http_error(conn, "400 Bad Request")
+            return
+
+        query = urllib.parse.parse_qs(parsed.query)
+        requested = query.get("encoding", ["opus"])[0]
+        encoding = "pcm-s16le" if requested == "pcm" else ("opus" if shutil.which("ffmpeg") else "pcm-s16le")
+
+        monitor = resolve_monitor()
+        parec, ffmpeg = start_capture(encoding, monitor)
+        if parec is None:
+            send_http_error(conn, "503 Service Unavailable")
+            return
+
+        response = (
+            "HTTP/1.1 101 Switching Protocols\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
+        )
+        conn.settimeout(None)
+        conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        hello = json.dumps(
+            {
+                "type": "format",
+                "encoding": encoding,
+                "sampleRate": RATE,
+                "channels": CHANNELS,
+                "frameMs": FRAME_MS,
+            }
+        ).encode("utf-8")
+        conn.sendall(response.encode("ascii") + ws_frame(0x1, hello))
+
+        send_lock = threading.Lock()
+        reader = threading.Thread(target=drain_client, args=(conn, stop_event, send_lock), daemon=True)
+        reader.start()
+
+        if encoding == "opus":
+            stream_opus(conn, ffmpeg, stop_event, send_lock)
+        else:
+            stream_pcm(conn, parec, stop_event, send_lock)
+    except OSError:
+        pass
+    finally:
+        stop_event.set()
+        stop_process(ffmpeg)
+        stop_process(parec)
+        try:
+            conn.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        if reader is not None:
+            reader.join(timeout=2.0)
+        try:
+            conn.close()
+        except OSError:
+            pass
+        connection_slots.release()
+
+
+def main():
+    expected_token = read_token()
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind((HOST, PORT))
+    srv.listen(8)
+    srv.settimeout(0.5)
+
+    def on_signal(_signum, _frame):
+        shutdown_event.set()
+
+    signal.signal(signal.SIGTERM, on_signal)
+    signal.signal(signal.SIGINT, on_signal)
+
+    try:
+        while not shutdown_event.is_set():
+            try:
+                conn, _ = srv.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+            if not connection_slots.acquire(blocking=False):
+                send_http_error(conn, "503 Service Unavailable")
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+                continue
+            threading.Thread(target=handle_client, args=(conn, expected_token), daemon=True).start()
+    finally:
+        shutdown_event.set()
+        try:
+            srv.close()
+        except OSError:
+            pass
+
+
+if __name__ == "__main__":
+    main()
+`
+
+const serverScriptBase64 = Buffer.from(GUEST_AUDIO_SERVER_PY, "utf8").toString("base64")
+
+export const vmAudioBootstrapScript = () =>
+  [
+    "set -e",
+    "command -v python3 >/dev/null || { echo 'python3 is not installed in the VM' >&2; exit 1; }",
+    `[ -f ${TOKEN_PATH} ] || { echo 'audio token missing' >&2; exit 1; }`,
+    `chmod 600 ${TOKEN_PATH}`,
+    "missing=''",
+    'command -v pactl >/dev/null && command -v parec >/dev/null || missing="$missing pulseaudio pulseaudio-utils"',
+    'command -v ffmpeg >/dev/null || missing="$missing ffmpeg"',
+    'if [ -n "$missing" ]; then',
+    "  sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends $missing >/dev/null",
+    "fi",
+    "if ! pactl info >/dev/null 2>&1; then",
+    "  command -v pulseaudio >/dev/null || sudo apt-get install -y -qq --no-install-recommends pulseaudio >/dev/null",
+    `  mkdir -p ~/.config/pulse ${PULSE_RUNTIME_DIR}`,
+    `  chmod 700 ${PULSE_RUNTIME_DIR}`,
+    `  printf 'default-server = unix:${PULSE_SOCKET_PATH}\\nautospawn = no\\n' > ~/.config/pulse/client.conf`,
+    `  XDG_RUNTIME_DIR=${PULSE_RUNTIME_DIR} pulseaudio --daemonize=yes --exit-idle-time=-1 --disallow-exit=yes \\`,
+    `    --load="module-native-protocol-unix socket=${PULSE_SOCKET_PATH}" \\`,
+    `    --load="module-null-sink sink_name=${SINK_NAME} rate=${VM_AUDIO_RATE} channels=${VM_AUDIO_CHANNELS} sink_properties=device.description=HinaCode" \\`,
+    `    --load="module-always-sink" -n`,
+    "  for _ in $(seq 20); do pactl info >/dev/null 2>&1 && break; sleep 0.1; done",
+    `  pactl set-default-sink ${SINK_NAME} >/dev/null 2>&1 || true`,
+    "else",
+    `  default_sink=$(pactl get-default-sink 2>/dev/null || pactl info | awk -F': ' '/^Default Sink:/{print $2}')`,
+    '  if [ -z "$default_sink" ] || [ "$default_sink" = "n/a" ]; then',
+    `    pactl load-module module-null-sink sink_name=${SINK_NAME} rate=${VM_AUDIO_RATE} channels=${VM_AUDIO_CHANNELS} sink_properties=device.description=HinaCode >/dev/null 2>&1 || true`,
+    `    pactl set-default-sink ${SINK_NAME} >/dev/null 2>&1 || true`,
+    "  fi",
+    "fi",
+    "pactl info >/dev/null",
+    "umask 077",
+    `tmp_srv=$(mktemp /tmp/.hinacode-audio-server.XXXXXX)`,
+    `printf '%s' '${serverScriptBase64}' | base64 -d > "$tmp_srv" && mv "$tmp_srv" ${SERVER_PATH}`,
+    `if [ -f ${PID_PATH} ]; then`,
+    `  old=$(cat ${PID_PATH} 2>/dev/null || true)`,
+    '  if [ -n "$old" ] && kill -0 "$old" 2>/dev/null; then',
+    '    kill "$old" 2>/dev/null || true',
+    '    for _ in $(seq 20); do kill -0 "$old" 2>/dev/null || break; sleep 0.1; done',
+    '    kill -9 "$old" 2>/dev/null || true',
+    "  fi",
+    "fi",
+    `nohup python3 ${SERVER_PATH} >${LOG_PATH} 2>&1 </dev/null &`,
+    "new_pid=$!",
+    `echo "$new_pid" > ${PID_PATH}`,
+    `python3 -c 'import os, socket, time, sys
+pid = int(sys.argv[1])
+for _ in range(30):
+  try:
+    os.kill(pid, 0)
+  except OSError:
+    sys.exit(1)
+  try:
+    with socket.create_connection(("127.0.0.1", ${VM_AUDIO_PORT}), timeout=0.2):
+      os.kill(pid, 0)
+      sys.exit(0)
+  except OSError:
+    time.sleep(0.1)
+sys.exit(1)
+' "$new_pid" || { tail -n 20 ${LOG_PATH} >&2; exit 1; }`,
+  ].join("\n")
+
+const normalizeRawData = (data: RawData): Buffer => {
+  if (Buffer.isBuffer(data)) return data
+  if (Array.isArray(data)) return Buffer.concat(data)
+  return Buffer.from(data)
+}
+
+interface ConnectError {
+  readonly _tag: "VmAudioConnectError"
+  readonly message: string
+  readonly retryable: boolean
+  readonly authRejected?: boolean
+}
+
+const connectWs = (
+  createSocket: () => WebSocket,
+  onFrame: (payload: Buffer) => void,
+): Effect.Effect<VmAudioLink, ConnectError> =>
+  Effect.callback<VmAudioLink, ConnectError>((resume) => {
+    const ws = createSocket()
+    let settled = false
+    let format: typeof AudioFormatFrame.Type | undefined
+    let resolveEnded: ((reason: string) => void) | undefined
+    const ended = new Promise<string>((resolve) => {
+      resolveEnded = resolve
+    })
+    const finishEnded = (reason: string) => {
+      const done = resolveEnded
+      resolveEnded = undefined
+      done?.(reason)
+    }
+    const helloTimer = setTimeout(() => {
+      failOpen("The VM audio stream did not announce its audio format in time.", true)
+    }, AUDIO_HANDSHAKE_TIMEOUT_MS)
+
+    const clearHelloTimer = () => clearTimeout(helloTimer)
+
+    const failOpen = (message: string, retryable: boolean, authRejected = false) => {
+      if (settled) return
+      settled = true
+      clearHelloTimer()
+      ws.terminate()
+      resume(Effect.fail({ _tag: "VmAudioConnectError", message, retryable, authRejected }))
+    }
+
+    const emitFrame = (raw: RawData, negotiated: typeof AudioFormatFrame.Type) => {
+      const buffer = normalizeRawData(raw)
+      if (negotiated.encoding === "pcm-s16le") {
+        const stride = negotiated.channels * 2
+        const aligned = buffer.length - (buffer.length % stride)
+        if (aligned > 0) onFrame(aligned === buffer.length ? buffer : buffer.subarray(0, aligned))
+        return
+      }
+      if (buffer.length > 0) onFrame(buffer)
+    }
+
+    ws.on("message", (raw: RawData, isBinary: boolean) => {
+      if (format === undefined) {
+        if (settled) return
+        if (isBinary) {
+          failOpen("The VM audio server sent audio before announcing its format.", false)
+          return
+        }
+        const parsed = decodeFormatFrame(normalizeRawData(raw).toString("utf8"))
+        if (parsed._tag === "None") {
+          failOpen("The VM audio server announced an unsupported format.", false)
+          return
+        }
+        format = parsed.value
+        settled = true
+        clearHelloTimer()
+        resume(
+          Effect.succeed({
+            encoding: format.encoding,
+            rate: format.sampleRate,
+            channels: format.channels,
+            frameMs: format.frameMs,
+            ended,
+            close: () => {
+              finishEnded("The VM audio stream was closed.")
+              ws.terminate()
+            },
+          }),
+        )
+        return
+      }
+      if (!isBinary) return
+      emitFrame(raw, format)
+    })
+
+    ws.on("unexpected-response", (_request, response) => {
+      const status = response.statusCode ?? 0
+      response.resume()
+      const retryable = status === 502 || status === 503 || status === 504
+      failOpen(
+        status === 401
+          ? "The VM audio server rejected the session token."
+          : `The VM audio server answered HTTP ${status}.`,
+        retryable,
+        status === 401,
+      )
+    })
+
+    ws.on("error", (error: Error) => {
+      if (!settled) return failOpen(`Could not connect to the VM audio stream: ${error.message}`, true)
+      finishEnded("The VM audio stream dropped.")
+    })
+
+    ws.on("close", (code: number) => {
+      if (!settled) return failOpen(`The VM audio stream closed before opening (code ${code}).`, true)
+      finishEnded("The VM audio stream stopped.")
+    })
+
+    return Effect.sync(() => {
+      if (!settled) {
+        settled = true
+        clearHelloTimer()
+        ws.terminate()
+      }
+    })
+  })
+
+export const prepareBoatAudio = (boat: BoatClient, sandboxId: string) =>
+  Effect.gen(function* () {
+    const token = randomBytes(32).toString("hex")
+    const tokenArchive = encodeTar([
+      {
+        type: "file",
+        path: TOKEN_FILE,
+        data: Buffer.from(`${token}\n`, "utf8"),
+        mode: 0o600,
+        mtime: Math.floor(Date.now() / 1000),
+      },
+    ])
+    yield* boat.putFiles(sandboxId, "/tmp", tokenArchive)
+    const result = yield* boat.exec(sandboxId, {
+      script: vmAudioBootstrapScript(),
+      timeoutSeconds: AUDIO_SETUP_TIMEOUT_SECONDS,
+    })
+    if (result.exitCode !== 0) {
+      const output = Buffer.concat([result.stdout, result.stderr]).toString().trim().slice(-SETUP_OUTPUT_TAIL)
+      return yield* Effect.fail({
+        _tag: "VmAudioSetupError" as const,
+        message: `Starting VM audio failed (exit ${result.exitCode}).${output ? ` ${output}` : ""}`,
+      })
+    }
+    const hostUrl = yield* boat.hostPort(sandboxId, VM_AUDIO_PORT, { public: true, localhost: true })
+    return { token, hostUrl } satisfies BoatAudioEndpoint
+  })
+
+const audioWsUrl = (hostedUrl: string, encoding: VmAudioEncoding): string | undefined => {
+  const parsed = URL.parse(hostedUrl)
+  if (parsed === null || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) return undefined
+  parsed.protocol = parsed.protocol === "http:" ? "ws:" : "wss:"
+  const basePath = parsed.pathname.replace(/\/+$/, "")
+  parsed.pathname = `${basePath}/audio`
+  parsed.search = `encoding=${encodingQuery(encoding)}`
+  parsed.hash = ""
+  return parsed.toString()
+}
+
+const SBX_AUDIO_UNSUPPORTED = "This VM template does not stream audio. Update the sbx template to enable sound."
+
+const mapSbxTunnelAudioError = (error: SbxError | SandboxGoneError) => {
+  if (error._tag === "SandboxGoneError") return error
+  if (error.message.startsWith("sbx: ") && /refused|502|bad gateway/i.test(error.message)) {
+    return { _tag: "VmAudioConnectError" as const, message: SBX_AUDIO_UNSUPPORTED, retryable: false }
+  }
+  return error
+}
+
+export const openSbxAudio = (
+  sbx: SbxClient,
+  sandboxId: string,
+  encoding: VmAudioEncoding,
+  onFrame: (payload: Buffer) => void,
+) =>
+  Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const { socket, head } = yield* restore(
+        sbx.tunnel(sandboxId, VM_AUDIO_PORT, { passive: true }).pipe(Effect.mapError(mapSbxTunnelAudioError)),
+      )
+      if (head.length > 0) socket.unshift(head)
+      return yield* restore(
+        connectWs(
+          () =>
+            new WebSocket(`ws://127.0.0.1/audio?encoding=${encodingQuery(encoding)}`, {
+              createConnection: () => socket,
+              handshakeTimeout: AUDIO_HANDSHAKE_TIMEOUT_MS,
+              maxPayload: AUDIO_WS_MAX_PAYLOAD_BYTES,
+            }),
+          onFrame,
+        ),
+      ).pipe(Effect.onError(() => Effect.sync(() => socket.destroy())))
+    }),
+  )
+
+export const openBoatAudio = (
+  endpoint: BoatAudioEndpoint,
+  encoding: VmAudioEncoding,
+  onFrame: (payload: Buffer) => void,
+) =>
+  Effect.gen(function* () {
+    const wsUrl = audioWsUrl(endpoint.hostUrl, encoding)
+    if (wsUrl === undefined) {
+      return yield* Effect.fail({
+        _tag: "VmAudioConnectError" as const,
+        message: "boat returned an invalid audio host URL.",
+        retryable: false,
+      })
+    }
+    const dialOnce = () =>
+      connectWs(
+        () =>
+          new WebSocket(wsUrl, {
+            headers: { authorization: `Bearer ${endpoint.token}` },
+            handshakeTimeout: AUDIO_HANDSHAKE_TIMEOUT_MS,
+            maxPayload: AUDIO_WS_MAX_PAYLOAD_BYTES,
+          }),
+        onFrame,
+      )
+    const attempt = (index: number): Effect.Effect<VmAudioLink, ConnectError> =>
+      dialOnce().pipe(
+        Effect.catch((error) => {
+          const delay = BOAT_CONNECT_BACKOFF_MS[index]
+          return error.retryable && delay !== undefined
+            ? Effect.sleep(`${delay} millis`).pipe(Effect.andThen(attempt(index + 1)))
+            : Effect.fail(error)
+        }),
+      )
+    return yield* attempt(0)
+  })
