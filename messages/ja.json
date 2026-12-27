@@ -1516,7 +1516,7 @@
   "services_tool_always": "常に許可",
   "services_tool_read_only": "サービスによると読み取り専用です。確認するのは「{mode}」のスレッドだけです。",
   "services_tool_asks": "呼び出しのたびに確認します",
-  "services_tool_now_read_only": "サービスがこのツールを変更し、読み取り専用としています。受け入れるまで、呼び出しのたびに確認します。",
+  "services_tool_now_read_only": "サービスがこのツールを追加または変更し、読み取り専用としています。受け入れるまで、呼び出しのたびに確認します。",
   "services_accept_read_only": "読み取り専用として受け入れる",
   "services_accept_read_only_label": "{name} を読み取り専用として受け入れる",
   "services_ask_again": "再び確認する",
