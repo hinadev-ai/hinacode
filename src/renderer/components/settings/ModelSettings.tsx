@@ -265,6 +265,8 @@ function BinaryPathField({ provider }: { provider: ProviderId }) {
   const binary = useAgentBinaries(environment)?.[provider]
   const updateSettings = useAtomSet(updateSettingsAtom(environment), { mode: "promise" })
   const refreshBinaries = useAtomRefresh(binariesAtom(environment))
+  const refreshUpdates = useAtomRefresh(agentUpdatesAtom(environment))
+  const refreshModels = useAtomRefresh(modelsAtom(environment, provider))
   const current = providerBinary[provider]
   const [draft, setDraft] = useState(current ?? "")
   const [error, setError] = useState<string | null>(null)
@@ -279,6 +281,8 @@ function BinaryPathField({ provider }: { provider: ProviderId }) {
       try {
         await updateSettings({ providerBinary: { [provider]: next === "" ? null : next } })
         refreshBinaries()
+        refreshUpdates()
+        refreshModels()
       } catch (cause) {
         setError(errorMessage(cause))
       }

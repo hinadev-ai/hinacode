@@ -1,10 +1,12 @@
-import { RegistryContext } from "@effect/atom-react"
+import { useAtom } from "@effect/atom-react"
 import { useNavigate } from "@tanstack/react-router"
-import { use, useEffect, useState, useTransition } from "react"
+import { Cause } from "effect"
+import { AsyncResult } from "effect/reactivity"
+import { useEffect } from "react"
 import { toast } from "sonner"
 import type { AgentUpdate, ProviderId, UpdatableProviderId } from "../../shared/agent.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
-import { agentUpdatesAtom, callPromise, modelsAtom } from "../lib/rpc.ts"
+import { callPromise, installAgentUpdateAtom } from "../lib/rpc.ts"
 import { m } from "../paraglide/messages.js"
 import { useDismissedUpdates } from "../stores/dismissedUpdates.ts"
 import { ProviderIcon, providerLabel } from "./ProviderIcon.tsx"
@@ -45,26 +47,19 @@ export function useAgentUpdateNotices() {
 }
 
 export function useInstallAgentUpdate(provider: UpdatableProviderId) {
-  const registry = use(RegistryContext)
-  const [isInstalling, startInstalling] = useTransition()
-  const [error, setError] = useState<string | null>(null)
+  const [result, startInstall] = useAtom(installAgentUpdateAtom(provider), { mode: "promise" })
 
-  const install = () => {
-    setError(null)
-    startInstalling(async () => {
-      try {
-        const version = await callPromise("agents.update", { provider })
-        registry.refresh(agentUpdatesAtom(null))
-        registry.refresh(modelsAtom(null, provider))
+  const install = () =>
+    void startInstall().then(
+      (version) => {
         toast.dismiss(noticeId(provider))
         toast.success(m.agent_update_done({ agent: providerLabel[provider](), version }))
-      } catch (cause) {
-        setError(errorMessage(cause))
-      }
-    })
-  }
+      },
+      () => undefined,
+    )
 
-  return { install, isInstalling, error }
+  const failed = AsyncResult.isFailure(result) && !result.waiting
+  return { install, isInstalling: result.waiting, error: failed ? errorMessage(Cause.squash(result.cause)) : null }
 }
 
 interface AgentUpdateNoticeProps {

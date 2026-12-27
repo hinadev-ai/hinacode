@@ -1,6 +1,6 @@
 import { Duration, Effect, Option, Schedule, Schema } from "effect"
 import { AsyncResult, Atom } from "effect/reactivity"
-import { type ModelInfo, ProviderId } from "../../shared/agent.ts"
+import { type ModelInfo, ProviderId, type UpdatableProviderId } from "../../shared/agent.ts"
 import type { ArtifactSnapshot, SnapshotFile } from "../../shared/artifactShare.ts"
 import {
   PushEvent,
@@ -376,6 +376,15 @@ export const modelsAtom = familyOf((environment: EnvironmentId, provider: Provid
 
 export const agentUpdatesAtom = familyOf((environment: EnvironmentId) =>
   Atom.make(call("agents.updates", undefined, { environment })),
+)
+
+export const installAgentUpdateAtom = Atom.family((provider: UpdatableProviderId) =>
+  Atom.fn(() =>
+    call("agents.update", { provider }).pipe(
+      Effect.tap(() => Atom.refresh(agentUpdatesAtom(null))),
+      Effect.tap(() => Atom.refresh(modelsAtom(null, provider))),
+    ),
+  ).pipe(Atom.keepAlive),
 )
 
 export const binariesAtom = familyOf((environment: EnvironmentId) =>
