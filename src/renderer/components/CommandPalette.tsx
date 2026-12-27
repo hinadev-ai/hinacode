@@ -8,7 +8,6 @@ import { groupLabels, modeOf } from "../palette/modes.ts"
 import type { PaletteContext, PaletteItem, PaletteSource } from "../palette/types.ts"
 import { COMMAND_PREFIX, NEW_THREAD_PREFIX, SEARCH_PREFIX, usePalette } from "../palette/usePalette.ts"
 import { m } from "../paraglide/messages.js"
-import { useClouds } from "../lib/environments.ts"
 import { useClientSettings } from "../lib/settings.ts"
 import { useThreads } from "../stores/threads.ts"
 import { returnFocus } from "../stores/ui.ts"
@@ -25,9 +24,8 @@ function usePaletteContext(): PaletteContext {
   const commandContext = useCommandContext()
   const keymap = useKeymap()
   const threads = useThreads((state) => state.byId)
-  const clouds = useClouds()
   const { appearance } = useClientSettings()
-  return { ...commandContext, keymap, threads, clouds, theme: appearance.theme }
+  return { ...commandContext, keymap, threads, theme: appearance.theme }
 }
 
 function useStaticPaletteItems(sources: ReadonlyArray<PaletteSource>) {

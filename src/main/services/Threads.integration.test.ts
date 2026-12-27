@@ -623,6 +623,26 @@ describe("Threads", () => {
     }).pipe(Effect.provide(threadsLayer)),
   )
 
+  it.effect.each([
+    ["pinned", true],
+    ["not pinned", false],
+  ] as const)("a project that is %s stays so through a reset and a reopened chat", ([name, pinned]) =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { projectId, threadId: old } = yield* seedThread({ rootPath: `/bot-pin-${name}`, kind: "bot" })
+      const options = { projectId, title: "Bot", provider: "claude", model: "claude-opus-5-5" } as const
+      yield* threads.update({ id: old, pinned: !pinned })
+      yield* threads.archive(old)
+      const draft = yield* threads.latestActiveOrDraft(options)
+      yield* threads.update({ id: draft.id, pinned })
+      const chat = yield* threads.promoteDraft(draft.id)
+      expect((yield* threads.reset(chat.id)).thread.pinnedAt).toBe(chat.pinnedAt)
+      expect(chat.pinnedAt !== null).toBe(pinned)
+
+      expect((yield* threads.unarchive(old)).pinnedAt).toBe(chat.pinnedAt)
+    }).pipe(Effect.provide(threadsLayer)),
+  )
+
   it.effect("reopening a bot's chat drops the empty chat a reset started", () =>
     Effect.gen(function* () {
       const threads = yield* Threads

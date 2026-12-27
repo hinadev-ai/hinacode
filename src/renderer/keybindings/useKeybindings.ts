@@ -4,7 +4,7 @@ import { useNavigate, useParams, useRouter } from "@tanstack/react-router"
 import { AsyncResult } from "effect/reactivity"
 import { useEffect, useEffectEvent } from "react"
 import { onPushEvent, projectsAtom, updateClientSettingsAtom } from "../lib/rpc.ts"
-import { useThreadEnvironment } from "../lib/environments.ts"
+import { useClouds, useThreadEnvironment } from "../lib/environments.ts"
 import { useClientSettings, useSettings } from "../lib/settings.ts"
 import { isInDeviceKeyboard } from "../lib/elementPicker.ts"
 import { isInTerminal } from "../lib/terminalScreens.ts"
@@ -38,9 +38,10 @@ export const useCommandContext = (): CommandContext => {
   const { history } = useRouter()
   const { threadId = null } = useParams({ strict: false })
   const projects = AsyncResult.getOrElse(useAtomValue(projectsAtom), () => [])
+  const clouds = useClouds()
   const updateClientSettings = useAtomSet(updateClientSettingsAtom, { mode: "promise" })
   const { experimental } = useSettings(useThreadEnvironment(threadId))
-  return { navigate, history, threadId, projects, updateClientSettings, experimental }
+  return { navigate, history, threadId, projects, clouds, updateClientSettings, experimental }
 }
 
 const runFromKeydown = (command: Command, event: KeyboardEvent, ctx: CommandContext) => {
