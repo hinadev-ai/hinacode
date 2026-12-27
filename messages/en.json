@@ -222,6 +222,7 @@
   "message_ui_media_too_large": "This file is over 6 MB, so it opens only in the desktop app on the machine that runs the thread.",
   "message_ui_media_remote": "From {host}. Loading it contacts that site.",
   "message_ui_media_remote_blocked": "From {host}. Media from the web opens only in the desktop app.",
+  "message_ui_media_remote_off": "From {host}. To load it, turn on interactive replies on this computer.",
   "message_ui_media_load": "Load",
   "message_ui_video": "Video",
   "message_ui_audio": "Audio",

@@ -11,6 +11,7 @@ import type { HinacodeBridge } from "../../../shared/contract.ts"
 import { defaultClientSettings } from "../../../shared/domain.ts"
 import { MessageUiScope } from "../../lib/messageUi.ts"
 import "../../index.css"
+import { FindPatternContext } from "../FindHighlight.tsx"
 import { Markdown } from "../Markdown.tsx"
 
 const sent: Array<unknown> = []
@@ -400,4 +401,69 @@ test("blocks on either side of a service badge keep their own state", async () =
   await userEvent.click(page.getByRole("button", { name: "Right 0" }))
   await expect.element(page.getByRole("button", { name: "Right 1" })).toBeVisible()
   await expect.element(page.getByRole("button", { name: "Left 0" })).toBeVisible()
+})
+
+test("a click that grows a block past the message limit is undone, and the block keeps working", async () => {
+  const rows = (count: number) =>
+    `\`\`\`ui\n<box>{Array(${count}).fill(0).map((_, i) => <text key={i}>a</text>)}</box>\n\`\`\``
+  const grows =
+    "```ui\nconst [n, setN] = useState(0)\nconst [open, setOpen] = useState(false)\n<button onClick={() => setN(n + 1)}>Count {n}</button>\n<button onClick={() => setOpen(true)}>More</button>\n{open && Array(1300).fill(0).map((_, i) => <text key={i}>a</text>)}\n```"
+  await render(reply([rows(1900), rows(1500), grows].join("\n\nand\n\n")))
+  await userEvent.click(page.getByRole("button", { name: "Count 0" }))
+  await userEvent.click(page.getByRole("button", { name: "More" }))
+  await expect.element(page.getByText("too large", { exact: false })).toBeVisible()
+  await userEvent.click(page.getByRole("button", { name: "Count 1" }))
+  await expect.element(page.getByRole("button", { name: "Count 2" })).toBeVisible()
+  expect(page.getByText("too large", { exact: false }).elements()).toHaveLength(0)
+})
+
+test("a block whose state is too big to save is not the one put away", async () => {
+  const counter = (state: string, name: string) =>
+    `\`\`\`ui\nconst [big] = useState(${state})\nconst [n, setN] = useState(0)\n<button onClick={() => setN(n + 1)}>${name} {n}</button>\n\`\`\``
+  const others = Array.from({ length: 9 }, (_, index) => counter("0", `Other${index}`))
+  await render(reply([counter('"x".repeat(1200000)', "Big"), ...others].join("\n\nand\n\n")))
+  await userEvent.click(page.getByRole("button", { name: "Big 0" }))
+  await expect.element(page.getByRole("button", { name: "Big 1" })).toBeVisible()
+  for (const index of others.keys()) await userEvent.click(page.getByRole("button", { name: `Other${index} 0` }))
+  await expect.element(page.getByRole("button", { name: "Other8 1" })).toBeVisible()
+  await userEvent.click(page.getByRole("button", { name: "Big 1" }))
+  await expect.element(page.getByRole("button", { name: "Big 2" })).toBeVisible()
+})
+
+test("a block that failed with its sandbox runs again when it is shown again", async () => {
+  const counter = "```ui\nconst [n, setN] = useState(0)\n<button onClick={() => setN(n + 1)}>Healthy {n}</button>\n```"
+  const crashing = "```ui\n<button onClick={() => {}}>Crash</button>\n```"
+  const view = await render(both(counter, crashing))
+  await expect.element(page.getByRole("button", { name: "Healthy 0" })).toBeVisible()
+  const crash = vi.spyOn(Worker.prototype, "postMessage").mockImplementationOnce(function (this: Worker) {
+    this.dispatchEvent(new ErrorEvent("error", { message: "out of memory" }))
+  })
+  await userEvent.click(page.getByRole("button", { name: "Crash" }))
+  await expect.element(page.getByText("run, so here is its source. out of memory", { exact: false })).toBeVisible()
+  crash.mockRestore()
+  vi.stubGlobal(
+    "Worker",
+    class extends EventTarget {
+      constructor() {
+        super()
+        queueMicrotask(() => this.dispatchEvent(new ErrorEvent("error", { message: "no room" })))
+      }
+      terminate() {}
+    },
+  )
+  await userEvent.click(page.getByRole("button", { name: "Healthy 0" }))
+  await expect.element(page.getByText("no room", { exact: false })).toBeVisible()
+  vi.unstubAllGlobals()
+  await view.rerender(<main />)
+  await view.rerender(both(counter, crashing))
+  await expect.element(page.getByRole("button", { name: "Healthy 0" })).toBeVisible()
+})
+
+test("find leaves the source of a failed block unmarked, because it does not count it", async () => {
+  await render(
+    <FindPatternContext value={/seat/gi}>{reply("```ui\n<text>seat</box>\n```\n\nA seat.")}</FindPatternContext>,
+  )
+  await expect.element(sourceCode("<text>seat</box>")).toBeVisible()
+  await vi.waitFor(() => expect(document.querySelectorAll("mark")).toHaveLength(1))
+  expect(sourceCode("<text>seat</box>").element().querySelector("mark")).toBeNull()
 })

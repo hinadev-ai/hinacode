@@ -7,6 +7,7 @@ import mixed from "../../../../packages/message-ui/examples/mixed.md?raw"
 import takes from "../../../../packages/message-ui/examples/takes.md?raw"
 import voices from "../../../../packages/message-ui/examples/voices.md?raw"
 import type { HinacodeBridge } from "../../../shared/contract.ts"
+import { defaultSettings } from "../../../shared/domain.ts"
 import { MessageUiScope } from "../../lib/messageUi.ts"
 import "../../index.css"
 import { Markdown } from "../Markdown.tsx"
@@ -33,6 +34,12 @@ const urlOf = (source: string) => {
 vi.mock("../../lib/resourceUrl.ts", async (original) => ({
   ...(await original<object>()),
   resourceUrl: (url: string) => urlOf(decodeURIComponent(url)) ?? url,
+}))
+
+const setting = vi.hoisted(() => ({ on: true }))
+vi.mock("../../lib/settings.ts", async (original) => ({
+  ...(await original<object>()),
+  useSettings: () => ({ ...defaultSettings, experimental: { ...defaultSettings.experimental, messageUi: setting.on } }),
 }))
 
 const asked: Array<unknown> = []
@@ -70,6 +77,7 @@ beforeEach(() => {
   sent.length = 0
   present = true
   readable = true
+  setting.on = true
   kind = "desktop"
   document.documentElement.classList.remove("dark")
 })
@@ -280,4 +288,11 @@ test("a file too big to send says so in the browser and plays on the desktop", a
   part++
   await render(reply(voices))
   await expect.element(page.getByText("over 6 MB", { exact: false }).first()).toBeVisible()
+})
+
+test("web media asks for the setting on this computer instead of offering a Load that fails", async () => {
+  setting.on = false
+  await render(reply('```ui\n<image alt="Still" src="https://cdn.example.com/a.png" />\n```'))
+  await expect.element(page.getByText("turn on interactive replies", { exact: false })).toBeVisible()
+  expect(page.getByRole("button").elements()).toHaveLength(0)
 })

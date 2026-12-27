@@ -46,6 +46,7 @@ const programs = new Map<string, MessageUiProgram>()
 const applied = new Map<string, MessageUiProgram>()
 const saved = new Map<string, string>()
 const stopped = new Set<string>()
+const rolledBack = new Set<string>()
 const jobs: Array<Job> = []
 let running: (Job & { readonly program: MessageUiProgram }) | null = null
 let worker: Worker | undefined
@@ -71,9 +72,15 @@ const receive = ({ state, saved: next }: MessageUiAnswer) => {
   const { key, action, program } = running
   running = null
   clearTimeout(watchdog)
+  const fits = fitsPart(key, state.view.size)
+  if (action !== null && !fits) {
+    rolledBack.add(key)
+    change(key, { error: TOO_LARGE, acked: action.seq })
+    return
+  }
   if (next === null) saved.delete(key)
   else saved.set(key, next)
-  const { view, error } = fitsPart(key, state.view.size) ? state : { view: NOTHING, error: TOO_LARGE }
+  const { view, error } = fits ? state : { view: NOTHING, error: TOO_LARGE }
   if (action === null) {
     applied.set(key, program)
     change(key, { view, error, finished: program.complete })
@@ -94,7 +101,10 @@ const endWorker = () => {
 
 const fail = (keys: ReadonlySet<string>, error: string) => {
   jobs.splice(0, jobs.length, ...jobs.filter(({ key }) => !keys.has(key)))
-  for (const key of keys) change(key, { view: NOTHING, error, acked: lastSeq, reply: null, finished: true })
+  for (const key of keys) {
+    applied.delete(key)
+    change(key, { view: NOTHING, error, acked: lastSeq, reply: null, finished: true })
+  }
 }
 
 const stopRunning = (error: string) => {
@@ -141,7 +151,12 @@ function next() {
   const program = programs.get(job.key)
   if (program === undefined) return next()
   running = { ...job, program }
-  const request: MessageUiRequest = { ...job, program, saved: saved.get(job.key) ?? null }
+  const request: MessageUiRequest = {
+    ...job,
+    program,
+    saved: saved.get(job.key) ?? null,
+    reopen: rolledBack.delete(job.key),
+  }
   watch()
   // oxlint-disable-next-line unicorn/require-post-message-target-origin
   worker.postMessage(request)

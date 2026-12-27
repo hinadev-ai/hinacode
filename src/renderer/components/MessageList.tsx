@@ -19,7 +19,7 @@ import {
   type TranscriptBlock,
   transcriptBlocks,
 } from "../lib/assistantPresentation.ts"
-import { useFollowLatest } from "../lib/followLatest.ts"
+import { HoldTranscript, useFollowLatest } from "../lib/followLatest.ts"
 import { faviconOrigins, linkify } from "../lib/linkify.ts"
 import { MessageUiScope } from "../lib/messageUi.ts"
 import { useThreadEnvironment } from "../lib/environments.ts"
@@ -114,7 +114,7 @@ export function MessageList({
   const ownRef = useRef<LegendListRef>(null)
   const ref = listRef ?? ownRef
   const viewportRef = useRef<HTMLDivElement>(null)
-  const { listProps, anchored, atEnd, jumpToLatest, release } = useFollowLatest(ref, messages)
+  const { listProps, anchored, atEnd, jumpToLatest, release, hold } = useFollowLatest(ref, messages)
   const skillLabels = skillLabelsOf(commands)
   const turns = turnsOf(messages)
   const showsTurnRail = turns.length > 1
@@ -129,21 +129,23 @@ export function MessageList({
             className="@container relative flex min-h-0 flex-1 flex-col"
           >
             <TranscriptStatus lastMessage={lastMessage} />
-            <LegendList
-              ref={ref}
-              data={messages}
-              keyExtractor={keyExtractor}
-              renderItem={renderItem}
-              estimatedItemSize={ESTIMATED_MESSAGE_SIZE}
-              getItemType={getItemType}
-              alignItemsAtEnd={alignItemsAtEnd && !anchored}
-              initialScrollAtEnd
-              maintainVisibleContentPosition
-              {...listProps}
-              ListHeaderComponent={header ?? edgeSpacer}
-              ListFooterComponent={endSpacer}
-              className="min-h-0 flex-1 scroll-fade scrollbar-gutter-stable"
-            />
+            <HoldTranscript value={hold}>
+              <LegendList
+                ref={ref}
+                data={messages}
+                keyExtractor={keyExtractor}
+                renderItem={renderItem}
+                estimatedItemSize={ESTIMATED_MESSAGE_SIZE}
+                getItemType={getItemType}
+                alignItemsAtEnd={alignItemsAtEnd && !anchored}
+                initialScrollAtEnd
+                maintainVisibleContentPosition
+                {...listProps}
+                ListHeaderComponent={header ?? edgeSpacer}
+                ListFooterComponent={endSpacer}
+                className="min-h-0 flex-1 scroll-fade scrollbar-gutter-stable"
+              />
+            </HoldTranscript>
             {onQuote !== undefined && <ReplySelectionToolbar viewportRef={viewportRef} onQuote={onQuote} />}
             {showsTurnRail && <TurnNavigator listRef={ref} messages={messages} turns={turns} onNavigate={release} />}
             <JumpToLatest lastMessage={lastMessage} atEnd={atEnd} onJump={jumpToLatest} />

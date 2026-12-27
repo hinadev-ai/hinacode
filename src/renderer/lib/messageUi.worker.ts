@@ -24,6 +24,7 @@ export interface MessageUiRequest {
   readonly program: MessageUiProgram
   readonly saved: string | null
   readonly action: MessageUiAction | null
+  readonly reopen: boolean
 }
 
 export interface MessageUiAnswer {
@@ -36,10 +37,12 @@ export type MessageUiResponse = "ready" | MessageUiAnswer
 const MAX_OPEN = 8
 const MAX_SAVED_CHARS = 1_000_000
 const sessions = new Map<string, UiSession>()
+const unsaved = new Set<string>()
 
 const close = (key: string) => {
   const session = sessions.get(key)
   sessions.delete(key)
+  unsaved.delete(key)
   session?.dispose()
 }
 
@@ -49,12 +52,18 @@ const reopen = async ({ program, saved }: MessageUiRequest) => {
   return session
 }
 
+const evictOne = () => {
+  const others = [...sessions.keys()].slice(0, -1)
+  const oldest = others.find((key) => !unsaved.has(key)) ?? others[0]
+  if (oldest !== undefined) close(oldest)
+}
+
 const sessionFor = async (request: MessageUiRequest) => {
+  if (request.reopen) close(request.key)
   const session = sessions.get(request.key) ?? (await reopen(request))
   sessions.delete(request.key)
   sessions.set(request.key, session)
-  const [oldest] = sessions.keys()
-  if (sessions.size > MAX_OPEN && oldest !== undefined) close(oldest)
+  if (sessions.size > MAX_OPEN) evictOne()
   return session
 }
 
@@ -74,7 +83,10 @@ const answer = async (request: MessageUiRequest): Promise<MessageUiAnswer> => {
     action === null
       ? session.update(program.source, program)
       : session.dispatch(action.id, action.event, action.payload)
-  return { state, saved: savedOf(session) }
+  const saved = savedOf(session)
+  if (saved === null) unsaved.add(request.key)
+  else unsaved.delete(request.key)
+  return { state, saved }
 }
 
 const failed = (key: string, error: unknown): MessageUiAnswer => {

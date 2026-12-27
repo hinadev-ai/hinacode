@@ -3,12 +3,14 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   startTransition,
+  use,
   useActionState,
   useEffect,
   useRef,
   useState,
 } from "react"
 import { errorMessage } from "../../lib/errorMessage.ts"
+import { HoldTranscript } from "../../lib/followLatest.ts"
 import { dismissReply, type ProposedReply, takeUnseenReply } from "../../lib/messageUi.ts"
 import { callPromise } from "../../lib/rpc.ts"
 import { m } from "../../paraglide/messages.js"
@@ -89,6 +91,8 @@ export function ReplyConfirmation({
   reply: ProposedReply
 }) {
   const { button, message, ready, read, accepts } = useSendGuard()
+  const hold = use(HoldTranscript)
+  useEffect(() => hold(), [hold])
   const [error, submit, isPending] = useActionState(async () => {
     try {
       await callPromise("threads.steer", { threadId, text: reply.text })

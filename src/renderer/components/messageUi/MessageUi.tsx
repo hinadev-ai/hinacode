@@ -3,6 +3,7 @@ import { type ReactNode, useEffect } from "react"
 import { dispatchMessageUi, type MessageUiScopeValue, updateMessageUi, useMessageUi } from "../../lib/messageUi.ts"
 import { m } from "../../paraglide/messages.js"
 import { ReplyConfirmation } from "./ReplyConfirmation.tsx"
+import { FindPatternContext } from "../FindHighlight.tsx"
 import { UiActionsContext, UiElements } from "./UiElements.tsx"
 
 const withoutInnerCard = (elements: ReadonlyArray<UiElement>): ReadonlyArray<UiElement> => {
@@ -30,7 +31,8 @@ export function MessageUi({
   useEffect(() => updateMessageUi(key, source, complete), [key, source, complete])
 
   if (view.elements.length === 0 && error === null) {
-    if (complete && finished) return acked === 0 ? fallback : null
+    if (complete && finished)
+      return acked === 0 ? <FindPatternContext value={null}>{fallback}</FindPatternContext> : null
     return (
       <output data-message-ui-pending className={`${FRAME} block p-4 text-sm text-muted-foreground`}>
         {complete ? m.message_ui_loading() : m.message_ui_building()}
@@ -60,7 +62,7 @@ export function MessageUi({
           {broken ? m.message_ui_failed({ message: error }) : m.message_ui_stopped({ message: error })}
         </p>
       )}
-      {broken && fallback}
+      {broken && <FindPatternContext value={null}>{fallback}</FindPatternContext>}
     </>
   )
 }

@@ -222,6 +222,7 @@
   "message_ui_media_too_large": "このファイルは 6 MB を超えているため、スレッドを実行しているマシンのデスクトップアプリでのみ開けます。",
   "message_ui_media_remote": "{host} のメディアです。読み込むと、このサイトに接続します。",
   "message_ui_media_remote_blocked": "{host} のメディアです。Web 上のメディアはデスクトップアプリでのみ開けます。",
+  "message_ui_media_remote_off": "{host} のメディアです。読み込むには、このコンピューターで「操作できる返信」をオンにしてください。",
   "message_ui_media_load": "読み込む",
   "message_ui_video": "動画",
   "message_ui_audio": "音声",

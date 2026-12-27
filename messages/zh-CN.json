@@ -213,6 +213,7 @@
   "message_ui_media_too_large": "此文件超过 6 MB，只能在运行该会话的电脑上用桌面应用打开。",
   "message_ui_media_remote": "来自 {host}。加载时会连接到该网站。",
   "message_ui_media_remote_blocked": "来自 {host}。网络媒体只能在桌面应用中打开。",
+  "message_ui_media_remote_off": "来自 {host}。要加载它，请在这台电脑上开启交互式回复。",
   "message_ui_media_load": "加载",
   "message_ui_video": "视频",
   "message_ui_audio": "音频",

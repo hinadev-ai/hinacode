@@ -9,6 +9,7 @@ import { MessageUiScope } from "../../lib/messageUi.ts"
 import { resourceUrl } from "../../lib/resourceUrl.ts"
 import { mediaStatusAtom } from "../../lib/rpc.ts"
 import { inBrowser } from "../../lib/runtime.ts"
+import { useSettings } from "../../lib/settings.ts"
 
 const READY = Atom.make(AsyncResult.success({ status: "ready" as const, readable: true }))
 const MISSING = { status: "missing" as const, readable: true }
@@ -27,6 +28,7 @@ export const useMedia = (
 ): { readonly media: Media; readonly attempt: number; readonly retry: () => void } => {
   const threadId = use(MessageUiScope)?.threadId ?? ""
   const readsWhole = useThreadEnvironment(threadId) !== null || inBrowser()
+  const loadsRemote = useSettings(null).experimental.messageUi
   const [allowed, setAllowed] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
   const from = source === undefined ? null : sourceKind(source)
@@ -47,7 +49,7 @@ export const useMedia = (
         : {
             status: "remote",
             host: remoteHost(source) ?? "",
-            load: inBrowser() ? null : () => setAllowed(source),
+            load: inBrowser() || !loadsRemote ? null : () => setAllowed(source),
           }
     if (AsyncResult.isInitial(checked)) return { status: "loading" }
     const { status, readable } = AsyncResult.getOrElse(checked, () => MISSING)

@@ -6,6 +6,7 @@ import { AsyncResult } from "effect/reactivity"
 import { use, useState } from "react"
 import { MessageUiScope } from "../../lib/messageUi.ts"
 import { captionsAtom } from "../../lib/rpc.ts"
+import { inBrowser } from "../../lib/runtime.ts"
 import { m } from "../../paraglide/messages.js"
 import { Button } from "../ui/button.tsx"
 import { MediaPlayer } from "./MediaPlayer.tsx"
@@ -73,7 +74,9 @@ function MediaNotice({
             ? m.message_ui_media_loading()
             : media.status === "remote"
               ? media.load === null
-                ? m.message_ui_media_remote_blocked({ host: media.host })
+                ? inBrowser()
+                  ? m.message_ui_media_remote_blocked({ host: media.host })
+                  : m.message_ui_media_remote_off({ host: media.host })
                 : m.message_ui_media_remote({ host: media.host })
               : PROBLEMS[media.status]()}
         </p>

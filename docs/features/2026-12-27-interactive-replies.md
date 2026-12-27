@@ -50,7 +50,7 @@ QuickJS does not check its time limit inside some built-in functions, so a call 
 
 ### Size limits
 
-Each element, table cell, chart point and 20 characters of text adds to a block's size, weighted by how much it costs to draw. A block over 6,000, or blocks over 12,000 in one message, show their source instead. The check runs in the worker, before React sees the tree.
+Each element, table cell, chart point and 20 characters of text adds to a block's size, weighted by how much it costs to draw. A block over 6,000, or blocks over 12,000 in one message, show their source instead. The check runs before React sees the tree. A click that would pass a limit is undone, and the block stays as it was.
 
 React draws the tree and does the diffing, so there is no reconciler of our own.
 
@@ -67,7 +67,7 @@ The program sees `reply`, number and date formatting, and nothing else from the 
 - Media follows one source rule, described below. The program never receives file contents or learns whether a file exists.
 - `reply` throws unless the clicked button's own handler is running, works once per click, and still needs Send. The message would otherwise count as the user's own words.
 - The confirmation shows exactly what is sent. `replyText.ts` removes invisible, control and direction-changing characters and shortens long blank runs, and keeps emoji, joined scripts and Chinese or Japanese character variants.
-- Send works only after it has stayed in place for 700 ms and the end of the message has been on screen. It ignores the second half of a double-click and a held Enter or Space, because a block can move Send under the pointer.
+- Send works only after it has stayed in place for 700 ms and the end of the message has been on screen. It ignores the second half of a double-click and a held Enter or Space, because a block can move Send under the pointer. The transcript stops following new text while a confirmation is open, so a long answer does not keep moving Send.
 - `session.test.ts` attempts each escape.
 
 ### Media
@@ -83,7 +83,7 @@ The program sees `reply`, number and date formatting, and nothing else from the 
 | `https` URL written out in the source | On a click | On a click   | No     | No       |
 | Anything else                         | No         | No           | No     | No       |
 
-With the setting off, the machine that runs the thread refuses every media request, and the desktop app refuses media from the web.
+With the setting off, the machine that runs the thread refuses every media request, and the desktop app refuses media from the web. A thread on another machine can have the setting on while this computer has it off. The card then asks for the setting instead of offering Load.
 
 For a file, the host resolves symlinks on both the folder and the target, and refuses a target outside the folder. It also refuses the scratch folder's private parts, another thread's scratch even through a link, and a file whose real extension does not fit the element. It repeats the check on every request, reads from the file it opened and checked, and answers byte ranges, so seeking works. Once a worktree is removed, its files count as missing. A thread on another machine and the web app go through `media.read`, which stops at 6 MB, and a larger file says so.
 

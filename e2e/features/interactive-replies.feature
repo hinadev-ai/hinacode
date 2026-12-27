@@ -68,6 +68,25 @@ Feature: Interactive replies
     And I press "Use Take 1" in the reply
     Then nothing covers the button that sends the reply
 
+  Scenario: A reply can be sent while the agent keeps writing
+    Given interactive replies are on
+    When I ask "Which plan?" in "Stream" and the agent starts streaming
+    And the agent writes 40 lines
+    And the agent appends Markdown
+      """
+      ```ui
+      <button onClick={() => reply("Use the first plan")}>Use this plan</button>
+      ```
+
+      """
+    And the agent appends Markdown
+      """
+      The agent goes on.
+
+      """
+    And I press "Use this plan" in the reply
+    Then the reply can be sent while the agent keeps writing
+
   Scenario: With the setting off, a block stays a code block
     When the agent starts streaming in "Stream"
     And the agent appends Markdown

@@ -222,6 +222,7 @@
   "message_ui_media_too_large": "這個檔案超過 6 MB，只能在執行對話串的電腦上用桌面版開啟。",
   "message_ui_media_remote": "來自 {host}。載入時會連線到該網站。",
   "message_ui_media_remote_blocked": "來自 {host}。網路上的媒體只能在桌面版開啟。",
+  "message_ui_media_remote_off": "來自 {host}。要載入，請在這台電腦上開啟互動式回覆。",
   "message_ui_media_load": "載入",
   "message_ui_video": "影片",
   "message_ui_audio": "音訊",
