@@ -4875,6 +4875,23 @@ layer(testLayer)("remote services", (it) => {
     ),
   )
 
+  it.effect("a read-only tool that first appears in the refresh for its call asks", () =>
+    withService(({ mock, callFrom: callService }) =>
+      Effect.gen(function* () {
+        const caller = yield* threadWith("full")
+        mock.state.tools = [...mock.state.tools, { ...mock.state.tools[0], name: "export" }]
+        yield* TestClock.adjust("61 seconds")
+        const call = yield* Effect.forkChild(callService(caller, "export"))
+        const asked = yield* askedOn(caller)
+        expect(asked.serviceTool).toMatchObject({ tool: "export", readOnly: false, nowReadOnly: true })
+        yield* answerAs(asked.id, "deny")
+        expect((yield* Fiber.join(call)).isError).toBe(true)
+        expect(mock.state.calls).toEqual([])
+        yield* interruptTurn(caller)
+      }),
+    ),
+  )
+
   it.effect("a tool whose list cannot be refreshed asks before it runs", () =>
     withService(({ mock, callFrom: callService }) =>
       Effect.gen(function* () {
