@@ -25,6 +25,7 @@ import { BotConnectors } from "./BotConnectors.ts"
 import type { GitHubApi } from "./botConnectors/github.ts"
 import type { LinearGraphQL } from "./botConnectors/linear.ts"
 import { Events, makeEventsLayer } from "./Events.ts"
+import { Messages } from "./Messages.ts"
 import { Projects } from "./Projects.ts"
 import { Secrets } from "./Secrets.ts"
 import { Threads } from "./Threads.ts"
@@ -569,6 +570,7 @@ layer(
         telegram.sent.find((message) => message.text === "On it: Also the signup test"),
       )
       expect(answered.reply_to_message_id).toBe(followUp)
+      expect(yield* Messages.use((messages) => messages.userWroteAt(asked.threadId))).not.toBeNull()
       expect(yield* usedUp).toBe(false)
 
       const sentBefore = telegram.sent.length
@@ -734,6 +736,7 @@ layer(
       githubComment("acme/app", 11, github.me, "bot:release-helper tidy the owner backlog")
       const ownerAsked = yield* eventually(() => asking("tidy the owner backlog"))
       expect(ownerAsked.prompt.startsWith("[HinaCode: owner asked through GitHub]\n")).toBe(true)
+      expect(yield* Messages.use((messages) => messages.userWroteAt(ownerAsked.threadId))).toBeNull()
       const ownerReply = yield* eventually(() => github.posted.find((comment) => comment.number === 11))
       expect(ownerReply.body).toBe(`On it: tidy the owner backlog${SIGNATURE}`)
       githubComment("acme/app", 11, github.me, `bot:release-helper done with the owner backlog${SIGNATURE}`)

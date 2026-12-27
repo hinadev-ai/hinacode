@@ -14,8 +14,11 @@ import {
   createUniver,
   type FUniver,
   type ICellData,
+  CellValueType,
+  ICommandService,
   IContextService,
   IUniverInstanceService,
+  LifecycleService,
   mergeLocales,
   WrapStrategy,
 } from "@univerjs/presets"
@@ -23,6 +26,8 @@ import {
   DISABLE_AUTO_FOCUS_KEY,
   type FWorkbook,
   type FWorksheet,
+  ErrorType,
+  SetRangeValuesMutation,
   SheetsSelectionsService,
   UniverSheetsCorePreset,
 } from "@univerjs/preset-sheets-core"
@@ -45,6 +50,7 @@ import { liveSheetKey, registerLiveSheet } from "./liveSheets.ts"
 import { SheetFormatDock, type SheetFormatAction, type SheetSelectionFormat } from "./SheetFormatDock.tsx"
 import { type SheetCellTarget, SheetFormulaBar } from "./SheetFormulaBar.tsx"
 import { SheetTabBar, type SheetTabInfo } from "./SheetTabBar.tsx"
+import { type CircularCells, trackSettling } from "./settling.ts"
 import { createSheetSync, type SheetSaveStatus } from "./sheetSync.ts"
 import { univerLocale } from "./univerLocale.ts"
 import {
@@ -252,6 +258,27 @@ const readBookUi = (book: FWorkbook, selections: SheetsSelectionsService): Sheet
   }
 }
 
+const MARKS_CIRCLE = "marksCircle"
+
+const markCircular = (univerAPI: FUniver, book: FWorkbook, circular: CircularCells) => {
+  let marked = false
+  for (const [sheetId, references] of Map.groupBy(circular, (cell) => cell.sheetId)) {
+    const sheet = book.getSheetBySheetId(sheetId)?.getSheet()
+    const cellValue: Record<number, Record<number, ICellData>> = {}
+    for (const { row, column } of references) {
+      const cell = sheet?.getCellRaw(row, column)
+      if ((!cell?.f && !cell?.si) || cell.v === ErrorType.CYCLE) continue
+      const cells = (cellValue[row] ??= {})
+      cells[column] = { f: cell.f, si: cell.si, v: ErrorType.CYCLE, t: CellValueType.STRING }
+    }
+    if (Object.keys(cellValue).length === 0) continue
+    marked = true
+    const params = { unitId: book.getId(), subUnitId: sheetId, cellValue }
+    univerAPI.syncExecuteCommand(SetRangeValuesMutation.id, params, { [MARKS_CIRCLE]: true })
+  }
+  return marked
+}
+
 function SheetWorkspace({
   threadId,
   artifact,
@@ -368,14 +395,25 @@ function SheetWorkspace({
     handleRef.current = { univerAPI, book, highlights, selections }
 
     const readLive = () => readBook(book)
-    sync.attach((workbook, agentChanges) => {
-      syncBookIntoUniver(book, workbook, agentChanges, highlights)
-      setAgentEditCount(highlights.count())
-      setUi(readBookUi(book, selections))
-    })
+    const injector = univer.__getInjector()
+    const commands = injector.get(ICommandService)
+    const settling = trackSettling(commands, injector.get(LifecycleService), (cells) =>
+      markCircular(univerAPI, book, cells),
+    )
+    let left = false
+    const grid = {
+      isSettled: settling.isSettled,
+      onRemote: (remote: SheetWorkbook, agentChanges: ReadonlyArray<ChangedCell>) => {
+        syncBookIntoUniver(book, remote, left ? [] : agentChanges, highlights)
+        if (left) return
+        setAgentEditCount(highlights.count())
+        setUi(readBookUi(book, selections))
+      },
+    }
+    sync.attach(grid)
 
     const unregisterLive = registerLiveSheet(liveSheetKey(artifact.environmentId, artifact.id), {
-      workbook: readLive,
+      workbook: () => sync.settled().then(() => (left ? sync.current() : readLive())),
       activeTabId: () => book.getActiveSheet()?.getSheetId(),
     })
 
@@ -388,15 +426,16 @@ function SheetWorkspace({
       setUi(readBookUi(book, selections))
     })
 
-    const commandSub = book.onCommandExecuted((command) => {
+    const commandSub = commands.onCommandExecuted((command, options) => {
       if (IGNORED_COMMANDS.has(command.id)) return
       if (!MUTATION_COMMAND_PREFIX.test(command.id)) return
       if (sync.isApplying()) return
       const live = readLive()
+      if (left) return sync.drained(live)
       highlights.drop(diffCells(sync.current(), live))
       setAgentEditCount(highlights.count())
       setUi(readBookUi(book, selections))
-      sync.changed(live)
+      sync.changed(live, options?.["fromFormula"] !== true && options?.[MARKS_CIRCLE] !== true)
     })
 
     const stopEvents = onPushEvent((event) => {
@@ -406,21 +445,24 @@ function SheetWorkspace({
     })
 
     sync.open()
-    const stopSaving = saveBeforeLeaving(sync.save)
+    const stopSaving = saveBeforeLeaving(sync.saveOnLeaving)
 
     return () => {
       stopEvents()
-      stopSaving()
       selectionSub.dispose()
       activeSheetSub.dispose()
-      commandSub.dispose()
       unregisterLive()
-      sync.detach()
       highlights.clear()
-      sync.close()
       handleRef.current = null
       host.remove()
-      queueMicrotask(() => univer.dispose())
+      left = true
+      void sync.close().finally(() => {
+        stopSaving()
+        commandSub.dispose()
+        settling.dispose()
+        sync.detach(grid)
+        univer.dispose()
+      })
     }
   }, [artifact.environmentId, artifact.id, locale, sync])
 

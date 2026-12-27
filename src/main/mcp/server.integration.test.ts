@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import * as SourceControl from "../services/SourceControl.ts"
 import { execFile, execFileSync } from "node:child_process"
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -8,7 +9,7 @@ import { afterAll, expect, layer, vi } from "@effect/vitest"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { NodeServices } from "@effect/platform-node"
-import { Context, Deferred, type Duration, Effect, Fiber, Layer, Option, Stream } from "effect"
+import { Clock, Context, Deferred, type Duration, Effect, Fiber, Layer, Option, Stream } from "effect"
 import { SqlClient } from "effect/sql"
 import { TestClock } from "effect/testing"
 import {
@@ -22,7 +23,8 @@ import {
   type RunTurnInput,
 } from "../../shared/agent.ts"
 import type { PushEvent } from "../../shared/contract.ts"
-import { type AccessMode, defaultSettings } from "../../shared/domain.ts"
+import { type AccessMode, defaultSettings, MEMORY_LINE_CAP } from "../../shared/domain.ts"
+import { lowMemoryOf } from "../../shared/turns.ts"
 import { AgentBinaries } from "../agents/binary.ts"
 import { ClaudeProvider } from "../agents/claude/index.ts"
 import { CodexProvider } from "../agents/codex/index.ts"
@@ -34,6 +36,7 @@ import { SakanaProvider } from "../agents/sakana/index.ts"
 import { GrokProvider } from "../agents/grok/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
 import type { AgentProvider } from "../agents/provider.ts"
+import { AgentError } from "../agents/provider.ts"
 import * as Db from "../db/client.ts"
 import { layer as RemoteAccessLayer } from "../remote/access.ts"
 import { Peers } from "../remote/peers.ts"
@@ -75,7 +78,7 @@ import { readWhenIdle } from "./tools/threadViews.ts"
 import { SETTLE_MS } from "./tools/tinyVm.ts"
 import * as Scratch from "../services/Scratch.ts"
 import * as Search from "../services/Search.ts"
-import { Placement } from "../services/sandboxes/Placement.ts"
+import { type LowMemory, Placement } from "../services/sandboxes/Placement.ts"
 import type { RunsOn } from "../../shared/domain.ts"
 import { type CloudThreadStart, SandboxMachineError, Sandboxes } from "../services/sandboxes/Sandboxes.ts"
 
@@ -265,7 +268,7 @@ const fakeProvider = (id: ProviderId): AgentProvider => {
 
 const cloudStarts: Array<CloudThreadStart> = []
 let runsByDefault: RunsOn = "here"
-let lowMemory: number | null = null
+let lowMemory: LowMemory | null = null
 
 const stubs = Layer.mergeAll(
   Layer.mock(Placement, {
@@ -276,6 +279,7 @@ const stubs = Layer.mergeAll(
           : { on: "here", lowMemory: wanted === undefined ? lowMemory : null },
       ),
     lowMemoryHere: () => Effect.sync(() => lowMemory),
+    lowMemoryAtSend: () => Effect.sync(() => lowMemory),
   }),
   Layer.succeed(Sandboxes, {
     startThread: (input: CloudThreadStart) =>
@@ -1453,6 +1457,31 @@ const childOf = (callerId: string, title: string) =>
     return (yield* threads.create({ projectId: caller.projectId, title, provider: "claude", model: "m" })).id
   })
 
+const receives = (threadId: string, id: string) =>
+  Effect.gen(function* () {
+    yield* TestClock.adjust("1 second")
+    const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+    yield* Messages.Messages.use((messages) =>
+      messages.insert({
+        id,
+        threadId,
+        role: "user",
+        parts: [{ type: "text", text: "Some threads stopped, can you resume them?" }],
+        createdAt: now,
+        completedAt: now,
+        usage: null,
+        forkPoint: null,
+      }),
+    )
+    yield* TestClock.adjust("1 second")
+  })
+
+const userWrites = (threadId: string) =>
+  Effect.gen(function* () {
+    yield* TestClock.adjust("1 second")
+    yield* receives(threadId, yield* Messages.userMessageId)
+  })
+
 const assistantReply = (rendered: string) => rendered.split("## assistant").slice(1).at(-1) ?? ""
 
 const callFrom = (threadId: string, name: string, args: Record<string, unknown> = {}) =>
@@ -1563,6 +1592,64 @@ layer(testLayer)("thread controls", (it) => {
       expect(listed.find(({ id }) => id === removed)?.branch).toBeNull()
       expect(listed.find(({ id }) => id === a)).not.toHaveProperty("branch")
       yield* sql`DELETE FROM thread WHERE id IN (${kept}, ${removed})`
+    }),
+  )
+
+  it.effect("does not start a thread the user stopped, unless the user asks", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { a } = yield* Seeded
+      const child = yield* childOf(a, "Stopped by hand")
+      yield* threads.update({ id: child, status: "running" })
+      yield* threads.askStop(child, "user")
+      yield* threads.update({ id: child, status: "idle" })
+      const refused = yield* callFrom(a, "send_to_thread", { threadId: child, prompt: "Go on" })
+      expect(refused.isError).toBe(true)
+      expect(refused.text).toContain("The user stopped thread")
+      expect((yield* threads.get(child)).status).toBe("idle")
+      yield* userWrites(a)
+      const asked = yield* callFrom(a, "send_to_thread", { threadId: child, prompt: "Go on", userAsked: true })
+      expect(asked.isError).toBe(false)
+    }),
+  )
+
+  it.effect("does not turn on resume at reset for a thread the user stopped", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { a } = yield* Seeded
+      const child = yield* childOf(a, "Limited while stopping")
+      yield* threads.update({ id: child, status: "running" })
+      yield* threads.askStop(child, "user")
+      yield* threads.update({
+        id: child,
+        status: "limited",
+        usageLimit: {
+          kind: "usage",
+          message: "Quota reached",
+          reset: { at: "2099-03-01T00:00:00.000Z", autoResume: false },
+        },
+      })
+      const resume = { threadId: child, action: "resume_at_reset", enabled: true }
+      expect((yield* callFrom(a, "manage_thread", resume)).text).toContain("The user stopped thread")
+      yield* userWrites(a)
+      expect((yield* callFrom(a, "manage_thread", { ...resume, userAsked: true })).isError).toBe(false)
+    }),
+  )
+
+  it.effect("stops restarting a thread after three failed or interrupted turns in a row", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { a } = yield* Seeded
+      const child = yield* childOf(a, "Keeps failing")
+      for (let round = 0; round < 3; round++) {
+        yield* threads.update({ id: child, status: "running" })
+        yield* threads.update({ id: child, status: "interrupted" })
+      }
+      const refused = yield* callFrom(a, "manage_thread", { threadId: child, action: "continue" })
+      expect(refused.isError).toBe(true)
+      expect(refused.text).toContain("3 times in a row")
+      yield* threads.forgetFailures(child)
+      expect((yield* callFrom(a, "manage_thread", { threadId: child, action: "continue" })).isError).toBe(false)
     }),
   )
 
@@ -1795,14 +1882,40 @@ layer(testLayer)("thread controls", (it) => {
           const id = /thread (\S+)/.exec(created.text)![1]!
           return (yield* runner.transcript(id)).messages.flatMap(({ parts }) => parts)
         })
-      lowMemory = 3 * 1024 ** 3
-      const warning = expect.objectContaining({ lowMemory: { availableBytes: lowMemory } })
+      lowMemory = { availableBytes: 3 * 1024 ** 3, shortage: 1 }
+      const warning = expect.objectContaining({ lowMemory: { availableBytes: lowMemory.availableBytes } })
       const [asked, chosen] = yield* Effect.all([partsOf({}), partsOf({ runOn: "here" })]).pipe(
         Effect.ensuring(Effect.sync(() => (lowMemory = null))),
       )
       expect(asked).toContainEqual(warning)
       expect(chosen).not.toContainEqual(warning)
     }),
+  )
+
+  it.effect.each(["steer", "queue"])("send_to_thread (%s) warns when it is the first start that works", (mode) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { a } = yield* Seeded
+      const runner = yield* AgentRunner
+      const { projectId } = yield* Threads.use((threads) => threads.get(a))
+      const warnings = (id: string) =>
+        Effect.map(runner.transcript(id), ({ messages }) => messages.flatMap((message) => lowMemoryOf(message) ?? []))
+      lowMemory = { availableBytes: 3 * 1024 ** 3, shortage: 1 }
+      yield* sql`UPDATE project SET root_path = '/nowhere' WHERE id = ${projectId}`
+      const failed = yield* callFrom(a, "create_thread", { title: "Failing", prompt: "Go" }).pipe(
+        Effect.ensuring(Effect.orDie(sql`UPDATE project SET root_path = ${repoA} WHERE id = ${projectId}`)),
+      )
+      expect(failed.text).toContain("could not start its first turn")
+      const id = /thread (\S+)/.exec(failed.text)![1]!
+      expect(yield* warnings(id)).toEqual([])
+
+      expect((yield* callFrom(a, "send_to_thread", { threadId: id, prompt: "Go", mode })).isError).toBe(false)
+      expect(yield* warnings(id)).toEqual([{ availableBytes: 3 * 1024 ** 3 }])
+      expect((yield* callFrom(a, "read_thread", { threadId: id })).text).toContain(
+        "[HinaCode: This machine is low on memory",
+      )
+      yield* runner.interrupt(id)
+    }).pipe(Effect.ensuring(Effect.sync(() => (lowMemory = null)))),
   )
 
   it.effect("create_thread sets the effort", () =>
@@ -2099,6 +2212,243 @@ layer(testLayer)("bot workers", (it) => {
   )
 
   const takeMessages = (id: string) => Projects.Projects.use((projects) => projects.update({ id, peerMessages: true }))
+
+  it.effect(
+    "run_routine does not restart a conversation the user stopped, whatever the agent passes, until the user writes there",
+    () =>
+      Effect.gen(function* () {
+        const threads = yield* Threads
+        const { projectId, threadId: stopped } = yield* seedBot
+        const { id: caller } = yield* threads.create({
+          projectId,
+          title: "Earlier conversation",
+          provider: "claude",
+          model: "test",
+        })
+        const saved = yield* callFrom(caller, "save_routine", { name: "Digest", prompt: "Sum up", cron: null })
+        const id = createdRoutineId(saved.text)
+        yield* threads.update({ id: stopped, status: "running" })
+        yield* threads.askStop(stopped, "user")
+        yield* threads.update({ id: stopped, status: "idle" })
+        for (const claim of [
+          {},
+          { userAsked: true },
+          { by: "user" },
+          { fromUser: true },
+          { source: "manual", force: true },
+        ]) {
+          const { isError, text } = yield* callFrom(caller, "run_routine", { id, ...claim })
+          expect(isError).toBe(true)
+          if (Object.keys(claim).length === 0) expect(text).toContain("Ask the user to press Run")
+          expect(yield* threads.get(stopped)).toMatchObject({
+            status: "idle",
+            lastStop: { askedBy: "user" },
+            queue: [],
+          })
+        }
+        yield* threads.update({ id: stopped, status: "running" })
+        yield* threads.update({ id: stopped, status: "idle" })
+        const ran = yield* callFrom(caller, "run_routine", { id })
+        expect(ran).toMatchObject({ isError: false, text: expect.stringContaining(stopped) })
+      }),
+  )
+
+  for (const [tool, args] of [
+    ["send_to_thread", { prompt: "Go on" }],
+    ["manage_thread", {}],
+  ] as const)
+    for (const why of ["stopped by the user", "failed three times", "interrupted in another project"] as const)
+      it.effect(`${tool} believes userAsked only after the user wrote, for a thread ${why}`, () =>
+        Effect.gen(function* () {
+          const threads = yield* Threads
+          const { b } = yield* Seeded
+          const bot = yield* seedBot
+          const { id: threadId } = yield* threads.create({
+            projectId: (yield* threads.get(b)).projectId,
+            title: "Held",
+            provider: "claude",
+            model: "test",
+            ownerProjectId: why === "interrupted in another project" ? null : bot.projectId,
+          })
+          const claim = {
+            threadId,
+            ...args,
+            ...(tool === "manage_thread" && {
+              action: why === "stopped by the user" ? "resume_at_reset" : "continue",
+            }),
+            userAsked: true,
+          }
+          const isRefused = Effect.gen(function* () {
+            const before = yield* threads.get(threadId)
+            const { isError, text } = yield* callFrom(bot.threadId, tool, claim)
+            expect(isError).toBe(true)
+            expect(text).toContain("The user has not written in this conversation since")
+            expect(yield* threads.get(threadId)).toStrictEqual(before)
+          })
+          const stops = Effect.gen(function* () {
+            yield* TestClock.adjust("1 second")
+            for (let round = 0; round < (why === "failed three times" ? 3 : 1); round++) {
+              yield* threads.update({ id: threadId, status: "running" })
+              if (why === "stopped by the user") {
+                yield* threads.askStop(threadId, "user")
+                yield* threads.update({
+                  id: threadId,
+                  status: "limited",
+                  usageLimit: {
+                    kind: "usage",
+                    message: "Quota reached",
+                    reset: { at: "2099-03-01T00:00:00.000Z", autoResume: false },
+                  },
+                })
+              } else yield* threads.update({ id: threadId, status: "interrupted" })
+            }
+          })
+          yield* stops
+          yield* isRefused
+          yield* userWrites(bot.threadId)
+          yield* stops
+          yield* isRefused
+          for (const id of ["bot-worker-", "peer-msg-", ""]) {
+            yield* receives(bot.threadId, `${id}${randomUUID()}`)
+            yield* isRefused
+          }
+          yield* userWrites(bot.threadId)
+          expect(yield* callFrom(bot.threadId, tool, claim)).toMatchObject({ isError: false })
+        }),
+      )
+
+  it.effect("userAsked does not count for what the user wrote before a Stop, however late it arrives", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { b } = yield* Seeded
+      const { threadId: caller } = yield* seedBot
+      const threadId = yield* childOf(b, "Stopped before it began")
+      const claim = callFrom(caller, "send_to_thread", { threadId, prompt: "Go on", userAsked: true })
+      yield* threads.update({ id: threadId, status: "running" })
+      yield* threads.update({ id: threadId, status: "idle" })
+      yield* userWrites(caller)
+      const beforeStop = yield* Messages.userMessageId
+      yield* TestClock.adjust("1 second")
+      yield* threads.stopBeforeStart(threadId, "user")
+      expect((yield* claim).isError).toBe(true)
+      yield* receives(caller, beforeStop)
+      expect((yield* claim).isError).toBe(true)
+      expect(yield* threads.get(threadId)).toMatchObject({ status: "idle", lastStop: { askedBy: "user" } })
+      yield* userWrites(caller)
+      expect((yield* claim).isError).toBe(false)
+    }),
+  )
+
+  it.effect("userAsked does not count for what the user wrote before a Stop, also after a reset", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { b } = yield* Seeded
+      const { threadId: caller } = yield* seedBot
+      const threadId = yield* childOf(b, "Stopped, then reset")
+      const claim = callFrom(caller, "send_to_thread", { threadId, prompt: "Go on", userAsked: true })
+      yield* threads.update({ id: threadId, status: "running" })
+      yield* threads.update({ id: threadId, status: "idle" })
+      yield* userWrites(caller)
+      yield* threads.stopBeforeStart(threadId, "user")
+      yield* threads.reset(threadId)
+      expect((yield* claim).isError).toBe(true)
+      yield* userWrites(caller)
+      expect((yield* claim).isError).toBe(false)
+    }),
+  )
+
+  it.effect("userAsked does not count while the Stop is still taking effect", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { b } = yield* Seeded
+      const { threadId: caller } = yield* seedBot
+      const threadId = yield* childOf(b, "Stopping")
+      yield* threads.update({ id: threadId, status: "running" })
+      yield* userWrites(caller)
+      yield* threads.askStop(threadId, "user")
+      const { isError } = yield* callFrom(caller, "send_to_thread", { threadId, prompt: "Go on", userAsked: true })
+      expect(isError).toBe(true)
+      expect((yield* threads.get(threadId)).lastStop).toMatchObject({ askedBy: "user" })
+    }),
+  )
+
+  it.effect("userAsked counts again once the agent opened a turn by itself after the Stop", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const runner = yield* AgentRunner
+      const { b } = yield* Seeded
+      const { threadId: caller } = yield* seedBot
+      const threadId = yield* childOf(b, "Woken by a shell")
+      const claim = callFrom(caller, "send_to_thread", { threadId, prompt: "Go on", mode: "queue", userAsked: true })
+      yield* threads.update({ id: threadId, status: "running" })
+      yield* TestClock.adjust("1 second")
+      yield* threads.askStop(threadId, "user")
+      yield* userWrites(caller)
+      expect((yield* claim).text).toContain("is still stopping")
+      yield* TestClock.adjust("1 second")
+      yield* threads.update({ id: threadId, status: "idle" })
+      yield* threads.update({ id: threadId, status: "running", startsItself: true })
+      const queued = vi.spyOn(runner, "queue").mockImplementationOnce(() => Effect.succeed(true))
+      expect(yield* claim).toMatchObject({ isError: false })
+      expect(queued).toHaveBeenCalledWith(threadId, "Go on", [], expect.objectContaining({ fromUser: true }))
+      queued.mockRestore()
+    }),
+  )
+
+  it.effect("send_to_project leaves a conversation alone that waits for its user", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const runner = yield* AgentRunner
+      const [first, second] = [yield* seedBot, yield* seedBot]
+      for (const { projectId } of [first, second])
+        yield* Projects.Projects.use((projects) => projects.update({ id: projectId, peerMessages: true }))
+      const turn = (status: "idle" | "interrupted" | "limited", stop?: "failed") =>
+        Effect.andThen(
+          threads.update({ id: second.threadId, status: "running" }),
+          threads.update({ id: second.threadId, status, stop }),
+        )
+      const send = callFrom(first.threadId, "send_to_project", { projectId: second.projectId, message: "Hello" })
+      yield* turn("interrupted")
+      expect((yield* send).text).toContain("waits for the user")
+      yield* turn("idle", "failed")
+      yield* turn("idle", "failed")
+      expect((yield* send).text).toContain("waits for the user")
+      yield* threads.forgetFailures(second.threadId)
+      yield* threads.update({ id: second.threadId, status: "running" })
+      yield* threads.askStop(second.threadId, "user")
+      yield* threads.update({ id: second.threadId, status: "limited" })
+      expect((yield* send).text).toContain("waits for the user")
+      yield* threads.update({ id: second.threadId, status: "running", startsItself: true })
+      expect((yield* send).text).toContain("waits for the user")
+      expect(yield* threads.get(second.threadId)).toMatchObject({ lastStop: { askedBy: "user" }, queue: [] })
+
+      yield* threads.update({ id: second.threadId, status: "idle" })
+      yield* turn("idle")
+      yield* runner.send(second.threadId, "Wait", [])
+      const stopsMeanwhile = vi
+        .spyOn(runner, "steerWhen")
+        .mockImplementationOnce(() =>
+          threads
+            .askStop(second.threadId, "user")
+            .pipe(
+              Effect.andThen(
+                Effect.fail(new AgentError({ provider: "hinacode", message: "A turn is running", threadBusy: true })),
+              ),
+            ),
+        )
+      const queued = vi.spyOn(runner, "queue")
+      expect((yield* send).isError).toBe(true)
+      expect(queued).toHaveBeenCalledOnce()
+      expect(yield* threads.get(second.threadId)).toMatchObject({
+        status: "running",
+        lastStop: { askedBy: "user" },
+        queue: [],
+      })
+      stopsMeanwhile.mockRestore()
+      queued.mockRestore()
+      yield* interruptTurn(second.threadId)
+    }),
+  )
 
   const projectNames = Projects.Projects.use(({ list }) => list).pipe(
     Effect.map((all) => all.filter(({ kind }) => kind === "bot").map(({ name }) => name)),
@@ -2609,7 +2959,9 @@ layer(testLayer)("bot workers", (it) => {
       yield* answerAs(request.id, "allow")
       const result = yield* Fiber.join(call)
       expect(result.isError).toBe(false)
-      expect(JSON.parse(result.text)).toMatchObject({ id: bot.projectId, folders: [{ id: first }, { id: added }] })
+      const { id, folders } = JSON.parse(result.text)
+      expect(id).toBe(bot.projectId)
+      expect(folders.map((folder: { id: string }) => folder.id).toSorted()).toEqual([first, added].toSorted())
       expect(yield* linkedTo(bot.projectId)).toEqual([first, added].toSorted())
       expect(pushes).toContainEqual({ type: "projects.changed" })
 
@@ -2919,20 +3271,103 @@ layer(testLayer)("bot workers", (it) => {
     }),
   )
 
+  it.effect("a project starts an interrupted thread again only when it is its own, or the user asks", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { b } = yield* Seeded
+      const [bot, other] = [yield* seedBot, yield* seedBot]
+      const { projectId } = yield* threads.get(b)
+      const cut = (ownerProjectId: string) =>
+        Effect.gen(function* () {
+          const { id } = yield* threads.create({
+            projectId,
+            title: "Cut by a restart",
+            provider: "claude",
+            model: "test",
+            createdBy: `thread:${bot.threadId}`,
+            ownerProjectId,
+          })
+          yield* threads.update({ id, status: "running" })
+          yield* threads.update({ id, status: "interrupted" })
+          return id
+        })
+      const foreign = yield* cut(other.projectId)
+      const send = { threadId: foreign, prompt: "Go on" }
+      for (const refused of [
+        yield* callFrom(bot.threadId, "send_to_thread", send),
+        yield* callFrom(bot.threadId, "manage_thread", { threadId: foreign, action: "continue" }),
+      ])
+        expect(refused.text).toContain("not one of this project's threads")
+      expect((yield* threads.get(foreign)).status).toBe("interrupted")
+      yield* userWrites(bot.threadId)
+      expect((yield* callFrom(bot.threadId, "send_to_thread", { ...send, userAsked: true })).isError).toBe(false)
+      const own = yield* cut(bot.projectId)
+      expect((yield* callFrom(bot.threadId, "send_to_thread", { threadId: own, prompt: "Go on" })).isError).toBe(false)
+    }),
+  )
+
   it.effect("reads and writes project notes strictly inside the project home", () =>
     Effect.gen(function* () {
       const { b } = yield* Seeded
       const bot = yield* seedBot
 
+      const releaseContent = "# Release notes\n- Ship on Thursdays.\n"
       const written = yield* callFrom(bot.threadId, "write_project_note", {
         path: "memory/release.md",
-        content: "# Release notes\n- Ship on Thursdays.\n",
+        content: releaseContent,
       })
       expect(written.isError).toBe(false)
+      expect(written.text).toBe(`Saved memory/release.md (${releaseContent.length} chars).`)
 
       const readBack = yield* callFrom(bot.threadId, "read_project_note", { path: "memory/release.md" })
       expect(readBack.isError).toBe(false)
       expect(readBack.text).toContain("Ship on Thursdays.")
+
+      const instructionsContent = "# Bot\nKeep answers brief.\n"
+      const writtenInstructions = yield* callFrom(bot.threadId, "write_project_note", {
+        path: "INSTRUCTIONS.md",
+        content: instructionsContent,
+      })
+      expect(writtenInstructions.isError).toBe(false)
+      expect(writtenInstructions.text).toBe(`Saved INSTRUCTIONS.md (${instructionsContent.length} chars).`)
+
+      const emptyMemory = yield* callFrom(bot.threadId, "write_project_note", {
+        path: "MEMORY.md",
+        content: "",
+      })
+      expect(emptyMemory.isError).toBe(false)
+      expect(emptyMemory.text).toBe(`Saved MEMORY.md (0 chars, 0/${MEMORY_LINE_CAP} lines).`)
+
+      const shortMemory = "# Memory\n- 2026-12-27: Open PRs as drafts.\n"
+      const writtenMemory = yield* callFrom(bot.threadId, "write_project_note", {
+        path: "MEMORY.md",
+        content: shortMemory,
+      })
+      expect(writtenMemory.isError).toBe(false)
+      expect(writtenMemory.text).toBe(`Saved MEMORY.md (${shortMemory.length} chars, 2/${MEMORY_LINE_CAP} lines).`)
+
+      const atCapMemory = Array.from({ length: MEMORY_LINE_CAP }, (_, index) => `- line ${index + 1}`).join("\n") + "\n"
+      const writtenAtCap = yield* callFrom(bot.threadId, "write_project_note", {
+        path: "MEMORY.md",
+        content: atCapMemory,
+      })
+      expect(writtenAtCap.isError).toBe(false)
+      expect(writtenAtCap.text).toBe(
+        `Saved MEMORY.md (${atCapMemory.length} chars, ${MEMORY_LINE_CAP}/${MEMORY_LINE_CAP} lines).`,
+      )
+
+      const overCapMemory =
+        Array.from({ length: MEMORY_LINE_CAP + 1 }, (_, index) => `- line ${index + 1}`).join("\n") + "\n"
+      const writtenOverCap = yield* callFrom(bot.threadId, "write_project_note", {
+        path: "MEMORY.md",
+        content: overCapMemory,
+      })
+      expect(writtenOverCap.isError).toBe(false)
+      expect(writtenOverCap.text).toContain(
+        `Saved MEMORY.md (${overCapMemory.length} chars, ${MEMORY_LINE_CAP + 1}/${MEMORY_LINE_CAP} lines).`,
+      )
+      expect(writtenOverCap.text).toContain("Warning:")
+      expect(writtenOverCap.text).toContain("truncated in prompts")
 
       const traversal = yield* callFrom(bot.threadId, "write_project_note", {
         path: "../escape.md",
@@ -2988,7 +3423,7 @@ layer(testLayer)("bot workers", (it) => {
         project: (yield* threads.get(b)).projectId,
       })
       const worker = createdThreadId(created.text)!
-      yield* (yield* AgentRunner).interrupt(worker)
+      yield* (yield* AgentRunner).interrupt(worker, `thread:${first.threadId}`)
 
       const { threads: listed } = threadList((yield* callFrom(later, "list_threads")).text)
       expect(listed.some((thread) => thread.id === worker)).toBe(true)

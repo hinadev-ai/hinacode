@@ -142,6 +142,23 @@ const wakesFor = (threadId: string) => wakes.filter((wake) => wake.threadId === 
 
 describe("PullRequestWatcher", () => {
   layer(testLayer)((it) => {
+    it.effect("keeps the news of a thread the user stopped until its next turn", () =>
+      Effect.gen(function* () {
+        const threads = yield* Threads
+        const { threadId, url } = yield* watchedThread("stopped-by-user", (u) => detailFor(u), "running")
+        yield* sweep
+        yield* threads.askStop(threadId, "user")
+        yield* threads.update({ id: threadId, status: "idle" })
+        details.set(url, failing(url))
+        yield* sweep
+        expect(wakesFor(threadId)).toStrictEqual([])
+        yield* threads.update({ id: threadId, status: "running" })
+        yield* threads.update({ id: threadId, status: "idle" })
+        yield* sweep
+        expect(wakesFor(threadId)).toHaveLength(1)
+      }),
+    )
+
     it.effect("wakes the thread once when a check fails, then stays quiet", () =>
       Effect.gen(function* () {
         const { threadId, url } = yield* watchedThread("failing", (u) => detailFor(u))

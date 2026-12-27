@@ -161,8 +161,11 @@ describe("where a new thread runs", () => {
     withPlacement({ placement: "auto" }, (placement, world) =>
       Effect.gen(function* () {
         world.available = LOW
-        expect(yield* placement.decide("notes")).toEqual({ on: "here", lowMemory: LOW })
-        expect(yield* placement.decide("bot")).toEqual({ on: "here", lowMemory: LOW })
+        expect(yield* placement.decide("notes")).toEqual({
+          on: "here",
+          lowMemory: { availableBytes: LOW, shortage: 1 },
+        })
+        expect(yield* placement.decide("bot")).toEqual({ on: "here", lowMemory: { availableBytes: LOW, shortage: 1 } })
       }),
     ),
   )
@@ -193,8 +196,11 @@ describe("where a new thread runs", () => {
         expect(yield* placement.decide("app", undefined, "bot-default")).toEqual(HERE)
         expect(yield* placement.decide("notes", undefined, "bot-cloud")).toEqual(HERE)
         world.available = 3 * GIB
-        expect(yield* placement.lowMemoryAtSend({ ...draft, ownerProjectId: "bot-cloud" })).toBe(3 * GIB)
-        expect(yield* placement.lowMemoryHere("bot-cloud")).toBe(3 * GIB)
+        expect(yield* placement.lowMemoryAtSend({ ...draft, ownerProjectId: "bot-cloud" })).toEqual({
+          availableBytes: 3 * GIB,
+          shortage: 1,
+        })
+        expect(yield* placement.lowMemoryHere("bot-cloud")).toEqual({ availableBytes: 3 * GIB, shortage: 1 })
         expect(yield* placement.lowMemoryAtSend({ ...draft, ownerProjectId: "bot-local" })).toBeNull()
         expect(yield* placement.lowMemoryHere("bot-local")).toBeNull()
       }),
@@ -287,12 +293,13 @@ describe("a draft that is about to start", () => {
     ),
   )
 
-  it.effect("stays when there is memory, and is then let through", () =>
+  it.effect("stays when there is memory, and warns only if it is short when the draft starts", () =>
     withPlacement({ placement: "auto" }, (placement, world) =>
       Effect.gen(function* () {
         expect((yield* place(placement)).thread.id).toBe(draft.id)
-        world.available = 0
         expect(yield* placement.lowMemoryAtSend(draft)).toBeNull()
+        world.available = LOW
+        expect(yield* placement.lowMemoryAtSend(draft)).toEqual({ availableBytes: LOW, shortage: 1 })
       }),
     ),
   )
@@ -328,22 +335,36 @@ describe("a draft that is about to start", () => {
           expect(yield* placement.lowMemoryAtSend(draft)).toBeNull()
           expect(yield* placement.lowMemoryHere()).toBeNull()
           world.available = LOW
-          expect(yield* placement.lowMemoryAtSend(draft)).toBe(LOW)
-          expect(yield* placement.lowMemoryHere()).toBe(LOW)
+          expect(yield* placement.lowMemoryAtSend(draft)).toEqual({ availableBytes: LOW, shortage: 1 })
+          expect(yield* placement.lowMemoryHere()).toEqual({ availableBytes: LOW, shortage: 1 })
         }),
       ),
     ),
   )
 
-  it.effect("keeps the warning of a draft that could not move until it is sent", () =>
+  it.effect("counts a new shortage only after memory was enough again", () =>
+    withPlacement({ placement: "auto" }, (placement, world) =>
+      Effect.gen(function* () {
+        const shortages: Array<number | undefined> = []
+        for (const available of [LOW, 0, 20 * GIB, LOW, LOW]) {
+          world.available = available
+          shortages.push((yield* placement.lowMemoryHere())?.shortage)
+        }
+        expect(shortages).toEqual([1, 1, undefined, 2, 2])
+      }),
+    ),
+  )
+
+  it.effect("keeps the user's choice of this machine until the draft is placed another way", () =>
     withPlacement({ placement: "auto" }, (placement, world) =>
       Effect.gen(function* () {
         world.available = LOW
         world.draft = { ...draft, projectId: "notes" }
-        expect((yield* place(placement)).thread.id).toBe(draft.id)
-        world.available = 20 * GIB
-        expect(yield* placement.lowMemoryAtSend(draft)).toBe(LOW)
+        yield* placement.place({ threadId: draft.id, attachments: [], runOn: "here" })
         expect(yield* placement.lowMemoryAtSend(draft)).toBeNull()
+        expect(yield* placement.lowMemoryAtSend(draft)).toBeNull()
+        yield* place(placement)
+        expect(yield* placement.lowMemoryAtSend(draft)).toEqual({ availableBytes: LOW, shortage: 1 })
       }),
     ),
   )

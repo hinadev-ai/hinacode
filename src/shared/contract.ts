@@ -497,6 +497,7 @@ export const RpcMethods = {
       linearReview: Schema.optional(Schema.Boolean),
       actions: Schema.optional(Schema.Array(ProjectAction)),
       folderIds: Schema.optional(Schema.Array(Schema.String)),
+      seenFolderIds: Schema.optional(Schema.Array(Schema.String)),
       paused: Schema.optional(Schema.Boolean),
       peerMessages: Schema.optional(Schema.Boolean),
       placement: Schema.optional(Schema.NullOr(ProjectPlacement)),
@@ -554,7 +555,7 @@ export const RpcMethods = {
     Schema.Void,
   ),
   "threads.resumeAtReset": rpc(Schema.Struct({ id: Schema.String, enabled: Schema.Boolean }), Thread),
-  "threads.continue": rpc(Schema.Struct({ threadId: Schema.String }), Schema.Void),
+  "threads.continue": rpc(Schema.Struct({ threadId: Schema.String, by: Schema.optional(Schema.String) }), Schema.Void),
   "threads.switchAccount": rpc(
     Schema.Struct({
       id: Schema.String,
@@ -1013,6 +1014,7 @@ export const RpcMethods = {
       text: Schema.String,
       attachments: Schema.optional(Schema.Array(Attachment)),
       by: Schema.optional(Schema.String),
+      queuedId: Schema.optional(Schema.String),
     }),
     Schema.Void,
   ),

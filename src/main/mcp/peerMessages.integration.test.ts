@@ -94,8 +94,8 @@ const start = () => {
   )
   const run = runtime.runPromise
 
-  const rpc = async <M extends RpcMethod>(method: M, payload: RpcRequestEncoded<M>) => {
-    const reply = await run(dispatch({ method, payload }, null))
+  const rpc = async <M extends RpcMethod>(method: M, payload: RpcRequestEncoded<M>, byUser = true) => {
+    const reply = await run(dispatch({ method, payload }, null, byUser))
     if ("error" in reply) throw new Error(reply.error.message)
     return reply.result
   }
@@ -510,9 +510,10 @@ test("no tool changes the setting", async () => {
 const LIMIT_REACHED = expect.stringContaining("without one from the user")
 
 test("the user's answer on a question card or a scheduled message opens the limit again, an agent's does not", async () => {
-  const { project, rpc, send, useUp } = app()
+  const { project, rpc, run, send, useUp } = app()
   const shop = await project("Shop", true)
   const billing = await project("Billing", true)
+  const wroteAt = () => run(Messages.use((messages) => messages.userWroteAt(shop.chat)))
   await rpc("threads.send", { threadId: shop.chat, prompt: "Ask" })
   await expect.poll(() => held.has(shop.chat)).toBe(true)
   const answer = { requestId: `question-${shop.chat}`, answers: { q: ["Yes"] } }
@@ -520,13 +521,24 @@ test("the user's answer on a question card or a scheduled message opens the limi
   await useUp(shop, billing)
   await rpc("questions.respond", { ...answer, by: `thread:${billing.chat}` })
   await rpc("questions.respond", { ...answer, answers: {} })
+  const beforeAnswer = await wroteAt()
   expect(await send(shop.chat, billing, "Hi")).toMatchObject({ isError: true, text: LIMIT_REACHED })
   await rpc("questions.respond", answer)
+  expect(await wroteAt()).toBeGreaterThan(beforeAnswer!)
   expect((await send(shop.chat, billing, "Hi")).isError).toBe(false)
 
   await useUp(shop, billing)
   await rpc("threads.schedule", { threadId: billing.chat, text: "Later", sendAt: "2999-01-01T00:00:00.000Z" })
   expect((await send(shop.chat, billing, "Hi")).isError).toBe(false)
+})
+
+test("an answer without the user's mark does not count as the user writing", async () => {
+  const { project, rpc, run } = app()
+  const shop = await project("Shop", false)
+  await rpc("threads.send", { threadId: shop.chat, prompt: "Ask" }, false)
+  await expect.poll(() => held.has(shop.chat)).toBe(true)
+  await rpc("questions.respond", { requestId: `question-${shop.chat}`, answers: { q: ["Yes"] } }, false)
+  expect(await run(Messages.use((messages) => messages.userWroteAt(shop.chat)))).toBeNull()
 })
 
 test("a message an agent sends from a paired machine does not open the limit", async () => {

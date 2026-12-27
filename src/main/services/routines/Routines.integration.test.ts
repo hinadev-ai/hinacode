@@ -10,6 +10,7 @@ import { Cron, Effect, Layer, Stream } from "effect"
 import { SqlClient } from "effect/sql"
 import type { AgentEvent } from "../../../shared/agent.ts"
 import type { PushEvent } from "../../../shared/contract.ts"
+import { lowMemoryOf } from "../../../shared/turns.ts"
 import { ClaudeProvider } from "../../agents/claude/index.ts"
 import { CodexProvider } from "../../agents/codex/index.ts"
 import { MagpieProvider } from "../../agents/magpie/index.ts"
@@ -42,7 +43,7 @@ import * as Terminals from "../Terminals.ts"
 import * as ThreadNaming from "../ThreadNaming.ts"
 import * as Threads from "../Threads.ts"
 import * as Worktrees from "../Worktrees.ts"
-import { Placement } from "../sandboxes/Placement.ts"
+import { type LowMemory, Placement } from "../sandboxes/Placement.ts"
 import { MAX_ROUTINES, Routines, layer as routinesLayer, WEBHOOK_SECRET } from "./Routines.ts"
 
 const provider = (id: AgentProvider["id"]): AgentProvider => ({
@@ -96,7 +97,8 @@ interface Harness {
   readonly jobs: Map<string, Job>
 }
 
-let lowMemory: number | null = null
+let lowMemory: LowMemory | null = null
+const shortage = (which: number): LowMemory => ({ availableBytes: 3 * 1024 ** 3, shortage: which })
 
 const makeLayer = ({ pushes, jobs }: Harness, port: number) => {
   const dataDir = mkdtempSync(join(tmpdir(), "kk-routines-"))
@@ -219,6 +221,25 @@ const finished = (threadId: string | null) =>
     `.pipe(Effect.repeat({ until: ([row]) => (row?.count ?? 0) > 0 }))
     return yield* settled(threadId)
   })
+
+const runToEnd = (routineId: string) =>
+  Effect.gen(function* () {
+    const { id, threadId } = yield* Routines.use((routines) => routines.run(routineId, "manual", null))
+    const { list } = yield* Messages.Messages
+    return yield* Effect.gen(function* () {
+      const run = (yield* runsOf(routineId)).find((each) => each.id === id)!
+      const ended = (yield* list(threadId!)).some((message) => message.id === id)
+      return { ...run, isOver: run.status === "failed" || ended }
+    }).pipe(
+      Effect.repeat({ until: ({ isOver }) => isOver }),
+      Effect.tap(() => settled(threadId)),
+    )
+  })
+
+const warningsIn = (threadId: string | null) =>
+  Messages.Messages.use((messages) => messages.list(threadId!)).pipe(
+    Effect.map((list) => list.flatMap((message) => lowMemoryOf(message) ?? [])),
+  )
 
 const settledAt = (id: string) =>
   Threads.Threads.use((threads) => threads.get(id)).pipe(Effect.map((thread) => thread.settledAt))
@@ -357,8 +378,8 @@ describe("routine scheduling", () => {
     withApp(({ projectId, jobs }) =>
       Effect.gen(function* () {
         const routine = yield* createRoutine(projectId)
-        lowMemory = 3 * 1024 ** 3
-        yield* fireDueSlot(jobs, routine.id).pipe(Effect.ensuring(Effect.sync(() => (lowMemory = null))))
+        lowMemory = shortage(1)
+        yield* fireDueSlot(jobs, routine.id)
         const [run] = yield* runsOf(routine.id)
         expect(run).toMatchObject({ status: "started", error: null })
         const runner = yield* AgentRunner.AgentRunner
@@ -372,7 +393,47 @@ describe("routine scheduling", () => {
             lowMemory: { availableBytes: 3 * 1024 ** 3 },
           },
         ])
-      }),
+      }).pipe(Effect.ensuring(Effect.sync(() => (lowMemory = null)))),
+    ),
+  )
+
+  it.effect("warns once per shortage in a project's conversation", () =>
+    withApp(({ projectId }) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`UPDATE project SET kind = 'bot' WHERE id = ${projectId}`
+        const routine = yield* createRoutine(projectId, { schedule: null })
+        const run = runToEnd(routine.id)
+        lowMemory = shortage(1)
+        const { threadId } = yield* run
+        yield* run
+        expect(yield* warningsIn(threadId)).toHaveLength(1)
+        lowMemory = null
+        yield* run
+        lowMemory = shortage(2)
+        yield* run
+        yield* run
+        expect(yield* warningsIn(threadId)).toHaveLength(2)
+      }).pipe(Effect.ensuring(Effect.sync(() => (lowMemory = null)))),
+    ),
+  )
+
+  it.effect("drops the warning of a run that did not start", () =>
+    withApp(({ projectId }) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`UPDATE project SET kind = 'bot' WHERE id = ${projectId}`
+        const routine = yield* createRoutine(projectId, { schedule: null })
+        const { threadId } = yield* runToEnd(routine.id)
+        lowMemory = shortage(1)
+        yield* sql`UPDATE project SET root_path = '/nowhere' WHERE id = ${projectId}`
+        expect(yield* runToEnd(routine.id)).toMatchObject({ status: "failed" })
+        yield* sql`UPDATE project SET root_path = ${repo} WHERE id = ${projectId}`
+        lowMemory = null
+        yield* AgentRunner.AgentRunner.use((runner) => runner.send(threadId!, "Later", []))
+        yield* settled(threadId)
+        expect(yield* warningsIn(threadId)).toEqual([])
+      }).pipe(Effect.ensuring(Effect.sync(() => (lowMemory = null)))),
     ),
   )
 

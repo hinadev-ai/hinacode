@@ -67,7 +67,7 @@ export interface SessionHistory {
 
 export const LISTED_SESSIONS = 50
 
-export type SessionInput = Omit<RunTurnInput, "prompt" | "attachments" | "onOpen">
+export type SessionInput = Omit<RunTurnInput, "prompt" | "attachments" | "onOpen" | "onWithdrawn">
 
 export interface AgentProvider {
   readonly id: ProviderId
@@ -102,6 +102,7 @@ export interface AgentProvider {
     text: string,
     attachments: ReadonlyArray<Attachment>,
     priority: SteerPriority,
+    onWithdrawn?: Effect.Effect<void>,
   ) => Effect.Effect<boolean, AgentError>
   readonly interrupt: (threadId: string) => Effect.Effect<void>
   readonly closeSession?: (threadId: string, home: AccountHome | null) => Effect.Effect<void, AgentError>

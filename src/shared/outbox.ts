@@ -9,6 +9,7 @@ import {
 } from "./domain.ts"
 import { accessToSend } from "./accessChanges.ts"
 import { pressedStop, stoppedSince } from "./threadLifecycle.ts"
+import { userMessageIdAt } from "./userMessageId.ts"
 
 export const OUTBOX_MAX_FILE_BYTES = 10 * 1024 * 1024
 const MIN_RETRY_MS = 1_000
@@ -81,6 +82,7 @@ export interface OutboxOptions {
   ) => Promise<RpcResponse<M>>
   readonly isReachable: (machine: string) => boolean
   readonly newId: () => string
+  readonly now: () => number
   readonly describeError: (cause: unknown) => string
   readonly onChange: (messages: ReadonlyArray<OutboxMessage>, sending: ReadonlySet<string>) => void
 }
@@ -187,7 +189,11 @@ export class Outbox {
   async enqueue(message: NewOutboxMessage) {
     const bytes = message.files.reduce((sum, { dataUrl }) => sum + fileBytes(dataUrl), 0)
     if (bytes > OUTBOX_MAX_FILE_BYTES) throw new OutboxFilesTooLargeError()
-    await this.options.store.add({ ...message, id: this.options.newId(), status: { type: "waiting" } })
+    await this.options.store.add({
+      ...message,
+      id: userMessageIdAt(this.options.now(), this.options.newId()),
+      status: { type: "waiting" },
+    })
     await this.refresh().catch((cause: unknown) => console.error("Could not read waiting messages", cause))
     this.drain(message)
   }
@@ -404,7 +410,7 @@ export class Outbox {
         if (thread.status === "archived") return failed("archived")
         if (message.seen !== null && seenOf(thread) === null) return failed("reset")
       }
-      if (stoppedSince(thread, message.stop)) return failed("stopped")
+      if (!isThreadBusy(thread.status) && stoppedSince(thread, message.stop)) return failed("stopped")
       if (isWiderAccess(thread.accessMode, message.access)) return failed("access")
       for (const source of message.files)
         attachments.push(await call(machine, "attachments.stage", { threadId, source }, threadId))

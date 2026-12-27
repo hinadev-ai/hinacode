@@ -73,6 +73,7 @@ export const outbox = new Outbox({
   call,
   isReachable: isMachineReachable,
   newId: () => crypto.randomUUID(),
+  now: Date.now,
   describeError: errorMessage,
   onChange: (messages, sending) => {
     const before = new Set(

@@ -56,6 +56,12 @@ const pullRequestsRoute = createRoute({
     typeof search.url === "string" ? { url: search.url } : {},
 })
 
+const projectsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/projects",
+  component: lazyRouteComponent(() => import("./components/bots/ProjectsPage.tsx"), "ProjectsPage"),
+})
+
 const LOCATION_KEY = "hinacode.location"
 const REMOVED_BOTS_PAGE = "/bots"
 
@@ -65,7 +71,7 @@ const lastLocation = () => {
 }
 
 export const router = createRouter({
-  routeTree: rootRoute.addChildren([homeRoute, threadRoute, settingsRoute, pullRequestsRoute]),
+  routeTree: rootRoute.addChildren([homeRoute, threadRoute, settingsRoute, pullRequestsRoute, projectsRoute]),
   history: createMemoryHistory({
     initialEntries: [threadWindowId === null ? lastLocation() : threadWindowEntry(threadWindowId)],
   }),

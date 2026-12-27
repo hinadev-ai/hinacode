@@ -93,6 +93,7 @@ const makeServer = ({ old = false } = {}) => {
 }
 
 let nextId = 0
+const clock = { now: 0 }
 
 const client = (server: ReturnType<typeof makeServer>, { store }: ReturnType<typeof disk>) => {
   let messages: ReadonlyArray<OutboxMessage> = []
@@ -103,6 +104,7 @@ const client = (server: ReturnType<typeof makeServer>, { store }: ReturnType<typ
     isReachable: () => server.state.online,
     describeError: (cause) => (cause as Error).message,
     newId: () => `m-${++nextId}`,
+    now: () => clock.now,
     onChange: (next, active) => {
       messages = next
       sending = active
@@ -145,6 +147,19 @@ afterEach(() => {
 })
 
 describe("sending once", () => {
+  it("sends the time a message was written in its id, however late it goes out", async () => {
+    clock.now = 5_000
+    const server = makeServer()
+    const app = client(server, disk())
+    server.state.online = false
+    await app.outbox.enqueue(write("one"))
+    clock.now = 90_000
+    server.state.online = true
+    await app.outbox.wake("laptop")
+    await settle()
+    expect(server.accepted[0]!.id).toMatch(/^user-0000000005000-m-/)
+  })
+
   it("keeps the id through a drop before the server accepts, and sends after reconnecting", async () => {
     const server = makeServer()
     const app = client(server, disk())

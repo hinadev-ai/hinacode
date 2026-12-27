@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs"
 import { createServer, request as httpRequest, type Server } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from "vitest"
 import { WebSocket } from "ws"
 import { type AgentEvent, unlistedModel } from "../../shared/agent.ts"
 import { defaultSettings } from "../../shared/domain.ts"
+import { lowMemoryOf } from "../../shared/turns.ts"
 import { ClaudeProvider } from "../agents/claude/index.ts"
 import { CodexProvider } from "../agents/codex/index.ts"
 import { MagpieProvider } from "../agents/magpie/index.ts"
@@ -25,6 +26,7 @@ import { seedThread } from "../db/testing.ts"
 import { RemoteAccess } from "../remote/access.ts"
 import { CREDENTIAL_SECRET } from "../remote/relay.ts"
 import { unusedLoopbackPort } from "../remote/testing.ts"
+import { AgentRunner } from "../services/AgentRunner.ts"
 import { Secrets } from "../services/Secrets.ts"
 import { Settings } from "../services/Settings.ts"
 import { Threads } from "../services/Threads.ts"
@@ -40,6 +42,13 @@ vi.mock("electron", () => ({
   shell: { showItemInFolder: () => undefined },
   safeStorage: { isEncryptionAvailable: () => false },
 }))
+
+const memory = vi.hoisted(() => ({ available: 64 * 1024 ** 3 }))
+
+vi.mock("../services/sandboxes/memory.ts", async () => {
+  const { Effect } = await import("effect")
+  return { readAvailableMemory: Effect.sync(() => memory.available) }
+})
 
 const HOSTNAME = "desk.relay.example"
 const ISSUER = `https://${HOSTNAME}`
@@ -102,6 +111,7 @@ const providers = Layer.mergeAll(
   Layer.succeed(GrokProvider, replyingProvider("grok")),
 )
 
+const AGENT = { provider: "claude", model: "claude-model" }
 const HOST_CREDENTIAL = "host-credential"
 const OWNER_CODE = "owner-signed-in"
 const fakeRelay = { url: "", challenges: [] as Array<string> }
@@ -525,6 +535,28 @@ describe("app server", () => {
           model: "gpt-default",
         })
       })
+    }))
+
+  test("send_to_thread warns about low memory in a thread whose first start failed", () =>
+    withApp(async (app) => {
+      const { projectId } = await app.runtime.runPromise(seedThread({ rootPath: app.repo }))
+      await app.runtime.runPromise(Settings.use((settings) => settings.set({ sandboxes: { placement: "auto" } })))
+      const token = await connect(app)
+      memory.available = 3 * 1024 ** 3
+      await withMcp(app, token, async (client) => {
+        renameSync(app.repo, `${app.repo}-away`)
+        const failed = await call(client, "create_thread", { projectId, title: "Failing", prompt: "Go", ...AGENT })
+        expect(failed.text).toContain("could not start its first turn")
+        const threadId = /thread (\S+)/.exec(failed.text)![1]!
+        renameSync(`${app.repo}-away`, app.repo)
+
+        for (const prompt of ["Go", "Go on"]) {
+          expect((await call(client, "send_to_thread", { threadId, prompt })).isError).toBe(false)
+          await call(client, "wait_for_thread", { threadId })
+        }
+        const { messages } = await app.runtime.runPromise(AgentRunner.use((runner) => runner.transcript(threadId)))
+        expect(messages.flatMap((message) => lowMemoryOf(message) ?? [])).toEqual([{ availableBytes: 3 * 1024 ** 3 }])
+      }).finally(() => (memory.available = 64 * 1024 ** 3))
     }))
 
   test("asking to connect before choosing the app in HinaCode explains where to start", () =>

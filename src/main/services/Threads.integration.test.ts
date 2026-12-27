@@ -143,6 +143,7 @@ describe("Threads", () => {
       })
       const cut = yield* running
       const pressed = yield* running
+      yield* threads.askStop(pressed, "thread:early")
       yield* threads.askStop(pressed, "user")
       yield* threads.askStop(pressed, "thread:late")
 
@@ -173,6 +174,30 @@ describe("Threads", () => {
     }).pipe(Effect.provide(threadsLayer)),
   )
 
+  it.effect("an agent's Stop before a start does not replace the user's reset", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { threadId } = yield* seedThread({ rootPath: "/reset-before-start" })
+      yield* threads.stopBeforeStart(threadId, "reset")
+      yield* threads.stopBeforeStart(threadId, "thread:late")
+      expect((yield* threads.get(threadId)).lastStop).toMatchObject({ askedBy: "reset" })
+    }).pipe(Effect.provide(threadsLayer)),
+  )
+
+  it.effect("an agent's Stop before a start does not replace the user's", () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { threadId } = yield* seedThread({ rootPath: "/stop-before-start" })
+      yield* threads.stopBeforeStart(threadId, "thread:early")
+      expect((yield* threads.get(threadId)).lastStop).toMatchObject({ askedBy: "thread:early" })
+      yield* threads.stopBeforeStart(threadId, "user")
+      const pressed = (yield* threads.get(threadId)).lastStop
+      yield* threads.stopBeforeStart(threadId, "thread:late")
+      expect((yield* threads.get(threadId)).lastStop).toEqual(pressed)
+      expect(pressed).toMatchObject({ askedBy: "user" })
+    }).pipe(Effect.provide(threadsLayer)),
+  )
+
   it.effect("keeps a Stop that lands during another change to the thread", () =>
     Effect.gen(function* () {
       const threads = yield* Threads
@@ -189,7 +214,7 @@ describe("Threads", () => {
     }).pipe(Effect.provide(threadsLayer)),
   )
 
-  it.effect("archiving clears the reason and keeps the number", () =>
+  it.effect("archiving clears the reason and keeps the number, who pressed Stop and the failures", () =>
     Effect.gen(function* () {
       const threads = yield* Threads
       const { threadId } = yield* seedThread({ rootPath: "/archive-reason" })
@@ -201,7 +226,19 @@ describe("Threads", () => {
         seq: failed.lastStop?.seq,
         reason: null,
         askedBy: null,
+        failures: 1,
       })
+      expect((yield* threads.unarchive(threadId)).lastStop).toMatchObject({ reason: null, failures: 1 })
+      yield* threads.update({ id: threadId, status: "running" })
+      yield* threads.update({ id: threadId, status: "idle" })
+      yield* threads.archive(threadId)
+      expect((yield* threads.get(threadId)).lastStop?.failures).toBeUndefined()
+      yield* threads.unarchive(threadId)
+      yield* threads.update({ id: threadId, status: "running" })
+      yield* threads.askStop(threadId, "user")
+      yield* threads.update({ id: threadId, status: "idle" })
+      yield* threads.archive(threadId)
+      expect((yield* threads.unarchive(threadId)).lastStop).toMatchObject({ reason: null, askedBy: "user" })
     }).pipe(Effect.provide(threadsLayer)),
   )
 
@@ -215,7 +252,7 @@ describe("Threads", () => {
       const idle = yield* threads.adopt({ ...thread, id: randomUUID(), lastStop: failed })
       const reset = yield* threads.adopt({ ...thread, id: randomUUID(), status: "limited", lastStop: limited })
       expect(idle.lastStop).toEqual(failed)
-      expect(reset).toMatchObject({ status: "idle", lastStop: { seq: 8, reason: null, askedBy: null } })
+      expect(reset).toMatchObject({ status: "idle", lastStop: { seq: 8, reason: null, askedBy: "user" } })
     }).pipe(Effect.provide(threadsLayer)),
   )
 
@@ -586,6 +623,26 @@ describe("Threads", () => {
     }).pipe(Effect.provide(threadsLayer)),
   )
 
+  it.effect.each([
+    ["pinned", true],
+    ["not pinned", false],
+  ] as const)("a project that is %s stays so through a reset and a reopened chat", ([name, pinned]) =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const { projectId, threadId: old } = yield* seedThread({ rootPath: `/bot-pin-${name}`, kind: "bot" })
+      const options = { projectId, title: "Bot", provider: "claude", model: "claude-opus-5-5" } as const
+      yield* threads.update({ id: old, pinned: !pinned })
+      yield* threads.archive(old)
+      const draft = yield* threads.latestActiveOrDraft(options)
+      yield* threads.update({ id: draft.id, pinned })
+      const chat = yield* threads.promoteDraft(draft.id)
+      expect((yield* threads.reset(chat.id)).thread.pinnedAt).toBe(chat.pinnedAt)
+      expect(chat.pinnedAt !== null).toBe(pinned)
+
+      expect((yield* threads.unarchive(old)).pinnedAt).toBe(chat.pinnedAt)
+    }).pipe(Effect.provide(threadsLayer)),
+  )
+
   it.effect("reopening a bot's chat drops the empty chat a reset started", () =>
     Effect.gen(function* () {
       const threads = yield* Threads
@@ -738,7 +795,7 @@ describe("Threads", () => {
       yield* threads.update({ id: threadId, status: "running" })
       const failed = yield* threads.update({ id: threadId, status: "idle", stop: "failed" })
       const { thread, archived } = yield* threads.reset(threadId)
-      expect(thread.lastStop).toMatchObject({ seq: failed.lastStop!.seq, reason: null, askedBy: null })
+      expect(thread.lastStop).toStrictEqual({ seq: failed.lastStop!.seq, reason: null, askedBy: null })
       expect((yield* threads.get(threadId)).lastStop).toEqual(thread.lastStop)
       expect((yield* threads.get(archived!.id)).lastStop ?? null).toBeNull()
       yield* threads.update({ id: threadId, status: "running" })

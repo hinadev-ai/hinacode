@@ -494,6 +494,7 @@
   "search_ripgrep_missing": "Install ripgrep (rg) and restart HinaCode to search files",
   "palette_group_threads": "Threads",
   "palette_group_projects": "Projects and folders",
+  "palette_project": "Project",
   "palette_group_files": "Files",
   "palette_group_commands": "Commands",
   "palette_group_thread": "Thread",
@@ -541,6 +542,7 @@
   "settings_default_model": "Default model",
   "settings_models_unlisted": "{provider} did not list its models. Enter a model id instead.",
   "settings_models_failed": "Could not list {provider} models: {message}. Enter a model id instead.",
+  "settings_models_outdated": "{provider} v{current} may be missing new models. v{latest} is available.",
   "settings_auto_compact": "Auto-compact at",
   "settings_auto_compact_unit": "K tokens",
   "settings_auto_compact_default": "Agent default",
@@ -656,6 +658,13 @@
   "error_no_ssh_route": "No SSH connection to {name}. Turn on SSH there and connect both machines to the same network or Tailscale.",
   "error_ssh_user_unsupported": "The user name HinaCode runs as on {name} has characters SSH links do not support.",
   "error_no_ssh_key": "This machine has no SSH key. Create one with ssh-keygen, then try again.",
+  "error_boat_github_not_connected": "boat.dev has no GitHub connected, and this repository is private. Connect GitHub at boat.dev under Environment, or turn on “Send this machine's GitHub login” in Settings > Sandboxes.",
+  "error_boat_github_withheld": "This sandbox's boat environment passes no GitHub access, and this repository is private. Pick an environment that passes GitHub repositories and is not marked safe for third parties.",
+  "error_boat_no_env": "With No env on, the sandbox gets no GitHub access, and this repository is private. Turn off No env.",
+  "error_github_login_missing": "Cloud sandboxes use this machine's GitHub login, but gh is not installed or not signed in here. Install the GitHub CLI if it is missing, then run gh auth login in a terminal.",
+  "error_boat_repository_unreadable": "The sandbox has no GitHub access to this repository. Connect GitHub with access to it at boat.dev under Environment. If the environment sets a GH_TOKEN or the setup script signs in to GitHub, replace or remove that login.",
+  "error_github_login_unreadable": "This machine's GitHub login, which the sandbox uses, cannot read this repository. Run gh auth login in a terminal with an account that can.",
+  "error_instabox_repository_unreadable": "The sandbox has no GitHub login that can read this repository. Add a GH_TOKEN that can to your InstaBox secrets, and keep “Use my InstaBox secrets” on.",
   "error_machine_stopped": "{name} is stopped. Start it, then try again.",
   "error_agent": "The agent failed: {detail}",
   "error_command": "A command failed: {detail}",
@@ -1487,12 +1496,13 @@
   "update_failed": "Couldn't check for updates: {message}",
   "update_unsupported": "This build can't update itself.",
   "agent_update_title": "Update available: {agent} v{version}",
-  "agent_update_body": "Install the update now, or review the agent's settings.",
+  "agent_update_body": "New models may need this version.",
   "agent_update_settings": "Settings",
   "agent_update_install": "Update",
   "agent_update_installing": "Updating…",
   "agent_update_dismiss": "Dismiss",
   "agent_update_done": "{agent} updated to v{version}",
+  "agent_update_done_restart": "{agent} updated to v{version}. Restart HinaCode to use it.",
   "limits_used": "{percent}% used",
   "limits_session": "5-hour",
   "limits_weekly": "Weekly",
@@ -3953,6 +3963,8 @@
   "cloud_threads_placement_auto": "Cloud when memory is low",
   "cloud_threads_max_running": "Sandbox limit",
   "cloud_threads_snapshot": "Snapshot",
+  "cloud_threads_github_login": "Send this machine's GitHub login",
+  "cloud_threads_github_login_hint": "Used when boat.dev has no GitHub connected. Agents in the sandbox can then do everything your gh login can, in all your repositories.",
   "cloud_threads_always_stop": "Always stop after",
   "cloud_threads_out_of_range": "Enter a whole number from {minimum} to {maximum}.",
   "composer_placing": "Starting a cloud sandbox…",
@@ -4064,6 +4076,7 @@
   "bot_pause": "Pause project",
   "bot_resume": "Resume project",
   "bot_paused_badge": "Paused",
+  "bot_reports_held": "Reports on hold until you write",
   "bot_paused_hint": "Pauses automatic wakeups, scheduled routines, and peer messages until you resume.",
   "bot_pause_failed": "Could not update project state: {message}",
   "bot_settings_title": "Project settings",
@@ -4126,7 +4139,7 @@
   "project_icon_key": "Access",
   "project_icon_tools": "Tools",
   "bot_archive": "Archive project",
-  "bot_archive_hint": "Archived projects leave the sidebar, and their wake-ups and routines stop until you restore them.",
+  "bot_archive_hint": "Archived projects leave the Projects page and the sidebar, and their wake-ups and routines stop until you restore them.",
   "bot_archive_done": "Archived {project}",
   "bot_archive_failed": "Could not archive the project: {message}",
   "bot_archived_badge": "Archived",
@@ -4263,5 +4276,37 @@
   "sheet_tab_name_taken": "Another sheet has this name",
   "mobile_artifacts_sheet": "Sheet",
   "mobile_artifact_untitled_sheet": "Untitled spreadsheet",
-  "mobile_sheet_empty": "This spreadsheet is empty"
+  "mobile_sheet_empty": "This spreadsheet is empty",
+  "projects_page_command_open": "Open projects",
+  "projects_page_search_label": "Search projects",
+  "projects_page_search_placeholder": "Project or folder name",
+  "projects_page_search_close": "Close search",
+  "projects_page_sort_label": "Sort by",
+  "projects_page_sort_activity": "Recent activity",
+  "projects_page_sort_name": "Name",
+  "projects_page_empty": "No projects yet",
+  "projects_page_no_matches": "No matching projects",
+  "projects_page_no_folders": "No folders",
+  "projects_page_load_failed": "Could not load projects: {message}",
+  "projects_need_you": "A project needs you",
+  "projects_threads_waiting": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} thread needs you",
+        "countPlural=other": "{count} threads need you"
+      }
+    }
+  ],
+  "projects_threads_running": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} thread running",
+        "countPlural=other": "{count} threads running"
+      }
+    }
+  ]
 }

@@ -24,7 +24,7 @@ import { newThreadOptions, newThreadProvider } from "../services/newThread.ts"
 import { Projects } from "../services/Projects.ts"
 import { PullRequests } from "../services/PullRequests.ts"
 import { Search } from "../services/Search.ts"
-import { Placement } from "../services/sandboxes/Placement.ts"
+import { lowMemoryAtFirstTurn, Placement } from "../services/sandboxes/Placement.ts"
 import { Sandboxes } from "../services/sandboxes/Sandboxes.ts"
 import type { Settings } from "../services/Settings.ts"
 import { Threads } from "../services/Threads.ts"
@@ -124,7 +124,7 @@ const appToolsLayer = AppTools.toLayer(
     const search = yield* Search
     const peers = yield* Peers
     const { identity } = yield* RemoteAccess
-    const defaults = yield* Effect.context<Settings | AgentRunner>()
+    const defaults = yield* Effect.context<Settings | AgentRunner | Placement | Threads>()
     const placement = yield* Placement
     const sandboxes = yield* Sandboxes
 
@@ -274,9 +274,8 @@ const appToolsLayer = AppTools.toLayer(
           return `Created thread ${thread.id} "${thread.title}" on the cloud sandbox ${machine.name} and sent it the prompt.`
         }
         const thread = yield* threads.create({ projectId, ...chosen })
-        yield* runner.warnLowMemory(thread.id, place.lowMemory)
         yield* events.publish({ type: "thread.updated", thread })
-        yield* runner.send(thread.id, prompt, []).pipe(
+        yield* runner.send(thread.id, prompt, [], { lowMemory: Effect.succeed(place.lowMemory) }).pipe(
           Effect.mapError((error) => ({
             message: `Created thread ${thread.id} but could not start its first turn: ${error.message}`,
           })),
@@ -401,8 +400,9 @@ const appToolsLayer = AppTools.toLayer(
               ? threads.update(patch).pipe(Effect.tap((thread) => events.publish({ type: "thread.updated", thread })))
               : peers.ask("threads.update", patch)
           }
+          const lowMemory = yield* Effect.provide(lowMemoryAtFirstTurn(threadId), defaults)
           yield* here
-            ? runner.steer(threadId, prompt, [])
+            ? runner.steer(threadId, prompt, [], { lowMemory })
             : peers.ask("threads.steer", { threadId, text: prompt, by: `app:${yield* CallingApp}` })
           return isThreadBusy(target.status)
             ? `Steered the running turn of thread ${threadId}.`

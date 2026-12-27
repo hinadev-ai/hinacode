@@ -17,7 +17,7 @@ import { customAlphabet } from "nanoid"
 import { SqlClient, SqlSchema } from "effect/sql"
 import { ForkPoint, ProviderId } from "../../shared/agent.ts"
 import { UsageLimit } from "../../shared/limits.ts"
-import { clearStop, nextStop, stateOf, transitions } from "../../shared/threadLifecycle.ts"
+import { RESET, clearStop, nextStop, resetStop, stateOf, transitions } from "../../shared/threadLifecycle.ts"
 import {
   type AccessMode,
   authorThreadIdOf,
@@ -131,6 +131,7 @@ export interface UpdateThread {
   readonly accessMode?: AccessMode | undefined
   readonly status?: ThreadStatus | undefined
   readonly stop?: StopReason | undefined
+  readonly startsItself?: boolean | undefined
   readonly usageLimit?: UsageLimit | null | undefined
   readonly sortIndex?: number | undefined
   readonly pinned?: boolean | undefined
@@ -186,8 +187,10 @@ export class Threads extends Context.Service<
     readonly create: (
       input: CreateThread,
     ) => Effect.Effect<Thread, PersistenceError | NotFoundError | CommandError | WorktreesChangingError>
-    readonly askStop: (id: string, by: string) => Effect.Effect<void, PersistenceError>
-    readonly stopBeforeStart: (id: string, by: string) => Effect.Effect<void, PersistenceError>
+    readonly askStop: (id: string, by: string, pressedAt?: number) => Effect.Effect<void, PersistenceError>
+    readonly stopBeforeStart: (id: string, by: string, pressedAt?: number) => Effect.Effect<void, PersistenceError>
+    readonly liftStop: (id: string) => Effect.Effect<void, PersistenceError>
+    readonly forgetFailures: (id: string) => Effect.Effect<void, PersistenceError>
     readonly update: (input: UpdateThread) => Effect.Effect<Thread, PersistenceError | NotFoundError>
     readonly writes: Effect.Effect<Stream.Stream<Thread>, never, Scope.Scope>
     readonly fork: (
@@ -835,30 +838,72 @@ const make = Effect.gen(function* () {
 
   const encodeLastStop = (lastStop: LastStop | null | undefined) => (lastStop ? JSON.stringify(lastStop) : null)
 
-  const askStop = (id: string, by: string) =>
-    sql`
+  const askStop = (id: string, by: string, pressedAt?: number) =>
+    Effect.flatMap(
+      nowIso,
+      (now) => sql`
       UPDATE thread
-      SET last_stop = json_set(coalesce(last_stop, '{"seq":0,"reason":null,"askedBy":null}'), '$.askedBy', ${by})
-      WHERE id = ${id} AND status IN ('running', 'awaiting_approval') AND json_extract(last_stop, '$.askedBy') IS NULL
-    `.pipe(Effect.asVoid, Effect.mapError(persistence("threads.askStop")))
+      SET last_stop = json_set(coalesce(last_stop, '{"seq":0,"reason":null,"askedBy":null}'),
+        '$.askedBy', ${by},
+        '$.askedAt', max(coalesce(json_extract(last_stop, '$.seq'), 0) + 1,
+          coalesce(json_extract(last_stop, '$.askedAt'), 0) + 1, CAST(${pressedAt ?? Date.parse(now)} AS INTEGER)))
+      WHERE id = ${id} AND status IN ('running', 'awaiting_approval')
+        AND (json_extract(last_stop, '$.askedBy') IS NULL OR ${by} = 'user')
+    `,
+    ).pipe(Effect.asVoid, Effect.mapError(persistence("threads.askStop")))
 
-  const stopBeforeStart = (id: string, by: string) =>
-    sql`
+  const liftStop = (id: string) =>
+    Effect.gen(function* () {
+      const now = Date.parse(yield* nowIso)
+      const lifted = yield* sql`
+        UPDATE thread SET last_stop = json_set(json_remove(last_stop, '$.askedAt'), '$.askedBy', NULL, '$.seq', CASE
+          WHEN json_extract(last_stop, '$.reason') = 'waiting'
+          THEN max(json_extract(last_stop, '$.seq') + 1, CAST(${now} AS INTEGER))
+          ELSE json_extract(last_stop, '$.seq') END)
+        WHERE id = ${id} AND status != 'archived' AND json_extract(last_stop, '$.askedBy') IS NOT NULL
+        RETURNING id
+      `
+      if (lifted.length === 0) return
+      const thread = yield* get(id)
+      yield* events.publish({ type: "thread.updated", thread })
+      yield* PubSub.publish(written, thread)
+    }).pipe(
+      Effect.catchTag("NotFoundError", () => Effect.void),
+      Effect.mapError(persistence("threads.liftStop")),
+    )
+
+  const forgetFailures = (id: string) =>
+    sql`UPDATE thread SET last_stop = json_remove(last_stop, '$.failures') WHERE id = ${id}`.pipe(
+      Effect.asVoid,
+      Effect.mapError(persistence("threads.forgetFailures")),
+    )
+
+  const stopBeforeStart = (id: string, by: string, pressedAt?: number) =>
+    Effect.flatMap(
+      nowIso,
+      (now) => sql`
       UPDATE thread
-      SET last_stop = json_set(coalesce(last_stop, '{"seq":0,"reason":null,"askedBy":null}'), '$.askedBy', ${by})
+      SET last_stop = json_set(coalesce(last_stop, '{"seq":0,"reason":null,"askedBy":null}'),
+        '$.askedBy', ${by}, '$.askedAt', CAST(${pressedAt ?? Date.parse(now)} AS INTEGER)),
+        usage_limit = iif(json_extract(usage_limit, '$.reset.autoResume'),
+          json_set(usage_limit, '$.reset.autoResume', json('false')), usage_limit)
       WHERE id = ${id} AND status NOT IN ('running', 'awaiting_approval', 'archived')
-    `.pipe(Effect.asVoid, Effect.mapError(persistence("threads.stopBeforeStart")))
+        AND (coalesce(json_extract(last_stop, '$.askedBy'), '') NOT IN ('user', ${RESET}) OR ${by} = 'user')
+    `,
+    ).pipe(Effect.asVoid, Effect.mapError(persistence("threads.stopBeforeStart")))
 
   const resetInterrupted = Effect.gen(function* () {
     const now = Date.parse(yield* nowIso)
     yield* sql`
       UPDATE thread
       SET status = iif(json_extract(last_stop, '$.askedBy') IS NULL, 'interrupted', 'idle'), snoozed_until = NULL,
-          last_stop = json_object(
-            'seq', max(coalesce(json_extract(last_stop, '$.seq'), 0) + 1, CAST(${now} AS INTEGER)),
+          last_stop = json_patch(json_object(
+            'seq', max(coalesce(json_extract(last_stop, '$.seq'), 0) + 1,
+              coalesce(json_extract(last_stop, '$.askedAt'), 0), CAST(${now} AS INTEGER)),
             'reason', iif(json_extract(last_stop, '$.askedBy') IS NULL, 'interrupted', 'stopped'),
-            'askedBy', json_extract(last_stop, '$.askedBy')
-          )
+            'askedBy', json_extract(last_stop, '$.askedBy'),
+            'failures', coalesce(json_extract(last_stop, '$.failures'), 0) + (json_extract(last_stop, '$.askedBy') IS NULL)
+          ), json_object('askedAt', json_extract(last_stop, '$.askedAt')))
       WHERE status IN ('running', 'awaiting_approval')
     `
   }).pipe(Effect.mapError(persistence("threads.resetInterrupted")))
@@ -872,7 +917,11 @@ const make = Effect.gen(function* () {
       const arranges = onlyArranges(input)
       const settling = input.settled === true
       const reopening = input.settled === false
-      const lastStop = nextStop(current, { status: input.status ?? current.status, stop: input.stop }, Date.parse(now))
+      const lastStop = nextStop(
+        current,
+        { status: input.status ?? current.status, stop: input.stop, startsItself: input.startsItself },
+        Date.parse(now),
+      )
       const status = input.status ?? current.status
       const next: Thread = {
         ...current,
@@ -1263,7 +1312,7 @@ const make = Effect.gen(function* () {
               providerSessionId: null,
               forkedFrom: null,
               status: thread.status === "draft" ? "draft" : "idle",
-              lastStop: clearStop(thread.lastStop),
+              lastStop: resetStop(thread.lastStop),
               settledAt: null,
               usageLimit: null,
               turnEndedAt: null,
@@ -1364,14 +1413,16 @@ const make = Effect.gen(function* () {
         yield* terminals.closeThread(id)
         yield* sql`
           UPDATE thread SET status = 'archived', usage_limit = NULL, updated_at = ${yield* nowIso},
-            last_stop = json_set(last_stop, '$.reason', NULL, '$.askedBy', NULL)
+            last_stop = json_set(iif(json_extract(last_stop, '$.reason') = 'finished', json_remove(last_stop, '$.failures'), last_stop), '$.reason', NULL)
           WHERE id = ${id}
         `.pipe(Effect.mapError(persistence("threads.archive")))
         yield* detachChildren(id)
         yield* syncChatFolder(thread, false)
         yield* scratch.remove(id)
         yield* secrets.clearUnder(threadSecretPrefix(id))
-        return Option.some(yield* get(id))
+        const archived = yield* get(id)
+        yield* PubSub.publish(written, archived)
+        return Option.some(archived)
       }),
     )
 
@@ -1414,6 +1465,20 @@ const make = Effect.gen(function* () {
       }
     })
 
+  const carryPinFromCurrentBotChat = (thread: Thread) =>
+    sql`
+      UPDATE thread
+      SET pinned_at = (
+        SELECT pinned_at FROM thread
+        WHERE project_id = ${thread.projectId} AND id != ${thread.id} AND side_of IS NULL AND status != 'archived'
+        ORDER BY status = 'draft', created_at DESC LIMIT 1
+      )
+      WHERE id = ${thread.id} AND EXISTS (
+        SELECT 1 FROM thread
+        WHERE project_id = ${thread.projectId} AND id != ${thread.id} AND side_of IS NULL AND status != 'archived'
+      )
+    `.pipe(Effect.asVoid, Effect.mapError(persistence("threads.unarchive")))
+
   const discardBotDraft = (projectId: string) =>
     findDraft(projectId).pipe(
       Effect.mapError(persistence("threads.unarchive")),
@@ -1453,6 +1518,7 @@ const make = Effect.gen(function* () {
       const thread = yield* get(id)
       if (thread.status === "archived" && (yield* isBotChat(thread))) {
         yield* carrySecretsFromOtherBotChats(thread)
+        yield* carryPinFromCurrentBotChat(thread)
         yield* archiveOtherBotChats(thread)
         yield* discardBotDraft(thread.projectId)
       }
@@ -1552,6 +1618,8 @@ const make = Effect.gen(function* () {
     update,
     askStop,
     stopBeforeStart,
+    liftStop,
+    forgetFailures,
     writes: Effect.map(PubSub.subscribe(written), Stream.fromSubscription),
     fork,
     adopt,

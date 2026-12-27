@@ -266,6 +266,7 @@ test("two tabs with the same waiting message send it once", async () => {
     },
     isReachable: () => true,
     newId: () => crypto.randomUUID(),
+    now: () => 0,
     describeError: String,
     onChange: () => {},
   })

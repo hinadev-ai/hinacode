@@ -309,11 +309,11 @@ test("context links folders, runs routines and starts the VM", async () => {
   await page.getByRole("menuitem", { name: "web" }).click()
   await expect
     .poll(() => calls.find((call) => call.method === "projects.update")?.payload)
-    .toStrictEqual({ id: "Conductor", folderIds: ["web"] })
+    .toStrictEqual({ id: "Conductor", folderIds: ["web"], seenFolderIds: [] })
   await page.getByRole("button", { name: "Remove web" }).click()
   await expect
     .poll(() => calls.findLast((call) => call.method === "projects.update")?.payload)
-    .toStrictEqual({ id: "Conductor", folderIds: [] })
+    .toStrictEqual({ id: "Conductor", folderIds: [], seenFolderIds: ["web"] })
 
   await page.getByRole("button", { name: "Run Morning triage" }).click()
   await expect

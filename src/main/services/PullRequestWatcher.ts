@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
 import { Context, Effect, Layer, Schedule, Semaphore } from "effect"
+import { isStopped } from "../../shared/threadLifecycle.ts"
 import type { PullRequestLink, PullRequestWatch, Thread } from "../../shared/domain.ts"
 import { AgentRunner } from "./AgentRunner.ts"
 import { nowIso } from "./clock.ts"
@@ -34,7 +35,7 @@ const make = Effect.gen(function* () {
   const canDeliver = (link: PullRequestLink, generation: PullRequestWatch["generation"]) =>
     threads.get(link.threadId).pipe(
       Effect.flatMap((thread) =>
-        (thread.status === "idle" || thread.status === "running") && !isPutAway(thread)
+        (thread.status === "idle" || thread.status === "running") && !isStopped(thread) && !isPutAway(thread)
           ? stillCurrent(link.id, generation)
           : Effect.succeed(false),
       ),
@@ -111,7 +112,7 @@ const make = Effect.gen(function* () {
         return
       }
 
-      if (waitsOnUser(thread) && (events.length > 0 || news.forUser !== null)) {
+      if ((waitsOnUser(thread) || isStopped(thread)) && (events.length > 0 || news.forUser !== null)) {
         yield* record(link, watch, { failures: 0, lastPolledAt: now, ...(detail.checks === "passing" && { ci }) })
         return
       }

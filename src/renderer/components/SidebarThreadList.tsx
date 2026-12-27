@@ -138,9 +138,10 @@ interface SidebarThreadListProps {
   readonly reorderable: boolean
   readonly showProject?: boolean
   readonly showEmptyHint?: boolean
-  readonly newThreadButtonRef?: RefObject<HTMLButtonElement | null>
+  readonly focusWhenEmpty?: RefObject<HTMLElement | null>
   readonly className?: string
   readonly pageSize?: number
+  readonly renderRow?: (thread: Thread) => ReactNode
 }
 
 export const encodeThreadKey = (id: string, nested: boolean) => (nested ? `1:${id}` : `0:${id}`)
@@ -154,12 +155,13 @@ export function SidebarThreadList({
   reorderable,
   showProject = false,
   showEmptyHint = false,
-  newThreadButtonRef,
+  focusWhenEmpty,
   className = "",
   pageSize = Number.POSITIVE_INFINITY,
+  renderRow,
 }: SidebarThreadListProps) {
   const firstRowRef = useRef<HTMLAnchorElement>(null)
-  const focusAfterRemoval = () => firstRowRef.current ?? newThreadButtonRef?.current ?? null
+  const focusAfterRemoval = () => firstRowRef.current ?? focusWhenEmpty?.current ?? null
   const filtering = useUi((state) => state.sidebarQuery !== "")
   const [dragging, setDragging] = useState(false)
   const DROP_ANIMATION_MS = 300
@@ -216,8 +218,10 @@ export function SidebarThreadList({
             placements={shownItems.map((item) => ({ id: item.id, section: "" }))}
             still={filtering || dragging}
           >
-            {shownItems.map(({ id, nested, thread }, index) =>
-              thread !== undefined ? (
+            {shownItems.map(({ id, nested, thread }, index) => {
+              const row = thread && renderRow?.(thread)
+              if (row) return <SidebarRow key={id}>{row}</SidebarRow>
+              return thread !== undefined ? (
                 <ThreadRow
                   key={id}
                   thread={thread}
@@ -243,8 +247,8 @@ export function SidebarThreadList({
                   linkRef={index === 0 ? firstRowRef : undefined}
                   focusAfterRemoval={focusAfterRemoval}
                 />
-              ),
-            )}
+              )
+            })}
           </SidebarRowPresence>
         </ul>
       </DragDropProvider>
@@ -757,14 +761,22 @@ const useThreadBranch = (thread: Thread, worktree: Worktree | undefined) => {
   return worksInRoot ? root : (worktree?.branch ?? "")
 }
 
-export function StatusIndicator({ state }: { state: RowState }): ReactNode {
+export const rowStateLabel = (state: RowState) => statusIcons[state]?.label() ?? null
+
+export function StatusIndicator({
+  state,
+  label = rowStateLabel(state),
+}: {
+  state: RowState
+  label?: string | null
+}): ReactNode {
   const status = statusIcons[state]
-  if (!status) return null
-  const { label, Icon, className } = status
+  if (!status || label === null) return null
+  const { Icon, className } = status
   return (
-    <span title={label()} className={cn("relative flex shrink-0 items-center", className)}>
+    <span title={label} className={cn("relative flex shrink-0 items-center", className)}>
       <Icon aria-hidden className="size-3.5" />
-      <span className="sr-only">{label()}</span>
+      <span className="sr-only">{label}</span>
     </span>
   )
 }

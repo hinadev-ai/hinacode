@@ -10,7 +10,8 @@ import { compactMessage, previewTranscriptMessage, transcriptPage } from "../sha
 import { compactSubagentWork, previewSubagentWork } from "../shared/subagents.ts"
 import { currentTodos } from "../shared/todos.ts"
 import { isSwitchedOff, isWiderAccess } from "../shared/domain.ts"
-import { stoppedSince } from "../shared/threadLifecycle.ts"
+import { claimHolds, senderMayNotStart, stoppedSince } from "../shared/threadLifecycle.ts"
+import { isUserMessageId } from "../shared/userMessageId.ts"
 import type {
   NativeNotification,
   NotificationPermission,
@@ -49,9 +50,9 @@ import {
   ThreadStoppedError,
   UnknownRootError,
 } from "./services/errors.ts"
-import { Messages } from "./services/Messages.ts"
+import { Messages, userMessageId } from "./services/Messages.ts"
 import { ClientSettings } from "./services/ClientSettings.ts"
-import { Placement } from "./services/sandboxes/Placement.ts"
+import { lowMemoryAtFirstTurn, Placement } from "./services/sandboxes/Placement.ts"
 import { Sandboxes } from "./services/sandboxes/Sandboxes.ts"
 import { Environments } from "./services/Environments.ts"
 import { Events } from "./services/Events.ts"
@@ -230,12 +231,26 @@ const rememberWorkspaceMode = (threadId: string, mode: WorkspaceChoice["mode"]) 
       : Effect.void
   })
 
-const warnBeforeFirstTurn = (thread: Thread) =>
+const admit = (threadId: string, by: string | undefined) =>
   Effect.gen(function* () {
-    if (thread.sideOf !== null || (yield* Threads.use((threads) => threads.started(thread.id)))) return
-    const lowMemory = yield* Placement.use((placement) => placement.lowMemoryAtSend(thread))
-    yield* AgentRunner.use((runner) => runner.warnLowMemory(thread.id, lowMemory))
+    if (by === undefined) return
+    const thread = yield* Threads.use((threads) => threads.get(threadId))
+    if (senderMayNotStart(thread, by) !== null)
+      return yield* new AgentError({
+        provider: thread.provider,
+        message: "The user stopped this thread, or it keeps failing. Only the user can start it again.",
+      })
   })
+
+const allowTriesAgain = (threadId: string, by: string | undefined) =>
+  Effect.gen(function* () {
+    if (by !== undefined && !claimHolds(yield* Threads.use((threads) => threads.get(threadId)), by)) return
+    yield* PullRequests.use((pullRequests) => pullRequests.resetCi(threadId))
+    yield* Threads.use((threads) => threads.forgetFailures(threadId))
+  })
+
+const messageIdFrom = (by: string | undefined, byUser: boolean) =>
+  by === undefined && byUser ? userMessageId : Effect.succeed(undefined)
 
 const knownRoot = (root: string) =>
   Effect.gen(function* () {
@@ -265,10 +280,10 @@ const closeTerminals = (threadId: string) => Terminals.use((terminals) => termin
 const startGuideForHead = (detail: PullRequestDetail) =>
   codeHostOfUrl(detail.url) === "github" ? PullRequestGuides.use((guides) => guides.ensure(detail)) : Effect.void
 
-const userWrote = (threadId: string, by?: string) =>
+const userWrote = (threadId: string, by: string | undefined) =>
   Effect.gen(function* () {
+    yield* allowTriesAgain(threadId, by)
     if (by !== undefined) return
-    yield* PullRequests.use((pullRequests) => pullRequests.resetCi(threadId))
     const { projectId } = yield* Threads.use((threads) => threads.get(threadId))
     yield* Projects.use((projects) => projects.resetPeerCount(projectId))
   })
@@ -284,34 +299,42 @@ const reopen = (thread: Thread) =>
 const prepareSend = (threadId: string, workspace: WorkspaceChoice | undefined) =>
   Effect.gen(function* () {
     const remember = yield* rememberWorkspaceMode(threadId, workspace?.mode ?? "local")
-    const current = yield* Threads.use((threads) => threads.get(threadId))
-    yield* warnBeforeFirstTurn(current)
-    yield* reopen(current)
+    yield* reopen(yield* Threads.use((threads) => threads.get(threadId)))
     return remember
   })
 
-const sendMessage = ({ threadId, prompt, attachments = [], workspace, by }: RpcRequest<"threads.send">) =>
+const sendMessage = (
+  { threadId, prompt, attachments = [], workspace, by }: RpcRequest<"threads.send">,
+  byUser: boolean,
+) =>
   Effect.gen(function* () {
+    yield* admit(threadId, by)
     yield* userWrote(threadId, by)
+    const messageId = yield* messageIdFrom(by, byUser)
     const remember = yield* prepareSend(threadId, workspace)
-    yield* AgentRunner.use((runner) => runner.send(threadId, prompt, attachments, { workspace }))
+    const lowMemory = yield* lowMemoryAtFirstTurn(threadId)
+    yield* AgentRunner.use((runner) => runner.send(threadId, prompt, attachments, { workspace, messageId, lowMemory }))
     yield* remember
   })
 
-const acceptMessage = (message: RpcRequest<"threads.deliver">) =>
+const acceptMessage = (message: RpcRequest<"threads.deliver">, byUser: boolean) =>
   Effect.gen(function* () {
     const { id, threadId, text, seen } = message
     const messages = yield* Messages
     const threads = yield* Threads
     const deliveries = yield* Deliveries
+    const runner = yield* AgentRunner
+    if ((message.by !== undefined || !byUser) && isUserMessageId(id))
+      return yield* new AgentError({ provider: "hinacode", message: "Only the user's own messages can have this id." })
+    yield* admit(threadId, message.by)
     const refusal = Effect.gen(function* () {
       const thread = yield* threads.get(threadId)
       const { status, accessMode } = thread
       if (!message.reopen && status === "archived") return new ThreadArchivedError({ id: threadId })
       if (!message.reopen && seen !== null && !(yield* messages.hasUpTo(threadId, seen)))
         return new ThreadResetError({ id: threadId })
-      if (deliveries.isStopped(id) || stoppedSince(thread, message.stop))
-        return new ThreadStoppedError({ id: threadId })
+      const missedStop = stoppedSince(thread, message.stop) && !(yield* runner.isStopping(threadId))
+      if (deliveries.isStopped(id) || missedStop) return new ThreadStoppedError({ id: threadId })
       return isWiderAccess(accessMode, message.access) ? new ThreadAccessError({ id: threadId }) : null
     })
     const refused = yield* refusal
@@ -324,7 +347,6 @@ const acceptMessage = (message: RpcRequest<"threads.deliver">) =>
       Attachments.use((service) => service.stage(threadId, file)),
     )
     const attachments = [...message.attachments, ...staged]
-    const runner = yield* AgentRunner
     const thread = yield* threads.get(threadId)
     const busy = yield* runner.isBusy(threadId)
     const started = yield* threads.started(threadId)
@@ -333,10 +355,12 @@ const acceptMessage = (message: RpcRequest<"threads.deliver">) =>
     const refusedSince = yield* refusal
     if (refusedSince !== null) return yield* refusedSince
     const remember = starts ? yield* prepareSend(threadId, workspace) : Effect.void
+    const lowMemory = yield* lowMemoryAtFirstTurn(threadId)
     if (!starts) yield* reopen(thread)
+    const fromUser = message.by === undefined
     const accepted = yield* busy && started && message.steer
-      ? runner.steerWhen({ threadId, text, attachments, messageId: id, when, orQueue: true })
-      : runner.queue(threadId, text, attachments, { messageId: id, when, workspace })
+      ? runner.steerWhen({ threadId, text, attachments, messageId: id, when, orQueue: true, fromUser, lowMemory })
+      : runner.queue(threadId, text, attachments, { messageId: id, when, workspace, fromUser, lowMemory })
     if (!accepted) return yield* (yield* refusal) ?? new ThreadResetError({ id: threadId })
     yield* userWrote(threadId, message.by).pipe(
       Effect.catch((error) => Effect.logWarning("could not reset the counts for a delivered message", error)),
@@ -497,7 +521,12 @@ const handlers: Handlers = {
     ),
 
   "threads.resumeAtReset": ({ id, enabled }) => AgentRunner.use((runner) => runner.resumeAtReset(id, enabled)),
-  "threads.continue": ({ threadId }) => AgentRunner.use((runner) => runner.continueInterrupted(threadId)),
+  "threads.continue": ({ threadId, by }) =>
+    Effect.gen(function* () {
+      yield* admit(threadId, by)
+      yield* allowTriesAgain(threadId, by)
+      yield* AgentRunner.use((runner) => runner.continueInterrupted(threadId))
+    }),
   "threads.switchAccount": ({ id, accountId, resend }) =>
     AgentRunner.use((runner) => runner.switchAccount(id, accountId, { resend: resend ?? false })).pipe(
       Effect.tap(rememberNewThreadOptions),
@@ -516,9 +545,8 @@ const handlers: Handlers = {
   "threads.rewind": (input) => AgentRunner.use((runner) => runner.rewind(input)),
   "threads.reset": ({ threadId }) => AgentRunner.use((runner) => runner.reset(threadId)),
   "threads.race": (input) =>
-    Threads.use((threads) => threads.get(input.threadId)).pipe(
-      Effect.flatMap(warnBeforeFirstTurn),
-      Effect.andThen(AgentRunner.use((runner) => runner.race(input))),
+    Effect.flatMap(lowMemoryAtFirstTurn(input.threadId), (lowMemory) =>
+      AgentRunner.use((runner) => runner.race({ ...input, lowMemory })),
     ),
   "threads.pickRaceWinner": ({ threadId }) => AgentRunner.use((runner) => runner.pickRaceWinner(threadId)),
   "threads.archive": ({ threadId, discardChanges }) =>
@@ -718,26 +746,36 @@ const handlers: Handlers = {
   "threads.todos": ({ threadId }) =>
     AgentRunner.use((runner) => runner.transcript(threadId)).pipe(Effect.map(({ messages }) => currentTodos(messages))),
   "threads.toolOutput": (input) => AgentRunner.use((runner) => runner.toolOutput(input)),
-  "threads.send": (input) => sendMessage(input),
-  "threads.deliver": (input) => Deliveries.use((deliveries) => deliveries.once(input, acceptMessage(input))),
+  "threads.send": (input, _, byUser) => sendMessage(input, byUser),
   "threads.place": (input) => Placement.use((placement) => placement.place(input)),
-  "threads.steer": ({ threadId, text, attachments = [], by }) =>
+  "threads.steer": ({ threadId, text, attachments = [], by, queuedId }, _, byUser) =>
     Effect.gen(function* () {
+      yield* admit(threadId, by)
       yield* userWrote(threadId, by)
-      yield* warnBeforeFirstTurn(yield* Threads.use((threads) => threads.get(threadId)))
-      yield* AgentRunner.use((runner) => runner.steer(threadId, text, attachments))
+      const keepsId = queuedId !== undefined && by === undefined && byUser
+      const messageId = keepsId ? queuedId : yield* messageIdFrom(by, byUser)
+      const lowMemory = yield* lowMemoryAtFirstTurn(threadId)
+      yield* AgentRunner.use((runner) => runner.steer(threadId, text, attachments, { messageId, lowMemory }))
     }),
-  "threads.queue": ({ threadId, text, attachments = [], by }) =>
-    Effect.andThen(
-      userWrote(threadId, by),
-      AgentRunner.use((runner) => Effect.asVoid(runner.queue(threadId, text, attachments))),
-    ),
+  "threads.queue": ({ threadId, text, attachments = [], by }, _, byUser) =>
+    Effect.gen(function* () {
+      yield* admit(threadId, by)
+      yield* userWrote(threadId, by)
+      const messageId = yield* messageIdFrom(by, byUser)
+      const lowMemory = yield* lowMemoryAtFirstTurn(threadId)
+      yield* AgentRunner.use((runner) =>
+        runner.queue(threadId, text, attachments, { messageId, fromUser: true, lowMemory }),
+      )
+    }),
   "threads.unqueue": ({ threadId, id }) => AgentRunner.use((runner) => runner.unqueue(threadId, id)),
-  "threads.schedule": ({ threadId, text, attachments = [], workspace, sendAt }) =>
-    Effect.andThen(
-      userWrote(threadId),
-      AgentRunner.use((runner) => runner.schedule({ threadId, text, attachments, workspace, sendAt })),
-    ),
+  "threads.schedule": ({ threadId, text, attachments = [], workspace, sendAt }, _, byUser) =>
+    Effect.gen(function* () {
+      yield* userWrote(threadId, undefined)
+      const messageId = yield* messageIdFrom(undefined, byUser)
+      yield* AgentRunner.use((runner) => runner.schedule({ threadId, text, attachments, workspace, sendAt, messageId }))
+    }),
+  "threads.deliver": (input, _, byUser) =>
+    Deliveries.use((deliveries) => deliveries.once(input, acceptMessage(input, byUser))),
   "threads.reschedule": ({ threadId, id, sendAt }) =>
     AgentRunner.use((runner) => runner.reschedule(threadId, id, sendAt)),
   "threads.unschedule": ({ threadId, id }) => AgentRunner.use((runner) => runner.unschedule(threadId, id)),
@@ -750,13 +788,16 @@ const handlers: Handlers = {
   "threads.reveal": ({ threadId }) => Events.use((events) => events.publish({ type: "thread.reveal", threadId })),
   "approvals.respond": ({ requestId, decision, note }, _, byUser) =>
     AgentRunner.use((runner) => runner.respondApproval(requestId, decision, note, byUser)),
-  "questions.respond": ({ requestId, answers, by }) =>
+  "questions.respond": ({ requestId, answers, by }, _, byUser) =>
     Effect.gen(function* () {
       const runner = yield* AgentRunner
       const threadId = yield* runner.askedIn(requestId)
       const isAnswered = Object.values(answers).some((given) => given.length > 0)
       if (threadId !== null && isAnswered) yield* userWrote(threadId, by)
-      return (yield* runner.respondQuestion(requestId, answers)) ? undefined : ("stale" as const)
+      const isDelivered = yield* runner.respondQuestion(requestId, answers)
+      if (isDelivered && threadId !== null && isAnswered && by === undefined && byUser)
+        yield* Messages.use((messages) => messages.userAnswered(threadId))
+      return isDelivered ? undefined : ("stale" as const)
     }),
   "secrets.respond": ({ requestId, value }) => AgentRunner.use((runner) => runner.respondSecret(requestId, value)),
   "secrets.attach": ({ threadId, name, value }) =>

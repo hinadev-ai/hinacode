@@ -17,7 +17,7 @@ import { callPromise, projectsAtom, updateProjectAtom } from "../../lib/rpc.ts"
 import { useArchiveProject } from "../../lib/useArchiveProject.ts"
 import { useProjectBusy } from "../../lib/useProjectBusy.ts"
 import { m } from "../../paraglide/messages.js"
-import { selectBotChat, useThreads } from "../../stores/threads.ts"
+import { selectProjectChat, useThreads } from "../../stores/threads.ts"
 import { returnFocus, useUi } from "../../stores/ui.ts"
 import { DeleteProjectDialog } from "../DeleteProjectDialog.tsx"
 import { Button } from "../ui/button.tsx"
@@ -102,10 +102,7 @@ function SettingsIconPicker({ project }: { project: Project }) {
 
 function ProjectSettings({ project, onDelete }: { project: Project; onDelete: () => void }) {
   const environment = environmentOf(project)
-  const chat = useThreads(
-    (state) =>
-      selectBotChat(project.id)(state) ?? Object.values(state.drafts).find((draft) => draft.projectId === project.id),
-  )
+  const chat = useThreads(selectProjectChat(project.id))
   const updateProject = useAtomSet(updateProjectAtom, { mode: "promise" })
   const { archive, restore } = useArchiveProject()
   const busy = useProjectBusy(project.id)
