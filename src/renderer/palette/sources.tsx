@@ -77,6 +77,16 @@ export const threadsSource: PaletteSource = {
     ),
 }
 
+const folderNames = (project: Project, ctx: PaletteContext) =>
+  ctx.projects
+    .filter(
+      (folder) =>
+        folder.kind === "folder" &&
+        environmentOf(folder) === environmentOf(project) &&
+        project.folderIds.includes(folder.id),
+    )
+    .map((folder) => folder.name)
+
 function startItem(project: Project, ctx: PaletteContext, picker: boolean): PaletteItem {
   const base = {
     id: `${picker ? "new-thread" : "project"}:${project.id}`,
@@ -97,6 +107,9 @@ function startItem(project: Project, ctx: PaletteContext, picker: boolean): Pale
       ...base,
       group: "projects",
       title: project.name,
+      label: m.palette_project(),
+      subtitle: folderNames(project, ctx).join(" · "),
+      subtitleMatchesLast: true,
       icon: <ProjectMark project={project} className={iconClass} />,
     }
   return {

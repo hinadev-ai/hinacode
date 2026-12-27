@@ -14,6 +14,7 @@ import { useThreads } from "../stores/threads.ts"
 import { returnFocus } from "../stores/ui.ts"
 import { ChordKeys } from "./ChordKeys.tsx"
 import { CloudMark } from "./CloudMark.tsx"
+import { Badge } from "./ui/badge.tsx"
 import { Dialog, DialogOverlay, DialogPortal } from "./ui/dialog.tsx"
 import { Kbd } from "./ui/kbd.tsx"
 import { CheckIcon, SearchIcon } from "@hinacode/icons"
@@ -101,6 +102,11 @@ function PaletteResult({ entry, onChoose }: { entry: RankedItem; onChoose: (item
         <span className="min-w-0 truncate">
           <Highlighted text={item.title} matches={entry.titleMatches} />
         </span>
+        {item.label && (
+          <Badge variant="outline" className="self-center text-muted-foreground">
+            {item.label}
+          </Badge>
+        )}
         {item.cloud && (
           <span className="flex shrink-0 items-center gap-1 self-center text-xs text-muted-foreground">
             <CloudMark cloud={item.cloud} className="size-3.5" />

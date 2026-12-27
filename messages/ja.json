@@ -494,6 +494,7 @@
   "search_ripgrep_missing": "ファイル検索を使用するには ripgrep (rg) をインストールして HinaCode を再起動してください",
   "palette_group_threads": "スレッド",
   "palette_group_projects": "プロジェクトとフォルダ",
+  "palette_project": "プロジェクト",
   "palette_group_files": "ファイル",
   "palette_group_commands": "コマンド",
   "palette_group_thread": "スレッド",

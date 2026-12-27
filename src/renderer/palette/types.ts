@@ -10,7 +10,9 @@ export interface PaletteItem {
   readonly id: string
   readonly group: PaletteGroup
   readonly title: string
+  readonly label?: string
   readonly subtitle?: string
+  readonly subtitleMatchesLast?: boolean
   readonly keywords?: ReadonlyArray<string>
   readonly chord?: string
   readonly icon?: ReactNode
