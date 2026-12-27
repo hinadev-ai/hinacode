@@ -9,13 +9,14 @@ A developer with many projects and threads reaches them by scrolling the sidebar
 ## User flow
 
 1. Press `mod+p` from anywhere, including while typing in the composer. A dialog opens near the top of the window with the search field focused.
-2. With an empty field, recently run items come first, then threads in sidebar order, then "New thread in X" for each project.
+2. With an empty field, recently run items come first, then threads in sidebar order, then each project and "New thread in X" for each folder.
 3. Type to filter. Threads, projects and, when a thread is open, files in that thread's workspace are fuzzy matched and ranked together. Matched characters are highlighted. Results stay grouped under Threads, Projects and Files headings, and the group holding the best ranked item is listed first.
 4. Type `>` as the first character, or press `mod+shift+p`, to list commands only. Each command shows its effective shortcut, including the user's rebinding.
 5. Arrow keys move the highlight, Enter runs it, a click runs it. Escape closes and focus returns to where it was.
 6. Running an item closes the palette, then:
    - a thread opens it,
-   - a project starts a new thread there and focuses the composer,
+   - a folder starts a new thread there and focuses the composer,
+   - a project opens its conversation. Its row has a "Project" label, which is not searched, and the names of its folders, which are,
    - a file opens in the file viewer of the open thread's Files panel,
    - a command runs exactly as its shortcut would.
 
