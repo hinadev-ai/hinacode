@@ -805,8 +805,8 @@ describe("a boat thread's access to GitHub", () => {
         { github: signedIn },
       )
       expect(unsealed(fake.commands)).toEqual([expect.stringContaining(`oauth_token: ${machineLogin}`)])
-      const sentAt = fake.commands.findIndex((command) => command.includes("openssl pkeyutl"))
-      expect(sentAt).toBeLessThan(fake.commands.findIndex((command) => command.includes("hinacode pair")))
+      const sentAt = fake.commands.findIndex((command) => command.includes("openssl"))
+      expect(sentAt).toBeGreaterThan(fake.commands.findIndex((command) => command.includes("rm -rf ~/.hinacode-cloud")))
       const inTheClear = JSON.stringify([
         fake.commands,
         fake.createBodies,
@@ -815,6 +815,27 @@ describe("a boat thread's access to GitHub", () => {
       ])
       expect(inTheClear).not.toContain(machineLogin)
       expect(inTheClear).not.toContain(Buffer.from(machineLogin).toString("base64").slice(0, 16))
+    })
+  })
+
+  it("sends the login again to its own sandbox after a stop", async () => {
+    await withFake(async (fake) => {
+      fake.disconnectGitHub()
+      fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
+      fake.answerScript("openssl genrsa", publicKey)
+      fake.answerScript("readlink", "")
+      await runSandboxes(
+        boatEnv(fake),
+        (sandboxes) =>
+          Effect.gen(function* () {
+            yield* configured({ sendGitHubLogin: true })
+            yield* start(sandboxes)
+            fake.seedSandbox(fake.sandboxIds()[0]!, "archived", { hinacode: "thread" })
+            yield* sandboxes.reconnect(CLOUD_ID)
+          }),
+        { github: signedIn },
+      )
+      expect(unsealed(fake.commands)).toHaveLength(2)
     })
   })
 
@@ -844,24 +865,39 @@ describe("a boat thread's access to GitHub", () => {
     })
   })
 
-  it("names what to change instead of git's output when the sandbox may not read the repository", async () => {
+  it.each([
+    "git clone failed: fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+    "gh repo clone failed: GraphQL: Could not resolve to a Repository with the name 'acme/app'. (repository)",
+  ])("names what to change instead of the raw output when the sandbox may not read the repository", async (output) => {
     await withFake(async (fake) => {
       fake.setMachineOutput({ stdout: PAIR_OUTPUT, stderr: "", exitCode: 0 })
       const { result } = await runSandboxes(boatEnv(fake), (sandboxes, stub) => {
         stub.failing = "projects.clone"
-        stub.failureMessage =
-          "git clone failed: fatal: could not read Username for 'https://github.com': terminal prompts disabled"
+        stub.failureMessage = output
         return Effect.flip(start(sandboxes))
       })
-      expect(result._tag).toBe("SandboxRepositoryUnreadableError")
+      expect(result._tag).toBe("BoatRepositoryUnreadableError")
+      expect(result.message).toContain("https://boat.dev/dashboard?tab=environment")
       expect(result.message).toContain("acme/app")
-      expect(result.message).not.toContain("fatal:")
+      expect(result.message).not.toContain("failed:")
       expect(fake.sandboxIds()).toEqual([])
     })
   })
 })
 
 describe("Sandboxes on InstaBox", () => {
+  it("asks for a GH_TOKEN when the machine may not read the repository", async () => {
+    await withFakeInstabox(async (fake) => {
+      const { result } = await runSandboxes(instaboxEnv(fake), (sandboxes, stub) => {
+        stub.failing = "projects.clone"
+        stub.failureMessage = "fatal: could not read Username for 'https://github.com'"
+        return Effect.flip(sandboxes.forThread(threadInput({ create: instaboxCreate })))
+      })
+      expect(result._tag).toBe("InstaboxRepositoryUnreadableError")
+      expect(result.message).toContain("GH_TOKEN")
+    })
+  })
+
   it("creates a machine, pairs through its published port and lists it with its environment", async () => {
     await withFakeInstabox(async (fake) => {
       fake.setOperationPolls(2)

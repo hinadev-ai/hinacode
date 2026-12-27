@@ -22,6 +22,7 @@ import {
 } from "../Environments.ts"
 import type { PersistenceError } from "../errors.ts"
 import { Events } from "../Events.ts"
+import { GitHub } from "../GitHub.ts"
 import { Projects } from "../Projects.ts"
 import { watchNews } from "../pullRequestWatch.ts"
 import { RelayAccount } from "../RelayAccount.ts"
@@ -37,6 +38,7 @@ import {
   sandboxHosts,
 } from "./hosts.ts"
 import { folderScript } from "./folderScript.ts"
+import { hasLostGitHubLogin, machineGitHubLogin, sendGitHubLogin } from "./githubLogin.ts"
 import { type SandboxRecord, SandboxRecords } from "./records.ts"
 import {
   type RepositoryWork,
@@ -183,6 +185,7 @@ const make = Effect.gen(function* () {
   const sourceControl = yield* SourceControl
   const transfer = yield* ThreadTransfer
   const events = yield* Events
+  const github = yield* GitHub
 
   const locks = new Map<string, Semaphore.Semaphore>()
   const cap = Semaphore.makeUnsafe(1)
@@ -269,6 +272,14 @@ const make = Effect.gen(function* () {
         ),
     )
 
+  const restoreGitHubLogin = (host: AnyHost, sandboxId: string) =>
+    Effect.gen(function* () {
+      if (!(yield* settings.get).sandboxes.sendGitHubLogin || !(yield* hasLostGitHubLogin(host, sandboxId))) return
+      const login = yield* Effect.provideService(machineGitHubLogin, GitHub, github)
+      if (login === null) return yield* Effect.logWarning("gh is signed out, so a resumed sandbox has no GitHub login")
+      yield* sendGitHubLogin(host, sandboxId, login)
+    }).pipe(quietly("could not send this machine's GitHub login to a resumed sandbox"))
+
   const wakeAlone = (environmentId: string) =>
     Effect.gen(function* () {
       const found = yield* readyThreadSandbox(environmentId)
@@ -283,6 +294,7 @@ const make = Effect.gen(function* () {
             Effect.onError(() => environments.setPower(environmentId, "stopped")),
             Effect.ensuring(Effect.sync(() => waking.delete(found.record.id))),
           )
+      if (found.record.githubLoginSent) yield* restoreGitHubLogin(found.host, found.sandboxId)
       yield* found.host
         .exec(found.sandboxId, "sudo systemctl start hinacode", SERVICE_TIMEOUT_SECONDS)
         .pipe(Effect.catch((error) => Effect.logWarning("could not start HinaCode on a sandbox", error)))

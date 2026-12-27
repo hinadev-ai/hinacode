@@ -92,8 +92,17 @@ const SandboxObject = Schema.Struct({
 })
 
 const EnvironmentsResponse = Schema.Struct({
-  environments: Schema.Array(Schema.Struct({ name: Schema.String, isDefault: Schema.optional(Schema.Boolean) })),
+  environments: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      isDefault: Schema.optional(Schema.Boolean),
+      safeForThirdParties: Schema.optional(Schema.Boolean),
+      passGithub: Schema.optional(Schema.Boolean),
+    }),
+  ),
 })
+
+const GitHubAccessResponse = Schema.Struct({ user: Schema.Struct({ githubAccess: Schema.Boolean }) })
 
 const SavedSnapshotsResponse = Schema.Struct({
   snapshots: Schema.Array(Schema.Struct({ name: Schema.String, status: Schema.String })),
@@ -789,6 +798,12 @@ export const boatClient = (input: {
       Effect.map((response) => response.environments),
     )
 
+  const hasGitHubAccess = () =>
+    jsonRequest(GitHubAccessResponse, "GET /me", "GET", "/me?include=githubAccess").pipe(
+      within(REQUEST_TIMEOUT_SECONDS),
+      Effect.map(({ user }) => user.githubAccess),
+    )
+
   const savedSnapshots = () =>
     jsonRequest(SavedSnapshotsResponse, "GET /saved-snapshots", "GET", "/saved-snapshots").pipe(
       within(REQUEST_TIMEOUT_SECONDS),
@@ -867,6 +882,7 @@ export const boatClient = (input: {
     authorizeSsh,
     limits,
     environments,
+    hasGitHubAccess,
     savedSnapshots,
     readySnapshots,
     saveSnapshot,

@@ -290,7 +290,9 @@ describe("boatClient", () => {
       const client = makeClient(fake)
       expect(await runEffect(client.environments())).toEqual([
         { name: "base", isDefault: true },
-        { name: "demo", isDefault: false },
+        { name: "demo", isDefault: false, safeForThirdParties: false, passGithub: true },
+        { name: "no-github", isDefault: false, safeForThirdParties: false, passGithub: false },
+        { name: "customers", isDefault: false, safeForThirdParties: true, passGithub: true },
       ])
       expect(await runEffect(client.savedSnapshots())).toEqual([
         { name: "tpl", status: "ready" },

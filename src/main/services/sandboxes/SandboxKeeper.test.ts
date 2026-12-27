@@ -216,6 +216,7 @@ const run = async <A, E>(
     readonly state?: string
     readonly use?: SandboxUse
     readonly label?: SandboxUse | null
+    readonly githubLoginSent?: boolean
   } = {},
 ) =>
   withFake(async (fake) => {
@@ -316,7 +317,7 @@ const run = async <A, E>(
         pullRequest: () => Effect.sync(() => ({ status: world.pullRequest }) as PullRequest),
       }),
       Layer.mock(GitHub, {
-        auth: Effect.succeed({ type: "signedIn", host: "github.com", login: "octocat" }),
+        auth: Effect.succeed({ type: "signedIn" as const, host: "github.com", login: "octocat" }),
         token: Effect.succeed("machine-login"),
       }),
       Layer.mock(ThreadTransfer, {
@@ -358,6 +359,7 @@ const run = async <A, E>(
           environmentId: ENV,
           use: recordUse,
           phase,
+          ...(seed.githubLoginSent !== undefined && { githubLoginSent: Number(seed.githubLoginSent) }),
           createdAt: minutesAgo(600),
         })}`
         const records = yield* SandboxRecords
@@ -375,10 +377,11 @@ describe("a resumed sandbox that ran on this machine's GitHub login", () => {
   })
 
   it.each([
-    ["gets it again", true, 0, true],
-    ["does not get it once the user took the permission back", false, 0, false],
-    ["does not get it when it signs in by other means", true, 1, false],
-  ])("%s", (_, sendGitHubLogin, lostLogin, isSent) =>
+    ["gets it again", { githubLoginSent: true }, true, 0, true],
+    ["does not get it once the user took the permission back", { githubLoginSent: true }, false, 0, false],
+    ["does not get it when it still has one", { githubLoginSent: true }, true, 1, false],
+    ["does not get it on its own word that it had one", { githubLoginSent: false }, true, 0, false],
+  ])("%s", (_, seed, sendGitHubLogin, lostLogin, isSent) =>
     run(
       ({ keeper, fake }) =>
         Effect.gen(function* () {
@@ -388,7 +391,7 @@ describe("a resumed sandbox that ran on this machine's GitHub login", () => {
           yield* keeper.wake(ENV)
           expect(fake.commands.some((command) => command.includes("openssl pkeyutl"))).toBe(isSent)
         }),
-      { state: "archived" },
+      { state: "archived", ...seed },
     ),
   )
 })

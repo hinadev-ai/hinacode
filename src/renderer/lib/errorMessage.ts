@@ -36,6 +36,12 @@ const byTag: Readonly<Record<string, (detail: string) => string>> = {
   NoSshRouteError: (name) => m.error_no_ssh_route({ name }),
   SshUserUnsupportedError: (name) => m.error_ssh_user_unsupported({ name }),
   NoSshKeyError: () => m.error_no_ssh_key(),
+  BoatGitHubNotConnectedError: () => m.error_boat_github_not_connected(),
+  BoatGitHubWithheldError: () => m.error_boat_github_withheld(),
+  GitHubLoginMissingError: () => m.error_github_login_missing(),
+  BoatRepositoryUnreadableError: () => m.error_boat_repository_unreadable(),
+  GitHubLoginUnreadableError: () => m.error_github_login_unreadable(),
+  InstaboxRepositoryUnreadableError: () => m.error_instabox_repository_unreadable(),
   MachineStoppedError: (name) => m.error_machine_stopped({ name }),
   Defect: (detail) => m.error_unexpected({ detail }),
 }
