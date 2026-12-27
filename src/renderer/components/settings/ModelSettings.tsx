@@ -372,7 +372,7 @@ function ModelsSection({ provider }: { provider: ProviderId }) {
 }
 
 function OutdatedCli({ update, installable }: { update: AgentUpdate; installable: boolean }) {
-  const { install, isInstalling, error } = useInstallAgentUpdate(update.provider)
+  const { install, isInstalling, error } = useInstallAgentUpdate(update)
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-4">
@@ -389,7 +389,7 @@ function OutdatedCli({ update, installable }: { update: AgentUpdate; installable
           </Button>
         )}
       </div>
-      {error && <FieldError>{error}</FieldError>}
+      {installable && error && <FieldError>{error}</FieldError>}
     </div>
   )
 }

@@ -1,6 +1,6 @@
 import { useAtom } from "@effect/atom-react"
 import { useNavigate } from "@tanstack/react-router"
-import { Cause } from "effect"
+import { Cause, Option } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { useEffect } from "react"
 import { toast } from "sonner"
@@ -46,11 +46,14 @@ export function useAgentUpdateNotices() {
   }, [navigate])
 }
 
-export function useInstallAgentUpdate(provider: UpdatableProviderId) {
+const isSameUpdate = (a: AgentUpdate, b: AgentUpdate) => a.current === b.current && a.latest === b.latest
+
+export function useInstallAgentUpdate(update: AgentUpdate) {
+  const { provider } = update
   const [result, startInstall] = useAtom(installAgentUpdateAtom(provider), { mode: "promise" })
 
   const install = () =>
-    void startInstall().then(
+    void startInstall(update).then(
       (version) => {
         toast.dismiss(noticeId(provider))
         toast.success(m.agent_update_done({ agent: providerLabel[provider](), version }))
@@ -58,8 +61,10 @@ export function useInstallAgentUpdate(provider: UpdatableProviderId) {
       () => undefined,
     )
 
-  const failed = AsyncResult.isFailure(result) && !result.waiting
-  return { install, isInstalling: result.waiting, error: failed ? errorMessage(Cause.squash(result.cause)) : null }
+  const failure =
+    AsyncResult.isFailure(result) && !result.waiting ? Option.getOrNull(Cause.findErrorOption(result.cause)) : null
+  const error = failure !== null && isSameUpdate(failure.update, update) ? errorMessage(failure.error) : null
+  return { install, isInstalling: result.waiting, error }
 }
 
 interface AgentUpdateNoticeProps {
@@ -69,7 +74,7 @@ interface AgentUpdateNoticeProps {
 }
 
 function AgentUpdateNotice({ update, toastId, onSettings }: AgentUpdateNoticeProps) {
-  const { install, isInstalling, error } = useInstallAgentUpdate(update.provider)
+  const { install, isInstalling, error } = useInstallAgentUpdate(update)
   const agent = providerLabel[update.provider]()
 
   const dismiss = () => {
