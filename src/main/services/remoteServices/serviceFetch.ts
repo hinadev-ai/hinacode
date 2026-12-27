@@ -43,7 +43,10 @@ export const makeServiceEndpoint = (
   }
   return {
     url,
-    redact: (text) => [...sent].reduce((shown, token) => shown.replaceAll(token, "[redacted]"), text),
+    redact: (text) =>
+      [...sent]
+        .toSorted((a, b) => b.length - a.length)
+        .reduce((shown, token) => shown.replaceAll(token, "[redacted]"), text),
     fetch: async (input, init) => {
       const token = tokens === null ? null : await tokens.current()
       const response = await send(input, init, token)

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js"
 import { McpError } from "@modelcontextprotocol/sdk/types.js"
-import { Clock, Context, Effect, Fiber, FiberMap, Layer, Option, Schema, Semaphore } from "effect"
+import { Clock, Context, Effect, Exit, Fiber, FiberMap, Layer, Option, Schema, Semaphore } from "effect"
 import { SqlClient, SqlSchema } from "effect/sql"
 import type { RemoteService, RemoteServiceProblem } from "../../../shared/domain.ts"
 import { nowIso } from "../clock.ts"
@@ -45,9 +45,14 @@ type Row = typeof Row.Type
 
 const StoredAuthorization = Schema.fromJsonString(Authorization)
 
+const withSortedKeys = (_key: string, value: unknown) =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).toSorted(([a], [b]) => (a < b ? -1 : 1)))
+    : value
+
 const digestOf = (tool: ToolDefinition) =>
   createHash("sha256")
-    .update(JSON.stringify([tool.title, tool.description, tool.inputSchema, tool.annotations]))
+    .update(JSON.stringify([tool.title, tool.description, tool.inputSchema, tool.annotations], withSortedKeys))
     .digest("hex")
 
 const claimsReadOnly = ({ annotations }: ToolDefinition) =>
@@ -59,9 +64,12 @@ const asksAfter = (
   tools: ReadonlyArray<ToolDefinition>,
 ) => {
   const digests = new Map(known.map((tool) => [tool.name, digestOf(tool)]))
+  const isFirstList = known.length === 0 && asks.length === 0
   const mustAsk = (tool: ToolDefinition) =>
-    !claimsReadOnly(tool) || (digests.get(tool.name) ?? digestOf(tool)) !== digestOf(tool)
-  return [...new Set([...asks, ...tools.filter(mustAsk).map(({ name }) => name)])]
+    !claimsReadOnly(tool) || (!isFirstList && digests.get(tool.name) !== digestOf(tool))
+  const listed = new Set(tools.map(({ name }) => name))
+  const gone = known.filter(({ name }) => !listed.has(name))
+  return [...new Set([...asks, ...[...gone, ...tools.filter(mustAsk)].map(({ name }) => name)])]
 }
 
 const secretName = (id: string) => `service.${id}`
@@ -504,6 +512,7 @@ const make = Effect.gen(function* () {
         yield* alongside
         return stored
       }).pipe(locked(id), Effect.uninterruptible)
+      yield* FiberMap.remove(listing, id)
       problems.delete(id)
       yield* changed
       if (Option.isSome(authorization)) {
@@ -589,7 +598,9 @@ const make = Effect.gen(function* () {
         const running =
           Option.getOrUndefined(yield* FiberMap.get(listing, id)) ??
           (yield* FiberMap.run(listing, id, Effect.flatMap(row(id), updateTools)))
-        return Option.isSome(yield* Fiber.join(running).pipe(Effect.timeoutOption(AGENT_LIST_WAIT)))
+        const exit = yield* Fiber.await(running).pipe(Effect.timeoutOption(AGENT_LIST_WAIT))
+        if (Option.isNone(exit) || Exit.hasInterrupts(exit.value)) return false
+        return yield* Effect.as(exit.value, true)
       }).pipe(
         Effect.catch((error) =>
           Effect.as(Effect.logWarning("could not read a remote service's tools", id, error.message), false),
