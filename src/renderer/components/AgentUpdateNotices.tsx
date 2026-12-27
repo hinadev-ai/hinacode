@@ -1,9 +1,10 @@
+import { RegistryContext } from "@effect/atom-react"
 import { useNavigate } from "@tanstack/react-router"
-import { useEffect, useState, useTransition } from "react"
+import { use, useEffect, useState, useTransition } from "react"
 import { toast } from "sonner"
-import type { AgentUpdate, ProviderId } from "../../shared/agent.ts"
+import type { AgentUpdate, ProviderId, UpdatableProviderId } from "../../shared/agent.ts"
 import { errorMessage } from "../lib/errorMessage.ts"
-import { callPromise } from "../lib/rpc.ts"
+import { agentUpdatesAtom, callPromise, modelsAtom } from "../lib/rpc.ts"
 import { m } from "../paraglide/messages.js"
 import { useDismissedUpdates } from "../stores/dismissedUpdates.ts"
 import { ProviderIcon, providerLabel } from "./ProviderIcon.tsx"
@@ -11,6 +12,8 @@ import { Button } from "./ui/button.tsx"
 import { ArrowDownCircleFillIcon, CloseIcon } from "@hinacode/icons"
 
 const CHECK_EVERY_MS = 4 * 60 * 60_000
+
+const noticeId = (provider: UpdatableProviderId) => `agent-update:${provider}`
 
 export function useAgentUpdateNotices() {
   const navigate = useNavigate()
@@ -28,7 +31,7 @@ export function useAgentUpdateNotices() {
                 <AgentUpdateNotice update={update} toastId={id} onSettings={() => openSettings(update.provider)} />
               ),
               {
-                id: `agent-update:${update.provider}`,
+                id: noticeId(update.provider),
                 duration: Infinity,
               },
             )
@@ -41,6 +44,29 @@ export function useAgentUpdateNotices() {
   }, [navigate])
 }
 
+export function useInstallAgentUpdate(provider: UpdatableProviderId) {
+  const registry = use(RegistryContext)
+  const [isInstalling, startInstalling] = useTransition()
+  const [error, setError] = useState<string | null>(null)
+
+  const install = () => {
+    setError(null)
+    startInstalling(async () => {
+      try {
+        const version = await callPromise("agents.update", { provider })
+        registry.refresh(agentUpdatesAtom(null))
+        registry.refresh(modelsAtom(null, provider))
+        toast.dismiss(noticeId(provider))
+        toast.success(m.agent_update_done({ agent: providerLabel[provider](), version }))
+      } catch (cause) {
+        setError(errorMessage(cause))
+      }
+    })
+  }
+
+  return { install, isInstalling, error }
+}
+
 interface AgentUpdateNoticeProps {
   readonly update: AgentUpdate
   readonly toastId: string | number
@@ -48,26 +74,12 @@ interface AgentUpdateNoticeProps {
 }
 
 function AgentUpdateNotice({ update, toastId, onSettings }: AgentUpdateNoticeProps) {
-  const [isInstalling, startInstalling] = useTransition()
-  const [error, setError] = useState<string | null>(null)
+  const { install, isInstalling, error } = useInstallAgentUpdate(update.provider)
   const agent = providerLabel[update.provider]()
 
   const dismiss = () => {
     useDismissedUpdates.getState().dismiss(update.provider, update.latest)
     toast.dismiss(toastId)
-  }
-
-  const install = () => {
-    setError(null)
-    startInstalling(async () => {
-      try {
-        const version = await callPromise("agents.update", { provider: update.provider })
-        toast.dismiss(toastId)
-        toast.success(m.agent_update_done({ agent, version }))
-      } catch (cause) {
-        setError(errorMessage(cause))
-      }
-    })
   }
 
   return (

@@ -77,6 +77,7 @@ import { instructionsUpdate, withoutEnvironment } from "../instructions.ts"
 import { makeQuestions, QUESTION_TOOL } from "./questions.ts"
 import { claudeHome, copyTranscripts, makeTranscriptUsage } from "./transcripts.ts"
 import { listClaudeSessions, readClaudeSession } from "./sessions.ts"
+import { installedVersion } from "../updates.ts"
 
 export class ClaudeProvider extends Context.Service<ClaudeProvider, AgentProvider>()(
   "hinacode/agents/ClaudeProvider",
@@ -1258,8 +1259,13 @@ export const makeClaudeHarness = ({ id, listModels, launchEnv }: ClaudeHarness) 
 export const layer = Layer.effect(
   ClaudeProvider,
   Effect.gen(function* () {
-    const cachedModels = yield* Effect.cachedWithTTL(fetchModels, (exit) =>
-      Exit.isSuccess(exit) ? Duration.minutes(10) : Duration.zero,
+    const modelsByVersion = yield* Cache.makeWith((_version: string) => fetchModels, {
+      capacity: 1,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.minutes(10) : Duration.zero),
+    })
+    const cachedModels = installedVersion("claude").pipe(
+      Effect.orElseSucceed(() => "unknown"),
+      Effect.flatMap((version) => Cache.get(modelsByVersion, version)),
     )
     const harness = yield* makeClaudeHarness({
       id: "claude",

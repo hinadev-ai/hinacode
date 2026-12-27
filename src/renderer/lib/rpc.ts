@@ -374,6 +374,10 @@ export const modelsAtom = familyOf((environment: EnvironmentId, provider: Provid
   Atom.make(call("models.list", { provider }, { environment })).pipe(Atom.keepAlive),
 )
 
+export const agentUpdatesAtom = familyOf((environment: EnvironmentId) =>
+  Atom.make(call("agents.updates", undefined, { environment })),
+)
+
 export const binariesAtom = familyOf((environment: EnvironmentId) =>
   Atom.make(call("agents.binaries", undefined, { environment })),
 )
