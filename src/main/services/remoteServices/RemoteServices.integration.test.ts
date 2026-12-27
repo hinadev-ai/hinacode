@@ -607,6 +607,22 @@ it.live("a read-only tool that appears after the first list asks", () =>
   }).pipe(Effect.provide(testLayer())),
 )
 
+it.live("a read-only tool that was only for the app asks when agents can use it", () =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    const [tool] = mock.state.tools
+    const listed = (visibility: ReadonlyArray<string>) => [
+      tool!,
+      { ...tool, name: "export", _meta: { ui: { visibility } } },
+    ]
+    mock.state.tools = listed(["app"])
+    const { id } = yield* signedIn
+    mock.state.tools = listed(["model"])
+    yield* services.check(id)
+    expect((yield* only).tools).toMatchObject([{ readOnly: true }, { name: "export", readOnly: false }])
+  }).pipe(Effect.provide(testLayer())),
+)
+
 it.live("a tool whose schema only lists its keys in another order did not change", () =>
   Effect.gen(function* () {
     const services = yield* RemoteServices.RemoteServices
