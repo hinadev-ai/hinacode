@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it } from "@effect/vitest"
-import { Effect, Exit, Layer, Logger, Option } from "effect"
+import { Effect, Exit, Fiber, Layer, Logger, Option } from "effect"
 import { SqlClient } from "effect/sql"
 import type { RemoteService } from "../../../shared/domain.ts"
 import * as Db from "../../db/client.ts"
@@ -195,6 +195,7 @@ it.live.each([
 it.live.each([
   ["is refused with 401 after it ran", (): void => void (mock.state.refusesAfterCall = true)],
   ["gets another HTTP error", (): void => void (mock.state.callStatus = 422)],
+  ["is answered with 421", (): void => void (mock.state.callStatus = 421)],
   ["is redirected", (): void => void (mock.state.redirects = "calls")],
 ] as const)("a call that %s is sent once and has an unknown outcome", ([, arrange]) =>
   Effect.gen(function* () {
@@ -232,6 +233,21 @@ it.live("stray messages during a call do not lose its result", () =>
     const { id } = yield* signedIn
     mock.state.straysDuringCalls = true
     expect(yield* call(id)).toMatchObject({ content: [{ text: "list_models done" }] })
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live.each([
+  ["drops after a ping", (): void => void (mock.state.pingsDuringCalls = "drops")],
+  ["ends after a ping", (): void => void (mock.state.pingsDuringCalls = "ends")],
+  ["answers another request", (): void => void (mock.state.callAnswer = { jsonrpc: "2.0", id: 999, result: {} })],
+  ["names no request", (): void => void (mock.state.callAnswer = { jsonrpc: "2.0", error: { code: 1, message: "" } })],
+] as const)("a call whose answer %s is lost at once", ([, arrange]) =>
+  Effect.gen(function* () {
+    const { id } = yield* signedIn
+    arrange()
+    const lost = yield* Effect.flip(call(id, "generate_video")).pipe(Effect.timeout("4 seconds"))
+    expect(lost.constructor.name).toBe("CallLostError")
+    expect(mock.state.calls).toHaveLength(1)
   }).pipe(Effect.provide(testLayer())),
 )
 
@@ -312,6 +328,39 @@ it.live("signing out takes back Always allow", () =>
     expect((yield* only).tools.map(({ alwaysAllowed }) => alwaysAllowed)).toEqual([false, false])
     yield* services.alwaysAllow(id, "generate_video", tools[1]!.digest)
     expect((yield* only).tools.map(({ alwaysAllowed }) => alwaysAllowed)).toEqual([false, false])
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("Always allow answered while a sign-out waits for a refresh is not saved", () =>
+  Effect.gen(function* () {
+    const services = yield* RemoteServices.RemoteServices
+    const { id } = yield* signedIn
+    const { digest } = Option.getOrThrow(yield* services.forAgent("studio")).tools[1]!
+    mock.expireAccess()
+    mock.state.refreshDelayMs = 500
+    const refreshing = yield* Effect.forkChild(Effect.exit(call(id)))
+    yield* Effect.sleep("200 millis")
+    const leaving = yield* Effect.forkChild(services.signOut(id))
+    yield* Effect.sleep("50 millis")
+    yield* services.alwaysAllow(id, "generate_video", digest)
+    yield* Effect.all([Fiber.join(leaving), Fiber.join(refreshing)])
+    expect(yield* only).toMatchObject({ status: "signedOut", tools: [{}, { alwaysAllowed: false }] })
+  }).pipe(Effect.provide(testLayer())),
+)
+
+it.live("a call sent before a refusal does not hide it when it ends later", () =>
+  Effect.gen(function* () {
+    mock.state.issuesRefreshTokens = false
+    const { id } = yield* signedIn
+    const held = Promise.withResolvers<void>()
+    mock.state.holdCalls = held.promise
+    const early = yield* Effect.forkChild(call(id, "generate_video"))
+    yield* Effect.sleep("200 millis")
+    mock.expireAccess()
+    yield* Effect.flip(call(id))
+    held.resolve()
+    yield* Fiber.join(early)
+    expect(yield* only).toMatchObject({ status: "expired", problem: "needsSignIn" })
   }).pipe(Effect.provide(testLayer())),
 )
 

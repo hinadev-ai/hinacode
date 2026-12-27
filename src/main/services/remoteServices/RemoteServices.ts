@@ -181,11 +181,15 @@ const make = Effect.gen(function* () {
       return changed
     })
 
-  const works = (id: string) =>
+  const works = (id: string, wasRefused: boolean) =>
     Effect.gen(function* () {
       const authorization = Option.getOrNull(yield* authorizationOf(id))
-      if (authorization?.refused) yield* saveAuthorization(id, { ...authorization, refused: false })
-    }).pipe(locked(id), Effect.andThen(report(id, null)))
+      if (authorization?.refused) {
+        if (!wasRefused) return
+        yield* saveAuthorization(id, { ...authorization, refused: false })
+      }
+      yield* report(id, null)
+    }).pipe(locked(id))
 
   const accessToken = (id: string, guardedFetch: FetchLike, refused?: string) =>
     Effect.gen(function* () {
@@ -249,20 +253,22 @@ const make = Effect.gen(function* () {
     })
 
   const tracked = <A, E>(service: Row, effect: Effect.Effect<A, E>) =>
-    effect.pipe(
-      Effect.tap(() => works(service.id)),
-      Effect.tapError((error) =>
-        Effect.gen(function* () {
-          const problem = yield* problemAfter(service, error)
-          if (problem === null)
-            return yield* error instanceof CallLostError ? report(service.id, null) : works(service.id)
-          if (problem === "needsSignIn" && service.auth === "none") {
-            yield* sql`UPDATE remote_service SET auth = 'oauth' WHERE id = ${service.id}`.pipe(Effect.ignore)
-          }
-          yield* report(service.id, problem)
-        }),
-      ),
-    )
+    Effect.gen(function* () {
+      const wasRefused = Option.exists(yield* authorizationOf(service.id), ({ refused }) => refused)
+      return yield* effect.pipe(
+        Effect.tap(() => works(service.id, wasRefused)),
+        Effect.tapError((error) =>
+          Effect.gen(function* () {
+            const problem = yield* problemAfter(service, error)
+            if (problem === null) return yield* works(service.id, wasRefused && !(error instanceof CallLostError))
+            if (problem === "needsSignIn" && service.auth === "none") {
+              yield* sql`UPDATE remote_service SET auth = 'oauth' WHERE id = ${service.id}`.pipe(Effect.ignore)
+            }
+            yield* report(service.id, problem)
+          }),
+        ),
+      )
+    })
 
   const readTools = (service: Row) =>
     Effect.tryPromise({
@@ -392,7 +398,7 @@ const make = Effect.gen(function* () {
       const challenge = yield* challengeOf(url, guardedFetch)
       const authorization = yield* signIn({ service: url, challenge, guardedFetch, openUrl })
       yield* row(id).pipe(Effect.andThen(saveAuthorization(id, authorization)), locked(id), Effect.uninterruptible)
-      yield* works(id)
+      yield* report(id, null)
       yield* onSignedIn
       yield* updateTools(service)
     })
@@ -444,10 +450,13 @@ const make = Effect.gen(function* () {
       }
     })
 
+  const isOffered = ({ id, auth }: Row) =>
+    auth === "none" ? Effect.succeed(true) : Effect.map(authorizationOf(id), Option.isSome)
+
   const changeAllowed = (id: string, change: (allowed: Row["allowed"]) => Row["allowed"]) =>
     Effect.gen(function* () {
       const service = yield* Effect.option(row(id))
-      if (Option.isNone(service)) return
+      if (Option.isNone(service) || !(yield* isOffered(service.value))) return
       const allowed = JSON.stringify(change(service.value.allowed))
       yield* sql`UPDATE remote_service SET allowed = ${allowed} WHERE id = ${id}`.pipe(
         Effect.mapError(persistence("remoteServices.allowed")),
@@ -455,11 +464,7 @@ const make = Effect.gen(function* () {
       yield* changed
     }).pipe(locked(id))
 
-  const offered = Effect.flatMap(rows, (all) =>
-    Effect.filter(all, (service) =>
-      service.auth === "none" ? Effect.succeed(true) : Effect.map(authorizationOf(service.id), Option.isSome),
-    ),
-  )
+  const offered = Effect.flatMap(rows, (all) => Effect.filter(all, isOffered))
 
   return RemoteServices.of({
     list: Effect.flatMap(rows, (all) => Effect.forEach(all, view)),
@@ -494,11 +499,7 @@ const make = Effect.gen(function* () {
         yield* changed
       }).pipe(locked(id)),
     alwaysAllow: (id, tool, digest) =>
-      Effect.gen(function* () {
-        const isOffered = (yield* offered).some((service) => service.id === id)
-        if (!isOffered) return
-        yield* changeAllowed(id, (allowed) => Object.fromEntries([...Object.entries(allowed), [tool, digest]]))
-      }),
+      changeAllowed(id, (allowed) => Object.fromEntries([...Object.entries(allowed), [tool, digest]])),
     forAgents: Effect.map(offered, (services) =>
       services.map(access).map(({ id, name, tools }) => ({
         name,

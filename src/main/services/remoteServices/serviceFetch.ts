@@ -15,6 +15,16 @@ export interface ServiceEndpoint {
   readonly sendOnce: SendOnce
 }
 
+const unrepeatable = (init: RequestInit | undefined): RequestInit | undefined => {
+  if (typeof init?.body !== "string") return init
+  const body = new Blob([init.body])
+  const headers = new Headers(init.headers)
+  headers.set("content-length", String(body.size))
+  // FIXME: undici sends a request again after a 421 unless its body is a stream
+  const streamed = { ...init, headers, body: body.stream(), duplex: "half" }
+  return streamed
+}
+
 export const makeServiceEndpoint = (
   url: URL,
   guardedFetch: FetchLike,
@@ -44,7 +54,7 @@ export const makeServiceEndpoint = (
     sendOnce: async (input, init, onSend) => {
       const token = tokens === null ? null : await tokens.current()
       onSend()
-      const response = await send(input, init, token)
+      const response = await send(input, unrepeatable(init), token)
       if (response.status === 401 && token !== null) await tokens?.refuse(token, false)
       return response
     },

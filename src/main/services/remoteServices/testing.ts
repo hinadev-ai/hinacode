@@ -67,6 +67,9 @@ export const startMockService = async ({ port = 0, tokenLifeSeconds = 3600 }: Mo
     callStatus: undefined as number | undefined,
     redirects: "none" as "none" | "always" | "calls",
     straysDuringCalls: false,
+    pingsDuringCalls: "none" as "none" | "drops" | "ends",
+    callAnswer: undefined as Record<string, unknown> | undefined,
+    refreshDelayMs: 0,
     floodsList: false,
     floodsCalls: "none" as "none" | "direct" | "resumed",
     nextCursor: undefined as string | undefined,
@@ -110,7 +113,7 @@ export const startMockService = async ({ port = 0, tokenLifeSeconds = 3600 }: Mo
     if (request.method !== "POST") return void response.writeHead(405).end()
     const body = JSON.parse(await readBody(request)) as {
       id?: number
-      method: string
+      method?: string
       params?: { name: string; arguments: unknown; protocolVersion?: string; capabilities?: unknown }
     }
     const isRedirected = state.redirects === "always" || (state.redirects === "calls" && body.method === "tools/call")
@@ -128,7 +131,7 @@ export const startMockService = async ({ port = 0, tokenLifeSeconds = 3600 }: Mo
         { "www-authenticate": `Bearer resource_metadata="${metadata}", scope="video offline_access"` },
       )
     }
-    if (body.id === undefined) return void response.writeHead(202).end()
+    if (body.id === undefined || body.method === undefined) return void response.writeHead(202).end()
     const answer = (result: unknown) => {
       const message = { jsonrpc: "2.0", id: body.id, result }
       return state.streams
@@ -172,6 +175,13 @@ export const startMockService = async ({ port = 0, tokenLifeSeconds = 3600 }: Mo
       if (state.refusesAfterCall) access.delete(token)
       if (state.refusesAfterCall) return json(response, 401, { error: "invalid_token" })
       if (state.callStatus !== undefined) return json(response, state.callStatus, { error: "no" })
+      if (state.callAnswer !== undefined) return json(response, 200, state.callAnswer)
+      if (state.pingsDuringCalls !== "none") {
+        response.writeHead(200, { "content-type": "text/event-stream" })
+        response.write(`data: ${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" })}\n\n`)
+        await setTimeout(200)
+        return void (state.pingsDuringCalls === "drops" ? response.destroy() : response.end())
+      }
       await state.holdCalls
       if (state.straysDuringCalls) {
         const progress = {
@@ -204,6 +214,7 @@ export const startMockService = async ({ port = 0, tokenLifeSeconds = 3600 }: Mo
       return json(response, 401, { error: "invalid_client" })
     }
     if (params.get("grant_type") === "refresh_token") {
+      await setTimeout(state.refreshDelayMs)
       if (!refreshTokens.delete(params.get("refresh_token") ?? "")) {
         state.refusedRefreshes++
         return refused()
