@@ -119,11 +119,11 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
 }))
 
 vi.mock("../binary.ts", async () => {
-  const { succeed } = await import("effect/Effect")
-  return { installedBinary: (_provider: string, name: string) => succeed(name) }
+  const { sync } = await import("effect/Effect")
+  return { installedBinary: (_provider: string, name: string) => sync(() => `${installed.dir}${name}`) }
 })
 
-const installed = vi.hoisted(() => ({ version: "2.1.353" }))
+const installed = vi.hoisted(() => ({ version: "2.1.353", dir: "" }))
 
 vi.mock("../updates.ts", async () => {
   const { sync } = await import("effect/Effect")
@@ -1738,7 +1738,7 @@ describe("Claude models", () => {
     ),
   )
 
-  it.effect("lists the models of an updated CLI right away", () =>
+  it.effect("lists the models of an updated or replaced CLI right away", () =>
     lifecycle(
       Effect.gen(function* () {
         const provider = yield* ClaudeProvider
@@ -1751,6 +1751,11 @@ describe("Claude models", () => {
 
         installed.version = "2.1.358"
         expect((yield* provider.listModels).map((model) => model.id)).toEqual(["claude-new"])
+
+        sdk.supportedModels = lists("claude-other")
+        installed.dir = "/opt/other/"
+        expect((yield* provider.listModels).map((model) => model.id)).toEqual(["claude-other"])
+        installed.dir = ""
       }),
     ),
   )
