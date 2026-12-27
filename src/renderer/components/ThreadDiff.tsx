@@ -233,6 +233,8 @@ function ChangedFiles({ thread, scope, fitsSplit }: ChangedFilesProps) {
   )
 }
 
+const USER_INPUTS = ["wheel", "touchstart", "pointerdown", "keydown"] as const
+
 interface ChangedFileRowProps {
   readonly file: Changes["files"][number]
   readonly diff: FileDiff | undefined
@@ -248,10 +250,17 @@ function ChangedFileRow({ file, diff, open, revealed, onToggle, onOpenFile }: Ch
 
   useEffect(() => {
     const toggle = toggleRef.current
-    if (!revealed || !toggle) return
-    toggle.closest("li")?.scrollIntoView({ block: "start" })
-    toggle.focus({ preventScroll: true })
-    useChanges.getState().clearRevealRequest()
+    const row = toggle?.closest("li")
+    if (!revealed || !row?.parentElement) return
+    toggle?.focus({ preventScroll: true })
+    const keepInPlace = new ResizeObserver(() => row.scrollIntoView({ block: "start" }))
+    keepInPlace.observe(row.parentElement)
+    const { clearRevealRequest } = useChanges.getState()
+    for (const input of USER_INPUTS) window.addEventListener(input, clearRevealRequest, { capture: true })
+    return () => {
+      keepInPlace.disconnect()
+      for (const input of USER_INPUTS) window.removeEventListener(input, clearRevealRequest, { capture: true })
+    }
   }, [revealed])
 
   return (
