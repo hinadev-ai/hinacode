@@ -65,11 +65,8 @@ export class ServiceAnswerError extends Error {}
 export const isTransportFailure = ({ code }: McpError) =>
   code === ErrorCode.ConnectionClosed || code === ErrorCode.RequestTimeout
 
-const isEventStream = (response: Response) =>
-  (response.headers.get("content-type") ?? "").toLowerCase().startsWith("text/event-stream")
-
-const isToolCall = (init: RequestInit | undefined) =>
-  typeof init?.body === "string" && Reflect.get(JSON.parse(init.body) as object, "method") === "tools/call"
+const methodOf = (init: RequestInit | undefined): unknown =>
+  typeof init?.body === "string" ? Reflect.get(JSON.parse(init.body) as object, "method") : undefined
 
 const withSession = async <A>(
   { url, fetch, sendOnce }: ServiceEndpoint,
@@ -83,12 +80,15 @@ const withSession = async <A>(
   let latest = {}
   let address: string | URL = url
   const watchEnd = (response: Response, request: object) => {
-    if (!isEventStream(response) || response.body === null) return response
-    const reader = response.body.getReader()
     const onEnd = () =>
       void setTimeout(() => {
         if (!resumable && latest === request) lost.reject(new RemoteServiceError({ problem: "unreachable" }))
       }, STREAM_END_GRACE_MS).unref()
+    if (response.body === null) {
+      onEnd()
+      return response
+    }
+    const reader = response.body.getReader()
     const watched = new ReadableStream<Uint8Array>({
       pull: async (controller) => {
         try {
@@ -114,8 +114,9 @@ const withSession = async <A>(
         if (resumed.status === 405) lost.reject(new RemoteServiceError({ problem: "unreachable" }))
         return watchEnd(resumed, latest)
       }
-      const request = (latest = {})
-      if (isToolCall(init)) {
+      const method = methodOf(init)
+      const request = method === undefined ? {} : (latest = {})
+      if (method === "tools/call") {
         const answer = await sendOnce(address, init, onCall)
         if (answer.status < 300 || answer.status >= 400) return watchEnd(answer, request)
         await answer.body?.cancel()
