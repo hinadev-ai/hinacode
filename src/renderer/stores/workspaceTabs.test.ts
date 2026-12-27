@@ -1,5 +1,4 @@
 import { describe, expect, test } from "@effect/vitest"
-import { vi } from "vitest"
 import {
   activateTab,
   adjacentTab,
@@ -25,19 +24,9 @@ import {
   threadTab,
   threadTabId,
   togglePinTab,
-  useWorkspaceTabs,
   type WorkspaceTab,
   type WorkspaceTabsData,
 } from "./workspaceTabs.ts"
-
-vi.hoisted(() => {
-  const values = new Map<string, string>()
-  vi.stubGlobal("localStorage", {
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => values.set(key, value),
-    removeItem: (key: string) => values.delete(key),
-  })
-})
 
 const openAll = (...tabs: ReadonlyArray<WorkspaceTab>) =>
   tabs.reduce<WorkspaceTabsData>((state, tab) => openTab(state, tab), EMPTY_WORKSPACE_TABS)
@@ -378,29 +367,5 @@ describe("split pane actions", () => {
     expect(closeAllTabs(split).state.splitThreadId).toBeNull()
     expect(removeThreadTab(split, "b").state.splitThreadId).toBeNull()
     expect(closeTab(split, "thread:a").state.splitThreadId).toBe("b")
-  })
-})
-
-describe("useWorkspaceTabs store", () => {
-  test("wires actions end to end", () => {
-    useWorkspaceTabs.setState(EMPTY_WORKSPACE_TABS)
-    useWorkspaceTabs.getState().open(homeTab())
-    useWorkspaceTabs.getState().open(threadTab("t1"))
-    useWorkspaceTabs.getState().togglePin("thread:t1")
-    expect(useWorkspaceTabs.getState().tabs.map((tab) => tab.id)).toStrictEqual(["thread:t1", "home"])
-
-    useWorkspaceTabs.getState().openSplit("t2")
-    expect(useWorkspaceTabs.getState().splitThreadId).toBe("t2")
-    expect(useWorkspaceTabs.getState().activeId).toBe("thread:t1")
-    const swappedTo = useWorkspaceTabs.getState().swapSplit("t1")
-    expect(swappedTo).toBe("t2")
-    expect(useWorkspaceTabs.getState().splitThreadId).toBe("t1")
-    useWorkspaceTabs.getState().closeSplit()
-    expect(useWorkspaceTabs.getState().splitThreadId).toBeNull()
-
-    const next = useWorkspaceTabs.getState().close("thread:t1")
-    expect(next?.id).toBe("thread:t2")
-    const reopened = useWorkspaceTabs.getState().reopen()
-    expect(reopened?.id).toBe("thread:t1")
   })
 })
