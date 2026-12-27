@@ -63,7 +63,7 @@ const asksAfter = (
   known: ReadonlyArray<ToolDefinition>,
   tools: ReadonlyArray<ToolDefinition>,
 ) => {
-  const digests = new Map(known.map((tool) => [tool.name, digestOf(tool)]))
+  const digests = new Map(known.filter(isForModel).map((tool) => [tool.name, digestOf(tool)]))
   const isFirstList = known.length === 0 && asks.length === 0
   const mustAsk = (tool: ToolDefinition) =>
     !claimsReadOnly(tool) || (!isFirstList && digests.get(tool.name) !== digestOf(tool))
