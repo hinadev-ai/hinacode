@@ -16,6 +16,7 @@ import { ArrowDownCircleFillIcon, CloseIcon } from "@hinacode/icons"
 const CHECK_EVERY_MS = 4 * 60 * 60_000
 
 const noticeId = (provider: UpdatableProviderId) => `agent-update:${provider}`
+const failureId = (provider: UpdatableProviderId) => `agent-update-failed:${provider}`
 
 export function useAgentUpdateNotices() {
   const navigate = useNavigate()
@@ -52,7 +53,8 @@ export function useInstallAgentUpdate(update: AgentUpdate) {
   const { provider } = update
   const [result, startInstall] = useAtom(installAgentUpdateAtom(provider), { mode: "promiseExit" })
 
-  const install = () =>
+  const install = () => {
+    toast.dismiss(failureId(provider))
     void startInstall(update).then((exit) => {
       if (Exit.isSuccess(exit)) {
         const done = provider === "codex" ? m.agent_update_done_restart : m.agent_update_done
@@ -62,8 +64,9 @@ export function useInstallAgentUpdate(update: AgentUpdate) {
       }
       const failed = Option.getOrNull(Cause.findErrorOption(exit.cause))
       if (failed !== null && failed.remaining === undefined)
-        toast.error(errorMessage(failed.error), { id: noticeId(provider), duration: Infinity })
+        toast.error(errorMessage(failed.error), { id: failureId(provider), duration: Infinity })
     })
+  }
 
   const failure =
     AsyncResult.isFailure(result) && !result.waiting ? Option.getOrNull(Cause.findErrorOption(result.cause)) : null
