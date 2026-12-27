@@ -99,7 +99,7 @@ export const createSession = async ({ state }: { readonly state?: string } = {})
   format.dispose()
   receiveReply.dispose()
 
-  const guarded = <A>(run: () => A): A => {
+  const guarded = <A>(run: () => A, canRunShort = false): A => {
     if (dead !== null) throw new Error(dead)
     deadline = performance.now() + SLICE_MS
     overran = false
@@ -108,7 +108,7 @@ export const createSession = async ({ state }: { readonly state?: string } = {})
     } catch (error) {
       if (overran) throw new Error("The interface took too long to compute, so it was stopped.", { cause: error })
       const message = error instanceof Error ? error.message : String(error)
-      if (error instanceof WebAssembly.RuntimeError || message.includes("out of memory")) {
+      if (error instanceof WebAssembly.RuntimeError || (!canRunShort && message.includes("out of memory"))) {
         dead = "The interface used too much memory, so it was stopped."
         throw new Error(dead, { cause: error })
       }
@@ -207,7 +207,7 @@ export const createSession = async ({ state }: { readonly state?: string } = {})
       if (result.error !== null) recover("rollback")
       return { view, error: result.error, reply: result.error === null ? reply : null }
     },
-    snapshot: () => guarded(() => callText("snapshot")),
+    snapshot: () => guarded(() => callText("snapshot"), true),
     dispose: () => {
       try {
         api.dispose()

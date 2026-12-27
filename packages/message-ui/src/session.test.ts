@@ -461,3 +461,13 @@ test("a reply shows everything it holds", async () => {
   ).toBe("Merge it.\n\nThen delete the backups.")
   expect(await replied("\u200B\n\u2060")).toBeNull()
 })
+
+test("a state too big to copy leaves the session running", async () => {
+  const session = await start()
+  const program =
+    'const [big] = useState(() => "x".repeat(30000000))\nconst [n, setN] = useState(0)\n<button onClick={() => setN(n + 1)}>Count {n}</button>'
+  const { view, error } = session.update(program, { complete: true })
+  expect(error).toBeNull()
+  expect(() => session.snapshot()).toThrow()
+  expect(session.dispatch(view.elements[0]!.id, "onClick", {}).error).toBeNull()
+})
