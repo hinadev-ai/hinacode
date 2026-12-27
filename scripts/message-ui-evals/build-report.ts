@@ -78,7 +78,7 @@ const styles = files
     /font-family:\s*["']?(?:DM Sans|Geist Tabular)/.test(face) ? face : "",
   )
 const captions = readFileSync(resolve(repo, "packages/message-ui/examples/media/take-1.vtt"), "utf8")
-const stub = `window.hinacodeStub = { rpc: (method) => method === "threads.steer" ? Promise.resolve({ result: undefined }) : method === "media.check" ? Promise.resolve({ result: { status: "ready" } }) : method === "media.read" ? Promise.resolve({ result: { dataUrl: "data:text/vtt," + encodeURIComponent(${JSON.stringify(captions)}) } }) : new Promise(() => undefined), onEvent: () => () => undefined, pathForFile: () => "", liquidGlass: false, runtime: { kind: "web" } }`
+const stub = `window.hinacodeStub = { rpc: (method) => method === "threads.steer" ? Promise.resolve({ result: undefined }) : method === "media.check" ? Promise.resolve({ result: { status: "ready", readable: true } }) : method === "media.read" ? Promise.resolve({ result: { dataUrl: "data:text/vtt," + encodeURIComponent(${JSON.stringify(captions)}) } }) : new Promise(() => undefined), onEvent: () => () => undefined, pathForFile: () => "", liquidGlass: false, runtime: { kind: "web" } }`
 const html = readFileSync(resolve(import.meta.dirname, "report.html"), "utf8")
   .replace("</head>", () => `<style>${styles}</style></head>`)
   .replace(

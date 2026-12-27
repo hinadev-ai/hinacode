@@ -7,7 +7,14 @@ import { chromium } from "playwright"
 import { createServer, type Plugin } from "vite"
 import { lazyLocales, paraglide } from "../../vite.paraglide.ts"
 
+export interface Reply {
+  readonly id: string
+  readonly text: string
+  readonly blocks: number
+}
+
 export interface Rendered {
+  readonly shown: number
   readonly violations: ReadonlyArray<string>
   readonly fitsNarrow: boolean
   readonly pageErrors: ReadonlyArray<string>
@@ -43,7 +50,7 @@ const VIEWS = [
 ] as const
 
 export const renderReplies = async (
-  replies: ReadonlyArray<{ readonly id: string; readonly text: string }>,
+  replies: ReadonlyArray<Reply>,
   shots: string,
 ): Promise<Record<string, Rendered>> => {
   mkdirSync(shots, { recursive: true })
@@ -86,11 +93,12 @@ export const renderReplies = async (
     await warm.waitForLoadState("networkidle")
     await warm.close()
 
-    const renderOne = async ({ id, text }: { readonly id: string; readonly text: string }): Promise<Rendered> => {
+    const renderOne = async ({ id, text, blocks }: Reply): Promise<Rendered> => {
       const page = await open()
       const pageErrors: Array<string> = []
       page.on("pageerror", (error) => pageErrors.push(error.message))
       const violations = new Set<string>()
+      let shown = blocks
       let fitsNarrow = true
       try {
         for (const view of VIEWS) {
@@ -106,6 +114,9 @@ export const renderReplies = async (
           await page.waitForLoadState("networkidle")
           await page.screenshot({ path: join(shots, `${id}-${view.name}.png`), fullPage: true, animations: "disabled" })
           await page.evaluate(axeSource)
+          const drawn = await page.locator("[data-message-ui]").count()
+          if (drawn !== blocks) pageErrors.push(`Shows ${drawn} of ${blocks} blocks at ${view.width}px.`)
+          shown = Math.min(shown, drawn)
           const found = (await page.evaluate(
             "axe.run('#reply', { rules: { 'heading-order': { enabled: false } } }).then((r) => r.violations.map((v) => v.id))",
           )) as ReadonlyArray<string>
@@ -116,11 +127,12 @@ export const renderReplies = async (
         }
       } catch (error) {
         pageErrors.push(`Did not render: ${error instanceof Error ? error.message : String(error)}`)
+        shown = 0
         fitsNarrow = false
       } finally {
         await page.close()
       }
-      return { violations: [...violations], fitsNarrow, pageErrors }
+      return { shown, violations: [...violations], fitsNarrow, pageErrors }
     }
 
     const rendered: Record<string, Rendered> = {}

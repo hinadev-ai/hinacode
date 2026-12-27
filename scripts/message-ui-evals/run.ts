@@ -2,9 +2,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { MESSAGE_UI_GUIDE } from "@hinacode/message-ui"
-import { type Grade, gradeReply, type Prompt } from "./grade.ts"
-import { type Answer, ask } from "./models.ts"
-import { type Rendered, renderReplies } from "./render.ts"
+import { blocksIn, gradeReply, type Prompt } from "./grade.ts"
+import { ask } from "./models.ts"
+import { renderReplies } from "./render.ts"
+import { type Case, casesOf, type Result, summarize, type Verdict } from "./score.ts"
 
 const { values } = parseArgs({
   options: {
@@ -15,28 +16,6 @@ const { values } = parseArgs({
   },
 })
 
-interface Case {
-  readonly id: string
-  readonly model: string
-  readonly condition: "guide" | "baseline"
-  readonly prompt: Prompt
-}
-
-interface Verdict {
-  readonly format: "right" | "wrong"
-  readonly visual: number
-  readonly reason: string
-}
-
-interface Result extends Case {
-  readonly answer: Answer | null
-  readonly failure: string | null
-  readonly grade: Grade | null
-  readonly rendered: Rendered | null
-  readonly firstControlSeconds: number | null
-  readonly verdict: Verdict | null
-}
-
 const out = resolve(values.out)
 const shots = join(out, "shots")
 mkdirSync(join(out, "replies"), { recursive: true })
@@ -46,14 +25,7 @@ const only = values.only?.split(",")
 const prompts = all.prompts.filter(({ id }) => only === undefined || only.includes(id))
 const models = values.models.split(",").filter((model) => model !== "")
 
-const cases: ReadonlyArray<Case> = models.flatMap((model) =>
-  prompts.flatMap((prompt) => [
-    { id: `${model}--guide--${prompt.id}`, model, condition: "guide" as const, prompt },
-    ...(prompt.baseline
-      ? [{ id: `${model}--baseline--${prompt.id}`, model, condition: "baseline" as const, prompt }]
-      : []),
-  ]),
-)
+const cases = casesOf(models, prompts, MESSAGE_UI_GUIDE)
 
 const inParallel = async <A, B>(items: ReadonlyArray<A>, limit: number, run: (item: A) => Promise<B>) => {
   const results: Array<B> = []
@@ -143,7 +115,9 @@ Answer with only JSON: {"verdicts":[{"index":1,"format":"right","visual":3,"reas
 }
 
 const generated = await inParallel(cases, 4, generate)
-const replies = generated.flatMap(({ item, answer }) => (answer === null ? [] : [{ id: item.id, text: answer.text }]))
+const replies = generated.flatMap(({ item, answer }) =>
+  answer === null ? [] : [{ id: item.id, text: answer.text, blocks: blocksIn(answer.text).length }],
+)
 const rendered = replies.length === 0 ? {} : await renderReplies(replies, shots)
 
 const verdictsPath = join(out, "verdicts.json")
@@ -192,53 +166,7 @@ for (const { item, answer, failure } of generated) {
   })
 }
 
-const mean = (numbers: ReadonlyArray<number>) =>
-  numbers.length === 0 ? null : numbers.reduce((sum, value) => sum + value, 0) / numbers.length
-const median = (numbers: ReadonlyArray<number>) => {
-  const sorted = numbers.toSorted((a, b) => a - b)
-  const middle = Math.floor(sorted.length / 2)
-  return sorted.length === 0
-    ? null
-    : sorted.length % 2 === 1
-      ? sorted[middle]!
-      : (sorted[middle - 1]! + sorted[middle]!) / 2
-}
-const share = (flags: ReadonlyArray<boolean | null>) => {
-  const known = flags.filter((flag) => flag !== null)
-  return `${known.filter(Boolean).length}/${known.length}`
-}
-
-const summary = models.flatMap((model) =>
-  (["guide", "baseline"] as const).map((condition) => {
-    const own = results.filter((result) => result.model === model && result.condition === condition)
-    const answered = own.filter((result) => result.grade !== null)
-    const withUi = answered.filter((result) => (result.grade?.blocks ?? 0) > 0)
-    return {
-      model,
-      condition,
-      asked: own.length,
-      callsFailed: own.length - answered.length,
-      formatFits: share(answered.map(({ grade }) => grade!.formatFits)),
-      parsesAndRuns: share(answered.map(({ grade }) => grade!.parsesAndRuns)),
-      allowedOnly: share(answered.map(({ grade }) => grade!.allowedOnly)),
-      controlsThatWork: `${withUi.reduce((sum, { grade }) => sum + grade!.controlsThatWork, 0)}/${withUi.reduce((sum, { grade }) => sum + grade!.controls, 0)}`,
-      offersReply: share(answered.map(({ grade }) => grade!.offersReply)),
-      probe: share(answered.map(({ grade }) => grade!.probe)),
-      axeClean: share(
-        withUi.map((result) => (result.rendered === null ? null : result.rendered.violations.length === 0)),
-      ),
-      fitsNarrow: share(withUi.map((result) => result.rendered?.fitsNarrow ?? null)),
-      medianFirstControlAt: median(withUi.flatMap(({ grade }) => grade!.firstControlAt ?? [])),
-      medianFirstControlSeconds: median(withUi.flatMap((result) => result.firstControlSeconds ?? [])),
-      medianSeconds: median(answered.map(({ answer }) => answer!.seconds)),
-      medianOutputTokens: median(answered.map(({ answer }) => answer!.usage.output)),
-      judgeFormatRight: share(answered.map(({ verdict }) => (verdict === null ? null : verdict.format === "right"))),
-      judgeVisualMean: mean(answered.flatMap(({ verdict }) => verdict?.visual ?? [])),
-      totalInputTokens: answered.reduce((sum, { answer }) => sum + answer!.usage.input, 0),
-      totalOutputTokens: answered.reduce((sum, { answer }) => sum + answer!.usage.output, 0),
-    }
-  }),
-)
+const summary = summarize(results)
 
 writeFileSync(
   join(out, "results.json"),

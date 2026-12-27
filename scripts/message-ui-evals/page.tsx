@@ -10,7 +10,7 @@ Object.defineProperty(window, "hinacode", {
       method === "clientSettings.get"
         ? Promise.resolve({ result: defaultClientSettings })
         : method === "media.check"
-          ? Promise.resolve({ result: { status: "ready" } })
+          ? Promise.resolve({ result: { status: "ready", readable: true } })
           : method === "media.read"
             ? Promise.resolve({ result: { dataUrl: "data:text/vtt,WEBVTT" } })
             : new Promise(() => undefined),

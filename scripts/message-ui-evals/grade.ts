@@ -131,11 +131,14 @@ const firstControl = async (text: string, block: { readonly source: string; read
   }
 }
 
-export const gradeReply = async (text: string, prompt: Pick<Prompt, "expect" | "probe">): Promise<Grade> => {
-  const blocks = [...text.matchAll(BLOCK)].map((match) => ({
+export const blocksIn = (text: string) =>
+  [...text.matchAll(BLOCK)].map((match) => ({
     source: match[1] ?? "",
     start: match.index + match[0].indexOf("\n") + 1,
   }))
+
+export const gradeReply = async (text: string, prompt: Pick<Prompt, "expect" | "probe">): Promise<Grade> => {
+  const blocks = blocksIn(text)
   const problems: Array<string> = []
   let runs = true
   let allowed = true
