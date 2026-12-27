@@ -1507,7 +1507,7 @@
   "services_tool_always": "始终允许",
   "services_tool_read_only": "服务声明为只读。仅在设为“{mode}”的对话中询问。",
   "services_tool_asks": "每次调用前询问",
-  "services_tool_now_read_only": "服务现在将它标记为只读。在你接受之前，每次调用前都会询问。",
+  "services_tool_now_read_only": "服务更改了这个工具，并声明它只读取数据。在你接受之前，每次调用前都会询问。",
   "services_accept_read_only": "接受为只读",
   "services_accept_read_only_label": "接受 {name} 为只读",
   "services_ask_again": "恢复询问",

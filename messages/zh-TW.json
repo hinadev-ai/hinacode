@@ -1489,7 +1489,7 @@
   "services_tool_always": "一律允許",
   "services_tool_read_only": "服務宣稱為唯讀。只有在設為「{mode}」的對話串才會詢問。",
   "services_tool_asks": "每次呼叫前都會詢問",
-  "services_tool_now_read_only": "服務現在將它標示為唯讀。在你接受之前，每次呼叫前都會詢問。",
+  "services_tool_now_read_only": "服務變更了這個工具，並宣稱它只會讀取。在你接受之前，每次呼叫前都會詢問。",
   "services_accept_read_only": "接受為唯讀",
   "services_accept_read_only_label": "接受 {name} 為唯讀",
   "services_ask_again": "恢復詢問",

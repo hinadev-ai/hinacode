@@ -1525,7 +1525,7 @@
   "services_tool_always": "Always allowed",
   "services_tool_read_only": "Read-only, according to the service. Asks only in threads set to {mode}.",
   "services_tool_asks": "Asks before each call",
-  "services_tool_now_read_only": "Now marked read-only by the service. Asks before each call until you accept.",
+  "services_tool_now_read_only": "Changed by the service, which says it only reads. Asks before each call until you accept.",
   "services_accept_read_only": "Accept as read-only",
   "services_accept_read_only_label": "Accept {name} as read-only",
   "services_ask_again": "Ask again",
